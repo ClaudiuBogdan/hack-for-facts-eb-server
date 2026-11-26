@@ -1059,6 +1059,25 @@ describe('makeCompanyFinancials rechecks the parent after every read', () => {
       }
     });
 
+    it('after a move it names the scope of the attempt it answers from', async () => {
+      const captureRegistryScope = vi
+        .fn()
+        .mockResolvedValueOnce(ok(PUBLISHED_SCOPE))
+        .mockResolvedValue(ok(MOVED_SCOPE));
+      // The registry now reads MOVED_SCOPE: the first pin moved, the second holds.
+      const confirmRegistryScope = vi.fn(async () => ok(recheckOf(MOVED_SCOPE)));
+      const served = unwrap(
+        await makeCompanyFinancialsServed(
+          deps({ repo: { ...servedOn(99), captureRegistryScope, confirmRegistryScope } }),
+          CUI
+        )
+      );
+      expect(captureRegistryScope).toHaveBeenCalledTimes(2);
+      expect(served.financials?.years).toHaveLength(2);
+      expect(served.scope).toBe(MOVED_SCOPE);
+      expect(confirmRegistryScope).toHaveBeenLastCalledWith(MOVED_SCOPE, [CUI]);
+    });
+
     it('the plain answer is the same statements, without the scope', async () => {
       const repo = { getFinancials: vi.fn(async () => ok(TYPED)) };
       const served = unwrap(await makeCompanyFinancialsServed(deps({ repo }), CUI));
@@ -1106,6 +1125,30 @@ describe('makeCompanyFinancials rechecks the parent after every read', () => {
       expect(captureRegistryScope).toHaveBeenCalledTimes(1);
       expect(confirmRegistryScope).toHaveBeenCalledTimes(1);
       expect(confirmRegistryScope).toHaveBeenCalledWith(PUBLISHED_SCOPE, [CUI]);
+    });
+
+    it('the assessment read starts only after the statements answered', async () => {
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const getFinancials = vi.fn(async () => {
+        await held;
+        return ok(TYPED);
+      });
+      const getFinancialQualityAssessment = vi.fn(async () => ok(assessment));
+      const pending = makeCompanyFinancialsAssessed(
+        deps({ repo: { getFinancials, getFinancialQualityAssessment } }),
+        CUI
+      );
+      await vi.waitFor(() => {
+        expect(getFinancials).toHaveBeenCalledTimes(1);
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(getFinancialQualityAssessment).not.toHaveBeenCalled();
+      release();
+      expect(unwrap(await pending).qualityAssessment).toEqual(assessment);
+      expect(getFinancialQualityAssessment).toHaveBeenCalledTimes(1);
     });
 
     it('a failed assessment is null beside the statements, not an error', async () => {

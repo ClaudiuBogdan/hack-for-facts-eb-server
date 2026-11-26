@@ -289,7 +289,8 @@ const makeWorld = () => {
         ? ok({ assessedYears: [2024], assessedAt: null, flags: [] })
         : err(failures.fqa);
     }),
-    getFinancials: vi.fn(async () => ok([FINANCIAL_2024])),
+    // The statements carry the parent guard themselves: none under a non-public parent.
+    getFinancials: vi.fn(async () => ok(state.parentPublic ? [FINANCIAL_2024] : [])),
     profileSlicesForCuis: vi.fn(
       async (_cuis: readonly string[], scope: CompanyRegistryEnvelope) => {
         events.push('slice-read');
@@ -691,6 +692,17 @@ describe('a completed Company root is decided again when its whole operation set
     expectNoEarlierFacts(text);
     // Decided, never re-read: one capture, the pin recheck and the final one.
     expect(world.events).toEqual(['capture', 'recheck', 'recheck']);
+  });
+
+  it('a parent restricted before the request reads as a CUI without statements: null, no error', async () => {
+    const world = makeWorld();
+    world.state.parentPublic = false;
+    const app = await buildApp(world);
+    const res = await gql(app, `{ companyFinancials(cui: "${CUI}") { years { year } } }`);
+    expect(res.body).toEqual({ data: { companyFinancials: null } });
+    // One pin with no CUI to ask about, and nothing to decide again.
+    expect(world.events).toEqual(['capture', 'recheck']);
+    expect(vi.mocked(world.repo.confirmRegistryScope).mock.calls[0]?.[1]).toEqual([]);
   });
 
   it('a financial history still public when another root settled is served', async () => {
