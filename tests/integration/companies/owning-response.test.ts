@@ -594,7 +594,7 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
     ]);
   });
 
-  it('a Company without lazy parts costs its pin recheck plus ONE final recheck; an unrelated query reads no scope; the standalone financial history costs one pin and one recheck', async () => {
+  it('a Company without lazy parts costs its pin recheck plus ONE final recheck; an unrelated query reads no scope; the standalone financial history costs the same', async () => {
     const world = makeWorld();
     const app = await buildApp(world);
     const plain = await gql(app, `{ company(cui: "${CUI}") { name } }`);
@@ -607,9 +607,17 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
     expect(unrelated.body).toEqual({ data: { unrelatedProbe: 'unrelated' } });
     expect(world.events).toEqual([]);
     // The standalone financial history is returned only after the parent was
-    // rechecked once, after its reads: one pin, one recheck, no operation-final one.
+    // rechecked after its reads, and is decided once more when the operation
+    // settled, like the Company root.
     const financials = await gql(app, `{ companyFinancials(cui: "${CUI}") { years { year } } }`);
     expect(financials.body).toEqual({ data: { companyFinancials: { years: [{ year: 2024 }] } } });
+    expect(world.events).toEqual(['capture', 'recheck', 'recheck']);
+
+    // An answer that carries no row of the CUI has nothing to decide again.
+    world.events.length = 0;
+    vi.mocked(world.repo.getFinancials).mockResolvedValueOnce(ok([]));
+    const none = await gql(app, `{ companyFinancials(cui: "${CUI}") { years { year } } }`);
+    expect(none.body).toEqual({ data: { companyFinancials: null } });
     expect(world.events).toEqual(['capture', 'recheck']);
   });
 });
@@ -660,6 +668,44 @@ describe('a completed Company root is decided again when its whole operation set
     expect(body.errors).toEqual([withheldAt('c', REGISTRY_MOVED_MESSAGE)]);
     expectNoEarlierFacts(text);
     // Decided, never re-read: one capture, the pin recheck and the final one.
+    expect(world.events).toEqual(['capture', 'recheck', 'recheck']);
+  });
+
+  it('the parent restricted while another root is pending withholds the completed financial history', async () => {
+    const world = makeWorld();
+    world.holds.health = gate();
+    const app = await buildApp(world);
+    const pending = gql(
+      app,
+      `{ f: companyFinancials(cui: "${CUI}") { years { year } latest { year } } h: health { overall } }`
+    );
+    await world.holds.health.reached;
+    await rechecksTaken(world, 1);
+    expect(world.events).toEqual(['capture', 'recheck']); // completed, still pending at h
+    world.state.parentPublic = false;
+    world.state.current = { ...PUBLISHED_SCOPE, accessEpoch: '12' };
+    world.holds.health.open();
+    const { body, text } = await pending;
+    expect(body.data).toEqual({ f: null, h: { overall: 'fixture' } });
+    expect(body.errors).toEqual([withheldAt('f', REGISTRY_MOVED_MESSAGE)]);
+    expectNoEarlierFacts(text);
+    // Decided, never re-read: one capture, the pin recheck and the final one.
+    expect(world.events).toEqual(['capture', 'recheck', 'recheck']);
+  });
+
+  it('a financial history still public when another root settled is served', async () => {
+    const world = makeWorld();
+    world.holds.health = gate();
+    const app = await buildApp(world);
+    const pending = gql(
+      app,
+      `{ f: companyFinancials(cui: "${CUI}") { years { year } } h: health { overall } }`
+    );
+    await world.holds.health.reached;
+    await rechecksTaken(world, 1);
+    world.holds.health.open();
+    const { body } = await pending;
+    expect(body).toEqual({ data: { f: { years: [{ year: 2024 }] }, h: { overall: 'fixture' } } });
     expect(world.events).toEqual(['capture', 'recheck', 'recheck']);
   });
 

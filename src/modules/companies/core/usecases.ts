@@ -330,20 +330,6 @@ export const makeCompanyPublicMoney = async (
   return buildPublicMoney(deps.flowsRepo, cui);
 };
 
-/**
- * Warn-only quality flags for a company's statement years. Lazy field resolver
- * target (`Company.financialQualityFlags`) — the common profile path skips it.
- */
-export const makeCompanyFinancialQualityAssessment = async (
-  deps: Pick<CompanyUsecaseDeps, 'repo'>,
-  rawCui: string
-): Promise<Result<CompanyFinancialQualityAssessment, ApiError>> => {
-  const cui = normalizeCui(rawCui);
-  if (cui === null) return err(invalidCui());
-  if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
-  return deps.repo.getFinancialQualityAssessment(cui);
-};
-
 const REGISTRATION_DIFF_FIELDS: readonly CompanyRegistrationField[] = [
   'legalName',
   'legalForm',
@@ -1160,6 +1146,15 @@ const servesStatementRows = (financials: CompanyFinancials | null): boolean =>
     (financials.longFormOnly !== null && financials.longFormOnly.length > 0) ||
     (financials.ifrsFormYears !== null && financials.ifrsFormYears.length > 0));
 
+/** The statements with what a transport decides again before it answers. */
+export interface CompanyFinancialsServed {
+  readonly financials: CompanyFinancials | null;
+  /** The scope the statements were read and rechecked under. */
+  readonly scope: CompanyRegistryEnvelope;
+  /** The CUIs whose rows the answer carries: none for an answer without a row. */
+  readonly servedCuis: readonly string[];
+}
+
 /**
  * `companyFinancials`: the statement reads run in parallel, each with its own
  * guards, and are returned only after ONE recheck that follows all of them
@@ -1167,21 +1162,34 @@ const servesStatementRows = (financials: CompanyFinancials | null): boolean =>
  * the reads were pending is read again, and a second move is refused. Nothing
  * ONRC is served, so an unreadable registry does not block the answer; the
  * organization check runs either way.
+ *
+ * The answer names its scope and the CUIs it carries rows of, for a transport
+ * whose operation may still be pending after this read (GraphQL): it decides
+ * the served rows once more when the operation settled (`confirmServedScope`).
  */
-export const makeCompanyFinancials = async (
+export const makeCompanyFinancialsServed = async (
   deps: CompanyUsecaseDeps,
   rawCui: string
-): Promise<Result<CompanyFinancials | null, ApiError>> => {
+): Promise<Result<CompanyFinancialsServed, ApiError>> => {
   const cui = normalizeCui(rawCui);
   if (cui === null) return err(invalidCui());
   if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
-  const pinned = await runPinned(
-    deps.repo,
-    () => readCompanyFinancials(deps, cui),
-    (financials) => (servesStatementRows(financials) ? [cui] : [])
-  );
-  return pinned.map((p) => p.value);
+  const servedCuisOf = (financials: CompanyFinancials | null): readonly string[] =>
+    servesStatementRows(financials) ? [cui] : [];
+  const pinned = await runPinned(deps.repo, () => readCompanyFinancials(deps, cui), servedCuisOf);
+  return pinned.map((p) => ({
+    financials: p.value,
+    scope: p.scope,
+    servedCuis: servedCuisOf(p.value),
+  }));
 };
+
+/** The statements of `makeCompanyFinancialsServed`, for a caller that answers at once. */
+export const makeCompanyFinancials = async (
+  deps: CompanyUsecaseDeps,
+  rawCui: string
+): Promise<Result<CompanyFinancials | null, ApiError>> =>
+  (await makeCompanyFinancialsServed(deps, rawCui)).map((served) => served.financials);
 
 /** The statements with the advisory quality assessment, read under one pin. */
 export interface CompanyFinancialsAssessed {
@@ -1191,11 +1199,13 @@ export interface CompanyFinancialsAssessed {
 }
 
 /**
- * The MCP financials answer: the statements and the quality assessment inside
- * the SAME pin, so the one recheck follows the assessment read too. The
- * assessment is advisory: its failure is null beside the statements, never an
- * error. Its flags are rows of the CUI, so they recheck the parent even beside
- * an answer that carries no statement row.
+ * The MCP financials answer: the statements, then the quality assessment,
+ * inside the SAME pin, so the one recheck follows the assessment read too.
+ * The assessment is read only beside statements: an answer without any, or a
+ * failed statements read, starts no assessment read. It is advisory: its
+ * failure is null beside the statements, never an error. Its flags are rows
+ * of the CUI, so they recheck the parent even beside an answer that carries
+ * no statement row.
  */
 export const makeCompanyFinancialsAssessed = async (
   deps: CompanyUsecaseDeps,
@@ -1205,13 +1215,11 @@ export const makeCompanyFinancialsAssessed = async (
   if (cui === null) return err(invalidCui());
   if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
   const read = async (): Promise<Result<CompanyFinancialsAssessed, ApiError>> => {
-    const [financials, assessment] = await Promise.all([
-      readCompanyFinancials(deps, cui),
-      deps.repo.getFinancialQualityAssessment(cui),
-    ]);
+    const financials = await readCompanyFinancials(deps, cui);
     if (financials.isErr()) return err(financials.error);
-    // No statement: nothing to assess, and nothing of the assessment is carried.
+    // No statement: nothing to assess, so nothing is read.
     if (financials.value === null) return ok({ financials: null, qualityAssessment: null });
+    const assessment = await deps.repo.getFinancialQualityAssessment(cui);
     return ok({
       financials: financials.value,
       qualityAssessment: assessment.isOk() ? assessment.value : null,

@@ -627,12 +627,17 @@ output: { ok, kind:'resolution', query, matches: [{ value, label, cui?, confiden
   (`items`, `denominator`, `coverage`, `caveats`). Calls `makeCompanyList`.
   Enforces the catalog **Entity Resolution Gate**: ranks/filters by CUI/code, not
   names; echoes resolved entities.
-- **`get_company_financials`** — `input { cui, yearFrom?, yearTo? }` → year series
+- **`get_company_financials`** — `input { cui }` → year series
   - latest + trajectory. Calls `makeCompanyFinancialsAssessed`.
-  - **One pin (2026-11-26).** `companyFinancials` and this tool (the statements plus the advisory
-    quality assessment) read under one pin and answer after one parent recheck (`runPinned`):
-    one scope capture and one recheck per call. An unreadable registry does not block the
-    answer; the organization check runs either way.
+  - **One pin (2026-11-26).** `companyFinancials` and this tool read under one pin and answer
+    after one parent recheck that follows every read (`runPinned`). The tool reads the advisory
+    quality assessment after the statements, inside the same pin, and only beside statements.
+    GraphQL decides the served rows once more when the whole operation settled
+    (`confirmServedScope`, like `company`); an answer without a row of the CUI has nothing to
+    decide. Cost per attempt: one scope capture and one recheck, plus the final check on
+    GraphQL; a moved scope is read again once. A registry this runtime cannot read (missing or
+    ungranted views) does not block the answer, and the organization of a served CUI is checked
+    either way. Any other failure of the capture or of a recheck fails the call.
   - **IFRS-form series (PRIV-ZVPV, 2026-11-26).** `companyFinancials.ifrsFormYears`, and the
     same list on this tool, serve the Ministry of Finance IFRS-file years (filer class `ir`,
     FY2012–2018) from the view `companies_v2.ifrs_form_financials`. Each typed year carries
