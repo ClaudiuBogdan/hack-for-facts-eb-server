@@ -9,11 +9,15 @@
 import { err, ok, type Result } from 'neverthrow';
 import { describe, expect, it, vi } from 'vitest';
 
-import { noRegistryEvidence } from '@/modules/companies/core/registry.js';
+import {
+  noRegistryEvidence,
+  type CompanyRegistryEnvelope,
+} from '@/modules/companies/core/registry.js';
 import {
   exactDecimalDiff,
   isWithheldCompanyIdentifier,
   makeCompanyFinancials,
+  makeCompanyFinancialsAssessed,
   makeCompanyList,
   makeCompanyProfile,
   makeCompanyProfileData,
@@ -32,7 +36,13 @@ import {
   notAssessedQualification,
   statementSource,
 } from './qualification-fixtures.js';
-import { PUBLISHED_SCOPE, UNPUBLISHED_SCOPE } from './registry-fixtures.js';
+import {
+  MOVED_SCOPE,
+  PUBLISHED_SCOPE,
+  UNAVAILABLE_SCOPE,
+  UNPUBLISHED_SCOPE,
+  recheckOf,
+} from './registry-fixtures.js';
 import { stubRepo as sharedStubRepo } from './repo-fixtures.js';
 
 import type { CompaniesRepository, CompanyProfileData } from '@/modules/companies/core/ports.js';
@@ -804,6 +814,307 @@ describe('makeCompanyFinancials trajectory under sql-v1 qualification (CD-14)', 
       employeesDelta: null,
       employeesDeltaReason: 'prior_not_reported',
       turnoverDelta: '100.00',
+    });
+  });
+});
+
+describe('makeCompanyFinancials rechecks the parent after every read', () => {
+  const CUI = '1590082';
+  const TYPED = [finYear(2024, '1100.00', '12'), finYear(2023, '1000.00', '10')];
+  const LEDGER: CompanyLongFormStatement = {
+    year: 2015,
+    sourceSystem: 'mfp',
+    filerClass: 'ir',
+    sourceSnapshotId: 'mfp:situatii_financiare_2015:2015:r1',
+    resourceUrl: null,
+  };
+  const FLAG = {
+    year: 2024,
+    flagCode: 'negative_where_unexpected',
+    metricName: 'turnover',
+    severity: 'warning',
+    numericValue: '-1200.00',
+    thresholdValue: '0.00',
+  };
+  const HOLDS = recheckOf(PUBLISHED_SCOPE);
+  /**
+   * The organization of the CUI is known and not public. Like the real check,
+   * the recheck names it only when the CUI is among the returned ones.
+   */
+  const privateParent = (scope: CompanyRegistryEnvelope | null = PUBLISHED_SCOPE) =>
+    vi.fn(async (_scope: CompanyRegistryEnvelope, cuis: readonly string[]) =>
+      ok(
+        recheckOf(
+          scope,
+          cuis.filter((c) => c === CUI)
+        )
+      )
+    );
+  type Reads = Pick<
+    CompaniesRepository,
+    'getFinancials' | 'getLongFormOnlyStatements' | 'getIfrsFormSeries'
+  >;
+  /** Reads that answer `rows` on the listed attempts and nothing afterwards. */
+  const servedOn = (attempts: number): Reads & { calls: () => number } => {
+    let calls = 0;
+    return {
+      calls: () => calls,
+      getFinancials: vi.fn(async () => {
+        calls += 1;
+        return ok(calls <= attempts ? TYPED : []);
+      }),
+      getLongFormOnlyStatements: vi.fn(async () => ok([])),
+      getIfrsFormSeries: vi.fn(async () => ok({ years: [], marks: [] })),
+    };
+  };
+
+  it('captures one scope, reads, then asks once whether the parent is still public', async () => {
+    const order: string[] = [];
+    const captureRegistryScope = vi.fn(async () => {
+      order.push('capture');
+      return ok(PUBLISHED_SCOPE);
+    });
+    const confirmRegistryScope = vi.fn(async () => {
+      order.push('confirm');
+      return ok(HOLDS);
+    });
+    const read = (name: string, value: unknown) =>
+      vi.fn(async () => {
+        order.push(name);
+        return ok(value);
+      });
+    const out = unwrap(
+      await makeCompanyFinancials(
+        deps({
+          repo: {
+            captureRegistryScope,
+            confirmRegistryScope,
+            getFinancials: read('typed', TYPED) as never,
+            getLongFormOnlyStatements: read('ledger', [LEDGER]) as never,
+            getIfrsFormSeries: read('series', { years: [], marks: [] }) as never,
+          },
+        }),
+        CUI
+      )
+    );
+    expect(out?.years.map((y) => y.year)).toEqual([2024, 2023]);
+    expect(order[0]).toBe('capture');
+    expect(order.at(-1)).toBe('confirm');
+    expect([...order.slice(1, -1)].sort()).toEqual(['ledger', 'series', 'typed']);
+    expect(confirmRegistryScope).toHaveBeenCalledTimes(1);
+    expect(confirmRegistryScope).toHaveBeenCalledWith(PUBLISHED_SCOPE, [CUI]);
+  });
+
+  it('each kind of served row makes the CUI part of the recheck', async () => {
+    const ifrsOnly = { years: [{ year: 2016 } as CompanyIfrsFormYear], marks: [] };
+    for (const repo of [
+      { getFinancials: vi.fn(async () => ok(TYPED)) },
+      { getLongFormOnlyStatements: vi.fn(async () => ok([LEDGER])) },
+      { getIfrsFormSeries: vi.fn(async () => ok(ifrsOnly)) },
+    ]) {
+      const confirmRegistryScope = vi.fn(async () => ok(HOLDS));
+      unwrap(await makeCompanyFinancials(deps({ repo: { ...repo, confirmRegistryScope } }), CUI));
+      expect(confirmRegistryScope).toHaveBeenCalledWith(PUBLISHED_SCOPE, [CUI]);
+    }
+  });
+
+  it('a CUI whose organization was never public answers exactly as a CUI with no organization', async () => {
+    // The reads withhold every row under a non-public organization. Whatever
+    // is known or unknown about the empty parts, the answer is the one a CUI
+    // with no organization gets, never a refusal that tells the two apart.
+    const cases: readonly {
+      ledger: readonly CompanyLongFormStatement[] | null;
+      series: { years: readonly CompanyIfrsFormYear[]; marks: readonly never[] } | null;
+    }[] = [
+      { ledger: [], series: { years: [], marks: [] } },
+      { ledger: [], series: null },
+      { ledger: null, series: { years: [], marks: [] } },
+      { ledger: null, series: null },
+    ];
+    for (const { ledger, series } of cases) {
+      const reads = {
+        getFinancials: vi.fn(async () => ok([])),
+        getLongFormOnlyStatements: vi.fn(async () => ok(ledger)),
+        getIfrsFormSeries: vi.fn(async () => ok(series)),
+      };
+      const withoutOrganization = await makeCompanyFinancials(deps({ repo: reads }), CUI);
+      const nonPublic = await makeCompanyFinancials(
+        deps({ repo: { ...reads, confirmRegistryScope: privateParent() } }),
+        CUI
+      );
+      expect(nonPublic.isOk()).toBe(true);
+      expect(unwrap(nonPublic)).toEqual(unwrap(withoutOrganization));
+    }
+  });
+
+  it('rows read before the organization stopped being public are never returned', async () => {
+    const reads = servedOn(1);
+    const captureRegistryScope = vi.fn(async () => ok(PUBLISHED_SCOPE));
+    // The first recheck finds the organization non-public; so would any later one.
+    const confirmRegistryScope = privateParent();
+    const res = await makeCompanyFinancials(
+      deps({ repo: { ...reads, captureRegistryScope, confirmRegistryScope } }),
+      CUI
+    );
+    // The second attempt reads nothing (the reads now withhold) and that is the answer.
+    expect(unwrap(res)).toBeNull();
+    expect(reads.calls()).toBe(2);
+    expect(captureRegistryScope).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(res)).not.toContain('1100.00');
+  });
+
+  it('a parent still non-public with rows still served is refused, never answered', async () => {
+    const reads = servedOn(99);
+    const res = await makeCompanyFinancials(
+      deps({ repo: { ...reads, confirmRegistryScope: privateParent() } }),
+      CUI
+    );
+    expect(res.isErr() && res.error.type).toBe('ServiceUnavailable');
+    expect(reads.calls()).toBe(2);
+    expect(JSON.stringify(res)).not.toContain('1100.00');
+  });
+
+  it('a publication that moved during the read is read again once', async () => {
+    const reads = servedOn(99);
+    const confirmRegistryScope = vi
+      .fn()
+      .mockResolvedValueOnce(ok(recheckOf(MOVED_SCOPE)))
+      .mockResolvedValue(ok(HOLDS));
+    const out = unwrap(
+      await makeCompanyFinancials(deps({ repo: { ...reads, confirmRegistryScope } }), CUI)
+    );
+    expect(out?.years).toHaveLength(2);
+    expect(reads.calls()).toBe(2);
+  });
+
+  it('an unreadable registry still serves the statements and still checks the organization', async () => {
+    const confirmRegistryScope = vi.fn(async () => ok(recheckOf(null)));
+    const d: CompanyUsecaseDeps = {
+      repo: sharedStubRepo(
+        { getFinancials: vi.fn(async () => ok(TYPED)), confirmRegistryScope },
+        UNAVAILABLE_SCOPE
+      ),
+      flowsRepo: deps().flowsRepo,
+      meili: null,
+    };
+    expect(unwrap(await makeCompanyFinancials(d, CUI))?.years).toHaveLength(2);
+    expect(confirmRegistryScope).toHaveBeenCalledWith(UNAVAILABLE_SCOPE, [CUI]);
+    // And refuses when that check finds the organization non-public.
+    const refused = await makeCompanyFinancials(
+      {
+        ...d,
+        repo: sharedStubRepo(
+          {
+            getFinancials: vi.fn(async () => ok(TYPED)),
+            confirmRegistryScope: privateParent(null),
+          },
+          UNAVAILABLE_SCOPE
+        ),
+      },
+      CUI
+    );
+    expect(refused.isErr() && refused.error.type).toBe('ServiceUnavailable');
+  });
+
+  it('a failed capture, a failed read and a failed recheck are errors, never an answer', async () => {
+    const boom = { type: 'Database' as const, message: 'boom' };
+    for (const repo of [
+      { captureRegistryScope: vi.fn(async () => err(boom)) },
+      { getFinancials: vi.fn(async () => err(boom)) },
+      { getLongFormOnlyStatements: vi.fn(async () => err(boom)) },
+      { getIfrsFormSeries: vi.fn(async () => err(boom)) },
+      {
+        getFinancials: vi.fn(async () => ok(TYPED)),
+        confirmRegistryScope: vi.fn(async () => err(boom)),
+      },
+    ]) {
+      const res = await makeCompanyFinancials(deps({ repo: repo }), CUI);
+      expect(res.isErr() && res.error.message).toBe('boom');
+    }
+  });
+
+  describe('with the quality assessment (the MCP answer)', () => {
+    const assessment = { assessedYears: [2024], assessedAt: '2026-06-30', flags: [FLAG] };
+
+    it('reads the assessment inside the same pin, before the one recheck', async () => {
+      const order: string[] = [];
+      const confirmRegistryScope = vi.fn(async () => {
+        order.push('confirm');
+        return ok(HOLDS);
+      });
+      const getFinancialQualityAssessment = vi.fn(async () => {
+        order.push('assessment');
+        return ok(assessment);
+      });
+      const out = unwrap(
+        await makeCompanyFinancialsAssessed(
+          deps({
+            repo: {
+              getFinancials: vi.fn(async () => ok(TYPED)),
+              getFinancialQualityAssessment,
+              confirmRegistryScope,
+            },
+          }),
+          CUI
+        )
+      );
+      expect(out.financials?.years).toHaveLength(2);
+      expect(out.qualityAssessment).toEqual(assessment);
+      expect(order).toEqual(['assessment', 'confirm']);
+      expect(confirmRegistryScope).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failed assessment is null beside the statements, not an error', async () => {
+      const out = unwrap(
+        await makeCompanyFinancialsAssessed(
+          deps({
+            repo: {
+              getFinancials: vi.fn(async () => ok(TYPED)),
+              getFinancialQualityAssessment: vi.fn(async () =>
+                err({ type: 'Database' as const, message: 'boom' })
+              ),
+            },
+          }),
+          CUI
+        )
+      );
+      expect(out.financials?.years).toHaveLength(2);
+      expect(out.qualityAssessment).toBeNull();
+    });
+
+    it('flags of the CUI beside an answer with no statement row still recheck the parent', async () => {
+      // The ledger is unknown, so the answer is the empty object, not null:
+      // the flags would ride on it, and they are rows of this CUI.
+      const reads = {
+        getFinancials: vi.fn(async () => ok([])),
+        getLongFormOnlyStatements: vi.fn(async () => ok(null)),
+        getFinancialQualityAssessment: vi.fn(async () => ok(assessment)),
+      };
+      const confirmRegistryScope = privateParent();
+      const res = await makeCompanyFinancialsAssessed(
+        deps({ repo: { ...reads, confirmRegistryScope } }),
+        CUI
+      );
+      expect(confirmRegistryScope).toHaveBeenCalledWith(PUBLISHED_SCOPE, [CUI]);
+      expect(res.isErr() && res.error.type).toBe('ServiceUnavailable');
+      expect(JSON.stringify(res)).not.toContain('negative_where_unexpected');
+    });
+
+    it('no statement at all carries no assessment and asks about no CUI', async () => {
+      const confirmRegistryScope = privateParent();
+      const out = unwrap(
+        await makeCompanyFinancialsAssessed(
+          deps({
+            repo: {
+              getFinancialQualityAssessment: vi.fn(async () => ok(assessment)),
+              confirmRegistryScope,
+            },
+          }),
+          CUI
+        )
+      );
+      expect(out).toEqual({ financials: null, qualityAssessment: null });
+      expect(confirmRegistryScope).toHaveBeenCalledWith(PUBLISHED_SCOPE, []);
     });
   });
 });

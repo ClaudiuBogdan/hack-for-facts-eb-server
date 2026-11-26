@@ -594,7 +594,7 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
     ]);
   });
 
-  it('a Company without lazy parts costs its pin recheck plus ONE final recheck; unrelated queries and the standalone financial history read no ONRC scope', async () => {
+  it('a Company without lazy parts costs its pin recheck plus ONE final recheck; an unrelated query reads no scope; the standalone financial history costs one pin and one recheck', async () => {
     const world = makeWorld();
     const app = await buildApp(world);
     const plain = await gql(app, `{ company(cui: "${CUI}") { name } }`);
@@ -605,9 +605,12 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
     world.events.length = 0;
     const unrelated = await gql(app, '{ unrelatedProbe }');
     expect(unrelated.body).toEqual({ data: { unrelatedProbe: 'unrelated' } });
+    expect(world.events).toEqual([]);
+    // The standalone financial history is returned only after the parent was
+    // rechecked once, after its reads: one pin, one recheck, no operation-final one.
     const financials = await gql(app, `{ companyFinancials(cui: "${CUI}") { years { year } } }`);
     expect(financials.body).toEqual({ data: { companyFinancials: { years: [{ year: 2024 }] } } });
-    expect(world.events).toEqual([]);
+    expect(world.events).toEqual(['capture', 'recheck']);
   });
 });
 

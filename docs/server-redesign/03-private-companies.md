@@ -628,7 +628,11 @@ output: { ok, kind:'resolution', query, matches: [{ value, label, cui?, confiden
   Enforces the catalog **Entity Resolution Gate**: ranks/filters by CUI/code, not
   names; echoes resolved entities.
 - **`get_company_financials`** — `input { cui, yearFrom?, yearTo? }` → year series
-  - latest + trajectory. Calls `makeCompanyFinancials`.
+  - latest + trajectory. Calls `makeCompanyFinancialsAssessed`.
+  - **One pin (2026-11-26).** `companyFinancials` and this tool (the statements plus the advisory
+    quality assessment) read under one pin and answer after one parent recheck (`runPinned`):
+    one scope capture and one recheck per call. An unreadable registry does not block the
+    answer; the organization check runs either way.
   - **IFRS-form series (PRIV-ZVPV, 2026-11-26).** `companyFinancials.ifrsFormYears`, and the
     same list on this tool, serve the Ministry of Finance IFRS-file years (filer class `ir`,
     FY2012–2018) from the view `companies_v2.ifrs_form_financials`. Each typed year carries

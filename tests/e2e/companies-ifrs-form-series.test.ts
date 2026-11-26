@@ -594,6 +594,44 @@ describe('the IFRS-form series over the real views', () => {
     ]);
   });
 
+  it('a parent that stops being public after the reads withholds what they read', async () => {
+    // 3001 is public and has statements.
+    expect((await financialsOf('3001'))?.ifrsFormYears?.length).toBeGreaterThan(0);
+    const real = r();
+    let typedReads = 0;
+    let flipped = false;
+    const moving: CompaniesRepository = {
+      ...real,
+      getFinancials: (cui) => {
+        typedReads += 1;
+        return real.getFinancials(cui);
+      },
+      // Every read of the first attempt has answered; the organization then
+      // stops being public, before the real recheck runs.
+      confirmRegistryScope: async (scope, cuis) => {
+        if (!flipped) {
+          flipped = true;
+          await admin?.query(
+            `update core.organizations set privacy_class = 'restricted' where cui = '3001'`
+          );
+        }
+        return real.confirmRegistryScope(scope, cuis);
+      },
+    };
+    try {
+      const res = await makeCompanyFinancials(deps(moving), '3001');
+      // The first attempt's rows are dropped; the second reads under the
+      // non-public parent and has nothing to serve.
+      expect(res._unsafeUnwrap()).toBeNull();
+      expect([flipped, typedReads]).toEqual([true, 2]);
+    } finally {
+      await admin?.query(
+        `update core.organizations set privacy_class = 'public' where cui = '3001'`
+      );
+    }
+    expect((await financialsOf('3001'))?.ifrsFormYears?.length).toBeGreaterThan(0);
+  });
+
   it('serves a CUI without any core organization (source observations by CUI)', async () => {
     const series = await seriesOf('3005');
     expect(series?.years).toHaveLength(1);
