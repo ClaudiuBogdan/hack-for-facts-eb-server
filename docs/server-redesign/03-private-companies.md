@@ -641,9 +641,10 @@ output: { ok, kind:'resolution', query, matches: [{ value, label, cui?, confiden
     own one-company statement and is never folded into the typed statements read; `company(cui)`
     reads the marks only when `financials { reportingForm | formEvidence }` is selected (the MCP
     snapshot always does), so a profile without them gains no read. Both views sit behind one
-    capability, probed together with the typed statements' capabilities (`limit 1` on the probe
-    CUI, once while the answer is complete, again after the retry window otherwise), so a real
-    error of that probe fails the read that started it. A figure is null for a
+    capability with its own probe (`limit 1` on the probe CUI), started only by a read that needs
+    the views: the series, or a profile that asks for the marks. It is kept while the answer is
+    complete and probed again after the retry window otherwise; a real error of it fails only
+    those reads. A figure is null for a
     blank source cell and for a layout without exactly one verified rule. The figures are source
     observations outside the admission policy: they never enter `years`, `latest`, `trajectory`,
     a summary or `hasFinancials`. A trajectory answers `reporting_form_changed` on all three

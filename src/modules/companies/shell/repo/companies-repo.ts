@@ -310,12 +310,70 @@ interface ServingCapabilities {
   readonly ifrsForm: boolean;
 }
 
+/** The capabilities of the typed and long-format statements: one probe. */
+type StatementCapabilities = Pick<ServingCapabilities, 'qualification' | 'resources' | 'selection'>;
+
+/** The capability of the two IFRS-form views: its own probe. */
+type IfrsFormCapabilities = Pick<ServingCapabilities, 'ifrsForm'>;
+
 /** No optional financial capability: the typed statements alone. */
 const NO_CAPABILITIES: ServingCapabilities = {
   qualification: false,
   resources: false,
   selection: false,
   ifrsForm: false,
+};
+
+/**
+ * One lazily probed capability answer (singleflight): a complete answer is
+ * kept, an incomplete one is probed again after `CAPABILITY_RETRY_MS`, and a
+ * probe that fails with a real error leaves nothing behind.
+ */
+const makeCapabilityCache = <T extends Readonly<Record<string, boolean>>>(
+  probe: () => Promise<T>
+): {
+  readonly read: () => Promise<T>;
+  readonly markUnreadable: (lost: Partial<T>, seen: T) => void;
+} => {
+  let entry: { at: number; promise: Promise<T> } | null = null;
+  const keep = (promise: Promise<T>): void => {
+    entry = { at: Date.now(), promise };
+    promise.catch(() => {
+      if (entry?.promise === promise) entry = null;
+    });
+  };
+  const read = async (): Promise<T> => {
+    if (entry !== null) {
+      const cached = entry;
+      const known = await cached.promise;
+      // Replaced while this caller waited (another caller's re-probe after the
+      // retry window, or a downgrade): read that entry, never probe beside it.
+      if (entry !== cached) return read();
+      if (
+        Object.values(known).every((readable) => readable) ||
+        Date.now() - cached.at < CAPABILITY_RETRY_MS
+      ) {
+        return known;
+      }
+    }
+    const promise = probe();
+    keep(promise);
+    return promise;
+  };
+  /**
+   * A read found capabilities unreadable after the probe. They are marked on
+   * top of what the cache holds NOW, not of the snapshot the read started
+   * with, so two fallbacks of one request cannot undo each other; `seen` is
+   * used only when no entry is left. When the entry is a probe still in
+   * flight and that probe fails, nothing is kept: its error is not replaced
+   * by an answer built from older flags, and the next caller probes again.
+   * Re-probed after CAPABILITY_RETRY_MS like every incomplete answer.
+   */
+  const markUnreadable = (lost: Partial<T>, seen: T): void => {
+    const current = entry?.promise ?? Promise.resolve(seen);
+    keep(current.then((known) => ({ ...known, ...lost })));
+  };
+  return { read, markUnreadable };
 };
 
 /** A missing or ungranted capability is re-probed this long after it was seen. */
@@ -588,8 +646,8 @@ export const makeCompaniesRepo = (
       throw error;
     }
   };
-  const probeCapabilities = async (): Promise<ServingCapabilities> => {
-    const [qualification, resources, selection, ifrsForm] = await Promise.all([
+  const statementCapabilities = makeCapabilityCache(async (): Promise<StatementCapabilities> => {
+    const [qualification, resources, selection] = await Promise.all([
       probeCapability(() =>
         db
           .selectFrom('companies_v2.financial_qualification_active as q')
@@ -614,57 +672,31 @@ export const makeCompaniesRepo = (
           .limit(1)
           .execute()
       ),
-      // Both IFRS-form reads as served, without the optional file URL.
-      probeCapability(() =>
-        settleBoth(
-          ifrsFormYears({ ...NO_CAPABILITIES, ifrsForm: true }, PROBE_CUI)
-            .limit(1)
-            .execute(),
-          reportingFormMarks(PROBE_CUI).limit(1).execute()
-        )
-      ),
     ]);
-    return { qualification, resources, selection, ifrsForm };
-  };
-  let capabilityCache: { at: number; promise: Promise<ServingCapabilities> } | null = null;
-  const servingCapabilities = async (): Promise<ServingCapabilities> => {
-    if (capabilityCache !== null) {
-      const cached = capabilityCache;
-      const known = await cached.promise;
-      // Replaced while this caller waited (another caller's re-probe after the
-      // retry window, or a downgrade): read that entry, never probe beside it.
-      if (capabilityCache !== cached) return servingCapabilities();
-      if (
-        (known.qualification && known.resources && known.selection && known.ifrsForm) ||
-        Date.now() - cached.at < CAPABILITY_RETRY_MS
-      ) {
-        return known;
-      }
-    }
-    const promise = probeCapabilities();
-    capabilityCache = { at: Date.now(), promise };
-    promise.catch(() => {
-      if (capabilityCache?.promise === promise) capabilityCache = null;
-    });
-    return promise;
-  };
+    return { qualification, resources, selection };
+  });
   /**
-   * A read found capabilities unreadable after the probe. They are marked on
-   * top of what the cache holds NOW, not of the snapshot the read started
-   * with, so two fallbacks of one request cannot undo each other; `seen` is
-   * used only when no entry is left. When the entry is a probe still in
-   * flight and that probe fails, nothing is kept: its error is not replaced
-   * by an answer built from older flags, and the next caller probes again.
-   * Re-probed after CAPABILITY_RETRY_MS like every incomplete answer.
+   * The IFRS-form views have their OWN probe, started only by a read that
+   * needs them (the series, or a profile that asks for the form marks): a
+   * read that serves no form never waits on it, and a real error of it fails
+   * only the reads that need the views. Both reads as served, without the
+   * optional file URL.
    */
-  const markUnreadable = (lost: Partial<ServingCapabilities>, seen: ServingCapabilities): void => {
-    const current = capabilityCache?.promise ?? Promise.resolve(seen);
-    const promise = current.then((known) => ({ ...known, ...lost }));
-    capabilityCache = { at: Date.now(), promise };
-    promise.catch(() => {
-      if (capabilityCache?.promise === promise) capabilityCache = null;
-    });
-  };
+  const ifrsFormCapabilities = makeCapabilityCache(async (): Promise<IfrsFormCapabilities> => ({
+    ifrsForm: await probeCapability(() =>
+      settleBoth(
+        ifrsFormYears({ ...NO_CAPABILITIES, ifrsForm: true }, PROBE_CUI)
+          .limit(1)
+          .execute(),
+        reportingFormMarks(PROBE_CUI).limit(1).execute()
+      )
+    ),
+  }));
+  /** What a typed or long-format read may join; the IFRS-form views are not part of it. */
+  const servingCapabilities = async (): Promise<ServingCapabilities> => ({
+    ...(await statementCapabilities.read()),
+    ifrsForm: false,
+  });
 
   /**
    * An MFP statement's provenance (CQA-14), read only where one company's
@@ -778,7 +810,10 @@ export const makeCompaniesRepo = (
       }
       // The IFRS-form views are not part of this statement: what is known of
       // them stays.
-      markUnreadable({ qualification: false, resources: false, selection: false }, capabilities);
+      statementCapabilities.markUnreadable(
+        { qualification: false, resources: false, selection: false },
+        capabilities
+      );
       return { rows: await run(NO_CAPABILITIES), qualificationReadable: false };
     }
   };
@@ -873,11 +908,11 @@ export const makeCompaniesRepo = (
       const withoutUrls: ServingCapabilities = { ...capabilities, resources: false };
       try {
         const rows = await longFormStatements(withoutUrls, cui).execute();
-        markUnreadable({ resources: false }, capabilities);
+        statementCapabilities.markUnreadable({ resources: false }, capabilities);
         return ok(rows.map(mapLongFormStatement));
       } catch (error) {
         if (!isCapabilityError(error)) throw error;
-        markUnreadable({ resources: false, selection: false }, capabilities);
+        statementCapabilities.markUnreadable({ resources: false, selection: false }, capabilities);
         return ok(null);
       }
     } catch (error) {
@@ -1002,13 +1037,20 @@ export const makeCompaniesRepo = (
       return { years: years.flatMap(mapIfrsFormYear), marks: marks.flatMap(mapReportingFormMark) };
     };
     try {
-      const capabilities = await servingCapabilities();
-      if (!capabilities.ifrsForm) return ok(null);
+      // The views' own probe, and the statements' probe for the file URL join.
+      const [views, statements] = await settleBoth(
+        ifrsFormCapabilities.read(),
+        statementCapabilities.read()
+      );
+      if (!views.ifrsForm) return ok(null);
+      const capabilities: ServingCapabilities = { ...statements, ...views };
       const withoutUrls: ServingCapabilities = { ...capabilities, resources: false };
       for (const attempt of capabilities.resources ? [capabilities, withoutUrls] : [capabilities]) {
         try {
           const series = await read(attempt);
-          if (attempt !== capabilities) markUnreadable({ resources: false }, capabilities);
+          if (attempt !== capabilities) {
+            statementCapabilities.markUnreadable({ resources: false }, statements);
+          }
           return ok(series);
         } catch (error) {
           if (!isCapabilityError(error)) throw error;
@@ -1016,7 +1058,7 @@ export const makeCompaniesRepo = (
       }
       // The read without the URL join failed too, so the resource join was
       // not the cause: only the views are marked unreadable.
-      markUnreadable({ ifrsForm: false }, capabilities);
+      ifrsFormCapabilities.markUnreadable({ ifrsForm: false }, views);
       return ok(null);
     } catch (error) {
       return err(databaseError('getIfrsFormSeries failed', error));
@@ -1031,13 +1073,13 @@ export const makeCompaniesRepo = (
    * later. Any other error is real.
    */
   const readFormMarks = async (cui: string): Promise<readonly CompanyReportingFormMark[]> => {
-    const capabilities = await servingCapabilities();
-    if (!capabilities.ifrsForm) return [];
+    const views = await ifrsFormCapabilities.read();
+    if (!views.ifrsForm) return [];
     try {
       return (await reportingFormMarks(cui).execute()).flatMap(mapReportingFormMark);
     } catch (error) {
       if (!isCapabilityError(error)) throw error;
-      markUnreadable({ ifrsForm: false }, capabilities);
+      ifrsFormCapabilities.markUnreadable({ ifrsForm: false }, views);
       return [];
     }
   };
