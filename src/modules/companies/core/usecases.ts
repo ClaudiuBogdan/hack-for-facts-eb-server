@@ -1201,11 +1201,11 @@ export interface CompanyFinancialsAssessed {
 /**
  * The MCP financials answer: the statements, then the quality assessment,
  * inside the SAME pin, so the one recheck follows the assessment read too.
- * The assessment is read only beside statements: an answer without any, or a
- * failed statements read, starts no assessment read. It is advisory: its
- * failure is null beside the statements, never an error. Its flags are rows
- * of the CUI, so they recheck the parent even beside an answer that carries
- * no statement row.
+ * The assessment is not read when the statements answer is null or the
+ * statements read failed. An answer whose ledger or series is unknown is not
+ * null, so it is assessed. The assessment is advisory: its failure is null
+ * beside the statements, never an error. Its flags are rows of the CUI, so
+ * they recheck the parent even beside an answer that carries no statement row.
  */
 export const makeCompanyFinancialsAssessed = async (
   deps: CompanyUsecaseDeps,
