@@ -461,7 +461,10 @@ describe('PROC-KB0Z: contract supplier breakdowns from the money build are never
               valueAwardedSum: '13',
             },
           ],
-          names: companyNames([['14399840', 'FIRMA EXEMPLU SRL']]),
+          // Read from the names view (PROC-DG0B: only a view row clears a ranked code).
+          names: new Map([
+            ['14399840', { kind: 'company', name: 'FIRMA EXEMPLU SRL', source: 'view' } as const],
+          ]),
         },
       }).repo;
     const namesOf: DaSupplierNamesPort = { namesOf: () => Promise.resolve(ok(companyNames([]))) };
@@ -472,6 +475,33 @@ describe('PROC-KB0Z: contract supplier breakdowns from the money build are never
     const cpv = await post(app, query('cpvDivision'));
     expect(cpv.body.errors).toBeUndefined();
     expect(cpv.cacheControl).toBeUndefined();
+    await app.close();
+  });
+});
+
+describe('PROC-DG0B: an analysis answer scoped to a supplier code is never cacheable', () => {
+  it('marks every shape with a supplierCui no-store; the same scope without it is not', async () => {
+    const repo = fakeAnalysisRepo({
+      generation: {
+        ...generation(undefined, { ...PUBLISHED_CAPABILITIES, contractMoneyV3: true }),
+        disclosureKey: PUBLISHED,
+      },
+    }).repo;
+    app = await build(true, repo);
+    const scoped = '{ grain: contract, supplierCui: "29999999" }';
+    for (const query of [
+      `query { procurementStats(scope: ${scoped}) { blocks { recordCount } } }`,
+      `query { procurementSeries(scope: ${scoped}, bucket: year, measure: recordCount) { points { bucket } } }`,
+      `query { procurementBreakdown(scope: ${scoped}, dimension: cpvDivision) { buckets { key } } }`,
+    ]) {
+      const answer = await post(app, query);
+      expect(answer.cacheControl, query).toBe('no-store');
+    }
+    const plain = await post(
+      app,
+      'query { procurementStats(scope: { grain: contract }) { blocks { recordCount } } }'
+    );
+    expect(plain.cacheControl).toBeUndefined();
     await app.close();
   });
 });

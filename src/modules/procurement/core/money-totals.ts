@@ -33,6 +33,8 @@ import {
 import { CA_FLOOR_DAY } from './ca-records.js';
 import { carriesPersonalCode, hasPersonCodeRun } from './free-text-rule.js';
 
+import type { SupplierClearancePort } from './supplier-naming.js';
+
 export const PROCUREMENT_KINDS = [
   'direct_acquisition',
   'contract_award',
@@ -753,7 +755,12 @@ export const moneyTotals = async (
   port: MoneyTotalsPort,
   inputs: readonly TotalsRequestInput[],
   /** Site-wide D6; absent or not enforced means the build's supplier map alone decides. */
-  disclosure?: SupplierDisclosurePort
+  disclosure?: SupplierDisclosurePort,
+  /**
+   * PROC-DG0B: the names view's clearance. A supplier filter is read only for a code it clears;
+   * absent, every supplier filter is withheld (fail closed).
+   */
+  clearance?: SupplierClearancePort
 ): Promise<Result<readonly TotalsAnswer[], ApiError>> => {
   if (inputs.length === 0) return err(invalidInput('requests must not be empty', 'requests'));
   if (inputs.length > MAX_TOTALS_REQUESTS) {
@@ -796,6 +803,25 @@ export const moneyTotals = async (
     disclosureKey = disclosureKeyOf(codes.value);
   }
 
+  // PROC-DG0B: the batch's supplier codes D6 lists, cleared by the names view in one read (after
+  // D6, so a publish between the two is caught by the fresh D6 check below).
+  const filtered = [
+    ...new Set(
+      requests.flatMap((r) =>
+        r.filters.supplierCode !== null &&
+        (publicCodes === null || publicCodes.has(r.filters.supplierCode))
+          ? [r.filters.supplierCode]
+          : []
+      )
+    ),
+  ];
+  let cleared: ReadonlySet<string> = new Set();
+  if (filtered.length > 0 && clearance !== undefined) {
+    const read = await clearance.clearedSupplierCodes(filtered);
+    if (read.isErr()) return err(read.error);
+    cleared = read.value;
+  }
+
   // One read per distinct non-status filter set, for the union of its value kinds.
   const groups = new Map<string, { filters: TotalsFilters; kinds: Set<ValueKind> }>();
   for (const request of requests) {
@@ -809,7 +835,11 @@ export const moneyTotals = async (
       const filters = aggregateFiltersOf(group.filters);
       let ref: string | null = null;
       if (filters.supplierCode !== null) {
-        if (publicCodes !== null && !publicCodes.has(filters.supplierCode)) {
+        // Not public (D6), or not cleared by the names view (PROC-DG0B): withheld, never read.
+        if (
+          (publicCodes !== null && !publicCodes.has(filters.supplierCode)) ||
+          !cleared.has(filters.supplierCode)
+        ) {
           return [key, ok({ rows: [], withheld: true, supplierRead: false })] as const;
         }
         const found = await port.supplierRef(factBuild, filters.supplierCode);

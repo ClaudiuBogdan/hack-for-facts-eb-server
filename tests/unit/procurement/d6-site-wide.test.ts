@@ -38,6 +38,7 @@ import type {
   AnalysisRepo,
   ProcurementRepo,
 } from '@/modules/procurement/core/ports.js';
+import type { SupplierClearancePort } from '@/modules/procurement/core/supplier-naming.js';
 import type { ProcurementDirectAcquisition } from '@/modules/procurement/core/types.js';
 
 const COMPANY = '14399840';
@@ -685,11 +686,20 @@ describe('the scope echo matches the key the answer is served under', () => {
     privacyAsOf: () => Promise.resolve(ok(genKey)),
     publicSupplierCodes: () => Promise.resolve(ok(new FiscalCodeSet([COMPANY], setKey))),
   });
-  const echoed = async (disclosure: SupplierDisclosurePort) => {
+  /** PROC-DG0B: the names view clears these codes (all of them by default). */
+  const clearing = (cleared: (code: string) => boolean = () => true): SupplierClearancePort => ({
+    clearedSupplierCodes: (codes) => Promise.resolve(ok(new Set(codes.filter(cleared)))),
+  });
+  const echoed = async (
+    disclosure: SupplierDisclosurePort,
+    /** null: no clearance port at all. */
+    supplierClearance: SupplierClearancePort | null = clearing()
+  ) => {
     const result = await analysisStats(
       {
         analysisRepo: withDaAnalysisDisclosure(fakeAnalysisRepo().repo, disclosure),
         supplierDisclosure: disclosure,
+        ...(supplierClearance !== null && { supplierClearance }),
       },
       { scope: { grain: 'contract', supplierCui: COMPANY } }
     );
@@ -711,6 +721,21 @@ describe('the scope echo matches the key the answer is served under', () => {
     }
   });
 
+  it('PROC-DG0B: echoes withheld a public code the names view does not clear, or cannot', async () => {
+    const disclosure = keyed(PUBLISHED, PUBLISHED);
+    const failing: SupplierClearancePort = {
+      clearedSupplierCodes: () => Promise.resolve(err(serviceUnavailable('names view down'))),
+    };
+    for (const clearance of [clearing(() => false), failing, null]) {
+      const scopes = await echoed(disclosure, clearance);
+      expect(scopes.length).toBeGreaterThan(0);
+      for (const scope of scopes) {
+        expect(scope).toContain('supplierCui=withheld');
+        expect(scope).not.toContain(COMPANY);
+      }
+    }
+  });
+
   it('echoes withheld when a grain source (the v3 DA grain) is keyed by another state', async () => {
     const disclosure = keyed(PUBLISHED, PUBLISHED);
     const echoes = async (sourceKey: string) => {
@@ -728,6 +753,7 @@ describe('the scope echo matches the key the answer is served under', () => {
         {
           analysisRepo: fakeAnalysisRepo({ generation: gen }).repo,
           supplierDisclosure: disclosure,
+          supplierClearance: clearing(),
         },
         { scope: { grain: 'contract', supplierCui: COMPANY } }
       );

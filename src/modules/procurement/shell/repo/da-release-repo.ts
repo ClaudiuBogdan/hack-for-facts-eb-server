@@ -48,6 +48,7 @@ import {
   purchaseParties,
   SUPPLIER_DISCLOSURE_NAME,
   supplierNamesByCode,
+  clearedSupplierCodes,
 } from './da-v3-sql.js';
 import { DA_LIST_MAX_DEPTH } from '../../core/da-release-usecases.js';
 import {
@@ -408,6 +409,13 @@ const resolvedWhereOf = async (
   columns: Columns
 ): Promise<RawBuilder<unknown>> => {
   const { buyerFiscalCode, supplierFiscalCode, ...rest } = filter;
+  // PROC-DG0B: a supplier code filters only when the names view clears it in this snapshot (one
+  // publication with the rows); otherwise nothing matches, exactly as for a code D6 withholds.
+  if (supplierFiscalCode !== undefined) {
+    const code = withoutLeadingZeros(supplierFiscalCode);
+    if (!columns.supplierDisclosure || !(await clearedSupplierCodes(trx, [code])).has(code))
+      return sql`false`;
+  }
   if (
     buyerFiscalCode === undefined ||
     supplierFiscalCode === undefined ||

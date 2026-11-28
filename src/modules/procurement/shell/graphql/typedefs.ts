@@ -726,6 +726,12 @@ export const procurementTypeDefs = /* GraphQL */ `
   """
   input ProcurementAnalysisScopeInput {
     authorityCui: String
+    """
+    A supplier code. Read only when D6 lists it public AND the names view clears it (a row that
+    shows its code; PROC-DG0B): otherwise it matches nothing (direct acquisitions) or abstains
+    (contract awards), and canonicalScope echoes supplierCui=withheld. An answer with it is
+    never cacheable (Cache-Control: no-store).
+    """
     supplierCui: String
     cpvDivision: String
     "Canonical 8-digit CPV group code (XXY00000, Y≠0)."

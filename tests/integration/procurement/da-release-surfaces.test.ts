@@ -494,6 +494,25 @@ describe('PROC-VDWQ: a GraphQL answer naming a DA supplier is never cacheable', 
     }
   });
 
+  it('PROC-DG0B: marks every supplier-filtered page and total no-store, named or not', async () => {
+    const surfaces = await build({ supplierPrivacyTable: true });
+    try {
+      for (const method of ['GET', 'POST'] as const)
+        for (const query of [
+          `{ procurementDaPurchases(filter: { supplierFiscalCode: "29999999" }) { total } }`,
+          `{ procurementDaTotals(filter: { supplierFiscalCode: "29999999" }) { overall { purchaseCount } } }`,
+        ])
+          expect((await request(surfaces, method, query)).cacheControl, `${method} ${query}`).toBe(
+            'no-store'
+          );
+      // A buyer filter alone is not marked.
+      const buyer = `{ procurementDaTotals(filter: { buyerFiscalCode: "4305857" }) { overall { purchaseCount } } }`;
+      expect((await request(surfaces, 'POST', buyer)).cacheControl).toBeUndefined();
+    } finally {
+      await surfaces.app.close();
+    }
+  });
+
   it('leaves answers without a supplier name as they were (buyer names, codes, withheld)', async () => {
     const surfaces = await build({ supplierPrivacyTable: true });
     const closed = await build({ supplierPrivacyTable: false });

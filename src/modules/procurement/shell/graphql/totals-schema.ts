@@ -6,12 +6,15 @@
 
 import { serviceUnavailable, type SupplierDisclosurePort } from '@/modules/shared/index.js';
 
+import { markNoStore } from './no-store.js';
 import { toGraphqlError } from './resolvers.js';
 import {
   moneyTotals,
   type MoneyTotalsPort,
   type TotalsRequestInput,
 } from '../../core/money-totals.js';
+
+import type { SupplierClearancePort } from '../../core/supplier-naming.js';
 
 export const totalsTypeDefs = /* GraphQL */ `
   """
@@ -27,7 +30,11 @@ export const totalsTypeDefs = /* GraphQL */ `
     from: String
     to: String
     buyerCode: String
-    "A firm's own sum: joint wins are left out ('association_unattributed')."
+    """
+    A firm's own sum: joint wins are left out ('association_unattributed'). Read only for a code
+    D6 lists public AND the names view clears (PROC-DG0B); otherwise nothing is counted, the note
+    is withheld_d6 and filtersApplied.supplierCode is null. Never cacheable (no-store).
+    """
     supplierCode: String
     cpvPrefix: String
     countyCode: String
@@ -199,19 +206,26 @@ export const totalsTypeDefs = /* GraphQL */ `
 
 export const makeTotalsResolvers = (
   port: MoneyTotalsPort | undefined,
-  disclosure?: SupplierDisclosurePort
+  disclosure?: SupplierDisclosurePort,
+  /** PROC-DG0B: the names view's clearance; absent, every supplier filter is withheld. */
+  clearance?: SupplierClearancePort
 ) => ({
   Query: {
     procurementTotals: async (
       _root: unknown,
-      args: { readonly requests: readonly TotalsRequestInput[] }
+      args: { readonly requests: readonly TotalsRequestInput[] },
+      context: unknown
     ) => {
+      // PROC-DG0B: an answer filtered by a supplier code rests on view state its keys do not
+      // cover, so it is never cacheable.
+      if (args.requests.some((request) => (request.filters?.supplierCode ?? null) !== null))
+        markNoStore(context);
       if (port === undefined) {
         throw toGraphqlError(
           serviceUnavailable('procurement totals v2 is not enabled on this server')
         );
       }
-      const result = await moneyTotals(port, args.requests, disclosure);
+      const result = await moneyTotals(port, args.requests, disclosure, clearance);
       if (result.isErr()) throw toGraphqlError(result.error);
       return result.value;
     },

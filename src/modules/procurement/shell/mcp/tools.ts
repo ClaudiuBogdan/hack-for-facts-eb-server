@@ -51,6 +51,7 @@ import { resolveCpv, searchContracts, searchDirectAcquisitions } from '../../cor
 import { withDisplayTitles } from '../records-display.js';
 
 import type { AnalysisRepo, DaSupplierNamesPort, ProcurementRepo } from '../../core/ports.js';
+import type { SupplierClearancePort } from '../../core/supplier-naming.js';
 
 export interface ProcurementMcpDeps {
   readonly repo: ProcurementRepo;
@@ -60,6 +61,8 @@ export interface ProcurementMcpDeps {
   readonly supplierDisclosure?: SupplierDisclosurePort;
   /** The D6-gated names of DA supplier buckets (PROC-B51G). */
   readonly daSupplierNames?: DaSupplierNamesPort;
+  /** PROC-DG0B: the names view's clearance (scope echo); absent, no supplier code is echoed. */
+  readonly supplierClearance?: SupplierClearancePort;
 }
 
 /** The party fields a legacy record item carries (procedures have no supplier). */
@@ -206,6 +209,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
     analysisRepo: analysis,
     ...(disclosure !== undefined && { supplierDisclosure: disclosure }),
     ...(deps.daSupplierNames !== undefined && { daSupplierNames: deps.daSupplierNames }),
+    ...(deps.supplierClearance !== undefined && { supplierClearance: deps.supplierClearance }),
   };
   /** The dated D6 keys an answer's DA envelopes were served under. */
   const daKeysOf = (output: McpToolOutput): readonly string[] => {

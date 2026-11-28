@@ -13,10 +13,25 @@ import {
 
 import type { MoneyTotalsPort } from '@/modules/procurement/core/money-totals.js';
 
-const call = (port: MoneyTotalsPort | undefined, requests: unknown) =>
+const call = (port: MoneyTotalsPort | undefined, requests: unknown, context: unknown = {}) =>
   makeTotalsResolvers(port)
-    .Query.procurementTotals(undefined, { requests: requests as never })
+    .Query.procurementTotals(undefined, { requests: requests as never }, context)
     .catch((error: unknown) => error);
+
+/** A request context whose reply records the headers set on it. */
+const replyContext = () => {
+  const headers: Record<string, string> = {};
+  return {
+    headers,
+    context: {
+      reply: {
+        header: (name: string, value: string) => {
+          headers[name] = value;
+        },
+      },
+    },
+  };
+};
 
 describe('procurementTotals resolver', () => {
   it('answers ServiceUnavailable when totals v2 is off', async () => {
@@ -40,6 +55,33 @@ describe('procurementTotals resolver', () => {
       code: 'INVALID_INPUT',
       field: 'procurementKinds',
     });
+  });
+});
+
+describe('PROC-DG0B: a supplier-filtered total is never cacheable', () => {
+  const port: MoneyTotalsPort = {
+    activeBuild: () => Promise.resolve(ok('17')),
+    caFloor: () => Promise.resolve(ok(null)),
+    labels: () => Promise.resolve(ok([])),
+    supplierRef: () => Promise.resolve(ok('ref')),
+    aggregate: () => Promise.resolve(ok([])),
+  };
+
+  it('marks no-store with a supplierCode filter, and only then', async () => {
+    const filtered = replyContext();
+    await call(
+      port,
+      [{ id: 'a', filters: { procurementKinds: ['contract_award'], supplierCode: '123' } }],
+      filtered.context
+    );
+    expect(filtered.headers['cache-control']).toBe('no-store');
+    const plain = replyContext();
+    await call(
+      port,
+      [{ id: 'a', filters: { procurementKinds: ['contract_award'] } }],
+      plain.context
+    );
+    expect(plain.headers['cache-control']).toBeUndefined();
   });
 });
 

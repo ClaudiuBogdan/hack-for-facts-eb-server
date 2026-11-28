@@ -98,8 +98,10 @@ import {
 } from './ports.js';
 import { sourceNotes } from './source-capture.js';
 import {
+  clearsSupplierCode,
   servedSupplierName,
   type ServedSupplierKind,
+  type SupplierClearancePort,
   type SupplierNaming,
 } from './supplier-naming.js';
 
@@ -122,6 +124,11 @@ export interface AnalysisDeps {
    * (`displayName` null); never any other name source.
    */
   readonly daSupplierNames?: DaSupplierNamesPort;
+  /**
+   * PROC-DG0B: the names view's clearance. With D6 enforced, a supplier code is echoed only when
+   * this clears it; absent, no code is echoed (fail closed).
+   */
+  readonly supplierClearance?: SupplierClearancePort;
 }
 
 /**
@@ -134,7 +141,8 @@ const servedKeys = (gen: ActiveGeneration): readonly (string | undefined)[] => [
 ];
 
 /**
- * The echoed scope: a supplier code D6 withholds is never repeated in a response.
+ * The echoed scope: a supplier code D6 withholds, or the names view does not clear (PROC-DG0B),
+ * is never repeated in a response.
  * The echo is shared by every block of the answer, so the code is echoed only when
  * the set that lists it public comes from the very publication EVERY block can be
  * keyed by (`servedKeys`): an echo decided under another state (a publish, or
@@ -152,7 +160,15 @@ const echoScope = async (
   if (codes.isErr() || !codes.value.has(scope.supplierCui))
     return canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
   const key = disclosureKeyOf(codes.value);
-  return servedKeys(gen).every((served) => served === key)
+  if (!servedKeys(gen).every((served) => served === key))
+    return canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
+  // PROC-DG0B: and only a code the names view clears. Read after D6: a publish between the two
+  // moves every block's key, and the blocks re-check D6 after their reads.
+  const cleared =
+    deps.supplierClearance === undefined
+      ? undefined
+      : await deps.supplierClearance.clearedSupplierCodes([scope.supplierCui]);
+  return cleared !== undefined && cleared.isOk() && cleared.value.has(scope.supplierCui)
     ? canonicalScopeEcho(scope)
     : canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
 };
@@ -1432,10 +1448,7 @@ const breakdownBlockFor = async (
     // Defence in depth: the source never ranks such a code; should one arrive, nothing is served.
     if (
       codes.some(
-        (code) =>
-          isWithheldOrganizationIdentifier(code) ||
-          caNames.get(code) === undefined ||
-          caNames.get(code)?.kind === 'hidden'
+        (code) => isWithheldOrganizationIdentifier(code) || !clearsSupplierCode(caNames.get(code))
       )
     ) {
       return err(

@@ -44,6 +44,7 @@ import {
 } from '../../core/ca-money-analysis.js';
 import { CA_MONEY_DIMENSIONS } from '../../core/ca-money-scope.js';
 import { servedCaFloor } from '../../core/money-totals.js';
+import { clearsSupplierCode } from '../../core/supplier-naming.js';
 
 import type { AnalysisScope } from '../../core/analysis-scope.js';
 import type { GenerationCapabilities } from '../../core/constants.js';
@@ -240,8 +241,8 @@ export const makeCaMoneyAnalysisSource = (
               ? ok(null)
               : await names.clearedNamesOf(gen.namesBuildId, [code]);
           if (cleared.isErr()) return err(cleared.error);
-          const kind = cleared.value?.get(code)?.kind;
-          if (kind === undefined || kind === 'hidden') {
+          // PROC-DG0B: one predicate everywhere; no view row clears nothing.
+          if (!clearsSupplierCode(cleared.value?.get(code))) {
             withheld = true;
             ref = null;
           }
@@ -352,10 +353,8 @@ export const makeCaMoneyAnalysisSource = (
     // The names view not readable: no code can be cleared, so none is shown.
     if (naming.value === null) return ok({ ...EMPTY_BREAKDOWN, abstainCaveat: NAMES_UNAVAILABLE });
     const cleared = naming.value;
-    const shown = (code: string): boolean => {
-      const kind = cleared.get(code)?.kind;
-      return kind !== undefined && kind !== 'hidden';
-    };
+    // PROC-DG0B: a code with no view row is not cleared either; it folds into withheld.
+    const shown = (code: string): boolean => clearsSupplierCode(cleared.get(code));
     const ranked = caMoneyBreakdown(rows, query.value, topN, rankBy, isPublic, shown);
     // The ranking rests on today's D6: re-checked against a fresh publication after it.
     if (d6 !== undefined) {

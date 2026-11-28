@@ -11,6 +11,7 @@ import './shell/db/schema.js';
 import { analysisBreakdown, analysisStats } from './core/analysis-usecases.js';
 import { DA_LIST_MAX_WINDOW_DAYS_DEFAULT } from './core/constants.js';
 import { makeDaTotalsCache, type DaReleaseDeps } from './core/da-release-usecases.js';
+import { NO_SUPPLIER_CLEARANCE } from './core/supplier-naming.js';
 import { makeProcurementContributor } from './shell/contributor.js';
 import { caRecordsTypeDefs, makeCaRecordsResolvers } from './shell/graphql/ca-records-schema.js';
 import { daReleaseTypeDefs, makeDaReleaseResolvers } from './shell/graphql/da-release-schema.js';
@@ -263,9 +264,16 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
   // PROC-B51G: DA supplier buckets are named only through the v3 source's D6 name gate, per
   // answer. Without the v3 grain no DA supplier bucket is named.
   const daSupplierNames = daV3Source !== undefined ? { namesOf: daV3Source.namesOf } : undefined;
+  // PROC-DG0B: the names view's clearance of a supplier code before it scopes a read or is
+  // echoed. Without the v3 source nothing clears, so every supplier filter is withheld.
+  const supplierClearance =
+    daV3Source !== undefined
+      ? { clearedSupplierCodes: daV3Source.clearedSupplierCodes }
+      : NO_SUPPLIER_CLEARANCE;
   const legacyResolvers = makeProcurementResolvers({
     repo,
     analysis,
+    supplierClearance,
     ...(daSupplierNames !== undefined && { daSupplierNames }),
     ...(deps.supplierDisclosure !== undefined && { supplierDisclosure: deps.supplierDisclosure }),
   });
@@ -276,11 +284,16 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
     deps.totalsV2Enabled === true && clickhouseReader !== undefined
       ? makeClickhouseMoneyRepo({ db: deps.db, reader: clickhouseReader })
       : undefined;
-  const totalsResolvers = makeTotalsResolvers(moneyPort, deps.supplierDisclosure);
+  const totalsResolvers = makeTotalsResolvers(
+    moneyPort,
+    deps.supplierDisclosure,
+    supplierClearance
+  );
   const procurementTools = makeProcurementMcpTools({
     repo,
     analysis,
     clientBaseUrl,
+    supplierClearance,
     ...(daSupplierNames !== undefined && { daSupplierNames }),
     ...(deps.supplierDisclosure !== undefined && {
       supplierDisclosure: deps.supplierDisclosure,
@@ -323,7 +336,9 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
       ...procurementTools,
       ...(daV3Enabled ? makeDaReleaseMcpTools(daRelease) : []),
       ...(deps.caRecordsEnabled === true ? makeCaRecordsMcpTools(caRecords) : []),
-      ...(moneyPort !== undefined ? makeTotalsMcpTools(moneyPort, deps.supplierDisclosure) : []),
+      ...(moneyPort !== undefined
+        ? makeTotalsMcpTools(moneyPort, deps.supplierDisclosure, supplierClearance)
+        : []),
     ],
     contributor: makeProcurementContributor(
       legacyEnabled

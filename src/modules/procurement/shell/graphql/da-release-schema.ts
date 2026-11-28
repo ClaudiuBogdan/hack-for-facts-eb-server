@@ -255,7 +255,8 @@ export const daReleaseTypeDefs = /* GraphQL */ `
   }
 
   """
-  Narrows direct acquisitions (AND). supplierFiscalCode matches only suppliers D6 names.
+  Narrows direct acquisitions (AND). supplierFiscalCode matches only suppliers D6 names and the
+  names view clears (a row that shows the code; PROC-DG0B); an answer with it is never cacheable.
   Days are inclusive bounds on finalizationDay.
   """
   input ProcurementDaPurchaseFilter {
@@ -293,6 +294,21 @@ export const daReleaseTypeDefs = /* GraphQL */ `
     ): ProcurementDaTotalsAnswer!
   }
 `;
+
+/**
+ * PROC-DG0B: an answer filtered by a supplier code rests on the names view's clearance, which its
+ * D6 key does not cover, so it is never cacheable.
+ */
+const supplierFilterNoStore = (filter: unknown, context: unknown): void => {
+  if (
+    typeof filter === 'object' &&
+    filter !== null &&
+    'supplierFiscalCode' in filter &&
+    filter.supplierFiscalCode !== null &&
+    filter.supplierFiscalCode !== undefined
+  )
+    markNoStore(context);
+};
 
 const unwrap = <T>(result: Result<T, ApiError>): T => {
   if (result.isErr())
@@ -346,9 +362,11 @@ export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
     procurementDaRelease: () => daReleaseStatus(deps),
     procurementDaPurchases: async (
       _root: unknown,
-      args: PageArgs & { filter?: unknown; sort?: string | null }
-    ) =>
-      withMeta(
+      args: PageArgs & { filter?: unknown; sort?: string | null },
+      context: unknown
+    ) => {
+      supplierFilterNoStore(args.filter, context);
+      return withMeta(
         unwrap(
           await listDaPurchases(deps, {
             filter: withoutNulls(args.filter),
@@ -356,14 +374,17 @@ export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
             ...pageOf(args),
           })
         )
-      ),
+      );
+    },
     procurementDaPurchase: async (_root: unknown, args: { purchaseId: string }) =>
       withMeta(unwrap(await getDaPurchase(deps, args.purchaseId))),
     procurementDaTotals: async (
       _root: unknown,
-      args: PageArgs & { filter?: unknown; groupBy?: string | null }
-    ) =>
-      withMeta(
+      args: PageArgs & { filter?: unknown; groupBy?: string | null },
+      context: unknown
+    ) => {
+      supplierFilterNoStore(args.filter, context);
+      return withMeta(
         unwrap(
           await daPurchaseTotals(deps, {
             filter: withoutNulls(args.filter),
@@ -371,6 +392,7 @@ export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
             ...pageOf(args),
           })
         )
-      ),
+      );
+    },
   },
 });
