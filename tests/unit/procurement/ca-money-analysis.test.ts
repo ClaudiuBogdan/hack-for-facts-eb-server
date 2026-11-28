@@ -404,6 +404,60 @@ const deps = (port: CaMoneyPort, d6: SupplierDisclosurePort = d6Port()) => {
   };
 };
 
+const daGen = {
+  buildId: '1763435400123456',
+  publishedAt: null,
+  matrixHash: null,
+  quality: {},
+  capabilities: { frameworkRole: false, supplierGeography: false, directAcquisitionV3: true },
+};
+const withDa = (
+  port: CaMoneyPort,
+  names: ReadonlyMap<string, { kind: string; name: string | null }>,
+  options: { withNames?: boolean; viewless?: boolean; d6?: SupplierDisclosurePort } = {}
+) => {
+  const asked: { build: string; codes: readonly string[] }[] = [];
+  const notIn = () => Promise.resolve(err(serviceUnavailable('not in this test')));
+  const d6 = options.d6 ?? d6Port();
+  const lookup = (build: string, codes: readonly string[]) => {
+    asked.push({ build, codes });
+    return Promise.resolve(ok(names as never));
+  };
+  const namesPort = {
+    namesOf: lookup,
+    clearedNamesOf: (build: string, codes: readonly string[]) =>
+      options.viewless === true ? Promise.resolve(ok(null)) : lookup(build, codes),
+  };
+  return {
+    asked,
+    deps: {
+      supplierDisclosure: d6,
+      daSupplierNames: namesPort,
+      analysisRepo: makeDaRoutingAnalysisRepo(
+        fakeAnalysisRepo({ generation: null }).repo,
+        {
+          generation: () => Promise.resolve(ok(daGen)),
+          statsFor: notIn,
+          seriesFor: notIn,
+          distinctSeriesFor: notIn,
+          breakdownFor: notIn,
+          concentrationFor: notIn,
+          recordsFor: notIn,
+          namesOf: notIn,
+          clearedNamesOf: notIn,
+        },
+        undefined,
+        makeCaMoneyAnalysisSource(
+          port,
+          d6,
+          undefined,
+          options.withNames === false ? undefined : namesPort
+        )
+      ),
+    },
+  };
+};
+
 describe('the money-build contract source', () => {
   it('answers contract stats from the money build with its own build id, D6 key and basis', async () => {
     const fake = fakePort();
@@ -468,7 +522,8 @@ describe('the money-build contract source', () => {
     expect(noRef.reads).toEqual([]);
 
     const publicRef = fakePort({ refs: { [PUBLIC]: 'r1' } });
-    const c = await analysisStats(deps(publicRef.port), {
+    const named = withDa(publicRef.port, new Map([[PUBLIC, { kind: 'company', name: 'X' }]]));
+    const c = await analysisStats(named.deps, {
       scope: { grain: 'contract', supplierCui: PUBLIC },
     });
     const block = c._unsafeUnwrap().blocks[0];
@@ -597,13 +652,31 @@ describe('the money-build contract source, review round 1', () => {
     expect(raced._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
   });
 
+  it('withholds a supplier scope the names view does not clear, as rankings do', async () => {
+    const fake = fakePort({ refs: { [PUBLIC]: 'r1' } });
+    for (const names of [new Map([[PUBLIC, { kind: 'hidden', name: null }]]), new Map()]) {
+      const { deps: d } = withDa(fake.port, names);
+      const block = (
+        await analysisStats(d, { scope: { grain: 'contract', supplierCui: PUBLIC } })
+      )._unsafeUnwrap().blocks[0];
+      expect(block?.meta.answerability).toBe('abstained');
+    }
+    // Without the names gate at all: withheld too (fail closed).
+    const none = (
+      await analysisStats(deps(fake.port), { scope: { grain: 'contract', supplierCui: PUBLIC } })
+    )._unsafeUnwrap().blocks[0];
+    expect(none?.meta.answerability).toBe('abstained');
+    expect(fake.reads).toEqual([]);
+  });
+
   it('serves a public supplier’s joint-win money as totals quote it', async () => {
     const fake = fakePort({
       refs: { [PUBLIC]: 'r1' },
       rows: [row(), row({ jointWin: true, count: 5n, sumBani: 50_000n })],
     });
+    const named = withDa(fake.port, new Map([[PUBLIC, { kind: 'company', name: 'X' }]]));
     const block = (
-      await analysisStats(deps(fake.port), { scope: { grain: 'contract', supplierCui: PUBLIC } })
+      await analysisStats(named.deps, { scope: { grain: 'contract', supplierCui: PUBLIC } })
     )._unsafeUnwrap().blocks[0];
     expect(block?.valueAwardedSum).toBe('1000.00');
     expect(block?.valueWithheldAssociationSum).toBe('500.00');
@@ -735,60 +808,6 @@ describe('contract breakdowns from the money build (slice b)', () => {
     expect(read.buckets[0]?.key).toBe('A');
     expect(read.totals.valueAwardedSum).toBeNull();
   });
-
-  const daGen = {
-    buildId: '1763435400123456',
-    publishedAt: null,
-    matrixHash: null,
-    quality: {},
-    capabilities: { frameworkRole: false, supplierGeography: false, directAcquisitionV3: true },
-  };
-  const withDa = (
-    port: CaMoneyPort,
-    names: ReadonlyMap<string, { kind: string; name: string | null }>,
-    options: { withNames?: boolean; viewless?: boolean; d6?: SupplierDisclosurePort } = {}
-  ) => {
-    const asked: { build: string; codes: readonly string[] }[] = [];
-    const notIn = () => Promise.resolve(err(serviceUnavailable('not in this test')));
-    const d6 = options.d6 ?? d6Port();
-    const lookup = (build: string, codes: readonly string[]) => {
-      asked.push({ build, codes });
-      return Promise.resolve(ok(names as never));
-    };
-    const namesPort = {
-      namesOf: lookup,
-      clearedNamesOf: (build: string, codes: readonly string[]) =>
-        options.viewless === true ? Promise.resolve(ok(null)) : lookup(build, codes),
-    };
-    return {
-      asked,
-      deps: {
-        supplierDisclosure: d6,
-        daSupplierNames: namesPort,
-        analysisRepo: makeDaRoutingAnalysisRepo(
-          fakeAnalysisRepo({ generation: null }).repo,
-          {
-            generation: () => Promise.resolve(ok(daGen)),
-            statsFor: notIn,
-            seriesFor: notIn,
-            distinctSeriesFor: notIn,
-            breakdownFor: notIn,
-            concentrationFor: notIn,
-            recordsFor: notIn,
-            namesOf: notIn,
-            clearedNamesOf: notIn,
-          },
-          undefined,
-          makeCaMoneyAnalysisSource(
-            port,
-            d6,
-            undefined,
-            options.withNames === false ? undefined : namesPort
-          )
-        ),
-      },
-    };
-  };
 
   it('names supplier buckets through the DA names gate and labels withheld and joint', async () => {
     const fake = fakePort({

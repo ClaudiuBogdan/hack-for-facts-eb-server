@@ -232,6 +232,20 @@ export const makeCaMoneyAnalysisSource = (
         ref = found.value;
         // Not public in this build (a company the build gives no id): nothing is read.
         withheld = ref === null;
+        // A code the names view does not clear (code_shown) is not read by code either, as it is
+        // never ranked by code: without the view's clearance the scope is withheld (fail closed).
+        if (!withheld) {
+          const cleared =
+            names === undefined || gen.namesBuildId === undefined
+              ? ok(null)
+              : await names.clearedNamesOf(gen.namesBuildId, [code]);
+          if (cleared.isErr()) return err(cleared.error);
+          const kind = cleared.value?.get(code)?.kind;
+          if (kind === undefined || kind === 'hidden') {
+            withheld = true;
+            ref = null;
+          }
+        }
       }
     }
     // A scope whose record kinds intersect to none (a framework agreement under the purchases
