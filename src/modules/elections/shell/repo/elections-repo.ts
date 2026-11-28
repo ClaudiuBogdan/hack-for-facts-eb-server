@@ -198,7 +198,8 @@ interface TallyRow {
 }
 
 // Older generations and pre-migration schemas have no public historical name.
-const historicalPlaceLabel = sql`case when t.scope_type='uat' and t.office like 'referendum:q%'
+const historicalPlaceLabel = sql`case when t.scope_type='uat'
+  and (t.office like 'referendum:q%' or t.office='european_parliament')
   and 'HISTORICAL_UAT_BOUNDARIES'=any(t.issues) then to_jsonb(t)->>'reported_place_name' end`;
 
 /** The competitor is joined, never filtered: a tally without its competitor fails the response. */
