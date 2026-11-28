@@ -21,7 +21,10 @@ import {
   undisclosedNaming,
   type SupplierNaming,
 } from '@/modules/procurement/core/supplier-naming.js';
-import { supplierNamesByCode } from '@/modules/procurement/shell/repo/da-v3-sql.js';
+import {
+  clearedSupplierNamesByCode,
+  supplierNamesByCode,
+} from '@/modules/procurement/shell/repo/da-v3-sql.js';
 
 import {
   fakeAnalysisRepo,
@@ -211,6 +214,21 @@ describe('supplierNamesByCode', () => {
     });
     return { kysely, captured };
   };
+
+  it('clearance for contract rankings: the view only, null without its grant (no registry fallback)', async () => {
+    const without = db(false, [], [{ code: '14399840', name: REGISTRY }]);
+    expect(await clearedSupplierNamesByCode(without.kysely, ['14399840'])).toBeNull();
+    expect(without.captured.some((q) => q.sql.includes('party_public_names'))).toBe(false);
+    const withGrant = db(true, [
+      { code: '14399840', naming: 'named', display_name: REGISTRY, code_shown: true },
+    ]);
+    const cleared = await clearedSupplierNamesByCode(withGrant.kysely, ['14399840']);
+    expect(cleared?.get('14399840')?.kind).toBe('company');
+    // No code asked: nothing is read, not even the grant.
+    const none = db(false, []);
+    expect([...((await clearedSupplierNamesByCode(none.kysely, [])) ?? [])]).toEqual([]);
+    expect(none.captured).toEqual([]);
+  });
 
   it('with the grant: reads the view by code only, and names every code asked for', async () => {
     const { kysely, captured } = db(true, [

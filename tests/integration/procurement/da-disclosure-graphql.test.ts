@@ -433,6 +433,49 @@ describe('PROC-VDWQ: GraphQL answers naming a DA supplier are never cacheable', 
   });
 });
 
+describe('PROC-KB0Z: contract supplier breakdowns from the money build are never cacheable', () => {
+  it('marks a supplier breakdown no-store even when only keys are selected; a CPV one is not', async () => {
+    const query = (dimension: string) => /* GraphQL */ `
+      query {
+        procurementBreakdown(scope: { grain: contract }, dimension: ${dimension}, topN: 5) {
+          buckets {
+            key
+          }
+        }
+      }
+    `;
+    const repo = () =>
+      fakeAnalysisRepo({
+        generation: {
+          ...generation(undefined, { ...PUBLISHED_CAPABILITIES, contractMoneyV3: true }),
+          disclosureKey: PUBLISHED,
+        },
+        breakdown: {
+          totals: statsRead({ rows: '3', withValue: '3', valueAwardedSum: '13' }),
+          buckets: [
+            {
+              kind: 'top',
+              key: '14399840',
+              recordCount: '3',
+              withValue: '3',
+              valueAwardedSum: '13',
+            },
+          ],
+          names: companyNames([['14399840', 'FIRMA EXEMPLU SRL']]),
+        },
+      }).repo;
+    const namesOf: DaSupplierNamesPort = { namesOf: () => Promise.resolve(ok(companyNames([]))) };
+    app = await build(true, repo(), namesOf);
+    const supplier = await post(app, query('supplier'));
+    expect(supplier.body.errors).toBeUndefined();
+    expect(supplier.cacheControl).toBe('no-store');
+    const cpv = await post(app, query('cpvDivision'));
+    expect(cpv.body.errors).toBeUndefined();
+    expect(cpv.cacheControl).toBeUndefined();
+    await app.close();
+  });
+});
+
 describe('PROC-VDWQ: only a selected DA supplier name marks the answer', () => {
   const SELECT = (supplier: string) => /* GraphQL */ `
     query {
