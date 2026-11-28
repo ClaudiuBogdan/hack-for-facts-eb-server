@@ -207,6 +207,8 @@ export const electionsTypeDefs =
     jurisdiction: ElectionPlace!
     status: ElectionStatus!
     replacedBy: ID
+    "Question as printed on this referendum ballot."
+    ballotQuestion: String
     "Null without votes at the jurisdiction (mandates only, or annulled without figures). An annulled count keeps its race; a race never names a winner."
     race: ElectionRace
   }

@@ -147,12 +147,14 @@ interface ContestRow extends PlaceColumns {
   office: string;
   status: string;
   replaced_by: string | null;
+  ballot_question: string | null;
   jurisdiction_key: string;
 }
 
 const CONTEST_SELECT = sql`
   select c.publication_id::text as publication_id, c.contest_key, c.occurrence_key, o.event_key,
     c.office, c.status, c.replaced_by, c.jurisdiction_key,
+    case when c.office like 'referendum:q%' then to_jsonb(c)->>'ballot_question' end as ballot_question,
     p.place_name, p.place_county_code, p.place_county_name
   from elections.active_serving_contests c
   join elections.serving_occurrences o
@@ -166,6 +168,7 @@ const toContestRecord = (row: ContestRow): ElectionContestRecord => ({
   office: row.office,
   status: row.status,
   replacedBy: row.replaced_by,
+  ballotQuestion: row.ballot_question,
   jurisdiction: toPlaceRecord(row.jurisdiction_key, row),
 });
 

@@ -201,7 +201,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
   {
     name: 'list_election_competitors',
     description:
-      'Competitors (parties, minority organisations, lists, independents) of one published event, with the labels the sources printed. Filter: kinds.in. competitorKey order, pageSize up to 100.',
+      'Competitors (parties, minority organisations, lists, independents and referendum ballot options) of one published event, with the labels the sources printed. Filter: kinds.in. competitorKey order, pageSize up to 100.',
     strictInput: true,
     inputShape: {
       eventKey: key,

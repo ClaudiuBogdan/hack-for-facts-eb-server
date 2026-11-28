@@ -297,7 +297,8 @@ const raceEntry = (tally: ElectionTally): ElectionRaceEntry => ({
 export const raceOf = (tallies: readonly ElectionTally[]): ElectionRace | null => {
   const votes = tallies.filter((tally) => tally.measure === 'votes');
   const [leader, runnerUp] = votes;
-  if (leader === undefined) return null;
+  if (leader === undefined || votes.some((tally) => tally.competitor.kind === 'ballot_option'))
+    return null;
   const comparable = votes.every(
     (tally) =>
       tally.countedPopulation === 'all' && tally.status !== 'SUSPECT' && sameCoverage(tally, leader)
@@ -361,6 +362,7 @@ export const toContest = (
       jurisdiction,
       status,
       replacedBy: record.replacedBy,
+      ...(record.ballotQuestion == null ? {} : { ballotQuestion: record.ballotQuestion }),
       race,
     }))
   );

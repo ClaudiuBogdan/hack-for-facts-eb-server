@@ -226,6 +226,17 @@ describe('races', () => {
     });
   });
 
+  it('keeps referendum choices out of candidate and party rankings', () => {
+    const choices = ['Da', 'Nu'].map((label) =>
+      tally(label, '7', {
+        competitor: { ...competitor(label), label, kind: 'ballot_option' },
+      })
+    );
+    const votes = mapTallies(choices, valid)._unsafeUnwrap();
+    expect(votes.map((vote) => vote.competitor.label)).toEqual(['Da', 'Nu']);
+    expect(raceOf(votes)).toBeNull();
+  });
+
   it('reports a tie without picking a winner, and no margin points without shares', () => {
     const race = raceOf(mapTallies([tally('b', '7'), tally('a', '7')], undefined)._unsafeUnwrap());
     expect(race).toMatchObject({ tied: true, marginVotes: '0', marginPoints: null });

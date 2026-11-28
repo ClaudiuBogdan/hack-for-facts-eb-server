@@ -37,6 +37,7 @@ export const ELECTION_COMPETITOR_KINDS = [
   'list',
   'independent',
   'independents_bucket',
+  'ballot_option',
 ] as const;
 export type ElectionCompetitorKind = (typeof ELECTION_COMPETITOR_KINDS)[number];
 
@@ -179,6 +180,7 @@ export interface ElectionContestRecord {
   readonly office: string;
   readonly status: string;
   readonly replacedBy: string | null;
+  readonly ballotQuestion?: string | null;
   readonly jurisdiction: ElectionPlaceRecord;
 }
 
@@ -388,6 +390,7 @@ export interface ElectionContest {
   readonly jurisdiction: ElectionPlace;
   readonly status: ElectionStatus;
   readonly replacedBy: string | null;
+  readonly ballotQuestion?: string | null;
   /**
    * Null when the contest has no votes at its jurisdiction (mandates only, or annulled
    * without figures). An annulled count keeps its race; a race never names a winner.
