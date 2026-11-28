@@ -190,7 +190,11 @@ const participation = (
   const clean = (figure: ElectionTurnoutFigure) =>
     figure.geographicCompleteness === 'complete' &&
     figure.status !== 'SUSPECT' &&
-    figure.issues.length === 0;
+    // An historical boundary warning concerns comparison across elections.
+    // Both components of this rate describe the same contemporary UAT.
+    figure.issues.every(
+      (issue) => place.placeType === 'uat' && issue === 'HISTORICAL_UAT_BOUNDARIES'
+    );
   if (!clean(voted) || !clean(registered) || !sameCoverage(voted, registered)) return null;
   return share(voted.value, registered.value, 'registered_same_scope');
 };

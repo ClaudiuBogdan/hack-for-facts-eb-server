@@ -183,6 +183,7 @@ interface TallyRow {
   display_label: string | null;
   reported_labels: string[] | null;
   reported_label: string;
+  reported_place_name?: string | null;
   measure: string;
   allocation_phase: string;
   value: string;
@@ -196,10 +197,15 @@ interface TallyRow {
   issues: string[];
 }
 
+// Older generations and pre-migration schemas have no public historical name.
+const historicalPlaceLabel = sql`case when t.scope_type='uat' and t.office like 'referendum:q%'
+  and 'HISTORICAL_UAT_BOUNDARIES'=any(t.issues) then to_jsonb(t)->>'reported_place_name' end`;
+
 /** The competitor is joined, never filtered: a tally without its competitor fails the response. */
 const TALLY_SELECT = sql`
   select t.contest_key, t.scope_key, t.competitor_key, k.competitor_kind, k.actor_key,
     k.display_label, k.reported_labels, t.reported_label, t.measure, t.allocation_phase,
+    ${historicalPlaceLabel} as reported_place_name,
     t.value::text as value, t.construction, t.source_level, t.finality, t.counted_population,
     t.geographic_completeness, t.includes_diaspora, t.status, t.issues
   from elections.result_tallies t
@@ -361,21 +367,19 @@ interface FigureScope {
   contestKey: string | null;
 }
 
+interface ScopedFigures {
+  tallies: ElectionTallyRecord[];
+  turnout: ElectionTurnoutRecord[];
+  reportedPlaceName?: string;
+}
+
 /** Tallies and turnout of the given scopes, grouped by scope key. */
 const figuresOf = async (
   trx: Db,
   scope: FigureScope,
   scopeKeys: readonly string[]
-): Promise<
-  Result<
-    Map<string, { tallies: ElectionTallyRecord[]; turnout: ElectionTurnoutRecord[] }>,
-    ApiError
-  >
-> => {
-  const out = new Map<
-    string,
-    { tallies: ElectionTallyRecord[]; turnout: ElectionTurnoutRecord[] }
-  >();
+): Promise<Result<Map<string, ScopedFigures>, ApiError>> => {
+  const out = new Map<string, ScopedFigures>();
   if (scopeKeys.length === 0) return ok(out);
   const keys = [...scopeKeys];
   const tallyRows = (
@@ -400,7 +404,17 @@ const figuresOf = async (
   for (const row of tallyRows) {
     const tally = toTallyRecord(row);
     if (tally.isErr()) return err(tally.error);
-    out.get(row.scope_key)?.tallies.push(tally.value);
+    const bucket = out.get(row.scope_key);
+    if (bucket === undefined) return err(databaseError('Election tally outside requested scope.'));
+    if (row.reported_place_name != null) {
+      if (
+        bucket.reportedPlaceName !== undefined &&
+        bucket.reportedPlaceName !== row.reported_place_name
+      )
+        return err(databaseError('Conflicting historical election place labels.'));
+      bucket.reportedPlaceName = row.reported_place_name;
+    }
+    bucket.tallies.push(tally.value);
   }
   for (const row of turnoutRows) out.get(row.scope_key)?.turnout.push(toTurnoutRecord(row));
   return ok(out);
@@ -643,7 +657,10 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
       if (contest === null) return ok(null);
       const figures = await figuresOf(trx, scope, [request.scopeKey]);
       if (figures.isErr()) return err(figures.error);
-      const found = figures.value.get(request.scopeKey) ?? { tallies: [], turnout: [] };
+      const found: ScopedFigures = figures.value.get(request.scopeKey) ?? {
+        tallies: [],
+        turnout: [],
+      };
       const coverageRows = (
         await sql<{
           measure: string;
@@ -685,7 +702,10 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
         eventKey: anchor.value.event_key,
         office: request.office,
         contest: contest === undefined ? null : toContestRecord(contest),
-        place,
+        place:
+          found.reportedPlaceName === undefined
+            ? place
+            : { ...place, name: found.reportedPlaceName },
         tallies: found.tallies,
         turnout: found.turnout,
         coverage,
@@ -724,16 +744,43 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
       const children = sql`
         select s.scope_key from (${scopes}) as s
         ${own === null ? sql`` : sql`where s.scope_key <> ${own}`}`;
+      // Filter the whole population before counting and paging. Current names,
+      // SIRUTA codes and the name printed on a historical return are searchable.
+      const term = request.placeSearch
+        ?.trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/\p{M}/gu, '');
+      const matches = (value: RawBuilder<unknown>) =>
+        sql`strpos(translate(lower(${value}), 'ăâîșşțţĂÂÎȘŞȚŢ', 'aaissttaaisstt'), ${term}) > 0`;
+      const filtered =
+        term === undefined
+          ? children
+          : sql`
+        select s.scope_key from (${children}) s
+        where ${matches(sql.ref('s.scope_key'))}
+          or s.scope_key in (
+            select case when ${request.scopeType}='county' then 'county:'||r.county_code else 'uat:'||r.siruta_code end
+            from core.territories r
+            where (${request.scopeType}='county' and r.county_code is not null and ${matches(sql.ref('r.county_name'))})
+               or (${request.scopeType}='uat' and r.siruta_code is not null and ${matches(sql.ref('r.name'))})
+          )
+          or s.scope_key in (
+            select t.scope_key from elections.result_tallies t
+            where t.publication_id=${scope.publicationId}::bigint and t.occurrence_key=${scope.occurrenceKey}
+              and t.office=${scope.office} and ${contestIs(sql.ref('t.contest_key'), scope.contestKey)}
+              and t.scope_type=${request.scopeType} and ${matches(historicalPlaceLabel)}
+          )`;
       const total = (
         await sql<{
           total: string;
-        }>`select count(*)::text as total from (${children}) as c`.execute(trx)
+        }>`select count(*)::text as total from (${filtered}) as c`.execute(trx)
       ).rows[0]?.total;
       const count = exactCount(total);
       if (count.isErr()) return err(count.error);
       const keys = (
         await sql<{ scope_key: string }>`
-          ${children} order by s.scope_key collate "C" ${page(request)}
+          ${filtered} order by s.scope_key collate "C" ${page(request)}
         `.execute(trx)
       ).rows.map((row) => row.scope_key);
       const figures = await figuresOf(trx, scope, keys);
@@ -745,7 +792,14 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
         const found = figures.value.get(key);
         if (place === undefined || found === undefined)
           return err(databaseError('Elections scope vanished mid-read.'));
-        items.push({ place, tallies: found.tallies, turnout: found.turnout });
+        items.push({
+          place:
+            found.reportedPlaceName === undefined
+              ? place
+              : { ...place, name: found.reportedPlaceName },
+          tallies: found.tallies,
+          turnout: found.turnout,
+        });
       }
       return ok({ items, total: count.value });
     });

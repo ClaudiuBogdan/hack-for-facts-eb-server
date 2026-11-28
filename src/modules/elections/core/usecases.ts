@@ -107,6 +107,7 @@ const toPage = <R, V>(
 const toOccurrence = (record: ElectionOccurrenceRecord): Result<ElectionOccurrence, ApiError> => {
   if (
     (record.referendumValidity != null &&
+      record.referendumValidity !== 'valid_binding' &&
       record.referendumValidity !== 'valid_consultative' &&
       record.referendumValidity !== 'quorum_not_met') ||
     !member(ELECTION_ROUNDS, record.round) ||
@@ -270,6 +271,10 @@ export const listElectionResultScopes = async (
     (member(ELECTION_PLACE_TYPES, request.scopeType)
       ? null
       : invalidInput('Invalid scopeType.', 'scopeType')) ??
+    (request.placeSearch !== undefined &&
+    (request.placeSearch.trim().length === 0 || request.placeSearch.length > 100)
+      ? invalidInput('Place search must contain 1 to 100 characters.', 'placeSearch')
+      : null) ??
     checkPage(request.page, request.pageSize);
   if (bad !== null) return err(bad);
   const records = await deps.repo.listResultScopes(request);

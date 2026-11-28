@@ -280,6 +280,17 @@ describe('participation', () => {
     });
   });
 
+  it('keeps same-period participation for historical UATs while respecting other exclusions', () => {
+    expect(scope('uat:1017', { issues: ['HISTORICAL_UAT_BOUNDARIES'] })).toMatchObject({
+      percent: '50.00',
+    });
+    expect(
+      scope('uat:1017', {
+        issues: ['HISTORICAL_UAT_BOUNDARIES', 'POSTAL_REGISTRATIONS_NOT_IN_SOURCE'],
+      })
+    ).toBeNull();
+  });
+
   it('is never derived for the diaspora, a partial, flagged or suspect figure', () => {
     expect(scope('diaspora')).toBeNull();
     expect(scope('national', { geographicCompleteness: 'partial' })).toBeNull();

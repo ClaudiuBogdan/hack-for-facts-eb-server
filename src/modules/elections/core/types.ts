@@ -90,6 +90,7 @@ export const ELECTION_ISSUE_CODES = [
   'UAT_UNMAPPED',
   'OFFICIAL_TOTAL_DIFFERS',
   'NATIONAL_REPORT_OMITS_COMPETITOR',
+  'HISTORICAL_UAT_BOUNDARIES',
   'REFERENCE_SECONDARY_SOURCE',
   'CONTAINS_ANNULLED_CONTEST',
   'PROTOCOL_HEADER_INCONSISTENT',
@@ -245,6 +246,7 @@ export interface ElectionResultScopesRequest extends ElectionPageRequest {
   readonly office: string;
   readonly contestKey: string | null;
   readonly scopeType: ElectionPlaceType;
+  readonly placeSearch?: string;
 }
 
 // ── Served views ──
@@ -268,7 +270,7 @@ export interface ElectionOccurrence {
   readonly eventKey: string;
   readonly ballotDate: string;
   readonly ballotEndDate?: string | null;
-  readonly referendumValidity?: 'valid_consultative' | 'quorum_not_met' | null;
+  readonly referendumValidity?: 'valid_binding' | 'valid_consultative' | 'quorum_not_met' | null;
   readonly round: ElectionRound;
   readonly kind: ElectionOccurrenceKind;
   readonly status: ElectionStatus;

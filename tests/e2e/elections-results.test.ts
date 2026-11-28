@@ -1119,6 +1119,18 @@ describe('elections results — real DDL, real app, external fixture', () => {
     expect(missing.status).toBe(404);
   });
 
+  it('uses the same requested place filter before counting and paging', async ({ skip }) => {
+    if (!ready(skip)) return;
+    const url = `/results?occurrenceKey=${encodeURIComponent(JUNE)}&office=county_council&scopeType=uat&contestKey=${encodeURIComponent(COUNCIL)}&pageSize=1`;
+    const page = await rest(url + '&placeSearch=albac');
+    expect(page.status, page.raw).toBe(200);
+    expect(page.body.meta?.page?.total).toBe(1);
+    expect(page.body.data).toMatchObject([{ place: { placeKey: 'uat:1026', name: 'ALBAC' } }]);
+    const empty = await rest(url + '&placeSearch=no-such-commune');
+    expect(empty.body.meta?.page?.total).toBe(0);
+    expect(empty.body.data).toEqual([]);
+  });
+
   it('never derives diaspora participation and marks national figures that include the diaspora', async ({
     skip,
   }) => {

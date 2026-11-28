@@ -173,6 +173,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
       occurrenceKey: key,
       office: z.string().min(1).max(64),
       scopeType: z.enum(ELECTION_PLACE_TYPES),
+      placeSearch: z.string().trim().min(1).max(100).optional(),
       contestKey: key.optional(),
       ...pageInput,
     },
@@ -183,6 +184,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
         occurrenceKey: text(args, 'occurrenceKey'),
         office: text(args, 'office'),
         scopeType: text(args, 'scopeType') as ElectionPlaceType,
+        ...(typeof args['placeSearch'] === 'string' ? { placeSearch: args['placeSearch'] } : {}),
         contestKey: optionalText(args, 'contestKey'),
       };
       const result = await listElectionResultScopes(deps, { ...request, page, pageSize });
