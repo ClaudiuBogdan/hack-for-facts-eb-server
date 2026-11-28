@@ -424,7 +424,7 @@ export const CA_JOINT_SUPPLIER_KEY = 'joint';
 
 /** Attached to a supplier-keyed contract breakdown. */
 export const CA_MONEY_SUPPLIER_BUCKETS_NOTE =
-  'supplier buckets: a firm’s bucket holds the contracts it won alone; key withheld holds every supplier not named (withheld under D6, or not given a public id in the money build), key joint every contract won jointly by two or more firms (not attributed to any of them)';
+  'supplier buckets: a firm’s bucket holds the contracts it won alone; key withheld holds every supplier not named (withheld under D6, or not given a public id in the money build), key joint every contract won jointly by two or more firms (not attributed to any of them); both are always returned as their own buckets after the ranked firms, outside topN';
 
 /** Folded tallies: one per served key; null is the unknown bucket. */
 interface Folded {
@@ -516,14 +516,22 @@ export const caMoneyBreakdown = (
   );
   const keyedValued = keyed.some(([, f]) => f.withValue > 0n);
   const rankedBy: 'value' | 'count' = rankBy === 'value' && keyedValued ? 'value' : 'count';
-  keyed.sort(([ka, a], [kb, b]) => {
+  // The reserved supplier groups (withheld, joint) are always their own top buckets, outside the
+  // topN quota (client, 28 Nov): a page never folds them into other or cuts them.
+  const reservedKey = (key: string): boolean =>
+    key === CA_WITHHELD_SUPPLIER_KEY || key === CA_JOINT_SUPPLIER_KEY;
+  const reserved = keyed
+    .filter(([key]) => reservedKey(key))
+    .sort(([ka], [kb]) => (ka < kb ? -1 : ka > kb ? 1 : 0));
+  const firms = keyed.filter(([key]) => !reservedKey(key));
+  firms.sort(([ka, a], [kb, b]) => {
     const va = rankedBy === 'value' ? a.sumBani : a.rows;
     const vb = rankedBy === 'value' ? b.sumBani : b.rows;
     if (va !== vb) return va > vb ? -1 : 1;
     return ka < kb ? -1 : ka > kb ? 1 : 0;
   });
-  const top = keyed.slice(0, topN);
-  const rest = keyed.slice(topN);
+  const top = [...firms.slice(0, topN), ...reserved];
+  const rest = firms.slice(topN);
   const other = rest.reduce<Folded>(
     (acc, [, f]) => ({
       rows: acc.rows + f.rows,

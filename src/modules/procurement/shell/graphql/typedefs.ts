@@ -892,7 +892,8 @@ export const procurementTypeDefs = /* GraphQL */ `
     Contract supplier buckets from the money build (dateBasis award_day): company, person_masked
     or code_only as above for a firm's own (solo) contracts; withheld (key withheld: every
     supplier not named, under D6 or without a public id in the build); joint (key joint: every
-    contract won jointly, not attributed to any firm). Null elsewhere and while D6 is off. A bucket
+    contract won jointly, not attributed to any firm). Both are always returned as their own top
+    buckets after the ranked firms, outside topN. Null elsewhere and while D6 is off. A bucket
     of any other kind carries no name.
     """
     displayKind: String

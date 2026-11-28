@@ -780,10 +780,13 @@ describe('contract breakdowns from the money build (slice b)', () => {
       ['111', '222'].includes(code)
     );
     expect(read.rankedBy).toBe('value');
+    // Firms ranked within topN; withheld and joint always their own buckets after them.
     expect(read.buckets.map((b) => [b.kind, b.key, b.recordCount, b.valueAwardedSum])).toEqual([
-      ['top', 'withheld', '10', '10101.00'],
       ['top', '222', '9', '9000.00'],
-      ['other', null, '8', '5300.00'],
+      ['top', '111', '5', '5000.00'],
+      ['top', 'joint', '3', '300.00'],
+      ['top', 'withheld', '10', '10101.00'],
+      ['other', null, '0', '0.00'],
       ['unknown', null, '1', '0.00'],
     ]);
     // Buckets and totals reconcile by construction.
@@ -791,6 +794,17 @@ describe('contract breakdowns from the money build (slice b)', () => {
     expect(read.totals.withValue).toBe('27');
     expect(read.totals.valueAwardedSum).toBe('24401.00');
     expect(read.buckets.some((b) => b.key === '333')).toBe(false);
+    // A reserved group ranked below topN is never folded into other.
+    const one = caMoneyBreakdown(rows, compiled({}), 1, 'value', (code) =>
+      ['111', '222'].includes(code)
+    );
+    expect(one.buckets.map((b) => [b.kind, b.key, b.recordCount])).toEqual([
+      ['top', '222', '9'],
+      ['top', 'joint', '3'],
+      ['top', 'withheld', '10'],
+      ['other', null, '5'],
+      ['unknown', null, '1'],
+    ]);
   });
 
   it('ranks by records when nothing in scope has a counted value', () => {
