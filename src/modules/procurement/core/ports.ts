@@ -442,6 +442,16 @@ export interface AnalysisRepo {
    * null when nothing is published. Resolve it ONCE per request and pass it to
    * both reads below, so one response never mixes builds across an activation.
    */
+  /**
+   * Optional (the money-build contract grain, PROC-KB0Z): whether a supplier scope reads nothing
+   * from the grain's source (its code is not public now, or has no public id in the build). Its
+   * answers then abstain instead of serving zeros.
+   */
+  supplierScopeWithheld?(
+    route: AnalysisRoute,
+    scope: AnalysisScope,
+    generation: ActiveGeneration
+  ): Promise<Result<boolean, ApiError>>;
   procedureCanonicalityBuild(): Promise<Result<string | null, ApiError>>;
   /**
    * Procedure canonicality as build `buildId` publishes it, read from that

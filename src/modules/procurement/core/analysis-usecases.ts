@@ -52,7 +52,13 @@ import {
   supplierScoped,
   type AnalysisScope,
 } from './analysis-scope.js';
-import { CA_MONEY_JOINT_NOTE } from './ca-money-analysis.js';
+import {
+  CA_JOINT_SUPPLIER_KEY,
+  CA_MONEY_JOINT_NOTE,
+  CA_MONEY_SUPPLIER_BUCKETS_NOTE,
+  CA_WITHHELD_SUPPLIER_KEY,
+} from './ca-money-analysis.js';
+import { CA_MONEY_DIMENSIONS } from './ca-money-scope.js';
 import { routeAnalysis, type AnalysisRoute } from './combinations.js';
 import {
   DA_NATURAL_PERSON_BUCKET,
@@ -222,7 +228,7 @@ export interface AnalysisBreakdownBucket {
    * DA supplier buckets under D6: `company` for a named supplier, `natural_person`
    * for the one withheld bucket. Absent elsewhere (and while D6 is off on legacy).
    */
-  readonly displayKind?: ServedSupplierKind | 'natural_person';
+  readonly displayKind?: ServedSupplierKind | 'natural_person' | 'withheld' | 'joint';
   /**
    * With `displayKind` (PROC-B51G): a company bucket's public registry name, only when its
    * supplier name is public; null for natural_person and for a company whose name is not public.
@@ -335,7 +341,35 @@ const LEGACY_CONTRACT_POPULATION_NOTE =
 const CA_MONEY_UNAVAILABLE = 'contract awards are unavailable: the money build could not be read';
 /** A shape the money-build contract grain does not answer yet (PROC-KB0Z slice a). */
 const CA_MONEY_SHAPE_UNSERVED =
-  'this answer is not yet served for contract awards from the money build (stats and series are)';
+  'this answer is not yet served for contract awards from the money build (stats, series and breakdowns by authority, supplier, CPV level, procedure type and buyer county are)';
+/** A supplier scope the money build reads nothing for (PROC-KB0Z): abstains, never zeros. */
+const CA_MONEY_SUPPLIER_WITHHELD =
+  'contract awards of this supplier are not in the money build’s public suppliers (withheld under D6, or not given a public id in this build): its figures are withheld, not zero';
+
+/**
+ * A supplier scope the money-build contract grain reads nothing for abstains (as totals answer
+ * withheld_d6), so no page reads "0 contract awards" for a firm whose list is populated.
+ */
+const caSupplierGate = async (
+  deps: AnalysisDeps,
+  route: AnalysisRoute,
+  scope: AnalysisScope,
+  gen: ActiveGeneration
+): Promise<Result<readonly GateDecision[], ApiError>> => {
+  if (
+    route.grain !== 'contract' ||
+    gen.capabilities.contractMoneyV3 !== true ||
+    gen.capabilities.contractMoneyV3Unavailable === true ||
+    scope.supplierCui === undefined ||
+    deps.analysisRepo.supplierScopeWithheld === undefined
+  )
+    return ok([]);
+  const withheld = await deps.analysisRepo.supplierScopeWithheld(route, scope, gen);
+  if (withheld.isErr()) return err(withheld.error);
+  return ok(
+    withheld.value ? [{ allow: false, degraded: false, caveats: [CA_MONEY_SUPPLIER_WITHHELD] }] : []
+  );
+};
 
 const grainNotes = (
   grain: AnalysisGrain,
@@ -606,7 +640,10 @@ const shapeGate = (
         caveats: [CA_MONEY_UNAVAILABLE],
         reason: 'MISSING_QUALITY_VERDICT',
       });
-    } else if (options.dimension !== undefined || options.shape !== undefined) {
+    } else if (
+      (options.dimension !== undefined && !CA_MONEY_DIMENSIONS.has(options.dimension)) ||
+      options.shape !== undefined
+    ) {
       decisions.push({
         allow: false,
         degraded: false,
@@ -822,7 +859,9 @@ const statsBlockFor = async (
   ];
   const spendGates = spend !== null ? [spend] : [];
   const moneyAllowed = spend?.allow ?? false;
-  const blockGate = shapeGate(gen, cov, grain, scope, {});
+  const withheldR = await caSupplierGate(deps, route, scope, gen);
+  if (withheldR.isErr()) return err(withheldR.error);
+  const blockGate = composeGates([shapeGate(gen, cov, grain, scope, {}), ...withheldR.value]);
 
   // An abstaining time/geo class blocks the whole block for this grain — no read
   // happens and nothing is fabricated (envelope reads are null, not zero).
@@ -1070,11 +1109,14 @@ export const analysisSeries = async (
       continue;
     }
 
+    const withheldSeries = await caSupplierGate(deps, route, scope, gen);
+    if (withheldSeries.isErr()) return err(withheldSeries.error);
     const gated = composeGates([
       shapeGate(gen, cov, grain, scope, {
         isSeries: true,
         ...(policy.law === 'distinct' && { shape: 'distinct' as const }),
       }),
+      ...withheldSeries.value,
       ...(policy.gateClass === 'spend' ? [spend] : []),
     ]);
     if (!gated.allow) {
@@ -1216,7 +1258,12 @@ const breakdownBlockFor = async (
   // The ranking money is the grain's ANCHOR basis (ceiling on frameworks);
   // the counts-only modification grain has NO money gate (spend = null).
   const spend = anchorMoneyGate(gen, cov, grain);
-  const blockGate = shapeGate(gen, cov, grain, scope, { dimension });
+  const withheldR = await caSupplierGate(deps, route, scope, gen);
+  if (withheldR.isErr()) return err(withheldR.error);
+  const blockGate = composeGates([
+    shapeGate(gen, cov, grain, scope, { dimension }),
+    ...withheldR.value,
+  ]);
   const spendGates = spend !== null ? [spend] : [];
   const moneyAllowed = spend?.allow ?? false;
 
@@ -1341,6 +1388,65 @@ const breakdownBlockFor = async (
       )
     );
   }
+  // Contract supplier buckets from the money build (PROC-KB0Z slice b): the source folded every
+  // code today's D6 does not list into key withheld before ranking; the names come from the DA
+  // names gate (supplier_name_public) of the DA publication this request reads, for this answer
+  // only. A ranked code the names view may not show abstains the block, naming no code.
+  const caSupplierBuckets =
+    route.grain === 'contract' &&
+    gen.capabilities.contractMoneyV3 === true &&
+    dimension === 'supplier';
+  let caNames: ReadonlyMap<string, SupplierNaming> = new Map();
+  if (caSupplierBuckets) {
+    const codes = buckets.flatMap((b) =>
+      b.kind === 'top' &&
+      b.key !== null &&
+      b.key !== CA_WITHHELD_SUPPLIER_KEY &&
+      b.key !== CA_JOINT_SUPPLIER_KEY
+        ? [b.key]
+        : []
+    );
+    if (codes.some((code) => isWithheldOrganizationIdentifier(code))) {
+      return err(
+        databaseError(
+          'Contract-award supplier breakdown refused: the money build ranks a supplier code that is not an organization identifier.'
+        )
+      );
+    }
+    const daSource = requestGen.grainSources?.direct_acquisition?.generation;
+    if (
+      codes.length > 0 &&
+      deps.daSupplierNames !== undefined &&
+      daSource !== undefined &&
+      daSource.capabilities.directAcquisitionV3Unavailable !== true
+    ) {
+      const read = await deps.daSupplierNames.namesOf(daSource.buildId, codes);
+      if (read.isErr()) return err(read.error);
+      caNames = read.value;
+    }
+    if (codes.some((code) => caNames.get(code)?.kind === 'hidden')) {
+      const hiddenGate = composeGates([
+        { allow: false, degraded: false, caveats: [CA_MONEY_NAME_HIDDEN] },
+      ]);
+      return ok({
+        grain,
+        dimension,
+        rankedBy,
+        buckets: [],
+        valueWithheldAssociationSum: null,
+        meta: envelopeOn(
+          gen,
+          policy,
+          hiddenGate,
+          gen.buildId,
+          null,
+          canonicalScope,
+          moneyAllowed,
+          scopeNotes(grain, scope, gen)
+        ),
+      });
+    }
+  }
   const outBuckets: AnalysisBreakdownBucket[] = buckets.map((b) => {
     const basisValue = rankedBy === 'value' ? d(b.valueAwardedSum) : d(b.recordCount);
     // Null-law (review F7): a bucket with NO valued rows emits null money —
@@ -1363,6 +1469,10 @@ const breakdownBlockFor = async (
         b.kind === 'top' && {
           ...bucketNaming(b.key, names),
         }),
+      ...(caSupplierBuckets &&
+        b.kind === 'top' && {
+          ...caBucketNaming(b.key, caNames),
+        }),
     };
   });
 
@@ -1376,8 +1486,15 @@ const breakdownBlockFor = async (
   // request or supplier-keyed dimension — mirrors the repo's election).
   const supplierMoneyRead =
     grain === 'contract' && (supplierScoped(scope) || SUPPLIER_KEYED_DIMS.has(dimension));
-  const withheldD =
-    moneyAllowed && supplierMoneyRead
+  // The money build: a supplier scope's joint-win money is served as totals quote it; a supplier
+  // breakdown shows joint wins as their own bucket (key joint), so nothing else is withheld.
+  const caMoneyBlock = grain === 'contract' && gen.capabilities.contractMoneyV3 === true;
+  const withheldD = caMoneyBlock
+    ? {
+        ron: moneyAllowed && supplierScoped(scope) ? totals.valueWithheldAssociationSum : null,
+        caveats: dimension === 'supplier' ? [CA_MONEY_SUPPLIER_BUCKETS_NOTE] : [],
+      }
+    : moneyAllowed && supplierMoneyRead
       ? withheldDisclosure(scope, totals.valueWithheldAssociationSum, totals.valueAwardedSum)
       : { ron: null, caveats: [] as readonly string[] };
   return ok({
@@ -1413,6 +1530,27 @@ const bucketNaming = (
   if (naming === undefined) return { displayKind: 'company', displayName: null };
   // Refused before the buckets are built; never served with its code.
   if (naming.kind === 'hidden') return { displayKind: 'natural_person', displayName: null };
+  return { displayKind: naming.kind, displayName: servedSupplierName(naming) };
+};
+
+/** A ranked contract supplier the names view may not show (fail closed, naming no code). */
+const CA_MONEY_NAME_HIDDEN =
+  'this supplier breakdown is withheld: a ranked supplier’s code may not be shown yet (its naming is not published)';
+
+/**
+ * A contract supplier bucket's kind and name from the money build: the withheld and joint
+ * buckets carry no name; a public code takes its naming, or is a `company` with no name where
+ * no naming was read.
+ */
+const caBucketNaming = (
+  key: string | null,
+  names: ReadonlyMap<string, SupplierNaming>
+): { displayKind: ServedSupplierKind | 'withheld' | 'joint'; displayName: string | null } => {
+  if (key === CA_WITHHELD_SUPPLIER_KEY) return { displayKind: 'withheld', displayName: null };
+  if (key === CA_JOINT_SUPPLIER_KEY) return { displayKind: 'joint', displayName: null };
+  const naming = key === null ? undefined : names.get(key);
+  if (naming === undefined || naming.kind === 'hidden')
+    return { displayKind: 'company', displayName: null };
   return { displayKind: naming.kind, displayName: servedSupplierName(naming) };
 };
 

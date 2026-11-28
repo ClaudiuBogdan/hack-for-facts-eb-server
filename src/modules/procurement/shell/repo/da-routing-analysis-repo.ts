@@ -3,7 +3,8 @@
  * - direct_acquisition (PROCUREMENT_DA_V3_ENABLED): procurement_v3 on Postgres today, a
  *   ClickHouse projection of procurement_v3 later — both behind `DaV3AnalysisSource`;
  * - contract (PROCUREMENT_CA_ANALYSIS_ENABLED, PROC-KB0Z): the ClickHouse money build,
- *   behind `CaMoneyAnalysisSource` (stats and series; other shapes abstain in the usecases).
+ *   behind `CaMoneyAnalysisSource` (stats, series and the served breakdowns; other shapes
+ *   abstain in the usecases).
  * Every other grain, and procedure canonicality, stays on the base repo (ClickHouse).
  *
  * The request generation is the base generation with `capabilities.directAcquisitionV3` /
@@ -156,9 +157,13 @@ export const makeDaRoutingAnalysisRepo = (
     breakdownFor: (route, scope, gen, dimension, topN, rankBy) =>
       isDa(route.grain) && da !== undefined
         ? da.breakdownFor(route, scope, gen, dimension, topN, rankBy)
-        : isCa(route.grain)
-          ? notServed()
+        : isCa(route.grain) && ca !== undefined
+          ? ca.breakdownFor(route, scope, gen, dimension, topN, rankBy)
           : base.breakdownFor(route, scope, gen, dimension, topN, rankBy),
+    ...(ca !== undefined && {
+      supplierScopeWithheld: (route, scope, gen) =>
+        isCa(route.grain) ? ca.supplierWithheld(scope, gen) : Promise.resolve(ok(false)),
+    }),
     concentrationFor: (route, scope, gen, basis) =>
       isDa(route.grain) && da !== undefined
         ? da.concentrationFor(route, scope, gen, basis)

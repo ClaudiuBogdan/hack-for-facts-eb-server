@@ -1,5 +1,5 @@
 /**
- * The analysis API's contract grain answered from the money build (PROC-KB0Z, slice a;
+ * The analysis API's contract grain answered from the money build (PROC-KB0Z, slices a and b;
  * root, 28 Nov): the same facts, floor, D6 and joint-win rule as procurementTotals, so a
  * figure here equals the totals answer for the same keys by construction.
  *
@@ -47,7 +47,7 @@ export const CA_MONEY_JOINT_NOTE =
   'a firm’s own figures leave jointly won contracts out of withValueCount and lei figures (their money is valueWithheldAssociationSum) until the split rule is decided; recordCount includes them';
 
 /** One contract-award record kind as the money build holds it. */
-interface RecordShape {
+export interface RecordShape {
   readonly contractKind: ContractKind;
   readonly valueKind: ValueKind;
 }
@@ -105,6 +105,8 @@ export interface CaMoneyQuery {
   /** The fact shapes (contract kind × value kind) the scope counts. */
   readonly shapes: readonly RecordShape[];
   readonly bounded: boolean;
+  /** The portal's procedure type label (money build 2's `procedure_type`); null when unscoped. */
+  readonly procedureType: string | null;
 }
 
 export const compileCaMoneyScope = (scope: AnalysisScope): Result<CaMoneyQuery, ApiError> => {
@@ -122,7 +124,7 @@ export const compileCaMoneyScope = (scope: AnalysisScope): Result<CaMoneyQuery, 
       buyerCode: scope.authorityCui ?? null,
       supplierCode: scope.supplierCui ?? null,
       cpvPrefix: cpvPrefixOf(scope),
-      countyCode: null,
+      countyCode: scope.buyerCounty ?? null,
       siruta: null,
       vatBases: null,
       q: null,
@@ -130,6 +132,7 @@ export const compileCaMoneyScope = (scope: AnalysisScope): Result<CaMoneyQuery, 
     valueKinds: [...new Set(shapes.map((shape) => shape.valueKind))],
     shapes,
     bounded: window !== undefined,
+    procedureType: scope.procedureType ?? null,
   });
 };
 
@@ -314,14 +317,21 @@ export interface CaMoneyPort {
   activeBuild(): Promise<Result<string | null, ApiError>>;
   caFloor(build: string): Promise<Result<string | null, ApiError>>;
   supplierRef(build: string, supplierCode: string): Promise<Result<string | null, ApiError>>;
-  /** The totals' grouped read, also grouped by contract kind and award month. */
+  /** The totals' grouped read (the scope's filters), also grouped by contract kind and month. */
   contractRows(
     build: string,
-    filters: AggregateFilters,
+    query: CaMoneyQuery,
     supplierRef: string | null,
-    valueKinds: readonly ValueKind[],
     caFloor: string
   ): Promise<Result<readonly CaMoneyRow[], ApiError>>;
+  /** One row per bucket key of a served dimension, tallied by the totals rule (`CaMoneyKeyRow`). */
+  contractBreakdown(
+    build: string,
+    query: CaMoneyQuery,
+    supplierRef: string | null,
+    caFloor: string,
+    dimension: string
+  ): Promise<Result<readonly CaMoneyKeyRow[], ApiError>>;
   contractCoverage(build: string, caFloor: string): Promise<Result<CaMoneyCoverage, ApiError>>;
 }
 
@@ -371,3 +381,181 @@ export const caMoneyBuildId = (build: string, floor: string): string =>
 
 /** A build id the analysis pin accepts (at most 19 digits): money builds up to 11 digits. */
 export const caMoneyBuildIdFits = (build: string): boolean => /^[1-9][0-9]{0,10}$/u.test(build);
+
+// ── breakdowns (slice b) ─────────────────────────────────────────────────────
+
+/**
+ * How a supplier fact is keyed: by its one public supplier (`public`, with the code), under the
+ * withheld ref (`withheld`: D6, or a company the build gives no id), as a joint win
+ * (`joint`: two or more firms, not attributed), or with no supplier (`none`). Other dimensions
+ * are `value` (a key) or `none` (no key).
+ */
+export type CaMoneyKeyClass = 'value' | 'public' | 'withheld' | 'joint' | 'none';
+
+/**
+ * One bucket key's tally, by the totals rule (`exclusionOf` with status awarded), over the
+ * scope's facts: the shell computes these in one statement per key.
+ */
+export interface CaMoneyKeyRow {
+  readonly key: string | null;
+  readonly keyClass: CaMoneyKeyClass;
+  /** Facts counted by recordCount (in a window: the dated ones). */
+  readonly rows: bigint;
+  /** Of those, the facts totals count (withValueCount). */
+  readonly withValue: bigint;
+  /** Σ bani of the counted facts. */
+  readonly sumBani: bigint;
+  /** Undated facts, and the bani of those that would count were they dated. */
+  readonly undated: bigint;
+  readonly undatedWithValue: bigint;
+  readonly undatedBani: bigint;
+  /** A supplier scope's joint wins that would otherwise count: their bani. */
+  readonly jointBani: bigint;
+  readonly jointWithValue: bigint;
+  /** `YYYY-MM` of the earliest and latest dated fact; null when none. */
+  readonly minMonth: string | null;
+  readonly maxMonth: string | null;
+}
+
+/** The bucket key of every fact under the withheld ref or a code not public now. */
+export const CA_WITHHELD_SUPPLIER_KEY = 'withheld';
+/** The bucket key of every joint win (two or more firms, not attributed to any). */
+export const CA_JOINT_SUPPLIER_KEY = 'joint';
+
+/** Attached to a supplier-keyed contract breakdown. */
+export const CA_MONEY_SUPPLIER_BUCKETS_NOTE =
+  'supplier buckets: a firm’s bucket holds the contracts it won alone; key withheld holds every supplier not named (withheld under D6, or not given a public id in the money build), key joint every contract won jointly by two or more firms (not attributed to any of them)';
+
+/** Folded tallies: one per served key; null is the unknown bucket. */
+interface Folded {
+  rows: bigint;
+  withValue: bigint;
+  sumBani: bigint;
+}
+
+/**
+ * The breakdown of a scope from its key rows. Supplier keys are folded first: a public code
+ * that `isPublic` (today's D6 set) no longer lists, or that is not an organization identifier,
+ * joins the withheld bucket before ranking, so no ranking ever rests on a code it may not show.
+ * Buckets are ranked by the counted money (or by records when the scope has none, or when asked),
+ * ties by key; the rest is `other`, the keyless facts `unknown`. Totals are the sums of the same
+ * rows, so buckets and totals reconcile by construction.
+ */
+export const caMoneyBreakdown = (
+  rows: readonly CaMoneyKeyRow[],
+  query: CaMoneyQuery,
+  topN: number,
+  rankBy: 'value' | 'count',
+  isPublic: ((code: string) => boolean) | null
+): {
+  readonly buckets: readonly {
+    readonly kind: 'top' | 'other' | 'unknown';
+    readonly key: string | null;
+    readonly recordCount: string;
+    readonly withValue: string;
+    readonly valueAwardedSum: string | null;
+  }[];
+  readonly totals: AnalysisStatsRead;
+  readonly rankedBy: 'value' | 'count';
+} => {
+  const keyOf = (row: CaMoneyKeyRow): string | null => {
+    switch (row.keyClass) {
+      case 'value':
+        return row.key;
+      case 'public':
+        return row.key !== null &&
+          row.key.length <= 10 &&
+          /^[0-9]+$/u.test(row.key) &&
+          (isPublic === null || isPublic(row.key))
+          ? row.key
+          : CA_WITHHELD_SUPPLIER_KEY;
+      case 'withheld':
+        return CA_WITHHELD_SUPPLIER_KEY;
+      case 'joint':
+        return CA_JOINT_SUPPLIER_KEY;
+      case 'none':
+        return null;
+    }
+  };
+  const folded = new Map<string | null, Folded>();
+  let rowsT = 0n;
+  let withValueT = 0n;
+  let sumT = 0n;
+  let undatedT = 0n;
+  let undatedWv = 0n;
+  let undatedBani = 0n;
+  let jointBani = 0n;
+  let jointWv = 0n;
+  let min: string | null = null;
+  let max: string | null = null;
+  for (const row of rows) {
+    const key = keyOf(row);
+    const f = folded.get(key) ?? { rows: 0n, withValue: 0n, sumBani: 0n };
+    f.rows += row.rows;
+    f.withValue += row.withValue;
+    f.sumBani += row.sumBani;
+    folded.set(key, f);
+    rowsT += row.rows;
+    withValueT += row.withValue;
+    sumT += row.sumBani;
+    undatedT += row.undated;
+    undatedWv += row.undatedWithValue;
+    undatedBani += row.undatedBani;
+    jointBani += row.jointBani;
+    jointWv += row.jointWithValue;
+    if (row.minMonth !== null && (min === null || row.minMonth < min)) min = row.minMonth;
+    if (row.maxMonth !== null && (max === null || row.maxMonth > max)) max = row.maxMonth;
+  }
+  const rankedBy: 'value' | 'count' = rankBy === 'value' && withValueT > 0n ? 'value' : 'count';
+  const keyed = [...folded.entries()].filter(
+    (entry): entry is [string, Folded] => entry[0] !== null
+  );
+  keyed.sort(([ka, a], [kb, b]) => {
+    const va = rankedBy === 'value' ? a.sumBani : a.rows;
+    const vb = rankedBy === 'value' ? b.sumBani : b.rows;
+    if (va !== vb) return va > vb ? -1 : 1;
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+  const top = keyed.slice(0, topN);
+  const rest = keyed.slice(topN);
+  const other = rest.reduce<Folded>(
+    (acc, [, f]) => ({
+      rows: acc.rows + f.rows,
+      withValue: acc.withValue + f.withValue,
+      sumBani: acc.sumBani + f.sumBani,
+    }),
+    { rows: 0n, withValue: 0n, sumBani: 0n }
+  );
+  const unknown = folded.get(null) ?? { rows: 0n, withValue: 0n, sumBani: 0n };
+  const bucket = (kind: 'top' | 'other' | 'unknown', key: string | null, f: Folded) => ({
+    kind,
+    key,
+    recordCount: f.rows.toString(),
+    withValue: f.withValue.toString(),
+    valueAwardedSum: baniToLei(f.sumBani),
+  });
+  const supplierScoped = query.filters.supplierCode !== null;
+  return {
+    buckets: [
+      ...top.map(([key, f]) => bucket('top', key, f)),
+      bucket('other', null, other),
+      bucket('unknown', null, unknown),
+    ],
+    totals: {
+      rows: rowsT.toString(),
+      withValue: withValueT.toString(),
+      withEstimated: '0',
+      valueAwardedSum: withValueT > 0n ? baniToLei(sumT) : null,
+      valueEstimatedSum: null,
+      valueCeilingSum: null,
+      valueModAdjustedSum: null,
+      valueAwardedMatchedSum: null,
+      minMonth: min,
+      maxMonth: max,
+      undatedCount: undatedT.toString(),
+      undatedValueRon: undatedWv > 0n ? baniToLei(undatedBani) : null,
+      valueWithheldAssociationSum: supplierScoped && jointWv > 0n ? baniToLei(jointBani) : null,
+    },
+    rankedBy,
+  };
+};

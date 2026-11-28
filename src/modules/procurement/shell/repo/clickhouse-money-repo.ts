@@ -33,7 +33,14 @@ import {
 import { DA_RELEASE_SCHEMA } from './da-v3-sql.js';
 
 import type { ClickhouseReader } from './clickhouse-reader.js';
-import type { CaMoneyCoverage, CaMoneyPort, CaMoneyRow } from '../../core/ca-money-analysis.js';
+import type {
+  CaMoneyCoverage,
+  CaMoneyKeyClass,
+  CaMoneyKeyRow,
+  CaMoneyPort,
+  CaMoneyQuery,
+  CaMoneyRow,
+} from '../../core/ca-money-analysis.js';
 import type {
   ContractKind,
   AggregateFilters,
@@ -106,6 +113,26 @@ const ContractRowSchema = Type.Object(
     ...AggregateRowSchema.properties,
     contract_kind: Type.Union([Type.String(), Type.Null()]),
     month: Type.Union([Type.String({ pattern: '^[0-9]{4}-[0-9]{2}$' }), Type.Null()]),
+  },
+  { additionalProperties: false }
+);
+
+const NullableMonth = Type.Union([Type.String({ pattern: '^[0-9]{4}-[0-9]{2}$' }), Type.Null()]);
+
+const KeyRowSchema = Type.Object(
+  {
+    bucket_key: Type.Union([Type.String(), Type.Null()]),
+    key_class: Type.String(),
+    n: CountString,
+    wv: CountString,
+    sb: IntegerString,
+    un: CountString,
+    uwv: CountString,
+    usb: IntegerString,
+    jwv: CountString,
+    jsb: IntegerString,
+    min_month: NullableMonth,
+    max_month: NullableMonth,
   },
   { additionalProperties: false }
 );
@@ -230,6 +257,61 @@ const toAggregate = (row: Static<typeof AggregateRowSchema>): FactAggregate => {
   };
 };
 
+/** The contract grain's WHERE: the totals' own, plus the procedure type it may scope. */
+const contractWhere = (query: CaMoneyQuery, supplierRef: string | null, caFloor: string): string =>
+  [
+    moneyWhere(query.filters, supplierRef, query.valueKinds, caFloor),
+    ...(query.procedureType === null ? [] : [`procedure_type = ${lit(query.procedureType)}`]),
+  ].join(' AND ');
+
+/** Exactly the scope's record shapes (contract kind × value kind), never a cross pair. */
+const shapeWhere = (query: CaMoneyQuery): string =>
+  query.shapes.length === 0
+    ? '0'
+    : `(${query.shapes
+        .map((s) => `(contract_kind = ${lit(s.contractKind)} AND value_kind = ${lit(s.valueKind)})`)
+        .join(' OR ')})`;
+
+/** A canonical 8-digit CPV level key from the code's first `digits` digits; null when coarser. */
+const cpvLevelKey = (digits: number): string =>
+  `if(match(ifNull(cpv_code, ''), '^[0-9]{8}') AND substring(cpv_code, ${String(digits)}, 1) != '0', concat(substring(cpv_code, 1, ${String(
+    digits
+  )}), '${'0'.repeat(8 - digits)}'), NULL)`;
+
+const VALUE_CLASS = (key: string): string => `if(${key} IS NULL, 'none', 'value')`;
+
+/** The bucket key and its class per served dimension (keys as the legacy analysis emitted them). */
+const BREAKDOWN_KEYS: Readonly<Record<string, { readonly key: string; readonly cls: string }>> = {
+  // An identifier that is not an organization's (over 10 digits) keys no bucket.
+  authority: {
+    key: 'if(buyer_code IS NOT NULL AND length(buyer_code) <= 10, buyer_code, NULL)',
+    cls: "if(buyer_code IS NOT NULL AND length(buyer_code) <= 10, 'value', 'none')",
+  },
+  supplier: {
+    key: `if(m.supplier_ref IS NOT NULL AND toString(m.supplier_ref) != '0' AND s.supplier_cui != '', s.supplier_cui, NULL)`,
+    cls: `multiIf(m.supplier_ref IS NULL AND m.supplier_count >= 2, 'joint', m.supplier_ref IS NULL, 'none', toString(m.supplier_ref) = '0' OR s.supplier_cui = '', 'withheld', 'public')`,
+  },
+  cpvDivision: {
+    key: "if(match(ifNull(cpv_code, ''), '^[0-9]{2}'), substring(cpv_code, 1, 2), NULL)",
+    cls: VALUE_CLASS(
+      "if(match(ifNull(cpv_code, ''), '^[0-9]{2}'), substring(cpv_code, 1, 2), NULL)"
+    ),
+  },
+  cpvGroup: { key: cpvLevelKey(3), cls: VALUE_CLASS(cpvLevelKey(3)) },
+  cpvClass: { key: cpvLevelKey(4), cls: VALUE_CLASS(cpvLevelKey(4)) },
+  cpvCategory: { key: cpvLevelKey(5), cls: VALUE_CLASS(cpvLevelKey(5)) },
+  cpvCode: {
+    key: "if(match(ifNull(cpv_code, ''), '^[0-9]{8}'), substring(cpv_code, 1, 8), NULL)",
+    cls: VALUE_CLASS(
+      "if(match(ifNull(cpv_code, ''), '^[0-9]{8}'), substring(cpv_code, 1, 8), NULL)"
+    ),
+  },
+  procedureType: { key: 'procedure_type', cls: VALUE_CLASS('procedure_type') },
+  buyerCounty: { key: 'buyer_county_code', cls: VALUE_CLASS('buyer_county_code') },
+};
+
+const KEY_CLASSES: readonly string[] = ['value', 'public', 'withheld', 'joint', 'none'];
+
 export const makeClickhouseMoneyRepo = (deps: {
   readonly db: Kysely<ProdDatabase>;
   readonly reader: ClickhouseReader;
@@ -338,7 +420,7 @@ export const makeClickhouseMoneyRepo = (deps: {
       return rows.map((value) => value.map(toAggregate));
     },
 
-    contractRows: async (build, filters, supplierRef, valueKinds, caFloor) => {
+    contractRows: async (build, query, supplierRef, caFloor) => {
       // The totals' read itself, grouped also by contract kind and award month.
       const rows = notServed(
         await deps.reader.query(
@@ -346,7 +428,7 @@ export const makeClickhouseMoneyRepo = (deps: {
            contract_kind,
            if(award_day IS NULL, NULL, formatDateTime(award_day, '%Y-%m')) AS month
          FROM ${tableOf('money_facts', build)}
-         WHERE ${moneyWhere(filters, supplierRef, valueKinds, caFloor)}
+         WHERE ${contractWhere(query, supplierRef, caFloor)}
          GROUP BY ${AGGREGATE_KEYS}, contract_kind, month`,
           ContractRowSchema
         )
@@ -362,6 +444,68 @@ export const makeClickhouseMoneyRepo = (deps: {
           ...toAggregate(row),
           contractKind: row.contract_kind as ContractKind | null,
           month: row.month,
+        });
+      }
+      return ok(out);
+    },
+
+    contractBreakdown: async (build, query, supplierRef, caFloor, dimension) => {
+      const key = BREAKDOWN_KEYS[dimension];
+      if (key === undefined) {
+        return err(databaseError(`contract breakdown by ${dimension} is not served`));
+      }
+      const f = query.filters;
+      // The totals rule (exclusionOf, status awarded) as one predicate per role.
+      const counted = `status = 'awarded' AND additive AND amount_bani IS NOT NULL`;
+      const inScope = query.bounded ? 'award_day IS NOT NULL' : '1';
+      const solo = f.supplierCode === null ? '1' : `NOT has(flags, 'joint_win')`;
+      const joint = f.supplierCode === null ? '0' : `has(flags, 'joint_win')`;
+      const bani = 'toInt128(ifNull(amount_bani, 0))';
+      const join =
+        dimension === 'supplier'
+          ? `LEFT ANY JOIN (SELECT toString(supplier_ref) AS sref, supplier_cui FROM ${tableOf(
+              'money_suppliers',
+              build
+            )}) s ON s.sref = toString(m.supplier_ref)`
+          : '';
+      const rows = notServed(
+        await deps.reader.query(
+          `SELECT ${key.key} AS bucket_key, ${key.cls} AS key_class,
+           toString(countIf(${inScope})) AS n,
+           toString(countIf(${inScope} AND ${counted} AND ${solo})) AS wv,
+           toString(sumIf(${bani}, ${inScope} AND ${counted} AND ${solo})) AS sb,
+           toString(countIf(award_day IS NULL)) AS un,
+           toString(countIf(award_day IS NULL AND ${counted} AND ${solo})) AS uwv,
+           toString(sumIf(${bani}, award_day IS NULL AND ${counted} AND ${solo})) AS usb,
+           toString(countIf(${inScope} AND ${counted} AND ${joint})) AS jwv,
+           toString(sumIf(${bani}, ${inScope} AND ${counted} AND ${joint})) AS jsb,
+           if(countIf(award_day IS NOT NULL) = 0, NULL, formatDateTime(minIf(award_day, award_day IS NOT NULL), '%Y-%m')) AS min_month,
+           if(countIf(award_day IS NOT NULL) = 0, NULL, formatDateTime(maxIf(award_day, award_day IS NOT NULL), '%Y-%m')) AS max_month
+         FROM ${tableOf('money_facts', build)} AS m ${join}
+         WHERE ${contractWhere(query, supplierRef, caFloor)} AND ${shapeWhere(query)}
+         GROUP BY bucket_key, key_class`,
+          KeyRowSchema
+        )
+      );
+      if (rows.isErr()) return err(rows.error);
+      const out: CaMoneyKeyRow[] = [];
+      for (const row of rows.value) {
+        if (!KEY_CLASSES.includes(row.key_class)) {
+          return err(databaseError('the contract breakdown returned an unknown key class'));
+        }
+        out.push({
+          key: row.bucket_key,
+          keyClass: row.key_class as CaMoneyKeyClass,
+          rows: BigInt(row.n),
+          withValue: BigInt(row.wv),
+          sumBani: BigInt(row.sb),
+          undated: BigInt(row.un),
+          undatedWithValue: BigInt(row.uwv),
+          undatedBani: BigInt(row.usb),
+          jointWithValue: BigInt(row.jwv),
+          jointBani: BigInt(row.jsb),
+          minMonth: row.min_month,
+          maxMonth: row.max_month,
         });
       }
       return ok(out);
