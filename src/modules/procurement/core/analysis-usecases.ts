@@ -1548,6 +1548,48 @@ const caBucketNaming = (
   return { displayKind: naming.kind, displayName: servedSupplierName(naming) };
 };
 
+/**
+ * The FINAL D6 check of an assembled breakdown or facets answer that shows money-build contract
+ * supplier codes (PROC-KB0Z): a later block's read may outlast the supplier block's own check, so
+ * the whole answer is re-checked against a fresh publication — every such block's key must still
+ * be current and every code it shows still public — or it is refused as retryable.
+ */
+const finalSupplierCheck = async (
+  deps: AnalysisDeps,
+  blocks: readonly AnalysisBreakdownBlock[]
+): Promise<Result<null, ApiError>> => {
+  const shown = blocks.filter(
+    (block) =>
+      block.grain === 'contract' &&
+      block.dimension === 'supplier' &&
+      block.meta.dateBasis.startsWith('award_day') &&
+      block.buckets.length > 0
+  );
+  if (shown.length === 0 || deps.supplierDisclosure?.enforced !== true) return ok(null);
+  const fresh = await deps.supplierDisclosure.publicSupplierCodes({ fresh: true });
+  if (fresh.isErr()) return err(fresh.error);
+  const key = disclosureKeyOf(fresh.value);
+  const stale = shown.some(
+    (block) =>
+      block.meta.disclosureKey !== key ||
+      block.buckets.some(
+        (b) =>
+          b.kind === 'top' &&
+          b.key !== null &&
+          b.key !== CA_WITHHELD_SUPPLIER_KEY &&
+          b.key !== CA_JOINT_SUPPLIER_KEY &&
+          !fresh.value.has(b.key)
+      )
+  );
+  return stale
+    ? err(
+        serviceUnavailable(
+          'the supplier privacy list was republished during this request; repeat the request'
+        )
+      )
+    : ok(null);
+};
+
 export const analysisBreakdown = async (
   deps: AnalysisDeps,
   input: {
@@ -1590,6 +1632,8 @@ export const analysisBreakdown = async (
     if (blockR.isErr()) return err(blockR.error);
     blocks.push(blockR.value);
   }
+  const finalR = await finalSupplierCheck(deps, blocks);
+  if (finalR.isErr()) return err(finalR.error);
   return ok(blocks);
 };
 
@@ -1969,6 +2013,8 @@ export const analysisFacets = async (
       blocks.push(blockR.value);
     }
   }
+  const finalR = await finalSupplierCheck(deps, blocks);
+  if (finalR.isErr()) return err(finalR.error);
   return ok({ blocks });
 };
 

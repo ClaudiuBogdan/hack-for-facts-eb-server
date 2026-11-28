@@ -394,6 +394,19 @@ export interface DaSupplierNamesPort {
 }
 
 /**
+ * The names view's clearance of supplier codes for the money-build contract grain (PROC-KB0Z):
+ * the naming of each code from `supplier_names_public` only (`code_shown` decides), read in the DA
+ * publication `buildId` with supplier_disclosure readable; null when the view is not readable
+ * (never a registry fallback). Retryable ServiceUnavailable when the publication moved.
+ */
+export interface CaSupplierNamesPort {
+  clearedNamesOf(
+    buildId: string,
+    codes: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, SupplierNaming> | null, ApiError>>;
+}
+
+/**
  * The analysis rollup reader. Every statement pins `build_id` to the generation
  * resolved by `activeGeneration()` — a mid-request cutover can never mix builds.
  */

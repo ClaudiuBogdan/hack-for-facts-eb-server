@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
   analysisBreakdown,
   analysisConcentration,
+  analysisFacets,
   analysisRecords,
   analysisSeries,
   analysisStats,
@@ -745,16 +746,19 @@ describe('contract breakdowns from the money build (slice b)', () => {
   const withDa = (
     port: CaMoneyPort,
     names: ReadonlyMap<string, { kind: string; name: string | null }>,
-    options: { withNames?: boolean; d6?: SupplierDisclosurePort } = {}
+    options: { withNames?: boolean; viewless?: boolean; d6?: SupplierDisclosurePort } = {}
   ) => {
     const asked: { build: string; codes: readonly string[] }[] = [];
     const notIn = () => Promise.resolve(err(serviceUnavailable('not in this test')));
     const d6 = options.d6 ?? d6Port();
+    const lookup = (build: string, codes: readonly string[]) => {
+      asked.push({ build, codes });
+      return Promise.resolve(ok(names as never));
+    };
     const namesPort = {
-      namesOf: (build: string, codes: readonly string[]) => {
-        asked.push({ build, codes });
-        return Promise.resolve(ok(names as never));
-      },
+      namesOf: lookup,
+      clearedNamesOf: (build: string, codes: readonly string[]) =>
+        options.viewless === true ? Promise.resolve(ok(null)) : lookup(build, codes),
     };
     return {
       asked,
@@ -772,6 +776,7 @@ describe('contract breakdowns from the money build (slice b)', () => {
             concentrationFor: notIn,
             recordsFor: notIn,
             namesOf: notIn,
+            clearedNamesOf: notIn,
           },
           undefined,
           makeCaMoneyAnalysisSource(
@@ -858,6 +863,16 @@ describe('contract breakdowns from the money build (slice b)', () => {
     expect(block?.meta.answerability).toBe('abstained');
     expect(block?.buckets).toEqual([]);
     expect(fake.reads).toEqual([]);
+    // The names view not readable (no registry fallback for contract rankings): abstains too.
+    const viewless = withDa(fakePort().port, new Map(), { viewless: true });
+    const noView = (
+      await analysisBreakdown(viewless.deps, {
+        scope: { grain: 'contract' },
+        dimension: 'supplier',
+      })
+    )._unsafeUnwrap()[0];
+    expect(noView?.meta.answerability).toBe('abstained');
+    expect(noView?.buckets).toEqual([]);
     // A breakdown that shows no supplier code is unaffected.
     const cpv = (
       await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'cpvDivision' })
@@ -879,6 +894,25 @@ describe('contract breakdowns from the money build (slice b)', () => {
     const result = await analysisBreakdown(d, {
       scope: { grain: 'contract' },
       dimension: 'supplier',
+    });
+    expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+  });
+
+  it('re-checks D6 after a facets answer is assembled, whatever block read last', async () => {
+    const fake = fakePort({
+      keyRows: keys([
+        { key: PUBLIC, keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
+      ]),
+    });
+    // generation, the supplier read, its own fresh check, the authority read: all current; the
+    // final check after assembly sees a newer publication.
+    const later = d6Port([AS_OF, AS_OF, AS_OF, AS_OF, '2026-11-28T11:00:00.000000Z']);
+    const { deps: d } = withDa(fake.port, new Map([[PUBLIC, { kind: 'company', name: 'X' }]]), {
+      d6: later,
+    });
+    const result = await analysisFacets(d, {
+      scope: { grain: 'contract' },
+      dimensions: ['supplier', 'authority'],
     });
     expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
   });

@@ -48,7 +48,7 @@ import { servedCaFloor } from '../../core/money-totals.js';
 import type { AnalysisScope } from '../../core/analysis-scope.js';
 import type { GenerationCapabilities } from '../../core/constants.js';
 import type { GrainQualityVerdict } from '../../core/gate-v2.js';
-import type { ActiveGeneration, AnalysisRepo, DaSupplierNamesPort } from '../../core/ports.js';
+import type { ActiveGeneration, AnalysisRepo, CaSupplierNamesPort } from '../../core/ports.js';
 
 export const CA_MONEY_CAPABILITIES: GenerationCapabilities = {
   frameworkRole: true,
@@ -112,8 +112,8 @@ export const makeCaMoneyAnalysisSource = (
   port: CaMoneyPort,
   disclosure?: SupplierDisclosurePort,
   logger?: Logger,
-  /** The direct-acquisition names gate (supplier_name_public), read under `gen.namesBuildId`. */
-  names?: DaSupplierNamesPort
+  /** The names view's clearance (code_shown), read under `gen.namesBuildId`. */
+  names?: CaSupplierNamesPort
 ): CaMoneyAnalysisSource => {
   const issued = new Map<string, Issued>();
   const verdicts = new Map<string, Promise<Result<GrainQualityVerdict, ApiError>>>();
@@ -333,10 +333,13 @@ export const makeCaMoneyAnalysisSource = (
         ? [row.key]
         : []
     );
-    const naming = await names.namesOf(gen.namesBuildId, candidates);
+    const naming = await names.clearedNamesOf(gen.namesBuildId, candidates);
     if (naming.isErr()) return err(naming.error);
+    // The names view not readable: no code can be cleared, so none is shown.
+    if (naming.value === null) return ok({ ...EMPTY_BREAKDOWN, abstainCaveat: NAMES_UNAVAILABLE });
+    const cleared = naming.value;
     const shown = (code: string): boolean => {
-      const kind = naming.value.get(code)?.kind;
+      const kind = cleared.get(code)?.kind;
       return kind !== undefined && kind !== 'hidden';
     };
     const ranked = caMoneyBreakdown(rows, query.value, topN, rankBy, isPublic, shown);
@@ -346,7 +349,7 @@ export const makeCaMoneyAnalysisSource = (
       if (fresh.isErr()) return err(fresh.error);
       if (disclosureKeyOf(fresh.value) !== gen.disclosureKey) return err(REPUBLISHED());
     }
-    return ok({ ...ranked, names: naming.value });
+    return ok({ ...ranked, names: cleared });
   };
 
   /**
