@@ -99,8 +99,19 @@ export const makeDaRoutingAnalysisRepo = (
         daGen !== null ? { generation: daGen, coverage: [] } : failClosed(template, DA);
     }
     if (ca !== undefined) {
+      // Supplier codes of contract breakdowns are shown only through the DA names gate of the
+      // DA publication this request reads (none when it cannot be read).
+      const namesBuildId =
+        daGen !== null && daGen.capabilities.directAcquisitionV3Unavailable !== true
+          ? daGen.buildId
+          : undefined;
       grainSources[CONTRACT] =
-        caGen !== null ? { generation: caGen, coverage: [] } : failClosed(template, CONTRACT);
+        caGen !== null
+          ? {
+              generation: { ...caGen, ...(namesBuildId !== undefined && { namesBuildId }) },
+              coverage: [],
+            }
+          : failClosed(template, CONTRACT);
     }
     const routed = {
       ...(da !== undefined && { directAcquisitionV3: true }),

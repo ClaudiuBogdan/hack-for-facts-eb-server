@@ -200,6 +200,11 @@ export interface ActiveGeneration extends PublishedGeneration {
   readonly disclosureKey?: string;
   /** Grains this request answers from another source; absent grains use this generation. */
   readonly grainSources?: Partial<Record<AnalysisGrain, GrainSource>>;
+  /**
+   * The money-build contract grain (PROC-KB0Z): the direct-acquisition publication whose names
+   * gate decides which supplier codes its breakdowns may show. Absent: none can be shown.
+   */
+  readonly namesBuildId?: string;
 }
 
 /** One stats read — everything the stats block AND its envelope need. */
@@ -268,6 +273,13 @@ export interface AnalysisBreakdownRead {
    * returned population is the count-ranked one.
    */
   readonly rankedBy: 'value' | 'count';
+  /**
+   * The money-build contract grain's supplier breakdowns: the naming of every ranked code, read
+   * before ranking under the publication the answer is keyed by (no second lookup).
+   */
+  readonly names?: ReadonlyMap<string, SupplierNaming>;
+  /** Set when the source cannot answer this breakdown safely: the block abstains with it. */
+  readonly abstainCaveat?: string;
 }
 
 export interface ConcentrationRead {

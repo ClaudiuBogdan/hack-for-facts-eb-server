@@ -20,6 +20,7 @@ import { err, ok, type Result } from 'neverthrow';
 import {
   disclosureKeyOf,
   invalidInput,
+  isWithheldOrganizationIdentifier,
   serviceUnavailable,
   type ApiError,
   type Logger,
@@ -47,7 +48,7 @@ import { servedCaFloor } from '../../core/money-totals.js';
 import type { AnalysisScope } from '../../core/analysis-scope.js';
 import type { GenerationCapabilities } from '../../core/constants.js';
 import type { GrainQualityVerdict } from '../../core/gate-v2.js';
-import type { ActiveGeneration, AnalysisRepo } from '../../core/ports.js';
+import type { ActiveGeneration, AnalysisRepo, DaSupplierNamesPort } from '../../core/ports.js';
 
 export const CA_MONEY_CAPABILITIES: GenerationCapabilities = {
   frameworkRole: true,
@@ -76,16 +77,43 @@ interface Issued {
   readonly floor: string;
 }
 
+const EMPTY_STATS = caMoneyStats([], {
+  filters: {
+    procurementKinds: ['contract_award'],
+    contractKinds: [],
+    from: null,
+    to: null,
+    buyerCode: null,
+    supplierCode: null,
+    cpvPrefix: null,
+    countyCode: null,
+    siruta: null,
+    vatBases: null,
+    q: null,
+  },
+  valueKinds: [],
+  shapes: [],
+  bounded: false,
+  procedureType: null,
+});
+const EMPTY_BREAKDOWN = { buckets: [], totals: EMPTY_STATS, rankedBy: 'count' as const };
+
 /** How long a request waits for a build's first coverage measurement. */
 const COVERAGE_WAIT_MS = 3000;
 
 /** Issued build ids kept (a request resolves one; a few cover concurrent cutovers). */
 const ISSUED_MAX = 32;
 
+/** A supplier breakdown that cannot read the names gate: abstains, never shows a code unchecked. */
+const NAMES_UNAVAILABLE =
+  'this supplier breakdown is withheld: the supplier names gate could not be read, so no supplier code is shown';
+
 export const makeCaMoneyAnalysisSource = (
   port: CaMoneyPort,
   disclosure?: SupplierDisclosurePort,
-  logger?: Logger
+  logger?: Logger,
+  /** The direct-acquisition names gate (supplier_name_public), read under `gen.namesBuildId`. */
+  names?: DaSupplierNamesPort
 ): CaMoneyAnalysisSource => {
   const issued = new Map<string, Issued>();
   const verdicts = new Map<string, Promise<Result<GrainQualityVerdict, ApiError>>>();
@@ -271,6 +299,11 @@ export const makeCaMoneyAnalysisSource = (
     }
     const query = compileCaMoneyScope(scope);
     if (query.isErr()) return err(query.error);
+    const supplierKeyed = dimension === 'supplier';
+    // A supplier ranking shows codes: without the names gate it shows none (fail closed).
+    if (supplierKeyed && (names === undefined || gen.namesBuildId === undefined)) {
+      return ok({ ...EMPTY_BREAKDOWN, abstainCaveat: NAMES_UNAVAILABLE });
+    }
     const read = await guarded<{
       readonly rows: readonly CaMoneyKeyRow[];
       readonly isPublic: ((code: string) => boolean) | null;
@@ -285,9 +318,35 @@ export const makeCaMoneyAnalysisSource = (
       { rows: [], isPublic: null }
     );
     if (read.isErr()) return err(read.error);
-    return ok(
-      caMoneyBreakdown(read.value.value.rows, query.value, topN, rankBy, read.value.value.isPublic)
+    const { rows, isPublic } = read.value.value;
+    if (!supplierKeyed || names === undefined || gen.namesBuildId === undefined) {
+      return ok(caMoneyBreakdown(rows, query.value, topN, rankBy, isPublic));
+    }
+    // Every code that could rank is checked against the names gate BEFORE ranking: a code that
+    // may not be shown is folded into the withheld bucket, so neither the cut nor `other` can
+    // reveal it, whatever topN.
+    const candidates = rows.flatMap((row) =>
+      row.keyClass === 'public' &&
+      row.key !== null &&
+      !isWithheldOrganizationIdentifier(row.key) &&
+      (isPublic === null || isPublic(row.key))
+        ? [row.key]
+        : []
     );
+    const naming = await names.namesOf(gen.namesBuildId, candidates);
+    if (naming.isErr()) return err(naming.error);
+    const shown = (code: string): boolean => {
+      const kind = naming.value.get(code)?.kind;
+      return kind !== undefined && kind !== 'hidden';
+    };
+    const ranked = caMoneyBreakdown(rows, query.value, topN, rankBy, isPublic, shown);
+    // The ranking rests on today's D6: re-checked against a fresh publication after it.
+    if (d6 !== undefined) {
+      const fresh = await d6.publicSupplierCodes({ fresh: true });
+      if (fresh.isErr()) return err(fresh.error);
+      if (disclosureKeyOf(fresh.value) !== gen.disclosureKey) return err(REPUBLISHED());
+    }
+    return ok({ ...ranked, names: naming.value });
   };
 
   /**

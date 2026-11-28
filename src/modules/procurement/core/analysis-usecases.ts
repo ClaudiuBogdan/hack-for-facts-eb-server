@@ -859,9 +859,10 @@ const statsBlockFor = async (
   ];
   const spendGates = spend !== null ? [spend] : [];
   const moneyAllowed = spend?.allow ?? false;
-  const withheldR = await caSupplierGate(deps, route, scope, gen);
+  const shapeR = shapeGate(gen, cov, grain, scope, {});
+  const withheldR = shapeR.allow ? await caSupplierGate(deps, route, scope, gen) : ok([]);
   if (withheldR.isErr()) return err(withheldR.error);
-  const blockGate = composeGates([shapeGate(gen, cov, grain, scope, {}), ...withheldR.value]);
+  const blockGate = composeGates([shapeR, ...withheldR.value]);
 
   // An abstaining time/geo class blocks the whole block for this grain — no read
   // happens and nothing is fabricated (envelope reads are null, not zero).
@@ -1109,13 +1110,16 @@ export const analysisSeries = async (
       continue;
     }
 
-    const withheldSeries = await caSupplierGate(deps, route, scope, gen);
+    const seriesShape = shapeGate(gen, cov, grain, scope, {
+      isSeries: true,
+      ...(policy.law === 'distinct' && { shape: 'distinct' as const }),
+    });
+    const withheldSeries = seriesShape.allow
+      ? await caSupplierGate(deps, route, scope, gen)
+      : ok<readonly GateDecision[], ApiError>([]);
     if (withheldSeries.isErr()) return err(withheldSeries.error);
     const gated = composeGates([
-      shapeGate(gen, cov, grain, scope, {
-        isSeries: true,
-        ...(policy.law === 'distinct' && { shape: 'distinct' as const }),
-      }),
+      seriesShape,
       ...withheldSeries.value,
       ...(policy.gateClass === 'spend' ? [spend] : []),
     ]);
@@ -1258,12 +1262,10 @@ const breakdownBlockFor = async (
   // The ranking money is the grain's ANCHOR basis (ceiling on frameworks);
   // the counts-only modification grain has NO money gate (spend = null).
   const spend = anchorMoneyGate(gen, cov, grain);
-  const withheldR = await caSupplierGate(deps, route, scope, gen);
+  const shapeR = shapeGate(gen, cov, grain, scope, { dimension });
+  const withheldR = shapeR.allow ? await caSupplierGate(deps, route, scope, gen) : ok([]);
   if (withheldR.isErr()) return err(withheldR.error);
-  const blockGate = composeGates([
-    shapeGate(gen, cov, grain, scope, { dimension }),
-    ...withheldR.value,
-  ]);
+  const blockGate = composeGates([shapeR, ...withheldR.value]);
   const spendGates = spend !== null ? [spend] : [];
   const moneyAllowed = spend?.allow ?? false;
 
@@ -1310,6 +1312,28 @@ const breakdownBlockFor = async (
     requestedRankedBy
   );
   if (readR.isErr()) return err(readR.error);
+  if (readR.value.abstainCaveat !== undefined) {
+    return ok({
+      grain,
+      dimension,
+      rankedBy: requestedRankedBy,
+      buckets: [],
+      valueWithheldAssociationSum: null,
+      meta: envelopeOn(
+        gen,
+        rankPolicy(requestedRankedBy),
+        composeGates([
+          { allow: false, degraded: false, caveats: [readR.value.abstainCaveat] },
+          ...spendGates,
+        ]),
+        gen.buildId,
+        null,
+        canonicalScope,
+        moneyAllowed,
+        scopeNotes(grain, scope, gen)
+      ),
+    });
+  }
   const { buckets, totals } = readR.value;
   // The repo may downgrade a value ranking to counts when the scope holds no
   // value-bearing row on THIS breakdown's money basis (an all-zero ORDER BY is
@@ -1389,14 +1413,13 @@ const breakdownBlockFor = async (
     );
   }
   // Contract supplier buckets from the money build (PROC-KB0Z slice b): the source folded every
-  // code today's D6 does not list into key withheld before ranking; the names come from the DA
-  // names gate (supplier_name_public) of the DA publication this request reads, for this answer
-  // only. A ranked code the names view may not show abstains the block, naming no code.
+  // code today's D6 does not list, and every code the names gate may not show, into key withheld
+  // BEFORE ranking, and returns the naming it read under the publication the answer is keyed by.
   const caSupplierBuckets =
     route.grain === 'contract' &&
     gen.capabilities.contractMoneyV3 === true &&
     dimension === 'supplier';
-  let caNames: ReadonlyMap<string, SupplierNaming> = new Map();
+  const caNames: ReadonlyMap<string, SupplierNaming> = readR.value.names ?? new Map();
   if (caSupplierBuckets) {
     const codes = buckets.flatMap((b) =>
       b.kind === 'top' &&
@@ -1406,45 +1429,20 @@ const breakdownBlockFor = async (
         ? [b.key]
         : []
     );
-    if (codes.some((code) => isWithheldOrganizationIdentifier(code))) {
+    // Defence in depth: the source never ranks such a code; should one arrive, nothing is served.
+    if (
+      codes.some(
+        (code) =>
+          isWithheldOrganizationIdentifier(code) ||
+          caNames.get(code) === undefined ||
+          caNames.get(code)?.kind === 'hidden'
+      )
+    ) {
       return err(
         databaseError(
-          'Contract-award supplier breakdown refused: the money build ranks a supplier code that is not an organization identifier.'
+          'Contract-award supplier breakdown refused: a ranked supplier code was not cleared by the names gate.'
         )
       );
-    }
-    const daSource = requestGen.grainSources?.direct_acquisition?.generation;
-    if (
-      codes.length > 0 &&
-      deps.daSupplierNames !== undefined &&
-      daSource !== undefined &&
-      daSource.capabilities.directAcquisitionV3Unavailable !== true
-    ) {
-      const read = await deps.daSupplierNames.namesOf(daSource.buildId, codes);
-      if (read.isErr()) return err(read.error);
-      caNames = read.value;
-    }
-    if (codes.some((code) => caNames.get(code)?.kind === 'hidden')) {
-      const hiddenGate = composeGates([
-        { allow: false, degraded: false, caveats: [CA_MONEY_NAME_HIDDEN] },
-      ]);
-      return ok({
-        grain,
-        dimension,
-        rankedBy,
-        buckets: [],
-        valueWithheldAssociationSum: null,
-        meta: envelopeOn(
-          gen,
-          policy,
-          hiddenGate,
-          gen.buildId,
-          null,
-          canonicalScope,
-          moneyAllowed,
-          scopeNotes(grain, scope, gen)
-        ),
-      });
     }
   }
   const outBuckets: AnalysisBreakdownBucket[] = buckets.map((b) => {
@@ -1532,10 +1530,6 @@ const bucketNaming = (
   if (naming.kind === 'hidden') return { displayKind: 'natural_person', displayName: null };
   return { displayKind: naming.kind, displayName: servedSupplierName(naming) };
 };
-
-/** A ranked contract supplier the names view may not show (fail closed, naming no code). */
-const CA_MONEY_NAME_HIDDEN =
-  'this supplier breakdown is withheld: a ranked supplier’s code may not be shown yet (its naming is not published)';
 
 /**
  * A contract supplier bucket's kind and name from the money build: the withheld and joint

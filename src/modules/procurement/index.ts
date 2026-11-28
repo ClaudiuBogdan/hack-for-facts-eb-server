@@ -242,7 +242,8 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
       ? makeCaMoneyAnalysisSource(
           makeClickhouseMoneyRepo({ db: deps.db, reader: clickhouseReader }),
           deps.supplierDisclosure,
-          deps.logger
+          deps.logger,
+          daV3Source !== undefined ? { namesOf: daV3Source.namesOf } : undefined
         )
       : undefined;
   const analysis =

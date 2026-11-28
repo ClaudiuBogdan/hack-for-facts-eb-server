@@ -292,6 +292,10 @@ export const routeAnalysis = (
   // The money-build contract grain carries every record kind itself: the base build's
   // framework_role column does not decide it.
   const caMoneyContract = scope.grain === 'contract' && capabilities.contractMoneyV3 === true;
+  // A shape the money-build contract grain does not serve abstains in the usecases: no refusal
+  // (legacy matrix, supplier places, scope fields) may fail the page on its account first.
+  if (caMoneyContract && !caMoneyServes(shape, measure, dimension))
+    return ok([{ grain: 'contract' }]);
   if (
     !capabilities.frameworkRole &&
     capabilities.analysisBaseUnavailable !== true &&

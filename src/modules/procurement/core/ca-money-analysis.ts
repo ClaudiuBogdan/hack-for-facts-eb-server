@@ -446,7 +446,9 @@ export const caMoneyBreakdown = (
   query: CaMoneyQuery,
   topN: number,
   rankBy: 'value' | 'count',
-  isPublic: ((code: string) => boolean) | null
+  isPublic: ((code: string) => boolean) | null,
+  /** Whether a public code's naming lets it be shown (absent: every public code may be). */
+  isShown?: (code: string) => boolean
 ): {
   readonly buckets: readonly {
     readonly kind: 'top' | 'other' | 'unknown';
@@ -466,7 +468,8 @@ export const caMoneyBreakdown = (
         return row.key !== null &&
           row.key.length <= 10 &&
           /^[0-9]+$/u.test(row.key) &&
-          (isPublic === null || isPublic(row.key))
+          (isPublic === null || isPublic(row.key)) &&
+          (isShown === undefined || isShown(row.key))
           ? row.key
           : CA_WITHHELD_SUPPLIER_KEY;
       case 'withheld':
@@ -506,10 +509,13 @@ export const caMoneyBreakdown = (
     if (row.minMonth !== null && (min === null || row.minMonth < min)) min = row.minMonth;
     if (row.maxMonth !== null && (max === null || row.maxMonth > max)) max = row.maxMonth;
   }
-  const rankedBy: 'value' | 'count' = rankBy === 'value' && withValueT > 0n ? 'value' : 'count';
+  // Only keys with a record in scope rank (a key with only undated facts outside a window holds
+  // no record of it); by value only when some ranked key holds counted money.
   const keyed = [...folded.entries()].filter(
-    (entry): entry is [string, Folded] => entry[0] !== null
+    (entry): entry is [string, Folded] => entry[0] !== null && entry[1].rows > 0n
   );
+  const keyedValued = keyed.some(([, f]) => f.withValue > 0n);
+  const rankedBy: 'value' | 'count' = rankBy === 'value' && keyedValued ? 'value' : 'count';
   keyed.sort(([ka, a], [kb, b]) => {
     const va = rankedBy === 'value' ? a.sumBani : a.rows;
     const vb = rankedBy === 'value' ? b.sumBani : b.rows;

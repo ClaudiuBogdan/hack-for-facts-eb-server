@@ -744,21 +744,23 @@ describe('contract breakdowns from the money build (slice b)', () => {
   };
   const withDa = (
     port: CaMoneyPort,
-    names: ReadonlyMap<string, { kind: string; name: string | null }>
+    names: ReadonlyMap<string, { kind: string; name: string | null }>,
+    options: { withNames?: boolean; d6?: SupplierDisclosurePort } = {}
   ) => {
     const asked: { build: string; codes: readonly string[] }[] = [];
     const notIn = () => Promise.resolve(err(serviceUnavailable('not in this test')));
-    const d6 = d6Port();
+    const d6 = options.d6 ?? d6Port();
+    const namesPort = {
+      namesOf: (build: string, codes: readonly string[]) => {
+        asked.push({ build, codes });
+        return Promise.resolve(ok(names as never));
+      },
+    };
     return {
       asked,
       deps: {
         supplierDisclosure: d6,
-        daSupplierNames: {
-          namesOf: (build: string, codes: readonly string[]) => {
-            asked.push({ build, codes });
-            return Promise.resolve(ok(names as never));
-          },
-        },
+        daSupplierNames: namesPort,
         analysisRepo: makeDaRoutingAnalysisRepo(
           fakeAnalysisRepo({ generation: null }).repo,
           {
@@ -772,7 +774,12 @@ describe('contract breakdowns from the money build (slice b)', () => {
             namesOf: notIn,
           },
           undefined,
-          makeCaMoneyAnalysisSource(port, d6)
+          makeCaMoneyAnalysisSource(
+            port,
+            d6,
+            undefined,
+            options.withNames === false ? undefined : namesPort
+          )
         ),
       },
     };
@@ -808,18 +815,106 @@ describe('contract breakdowns from the money build (slice b)', () => {
     expect(fake.reads[0]?.dimension).toBe('supplier');
   });
 
-  it('abstains, naming no code, when a ranked supplier’s code may not be shown', async () => {
+  it('folds a code the names gate may not show into withheld before the cut, whatever topN', async () => {
     const fake = fakePort({
       keyRows: keys([
-        { key: PUBLIC, keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
+        { key: PUBLIC, keyClass: 'public', rows: 9n, withValue: 9n, sumBani: 900_000n },
+        { key: '222', keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
       ]),
     });
-    const { deps: d } = withDa(fake.port, new Map([[PUBLIC, { kind: 'hidden', name: null }]]));
+    const publicBoth: SupplierDisclosurePort = {
+      enforced: true,
+      publicSupplierCodes: () => Promise.resolve(ok(codes(AS_OF, [PUBLIC, '222']))),
+      privacyAsOf: () => Promise.resolve(ok(AS_OF)),
+    };
+    for (const topN of [1, 2]) {
+      const { deps: d, asked } = withDa(
+        fake.port,
+        new Map([
+          [PUBLIC, { kind: 'company', name: 'FIRMA SA' }],
+          ['222', { kind: 'hidden', name: null }],
+        ]),
+        { d6: publicBoth }
+      );
+      const block = (
+        await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier', topN })
+      )._unsafeUnwrap()[0];
+      expect(block?.meta.answerability).toBe('served');
+      expect(block?.buckets.some((b) => b.key === '222')).toBe(false);
+      if (topN === 2) {
+        expect(block?.buckets.find((b) => b.key === 'withheld')?.recordCount).toBe('5');
+      }
+      // Every candidate code is checked before ranking, not only the ranked ones.
+      expect(asked[0]?.codes).toEqual([PUBLIC, '222']);
+    }
+  });
+
+  it('abstains a supplier breakdown when the names gate cannot be read', async () => {
+    const fake = fakePort();
+    const { deps: d } = withDa(fake.port, new Map(), { withNames: false });
     const block = (
       await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier' })
     )._unsafeUnwrap()[0];
     expect(block?.meta.answerability).toBe('abstained');
     expect(block?.buckets).toEqual([]);
+    expect(fake.reads).toEqual([]);
+    // A breakdown that shows no supplier code is unaffected.
+    const cpv = (
+      await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'cpvDivision' })
+    )._unsafeUnwrap()[0];
+    expect(cpv?.meta.answerability).toBe('served');
+  });
+
+  it('refuses a supplier ranking whose D6 publication moved during the request', async () => {
+    const fake = fakePort({
+      keyRows: keys([
+        { key: PUBLIC, keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
+      ]),
+    });
+    // generation, the read, then the fresh check after naming sees a newer publication.
+    const moved = d6Port([AS_OF, AS_OF, '2026-11-28T11:00:00.000000Z']);
+    const { deps: d } = withDa(fake.port, new Map([[PUBLIC, { kind: 'company', name: 'X' }]]), {
+      d6: moved,
+    });
+    const result = await analysisBreakdown(d, {
+      scope: { grain: 'contract' },
+      dimension: 'supplier',
+    });
+    expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+  });
+
+  it('ranks only keys with a record in scope, by value only when a ranked key has money', () => {
+    const read = caMoneyBreakdown(
+      keys([
+        { key: 'A', rows: 0n, withValue: 0n, sumBani: 0n, undated: 3n },
+        { key: 'B', rows: 2n, withValue: 0n, sumBani: 0n },
+        { key: null, keyClass: 'none', rows: 4n, withValue: 4n, sumBani: 40_000n },
+      ]),
+      compiled({ year: 2025 }),
+      10,
+      'value',
+      null
+    );
+    expect(read.rankedBy).toBe('count');
+    expect(read.buckets.filter((b) => b.kind === 'top').map((b) => b.key)).toEqual(['B']);
+    expect(read.totals.undatedCount).toBe('3');
+  });
+
+  it('abstains on unserved shapes before any legacy refusal', async () => {
+    const fake = fakePort();
+    const d = deps(fake.port);
+    const place = (
+      await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplierCounty' })
+    )._unsafeUnwrap()[0];
+    expect(place?.meta.answerability).toBe('abstained');
+    const status = (
+      await analysisBreakdown(d, {
+        scope: { grain: 'contract', supplierCui: PUBLIC, buyerRegion: 'Centru' },
+        dimension: 'status',
+      })
+    )._unsafeUnwrap()[0];
+    expect(status?.meta.answerability).toBe('abstained');
+    expect(fake.reads).toEqual([]);
   });
 
   it('serves CPV, procedure, county and authority breakdowns, and applies the procedure scope', async () => {
