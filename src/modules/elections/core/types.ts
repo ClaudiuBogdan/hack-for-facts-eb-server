@@ -112,6 +112,8 @@ export interface ElectionOccurrenceRecord {
   readonly occurrenceKey: string;
   readonly eventKey: string;
   readonly ballotDate: string;
+  readonly ballotEndDate?: string | null;
+  readonly referendumValidity?: string | null;
   readonly round: string;
   readonly kind: string;
   readonly status: string;
@@ -265,6 +267,8 @@ export interface ElectionOccurrence {
   readonly occurrenceKey: string;
   readonly eventKey: string;
   readonly ballotDate: string;
+  readonly ballotEndDate?: string | null;
+  readonly referendumValidity?: 'valid_consultative' | 'quorum_not_met' | null;
   readonly round: ElectionRound;
   readonly kind: ElectionOccurrenceKind;
   readonly status: ElectionStatus;

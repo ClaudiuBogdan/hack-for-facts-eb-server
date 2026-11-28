@@ -48,6 +48,7 @@ export const electionsTypeDefs =
   `
   ${enumOf('ElectionFamily', ELECTION_FAMILIES)}
   ${enumOf('ElectionRound', ELECTION_ROUNDS)}
+  enum ElectionReferendumValidity { valid_consultative quorum_not_met }
   ${enumOf('ElectionOccurrenceKind', ELECTION_OCCURRENCE_KINDS)}
   "held, or annulled: an annulled contest may have no figures; one annulled after its count keeps the counted figures."
   ${enumOf('ElectionStatus', ELECTION_STATUSES)}
@@ -79,6 +80,8 @@ export const electionsTypeDefs =
     occurrenceKey: ID!
     eventKey: ID!
     ballotDate: Date!
+    ballotEndDate: Date
+    referendumValidity: ElectionReferendumValidity
     round: ElectionRound!
     kind: ElectionOccurrenceKind!
     status: ElectionStatus!

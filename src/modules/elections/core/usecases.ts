@@ -106,6 +106,9 @@ const toPage = <R, V>(
 
 const toOccurrence = (record: ElectionOccurrenceRecord): Result<ElectionOccurrence, ApiError> => {
   if (
+    (record.referendumValidity != null &&
+      record.referendumValidity !== 'valid_consultative' &&
+      record.referendumValidity !== 'quorum_not_met') ||
     !member(ELECTION_ROUNDS, record.round) ||
     !member(ELECTION_OCCURRENCE_KINDS, record.kind) ||
     !member(ELECTION_STATUSES, record.status)
@@ -115,6 +118,8 @@ const toOccurrence = (record: ElectionOccurrenceRecord): Result<ElectionOccurren
     occurrenceKey: record.occurrenceKey,
     eventKey: record.eventKey,
     ballotDate: record.ballotDate,
+    ...(record.ballotEndDate == null ? {} : { ballotEndDate: record.ballotEndDate }),
+    ...(record.referendumValidity == null ? {} : { referendumValidity: record.referendumValidity }),
     round: record.round,
     kind: record.kind,
     status: record.status,

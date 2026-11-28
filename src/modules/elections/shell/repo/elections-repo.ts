@@ -437,6 +437,8 @@ interface OccurrenceRow {
   occurrence_key: string;
   event_key: string;
   ballot_date: string;
+  ballot_end_date: string | null;
+  referendum_validity: ElectionOccurrenceRecord['referendumValidity'];
   round_label: string;
   occurrence_kind: string;
   status: string;
@@ -456,7 +458,8 @@ const occurrencesOf = async (
   const occurrences = (
     await sql<OccurrenceRow>`
       select o.publication_id::text as publication_id, o.occurrence_key, o.event_key,
-        o.ballot_date::text as ballot_date, o.round_label, o.occurrence_kind, o.status
+        o.ballot_date::text as ballot_date, to_jsonb(o)->>'ballot_end_date' as ballot_end_date,
+        to_jsonb(o)->>'referendum_validity' as referendum_validity, o.round_label, o.occurrence_kind, o.status
       from elections.serving_occurrences o
       where o.publication_id = any(${publications}::bigint[])
       order by o.event_key collate "C", o.ballot_date, o.occurrence_key collate "C"
@@ -504,6 +507,8 @@ const occurrencesOf = async (
       occurrenceKey: row.occurrence_key,
       eventKey: row.event_key,
       ballotDate: row.ballot_date,
+      ballotEndDate: row.ballot_end_date,
+      referendumValidity: row.referendum_validity ?? null,
       round: row.round_label,
       kind: row.occurrence_kind,
       status: row.status,
