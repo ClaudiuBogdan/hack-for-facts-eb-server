@@ -239,7 +239,7 @@ export const getElectionResult = async (
   if (record.value === null) return ok(null);
   const found = record.value;
   if (found.place.placeKey !== request.scopeKey) return err(unexpected('result scope'));
-  const figures = toScopeFigures(found, found.contest !== null);
+  const figures = toScopeFigures(found, found.contest !== null, found.occurrenceKey);
   if (figures.isErr()) return err(figures.error);
   const coverage = toCoverage(found.coverage);
   if (coverage.isErr()) return err(coverage.error);
@@ -284,7 +284,7 @@ export const listElectionResultScopes = async (
   return toPage(records.value, request, (record) => {
     const parts = parsePlaceKey(record.place.placeKey);
     if (parts?.placeType !== request.scopeType) return err(unexpected('result scope'));
-    return toScopeFigures(record, request.contestKey !== null);
+    return toScopeFigures(record, request.contestKey !== null, request.occurrenceKey);
   });
 };
 

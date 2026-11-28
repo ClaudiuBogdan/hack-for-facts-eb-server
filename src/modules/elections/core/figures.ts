@@ -267,12 +267,33 @@ export const mapTallies = (
   return ok(orderTallies(tallies).map((tally) => ({ ...tally, share: voteShare(tally, valid) })));
 };
 
+// These returns define item a as a sum that includes election-day lists.
+// A registered count from this field cannot serve as a pre-election electorate.
+const electionDayLists = new Set([
+  'ro:parliamentary:2016:2016-12-11',
+  'ro:parliamentary:2020:2020-12-06',
+  'ro:parliamentary:2024:2024-12-01',
+  'ro:local:2021:2021-06-27',
+  'ro:local:2024:2024-06-09',
+  'ro:local:2024:2024-06-23',
+  'ro:local:2024:2024-07-07',
+  'ro:local:2025:2025-05-04',
+  'ro:local:2025:2025-12-07:2025-12-07',
+]);
+
 export const mapTurnout = (
-  records: readonly ElectionTurnoutRecord[]
+  records: readonly ElectionTurnoutRecord[],
+  occurrenceKey?: string
 ): Result<ElectionTurnoutFigure[], ApiError> => {
   const figures: ElectionTurnoutFigure[] = [];
   for (const record of records) {
-    const figure = toTurnout(record);
+    const mixedRegister =
+      record.measure === 'registered' &&
+      occurrenceKey !== undefined &&
+      electionDayLists.has(occurrenceKey);
+    const figure = toTurnout(
+      mixedRegister ? { ...record, issues: [...record.issues, 'PROTOCOL_LIST_TOTAL'] } : record
+    );
     if (figure.isErr()) return err(figure.error);
     if (figures.some((other) => other.measure === figure.value.measure))
       return err(databaseError('Elections figure is duplicated; response refused.'));
@@ -336,10 +357,11 @@ export const raceOf = (tallies: readonly ElectionTally[]): ElectionRace | null =
 /** All figures of one scope, with shares and participation computed within it. */
 export const toScopeFigures = (
   record: ElectionScopeFiguresRecord,
-  withRace: boolean
+  withRace: boolean,
+  occurrenceKey: string
 ): Result<ElectionScopeFigures, ApiError> =>
   toPlace(record.place).andThen((place) =>
-    mapTurnout(record.turnout).andThen((turnout) =>
+    mapTurnout(record.turnout, occurrenceKey).andThen((turnout) =>
       mapTallies(
         record.tallies,
         turnout.find((figure) => figure.measure === 'valid')

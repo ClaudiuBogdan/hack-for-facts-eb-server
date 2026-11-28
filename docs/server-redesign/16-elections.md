@@ -56,6 +56,7 @@ public provenance contract exists), manifests, `attrs` and inactive generations.
   voters (completeness, missing places, diaspora inclusion, all voters).
 - Participation (voted / registered) only when both are complete, unflagged and not
   SUSPECT, and never for the diaspora (its registration does not bound it).
+  The 2016, 2020 and 2024 parliamentary returns, the 2024 local election and the 2021 and 2025 local by-elections include supplementary lists in item a. The result reader adds `PROTOCOL_LIST_TOTAL` to this registered figure and withholds the participation percentage.
 - A race (leader, runner-up, margin in votes and points, tie) only inside a
   contest, only when every vote tally of the place counts the same voters and none
   is SUSPECT; it carries their status, completeness, finality and issues. A leader
