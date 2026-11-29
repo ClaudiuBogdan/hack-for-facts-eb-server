@@ -290,6 +290,79 @@ describe('composeTotals', () => {
     ]);
   });
 
+  it('PROC-006: discloses joint wins with their money in a total without a supplier filter', () => {
+    const labels: MoneyLabel[] = [
+      ...LABELS,
+      {
+        labelSet: 'flag',
+        key: 'joint_win',
+        labelRo: 'Câștig comun',
+        labelEn: 'Joint win',
+        meaningRo: '',
+        meaningEn: '',
+      },
+    ];
+    const answer = composeTotals(
+      request(),
+      [
+        fact({ jointWin: true, count: 2n, sumBani: 250n }),
+        // A joint win left out for another reason is not disclosed as counted.
+        fact({ jointWin: true, hasAmount: false, count: 4n, sumBani: 0n }),
+        fact({ jointWin: true, status: 'cancelled', count: 5n, sumBani: 500n }),
+        fact({ withheldSupplier: true, jointWin: true, count: 1n, sumBani: 50n }),
+        fact(),
+      ],
+      labels,
+      '17'
+    );
+    // Joint wins are in the total, and disclosed: the 3 counted joint records and their money.
+    expect(answer.totals[0]).toMatchObject({ recordCount: '4', sumLei: '4.00' });
+    expect(answer.disclosures).toEqual([
+      expect.objectContaining({ key: 'withheld_supplier', count: '1', valueLei: '0.50' }),
+      expect.objectContaining({
+        key: 'joint_win',
+        labelRo: 'Câștig comun',
+        labelEn: 'Joint win',
+        valueKind: 'awarded',
+        count: '3',
+        valueLei: '3.00',
+      }),
+    ]);
+    expect(answer.explanation.textEn).toContain('Joint win');
+    // Population still partitions: included + exclusions.
+    const excluded = answer.exclusions.reduce((n, e) => n + BigInt(e.count), 0n);
+    expect(BigInt(answer.totals[0]?.recordCount ?? '0') + excluded).toBe(
+      BigInt(answer.population[0]?.count ?? '0')
+    );
+  });
+
+  it('PROC-006: no joint_win disclosure under a supplier filter (the joint money is excluded there)', () => {
+    const r = request({
+      filters: { procurementKinds: ['contract_award'], supplierCode: '14399840' },
+    });
+    const answer = composeTotals(
+      r,
+      [fact({ jointWin: true, count: 2n, sumBani: 250n }), fact()],
+      LABELS,
+      '17'
+    );
+    expect(answer.disclosures.some((d) => d.key === 'joint_win')).toBe(false);
+    expect(answer.exclusions).toEqual([
+      expect.objectContaining({ key: 'association_unattributed', count: '2', valueLei: '2.50' }),
+    ]);
+    expect(answer.totals[0]).toMatchObject({ recordCount: '1', sumLei: '1.00' });
+  });
+
+  it('PROC-006: no joint_win disclosure when no counted record is a joint win', () => {
+    const answer = composeTotals(
+      request(),
+      [fact(), fact({ jointWin: true, hasAmount: false, sumBani: 0n })],
+      LABELS,
+      '17'
+    );
+    expect(answer.disclosures).toEqual([]);
+  });
+
   it('reports VAT mix and, on request, per-currency subtotals in native units', () => {
     const r = request({ currencySubtotals: true });
     const answer = composeTotals(

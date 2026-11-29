@@ -72,6 +72,11 @@ One batch read, totals only. Breakdown, series, concentration and value-sorted r
   - A status a newer build adds before the API knows it still appears as `status:<status>` with its count, so the invariant holds; it becomes a filter value when the API adds it.
   - `withheld_d6` is a note with no count, not an exclusion.
   - Rows that are included but flagged (unconfirmed heads, list-value ceilings) are reported as `flags` with counts.
+- **`disclosures`:** included records reported with their count and money, `{key, labelRo, labelEn, meaningRo,
+meaningEn, valueKind, count, valueLei}`: `withheld_supplier` (records whose supplier D6 withholds) and, without a
+  supplier filter, `joint_win` (contracts won jointly; PROC-006, root 29 Nov). Under a supplier filter joint wins are
+  the `association_unattributed` exclusion instead, so no answer counts them twice. `joint_win` takes its label from
+  the label table's `flag:joint_win`.
 - **`explanation`:** `{textRo, textEn}`, composed by the API from `filtersApplied`, the labels, the exclusions and the flags. The client prints it verbatim.
 - **`allowed`:** `{valueKinds}`, the value kinds that are summed for the asked procurement kinds (DA: awarded; CA: awarded, framework ceiling, modification change; notices: none), taking over the role of `moneyVerdicts`. Orders join with the value-sorted records step.
 - **Failures:** a missing fact table or label table answers `ServiceUnavailable`, failing closed and never a guessed total. An unknown filter key or value answers `InvalidInput` naming the field.

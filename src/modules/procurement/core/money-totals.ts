@@ -483,6 +483,8 @@ export const composeTotals = (
     let listValue = 0n;
     let withheldCount = 0n;
     let withheldSum = 0n;
+    let jointCount = 0n;
+    let jointSum = 0n;
     for (const row of rows) {
       popCount += row.count;
       const reason = exclusionOf(row, request);
@@ -504,6 +506,12 @@ export const composeTotals = (
       if (row.withheldSupplier) {
         withheldCount += row.count;
         withheldSum += row.sumBani;
+      }
+      // Joint wins are counted in a total without a supplier filter (under one they are
+      // `association_unattributed`, excluded above): disclosed with their money (PROC-006).
+      if (row.jointWin) {
+        jointCount += row.count;
+        jointSum += row.sumBani;
       }
       if (request.currencySubtotals && row.currency !== null) {
         const prior = currencies.get(row.currency) ?? { sum: 0n, count: 0n };
@@ -555,6 +563,15 @@ export const composeTotals = (
         valueKind,
         count: withheldCount.toString(),
         valueLei: baniToLei(withheldSum),
+      });
+    }
+    if (jointCount > 0n) {
+      disclosures.push({
+        // The label set has joint_win as a flag; the disclosure carries its money too.
+        ...labelFor(labels, 'flag', 'joint_win'),
+        valueKind,
+        count: jointCount.toString(),
+        valueLei: baniToLei(jointSum),
       });
     }
     if (listValue > 0n) {
