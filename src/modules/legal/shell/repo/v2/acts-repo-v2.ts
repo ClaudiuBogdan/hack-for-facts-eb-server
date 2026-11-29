@@ -37,6 +37,7 @@ import {
   ROUTE_ORDER_SQL,
   V2_ACT_FROM,
   V2_ACT_SELECT,
+  FORM_READABLE_SQL,
   readBridgedDocFacts,
   readFormsForActs,
   resolveFormRef,
@@ -223,9 +224,10 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
   };
 
   /**
-   * The act's notices from the published set, each only while the act still serves its page from a current,
-   * public form's public unit (the notice's link never names what a reader is not served; Sol's review of
-   * 9a2d874c, finding 1). A newer_version_not_served notice is dropped once a readable form is dated on or after
+   * The act's notices from the published set, each only while a form of the act that the API itself serves
+   * (FORM_READABLE_SQL: status 'served', so composition, components, units and chunks public) holds its page:
+   * the notice's link never names what a reader is not served (Sol's reviews of 9a2d874c and ba76d604). A form
+   * is named only while that exact form serves the page. A newer_version_not_served notice is dropped once a readable form is dated on or after
    * the date it names (finding 5). Which of them a response shows beside its newerNotAvailable count is decided
    * where the response is made (core/v2/notices.ts noticesShown). A form is named only when it is one of the
    * card's forms.
@@ -243,21 +245,30 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
       newest_listed_date: string | null;
       newest_listed_label: string | null;
       newer_versions: number | null;
+      form_serves_page: boolean;
     }[];
     try {
       rows = (
         await sql<(typeof rows)[number]>`
           select n.kind, n.portal_url, n.page_id::text as page_id, n.form_id::text as form_id,
-                 n.newest_listed_date::text as newest_listed_date, n.newest_listed_label, n.newer_versions
+                 n.newest_listed_date::text as newest_listed_date, n.newest_listed_label, n.newer_versions,
+                 exists (
+                   select 1 from legal_v2.forms f
+                     cross join lateral (${FORM_READABLE_SQL}) gate
+                     join legal_v2.form_components c on c.form_id = f.form_id
+                     join legal_v2.text_units u on u.unit_id = c.unit_id
+                    where f.form_id = n.form_id and f.privacy_class = 'public'
+                      and gate.status = 'served' and u.page_id = n.page_id::text) as form_serves_page
             from legal_v2.current_act_notice_set p
             join legal_v2.act_notice n on n.set_id = p.set_id
            where n.act_id = ${actId}::bigint
              and exists (
-               select 1 from legal_v2.form_current_components c
-                 join legal_v2.forms f on f.form_id = c.form_id
+               select 1 from legal_v2.forms f
+                 cross join lateral (${FORM_READABLE_SQL}) gate
+                 join legal_v2.form_components c on c.form_id = f.form_id
                  join legal_v2.text_units u on u.unit_id = c.unit_id
-                where f.act_id = n.act_id and u.page_id = n.page_id::text
-                  and not f.ended and f.privacy_class = 'public' and u.privacy_class = 'public')
+                where f.act_id = n.act_id and f.privacy_class = 'public'
+                  and gate.status = 'served' and u.page_id = n.page_id::text)
            order by n.kind, n.page_id
         `.execute(db)
       ).rows;
@@ -281,7 +292,9 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
         portalUrl: row.portal_url,
         pageId: row.page_id,
         documentId:
-          row.form_id !== null && cardForms.has(row.form_id) ? formDocumentId(row.form_id) : null,
+          row.form_id !== null && row.form_serves_page && cardForms.has(row.form_id)
+            ? formDocumentId(row.form_id)
+            : null,
         newestListedDate: row.newest_listed_date,
         newestListedLabel: row.newest_listed_label,
         newerVersions: row.newer_versions,

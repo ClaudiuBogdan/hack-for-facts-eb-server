@@ -258,7 +258,18 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
    * (explicit nulls included) when the parent is a card, else the batched selection. The posture,
    * the latest ids and the canonical document therefore never come from two different reads.
    */
-  const v2DefaultOf = async (parent: LegalAct): Promise<V2DefaultFields> => {
+  // One default-form read per parent object (Sol's review of ba76d604): every field of a node,
+  // newerNotAvailable and notices included, reads the same selection.
+  const v2Defaults = new WeakMap<object, Promise<V2DefaultFields>>();
+  const v2DefaultOf = (parent: LegalAct): Promise<V2DefaultFields> => {
+    let pending = v2Defaults.get(parent);
+    if (pending === undefined) {
+      pending = v2DefaultRead(parent);
+      v2Defaults.set(parent, pending);
+    }
+    return pending;
+  };
+  const v2DefaultRead = async (parent: LegalAct): Promise<V2DefaultFields> => {
     if ('canonical' in parent) {
       const card = parent as LegalActCard;
       return {
