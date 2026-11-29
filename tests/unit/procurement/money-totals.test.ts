@@ -17,6 +17,7 @@ import {
   type MoneyLabel,
   type TotalsRequest,
 } from '@/modules/procurement/core/money-totals.js';
+import { serviceUnavailable } from '@/modules/shared/index.js';
 
 const request = (over: Partial<Parameters<typeof parseTotalsRequest>[0]> = {}): TotalsRequest =>
   parseTotalsRequest({
@@ -326,6 +327,11 @@ describe('composeTotals', () => {
   });
 });
 
+/** PROC-DG0B: the names view clears every code asked (the fixtures' suppliers are named). */
+const CLEARS = {
+  clearedSupplierCodes: (codes: readonly string[]) => Promise.resolve(ok(new Set(codes))),
+};
+
 describe('moneyTotals (batch)', () => {
   const port = (over: Partial<MoneyTotalsPort> = {}) => {
     const reads: {
@@ -386,7 +392,7 @@ describe('moneyTotals (batch)', () => {
 
   it('passes a public supplier ref to the read', async () => {
     const { p, reads } = port();
-    await moneyTotals(p, [{ id: 'a', filters: { ...ca, supplierCode: '123' } }]);
+    await moneyTotals(p, [{ id: 'a', filters: { ...ca, supplierCode: '123' } }], undefined, CLEARS);
     expect(reads[0]?.supplierRef).toBe('ref-123');
   });
 
@@ -501,7 +507,8 @@ describe('moneyTotals (batch)', () => {
         await moneyTotals(
           p,
           [{ id: 'a', filters: { ...ca, supplierCode: '123' } }],
-          disclosure(['123'])
+          disclosure(['123']),
+          CLEARS
         )
       )._unsafeUnwrap();
       expect(reads[0]?.supplierRef).toBe('ref-123');
@@ -513,9 +520,169 @@ describe('moneyTotals (batch)', () => {
       const result = await moneyTotals(
         p,
         [{ id: 'a', filters: { ...ca, supplierCode: '123' } }],
-        disclosure(['123'], 'v1', 'v2')
+        disclosure(['123'], 'v1', 'v2'),
+        CLEARS
       );
       expect(result._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+    });
+  });
+
+  describe('PROC-DG0B: a supplier filter needs the names view to clear its code', () => {
+    const d6 = {
+      enforced: true,
+      publicSupplierCodes: () =>
+        Promise.resolve(
+          ok(Object.assign(new Set(['123']), { asOf: '2026-11-20T00:00:00.000000Z' }))
+        ),
+      privacyAsOf: () => Promise.resolve(ok('2026-11-20T00:00:00.000000Z')),
+    };
+    const withheld = async (clearance?: Parameters<typeof moneyTotals>[3]) => {
+      const { p, reads } = port();
+      const [answer] = (
+        await moneyTotals(p, [{ id: 'a', filters: { ...ca, supplierCode: '123' } }], d6, clearance)
+      )._unsafeUnwrap();
+      expect(reads).toEqual([]);
+      expect(answer?.notes.map((n) => n.key)).toEqual(['withheld_d6']);
+      expect(answer?.filtersApplied.supplierCode).toBeNull();
+      expect(JSON.stringify(answer)).not.toContain('123');
+    };
+
+    it('withholds a D6-public code the view does not clear, and echoes nothing', async () => {
+      await withheld({ clearedSupplierCodes: () => Promise.resolve(ok(new Set<string>())) });
+    });
+
+    it('withholds every supplier filter without a clearance port (fail closed)', async () => {
+      await withheld(undefined);
+    });
+
+    it('fails the batch when the clearance cannot be read, rather than guess', async () => {
+      const { p, reads } = port();
+      const result = await moneyTotals(
+        p,
+        [{ id: 'a', filters: { ...ca, supplierCode: '123' } }],
+        d6,
+        { clearedSupplierCodes: () => Promise.resolve(err(serviceUnavailable('names view down'))) }
+      );
+      expect(result._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+      expect(reads).toEqual([]);
+    });
+
+    it('refuses (retryable) a supplier read whose clearance is gone once it is read', async () => {
+      let calls = 0;
+      const { p } = port();
+      const result = await moneyTotals(
+        p,
+        [{ id: 'a', filters: { ...ca, supplierCode: '123' } }],
+        d6,
+        {
+          clearedSupplierCodes: (codes) => {
+            calls += 1;
+            return Promise.resolve(ok(new Set(calls === 1 ? codes : [])));
+          },
+        }
+      );
+      expect(result._unsafeUnwrapErr()).toMatchObject({
+        type: 'ServiceUnavailable',
+        message: expect.stringContaining('repeat the request') as unknown,
+      });
+      expect(JSON.stringify(result)).not.toContain('123');
+    });
+
+    it('confirms only the codes it read: a cleared code without a build ref never aborts the batch', async () => {
+      let calls = 0;
+      const both = {
+        ...d6,
+        publicSupplierCodes: () =>
+          Promise.resolve(
+            ok(Object.assign(new Set(['123', '999']), { asOf: '2026-11-20T00:00:00.000000Z' }))
+          ),
+      };
+      const { p } = port();
+      const answers = (
+        await moneyTotals(
+          p,
+          [
+            { id: 'a', filters: { ...ca, supplierCode: '123' } },
+            { id: 'b', filters: { ...ca, supplierCode: '999' } },
+          ],
+          both,
+          {
+            clearedSupplierCodes: (codes) => {
+              calls += 1;
+              // The confirmation no longer clears 999, which read nothing (no ref in the build).
+              return Promise.resolve(
+                ok(new Set(calls === 1 ? codes : codes.filter((c) => c === '123')))
+              );
+            },
+          }
+        )
+      )._unsafeUnwrap();
+      expect(answers.map((a) => a.filtersApplied.supplierCode)).toEqual(['123', null]);
+    });
+
+    it('reads a zero-padded code by its clean form on every lookup', async () => {
+      const asked: (readonly string[])[] = [];
+      const padded = {
+        ...d6,
+        publicSupplierCodes: () =>
+          Promise.resolve(
+            ok(Object.assign(new Set(['14399840']), { asOf: '2026-11-20T00:00:00.000000Z' }))
+          ),
+      };
+      const looked: string[] = [];
+      const base = port();
+      const p: MoneyTotalsPort = {
+        ...base.p,
+        supplierRef: (_build, code) => {
+          looked.push(code);
+          return Promise.resolve(ok('ref-x'));
+        },
+      };
+      const [answer] = (
+        await moneyTotals(
+          p,
+          [{ id: 'a', filters: { ...ca, supplierCode: '0014399840' } }],
+          padded,
+          {
+            clearedSupplierCodes: (codes) => {
+              asked.push(codes);
+              return Promise.resolve(ok(new Set(codes)));
+            },
+          }
+        )
+      )._unsafeUnwrap();
+      expect(asked[0]).toEqual(['14399840']);
+      expect(looked).toEqual(['14399840']);
+      expect(base.reads[0]?.supplierRef).toBe('ref-x');
+      expect(answer?.filtersApplied.supplierCode).toBe('14399840');
+    });
+
+    it('asks once per batch (and once to confirm), only for D6-public codes, and reads a cleared one', async () => {
+      const asked: (readonly string[])[] = [];
+      const { p, reads } = port();
+      const [a, b, c] = (
+        await moneyTotals(
+          p,
+          [
+            { id: 'a', filters: { ...ca, supplierCode: '123' } },
+            { id: 'b', filters: { ...ca, supplierCode: '123', statuses: ['cancelled'] } },
+            { id: 'c', filters: { ...ca, supplierCode: '999' } },
+          ],
+          d6,
+          {
+            clearedSupplierCodes: (codes) => {
+              asked.push(codes);
+              return Promise.resolve(ok(new Set(codes)));
+            },
+          }
+        )
+      )._unsafeUnwrap();
+      // One read for the batch, and one after the supplier read confirms it still holds.
+      expect(asked).toEqual([['123'], ['123']]);
+      expect(reads[0]?.supplierRef).toBe('ref-123');
+      expect(a?.filtersApplied.supplierCode).toBe('123');
+      expect(b?.filtersApplied.supplierCode).toBe('123');
+      expect(c?.filtersApplied.supplierCode).toBeNull();
     });
   });
 

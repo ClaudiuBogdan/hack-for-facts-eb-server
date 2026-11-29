@@ -37,6 +37,7 @@ import {
   type MoneyTotalsPort,
   type ValueKind,
 } from '@/modules/procurement/core/money-totals.js';
+import { clearsSupplierCode, namingFromView } from '@/modules/procurement/core/supplier-naming.js';
 import { makeCaMoneyAnalysisSource } from '@/modules/procurement/shell/repo/ca-money-analysis-source.js';
 import { makeDaRoutingAnalysisRepo } from '@/modules/procurement/shell/repo/da-routing-analysis-repo.js';
 import {
@@ -156,6 +157,8 @@ describe('the contract grain scope', () => {
     const scoped = compiled({ buyerCounty: 'CJ', procedureType: 'Licitatie deschisa' });
     expect(scoped.filters.countyCode).toBe('CJ');
     expect(scoped.procedureType).toBe('Licitatie deschisa');
+    // PROC-DG0B review: one code form for D6, the names view and the build's supplier map.
+    expect(compiled({ supplierCui: '0014837428' }).filters.supplierCode).toBe('14837428');
   });
 });
 
@@ -267,19 +270,27 @@ describe('contract grain figures against procurementTotals (one fixture)', () =>
   });
   const totalsOf = async (supplierCode: string | null, from: string | null, to: string | null) =>
     (
-      await moneyTotals(totalsPort(rows), [
-        {
-          id: 't',
-          filters: {
-            procurementKinds: ['contract_award'],
-            contractKinds: ['ordinary', 'call_off'],
-            supplierCode,
-            from,
-            to,
+      await moneyTotals(
+        totalsPort(rows),
+        [
+          {
+            id: 't',
+            filters: {
+              procurementKinds: ['contract_award'],
+              contractKinds: ['ordinary', 'call_off'],
+              supplierCode,
+              from,
+              to,
+            },
+            valueKinds: ['awarded'],
           },
-          valueKinds: ['awarded'],
-        },
-      ])
+        ],
+        undefined,
+        {
+          // The names view clears the fixture's supplier (PROC-DG0B).
+          clearedSupplierCodes: (codes) => Promise.resolve(ok(new Set(codes))),
+        }
+      )
     )._unsafeUnwrap()[0];
 
   for (const supplier of [null, PUBLIC_CODE]) {
@@ -419,9 +430,13 @@ const withDa = (
   const asked: { build: string; codes: readonly string[] }[] = [];
   const notIn = () => Promise.resolve(err(serviceUnavailable('not in this test')));
   const d6 = options.d6 ?? d6Port();
+  // Rows read from the names view (PROC-DG0B: only a view row can clear a code).
+  const viewNames = new Map(
+    [...names].map(([code, naming]) => [code, { source: 'view', ...naming }])
+  );
   const lookup = (build: string, codes: readonly string[]) => {
     asked.push({ build, codes });
-    return Promise.resolve(ok(names as never));
+    return Promise.resolve(ok(viewNames as never));
   };
   const namesPort = {
     namesOf: lookup,
@@ -433,6 +448,18 @@ const withDa = (
     deps: {
       supplierDisclosure: d6,
       daSupplierNames: namesPort,
+      supplierClearance: {
+        clearedSupplierCodes: (codes: readonly string[]) =>
+          Promise.resolve(
+            ok(
+              new Set(
+                options.viewless === true
+                  ? []
+                  : codes.filter((code) => clearsSupplierCode(viewNames.get(code) as never))
+              )
+            )
+          ),
+      },
       analysisRepo: makeDaRoutingAnalysisRepo(
         fakeAnalysisRepo({ generation: null }).repo,
         {
@@ -445,6 +472,7 @@ const withDa = (
           recordsFor: notIn,
           namesOf: notIn,
           clearedNamesOf: notIn,
+          clearedSupplierCodes: notIn,
         },
         undefined,
         makeCaMoneyAnalysisSource(
@@ -885,6 +913,49 @@ describe('contract breakdowns from the money build (slice b)', () => {
       // Every candidate code is checked before ranking, not only the ranked ones.
       expect(asked[0]?.codes).toEqual([PUBLIC, '222']);
     }
+  });
+
+  it('PROC-DG0B: folds a code with no names-view row into withheld before the cut', async () => {
+    const fake = fakePort({
+      keyRows: keys([
+        { key: PUBLIC, keyClass: 'public', rows: 9n, withValue: 9n, sumBani: 900_000n },
+        { key: '222', keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
+        { key: '333', keyClass: 'public', rows: 4n, withValue: 4n, sumBani: 400_000n },
+      ]),
+    });
+    const publicAll: SupplierDisclosurePort = {
+      enforced: true,
+      publicSupplierCodes: () => Promise.resolve(ok(codes(AS_OF, [PUBLIC, '222', '333']))),
+      privacyAsOf: () => Promise.resolve(ok(AS_OF)),
+    };
+    const { deps: d } = withDa(
+      fake.port,
+      new Map([
+        [PUBLIC, { kind: 'company', name: 'FIRMA SA' }],
+        // The view read answered no row for 222 (not named yet); 333 is not in the answer at all.
+        ['222', namingFromView(undefined)],
+      ]),
+      { d6: publicAll }
+    );
+    const block = (
+      await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier', topN: 3 })
+    )._unsafeUnwrap()[0];
+    expect(block?.meta.answerability).toBe('served');
+    expect(block?.buckets.some((b) => b.key === '222' || b.key === '333')).toBe(false);
+    expect(block?.buckets.find((b) => b.key === 'withheld')?.recordCount).toBe('9');
+  });
+
+  it('PROC-DG0B: a supplier scope with no names-view row abstains and reads nothing', async () => {
+    const fake = fakePort({ refs: { [PUBLIC]: 'r1' } });
+    const { deps: d } = withDa(fake.port, new Map([[PUBLIC, namingFromView(undefined)]]));
+    const stats = (
+      await analysisStats(d, { scope: { grain: 'contract', supplierCui: PUBLIC } })
+    )._unsafeUnwrap().blocks[0];
+    expect(stats?.meta.answerability).toBe('abstained');
+    expect(stats?.recordCount).toBeNull();
+    expect(stats?.meta.canonicalScope).toContain('supplierCui=withheld');
+    expect(stats?.meta.canonicalScope).not.toContain(PUBLIC);
+    expect(fake.reads).toEqual([]);
   });
 
   it('abstains a supplier breakdown when the names gate cannot be read', async () => {

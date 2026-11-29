@@ -48,6 +48,8 @@ import {
   purchaseParties,
   SUPPLIER_DISCLOSURE_NAME,
   supplierNamesByCode,
+  clearedSupplierCodes,
+  SUPPLIER_NAMES_NAME,
 } from './da-v3-sql.js';
 import { DA_LIST_MAX_DEPTH } from '../../core/da-release-usecases.js';
 import {
@@ -408,6 +410,13 @@ const resolvedWhereOf = async (
   columns: Columns
 ): Promise<RawBuilder<unknown>> => {
   const { buyerFiscalCode, supplierFiscalCode, ...rest } = filter;
+  // PROC-DG0B: a supplier code filters only when the names view clears it in this snapshot (one
+  // publication with the rows); otherwise nothing matches, exactly as for a code D6 withholds.
+  if (supplierFiscalCode !== undefined) {
+    const code = withoutLeadingZeros(supplierFiscalCode);
+    if (!columns.supplierDisclosure || !(await clearedSupplierCodes(trx, [code])).has(code))
+      return sql`false`;
+  }
   if (
     buyerFiscalCode === undefined ||
     supplierFiscalCode === undefined ||
@@ -1185,18 +1194,21 @@ const probeRelease = async (
   readonly asOf: string | null;
   readonly privacy: boolean;
   readonly column: DisclosedColumn;
+  readonly names: boolean;
 }> => {
   const result = await sql<{
     as_of: string | null;
     privacy: boolean | null;
     disclosed_column: string | null;
+    names_view: boolean | null;
   }>`
     select ${AS_OF_SQL} as as_of,
            coalesce(
              has_table_privilege(to_regclass(${SUPPLIER_DISCLOSURE_NAME}), 'SELECT'),
              false
            ) as privacy,
-           ${DISCLOSED_COLUMN_STATE_SQL} as disclosed_column
+           ${DISCLOSED_COLUMN_STATE_SQL} as disclosed_column,
+           ${NAMES_VIEW_READABLE_SQL} as names_view
     from ${RELEASE}`.execute(db);
   const row = result.rows[0];
   const column = disclosedColumnOf(row?.disclosed_column);
@@ -1204,8 +1216,15 @@ const probeRelease = async (
     asOf: row?.as_of ?? null,
     privacy: row?.privacy === true && column !== 'denied',
     column,
+    names: row?.names_view === true,
   };
 };
+
+/** PROC-DG0B: whether this login may read the names view (its clearance gates every code). */
+const NAMES_VIEW_READABLE_SQL = sql`coalesce(
+             has_table_privilege(to_regclass(${SUPPLIER_NAMES_NAME}), 'SELECT'),
+             false
+           )`;
 
 export const makeDaReleaseRepo = (db: Db, enabled: boolean): DaReleaseRepo => ({
   enabled,
@@ -1216,6 +1235,7 @@ export const makeDaReleaseRepo = (db: Db, enabled: boolean): DaReleaseRepo => ({
         asOf: null as string | null,
         privacy: false,
         column: 'absent' as DisclosedColumn,
+        names: false,
       };
       const result = await db
         .transaction()
@@ -1230,6 +1250,9 @@ export const makeDaReleaseRepo = (db: Db, enabled: boolean): DaReleaseRepo => ({
             seen.asOf = release.rows[0]?.as_of ?? null;
             seen.privacy = columns.supplierDisclosure;
             seen.column = columns.disclosedColumn;
+            const names = await sql<{ names_view: boolean | null }>`
+              select ${NAMES_VIEW_READABLE_SQL} as names_view`.execute(trx);
+            seen.names = names.rows[0]?.names_view === true;
           }
           return read(makeReader(trx, columns));
         });
@@ -1237,6 +1260,9 @@ export const makeDaReleaseRepo = (db: Db, enabled: boolean): DaReleaseRepo => ({
       const now = await probeRelease(db);
       // A D6 column that appeared, went or changed grant during the read: repeat the request.
       if (now.asOf !== seen.asOf) return err(REPUBLISHED());
+      // PROC-DG0B: the names view's grant lost during the read: the codes it cleared are no
+      // longer shown, so the answer is not served (repeat; it then withholds them).
+      if (seen.names && !now.names) return err(REPUBLISHED('not_readable'));
       if ((now.privacy || !seen.privacy) && now.column === seen.column) return result;
       // A gate grant lost or a column denied is a grant fault; a column that appeared or went
       // while still readable is a change of publication.

@@ -158,3 +158,52 @@ type).
   framework role, buyer region and SIRUTA) abstain on this source (`GENERATION_LACKS_CAPABILITY`) rather
   than fail a request. Buyer region and SIRUTA, status, title search and value bounds are refused by name
   as scope fields. Supplier geography stays refused (capability `supplierGeography`, D4/M3).
+
+## One supplier-code rule on every surface (PROC-DG0B, 28 Nov)
+
+Root's decisions (28 Nov), all fail closed. A supplier code may scope a read, key a ranking, name a row or be
+echoed only when D6 lists it public AND the names view (`procurement_v3.supplier_names_public`) has a row that
+shows it (`code_shown` true). One predicate decides it: `clearsSupplierCode` in `core/supplier-naming.ts`.
+
+- **No row is not cleared.** The view holds a row per `supplier_naming` row, not per D6 code (procurement-prod,
+  28 Nov), so a code the naming refill has not reached yet (release 2's new public codes, between the publish
+  writes and the refill) has none. On 28 Nov: 0 of 145,790 D6 codes lacked a row, and `code_shown` is true by
+  construction (view 120010).
+- **No registry fallback.** Without the view's grant every supplier is hidden: rows and rankings are withheld,
+  supplier scopes match nothing. The pre-grant registry rule (`party_public_names`) bypassed `code_shown`.
+- **Supplier scopes.** DA analysis (`supplierCui`, every shape) and the DA release filter
+  (`supplierFiscalCode`, purchases and totals) look the code up in the read's own snapshot; an uncleared code
+  matches nothing, exactly like a code D6 withholds (no separate abstain that would tell which codes D6 lists
+  but the view hides). The contract grain abstains. `procurementTotals` withholds the filter (`withheld_d6`,
+  `filtersApplied.supplierCode` null), clearing a batch's codes in one read after D6 and before its fresh D6
+  check.
+- **Echoes.** `canonicalScope` names a supplier code only when every block's key is the current D6 key and the
+  view clears it; otherwise `supplierCui=withheld`.
+- **Rankings and rows.** The contract ranking folds an uncleared code into `withheld` before the cut. The DA
+  ranking refuses the breakdown when a ranked code has no row or a hidden one, as for a hidden code before (a
+  fold before ranking comes with PROC-82X4). DA rows (purchases, analysis records) and contract-award rows
+  serve such a supplier withheld.
+- **Caching.** Clearance is view state no key covers, so every answer with a supplier scope or a supplier
+  filter is `Cache-Control: no-store` (analysis, `procurementTotals`, the DA release list and totals), and so is
+  every GraphQL answer that serves a DA supplier's identifier (a DA party's `fiscalCode` or `partyId`, a DA
+  supplier ranking's keys, DA supplier totals groups, a DA record's supplier `cui` or code-only `displayName`),
+  named or not.
+- **Races.** A lookup and its read share a snapshot (DA) or are bracketed by the D6 key checks (totals, the
+  contract grain); a publish between them is refused as before. A view-only change during a request (a revoked
+  grant) is caught after the answer: an answer that echoes a code, and a supplier-filtered total, re-read the
+  clearance and are refused as retryable if it is gone; the DA release's after-read settlement also refuses a
+  read the view's grant was revoked during. A grant revoked between the view's privilege probe and its read clears
+  nothing, the same answer a D6-withheld code gets (the standalone and contract-grain lookups; a DA read's own
+  lookup errors instead, retryably). A naming row that appears mid-request comes with a publish, which the reads
+  refuse.
+- **Code form.** `0014399840` is `14399840` on every lookup (D6, the view, the build's supplier map).
+- **Retained exceptions (owner decisions, unchanged).** Two paths show a code that D6 does not list, and both
+  need a view row that shows it, so the view rule holds: step 2b DA rows (a code shown without D6, row level only,
+  never a scope, bucket or count) and the contract-award winner gate for registry-named companies seen only in
+  awards (owner, 25 Nov).
+- **Known, for PROC-82X4.** DA supplier counts (`groupCount` of supplier totals, distinct suppliers,
+  concentration) still count a D6-public code without a view row as its own supplier, with no code or name;
+  folding it before grouping comes with the fold-by-exception change. The legacy ClickHouse grain (off on
+  Chronos dev, the v3 rollback) applies the view to supplier scopes; its rankings and records keep D6 alone.
+  The contract grain needs the DA v3 grain on (as on Chronos dev): without it the grain reads no names gate, so
+  its supplier answers abstain while the scope echo may still name a cleared code.

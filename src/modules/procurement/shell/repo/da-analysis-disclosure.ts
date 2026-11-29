@@ -34,6 +34,7 @@ import type {
   AnalysisRecordRow,
   AnalysisRepo,
 } from '../../core/ports.js';
+import type { SupplierClearancePort } from '../../core/supplier-naming.js';
 
 const DA = 'direct_acquisition';
 /** A supplier key no fact row carries: a withheld code's scope matches nothing. */
@@ -44,12 +45,23 @@ const add = (a: string | null, b: string | null): string | null =>
 
 export const withDaAnalysisDisclosure = (
   repo: AnalysisRepo,
-  disclosure: SupplierDisclosurePort | undefined
+  disclosure: SupplierDisclosurePort | undefined,
+  /**
+   * PROC-DG0B: the names view's clearance. A supplier scope is read only for a code it clears;
+   * absent, no supplier scope is read (fail closed).
+   */
+  clearance?: SupplierClearancePort
 ): AnalysisRepo => {
   if (disclosure?.enforced !== true) return repo;
 
   const codes = async () => disclosure.publicSupplierCodes();
   const freshCodes = async () => disclosure.publicSupplierCodes({ fresh: true });
+  /** Whether the names view clears the code now; unreadable or absent clears nothing. */
+  const clears = async (code: string): Promise<boolean> => {
+    if (clearance === undefined) return false;
+    const read = await clearance.clearedSupplierCodes([code]);
+    return read.isOk() && read.value.has(code);
+  };
 
   /**
    * The answer's envelope carries the generation's disclosureKey (read when the
@@ -86,7 +98,7 @@ export const withDaAnalysisDisclosure = (
     const hidden = { ...scope, supplierCui: NO_SUPPLIER_MATCH };
     const before = await codes();
     if (before.isErr()) return err(before.error);
-    if (code !== undefined && !before.value.has(code)) {
+    if (code !== undefined && (!before.value.has(code) || !(await clears(code)))) {
       const result = await read(hidden);
       return result.isErr()
         ? err(result.error)
@@ -96,7 +108,7 @@ export const withDaAnalysisDisclosure = (
     if (result.isErr()) return err(result.error);
     const after = await freshCodes();
     if (after.isErr()) return err(after.error);
-    if (code === undefined || after.value.has(code))
+    if (code === undefined || (after.value.has(code) && (await clears(code))))
       return servedUnder(gen, { value: result.value, codes: after.value });
     const again = await read(hidden);
     return again.isErr()

@@ -478,7 +478,8 @@ describe('PROC-VDWQ: a GraphQL answer naming a DA supplier is never cacheable', 
   };
   const NAMED = `{ procurementDaPurchases(pageSize: 100) { items { supplier { displayKind name } } } }`;
   const GROUPS = `{ procurementDaTotals(groupBy: supplier, pageSize: 100) { groups { party { displayKind name } } } }`;
-  const UNNAMED = `{ procurementDaPurchases(pageSize: 100) { items { buyer { name } supplier { displayKind fiscalCode } } } }`;
+  const UNNAMED = `{ procurementDaPurchases(pageSize: 100) { items { buyer { name fiscalCode } supplier { displayKind } } } }`;
+  const CODES = `{ procurementDaPurchases(pageSize: 100) { items { supplier { displayKind fiscalCode } } } }`;
 
   it('marks list pages and supplier groups that carry a company name no-store, GET and POST', async () => {
     const surfaces = await build({ supplierPrivacyTable: true });
@@ -494,12 +495,39 @@ describe('PROC-VDWQ: a GraphQL answer naming a DA supplier is never cacheable', 
     }
   });
 
-  it('leaves answers without a supplier name as they were (buyer names, codes, withheld)', async () => {
+  it('PROC-DG0B: marks every supplier-filtered page and total no-store, named or not', async () => {
+    const surfaces = await build({ supplierPrivacyTable: true });
+    try {
+      for (const method of ['GET', 'POST'] as const)
+        for (const query of [
+          `{ procurementDaPurchases(filter: { supplierFiscalCode: "29999999" }) { total } }`,
+          `{ procurementDaTotals(filter: { supplierFiscalCode: "29999999" }) { overall { purchaseCount } } }`,
+        ])
+          expect((await request(surfaces, method, query)).cacheControl, `${method} ${query}`).toBe(
+            'no-store'
+          );
+      // A supplier's portal party id, and supplier groups, identify suppliers too.
+      for (const query of [
+        `{ procurementDaPurchases(pageSize: 100) { items { supplier { partyId } } } }`,
+        `{ procurementDaTotals(groupBy: supplier) { groupCount } }`,
+      ])
+        expect((await request(surfaces, 'POST', query)).cacheControl, query).toBe('no-store');
+      // A buyer filter alone is not marked.
+      const buyer = `{ procurementDaTotals(filter: { buyerFiscalCode: "4305857" }) { overall { purchaseCount } } }`;
+      expect((await request(surfaces, 'POST', buyer)).cacheControl).toBeUndefined();
+    } finally {
+      await surfaces.app.close();
+    }
+  });
+
+  it('leaves answers without a supplier name or code as they were (buyer names, withheld)', async () => {
     const surfaces = await build({ supplierPrivacyTable: true });
     const closed = await build({ supplierPrivacyTable: false });
     try {
       for (const method of ['GET', 'POST'] as const) {
         expect((await request(surfaces, method, UNNAMED)).cacheControl).toBeUndefined();
+        // PROC-DG0B: a served supplier code marks the answer (the names view clears it per answer).
+        expect((await request(surfaces, method, CODES)).cacheControl).toBe('no-store');
         // Without supplier_disclosure every supplier is withheld: no name, no mark.
         const withheld = await request(closed, method, NAMED);
         expect(withheld.raw).not.toContain(COMPANY.name ?? '~');

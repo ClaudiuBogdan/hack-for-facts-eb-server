@@ -255,7 +255,8 @@ export const daReleaseTypeDefs = /* GraphQL */ `
   }
 
   """
-  Narrows direct acquisitions (AND). supplierFiscalCode matches only suppliers D6 names.
+  Narrows direct acquisitions (AND). supplierFiscalCode matches only suppliers D6 names and the
+  names view clears (a row that shows the code; PROC-DG0B); an answer with it is never cacheable.
   Days are inclusive bounds on finalizationDay.
   """
   input ProcurementDaPurchaseFilter {
@@ -293,6 +294,21 @@ export const daReleaseTypeDefs = /* GraphQL */ `
     ): ProcurementDaTotalsAnswer!
   }
 `;
+
+/**
+ * PROC-DG0B: an answer filtered by a supplier code rests on the names view's clearance, which its
+ * D6 key does not cover, so it is never cacheable.
+ */
+const supplierFilterNoStore = (filter: unknown, context: unknown): void => {
+  if (
+    typeof filter === 'object' &&
+    filter !== null &&
+    'supplierFiscalCode' in filter &&
+    filter.supplierFiscalCode !== null &&
+    filter.supplierFiscalCode !== undefined
+  )
+    markNoStore(context);
+};
 
 const unwrap = <T>(result: Result<T, ApiError>): T => {
   if (result.isErr())
@@ -332,6 +348,25 @@ const withMeta = <T extends { readonly disclosureKey: string }>(answer: T) => ({
 
 export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
   ProcurementDaParty: {
+    // PROC-DG0B: a supplier's code is shown only while the names view clears it, which no key
+    // covers, so a served supplier code makes the answer never cacheable; buyers do not.
+    fiscalCode: (
+      party: { displayKind: string; fiscalCode: string | null },
+      _a: unknown,
+      context: unknown
+    ) => {
+      if (party.displayKind !== 'authority' && party.fiscalCode !== null) markNoStore(context);
+      return party.fiscalCode;
+    },
+    // A supplier's portal party id identifies it as surely as its code.
+    partyId: (
+      party: { displayKind: string; partyId: string | null },
+      _a: unknown,
+      context: unknown
+    ) => {
+      if (party.displayKind !== 'authority' && party.partyId !== null) markNoStore(context);
+      return party.partyId;
+    },
     // PROC-VDWQ: a named supplier (company) makes the answer never cacheable; buyers do not.
     name: (party: { displayKind: string; name: string | null }, _a: unknown, context: unknown) => {
       if (
@@ -346,9 +381,11 @@ export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
     procurementDaRelease: () => daReleaseStatus(deps),
     procurementDaPurchases: async (
       _root: unknown,
-      args: PageArgs & { filter?: unknown; sort?: string | null }
-    ) =>
-      withMeta(
+      args: PageArgs & { filter?: unknown; sort?: string | null },
+      context: unknown
+    ) => {
+      supplierFilterNoStore(args.filter, context);
+      return withMeta(
         unwrap(
           await listDaPurchases(deps, {
             filter: withoutNulls(args.filter),
@@ -356,14 +393,19 @@ export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
             ...pageOf(args),
           })
         )
-      ),
+      );
+    },
     procurementDaPurchase: async (_root: unknown, args: { purchaseId: string }) =>
       withMeta(unwrap(await getDaPurchase(deps, args.purchaseId))),
     procurementDaTotals: async (
       _root: unknown,
-      args: PageArgs & { filter?: unknown; groupBy?: string | null }
-    ) =>
-      withMeta(
+      args: PageArgs & { filter?: unknown; groupBy?: string | null },
+      context: unknown
+    ) => {
+      supplierFilterNoStore(args.filter, context);
+      // PROC-DG0B: supplier groups are keyed by suppliers the names view clears per answer.
+      if (args.groupBy === 'supplier') markNoStore(context);
+      return withMeta(
         unwrap(
           await daPurchaseTotals(deps, {
             filter: withoutNulls(args.filter),
@@ -371,6 +413,7 @@ export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
             ...pageOf(args),
           })
         )
-      ),
+      );
+    },
   },
 });

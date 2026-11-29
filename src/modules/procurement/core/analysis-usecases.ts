@@ -98,8 +98,10 @@ import {
 } from './ports.js';
 import { sourceNotes } from './source-capture.js';
 import {
+  clearsSupplierCode,
   servedSupplierName,
   type ServedSupplierKind,
+  type SupplierClearancePort,
   type SupplierNaming,
 } from './supplier-naming.js';
 
@@ -122,6 +124,11 @@ export interface AnalysisDeps {
    * (`displayName` null); never any other name source.
    */
   readonly daSupplierNames?: DaSupplierNamesPort;
+  /**
+   * PROC-DG0B: the names view's clearance. With D6 enforced, a supplier code is echoed only when
+   * this clears it; absent, no code is echoed (fail closed).
+   */
+  readonly supplierClearance?: SupplierClearancePort;
 }
 
 /**
@@ -134,7 +141,8 @@ const servedKeys = (gen: ActiveGeneration): readonly (string | undefined)[] => [
 ];
 
 /**
- * The echoed scope: a supplier code D6 withholds is never repeated in a response.
+ * The echoed scope: a supplier code D6 withholds, or the names view does not clear (PROC-DG0B),
+ * is never repeated in a response.
  * The echo is shared by every block of the answer, so the code is echoed only when
  * the set that lists it public comes from the very publication EVERY block can be
  * keyed by (`servedKeys`): an echo decided under another state (a publish, or
@@ -152,9 +160,54 @@ const echoScope = async (
   if (codes.isErr() || !codes.value.has(scope.supplierCui))
     return canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
   const key = disclosureKeyOf(codes.value);
-  return servedKeys(gen).every((served) => served === key)
+  if (!servedKeys(gen).every((served) => served === key))
+    return canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
+  // PROC-DG0B: and only a code the names view clears. Read after D6: a publish between the two
+  // moves every block's key, and the blocks re-check D6 after their reads.
+  const cleared =
+    deps.supplierClearance === undefined
+      ? undefined
+      : await deps.supplierClearance.clearedSupplierCodes([scope.supplierCui]);
+  return cleared !== undefined && cleared.isOk() && cleared.value.has(scope.supplierCui)
     ? canonicalScopeEcho(scope)
     : canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
+};
+
+/**
+ * PROC-DG0B: an answer that echoes a supplier code is served only if the names view still clears
+ * it once the answer is built. The echo is decided before the reads and each read decides its own
+ * clearance, so a view-only change between them (a revoked grant) would echo a code the reads
+ * withheld; it is refused as retryable instead. A publish between them is caught by the reads.
+ */
+const echoConfirmed = async <T>(
+  deps: AnalysisDeps,
+  scopes: readonly AnalysisScope[],
+  answer: Result<T, ApiError>
+): Promise<Result<T, ApiError>> => {
+  if (answer.isErr() || deps.supplierDisclosure?.enforced !== true) return answer;
+  const served = JSON.stringify(answer.value);
+  const echoed = [
+    ...new Set(
+      scopes.flatMap((scope) =>
+        scope.supplierCui !== undefined && served.includes(canonicalScopeEcho(scope))
+          ? [scope.supplierCui]
+          : []
+      )
+    ),
+  ];
+  if (echoed.length === 0) return answer;
+  const cleared =
+    deps.supplierClearance === undefined
+      ? undefined
+      : await deps.supplierClearance.clearedSupplierCodes(echoed);
+  if (cleared !== undefined && cleared.isOk() && echoed.every((code) => cleared.value.has(code)))
+    return answer;
+  return err(
+    serviceUnavailable(
+      'the supplier names view changed during this request; repeat the request',
+      'republished'
+    )
+  );
 };
 
 // ── result shapes ──────────────────────────────────────────────────────────────
@@ -1001,7 +1054,7 @@ const statsWithGen = async (
 };
 
 /** `procurementStats` — labeled per-grain blocks; no cross-grain sum exists. */
-export const analysisStats = async (
+const analysisStatsRead = async (
   deps: AnalysisDeps,
   input: { readonly scope: AnalysisScope; readonly build?: string }
 ): Promise<Result<AnalysisStatsResult, ApiError>> => {
@@ -1021,7 +1074,7 @@ const bucketLabel = (month: string, bucket: SeriesBucket): string => {
   return `${year}-Q${String(q)}`;
 };
 
-export const analysisSeries = async (
+const analysisSeriesRead = async (
   deps: AnalysisDeps,
   input: {
     readonly scope: AnalysisScope;
@@ -1432,10 +1485,7 @@ const breakdownBlockFor = async (
     // Defence in depth: the source never ranks such a code; should one arrive, nothing is served.
     if (
       codes.some(
-        (code) =>
-          isWithheldOrganizationIdentifier(code) ||
-          caNames.get(code) === undefined ||
-          caNames.get(code)?.kind === 'hidden'
+        (code) => isWithheldOrganizationIdentifier(code) || !clearsSupplierCode(caNames.get(code))
       )
     ) {
       return err(
@@ -1590,7 +1640,7 @@ const finalSupplierCheck = async (
     : ok(null);
 };
 
-export const analysisBreakdown = async (
+const analysisBreakdownRead = async (
   deps: AnalysisDeps,
   input: {
     readonly scope: AnalysisScope;
@@ -1639,7 +1689,7 @@ export const analysisBreakdown = async (
 
 // ── concentration ──────────────────────────────────────────────────────────────
 
-export const analysisConcentration = async (
+const analysisConcentrationRead = async (
   deps: AnalysisDeps,
   input: {
     readonly scope: AnalysisScope;
@@ -1783,7 +1833,7 @@ export const analysisConcentration = async (
 
 // ── share (a validated derivation over two stats reads, design §3.3) ───────────
 
-export const analysisShare = async (
+const analysisShareRead = async (
   deps: AnalysisDeps,
   input: {
     readonly numerator: AnalysisScope;
@@ -1940,7 +1990,7 @@ export const analysisShare = async (
  * require an EXPLICIT grain (an implicit grain would multiply the reads per
  * grain and blow the ≤4-statement budget).
  */
-export const analysisFacets = async (
+const analysisFacetsRead = async (
   deps: AnalysisDeps,
   input: {
     readonly scope: AnalysisScope;
@@ -2079,7 +2129,7 @@ const servedIdentifier = (cui: string | null): string | null =>
  * spend gate abstains (and a value order is refused then: it would rank by
  * money the answer withholds).
  */
-export const analysisRecords = async (
+const analysisRecordsRead = async (
   deps: AnalysisDeps,
   input: {
     readonly scope: AnalysisScope;
@@ -2217,3 +2267,83 @@ export const analysisRecords = async (
     meta: meta(gate.allow && !gate.degraded ? 'served' : 'degraded'),
   });
 };
+
+/** analysisStats, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisStats = async (
+  deps: AnalysisDeps,
+  input: { readonly scope: AnalysisScope; readonly build?: string }
+): Promise<Result<AnalysisStatsResult, ApiError>> =>
+  echoConfirmed(deps, [input.scope], await analysisStatsRead(deps, input));
+
+/** analysisSeries, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisSeries = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly scope: AnalysisScope;
+    readonly bucket: SeriesBucket;
+    readonly measure: MeasureId;
+    readonly build?: string;
+  }
+): Promise<Result<readonly AnalysisSeriesBlock[], ApiError>> =>
+  echoConfirmed(deps, [input.scope], await analysisSeriesRead(deps, input));
+
+/** analysisBreakdown, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisBreakdown = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly scope: AnalysisScope;
+    readonly dimension: BreakdownDimension;
+    readonly topN?: number;
+    readonly rankBy?: 'value' | 'count';
+    readonly build?: string;
+  }
+): Promise<Result<readonly AnalysisBreakdownBlock[], ApiError>> =>
+  echoConfirmed(deps, [input.scope], await analysisBreakdownRead(deps, input));
+
+/** analysisConcentration, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisConcentration = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly scope: AnalysisScope;
+    readonly basis?: 'value' | 'count';
+    readonly build?: string;
+  }
+): Promise<Result<readonly AnalysisConcentrationBlock[], ApiError>> =>
+  echoConfirmed(deps, [input.scope], await analysisConcentrationRead(deps, input));
+
+/** analysisShare, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisShare = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly numerator: AnalysisScope;
+    readonly denominator: AnalysisScope;
+    readonly build?: string;
+  }
+): Promise<Result<AnalysisShareResult, ApiError>> =>
+  echoConfirmed(deps, [input.numerator, input.denominator], await analysisShareRead(deps, input));
+
+/** analysisFacets, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisFacets = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly scope: AnalysisScope;
+    readonly dimensions: readonly BreakdownDimension[];
+    readonly topN?: number;
+    readonly rankBy?: 'value' | 'count';
+    readonly build?: string;
+  }
+): Promise<Result<AnalysisFacetsResult, ApiError>> =>
+  echoConfirmed(deps, [input.scope], await analysisFacetsRead(deps, input));
+
+/** analysisRecords, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisRecords = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly scope: AnalysisScope;
+    readonly build?: string;
+    readonly sort?: string;
+    readonly page?: number;
+    readonly pageSize?: number;
+  }
+): Promise<Result<AnalysisRecordsResult, ApiError>> =>
+  echoConfirmed(deps, [input.scope], await analysisRecordsRead(deps, input));

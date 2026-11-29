@@ -18,6 +18,13 @@ import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db
 import type { DaReleaseReader } from '@/modules/procurement/core/da-release-ports.js';
 
 const ID = 'a'.repeat(64);
+/** The test supplier's names-view row: named, its code shown (PROC-DG0B clearance). */
+const CLEARED_ROW = {
+  code: '14399840',
+  naming: 'named',
+  display_name: 'FIRMA VIEW SRL',
+  code_shown: true,
+};
 const PAGE = { page: 1, pageSize: 20 };
 
 const run = async (
@@ -38,6 +45,7 @@ const run = async (
     supplier_disclosure: true,
     listed_now: true,
     superseded_at: true,
+    names: true,
   },
   respond?: (text: string) => readonly unknown[]
 ) => {
@@ -76,6 +84,8 @@ const run = async (
           .map(([table, column]) => ({ table_name: table, column_name: column }));
       }
       if (respond !== undefined) return respond(text);
+      // PROC-DG0B: the names view clears the test supplier (a named row that shows its code).
+      if (text.includes('supplier_names_public')) return probe.names === true ? [CLEARED_ROW] : [];
       if (text.includes('as total')) return [{ total: '0' }];
       if (text.includes('as counted_count'))
         return [
@@ -279,8 +289,9 @@ describe('joins and D6', () => {
     expect(sql).not.toContain('supplier_privacy');
     expect(sql).not.toContain('supplier_disclosure');
     expect(sql).not.toMatch(/"?p"?\."?listed_now/u);
-    // The supplier filter and every named bucket are constant false.
-    expect(sql).toMatch(/where true and false and p\.finalization_day is not null\s+order by/u);
+    // The supplier filter (nothing matches: the whole condition) and every named bucket are
+    // constant false.
+    expect(sql).toMatch(/where false and p\.finalization_day is not null\s+order by/u);
     expect(sql).not.toContain('pp.party_kind');
     expect(sql).toContain(`case when false then`);
   });
@@ -462,8 +473,8 @@ describe('results and faults', () => {
       },
       undefined,
       (text) =>
-        text.includes('party_public_names')
-          ? [{ code: '14399840', name: 'FIRMA REGISTRY SRL' }]
+        text.includes('supplier_names_public')
+          ? [CLEARED_ROW]
           : text.includes('group_count')
             ? [
                 {
@@ -484,7 +495,7 @@ describe('results and faults', () => {
                   group_key: 'elicitatie_api_pub:900',
                   g_bucket: 'named',
                   g_portal_party_id: '900',
-                  // The view carries no supplier name; the registry name replaces it.
+                  // The party view carries no supplier name; the names view's name replaces it.
                   g_name_as_written: null,
                   g_fiscal_code_clean: '14399840',
                   g_fiscal_code_status: 'valid',
@@ -509,12 +520,12 @@ describe('results and faults', () => {
       expect.objectContaining({ supplierBucket: 'withheld', party: null }),
       expect.objectContaining({
         supplierBucket: 'named',
-        party: expect.objectContaining({ portalPartyId: '900', name: 'FIRMA REGISTRY SRL' }),
+        party: expect.objectContaining({ portalPartyId: '900', name: 'FIRMA VIEW SRL' }),
       }),
     ]);
   });
 
-  it('names a named supplier by code from party_public_names, after the page, and only then', async () => {
+  it('names a named supplier by code from the names view, after the page, and only then', async () => {
     const supplierRow = (code: string | null, named: boolean) => ({
       purchase_id: ID,
       outcome: 'accepted',
@@ -538,8 +549,8 @@ describe('results and faults', () => {
       },
       undefined,
       (text) =>
-        text.includes('party_public_names')
-          ? [{ code: '14399840', name: 'FIRMA REGISTRY SRL' }]
+        text.includes('v.code_shown')
+          ? [CLEARED_ROW]
           : text.includes('as total')
             ? [{ total: '1' }]
             : text.includes('order by p.finalization_day')
@@ -547,12 +558,12 @@ describe('results and faults', () => {
               : []
     );
     expect(named.result.isOk()).toBe(true);
-    expect(served).toEqual(['FIRMA REGISTRY SRL']);
-    const lookup = named.captured.find((query) => query.sql.includes('party_public_names'));
-    expect(lookup?.sql).toContain(
-      'where n.fiscal_code_clean = any($1::text[]) and n.supplier_name_public is true'
-    );
+    expect(served).toEqual(['FIRMA VIEW SRL']);
+    const lookup = named.captured.find((query) => query.sql.includes('v.code_shown'));
+    expect(lookup?.sql).toContain('where v.fiscal_code_clean = any($1::text[])');
     expect(lookup?.parameters).toEqual([['14399840']]);
+    // Never the registry (PROC-DG0B: no fallback that could bypass code_shown).
+    expect(named.sql).not.toContain('party_public_names');
 
     // A withheld supplier is never looked up.
     const withheld = await run(
@@ -567,7 +578,7 @@ describe('results and faults', () => {
             ? [supplierRow(null, false)]
             : []
     );
-    expect(withheld.sql).not.toContain('party_public_names');
+    expect(withheld.sql).not.toContain('supplier_names_public');
   });
 
   /** Fails the purchase read only; the transaction's own statements succeed. */
@@ -602,6 +613,8 @@ describe('settled snapshots (the after-read rule)', () => {
     asOf: string;
     privacy: boolean;
     column?: string;
+    /** PROC-DG0B: this login may read the names view. */
+    names?: boolean;
   }
   const settledRead = async (world: World, after: (world: World) => void, settle: boolean) => {
     const db = makeCapturingDb([], {
@@ -618,8 +631,10 @@ describe('settled snapshots (the after-read rule)', () => {
               as_of: world.asOf,
               privacy: world.privacy,
               disclosed_column: world.column ?? 'absent',
+              names_view: world.names ?? false,
             },
           ];
+        if (text.includes('as names_view')) return [{ names_view: world.names ?? false }];
         if (text.includes('has_table_privilege')) return [{ present: world.privacy }];
         if (text.includes('as data_as_of')) return [{ data_as_of: world.asOf }];
         if (text.includes('as as_of')) return [{ as_of: world.asOf }];
@@ -646,6 +661,29 @@ describe('settled snapshots (the after-read rule)', () => {
   /** The log reason of a refusal (never in a response). */
   const reasonOf = (result: { _unsafeUnwrapErr: () => object }) =>
     (result._unsafeUnwrapErr() as { reason?: string }).reason;
+
+  it('PROC-DG0B: refuses a read the names view grant was revoked during; answers if it stays', async () => {
+    const revoked = await settledRead(
+      { asOf: P1, privacy: true, names: true },
+      (world) => {
+        world.names = false;
+      },
+      true
+    );
+    expect(republished(revoked)).toBe(true);
+    expect(reasonOf(revoked)).toBe('not_readable');
+    const kept = await settledRead({ asOf: P1, privacy: true, names: true }, () => undefined, true);
+    expect(kept._unsafeUnwrap()).toBe(P1);
+    // Granted during the read: nothing was cleared under it, so the answer stands.
+    const granted = await settledRead(
+      { asOf: P1, privacy: true, names: false },
+      (world) => {
+        world.names = true;
+      },
+      true
+    );
+    expect(granted._unsafeUnwrap()).toBe(P1);
+  });
 
   it('answers when nothing moved', async () => {
     const read = await settledRead({ asOf: P1, privacy: true }, () => undefined, true);
@@ -702,7 +740,7 @@ describe('settled snapshots (the after-read rule)', () => {
 });
 
 describe('naming step 2b: the explicit D6 column', () => {
-  const ON = { supplier_disclosure: true, listed_now: true, superseded_at: true };
+  const ON = { supplier_disclosure: true, listed_now: true, superseded_at: true, names: true };
 
   it('without da_parties_public.supplier_disclosed, reads exactly as before', async () => {
     for (const [label, read] of READS) {
@@ -829,6 +867,59 @@ describe('naming step 2b: the explicit D6 column', () => {
       { displayKind: 'natural_person', partyId: null, name: null, fiscalCode: null },
       { displayKind: 'code_only', partyId: null, name: null, fiscalCode: '3000003' },
     ]);
+  });
+
+  describe('PROC-DG0B: a supplier code filters only when the names view clears it', () => {
+    const filtered = (
+      view: readonly Record<string, unknown>[],
+      names: boolean
+    ): Promise<{ sql: string }> =>
+      run(
+        (r) =>
+          r.listPurchases({
+            sort: 'finalizationDesc',
+            filter: { supplierFiscalCode: '14399840', cpvDivision: '44' },
+            ...PAGE,
+          }),
+        { ...ON, disclosed: true, names },
+        (text) => (text.includes('v.code_shown') ? view : [])
+      );
+
+    it.each([
+      ['no view row (the refill has not named it yet)', [], true],
+      ['a row that may not show its code', [{ ...CLEARED_ROW, code_shown: false }], true],
+      ['a row with a null code_shown', [{ ...CLEARED_ROW, code_shown: null }], true],
+      ['the view not readable (never the registry)', [CLEARED_ROW], false],
+    ])('%s: nothing matches, as for a code D6 withholds', async (_label, view, names) => {
+      const { sql } = await filtered(view, names);
+      expect(sql).toMatch(/where false and p\.finalization_day is not null\s+order by/u);
+      expect(sql).not.toContain('pp.party_kind');
+      expect(sql).not.toContain('party_public_names');
+    });
+
+    it('a cleared code filters by its party ids, looked up in the same transaction', async () => {
+      const { sql } = await filtered([CLEARED_ROW], true);
+      expect(sql).toContain('pp.party_kind = $');
+      expect(sql.indexOf('v.code_shown')).toBeLessThan(sql.indexOf('pp.party_kind'));
+    });
+
+    it('a disclosed row without a view row, or without the grant, is withheld', async () => {
+      const noRow = await served([row('14399840', true, false)], [], true);
+      const noGrant = await served([row('14399840', true, false)], [CLEARED_ROW], false);
+      const cleared = await served([row('14399840', true, false)], [CLEARED_ROW], true);
+      const withheld = {
+        displayKind: 'natural_person',
+        partyId: null,
+        name: null,
+        fiscalCode: null,
+      };
+      expect(noRow.out).toEqual([withheld]);
+      expect(noGrant.out).toEqual([withheld]);
+      expect(noGrant.captured.some((q) => q.sql.includes('party_public_names'))).toBe(false);
+      expect(cleared.out).toEqual([
+        { displayKind: 'company', partyId: '900', name: 'FIRMA VIEW SRL', fiscalCode: '14399840' },
+      ]);
+    });
   });
 
   it('withholds every supplier when the column exists but cannot be read', async () => {

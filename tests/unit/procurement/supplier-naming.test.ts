@@ -15,13 +15,14 @@ import {
   type DaPartyRecord,
 } from '@/modules/procurement/core/da-release.js';
 import {
-  namingFromRegistry,
+  clearsSupplierCode,
   namingFromView,
   servedSupplierName,
   undisclosedNaming,
   type SupplierNaming,
 } from '@/modules/procurement/core/supplier-naming.js';
 import {
+  clearedSupplierCodes,
   clearedSupplierNamesByCode,
   supplierNamesByCode,
 } from '@/modules/procurement/shell/repo/da-v3-sql.js';
@@ -91,7 +92,9 @@ describe('namingFromView', () => {
     ],
     ['code_shown false', view('named', REGISTRY, false), { kind: 'hidden', name: null }],
     ['code_shown null', view('masked', MASKED, null), { kind: 'hidden', name: null }],
-    ['no row', undefined, { kind: 'code_only', name: null }],
+    // PROC-DG0B (root, 28 Nov): the view has a row per naming row; a code without one is not
+    // cleared (the refill has not named it yet).
+    ['no row', undefined, { kind: 'hidden', name: null }],
   ] as const)('%s', (_label, row, expected) => {
     expect(namingFromView(row)).toEqual({
       ...expected,
@@ -99,10 +102,17 @@ describe('namingFromView', () => {
     });
   });
 
-  it('before the grant: a company, by its public registry name or with none', () => {
-    expect(namingFromRegistry(REGISTRY)).toEqual({ kind: 'company', name: REGISTRY });
-    expect(namingFromRegistry(undefined)).toEqual({ kind: 'company', name: null });
-    expect(namingFromRegistry(CODED_NAME)).toEqual({ kind: 'company', name: null });
+  it('PROC-DG0B: only a view row that shows the code clears it', () => {
+    expect(clearsSupplierCode(namingFromView(view('named', REGISTRY)))).toBe(true);
+    expect(clearsSupplierCode(namingFromView(view('masked', MASKED)))).toBe(true);
+    expect(clearsSupplierCode(namingFromView(view('withheld', null)))).toBe(true);
+    expect(clearsSupplierCode(namingFromView(view('named', REGISTRY, false)))).toBe(false);
+    expect(clearsSupplierCode(namingFromView(view('named', REGISTRY, null)))).toBe(false);
+    expect(clearsSupplierCode(namingFromView(undefined))).toBe(false);
+    // Not looked up, or not from the view (no source): never cleared.
+    expect(clearsSupplierCode(undefined)).toBe(false);
+    expect(clearsSupplierCode({ kind: 'company', name: REGISTRY })).toBe(false);
+    expect(clearsSupplierCode({ kind: 'code_only', name: null, source: 'none' })).toBe(false);
   });
 
   it('serves a name only for company and person_masked, always screened', () => {
@@ -247,8 +257,8 @@ describe('supplierNamesByCode', () => {
       ['14399840', { kind: 'company', name: REGISTRY, source: 'view' }],
       ['2000002', { kind: 'person_masked', name: MASKED, source: 'view' }],
       ['3000003', { kind: 'code_only', name: null, source: 'view' }],
-      // No row in the view: the code only.
-      ['4000004', { kind: 'code_only', name: null, source: 'none' }],
+      // No row in the view: hidden (PROC-DG0B).
+      ['4000004', { kind: 'hidden', name: null, source: 'none' }],
     ]);
     const probe = captured.find((q) => q.sql.includes('as names_readable'));
     expect(probe?.sql).toContain("has_table_privilege(to_regclass($1), 'SELECT')");
@@ -273,7 +283,7 @@ describe('supplierNamesByCode', () => {
     expect(names.get('2000002')).toEqual({ kind: 'hidden', name: null, source: 'view' });
   });
 
-  it('without the grant: exactly the registry read of before step 2, and never the view', async () => {
+  it('without the grant: every supplier hidden, never the registry (PROC-DG0B)', async () => {
     const { kysely, captured } = db(
       false,
       [{ code: '14399840', naming: 'masked', display_name: MASKED, code_shown: true }],
@@ -281,14 +291,27 @@ describe('supplierNamesByCode', () => {
     );
     const names = await supplierNamesByCode(kysely, ['14399840', '2000002']);
     expect([...names]).toEqual([
-      ['14399840', { kind: 'company', name: REGISTRY }],
-      ['2000002', { kind: 'company', name: null }],
+      ['14399840', { kind: 'hidden', name: null }],
+      ['2000002', { kind: 'hidden', name: null }],
     ]);
-    const lookup = captured.find((q) => q.sql.includes('party_public_names'));
-    expect(lookup?.sql).toContain(
-      'where n.fiscal_code_clean = any($1::text[]) and n.supplier_name_public is true'
-    );
-    expect(captured.some((q) => q.sql.includes('supplier_names_public'))).toBe(false);
+    expect(captured.some((q) => q.sql.includes('party_public_names'))).toBe(false);
+    // The grant is probed; the view is never read.
+    expect(captured.some((q) => q.sql.includes('as names_readable'))).toBe(true);
+    expect(captured.some((q) => q.sql.includes('v.code_shown'))).toBe(false);
+  });
+
+  it('clearedSupplierCodes: the codes a view row clears, none without the grant', async () => {
+    const withGrant = db(true, [
+      { code: '14399840', naming: 'named', display_name: REGISTRY, code_shown: true },
+      { code: '2000002', naming: 'masked', display_name: MASKED, code_shown: false },
+    ]);
+    expect([
+      ...(await clearedSupplierCodes(withGrant.kysely, ['14399840', '2000002', '3000003'])),
+    ]).toEqual(['14399840']);
+    const without = db(false, [
+      { code: '14399840', naming: 'named', display_name: REGISTRY, code_shown: true },
+    ]);
+    expect([...(await clearedSupplierCodes(without.kysely, ['14399840']))]).toEqual([]);
   });
 
   it('fails a lookup with only its SQLSTATE, never the database message', async () => {
@@ -364,6 +387,18 @@ describe('DA supplier buckets', () => {
       ['3000003', 'code_only', null],
       ['natural_person', 'natural_person', null],
     ]);
+  });
+
+  it('PROC-DG0B: refuses the whole breakdown when it ranks a code with no view row', async () => {
+    const result = await breakdown(
+      new Map<string, SupplierNaming>([
+        ['14399840', { kind: 'company', name: REGISTRY, source: 'view' }],
+        ['2000002', namingFromView(undefined)],
+        ['3000003', { kind: 'code_only', name: null, source: 'view' }],
+      ])
+    );
+    expect(result._unsafeUnwrapErr().type).toBe('Database');
+    expect(JSON.stringify(result._unsafeUnwrapErr())).not.toContain('2000002');
   });
 
   it('refuses the whole breakdown when it ranks a code the names view may not show', async () => {

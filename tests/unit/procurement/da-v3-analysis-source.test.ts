@@ -23,6 +23,10 @@ const BUILD = '1763435400123456';
 const columnState = (option: boolean | 'denied' | undefined): string =>
   option === true ? 'readable' : option === 'denied' ? 'denied' : 'absent';
 const GEN = { buildId: BUILD } as unknown as ActiveGeneration;
+/** PROC-DG0B: the names view clears the test supplier (a named row that shows its code). */
+const CLEARED_VIEW = [
+  { code: '14399840', naming: 'named', display_name: 'FIRMA VIEW SRL', code_shown: true },
+];
 const ROUTE = { grain: 'direct_acquisition' } as const;
 
 const run = async (
@@ -165,10 +169,18 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
             ? [{ build_id: after.build, privacy: after.privacy, disclosed_column: 'absent' }]
             : [{ build_id: BUILD, privacy: true, disclosed_column: 'absent' }];
         if (text.includes('as build_id')) return [{ build_id: BUILD }];
+        if (text.includes('as names_readable')) return [{ names_readable: true }];
         if (text.includes('has_table_privilege')) return [{ present: true }];
-        if (text.includes('party_public_names')) {
+        if (text.includes('v.code_shown')) {
           namesRead = true;
-          return [{ code: '14399840', name: 'EXEMPLU REGISTRU SA' }];
+          return [
+            {
+              code: '14399840',
+              naming: 'named',
+              display_name: 'EXEMPLU REGISTRU SA',
+              code_shown: true,
+            },
+          ];
         }
         return [];
       },
@@ -180,11 +192,11 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
     const { db, captured } = namesDb({ privacy: true, build: BUILD });
     const names = await makeDaV3AnalysisSource(db).namesOf(BUILD, ['14399840']);
     expect([...names._unsafeUnwrap()]).toEqual([
-      ['14399840', { kind: 'company', name: 'EXEMPLU REGISTRU SA' }],
+      ['14399840', { kind: 'company', name: 'EXEMPLU REGISTRU SA', source: 'view' }],
     ]);
     // The lookup ran inside the snapshot (after its build check and grant probe).
     const texts = captured.map((query) => query.sql);
-    const lookup = texts.findIndex((text) => text.includes('party_public_names'));
+    const lookup = texts.findIndex((text) => text.includes('v.code_shown'));
     expect(texts.findIndex((text) => text.includes('as present'))).toBeLessThan(lookup);
   });
 
@@ -291,7 +303,7 @@ describe('D6', () => {
   it('scopes a rollup supplier through supplier_disclosure only, never joining it', async () => {
     const { sql } = await run(
       (s) => s.statsFor(ROUTE, { grain: 'direct_acquisition', supplierCui: '14399840' }, GEN),
-      { rollups: ['da_rollup_supplier_month'] }
+      { rollups: ['da_rollup_supplier_month'], view: CLEARED_VIEW }
     );
     expect(sql).toMatch(
       /r\.supplier_ref > 0 and r\.supplier_ref = \(select sp\.supplier_id from "procurement_v3"\."supplier_disclosure" sp\s+where sp\.fiscal_code_clean = \$\d+\)/u
@@ -324,8 +336,9 @@ describe('D6', () => {
   });
 
   it('matches a supplier scope only when the supplier is public', async () => {
-    const { sql } = await run((s) =>
-      s.statsFor(ROUTE, { grain: 'direct_acquisition', supplierCui: '14399840' }, GEN)
+    const { sql } = await run(
+      (s) => s.statsFor(ROUTE, { grain: 'direct_acquisition', supplierCui: '14399840' }, GEN),
+      { view: CLEARED_VIEW }
     );
     expect(sql).toMatch(
       /\(p\.source_name, p\.supplier_party_id\) in \(select pp\.source_name, pp\.portal_party_id from "procurement_v3"\."da_parties_public" pp\s+where pp\.party_kind = \$\d+ and pp\.fiscal_code_status = 'valid' and pp\.fiscal_code_clean = \$\d+\)/u
@@ -621,7 +634,7 @@ describe('supplier names', () => {
     cpv_label: null,
   });
 
-  it('names a named supplier on a records page by code from party_public_names', async () => {
+  it('without the names grant, withholds every records-page supplier (never the registry)', async () => {
     const { result, captured } = await run(
       (s) => s.recordsFor(ROUTE, AUTHORITY, GEN, { sort: 'date_desc', offset: 0, limit: 25 }),
       {
@@ -630,14 +643,40 @@ describe('supplier names', () => {
       }
     );
     const page = (
-      result as { _unsafeUnwrap: () => { rows: { supplierName: string | null }[] } }
+      result as {
+        _unsafeUnwrap: () => {
+          rows: {
+            supplierCui: string | null;
+            supplierName: string | null;
+            supplierDisplayKind: string | null;
+          }[];
+        };
+      }
     )._unsafeUnwrap();
-    expect(page.rows.map((r) => r.supplierName)).toEqual(['FIRMA REGISTRY SRL', null]);
-    const lookup = captured.find((q) => q.sql.includes('party_public_names'));
-    expect(lookup?.sql).toContain(
-      'where n.fiscal_code_clean = any($1::text[]) and n.supplier_name_public is true'
+    // PROC-DG0B (root, 28 Nov): the registry rule would bypass code_shown, so it is gone.
+    expect(page.rows.map((r) => [r.supplierCui, r.supplierDisplayKind, r.supplierName])).toEqual([
+      [null, 'natural_person', null],
+      [null, 'natural_person', null],
+    ]);
+    expect(captured.some((q) => q.sql.includes('party_public_names'))).toBe(false);
+  });
+
+  it('withholds a records-page supplier with no names-view row (not yet named)', async () => {
+    const { result } = await run(
+      (s) => s.recordsFor(ROUTE, AUTHORITY, GEN, { sort: 'date_desc', offset: 0, limit: 25 }),
+      { records: [row('14399840'), row('2000002')], view: CLEARED_VIEW }
     );
-    expect(lookup?.parameters).toEqual([['14399840']]);
+    const page = (
+      result as {
+        _unsafeUnwrap: () => {
+          rows: { supplierCui: string | null; supplierName: string | null }[];
+        };
+      }
+    )._unsafeUnwrap();
+    expect(page.rows.map((r) => [r.supplierCui, r.supplierName])).toEqual([
+      ['14399840', 'FIRMA VIEW SRL'],
+      [null, null],
+    ]);
   });
 
   it('with supplier_names_public readable, serves each disclosed supplier its naming', async () => {
@@ -959,7 +998,10 @@ describe('naming step 2b: the explicit D6 column', () => {
   });
 
   it('with it, a supplier scope and every live supplier key require it', async () => {
-    const scoped = await run((s) => s.statsFor(ROUTE, SUPPLIER, GEN), { disclosedColumn: true });
+    const scoped = await run((s) => s.statsFor(ROUTE, SUPPLIER, GEN), {
+      disclosedColumn: true,
+      view: CLEARED_VIEW,
+    });
     expect(scoped.sql).toContain('and pp.supplier_disclosed is true)');
     const ranked = await run(
       (s) => s.breakdownFor(ROUTE, AUTHORITY, GEN, 'supplier', 10, 'value'),
@@ -1110,5 +1152,165 @@ describe('naming step 2b: the D6 column in the cache key and the after-read chec
       const overtaken = await read(source);
       expect(overtaken.isErr() && overtaken.error.message).toContain('republished');
     }
+  });
+});
+
+describe('PROC-DG0B: a supplier scope reads only a code the names view clears', () => {
+  const SCOPED: AnalysisScope = { grain: 'direct_acquisition', supplierCui: '14399840' };
+  type Source = ReturnType<typeof makeDaV3AnalysisSource>;
+  const SHAPES: [string, (s: Source) => Promise<unknown>][] = [
+    ['stats', (s) => s.statsFor(ROUTE, SCOPED, GEN)],
+    ['series', (s) => s.seriesFor(ROUTE, SCOPED, GEN, 'recordCount')],
+    ['distinct series', (s) => s.distinctSeriesFor(ROUTE, SCOPED, GEN, 'authority', 'year')],
+    ['breakdown', (s) => s.breakdownFor(ROUTE, SCOPED, GEN, 'cpvDivision', 10, 'value')],
+    ['concentration', (s) => s.concentrationFor(ROUTE, SCOPED, GEN, 'value')],
+    [
+      'records',
+      (s) => s.recordsFor(ROUTE, SCOPED, GEN, { sort: 'date_desc', offset: 0, limit: 25 }),
+    ],
+  ];
+  const BLOCKED: [string, readonly Record<string, unknown>[] | undefined][] = [
+    ['no view row', []],
+    ['code_shown false', [{ ...CLEARED_VIEW[0], code_shown: false }]],
+    ['code_shown null', [{ ...CLEARED_VIEW[0], code_shown: null }]],
+    ['the view not readable', undefined],
+  ];
+
+  it.each(SHAPES)('%s: a cleared code is matched by its party ids', async (_label, read) => {
+    const { sql, captured } = await run(read, { view: CLEARED_VIEW });
+    expect(sql).toContain('pp.party_kind');
+    // Looked up in the read's own snapshot, before the read.
+    const texts = captured.map((q) => q.sql);
+    const lookup = texts.findIndex((text) => text.includes('v.code_shown'));
+    expect(lookup).toBeGreaterThan(texts.findIndex((text) => text.includes('as build_id')));
+    expect(lookup).toBeLessThan(texts.findIndex((text) => text.includes('pp.party_kind')));
+  });
+
+  for (const [why, view] of BLOCKED)
+    it.each(SHAPES)(`${why}, %s: matches nothing, never the registry`, async (_label, read) => {
+      const { sql, result, data } = await run(read, view === undefined ? {} : { view });
+      expect((result as { isOk: () => boolean }).isOk()).toBe(true);
+      expect(sql).not.toContain('pp.party_kind');
+      expect(sql).not.toContain('party_public_names');
+      // The scope is constant false (fail closed), never dropped: every fact read matches no row.
+      const reads = data.filter(
+        (text) =>
+          /\bwhere\b/u.test(text) &&
+          !text.includes('v.code_shown') &&
+          !text.includes('has_table_privilege') &&
+          !text.includes('from unnest')
+      );
+      expect(reads.length).toBeGreaterThan(0);
+      for (const text of reads) expect(text).toMatch(/\band false\b|\bwhere false\b/u);
+    });
+
+  it('a rollup supplier scope also needs the clearance', async () => {
+    const cleared = await run((s) => s.statsFor(ROUTE, SCOPED, GEN), {
+      rollups: ['da_rollup_supplier_month'],
+      view: CLEARED_VIEW,
+    });
+    expect(cleared.sql).toContain('r.supplier_ref = (select sp.supplier_id');
+    const blocked = await run((s) => s.statsFor(ROUTE, SCOPED, GEN), {
+      rollups: ['da_rollup_supplier_month'],
+      view: [],
+    });
+    expect(blocked.sql).not.toContain('r.supplier_ref = (select sp.supplier_id');
+    // Constant false on the rollup read itself, never a dropped scope.
+    const rollupRead = blocked.data.find((text) =>
+      text.includes('from "procurement_v3"."da_rollup_')
+    );
+    expect(rollupRead).toMatch(/\band false\b|\bwhere false\b/u);
+  });
+
+  it('looks a code up without its leading zeros, as the view keys it', async () => {
+    const { captured, sql } = await run(
+      (s) => s.statsFor(ROUTE, { ...SCOPED, supplierCui: '0014399840' }, GEN),
+      { view: CLEARED_VIEW }
+    );
+    expect(captured.find((q) => q.sql.includes('v.code_shown'))?.parameters).toEqual([
+      ['14399840'],
+    ]);
+    expect(sql).toContain('pp.party_kind');
+  });
+
+  it('clearedSupplierCodes: a grant revoked between the probe and the read clears nothing', async () => {
+    const db = makeCapturingDb([], {
+      respond: (text) => {
+        if (text.includes('as names_readable')) return [{ names_readable: true }];
+        if (text.includes('v.code_shown'))
+          throw Object.assign(new Error('permission denied for view'), { code: '42501' });
+        if (text.includes('has_table_privilege')) return [{ present: true }];
+        return [];
+      },
+    });
+    const cleared = await makeDaV3AnalysisSource(db).clearedSupplierCodes(['14399840']);
+    expect([...cleared._unsafeUnwrap()]).toEqual([]);
+    // Any other failure is an error, never a silent "not cleared".
+    const failing = makeCapturingDb([], {
+      respond: (text) => {
+        if (text.includes('as names_readable')) return [{ names_readable: true }];
+        if (text.includes('v.code_shown'))
+          throw Object.assign(new Error('canceling statement'), { code: '57014' });
+        if (text.includes('has_table_privilege')) return [{ present: true }];
+        return [];
+      },
+    });
+    expect((await makeDaV3AnalysisSource(failing).clearedSupplierCodes(['14399840'])).isErr()).toBe(
+      true
+    );
+  });
+
+  it('clearedNamesOf: a grant revoked between the probe and the read reads as unreadable (null)', async () => {
+    const db = makeCapturingDb([], {
+      respond: (text) => {
+        if (
+          text.includes('as disclosed_column') &&
+          !text.includes('as build_id') &&
+          !text.includes('as as_of')
+        )
+          return [{ disclosed_column: 'absent' }];
+        if (text.includes('as build_id') && text.includes('has_table_privilege'))
+          return [{ build_id: BUILD, privacy: true, disclosed_column: 'absent' }];
+        if (text.includes('as build_id')) return [{ build_id: BUILD }];
+        if (text.includes('as names_readable')) return [{ names_readable: true }];
+        if (text.includes('v.code_shown'))
+          throw Object.assign(new Error('permission denied for view'), { code: '42501' });
+        if (text.includes('has_table_privilege')) return [{ present: true }];
+        return [];
+      },
+    });
+    const names = await makeDaV3AnalysisSource(db).clearedNamesOf(BUILD, ['14399840']);
+    expect(names._unsafeUnwrap()).toBeNull();
+  });
+
+  it('clearedSupplierCodes: by the code as given, the view only, nothing when unreadable', async () => {
+    const view = [
+      ...CLEARED_VIEW,
+      { code: '2000002', naming: 'masked', display_name: 'EXEMPLU M*** PFA', code_shown: true },
+      { code: '3000003', naming: 'named', display_name: 'ALTA FIRMA SRL', code_shown: false },
+    ];
+    let cleared: unknown;
+    await run(
+      async (s) => {
+        cleared = (
+          await s.clearedSupplierCodes(['0014399840', '2000002', '3000003', '4000004'])
+        )._unsafeUnwrap();
+      },
+      { view }
+    );
+    expect([...(cleared as Set<string>)]).toEqual(['0014399840', '2000002']);
+    const closed = await run(
+      async (s) => {
+        cleared = (await s.clearedSupplierCodes(['14399840']))._unsafeUnwrap();
+      },
+      { names: [{ code: '14399840', name: 'FIRMA REGISTRY SRL' }] }
+    );
+    expect([...(cleared as Set<string>)]).toEqual([]);
+    expect(closed.sql).not.toContain('party_public_names');
+    const none = await run(async (s) => {
+      cleared = (await s.clearedSupplierCodes([]))._unsafeUnwrap();
+    });
+    expect([...(cleared as Set<string>)]).toEqual([]);
+    expect(none.captured).toEqual([]);
   });
 });

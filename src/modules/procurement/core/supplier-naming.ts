@@ -8,20 +8,25 @@
  *
  * - With `procurement_v3.supplier_names_public` readable (the owner's grant):
  *   `named` → `company` with the registry name; `masked` → `person_masked` with
- *   the masked name; `code_only`, `withheld`, no row, a missing name or any
- *   other value → `code_only` (the code, no name). A row whose code may not be
- *   shown (`code_shown` not true) is `hidden`: served like a D6-withheld
- *   supplier, or refused where its code would key a ranking.
- * - Without it, exactly as before step 2: `company`, named by its public
- *   registry name (`party_public_names.registry_name` where
- *   `supplier_name_public`), or with no name.
+ *   the masked name; `code_only`, `withheld`, a missing name or any other value
+ *   → `code_only` (the code, no name). A row whose code may not be shown
+ *   (`code_shown` not true), or NO row (PROC-DG0B, root 28 Nov: the view holds a
+ *   row per naming row, so a code the refill has not named yet has none), is
+ *   `hidden`: served like a D6-withheld supplier, or refused where its code
+ *   would key a ranking.
+ * - Without it, every supplier is `hidden` (PROC-DG0B, root 28 Nov): the registry
+ *   rule of before step 2 would bypass `code_shown`, so it is gone.
  *
  * Every served name still passes the personal-code screen (`publicPartyName`), and
  * a name from the view also any run of 11+ digits (`hasPersonCodeRun`); a name
  * either withholds leaves the code only.
  */
 
+import { ok, type Result } from 'neverthrow';
+
 import { hasPersonCodeRun, publicPartyName } from './free-text-rule.js';
+
+import type { ApiError } from '@/modules/shared/index.js';
 
 export type SupplierNamingKind = 'company' | 'person_masked' | 'code_only' | 'hidden';
 
@@ -46,9 +51,9 @@ export interface SupplierNamesViewRow {
 const CODE_ONLY: SupplierNaming = { kind: 'code_only', name: null };
 const HIDDEN: SupplierNaming = { kind: 'hidden', name: null };
 
-/** A disclosed supplier's naming from its view row; `undefined` (no row) is code only. */
+/** A disclosed supplier's naming from its view row; `undefined` (no row) is hidden (PROC-DG0B). */
 export const namingFromView = (row: SupplierNamesViewRow | undefined): SupplierNaming =>
-  row === undefined ? { ...CODE_ONLY, source: 'none' } : { ...viewNaming(row), source: 'view' };
+  row === undefined ? { ...HIDDEN, source: 'none' } : { ...viewNaming(row), source: 'view' };
 
 const viewNaming = (row: SupplierNamesViewRow): SupplierNaming => {
   if (row.codeShown !== true) return HIDDEN;
@@ -61,11 +66,28 @@ const viewNaming = (row: SupplierNamesViewRow): SupplierNaming => {
   return CODE_ONLY;
 };
 
-/** Before the view is readable: a company, by its public registry name when it has one. */
-export const namingFromRegistry = (registryName: string | undefined): SupplierNaming => ({
-  kind: 'company',
-  name: publicPartyName(registryName ?? null),
-});
+/**
+ * PROC-DG0B: whether the names view clears a supplier code, so the code may scope a read, key a
+ * ranking or be echoed. Only a view row that shows the code clears it: no row (`source` none), a
+ * row that may not show it (`hidden`), a naming without a source (the view not readable) or a
+ * code not looked up never does. The one predicate every supplier-scoped surface uses (root, 28 Nov).
+ */
+export const clearsSupplierCode = (naming: SupplierNaming | undefined): boolean =>
+  naming?.source === 'view' && naming.kind !== 'hidden';
+
+/**
+ * PROC-DG0B: the names view's clearance (`clearsSupplierCode`) of supplier codes, read now in one
+ * read-only snapshot: the codes (as given) it clears. The view not readable clears none, never the
+ * registry fallback. Callers re-check D6 after it, so a publish during the read is refused there.
+ */
+export interface SupplierClearancePort {
+  clearedSupplierCodes(codes: readonly string[]): Promise<Result<ReadonlySet<string>, ApiError>>;
+}
+
+/** No names view to read: clears no code (every supplier filter withheld, no code echoed). */
+export const NO_SUPPLIER_CLEARANCE: SupplierClearancePort = {
+  clearedSupplierCodes: () => Promise.resolve(ok(new Set<string>())),
+};
 
 /**
  * Naming step 2b: a supplier whose code the data platform shows WITHOUT D6 disclosing it

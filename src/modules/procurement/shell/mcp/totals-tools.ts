@@ -23,6 +23,8 @@ import {
   type TotalsRequestInput,
 } from '../../core/money-totals.js';
 
+import type { SupplierClearancePort } from '../../core/supplier-naming.js';
+
 const oneOf = (values: readonly string[]): string => values.join(', ');
 
 // Structure only: values are validated by the use case, so a bad value comes
@@ -57,17 +59,19 @@ const requestShape = z
 
 export const makeTotalsMcpTools = (
   port: MoneyTotalsPort,
-  disclosure?: SupplierDisclosurePort
+  disclosure?: SupplierDisclosurePort,
+  /** PROC-DG0B: the names view's clearance; absent, every supplier filter is withheld. */
+  clearance?: SupplierClearancePort
 ): readonly KernelMcpTool[] => [
   {
     name: 'aggregate_procurement_totals',
-    description: `Romanian public procurement money totals for up to ${String(MAX_TOTALS_REQUESTS)} filter sets, all read from one data build. Each request names its procurement kinds (never mixed unless listed) and filters (statuses default to awarded; date range on the day the money happened; buyer or supplier fiscal code; CPV prefix; county; VAT basis; title words). Each answer gives one total per value kind (lei, decimal text, summed as published with no VAT conversion; value kinds are never summed together), what was left out with counts (other statuses, not additive, no value, undated, joint contracts not attributed to one firm), flagged and disclosed records, and an explanation to quote verbatim. A supplier code that is not public matches nothing and is never echoed. Values: procurementKinds ${oneOf(PROCUREMENT_KINDS)}; contractKinds ${oneOf(CONTRACT_KINDS)}; statuses ${oneOf(STATUSES)}; valueKinds ${oneOf(VALUE_KINDS)}; vatBases ${oneOf(VAT_BASES)}; dates YYYY-MM-DD; codes are digits.`,
+    description: `Romanian public procurement money totals for up to ${String(MAX_TOTALS_REQUESTS)} filter sets, all read from one data build. Each request names its procurement kinds (never mixed unless listed) and filters (statuses default to awarded; date range on the day the money happened; buyer or supplier fiscal code; CPV prefix; county; VAT basis; title words). Each answer gives one total per value kind (lei, decimal text, summed as published with no VAT conversion; value kinds are never summed together), what was left out with counts (other statuses, not additive, no value, undated, joint contracts not attributed to one firm), flagged and disclosed records, and an explanation to quote verbatim. A supplier code that is not public, or whose code the names view does not clear, matches nothing and is never echoed. Values: procurementKinds ${oneOf(PROCUREMENT_KINDS)}; contractKinds ${oneOf(CONTRACT_KINDS)}; statuses ${oneOf(STATUSES)}; valueKinds ${oneOf(VALUE_KINDS)}; vatBases ${oneOf(VAT_BASES)}; dates YYYY-MM-DD; codes are digits.`,
     strictInput: true,
     inputShape: { requests: z.array(requestShape).min(1).max(MAX_TOTALS_REQUESTS) },
     async handler(args) {
       const kind = 'procurement_totals';
       const requests = (args['requests'] ?? []) as readonly TotalsRequestInput[];
-      const result = await moneyTotals(port, requests, disclosure);
+      const result = await moneyTotals(port, requests, disclosure, clearance);
       if (result.isErr()) {
         return {
           ok: false,

@@ -208,6 +208,7 @@ const APPROVED_TABLES = [
   'supplier_disclosure',
   'da_parties_public',
   'party_public_names',
+  'supplier_names_public',
 ];
 
 const columnsOf = async (trx: Kysely<ProdDatabase>): Promise<Map<string, Set<string>>> => {
@@ -280,6 +281,14 @@ const publishPrivacy = async (trx: Kysely<ProdDatabase>): Promise<void> => {
   await sql`insert into procurement_v3.party_public_names values
     (${COMPANY.fiscalCode}, ${COMPANY_REGISTRY_NAME}, true, true),
     (${SOLE_TRADER.fiscalCode}, ${`${SECRET} REGISTRY PFA`}, false, false)`.execute(trx);
+  // The names view (naming step 2, granted on prod). PROC-DG0B: a supplier code scopes a read, keys
+  // a ranking or names a row only with a view row that shows it; the company has one.
+  await sql`create table procurement_v3.supplier_names_public (
+    fiscal_code_clean text primary key, naming text, display_name text, code_shown boolean)`.execute(
+    trx
+  );
+  await sql`insert into procurement_v3.supplier_names_public values
+    (${COMPANY.fiscalCode}, 'named', ${COMPANY_REGISTRY_NAME}, true)`.execute(trx);
   await sql`update procurement_v3.da_release set data_as_of = ${AS_OF_2}`.execute(trx);
 };
 
@@ -533,6 +542,9 @@ describe('rollups answer exactly as the live rows', () => {
     );
     await sql`insert into procurement_v3.supplier_privacy (fiscal_code_clean, public, supplier_kind)
       values ('2000002', true, 'company')`.execute(trx);
+    // Named by the view (code only), so its supplier scopes read rows (PROC-DG0B).
+    await sql`insert into procurement_v3.supplier_names_public values
+      ('2000002', 'withheld', null, true)`.execute(trx);
     await sql`insert into core.public_entities values ('1000001', '777')`.execute(trx);
     await sql`insert into companies_v2.registrations values ('1000002', '777')`.execute(trx);
     await sql`insert into core.territories (territorial_siruta_code, county_code, region)
@@ -1319,8 +1331,8 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
       );
     const expected = {
       [COMPANY.fiscalCode ?? '']: ['company', COMPANY_REGISTRY_NAME],
-      // Disclosed, its name in the registry but not public.
-      '2000002': ['company', null],
+      // Disclosed, shown by its code only (its registry name is never read).
+      '2000002': ['code_only', null],
       natural_person: ['natural_person', null],
     };
     try {
@@ -1358,16 +1370,29 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
       expect(
         (await source.namesOf('1', [COMPANY.fiscalCode ?? '']))._unsafeUnwrapErr()
       ).toMatchObject({ type: 'ServiceUnavailable' });
-      // Without the name gate a named answer is refused, never served from another name source.
-      await sql`revoke select on procurement_v3.party_public_names from procurement_api_read`.execute(
+      // Without the names view a ranking is refused, never named from another source (PROC-DG0B:
+      // the registry stays readable and names the company).
+      await sql`revoke select on procurement_v3.supplier_names_public from procurement_api_read`.execute(
         db
       );
       try {
         expect((await ask())._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
       } finally {
-        await sql`grant select on procurement_v3.party_public_names to procurement_api_read`.execute(
+        await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
           db
         );
+      }
+      // A ranked code with no view row (not named yet) refuses the ranking, naming no code.
+      await sql`delete from procurement_v3.supplier_names_public where fiscal_code_clean = '2000002'`.execute(
+        db
+      );
+      try {
+        const refused = await ask();
+        expect(refused._unsafeUnwrapErr().type).toBe('Database');
+        expect(JSON.stringify(refused)).not.toContain('2000002');
+      } finally {
+        await sql`insert into procurement_v3.supplier_names_public values
+          ('2000002', 'withheld', null, true)`.execute(db);
       }
     } finally {
       await sql`delete from procurement_v3.party_public_names where fiscal_code_clean = '2000002'`.execute(
@@ -1677,16 +1702,18 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
     const company = COMPANY.fiscalCode ?? '';
     try {
       try {
-        // Before the naming grant: what the revoke below must return to.
-        const withoutNames = { pages: await pages(), aggregates: await aggregates() };
-        await sql`create table procurement_v3.supplier_names_public (
-          fiscal_code_clean text primary key, naming text, display_name text, code_shown boolean)`.execute(
+        // Without the naming grant: what the revoke below must return to.
+        await sql`revoke select on procurement_v3.supplier_names_public from procurement_api_read`.execute(
           owner
         );
+        const withoutNames = { pages: await pages(), aggregates: await aggregates() };
+        // The company's row is the fixture's; step 2b's suppliers get theirs here.
         await sql`insert into procurement_v3.supplier_names_public values
           (${company}, 'named', ${COMPANY_REGISTRY_NAME}, true),
           (${soleTrader}, 'masked', ${MASKED}, true),
-          (${unverified}, 'withheld', null, true)`.execute(owner);
+          (${unverified}, 'withheld', null, true)
+          on conflict (fiscal_code_clean) do update set naming = excluded.naming,
+            display_name = excluded.display_name, code_shown = excluded.code_shown`.execute(owner);
         await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
           owner
         );
@@ -1834,7 +1861,11 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
         await sql`grant select on procurement_v3.da_parties_public to procurement_api_read`.execute(
           owner
         );
-        await sql`drop table if exists procurement_v3.supplier_names_public`.execute(owner);
+        await sql`delete from procurement_v3.supplier_names_public
+          where fiscal_code_clean in (${soleTrader}, ${unverified})`.execute(owner);
+        await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
+          owner
+        );
       }
     } finally {
       await logged.destroy();

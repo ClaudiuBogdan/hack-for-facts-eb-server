@@ -281,6 +281,17 @@ const addPendingColumns = async (trx: Kysely<ProdDatabase>): Promise<void> => {
       trx
     );
   await sql.raw(APPROVED_GRANTS).execute(trx);
+  // The names view (naming step 2, granted on prod). PROC-DG0B: a supplier code is named, ranked
+  // or filtered only when the view has a row that shows it; the company has one.
+  await sql`create table procurement_v3.supplier_names_public (
+    fiscal_code_clean text primary key, naming text, display_name text, code_shown boolean)`.execute(
+    trx
+  );
+  await sql`insert into procurement_v3.supplier_names_public values
+    (${COMPANY.fiscalCode}, 'named', ${COMPANY_REGISTRY_NAME}, true)`.execute(trx);
+  await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
+    trx
+  );
 };
 
 /** The reader: the owner login before the views, the approved-grant login after. */
@@ -457,7 +468,7 @@ describe('before supplier_disclosure and the pending columns exist', () => {
 });
 
 describe('after the public views and the pending columns exist, under the approved grants', () => {
-  it('names only companies, by registry name, and serves listed_now', async () => {
+  it('names only companies, by the names view, and serves listed_now', async () => {
     if (db === undefined || container === undefined) throw new Error('no database');
     await addPendingColumns(db);
     reader = new Kysely<ProdDatabase>({
@@ -536,6 +547,65 @@ describe('after the public views and the pending columns exist, under the approv
     ]);
     expect(JSON.stringify(bySupplier)).not.toContain(SECRET);
     expect(bySupplier.groups[0]?.party?.name).toBe(COMPANY_REGISTRY_NAME);
+  });
+});
+
+describe('PROC-DG0B: a supplier code is filtered and shown only with the names view clearing it', () => {
+  it('a company D6 discloses, with no view row, code_shown false or no grant: withheld everywhere', async () => {
+    if (db === undefined) throw new Error('no database');
+    const owner = db;
+    const code = COMPANY.fiscalCode ?? '';
+    const companyRows = PURCHASES.filter((row) => row.supplier === COMPANY).length;
+    const filtered = async () => ({
+      list: (
+        await listDaPurchases(deps(), { filter: { supplierFiscalCode: code }, ...ALL })
+      )._unsafeUnwrap(),
+      totals: (
+        await daPurchaseTotals(deps(), { filter: { supplierFiscalCode: code }, ...ALL })
+      )._unsafeUnwrap(),
+      rows: (await listDaPurchases(deps(), ALL))._unsafeUnwrap(),
+    });
+    const cleared = await filtered();
+    expect(cleared.list.total).toBe(companyRows);
+    expect(cleared.totals.overall.purchaseCount).toBe(String(companyRows));
+    const blocked = async (why: string) => {
+      const answer = await filtered();
+      expect([answer.list.total, answer.list.items.length], why).toEqual([0, 0]);
+      expect(answer.totals.overall.purchaseCount, why).toBe('0');
+      // Its rows are served withheld: no code, no name.
+      const raw = JSON.stringify(answer.rows.items.map((item) => item.supplier));
+      expect(raw, why).not.toContain(code);
+      expect(raw, why).not.toContain(COMPANY_REGISTRY_NAME);
+    };
+    try {
+      await sql`update procurement_v3.supplier_names_public set code_shown = false
+        where fiscal_code_clean = ${code}`.execute(owner);
+      await blocked('code_shown false');
+      await sql`update procurement_v3.supplier_names_public set code_shown = null
+        where fiscal_code_clean = ${code}`.execute(owner);
+      await blocked('code_shown null');
+      await sql`delete from procurement_v3.supplier_names_public where fiscal_code_clean = ${code}`.execute(
+        owner
+      );
+      await blocked('no view row (not named yet)');
+      await sql`insert into procurement_v3.supplier_names_public values
+        (${code}, 'named', ${COMPANY_REGISTRY_NAME}, true)`.execute(owner);
+      await sql`revoke select on procurement_v3.supplier_names_public from procurement_api_read`.execute(
+        owner
+      );
+      // Never the registry fallback (party_public_names stays readable and names the company).
+      await blocked('the names view not granted');
+    } finally {
+      await sql`insert into procurement_v3.supplier_names_public values
+        (${code}, 'named', ${COMPANY_REGISTRY_NAME}, true)
+        on conflict (fiscal_code_clean) do update set naming = excluded.naming,
+          display_name = excluded.display_name, code_shown = excluded.code_shown`.execute(owner);
+      await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
+        owner
+      );
+    }
+    const restored = await filtered();
+    expect(restored.list.total).toBe(companyRows);
   });
 });
 
@@ -1027,17 +1097,10 @@ describe('naming step 2b: da_parties_public.supplier_disclosed (20261124T120020/
       totals: (await daPurchaseTotals(api(), SUPPLIER_TOTALS))._unsafeUnwrap(),
     };
     try {
-      await sql`create table procurement_v3.supplier_names_public (
-        fiscal_code_clean text primary key, naming text, display_name text, code_shown boolean)`.execute(
-        owner
-      );
+      // The names view exists since the pending columns (the company's row); step 2b's rows too.
       await sql`insert into procurement_v3.supplier_names_public values
-        (${COMPANY.fiscalCode}, 'named', ${COMPANY_REGISTRY_NAME}, true),
         (${SOLE_TRADER.fiscalCode}, 'masked', 'EXEMPLU M*** PFA', true),
         (${UNVERIFIED.fiscalCode}, 'withheld', null, true)`.execute(owner);
-      await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
-        owner
-      );
       // Phase A, 120020: the column only. Every listed supplier is disclosed, so the answers
       // are the gate's as before (names now from the view: the company keeps its name).
       await view('gate').execute(owner);
@@ -1217,7 +1280,8 @@ describe('naming step 2b: da_parties_public.supplier_disclosed (20261124T120020/
       await sql`grant select on procurement_v3.da_parties_public to procurement_api_read`.execute(
         owner
       );
-      await sql`drop table if exists procurement_v3.supplier_names_public`.execute(owner);
+      await sql`delete from procurement_v3.supplier_names_public
+        where fiscal_code_clean <> ${COMPANY.fiscalCode}`.execute(owner);
       await logged.destroy();
     }
   });
