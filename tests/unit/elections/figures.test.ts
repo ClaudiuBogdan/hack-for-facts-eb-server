@@ -226,6 +226,15 @@ describe('races', () => {
     });
   });
 
+  it('keeps reported votes available without ranking an incomplete ballot roster', () => {
+    const votes = mapTallies(
+      [tally('PSD', '7', { issues: ['INCOMPLETE_BALLOT_ROSTER'] })],
+      undefined
+    )._unsafeUnwrap();
+    expect(votes[0]?.value).toBe('7');
+    expect(raceOf(votes)).toBeNull();
+  });
+
   it('keeps referendum choices out of candidate and party rankings', () => {
     const choices = ['Da', 'Nu'].map((label) =>
       tally(label, '7', {

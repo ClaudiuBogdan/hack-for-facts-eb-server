@@ -325,7 +325,11 @@ export const raceOf = (tallies: readonly ElectionTally[]): ElectionRace | null =
   if (
     leader === undefined ||
     leader.value === '0' ||
-    votes.some((tally) => tally.competitor.kind === 'ballot_option')
+    votes.some(
+      (tally) =>
+        tally.competitor.kind === 'ballot_option' ||
+        tally.issues.includes('INCOMPLETE_BALLOT_ROSTER')
+    )
   )
     return null;
   const comparable = votes.every(
@@ -392,6 +396,7 @@ export const toContest = (
       jurisdiction,
       status,
       replacedBy: record.replacedBy,
+      ...(record.ballotKind == null ? {} : { ballotKind: record.ballotKind }),
       ...(record.ballotQuestion == null ? {} : { ballotQuestion: record.ballotQuestion }),
       race,
     }))

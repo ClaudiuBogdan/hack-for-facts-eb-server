@@ -18,7 +18,13 @@ export type ElectionFamily = (typeof ELECTION_FAMILIES)[number];
 export const ELECTION_ROUNDS = ['r1', 'r2', 'r3', 'unknown'] as const;
 export type ElectionRound = (typeof ELECTION_ROUNDS)[number];
 
-export const ELECTION_OCCURRENCE_KINDS = ['general', 'runoff', 'repeat', 'partial'] as const;
+export const ELECTION_OCCURRENCE_KINDS = [
+  'general',
+  'runoff',
+  'repeat',
+  'partial',
+  'mixed',
+] as const;
 export type ElectionOccurrenceKind = (typeof ELECTION_OCCURRENCE_KINDS)[number];
 
 /**
@@ -87,6 +93,8 @@ export type ElectionCoverageState = (typeof ELECTION_COVERAGE_STATES)[number];
 export const ELECTION_ISSUE_CODES = [
   'MISSING_SCOPE',
   'MEASURE_NOT_IN_INPUT',
+  'INCOMPLETE_BALLOT_ROSTER',
+  'EDITION_FINAL_ALLOCATION',
   'UAT_UNMAPPED',
   'OFFICIAL_TOTAL_DIFFERS',
   'NATIONAL_REPORT_OMITS_COMPETITOR',
@@ -189,6 +197,7 @@ export interface ElectionContestRecord {
   readonly status: string;
   readonly replacedBy: string | null;
   readonly ballotQuestion?: string | null;
+  readonly ballotKind?: string | null;
   readonly jurisdiction: ElectionPlaceRecord;
 }
 
@@ -402,6 +411,7 @@ export interface ElectionContest {
   readonly status: ElectionStatus;
   readonly replacedBy: string | null;
   readonly ballotQuestion?: string | null;
+  readonly ballotKind?: string | null;
   /**
    * Null when the contest has no votes at its jurisdiction (mandates only, or annulled
    * without figures). An annulled count keeps its race; a race never names a winner.

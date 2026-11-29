@@ -148,12 +148,14 @@ interface ContestRow extends PlaceColumns {
   status: string;
   replaced_by: string | null;
   ballot_question: string | null;
+  ballot_kind: string | null;
   jurisdiction_key: string;
 }
 
 const CONTEST_SELECT = sql`
   select c.publication_id::text as publication_id, c.contest_key, c.occurrence_key, o.event_key,
     c.office, c.status, c.replaced_by, c.jurisdiction_key,
+    to_jsonb(c)->>'ballot_kind' as ballot_kind,
     case when c.office like 'referendum:q%' then to_jsonb(c)->>'ballot_question' end as ballot_question,
     p.place_name, p.place_county_code, p.place_county_name
   from elections.active_serving_contests c
@@ -169,6 +171,7 @@ const toContestRecord = (row: ContestRow): ElectionContestRecord => ({
   status: row.status,
   replacedBy: row.replaced_by,
   ballotQuestion: row.ballot_question,
+  ballotKind: row.ballot_kind,
   jurisdiction: toPlaceRecord(row.jurisdiction_key, row),
 });
 
@@ -494,12 +497,18 @@ const occurrencesOf = async (
   if (duplicated.length > 0) return err(databaseError('Elections occurrence is active twice.'));
   const counts = (
     await sql<{ publication_id: string; occurrence_key: string; office: string; contests: string }>`
-      select c.publication_id::text as publication_id, c.occurrence_key, c.office,
-        count(*)::text as contests
-      from elections.serving_contests c
-      where c.publication_id = any(${publications}::bigint[])
-      group by c.publication_id, c.occurrence_key, c.office
-      order by c.office collate "C"
+      with recorded as (
+        select c.publication_id, c.occurrence_key, c.office, count(*) as n
+        from elections.serving_contests c where c.publication_id = any(${publications}::bigint[])
+        group by c.publication_id, c.occurrence_key, c.office
+        union all
+        select distinct f.publication_id, f.occurrence_key, f.office, 0::bigint
+        from elections.figure_coverage f where f.publication_id = any(${publications}::bigint[])
+          and f.scope_type = 'national' and f.state = 'usable'
+      )
+      select publication_id::text as publication_id, occurrence_key, office, max(n)::text as contests
+      from recorded group by publication_id, occurrence_key, office
+      order by publication_id, occurrence_key, office
     `.execute(trx)
   ).rows;
   const officesBy = new Map<string, { office: string; contests: number }[]>();
