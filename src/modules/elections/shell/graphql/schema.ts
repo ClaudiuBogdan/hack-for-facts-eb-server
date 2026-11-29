@@ -75,6 +75,7 @@ export const electionsTypeDefs =
     contests: Int!
     "Whether an office-level national summary is available on this day."
     hasNationalTotals: Boolean
+    firstCountyTotal: String
   }
 
   "One ballot day of an event; the date is its identity, the round an attribute."

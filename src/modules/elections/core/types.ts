@@ -120,6 +120,7 @@ export interface ElectionOfficeCountRecord {
   readonly office: string;
   readonly contests: number;
   readonly hasNationalTotals?: boolean;
+  readonly firstCountyTotal?: string | null;
 }
 
 export interface ElectionOccurrenceRecord {
@@ -277,6 +278,7 @@ export interface ElectionOfficeCount {
   readonly office: string;
   readonly contests: number;
   readonly hasNationalTotals?: boolean;
+  readonly firstCountyTotal?: string | null;
 }
 
 /** One ballot day of an event. The round is an attribute; the date is the identity. */
