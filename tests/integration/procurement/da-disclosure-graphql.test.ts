@@ -174,6 +174,9 @@ const build = async (
           repo,
           analysis,
           supplierDisclosure: disclosure,
+          supplierClearance: {
+            clearedSupplierCodes: (codes: readonly string[]) => Promise.resolve(ok(new Set(codes))),
+          },
           ...(daSupplierNames !== undefined && { daSupplierNames }),
         }) as unknown as Record<string, never>,
       ],

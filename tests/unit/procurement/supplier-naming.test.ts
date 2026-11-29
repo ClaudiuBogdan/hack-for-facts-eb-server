@@ -345,7 +345,10 @@ describe('supplierNamesByCode', () => {
 });
 
 describe('DA supplier buckets', () => {
-  const breakdown = (names: ReadonlyMap<string, SupplierNaming>) => {
+  const breakdown = (
+    names: ReadonlyMap<string, SupplierNaming>,
+    clearance: 'all' | 'none' | 'absent' = 'all'
+  ) => {
     const { repo } = fakeAnalysisRepo({
       generation: generation(undefined, { ...PUBLISHED_CAPABILITIES, directAcquisitionV3: true }),
       breakdown: {
@@ -367,7 +370,16 @@ describe('DA supplier buckets', () => {
       },
     });
     return analysisBreakdown(
-      { analysisRepo: repo, daSupplierNames: { namesOf: () => Promise.resolve(ok(names)) } },
+      {
+        analysisRepo: repo,
+        daSupplierNames: { namesOf: () => Promise.resolve(ok(names)) },
+        ...(clearance !== 'absent' && {
+          supplierClearance: {
+            clearedSupplierCodes: (codes: readonly string[]) =>
+              Promise.resolve(ok(new Set(clearance === 'all' ? codes : []))),
+          },
+        }),
+      },
       { scope: { grain: 'direct_acquisition' }, dimension: 'supplier', topN: 5 }
     );
   };
@@ -387,6 +399,20 @@ describe('DA supplier buckets', () => {
       ['3000003', 'code_only', null],
       ['natural_person', 'natural_person', null],
     ]);
+  });
+
+  it('PROC-82X4 review: refuses the answer when a shown code no longer clears once it is built, or nothing can clear it', async () => {
+    const names = new Map<string, SupplierNaming>([
+      ['14399840', { kind: 'company', name: REGISTRY, source: 'view' }],
+      ['2000002', { kind: 'person_masked', name: MASKED, source: 'view' }],
+      ['3000003', { kind: 'code_only', name: null, source: 'view' }],
+    ]);
+    for (const clearance of ['none', 'absent'] as const) {
+      const refused = (await breakdown(names, clearance))._unsafeUnwrapErr();
+      expect(refused).toMatchObject({ type: 'ServiceUnavailable', reason: 'republished' });
+      expect(JSON.stringify(refused)).not.toMatch(/14399840|2000002|3000003/u);
+    }
+    expect((await breakdown(names, 'all')).isOk()).toBe(true);
   });
 
   it('PROC-DG0B: refuses the whole breakdown when it ranks a code with no view row', async () => {

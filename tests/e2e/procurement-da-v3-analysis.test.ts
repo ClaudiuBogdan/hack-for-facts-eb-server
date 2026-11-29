@@ -67,6 +67,15 @@ let container: StartedPostgreSqlContainer | undefined;
 let db: Kysely<ProdDatabase> | undefined;
 let dockerAvailable = false;
 
+/**
+ * Analysis deps over one DA v3 source, as production wires them: its names view clearance is the
+ * one the final check of a supplier answer reads (PROC-82X4 review).
+ */
+const daDeps = (source: ReturnType<typeof makeDaV3AnalysisSource>) => ({
+  analysisRepo: makeDaRoutingAnalysisRepo(makeUnconfiguredAnalysisRepo(), source),
+  supplierClearance: { clearedSupplierCodes: source.clearedSupplierCodes },
+});
+
 const it = (name: string, test: () => unknown): void => {
   vitestIt(name, async ({ skip }) => {
     if (!dockerAvailable) skip();
@@ -312,10 +321,7 @@ beforeAll(async () => {
   });
   await load(db);
   deps = {
-    analysisRepo: makeDaRoutingAnalysisRepo(
-      makeUnconfiguredAnalysisRepo(),
-      makeDaV3AnalysisSource(db)
-    ),
+    ...daDeps(makeDaV3AnalysisSource(db)),
   };
 });
 
@@ -713,10 +719,7 @@ describe('rollups answer exactly as the live rows', () => {
     await sql`update procurement_v3.da_release set data_as_of = ${AS_OF_2}`.execute(db);
     await seed(db);
     const live = await battery({
-      analysisRepo: makeDaRoutingAnalysisRepo(
-        makeUnconfiguredAnalysisRepo(),
-        makeDaV3AnalysisSource(db)
-      ),
+      ...daDeps(makeDaV3AnalysisSource(db)),
     });
     await buildRollups(db);
     // The rollup answers are read as the API's login under the approved grants (SEC-GRANTS-PROC-2211):
@@ -742,10 +745,7 @@ describe('rollups answer exactly as the live rows', () => {
     });
     try {
       const rolled = await battery({
-        analysisRepo: makeDaRoutingAnalysisRepo(
-          makeUnconfiguredAnalysisRepo(),
-          makeDaV3AnalysisSource(logged)
-        ),
+        ...daDeps(makeDaV3AnalysisSource(logged)),
       });
       expect(rolled.length).toBe(live.length);
       // Parity of answers, not of failures: every live answer is a real one.
@@ -805,10 +805,7 @@ describe('rollups answer exactly as the live rows', () => {
       const quarterly = async (window: Record<string, unknown> = {}) =>
         analysisSeries(
           {
-            analysisRepo: makeDaRoutingAnalysisRepo(
-              makeUnconfiguredAnalysisRepo(),
-              makeDaV3AnalysisSource(logged)
-            ),
+            ...daDeps(makeDaV3AnalysisSource(logged)),
           },
           { scope: { ...DA, ...window }, measure: 'distinctSuppliers', bucket: 'quarter' }
         );
@@ -851,10 +848,7 @@ describe('rollups answer exactly as the live rows', () => {
         db
       );
       const moved = await battery({
-        analysisRepo: makeDaRoutingAnalysisRepo(
-          makeUnconfiguredAnalysisRepo(),
-          makeDaV3AnalysisSource(logged)
-        ),
+        ...daDeps(makeDaV3AnalysisSource(logged)),
       });
       for (let index = 0; index < live.length; index += 1)
         expect({ index, answer: moved[index] }).toEqual({ index, answer: live[index] });
@@ -909,10 +903,7 @@ describe('rollups answer exactly as the live rows', () => {
           )
           .execute(db);
       const zeroed = await battery({
-        analysisRepo: makeDaRoutingAnalysisRepo(
-          makeUnconfiguredAnalysisRepo(),
-          makeDaV3AnalysisSource(logged)
-        ),
+        ...daDeps(makeDaV3AnalysisSource(logged)),
       });
       for (let index = 0; index < live.length; index += 1)
         expect({ index, answer: zeroed[index] }).toEqual({ index, answer: live[index] });
@@ -921,10 +912,7 @@ describe('rollups answer exactly as the live rows', () => {
       const withheldBucket = async () => {
         const answer = await analysisBreakdown(
           {
-            analysisRepo: makeDaRoutingAnalysisRepo(
-              makeUnconfiguredAnalysisRepo(),
-              makeDaV3AnalysisSource(logged)
-            ),
+            ...daDeps(makeDaV3AnalysisSource(logged)),
           },
           { scope: { ...DA, year: 2025 }, dimension: 'supplier', topN: 10 }
         );
@@ -957,10 +945,7 @@ describe('rollups answer exactly as the live rows', () => {
         statements.length = 0;
         failedStatements.length = 0;
         const closed = await battery({
-          analysisRepo: makeDaRoutingAnalysisRepo(
-            makeUnconfiguredAnalysisRepo(),
-            makeDaV3AnalysisSource(logged)
-          ),
+          ...daDeps(makeDaV3AnalysisSource(logged)),
           supplierDisclosure: makeSupplierDisclosureRepo(logged, true),
         });
         // The same refusals, by position, type and message; no statement failed (a caught error
@@ -1178,7 +1163,7 @@ describe('rollups answer exactly as the live rows', () => {
     const scope = { ...DA, supplierCui: COMPANY.fiscalCode ?? '', from: '2023-01' };
     const ask = async (source: ReturnType<typeof makeDaV3AnalysisSource>) => {
       const d = {
-        analysisRepo: makeDaRoutingAnalysisRepo(makeUnconfiguredAnalysisRepo(), source),
+        ...daDeps(source),
       };
       return [
         await analysisStats(d, { scope }),
@@ -1315,7 +1300,7 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
     const ask = (namesOf: DaV3Names = source.namesOf) =>
       analysisBreakdown(
         {
-          analysisRepo: makeDaRoutingAnalysisRepo(makeUnconfiguredAnalysisRepo(), source),
+          ...daDeps(source),
           daSupplierNames: { namesOf },
         },
         { scope: DA, dimension: 'supplier', topN: 10 }
@@ -1506,10 +1491,7 @@ describe('naming step 2b: the D6 column and the cache', () => {
     });
     // One source for the whole test: its cache is what is under test.
     const apiDeps: AnalysisDeps = {
-      analysisRepo: makeDaRoutingAnalysisRepo(
-        makeUnconfiguredAnalysisRepo(),
-        makeDaV3AnalysisSource(logged)
-      ),
+      ...daDeps(makeDaV3AnalysisSource(logged)),
     };
     const suppliers = async () =>
       (await analysisConcentration(apiDeps, { scope: DA, basis: 'value' }))._unsafeUnwrap()[0]
@@ -1593,10 +1575,7 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
     // A new source per read set: the cache is keyed by build and column state, which the view
     // switch leaves unchanged, so every comparison below runs its SQL cold.
     const fresh = (): AnalysisDeps => ({
-      analysisRepo: makeDaRoutingAnalysisRepo(
-        makeUnconfiguredAnalysisRepo(),
-        makeDaV3AnalysisSource(logged)
-      ),
+      ...daDeps(makeDaV3AnalysisSource(logged)),
     });
     const SORTS = ['value_desc', 'date_desc'] as const;
     const RECORD_SCOPES = [
@@ -1626,11 +1605,16 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
     };
     // Rollups (seeded above) and live rows: a value bound forces the live supplier key.
     const LIVE = { ...DA, valueMin: 0 } as const;
+    // The supplier breakdown as answered: without the names view's grant it is refused (PROC-DG0B:
+    // no code is shown that the view cannot clear; the final check reads the clearance again).
+    const settled = <T, E>(result: {
+      isOk(): boolean;
+      _unsafeUnwrap(): T;
+      _unsafeUnwrapErr(): E;
+    }) => (result.isOk() ? { ok: result._unsafeUnwrap() } : { err: result._unsafeUnwrapErr() });
     const aggregatesOf = async (deps: AnalysisDeps, scope: typeof DA | typeof LIVE) => ({
       stats: (await analysisStats(deps, { scope }))._unsafeUnwrap().blocks[0]?.recordCount,
-      buckets: (
-        await analysisBreakdown(deps, { scope, dimension: 'supplier', topN: 50 })
-      )._unsafeUnwrap(),
+      buckets: settled(await analysisBreakdown(deps, { scope, dimension: 'supplier', topN: 50 })),
       concentration: (await analysisConcentration(deps, { scope, basis: 'value' }))._unsafeUnwrap(),
       distinctByYear: (
         await analysisSeries(deps, { scope, measure: 'distinctSuppliers', bucket: 'year' })
@@ -1707,6 +1691,8 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
           owner
         );
         const withoutNames = { pages: await pages(), aggregates: await aggregates() };
+        for (const side of [withoutNames.aggregates.rollup, withoutNames.aggregates.live])
+          expect(side.buckets).toMatchObject({ err: { type: 'ServiceUnavailable' } });
         // The company's row is the fixture's; step 2b's suppliers get theirs here.
         await sql`insert into procurement_v3.supplier_names_public values
           (${company}, 'named', ${COMPANY_REGISTRY_NAME}, true),
@@ -1729,6 +1715,8 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
         expect(Number(before.company.liveCount)).toBeGreaterThan(0);
         expect(before.soleTrader.count).toBe('0');
         expect(before.unverified.count).toBe('0');
+        for (const side of [before.aggregates.rollup, before.aggregates.live])
+          expect(side.buckets).toHaveProperty('ok');
 
         // 120020: the column only. Records, aggregates and scopes are exactly as before.
         await view('gate').execute(owner);

@@ -1599,13 +1599,31 @@ const caBucketNaming = (
 };
 
 /**
- * The FINAL D6 check of an assembled breakdown or facets answer that shows money-build contract
- * supplier codes (PROC-KB0Z): a later block's read may outlast the supplier block's own check, so
- * the whole answer is re-checked against a fresh publication — every such block's key must still
- * be current and every code it shows still public — or it is refused as retryable.
+ * The supplier codes a breakdown block shows by code: its firm buckets, never a reserved group
+ * (withheld, joint, natural_person, ...), which is never a code's digits.
+ */
+const shownSupplierCodes = (block: AnalysisBreakdownBlock): string[] =>
+  block.dimension === 'supplier'
+    ? block.buckets.flatMap((b) =>
+        b.kind === 'top' && b.key !== null && /^[0-9]+$/u.test(b.key) ? [b.key] : []
+      )
+    : [];
+
+/**
+ * The FINAL check of an assembled breakdown or facets answer that shows supplier codes. A later
+ * block's read may outlast a supplier block's own checks, so the whole answer is re-checked once
+ * it is built:
+ * - money-build contract supplier blocks (PROC-KB0Z) against a fresh D6 publication: every such
+ *   block's key must still be current and every code it shows still public;
+ * - every supplier code a names-gated block shows (v3 direct acquisitions, money-build contract
+ *   awards) against the names view's
+ *   clearance read now (PROC-82X4 review): a grant revoked or a code hidden since the block read
+ *   its names refuses the answer. No clearance reader clears nothing (fail closed).
+ * Either refusal is retryable.
  */
 const finalSupplierCheck = async (
   deps: AnalysisDeps,
+  gen: ActiveGeneration,
   blocks: readonly AnalysisBreakdownBlock[]
 ): Promise<Result<null, ApiError>> => {
   const shown = blocks.filter(
@@ -1615,29 +1633,44 @@ const finalSupplierCheck = async (
       block.meta.dateBasis.startsWith('award_day') &&
       block.buckets.length > 0
   );
-  if (shown.length === 0 || deps.supplierDisclosure?.enforced !== true) return ok(null);
-  const fresh = await deps.supplierDisclosure.publicSupplierCodes({ fresh: true });
-  if (fresh.isErr()) return err(fresh.error);
-  const key = disclosureKeyOf(fresh.value);
-  const stale = shown.some(
-    (block) =>
-      block.meta.disclosureKey !== key ||
-      block.buckets.some(
-        (b) =>
-          b.kind === 'top' &&
-          b.key !== null &&
-          b.key !== CA_WITHHELD_SUPPLIER_KEY &&
-          b.key !== CA_JOINT_SUPPLIER_KEY &&
-          !fresh.value.has(b.key)
-      )
-  );
-  return stale
-    ? err(
+  if (shown.length > 0 && deps.supplierDisclosure?.enforced === true) {
+    const fresh = await deps.supplierDisclosure.publicSupplierCodes({ fresh: true });
+    if (fresh.isErr()) return err(fresh.error);
+    const key = disclosureKeyOf(fresh.value);
+    const stale = shown.some(
+      (block) =>
+        block.meta.disclosureKey !== key ||
+        shownSupplierCodes(block).some((code) => !fresh.value.has(code))
+    );
+    if (stale)
+      return err(
         serviceUnavailable(
           'the supplier privacy list was republished during this request; repeat the request'
         )
-      )
-    : ok(null);
+      );
+  }
+  // Only the blocks whose codes the names view cleared: the v3 direct-acquisition grain and the
+  // money-build contract grain. The legacy grain keeps D6 alone (PROC-DG0B, documented).
+  const gated = blocks.filter(
+    (block) =>
+      (block.grain === 'direct_acquisition' && gen.capabilities.directAcquisitionV3 === true) ||
+      (block.grain === 'contract' && gen.capabilities.contractMoneyV3 === true)
+  );
+  const codes = [...new Set(gated.flatMap(shownSupplierCodes))];
+  if (codes.length === 0) return ok(null);
+  const cleared =
+    deps.supplierClearance === undefined
+      ? ok<ReadonlySet<string>, ApiError>(new Set())
+      : await deps.supplierClearance.clearedSupplierCodes(codes);
+  if (cleared.isErr()) return err(cleared.error);
+  return codes.every((code) => cleared.value.has(code))
+    ? ok(null)
+    : err(
+        serviceUnavailable(
+          'the supplier names gate changed during this request; repeat the request',
+          'republished'
+        )
+      );
 };
 
 const analysisBreakdownRead = async (
@@ -1682,7 +1715,7 @@ const analysisBreakdownRead = async (
     if (blockR.isErr()) return err(blockR.error);
     blocks.push(blockR.value);
   }
-  const finalR = await finalSupplierCheck(deps, blocks);
+  const finalR = await finalSupplierCheck(deps, gcR.value.gen, blocks);
   if (finalR.isErr()) return err(finalR.error);
   return ok(blocks);
 };
@@ -2063,7 +2096,7 @@ const analysisFacetsRead = async (
       blocks.push(blockR.value);
     }
   }
-  const finalR = await finalSupplierCheck(deps, blocks);
+  const finalR = await finalSupplierCheck(deps, gcR.value.gen, blocks);
   if (finalR.isErr()) return err(finalR.error);
   return ok({ blocks });
 };

@@ -15,9 +15,13 @@
  *   usecases abstain on them for this source (`contractMoneyV3`) before any read.
  */
 
+import { createHash } from 'node:crypto';
+
 import { err, ok, type Result } from 'neverthrow';
 
 import {
+  busyRetryLater,
+  databaseError,
   disclosureKeyOf,
   invalidInput,
   isWithheldOrganizationIdentifier,
@@ -125,11 +129,57 @@ const ISSUED_MAX = 32;
  * the view's code_shown is constant true and naming rows move the stamp) would leave a tail code's
  * money in `other` rather than `withheld` until the next stamp; aggregate only, no code shown. If a
  * later view version derives code_shown from the registry, the fold needs the same fresh recheck.
- * Bound: at most SKELETONS_MAX entries of at most TOPN_MAX + 3 buckets each (under 2 MB a pod),
- * each for at most SKELETON_TTL_MS; one computation in flight per key.
+ * Bound: at most SKELETONS_MAX entries (least recently used dropped first), each under a fixed-size
+ * key digest with at most TOPN_MAX + 4 buckets (firms, joint, withheld, other, unknown), under 2 MB
+ * a pod, each for at most SKELETON_TTL_MS; one computation in flight per key, and at most
+ * FULL_READS_MAX full supplier rankings at once per pod (a request waits FULL_READ_WAIT_MS for a
+ * slot, then is refused as busy and retryable). A ranking that shows no firm is never kept: its warm
+ * read would read no clearance, so nothing would notice the names view becoming unreadable.
  */
 const SKELETONS_MAX = 64;
 const SKELETON_TTL_MS = 30 * 60 * 1000;
+const FULL_READS_MAX = 2;
+const FULL_READ_WAIT_MS = 5000;
+
+/** A bounded admission for full supplier rankings (each clears every candidate code). */
+const makeAdmission = (max: number, waitMs: number) => {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  const release = (): void => {
+    const next = waiting.shift();
+    if (next !== undefined) next();
+    else running -= 1;
+  };
+  /** Runs `work` in a slot, or answers busy when none frees within `waitMs`. */
+  return async <T>(work: () => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> => {
+    if (running < max) {
+      running += 1;
+    } else {
+      const admitted = await new Promise<boolean>((resolve) => {
+        const grant = (): void => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        const timer = setTimeout(() => {
+          const at = waiting.indexOf(grant);
+          if (at >= 0) waiting.splice(at, 1);
+          resolve(false);
+        }, waitMs);
+        timer.unref();
+        waiting.push(grant);
+      });
+      if (!admitted)
+        return err(busyRetryLater('Supplier rankings are busy; repeat the request.', 5));
+    }
+    try {
+      return await work();
+    } catch (error) {
+      return err(databaseError('Contract supplier ranking failed', error));
+    } finally {
+      release();
+    }
+  };
+};
 
 type CaRanked = ReturnType<typeof caMoneyBreakdown>;
 
@@ -159,11 +209,20 @@ export const makeCaMoneyAnalysisSource = (
   logger?: Logger,
   /** The names view's clearance (code_shown), read under `gen.namesBuildId`. */
   names?: CaSupplierNamesPort,
-  /** The clock the skeleton TTL reads (tests). */
-  now: () => number = Date.now
+  /** Test seams: the clock the skeleton TTL reads, and the full-read admission's limits. */
+  options: {
+    readonly now?: () => number;
+    readonly fullReadsMax?: number;
+    readonly fullReadWaitMs?: number;
+  } = {}
 ): CaMoneyAnalysisSource => {
+  const now = options.now ?? Date.now;
   const issued = new Map<string, Issued>();
   const skeletons = new Map<string, Skeleton>();
+  const admit = makeAdmission(
+    options.fullReadsMax ?? FULL_READS_MAX,
+    options.fullReadWaitMs ?? FULL_READ_WAIT_MS
+  );
   /** One full computation in flight per key: its answer, and the skeleton it kept (if any). */
   const computing = new Map<
     string,
@@ -382,18 +441,26 @@ export const makeCaMoneyAnalysisSource = (
     const namesPort = names;
     const namesBuildId = gen.namesBuildId;
     const key = skeletonKeyOf(gen, query.value, topN, rankBy);
-    if (key === null) return rankSuppliers(gen, query.value, topN, rankBy, namesPort, namesBuildId);
+    if (key === null)
+      return admit(() => rankSuppliers(gen, query.value, topN, rankBy, namesPort, namesBuildId));
     // A kept skeleton, or one another request is computing: shown only after this request's own
     // fresh clearance of the codes it shows.
     const kept = skeletons.get(key);
     const live = kept !== undefined && now() - kept.at < SKELETON_TTL_MS ? kept : undefined;
     if (kept !== undefined && live === undefined) skeletons.delete(key);
+    if (live !== undefined) {
+      // Least recently used is dropped first: a hit moves its entry to the back.
+      skeletons.delete(key);
+      skeletons.set(key, live);
+    }
     let shared: CaRanked | undefined = live?.ranked;
     if (shared === undefined) {
       const flight = computing.get(key);
       if (flight === undefined) {
         // This request computes it: it cleared every candidate itself, under this request.
-        const mine = computeSkeleton(key, gen, query.value, topN, rankBy, namesPort, namesBuildId);
+        const mine = admit(() =>
+          computeSkeleton(key, gen, query.value, topN, rankBy, namesPort, namesBuildId)
+        );
         computing.set(key, mine);
         const done = await mine.finally(() => {
           if (computing.get(key) === mine) computing.delete(key);
@@ -402,9 +469,9 @@ export const makeCaMoneyAnalysisSource = (
       }
       const joined = await flight;
       if (joined.isErr()) return err(joined.error);
-      // Nothing kept (an abstention): this request reads in full itself.
+      // Nothing kept (an abstention, or no firm shown): this request reads in full itself.
       if (joined.value.skeleton === null)
-        return rankSuppliers(gen, query.value, topN, rankBy, namesPort, namesBuildId);
+        return admit(() => rankSuppliers(gen, query.value, topN, rankBy, namesPort, namesBuildId));
       shared = joined.value.skeleton;
     }
     return confirmSkeleton(key, shared, gen, query.value, topN, rankBy, namesPort, namesBuildId);
@@ -502,8 +569,10 @@ export const makeCaMoneyAnalysisSource = (
   > => {
     const full = await rankSuppliers(gen, query, topN, rankBy, namesPort, namesBuildId);
     if (full.isErr()) return err(full.error);
-    // An abstention (names view unreadable) is never kept: the next request reads again.
-    if (full.value.abstainCaveat !== undefined) return ok({ read: full.value, skeleton: null });
+    // An abstention (names view unreadable) is never kept: the next request reads again. Nor is a
+    // ranking that shows no firm (its warm read would read no clearance at all).
+    if (full.value.abstainCaveat !== undefined || shownCodesOf(full.value).length === 0)
+      return ok({ read: full.value, skeleton: null });
     // Kept without names: names are read fresh by every request that shows the skeleton.
     const skeleton: CaRanked = {
       buckets: full.value.buckets,
@@ -549,8 +618,9 @@ export const makeCaMoneyAnalysisSource = (
     if (naming.value === null) return ok({ ...EMPTY_BREAKDOWN, abstainCaveat: NAMES_UNAVAILABLE });
     const fresh = naming.value;
     if (shownCodes.some((code) => !clearsSupplierCode(fresh.get(code)))) {
-      skeletons.delete(key);
-      return rankSuppliers(gen, query, topN, rankBy, namesPort, namesBuildId);
+      // Only this skeleton is dropped: a newer one another request kept meanwhile stays.
+      if (skeletons.get(key)?.ranked === skeleton) skeletons.delete(key);
+      return admit(() => rankSuppliers(gen, query, topN, rankBy, namesPort, namesBuildId));
     }
     const after = await freshD6(gen);
     if (after.isErr()) return err(after.error);
@@ -571,7 +641,10 @@ export const makeCaMoneyAnalysisSource = (
     if (d6 === undefined || stamp === undefined || stamp === 'off' || stamp === 'unavailable')
       return null;
     if (query.filters.supplierCode !== null || gen.namesBuildId === undefined) return null;
-    return JSON.stringify([gen.buildId, stamp, gen.namesBuildId, topN, rankBy, query]);
+    // A fixed-size digest: the scope may carry long text (a procedure label), never kept as is.
+    return createHash('sha256')
+      .update(JSON.stringify([gen.buildId, stamp, gen.namesBuildId, topN, rankBy, query]))
+      .digest('hex');
   };
 
   /**
