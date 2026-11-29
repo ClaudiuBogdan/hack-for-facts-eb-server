@@ -720,7 +720,13 @@ export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
       const before = seen.access;
       if (result.isErr() || before === null) return result;
       // After the read: the same release, and the names and D6 views no less readable than they were.
-      const now = await probeAccess(db, false);
+      // Read fresh (its own read-only transaction, so it sees the latest release and grants), under
+      // the snapshot's timeout: a recheck waiting on a publish's lock stops with the read (PROC-JTCQ).
+      const now = await db.transaction().execute(async (trx) => {
+        await sql`set transaction read only`.execute(trx);
+        await sql`set local statement_timeout = ${sql.lit(timeoutMs)}`.execute(trx);
+        return probeAccess(trx, false);
+      });
       // A grant lost during the read (the release column's included, whose loss also empties
       // asOf): the same answer, logged as a grant fault. Otherwise a changed release republished.
       const lost =

@@ -390,8 +390,11 @@ const NO_COUNTS: CaCounts = {
 };
 
 /**
- * The winner summary's queries stop at 5 s, below the client's 6 s probe deadline, so a scan the
- * client has abandoned does not run on (PROC-JTCQ). A timeout is the same retryable refusal.
+ * The winner summary's statements each stop at 5 s, below the client's 6 s probe deadline, so a
+ * scan the client has abandoned does not run on for long (PROC-JTCQ). The bound is per statement,
+ * not per request: pool checkout and the earlier reads add to it, so a slow spell can still end a
+ * little after 6 s; a firm request deadline would need the remaining time budgeted before the scan.
+ * A timeout is the same retryable Timeout refusal as before, never an answer.
  */
 export const CA_WINNER_SUMMARY_TIMEOUT_MS = 5_000;
 const WINNER_SUMMARY_SNAPSHOT: CaSnapshotOptions = {
