@@ -379,21 +379,44 @@ interface PartyKey {
   portal_party_id: string;
 }
 
-/** The public party rows of one code: what the filter's `partyIds` subquery reads, as rows. */
+/**
+ * The public party rows of one code: what the filter's `partyIds` subquery reads, as rows. A
+ * supplier's rows are read only once the names view cleared its code; a grant on the view lost
+ * meanwhile (SQLSTATE 42501) reads as no party, which matches nothing, exactly what an uncleared
+ * code answers, so the error cannot tell which codes the view clears (PROC-NPT7 review). The
+ * read runs under a savepoint so the snapshot stays usable after a denied statement.
+ */
 const partyKeys = async (
   trx: Db,
   kind: 'buyer' | 'supplier',
   code: string,
   columns: Columns
-): Promise<PartyKey[]> =>
-  (
-    await sql<PartyKey>`
+): Promise<PartyKey[]> => {
+  const read = async () =>
+    (
+      await sql<PartyKey>`
       select pp.source_name, pp.portal_party_id from ${PARTIES} pp
       where pp.party_kind = ${kind} and pp.fiscal_code_status = 'valid'
         and pp.fiscal_code_clean = ${withoutLeadingZeros(code)}${
           kind === 'supplier' ? disclosedPartySql(columns.supplierDisclosed) : sql``
         }`.execute(trx)
-  ).rows;
+    ).rows;
+  if (kind === 'buyer') return read();
+  // A savepoint, so a denied read leaves the snapshot usable for the statements after it.
+  await sql`savepoint supplier_party_keys`.execute(trx);
+  try {
+    const rows = await read();
+    await sql`release savepoint supplier_party_keys`.execute(trx);
+    return rows;
+  } catch (error) {
+    await sql`rollback to savepoint supplier_party_keys`.execute(trx);
+    if (isPermissionDenied(error)) return [];
+    throw error;
+  }
+};
+
+const isPermissionDenied = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && 'code' in error && error.code === '42501';
 
 /**
  * One supplier code's public party rows as a condition on relation `alias` (purchases `p` or the

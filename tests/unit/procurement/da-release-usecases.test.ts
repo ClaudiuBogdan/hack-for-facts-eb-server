@@ -152,6 +152,9 @@ describe('input', () => {
     ['fiscal code with RO prefix', { supplierFiscalCode: 'RO14399840' }],
     ['three-digit division', { cpvDivision: '441' }],
     ['impossible day', { finalizationFrom: '2025-02-30' }],
+    // PostgreSQL has no year 0: refused before any path binds it (PROC-NPT7 review).
+    ['year zero', { finalizationFrom: '0000-01-01' }],
+    ['year zero, to', { finalizationTo: '0000-12-31' }],
     ['reversed range', { finalizationFrom: '2025-12-01', finalizationTo: '2025-01-01' }],
     ['unknown outcome', { outcomes: ['cancelled'] }],
     ['counted as text', { counted: 'true' }],

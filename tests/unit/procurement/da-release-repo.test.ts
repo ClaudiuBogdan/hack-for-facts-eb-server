@@ -250,6 +250,39 @@ describe('a supplier filter alone reads by resolved party ids (PROC-NPT7)', () =
     for (const q of data) expect(q.sql).toMatch(/where true and false/u);
   });
 
+  it('reads a denied party lookup as no party under a savepoint, as an uncleared code answers', async () => {
+    const denied = await run(
+      (r) => r.totals({ filter: { supplierFiscalCode: '14399840' }, groupBy: null, ...PAGE }),
+      undefined,
+      (text) => {
+        if (text.trim().startsWith('select pp.source_name, pp.portal_party_id from'))
+          throw Object.assign(new Error('permission denied for view da_parties_public'), {
+            code: '42501',
+          });
+        if (text.includes('supplier_names_public')) return [CLEARED_ROW];
+        if (text.includes('as counted_count'))
+          return [
+            {
+              counted_value: null,
+              counted_count: '0',
+              symbolic_price_count: '0',
+              purchase_count: '0',
+            },
+          ];
+        return [];
+      }
+    );
+    expect(denied.result.isOk()).toBe(true);
+    const texts = denied.captured.map((q) => q.sql.trim());
+    const at = texts.findIndex((t) =>
+      t.startsWith('select pp.source_name, pp.portal_party_id from')
+    );
+    expect(texts[at - 1]).toBe('savepoint supplier_party_keys');
+    expect(texts[at + 1]).toBe('rollback to savepoint supplier_party_keys');
+    // The totals then read nothing of the code, as for a code the names view does not clear.
+    expect(texts.slice(at + 2).some((t) => t.includes('where true and false'))).toBe(true);
+  });
+
   it('answers supplier totals from the rollup by the same ids, and an uncleared code from nothing', async () => {
     const rollup = (names: boolean) =>
       run((r) => r.totals({ filter: { supplierFiscalCode: '14399840' }, groupBy: null, ...PAGE }), {

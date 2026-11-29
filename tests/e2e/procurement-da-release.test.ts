@@ -715,7 +715,7 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
     ];
     const battery = async () => {
       const out: unknown[] = [];
-      for (const filter of [...ELIGIBLE, ...INELIGIBLE])
+      for (const filter of [...ELIGIBLE, ...INELIGIBLE]) {
         for (const [page, pageSize] of [
           [1, 100],
           [1, 1],
@@ -724,6 +724,14 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
           [9, 1],
         ] as const)
           out.push(await ask(filter, page, pageSize));
+        // The ungrouped total too (overall straight from the rollup's rows).
+        out.push(
+          await daPurchaseTotals(
+            { repo: makeDaReleaseRepo(logged, true) },
+            { groupBy: null, filter, page: 1, pageSize: 1 }
+          )
+        );
+      }
       return out;
     };
     const read = (text: string) => text.includes('da_rollup_supplier_party_month"');
@@ -735,13 +743,27 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
       );
       await sql`update procurement_v3.da_purchases set counted_value = 5200.0
         where finalization_day = '2026-11-13'`.execute(db);
+      // PROC-NPT7 review: the company under a second source with its own party id, one of its
+      // purchases undated, so a supplier filter's ids span sources and the NULL month.
+      await sql`insert into procurement_v3.da_parties
+          (source_name, party_kind, portal_party_id, fiscal_code_clean, fiscal_code_status)
+        values ('mirror', 'supplier', 'sup-mirror', ${COMPANY.fiscalCode}, 'valid')`.execute(db);
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, native_id, code, outcome, counted, counted_value, finalization_day,
+           buyer_party_id, supplier_party_id)
+        values ('m-1', 'mirror', 'm-1', 'DA-M-1', 'accepted', true, 11.5, date '2025-03-04', null, 'sup-mirror'),
+          ('m-2', 'mirror', 'm-2', 'DA-M-2', 'accepted', false, null, null, null, 'sup-mirror'),
+          ('m-3', 'mirror', 'm-3', 'DA-M-3', 'accepted', true, 7, date '2025-12-31', null, 'sup-mirror')`.execute(
+        db
+      );
       const purchases = await battery();
       // The company's supplier-filtered totals are a real answer, not two empty ones that agree.
       const company = (
         await ask({ supplierFiscalCode: COMPANY.fiscalCode ?? '' }, 1, 100)
       )._unsafeUnwrap();
       expect(Number(company.overall.purchaseCount)).toBeGreaterThan(0);
-      expect(company.groups.length).toBeGreaterThan(0);
+      // Both sources' party rows are its groups (the mirror one with its undated purchase).
+      expect(company.groups.length).toBeGreaterThanOrEqual(2);
       expect(JSON.stringify(purchases)).toContain('"countedValue":"5200.00"');
       expect(JSON.stringify(purchases)).not.toContain('"countedValue":"5200.0"');
       for (const answer of purchases) expect((answer as { isOk: () => boolean }).isOk()).toBe(true);
@@ -758,6 +780,9 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
       // An emptied bucket keeps its row with zeros, under a party and a month nothing else has.
       await sql`insert into procurement_v3.da_rollup_supplier_party_month
         values ('elicitatie_api_pub', 'emptied-party', '2025-08-01', 0, 0, 0, 0)`.execute(db);
+      // And one under the company's own party id (a month it has no purchase in): never a row.
+      await sql`insert into procurement_v3.da_rollup_supplier_party_month
+        values ('mirror', 'sup-mirror', '2019-03-01', 0, 0, 0, 0)`.execute(db);
       await sql`alter table procurement_v3.da_release add column supplier_party_rollup_for timestamptz`.execute(
         db
       );
@@ -807,6 +832,13 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
       expect(statements.some(read)).toBe(false);
     } finally {
       await logged.destroy();
+      // The mirror source is this test's own (Testcontainers database): later tests' fixtures
+      // do not expect it.
+      await sql`delete from procurement_v3.da_purchases where source_name = 'mirror'`.execute(db);
+      await sql`delete from procurement_v3.da_parties where source_name = 'mirror'`.execute(db);
+      await sql`delete from procurement_v3.da_rollup_supplier_party_month where source_name = 'mirror'`.execute(
+        db
+      );
     }
   });
 });
@@ -1362,6 +1394,14 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
     await sql`create index da_purchases_supplier_day_idx on procurement_v3.da_purchases
       (source_name, supplier_party_id, finalization_day)`.execute(owner);
     await sql`analyze procurement_v3.da_purchases`.execute(owner);
+    // The month rollup an earlier test built predates these rows: it is marked stale, so supplier
+    // totals here read the purchases (by resolved ids), as the platform's marker would say.
+    await sql`do $$ begin
+        if exists (select 1 from information_schema.columns where table_schema = 'procurement_v3'
+                   and table_name = 'da_release' and column_name = 'supplier_party_rollup_for') then
+          update procurement_v3.da_release set supplier_party_rollup_for = null;
+        end if;
+      end $$`.execute(owner);
 
     const statements: { sql: string; parameters: readonly unknown[] }[] = [];
     const logged = new Kysely<ProdDatabase>({
