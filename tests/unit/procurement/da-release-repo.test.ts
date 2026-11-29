@@ -1018,14 +1018,18 @@ describe('naming step 2b: the explicit D6 column', () => {
     ])('%s: nothing matches, as for a code D6 withholds', async (_label, view, names) => {
       const { sql } = await filtered(view, names);
       expect(sql).toMatch(/where false and p\.finalization_day is not null\s+order by/u);
-      expect(sql).not.toContain('pp.party_kind');
+      // PROC-NPT7 review: the party lookup runs for any code, before the names view is asked, so a
+      // lookup that errors or waits cannot tell cleared codes from the others.
+      expect(sql).toContain('pp.party_kind = $');
+      expect(sql).not.toContain('"p"."supplier_party_id" = any(');
       expect(sql).not.toContain('party_public_names');
     });
 
     it('a cleared code filters by its party ids, looked up in the same transaction', async () => {
       const { sql } = await filtered([CLEARED_ROW], true);
       expect(sql).toContain('pp.party_kind = $');
-      expect(sql.indexOf('v.code_shown')).toBeLessThan(sql.indexOf('pp.party_kind'));
+      // The lookup first, then the clearance (PROC-NPT7 review round 2), then the rows.
+      expect(sql.indexOf('pp.party_kind')).toBeLessThan(sql.indexOf('v.code_shown'));
     });
 
     it('a disclosed row without a view row, or without the grant, is withheld', async () => {

@@ -410,6 +410,7 @@ const partyKeys = async (
     return rows;
   } catch (error) {
     await sql`rollback to savepoint supplier_party_keys`.execute(trx);
+    await sql`release savepoint supplier_party_keys`.execute(trx);
     if (isPermissionDenied(error)) return [];
     throw error;
   }
@@ -419,18 +420,12 @@ const isPermissionDenied = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && 'code' in error && error.code === '42501';
 
 /**
- * One supplier code's public party rows as a condition on relation `alias` (purchases `p` or the
- * per-party rollup `r`): its (source_name, supplier_party_id) keys, bound as ids per source. The
- * keys are read in the caller's snapshot, from the same view and with the same D6 condition as the
- * filter's subquery (`partyKeys`), so the rows are the same; no key matches nothing (PROC-NPT7).
+ * One supplier code's public party rows (`partyKeys`) as a condition on relation `alias`
+ * (purchases `p` or the per-party rollup `r`): its (source_name, supplier_party_id) keys, bound as
+ * ids per source. Read in the caller's snapshot, from the same view and with the same D6 condition
+ * as the filter's subquery, so the rows are the same; no key matches nothing (PROC-NPT7).
  */
-const supplierPartyCondition = async (
-  trx: Db,
-  code: string,
-  columns: Columns,
-  alias: 'p' | 'r'
-): Promise<RawBuilder<unknown>> => {
-  const keys = await partyKeys(trx, 'supplier', code, columns);
+const supplierIdsCondition = (keys: readonly PartyKey[], alias: 'p' | 'r'): RawBuilder<unknown> => {
   const sources = [...new Set(keys.map((key) => key.source_name))];
   if (sources.length === 0) return sql`false`;
   const source = sql.ref(`${alias}.source_name`);
@@ -447,12 +442,27 @@ const supplierPartyCondition = async (
 };
 
 /**
- * PROC-DG0B: whether a supplier code may filter in this snapshot: D6 readable and the names view
- * clearing it (one publication with the rows); otherwise nothing matches, as for a withheld code.
+ * A supplier filter's party keys and its clearance, in this order and for ANY code (PROC-NPT7
+ * review round 2): every key lookup (the pair's buyer too) runs before the names view is asked, so
+ * a lookup that errors or waits (a lost grant, a lock) does so whether or not the view clears the
+ * code, and the answer cannot tell which codes it clears. Null: nothing matches (D6 not readable,
+ * a state of the snapshot, not of the code; or the code not cleared).
  */
-const supplierFilterCleared = async (trx: Db, code: string, columns: Columns): Promise<boolean> =>
-  columns.supplierDisclosure &&
-  (await clearedSupplierCodes(trx, [withoutLeadingZeros(code)])).has(withoutLeadingZeros(code));
+const supplierFilterKeys = async (
+  trx: Db,
+  code: string,
+  columns: Columns,
+  buyerCode?: string
+): Promise<{ readonly suppliers: PartyKey[]; readonly buyers: PartyKey[] | null } | null> => {
+  if (!columns.supplierDisclosure) return null;
+  const buyers = buyerCode === undefined ? null : await partyKeys(trx, 'buyer', buyerCode, columns);
+  const suppliers = await partyKeys(trx, 'supplier', code, columns);
+  // PROC-DG0B: a supplier code filters only when the names view clears it in this snapshot (one
+  // publication with the rows); otherwise nothing matches, exactly as for a code D6 withholds.
+  const clean = withoutLeadingZeros(code);
+  if (!(await clearedSupplierCodes(trx, [clean])).has(clean)) return null;
+  return { suppliers, buyers };
+};
 
 /**
  * The filter's conditions, with a buyer x supplier pair resolved to party ids first. With both
@@ -469,21 +479,16 @@ const resolvedWhereOf = async (
   columns: Columns
 ): Promise<RawBuilder<unknown>> => {
   const { buyerFiscalCode, supplierFiscalCode, ...rest } = filter;
-  // PROC-DG0B: a supplier code filters only when the names view clears it in this snapshot (one
-  // publication with the rows); otherwise nothing matches, exactly as for a code D6 withholds.
-  if (
-    supplierFiscalCode !== undefined &&
-    !(await supplierFilterCleared(trx, supplierFiscalCode, columns))
-  )
-    return sql`false`;
   if (supplierFiscalCode === undefined) return whereOf(filter, columns);
+  const resolved = await supplierFilterKeys(trx, supplierFiscalCode, columns, buyerFiscalCode);
+  if (resolved === null) return sql`false`;
+  const { suppliers } = resolved;
   // PROC-NPT7: a supplier alone is resolved to its party ids too. Through the subquery the planner
   // estimated a 127k-purchase supplier at about 700 rows and the all-years read hit the 10 s
   // timeout; with the ids bound it reads the supplier-day index with real estimates (0.3 s warm).
-  if (buyerFiscalCode === undefined)
-    return sql`${whereOf(rest, columns)} and ${await supplierPartyCondition(trx, supplierFiscalCode, columns, 'p')}`;
-  const buyers = await partyKeys(trx, 'buyer', buyerFiscalCode, columns);
-  const suppliers = await partyKeys(trx, 'supplier', supplierFiscalCode, columns);
+  if (resolved.buyers === null)
+    return sql`${whereOf(rest, columns)} and ${supplierIdsCondition(suppliers, 'p')}`;
+  const buyers = resolved.buyers;
   const idsOf = (keys: readonly PartyKey[], source: string) =>
     keys.filter((key) => key.source_name === source).map((key) => key.portal_party_id);
   const sources = [...new Set(buyers.map((key) => key.source_name))].filter((source) =>
@@ -1141,11 +1146,10 @@ const makeReader = (trx: Db, columns: Columns): DaReleaseReader => ({
     const parties =
       !viaRollup || supplierCode === undefined
         ? ok(sql`true`)
-        : await attempt(async () =>
-            (await supplierFilterCleared(trx, supplierCode, columns))
-              ? supplierPartyCondition(trx, supplierCode, columns, 'r')
-              : sql`false`
-          );
+        : await attempt(async () => {
+            const resolved = await supplierFilterKeys(trx, supplierCode, columns);
+            return resolved === null ? sql`false` : supplierIdsCondition(resolved.suppliers, 'r');
+          });
     if (parties.isErr()) return err(parties.error);
     const from = viaRollup ? rollupFrom(query.filter, parties.value) : SCOPE_FROM;
     const resolved = viaRollup
