@@ -118,7 +118,9 @@ export const totalsTypeDefs = /* GraphQL */ `
   """
   Included and disclosed: withheld_supplier (records whose supplier is withheld under D6) and
   joint_win (contracts won jointly, counted in a total without a supplier filter; under one they
-  are the association_unattributed exclusion instead), each with its count and money.
+  are the association_unattributed exclusion instead), each with its count and money. Disclosures
+  are already in the total and may overlap (a joint win with a withheld supplier is in both): never
+  add them up.
   """
   type ProcurementTotalsDisclosure {
     key: String!

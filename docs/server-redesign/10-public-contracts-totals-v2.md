@@ -76,7 +76,10 @@ One batch read, totals only. Breakdown, series, concentration and value-sorted r
 meaningEn, valueKind, count, valueLei}`: `withheld_supplier` (records whose supplier D6 withholds) and, without a
   supplier filter, `joint_win` (contracts won jointly; PROC-006, root 29 Nov). Under a supplier filter joint wins are
   the `association_unattributed` exclusion instead, so no answer counts them twice. `joint_win` takes its label from
-  the label table's `flag:joint_win`.
+  the label table's `flag:joint_win`. Disclosures are already in the total and may overlap (a joint win whose
+  supplier D6 withholds is in both): never add them up. `joint_win` follows the record's joint-win flag, so it
+  can differ from the analysis supplier breakdown's `joint` bucket, which holds the records with no single supplier
+  reference (a joint win with a withheld supplier sits in its `withheld` bucket).
 - **`explanation`:** `{textRo, textEn}`, composed by the API from `filtersApplied`, the labels, the exclusions and the flags. The client prints it verbatim.
 - **`allowed`:** `{valueKinds}`, the value kinds that are summed for the asked procurement kinds (DA: awarded; CA: awarded, framework ceiling, modification change; notices: none), taking over the role of `moneyVerdicts`. Orders join with the value-sorted records step.
 - **Failures:** a missing fact table or label table answers `ServiceUnavailable`, failing closed and never a guessed total. An unknown filter key or value answers `InvalidInput` naming the field.

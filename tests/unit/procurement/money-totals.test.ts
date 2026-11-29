@@ -353,6 +353,58 @@ describe('composeTotals', () => {
     expect(answer.totals[0]).toMatchObject({ recordCount: '1', sumLei: '1.00' });
   });
 
+  it('PROC-006: discloses joint wins per value kind under a date range, never an excluded one', () => {
+    const r = request({
+      filters: { procurementKinds: ['contract_award'], from: '2025-01-01', to: '2025-12-31' },
+      valueKinds: ['awarded', 'framework_ceiling'],
+    });
+    const answer = composeTotals(
+      r,
+      [
+        fact({ jointWin: true, count: 2n, sumBani: 200n }),
+        fact({ jointWin: true, dated: false, count: 7n, sumBani: 700n }), // undated: excluded
+        fact({ jointWin: true, additive: false, count: 3n, sumBani: 300n }), // not additive
+        fact({ valueKind: 'framework_ceiling', jointWin: true, count: 1n, sumBani: 1000n }),
+        fact({
+          valueKind: 'framework_ceiling',
+          jointWin: true,
+          hasAmount: false,
+          count: 6n,
+          sumBani: 0n,
+        }),
+        fact({ valueKind: 'framework_ceiling' }),
+      ],
+      LABELS,
+      '17'
+    );
+    // No label row for joint_win in this table: the key stands in, never a guessed text.
+    expect(answer.disclosures).toEqual([
+      expect.objectContaining({
+        key: 'joint_win',
+        labelRo: 'joint_win',
+        valueKind: 'awarded',
+        count: '2',
+        valueLei: '2.00',
+      }),
+      expect.objectContaining({
+        key: 'joint_win',
+        valueKind: 'framework_ceiling',
+        count: '1',
+        valueLei: '10.00',
+      }),
+    ]);
+    for (const [i, kind] of (['awarded', 'framework_ceiling'] as const).entries()) {
+      const total = answer.totals[i];
+      expect(total?.valueKind).toBe(kind);
+      const excluded = answer.exclusions
+        .filter((e) => e.valueKind === kind)
+        .reduce((n, e) => n + BigInt(e.count), 0n);
+      expect(BigInt(total?.recordCount ?? '0') + excluded).toBe(
+        BigInt(answer.population.find((p) => p.valueKind === kind)?.count ?? '0')
+      );
+    }
+  });
+
   it('PROC-006: no joint_win disclosure when no counted record is a joint win', () => {
     const answer = composeTotals(
       request(),
@@ -451,6 +503,26 @@ describe('moneyTotals (batch)', () => {
     ]);
     expect(reads).toHaveLength(2);
     expect(reads[0]?.kinds).toEqual(['awarded', 'framework_ceiling']);
+  });
+
+  it('PROC-006: a withheld supplier answer discloses nothing, beside a buyer answer that discloses its joint wins', async () => {
+    const { p } = port({
+      aggregate: () =>
+        Promise.resolve(ok([fact({ jointWin: true, count: 2n, sumBani: 200n }), fact()])),
+    });
+    const answers = (
+      await moneyTotals(p, [
+        { id: 'buyer', filters: { ...ca, buyerCode: '4267117' } },
+        { id: 'firm', filters: { ...ca, supplierCode: '999' } },
+      ])
+    )._unsafeUnwrap();
+    expect(answers.find((a) => a.id === 'buyer')?.disclosures.map((d) => [d.key, d.count])).toEqual(
+      [['joint_win', '2']]
+    );
+    const firm = answers.find((a) => a.id === 'firm');
+    expect(firm?.disclosures).toEqual([]);
+    expect(firm?.notes.map((n) => n.key)).toEqual(['withheld_d6']);
+    expect(firm?.filtersApplied.supplierCode).toBeNull();
   });
 
   it('a supplier code that is not public reads nothing and answers the D6 note', async () => {
