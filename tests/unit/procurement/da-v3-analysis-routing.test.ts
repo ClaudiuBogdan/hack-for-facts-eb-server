@@ -75,6 +75,7 @@ const fakeSource = (
     source: {
       generation: () => Promise.resolve(gen),
       namesOf: () => okp(companyNames([])),
+      clearedNamesOf: () => okp(companyNames([])),
       statsFor: (_route, _scope, g) => {
         calls.push(`statsFor:${g.buildId}`);
         return okp(

@@ -66,6 +66,7 @@ import {
   SUPPLIER_DISCLOSURE,
   SUPPLIER_DISCLOSURE_NAME,
   supplierNamesByCode,
+  clearedSupplierNamesByCode,
   type PartyJoins,
 } from './da-v3-sql.js';
 import {
@@ -92,6 +93,7 @@ import type {
   AnalysisRecordRow,
   AnalysisRepo,
   AnalysisStatsRead,
+  CaSupplierNamesPort,
   ConcentrationRead,
   DaSupplierNamesPort,
 } from '../../core/ports.js';
@@ -134,6 +136,8 @@ export interface DaV3AnalysisSource {
   recordsFor: AnalysisRepo['recordsFor'];
   /** PROC-B51G: the D6-gated names of a breakdown's company buckets (`DaSupplierNamesPort`). */
   namesOf: DaSupplierNamesPort['namesOf'];
+  /** The names view's clearance only (`CaSupplierNamesPort`, the money-build contract grain). */
+  clearedNamesOf: CaSupplierNamesPort['clearedNamesOf'];
 }
 
 // ── errors and snapshots ─────────────────────────────────────────────────────
@@ -1752,6 +1756,24 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
     );
   };
 
+  const clearedNamesOf: DaV3AnalysisSource['clearedNamesOf'] = async (buildId, codes) => {
+    const seen: ReadSeen = { privacy: false };
+    return settled(
+      buildId,
+      await snapshot(
+        db,
+        STATEMENT_TIMEOUT_MS,
+        buildId,
+        async (ctx) =>
+          ctx.privacy
+            ? ok(await clearedSupplierNamesByCode(ctx.trx, codes))
+            : err(REPUBLISHED('not_readable')),
+        seen
+      ),
+      seen
+    );
+  };
+
   return {
     generation,
     statsFor,
@@ -1761,5 +1783,6 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
     concentrationFor,
     recordsFor,
     namesOf,
+    clearedNamesOf,
   };
 };

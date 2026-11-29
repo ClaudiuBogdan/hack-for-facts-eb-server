@@ -142,7 +142,19 @@ type).
   agreements, whose money is the ceiling; `all` selects both.
 - **Build id.** The money build id followed by the floor day (`YYYYMMDD`): a floor that moves under one build
   is a new build for pins and caches.
-- **Not served yet.** Breakdowns, concentration, records and distinct counts abstain on this source
-  (`GENERATION_LACKS_CAPABILITY`) rather than fail a request. Buyer place, status, procedure type, title search
-  and value bounds are refused by name until a later slice applies them. Supplier geography stays refused
-  (capability `supplierGeography`, D4/M3).
+- **Breakdowns (slice b).** By authority, supplier, CPV division, group, class, category and code
+  (canonical 8-digit level keys; a code coded at a coarser level is unknown), procedure type (the portal
+  label, as money build 2 carries it) and buyer county. One statement per breakdown tallies each key by the
+  totals rule; the totals are the sums of the same rows, so buckets reconcile by construction.
+- **Supplier buckets.** A firm's bucket holds the contracts it won alone, so its ranking value equals its own
+  page value. Key `withheld` holds every supplier not named (under D6, or without a public id in the build;
+  a code today's D6 set no longer lists is folded in before ranking). Key `joint` holds every contract won
+  jointly, unattributed. Both are always returned as their own top buckets after the ranked firms, outside
+  `topN` (client, 28 Nov). Names come from the direct-acquisition names gate of the DA publication the
+  request reads, for that answer only; a ranked code whose naming may not be shown abstains the breakdown.
+- **Withheld supplier scopes.** A supplier scope the build reads nothing for (not public now, or no public
+  id) abstains with a caveat, as totals answer `withheld_d6`, never "0 contract awards".
+- **Not served yet.** Concentration, records, distinct counts and the other dimensions (status, record kind,
+  framework role, buyer region and SIRUTA) abstain on this source (`GENERATION_LACKS_CAPABILITY`) rather
+  than fail a request. Buyer region and SIRUTA, status, title search and value bounds are refused by name
+  as scope fields. Supplier geography stays refused (capability `supplierGeography`, D4/M3).

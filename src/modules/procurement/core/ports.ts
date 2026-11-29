@@ -200,6 +200,11 @@ export interface ActiveGeneration extends PublishedGeneration {
   readonly disclosureKey?: string;
   /** Grains this request answers from another source; absent grains use this generation. */
   readonly grainSources?: Partial<Record<AnalysisGrain, GrainSource>>;
+  /**
+   * The money-build contract grain (PROC-KB0Z): the direct-acquisition publication whose names
+   * gate decides which supplier codes its breakdowns may show. Absent: none can be shown.
+   */
+  readonly namesBuildId?: string;
 }
 
 /** One stats read — everything the stats block AND its envelope need. */
@@ -268,6 +273,13 @@ export interface AnalysisBreakdownRead {
    * returned population is the count-ranked one.
    */
   readonly rankedBy: 'value' | 'count';
+  /**
+   * The money-build contract grain's supplier breakdowns: the naming of every ranked code, read
+   * before ranking under the publication the answer is keyed by (no second lookup).
+   */
+  readonly names?: ReadonlyMap<string, SupplierNaming>;
+  /** Set when the source cannot answer this breakdown safely: the block abstains with it. */
+  readonly abstainCaveat?: string;
 }
 
 export interface ConcentrationRead {
@@ -382,6 +394,19 @@ export interface DaSupplierNamesPort {
 }
 
 /**
+ * The names view's clearance of supplier codes for the money-build contract grain (PROC-KB0Z):
+ * the naming of each code from `supplier_names_public` only (`code_shown` decides), read in the DA
+ * publication `buildId` with supplier_disclosure readable; null when the view is not readable
+ * (never a registry fallback). Retryable ServiceUnavailable when the publication moved.
+ */
+export interface CaSupplierNamesPort {
+  clearedNamesOf(
+    buildId: string,
+    codes: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, SupplierNaming> | null, ApiError>>;
+}
+
+/**
  * The analysis rollup reader. Every statement pins `build_id` to the generation
  * resolved by `activeGeneration()` — a mid-request cutover can never mix builds.
  */
@@ -442,6 +467,16 @@ export interface AnalysisRepo {
    * null when nothing is published. Resolve it ONCE per request and pass it to
    * both reads below, so one response never mixes builds across an activation.
    */
+  /**
+   * Optional (the money-build contract grain, PROC-KB0Z): whether a supplier scope reads nothing
+   * from the grain's source (its code is not public now, or has no public id in the build). Its
+   * answers then abstain instead of serving zeros.
+   */
+  supplierScopeWithheld?(
+    route: AnalysisRoute,
+    scope: AnalysisScope,
+    generation: ActiveGeneration
+  ): Promise<Result<boolean, ApiError>>;
   procedureCanonicalityBuild(): Promise<Result<string | null, ApiError>>;
   /**
    * Procedure canonicality as build `buildId` publishes it, read from that

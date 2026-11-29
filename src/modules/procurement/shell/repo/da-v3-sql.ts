@@ -201,7 +201,23 @@ export const supplierNamesByCode = async (
   codes: readonly string[]
 ): Promise<ReadonlyMap<string, SupplierNaming>> => {
   try {
-    return await readSupplierNames(trx, codes);
+    return (await readSupplierNames(trx, codes, false)) ?? new Map();
+  } catch (error) {
+    throw namesLookupError(error);
+  }
+};
+
+/**
+ * The namings of `codes` from the names view ONLY (`code_shown` decides): null when the view is
+ * not readable, never the registry fallback. The money-build contract grain's supplier rankings
+ * show a code only with the view's clearance (PROC-KB0Z).
+ */
+export const clearedSupplierNamesByCode = async (
+  trx: Kysely<ProdDatabase>,
+  codes: readonly string[]
+): Promise<ReadonlyMap<string, SupplierNaming> | null> => {
+  try {
+    return await readSupplierNames(trx, codes, true);
   } catch (error) {
     throw namesLookupError(error);
   }
@@ -224,12 +240,15 @@ const namesLookupError = (error: unknown): Error => {
 
 const readSupplierNames = async (
   trx: Kysely<ProdDatabase>,
-  codes: readonly string[]
-): Promise<ReadonlyMap<string, SupplierNaming>> => {
+  codes: readonly string[],
+  requireView: boolean
+): Promise<ReadonlyMap<string, SupplierNaming> | null> => {
   const unique = [...new Set(codes)];
   const names = new Map<string, SupplierNaming>();
+  // No code asked: nothing is read, not even the grant (no code can need clearance).
   if (unique.length === 0) return names;
   const viewReadable = await probeSupplierNames(trx);
+  if (requireView && !viewReadable) return null;
   for (let start = 0; start < unique.length; start += NAME_LOOKUP_CHUNK) {
     const chunk = unique.slice(start, start + NAME_LOOKUP_CHUNK);
     if (viewReadable) {

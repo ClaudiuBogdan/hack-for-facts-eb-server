@@ -3,7 +3,8 @@
  * - direct_acquisition (PROCUREMENT_DA_V3_ENABLED): procurement_v3 on Postgres today, a
  *   ClickHouse projection of procurement_v3 later — both behind `DaV3AnalysisSource`;
  * - contract (PROCUREMENT_CA_ANALYSIS_ENABLED, PROC-KB0Z): the ClickHouse money build,
- *   behind `CaMoneyAnalysisSource` (stats and series; other shapes abstain in the usecases).
+ *   behind `CaMoneyAnalysisSource` (stats, series and the served breakdowns; other shapes
+ *   abstain in the usecases).
  * Every other grain, and procedure canonicality, stays on the base repo (ClickHouse).
  *
  * The request generation is the base generation with `capabilities.directAcquisitionV3` /
@@ -98,8 +99,19 @@ export const makeDaRoutingAnalysisRepo = (
         daGen !== null ? { generation: daGen, coverage: [] } : failClosed(template, DA);
     }
     if (ca !== undefined) {
+      // Supplier codes of contract breakdowns are shown only through the DA names gate of the
+      // DA publication this request reads (none when it cannot be read).
+      const namesBuildId =
+        daGen !== null && daGen.capabilities.directAcquisitionV3Unavailable !== true
+          ? daGen.buildId
+          : undefined;
       grainSources[CONTRACT] =
-        caGen !== null ? { generation: caGen, coverage: [] } : failClosed(template, CONTRACT);
+        caGen !== null
+          ? {
+              generation: { ...caGen, ...(namesBuildId !== undefined && { namesBuildId }) },
+              coverage: [],
+            }
+          : failClosed(template, CONTRACT);
     }
     const routed = {
       ...(da !== undefined && { directAcquisitionV3: true }),
@@ -156,9 +168,13 @@ export const makeDaRoutingAnalysisRepo = (
     breakdownFor: (route, scope, gen, dimension, topN, rankBy) =>
       isDa(route.grain) && da !== undefined
         ? da.breakdownFor(route, scope, gen, dimension, topN, rankBy)
-        : isCa(route.grain)
-          ? notServed()
+        : isCa(route.grain) && ca !== undefined
+          ? ca.breakdownFor(route, scope, gen, dimension, topN, rankBy)
           : base.breakdownFor(route, scope, gen, dimension, topN, rankBy),
+    ...(ca !== undefined && {
+      supplierScopeWithheld: (route, scope, gen) =>
+        isCa(route.grain) ? ca.supplierWithheld(scope, gen) : Promise.resolve(ok(false)),
+    }),
     concentrationFor: (route, scope, gen, basis) =>
       isDa(route.grain) && da !== undefined
         ? da.concentrationFor(route, scope, gen, basis)

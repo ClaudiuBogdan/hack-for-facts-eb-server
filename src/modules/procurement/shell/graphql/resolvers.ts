@@ -636,6 +636,28 @@ export const makeProcurementResolvers = (
         return name;
       },
     },
+    ProcurementBreakdownBlock: {
+      // A contract supplier breakdown from the money build shows codes the names view clears per
+      // answer: a code_shown change moves no key, so such an answer is never cacheable (PROC-KB0Z).
+      buckets: (
+        block: {
+          grain: string;
+          dimension: string;
+          buckets: readonly unknown[];
+          meta: { dateBasis: string };
+        },
+        _a: unknown,
+        context: unknown
+      ) => {
+        if (
+          block.grain === 'contract' &&
+          block.dimension === 'supplier' &&
+          block.meta.dateBasis.startsWith('award_day')
+        )
+          markNoStore(context);
+        return block.buckets;
+      },
+    },
     ProcurementBreakdownBucket: {
       // PROC-VDWQ: a DA supplier bucket's name makes the answer never cacheable.
       displayName: (bucket: { displayName?: string | null }, _a: unknown, context: unknown) => {

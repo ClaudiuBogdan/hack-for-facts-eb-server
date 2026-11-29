@@ -11,10 +11,22 @@ import {
   moneyWhere,
 } from '@/modules/procurement/shell/repo/clickhouse-money-repo.js';
 
+import type { CaMoneyQuery } from '@/modules/procurement/core/ca-money-analysis.js';
 import type { AggregateFilters } from '@/modules/procurement/core/money-totals.js';
 import type { ClickhouseReader } from '@/modules/procurement/shell/repo/clickhouse-reader.js';
 import type { ProdDatabase } from '@/modules/shared/index.js';
 import type { Kysely } from 'kysely';
+
+const query = (f: AggregateFilters): CaMoneyQuery => ({
+  filters: f,
+  valueKinds: ['awarded'],
+  shapes: [
+    { contractKind: 'ordinary', valueKind: 'awarded' },
+    { contractKind: 'call_off', valueKind: 'awarded' },
+  ],
+  bounded: false,
+  procedureType: null,
+});
 
 const filters = (over: Partial<AggregateFilters> = {}): AggregateFilters => ({
   procurementKinds: ['contract_award'],
@@ -156,9 +168,8 @@ describe('makeClickhouseMoneyRepo', () => {
     const { r, sqls } = reader([{ ...base, contract_kind: 'call_off', month: '2025-03' }]);
     const repo = makeClickhouseMoneyRepo({ db, reader: r });
     const f = filters({ procurementKinds: ['contract_award'], buyerCode: '4305857' });
-    const rows = (
-      await repo.contractRows('17', f, 'r1', ['awarded'], '2021-01-01')
-    )._unsafeUnwrap();
+    const q = query(f);
+    const rows = (await repo.contractRows('17', q, 'r1', '2021-01-01'))._unsafeUnwrap();
     await repo.aggregate('17', f, 'r1', ['awarded'], '2021-01-01');
     expect(rows[0]).toMatchObject({ contractKind: 'call_off', month: '2025-03', count: 4n });
     const where = (text: string | undefined) => text?.split('WHERE')[1]?.split('GROUP BY')[0];
@@ -170,10 +181,67 @@ describe('makeClickhouseMoneyRepo', () => {
     const odd = reader([{ ...base, contract_kind: 'mystery', month: null }]);
     const refused = await makeClickhouseMoneyRepo({ db, reader: odd.r }).contractRows(
       '17',
-      f,
+      q,
       null,
-      ['awarded'],
       '2021-01-01'
+    );
+    expect(refused._unsafeUnwrapErr().type).toBe('Database');
+
+    // A procedure type scope adds only its own condition.
+    const scoped = reader([]);
+    await makeClickhouseMoneyRepo({ db, reader: scoped.r }).contractRows(
+      '17',
+      { ...q, procedureType: "Licitatie 'deschisa'" },
+      null,
+      '2021-01-01'
+    );
+    expect(scoped.sqls[0]).toContain("procedure_type = 'Licitatie \\'deschisa\\''");
+  });
+
+  it('reads a contract breakdown per key with the totals rule, exact shapes and the supplier map', async () => {
+    const keyRow = {
+      bucket_key: '14837428',
+      key_class: 'public',
+      n: '5',
+      wv: '4',
+      sb: '4000',
+      un: '1',
+      uwv: '1',
+      usb: '100',
+      jwv: '0',
+      jsb: '0',
+      min_month: '2025-01',
+      max_month: '2025-06',
+    };
+    const { r, sqls } = reader([keyRow]);
+    const repo = makeClickhouseMoneyRepo({ db, reader: r });
+    const q = {
+      ...query(filters({ procurementKinds: ['contract_award'], supplierCode: '14837428' })),
+      bounded: true,
+    };
+    const rows = (
+      await repo.contractBreakdown('17', q, 'r1', '2021-01-01', 'supplier')
+    )._unsafeUnwrap();
+    expect(rows[0]).toMatchObject({
+      key: '14837428',
+      keyClass: 'public',
+      rows: 5n,
+      sumBani: 4000n,
+    });
+    expect(sqls[0]).toContain('money_suppliers_b17');
+    expect(sqls[0]).toContain("(contract_kind = 'ordinary' AND value_kind = 'awarded')");
+    // A supplier scope leaves joint wins out of counted money; a window counts dated facts.
+    expect(sqls[0]).toContain("NOT has(flags, 'joint_win')");
+    expect(sqls[0]).toContain('toString(countIf(award_day IS NOT NULL)) AS n');
+    const unserved = await repo.contractBreakdown('17', q, null, '2021-01-01', 'status');
+    expect(unserved._unsafeUnwrapErr().type).toBe('Database');
+    const odd = reader([{ ...keyRow, key_class: 'mystery' }]);
+    const refused = await makeClickhouseMoneyRepo({ db, reader: odd.r }).contractBreakdown(
+      '17',
+      q,
+      null,
+      '2021-01-01',
+      'authority'
     );
     expect(refused._unsafeUnwrapErr().type).toBe('Database');
   });

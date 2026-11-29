@@ -292,6 +292,10 @@ export const routeAnalysis = (
   // The money-build contract grain carries every record kind itself: the base build's
   // framework_role column does not decide it.
   const caMoneyContract = scope.grain === 'contract' && capabilities.contractMoneyV3 === true;
+  // A shape the money-build contract grain does not serve abstains in the usecases: no refusal
+  // (legacy matrix, supplier places, scope fields) may fail the page on its account first.
+  if (caMoneyContract && !caMoneyServes(shape, measure, dimension))
+    return ok([{ grain: 'contract' }]);
   if (
     !capabilities.frameworkRole &&
     capabilities.analysisBaseUnavailable !== true &&
@@ -314,7 +318,7 @@ export const routeAnalysis = (
   }
   // An explicit contract-grain request on the money build gets that source's own reason, for
   // the shapes it serves; the others abstain in the usecases (one error fails a whole page).
-  if (caMoneyContract && caMoneyServes(shape, measure)) {
+  if (caMoneyContract && caMoneyServes(shape, measure, dimension)) {
     const caExcluded = caMoneyExclusion(scope);
     if (caExcluded !== undefined) return err(invalidInput(caExcluded, 'scope'));
   }
@@ -442,7 +446,7 @@ export const routeAnalysis = (
     } else if (
       grain === 'contract' &&
       capabilities.contractMoneyV3 === true &&
-      caMoneyServes(shape, measure) &&
+      caMoneyServes(shape, measure, dimension) &&
       caMoneyExclusion(scope) !== undefined
     ) {
       excluded = caMoneyExclusion(scope);

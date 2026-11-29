@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
   analysisBreakdown,
   analysisConcentration,
+  analysisFacets,
   analysisRecords,
   analysisSeries,
   analysisStats,
@@ -17,6 +18,7 @@ import {
 import {
   CA_MONEY_JOINT_NOTE,
   CA_MONEY_VALUE_NOTE,
+  caMoneyBreakdown,
   caMoneyBuildId,
   caMoneySeries,
   caMoneyStats,
@@ -24,6 +26,7 @@ import {
   compileCaMoneyScope,
   recordShapesOf,
   type CaMoneyCoverage,
+  type CaMoneyKeyRow,
   type CaMoneyPort,
   type CaMoneyQuery,
   type CaMoneyRow,
@@ -65,6 +68,22 @@ const row = (over: Partial<CaMoneyRow> = {}): CaMoneyRow => ({
   nativeSumMinor: 100_000n,
   contractKind: 'ordinary',
   month: '2025-03',
+  ...over,
+});
+
+const keyRow = (over: Partial<CaMoneyKeyRow> = {}): CaMoneyKeyRow => ({
+  key: '45',
+  keyClass: 'value',
+  rows: 10n,
+  withValue: 8n,
+  sumBani: 80_000n,
+  undated: 0n,
+  undatedWithValue: 0n,
+  undatedBani: 0n,
+  jointWithValue: 0n,
+  jointBani: 0n,
+  minMonth: '2025-01',
+  maxMonth: '2025-06',
   ...over,
 });
 
@@ -123,16 +142,20 @@ describe('the contract grain scope', () => {
 
   it('refuses the scope fields it cannot apply yet', () => {
     for (const scope of [
-      { buyerCounty: 'CJ' },
       { buyerRegion: 'RO11' },
+      { buyerSiruta: '54975' },
       { status: 'awarded' },
-      { procedureType: 'licitatie deschisa' },
       { q: 'drumuri' },
       { valueMin: 10 },
+      { supplierCounty: 'CJ' },
     ] as AnalysisScope[]) {
       const result = compileCaMoneyScope(scope);
       expect(result._unsafeUnwrapErr().type).toBe('InvalidInput');
     }
+    // Slice b: the buyer's county and the procedure type are applied.
+    const scoped = compiled({ buyerCounty: 'CJ', procedureType: 'Licitatie deschisa' });
+    expect(scoped.filters.countyCode).toBe('CJ');
+    expect(scoped.procedureType).toBe('Licitatie deschisa');
   });
 });
 
@@ -315,6 +338,8 @@ interface FakePort {
     ref: string | null;
     kinds: readonly ValueKind[];
     floor: string;
+    dimension?: string;
+    procedureType?: string | null;
   }[];
 }
 
@@ -324,6 +349,7 @@ const fakePort = (
     floor?: string | null;
     refs?: Record<string, string>;
     rows?: readonly CaMoneyRow[];
+    keyRows?: readonly CaMoneyKeyRow[];
   } = {}
 ): FakePort => {
   const reads: FakePort['reads'] = [];
@@ -333,9 +359,19 @@ const fakePort = (
       activeBuild: () => Promise.resolve(options.build ?? ok('2')),
       caFloor: () => Promise.resolve(ok(options.floor ?? null)),
       supplierRef: (_build, code) => Promise.resolve(ok(options.refs?.[code] ?? null)),
-      contractRows: (_build, filters, ref, kinds, floor) => {
-        reads.push({ filters, ref, kinds, floor });
+      contractRows: (_build, query, ref, floor) => {
+        reads.push({
+          filters: query.filters,
+          ref,
+          kinds: query.valueKinds,
+          floor,
+          procedureType: query.procedureType,
+        });
         return Promise.resolve(ok(options.rows ?? [row()]));
+      },
+      contractBreakdown: (_build, query, ref, floor, dimension) => {
+        reads.push({ filters: query.filters, ref, kinds: query.valueKinds, floor, dimension });
+        return Promise.resolve(ok(options.keyRows ?? [keyRow()]));
       },
       contractCoverage: () =>
         Promise.resolve(
@@ -365,6 +401,60 @@ const deps = (port: CaMoneyPort, d6: SupplierDisclosurePort = d6Port()) => {
       undefined,
       makeCaMoneyAnalysisSource(port, d6)
     ),
+  };
+};
+
+const daGen = {
+  buildId: '1763435400123456',
+  publishedAt: null,
+  matrixHash: null,
+  quality: {},
+  capabilities: { frameworkRole: false, supplierGeography: false, directAcquisitionV3: true },
+};
+const withDa = (
+  port: CaMoneyPort,
+  names: ReadonlyMap<string, { kind: string; name: string | null }>,
+  options: { withNames?: boolean; viewless?: boolean; d6?: SupplierDisclosurePort } = {}
+) => {
+  const asked: { build: string; codes: readonly string[] }[] = [];
+  const notIn = () => Promise.resolve(err(serviceUnavailable('not in this test')));
+  const d6 = options.d6 ?? d6Port();
+  const lookup = (build: string, codes: readonly string[]) => {
+    asked.push({ build, codes });
+    return Promise.resolve(ok(names as never));
+  };
+  const namesPort = {
+    namesOf: lookup,
+    clearedNamesOf: (build: string, codes: readonly string[]) =>
+      options.viewless === true ? Promise.resolve(ok(null)) : lookup(build, codes),
+  };
+  return {
+    asked,
+    deps: {
+      supplierDisclosure: d6,
+      daSupplierNames: namesPort,
+      analysisRepo: makeDaRoutingAnalysisRepo(
+        fakeAnalysisRepo({ generation: null }).repo,
+        {
+          generation: () => Promise.resolve(ok(daGen)),
+          statsFor: notIn,
+          seriesFor: notIn,
+          distinctSeriesFor: notIn,
+          breakdownFor: notIn,
+          concentrationFor: notIn,
+          recordsFor: notIn,
+          namesOf: notIn,
+          clearedNamesOf: notIn,
+        },
+        undefined,
+        makeCaMoneyAnalysisSource(
+          port,
+          d6,
+          undefined,
+          options.withNames === false ? undefined : namesPort
+        )
+      ),
+    },
   };
 };
 
@@ -398,23 +488,42 @@ describe('the money-build contract source', () => {
     expect(fake.reads[0]?.floor).toBe('2018-01-01');
   });
 
-  it('a supplier not public now, or without an id in the build, reads nothing', async () => {
+  it('a supplier not public now, or without an id in the build, abstains and reads nothing', async () => {
     const notPublic = fakePort({ refs: { '999999': 'r9' } });
-    const a = await analysisStats(deps(notPublic.port), {
-      scope: { grain: 'contract', supplierCui: '999999' },
-    });
-    expect(a._unsafeUnwrap().blocks[0]?.recordCount).toBe('0');
+    const a = (
+      await analysisStats(deps(notPublic.port), {
+        scope: { grain: 'contract', supplierCui: '999999' },
+      })
+    )._unsafeUnwrap().blocks[0];
+    expect(a?.meta.answerability).toBe('abstained');
+    expect(a?.recordCount).toBeNull();
+    expect(a?.meta.caveats.some((c) => c.includes('withheld, not zero'))).toBe(true);
     expect(notPublic.reads).toEqual([]);
 
     const noRef = fakePort();
-    const b = await analysisStats(deps(noRef.port), {
-      scope: { grain: 'contract', supplierCui: PUBLIC },
-    });
-    expect(b._unsafeUnwrap().blocks[0]?.recordCount).toBe('0');
+    const b = (
+      await analysisStats(deps(noRef.port), { scope: { grain: 'contract', supplierCui: PUBLIC } })
+    )._unsafeUnwrap().blocks[0];
+    expect(b?.meta.answerability).toBe('abstained');
+    expect(noRef.reads).toEqual([]);
+    for (const read of [
+      analysisSeries(deps(noRef.port), {
+        scope: { grain: 'contract', supplierCui: PUBLIC },
+        bucket: 'year',
+        measure: 'recordCount',
+      }),
+      analysisBreakdown(deps(noRef.port), {
+        scope: { grain: 'contract', supplierCui: PUBLIC },
+        dimension: 'authority',
+      }),
+    ]) {
+      expect((await read)._unsafeUnwrap()[0]?.meta.answerability).toBe('abstained');
+    }
     expect(noRef.reads).toEqual([]);
 
     const publicRef = fakePort({ refs: { [PUBLIC]: 'r1' } });
-    const c = await analysisStats(deps(publicRef.port), {
+    const named = withDa(publicRef.port, new Map([[PUBLIC, { kind: 'company', name: 'X' }]]));
+    const c = await analysisStats(named.deps, {
       scope: { grain: 'contract', supplierCui: PUBLIC },
     });
     const block = c._unsafeUnwrap().blocks[0];
@@ -468,7 +577,7 @@ describe('the money-build contract source', () => {
     const fake = fakePort();
     const d = deps(fake.port);
     const breakdown = (
-      await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier' })
+      await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'status' })
     )._unsafeUnwrap()[0];
     expect(breakdown?.meta.answerability).toBe('abstained');
     expect(breakdown?.meta.reason).toBe('GENERATION_LACKS_CAPABILITY');
@@ -495,11 +604,11 @@ describe('the money-build contract source', () => {
 
   it('refuses a scope field it cannot apply, naming it', async () => {
     const result = await analysisStats(deps(fakePort().port), {
-      scope: { grain: 'contract', buyerCounty: 'CJ' },
+      scope: { grain: 'contract', buyerRegion: 'Centru' },
     });
     const error = result._unsafeUnwrapErr();
     expect(error.type).toBe('InvalidInput');
-    expect(error.message).toMatch(/buyer county/u);
+    expect(error.message).toMatch(/buyer region/u);
   });
 
   it('an unreadable money build abstains the contract grain before any read', async () => {
@@ -543,13 +652,31 @@ describe('the money-build contract source, review round 1', () => {
     expect(raced._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
   });
 
+  it('withholds a supplier scope the names view does not clear, as rankings do', async () => {
+    const fake = fakePort({ refs: { [PUBLIC]: 'r1' } });
+    for (const names of [new Map([[PUBLIC, { kind: 'hidden', name: null }]]), new Map()]) {
+      const { deps: d } = withDa(fake.port, names);
+      const block = (
+        await analysisStats(d, { scope: { grain: 'contract', supplierCui: PUBLIC } })
+      )._unsafeUnwrap().blocks[0];
+      expect(block?.meta.answerability).toBe('abstained');
+    }
+    // Without the names gate at all: withheld too (fail closed).
+    const none = (
+      await analysisStats(deps(fake.port), { scope: { grain: 'contract', supplierCui: PUBLIC } })
+    )._unsafeUnwrap().blocks[0];
+    expect(none?.meta.answerability).toBe('abstained');
+    expect(fake.reads).toEqual([]);
+  });
+
   it('serves a public supplier’s joint-win money as totals quote it', async () => {
     const fake = fakePort({
       refs: { [PUBLIC]: 'r1' },
       rows: [row(), row({ jointWin: true, count: 5n, sumBani: 50_000n })],
     });
+    const named = withDa(fake.port, new Map([[PUBLIC, { kind: 'company', name: 'X' }]]));
     const block = (
-      await analysisStats(deps(fake.port), { scope: { grain: 'contract', supplierCui: PUBLIC } })
+      await analysisStats(named.deps, { scope: { grain: 'contract', supplierCui: PUBLIC } })
     )._unsafeUnwrap().blocks[0];
     expect(block?.valueAwardedSum).toBe('1000.00');
     expect(block?.valueWithheldAssociationSum).toBe('500.00');
@@ -561,21 +688,21 @@ describe('the money-build contract source, review round 1', () => {
     const d = deps(fake.port);
     const breakdown = (
       await analysisBreakdown(d, {
-        scope: { grain: 'contract', buyerCounty: 'CJ' },
-        dimension: 'supplier',
+        scope: { grain: 'contract', buyerRegion: 'Centru' },
+        dimension: 'status',
       })
     )._unsafeUnwrap()[0];
     expect(breakdown?.meta.answerability).toBe('abstained');
     const distinct = (
       await analysisSeries(d, {
-        scope: { grain: 'contract', buyerCounty: 'CJ' },
+        scope: { grain: 'contract', buyerRegion: 'Centru' },
         bucket: 'year',
         measure: 'distinctAuthorities',
       })
     )._unsafeUnwrap()[0];
     expect(distinct?.meta.answerability).toBe('abstained');
     const records = (
-      await analysisRecords(d, { scope: { grain: 'contract', buyerCounty: 'CJ' } })
+      await analysisRecords(d, { scope: { grain: 'contract', buyerRegion: 'Centru' } })
     )._unsafeUnwrap();
     expect(records.meta.answerability).toBe('abstained');
     expect(fake.reads).toEqual([]);
@@ -631,5 +758,254 @@ describe('the money-build contract source, review round 1', () => {
     )._unsafeUnwrap().blocks[0];
     expect(b?.meta.answerability).toBe('abstained');
     expect(huge.reads).toEqual([]);
+  });
+});
+
+describe('contract breakdowns from the money build (slice b)', () => {
+  const keys = (over: Partial<CaMoneyKeyRow>[]): CaMoneyKeyRow[] => over.map((o) => keyRow(o));
+
+  it('folds suppliers by today’s D6 before ranking, with withheld, joint and unknown buckets', () => {
+    const rows = keys([
+      { key: '111', keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
+      { key: '222', keyClass: 'public', rows: 9n, withValue: 9n, sumBani: 900_000n },
+      // No longer public today: folded into withheld before ranking, never ranked by code.
+      { key: '333', keyClass: 'public', rows: 7n, withValue: 7n, sumBani: 990_000n },
+      // Not an organization identifier: folded too.
+      { key: '1234567890123', keyClass: 'public', rows: 1n, withValue: 1n, sumBani: 100n },
+      { key: null, keyClass: 'withheld', rows: 2n, withValue: 2n, sumBani: 20_000n },
+      { key: null, keyClass: 'joint', rows: 3n, withValue: 3n, sumBani: 30_000n },
+      { key: null, keyClass: 'none', rows: 1n, withValue: 0n, sumBani: 0n },
+    ]);
+    const read = caMoneyBreakdown(rows, compiled({}), 2, 'value', (code) =>
+      ['111', '222'].includes(code)
+    );
+    expect(read.rankedBy).toBe('value');
+    // Firms ranked within topN; withheld and joint always their own buckets after them.
+    expect(read.buckets.map((b) => [b.kind, b.key, b.recordCount, b.valueAwardedSum])).toEqual([
+      ['top', '222', '9', '9000.00'],
+      ['top', '111', '5', '5000.00'],
+      ['top', 'joint', '3', '300.00'],
+      ['top', 'withheld', '10', '10101.00'],
+      ['other', null, '0', '0.00'],
+      ['unknown', null, '1', '0.00'],
+    ]);
+    // Buckets and totals reconcile by construction.
+    expect(read.totals.rows).toBe('28');
+    expect(read.totals.withValue).toBe('27');
+    expect(read.totals.valueAwardedSum).toBe('24401.00');
+    expect(read.buckets.some((b) => b.key === '333')).toBe(false);
+    // A reserved group ranked below topN is never folded into other.
+    const one = caMoneyBreakdown(rows, compiled({}), 1, 'value', (code) =>
+      ['111', '222'].includes(code)
+    );
+    expect(one.buckets.map((b) => [b.kind, b.key, b.recordCount])).toEqual([
+      ['top', '222', '9'],
+      ['top', 'joint', '3'],
+      ['top', 'withheld', '10'],
+      ['other', null, '5'],
+      ['unknown', null, '1'],
+    ]);
+  });
+
+  it('ranks by records when nothing in scope has a counted value', () => {
+    const read = caMoneyBreakdown(
+      keys([
+        { key: 'B', rows: 1n, withValue: 0n, sumBani: 0n },
+        { key: 'A', rows: 3n, withValue: 0n, sumBani: 0n },
+      ]),
+      compiled({}),
+      10,
+      'value',
+      null
+    );
+    expect(read.rankedBy).toBe('count');
+    expect(read.buckets[0]?.key).toBe('A');
+    expect(read.totals.valueAwardedSum).toBeNull();
+  });
+
+  it('names supplier buckets through the DA names gate and labels withheld and joint', async () => {
+    const fake = fakePort({
+      keyRows: keys([
+        { key: PUBLIC, keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
+        { key: null, keyClass: 'withheld', rows: 2n, withValue: 2n, sumBani: 20_000n },
+        { key: null, keyClass: 'joint', rows: 3n, withValue: 3n, sumBani: 30_000n },
+      ]),
+    });
+    const { deps: d, asked } = withDa(
+      fake.port,
+      new Map([[PUBLIC, { kind: 'company', name: 'FIRMA SA' }]])
+    );
+    const block = (
+      await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier', topN: 10 })
+    )._unsafeUnwrap()[0];
+    expect(block?.meta.answerability).toBe('served');
+    expect(
+      block?.buckets
+        .filter((b) => b.kind === 'top')
+        .map((b) => [b.key, b.displayKind, b.displayName])
+    ).toEqual([
+      [PUBLIC, 'company', 'FIRMA SA'],
+      ['joint', 'joint', null],
+      ['withheld', 'withheld', null],
+    ]);
+    expect(asked).toEqual([{ build: daGen.buildId, codes: [PUBLIC] }]);
+    expect(block?.meta.caveats.some((c) => c.startsWith('supplier buckets'))).toBe(true);
+    expect(fake.reads[0]?.dimension).toBe('supplier');
+  });
+
+  it('folds a code the names gate may not show into withheld before the cut, whatever topN', async () => {
+    const fake = fakePort({
+      keyRows: keys([
+        { key: PUBLIC, keyClass: 'public', rows: 9n, withValue: 9n, sumBani: 900_000n },
+        { key: '222', keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
+      ]),
+    });
+    const publicBoth: SupplierDisclosurePort = {
+      enforced: true,
+      publicSupplierCodes: () => Promise.resolve(ok(codes(AS_OF, [PUBLIC, '222']))),
+      privacyAsOf: () => Promise.resolve(ok(AS_OF)),
+    };
+    for (const topN of [1, 2]) {
+      const { deps: d, asked } = withDa(
+        fake.port,
+        new Map([
+          [PUBLIC, { kind: 'company', name: 'FIRMA SA' }],
+          ['222', { kind: 'hidden', name: null }],
+        ]),
+        { d6: publicBoth }
+      );
+      const block = (
+        await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier', topN })
+      )._unsafeUnwrap()[0];
+      expect(block?.meta.answerability).toBe('served');
+      expect(block?.buckets.some((b) => b.key === '222')).toBe(false);
+      if (topN === 2) {
+        expect(block?.buckets.find((b) => b.key === 'withheld')?.recordCount).toBe('5');
+      }
+      // Every candidate code is checked before ranking, not only the ranked ones.
+      expect(asked[0]?.codes).toEqual([PUBLIC, '222']);
+    }
+  });
+
+  it('abstains a supplier breakdown when the names gate cannot be read', async () => {
+    const fake = fakePort();
+    const { deps: d } = withDa(fake.port, new Map(), { withNames: false });
+    const block = (
+      await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier' })
+    )._unsafeUnwrap()[0];
+    expect(block?.meta.answerability).toBe('abstained');
+    expect(block?.buckets).toEqual([]);
+    expect(fake.reads).toEqual([]);
+    // The names view not readable (no registry fallback for contract rankings): abstains too.
+    const viewless = withDa(fakePort().port, new Map(), { viewless: true });
+    const noView = (
+      await analysisBreakdown(viewless.deps, {
+        scope: { grain: 'contract' },
+        dimension: 'supplier',
+      })
+    )._unsafeUnwrap()[0];
+    expect(noView?.meta.answerability).toBe('abstained');
+    expect(noView?.buckets).toEqual([]);
+    // A breakdown that shows no supplier code is unaffected.
+    const cpv = (
+      await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'cpvDivision' })
+    )._unsafeUnwrap()[0];
+    expect(cpv?.meta.answerability).toBe('served');
+  });
+
+  it('refuses a supplier ranking whose D6 publication moved during the request', async () => {
+    const fake = fakePort({
+      keyRows: keys([
+        { key: PUBLIC, keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
+      ]),
+    });
+    // generation, the read, then the fresh check after naming sees a newer publication.
+    const moved = d6Port([AS_OF, AS_OF, '2026-11-28T11:00:00.000000Z']);
+    const { deps: d } = withDa(fake.port, new Map([[PUBLIC, { kind: 'company', name: 'X' }]]), {
+      d6: moved,
+    });
+    const result = await analysisBreakdown(d, {
+      scope: { grain: 'contract' },
+      dimension: 'supplier',
+    });
+    expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+  });
+
+  it('re-checks D6 after a facets answer is assembled, whatever block read last', async () => {
+    const fake = fakePort({
+      keyRows: keys([
+        { key: PUBLIC, keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
+      ]),
+    });
+    // generation, the supplier read, its own fresh check, the authority read: all current; the
+    // final check after assembly sees a newer publication.
+    const later = d6Port([AS_OF, AS_OF, AS_OF, AS_OF, '2026-11-28T11:00:00.000000Z']);
+    const { deps: d } = withDa(fake.port, new Map([[PUBLIC, { kind: 'company', name: 'X' }]]), {
+      d6: later,
+    });
+    const result = await analysisFacets(d, {
+      scope: { grain: 'contract' },
+      dimensions: ['supplier', 'authority'],
+    });
+    expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+  });
+
+  it('ranks only keys with a record in scope, by value only when a ranked key has money', () => {
+    const read = caMoneyBreakdown(
+      keys([
+        { key: 'A', rows: 0n, withValue: 0n, sumBani: 0n, undated: 3n },
+        { key: 'B', rows: 2n, withValue: 0n, sumBani: 0n },
+        { key: null, keyClass: 'none', rows: 4n, withValue: 4n, sumBani: 40_000n },
+      ]),
+      compiled({ year: 2025 }),
+      10,
+      'value',
+      null
+    );
+    expect(read.rankedBy).toBe('count');
+    expect(read.buckets.filter((b) => b.kind === 'top').map((b) => b.key)).toEqual(['B']);
+    expect(read.totals.undatedCount).toBe('3');
+  });
+
+  it('abstains on unserved shapes before any legacy refusal', async () => {
+    const fake = fakePort();
+    const d = deps(fake.port);
+    const place = (
+      await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplierCounty' })
+    )._unsafeUnwrap()[0];
+    expect(place?.meta.answerability).toBe('abstained');
+    const status = (
+      await analysisBreakdown(d, {
+        scope: { grain: 'contract', supplierCui: PUBLIC, buyerRegion: 'Centru' },
+        dimension: 'status',
+      })
+    )._unsafeUnwrap()[0];
+    expect(status?.meta.answerability).toBe('abstained');
+    expect(fake.reads).toEqual([]);
+  });
+
+  it('serves CPV, procedure, county and authority breakdowns, and applies the procedure scope', async () => {
+    const fake = fakePort();
+    for (const dimension of ['cpvGroup', 'procedureType', 'buyerCounty', 'authority'] as const) {
+      const result = await analysisBreakdown(deps(fake.port), {
+        scope:
+          dimension === 'buyerCounty'
+            ? { grain: 'contract', procedureType: 'Licitatie deschisa' }
+            : { grain: 'contract', buyerCounty: 'CJ' },
+        dimension,
+      });
+      if (result.isErr()) throw new Error(`${dimension}: ${result.error.message}`);
+      const block = result.value[0];
+      expect(block?.meta.answerability, dimension).toBe('served');
+      expect(block?.buckets[0]?.key).toBe('45');
+    }
+    expect(fake.reads.map((r) => r.dimension)).toEqual([
+      'cpvGroup',
+      'procedureType',
+      'buyerCounty',
+      'authority',
+    ]);
+    expect(fake.reads[0]?.filters.countyCode).toBe('CJ');
+    expect(fake.reads[2]?.filters.countyCode).toBeNull();
   });
 });
