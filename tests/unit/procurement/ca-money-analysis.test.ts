@@ -1080,3 +1080,245 @@ describe('contract breakdowns from the money build (slice b)', () => {
     expect(fake.reads[2]?.filters.countyCode).toBeNull();
   });
 });
+
+describe('national supplier ranking skeletons (PROC-82X4 slice 1)', () => {
+  const A = '111';
+  const B = '222';
+  const C = '333';
+  const SCOPE: AnalysisScope = { year: 2025 };
+  const RANK_ROWS: CaMoneyKeyRow[] = [
+    keyRow({ key: A, keyClass: 'public', rows: 9n, withValue: 9n, sumBani: 900_000n }),
+    keyRow({ key: B, keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n }),
+    keyRow({ key: C, keyClass: 'public', rows: 3n, withValue: 3n, sumBani: 300_000n }),
+    keyRow({ key: null, keyClass: 'withheld', rows: 2n, withValue: 2n, sumBani: 20_000n }),
+  ];
+
+  /** A world whose D6 stamp and names view the test changes between requests. */
+  const world = (
+    options: {
+      stamp?: string;
+      shown?: readonly string[];
+      d6?: 'enforced' | 'off';
+      clock?: { t: number };
+      rows?: readonly CaMoneyKeyRow[];
+    } = {}
+  ) => {
+    const state = {
+      stamp: options.stamp ?? AS_OF,
+      shown: new Set(options.shown ?? [A, B, C]),
+      asked: [] as (readonly string[])[],
+      held: null as null | { release: () => void; promise: Promise<void> },
+    };
+    const fake = fakePort({ keyRows: options.rows ?? RANK_ROWS, refs: { [A]: '7' } });
+    const d6: SupplierDisclosurePort = {
+      enforced: options.d6 !== 'off',
+      publicSupplierCodes: () => Promise.resolve(ok(codes(state.stamp, [A, B, C]))),
+      privacyAsOf: () => Promise.resolve(ok(state.stamp)),
+    };
+    const names: CaSupplierNamesPortLike = {
+      clearedNamesOf: async (_build, asked) => {
+        state.asked.push(asked);
+        if (state.held !== null) await state.held.promise;
+        return ok(
+          new Map(
+            asked.flatMap((code) =>
+              state.shown.has(code)
+                ? [
+                    [
+                      code,
+                      namingFromView({
+                        naming: 'named',
+                        displayName: `FIRMA ${code} SA`,
+                        codeShown: true,
+                      }),
+                    ],
+                  ]
+                : []
+            )
+          )
+        );
+      },
+    };
+    const clock = options.clock ?? { t: 0 };
+    const source = makeCaMoneyAnalysisSource(fake.port, d6, undefined, names, () => clock.t);
+    const rank = async (topN = 2, scope: AnalysisScope = SCOPE) => {
+      const gen = (await source.generation())._unsafeUnwrap();
+      if (gen === null) throw new Error('no generation');
+      return source.breakdownFor(
+        {} as never,
+        scope,
+        { ...gen, namesBuildId: daGen.buildId },
+        'supplier',
+        topN,
+        'value'
+      );
+    };
+    const hold = () => {
+      let release: () => void = () => undefined;
+      const promise = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      state.held = { release, promise };
+    };
+    return { state, fake, rank, hold, clock };
+  };
+
+  type CaSupplierNamesPortLike = Parameters<typeof makeCaMoneyAnalysisSource>[3] & object;
+
+  const shape = (read: {
+    buckets: readonly { kind: string; key: string | null; recordCount: string }[];
+  }) => read.buckets.map((b) => [b.kind, b.key, b.recordCount]);
+
+  it('keeps the skeleton, and re-reads only the shown codes fresh on the next request', async () => {
+    const w = world();
+    const first = (await w.rank())._unsafeUnwrap();
+    const second = (await w.rank())._unsafeUnwrap();
+    expect(shape(second)).toEqual(shape(first));
+    expect(shape(first)).toEqual([
+      ['top', A, '9'],
+      ['top', B, '5'],
+      ['top', 'withheld', '2'],
+      ['other', null, '3'],
+      ['unknown', null, '0'],
+    ]);
+    // First: every candidate cleared, one key read. Second: no key read, only the 2 shown codes.
+    expect(w.state.asked).toEqual([
+      [A, B, C],
+      [A, B],
+    ]);
+    expect(w.fake.reads).toHaveLength(1);
+    // Names come from this request's fresh read, never from the kept skeleton.
+    expect([...(second.names?.keys() ?? [])].sort()).toEqual([A, B]);
+    expect(second.names?.get(A)?.name).toBe(`FIRMA ${A} SA`);
+  });
+
+  it('computes again when the D6 / naming stamp moves (a refill or a D6 change), never serving the old skeleton', async () => {
+    const w = world();
+    (await w.rank())._unsafeUnwrap();
+    // The refill stamps data_as_of and C, in the tail, loses its row; the shown A and B still clear,
+    // so only the stamp in the key can tell the old skeleton (C in other) is stale.
+    w.state.stamp = '2026-11-30T16:00:00.000000Z';
+    w.state.shown = new Set([A, B]);
+    const after = (await w.rank())._unsafeUnwrap();
+    expect(w.state.asked.at(-1)).toEqual([A, B, C]);
+    expect(w.fake.reads).toHaveLength(2);
+    expect(shape(after)).toEqual([
+      ['top', A, '9'],
+      ['top', B, '5'],
+      ['top', 'withheld', '5'],
+      ['other', null, '0'],
+      ['unknown', null, '0'],
+    ]);
+  });
+
+  it('recomputes uncached when a shown code stops clearing with no stamp, folding it into withheld', async () => {
+    const w = world();
+    (await w.rank())._unsafeUnwrap();
+    // A registry refresh hides B, with no stamp.
+    w.state.shown = new Set([A, C]);
+    const read = (await w.rank())._unsafeUnwrap();
+    // Fresh check of the shown codes [A, B] fails on B: a full read and a fresh fold.
+    expect(w.state.asked).toEqual([
+      [A, B, C],
+      [A, B],
+      [A, B, C],
+    ]);
+    expect(w.fake.reads).toHaveLength(2);
+    expect(shape(read)).toEqual([
+      ['top', A, '9'],
+      ['top', C, '3'],
+      ['top', 'withheld', '7'],
+      ['other', null, '0'],
+      ['unknown', null, '0'],
+    ]);
+    expect(read.buckets.some((b) => b.key === B)).toBe(false);
+    // The recompute was not kept: the next request computes and keeps again.
+    (await w.rank())._unsafeUnwrap();
+    expect(w.state.asked.at(-1)).toEqual([A, B, C]);
+  });
+
+  it('runs one computation per key; a request that joins it re-reads its shown codes itself', async () => {
+    const w = world();
+    w.hold();
+    const one = w.rank();
+    const two = w.rank();
+    // Both requests have started while the first computation is held at its names read.
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(w.state.asked).toEqual([[A, B, C]]);
+    expect(w.fake.reads).toHaveLength(1);
+    w.state.held?.release();
+    w.state.held = null;
+    const [r1, r2] = [(await one)._unsafeUnwrap(), (await two)._unsafeUnwrap()];
+    expect(shape(r2)).toEqual(shape(r1));
+    expect(w.fake.reads).toHaveLength(1);
+    expect(w.state.asked).toEqual([
+      [A, B, C],
+      [A, B],
+    ]);
+  });
+
+  it('expires a skeleton after 30 minutes, and keeps different scopes and topN apart', async () => {
+    const w = world();
+    (await w.rank())._unsafeUnwrap();
+    w.clock.t = 30 * 60 * 1000 - 1;
+    (await w.rank())._unsafeUnwrap();
+    expect(w.fake.reads).toHaveLength(1);
+    w.clock.t = 30 * 60 * 1000;
+    (await w.rank())._unsafeUnwrap();
+    expect(w.fake.reads).toHaveLength(2);
+    (await w.rank(3))._unsafeUnwrap();
+    (await w.rank(2, { year: 2024 }))._unsafeUnwrap();
+    expect(w.fake.reads).toHaveLength(4);
+  });
+
+  it('keeps at most 64 skeletons, dropping the oldest', async () => {
+    const w = world();
+    for (let topN = 1; topN <= 65; topN += 1) (await w.rank(topN))._unsafeUnwrap();
+    expect(w.fake.reads).toHaveLength(65);
+    (await w.rank(65))._unsafeUnwrap();
+    expect(w.fake.reads).toHaveLength(65);
+    (await w.rank(1))._unsafeUnwrap();
+    expect(w.fake.reads).toHaveLength(66);
+  });
+
+  it('keeps nothing without a D6 stamp or for a supplier-scoped ranking', async () => {
+    const off = world({ d6: 'off' });
+    (await off.rank())._unsafeUnwrap();
+    (await off.rank())._unsafeUnwrap();
+    expect(off.fake.reads).toHaveLength(2);
+    const unavailable = world({ stamp: 'unavailable' });
+    (await unavailable.rank())._unsafeUnwrap();
+    (await unavailable.rank())._unsafeUnwrap();
+    expect(unavailable.fake.reads).toHaveLength(2);
+    const scoped = world();
+    (await scoped.rank(2, { year: 2025, supplierCui: A }))._unsafeUnwrap();
+    (await scoped.rank(2, { year: 2025, supplierCui: A }))._unsafeUnwrap();
+    expect(scoped.fake.reads).toHaveLength(2);
+    expect(scoped.fake.reads.every((r) => r.ref === '7')).toBe(true);
+  });
+
+  it('keeps no abstention and no error', async () => {
+    const w = world();
+    const viewless = makeCaMoneyAnalysisSource(
+      w.fake.port,
+      {
+        enforced: true,
+        publicSupplierCodes: () => Promise.resolve(ok(codes(AS_OF, [A, B, C]))),
+        privacyAsOf: () => Promise.resolve(ok(AS_OF)),
+      },
+      undefined,
+      { clearedNamesOf: () => Promise.resolve(ok(null)) }
+    );
+    const gen = (await viewless.generation())._unsafeUnwrap();
+    if (gen === null) throw new Error('no generation');
+    const g = { ...gen, namesBuildId: daGen.buildId };
+    for (let i = 0; i < 2; i += 1) {
+      const read = (
+        await viewless.breakdownFor({} as never, SCOPE, g, 'supplier', 2, 'value')
+      )._unsafeUnwrap();
+      expect(read.abstainCaveat).toBeDefined();
+      expect(read.buckets).toEqual([]);
+    }
+    expect(w.fake.reads).toHaveLength(2);
+  });
+});

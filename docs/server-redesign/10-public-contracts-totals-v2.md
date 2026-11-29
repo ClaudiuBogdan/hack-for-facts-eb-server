@@ -152,6 +152,17 @@ type).
   jointly, unattributed. Both are always returned as their own top buckets after the ranked firms, outside
   `topN` (client, 28 Nov). Names come from the direct-acquisition names gate of the DA publication the
   request reads, for that answer only; a ranked code whose naming may not be shown abstains the breakdown.
+- **Kept supplier rankings (PROC-82X4 slice 1, root 29 Nov).** The names gate costs about 0.45 ms a code
+  (a national 2025 ranking clears 9,654 codes: 4.4 s on prod, 29 Nov), so each process keeps a supplier
+  ranking's skeleton: which codes rank, their figures, and the withheld / joint / other fold. Its key is
+  the scope, `topN`, `rankBy`, the money build and floor, the D6 publication (`disclosureKey`, which every
+  D6 change and every naming refill moves) and the DA publication of the names gate. Names are never kept:
+  every request reads the clearance and name of each code it shows, fenced by code, and recomputes in full,
+  uncached, when one no longer clears. One computation runs per key; at most 64 skeletons are kept, each for
+  at most 30 minutes (under 2 MB a pod). Nothing is kept without a D6 stamp, for a supplier-scoped ranking,
+  or for an abstention or error; answers stay `no-store`. Residual: a clearance change with no stamp (none
+  is possible today: the view's `code_shown` is constant true and naming rows move the stamp) would leave a
+  tail code's money in `other` rather than `withheld` until the next stamp; aggregate only, no code shown.
 - **Withheld supplier scopes.** A supplier scope the build reads nothing for (not public now, or no public
   id) abstains with a caveat, as totals answer `withheld_d6`, never "0 contract awards".
 - **Not served yet.** Concentration, records, distinct counts and the other dimensions (status, record kind,

@@ -28,7 +28,9 @@ import {
 } from '@/modules/shared/index.js';
 
 import {
+  CA_JOINT_SUPPLIER_KEY,
   CA_MONEY_VALUE_NOTE,
+  CA_WITHHELD_SUPPLIER_KEY,
   caMoneyBreakdown,
   caMoneyBuildId,
   caMoneyBuildIdFits,
@@ -49,7 +51,12 @@ import { clearsSupplierCode } from '../../core/supplier-naming.js';
 import type { AnalysisScope } from '../../core/analysis-scope.js';
 import type { GenerationCapabilities } from '../../core/constants.js';
 import type { GrainQualityVerdict } from '../../core/gate-v2.js';
-import type { ActiveGeneration, AnalysisRepo, CaSupplierNamesPort } from '../../core/ports.js';
+import type {
+  ActiveGeneration,
+  AnalysisBreakdownRead,
+  AnalysisRepo,
+  CaSupplierNamesPort,
+} from '../../core/ports.js';
 
 export const CA_MONEY_CAPABILITIES: GenerationCapabilities = {
   frameworkRole: true,
@@ -105,6 +112,43 @@ const COVERAGE_WAIT_MS = 3000;
 /** Issued build ids kept (a request resolves one; a few cover concurrent cutovers). */
 const ISSUED_MAX = 32;
 
+/**
+ * PROC-82X4: national supplier rankings clear every candidate code through the names view at ~0.45
+ * ms a code (9,654 codes, 4.4 s, prod 29 Nov), so a ranking's skeleton (which codes rank, their
+ * figures, the withheld / joint / other fold) is kept per process, keyed by everything it rests
+ * on: the scope, topN and rankBy, the money build and floor (`buildId`), the D6 publication
+ * (`disclosureKey`, which every D6 change and every naming refill moves: da_release.data_as_of),
+ * and the DA publication the names gate reads (`namesBuildId`). Names and naming kinds are never
+ * kept: a registry refresh can change them with no stamp, so every request reads the clearance and
+ * name of each code it SHOWS fresh (fenced by code), and recomputes without the skeleton when one
+ * no longer clears. Residual (root, 29 Nov): a clearance change with no stamp (none possible today:
+ * the view's code_shown is constant true and naming rows move the stamp) would leave a tail code's
+ * money in `other` rather than `withheld` until the next stamp; aggregate only, no code shown. If a
+ * later view version derives code_shown from the registry, the fold needs the same fresh recheck.
+ * Bound: at most SKELETONS_MAX entries of at most TOPN_MAX + 3 buckets each (under 2 MB a pod),
+ * each for at most SKELETON_TTL_MS; one computation in flight per key.
+ */
+const SKELETONS_MAX = 64;
+const SKELETON_TTL_MS = 30 * 60 * 1000;
+
+type CaRanked = ReturnType<typeof caMoneyBreakdown>;
+
+interface Skeleton {
+  readonly ranked: CaRanked;
+  readonly at: number;
+}
+
+/** The codes a ranking shows by code (its firm buckets), never a reserved group. */
+const shownCodesOf = (ranked: CaRanked): string[] =>
+  ranked.buckets.flatMap((b) =>
+    b.kind === 'top' &&
+    b.key !== null &&
+    b.key !== CA_WITHHELD_SUPPLIER_KEY &&
+    b.key !== CA_JOINT_SUPPLIER_KEY
+      ? [b.key]
+      : []
+  );
+
 /** A supplier breakdown that cannot read the names gate: abstains, never shows a code unchecked. */
 const NAMES_UNAVAILABLE =
   'this supplier breakdown is withheld: the supplier names gate could not be read, so no supplier code is shown';
@@ -114,9 +158,19 @@ export const makeCaMoneyAnalysisSource = (
   disclosure?: SupplierDisclosurePort,
   logger?: Logger,
   /** The names view's clearance (code_shown), read under `gen.namesBuildId`. */
-  names?: CaSupplierNamesPort
+  names?: CaSupplierNamesPort,
+  /** The clock the skeleton TTL reads (tests). */
+  now: () => number = Date.now
 ): CaMoneyAnalysisSource => {
   const issued = new Map<string, Issued>();
+  const skeletons = new Map<string, Skeleton>();
+  /** One full computation in flight per key: its answer, and the skeleton it kept (if any). */
+  const computing = new Map<
+    string,
+    Promise<
+      Result<{ readonly read: AnalysisBreakdownRead; readonly skeleton: CaRanked | null }, ApiError>
+    >
+  >();
   const verdicts = new Map<string, Promise<Result<GrainQualityVerdict, ApiError>>>();
   const d6 = disclosure?.enforced === true ? disclosure : undefined;
 
@@ -319,27 +373,97 @@ export const makeCaMoneyAnalysisSource = (
     if (supplierKeyed && (names === undefined || gen.namesBuildId === undefined)) {
       return ok({ ...EMPTY_BREAKDOWN, abstainCaveat: NAMES_UNAVAILABLE });
     }
+    if (!supplierKeyed || names === undefined || gen.namesBuildId === undefined) {
+      const read = await keyRowsOf(gen, query.value, dimension);
+      if (read.isErr()) return err(read.error);
+      const { rows, isPublic } = read.value;
+      return ok(caMoneyBreakdown(rows, query.value, topN, rankBy, isPublic));
+    }
+    const namesPort = names;
+    const namesBuildId = gen.namesBuildId;
+    const key = skeletonKeyOf(gen, query.value, topN, rankBy);
+    if (key === null) return rankSuppliers(gen, query.value, topN, rankBy, namesPort, namesBuildId);
+    // A kept skeleton, or one another request is computing: shown only after this request's own
+    // fresh clearance of the codes it shows.
+    const kept = skeletons.get(key);
+    const live = kept !== undefined && now() - kept.at < SKELETON_TTL_MS ? kept : undefined;
+    if (kept !== undefined && live === undefined) skeletons.delete(key);
+    let shared: CaRanked | undefined = live?.ranked;
+    if (shared === undefined) {
+      const flight = computing.get(key);
+      if (flight === undefined) {
+        // This request computes it: it cleared every candidate itself, under this request.
+        const mine = computeSkeleton(key, gen, query.value, topN, rankBy, namesPort, namesBuildId);
+        computing.set(key, mine);
+        const done = await mine.finally(() => {
+          if (computing.get(key) === mine) computing.delete(key);
+        });
+        return done.map(({ read }) => read);
+      }
+      const joined = await flight;
+      if (joined.isErr()) return err(joined.error);
+      // Nothing kept (an abstention): this request reads in full itself.
+      if (joined.value.skeleton === null)
+        return rankSuppliers(gen, query.value, topN, rankBy, namesPort, namesBuildId);
+      shared = joined.value.skeleton;
+    }
+    return confirmSkeleton(key, shared, gen, query.value, topN, rankBy, namesPort, namesBuildId);
+  };
+
+  /** One read of a scope's key rows under D6, with today's public set. */
+  const keyRowsOf = async (
+    gen: ActiveGeneration,
+    query: CaMoneyQuery,
+    dimension: Parameters<CaMoneyAnalysisSource['breakdownFor']>[3]
+  ): Promise<
+    Result<
+      {
+        readonly rows: readonly CaMoneyKeyRow[];
+        readonly isPublic: ((code: string) => boolean) | null;
+      },
+      ApiError
+    >
+  > => {
     const read = await guarded<{
       readonly rows: readonly CaMoneyKeyRow[];
       readonly isPublic: ((code: string) => boolean) | null;
     }>(
       gen,
-      query.value,
+      query,
       async (build, floor, ref, isPublic) =>
-        (await port.contractBreakdown(build, query.value, ref, floor, dimension)).map((rows) => ({
+        (await port.contractBreakdown(build, query, ref, floor, dimension)).map((rows) => ({
           rows,
           isPublic,
         })),
       { rows: [], isPublic: null }
     );
+    return read.map(({ value }) => value);
+  };
+
+  /** The fresh D6 check every supplier ranking ends with: the publication it was keyed by. */
+  const freshD6 = async (gen: ActiveGeneration): Promise<Result<null, ApiError>> => {
+    if (d6 === undefined) return ok(null);
+    const fresh = await d6.publicSupplierCodes({ fresh: true });
+    if (fresh.isErr()) return err(fresh.error);
+    return disclosureKeyOf(fresh.value) === gen.disclosureKey ? ok(null) : err(REPUBLISHED());
+  };
+
+  /**
+   * A supplier ranking computed in full: every code that could rank is checked against the names
+   * gate BEFORE ranking, so a code that may not be shown folds into the withheld bucket and neither
+   * the cut nor `other` can reveal it, whatever topN.
+   */
+  const rankSuppliers = async (
+    gen: ActiveGeneration,
+    query: CaMoneyQuery,
+    topN: number,
+    rankBy: 'value' | 'count',
+    namesPort: CaSupplierNamesPort,
+    namesBuildId: string
+  ): Promise<Result<AnalysisBreakdownRead, ApiError>> => {
+    const read = await keyRowsOf(gen, query, 'supplier');
     if (read.isErr()) return err(read.error);
-    const { rows, isPublic } = read.value.value;
-    if (!supplierKeyed || names === undefined || gen.namesBuildId === undefined) {
-      return ok(caMoneyBreakdown(rows, query.value, topN, rankBy, isPublic));
-    }
-    // Every code that could rank is checked against the names gate BEFORE ranking: a code that
-    // may not be shown is folded into the withheld bucket, so neither the cut nor `other` can
-    // reveal it, whatever topN.
+    const { rows, isPublic } = read.value;
     const candidates = rows.flatMap((row) =>
       row.keyClass === 'public' &&
       row.key !== null &&
@@ -348,21 +472,106 @@ export const makeCaMoneyAnalysisSource = (
         ? [row.key]
         : []
     );
-    const naming = await names.clearedNamesOf(gen.namesBuildId, candidates);
+    // PROC-82X4 (procurement-prod, 29 Nov): this fold reads the clearance of every candidate; it
+    // rests on stamped state only while the view's code_shown is not registry-driven (see above).
+    const naming = await namesPort.clearedNamesOf(namesBuildId, candidates);
     if (naming.isErr()) return err(naming.error);
     // The names view not readable: no code can be cleared, so none is shown.
     if (naming.value === null) return ok({ ...EMPTY_BREAKDOWN, abstainCaveat: NAMES_UNAVAILABLE });
     const cleared = naming.value;
     // PROC-DG0B: a code with no view row is not cleared either; it folds into withheld.
     const shown = (code: string): boolean => clearsSupplierCode(cleared.get(code));
-    const ranked = caMoneyBreakdown(rows, query.value, topN, rankBy, isPublic, shown);
+    const ranked = caMoneyBreakdown(rows, query, topN, rankBy, isPublic, shown);
     // The ranking rests on today's D6: re-checked against a fresh publication after it.
-    if (d6 !== undefined) {
-      const fresh = await d6.publicSupplierCodes({ fresh: true });
-      if (fresh.isErr()) return err(fresh.error);
-      if (disclosureKeyOf(fresh.value) !== gen.disclosureKey) return err(REPUBLISHED());
-    }
+    const fresh = await freshD6(gen);
+    if (fresh.isErr()) return err(fresh.error);
     return ok({ ...ranked, names: cleared });
+  };
+
+  /** Computes a skeleton in full and keeps it (only a served ranking, after its fresh D6 check). */
+  const computeSkeleton = async (
+    key: string,
+    gen: ActiveGeneration,
+    query: CaMoneyQuery,
+    topN: number,
+    rankBy: 'value' | 'count',
+    namesPort: CaSupplierNamesPort,
+    namesBuildId: string
+  ): Promise<
+    Result<{ readonly read: AnalysisBreakdownRead; readonly skeleton: CaRanked | null }, ApiError>
+  > => {
+    const full = await rankSuppliers(gen, query, topN, rankBy, namesPort, namesBuildId);
+    if (full.isErr()) return err(full.error);
+    // An abstention (names view unreadable) is never kept: the next request reads again.
+    if (full.value.abstainCaveat !== undefined) return ok({ read: full.value, skeleton: null });
+    // Kept without names: names are read fresh by every request that shows the skeleton.
+    const skeleton: CaRanked = {
+      buckets: full.value.buckets,
+      totals: full.value.totals,
+      rankedBy: full.value.rankedBy,
+    };
+    skeletons.delete(key);
+    skeletons.set(key, { ranked: skeleton, at: now() });
+    while (skeletons.size > SKELETONS_MAX) {
+      const oldest = skeletons.keys().next().value;
+      if (oldest === undefined) break;
+      skeletons.delete(oldest);
+    }
+    return ok({ read: full.value, skeleton });
+  };
+
+  /**
+   * A kept (or shared) skeleton served to this request: the shown codes' clearance and names read
+   * fresh now, fenced by code; any code that no longer clears drops the skeleton and the ranking
+   * is recomputed in full for this request, uncached.
+   */
+  const confirmSkeleton = async (
+    key: string,
+    skeleton: CaRanked,
+    gen: ActiveGeneration,
+    query: CaMoneyQuery,
+    topN: number,
+    rankBy: 'value' | 'count',
+    namesPort: CaSupplierNamesPort,
+    namesBuildId: string
+  ): Promise<Result<AnalysisBreakdownRead, ApiError>> => {
+    // The skeleton was decided under the D6 set this request's key names.
+    const source = issued.get(gen.buildId);
+    if (source === undefined) return err(REPUBLISHED());
+    if (d6 !== undefined) {
+      const codes = await d6.publicSupplierCodes();
+      if (codes.isErr()) return err(codes.error);
+      if (disclosureKeyOf(codes.value) !== gen.disclosureKey) return err(REPUBLISHED());
+    }
+    const shownCodes = shownCodesOf(skeleton);
+    const naming = await namesPort.clearedNamesOf(namesBuildId, shownCodes);
+    if (naming.isErr()) return err(naming.error);
+    if (naming.value === null) return ok({ ...EMPTY_BREAKDOWN, abstainCaveat: NAMES_UNAVAILABLE });
+    const fresh = naming.value;
+    if (shownCodes.some((code) => !clearsSupplierCode(fresh.get(code)))) {
+      skeletons.delete(key);
+      return rankSuppliers(gen, query, topN, rankBy, namesPort, namesBuildId);
+    }
+    const after = await freshD6(gen);
+    if (after.isErr()) return err(after.error);
+    return ok({ ...skeleton, names: fresh });
+  };
+
+  /**
+   * The skeleton key, or null when a ranking may not be kept: D6 off or unreadable (no stamp to key
+   * by), or a supplier-scoped ranking (its scope is re-cleared per request by `guarded`).
+   */
+  const skeletonKeyOf = (
+    gen: ActiveGeneration,
+    query: CaMoneyQuery,
+    topN: number,
+    rankBy: 'value' | 'count'
+  ): string | null => {
+    const stamp = gen.disclosureKey;
+    if (d6 === undefined || stamp === undefined || stamp === 'off' || stamp === 'unavailable')
+      return null;
+    if (query.filters.supplierCode !== null || gen.namesBuildId === undefined) return null;
+    return JSON.stringify([gen.buildId, stamp, gen.namesBuildId, topN, rankBy, query]);
   };
 
   /**
