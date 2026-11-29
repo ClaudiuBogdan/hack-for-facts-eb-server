@@ -45,6 +45,7 @@ import {
   type ResolveLegalFiltersDeps,
 } from '../../core/usecases.js';
 import { bridgedOrNull } from '../../core/v2/bridge.js';
+import { noticesShown } from '../../core/v2/notices.js';
 import { legalActsSpec } from '../filters/legal-acts.spec.js';
 import {
   LINKS_SORT,
@@ -552,10 +553,14 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
         const card = unwrap(await cardOf(parent));
         return card?.citationKeys ?? [];
       },
+      // One read per node for both warnings (Sol's review of 9a2d874c, finding 3): the parent card when the
+      // parent is one, and the newerNotAvailable count this node shows (v2DefaultOf), so a reader never gets the
+      // count and a newer_version_not_served notice for the same thing.
       notices: async (parent: LegalAct) => {
         if (!isV2(parent)) return [];
-        const card = unwrap(await cardOf(parent));
-        return card?.notices ?? [];
+        const card =
+          'canonical' in parent ? (parent as LegalActCard) : unwrap(await cardOf(parent));
+        return noticesShown(card?.notices, (await v2DefaultOf(parent)).newerNotAvailable);
       },
       versionCount: (parent: LegalAct) => resolveVersionCount(parent, acts),
       // The act-card path already carries the count; every other path reads it

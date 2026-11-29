@@ -55,6 +55,7 @@ import {
   versionKindOf,
   type V2DefaultForm,
 } from '../../../core/v2/forms.js';
+import { noticesStillNewer } from '../../../core/v2/notices.js';
 import { legalActsSpec } from '../../filters/legal-acts.spec.js';
 import { validateActsCursorKeys } from '../acts-repo.js';
 import { clampLimit, kernelConditions, keysetCursor, type SortCast } from '../filter-helpers.js';
@@ -204,8 +205,10 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
   // ── act notices (migration 20261201T100000; owner, 2026-11-29) ───────────────
 
   // Whether the notice tables exist: a server deployed before the migration
-  // serves cards without notices instead of failing. Present is kept; absent
-  // is rechecked after a minute.
+  // serves cards without notices instead of failing. Absent is rechecked
+  // after a minute; present is trusted until a read finds the tables gone (a
+  // rolled-back migration), which reads as absent again (Sol's review of
+  // 9a2d874c, finding 2).
   let noticeTables: { readonly present: boolean; readonly at: number } | null = null;
   const noticeTablesPresent = async (): Promise<boolean> => {
     const now = Date.now();
@@ -220,17 +223,19 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
   };
 
   /**
-   * The act's notices from the published set. newer_version_not_served is dropped when the card's
-   * newerNotAvailable is above 0 (that field already warns of the newer version); a form is named
-   * only when it is one of the card's forms.
+   * The act's notices from the published set, each only while the act still serves its page from a current,
+   * public form's public unit (the notice's link never names what a reader is not served; Sol's review of
+   * 9a2d874c, finding 1). A newer_version_not_served notice is dropped once a readable form is dated on or after
+   * the date it names (finding 5). Which of them a response shows beside its newerNotAvailable count is decided
+   * where the response is made (core/v2/notices.ts noticesShown). A form is named only when it is one of the
+   * card's forms.
    */
   const readActNotices = async (
     actId: string,
-    newerNotAvailable: number | null,
-    cardForms: ReadonlySet<string>
+    forms: readonly V2FormRow[]
   ): Promise<LegalActNotice[]> => {
     if (!(await noticeTablesPresent())) return [];
-    const r = await sql<{
+    let rows: {
       kind: LegalActNoticeKind;
       portal_url: string;
       page_id: string;
@@ -238,17 +243,40 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
       newest_listed_date: string | null;
       newest_listed_label: string | null;
       newer_versions: number | null;
-    }>`
-      select n.kind, n.portal_url, n.page_id::text as page_id, n.form_id::text as form_id,
-             n.newest_listed_date::text as newest_listed_date, n.newest_listed_label, n.newer_versions
-        from legal_v2.current_act_notice_set p
-        join legal_v2.act_notice n on n.set_id = p.set_id
-       where n.act_id = ${actId}::bigint
-       order by n.kind, n.page_id
-    `.execute(db);
-    return r.rows
-      .filter((row) => row.kind !== 'newer_version_not_served' || (newerNotAvailable ?? 0) === 0)
-      .map((row) => ({
+    }[];
+    try {
+      rows = (
+        await sql<(typeof rows)[number]>`
+          select n.kind, n.portal_url, n.page_id::text as page_id, n.form_id::text as form_id,
+                 n.newest_listed_date::text as newest_listed_date, n.newest_listed_label, n.newer_versions
+            from legal_v2.current_act_notice_set p
+            join legal_v2.act_notice n on n.set_id = p.set_id
+           where n.act_id = ${actId}::bigint
+             and exists (
+               select 1 from legal_v2.form_current_components c
+                 join legal_v2.forms f on f.form_id = c.form_id
+                 join legal_v2.text_units u on u.unit_id = c.unit_id
+                where f.act_id = n.act_id and u.page_id = n.page_id::text
+                  and not f.ended and f.privacy_class = 'public' and u.privacy_class = 'public')
+           order by n.kind, n.page_id
+        `.execute(db)
+      ).rows;
+    } catch (error) {
+      if ((error as { code?: unknown }).code === '42P01') {
+        noticeTables = { present: false, at: Date.now() };
+        return [];
+      }
+      throw error;
+    }
+    const cardForms = new Set(forms.map((f) => f.form_id));
+    const newestReadable =
+      forms
+        .filter((f) => f.readable && !f.ended && f.portal_order_date !== null)
+        .map((f) => f.portal_order_date ?? '')
+        .sort()
+        .at(-1) ?? null;
+    return noticesStillNewer(
+      rows.map((row) => ({
         kind: row.kind,
         portalUrl: row.portal_url,
         pageId: row.page_id,
@@ -257,7 +285,9 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
         newestListedDate: row.newest_listed_date,
         newestListedLabel: row.newest_listed_label,
         newerVersions: row.newer_versions,
-      }));
+      })),
+      newestReadable
+    );
   };
 
   // ── identity ────────────────────────────────────────────────────────────────
@@ -746,11 +776,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
       const bridged = bridgedRes.value.get(act.actId);
       const defRow = forms?.rows.find((r) => r.form_id === forms.def.defaultFormId);
       const canonical = defRow === undefined ? null : mapFormDocument(defRow, true, bridged);
-      const notices = await readActNotices(
-        act.actId,
-        forms?.def.newerNotAvailable ?? null,
-        new Set((forms?.rows ?? []).map((r) => r.form_id))
-      );
+      const notices = await readActNotices(act.actId, forms?.rows ?? []);
       return ok({
         ...act,
         notices,

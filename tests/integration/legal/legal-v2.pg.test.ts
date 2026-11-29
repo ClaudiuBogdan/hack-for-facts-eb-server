@@ -1434,6 +1434,23 @@ run('legal_v2 on real DDL', () => {
         up: (d: Kysely<unknown>) => Promise<void>;
       };
       await mod.up(db as unknown as Kysely<unknown>);
+      // a page each act serves publicly (a notice names only such a page)
+      const servedPage = async (act: number): Promise<string> =>
+        (
+          (
+            await q(
+              `select u.page_id from legal_v2.form_current_components c
+                 join legal_v2.forms f on f.form_id = c.form_id
+                 join legal_v2.text_units u on u.unit_id = c.unit_id
+                where f.act_id = $1 and not f.ended and f.privacy_class = 'public'
+                  and u.privacy_class = 'public'
+                order by u.page_id limit 1`,
+              [act]
+            )
+          ).rows[0] as { page_id: string }
+        ).page_id;
+      const p7 = await servedPage(7);
+      const p10 = await servedPage(10);
       // seeded with triggers off, as the fixture is, so the set is inserted as published
       await q('set session_replication_role = replica');
       const set = await q(
@@ -1444,12 +1461,13 @@ run('legal_v2 on real DDL', () => {
       await q(
         `insert into legal_v2.act_notice (set_id, act_id, kind, page_id, portal_url, form_id,
            newest_listed_date, newest_listed_label, newer_versions, evidence, note) values
-         ($1, 7, 'newer_version_not_served', 1, $2, 101, '2026-08-08', 'Consolidarea din 08.08.2026', 2,
+         ($1, 7, 'newer_version_not_served', $2, $4, 101, '2026-08-08', 'Consolidarea din 08.08.2026', 2,
           '{known-newer}', 'newer'),
-         ($1, 7, 'text_may_differ', 1, $2, 999999, null, null, null, '{0123456789abcdef}', 'differs'),
-         ($1, 10, 'newer_version_not_served', 1, $2, null, '2026-08-08', null, null, '{known-newer}', 'newer'),
-         ($1, 9, 'annex_not_served', 1, $2, null, null, null, null, '{0123456789abcdef}', 'restricted act')`,
-        [setId, portalUrl('1')]
+         ($1, 7, 'text_may_differ', $2, $4, 999999, null, null, null, '{0123456789abcdef}', 'differs'),
+         ($1, 7, 'annex_not_served', 424242, $4, null, null, null, null, '{0123456789abcdef}', 'a page act 7 does not serve'),
+         ($1, 10, 'newer_version_not_served', $3, $4, null, '2026-08-08', null, null, '{known-newer}', 'newer'),
+         ($1, 9, 'annex_not_served', 1, $4, null, null, null, null, '{0123456789abcdef}', 'restricted act')`,
+        [setId, p7, p10, portalUrl('1')]
       );
       await q(`insert into legal_v2.current_act_notice_set (set_id) values ($1)`, [setId]);
       // a fresh repository: the one above has seen the tables absent within the minute
@@ -1463,7 +1481,7 @@ run('legal_v2 on real DDL', () => {
       const newer7 = {
         kind: 'newer_version_not_served',
         portalUrl: portalUrl('1'),
-        pageId: '1',
+        pageId: p7,
         documentId: 'f101',
         newestListedDate: '2026-08-08',
         newestListedLabel: 'Consolidarea din 08.08.2026',
@@ -1472,17 +1490,69 @@ run('legal_v2 on real DDL', () => {
       const differs7 = {
         kind: 'text_may_differ',
         portalUrl: portalUrl('1'),
-        pageId: '1',
+        pageId: p7,
         documentId: null,
         newestListedDate: null,
         newestListedLabel: null,
         newerVersions: null,
       };
-      expect(card7?.notices).toEqual(
-        card7?.newerNotAvailable === 0 ? [newer7, differs7] : [differs7]
-      );
+      // the card holds every notice whose page the act still serves publicly (not page 424242)
+      expect(card7?.notices).toEqual([newer7, differs7]);
+      expect(card10?.notices?.map((n) => n.kind)).toEqual(['newer_version_not_served']);
       expect(card10?.newerNotAvailable).toBeGreaterThan(0);
-      expect(card10?.notices).toEqual([]);
+      // a response shows newer_version_not_served only beside its own newerNotAvailable of 0, on a schema
+      // over the fresh repository (the suite's has seen the tables absent within the minute)
+      const freshSchema = makeExecutableSchema({
+        typeDefs: `${scalarTypeDefs}
+          type PageInfo { hasNextPage: Boolean!, endCursor: String }
+          type Entity { _stub: String }
+          type Query { _root: String }
+          ${legalTypeDefs}
+          ${monitorulTypeDefs}`,
+        resolvers: [
+          scalarResolvers,
+          makeLegalResolvers({
+            acts: repo,
+            graph: {} as never,
+            outline: {} as never,
+            render: {} as never,
+            searchDeps: {} as never,
+            resolveDeps: { base: repo, acts: repo, vocab: {} as never },
+          }) as never,
+          {
+            LegalAct: { gazettePublications: () => [] },
+            Query: {
+              moIssues: () => ({
+                edges: [],
+                pageInfo: { hasNextPage: false, endCursor: null },
+                total: 0,
+              }),
+            },
+          },
+        ],
+      });
+      for (const actId of ['7', '10']) {
+        const res = await graphql({
+          schema: freshSchema,
+          source: `{ legalAct(actId: "${actId}") { newerNotAvailable notices { kind pageId } } }`,
+        });
+        expect(res.errors ?? []).toEqual([]);
+        const data = res.data as Record<string, unknown>;
+
+        const act = data['legalAct'] as {
+          newerNotAvailable: number;
+          notices: { kind: string }[];
+        };
+        expect(
+          act.notices.some((n) => n.kind === 'newer_version_not_served'),
+          actId
+        ).toBe(act.newerNotAvailable === 0);
+      }
+      // a rolled-back migration: the same repository serves cards with no notices, not an error
+      await q(
+        'drop table legal_v2.act_notice, legal_v2.current_act_notice_set, legal_v2.act_notice_set cascade'
+      );
+      expect((await repo.getActCard({ actId: '7' }))._unsafeUnwrap()?.notices).toEqual([]);
       // the restricted act 9 has no card, so its notice is never served
       expect((await repo.getActCard({ actId: '9' }))._unsafeUnwrap()).toBeNull();
     }

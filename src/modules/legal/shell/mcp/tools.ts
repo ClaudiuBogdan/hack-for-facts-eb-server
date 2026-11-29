@@ -43,11 +43,13 @@ import {
   type ResolveLegalFiltersDeps,
 } from '../../core/usecases.js';
 import { exposeBridged } from '../../core/v2/bridge.js';
+import { noticesShown } from '../../core/v2/notices.js';
 import { V2_CONSOLIDATION_CAVEAT } from '../../core/v2/search.js';
 
 import type { LegalActsRepo, LegalGraphRepo, LegalOutlineRepo } from '../../core/ports.js';
 import type { LegalActRef } from '../../core/repo-base.js';
 import type {
+  LegalActCard,
   LegalCountDimension,
   LegalEventSource,
   LegalRelation,
@@ -171,12 +173,17 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       if (provRes.isErr()) return errorOut(LEGAL_MCP_KINDS.actCard, provRes.error.message);
       const provenance = provRes.value.get(card.actId) ?? null;
       const note = noteFor(provenance);
+      // the notices shown beside the card's own newerNotAvailable count (core/v2/notices.ts)
+      const shownCard: LegalActCard = {
+        ...card,
+        notices: noticesShown(card.notices, card.newerNotAvailable),
+      };
       return {
         ok: true,
         kind: LEGAL_MCP_KINDS.actCard,
         query: ref,
         link: actLink(card.actId),
-        item: exposeBridged(card),
+        item: exposeBridged(shownCard),
         meta: provenanceMeta(provenance, note),
         summary:
           (card.bridged === false
