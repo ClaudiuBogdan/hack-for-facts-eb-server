@@ -147,7 +147,7 @@ describe('DA supplier naming kinds on GraphQL and REST', () => {
     expect(res.body).not.toContain('4000004');
   });
 
-  it('marks an answer serving a masked name no-store, GET and POST; a code-only one not', async () => {
+  it('marks an answer serving a masked name or a code-only supplier no-store, GET and POST', async () => {
     const masked = await build([PERSON]);
     const codeOnly = await build([CODE]);
     try {
@@ -155,7 +155,8 @@ describe('DA supplier naming kinds on GraphQL and REST', () => {
         const withName = await list(masked, method);
         expect(withName.raw).toContain(MASKED);
         expect(withName.cacheControl).toBe('no-store');
-        expect((await list(codeOnly, method)).cacheControl).toBeUndefined();
+        // PROC-DG0B: the code is shown only while the names view clears it, which no key covers.
+        expect((await list(codeOnly, method)).cacheControl).toBe('no-store');
       }
     } finally {
       await masked.close();

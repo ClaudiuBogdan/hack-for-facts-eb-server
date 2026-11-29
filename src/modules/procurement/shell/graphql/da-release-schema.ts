@@ -348,6 +348,16 @@ const withMeta = <T extends { readonly disclosureKey: string }>(answer: T) => ({
 
 export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
   ProcurementDaParty: {
+    // PROC-DG0B: a supplier's code is shown only while the names view clears it, which no key
+    // covers, so a served supplier code makes the answer never cacheable; buyers do not.
+    fiscalCode: (
+      party: { displayKind: string; fiscalCode: string | null },
+      _a: unknown,
+      context: unknown
+    ) => {
+      if (party.displayKind !== 'authority' && party.fiscalCode !== null) markNoStore(context);
+      return party.fiscalCode;
+    },
     // PROC-VDWQ: a named supplier (company) makes the answer never cacheable; buyers do not.
     name: (party: { displayKind: string; name: string | null }, _a: unknown, context: unknown) => {
       if (

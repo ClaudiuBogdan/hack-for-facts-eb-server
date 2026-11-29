@@ -567,7 +567,65 @@ describe('moneyTotals (batch)', () => {
       expect(reads).toEqual([]);
     });
 
-    it('asks once per batch, only for D6-public codes, and reads a cleared one', async () => {
+    it('refuses (retryable) a supplier read whose clearance is gone once it is read', async () => {
+      let calls = 0;
+      const { p } = port();
+      const result = await moneyTotals(
+        p,
+        [{ id: 'a', filters: { ...ca, supplierCode: '123' } }],
+        d6,
+        {
+          clearedSupplierCodes: (codes) => {
+            calls += 1;
+            return Promise.resolve(ok(new Set(calls === 1 ? codes : [])));
+          },
+        }
+      );
+      expect(result._unsafeUnwrapErr()).toMatchObject({
+        type: 'ServiceUnavailable',
+        message: expect.stringContaining('repeat the request') as unknown,
+      });
+      expect(JSON.stringify(result)).not.toContain('123');
+    });
+
+    it('reads a zero-padded code by its clean form on every lookup', async () => {
+      const asked: (readonly string[])[] = [];
+      const padded = {
+        ...d6,
+        publicSupplierCodes: () =>
+          Promise.resolve(
+            ok(Object.assign(new Set(['14399840']), { asOf: '2026-11-20T00:00:00.000000Z' }))
+          ),
+      };
+      const looked: string[] = [];
+      const base = port();
+      const p: MoneyTotalsPort = {
+        ...base.p,
+        supplierRef: (_build, code) => {
+          looked.push(code);
+          return Promise.resolve(ok('ref-x'));
+        },
+      };
+      const [answer] = (
+        await moneyTotals(
+          p,
+          [{ id: 'a', filters: { ...ca, supplierCode: '0014399840' } }],
+          padded,
+          {
+            clearedSupplierCodes: (codes) => {
+              asked.push(codes);
+              return Promise.resolve(ok(new Set(codes)));
+            },
+          }
+        )
+      )._unsafeUnwrap();
+      expect(asked[0]).toEqual(['14399840']);
+      expect(looked).toEqual(['14399840']);
+      expect(base.reads[0]?.supplierRef).toBe('ref-x');
+      expect(answer?.filtersApplied.supplierCode).toBe('14399840');
+    });
+
+    it('asks once per batch (and once to confirm), only for D6-public codes, and reads a cleared one', async () => {
       const asked: (readonly string[])[] = [];
       const { p, reads } = port();
       const [a, b, c] = (
@@ -587,7 +645,8 @@ describe('moneyTotals (batch)', () => {
           }
         )
       )._unsafeUnwrap();
-      expect(asked).toEqual([['123']]);
+      // One read for the batch, and one after the supplier read confirms it still holds.
+      expect(asked).toEqual([['123'], ['123']]);
       expect(reads[0]?.supplierRef).toBe('ref-123');
       expect(a?.filtersApplied.supplierCode).toBe('123');
       expect(b?.filtersApplied.supplierCode).toBe('123');

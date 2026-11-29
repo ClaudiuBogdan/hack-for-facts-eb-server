@@ -631,6 +631,12 @@ export const makeProcurementResolvers = (
     // PROC-VDWQ: a DA supplier's name (tagged where built) makes the answer never cacheable; a
     // displayName that is only the code (no name) does not.
     ProcurementParty: {
+      // PROC-DG0B: a DA supplier's code is shown only while the names view clears it, which no
+      // key covers, so a served code makes the answer never cacheable too.
+      cui: (p: { cui: string | null }, _a: unknown, context: unknown) => {
+        if (p.cui !== null && hasDaSupplierName(p)) markNoStore(context);
+        return p.cui;
+      },
       name: (p: { name: string | null }, _a: unknown, context: unknown) => {
         if (p.name !== null && hasDaSupplierName(p)) markNoStore(context);
         return p.name;
@@ -669,9 +675,10 @@ export const makeProcurementResolvers = (
         context: unknown
       ) => {
         if (
-          block.grain === 'contract' &&
           block.dimension === 'supplier' &&
-          block.meta.dateBasis.startsWith('award_day')
+          ((block.grain === 'contract' && block.meta.dateBasis.startsWith('award_day')) ||
+            // PROC-DG0B: DA supplier keys are codes the names view clears per answer too.
+            block.grain === 'direct_acquisition')
         )
           markNoStore(context);
         return block.buckets;

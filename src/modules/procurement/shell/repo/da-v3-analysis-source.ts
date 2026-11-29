@@ -995,6 +995,10 @@ const recordSupplier = (
   return withheld;
 };
 
+/** SQLSTATE 42501 (insufficient privilege), as the names lookup keeps it. */
+const isPermissionDenied = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && 'code' in error && error.code === '42501';
+
 // ── the source ───────────────────────────────────────────────────────────────
 
 export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSource => {
@@ -1812,9 +1816,17 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
   // after it). By the code as given; looked up without leading zeros, as the view keys it.
   const clearedCodesNow: DaV3AnalysisSource['clearedSupplierCodes'] = async (codes) => {
     if (codes.length === 0) return ok(new Set());
-    const read = await snapshot(db, STATEMENT_TIMEOUT_MS, null, async (ctx) =>
-      ok(await clearedSupplierCodes(ctx.trx, codes.map(withoutLeadingZeros)))
-    );
+    const read = await snapshot(db, STATEMENT_TIMEOUT_MS, null, async (ctx) => {
+      try {
+        return ok(await clearedSupplierCodes(ctx.trx, codes.map(withoutLeadingZeros)));
+      } catch (error) {
+        // The grant revoked between the probe and the read: nothing is cleared, the same answer
+        // a D6-withheld code gets (never an error only a D6-public code could cause). The
+        // statement is this transaction's last, so its abort costs nothing.
+        if (isPermissionDenied(error)) return ok(new Set<string>());
+        throw error;
+      }
+    });
     return read.map(
       (cleared) => new Set(codes.filter((code) => cleared.has(withoutLeadingZeros(code))))
     );

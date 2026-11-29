@@ -223,7 +223,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
    * The answer's FINAL D6 check (a fresh load), run after the whole answer is
    * built. The scope's supplier is echoed, and the answer served as read, only
    * when that check lists the supplier public AND comes from the very publication
-   * every DA envelope is keyed by. Otherwise the answer is not trusted (a publish
+   * every DA envelope is keyed by, AND the names view clears it (PROC-DG0B). Otherwise the answer is not trusted (a publish
    * may have withheld the supplier after its rows were read, or the echo would
    * not match the key): it is re-read ONCE (the whole-page rule) and the supplier
    * echoed as withheld. The re-read starts after this check, so its own D6
@@ -236,11 +236,20 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
   ): Promise<McpToolOutput> => {
     const first = await run();
     if (!first.ok || disclosure?.enforced !== true || scope.supplierCui === undefined) return first;
+    const code = scope.supplierCui;
     const codes = await disclosure.publicSupplierCodes({ fresh: true });
+    // PROC-DG0B: and the names view clears it, as the answer's own canonicalScope requires.
+    const cleared =
+      deps.supplierClearance === undefined
+        ? undefined
+        : await deps.supplierClearance.clearedSupplierCodes([code]);
     if (
       codes.isOk() &&
-      codes.value.has(scope.supplierCui) &&
-      daKeysOf(first).every((key) => key === disclosureKeyOf(codes.value))
+      codes.value.has(code) &&
+      daKeysOf(first).every((key) => key === disclosureKeyOf(codes.value)) &&
+      cleared !== undefined &&
+      cleared.isOk() &&
+      cleared.value.has(code)
     )
       return first;
     const again = await run();

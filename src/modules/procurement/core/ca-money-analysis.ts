@@ -17,7 +17,7 @@
 
 import { err, ok, type Result } from 'neverthrow';
 
-import { invalidInput, type ApiError } from '@/modules/shared/index.js';
+import { invalidInput, withoutLeadingZeros, type ApiError } from '@/modules/shared/index.js';
 
 import { scopeWindow, type AnalysisScope } from './analysis-scope.js';
 import { caMoneyExclusion } from './ca-money-scope.js';
@@ -122,7 +122,8 @@ export const compileCaMoneyScope = (scope: AnalysisScope): Result<CaMoneyQuery, 
       from: window?.from === undefined ? null : `${window.from}-01`,
       to: window?.to === undefined ? null : monthEnd(window.to),
       buyerCode: scope.authorityCui ?? null,
-      supplierCode: scope.supplierCui ?? null,
+      // One form for D6, the names view and the build's supplier map (PROC-DG0B review).
+      supplierCode: scope.supplierCui === undefined ? null : withoutLeadingZeros(scope.supplierCui),
       cpvPrefix: cpvPrefixOf(scope),
       countyCode: scope.buyerCounty ?? null,
       siruta: null,

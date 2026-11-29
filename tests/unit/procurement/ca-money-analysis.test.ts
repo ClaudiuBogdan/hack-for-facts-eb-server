@@ -157,6 +157,8 @@ describe('the contract grain scope', () => {
     const scoped = compiled({ buyerCounty: 'CJ', procedureType: 'Licitatie deschisa' });
     expect(scoped.filters.countyCode).toBe('CJ');
     expect(scoped.procedureType).toBe('Licitatie deschisa');
+    // PROC-DG0B review: one code form for D6, the names view and the build's supplier map.
+    expect(compiled({ supplierCui: '0014837428' }).filters.supplierCode).toBe('14837428');
   });
 });
 

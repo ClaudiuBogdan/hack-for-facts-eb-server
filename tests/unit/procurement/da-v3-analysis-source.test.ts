@@ -1215,6 +1215,11 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
       view: [],
     });
     expect(blocked.sql).not.toContain('r.supplier_ref = (select sp.supplier_id');
+    // Constant false on the rollup read itself, never a dropped scope.
+    const rollupRead = blocked.data.find((text) =>
+      text.includes('from "procurement_v3"."da_rollup_')
+    );
+    expect(rollupRead).toMatch(/\band false\b|\bwhere false\b/u);
   });
 
   it('looks a code up without its leading zeros, as the view keys it', async () => {
@@ -1226,6 +1231,33 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
       ['14399840'],
     ]);
     expect(sql).toContain('pp.party_kind');
+  });
+
+  it('clearedSupplierCodes: a grant revoked between the probe and the read clears nothing', async () => {
+    const db = makeCapturingDb([], {
+      respond: (text) => {
+        if (text.includes('as names_readable')) return [{ names_readable: true }];
+        if (text.includes('v.code_shown'))
+          throw Object.assign(new Error('permission denied for view'), { code: '42501' });
+        if (text.includes('has_table_privilege')) return [{ present: true }];
+        return [];
+      },
+    });
+    const cleared = await makeDaV3AnalysisSource(db).clearedSupplierCodes(['14399840']);
+    expect([...cleared._unsafeUnwrap()]).toEqual([]);
+    // Any other failure is an error, never a silent "not cleared".
+    const failing = makeCapturingDb([], {
+      respond: (text) => {
+        if (text.includes('as names_readable')) return [{ names_readable: true }];
+        if (text.includes('v.code_shown'))
+          throw Object.assign(new Error('canceling statement'), { code: '57014' });
+        if (text.includes('has_table_privilege')) return [{ present: true }];
+        return [];
+      },
+    });
+    expect((await makeDaV3AnalysisSource(failing).clearedSupplierCodes(['14399840'])).isErr()).toBe(
+      true
+    );
   });
 
   it('clearedSupplierCodes: by the code as given, the view only, nothing when unreadable', async () => {

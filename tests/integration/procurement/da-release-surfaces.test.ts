@@ -478,7 +478,8 @@ describe('PROC-VDWQ: a GraphQL answer naming a DA supplier is never cacheable', 
   };
   const NAMED = `{ procurementDaPurchases(pageSize: 100) { items { supplier { displayKind name } } } }`;
   const GROUPS = `{ procurementDaTotals(groupBy: supplier, pageSize: 100) { groups { party { displayKind name } } } }`;
-  const UNNAMED = `{ procurementDaPurchases(pageSize: 100) { items { buyer { name } supplier { displayKind fiscalCode } } } }`;
+  const UNNAMED = `{ procurementDaPurchases(pageSize: 100) { items { buyer { name fiscalCode } supplier { displayKind } } } }`;
+  const CODES = `{ procurementDaPurchases(pageSize: 100) { items { supplier { displayKind fiscalCode } } } }`;
 
   it('marks list pages and supplier groups that carry a company name no-store, GET and POST', async () => {
     const surfaces = await build({ supplierPrivacyTable: true });
@@ -513,12 +514,14 @@ describe('PROC-VDWQ: a GraphQL answer naming a DA supplier is never cacheable', 
     }
   });
 
-  it('leaves answers without a supplier name as they were (buyer names, codes, withheld)', async () => {
+  it('leaves answers without a supplier name or code as they were (buyer names, withheld)', async () => {
     const surfaces = await build({ supplierPrivacyTable: true });
     const closed = await build({ supplierPrivacyTable: false });
     try {
       for (const method of ['GET', 'POST'] as const) {
         expect((await request(surfaces, method, UNNAMED)).cacheControl).toBeUndefined();
+        // PROC-DG0B: a served supplier code marks the answer (the names view clears it per answer).
+        expect((await request(surfaces, method, CODES)).cacheControl).toBe('no-store');
         // Without supplier_disclosure every supplier is withheld: no name, no mark.
         const withheld = await request(closed, method, NAMED);
         expect(withheld.raw).not.toContain(COMPANY.name ?? '~');

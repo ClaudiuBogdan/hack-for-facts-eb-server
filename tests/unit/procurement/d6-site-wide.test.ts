@@ -41,6 +41,11 @@ import type {
 import type { SupplierClearancePort } from '@/modules/procurement/core/supplier-naming.js';
 import type { ProcurementDirectAcquisition } from '@/modules/procurement/core/types.js';
 
+/** PROC-DG0B: the names view clears every code asked (these fixtures' suppliers are named). */
+const CLEAR_ALL: SupplierClearancePort = {
+  clearedSupplierCodes: (codes) => Promise.resolve(ok(new Set(codes))),
+};
+
 const COMPANY = '14399840';
 const SOLE_TRADER = '30254716';
 
@@ -123,7 +128,7 @@ const innerAnalysis = () => {
 describe('ClickHouse DA grain under D6', () => {
   it('matches nothing for a withheld scope, and re-runs when a publish withholds it mid-request', async () => {
     const withheld = innerAnalysis();
-    await withDaAnalysisDisclosure(withheld.repo, port([[COMPANY]])).statsFor(
+    await withDaAnalysisDisclosure(withheld.repo, port([[COMPANY]]), CLEAR_ALL).statsFor(
       DA_ROUTE,
       { supplierCui: SOLE_TRADER },
       GEN
@@ -131,7 +136,7 @@ describe('ClickHouse DA grain under D6', () => {
     expect(withheld.scopes).toEqual(['~withheld']);
 
     const crossing = innerAnalysis();
-    await withDaAnalysisDisclosure(crossing.repo, port([[SOLE_TRADER], []])).statsFor(
+    await withDaAnalysisDisclosure(crossing.repo, port([[SOLE_TRADER], []]), CLEAR_ALL).statsFor(
       DA_ROUTE,
       { supplierCui: SOLE_TRADER },
       GEN
@@ -141,7 +146,7 @@ describe('ClickHouse DA grain under D6', () => {
 
   it('merges withheld top buckets into one natural_person bucket, re-ranked', async () => {
     const { repo } = innerAnalysis();
-    const read = await withDaAnalysisDisclosure(repo, port([[COMPANY]])).breakdownFor(
+    const read = await withDaAnalysisDisclosure(repo, port([[COMPANY]]), CLEAR_ALL).breakdownFor(
       DA_ROUTE,
       {},
       GEN,
@@ -171,19 +176,22 @@ describe('ClickHouse DA grain under D6', () => {
         );
       },
     } as unknown as AnalysisRepo;
-    const read = await withDaAnalysisDisclosure(repo, port([[SOLE_TRADER], []])).recordsFor(
-      DA_ROUTE,
-      { supplierCui: SOLE_TRADER },
-      GEN,
-      { sort: 'date_desc', offset: 0, limit: 10 }
-    );
+    const read = await withDaAnalysisDisclosure(
+      repo,
+      port([[SOLE_TRADER], []]),
+      CLEAR_ALL
+    ).recordsFor(DA_ROUTE, { supplierCui: SOLE_TRADER }, GEN, {
+      sort: 'date_desc',
+      offset: 0,
+      limit: 10,
+    });
     expect(scopes).toEqual([SOLE_TRADER, '~withheld']);
     expect(read._unsafeUnwrap()).toEqual({ total: '0', rows: [] });
   });
 
   it('serves records with no withheld code, name or title', async () => {
     const { repo } = innerAnalysis();
-    const read = await withDaAnalysisDisclosure(repo, port([[COMPANY]])).recordsFor(
+    const read = await withDaAnalysisDisclosure(repo, port([[COMPANY]]), CLEAR_ALL).recordsFor(
       DA_ROUTE,
       {},
       GEN,
@@ -520,7 +528,7 @@ describe('MCP analysis: the final check re-reads a supplier it withholds', () =>
    * The legacy DA decorator over facts that answer a supplier scope with that
    * supplier's figures, under a port public until `withheldFrom` fresh checks ran.
    */
-  const aggregate = async (withheldFrom: number) => {
+  const aggregate = async (withheldFrom: number, clearance: SupplierClearancePort = CLEAR_ALL) => {
     const scopes: (string | undefined)[] = [];
     const base = fakeAnalysisRepo().repo;
     const facts: AnalysisRepo = {
@@ -545,9 +553,10 @@ describe('MCP analysis: the final check re-reads a supplier it withholds', () =>
     };
     const tool = makeProcurementMcpTools({
       repo: {} as unknown as ProcurementRepo,
-      analysis: withDaAnalysisDisclosure(facts, disclosure),
+      analysis: withDaAnalysisDisclosure(facts, disclosure, clearance),
       clientBaseUrl: 'https://transparenta.eu',
       supplierDisclosure: disclosure,
+      supplierClearance: clearance,
     }).find((t) => t.name === 'aggregate_procurement');
     if (tool === undefined) throw new Error('aggregate_procurement not registered');
     const out = await tool.handler({
@@ -574,6 +583,18 @@ describe('MCP analysis: the final check re-reads a supplier it withholds', () =>
     expect(scopes).toEqual(['~withheld', '~withheld']); // the answer, then its re-read
     expect(out.ok).toBe(true);
     expect((out.items as readonly { recordCount: string }[])[0]?.recordCount).toBe('0');
+    expect(echo(out).supplierCui).toBe('withheld');
+    expect(text).not.toContain(COMPANY);
+    expect(text).not.toContain('777');
+  });
+
+  it('PROC-DG0B: a D6-public code the names view does not clear: read withheld, echoed withheld', async () => {
+    const none: SupplierClearancePort = {
+      clearedSupplierCodes: () => Promise.resolve(ok(new Set<string>())),
+    };
+    const { out, scopes, text } = await aggregate(Number.POSITIVE_INFINITY, none);
+    expect(scopes).toEqual(['~withheld', '~withheld']);
+    expect(out.ok).toBe(true);
     expect(echo(out).supplierCui).toBe('withheld');
     expect(text).not.toContain(COMPANY);
     expect(text).not.toContain('777');
@@ -606,11 +627,11 @@ describe('ClickHouse DA grain: an answer is served only under the key it was dec
   const scoped = { supplierCui: COMPANY };
 
   it('serves a decision made under the generation key', async () => {
-    const read = await withDaAnalysisDisclosure(innerAnalysis().repo, across(PUBLISHED)).statsFor(
-      DA_ROUTE,
-      scoped,
-      GEN
-    );
+    const read = await withDaAnalysisDisclosure(
+      innerAnalysis().repo,
+      across(PUBLISHED),
+      CLEAR_ALL
+    ).statsFor(DA_ROUTE, scoped, GEN);
     expect(read.isOk()).toBe(true);
   });
 
@@ -618,7 +639,7 @@ describe('ClickHouse DA grain: an answer is served only under the key it was dec
     ['a publish between the generation and the final check', NEXT],
     ['supplier_privacy unreadable at the final check', null],
   ] as const)('refuses (retryable) %s', async (_label, fresh) => {
-    const gated = withDaAnalysisDisclosure(innerAnalysis().repo, across(fresh));
+    const gated = withDaAnalysisDisclosure(innerAnalysis().repo, across(fresh), CLEAR_ALL);
     for (const read of [
       gated.statsFor(DA_ROUTE, scoped, GEN),
       gated.breakdownFor(DA_ROUTE, {}, GEN, 'supplier', 5, 'value'),
@@ -631,11 +652,11 @@ describe('ClickHouse DA grain: an answer is served only under the key it was dec
   });
 
   it('leaves reads that make no D6 decision alone (no supplier scope, no supplier rows)', async () => {
-    const read = await withDaAnalysisDisclosure(innerAnalysis().repo, across(NEXT)).statsFor(
-      DA_ROUTE,
-      {},
-      GEN
-    );
+    const read = await withDaAnalysisDisclosure(
+      innerAnalysis().repo,
+      across(NEXT),
+      CLEAR_ALL
+    ).statsFor(DA_ROUTE, {}, GEN);
     expect(read.isOk()).toBe(true);
   });
 });
@@ -697,7 +718,7 @@ describe('the scope echo matches the key the answer is served under', () => {
   ) => {
     const result = await analysisStats(
       {
-        analysisRepo: withDaAnalysisDisclosure(fakeAnalysisRepo().repo, disclosure),
+        analysisRepo: withDaAnalysisDisclosure(fakeAnalysisRepo().repo, disclosure, CLEAR_ALL),
         supplierDisclosure: disclosure,
         ...(supplierClearance !== null && { supplierClearance }),
       },
@@ -719,6 +740,31 @@ describe('the scope echo matches the key the answer is served under', () => {
       expect(scope).toContain('supplierCui=withheld');
       expect(scope).not.toContain(COMPANY);
     }
+  });
+
+  it('PROC-DG0B: refuses (retryable) an echo whose clearance is gone once the answer is built', async () => {
+    const disclosure = keyed(PUBLISHED, PUBLISHED);
+    let calls = 0;
+    const flipping: SupplierClearancePort = {
+      clearedSupplierCodes: (codes) => {
+        calls += 1;
+        return Promise.resolve(ok(new Set(calls === 1 ? codes : [])));
+      },
+    };
+    const result = await analysisStats(
+      {
+        analysisRepo: withDaAnalysisDisclosure(fakeAnalysisRepo().repo, disclosure, CLEAR_ALL),
+        supplierDisclosure: disclosure,
+        supplierClearance: flipping,
+      },
+      { scope: { grain: 'contract', supplierCui: COMPANY } }
+    );
+    expect(result._unsafeUnwrapErr()).toMatchObject({
+      type: 'ServiceUnavailable',
+      message: expect.stringContaining('repeat the request') as unknown,
+    });
+    expect(JSON.stringify(result)).not.toContain(COMPANY);
+    expect(calls).toBe(2);
   });
 
   it('PROC-DG0B: echoes withheld a public code the names view does not clear, or cannot', async () => {
@@ -791,9 +837,10 @@ describe('the scope echo matches the key the answer is served under', () => {
     };
     const tool = makeProcurementMcpTools({
       repo: {} as unknown as ProcurementRepo,
-      analysis: withDaAnalysisDisclosure(facts, disclosure),
+      analysis: withDaAnalysisDisclosure(facts, disclosure, CLEAR_ALL),
       clientBaseUrl: 'https://transparenta.eu',
       supplierDisclosure: disclosure,
+      supplierClearance: CLEAR_ALL,
     }).find((t) => t.name === 'aggregate_procurement');
     if (tool === undefined) throw new Error('aggregate_procurement not registered');
     const out = await tool.handler({
@@ -861,7 +908,11 @@ describe('ClickHouse DA routing under D6 (v3 off or rolled back)', () => {
           ok({ buildId: '42', capabilities: { frameworkRole: true, supplierGeography: true } })
         ),
     } as unknown as AnalysisRepo;
-    const gen = await withDaAnalysisDisclosure(inner, port([[COMPANY]])).activeGeneration();
+    const gen = await withDaAnalysisDisclosure(
+      inner,
+      port([[COMPANY]]),
+      CLEAR_ALL
+    ).activeGeneration();
     expect(gen._unsafeUnwrap()?.capabilities.daSupplierPrivacy).toBe(true);
     // The D6 state rides on the generation into every DA envelope (client cache key).
     expect(gen._unsafeUnwrap()?.disclosureKey).toBe('2026-11-18T03:10:00.000000Z');

@@ -429,7 +429,8 @@ describe('PROC-VDWQ: GraphQL answers naming a DA supplier are never cacheable', 
     const unnamed = await post(app, BREAKDOWN);
     expect(unnamed.body.errors).toBeUndefined();
     expect(unnamed.raw).not.toContain('FIRMA EXEMPLU SRL');
-    expect(unnamed.cacheControl).toBeUndefined();
+    // PROC-DG0B: its keys are supplier codes the names view clears per answer: never cacheable.
+    expect(unnamed.cacheControl).toBe('no-store');
   });
 });
 
@@ -518,11 +519,12 @@ describe('PROC-VDWQ: only a selected DA supplier name marks the answer', () => {
     }
   `;
 
-  it('marks a legacy DA supplier name or displayName, not its code alone', async () => {
+  it('marks a legacy DA supplier name, displayName or code (PROC-DG0B), not its kind alone', async () => {
     app = await build(true);
     for (const [fields, marked] of [
-      ['cui', false],
-      ['cui displayKind', false],
+      ['displayKind', false],
+      ['cui', true],
+      ['cui displayKind', true],
       ['name', true],
       ['displayName', true],
     ] as const) {
@@ -579,7 +581,8 @@ describe('PROC-VDWQ: only a selected DA supplier name marks the answer', () => {
     app = await build(true, records('direct_acquisition'));
     for (const [fields, marked] of [
       ['total', false],
-      ['items { id supplier { cui } }', false],
+      // PROC-DG0B: a served supplier code marks the page too.
+      ['items { id supplier { cui } }', true],
       ['items { id supplier { name } }', true],
     ] as const) {
       const answer = await post(app, RECORDS('direct_acquisition', fields));
@@ -608,8 +611,12 @@ describe('PROC-VDWQ: only a selected DA supplier name marks the answer', () => {
     expect(named.body.errors).toBeUndefined();
     expect(named.raw).toContain('FIRMA EXEMPLU SRL');
     expect(named.cacheControl).toBe('no-store');
+    // PROC-DG0B: its code alone marks it too; its kind alone does not.
     const code = await post(app, RECORDS('cui'));
     expect(code.body.errors).toBeUndefined();
-    expect(code.cacheControl).toBeUndefined();
+    expect(code.cacheControl).toBe('no-store');
+    const kind = await post(app, RECORDS('displayKind'));
+    expect(kind.body.errors).toBeUndefined();
+    expect(kind.cacheControl).toBeUndefined();
   });
 });

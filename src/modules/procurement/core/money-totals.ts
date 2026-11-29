@@ -26,6 +26,7 @@ import {
   disclosureKeyOf,
   invalidInput,
   serviceUnavailable,
+  withoutLeadingZeros,
   type ApiError,
   type SupplierDisclosurePort,
 } from '@/modules/shared/index.js';
@@ -230,6 +231,9 @@ export const parseTotalsRequest = (input: TotalsRequestInput): Result<TotalsRequ
       from,
       to,
       ...codes,
+      // One form for every lookup (D6, the names view, the build's supplier map): '0014399840'
+      // is '14399840' (PROC-DG0B review).
+      supplierCode: codes.supplierCode === null ? null : withoutLeadingZeros(codes.supplierCode),
       cpvPrefix,
       vatBases: vatBases.value,
       q,
@@ -862,6 +866,19 @@ export const moneyTotals = async (
     if (read.isErr()) return err(read.error);
     byKey.set(key, read.value);
     if (read.value.supplierRead) readASupplier = true;
+  }
+  // PROC-DG0B: a supplier read under the names view's clearance is served only if the view
+  // still clears it (a view-only change, such as a revoked grant, during the read: repeat).
+  if (readASupplier) {
+    const read = [...cleared];
+    const again = clearance === undefined ? undefined : await clearance.clearedSupplierCodes(read);
+    if (again === undefined || again.isErr() || !read.every((code) => again.value.has(code))) {
+      return err(
+        serviceUnavailable(
+          'the supplier names view changed during this request; repeat the request'
+        )
+      );
+    }
   }
   // A publish during the request that withheld a filtered supplier: repeat, as
   // the analysis API does, so every answer is decided under its key.

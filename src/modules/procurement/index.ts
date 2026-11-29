@@ -11,7 +11,6 @@ import './shell/db/schema.js';
 import { analysisBreakdown, analysisStats } from './core/analysis-usecases.js';
 import { DA_LIST_MAX_WINDOW_DAYS_DEFAULT } from './core/constants.js';
 import { makeDaTotalsCache, type DaReleaseDeps } from './core/da-release-usecases.js';
-import { NO_SUPPLIER_CLEARANCE } from './core/supplier-naming.js';
 import { makeProcurementContributor } from './shell/contributor.js';
 import { caRecordsTypeDefs, makeCaRecordsResolvers } from './shell/graphql/ca-records-schema.js';
 import { daReleaseTypeDefs, makeDaReleaseResolvers } from './shell/graphql/da-release-schema.js';
@@ -55,6 +54,7 @@ import { makeCaRecordsRestPlugin } from './shell/rest/ca-records-routes.js';
 import { makeDaReleaseRestPlugin } from './shell/rest/da-release-routes.js';
 
 import type { AnalysisRepo, ProcurementRepo } from './core/ports.js';
+import type { SupplierClearancePort } from './core/supplier-naming.js';
 import type {
   GraphqlSlice,
   KernelMcpTool,
@@ -211,6 +211,12 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
   // One ClickHouse reader per process: every ClickHouse read shares the per-pod cap.
   const clickhouseReader =
     deps.clickhouse !== undefined ? makeClickhouseReader(deps.clickhouse, deps.logger) : undefined;
+  // PROC-DG0B: the names view's clearance of a supplier code before it scopes a read or is
+  // echoed, read from the serving DB whatever the DA v3 flag (totals and the legacy grain need it
+  // too). Building the reader runs no query; an unreadable view clears nothing.
+  const supplierClearance: SupplierClearancePort = {
+    clearedSupplierCodes: makeDaV3AnalysisSource(deps.db, deps.logger).clearedSupplierCodes,
+  };
   const legacyAnalysis = (): AnalysisRepo => {
     const generationRepo = makeProcurementGenerationRepo(deps.db, Date.now, deps.logger);
     const supplierGeography = makeSupplierGeographyPolicy(deps.db, Date.now, deps.logger);
@@ -226,7 +232,8 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
             clickhouseReader
           )
         : makeUnconfiguredAnalysisRepo(),
-      deps.supplierDisclosure
+      deps.supplierDisclosure,
+      supplierClearance
     );
   };
   // Legacy off: no legacy generation, geography or fact read is built at all.
@@ -264,12 +271,6 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
   // PROC-B51G: DA supplier buckets are named only through the v3 source's D6 name gate, per
   // answer. Without the v3 grain no DA supplier bucket is named.
   const daSupplierNames = daV3Source !== undefined ? { namesOf: daV3Source.namesOf } : undefined;
-  // PROC-DG0B: the names view's clearance of a supplier code before it scopes a read or is
-  // echoed. Without the v3 source nothing clears, so every supplier filter is withheld.
-  const supplierClearance =
-    daV3Source !== undefined
-      ? { clearedSupplierCodes: daV3Source.clearedSupplierCodes }
-      : NO_SUPPLIER_CLEARANCE;
   const legacyResolvers = makeProcurementResolvers({
     repo,
     analysis,
