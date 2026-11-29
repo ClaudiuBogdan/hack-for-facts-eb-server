@@ -43,6 +43,7 @@ import type {
   CaCounts,
   CaKeySet,
   CaRecordsReader,
+  CaSnapshotOptions,
   CaRecordsRepo,
   CaWindow,
 } from './ca-records-ports.js';
@@ -163,7 +164,8 @@ const inSnapshot = async <T>(
     reader: CaRecordsReader,
     envelope: CaEnvelope,
     floor: string
-  ) => Promise<Result<T, ApiError>>
+  ) => Promise<Result<T, ApiError>>,
+  options?: CaSnapshotOptions
 ): Promise<Result<T, ApiError>> => {
   if (!deps.repo.enabled) return err(disabled());
   return deps.repo.snapshot(async (reader) => {
@@ -184,7 +186,7 @@ const inSnapshot = async <T>(
       },
       servedFloor(reader.publishedFloor())
     );
-  });
+  }, options);
 };
 
 /** Rows of these keys with their winners and buyers' public names, mapped. */
@@ -387,6 +389,15 @@ const NO_COUNTS: CaCounts = {
   undatedCount: 0,
 };
 
+/**
+ * The winner summary's queries stop at 5 s, below the client's 6 s probe deadline, so a scan the
+ * client has abandoned does not run on (PROC-JTCQ). A timeout is the same retryable refusal.
+ */
+export const CA_WINNER_SUMMARY_TIMEOUT_MS = 5_000;
+const WINNER_SUMMARY_SNAPSHOT: CaSnapshotOptions = {
+  statementTimeoutMs: CA_WINNER_SUMMARY_TIMEOUT_MS,
+};
+
 export const caWinnerSummary = async (
   deps: CaRecordsDeps,
   request: { winnerFiscalCode: unknown; from?: string | null; to?: string | null }
@@ -395,20 +406,24 @@ export const caWinnerSummary = async (
   if (code.isErr()) return err(code.error);
   const asked = validateCaWindow(request.from, request.to);
   if (asked.isErr()) return err(asked.error);
-  return inSnapshot(deps, async (reader, envelope, floor) => {
-    const window = windowIn(asked.value, floor);
-    const set = await winnerKeySet(reader, code.value);
-    if (set.isErr()) return err(set.error);
-    const keys = set.value.keys;
-    const counts = keys === null ? ok(NO_COUNTS) : await reader.keySetCounts(keys, window);
-    if (counts.isErr()) return err(counts.error);
-    return ok({
-      ...envelope,
-      ...counts.value,
-      window: windowAnswer(window, floor),
-      winner: set.value.winner,
-    });
-  });
+  return inSnapshot(
+    deps,
+    async (reader, envelope, floor) => {
+      const window = windowIn(asked.value, floor);
+      const set = await winnerKeySet(reader, code.value);
+      if (set.isErr()) return err(set.error);
+      const keys = set.value.keys;
+      const counts = keys === null ? ok(NO_COUNTS) : await reader.keySetCounts(keys, window);
+      if (counts.isErr()) return err(counts.error);
+      return ok({
+        ...envelope,
+        ...counts.value,
+        window: windowAnswer(window, floor),
+        winner: set.value.winner,
+      });
+    },
+    WINNER_SUMMARY_SNAPSHOT
+  );
 };
 
 export const listCaWinnerRecords = async (

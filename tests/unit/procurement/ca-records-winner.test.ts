@@ -8,6 +8,7 @@ import { ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CA_WINNER_SUMMARY_TIMEOUT_MS,
   caWinnerSummary,
   listCaWinnerRecords,
 } from '@/modules/procurement/core/ca-records-usecases.js';
@@ -16,6 +17,7 @@ import { CA_WINNER_MAX_KEYS, type CaKey } from '@/modules/procurement/core/ca-re
 import type {
   CaRecordsReader,
   CaRecordsRepo,
+  CaSnapshotOptions,
   CaWinnerGate,
   CaWinnerKeys,
 } from '@/modules/procurement/core/ca-records-ports.js';
@@ -34,7 +36,12 @@ const unused = (): never => {
   throw new Error('not expected in this test');
 };
 
-const fakeRepo = (gate: CaWinnerGate, keys: CaWinnerKeys, calls: Calls): CaRecordsRepo => {
+const fakeRepo = (
+  gate: CaWinnerGate,
+  keys: CaWinnerKeys,
+  calls: Calls,
+  options: (CaSnapshotOptions | undefined)[] = []
+): CaRecordsRepo => {
   const reader: CaRecordsReader = {
     dataAsOf: () => Promise.resolve(ok(AS_OF)),
     namesReadable: () => true,
@@ -65,7 +72,13 @@ const fakeRepo = (gate: CaWinnerGate, keys: CaWinnerKeys, calls: Calls): CaRecor
     buyerProbe: unused,
     buyerRegistryNames: unused,
   };
-  return { enabled: true, snapshot: (read) => read(reader) };
+  return {
+    enabled: true,
+    snapshot: (read, asked) => {
+      options.push(asked);
+      return read(reader);
+    },
+  };
 };
 
 const keysOf = (count: number, sourceOf: (i: number) => string = () => 'seap'): CaKey[] =>
@@ -173,5 +186,22 @@ describe('winner-code lists: read order and refusals', () => {
     expect(summary._unsafeUnwrap()).toMatchObject({ recordCount: 0, undatedCount: 0 });
     expect(list._unsafeUnwrap()).toMatchObject({ items: [], total: 0, hasMore: false });
     expect(calls).toEqual({ winnerKeys: 2, keySetCounts: 0, keySetPage: 0 });
+  });
+
+  it('runs the winner summary under a 5 s statement timeout, and the winner list under the repo default (PROC-JTCQ)', async () => {
+    const calls: Calls = { winnerKeys: 0, keySetCounts: 0, keySetPage: 0 };
+    const options: (CaSnapshotOptions | undefined)[] = [];
+    const deps = {
+      repo: fakeRepo(
+        { disclosed: true, naming: VIEW_COMPANY, viewNamed: false },
+        SOME_KEYS,
+        calls,
+        options
+      ),
+    };
+    await caWinnerSummary(deps, { winnerFiscalCode: CODE });
+    await listCaWinnerRecords(deps, { winnerFiscalCode: CODE, page: 1, pageSize: 5 });
+    expect(CA_WINNER_SUMMARY_TIMEOUT_MS).toBe(5_000);
+    expect(options).toEqual([{ statementTimeoutMs: 5_000 }, undefined]);
   });
 });

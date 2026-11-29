@@ -134,6 +134,16 @@ export interface CaRecordsReader {
   ): Promise<Result<ReadonlyMap<string, string>, ApiError>>;
 }
 
+/** How one snapshot runs. */
+export interface CaSnapshotOptions {
+  /**
+   * The statement timeout of this snapshot's queries, in ms, when it must be shorter than the
+   * repo's 10 s (the repo never lengthens it). The winner summary, a probe the client abandons at
+   * 6 s, runs under 5 s so an abandoned scan stops before it (PROC-JTCQ).
+   */
+  readonly statementTimeoutMs?: number;
+}
+
 export interface CaRecordsRepo {
   /** False when PROCUREMENT_CA_RECORDS_ENABLED is off: every snapshot refuses without a query. */
   readonly enabled: boolean;
@@ -143,6 +153,7 @@ export interface CaRecordsRepo {
    * names and disclosure views are no less readable (otherwise a retryable unavailable error).
    */
   snapshot<T>(
-    read: (reader: CaRecordsReader) => Promise<Result<T, ApiError>>
+    read: (reader: CaRecordsReader) => Promise<Result<T, ApiError>>,
+    options?: CaSnapshotOptions
   ): Promise<Result<T, ApiError>>;
 }

@@ -5,11 +5,15 @@
  * view (`not_deployed`) from a missing grant (`not_readable`).
  */
 
+import { ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
-import { makeCaRecordsRepo } from '@/modules/procurement/shell/repo/ca-records-repo.js';
+import {
+  makeCaRecordsRepo,
+  snapshotTimeoutMs,
+} from '@/modules/procurement/shell/repo/ca-records-repo.js';
 
-import { makeCapturingDb } from '../../fixtures/capturing-db.js';
+import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 
 const P1 = '2026-11-18T03:10:00.000000Z';
 const P2 = '2026-11-19T03:10:00.000000Z';
@@ -92,5 +96,43 @@ describe('contract-award snapshot reasons', () => {
     expect(missing.message).toBe(denied.message);
     expect(missing.reason).toBe('not_deployed');
     expect(denied.reason).toBe('not_readable');
+  });
+});
+
+describe('contract-award snapshot statement timeout (PROC-JTCQ)', () => {
+  const timeoutsSet = async (statementTimeoutMs?: number): Promise<string[]> => {
+    const captured: CapturedQuery[] = [];
+    const db = makeCapturingDb(captured, {
+      respond: (text) =>
+        text.includes('as views')
+          ? [
+              {
+                views: true,
+                deployed: true,
+                names: true,
+                registry: true,
+                disclosure: true,
+                release: true,
+              },
+            ]
+          : [],
+    });
+    await makeCaRecordsRepo(db, true).snapshot(
+      () => Promise.resolve(ok(null)),
+      statementTimeoutMs === undefined ? undefined : { statementTimeoutMs }
+    );
+    return captured.map((q) => q.sql).filter((text) => text.includes('statement_timeout'));
+  };
+
+  it('sets 10 s by default and the shorter timeout a caller asks for, in the snapshot', async () => {
+    expect(await timeoutsSet()).toEqual(['set local statement_timeout = 10000']);
+    expect(await timeoutsSet(5_000)).toEqual(['set local statement_timeout = 5000']);
+  });
+
+  it('never lengthens the timeout or takes a malformed one', () => {
+    expect(snapshotTimeoutMs(undefined)).toBe(10_000);
+    expect(snapshotTimeoutMs(5_000)).toBe(5_000);
+    for (const asked of [10_000, 20_000, 0, -1, 2.5, Number.NaN, Number.POSITIVE_INFINITY])
+      expect(snapshotTimeoutMs(asked)).toBe(10_000);
   });
 });

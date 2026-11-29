@@ -79,6 +79,15 @@ const PUBLIC_NAMES_NAME = `${DA_RELEASE_SCHEMA}.party_public_names`;
 
 const AS_OF_SQL = sql`to_char(max(data_as_of) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const STATEMENT_TIMEOUT_MS = 10_000;
+
+/**
+ * The statement timeout of one snapshot: the repo's 10 s, or a shorter whole-millisecond one the
+ * caller asks for (PROC-JTCQ). Anything else (not a positive integer, or longer) keeps 10 s.
+ */
+export const snapshotTimeoutMs = (asked: number | undefined): number =>
+  asked !== undefined && Number.isInteger(asked) && asked > 0 && asked < STATEMENT_TIMEOUT_MS
+    ? asked
+    : STATEMENT_TIMEOUT_MS;
 const RELEASE_NAME = `${DA_RELEASE_SCHEMA}.da_release`;
 /**
  * The release's first served award day (PROC-ACX6, release 2): a column granted on its own. It is
@@ -686,8 +695,9 @@ const REPUBLISHED = (reason: 'republished' | 'not_readable' = 'republished'): Ap
 
 export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
   enabled,
-  snapshot: async (read) => {
+  snapshot: async (read, options) => {
     if (!enabled) return err(disabled());
+    const timeoutMs = snapshotTimeoutMs(options?.statementTimeoutMs);
     try {
       const seen: { access: Access | null } = { access: null };
       const result = await db
@@ -695,7 +705,7 @@ export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
         .setIsolationLevel('repeatable read')
         .execute(async (trx) => {
           await sql`set transaction read only`.execute(trx);
-          await sql`set local statement_timeout = ${sql.lit(STATEMENT_TIMEOUT_MS)}`.execute(trx);
+          await sql`set local statement_timeout = ${sql.lit(timeoutMs)}`.execute(trx);
           const access = await probeAccess(trx, true);
           seen.access = access;
           if (!access.views)
