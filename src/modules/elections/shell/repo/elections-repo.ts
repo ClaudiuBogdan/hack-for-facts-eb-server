@@ -518,7 +518,7 @@ const occurrencesOf = async (
           and f.office=k.office and f.scope_key='national' and f.contest_key is null)
          or exists (select 1 from elections.turnout_figures f where f.publication_id=k.publication_id and f.occurrence_key=k.occurrence_key
           and f.office=k.office and f.scope_key='national' and f.contest_key is null)) as has_national_totals,
-        case when k.office in ('mayor','local_council') then (
+        (
           select min(c.scope_key) from (
             (select f.scope_key from elections.result_tallies f where f.publication_id=k.publication_id
               and f.occurrence_key=k.occurrence_key and f.office=k.office and f.scope_type='county'
@@ -528,7 +528,7 @@ const occurrencesOf = async (
               and f.occurrence_key=k.occurrence_key and f.office=k.office and f.scope_type='county'
               and f.contest_key is null order by f.scope_key limit 1)
           ) c
-        ) end as first_county_total
+        ) as first_county_total
       from (select publication_id,occurrence_key,office,max(n) n from recorded group by publication_id,occurrence_key,office) k
       order by k.publication_id,k.occurrence_key,k.office
     `.execute(trx)
