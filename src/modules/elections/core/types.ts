@@ -119,6 +119,7 @@ export const ELECTION_ISSUE_CODES = [
 export interface ElectionOfficeCountRecord {
   readonly office: string;
   readonly contests: number;
+  readonly hasNationalTotals?: boolean;
 }
 
 export interface ElectionOccurrenceRecord {
@@ -275,6 +276,7 @@ export interface ElectionPage<T> {
 export interface ElectionOfficeCount {
   readonly office: string;
   readonly contests: number;
+  readonly hasNationalTotals?: boolean;
 }
 
 /** One ballot day of an event. The round is an attribute; the date is the identity. */

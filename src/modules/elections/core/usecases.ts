@@ -124,7 +124,11 @@ const toOccurrence = (record: ElectionOccurrenceRecord): Result<ElectionOccurren
     round: record.round,
     kind: record.kind,
     status: record.status,
-    offices: record.offices.map(({ office, contests }) => ({ office, contests })),
+    offices: record.offices.map(({ office, contests, hasNationalTotals }) => ({
+      office,
+      contests,
+      ...(hasNationalTotals === undefined ? {} : { hasNationalTotals }),
+    })),
   });
 };
 

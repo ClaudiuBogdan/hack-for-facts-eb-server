@@ -496,7 +496,13 @@ const occurrencesOf = async (
   ).rows;
   if (duplicated.length > 0) return err(databaseError('Elections occurrence is active twice.'));
   const counts = (
-    await sql<{ publication_id: string; occurrence_key: string; office: string; contests: string }>`
+    await sql<{
+      publication_id: string;
+      occurrence_key: string;
+      office: string;
+      contests: string;
+      has_national_totals: boolean;
+    }>`
       with recorded as (
         select c.publication_id, c.occurrence_key, c.office, count(*) as n
         from elections.serving_contests c where c.publication_id = any(${publications}::bigint[])
@@ -506,18 +512,29 @@ const occurrencesOf = async (
         from elections.figure_coverage f where f.publication_id = any(${publications}::bigint[])
           and f.scope_type = 'national' and f.state = 'usable'
       )
-      select publication_id::text as publication_id, occurrence_key, office, max(n)::text as contests
-      from recorded group by publication_id, occurrence_key, office
-      order by publication_id, occurrence_key, office
+      select k.publication_id::text as publication_id, k.occurrence_key, k.office, k.n::text as contests,
+        (exists (select 1 from elections.result_tallies f where f.publication_id=k.publication_id and f.occurrence_key=k.occurrence_key
+          and f.office=k.office and f.scope_key='national' and f.contest_key is null)
+         or exists (select 1 from elections.turnout_figures f where f.publication_id=k.publication_id and f.occurrence_key=k.occurrence_key
+          and f.office=k.office and f.scope_key='national' and f.contest_key is null)) as has_national_totals
+      from (select publication_id,occurrence_key,office,max(n) n from recorded group by publication_id,occurrence_key,office) k
+      order by k.publication_id,k.occurrence_key,k.office
     `.execute(trx)
   ).rows;
-  const officesBy = new Map<string, { office: string; contests: number }[]>();
+  const officesBy = new Map<
+    string,
+    { office: string; contests: number; hasNationalTotals: boolean }[]
+  >();
   for (const row of counts) {
     const contests = exactCount(row.contests);
     if (contests.isErr()) return err(contests.error);
     const key = `${row.publication_id}\u0000${row.occurrence_key}`;
     const list = officesBy.get(key) ?? [];
-    list.push({ office: row.office, contests: contests.value });
+    list.push({
+      office: row.office,
+      contests: contests.value,
+      hasNationalTotals: row.has_national_totals,
+    });
     officesBy.set(key, list);
   }
   const eventOf = new Map(events.map((row) => [row.publication_id, row.event_key]));

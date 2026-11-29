@@ -73,6 +73,8 @@ export const electionsTypeDefs =
   type ElectionOfficeCount {
     office: String!
     contests: Int!
+    "Whether an office-level national summary is available on this day."
+    hasNationalTotals: Boolean
   }
 
   "One ballot day of an event; the date is its identity, the round an attribute."
