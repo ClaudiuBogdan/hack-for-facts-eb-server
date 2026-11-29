@@ -242,6 +242,26 @@ describe('races', () => {
     expect(race).toMatchObject({ tied: true, marginVotes: '0', marginPoints: null });
   });
 
+  it('keeps explicit zero vote rows without reporting a zero-vote tie', () => {
+    const tallies = mapTallies([tally('a', '0'), tally('b', '0')], undefined)._unsafeUnwrap();
+    expect(tallies.map((row) => row.value)).toEqual(['0', '0']);
+    expect(raceOf(tallies)).toBeNull();
+    const figures = toScopeFigures(
+      {
+        place: place('uat:179604'),
+        tallies: [],
+        turnout: [
+          figure('registered', '0', { issues: ['ZERO_ORDINARY_STATION_RETURN'] }),
+          figure('voted', '0'),
+        ],
+      },
+      false,
+      'ro:presidential:2000:2000-11-26'
+    )._unsafeUnwrap();
+    expect(figures.turnout[0]?.issues).toContain('ZERO_ORDINARY_STATION_RETURN');
+    expect(figures.participation).toBeNull();
+  });
+
   it('has no runner-up for one competitor and no race without votes', () => {
     expect(raceOf(mapTallies([tally('a', '7')], valid)._unsafeUnwrap())).toMatchObject({
       runnerUp: null,

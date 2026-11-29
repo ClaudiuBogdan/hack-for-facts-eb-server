@@ -322,7 +322,11 @@ const raceEntry = (tally: ElectionTally): ElectionRaceEntry => ({
 export const raceOf = (tallies: readonly ElectionTally[]): ElectionRace | null => {
   const votes = tallies.filter((tally) => tally.measure === 'votes');
   const [leader, runnerUp] = votes;
-  if (leader === undefined || votes.some((tally) => tally.competitor.kind === 'ballot_option'))
+  if (
+    leader === undefined ||
+    leader.value === '0' ||
+    votes.some((tally) => tally.competitor.kind === 'ballot_option')
+  )
     return null;
   const comparable = votes.every(
     (tally) =>
