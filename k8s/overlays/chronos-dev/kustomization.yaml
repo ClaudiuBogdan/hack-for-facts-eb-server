@@ -24,4 +24,4 @@ patches:
 images:
 - name: harbor.devostack.com/hack-for-facts/hack-for-facts-eb-server
   newName: harbor.devostack.com/hack-for-facts/hack-for-facts-eb-server
-  newTag: 055b47e8e6e060e5ea1d0b0dff0cb860862141fd
+  newTag: a57c7a0fe042fc01c1a7b1ec907dd227137a5d7f
