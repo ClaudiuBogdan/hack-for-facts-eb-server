@@ -61,6 +61,7 @@ public provenance contract exists), manifests, `attrs` and inactive generations.
   contest, only when every vote tally of the place counts the same voters and none
   is SUSPECT; it carries their status, completeness, finality and issues. A leader
   is never a winner; votes are never mandates; mandate phases are never summed.
+- A source can mark attendance with `TURNOUT_INCLUDES_SUPPLEMENTARY_VOTERS` when all attendees at a place are compared with its local permanent roll. The public response preserves the counts and valid-vote shares and withholds the computed participation rate. In the 2009 referendum some BEC published locality ratios exceed 100%.
 - All arithmetic is integer (BigInt); percentages round half-up to two decimals.
 
 ## 4. Surfaces

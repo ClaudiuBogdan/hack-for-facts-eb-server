@@ -319,6 +319,31 @@ describe('participation', () => {
     }
   );
 
+  it('preserves supplementary attendance and its vote shares without a resident turnout rate', () => {
+    const result = toScopeFigures(
+      {
+        place: place('uat:125757'),
+        tallies: [tally('yes', '6'), tally('no', '2')],
+        turnout: [
+          figure('registered', '1374'),
+          figure('voted', '1440', { issues: ['TURNOUT_INCLUDES_SUPPLEMENTARY_VOTERS'] }),
+          figure('valid', '8'),
+        ],
+      },
+      false,
+      'ro:referendum:2009:2009-11-22'
+    )._unsafeUnwrap();
+    expect(result.participation).toBeNull();
+    expect(result.turnout).toContainEqual(
+      expect.objectContaining({
+        measure: 'voted',
+        value: '1440',
+        issues: ['TURNOUT_INCLUDES_SUPPLEMENTARY_VOTERS'],
+      })
+    );
+    expect(result.tallies[0]?.share?.percent).toBe('75.00');
+  });
+
   it('preserves genuine zero counts for both registration bases', () => {
     const record = {
       place: place('uat:1017'),
