@@ -25,7 +25,9 @@ import {
   disclosureKeyOf,
   invalidInput,
   isWithheldOrganizationIdentifier,
+  makeConcurrencyGate,
   serviceUnavailable,
+  timeoutError,
   type ApiError,
   type Logger,
   type SupplierDisclosurePort,
@@ -132,51 +134,54 @@ const ISSUED_MAX = 32;
  * Bound: at most SKELETONS_MAX entries (least recently used dropped first), each under a fixed-size
  * key digest with at most TOPN_MAX + 4 buckets (firms, joint, withheld, other, unknown), under 2 MB
  * a pod, each for at most SKELETON_TTL_MS; one computation in flight per key, and at most
- * FULL_READS_MAX full supplier rankings at once per pod (a request waits FULL_READ_WAIT_MS for a
- * slot, then is refused as busy and retryable). A ranking that shows no firm is never kept: its warm
+ * FULL_READS_MAX full supplier rankings at once per pod (at most FULL_READS_QUEUED wait, each up to
+ * FULL_READ_WAIT_MS, then are refused as busy and retryable; an admitted read past
+ * FULL_READ_DEADLINE_MS frees its slot and answers a retryable timeout). A ranking that shows no firm is never kept: its warm
  * read would read no clearance, so nothing would notice the names view becoming unreadable.
  */
 const SKELETONS_MAX = 64;
 const SKELETON_TTL_MS = 30 * 60 * 1000;
 const FULL_READS_MAX = 2;
+const FULL_READS_QUEUED = 8;
 const FULL_READ_WAIT_MS = 5000;
+/** A full national ranking over every year takes 7.5-9.4 s on prod (29 Nov): well inside this. */
+const FULL_READ_DEADLINE_MS = 30_000;
 
-/** A bounded admission for full supplier rankings (each clears every candidate code). */
-const makeAdmission = (max: number, waitMs: number) => {
-  let running = 0;
-  const waiting: (() => void)[] = [];
-  const release = (): void => {
-    const next = waiting.shift();
-    if (next !== undefined) next();
-    else running -= 1;
-  };
-  /** Runs `work` in a slot, or answers busy when none frees within `waitMs`. */
+/**
+ * A bounded admission for full supplier rankings (each clears every candidate code): the kernel's
+ * FIFO gate (at most `max` running, at most FULL_READS_QUEUED waiting, each for at most `waitMs`,
+ * the deadline re-checked at handoff), and an end-to-end deadline per admitted read so a stalled
+ * connection cannot hold a slot (or its single-flight joiners) for ever: past it the slot is freed
+ * and the request (and its joiners) answer a retryable timeout. The read itself may still finish in
+ * the background; its statements keep their own 10 s timeout.
+ */
+const makeAdmission = (max: number, waitMs: number, deadlineMs: number) => {
+  const gate = makeConcurrencyGate({
+    maxConcurrent: max,
+    maxQueued: FULL_READS_QUEUED,
+    queueWaitMs: waitMs,
+  });
   return async <T>(work: () => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> => {
-    if (running < max) {
-      running += 1;
-    } else {
-      const admitted = await new Promise<boolean>((resolve) => {
-        const grant = (): void => {
-          clearTimeout(timer);
-          resolve(true);
-        };
-        const timer = setTimeout(() => {
-          const at = waiting.indexOf(grant);
-          if (at >= 0) waiting.splice(at, 1);
-          resolve(false);
-        }, waitMs);
-        timer.unref();
-        waiting.push(grant);
-      });
-      if (!admitted)
-        return err(busyRetryLater('Supplier rankings are busy; repeat the request.', 5));
-    }
+    const ticket = await gate.acquire();
+    if (ticket.isErr())
+      return err(busyRetryLater('Supplier rankings are busy; repeat the request.', 5));
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await work();
-    } catch (error) {
-      return err(databaseError('Contract supplier ranking failed', error));
+      const overdue = new Promise<Result<T, ApiError>>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(err(timeoutError('Contract supplier ranking timed out.')));
+        }, deadlineMs);
+        timer.unref();
+      });
+      return await Promise.race([
+        work().catch((error: unknown) =>
+          err(databaseError('Contract supplier ranking failed', error))
+        ),
+        overdue,
+      ]);
     } finally {
-      release();
+      clearTimeout(timer);
+      ticket.value.release();
     }
   };
 };
@@ -214,6 +219,7 @@ export const makeCaMoneyAnalysisSource = (
     readonly now?: () => number;
     readonly fullReadsMax?: number;
     readonly fullReadWaitMs?: number;
+    readonly fullReadDeadlineMs?: number;
   } = {}
 ): CaMoneyAnalysisSource => {
   const now = options.now ?? Date.now;
@@ -221,7 +227,8 @@ export const makeCaMoneyAnalysisSource = (
   const skeletons = new Map<string, Skeleton>();
   const admit = makeAdmission(
     options.fullReadsMax ?? FULL_READS_MAX,
-    options.fullReadWaitMs ?? FULL_READ_WAIT_MS
+    options.fullReadWaitMs ?? FULL_READ_WAIT_MS,
+    options.fullReadDeadlineMs ?? FULL_READ_DEADLINE_MS
   );
   /** One full computation in flight per key: its answer, and the skeleton it kept (if any). */
   const computing = new Map<

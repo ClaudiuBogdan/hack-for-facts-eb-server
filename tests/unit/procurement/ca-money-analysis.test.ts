@@ -1101,7 +1101,7 @@ describe('national supplier ranking skeletons (PROC-82X4 slice 1)', () => {
       d6?: 'enforced' | 'off';
       clock?: { t: number };
       rows?: readonly CaMoneyKeyRow[];
-      admission?: { fullReadsMax?: number; fullReadWaitMs?: number };
+      admission?: { fullReadsMax?: number; fullReadWaitMs?: number; fullReadDeadlineMs?: number };
     } = {}
   ) => {
     const state = {
@@ -1375,10 +1375,17 @@ describe('national supplier ranking skeletons (PROC-82X4 slice 1)', () => {
     const two = j.rank();
     for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
     j.state.label = 'ALTA';
+    j.state.naming = 'masked';
     j.state.held?.release();
     j.state.held = null;
-    expect((await one)._unsafeUnwrap().names?.get(A)?.name).toBe(`FIRMA ${A} SA`);
-    expect((await two)._unsafeUnwrap().names?.get(A)?.name).toBe(`ALTA ${A} SA`);
+    expect((await one)._unsafeUnwrap().names?.get(A)).toMatchObject({
+      kind: 'company',
+      name: `FIRMA ${A} SA`,
+    });
+    expect((await two)._unsafeUnwrap().names?.get(A)).toMatchObject({
+      kind: 'person_masked',
+      name: `ALTA ${A} SA`,
+    });
   });
 
   it('keeps no failed computation: an Err or a rejected read, then a retry that computes and keeps', async () => {
@@ -1431,6 +1438,40 @@ describe('national supplier ranking skeletons (PROC-82X4 slice 1)', () => {
     (await third)._unsafeUnwrap();
     expect(w.fake.reads).toHaveLength(2);
   });
+
+  it('frees a stalled full ranking’s slot at its deadline, answering it and its joiners a timeout', async () => {
+    const w = world({
+      admission: { fullReadsMax: 1, fullReadWaitMs: 1000, fullReadDeadlineMs: 20 },
+    });
+    w.hold();
+    const stalled = w.rank(2);
+    const joiner = w.rank(2);
+    for (const read of [await stalled, await joiner])
+      expect(read._unsafeUnwrapErr()).toMatchObject({ type: 'Timeout' });
+    // The slot is free again: another key is admitted and answered once the view responds.
+    w.state.held?.release();
+    w.state.held = null;
+    (await w.rank(3))._unsafeUnwrap();
+  });
+
+  it('queues at most 8 full rankings; one more is refused as busy at once', async () => {
+    const w = world({ admission: { fullReadsMax: 1, fullReadWaitMs: 1000 } });
+    w.hold();
+    const running = [w.rank(1)];
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    for (let topN = 2; topN <= 9; topN += 1) running.push(w.rank(topN));
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    const started = Date.now();
+    const refused = await w.rank(10);
+    expect(refused._unsafeUnwrapErr()).toMatchObject({
+      type: 'ServiceUnavailable',
+      retryAfterSeconds: 5,
+    });
+    expect(Date.now() - started).toBeLessThan(500);
+    w.state.held?.release();
+    w.state.held = null;
+    for (const read of await Promise.all(running)) expect(read.isOk()).toBe(true);
+  });
 });
 
 describe('the final names-gate check of a contract supplier answer (PROC-82X4 review)', () => {
@@ -1462,6 +1503,40 @@ describe('the final names-gate check of a contract supplier answer (PROC-82X4 re
       type: 'ServiceUnavailable',
       reason: 'republished',
     });
+    expect(JSON.stringify(refused._unsafeUnwrapErr())).not.toContain(PUBLIC);
+  });
+
+  it('checks D6 last: a supplier D6 removes while the names gate is read is refused', async () => {
+    const fake = fakePort({
+      keyRows: [
+        keyRow({ key: PUBLIC, keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n }),
+      ],
+    });
+    const state = { listed: [PUBLIC] };
+    const d6: SupplierDisclosurePort = {
+      enforced: true,
+      publicSupplierCodes: () => Promise.resolve(ok(codes(AS_OF, state.listed))),
+      privacyAsOf: () => Promise.resolve(ok(AS_OF)),
+    };
+    const { deps: d } = withDa(
+      fake.port,
+      new Map([[PUBLIC, { kind: 'company', name: 'FIRMA SA' }]]),
+      { d6 }
+    );
+    const refused = await analysisBreakdown(
+      {
+        ...d,
+        supplierClearance: {
+          // The names gate still clears the code; D6 removes it while the gate is read.
+          clearedSupplierCodes: (asked: readonly string[]) => {
+            state.listed = [];
+            return Promise.resolve(ok(new Set(asked)));
+          },
+        },
+      },
+      { scope: { grain: 'contract' }, dimension: 'supplier', topN: 10 }
+    );
+    expect(refused._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
     expect(JSON.stringify(refused._unsafeUnwrapErr())).not.toContain(PUBLIC);
   });
 });

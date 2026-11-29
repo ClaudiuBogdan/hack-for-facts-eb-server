@@ -162,7 +162,8 @@ const build = async (
   const disclosure: SupplierDisclosurePort = {
     enforced,
     privacyAsOf: () => Promise.resolve(ok(null)),
-    publicSupplierCodes: () => Promise.resolve(ok(new FiscalCodeSet(['14399840'], PUBLISHED))),
+    publicSupplierCodes: () =>
+      Promise.resolve(ok(new FiscalCodeSet(['14399840', '2000002'], PUBLISHED))),
   };
   const repo = withDaDisclosure(base, disclosure);
   const instance = fastifyLib({ logger: false });

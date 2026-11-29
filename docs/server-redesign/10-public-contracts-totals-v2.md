@@ -159,13 +159,15 @@ type).
   D6 change and every naming refill moves) and the DA publication of the names gate. Names are never kept:
   every request reads the clearance and name of each code it shows, fenced by code, and recomputes in full,
   uncached, when one no longer clears. One computation runs per key, and at most two full supplier rankings
-  run at once in a pod (a third waits up to 5 s, then is refused as busy and retryable). At most 64
+  run at once in a pod (at most eight more wait, each up to 5 s, then are refused as busy and retryable; an
+  admitted read past 30 s frees its slot and answers a retryable timeout). At most 64
   skeletons are kept, least recently used dropped first, each for at most 30 minutes, under a fixed-size key
   digest with at most `topN + 4` buckets (under 2 MB a pod). Nothing is kept without a D6 stamp, for a
   supplier-scoped ranking, for a ranking that shows no firm, or for an abstention or error; answers stay
   `no-store`. Once a breakdown or facets answer is built, every code a names-gated block shows (v3 direct
-  acquisitions, money-build contract awards) is re-cleared through the names view, and the answer is refused
-  as retryable if one no longer clears (a hide, or the view's grant revoked during the request). Residual: a clearance change with no stamp (none
+  acquisitions, money-build contract awards) is re-cleared through the names view, then checked against a
+  fresh D6 publication last; the answer is refused as retryable if one no longer clears or is no longer
+  public (a hide, the view's grant revoked, or a D6 removal during the request). Residual: a clearance change with no stamp (none
   is possible today: the view's `code_shown` is constant true and naming rows move the stamp) would leave a
   tail code's money in `other` rather than `withheld` until the next stamp; aggregate only, no code shown.
 - **Withheld supplier scopes.** A supplier scope the build reads nothing for (not public now, or no public
