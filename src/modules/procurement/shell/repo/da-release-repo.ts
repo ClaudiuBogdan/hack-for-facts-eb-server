@@ -396,6 +396,42 @@ const partyKeys = async (
   ).rows;
 
 /**
+ * One supplier code's public party rows as a condition on relation `alias` (purchases `p` or the
+ * per-party rollup `r`): its (source_name, supplier_party_id) keys, bound as ids per source. The
+ * keys are read in the caller's snapshot, from the same view and with the same D6 condition as the
+ * filter's subquery (`partyKeys`), so the rows are the same; no key matches nothing (PROC-NPT7).
+ */
+const supplierPartyCondition = async (
+  trx: Db,
+  code: string,
+  columns: Columns,
+  alias: 'p' | 'r'
+): Promise<RawBuilder<unknown>> => {
+  const keys = await partyKeys(trx, 'supplier', code, columns);
+  const sources = [...new Set(keys.map((key) => key.source_name))];
+  if (sources.length === 0) return sql`false`;
+  const source = sql.ref(`${alias}.source_name`);
+  const party = sql.ref(`${alias}.supplier_party_id`);
+  return sql`(${sql.join(
+    sources.map(
+      (name) =>
+        sql`(${source} = ${name} and ${party} = any(${keys
+          .filter((key) => key.source_name === name)
+          .map((key) => key.portal_party_id)}::text[]))`
+    ),
+    sql` or `
+  )})`;
+};
+
+/**
+ * PROC-DG0B: whether a supplier code may filter in this snapshot: D6 readable and the names view
+ * clearing it (one publication with the rows); otherwise nothing matches, as for a withheld code.
+ */
+const supplierFilterCleared = async (trx: Db, code: string, columns: Columns): Promise<boolean> =>
+  columns.supplierDisclosure &&
+  (await clearedSupplierCodes(trx, [withoutLeadingZeros(code)])).has(withoutLeadingZeros(code));
+
+/**
  * The filter's conditions, with a buyer x supplier pair resolved to party ids first. With both
  * codes in subqueries the planner estimated a nationally large supplier's side at a few hundred
  * rows and drove the read from it, filtering the buyer per row (a 501,760-purchase supplier: 464k
@@ -412,17 +448,17 @@ const resolvedWhereOf = async (
   const { buyerFiscalCode, supplierFiscalCode, ...rest } = filter;
   // PROC-DG0B: a supplier code filters only when the names view clears it in this snapshot (one
   // publication with the rows); otherwise nothing matches, exactly as for a code D6 withholds.
-  if (supplierFiscalCode !== undefined) {
-    const code = withoutLeadingZeros(supplierFiscalCode);
-    if (!columns.supplierDisclosure || !(await clearedSupplierCodes(trx, [code])).has(code))
-      return sql`false`;
-  }
   if (
-    buyerFiscalCode === undefined ||
-    supplierFiscalCode === undefined ||
-    !columns.supplierDisclosure
+    supplierFiscalCode !== undefined &&
+    !(await supplierFilterCleared(trx, supplierFiscalCode, columns))
   )
-    return whereOf(filter, columns);
+    return sql`false`;
+  if (supplierFiscalCode === undefined) return whereOf(filter, columns);
+  // PROC-NPT7: a supplier alone is resolved to its party ids too. Through the subquery the planner
+  // estimated a 127k-purchase supplier at about 700 rows and the all-years read hit the 10 s
+  // timeout; with the ids bound it reads the supplier-day index with real estimates (0.3 s warm).
+  if (buyerFiscalCode === undefined)
+    return sql`${whereOf(rest, columns)} and ${await supplierPartyCondition(trx, supplierFiscalCode, columns, 'p')}`;
   const buyers = await partyKeys(trx, 'buyer', buyerFiscalCode, columns);
   const suppliers = await partyKeys(trx, 'supplier', supplierFiscalCode, columns);
   const idsOf = (keys: readonly PartyKey[], source: string) =>
@@ -510,15 +546,27 @@ const isMonthEnd = (day: string): boolean => {
 
 /**
  * Supplier totals the per-party rollup can answer: no filter, or only a finalization range whose
- * bounds fall on month boundaries (the rollup holds months). Any other filter reads the purchases.
+ * bounds fall on month boundaries (the rollup holds months), with or without one supplier code.
+ * Any other filter reads the purchases.
  */
 // The overall figures do not depend on the grouping, so an ungrouped request (overall only) reads
 // the same per-party tables as a supplier-grouped one: a scan of every purchase timed out at 10 s.
 const rollupEligible = (query: DaTotalsQuery): boolean => {
   if (query.groupBy !== 'supplier' && query.groupBy !== null) return false;
-  const { finalizationFrom, finalizationTo, ...rest } = query.filter;
+  // PROC-NPT7: one supplier code is answered from its party ids' rows (resolved and cleared first).
+  const { finalizationFrom, finalizationTo } = query.filter;
+  const ROLLUP_FIELDS: readonly string[] = [
+    'finalizationFrom',
+    'finalizationTo',
+    'supplierFiscalCode',
+  ];
   // Any other filter field set (a key present with an undefined value is no filter).
-  if (Object.values(rest).some((value: unknown) => value !== undefined)) return false;
+  if (
+    Object.entries(query.filter).some(
+      ([key, value]: [string, unknown]) => !ROLLUP_FIELDS.includes(key) && value !== undefined
+    )
+  )
+    return false;
   return (
     (finalizationFrom === undefined || finalizationFrom.endsWith('-01')) &&
     (finalizationTo === undefined || isMonthEnd(finalizationTo))
@@ -558,8 +606,11 @@ const supplierPartyRollupFresh = (trx: Db): Promise<boolean> =>
  * An emptied bucket (purchases 0) is skipped; a month range matches the day range it stands for
  * (a NULL month, no finalization day, only when unbounded, as `p.finalization_day >= …` would).
  */
-const rollupWhere = (filter: DaPurchaseFilter): RawBuilder<unknown> => {
-  const conditions: RawBuilder<unknown>[] = [sql`r.purchases > 0`];
+const rollupWhere = (
+  filter: DaPurchaseFilter,
+  parties: RawBuilder<unknown>
+): RawBuilder<unknown> => {
+  const conditions: RawBuilder<unknown>[] = [sql`r.purchases > 0`, parties];
   if (filter.finalizationFrom !== undefined)
     conditions.push(sql`r.month >= ${filter.finalizationFrom}::date`);
   if (filter.finalizationTo !== undefined)
@@ -567,7 +618,10 @@ const rollupWhere = (filter: DaPurchaseFilter): RawBuilder<unknown> => {
   return sql.join(conditions, sql` and `);
 };
 
-const rollupFrom = (filter: DaPurchaseFilter): RawBuilder<unknown> => {
+const rollupFrom = (
+  filter: DaPurchaseFilter,
+  parties: RawBuilder<unknown>
+): RawBuilder<unknown> => {
   return sql`
   from (select r.source_name, r.supplier_party_id,
                sum(r.counted_value) filter (where r.counted_purchases > 0) as counted_value,
@@ -575,7 +629,7 @@ const rollupFrom = (filter: DaPurchaseFilter): RawBuilder<unknown> => {
                sum(r.counted_symbolic_purchases) as symbolic_price_count,
                sum(r.purchases) as purchase_count
         from ${SUPPLIER_PARTY_ROLLUP} r
-        where ${rollupWhere(filter)}
+        where ${rollupWhere(filter, parties)}
         group by 1, 2) p
   left join ${PARTIES} s
     on s.source_name = p.source_name and s.party_kind = 'supplier'
@@ -586,13 +640,16 @@ const rollupFrom = (filter: DaPurchaseFilter): RawBuilder<unknown> => {
  * The overall line straight from the rollup's rows: it needs no party, so no per-party sums and no
  * view join (prod, 22 Nov: 0.3 s against 2.2 s through the sums).
  */
-const rollupOverall = (filter: DaPurchaseFilter): RawBuilder<unknown> => sql`
+const rollupOverall = (
+  filter: DaPurchaseFilter,
+  parties: RawBuilder<unknown>
+): RawBuilder<unknown> => sql`
   select (sum(r.counted_value) filter (where r.counted_purchases > 0))::text as counted_value,
          coalesce(sum(r.counted_purchases), 0)::text as counted_count,
          coalesce(sum(r.counted_symbolic_purchases), 0)::text as symbolic_price_count,
          coalesce(sum(r.purchases), 0)::text as purchase_count
   from ${SUPPLIER_PARTY_ROLLUP} r
-  where ${rollupWhere(filter)}`;
+  where ${rollupWhere(filter, parties)}`;
 
 /** MEASURES over the per-party sums (null counted value: no counted purchase). */
 const ROLLUP_MEASURES = sql`
@@ -1055,7 +1112,19 @@ const makeReader = (trx: Db, columns: Columns): DaReleaseReader => ({
       : ok(false);
     if (fromRollup.isErr()) return err(fromRollup.error);
     const viaRollup = fromRollup.value;
-    const from = viaRollup ? rollupFrom(query.filter) : SCOPE_FROM;
+    // The rollup's rows of one supplier code: cleared and resolved in this snapshot, as the
+    // purchases' filter is (PROC-DG0B, PROC-NPT7); every party when there is no supplier filter.
+    const supplierCode = query.filter.supplierFiscalCode;
+    const parties =
+      !viaRollup || supplierCode === undefined
+        ? ok(sql`true`)
+        : await attempt(async () =>
+            (await supplierFilterCleared(trx, supplierCode, columns))
+              ? supplierPartyCondition(trx, supplierCode, columns, 'r')
+              : sql`false`
+          );
+    if (parties.isErr()) return err(parties.error);
+    const from = viaRollup ? rollupFrom(query.filter, parties.value) : SCOPE_FROM;
     const resolved = viaRollup
       ? ok(sql`true`)
       : await attempt(() => resolvedWhereOf(trx, query.filter, columns));
@@ -1067,7 +1136,7 @@ const makeReader = (trx: Db, columns: Columns): DaReleaseReader => ({
         (
           await (
             viaRollup
-              ? sql<MeasureRow>`${rollupOverall(query.filter)}`
+              ? sql<MeasureRow>`${rollupOverall(query.filter, parties.value)}`
               : sql<MeasureRow>`select ${MEASURES} ${SCOPE_FROM} where ${where}`
           ).execute(trx)
         ).rows[0]

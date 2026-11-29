@@ -694,6 +694,16 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
       { finalizationFrom: '2025-08-01', finalizationTo: '2025-08-31' },
       // A month whose one counted value has one decimal (see below): both paths print cents.
       { finalizationFrom: '2026-11-01', finalizationTo: '2026-11-30' },
+      // PROC-NPT7: one supplier code, alone or with a month range: its party ids' rows only.
+      { supplierFiscalCode: COMPANY.fiscalCode ?? '' },
+      {
+        supplierFiscalCode: COMPANY.fiscalCode ?? '',
+        finalizationFrom: '2025-01-01',
+        finalizationTo: '2025-12-31',
+      },
+      // A code D6 withholds, and a code with no party: nothing, on both paths.
+      { supplierFiscalCode: SOLE_TRADER.fiscalCode ?? '' },
+      { supplierFiscalCode: '99999999' },
     ];
     // A day inside a month, or any other filter: the purchases answer.
     const INELIGIBLE = [
@@ -701,6 +711,7 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
       { finalizationTo: '2025-07-09' },
       { finalizationTo: '2025-02-27' },
       { finalizationFrom: '2025-01-01', cpvDivision: '44' },
+      { supplierFiscalCode: COMPANY.fiscalCode ?? '', finalizationFrom: '2025-07-08' },
     ];
     const battery = async () => {
       const out: unknown[] = [];
@@ -725,6 +736,12 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
       await sql`update procurement_v3.da_purchases set counted_value = 5200.0
         where finalization_day = '2026-11-13'`.execute(db);
       const purchases = await battery();
+      // The company's supplier-filtered totals are a real answer, not two empty ones that agree.
+      const company = (
+        await ask({ supplierFiscalCode: COMPANY.fiscalCode ?? '' }, 1, 100)
+      )._unsafeUnwrap();
+      expect(Number(company.overall.purchaseCount)).toBeGreaterThan(0);
+      expect(company.groups.length).toBeGreaterThan(0);
       expect(JSON.stringify(purchases)).toContain('"countedValue":"5200.00"');
       expect(JSON.stringify(purchases)).not.toContain('"countedValue":"5200.0"');
       for (const answer of purchases) expect((answer as { isOk: () => boolean }).isOk()).toBe(true);
@@ -1576,6 +1593,110 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
         expect(scan.condition).not.toContain(COMPANY.portalPartyId);
       for (const scan of scans.filter((s) => s.index === 'da_purchases_buyer_day_idx'))
         expect(scan.condition).toContain('buyer_party_id');
+
+      // PROC-NPT7: a supplier alone reads by its resolved party ids too, with exactly the rows,
+      // order, totals and month groups of the subquery statement it replaced (every source's ids of
+      // the code; never another source's id, never a buyer filter).
+      const supplierScope = (
+        where: ReturnType<typeof sql>
+      ) => sql`from procurement_v3.da_purchases p
+            where (p.source_name, p.supplier_party_id) in (select pp.source_name, pp.portal_party_id
+                from procurement_v3.da_parties_public pp where pp.party_kind = 'supplier'
+                  and pp.fiscal_code_status = 'valid' and pp.fiscal_code_clean = ${companyCode})
+              and ${where}`;
+      const supplierCases = [
+        ['supplier alone', { supplierFiscalCode: companyCode }, sql`true`],
+        ['padded', { supplierFiscalCode: `00${companyCode}` }, sql`true`],
+        [
+          'with a day range and outcomes',
+          {
+            supplierFiscalCode: companyCode,
+            finalizationFrom: '2024-03-05',
+            finalizationTo: '2025-07-09',
+            outcomes: ['accepted' as const],
+          },
+          sql`p.finalization_day >= date '2024-03-05' and p.finalization_day <= date '2025-07-09'
+            and p.outcome = 'accepted'`,
+        ],
+      ] as const;
+      for (const [label, filter, where] of supplierCases) {
+        const want = (
+          await sql<{ id: string }>`select p.purchase_id as id ${supplierScope(where)}
+            order by p.finalization_day desc nulls last, p.purchase_id desc`.execute(logged)
+        ).rows.map((row) => row.id);
+        expect(want.length, label).toBeGreaterThan(1000);
+        // The first pages, a page deep in the list and the last page a list may reach: same rows;
+        // the total is exact up to the list's depth, a capped lower bound past it.
+        const reachable = Math.min(want.length, 10_000);
+        for (const page of [1, 2, 37, Math.ceil(reachable / 50)]) {
+          const answer = (
+            await listDaPurchases(api(), { filter, sort: 'finalizationDesc', page, pageSize: 50 })
+          )._unsafeUnwrap();
+          expect([label, page, answer.total, answer.totalCapped]).toEqual([
+            label,
+            page,
+            reachable,
+            want.length > 10_000,
+          ]);
+          expect([label, page, answer.items.map((item) => item.purchaseId)]).toEqual([
+            label,
+            page,
+            want.slice((page - 1) * 50, Math.min(page * 50, reachable)),
+          ]);
+        }
+        const all = new Set(want);
+        // The code's other id in the same source and its archive id count; another source's id
+        // under the main source's id does not.
+        // (all three are accepted and dated inside every case's range).
+        expect([all.has('x-alt'), all.has('x-arch'), all.has('x-sup-alt')], label).toEqual([
+          true,
+          true,
+          true,
+        ]);
+        expect([all.has('x-third')], label).toEqual([false]);
+        const measures = (
+          await sql<{
+            counted_value: string | null;
+            counted_count: string;
+            symbolic_price_count: string;
+            purchase_count: string;
+          }>`select sum(p.counted_value) filter (where p.counted)::numeric(20,2)::text as counted_value,
+              count(*) filter (where p.counted)::text as counted_count,
+              count(*) filter (where p.counted and p.symbolic_price)::text as symbolic_price_count,
+              count(*)::text as purchase_count ${supplierScope(where)}`.execute(logged)
+        ).rows[0];
+        const totals = (await daPurchaseTotals(api(), { filter, ...ALL }))._unsafeUnwrap();
+        expect([label, totals.overall]).toEqual([
+          label,
+          {
+            countedValue: measures?.counted_value ?? null,
+            countedCount: measures?.counted_count,
+            symbolicPriceCount: measures?.symbolic_price_count,
+            purchaseCount: measures?.purchase_count,
+          },
+        ]);
+      }
+      // No subquery over the parties is left on any statement of a supplier-only read.
+      statements.length = 0;
+      await listDaPurchases(api(), {
+        filter: { supplierFiscalCode: companyCode },
+        sort: 'finalizationDesc',
+        page: 3,
+        pageSize: 50,
+      });
+      await daPurchaseTotals(api(), {
+        filter: { supplierFiscalCode: companyCode, finalizationFrom: '2024-03-05' },
+        groupBy: 'month',
+        ...ALL,
+      });
+      const supplierStatements = statements.filter((s) =>
+        s.sql.includes('from "procurement_v3"."da_purchases" p')
+      );
+      expect(supplierStatements.length).toBeGreaterThanOrEqual(3);
+      for (const s of supplierStatements) {
+        expect(s.sql).toContain('"p"."supplier_party_id" = any(');
+        expect(s.sql).not.toContain('in (select pp.source_name, pp.portal_party_id');
+      }
 
       // supplier_disclosure not readable: D6 fails closed, the pair lists and totals nothing.
       await sql`revoke select on procurement_v3.supplier_disclosure from procurement_api_read`.execute(
