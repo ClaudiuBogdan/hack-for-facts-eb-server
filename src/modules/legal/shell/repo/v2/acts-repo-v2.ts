@@ -65,6 +65,8 @@ import type { LegalActRef } from '../../../core/repo-base.js';
 import type {
   LegalAct,
   LegalActCard,
+  LegalActNotice,
+  LegalActNoticeKind,
   LegalActSummary,
   LegalCitationKey,
   LegalCountBucket,
@@ -198,6 +200,65 @@ interface ActForms {
 export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRepo => {
   const { db, legacy } = deps;
   const today = deps.today ?? ((): string | null => null);
+
+  // ── act notices (migration 20261201T100000; owner, 2026-11-29) ───────────────
+
+  // Whether the notice tables exist: a server deployed before the migration
+  // serves cards without notices instead of failing. Present is kept; absent
+  // is rechecked after a minute.
+  let noticeTables: { readonly present: boolean; readonly at: number } | null = null;
+  const noticeTablesPresent = async (): Promise<boolean> => {
+    const now = Date.now();
+    if (noticeTables !== null && (noticeTables.present || now - noticeTables.at < 60_000)) {
+      return noticeTables.present;
+    }
+    const r = await sql<{ present: boolean }>`
+      select to_regclass('legal_v2.current_act_notice_set') is not null as present
+    `.execute(db);
+    noticeTables = { present: r.rows[0]?.present === true, at: now };
+    return noticeTables.present;
+  };
+
+  /**
+   * The act's notices from the published set. newer_version_not_served is dropped when the card's
+   * newerNotAvailable is above 0 (that field already warns of the newer version); a form is named
+   * only when it is one of the card's forms.
+   */
+  const readActNotices = async (
+    actId: string,
+    newerNotAvailable: number | null,
+    cardForms: ReadonlySet<string>
+  ): Promise<LegalActNotice[]> => {
+    if (!(await noticeTablesPresent())) return [];
+    const r = await sql<{
+      kind: LegalActNoticeKind;
+      portal_url: string;
+      page_id: string;
+      form_id: string | null;
+      newest_listed_date: string | null;
+      newest_listed_label: string | null;
+      newer_versions: number | null;
+    }>`
+      select n.kind, n.portal_url, n.page_id::text as page_id, n.form_id::text as form_id,
+             n.newest_listed_date::text as newest_listed_date, n.newest_listed_label, n.newer_versions
+        from legal_v2.current_act_notice_set p
+        join legal_v2.act_notice n on n.set_id = p.set_id
+       where n.act_id = ${actId}::bigint
+       order by n.kind, n.page_id
+    `.execute(db);
+    return r.rows
+      .filter((row) => row.kind !== 'newer_version_not_served' || (newerNotAvailable ?? 0) === 0)
+      .map((row) => ({
+        kind: row.kind,
+        portalUrl: row.portal_url,
+        pageId: row.page_id,
+        documentId:
+          row.form_id !== null && cardForms.has(row.form_id) ? formDocumentId(row.form_id) : null,
+        newestListedDate: row.newest_listed_date,
+        newestListedLabel: row.newest_listed_label,
+        newerVersions: row.newer_versions,
+      }));
+  };
 
   // ── identity ────────────────────────────────────────────────────────────────
 
@@ -685,8 +746,14 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
       const bridged = bridgedRes.value.get(act.actId);
       const defRow = forms?.rows.find((r) => r.form_id === forms.def.defaultFormId);
       const canonical = defRow === undefined ? null : mapFormDocument(defRow, true, bridged);
+      const notices = await readActNotices(
+        act.actId,
+        forms?.def.newerNotAvailable ?? null,
+        new Set((forms?.rows ?? []).map((r) => r.form_id))
+      );
       return ok({
         ...act,
+        notices,
         canonicalDocumentId: canonical?.documentId ?? null,
         canonical,
         summary: bridged?.summary ?? null,

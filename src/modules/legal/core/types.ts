@@ -223,8 +223,34 @@ export interface LegalCitationKey {
   readonly issuerSlug: string;
 }
 
+/** The kinds of act notice (legal_v2.act_notice.kind). */
+export type LegalActNoticeKind =
+  'newer_version_not_served' | 'text_may_differ' | 'annex_not_served';
+
+/**
+ * legal_v2 only: a warning the act page shows, with a link to the official Portal (owner decision
+ * 2026-11-29, "Public with warnings"; the published set of legal_v2.act_notice). Only the kinds the
+ * card's other fields cannot express: newer_version_not_served (the Portal lists a newer version than
+ * any form we have; returned only when newerNotAvailable is 0), text_may_differ (the text shown lacks
+ * something the Portal page shows) and annex_not_served (an annex or linked page is not shown).
+ */
+export interface LegalActNotice {
+  readonly kind: LegalActNoticeKind;
+  /** The official Portal page to verify on (legislatie.just.ro), as serving holds it. */
+  readonly portalUrl: string;
+  readonly pageId: string;
+  /** The form concerned (`f<id>`), when it is one of the act's forms the card shows. */
+  readonly documentId: string | null;
+  /** newer_version_not_served only: the newest date the Portal lists, its label and how many are newer. */
+  readonly newestListedDate: IsoDate | null;
+  readonly newestListedLabel: string | null;
+  readonly newerVersions: number | null;
+}
+
 /** The detail card: act + canonical doc + summary + aliases + keys + honesty badge. */
 export interface LegalActCard extends LegalAct {
+  /** legal_v2 only: the act's notices from the published set (empty when none, or before the set exists). */
+  readonly notices?: readonly LegalActNotice[];
   readonly canonical: LegalDocument | null;
   readonly summary: LegalActSummary | null;
   readonly aliases: readonly string[];

@@ -552,6 +552,11 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
         const card = unwrap(await cardOf(parent));
         return card?.citationKeys ?? [];
       },
+      notices: async (parent: LegalAct) => {
+        if (!isV2(parent)) return [];
+        const card = unwrap(await cardOf(parent));
+        return card?.notices ?? [];
+      },
       versionCount: (parent: LegalAct) => resolveVersionCount(parent, acts),
       // The act-card path already carries the count; every other path reads it
       // off the batched provenance loader rather than one count per act.
