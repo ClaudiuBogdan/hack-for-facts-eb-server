@@ -72,6 +72,14 @@ One batch read, totals only. Breakdown, series, concentration and value-sorted r
   - A status a newer build adds before the API knows it still appears as `status:<status>` with its count, so the invariant holds; it becomes a filter value when the API adds it.
   - `withheld_d6` is a note with no count, not an exclusion.
   - Rows that are included but flagged (unconfirmed heads, list-value ceilings) are reported as `flags` with counts.
+- **`disclosures`:** included records reported with their count and money, `{key, labelRo, labelEn, meaningRo,
+meaningEn, valueKind, count, valueLei}`: `withheld_supplier` (records whose supplier D6 withholds) and, without a
+  supplier filter, `joint_win` (contracts won jointly; PROC-006, root 29 Nov). Under a supplier filter joint wins are
+  the `association_unattributed` exclusion instead, so no answer counts them twice. `joint_win` takes its label from
+  the label table's `flag:joint_win`. Disclosures are already in the total and may overlap (a joint win whose
+  supplier D6 withholds is in both): never add them up. `joint_win` follows the record's joint-win flag, so it
+  can differ from the analysis supplier breakdown's `joint` bucket, which holds the records with no single supplier
+  reference (a joint win with a withheld supplier sits in its `withheld` bucket).
 - **`explanation`:** `{textRo, textEn}`, composed by the API from `filtersApplied`, the labels, the exclusions and the flags. The client prints it verbatim.
 - **`allowed`:** `{valueKinds}`, the value kinds that are summed for the asked procurement kinds (DA: awarded; CA: awarded, framework ceiling, modification change; notices: none), taking over the role of `moneyVerdicts`. Orders join with the value-sorted records step.
 - **Failures:** a missing fact table or label table answers `ServiceUnavailable`, failing closed and never a guessed total. An unknown filter key or value answers `InvalidInput` naming the field.
@@ -152,6 +160,24 @@ type).
   jointly, unattributed. Both are always returned as their own top buckets after the ranked firms, outside
   `topN` (client, 28 Nov). Names come from the direct-acquisition names gate of the DA publication the
   request reads, for that answer only; a ranked code whose naming may not be shown abstains the breakdown.
+- **Kept supplier rankings (PROC-82X4 slice 1, root 29 Nov).** The names gate costs about 0.45 ms a code
+  (a national 2025 ranking clears 9,654 codes: 4.4 s on prod, 29 Nov), so each process keeps a supplier
+  ranking's skeleton: which codes rank, their figures, and the withheld / joint / other fold. Its key is
+  the scope, `topN`, `rankBy`, the money build and floor, the D6 publication (`disclosureKey`, which every
+  D6 change and every naming refill moves) and the DA publication of the names gate. Names are never kept:
+  every request reads the clearance and name of each code it shows, fenced by code, and recomputes in full,
+  uncached, when one no longer clears. One computation runs per key, and at most two full supplier rankings
+  run at once in a pod (at most eight more wait, each up to 5 s, then are refused as busy and retryable; an
+  admitted read past 30 s frees its slot and answers a retryable timeout). At most 64
+  skeletons are kept, least recently used dropped first, each for at most 30 minutes, under a fixed-size key
+  digest with at most `topN + 4` buckets (under 2 MB a pod). Nothing is kept without a D6 stamp, for a
+  supplier-scoped ranking, for a ranking that shows no firm, or for an abstention or error; answers stay
+  `no-store`. Once a breakdown or facets answer is built, every code a names-gated block shows (v3 direct
+  acquisitions, money-build contract awards) is re-cleared through the names view, then checked against a
+  fresh D6 publication last; the answer is refused as retryable if one no longer clears or is no longer
+  public (a hide, the view's grant revoked, or a D6 removal during the request). Residual: a clearance change with no stamp (none
+  is possible today: the view's `code_shown` is constant true and naming rows move the stamp) would leave a
+  tail code's money in `other` rather than `withheld` until the next stamp; aggregate only, no code shown.
 - **Withheld supplier scopes.** A supplier scope the build reads nothing for (not public now, or no public
   id) abstains with a caveat, as totals answer `withheld_d6`, never "0 contract awards".
 - **Not served yet.** Concentration, records, distinct counts and the other dimensions (status, record kind,

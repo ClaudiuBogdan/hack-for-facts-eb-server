@@ -673,6 +673,9 @@ describe('DA release parties', () => {
     const result = await analysisBreakdown(
       {
         analysisRepo: repo,
+        supplierClearance: {
+          clearedSupplierCodes: (codes: readonly string[]) => Promise.resolve(ok(new Set(codes))),
+        },
         daSupplierNames: {
           namesOf: () =>
             Promise.resolve(

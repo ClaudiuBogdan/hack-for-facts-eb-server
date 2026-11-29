@@ -162,7 +162,8 @@ const build = async (
   const disclosure: SupplierDisclosurePort = {
     enforced,
     privacyAsOf: () => Promise.resolve(ok(null)),
-    publicSupplierCodes: () => Promise.resolve(ok(new FiscalCodeSet(['14399840'], PUBLISHED))),
+    publicSupplierCodes: () =>
+      Promise.resolve(ok(new FiscalCodeSet(['14399840', '2000002'], PUBLISHED))),
   };
   const repo = withDaDisclosure(base, disclosure);
   const instance = fastifyLib({ logger: false });
@@ -174,6 +175,9 @@ const build = async (
           repo,
           analysis,
           supplierDisclosure: disclosure,
+          supplierClearance: {
+            clearedSupplierCodes: (codes: readonly string[]) => Promise.resolve(ok(new Set(codes))),
+          },
           ...(daSupplierNames !== undefined && { daSupplierNames }),
         }) as unknown as Record<string, never>,
       ],

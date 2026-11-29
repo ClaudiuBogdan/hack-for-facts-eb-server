@@ -424,6 +424,7 @@ describe('analysis echo and bucket kinds', () => {
         {
           analysisRepo: supplierRepo(),
           supplierDisclosure: port([[COMPANY, NAME_WITHHELD]]),
+          supplierClearance: CLEAR_ALL,
           daSupplierNames: namesPort(asked),
         },
         { scope: { grain: 'direct_acquisition' }, dimension: 'supplier' }
@@ -444,7 +445,11 @@ describe('analysis echo and bucket kinds', () => {
 
     it('names nothing without the port, and fails the answer when the gate cannot be read', async () => {
       const unnamed = await analysisBreakdown(
-        { analysisRepo: supplierRepo(), supplierDisclosure: port([[COMPANY, NAME_WITHHELD]]) },
+        {
+          analysisRepo: supplierRepo(),
+          supplierDisclosure: port([[COMPANY, NAME_WITHHELD]]),
+          supplierClearance: CLEAR_ALL,
+        },
         { scope: { grain: 'direct_acquisition' }, dimension: 'supplier' }
       );
       const buckets = unnamed._unsafeUnwrap()[0]?.buckets ?? [];
@@ -457,6 +462,7 @@ describe('analysis echo and bucket kinds', () => {
         {
           analysisRepo: supplierRepo(),
           supplierDisclosure: port([[COMPANY, NAME_WITHHELD]]),
+          supplierClearance: CLEAR_ALL,
           daSupplierNames: namesPort([], true),
         },
         { scope: { grain: 'direct_acquisition' }, dimension: 'supplier' }
