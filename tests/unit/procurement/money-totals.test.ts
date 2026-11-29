@@ -588,6 +588,38 @@ describe('moneyTotals (batch)', () => {
       expect(JSON.stringify(result)).not.toContain('123');
     });
 
+    it('confirms only the codes it read: a cleared code without a build ref never aborts the batch', async () => {
+      let calls = 0;
+      const both = {
+        ...d6,
+        publicSupplierCodes: () =>
+          Promise.resolve(
+            ok(Object.assign(new Set(['123', '999']), { asOf: '2026-11-20T00:00:00.000000Z' }))
+          ),
+      };
+      const { p } = port();
+      const answers = (
+        await moneyTotals(
+          p,
+          [
+            { id: 'a', filters: { ...ca, supplierCode: '123' } },
+            { id: 'b', filters: { ...ca, supplierCode: '999' } },
+          ],
+          both,
+          {
+            clearedSupplierCodes: (codes) => {
+              calls += 1;
+              // The confirmation no longer clears 999, which read nothing (no ref in the build).
+              return Promise.resolve(
+                ok(new Set(calls === 1 ? codes : codes.filter((c) => c === '123')))
+              );
+            },
+          }
+        )
+      )._unsafeUnwrap();
+      expect(answers.map((a) => a.filtersApplied.supplierCode)).toEqual(['123', null]);
+    });
+
     it('reads a zero-padded code by its clean form on every lookup', async () => {
       const asked: (readonly string[])[] = [];
       const padded = {

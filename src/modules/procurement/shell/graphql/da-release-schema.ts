@@ -358,6 +358,15 @@ export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
       if (party.displayKind !== 'authority' && party.fiscalCode !== null) markNoStore(context);
       return party.fiscalCode;
     },
+    // A supplier's portal party id identifies it as surely as its code.
+    partyId: (
+      party: { displayKind: string; partyId: string | null },
+      _a: unknown,
+      context: unknown
+    ) => {
+      if (party.displayKind !== 'authority' && party.partyId !== null) markNoStore(context);
+      return party.partyId;
+    },
     // PROC-VDWQ: a named supplier (company) makes the answer never cacheable; buyers do not.
     name: (party: { displayKind: string; name: string | null }, _a: unknown, context: unknown) => {
       if (
@@ -394,6 +403,8 @@ export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
       context: unknown
     ) => {
       supplierFilterNoStore(args.filter, context);
+      // PROC-DG0B: supplier groups are keyed by suppliers the names view clears per answer.
+      if (args.groupBy === 'supplier') markNoStore(context);
       return withMeta(
         unwrap(
           await daPurchaseTotals(deps, {

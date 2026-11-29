@@ -646,7 +646,8 @@ export const makeProcurementResolvers = (
         _a: unknown,
         context: unknown
       ) => {
-        if (p.name !== null && hasDaSupplierName(p)) markNoStore(context);
+        // PROC-DG0B: a code-only displayName is the supplier's code, which the view clears too.
+        if (p.displayName !== null && hasDaSupplierName(p)) markNoStore(context);
         return p.displayName;
       },
     },

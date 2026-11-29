@@ -613,6 +613,8 @@ describe('settled snapshots (the after-read rule)', () => {
     asOf: string;
     privacy: boolean;
     column?: string;
+    /** PROC-DG0B: this login may read the names view. */
+    names?: boolean;
   }
   const settledRead = async (world: World, after: (world: World) => void, settle: boolean) => {
     const db = makeCapturingDb([], {
@@ -629,8 +631,10 @@ describe('settled snapshots (the after-read rule)', () => {
               as_of: world.asOf,
               privacy: world.privacy,
               disclosed_column: world.column ?? 'absent',
+              names_view: world.names ?? false,
             },
           ];
+        if (text.includes('as names_view')) return [{ names_view: world.names ?? false }];
         if (text.includes('has_table_privilege')) return [{ present: world.privacy }];
         if (text.includes('as data_as_of')) return [{ data_as_of: world.asOf }];
         if (text.includes('as as_of')) return [{ as_of: world.asOf }];
@@ -657,6 +661,29 @@ describe('settled snapshots (the after-read rule)', () => {
   /** The log reason of a refusal (never in a response). */
   const reasonOf = (result: { _unsafeUnwrapErr: () => object }) =>
     (result._unsafeUnwrapErr() as { reason?: string }).reason;
+
+  it('PROC-DG0B: refuses a read the names view grant was revoked during; answers if it stays', async () => {
+    const revoked = await settledRead(
+      { asOf: P1, privacy: true, names: true },
+      (world) => {
+        world.names = false;
+      },
+      true
+    );
+    expect(republished(revoked)).toBe(true);
+    expect(reasonOf(revoked)).toBe('not_readable');
+    const kept = await settledRead({ asOf: P1, privacy: true, names: true }, () => undefined, true);
+    expect(kept._unsafeUnwrap()).toBe(P1);
+    // Granted during the read: nothing was cleared under it, so the answer stands.
+    const granted = await settledRead(
+      { asOf: P1, privacy: true, names: false },
+      (world) => {
+        world.names = true;
+      },
+      true
+    );
+    expect(granted._unsafeUnwrap()).toBe(P1);
+  });
 
   it('answers when nothing moved', async () => {
     const read = await settledRead({ asOf: P1, privacy: true }, () => undefined, true);

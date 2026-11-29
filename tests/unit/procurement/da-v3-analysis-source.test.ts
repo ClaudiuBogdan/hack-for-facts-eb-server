@@ -1260,6 +1260,29 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
     );
   });
 
+  it('clearedNamesOf: a grant revoked between the probe and the read reads as unreadable (null)', async () => {
+    const db = makeCapturingDb([], {
+      respond: (text) => {
+        if (
+          text.includes('as disclosed_column') &&
+          !text.includes('as build_id') &&
+          !text.includes('as as_of')
+        )
+          return [{ disclosed_column: 'absent' }];
+        if (text.includes('as build_id') && text.includes('has_table_privilege'))
+          return [{ build_id: BUILD, privacy: true, disclosed_column: 'absent' }];
+        if (text.includes('as build_id')) return [{ build_id: BUILD }];
+        if (text.includes('as names_readable')) return [{ names_readable: true }];
+        if (text.includes('v.code_shown'))
+          throw Object.assign(new Error('permission denied for view'), { code: '42501' });
+        if (text.includes('has_table_privilege')) return [{ present: true }];
+        return [];
+      },
+    });
+    const names = await makeDaV3AnalysisSource(db).clearedNamesOf(BUILD, ['14399840']);
+    expect(names._unsafeUnwrap()).toBeNull();
+  });
+
   it('clearedSupplierCodes: by the code as given, the view only, nothing when unreadable', async () => {
     const view = [
       ...CLEARED_VIEW,

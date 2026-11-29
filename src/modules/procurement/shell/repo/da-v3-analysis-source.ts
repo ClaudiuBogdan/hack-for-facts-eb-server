@@ -1802,10 +1802,18 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
         db,
         STATEMENT_TIMEOUT_MS,
         buildId,
-        async (ctx) =>
-          ctx.privacy
-            ? ok(await clearedSupplierNamesByCode(ctx.trx, codes))
-            : err(REPUBLISHED('not_readable')),
+        async (ctx) => {
+          if (!ctx.privacy) return err(REPUBLISHED('not_readable'));
+          try {
+            return ok(await clearedSupplierNamesByCode(ctx.trx, codes));
+          } catch (error) {
+            // PROC-DG0B: the view's grant revoked after its probe: read as not readable (every
+            // code withheld), never an error only a D6-public code could cause. The lookup is
+            // this transaction's last statement.
+            if (isPermissionDenied(error)) return ok(null);
+            throw error;
+          }
+        },
         seen
       ),
       seen

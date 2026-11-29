@@ -506,6 +506,12 @@ describe('PROC-VDWQ: a GraphQL answer naming a DA supplier is never cacheable', 
           expect((await request(surfaces, method, query)).cacheControl, `${method} ${query}`).toBe(
             'no-store'
           );
+      // A supplier's portal party id, and supplier groups, identify suppliers too.
+      for (const query of [
+        `{ procurementDaPurchases(pageSize: 100) { items { supplier { partyId } } } }`,
+        `{ procurementDaTotals(groupBy: supplier) { groupCount } }`,
+      ])
+        expect((await request(surfaces, 'POST', query)).cacheControl, query).toBe('no-store');
       // A buyer filter alone is not marked.
       const buyer = `{ procurementDaTotals(filter: { buyerFiscalCode: "4305857" }) { overall { purchaseCount } } }`;
       expect((await request(surfaces, 'POST', buyer)).cacheControl).toBeUndefined();

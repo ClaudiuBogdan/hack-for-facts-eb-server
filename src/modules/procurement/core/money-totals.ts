@@ -856,21 +856,31 @@ export const moneyTotals = async (
       const rows = await port.aggregate(factBuild, filters, ref, [...group.kinds], caFloor);
       return [
         key,
-        rows.map((value) => ({ rows: value, withheld: false, supplierRead: ref !== null })),
+        rows.map((value) => ({
+          rows: value,
+          withheld: false,
+          supplierRead: ref !== null,
+          code: filters.supplierCode,
+        })),
       ] as const;
     })
   );
   const byKey = new Map<string, { rows: readonly FactAggregate[]; withheld: boolean }>();
   let readASupplier = false;
+  const readCodes = new Set<string>();
   for (const [key, read] of reads) {
     if (read.isErr()) return err(read.error);
     byKey.set(key, read.value);
-    if (read.value.supplierRead) readASupplier = true;
+    if (read.value.supplierRead) {
+      readASupplier = true;
+      if ('code' in read.value && read.value.code !== null) readCodes.add(read.value.code);
+    }
   }
   // PROC-DG0B: a supplier read under the names view's clearance is served only if the view
   // still clears it (a view-only change, such as a revoked grant, during the read: repeat).
   if (readASupplier) {
-    const read = [...cleared];
+    // Only the codes whose facts were read: a cleared code the build gives no ref read nothing.
+    const read = [...readCodes];
     const again = clearance === undefined ? undefined : await clearance.clearedSupplierCodes(read);
     if (again === undefined || again.isErr() || !read.every((code) => again.value.has(code))) {
       return err(
