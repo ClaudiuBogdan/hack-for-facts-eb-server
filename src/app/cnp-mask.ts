@@ -7,8 +7,9 @@
  *   A body the hook cannot read (already encoded, a binary type, a stream over the cap, an unknown
  *   payload) is never passed through: the answer becomes a 500 with no-store.
  * - Inputs: a valid CNP in a URL (path or query), or in the body of a GraphQL, MCP or agent
- *   request, is refused with a 400 that says nothing about whether the code exists. Webhooks are
- *   not inputs a caller types and are left alone.
+ *   request (also through a unicode escape or an exponent literal), is refused with a 400 that says
+ *   nothing about whether the code exists. Webhooks are not inputs a caller types and are left
+ *   alone.
  * - Logs: a per-route count of masked runs, never a value; a refused input is not logged.
  *
  * Paths `onSend` never sees (a hijacked reply) mask on their own: the CSV exports per written chunk
@@ -51,6 +52,10 @@ const decodedPath = (path: string): string => {
   }
 };
 
+/** The route Fastify matched (its pattern), else the decoded path: never the raw URL alone. */
+const routeOf = (request: FastifyRequest): string =>
+  request.routeOptions.url ?? decodedPath(pathOf(request.url));
+
 const isBodyChecked = (path: string): boolean =>
   path === GRAPHQL_PATH ||
   path === MCP_PATH ||
@@ -59,7 +64,7 @@ const isBodyChecked = (path: string): boolean =>
 
 const refuse = (request: FastifyRequest, reply: FastifyReply, id: unknown): FastifyReply => {
   void reply.code(400).header('cache-control', 'no-store');
-  const path = pathOf(request.url);
+  const path = routeOf(request);
   if (path === GRAPHQL_PATH)
     return reply.send({
       data: null,
@@ -81,8 +86,19 @@ const refuse = (request: FastifyRequest, reply: FastifyReply, id: unknown): Fast
 
 type BodyMode = 'json' | 'text' | 'binary';
 
+/** Charsets whose digits, quotes and backslashes are single ASCII bytes. */
+const ASCII_CHARSETS = new Set(['utf-8', 'utf8', 'us-ascii', 'ascii', 'iso-8859-1', 'latin1']);
+
 const modeOf = (contentType: string): BodyMode => {
-  const type = (contentType.split(';')[0] ?? '').trim().toLowerCase();
+  const [head, ...params] = contentType.split(';');
+  const type = (head ?? '').trim().toLowerCase();
+  const charset = params
+    .map((param) => param.trim().toLowerCase())
+    .find((param) => param.startsWith('charset='))
+    ?.slice('charset='.length)
+    .replace(/"/gu, '');
+  // A body in another charset (UTF-16) cannot be read byte-wise: not passed through.
+  if (charset !== undefined && !ASCII_CHARSETS.has(charset)) return 'binary';
   if (type === '' || type.startsWith('text/'))
     return type === 'text/event-stream' ? 'json' : 'text';
   if (type === 'application/json' || type.endsWith('+json')) return 'json';
@@ -137,7 +153,16 @@ const failClosed = (request: FastifyRequest, reply: FastifyReply, reason: string
     'cnp mask: body not readable, refused'
   );
   void reply.code(500);
-  for (const name of ['content-encoding', 'content-length', 'etag', 'last-modified', 'vary'])
+  for (const name of [
+    'content-encoding',
+    'content-length',
+    'content-range',
+    'content-disposition',
+    'accept-ranges',
+    'etag',
+    'last-modified',
+    'vary',
+  ])
     reply.removeHeader(name);
   void reply.header('cache-control', 'no-store');
   void reply.header('content-type', 'application/json; charset=utf-8');
@@ -195,6 +220,28 @@ export const maskPayload = async (
 };
 
 /**
+ * Fastify's `frameworkErrors` handler, set on both apps: a URL the router cannot decode is
+ * answered outside the hooks, and the default body echoes the raw URL (a CNP in it included). This
+ * one names no input.
+ */
+export const cnpSafeFrameworkErrors = (
+  error: { readonly code?: string },
+  request: FastifyRequest,
+  reply: FastifyReply
+): void => {
+  const badUrl = error.code === 'FST_ERR_BAD_URL';
+  void reply
+    .code(badUrl ? 400 : 500)
+    .header('cache-control', 'no-store')
+    .send({
+      ok: false,
+      error: badUrl ? 'INVALID_INPUT' : 'INTERNAL_SERVER_ERROR',
+      message: badUrl ? 'The request URL is not valid.' : 'The request could not be routed.',
+      meta: { requestId: request.id },
+    });
+};
+
+/**
  * Adds the mask to `app` (once per process tree), before the routes it covers (an instance hook
  * applies to routes added after it). Its `onSend` comes before compression whatever the order:
  * @fastify/compress attaches its `onSend` to each route, and Fastify runs instance hooks before
@@ -204,22 +251,24 @@ export const registerCnpMask = (app: FastifyInstance): void => {
   if (app.hasDecorator(REGISTERED)) return;
   app.decorate(REGISTERED, true);
 
-  app.addHook('onRequest', async (request, reply) => {
-    const path = pathOf(request.url);
-    if (path.startsWith(WEBHOOK_PREFIX)) return;
-    if (
-      inputHoldsCnp(decodedPath(path)) ||
-      inputHoldsCnp(request.query) ||
-      inputHoldsCnp(request.params)
-    )
-      return refuse(request, reply, null);
-  });
-
+  // preValidation, after every onRequest hook: CORS has set its headers, so a browser reads the
+  // refusal; schema validation (whose messages could echo a value) has not run yet. The route is
+  // the one Fastify matched, so an encoded path (`/api/v1/%6dcp`) cannot skip the body check.
   app.addHook('preValidation', async (request, reply) => {
-    const path = pathOf(request.url);
-    if (!isBodyChecked(path) || request.body === undefined || request.body === null) return;
-    if (!inputHoldsCnp(request.body)) return;
-    const id = typeof request.body === 'object' ? (request.body as { id?: unknown }).id : undefined;
+    const route = routeOf(request);
+    if (route.startsWith(WEBHOOK_PREFIX)) return;
+    const body =
+      isBodyChecked(route) && request.body !== undefined && request.body !== null
+        ? request.body
+        : undefined;
+    if (
+      !inputHoldsCnp(decodedPath(pathOf(request.url))) &&
+      !inputHoldsCnp(request.query) &&
+      !inputHoldsCnp(request.params) &&
+      (body === undefined || !inputHoldsCnp(body))
+    )
+      return;
+    const id = typeof body === 'object' ? (body as { id?: unknown }).id : undefined;
     return refuse(request, reply, id);
   });
 

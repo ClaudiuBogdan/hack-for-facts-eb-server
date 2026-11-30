@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { buildApp } from '@/app/build-app.js';
 import { buildRedesignApp, registerCompression } from '@/app/build-redesign-app.js';
-import { registerCnpMask } from '@/app/cnp-mask.js';
+import { cnpSafeFrameworkErrors, registerCnpMask } from '@/app/cnp-mask.js';
 import { CNP_PLACEHOLDER, inputHoldsCnp } from '@/common/privacy/cnp.js';
 
 import { makeTestConfig } from '../fixtures/builders.js';
@@ -80,12 +80,20 @@ const probeRoutes = (app: FastifyInstance): void => {
   app.post('/api/v1/graphql', () => ({ data: { ok: true } }));
   app.post('/api/v1/mcp', () => ({ jsonrpc: '2.0', id: 1, result: {} }));
   app.post('/api/v1/webhooks/clerk', () => ({ received: true }));
+  app.post('/api/v1/webhooks/resend/:id', () => ({ received: true }));
+  app.get('/probe/utf16', (_request, reply) =>
+    reply.type('text/plain; charset=utf-16le').send(Buffer.from(A, 'utf16le'))
+  );
   app.post('/probe/other', () => ({ stored: true }));
 };
 
 const bare = async (opts: { maskFirst: boolean; logger?: ReturnType<typeof capturingLogger> }) => {
   // Both apps turn Fastify's request logging off (the legacy one logs the path itself).
-  const app = fastifyLib({ logger: opts.logger?.logger ?? false, disableRequestLogging: true });
+  const app = fastifyLib({
+    logger: opts.logger?.logger ?? false,
+    disableRequestLogging: true,
+    frameworkErrors: cnpSafeFrameworkErrors,
+  });
   apps.push(app);
   if (opts.maskFirst) registerCnpMask(app);
   await registerCompression(app);
@@ -246,6 +254,54 @@ describe('the input guard', () => {
   });
 });
 
+describe('round 1 fixes', () => {
+  it('fails closed on a text body in a charset it cannot read (UTF-16)', async () => {
+    const app = await bare({ maskFirst: true });
+    const res = await app.inject({ method: 'GET', url: '/probe/utf16' });
+    expect(res.statusCode).toBe(500);
+    expect(res.rawPayload.includes(Buffer.from(A, 'utf16le'))).toBe(false);
+  });
+
+  it('a webhook URL is not refused either', async () => {
+    const app = await bare({ maskFirst: true });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/webhooks/resend/${A}`,
+      payload: {},
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('an encoded path matching the MCP route still has its body checked', async () => {
+    const app = await bare({ maskFirst: true });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/%6dcp',
+      payload: { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { arguments: { q: A } } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json<{ id: number }>().id).toBe(9);
+  });
+
+  it('refuses a GraphQL literal written through a unicode escape or an exponent', async () => {
+    const app = await bare({ maskFirst: true });
+    for (const query of [
+      `{ company(cui: "\\u0031${A.slice(1)}") { name } }`,
+      `{ x(n: 1.${A.slice(1)}e12) }`,
+    ]) {
+      const res = await app.inject({ method: 'POST', url: '/api/v1/graphql', payload: { query } });
+      expect(res.statusCode).toBe(400);
+    }
+  });
+
+  it('a malformed URL is answered without echoing a code', async () => {
+    const app = await bare({ maskFirst: true });
+    const res = await app.inject({ method: 'GET', url: `/probe/items/${A}%ZZ` });
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect(res.body).not.toContain(A);
+  });
+});
+
 describe('both apps', () => {
   const kernelConfig = {
     prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
@@ -291,6 +347,12 @@ describe('both apps', () => {
       },
     });
     expect(mcp.statusCode).toBe(400);
+    const bad = await built.app.inject({
+      method: 'GET',
+      url: `/api/v1/legal/documents/${A}%ZZ/render`,
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.body).not.toContain(A);
   });
 
   it('legacy app: one mask at the root covers the mounted surface (registered once) and compresses masked', async () => {
@@ -335,5 +397,8 @@ describe('both apps', () => {
     });
     expect(mcp.statusCode).toBe(400);
     expect(mcp.json<{ id: number }>().id).toBe(3);
+    const bad = await app.inject({ method: 'GET', url: `/probe/json/${A}%ZZ` });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.body).not.toContain(A);
   });
 });

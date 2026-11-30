@@ -10,6 +10,7 @@ import {
   inputHoldsCnp,
   isValidCnp,
   maskCnpDeep,
+  maskCnpForLog,
   maskCnpJson,
   maskCnpRuns,
 } from '@/common/privacy/cnp.js';
@@ -53,6 +54,14 @@ describe('isValidCnp', () => {
   });
 });
 
+describe('the checksum remainder 10', () => {
+  it('maps to control digit 1', () => {
+    // 180010140018: weighted sum mod 11 is 10, so its control digit is 1, not 0.
+    expect(isValidCnp('1800101400181')).toBe(true);
+    expect(isValidCnp('1800101400180')).toBe(false);
+  });
+});
+
 describe('maskCnpRuns', () => {
   it('masks each valid run with the same-length placeholder', () => {
     const text = `Subsemnatul, CNP ${A}, domiciliat; martor ${B}.`;
@@ -88,6 +97,13 @@ describe('maskCnpRuns', () => {
   it('is idempotent', () => {
     const once = maskCnpRuns(`x ${A} y`).text;
     expect(maskCnpRuns(once)).toEqual({ text: once, count: 0 });
+  });
+});
+
+describe('maskCnpForLog', () => {
+  it('masks a run glued to hex letters too (no hash exception in logs)', () => {
+    expect(maskCnpForLog(`/x/face${A}`)).toBe(`/x/face${CNP_PLACEHOLDER}`);
+    expect(maskCnpRuns(`/x/face${A}`).count).toBe(0);
   });
 });
 
@@ -127,6 +143,12 @@ describe('maskCnpJson', () => {
     });
   });
 
+  it('a malformed unicode escape does not hide the digits after it', () => {
+    expect(maskCnpJson(`{"a":"\\\\u12${A}"}`).count).toBe(0); // escaped backslash: text, then a 15-char run
+    expect(maskCnpJson(`{"a":"\\u1${A}"}`).count).toBe(0); // joins "1": 14 digits, no CNP
+    expect(maskCnpJson(`{"a":"\\uZ${A}"}`).count).toBe(1);
+  });
+
   it('still masks text that is not well-formed JSON', () => {
     expect(maskCnpJson(`{"a": "${A}`).count).toBe(1);
     expect(maskCnpJson(`data: ${A} "${B}`).count).toBe(2);
@@ -158,6 +180,15 @@ describe('maskCnpDeep', () => {
     const masked = maskCnpDeep(value);
     expect(masked.count).toBe(2);
     expect(masked.value).toEqual({ a: [`x ${CNP_PLACEHOLDER}`, CNP_PLACEHOLDER], b: value.b });
+    class Item {
+      constructor(readonly code: number) {}
+    }
+    const odd = maskCnpDeep({ [`k${A}`]: 1, item: new Item(Number(A)), at: new Date(0) });
+    expect(odd.value).toEqual({
+      [`k${CNP_PLACEHOLDER}`]: 1,
+      item: { code: CNP_PLACEHOLDER },
+      at: '1970-01-01T00:00:00.000Z',
+    });
     const clean = { a: 'nothing', n: 1234567890123 };
     expect(maskCnpDeep(clean).value).toBe(clean);
   });
@@ -172,6 +203,12 @@ describe('inputHoldsCnp', () => {
     expect(inputHoldsCnp(`query { company(cui: "${A}") { name } }`)).toBe(true);
     // No hash exception on input: refused, not served.
     expect(inputHoldsCnp(`abcdef${A}abcdef`)).toBe(true);
+    // A GraphQL literal written through an escape or an exponent.
+    expect(inputHoldsCnp(`{ company(cui: "\\u0031${A.slice(1)}") { name } }`)).toBe(true);
+    expect(inputHoldsCnp(`{ company(cui: "\\u{31}${A.slice(1)}") { name } }`)).toBe(true);
+    expect(inputHoldsCnp(`{ x(n: 1.${A.slice(1)}e12) }`)).toBe(true);
+    expect(inputHoldsCnp(`{ x(n: ${A.slice(0, 7)}.${A.slice(7)}e6) }`)).toBe(true);
+    expect(inputHoldsCnp('{ x(n: 1.5e3, m: 2e21) }')).toBe(false);
   });
 
   it('passes ordinary inputs', () => {

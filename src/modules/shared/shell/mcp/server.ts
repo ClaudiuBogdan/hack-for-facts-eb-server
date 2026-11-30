@@ -20,7 +20,7 @@ import {
 // eslint-disable-next-line import-x/no-unresolved -- SDK wildcard subpath exports
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import { maskCnpDeep } from '@/common/privacy/cnp.js';
+import { inputHoldsCnp, maskCnpDeep } from '@/common/privacy/cnp.js';
 
 import { kernelToolInputSchema } from './input-schema.js';
 
@@ -29,12 +29,23 @@ import type { KernelMcpResource, KernelMcpTool, McpToolOutput } from './types.js
 /**
  * A tool whose output is CNP-masked at value level (owner decision of 30 Nov 2026), before it is
  * stringified: `content[].text` is JSON inside a JSON string, so a byte-level mask of the HTTP
- * body could break it. Used for the MCP server and for the agent, which calls tools in-process and
+ * body could break it. Its arguments are checked too. Used for the MCP server and for the agent, which calls tools in-process and
  * never passes through the response hook.
  */
 export const withCnpMaskedOutput = (tool: KernelMcpTool): KernelMcpTool => ({
   ...tool,
-  handler: async (args) => maskCnpDeep(await tool.handler(args)).value,
+  handler: async (args) =>
+    // Arguments holding a CNP (a caller's, or one the agent's model wrote) never reach the tool.
+    inputHoldsCnp(args)
+      ? {
+          ok: false,
+          kind: 'error',
+          errorType: 'InvalidInput',
+          errorCode: 'BAD_USER_INPUT',
+          error:
+            'The request carries a personal numeric code (CNP), which this API does not accept.',
+        }
+      : maskCnpDeep(await tool.handler(args)).value,
 });
 
 const toolResponse = (output: McpToolOutput) => ({
