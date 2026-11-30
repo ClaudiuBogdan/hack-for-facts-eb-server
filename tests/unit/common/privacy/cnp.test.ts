@@ -100,13 +100,34 @@ describe('maskCnpRuns', () => {
   });
 });
 
-describe('decimal numbers', () => {
-  it('a 13-digit integer part or fraction of a decimal is not a CNP (money figures)', () => {
-    const text = `total ${A}.45 RON, rata 0.${A}, CNP ${A}. Semnat.`;
-    const masked = maskCnpRuns(text);
-    expect(masked.count).toBe(1);
-    expect(masked.text).toBe(`total ${A}.45 RON, rata 0.${A}, CNP ${CNP_PLACEHOLDER}. Semnat.`);
-    expect(maskCnpJson(`{"sum":"${A}.45","n":${A}.45}`).count).toBe(0);
+describe('decimal numbers (root, 30 Nov: only a bare JSON number or a whole-decimal string)', () => {
+  it('a money field whose digits pass the CNP test stays, as a string or a bare number', () => {
+    const body = JSON.stringify({ valueRon: `${A}.45`, neg: `-${A}.45`, rate: `0.${A}` });
+    expect(maskCnpJson(`${body.slice(0, -1)},"n":${A}.45,"f":0.${A}}`).count).toBe(0);
+    const value = { valueRon: `${A}.45`, n: Number(`${A}.45`) };
+    expect(maskCnpDeep(value).value).toBe(value);
+    expect(inputHoldsCnp({ minValue: `${A}.45`, max: Number(`${A}.45`) })).toBe(false);
+  });
+
+  it('the same digits inside longer text are masked, decimal or not', () => {
+    for (const prose of [
+      `plătit ${A}.45 lei`,
+      `x.${A}`,
+      `${A},5`,
+      `CNP ${A}.`,
+      `${A}.45 `,
+      ` ${A}.45`,
+    ]) {
+      expect(maskCnpRuns(prose).count).toBe(1);
+      expect(maskCnpJson(JSON.stringify({ t: prose })).count).toBe(1);
+      expect(maskCnpDeep({ t: prose }).count).toBe(1);
+      expect(inputHoldsCnp(prose)).toBe(true);
+    }
+  });
+
+  it('a bare integer, and a whole-decimal string that rounds to a CNP as an input, still count', () => {
+    expect(maskCnpJson(`{"n":${A}}`).count).toBe(1);
+    expect(inputHoldsCnp(`${String(Number(A) - 1)}.99999`)).toBe(true);
   });
 });
 
