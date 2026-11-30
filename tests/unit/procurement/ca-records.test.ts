@@ -402,13 +402,28 @@ describe('foreign contract-award winners (PROC-7MDE)', () => {
       disclosed: null,
       country: 'TR',
     });
-    // An empty name, or one with a personal-code-length digit run, is none; the country stays.
-    for (const name of [null, '', '   ', 'Jan Kowalski 12345678901', 'X 1960101123456'])
+    // An empty name, or one holding six or more digits (a tax or personal number written into it,
+    // however separated: no foreign tax number in any field), is none; the country stays.
+    for (const name of [
+      null,
+      '',
+      '   ',
+      'Jan Kowalski 12345678901',
+      'X 1960101123456',
+      'Jane Example UTR 1234567890',
+      'Alpen Bau GmbH ATU 1234 5678',
+      'Firma 123-456',
+    ])
       expect(toCaWinner(codeless('PL', name))).toMatchObject({
         displayKind: 'foreign',
         name: null,
         country: 'PL',
       });
+  });
+
+  it('keeps a name with at most five digits', () => {
+    for (const name of ['Firma 2000 GmbH', 'Bau 12345 Sp. z o.o.', 'Alpha 1 2 3 4 5'])
+      expect(toCaWinner(codeless('DE', name)).name).toBe(name);
   });
 
   it('shows nothing without a foreign ISO country, whatever the name', () => {
@@ -439,8 +454,14 @@ describe('foreign contract-award winners (PROC-7MDE)', () => {
     expect(
       toCaWinner(
         winner({ fiscalCode: '0123', foreignCountry: 'TR', foreignName: 'Anadolu Insaat A.S.' })
-      ).displayKind
-    ).toBe('unidentified');
+      )
+    ).toEqual({
+      order: 1,
+      displayKind: 'unidentified',
+      fiscalCode: null,
+      name: null,
+      disclosed: null,
+    });
   });
 
   it('reads the foreign columns only when the catalog shows them', () => {

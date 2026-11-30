@@ -1453,7 +1453,18 @@ describe('foreign contract-award winners (PROC-7MDE)', () => {
     await sql`alter table procurement_v3.ca_contract_winners add column foreign_country text,
       add column foreign_name text`.execute(ownerDb());
     try {
+      // One of the two columns in the view only: the server reads neither (both or none).
+      await sql
+        .raw(winnersView.replace('w.foreign_country, w.foreign_name', 'w.foreign_country'))
+        .execute(ownerDb());
+      await sql`update procurement_v3.ca_contract_winners set foreign_country = 'TR',
+        foreign_name = 'Anadolu Insaat A.S.' where publication_id = '1007' and winner_key = 'w3'`.execute(
+        ownerDb()
+      );
+      expect((await winnersOf1007())[2]?.displayKind).toBe('unidentified');
       await sql.raw(winnersView).execute(ownerDb());
+      await sql`update procurement_v3.ca_contract_winners set foreign_country = null,
+        foreign_name = null where publication_id = '1007' and winner_key = 'w3'`.execute(ownerDb());
       const setW3 = (country: string | null, name: string | null) =>
         sql`update procurement_v3.ca_contract_winners set foreign_country = ${country},
           foreign_name = ${name} where publication_id = '1007' and winner_key = 'w3'`.execute(
@@ -1473,8 +1484,8 @@ describe('foreign contract-award winners (PROC-7MDE)', () => {
       });
       // The coded winners are unchanged by the columns.
       expect(served.slice(0, 2).map((w) => w.displayKind)).toEqual(['withheld', 'withheld']);
-      // A name with a personal-code-length digit run is not served; the country still is.
-      await setW3('PL', 'Jan Kowalski 12345678901');
+      // A name holding a tax or personal number is not served; the country still is.
+      await setW3('PL', 'Jan Kowalski NIP 1234567890');
       expect((await winnersOf1007())[2]).toMatchObject({
         displayKind: 'foreign',
         name: null,

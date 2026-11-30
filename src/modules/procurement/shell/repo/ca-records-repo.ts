@@ -638,8 +638,8 @@ const makeReader = (trx: Db, access: Access): CaRecordsReader => ({
     attempt(async () => {
       const rows: CaWinnerRow[] = [];
       for (const [sourceName, matchIds] of bySource(keys)) {
-        const result = await winnerRowsSql(sourceName, matchIds, access.foreign).execute(trx);
-        for (const row of result.rows)
+        const result = await foreignAwareWinnerRows(trx, sourceName, matchIds, access.foreign);
+        for (const row of result)
           rows.push({
             sourceName: row.source_name,
             matchId: row.match_id,
@@ -752,6 +752,32 @@ const makeReader = (trx: Db, access: Access): CaRecordsReader => ({
     }),
 });
 
+/**
+ * One source's winner rows. With the foreign-winner columns (PROC-7MDE) the read runs under a
+ * savepoint: a column dropped or its grant lost between the probe and the read reads as without
+ * them (typed nulls), never a refused request (Sol round 1). The view itself gone still fails.
+ */
+const foreignAwareWinnerRows = async (
+  trx: Db,
+  sourceName: string,
+  matchIds: readonly string[],
+  foreign: boolean
+) => {
+  if (!foreign) return (await winnerRowsSql(sourceName, matchIds, false).execute(trx)).rows;
+  await sql`savepoint ca_foreign`.execute(trx);
+  try {
+    const result = await winnerRowsSql(sourceName, matchIds, true).execute(trx);
+    await sql`release savepoint ca_foreign`.execute(trx);
+    return result.rows;
+  } catch (error) {
+    const state = sqlStateOf(error);
+    if (state === null || !FLOOR_GONE.has(state)) throw error;
+    await sql`rollback to savepoint ca_foreign`.execute(trx);
+    await sql`release savepoint ca_foreign`.execute(trx);
+    return (await winnerRowsSql(sourceName, matchIds, false).execute(trx)).rows;
+  }
+};
+
 const disabled = (): ApiError =>
   serviceUnavailable('Contract awards are not enabled on this server.', 'not_enabled');
 
@@ -801,7 +827,9 @@ export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
         !now.release ||
         !now.views ||
         (!now.names && before.names) ||
-        (!now.disclosure && before.disclosure);
+        (!now.disclosure && before.disclosure) ||
+        // The foreign-winner columns withdrawn during the read: their names are not served (Sol).
+        (!now.foreign && before.foreign);
       if (lost) return err(REPUBLISHED('not_readable'));
       return now.asOf === before.asOf ? result : err(REPUBLISHED());
     } catch (error) {

@@ -301,10 +301,23 @@ const servedName = (name: string | null): string | null => {
   return screened === null || hasPersonCodeRun(screened) ? null : screened;
 };
 
-/** A foreign winner's published name, trimmed, through the same screens; an empty one is none. */
+/**
+ * The digits a foreign winner's name may hold (in total, whatever separates them): no foreign tax
+ * number may reach any field until the owner rules on it (PROC-7MDE, root 30 Nov). Every EU VAT
+ * number, the UK UTR and the Turkish VKN carry at least 7 digits; 6 or more in a name withhold it.
+ */
+const FOREIGN_NAME_MAX_DIGITS = 5;
+
+/**
+ * A foreign winner's published name, trimmed, through the same screens, and withheld when it holds
+ * more digits than FOREIGN_NAME_MAX_DIGITS (a tax or personal number written into the name, Sol
+ * round 1); an empty one is none.
+ */
 const foreignNameOf = (name: string | null): string | null => {
   const trimmed = name?.trim() ?? '';
-  return trimmed === '' ? null : servedName(trimmed);
+  if (trimmed === '') return null;
+  const digits = trimmed.replace(/[^0-9]/gu, '').length;
+  return digits > FOREIGN_NAME_MAX_DIGITS ? null : servedName(trimmed);
 };
 
 /**
