@@ -10,7 +10,7 @@ import fastifyLib, { type FastifyInstance, type FastifyError } from 'fastify';
 import { err, ok, type Result } from 'neverthrow';
 
 import { resolveBuildPlan, type AppOptions } from './build-plan.js';
-import { registerCnpMask } from './cnp-mask.js';
+import { cnpSafeFrameworkErrors, registerCnpMask } from './cnp-mask.js';
 // NOTE: `registerRedesignSurface` (and the whole redesign module graph it pulls in)
 // is loaded via a dynamic import() inside the feature-gated block below — NOT a
 // static import — so that when the kernel config is omitted (unit-test
@@ -21,7 +21,7 @@ import {
   BUDGET_DOCUMENT_INTERACTION_ID,
   DEBATE_REQUEST_INTERACTION_ID,
 } from '../common/campaign-user-interactions.js';
-import { maskCnpRuns } from '../common/privacy/cnp.js';
+import { maskCnpForLog } from '../common/privacy/cnp.js';
 import { CacheNamespace, initCache } from '../infra/cache/index.js';
 import { systemClock } from '../infra/clock/index.js';
 import {
@@ -549,6 +549,11 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
   // Create Fastify instance
   const app = fastifyLib({
     ...fastifyOptions,
+    // Fastify's own request log writes the full URL (query included) before any hook: the custom
+    // onRequest/onResponse logs below write the CNP-masked path instead.
+    disableRequestLogging: true,
+    // A URL the router cannot decode is answered outside the hooks: never echo it (CNP mask).
+    frameworkErrors: cnpSafeFrameworkErrors,
     routerOptions: {
       maxParamLength: 512,
       ...fastifyOptions.routerOptions,
@@ -560,7 +565,19 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
   const repoLogger = app.log as unknown as import('pino').Logger;
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
-    request.log.error({ err: error }, 'Request error');
+    // The message and stack can echo a caller's input (a header, a body value): CNP-masked.
+    request.log.error(
+      {
+        err: {
+          type: error.name,
+          code: error.code,
+          statusCode: error.statusCode,
+          message: maskCnpForLog(error.message),
+          stack: maskCnpForLog(error.stack ?? ''),
+        },
+      },
+      'Request error'
+    );
 
     const isProduction = config.server.isProduction;
 
@@ -642,7 +659,7 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
           // The path only: a query string can carry a personal code a caller typed (a value the
           // route refuses still arrives in the URL), and request logs are kept. A CNP in the path
           // is masked too.
-          url: maskCnpRuns(getRequestPath(request.url)).text,
+          url: maskCnpForLog(getRequestPath(request.url)),
           host: request.host,
           remoteAddress: request.ip,
           remotePort: request.socket.remotePort,
@@ -675,7 +692,7 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
           // The path only: a query string can carry a personal code a caller typed (a value the
           // route refuses still arrives in the URL), and request logs are kept. A CNP in the path
           // is masked too.
-          url: maskCnpRuns(getRequestPath(request.url)).text,
+          url: maskCnpForLog(getRequestPath(request.url)),
           host: request.host,
           remoteAddress: request.ip,
           remotePort: request.socket.remotePort,

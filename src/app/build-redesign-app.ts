@@ -24,7 +24,7 @@ import {
   registerChronosDevNotificationDelivery,
   type ChronosDevEmailConfig,
 } from './chronos-dev-notification-delivery.js';
-import { registerCnpMask } from './cnp-mask.js';
+import { cnpSafeFrameworkErrors, registerCnpMask } from './cnp-mask.js';
 import {
   registerOwningResultFinalizer,
   withOwningResultGuard,
@@ -281,6 +281,8 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
   const app = fastifyLib({
     logger: { level: deps.logLevel ?? 'info' },
     disableRequestLogging: true,
+    // A URL the router cannot decode is answered outside the hooks: never echo it (CNP mask).
+    frameworkErrors: cnpSafeFrameworkErrors,
     routerOptions: { maxParamLength: 512 },
     // Rate limits and logs key on the client IP; behind the gateway that means
     // trusting X-Forwarded-For (X/F15). Off only for a directly exposed process.

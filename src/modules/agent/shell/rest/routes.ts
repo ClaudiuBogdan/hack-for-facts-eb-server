@@ -23,6 +23,7 @@ import {
   type ToolSet,
 } from 'ai';
 
+import { maskCnpDeep } from '@/common/privacy/cnp.js';
 import {
   makeAuthMiddleware,
   requireAuthHandler,
@@ -170,10 +171,12 @@ export const makeAgentRoutes = (deps: AgentRoutesDeps): FastifyPluginAsync => {
 
       // Ignore legacy system rows that may have been accepted before the
       // server-owned-history boundary was introduced.
-      const canonicalMessages = [
+      // The stored history is CNP-masked before the model reads it (owner decision of 30 Nov
+      // 2026): with tool output masked and a CNP in the request refused, the model is given none.
+      const canonicalMessages = maskCnpDeep([
         ...history.value.filter((message) => message.role !== 'system'),
         lastMessage,
-      ] as UIMessage[];
+      ]).value as UIMessage[];
 
       // Persist the user turn BEFORE the provider call (crash-safe).
       const persistedUser = await deps.repo.appendMessages(userId, conversation.id, [lastMessage]);

@@ -17,6 +17,8 @@
  * Pure: no I/O, no throws.
  */
 
+import { Decimal } from 'decimal.js';
+
 /** 13 characters like a CNP, no digits (owner, 30 Nov). */
 export const CNP_PLACEHOLDER = '[CNP********]';
 
@@ -26,6 +28,7 @@ export const CNP_MASK_VERSION = '1';
 const CNP_LENGTH = 13;
 const HEX_TOKEN_MIN = 16;
 const WEIGHTS = [2, 7, 9, 1, 4, 6, 3, 5, 8, 2, 7, 9] as const;
+const HEX4 = /^[0-9a-fA-F]{4}$/u;
 
 const ZERO = 48;
 const NINE = 57;
@@ -85,8 +88,8 @@ const validRunsIn = (text: string, from: number, to: number): number[] => {
  * The runs to mask in one maximal hex token `text[from, to)`: none when the token is a hash (16 or
  * more characters with a letter), else its valid CNP runs.
  */
-const runsInHexToken = (text: string, from: number, to: number): number[] => {
-  if (to - from >= HEX_TOKEN_MIN) {
+const runsInHexToken = (text: string, from: number, to: number, keepHashes: boolean): number[] => {
+  if (keepHashes && to - from >= HEX_TOKEN_MIN) {
     for (let k = from; k < to; k += 1) if (isHexLetter(text.charCodeAt(k))) return [];
   }
   return validRunsIn(text, from, to);
@@ -94,14 +97,17 @@ const runsInHexToken = (text: string, from: number, to: number): number[] => {
 
 /**
  * Masks free text (and the inside of a JSON string), placeholder for run: the length is unchanged,
- * so character offsets into the text stay valid. JSON escapes are skipped when `jsonString` is set
- * (a `1` never joins a digit run).
+ * so character offsets into the text stay valid. When `jsonString` is set, an escape is a boundary
+ * and is skipped whole (a backslash-u escape with its four hex digits; a malformed one as two
+ * characters, so no digit after it is skipped). JSON.stringify never escapes a digit, so a run
+ * written through an escape does not come from this API's serializers.
  */
 const maskSpan = (
   text: string,
   from: number,
   to: number,
   jsonString: boolean,
+  keepHashes: boolean,
   out: string[],
   state: { last: number; count: number }
 ): number => {
@@ -109,7 +115,7 @@ const maskSpan = (
   while (i < to) {
     const c = text.charCodeAt(i);
     if (jsonString && c === BACKSLASH) {
-      i += text.charCodeAt(i + 1) === 117 ? 6 : 2;
+      i += text.charCodeAt(i + 1) === 117 && HEX4.test(text.slice(i + 2, i + 6)) ? 6 : 2;
       continue;
     }
     if (jsonString && c === QUOTE) return i;
@@ -119,7 +125,7 @@ const maskSpan = (
     }
     let j = i;
     while (j < to && isHex(text.charCodeAt(j))) j += 1;
-    for (const start of runsInHexToken(text, i, j)) {
+    for (const start of runsInHexToken(text, i, j, keepHashes)) {
       out.push(text.slice(state.last, start), CNP_PLACEHOLDER);
       state.last = start + CNP_LENGTH;
       state.count += 1;
@@ -129,15 +135,23 @@ const maskSpan = (
   return to;
 };
 
-/** Masks every valid CNP run in free text, same length. */
-export const maskCnpRuns = (text: string): CnpMaskResult => {
+const maskText = (text: string, keepHashes: boolean): CnpMaskResult => {
   const out: string[] = [];
   const state = { last: 0, count: 0 };
-  maskSpan(text, 0, text.length, false, out, state);
+  maskSpan(text, 0, text.length, false, keepHashes, out, state);
   if (state.count === 0) return { text, count: 0 };
   out.push(text.slice(state.last));
   return { text: out.join(''), count: state.count };
 };
+
+/** Masks every valid CNP run in free text, same length (a run inside a hash is left alone). */
+export const maskCnpRuns = (text: string): CnpMaskResult => maskText(text, true);
+
+/**
+ * Masks every valid CNP run in text written to a log, hashes included: a log is never a hash's
+ * consumer, and a path the guard refused may hold a run glued to hex letters.
+ */
+export const maskCnpForLog = (text: string): string => maskText(text, false).text;
 
 /**
  * Masks every valid CNP run in serialized JSON. Inside a string a run becomes the placeholder (same
@@ -153,7 +167,7 @@ export const maskCnpJson = (text: string): CnpMaskResult => {
     const c = text.charCodeAt(i);
     if (c === QUOTE) {
       // The string's closing quote (or the end of a truncated body).
-      i = maskSpan(text, i + 1, n, true, out, state) + 1;
+      i = maskSpan(text, i + 1, n, true, true, out, state) + 1;
       continue;
     }
     if (isDigit(c) || c === MINUS) {
@@ -178,33 +192,32 @@ export const maskCnpJson = (text: string): CnpMaskResult => {
 const numberHoldsCnp = (value: number | bigint): boolean =>
   validRunsIn(String(value), 0, String(value).length).length > 0;
 
-const isPlainObject = (value: object): boolean => {
-  const proto: unknown = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-};
-
 /**
- * Masks a JSON-shaped value before it is serialized: strings as free text (same length), and a
- * number holding a valid run becomes the placeholder string. Arrays and plain objects are copied;
- * anything else is returned as it is.
+ * Masks a JSON-shaped value before it is serialized, as JSON.stringify would see it: strings and
+ * object keys as free text (same length), a number holding a valid run becomes the placeholder
+ * string, an object with `toJSON` is masked through it, and any other object is copied by its own
+ * enumerable entries (a class instance included).
  */
 export const maskCnpDeep = <T>(value: T): { readonly value: T; readonly count: number } => {
   let count = 0;
+  const text = (node: string): string => {
+    const masked = maskCnpRuns(node);
+    count += masked.count;
+    return masked.text;
+  };
   const walk = (node: unknown): unknown => {
-    if (typeof node === 'string') {
-      const masked = maskCnpRuns(node);
-      count += masked.count;
-      return masked.text;
-    }
+    if (typeof node === 'string') return text(node);
     if (typeof node === 'number' || typeof node === 'bigint') {
       if (!numberHoldsCnp(node)) return node;
       count += 1;
       return CNP_PLACEHOLDER;
     }
     if (Array.isArray(node)) return node.map(walk);
-    if (typeof node === 'object' && node !== null && isPlainObject(node)) {
+    if (typeof node === 'object' && node !== null) {
+      const toJson = (node as { toJSON?: unknown }).toJSON;
+      if (typeof toJson === 'function') return walk((toJson as () => unknown).call(node));
       const copy: Record<string, unknown> = {};
-      for (const [key, child] of Object.entries(node)) copy[key] = walk(child);
+      for (const [key, child] of Object.entries(node)) copy[text(key)] = walk(child);
       return copy;
     }
     return node;
@@ -213,9 +226,38 @@ export const maskCnpDeep = <T>(value: T): { readonly value: T; readonly count: n
   return { value: count === 0 ? value : masked, count };
 };
 
+/** A GraphQL or JSON unicode escape (`\u0031`, `\u{31}`), decoded. */
+const UNICODE_ESCAPE = /\\u(?:\{([0-9a-fA-F]{1,6})\}|([0-9a-fA-F]{4}))/gu;
+/** A number written with an exponent (`1.800101401237e12`). */
+const EXPONENT_NUMBER = /(?:[0-9]+\.?[0-9]*|\.[0-9]+)[eE][-+]?[0-9]+/gu;
+
+const decodeEscapes = (text: string): string =>
+  text.replace(UNICODE_ESCAPE, (escape, braced: string | undefined, four: string | undefined) => {
+    const code = Number.parseInt(braced ?? four ?? '', 16);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : escape;
+  });
+
+/** Whether a number written with an exponent in `text` is a valid CNP's value. */
+const exponentHoldsCnp = (text: string): boolean => {
+  for (const match of text.matchAll(EXPONENT_NUMBER)) {
+    const parsed = new Decimal(match[0]);
+    if (parsed.isInteger() && parsed.abs().lt('1e14') && isValidCnp(parsed.abs().toFixed(0)))
+      return true;
+  }
+  return false;
+};
+
+const stringHoldsCnp = (text: string): boolean => {
+  if (validRunsIn(text, 0, text.length).length > 0) return true;
+  const decoded = text.includes('\\') ? decodeEscapes(text) : text;
+  if (decoded !== text && validRunsIn(decoded, 0, decoded.length).length > 0) return true;
+  return /[eE]/u.test(decoded) && exponentHoldsCnp(decoded);
+};
+
 /**
  * Whether a caller's input holds a valid CNP anywhere: a string's 13-digit runs (no hash exception:
- * an input is refused, not served), a number's digits, any key or value of an array or object.
+ * an input is refused, not served), also after decoding unicode escapes and as a number written
+ * with an exponent (a GraphQL literal), a number's digits, any key or value of an array or object.
  * Iterative, so a deep body cannot overflow the stack.
  */
 export const inputHoldsCnp = (value: unknown): boolean => {
@@ -223,7 +265,7 @@ export const inputHoldsCnp = (value: unknown): boolean => {
   while (stack.length > 0) {
     const node = stack.pop();
     if (typeof node === 'string') {
-      if (validRunsIn(node, 0, node.length).length > 0) return true;
+      if (stringHoldsCnp(node)) return true;
     } else if (typeof node === 'number' || typeof node === 'bigint') {
       if (numberHoldsCnp(node)) return true;
     } else if (Array.isArray(node)) {

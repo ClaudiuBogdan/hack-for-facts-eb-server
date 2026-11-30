@@ -61,6 +61,20 @@ describe('MCP tool output', () => {
     const out = await withCnpMaskedOutput(tool).handler({});
     expect(inputHoldsCnp(out)).toBe(false);
   });
+
+  it('withCnpMaskedOutput refuses arguments holding a CNP, before the tool runs', async () => {
+    let called = false;
+    const spy: KernelMcpTool = {
+      ...tool,
+      handler: (args) => {
+        called = true;
+        return tool.handler(args);
+      },
+    };
+    const out = await withCnpMaskedOutput(spy).handler({ filter: { cui: { eq: Number(A) } } });
+    expect(called).toBe(false);
+    expect(out).toMatchObject({ ok: false, errorCode: 'BAD_USER_INPUT' });
+  });
 });
 
 describe('hijacked CSV exports', () => {
