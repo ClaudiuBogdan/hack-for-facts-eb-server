@@ -256,10 +256,10 @@ describe('makeClickhouseMoneyRepo', () => {
           contract_kind: 'call_off',
           value_kind: 'awarded',
           status: 'identity_review',
-          additive: '0',
-          award_day: '2025-03-10',
-          amount_bani: '922337203685477580700',
-          joint_win: '1',
+          additive_flag: '0',
+          award_day_text: '2025-03-10',
+          amount_text: '922337203685477580700',
+          joint_flag: '1',
           cpv_code: null,
         },
         {
@@ -267,10 +267,10 @@ describe('makeClickhouseMoneyRepo', () => {
           contract_kind: 'ordinary',
           value_kind: 'awarded',
           status: 'awarded',
-          additive: '1',
-          award_day: null,
-          amount_bani: null,
-          joint_win: '0',
+          additive_flag: '1',
+          award_day_text: null,
+          amount_text: null,
+          joint_flag: '0',
           cpv_code: '45000000-7',
         },
       ],
@@ -329,6 +329,27 @@ describe('makeClickhouseMoneyRepo', () => {
     expect(sqls[1]).toContain('FROM money_facts_b17');
     expect(sqls[1]).toContain('ORDER BY award_day DESC NULLS LAST, record_id ASC');
     expect(sqls[1]).toContain('LIMIT 25 OFFSET 50');
+    // No computed column takes a fact column's name: ClickHouse resolves a SELECT alias before the
+    // column in WHERE and ORDER BY (an alias award_day turned the floor into a text comparison).
+    const factColumns = [
+      'procurement_kind',
+      'record_id',
+      'contract_kind',
+      'value_kind',
+      'additive',
+      'status',
+      'amount_bani',
+      'flags',
+      'award_day',
+      'buyer_code',
+      'supplier_ref',
+      'supplier_refs',
+      'cpv_code',
+      'procedure_type',
+    ];
+    const aliases = [...(sqls[1] ?? '').matchAll(/\bAS ([a-z_]+)/gu)].map((m) => m[1]);
+    expect(aliases.length).toBeGreaterThan(0);
+    expect(aliases.filter((alias) => factColumns.includes(alias ?? ''))).toEqual([]);
   });
 
   it('orders contract records by the counted lei, a supplier scope’s joint wins counting none', async () => {
@@ -381,10 +402,10 @@ describe('makeClickhouseMoneyRepo', () => {
       contract_kind: 'ordinary',
       value_kind: 'awarded',
       status: 'awarded',
-      additive: '1',
-      award_day: '2025-01-01',
-      amount_bani: '1',
-      joint_win: '0',
+      additive_flag: '1',
+      award_day_text: '2025-01-01',
+      amount_text: '1',
+      joint_flag: '0',
       cpv_code: null,
     };
     const q = query(filters());

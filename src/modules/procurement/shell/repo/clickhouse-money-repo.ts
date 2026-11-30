@@ -180,10 +180,13 @@ const RecordFactRowSchema = Type.Object(
     contract_kind: NullableString,
     value_kind: Type.String(),
     status: Type.String(),
-    additive: Flag01,
-    award_day: Type.Union([Type.String({ pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' }), Type.Null()]),
-    amount_bani: Type.Union([IntegerString, Type.Null()]),
-    joint_win: Flag01,
+    additive_flag: Flag01,
+    award_day_text: Type.Union([
+      Type.String({ pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' }),
+      Type.Null(),
+    ]),
+    amount_text: Type.Union([IntegerString, Type.Null()]),
+    joint_flag: Flag01,
     cpv_code: NullableString,
   },
   { additionalProperties: false }
@@ -237,11 +240,14 @@ export const recordPageSql = (
   caFloor: string,
   page: CaMoneyRecordPageRequest
 ): string =>
+  // Every computed column has an alias no table column has: ClickHouse resolves a SELECT alias
+  // before a column of the same name in WHERE and ORDER BY (an alias `award_day` would turn the
+  // floor and window into text comparisons, and an alias `amount_bani` the value order into text).
   `SELECT record_id, contract_kind, value_kind, status,
-         toString(toUInt8(additive)) AS additive,
-         if(award_day IS NULL, NULL, toString(award_day)) AS award_day,
-         if(amount_bani IS NULL, NULL, toString(amount_bani)) AS amount_bani,
-         toString(toUInt8(has(flags, 'joint_win'))) AS joint_win,
+         toString(toUInt8(additive)) AS additive_flag,
+         if(award_day IS NULL, NULL, toString(award_day)) AS award_day_text,
+         if(amount_bani IS NULL, NULL, toString(amount_bani)) AS amount_text,
+         toString(toUInt8(has(flags, 'joint_win'))) AS joint_flag,
          cpv_code
        FROM ${table}
        WHERE ${recordsWhere(query, supplierRef, caFloor)}
@@ -631,10 +637,10 @@ export const makeClickhouseMoneyRepo = (deps: {
           contractKind: row.contract_kind as ContractKind | null,
           valueKind: row.value_kind as ValueKind,
           status: row.status as FactStatus,
-          additive: row.additive === '1',
-          awardDay: row.award_day,
-          amountBani: row.amount_bani === null ? null : BigInt(row.amount_bani),
-          jointWin: row.joint_win === '1',
+          additive: row.additive_flag === '1',
+          awardDay: row.award_day_text,
+          amountBani: row.amount_text === null ? null : BigInt(row.amount_text),
+          jointWin: row.joint_flag === '1',
           cpvCode: row.cpv_code,
         });
       }
