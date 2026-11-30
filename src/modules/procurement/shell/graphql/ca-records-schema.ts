@@ -60,11 +60,17 @@ export const caRecordsTypeDefs = /* GraphQL */ `
   """
   type ProcurementCaWinner {
     order: Int
-    "company | person_masked | code_only | withheld | unidentified"
+    """
+    company | person_masked | code_only | withheld | unidentified | foreign. foreign (PROC-7MDE): a
+    winner with no Romanian code whose portal country is not Romania, shown with its country and its
+    name as published (owner, 30 Nov); never a fiscal code, disclosed null.
+    """
     displayKind: String!
     fiscalCode: String
     name: String
     disclosed: Boolean
+    "foreign winners only: the country, ISO 3166-1 alpha-2 (e.g. TR). Null for every other kind."
+    country: String
   }
 
   "A lot of a contract award. estimatedValue is an estimate as published, never a total."

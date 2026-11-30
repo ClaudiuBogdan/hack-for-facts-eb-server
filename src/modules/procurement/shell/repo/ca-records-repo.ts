@@ -77,6 +77,13 @@ export const CA_VIEW_NAMES = [
   'ca_record_keys_public',
 ].map((view) => `${DA_RELEASE_SCHEMA}.${view}`);
 const PUBLIC_NAMES_NAME = `${DA_RELEASE_SCHEMA}.party_public_names`;
+const WINNERS_NAME = `${DA_RELEASE_SCHEMA}.ca_record_winners_public`;
+/**
+ * PROC-7MDE: the winners view's foreign-winner columns (country, published name). Read only once the
+ * catalog shows both and this login may select them, so the API can ship before the view gains them
+ * (a missing column would otherwise refuse every contract-award read as not deployed).
+ */
+const FOREIGN_COLUMNS = ['foreign_country', 'foreign_name'] as const;
 
 const AS_OF_SQL = sql`to_char(max(data_as_of) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const STATEMENT_TIMEOUT_MS = 10_000;
@@ -135,6 +142,8 @@ interface Access {
   readonly disclosure: boolean;
   /** The release's `ca_award_day_from` as `YYYY-MM-DD`; null when absent, not granted or null. */
   readonly floor: string | null;
+  /** The winners view's foreign-winner columns exist and are readable (PROC-7MDE). */
+  readonly foreign: boolean;
 }
 
 /** The errors a floor read may meet when the column or its grant goes between the check and the read. */
@@ -185,6 +194,7 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
     disclosure: boolean;
     release: boolean;
     floor_readable: boolean | null;
+    foreign_readable: boolean | null;
   }>`
     select ${sql.join(
       CA_VIEW_NAMES.map((name) => privilege(name)),
@@ -204,7 +214,12 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
       -- meanwhile; by number it answers null for one.
       coalesce((select has_column_privilege(a.attrelid, a.attnum, 'SELECT') from pg_attribute a
         where a.attrelid = to_regclass(${RELEASE_NAME}) and a.attname = ${FLOOR_COLUMN}
-          and a.attnum > 0 and not a.attisdropped), false) as floor_readable`.execute(db);
+          and a.attnum > 0 and not a.attisdropped), false) as floor_readable,
+      -- PROC-7MDE: both foreign-winner columns, each present and selectable (by number, as above).
+      coalesce((select count(*) = ${FOREIGN_COLUMNS.length} and bool_and(has_column_privilege(a.attrelid,
+          a.attnum, 'SELECT')) from pg_attribute a
+        where a.attrelid = to_regclass(${WINNERS_NAME}) and a.attname = any(${[...FOREIGN_COLUMNS]}::text[])
+          and a.attnum > 0 and not a.attisdropped), false) as foreign_readable`.execute(db);
   const row = result.rows[0];
   let asOf: string | null = null;
   let floor: string | null = null;
@@ -223,6 +238,7 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
     registry: row?.registry === true,
     disclosure: row?.disclosure === true,
     floor,
+    foreign: row?.foreign_readable === true,
   };
 };
 
@@ -451,15 +467,20 @@ export const awardDaySql = (key: CaKey): RawBuilder<{ award_day: string | null }
 /** The winners of one source's keys. */
 export const winnerRowsSql = (
   sourceName: string,
-  matchIds: readonly string[]
+  matchIds: readonly string[],
+  /** Read the foreign-winner columns (PROC-7MDE): only when the catalog shows them readable. */
+  foreign = false
 ): RawBuilder<{
   source_name: string;
   match_id: string;
   winner_order: number | null;
   fiscal_code_clean: string | null;
   supplier_disclosed: boolean | null;
+  foreign_country: string | null;
+  foreign_name: string | null;
 }> => sql`
-  select w.source_name, w.match_id, w.winner_order, w.fiscal_code_clean, w.supplier_disclosed
+  select w.source_name, w.match_id, w.winner_order, w.fiscal_code_clean, w.supplier_disclosed,
+    ${foreign ? sql`w.foreign_country, w.foreign_name` : sql`null::text as foreign_country, null::text as foreign_name`}
   from ${WINNERS} w
   where w.source_name = ${sourceName} and w.match_id = any(${matchIds}::text[])`;
 
@@ -617,7 +638,7 @@ const makeReader = (trx: Db, access: Access): CaRecordsReader => ({
     attempt(async () => {
       const rows: CaWinnerRow[] = [];
       for (const [sourceName, matchIds] of bySource(keys)) {
-        const result = await winnerRowsSql(sourceName, matchIds).execute(trx);
+        const result = await winnerRowsSql(sourceName, matchIds, access.foreign).execute(trx);
         for (const row of result.rows)
           rows.push({
             sourceName: row.source_name,
@@ -625,6 +646,8 @@ const makeReader = (trx: Db, access: Access): CaRecordsReader => ({
             winnerOrder: row.winner_order,
             fiscalCode: row.fiscal_code_clean,
             supplierDisclosed: row.supplier_disclosed,
+            foreignCountry: row.foreign_country,
+            foreignName: row.foreign_name,
           });
       }
       // Every code is named through supplier_names_public only (no registry fallback); without

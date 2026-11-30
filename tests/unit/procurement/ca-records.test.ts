@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { validateCaWindow, windowIn } from '@/modules/procurement/core/ca-records-usecases.js';
 import {
   CA_FLOOR_DAY,
+  foreignCountryOf,
   isBeforeFloor,
   parseCaRecordId,
   servedFloor,
@@ -23,6 +24,7 @@ import {
   buyerCountsSql,
   buyerKeysSql,
   recordRowsSql,
+  winnerRowsSql,
 } from '@/modules/procurement/shell/repo/ca-records-repo.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
@@ -378,5 +380,82 @@ describe('the keys and counts statements (reader rule 1)', () => {
     const text = recordRowsSql('seap', ['ca:1:1']).compile(db).sql;
     expect(text).toMatch(/r\.source_name = \$1 and r\.match_id = any\(\$2::text\[\]\)/u);
     expect(text).not.toMatch(/\*/u);
+  });
+});
+
+describe('foreign contract-award winners (PROC-7MDE)', () => {
+  const codeless = (foreignCountry: string | null, foreignName: string | null) =>
+    winner({
+      fiscalCode: null,
+      supplierDisclosed: null,
+      naming: null,
+      foreignCountry,
+      foreignName,
+    });
+
+  it('shows a code-less winner with a foreign country by its country and published name', () => {
+    expect(toCaWinner(codeless('TR', ' Anadolu Insaat A.S. '))).toEqual({
+      order: 1,
+      displayKind: 'foreign',
+      fiscalCode: null,
+      name: 'Anadolu Insaat A.S.',
+      disclosed: null,
+      country: 'TR',
+    });
+    // An empty name, or one with a personal-code-length digit run, is none; the country stays.
+    for (const name of [null, '', '   ', 'Jan Kowalski 12345678901', 'X 1960101123456'])
+      expect(toCaWinner(codeless('PL', name))).toMatchObject({
+        displayKind: 'foreign',
+        name: null,
+        country: 'PL',
+      });
+  });
+
+  it('shows nothing without a foreign ISO country, whatever the name', () => {
+    for (const country of [null, 'RO', 'tr', 'TUR', 'T1', ''])
+      expect(toCaWinner(codeless(country, 'Anadolu Insaat A.S.'))).toEqual({
+        order: 1,
+        displayKind: 'unidentified',
+        fiscalCode: null,
+        name: null,
+        disclosed: null,
+      });
+    expect([null, 'RO', 'ro', 'DE', 'GB'].map(foreignCountryOf)).toEqual([
+      null,
+      null,
+      null,
+      'DE',
+      'GB',
+    ]);
+  });
+
+  it('never turns a coded winner foreign, nor one with a code of the wrong shape', () => {
+    // A code shown by the names view: served as before, the foreign columns ignored.
+    expect(
+      toCaWinner(winner({ foreignCountry: 'TR', foreignName: 'Anadolu Insaat A.S.' }))
+    ).toEqual(toCaWinner(winner({})));
+    expect(toCaWinner(winner({})).country).toBeUndefined();
+    // A code that is not an organization's shape: unidentified, never foreign.
+    expect(
+      toCaWinner(
+        winner({ fiscalCode: '0123', foreignCountry: 'TR', foreignName: 'Anadolu Insaat A.S.' })
+      ).displayKind
+    ).toBe('unidentified');
+  });
+
+  it('reads the foreign columns only when the catalog shows them', () => {
+    const db = new Kysely<ProdDatabase>({
+      dialect: {
+        createAdapter: () => new PostgresAdapter(),
+        createDriver: () => new DummyDriver(),
+        createIntrospector: (k) => new PostgresIntrospector(k),
+        createQueryCompiler: () => new PostgresQueryCompiler(),
+      },
+    });
+    const off = winnerRowsSql('seap', ['ca:1:1']).compile(db).sql;
+    expect(off).toContain('null::text as foreign_country, null::text as foreign_name');
+    expect(off).not.toContain('w.foreign_country');
+    const on = winnerRowsSql('seap', ['ca:1:1'], true).compile(db).sql;
+    expect(on).toContain('w.foreign_country, w.foreign_name');
   });
 });

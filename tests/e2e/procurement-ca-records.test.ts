@@ -1419,6 +1419,92 @@ describe('refusals', () => {
 
 // ── The published floor (PROC-ACX6) ─────────────────────────────────────────
 
+describe('foreign contract-award winners (PROC-7MDE)', () => {
+  const ownerDb = (): Kysely<ProdDatabase> => {
+    if (owner === undefined) throw new Error('no owner connection');
+    return owner;
+  };
+  /** 1007's three winners, as served. */
+  const winnersOf1007 = async () =>
+    (await getCaRecord(deps, 'seap:ca:1007:1'))._unsafeUnwrap().record.winners;
+  // The fixture's own winners view, with the two trailing columns the data side adds (from the
+  // winner's own row).
+  const start = CA_PUBLIC_VIEWS_DDL.indexOf('create view procurement_v3.ca_record_winners_public');
+  const end = CA_PUBLIC_VIEWS_DDL.indexOf(';', start);
+  const winnersView = CA_PUBLIC_VIEWS_DDL.slice(start, end)
+    .replace('create view', 'create or replace view')
+    .replace(
+      'end as supplier_disclosed',
+      'end as supplier_disclosed, w.foreign_country, w.foreign_name'
+    );
+
+  it('serves a code-less winner unidentified while the view has no foreign columns', async () => {
+    expect((await winnersOf1007())[2]).toEqual({
+      order: 3,
+      displayKind: 'unidentified',
+      fiscalCode: null,
+      name: null,
+      disclosed: null,
+    });
+  });
+
+  it('serves a code-less winner with a foreign country and its published name once the view has them', async () => {
+    expect(winnersView).toContain('w.foreign_country, w.foreign_name');
+    await sql`alter table procurement_v3.ca_contract_winners add column foreign_country text,
+      add column foreign_name text`.execute(ownerDb());
+    try {
+      await sql.raw(winnersView).execute(ownerDb());
+      const setW3 = (country: string | null, name: string | null) =>
+        sql`update procurement_v3.ca_contract_winners set foreign_country = ${country},
+          foreign_name = ${name} where publication_id = '1007' and winner_key = 'w3'`.execute(
+          ownerDb()
+        );
+      // Present, but null on this row: still unidentified.
+      expect((await winnersOf1007())[2]?.displayKind).toBe('unidentified');
+      await setW3('TR', '  Anadolu Insaat A.S.  ');
+      const served = await winnersOf1007();
+      expect(served[2]).toEqual({
+        order: 3,
+        displayKind: 'foreign',
+        fiscalCode: null,
+        name: 'Anadolu Insaat A.S.',
+        disclosed: null,
+        country: 'TR',
+      });
+      // The coded winners are unchanged by the columns.
+      expect(served.slice(0, 2).map((w) => w.displayKind)).toEqual(['withheld', 'withheld']);
+      // A name with a personal-code-length digit run is not served; the country still is.
+      await setW3('PL', 'Jan Kowalski 12345678901');
+      expect((await winnersOf1007())[2]).toMatchObject({
+        displayKind: 'foreign',
+        name: null,
+        country: 'PL',
+      });
+      // No country (or Romania, or not an ISO code): nothing is shown, the name included.
+      for (const country of [null, 'RO', 'tr', 'TUR']) {
+        await setW3(country, 'Anadolu Insaat A.S.');
+        expect((await winnersOf1007())[2]).toEqual({
+          order: 3,
+          displayKind: 'unidentified',
+          fiscalCode: null,
+          name: null,
+          disclosed: null,
+        });
+      }
+    } finally {
+      // The original view without the columns cannot replace one with them: drop and recreate.
+      await sql`drop view procurement_v3.ca_record_winners_public`.execute(ownerDb());
+      await sql.raw(CA_PUBLIC_VIEWS_DDL.slice(start, end)).execute(ownerDb());
+      await sql`grant select on procurement_v3.ca_record_winners_public to ca_api, ca_nonames, ca_nod6`.execute(
+        ownerDb()
+      );
+      await sql`alter table procurement_v3.ca_contract_winners drop column foreign_country,
+        drop column foreign_name`.execute(ownerDb());
+    }
+    expect((await winnersOf1007())[2]?.displayKind).toBe('unidentified');
+  });
+});
+
 describe('the floor a release publishes (da_release.ca_award_day_from)', () => {
   const ownerDb = (): Kysely<ProdDatabase> => {
     if (owner === undefined) throw new Error('no owner connection');
