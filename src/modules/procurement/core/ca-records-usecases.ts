@@ -23,6 +23,7 @@ import {
   isBeforeFloor,
   isCalendarDay,
   isPublicCode,
+  caRecordIdOf,
   parseCaRecordId,
   toCaBuyer,
   toCaLot,
@@ -38,6 +39,7 @@ import {
   type CaWinner,
 } from './ca-records.js';
 
+import type { CaMoneyRecordDetail } from './ca-money-analysis.js';
 import type {
   CaAskedWindow,
   CaCounts,
@@ -557,5 +559,102 @@ export const getCaRecord = async (
       lots.push(lot.value);
     }
     return ok({ ...envelope, record, lots, reanchored });
+  });
+};
+
+// ── Details of money-build records (PROC-KB0Z records) ──────────────────────────
+
+/** The winner kinds a records row names a supplier for (with a code; a code-only one unnamed). */
+const SHOWN_WINNER_KINDS: ReadonlySet<string> = new Set(['company', 'person_masked', 'code_only']);
+
+/**
+ * A served record's details for an analytics records row, gated exactly as the contract-award
+ * surfaces gate them (`toCaRecord`): the buyer by its person flag (a person is never named by code),
+ * the title by the free-text rule, each winner by the names view and D6. A joint award (more than
+ * one winner row), or a single winner the gate withholds or cannot identify, names no supplier.
+ */
+export const caMoneyRecordDetailOf = (record: CaRecord): CaMoneyRecordDetail => {
+  const buyer = record.buyer;
+  const solo = record.winners.length === 1 ? record.winners[0] : undefined;
+  const shown =
+    solo !== undefined && SHOWN_WINNER_KINDS.has(solo.displayKind) && solo.fiscalCode !== null
+      ? solo
+      : undefined;
+  return {
+    title: record.title,
+    authorityCui: buyer?.displayKind === 'authority' ? buyer.fiscalCode : null,
+    authorityName:
+      buyer?.displayKind === 'authority' || buyer?.displayKind === 'person_masked'
+        ? buyer.name
+        : null,
+    supplierCui: shown?.fiscalCode ?? null,
+    supplierName: shown === undefined || shown.displayKind === 'code_only' ? null : shown.name,
+    supplierDisplayKind:
+      shown === undefined ? null : (shown.displayKind as 'company' | 'person_masked' | 'code_only'),
+  };
+};
+
+/**
+ * The details of money-build record ids (`<source>:ca:<publication>:<contract>`) in one snapshot:
+ * each id by its own key first; an id the release re-keyed through the keys view (one batch read);
+ * then the rows, their winners and buyers' names, mapped as every contract-award surface maps them.
+ * An id the release no longer holds, or one that does not parse, is absent from the answer.
+ */
+export const caMoneyRecordDetails = async (
+  deps: CaRecordsDeps,
+  recordIds: readonly string[]
+): Promise<Result<ReadonlyMap<string, CaMoneyRecordDetail>, ApiError>> => {
+  const parsed = new Map<string, NonNullable<ReturnType<typeof parseCaRecordId>>>();
+  for (const id of new Set(recordIds)) {
+    const appearance = parseCaRecordId(id);
+    if (appearance !== null) parsed.set(id, appearance);
+  }
+  if (parsed.size === 0) return ok(new Map());
+  return inSnapshot(deps, async (reader) => {
+    const own = (id: string): CaKey => {
+      const p = parsed.get(id);
+      return { sourceName: p?.sourceName ?? '', matchId: p?.matchId ?? '' };
+    };
+    const direct = await reader.recordsByKeys([...parsed.keys()].map(own));
+    if (direct.isErr()) return err(direct.error);
+    const rowOf = new Map<string, CaRecordRow>();
+    for (const row of direct.value) rowOf.set(caRecordIdOf(row), row);
+    // The key each id is served under: its own, or today's from the keys view.
+    const keyOf = new Map<string, CaKey>();
+    const missing: string[] = [];
+    for (const id of parsed.keys()) {
+      if (rowOf.has(caRecordIdOf(own(id)))) keyOf.set(id, own(id));
+      else missing.push(id);
+    }
+    if (missing.length > 0) {
+      const current = await reader.currentKeysOf(
+        missing.flatMap((id) => {
+          const p = parsed.get(id);
+          return p === undefined ? [] : [p];
+        })
+      );
+      if (current.isErr()) return err(current.error);
+      const rekeyed: CaKey[] = [];
+      for (const id of missing) {
+        const key = current.value.get(caRecordIdOf(own(id)));
+        if (key === undefined || caRecordIdOf(key) === caRecordIdOf(own(id))) continue;
+        keyOf.set(id, key);
+        if (!rowOf.has(caRecordIdOf(key))) rekeyed.push(key);
+      }
+      if (rekeyed.length > 0) {
+        const more = await reader.recordsByKeys(rekeyed);
+        if (more.isErr()) return err(more.error);
+        for (const row of more.value) rowOf.set(caRecordIdOf(row), row);
+      }
+    }
+    const records = await recordsOf(reader, [...rowOf.values()]);
+    if (records.isErr()) return err(records.error);
+    const recordOf = new Map(records.value.map((record) => [record.recordId, record]));
+    const details = new Map<string, CaMoneyRecordDetail>();
+    for (const [id, key] of keyOf) {
+      const record = recordOf.get(caRecordIdOf(key));
+      if (record !== undefined) details.set(id, caMoneyRecordDetailOf(record));
+    }
+    return ok(details);
   });
 };

@@ -31,25 +31,30 @@ import {
 } from '@/modules/shared/index.js';
 
 import { DA_RELEASE_SCHEMA } from './da-v3-sql.js';
+import {
+  CA_MONEY_COUNTED_STATUSES,
+  type CaMoneyCoverage,
+  type CaMoneyKeyClass,
+  type CaMoneyKeyRow,
+  type CaMoneyPort,
+  type CaMoneyQuery,
+  type CaMoneyRecordFact,
+  type CaMoneyRecordPageRequest,
+  type CaMoneyRow,
+} from '../../core/ca-money-analysis.js';
+import {
+  STATUSES,
+  VALUE_KINDS,
+  type ContractKind,
+  type AggregateFilters,
+  type FactAggregate,
+  type FactStatus,
+  type MoneyTotalsPort,
+  type ValueKind,
+  type VatBasis,
+} from '../../core/money-totals.js';
 
 import type { ClickhouseReader } from './clickhouse-reader.js';
-import type {
-  CaMoneyCoverage,
-  CaMoneyKeyClass,
-  CaMoneyKeyRow,
-  CaMoneyPort,
-  CaMoneyQuery,
-  CaMoneyRow,
-} from '../../core/ca-money-analysis.js';
-import type {
-  ContractKind,
-  AggregateFilters,
-  FactAggregate,
-  FactStatus,
-  MoneyTotalsPort,
-  ValueKind,
-  VatBasis,
-} from '../../core/money-totals.js';
 
 const BUILD_ID = /^[1-9][0-9]{0,18}$/u;
 const GENERATIONS_NAME = `${DA_RELEASE_SCHEMA}.money_generations`;
@@ -167,6 +172,81 @@ const LabelRowSchema = Type.Object(
 );
 
 const SupplierRowSchema = Type.Object({ ref: Type.String() }, { additionalProperties: false });
+
+const NullableString = Type.Union([Type.String(), Type.Null()]);
+const RecordFactRowSchema = Type.Object(
+  {
+    record_id: Type.String({ minLength: 1 }),
+    contract_kind: NullableString,
+    value_kind: Type.String(),
+    status: Type.String(),
+    additive: Flag01,
+    award_day: Type.Union([Type.String({ pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' }), Type.Null()]),
+    amount_bani: Type.Union([IntegerString, Type.Null()]),
+    joint_win: Flag01,
+    cpv_code: NullableString,
+  },
+  { additionalProperties: false }
+);
+const RecordCountRowSchema = Type.Object({ n: CountString }, { additionalProperties: false });
+
+/**
+ * PROC-KB0Z records: the lei a fact counts, as the stats count it (`caMoneyCountedLei`: a counted
+ * status, additive, with an amount; a joint win counts nothing in a supplier scope), else NULL.
+ * A value order sorts by exactly this, so a page's values are the figures' summands in order.
+ */
+const countedBaniSql = (query: CaMoneyQuery): string =>
+  `if(status IN (${litList(CA_MONEY_COUNTED_STATUSES)}) AND additive AND amount_bani IS NOT NULL${
+    query.filters.supplierCode === null ? '' : ` AND NOT has(flags, 'joint_win')`
+  }, amount_bani, NULL)`;
+
+/** Each order ends in the record id (unique per fact of one scope: one shape per contract kind). */
+const recordOrder = (sort: CaMoneyRecordPageRequest['sort'], query: CaMoneyQuery): string => {
+  switch (sort) {
+    case 'date_desc':
+      return 'award_day DESC NULLS LAST, record_id ASC';
+    case 'date_asc':
+      return 'award_day ASC NULLS LAST, record_id ASC';
+    case 'value_desc':
+      return `${countedBaniSql(query)} DESC NULLS LAST, award_day DESC NULLS LAST, record_id ASC`;
+    case 'value_asc':
+      return `${countedBaniSql(query)} ASC NULLS LAST, award_day DESC NULLS LAST, record_id ASC`;
+  }
+};
+
+/**
+ * The records population: the stats' WHERE and exact shapes, and in a window only dated facts (the
+ * stats count undated ones apart, as undatedCount). Its count is the stats' `rows`.
+ */
+export const recordsWhere = (
+  query: CaMoneyQuery,
+  supplierRef: string | null,
+  caFloor: string
+): string =>
+  [
+    contractWhere(query, supplierRef, caFloor),
+    shapeWhere(query),
+    ...(query.bounded ? ['award_day IS NOT NULL'] : []),
+  ].join(' AND ');
+
+/** The page statement (exported for its tests). */
+export const recordPageSql = (
+  table: string,
+  query: CaMoneyQuery,
+  supplierRef: string | null,
+  caFloor: string,
+  page: CaMoneyRecordPageRequest
+): string =>
+  `SELECT record_id, contract_kind, value_kind, status,
+         toString(toUInt8(additive)) AS additive,
+         if(award_day IS NULL, NULL, toString(award_day)) AS award_day,
+         if(amount_bani IS NULL, NULL, toString(amount_bani)) AS amount_bani,
+         toString(toUInt8(has(flags, 'joint_win'))) AS joint_win,
+         cpv_code
+       FROM ${table}
+       WHERE ${recordsWhere(query, supplierRef, caFloor)}
+       ORDER BY ${recordOrder(page.sort, query)}
+       LIMIT ${String(page.limit)} OFFSET ${String(page.offset)}`;
 
 /**
  * The WHERE for one aggregate read: every non-status filter, undated rows admitted. A dated
@@ -509,6 +589,56 @@ export const makeClickhouseMoneyRepo = (deps: {
         });
       }
       return ok(out);
+    },
+
+    contractRecords: async (build, query, supplierRef, caFloor, page) => {
+      if (
+        !Number.isSafeInteger(page.offset) ||
+        page.offset < 0 ||
+        !Number.isSafeInteger(page.limit) ||
+        page.limit < 1
+      ) {
+        return err(databaseError('a contract records page needs a whole offset and limit'));
+      }
+      const table = tableOf('money_facts', build);
+      const counted = notServed(
+        await deps.reader.query(
+          `SELECT toString(count()) AS n FROM ${table} WHERE ${recordsWhere(query, supplierRef, caFloor)}`,
+          RecordCountRowSchema
+        )
+      );
+      if (counted.isErr()) return err(counted.error);
+      const total = Number(counted.value[0]?.n ?? '0');
+      const rows = notServed(
+        await deps.reader.query(
+          recordPageSql(table, query, supplierRef, caFloor, page),
+          RecordFactRowSchema
+        )
+      );
+      if (rows.isErr()) return err(rows.error);
+      const facts: CaMoneyRecordFact[] = [];
+      for (const row of rows.value) {
+        // A kind or status outside the schema is never guessed into a row.
+        if (
+          (row.contract_kind !== null && !CONTRACT_KINDS.includes(row.contract_kind)) ||
+          !(VALUE_KINDS as readonly string[]).includes(row.value_kind) ||
+          !(STATUSES as readonly string[]).includes(row.status)
+        ) {
+          return err(databaseError('the money build holds an unknown record kind or status'));
+        }
+        facts.push({
+          recordId: row.record_id,
+          contractKind: row.contract_kind as ContractKind | null,
+          valueKind: row.value_kind as ValueKind,
+          status: row.status as FactStatus,
+          additive: row.additive === '1',
+          awardDay: row.award_day,
+          amountBani: row.amount_bani === null ? null : BigInt(row.amount_bani),
+          jointWin: row.joint_win === '1',
+          cpvCode: row.cpv_code,
+        });
+      }
+      return ok({ total, facts });
     },
 
     contractCoverage: async (build, caFloor) => {

@@ -483,6 +483,9 @@ export const makeProcurementResolvers = (
         );
         // Display-only labels, after membership and money are fixed.
         const items = await withDisplayTitles(repo, result);
+        // Contract-award winners and buyers come from a release that moves under a fixed build id,
+        // gated by the names view and D6 per answer: never cacheable, as every contract-award answer.
+        if (items.some((item) => item.detailsAvailable !== undefined)) markNoStore(ctx);
         return {
           ...result,
           items: items.map((item) => ({
@@ -504,6 +507,7 @@ export const makeProcurementResolvers = (
             recordKind: item.recordKind,
             cpvCode: item.cpvCode,
             cpvLabel: item.cpvLabel ?? null,
+            detailsAvailable: item.detailsAvailable ?? null,
           })),
         };
       },

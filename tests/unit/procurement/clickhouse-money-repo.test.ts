@@ -246,6 +246,162 @@ describe('makeClickhouseMoneyRepo', () => {
     expect(refused._unsafeUnwrapErr().type).toBe('Database');
   });
 
+  it('pages contract records with exactly the figures’ WHERE and shapes, counted first (PROC-KB0Z)', async () => {
+    const sqls: string[] = [];
+    const answers: Record<string, unknown>[][] = [
+      [{ n: '42' }],
+      [
+        {
+          record_id: 'seap:ca:1:1',
+          contract_kind: 'call_off',
+          value_kind: 'awarded',
+          status: 'identity_review',
+          additive: '0',
+          award_day: '2025-03-10',
+          amount_bani: '922337203685477580700',
+          joint_win: '1',
+          cpv_code: null,
+        },
+        {
+          record_id: 'seap:ca:2:1',
+          contract_kind: 'ordinary',
+          value_kind: 'awarded',
+          status: 'awarded',
+          additive: '1',
+          award_day: null,
+          amount_bani: null,
+          joint_win: '0',
+          cpv_code: '45000000-7',
+        },
+      ],
+    ];
+    const r: ClickhouseReader = {
+      query: (text) => {
+        sqls.push(text);
+        return Promise.resolve(ok((answers[sqls.length - 1] ?? []) as never));
+      },
+    };
+    const repo = makeClickhouseMoneyRepo({ db, reader: r });
+    const q = { ...query(filters({ buyerCode: '4305857' })), bounded: true };
+    const page = (
+      await repo.contractRecords('17', q, null, '2021-01-01', {
+        sort: 'date_desc',
+        offset: 50,
+        limit: 25,
+      })
+    )._unsafeUnwrap();
+    expect(page.total).toBe(42);
+    expect(page.facts).toEqual([
+      {
+        recordId: 'seap:ca:1:1',
+        contractKind: 'call_off',
+        valueKind: 'awarded',
+        status: 'identity_review',
+        additive: false,
+        awardDay: '2025-03-10',
+        amountBani: 922337203685477580700n,
+        jointWin: true,
+        cpvCode: null,
+      },
+      {
+        recordId: 'seap:ca:2:1',
+        contractKind: 'ordinary',
+        valueKind: 'awarded',
+        status: 'awarded',
+        additive: true,
+        awardDay: null,
+        amountBani: null,
+        jointWin: false,
+        cpvCode: '45000000-7',
+      },
+    ]);
+    // The count and the page read one WHERE: the figures' own, the exact shapes, dated in a window.
+    const whereOf = (text: string | undefined) =>
+      text?.split('WHERE')[1]?.split('ORDER BY')[0]?.trim();
+    expect(whereOf(sqls[0])).toBe(whereOf(sqls[1]));
+    await repo.contractRows('17', q, null, '2021-01-01');
+    const figures = sqls[2]?.split('WHERE')[1]?.split('GROUP BY')[0]?.trim() ?? '';
+    expect(whereOf(sqls[1])?.startsWith(figures)).toBe(true);
+    expect(whereOf(sqls[1])).toContain(
+      "((contract_kind = 'ordinary' AND value_kind = 'awarded') OR (contract_kind = 'call_off' AND value_kind = 'awarded'))"
+    );
+    expect(whereOf(sqls[1])?.endsWith('AND award_day IS NOT NULL')).toBe(true);
+    expect(sqls[1]).toContain('FROM money_facts_b17');
+    expect(sqls[1]).toContain('ORDER BY award_day DESC NULLS LAST, record_id ASC');
+    expect(sqls[1]).toContain('LIMIT 25 OFFSET 50');
+  });
+
+  it('orders contract records by the counted lei, a supplier scope’s joint wins counting none', async () => {
+    const sqls: string[] = [];
+    const r: ClickhouseReader = {
+      query: (text) => {
+        sqls.push(text);
+        return Promise.resolve(ok((sqls.length % 2 === 1 ? [{ n: '0' }] : []) as never));
+      },
+    };
+    const repo = makeClickhouseMoneyRepo({ db, reader: r });
+    const page = { offset: 0, limit: 10 };
+    const plain = query(filters());
+    await repo.contractRecords('17', plain, null, '2021-01-01', { ...page, sort: 'value_desc' });
+    await repo.contractRecords('17', { ...plain, bounded: false }, null, '2021-01-01', {
+      ...page,
+      sort: 'value_asc',
+    });
+    const supplier = query(filters({ supplierCode: '14837428' }));
+    await repo.contractRecords('17', supplier, 'r1', '2021-01-01', { ...page, sort: 'value_desc' });
+    const counted =
+      "if(status IN ('awarded') AND additive AND amount_bani IS NOT NULL, amount_bani, NULL)";
+    expect(sqls[1]).toContain(
+      `ORDER BY ${counted} DESC NULLS LAST, award_day DESC NULLS LAST, record_id ASC`
+    );
+    expect(sqls[3]).toContain(
+      `ORDER BY ${counted} ASC NULLS LAST, award_day DESC NULLS LAST, record_id ASC`
+    );
+    // Unwindowed: undated records are listed (no dated condition).
+    expect(sqls[3]).not.toContain('award_day IS NOT NULL');
+    expect(sqls[5]).toContain(
+      "if(status IN ('awarded') AND additive AND amount_bani IS NOT NULL AND NOT has(flags, 'joint_win'), amount_bani, NULL) DESC NULLS LAST"
+    );
+    expect(sqls[5]).toContain("has(supplier_refs, 'r1')");
+  });
+
+  it('refuses a records page with an unknown kind or status, or a bad window', async () => {
+    const odd = (row: Record<string, unknown>) => {
+      let calls = 0;
+      const r: ClickhouseReader = {
+        query: () => {
+          calls += 1;
+          return Promise.resolve(ok((calls === 1 ? [{ n: '1' }] : [row]) as never));
+        },
+      };
+      return makeClickhouseMoneyRepo({ db, reader: r });
+    };
+    const base = {
+      record_id: 'seap:ca:1:1',
+      contract_kind: 'ordinary',
+      value_kind: 'awarded',
+      status: 'awarded',
+      additive: '1',
+      award_day: '2025-01-01',
+      amount_bani: '1',
+      joint_win: '0',
+      cpv_code: null,
+    };
+    const q = query(filters());
+    const page = { sort: 'date_desc' as const, offset: 0, limit: 10 };
+    for (const bad of [{ contract_kind: 'mystery' }, { status: 'guessed' }, { value_kind: 'x' }])
+      expect(
+        (
+          await odd({ ...base, ...bad }).contractRecords('17', q, null, '2021-01-01', page)
+        )._unsafeUnwrapErr().type
+      ).toBe('Database');
+    expect(
+      (
+        await odd(base).contractRecords('17', q, null, '2021-01-01', { ...page, offset: -1 })
+      )._unsafeUnwrapErr().type
+    ).toBe('Database');
+  });
+
   it('measures contract-award coverage under the floor, records only', async () => {
     const { r, sqls } = reader([
       {

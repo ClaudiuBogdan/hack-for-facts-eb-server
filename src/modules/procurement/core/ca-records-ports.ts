@@ -119,6 +119,14 @@ export interface CaRecordsReader {
   lotsOf(key: CaKey): Promise<Result<readonly CaLotRow[], ApiError>>;
   /** Today's key of an appearance (`ca_record_keys_public`), for an id issued by an earlier build. */
   currentKeyOf(appearance: CaAppearance): Promise<Result<CaKey | null, ApiError>>;
+  /**
+   * Today's keys of many appearances in one read (PROC-KB0Z records: build ids a release re-keyed),
+   * keyed by `caRecordIdOf` of the appearance's own key; an appearance the release no longer holds
+   * is absent.
+   */
+  currentKeysOf(
+    appearances: readonly CaAppearance[]
+  ): Promise<Result<ReadonlyMap<string, CaKey>, ApiError>>;
   /** The buyer's person flag and masked name, read from one of its records; null with none. */
   buyerProbe(buyerCode: string): Promise<Result<CaBuyerProbe | null, ApiError>>;
   /** The winner code's gate (two by-code reads); call before reading any of its records. */

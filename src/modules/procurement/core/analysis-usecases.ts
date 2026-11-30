@@ -394,7 +394,13 @@ const LEGACY_CONTRACT_POPULATION_NOTE =
 const CA_MONEY_UNAVAILABLE = 'contract awards are unavailable: the money build could not be read';
 /** A shape the money-build contract grain does not answer yet (PROC-KB0Z slice a). */
 const CA_MONEY_SHAPE_UNSERVED =
-  'this answer is not yet served for contract awards from the money build (stats, series and breakdowns by authority, supplier, CPV level, procedure type and buyer county are)';
+  'this answer is not yet served for contract awards from the money build (stats, series, records and breakdowns by authority, supplier, CPV level, procedure type and buyer county are)';
+/** Every money-build contract records page (PROC-KB0Z). */
+const CA_MONEY_RECORDS_NOTE =
+  'contract records are the money build’s records of this scope, one per contract, in its order: date, valueRon (the lei the figures count, null where they count none), status, kind and CPV are the build’s, so the pages sum to the figures; title, buyer and supplier come from the published contract-award records (a joint award names no supplier)';
+/** A money-build contract records page with a row the published records no longer hold. */
+const caMoneyDetailsMissingNote = (missing: number): string =>
+  `${String(missing)} record(s) on this page are not in the published contract-award records of the current release (detailsAvailable false): they are listed with the money build’s figures, without title, buyer or supplier, until the next money build`;
 /** A supplier scope the money build reads nothing for (PROC-KB0Z): abstains, never zeros. */
 const CA_MONEY_SUPPLIER_WITHHELD =
   'contract awards of this supplier are not in the money build’s public suppliers (withheld under D6, or not given a public id in this build): its figures are withheld, not zero';
@@ -695,7 +701,7 @@ const shapeGate = (
       });
     } else if (
       (options.dimension !== undefined && !CA_MONEY_DIMENSIONS.has(options.dimension)) ||
-      options.shape !== undefined
+      (options.shape !== undefined && options.shape !== 'records')
     ) {
       decisions.push({
         allow: false,
@@ -2220,18 +2226,19 @@ const analysisRecordsRead = async (
     gcR.value.gen.capabilities
   );
   const { gen, cov } = sourceFor(gcR.value.gen, gcR.value.cov, grain);
-  // The money-build contract grain lists no records yet: it abstains below whatever the scope,
-  // so a scope only its stats would refuse never fails the page.
-  const caMoneyRecords = grain === 'contract' && gen.capabilities.contractMoneyV3 === true;
-  if (routesR.isErr() && !caMoneyRecords) return err(routesR.error);
-  const route = routesR.isOk()
-    ? routesR.value.find((candidate) => candidate.grain === grain)
-    : undefined;
-  if (!caMoneyRecords && (route === undefined || routesR.isErr() || routesR.value.length !== 1)) {
+  // The same routing as the stats block: a scope the stats refuse, the records refuse.
+  if (routesR.isErr()) return err(routesR.error);
+  const route = routesR.value.find((candidate) => candidate.grain === grain);
+  if (route === undefined || routesR.value.length !== 1) {
     return err(databaseError(`records routing did not resolve the single grain ${grain}`));
   }
+  const caMoneyRecords = grain === 'contract' && gen.capabilities.contractMoneyV3 === true;
 
-  const blockGate = shapeGate(gen, cov, grain, scope, { shape: 'records' });
+  const shapeR = shapeGate(gen, cov, grain, scope, { shape: 'records' });
+  // A supplier scope the money build reads nothing for abstains, as its stats block does.
+  const withheldR = shapeR.allow ? await caSupplierGate(deps, route, scope, gen) : ok([]);
+  if (withheldR.isErr()) return err(withheldR.error);
+  const blockGate = composeGates([shapeR, ...withheldR.value]);
   const spend = anchorMoneyGate(gen, cov, grain);
   const moneyAllowed = spend?.allow ?? false;
   const gate = composeGates([blockGate, ...(spend !== null ? [spend] : [])]);
@@ -2249,15 +2256,20 @@ const analysisRecordsRead = async (
   const canonicalScope = await echoScope(deps, scope, gen);
   const caveats = [
     ...gate.caveats,
-    ...(grain === 'contract' ? [CONTRACT_MEMBER_ROWS_NOTE] : []),
+    ...(grain === 'contract'
+      ? [caMoneyRecords ? CA_MONEY_RECORDS_NOTE : CONTRACT_MEMBER_ROWS_NOTE]
+      : []),
     ...scopeNotes(grain, scope, gen),
   ];
-  const meta = (answerability: AnalysisRecordsMeta['answerability']): AnalysisRecordsMeta => ({
+  const meta = (
+    answerability: AnalysisRecordsMeta['answerability'],
+    pageCaveats: readonly string[] = []
+  ): AnalysisRecordsMeta => ({
     answerability,
     reason: gate.reason ?? null,
     buildId: gen.buildId,
     canonicalScope,
-    caveats,
+    caveats: [...caveats, ...pageCaveats],
     disclosureKey: grain === 'direct_acquisition' ? (gen.disclosureKey ?? 'off') : null,
   });
 
@@ -2267,9 +2279,6 @@ const analysisRecordsRead = async (
     return ok({ grain, total: null, page, pageSize, sort, items: [], meta: meta('abstained') });
   }
 
-  if (route === undefined) {
-    return err(databaseError(`records routing did not resolve the single grain ${grain}`));
-  }
   const readR = await deps.analysisRepo.recordsFor(route, scope, gen, {
     sort,
     offset,
@@ -2294,6 +2303,7 @@ const analysisRecordsRead = async (
       valueRon: moneyAllowed ? row.valueRon : null,
     };
   });
+  const missing = items.filter((item) => item.detailsAvailable === false).length;
   return ok({
     grain,
     total: readR.value.total,
@@ -2301,7 +2311,10 @@ const analysisRecordsRead = async (
     pageSize,
     sort,
     items,
-    meta: meta(gate.allow && !gate.degraded ? 'served' : 'degraded'),
+    meta: meta(
+      gate.allow && !gate.degraded ? 'served' : 'degraded',
+      missing > 0 ? [caMoneyDetailsMissingNote(missing)] : []
+    ),
   });
 };
 

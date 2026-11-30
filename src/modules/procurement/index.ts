@@ -9,6 +9,7 @@
 import './shell/db/schema.js';
 
 import { analysisBreakdown, analysisStats } from './core/analysis-usecases.js';
+import { caMoneyRecordDetails } from './core/ca-records-usecases.js';
 import { DA_LIST_MAX_WINDOW_DAYS_DEFAULT } from './core/constants.js';
 import { makeDaTotalsCache, type DaReleaseDeps } from './core/da-release-usecases.js';
 import { makeProcurementContributor } from './shell/contributor.js';
@@ -243,15 +244,19 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
   // grain stays on ClickHouse. Off, the analysis repo is unchanged.
   const daV3Source =
     deps.daV3Enabled === true ? makeDaV3AnalysisSource(deps.db, deps.logger) : undefined;
+  // The contract-award views (PROCUREMENT_CA_RECORDS_ENABLED); analysis records read their details.
+  const caRecords = { repo: makeCaRecordsRepo(deps.db, deps.caRecordsEnabled === true) };
   // ── Contract awards (PROC-KB0Z): with PROCUREMENT_CA_ANALYSIS_ENABLED the contract grain is
-  // answered from the money build (the facts procurementTotals sums).
+  // answered from the money build (the facts procurementTotals sums); its records rows take their
+  // details from the contract-award views, by key.
   const caMoneySource =
     deps.caAnalysisEnabled === true && clickhouseReader !== undefined
       ? makeCaMoneyAnalysisSource(
           makeClickhouseMoneyRepo({ db: deps.db, reader: clickhouseReader }),
           deps.supplierDisclosure,
           deps.logger,
-          daV3Source !== undefined ? { clearedNamesOf: daV3Source.clearedNamesOf } : undefined
+          daV3Source !== undefined ? { clearedNamesOf: daV3Source.clearedNamesOf } : undefined,
+          { records: { detailsOf: (ids) => caMoneyRecordDetails(caRecords, ids) } }
         )
       : undefined;
   const analysis =
@@ -279,7 +284,6 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
     ...(deps.supplierDisclosure !== undefined && { supplierDisclosure: deps.supplierDisclosure }),
   });
   const daResolvers = makeDaReleaseResolvers(daRelease);
-  const caRecords = { repo: makeCaRecordsRepo(deps.db, deps.caRecordsEnabled === true) };
   const caResolvers = makeCaRecordsResolvers(caRecords);
   const moneyPort =
     deps.totalsV2Enabled === true && clickhouseReader !== undefined

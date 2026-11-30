@@ -40,6 +40,7 @@ import {
   caMoneyBreakdown,
   caMoneyBuildId,
   caMoneyBuildIdFits,
+  caMoneyRecordRow,
   caMoneySeries,
   caMoneySeriesMeasureServed,
   caMoneyStats,
@@ -48,6 +49,9 @@ import {
   type CaMoneyKeyRow,
   type CaMoneyPort,
   type CaMoneyQuery,
+  type CaMoneyRecordDetail,
+  type CaMoneyRecordDetailsPort,
+  type CaMoneyRecordPage,
   type CaMoneyRow,
 } from '../../core/ca-money-analysis.js';
 import { CA_MONEY_DIMENSIONS } from '../../core/ca-money-scope.js';
@@ -76,6 +80,8 @@ export interface CaMoneyAnalysisSource {
   statsFor: AnalysisRepo['statsFor'];
   seriesFor: AnalysisRepo['seriesFor'];
   breakdownFor: AnalysisRepo['breakdownFor'];
+  /** A page of the records the stats count (PROC-KB0Z): ids, order and figures from the build. */
+  recordsFor: AnalysisRepo['recordsFor'];
   /** A supplier scope this source reads nothing for (not public now, or no ref in the build). */
   supplierWithheld(scope: AnalysisScope, gen: ActiveGeneration): Promise<Result<boolean, ApiError>>;
 }
@@ -214,8 +220,13 @@ export const makeCaMoneyAnalysisSource = (
   logger?: Logger,
   /** The names view's clearance (code_shown), read under `gen.namesBuildId`. */
   names?: CaSupplierNamesPort,
-  /** Test seams: the clock the skeleton TTL reads, and the full-read admission's limits. */
+  /**
+   * `records`: the contract-award views' details of build record ids (absent: every records row is
+   * listed without details). Test seams: the clock the skeleton TTL reads, and the full-read
+   * admission's limits.
+   */
   options: {
+    readonly records?: CaMoneyRecordDetailsPort;
     readonly now?: () => number;
     readonly fullReadsMax?: number;
     readonly fullReadWaitMs?: number;
@@ -666,5 +677,60 @@ export const makeCaMoneyAnalysisSource = (
     return read.map(({ withheld }) => withheld);
   };
 
-  return { generation, statsFor, seriesFor, breakdownFor, supplierWithheld };
+  /**
+   * The details of a page's ids. Views that are off, not deployed, not readable or empty give none:
+   * every row is then listed from the build alone (`detailsAvailable` false), never a refusal. A
+   * failed read (a timeout, a moved names view) is the answer's error, retryable as it says.
+   */
+  const detailsOf = async (
+    ids: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, CaMoneyRecordDetail>, ApiError>> => {
+    const source = options.records;
+    if (source === undefined || ids.length === 0) return ok(new Map());
+    const read = await source.detailsOf(ids);
+    if (
+      read.isErr() &&
+      read.error.type === 'ServiceUnavailable' &&
+      read.error.reason !== undefined &&
+      DETAILS_ABSENT.has(read.error.reason)
+    ) {
+      logger?.warn(
+        { reason: read.error.reason },
+        'contract records listed without details: the contract-award views are not served'
+      );
+      return ok(new Map());
+    }
+    return read;
+  };
+
+  const recordsFor: CaMoneyAnalysisSource['recordsFor'] = async (_route, scope, gen, page) => {
+    const query = compileCaMoneyScope(scope);
+    if (query.isErr()) return err(query.error);
+    const read = await guarded<CaMoneyRecordPage>(
+      gen,
+      query.value,
+      (build, floor, ref) => port.contractRecords(build, query.value, ref, floor, page),
+      { total: 0, facts: [] }
+    );
+    if (read.isErr()) return err(read.error);
+    const { facts, total } = read.value.value;
+    const details = await detailsOf(facts.map((fact) => fact.recordId));
+    if (details.isErr()) return err(details.error);
+    return ok({
+      total: String(total),
+      rows: facts.map((fact) =>
+        caMoneyRecordRow(fact, query.value, details.value.get(fact.recordId))
+      ),
+    });
+  };
+
+  return { generation, statsFor, seriesFor, breakdownFor, recordsFor, supplierWithheld };
 };
+
+/** The contract-award views' refusals that mean "no details here", not a failed read. */
+const DETAILS_ABSENT: ReadonlySet<string> = new Set([
+  'not_enabled',
+  'not_deployed',
+  'not_readable',
+  'no_data',
+]);

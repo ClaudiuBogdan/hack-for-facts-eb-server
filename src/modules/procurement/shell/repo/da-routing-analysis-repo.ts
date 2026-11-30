@@ -184,8 +184,8 @@ export const makeDaRoutingAnalysisRepo = (
     recordsFor: (route, scope, gen, page) =>
       isDa(route.grain) && da !== undefined
         ? da.recordsFor(route, scope, gen, page)
-        : isCa(route.grain)
-          ? notServed()
+        : isCa(route.grain) && ca !== undefined
+          ? ca.recordsFor(route, scope, gen, page)
           : base.recordsFor(route, scope, gen, page),
     procedureCanonicalityBuild: () => base.procedureCanonicalityBuild(),
     procedureCanonicality: (buildId, ids) => base.procedureCanonicality(buildId, ids),

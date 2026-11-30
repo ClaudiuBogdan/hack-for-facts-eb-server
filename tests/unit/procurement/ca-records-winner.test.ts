@@ -75,6 +75,7 @@ const fakeRepo = (
     winnersByKeys: unused,
     lotsOf: unused,
     currentKeyOf: unused,
+    currentKeysOf: unused,
     buyerProbe: unused,
     buyerRegistryNames: unused,
   };

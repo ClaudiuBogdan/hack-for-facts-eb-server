@@ -21,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 import { makeGraphQLPlugin } from '@/infra/graphql/index.js';
 import {
   caBuyerSummary,
+  caMoneyRecordDetails,
   caWinnerSummary,
   getCaRecord,
   listCaBuyerRecords,
@@ -38,6 +39,7 @@ import {
   buyerCountsSql,
   buyerKeysSql,
   currentKeySql,
+  currentKeysSql,
   keySetCountsSql,
   keySetPageSql,
   lotRowsSql,
@@ -1232,6 +1234,97 @@ describe('a winner code’s contract awards', () => {
       expect(
         (await caWinnerSummary(deps, { winnerFiscalCode: code }))._unsafeUnwrapErr()
       ).toMatchObject({ type: 'InvalidInput', field: 'winnerFiscalCode' });
+  });
+});
+
+describe('money-build record details for analysis records (PROC-KB0Z)', () => {
+  it('reads each build id by its own key, a re-keyed one through the keys view, a gone one not at all', async () => {
+    const ids = [
+      'seap:ca:1001:1',
+      // A joint award: no supplier is named.
+      'seap:ca:3002:1',
+      // An earlier appearance's id: the keys view gives today's key (ca:900:1).
+      'seap:ca:901:1',
+      // Winners withheld, without a names row, or unidentified: no supplier.
+      'seap:ca:1007:1',
+      // A person buyer: never named by code.
+      'seap:ca:2001:1',
+      // The archive host's own record (PROC-4ZMQ's second source).
+      `${ARCHIVE}:ca:4101:1`,
+      // Gone from the release, and not an id at all: absent.
+      'seap:ca:999999:1',
+      'not-an-id',
+    ];
+    const details = (await caMoneyRecordDetails(deps, ids))._unsafeUnwrap();
+    expect([...details.keys()].sort()).toEqual(
+      [
+        'seap:ca:1001:1',
+        'seap:ca:3002:1',
+        'seap:ca:901:1',
+        'seap:ca:1007:1',
+        'seap:ca:2001:1',
+        `${ARCHIVE}:ca:4101:1`,
+      ].sort()
+    );
+    expect(details.get('seap:ca:1001:1')).toEqual({
+      title: 'Lucrari de reabilitare',
+      authorityCui: BUYER,
+      authorityName: BUYER_NAME,
+      supplierCui: GATE_WINNER,
+      supplierName: 'ALFA CONSTRUCT SRL',
+      supplierDisplayKind: 'company',
+    });
+    expect(details.get('seap:ca:3002:1')).toMatchObject({
+      supplierCui: null,
+      supplierName: null,
+      supplierDisplayKind: null,
+    });
+    expect(details.get('seap:ca:901:1')).toMatchObject({
+      title: 'Reanuntare',
+      supplierCui: GATE_WINNER,
+    });
+    expect(details.get('seap:ca:1007:1')).toMatchObject({
+      supplierCui: null,
+      supplierName: null,
+      supplierDisplayKind: null,
+    });
+    const person = details.get('seap:ca:2001:1');
+    expect(person?.authorityCui).toBeNull();
+    expect(person?.authorityName).toContain('*');
+    expect(JSON.stringify([...details.values()])).not.toContain(PERSON_REGISTRY_NAME);
+    expect(JSON.stringify([...details.values()])).not.toContain(SECRET_WINNER_NAME);
+    expect(details.get(`${ARCHIVE}:ca:4101:1`)).toMatchObject({
+      supplierCui: TWO_SOURCE_WINNER,
+      supplierName: 'DOUA SURSE SRL',
+    });
+  });
+
+  it('reads many re-keyed appearances in one statement', async () => {
+    if (api === undefined) throw new Error('no database');
+    const rows = (
+      await currentKeysSql([
+        { sourceName: 'seap', publicationId: '901', contractId: '1' },
+        { sourceName: 'seap', publicationId: '900', contractId: '1' },
+        { sourceName: 'seap', publicationId: '999999', contractId: '1' },
+      ]).execute(api)
+    ).rows;
+    expect(rows.map((row) => `${row.publication_id}->${row.match_id}`).sort()).toEqual([
+      '900->ca:900:1',
+      '901->ca:900:1',
+    ]);
+  });
+
+  it('answers views that are off as not enabled, so the analysis lists the rows without details', async () => {
+    if (api === undefined) throw new Error('no database');
+    const off = await caMoneyRecordDetails({ repo: makeCaRecordsRepo(api, false) }, [
+      'seap:ca:1001:1',
+    ]);
+    expect(off._unsafeUnwrapErr()).toMatchObject({
+      type: 'ServiceUnavailable',
+      reason: 'not_enabled',
+    });
+    // No id worth reading: no snapshot at all.
+    expect((await caMoneyRecordDetails(deps, ['nope']))._unsafeUnwrap().size).toBe(0);
   });
 });
 
