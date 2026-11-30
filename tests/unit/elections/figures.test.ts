@@ -226,9 +226,49 @@ describe('races', () => {
     });
   });
 
+  it('keeps reported votes available without ranking an incomplete ballot roster', () => {
+    const votes = mapTallies(
+      [tally('PSD', '7', { issues: ['INCOMPLETE_BALLOT_ROSTER'] })],
+      undefined
+    )._unsafeUnwrap();
+    expect(votes[0]?.value).toBe('7');
+    expect(raceOf(votes)).toBeNull();
+  });
+
+  it('keeps referendum choices out of candidate and party rankings', () => {
+    const choices = ['Da', 'Nu'].map((label) =>
+      tally(label, '7', {
+        competitor: { ...competitor(label), label, kind: 'ballot_option' },
+      })
+    );
+    const votes = mapTallies(choices, valid)._unsafeUnwrap();
+    expect(votes.map((vote) => vote.competitor.label)).toEqual(['Da', 'Nu']);
+    expect(raceOf(votes)).toBeNull();
+  });
+
   it('reports a tie without picking a winner, and no margin points without shares', () => {
     const race = raceOf(mapTallies([tally('b', '7'), tally('a', '7')], undefined)._unsafeUnwrap());
     expect(race).toMatchObject({ tied: true, marginVotes: '0', marginPoints: null });
+  });
+
+  it('keeps explicit zero vote rows without reporting a zero-vote tie', () => {
+    const tallies = mapTallies([tally('a', '0'), tally('b', '0')], undefined)._unsafeUnwrap();
+    expect(tallies.map((row) => row.value)).toEqual(['0', '0']);
+    expect(raceOf(tallies)).toBeNull();
+    const figures = toScopeFigures(
+      {
+        place: place('uat:179604'),
+        tallies: [],
+        turnout: [
+          figure('registered', '0', { issues: ['ZERO_ORDINARY_STATION_RETURN'] }),
+          figure('voted', '0'),
+        ],
+      },
+      false,
+      'ro:presidential:2000:2000-11-26'
+    )._unsafeUnwrap();
+    expect(figures.turnout[0]?.issues).toContain('ZERO_ORDINARY_STATION_RETURN');
+    expect(figures.participation).toBeNull();
   });
 
   it('has no runner-up for one competitor and no race without votes', () => {
@@ -250,14 +290,19 @@ describe('races', () => {
 });
 
 describe('participation', () => {
-  const scope = (placeKey: string, extra: Partial<ElectionTurnoutRecord> = {}) =>
+  const scope = (
+    placeKey: string,
+    extra: Partial<ElectionTurnoutRecord> = {},
+    occurrenceKey = 'ro:presidential:2025:2025-05-18'
+  ) =>
     toScopeFigures(
       {
         place: place(placeKey),
         tallies: [],
         turnout: [figure('registered', '2000', extra), figure('voted', '1000', extra)],
       },
-      false
+      false,
+      occurrenceKey
     )._unsafeUnwrap().participation;
 
   it('is voted over registered for a complete, unflagged place', () => {
@@ -267,6 +312,99 @@ describe('participation', () => {
       denominator: '2000',
       basis: 'registered_same_scope',
     });
+  });
+
+  it.each([
+    'ro:parliamentary:2016:2016-12-11',
+    'ro:parliamentary:2020:2020-12-06',
+    'ro:parliamentary:2024:2024-12-01',
+    'ro:local:2021:2021-06-27',
+    'ro:local:2024:2024-06-09',
+    'ro:local:2024:2024-06-23',
+    'ro:local:2024:2024-07-07',
+    'ro:local:2025:2025-05-04',
+    'ro:local:2025:2025-12-07:2025-12-07',
+  ])(
+    'keeps the election-day list count and withholds an electorate rate for %s',
+    (occurrenceKey) => {
+      const figures = toScopeFigures(
+        {
+          place: place('uat:1017'),
+          tallies: [],
+          turnout: [figure('registered', '3456'), figure('voted', '1234')],
+        },
+        false,
+        occurrenceKey
+      )._unsafeUnwrap();
+      expect(figures.participation).toBeNull();
+      expect(figures.turnout).toEqual([
+        expect.objectContaining({
+          measure: 'registered',
+          value: '3456',
+          issues: ['PROTOCOL_LIST_TOTAL'],
+        }),
+        expect.objectContaining({ measure: 'voted', value: '1234', issues: [] }),
+      ]);
+    }
+  );
+
+  it('preserves supplementary attendance and its vote shares without a resident turnout rate', () => {
+    const result = toScopeFigures(
+      {
+        place: place('uat:125757'),
+        tallies: [tally('yes', '6'), tally('no', '2')],
+        turnout: [
+          figure('registered', '1374'),
+          figure('voted', '1440', { issues: ['TURNOUT_INCLUDES_SUPPLEMENTARY_VOTERS'] }),
+          figure('valid', '8'),
+        ],
+      },
+      false,
+      'ro:referendum:2009:2009-11-22'
+    )._unsafeUnwrap();
+    expect(result.participation).toBeNull();
+    expect(result.turnout).toContainEqual(
+      expect.objectContaining({
+        measure: 'voted',
+        value: '1440',
+        issues: ['TURNOUT_INCLUDES_SUPPLEMENTARY_VOTERS'],
+      })
+    );
+    expect(result.tallies[0]?.share?.percent).toBe('75.00');
+  });
+
+  it('preserves genuine zero counts for both registration bases', () => {
+    const record = {
+      place: place('uat:1017'),
+      tallies: [],
+      turnout: [figure('registered', '0'), figure('voted', '0')],
+    };
+    const mixed = toScopeFigures(record, false, 'ro:parliamentary:2024:2024-12-01')._unsafeUnwrap();
+    expect(mixed.participation).toBeNull();
+    expect(mixed.turnout).toMatchObject([
+      { value: '0', issues: ['PROTOCOL_LIST_TOTAL'] },
+      { value: '0', issues: [] },
+    ]);
+    const electorate = toScopeFigures(
+      {
+        ...record,
+        turnout: [figure('registered', '100'), figure('voted', '0')],
+      },
+      false,
+      'ro:presidential:2025:2025-05-18'
+    )._unsafeUnwrap();
+    expect(electorate.participation?.percent).toBe('0.00');
+  });
+
+  it('keeps same-period participation for historical UATs while respecting other exclusions', () => {
+    expect(scope('uat:1017', { issues: ['HISTORICAL_UAT_BOUNDARIES'] })).toMatchObject({
+      percent: '50.00',
+    });
+    expect(
+      scope('uat:1017', {
+        issues: ['HISTORICAL_UAT_BOUNDARIES', 'POSTAL_REGISTRATIONS_NOT_IN_SOURCE'],
+      })
+    ).toBeNull();
   });
 
   it('is never derived for the diaspora, a partial, flagged or suspect figure', () => {

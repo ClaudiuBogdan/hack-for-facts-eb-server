@@ -281,6 +281,17 @@ const addPendingColumns = async (trx: Kysely<ProdDatabase>): Promise<void> => {
       trx
     );
   await sql.raw(APPROVED_GRANTS).execute(trx);
+  // The names view (naming step 2, granted on prod). PROC-DG0B: a supplier code is named, ranked
+  // or filtered only when the view has a row that shows it; the company has one.
+  await sql`create table procurement_v3.supplier_names_public (
+    fiscal_code_clean text primary key, naming text, display_name text, code_shown boolean)`.execute(
+    trx
+  );
+  await sql`insert into procurement_v3.supplier_names_public values
+    (${COMPANY.fiscalCode}, 'named', ${COMPANY_REGISTRY_NAME}, true)`.execute(trx);
+  await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
+    trx
+  );
 };
 
 /** The reader: the owner login before the views, the approved-grant login after. */
@@ -457,7 +468,7 @@ describe('before supplier_disclosure and the pending columns exist', () => {
 });
 
 describe('after the public views and the pending columns exist, under the approved grants', () => {
-  it('names only companies, by registry name, and serves listed_now', async () => {
+  it('names only companies, by the names view, and serves listed_now', async () => {
     if (db === undefined || container === undefined) throw new Error('no database');
     await addPendingColumns(db);
     reader = new Kysely<ProdDatabase>({
@@ -536,6 +547,65 @@ describe('after the public views and the pending columns exist, under the approv
     ]);
     expect(JSON.stringify(bySupplier)).not.toContain(SECRET);
     expect(bySupplier.groups[0]?.party?.name).toBe(COMPANY_REGISTRY_NAME);
+  });
+});
+
+describe('PROC-DG0B: a supplier code is filtered and shown only with the names view clearing it', () => {
+  it('a company D6 discloses, with no view row, code_shown false or no grant: withheld everywhere', async () => {
+    if (db === undefined) throw new Error('no database');
+    const owner = db;
+    const code = COMPANY.fiscalCode ?? '';
+    const companyRows = PURCHASES.filter((row) => row.supplier === COMPANY).length;
+    const filtered = async () => ({
+      list: (
+        await listDaPurchases(deps(), { filter: { supplierFiscalCode: code }, ...ALL })
+      )._unsafeUnwrap(),
+      totals: (
+        await daPurchaseTotals(deps(), { filter: { supplierFiscalCode: code }, ...ALL })
+      )._unsafeUnwrap(),
+      rows: (await listDaPurchases(deps(), ALL))._unsafeUnwrap(),
+    });
+    const cleared = await filtered();
+    expect(cleared.list.total).toBe(companyRows);
+    expect(cleared.totals.overall.purchaseCount).toBe(String(companyRows));
+    const blocked = async (why: string) => {
+      const answer = await filtered();
+      expect([answer.list.total, answer.list.items.length], why).toEqual([0, 0]);
+      expect(answer.totals.overall.purchaseCount, why).toBe('0');
+      // Its rows are served withheld: no code, no name.
+      const raw = JSON.stringify(answer.rows.items.map((item) => item.supplier));
+      expect(raw, why).not.toContain(code);
+      expect(raw, why).not.toContain(COMPANY_REGISTRY_NAME);
+    };
+    try {
+      await sql`update procurement_v3.supplier_names_public set code_shown = false
+        where fiscal_code_clean = ${code}`.execute(owner);
+      await blocked('code_shown false');
+      await sql`update procurement_v3.supplier_names_public set code_shown = null
+        where fiscal_code_clean = ${code}`.execute(owner);
+      await blocked('code_shown null');
+      await sql`delete from procurement_v3.supplier_names_public where fiscal_code_clean = ${code}`.execute(
+        owner
+      );
+      await blocked('no view row (not named yet)');
+      await sql`insert into procurement_v3.supplier_names_public values
+        (${code}, 'named', ${COMPANY_REGISTRY_NAME}, true)`.execute(owner);
+      await sql`revoke select on procurement_v3.supplier_names_public from procurement_api_read`.execute(
+        owner
+      );
+      // Never the registry fallback (party_public_names stays readable and names the company).
+      await blocked('the names view not granted');
+    } finally {
+      await sql`insert into procurement_v3.supplier_names_public values
+        (${code}, 'named', ${COMPANY_REGISTRY_NAME}, true)
+        on conflict (fiscal_code_clean) do update set naming = excluded.naming,
+          display_name = excluded.display_name, code_shown = excluded.code_shown`.execute(owner);
+      await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
+        owner
+      );
+    }
+    const restored = await filtered();
+    expect(restored.list.total).toBe(companyRows);
   });
 });
 
@@ -624,6 +694,16 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
       { finalizationFrom: '2025-08-01', finalizationTo: '2025-08-31' },
       // A month whose one counted value has one decimal (see below): both paths print cents.
       { finalizationFrom: '2026-11-01', finalizationTo: '2026-11-30' },
+      // PROC-NPT7: one supplier code, alone or with a month range: its party ids' rows only.
+      { supplierFiscalCode: COMPANY.fiscalCode ?? '' },
+      {
+        supplierFiscalCode: COMPANY.fiscalCode ?? '',
+        finalizationFrom: '2025-01-01',
+        finalizationTo: '2025-12-31',
+      },
+      // A code D6 withholds, and a code with no party: nothing, on both paths.
+      { supplierFiscalCode: SOLE_TRADER.fiscalCode ?? '' },
+      { supplierFiscalCode: '99999999' },
     ];
     // A day inside a month, or any other filter: the purchases answer.
     const INELIGIBLE = [
@@ -631,10 +711,11 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
       { finalizationTo: '2025-07-09' },
       { finalizationTo: '2025-02-27' },
       { finalizationFrom: '2025-01-01', cpvDivision: '44' },
+      { supplierFiscalCode: COMPANY.fiscalCode ?? '', finalizationFrom: '2025-07-08' },
     ];
     const battery = async () => {
       const out: unknown[] = [];
-      for (const filter of [...ELIGIBLE, ...INELIGIBLE])
+      for (const filter of [...ELIGIBLE, ...INELIGIBLE]) {
         for (const [page, pageSize] of [
           [1, 100],
           [1, 1],
@@ -643,6 +724,14 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
           [9, 1],
         ] as const)
           out.push(await ask(filter, page, pageSize));
+        // The ungrouped total too (overall straight from the rollup's rows).
+        out.push(
+          await daPurchaseTotals(
+            { repo: makeDaReleaseRepo(logged, true) },
+            { groupBy: null, filter, page: 1, pageSize: 1 }
+          )
+        );
+      }
       return out;
     };
     const read = (text: string) => text.includes('da_rollup_supplier_party_month"');
@@ -654,7 +743,27 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
       );
       await sql`update procurement_v3.da_purchases set counted_value = 5200.0
         where finalization_day = '2026-11-13'`.execute(db);
+      // PROC-NPT7 review: the company under a second source with its own party id, one of its
+      // purchases undated, so a supplier filter's ids span sources and the NULL month.
+      await sql`insert into procurement_v3.da_parties
+          (source_name, party_kind, portal_party_id, fiscal_code_clean, fiscal_code_status)
+        values ('mirror', 'supplier', 'sup-mirror', ${COMPANY.fiscalCode}, 'valid')`.execute(db);
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, native_id, code, outcome, counted, counted_value, finalization_day,
+           buyer_party_id, supplier_party_id)
+        values ('m-1', 'mirror', 'm-1', 'DA-M-1', 'accepted', true, 11.5, date '2025-03-04', null, 'sup-mirror'),
+          ('m-2', 'mirror', 'm-2', 'DA-M-2', 'accepted', false, null, null, null, 'sup-mirror'),
+          ('m-3', 'mirror', 'm-3', 'DA-M-3', 'accepted', true, 7, date '2025-12-31', null, 'sup-mirror')`.execute(
+        db
+      );
       const purchases = await battery();
+      // The company's supplier-filtered totals are a real answer, not two empty ones that agree.
+      const company = (
+        await ask({ supplierFiscalCode: COMPANY.fiscalCode ?? '' }, 1, 100)
+      )._unsafeUnwrap();
+      expect(Number(company.overall.purchaseCount)).toBeGreaterThan(0);
+      // Both sources' party rows are its groups (the mirror one with its undated purchase).
+      expect(company.groups.length).toBeGreaterThanOrEqual(2);
       expect(JSON.stringify(purchases)).toContain('"countedValue":"5200.00"');
       expect(JSON.stringify(purchases)).not.toContain('"countedValue":"5200.0"');
       for (const answer of purchases) expect((answer as { isOk: () => boolean }).isOk()).toBe(true);
@@ -671,6 +780,9 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
       // An emptied bucket keeps its row with zeros, under a party and a month nothing else has.
       await sql`insert into procurement_v3.da_rollup_supplier_party_month
         values ('elicitatie_api_pub', 'emptied-party', '2025-08-01', 0, 0, 0, 0)`.execute(db);
+      // And one under the company's own party id (a month it has no purchase in): never a row.
+      await sql`insert into procurement_v3.da_rollup_supplier_party_month
+        values ('mirror', 'sup-mirror', '2019-03-01', 0, 0, 0, 0)`.execute(db);
       await sql`alter table procurement_v3.da_release add column supplier_party_rollup_for timestamptz`.execute(
         db
       );
@@ -720,6 +832,13 @@ describe('supplier totals from the per-party rollup (PROC-AP75)', () => {
       expect(statements.some(read)).toBe(false);
     } finally {
       await logged.destroy();
+      // The mirror source is this test's own (Testcontainers database): later tests' fixtures
+      // do not expect it.
+      await sql`delete from procurement_v3.da_purchases where source_name = 'mirror'`.execute(db);
+      await sql`delete from procurement_v3.da_parties where source_name = 'mirror'`.execute(db);
+      await sql`delete from procurement_v3.da_rollup_supplier_party_month where source_name = 'mirror'`.execute(
+        db
+      );
     }
   });
 });
@@ -1027,17 +1146,10 @@ describe('naming step 2b: da_parties_public.supplier_disclosed (20261124T120020/
       totals: (await daPurchaseTotals(api(), SUPPLIER_TOTALS))._unsafeUnwrap(),
     };
     try {
-      await sql`create table procurement_v3.supplier_names_public (
-        fiscal_code_clean text primary key, naming text, display_name text, code_shown boolean)`.execute(
-        owner
-      );
+      // The names view exists since the pending columns (the company's row); step 2b's rows too.
       await sql`insert into procurement_v3.supplier_names_public values
-        (${COMPANY.fiscalCode}, 'named', ${COMPANY_REGISTRY_NAME}, true),
         (${SOLE_TRADER.fiscalCode}, 'masked', 'EXEMPLU M*** PFA', true),
         (${UNVERIFIED.fiscalCode}, 'withheld', null, true)`.execute(owner);
-      await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
-        owner
-      );
       // Phase A, 120020: the column only. Every listed supplier is disclosed, so the answers
       // are the gate's as before (names now from the view: the company keeps its name).
       await view('gate').execute(owner);
@@ -1217,7 +1329,8 @@ describe('naming step 2b: da_parties_public.supplier_disclosed (20261124T120020/
       await sql`grant select on procurement_v3.da_parties_public to procurement_api_read`.execute(
         owner
       );
-      await sql`drop table if exists procurement_v3.supplier_names_public`.execute(owner);
+      await sql`delete from procurement_v3.supplier_names_public
+        where fiscal_code_clean <> ${COMPANY.fiscalCode}`.execute(owner);
       await logged.destroy();
     }
   });
@@ -1281,6 +1394,14 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
     await sql`create index da_purchases_supplier_day_idx on procurement_v3.da_purchases
       (source_name, supplier_party_id, finalization_day)`.execute(owner);
     await sql`analyze procurement_v3.da_purchases`.execute(owner);
+    // The month rollup an earlier test built predates these rows: it is marked stale, so supplier
+    // totals here read the purchases (by resolved ids), as the platform's marker would say.
+    await sql`do $$ begin
+        if exists (select 1 from information_schema.columns where table_schema = 'procurement_v3'
+                   and table_name = 'da_release' and column_name = 'supplier_party_rollup_for') then
+          update procurement_v3.da_release set supplier_party_rollup_for = null;
+        end if;
+      end $$`.execute(owner);
 
     const statements: { sql: string; parameters: readonly unknown[] }[] = [];
     const logged = new Kysely<ProdDatabase>({
@@ -1512,6 +1633,110 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
         expect(scan.condition).not.toContain(COMPANY.portalPartyId);
       for (const scan of scans.filter((s) => s.index === 'da_purchases_buyer_day_idx'))
         expect(scan.condition).toContain('buyer_party_id');
+
+      // PROC-NPT7: a supplier alone reads by its resolved party ids too, with exactly the rows,
+      // order, totals and month groups of the subquery statement it replaced (every source's ids of
+      // the code; never another source's id, never a buyer filter).
+      const supplierScope = (
+        where: ReturnType<typeof sql>
+      ) => sql`from procurement_v3.da_purchases p
+            where (p.source_name, p.supplier_party_id) in (select pp.source_name, pp.portal_party_id
+                from procurement_v3.da_parties_public pp where pp.party_kind = 'supplier'
+                  and pp.fiscal_code_status = 'valid' and pp.fiscal_code_clean = ${companyCode})
+              and ${where}`;
+      const supplierCases = [
+        ['supplier alone', { supplierFiscalCode: companyCode }, sql`true`],
+        ['padded', { supplierFiscalCode: `00${companyCode}` }, sql`true`],
+        [
+          'with a day range and outcomes',
+          {
+            supplierFiscalCode: companyCode,
+            finalizationFrom: '2024-03-05',
+            finalizationTo: '2025-07-09',
+            outcomes: ['accepted' as const],
+          },
+          sql`p.finalization_day >= date '2024-03-05' and p.finalization_day <= date '2025-07-09'
+            and p.outcome = 'accepted'`,
+        ],
+      ] as const;
+      for (const [label, filter, where] of supplierCases) {
+        const want = (
+          await sql<{ id: string }>`select p.purchase_id as id ${supplierScope(where)}
+            order by p.finalization_day desc nulls last, p.purchase_id desc`.execute(logged)
+        ).rows.map((row) => row.id);
+        expect(want.length, label).toBeGreaterThan(1000);
+        // The first pages, a page deep in the list and the last page a list may reach: same rows;
+        // the total is exact up to the list's depth, a capped lower bound past it.
+        const reachable = Math.min(want.length, 10_000);
+        for (const page of [1, 2, 37, Math.ceil(reachable / 50)]) {
+          const answer = (
+            await listDaPurchases(api(), { filter, sort: 'finalizationDesc', page, pageSize: 50 })
+          )._unsafeUnwrap();
+          expect([label, page, answer.total, answer.totalCapped]).toEqual([
+            label,
+            page,
+            reachable,
+            want.length > 10_000,
+          ]);
+          expect([label, page, answer.items.map((item) => item.purchaseId)]).toEqual([
+            label,
+            page,
+            want.slice((page - 1) * 50, Math.min(page * 50, reachable)),
+          ]);
+        }
+        const all = new Set(want);
+        // The code's other id in the same source and its archive id count; another source's id
+        // under the main source's id does not.
+        // (all three are accepted and dated inside every case's range).
+        expect([all.has('x-alt'), all.has('x-arch'), all.has('x-sup-alt')], label).toEqual([
+          true,
+          true,
+          true,
+        ]);
+        expect([all.has('x-third')], label).toEqual([false]);
+        const measures = (
+          await sql<{
+            counted_value: string | null;
+            counted_count: string;
+            symbolic_price_count: string;
+            purchase_count: string;
+          }>`select sum(p.counted_value) filter (where p.counted)::numeric(20,2)::text as counted_value,
+              count(*) filter (where p.counted)::text as counted_count,
+              count(*) filter (where p.counted and p.symbolic_price)::text as symbolic_price_count,
+              count(*)::text as purchase_count ${supplierScope(where)}`.execute(logged)
+        ).rows[0];
+        const totals = (await daPurchaseTotals(api(), { filter, ...ALL }))._unsafeUnwrap();
+        expect([label, totals.overall]).toEqual([
+          label,
+          {
+            countedValue: measures?.counted_value ?? null,
+            countedCount: measures?.counted_count,
+            symbolicPriceCount: measures?.symbolic_price_count,
+            purchaseCount: measures?.purchase_count,
+          },
+        ]);
+      }
+      // No subquery over the parties is left on any statement of a supplier-only read.
+      statements.length = 0;
+      await listDaPurchases(api(), {
+        filter: { supplierFiscalCode: companyCode },
+        sort: 'finalizationDesc',
+        page: 3,
+        pageSize: 50,
+      });
+      await daPurchaseTotals(api(), {
+        filter: { supplierFiscalCode: companyCode, finalizationFrom: '2024-03-05' },
+        groupBy: 'month',
+        ...ALL,
+      });
+      const supplierStatements = statements.filter((s) =>
+        s.sql.includes('from "procurement_v3"."da_purchases" p')
+      );
+      expect(supplierStatements.length).toBeGreaterThanOrEqual(3);
+      for (const s of supplierStatements) {
+        expect(s.sql).toContain('"p"."supplier_party_id" = any(');
+        expect(s.sql).not.toContain('in (select pp.source_name, pp.portal_party_id');
+      }
 
       // supplier_disclosure not readable: D6 fails closed, the pair lists and totals nothing.
       await sql`revoke select on procurement_v3.supplier_disclosure from procurement_api_read`.execute(

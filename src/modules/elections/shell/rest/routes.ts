@@ -89,6 +89,7 @@ const PARAMS = {
     occurrenceKey: 'string',
     office: 'string',
     scopeType: 'string',
+    placeSearch: 'string',
     contestKey: 'string',
     ...PAGE_PARAMS,
   },
@@ -196,6 +197,7 @@ const QUERY = {
       occurrenceKey: Key,
       office: Office,
       scopeType: oneOf(ELECTION_PLACE_TYPES),
+      placeSearch: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
       contestKey: Type.Optional(Key),
       ...Page,
     },
@@ -381,6 +383,9 @@ export const makeElectionsRestPlugin =
         office: keys.value.office,
         // The usecase refuses a value outside the place types.
         scopeType: keys.value.scopeType as ElectionPlaceType,
+        ...(typeof decoded.value['placeSearch'] === 'string'
+          ? { placeSearch: decoded.value['placeSearch'] }
+          : {}),
         contestKey: optionalKey(decoded.value, 'contestKey'),
         ...pageOf(decoded.value),
       });

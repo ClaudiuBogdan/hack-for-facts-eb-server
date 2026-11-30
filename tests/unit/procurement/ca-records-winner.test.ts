@@ -1,21 +1,25 @@
 /**
  * Winner-code lists (PROC-KB0Z item 3): the read order and the refusals, over an in-memory reader.
  * A code outside the gate is refused before the winner scan (W1) runs; a code past the key ceiling
- * and a key set spanning sources are refused rather than paged.
+ * is refused rather than paged. A key set spanning sources is read as one set (PROC-4ZMQ).
  */
 
 import { ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CA_WINNER_SUMMARY_TIMEOUT_MS,
   caWinnerSummary,
+  keySetOf,
   listCaWinnerRecords,
 } from '@/modules/procurement/core/ca-records-usecases.js';
 import { CA_WINNER_MAX_KEYS, type CaKey } from '@/modules/procurement/core/ca-records.js';
 
 import type {
+  CaKeySet,
   CaRecordsReader,
   CaRecordsRepo,
+  CaSnapshotOptions,
   CaWinnerGate,
   CaWinnerKeys,
 } from '@/modules/procurement/core/ca-records-ports.js';
@@ -28,13 +32,20 @@ interface Calls {
   winnerKeys: number;
   keySetCounts: number;
   keySetPage: number;
+  /** The key sets the counts and page reads were given, when a test asks for them. */
+  sets?: CaKeySet[];
 }
 
 const unused = (): never => {
   throw new Error('not expected in this test');
 };
 
-const fakeRepo = (gate: CaWinnerGate, keys: CaWinnerKeys, calls: Calls): CaRecordsRepo => {
+const fakeRepo = (
+  gate: CaWinnerGate,
+  keys: CaWinnerKeys,
+  calls: Calls,
+  options: (CaSnapshotOptions | undefined)[] = []
+): CaRecordsRepo => {
   const reader: CaRecordsReader = {
     dataAsOf: () => Promise.resolve(ok(AS_OF)),
     namesReadable: () => true,
@@ -45,14 +56,16 @@ const fakeRepo = (gate: CaWinnerGate, keys: CaWinnerKeys, calls: Calls): CaRecor
       calls.winnerKeys += 1;
       return Promise.resolve(ok({ ...keys, keys: keys.keys.slice(0, limit) }));
     },
-    keySetCounts: () => {
+    keySetCounts: (set) => {
       calls.keySetCounts += 1;
+      calls.sets?.push(set);
       return Promise.resolve(
         ok({ recordCount: 0, valuedCount: 0, identityReviewCount: 0, undatedCount: 0 })
       );
     },
-    keySetPage: () => {
+    keySetPage: (query) => {
       calls.keySetPage += 1;
+      calls.sets?.push(query.keys);
       return Promise.resolve(ok([]));
     },
     buyerCounts: unused,
@@ -62,10 +75,17 @@ const fakeRepo = (gate: CaWinnerGate, keys: CaWinnerKeys, calls: Calls): CaRecor
     winnersByKeys: unused,
     lotsOf: unused,
     currentKeyOf: unused,
+    currentKeysOf: unused,
     buyerProbe: unused,
     buyerRegistryNames: unused,
   };
-  return { enabled: true, snapshot: (read) => read(reader) };
+  return {
+    enabled: true,
+    snapshot: (read, asked) => {
+      options.push(asked);
+      return read(reader);
+    },
+  };
 };
 
 const keysOf = (count: number, sourceOf: (i: number) => string = () => 'seap'): CaKey[] =>
@@ -141,7 +161,7 @@ describe('winner-code lists: read order and refusals', () => {
     }
   });
 
-  it('refuses a code past the key ceiling, and a key set spanning sources', async () => {
+  it('refuses a code past the key ceiling', async () => {
     const gate = { disclosed: true, naming: VIEW_COMPANY, viewNamed: true };
     const many = await run(gate, {
       keys: keysOf(CA_WINNER_MAX_KEYS + 1),
@@ -156,13 +176,54 @@ describe('winner-code lists: read order and refusals', () => {
       anyDisclosed: true,
     });
     expect(atCeiling.summary.isOk()).toBe(true);
-    const mixed = await run(gate, {
-      keys: keysOf(4, (i) => (i === 3 ? 'other' : 'seap')),
-      allDisclosed: true,
-      anyDisclosed: true,
+  });
+
+  it('reads a key set spanning sources as one set, the sources by name (PROC-4ZMQ)', async () => {
+    const gate = { disclosed: true, naming: VIEW_COMPANY, viewNamed: true };
+    // Release 2: the current source and the archive host, which sorts first.
+    const sourceOf = (i: number) => (i % 2 === 0 ? 'seap' : 'elicitatie_istoric_api_pub');
+    const calls: Calls = { winnerKeys: 0, keySetCounts: 0, keySetPage: 0, sets: [] };
+    const deps = {
+      repo: fakeRepo(
+        gate,
+        { keys: keysOf(4, sourceOf), allDisclosed: true, anyDisclosed: true },
+        calls
+      ),
+    };
+    const summary = await caWinnerSummary(deps, { winnerFiscalCode: CODE });
+    const list = await listCaWinnerRecords(deps, { winnerFiscalCode: CODE, page: 1, pageSize: 5 });
+    expect(summary.isOk() && list.isOk()).toBe(true);
+    const expected: CaKeySet = {
+      sources: [
+        { sourceName: 'elicitatie_istoric_api_pub', matchIds: ['ca:1:1', 'ca:3:1'] },
+        { sourceName: 'seap', matchIds: ['ca:0:1', 'ca:2:1'] },
+      ],
+    };
+    // The summary's counts, the list's counts and the list's page: the same set each time.
+    expect(calls.sets).toEqual([expected, expected, expected]);
+  });
+
+  it('groups a key set by source, each match id once, in the order first seen', () => {
+    expect(
+      keySetOf([
+        { sourceName: 'seap', matchId: 'ca:9:1' },
+        { sourceName: 'b_src', matchId: 'ca:2:1' },
+        { sourceName: 'seap', matchId: 'ca:1:1' },
+        { sourceName: 'seap', matchId: 'ca:9:1' },
+        // One match id in two sources is two keys.
+        { sourceName: 'b_src', matchId: 'ca:1:1' },
+        { sourceName: 'a_src', matchId: 'ca:9:1' },
+      ])
+    ).toEqual({
+      sources: [
+        { sourceName: 'a_src', matchIds: ['ca:9:1'] },
+        { sourceName: 'b_src', matchIds: ['ca:2:1', 'ca:1:1'] },
+        { sourceName: 'seap', matchIds: ['ca:9:1', 'ca:1:1'] },
+      ],
     });
-    expect(mixed.summary._unsafeUnwrapErr().type).toBe('Database');
-    expect(mixed.calls.keySetCounts).toBe(0);
+    expect(keySetOf([{ sourceName: 'seap', matchId: 'ca:1:1' }])).toEqual({
+      sources: [{ sourceName: 'seap', matchIds: ['ca:1:1'] }],
+    });
   });
 
   it('answers a gate code with no records with zero counts and no key-set reads', async () => {
@@ -173,5 +234,22 @@ describe('winner-code lists: read order and refusals', () => {
     expect(summary._unsafeUnwrap()).toMatchObject({ recordCount: 0, undatedCount: 0 });
     expect(list._unsafeUnwrap()).toMatchObject({ items: [], total: 0, hasMore: false });
     expect(calls).toEqual({ winnerKeys: 2, keySetCounts: 0, keySetPage: 0 });
+  });
+
+  it('runs the winner summary under a 5 s statement timeout, and the winner list under the repo default (PROC-JTCQ)', async () => {
+    const calls: Calls = { winnerKeys: 0, keySetCounts: 0, keySetPage: 0 };
+    const options: (CaSnapshotOptions | undefined)[] = [];
+    const deps = {
+      repo: fakeRepo(
+        { disclosed: true, naming: VIEW_COMPANY, viewNamed: false },
+        SOME_KEYS,
+        calls,
+        options
+      ),
+    };
+    await caWinnerSummary(deps, { winnerFiscalCode: CODE });
+    await listCaWinnerRecords(deps, { winnerFiscalCode: CODE, page: 1, pageSize: 5 });
+    expect(CA_WINNER_SUMMARY_TIMEOUT_MS).toBe(5_000);
+    expect(options).toEqual([{ statementTimeoutMs: 5_000 }, undefined]);
   });
 });

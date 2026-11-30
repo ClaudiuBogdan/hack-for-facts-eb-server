@@ -726,6 +726,12 @@ export const procurementTypeDefs = /* GraphQL */ `
   """
   input ProcurementAnalysisScopeInput {
     authorityCui: String
+    """
+    A supplier code. Read only when D6 lists it public AND the names view clears it (a row that
+    shows its code; PROC-DG0B): otherwise it matches nothing (direct acquisitions) or abstains
+    (contract awards), and canonicalScope echoes supplierCui=withheld. An answer with it is
+    never cacheable (Cache-Control: no-store).
+    """
     supplierCui: String
     cpvDivision: String
     "Canonical 8-digit CPV group code (XXY00000, Y≠0)."
@@ -758,7 +764,9 @@ export const procurementTypeDefs = /* GraphQL */ `
     recordKind: String
     """
     Contract grain only: standalone | framework_ceiling | call_off | all.
-    Absent = the purchases-only default (standalone or not yet stamped); a
+    Absent = the purchases-only default, never a ceiling: standalone or not yet
+    stamped on the legacy build; ordinary contracts and call-offs when the
+    contract grain is read from the money build (meta.dateBasis award_day). A
     framework-agreement population must name its role explicitly.
     """
     frameworkRole: String
@@ -805,8 +813,14 @@ export const procurementTypeDefs = /* GraphQL */ `
     provisional: Boolean!
     caveats: [String!]!
     canonicalScope: String!
-    "DA blocks: the D6 state served under (off, unavailable, or the supplier_privacy publication); key DA caches by (buildId, disclosureKey). Never cache a DA answer whose key is unavailable. Keys never cover supplier names (a name can be withdrawn without any key moving): do not keep a name beyond its response. Null on other grains."
+    "DA blocks, and contract blocks read from the money build (dateBasis award_day): the D6 state served under (off, unavailable, or the supplier_privacy publication); key their caches by (buildId, disclosureKey). Never cache such an answer whose key is unavailable. Keys never cover supplier names (a name can be withdrawn without any key moving): do not keep a name beyond its response. Null on other grains."
     disclosureKey: String
+    """
+    Contract blocks read from the money build (dateBasis award_day): the first award day their
+    figures count (YYYY-MM-DD), the release's published floor. Earlier awards are not published
+    yet; read this rather than the build id. Null on other grains.
+    """
+    caAwardDayFrom: Date
   }
 
   "Per-measure money verdict: one stats block can carry different answerabilities per money basis (e.g. awarded disclosed + estimated abstained)."
@@ -887,7 +901,12 @@ export const procurementTypeDefs = /* GraphQL */ `
     Direct-acquisition supplier buckets under D6: company (a supplier with its registry name),
     person_masked (a supplier with a masked name), code_only (a supplier shown by its code, no
     name), or natural_person (the one bucket of every withheld supplier, key natural_person).
-    Null elsewhere and while D6 is off. A bucket of any other kind carries no name.
+    Contract supplier buckets from the money build (dateBasis award_day): company, person_masked
+    or code_only as above for a firm's own (solo) contracts; withheld (key withheld: every
+    supplier not named, under D6 or without a public id in the build); joint (key joint: every
+    contract won jointly, not attributed to any firm). Both are always returned as their own top
+    buckets after the ranked firms, outside topN. Null elsewhere and while D6 is off. A bucket
+    of any other kind carries no name.
     """
     displayKind: String
     """
@@ -986,6 +1005,13 @@ export const procurementTypeDefs = /* GraphQL */ `
     (null) and this names the purchase.
     """
     cpvLabel: String
+    """
+    Contract grain from the money build only: false when the published contract-award records no
+    longer hold this build record (title, authority and supplier are then null; date, valueRon,
+    status, kind and CPV are the build's, so the page still sums to its figures). Null on other
+    grains.
+    """
+    detailsAvailable: Boolean
   }
 
   type ProcurementRecordsMeta {
@@ -996,6 +1022,8 @@ export const procurementTypeDefs = /* GraphQL */ `
     caveats: [String!]!
     "DA pages: the D6 state served under; key DA caches by (buildId, disclosureKey). Never cache a DA page whose key is unavailable. Null on other grains."
     disclosureKey: String
+    "Contract pages from the money build: the first award day the records count (as ProcurementAnswerMeta.caAwardDayFrom). Null on other grains."
+    caAwardDayFrom: Date
   }
 
   """

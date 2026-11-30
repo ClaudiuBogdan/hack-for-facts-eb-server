@@ -13,6 +13,7 @@ import {
   notFound,
   serviceUnavailable,
   type ApiError,
+  type NotFoundError,
 } from '@/modules/shared/index.js';
 
 import {
@@ -23,6 +24,7 @@ import {
   isBeforeFloor,
   isCalendarDay,
   isPublicCode,
+  caRecordIdOf,
   parseCaRecordId,
   toCaBuyer,
   toCaLot,
@@ -38,11 +40,13 @@ import {
   type CaWinner,
 } from './ca-records.js';
 
+import type { CaMoneyRecordDetail } from './ca-money-analysis.js';
 import type {
   CaAskedWindow,
   CaCounts,
   CaKeySet,
   CaRecordsReader,
+  CaSnapshotOptions,
   CaRecordsRepo,
   CaWindow,
 } from './ca-records-ports.js';
@@ -100,6 +104,25 @@ export interface CaRecordDetail extends CaEnvelope {
 
 /** The refusal for a record before the floor: it is loaded, but outside the published window. */
 export const OUTSIDE_WINDOW_RESOURCE = 'contractAwardOutsideWindow';
+
+/** The outside-window refusal, carrying the release's floor (YYYY-MM-DD) for the GraphQL extension. */
+export const outsideWindow = (floor: string): NotFoundError & { readonly floor: string } =>
+  Object.assign(
+    notFound(
+      `Contract award is outside the published window (award day from ${floor}).`,
+      OUTSIDE_WINDOW_RESOURCE
+    ),
+    { floor }
+  );
+
+/** The floor an outside-window refusal carries; null for every other error. */
+export const outsideWindowFloor = (error: ApiError): string | null =>
+  error.type === 'NotFound' &&
+  error.resource === OUTSIDE_WINDOW_RESOURCE &&
+  'floor' in error &&
+  typeof error.floor === 'string'
+    ? error.floor
+    : null;
 
 /**
  * The one answer for every winner code outside the gate (not D6-disclosed, its code not shown, no
@@ -163,7 +186,8 @@ const inSnapshot = async <T>(
     reader: CaRecordsReader,
     envelope: CaEnvelope,
     floor: string
-  ) => Promise<Result<T, ApiError>>
+  ) => Promise<Result<T, ApiError>>,
+  options?: CaSnapshotOptions
 ): Promise<Result<T, ApiError>> => {
   if (!deps.repo.enabled) return err(disabled());
   return deps.repo.snapshot(async (reader) => {
@@ -184,7 +208,7 @@ const inSnapshot = async <T>(
       },
       servedFloor(reader.publishedFloor())
     );
-  });
+  }, options);
 };
 
 /** Rows of these keys with their winners and buyers' public names, mapped. */
@@ -369,15 +393,28 @@ const winnerKeySet = async (
   const keys = found.value.keys;
   if (keys.length > CA_WINNER_MAX_KEYS)
     return err(serviceUnavailable('This supplier has more contract awards than a list may read.'));
-  const first = keys[0];
-  if (first === undefined) return ok({ winner, keys: null });
-  // One source today (prod, 25 Nov); offset paging across sources would need another shape.
-  if (keys.some((key) => key.sourceName !== first.sourceName))
-    return err(contractBreak('winner key set'));
-  return ok({
-    winner,
-    keys: { sourceName: first.sourceName, matchIds: keys.map((key) => key.matchId) },
-  });
+  if (keys.length === 0) return ok({ winner, keys: null });
+  // Every source the code wins in (PROC-4ZMQ: release 2 added the archive host): one statement
+  // orders all of them, so offset paging is the same as for one source.
+  return ok({ winner, keys: keySetOf(keys) });
+};
+
+/**
+ * The key set of a winner's keys: grouped by source, the sources ordered by name, each match id
+ * once, in the order first seen. Never empty for a non-empty key list.
+ */
+export const keySetOf = (keys: readonly CaKey[]): CaKeySet => {
+  const bySource = new Map<string, Set<string>>();
+  for (const key of keys) {
+    const ids = bySource.get(key.sourceName) ?? new Set<string>();
+    ids.add(key.matchId);
+    bySource.set(key.sourceName, ids);
+  }
+  return {
+    sources: [...bySource.keys()]
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .map((sourceName) => ({ sourceName, matchIds: [...(bySource.get(sourceName) ?? [])] })),
+  };
 };
 
 const NO_COUNTS: CaCounts = {
@@ -385,6 +422,18 @@ const NO_COUNTS: CaCounts = {
   valuedCount: 0,
   identityReviewCount: 0,
   undatedCount: 0,
+};
+
+/**
+ * The winner summary's statements each stop at 5 s, below the client's 6 s probe deadline, so a
+ * scan the client has abandoned does not run on for long (PROC-JTCQ). The bound is per statement,
+ * not per request: pool checkout and the earlier reads add to it, so a slow spell can still end a
+ * little after 6 s; a firm request deadline would need the remaining time budgeted before the scan.
+ * A timeout is the same retryable Timeout refusal as before, never an answer.
+ */
+export const CA_WINNER_SUMMARY_TIMEOUT_MS = 5_000;
+const WINNER_SUMMARY_SNAPSHOT: CaSnapshotOptions = {
+  statementTimeoutMs: CA_WINNER_SUMMARY_TIMEOUT_MS,
 };
 
 export const caWinnerSummary = async (
@@ -395,20 +444,24 @@ export const caWinnerSummary = async (
   if (code.isErr()) return err(code.error);
   const asked = validateCaWindow(request.from, request.to);
   if (asked.isErr()) return err(asked.error);
-  return inSnapshot(deps, async (reader, envelope, floor) => {
-    const window = windowIn(asked.value, floor);
-    const set = await winnerKeySet(reader, code.value);
-    if (set.isErr()) return err(set.error);
-    const keys = set.value.keys;
-    const counts = keys === null ? ok(NO_COUNTS) : await reader.keySetCounts(keys, window);
-    if (counts.isErr()) return err(counts.error);
-    return ok({
-      ...envelope,
-      ...counts.value,
-      window: windowAnswer(window, floor),
-      winner: set.value.winner,
-    });
-  });
+  return inSnapshot(
+    deps,
+    async (reader, envelope, floor) => {
+      const window = windowIn(asked.value, floor);
+      const set = await winnerKeySet(reader, code.value);
+      if (set.isErr()) return err(set.error);
+      const keys = set.value.keys;
+      const counts = keys === null ? ok(NO_COUNTS) : await reader.keySetCounts(keys, window);
+      if (counts.isErr()) return err(counts.error);
+      return ok({
+        ...envelope,
+        ...counts.value,
+        window: windowAnswer(window, floor),
+        winner: set.value.winner,
+      });
+    },
+    WINNER_SUMMARY_SNAPSHOT
+  );
 };
 
 export const listCaWinnerRecords = async (
@@ -500,13 +553,7 @@ export const getCaRecord = async (
       if (dated.isErr()) return err(dated.error);
     }
     if (dated.value === null) return err(notFound('Contract award not found.', 'contractAward'));
-    if (isBeforeFloor(dated.value.awardDay, floor))
-      return err(
-        notFound(
-          `Contract award is outside the published window (award day from ${floor}).`,
-          OUTSIDE_WINDOW_RESOURCE
-        )
-      );
+    if (isBeforeFloor(dated.value.awardDay, floor)) return err(outsideWindow(floor));
     const rows = await reader.recordsByKeys([key]);
     if (rows.isErr()) return err(rows.error);
     const row = rows.value[0];
@@ -526,5 +573,111 @@ export const getCaRecord = async (
       lots.push(lot.value);
     }
     return ok({ ...envelope, record, lots, reanchored });
+  });
+};
+
+// ── Details of money-build records (PROC-KB0Z records) ──────────────────────────
+
+/** The winner kinds a records row names a supplier for (with a code; a code-only one unnamed). */
+const SHOWN_WINNER_KINDS: ReadonlySet<string> = new Set(['company', 'person_masked', 'code_only']);
+
+/**
+ * A served record's details for an analytics records row, gated exactly as the contract-award
+ * surfaces gate them (`toCaRecord`): the buyer by its person flag (a person is never named by code),
+ * the title by the free-text rule, each winner by the names view and D6. A joint award (more than
+ * one winner row), or a single winner the gate withholds or cannot identify, names no supplier.
+ */
+export const caMoneyRecordDetailOf = (record: CaRecord): CaMoneyRecordDetail => {
+  const buyer = record.buyer;
+  const solo = record.winners.length === 1 ? record.winners[0] : undefined;
+  const shown =
+    solo !== undefined && SHOWN_WINNER_KINDS.has(solo.displayKind) && solo.fiscalCode !== null
+      ? solo
+      : undefined;
+  return {
+    title: record.title,
+    authorityCui: buyer?.displayKind === 'authority' ? buyer.fiscalCode : null,
+    authorityName:
+      buyer?.displayKind === 'authority' || buyer?.displayKind === 'person_masked'
+        ? buyer.name
+        : null,
+    supplierCui: shown?.fiscalCode ?? null,
+    supplierName: shown === undefined || shown.displayKind === 'code_only' ? null : shown.name,
+    supplierDisplayKind:
+      shown === undefined ? null : (shown.displayKind as 'company' | 'person_masked' | 'code_only'),
+  };
+};
+
+/**
+ * The details of money-build record ids (`<source>:ca:<publication>:<contract>`) in one snapshot:
+ * each id by its own key first; an id the release re-keyed through the keys view (one batch read);
+ * then the rows, their winners and buyers' names, mapped as every contract-award surface maps them.
+ * An id the release no longer holds, one dated before the release's published floor, or one that
+ * does not parse, is absent from the answer.
+ */
+export const caMoneyRecordDetails = async (
+  deps: CaRecordsDeps,
+  recordIds: readonly string[]
+): Promise<Result<ReadonlyMap<string, CaMoneyRecordDetail>, ApiError>> => {
+  const parsed = new Map<string, NonNullable<ReturnType<typeof parseCaRecordId>>>();
+  for (const id of new Set(recordIds)) {
+    const appearance = parseCaRecordId(id);
+    if (appearance !== null) parsed.set(id, appearance);
+  }
+  if (parsed.size === 0) return ok(new Map());
+  return inSnapshot(deps, async (reader, _envelope, floor) => {
+    const own = (id: string): CaKey => {
+      const p = parsed.get(id);
+      return { sourceName: p?.sourceName ?? '', matchId: p?.matchId ?? '' };
+    };
+    const direct = await reader.recordsByKeys([...parsed.keys()].map(own));
+    if (direct.isErr()) return err(direct.error);
+    const rowOf = new Map<string, CaRecordRow>();
+    for (const row of direct.value) rowOf.set(caRecordIdOf(row), row);
+    // The key each id is served under: its own, or today's from the keys view.
+    const keyOf = new Map<string, CaKey>();
+    const missing: string[] = [];
+    for (const id of parsed.keys()) {
+      if (rowOf.has(caRecordIdOf(own(id)))) keyOf.set(id, own(id));
+      else missing.push(id);
+    }
+    if (missing.length > 0) {
+      const current = await reader.currentKeysOf(
+        missing.flatMap((id) => {
+          const p = parsed.get(id);
+          return p === undefined ? [] : [p];
+        })
+      );
+      if (current.isErr()) return err(current.error);
+      const rekeyed: CaKey[] = [];
+      for (const id of missing) {
+        const key = current.value.get(caRecordIdOf(own(id)));
+        if (key === undefined || caRecordIdOf(key) === caRecordIdOf(own(id))) continue;
+        keyOf.set(id, key);
+        if (!rowOf.has(caRecordIdOf(key))) rekeyed.push(key);
+      }
+      if (rekeyed.length > 0) {
+        const more = await reader.recordsByKeys(rekeyed);
+        if (more.isErr()) return err(more.error);
+        for (const row of more.value) rowOf.set(caRecordIdOf(row), row);
+      }
+    }
+    // Only rows on or after the release's floor are mapped (their winners read): a record before it
+    // has no details here, and its lookups never fail the page (Sol round 2).
+    const records = await recordsOf(
+      reader,
+      [...rowOf.values()].filter((row) => !isBeforeFloor(row.awardDay, floor))
+    );
+    if (records.isErr()) return err(records.error);
+    const recordOf = new Map(records.value.map((record) => [record.recordId, record]));
+    const details = new Map<string, CaMoneyRecordDetail>();
+    for (const [id, key] of keyOf) {
+      const record = recordOf.get(caRecordIdOf(key));
+      // A record before the release's published floor has no details here, as the single-record
+      // read refuses it (Sol round 1): the build row is still listed, without them.
+      if (record !== undefined && !isBeforeFloor(record.awardDay, floor))
+        details.set(id, caMoneyRecordDetailOf(record));
+    }
+    return ok(details);
   });
 };

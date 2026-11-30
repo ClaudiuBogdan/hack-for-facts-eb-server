@@ -9,6 +9,7 @@
 import './shell/db/schema.js';
 
 import { analysisBreakdown, analysisStats } from './core/analysis-usecases.js';
+import { caMoneyRecordDetails } from './core/ca-records-usecases.js';
 import { DA_LIST_MAX_WINDOW_DAYS_DEFAULT } from './core/constants.js';
 import { makeDaTotalsCache, type DaReleaseDeps } from './core/da-release-usecases.js';
 import { makeProcurementContributor } from './shell/contributor.js';
@@ -21,6 +22,7 @@ import { makeCaRecordsMcpTools } from './shell/mcp/ca-records-tools.js';
 import { makeDaReleaseMcpTools } from './shell/mcp/da-release-tools.js';
 import { makeProcurementMcpTools } from './shell/mcp/tools.js';
 import { makeTotalsMcpTools } from './shell/mcp/totals-tools.js';
+import { makeCaMoneyAnalysisSource } from './shell/repo/ca-money-analysis-source.js';
 import { makeCaRecordsRepo } from './shell/repo/ca-records-repo.js';
 import {
   makeClickhouseAnalysisRepo,
@@ -53,6 +55,7 @@ import { makeCaRecordsRestPlugin } from './shell/rest/ca-records-routes.js';
 import { makeDaReleaseRestPlugin } from './shell/rest/da-release-routes.js';
 
 import type { AnalysisRepo, ProcurementRepo } from './core/ports.js';
+import type { SupplierClearancePort } from './core/supplier-naming.js';
 import type {
   GraphqlSlice,
   KernelMcpTool,
@@ -112,6 +115,12 @@ export interface ProcurementModuleDeps {
    * Needs ClickHouse. Env: PROCUREMENT_TOTALS_V2.
    */
   readonly totalsV2Enabled?: boolean;
+  /**
+   * The analysis API's contract grain from the money build (PROC-KB0Z): stats and series over
+   * the facts procurementTotals sums. Off (the default): the contract grain stays on the
+   * legacy analysis base. Needs ClickHouse. Env: PROCUREMENT_CA_ANALYSIS_ENABLED.
+   */
+  readonly caAnalysisEnabled?: boolean;
   /**
    * The legacy procurement reads: records (lists, details, supplier records,
    * search), the legacy ClickHouse analysis (every grain the DA v3 reader does
@@ -203,6 +212,12 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
   // One ClickHouse reader per process: every ClickHouse read shares the per-pod cap.
   const clickhouseReader =
     deps.clickhouse !== undefined ? makeClickhouseReader(deps.clickhouse, deps.logger) : undefined;
+  // PROC-DG0B: the names view's clearance of a supplier code before it scopes a read or is
+  // echoed, read from the serving DB whatever the DA v3 flag (totals and the legacy grain need it
+  // too). Building the reader runs no query; an unreadable view clears nothing.
+  const supplierClearance: SupplierClearancePort = {
+    clearedSupplierCodes: makeDaV3AnalysisSource(deps.db, deps.logger).clearedSupplierCodes,
+  };
   const legacyAnalysis = (): AnalysisRepo => {
     const generationRepo = makeProcurementGenerationRepo(deps.db, Date.now, deps.logger);
     const supplierGeography = makeSupplierGeographyPolicy(deps.db, Date.now, deps.logger);
@@ -218,7 +233,8 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
             clickhouseReader
           )
         : makeUnconfiguredAnalysisRepo(),
-      deps.supplierDisclosure
+      deps.supplierDisclosure,
+      supplierClearance
     );
   };
   // Legacy off: no legacy generation, geography or fact read is built at all.
@@ -228,9 +244,24 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
   // grain stays on ClickHouse. Off, the analysis repo is unchanged.
   const daV3Source =
     deps.daV3Enabled === true ? makeDaV3AnalysisSource(deps.db, deps.logger) : undefined;
+  // The contract-award views (PROCUREMENT_CA_RECORDS_ENABLED); analysis records read their details.
+  const caRecords = { repo: makeCaRecordsRepo(deps.db, deps.caRecordsEnabled === true) };
+  // ── Contract awards (PROC-KB0Z): with PROCUREMENT_CA_ANALYSIS_ENABLED the contract grain is
+  // answered from the money build (the facts procurementTotals sums); its records rows take their
+  // details from the contract-award views, by key.
+  const caMoneySource =
+    deps.caAnalysisEnabled === true && clickhouseReader !== undefined
+      ? makeCaMoneyAnalysisSource(
+          makeClickhouseMoneyRepo({ db: deps.db, reader: clickhouseReader }),
+          deps.supplierDisclosure,
+          deps.logger,
+          daV3Source !== undefined ? { clearedNamesOf: daV3Source.clearedNamesOf } : undefined,
+          { records: { detailsOf: (ids) => caMoneyRecordDetails(caRecords, ids) } }
+        )
+      : undefined;
   const analysis =
-    daV3Source !== undefined
-      ? makeDaRoutingAnalysisRepo(baseAnalysis, daV3Source, deps.logger)
+    daV3Source !== undefined || caMoneySource !== undefined
+      ? makeDaRoutingAnalysisRepo(baseAnalysis, daV3Source, deps.logger, caMoneySource)
       : baseAnalysis;
   const clientBaseUrl = deps.clientBaseUrl ?? 'https://transparenta.eu';
 
@@ -248,21 +279,26 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
   const legacyResolvers = makeProcurementResolvers({
     repo,
     analysis,
+    supplierClearance,
     ...(daSupplierNames !== undefined && { daSupplierNames }),
     ...(deps.supplierDisclosure !== undefined && { supplierDisclosure: deps.supplierDisclosure }),
   });
   const daResolvers = makeDaReleaseResolvers(daRelease);
-  const caRecords = { repo: makeCaRecordsRepo(deps.db, deps.caRecordsEnabled === true) };
   const caResolvers = makeCaRecordsResolvers(caRecords);
   const moneyPort =
     deps.totalsV2Enabled === true && clickhouseReader !== undefined
       ? makeClickhouseMoneyRepo({ db: deps.db, reader: clickhouseReader })
       : undefined;
-  const totalsResolvers = makeTotalsResolvers(moneyPort, deps.supplierDisclosure);
+  const totalsResolvers = makeTotalsResolvers(
+    moneyPort,
+    deps.supplierDisclosure,
+    supplierClearance
+  );
   const procurementTools = makeProcurementMcpTools({
     repo,
     analysis,
     clientBaseUrl,
+    supplierClearance,
     ...(daSupplierNames !== undefined && { daSupplierNames }),
     ...(deps.supplierDisclosure !== undefined && {
       supplierDisclosure: deps.supplierDisclosure,
@@ -272,7 +308,7 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
       (tool) =>
         legacyEnabled ||
         CPV_REFERENCE_TOOLS.has(tool.name) ||
-        (tool.name === ANALYSIS_TOOL && daV3Enabled)
+        (tool.name === ANALYSIS_TOOL && (daV3Enabled || caMoneySource !== undefined))
     )
     .filter((tool) => legacyDaListEnabled || tool.name !== LEGACY_DA_LIST_TOOL);
 
@@ -305,7 +341,9 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
       ...procurementTools,
       ...(daV3Enabled ? makeDaReleaseMcpTools(daRelease) : []),
       ...(deps.caRecordsEnabled === true ? makeCaRecordsMcpTools(caRecords) : []),
-      ...(moneyPort !== undefined ? makeTotalsMcpTools(moneyPort, deps.supplierDisclosure) : []),
+      ...(moneyPort !== undefined
+        ? makeTotalsMcpTools(moneyPort, deps.supplierDisclosure, supplierClearance)
+        : []),
     ],
     contributor: makeProcurementContributor(
       legacyEnabled

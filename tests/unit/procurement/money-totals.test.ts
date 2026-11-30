@@ -17,6 +17,7 @@ import {
   type MoneyLabel,
   type TotalsRequest,
 } from '@/modules/procurement/core/money-totals.js';
+import { serviceUnavailable } from '@/modules/shared/index.js';
 
 const request = (over: Partial<Parameters<typeof parseTotalsRequest>[0]> = {}): TotalsRequest =>
   parseTotalsRequest({
@@ -289,6 +290,131 @@ describe('composeTotals', () => {
     ]);
   });
 
+  it('PROC-006: discloses joint wins with their money in a total without a supplier filter', () => {
+    const labels: MoneyLabel[] = [
+      ...LABELS,
+      {
+        labelSet: 'flag',
+        key: 'joint_win',
+        labelRo: 'Câștig comun',
+        labelEn: 'Joint win',
+        meaningRo: '',
+        meaningEn: '',
+      },
+    ];
+    const answer = composeTotals(
+      request(),
+      [
+        fact({ jointWin: true, count: 2n, sumBani: 250n }),
+        // A joint win left out for another reason is not disclosed as counted.
+        fact({ jointWin: true, hasAmount: false, count: 4n, sumBani: 0n }),
+        fact({ jointWin: true, status: 'cancelled', count: 5n, sumBani: 500n }),
+        fact({ withheldSupplier: true, jointWin: true, count: 1n, sumBani: 50n }),
+        fact(),
+      ],
+      labels,
+      '17'
+    );
+    // Joint wins are in the total, and disclosed: the 3 counted joint records and their money.
+    expect(answer.totals[0]).toMatchObject({ recordCount: '4', sumLei: '4.00' });
+    expect(answer.disclosures).toEqual([
+      expect.objectContaining({ key: 'withheld_supplier', count: '1', valueLei: '0.50' }),
+      expect.objectContaining({
+        key: 'joint_win',
+        labelRo: 'Câștig comun',
+        labelEn: 'Joint win',
+        valueKind: 'awarded',
+        count: '3',
+        valueLei: '3.00',
+      }),
+    ]);
+    expect(answer.explanation.textEn).toContain('Joint win');
+    // Population still partitions: included + exclusions.
+    const excluded = answer.exclusions.reduce((n, e) => n + BigInt(e.count), 0n);
+    expect(BigInt(answer.totals[0]?.recordCount ?? '0') + excluded).toBe(
+      BigInt(answer.population[0]?.count ?? '0')
+    );
+  });
+
+  it('PROC-006: no joint_win disclosure under a supplier filter (the joint money is excluded there)', () => {
+    const r = request({
+      filters: { procurementKinds: ['contract_award'], supplierCode: '14399840' },
+    });
+    const answer = composeTotals(
+      r,
+      [fact({ jointWin: true, count: 2n, sumBani: 250n }), fact()],
+      LABELS,
+      '17'
+    );
+    expect(answer.disclosures.some((d) => d.key === 'joint_win')).toBe(false);
+    expect(answer.exclusions).toEqual([
+      expect.objectContaining({ key: 'association_unattributed', count: '2', valueLei: '2.50' }),
+    ]);
+    expect(answer.totals[0]).toMatchObject({ recordCount: '1', sumLei: '1.00' });
+  });
+
+  it('PROC-006: discloses joint wins per value kind under a date range, never an excluded one', () => {
+    const r = request({
+      filters: { procurementKinds: ['contract_award'], from: '2025-01-01', to: '2025-12-31' },
+      valueKinds: ['awarded', 'framework_ceiling'],
+    });
+    const answer = composeTotals(
+      r,
+      [
+        fact({ jointWin: true, count: 2n, sumBani: 200n }),
+        fact({ jointWin: true, dated: false, count: 7n, sumBani: 700n }), // undated: excluded
+        fact({ jointWin: true, additive: false, count: 3n, sumBani: 300n }), // not additive
+        fact({ valueKind: 'framework_ceiling', jointWin: true, count: 1n, sumBani: 1000n }),
+        fact({
+          valueKind: 'framework_ceiling',
+          jointWin: true,
+          hasAmount: false,
+          count: 6n,
+          sumBani: 0n,
+        }),
+        fact({ valueKind: 'framework_ceiling' }),
+      ],
+      LABELS,
+      '17'
+    );
+    // No label row for joint_win in this table: the key stands in, never a guessed text.
+    expect(answer.disclosures).toEqual([
+      expect.objectContaining({
+        key: 'joint_win',
+        labelRo: 'joint_win',
+        valueKind: 'awarded',
+        count: '2',
+        valueLei: '2.00',
+      }),
+      expect.objectContaining({
+        key: 'joint_win',
+        valueKind: 'framework_ceiling',
+        count: '1',
+        valueLei: '10.00',
+      }),
+    ]);
+    for (const [i, kind] of (['awarded', 'framework_ceiling'] as const).entries()) {
+      const total = answer.totals[i];
+      expect(total?.valueKind).toBe(kind);
+      const excluded = answer.exclusions
+        .filter((e) => e.valueKind === kind)
+        .reduce((n, e) => n + BigInt(e.count), 0n);
+      expect(BigInt(total?.recordCount ?? '0') + excluded).toBe(
+        BigInt(answer.population.find((p) => p.valueKind === kind)?.count ?? '0')
+      );
+    }
+  });
+
+  it('PROC-006: no joint_win disclosure when no counted record is a joint win', () => {
+    const answer = composeTotals(
+      request(),
+      [fact(), fact({ jointWin: true, hasAmount: false, sumBani: 0n })],
+      LABELS,
+      '17'
+    );
+    expect(answer.disclosures).toEqual([]);
+  });
+
   it('reports VAT mix and, on request, per-currency subtotals in native units', () => {
     const r = request({ currencySubtotals: true });
     const answer = composeTotals(
@@ -325,6 +451,11 @@ describe('composeTotals', () => {
     expect(answer.exclusions[0]).toMatchObject({ key: 'status:withdrawn', labelEn: 'withdrawn' });
   });
 });
+
+/** PROC-DG0B: the names view clears every code asked (the fixtures' suppliers are named). */
+const CLEARS = {
+  clearedSupplierCodes: (codes: readonly string[]) => Promise.resolve(ok(new Set(codes))),
+};
 
 describe('moneyTotals (batch)', () => {
   const port = (over: Partial<MoneyTotalsPort> = {}) => {
@@ -374,6 +505,26 @@ describe('moneyTotals (batch)', () => {
     expect(reads[0]?.kinds).toEqual(['awarded', 'framework_ceiling']);
   });
 
+  it('PROC-006: a withheld supplier answer discloses nothing, beside a buyer answer that discloses its joint wins', async () => {
+    const { p } = port({
+      aggregate: () =>
+        Promise.resolve(ok([fact({ jointWin: true, count: 2n, sumBani: 200n }), fact()])),
+    });
+    const answers = (
+      await moneyTotals(p, [
+        { id: 'buyer', filters: { ...ca, buyerCode: '4267117' } },
+        { id: 'firm', filters: { ...ca, supplierCode: '999' } },
+      ])
+    )._unsafeUnwrap();
+    expect(answers.find((a) => a.id === 'buyer')?.disclosures.map((d) => [d.key, d.count])).toEqual(
+      [['joint_win', '2']]
+    );
+    const firm = answers.find((a) => a.id === 'firm');
+    expect(firm?.disclosures).toEqual([]);
+    expect(firm?.notes.map((n) => n.key)).toEqual(['withheld_d6']);
+    expect(firm?.filtersApplied.supplierCode).toBeNull();
+  });
+
   it('a supplier code that is not public reads nothing and answers the D6 note', async () => {
     const { p, reads } = port();
     const [answer] = (
@@ -386,7 +537,7 @@ describe('moneyTotals (batch)', () => {
 
   it('passes a public supplier ref to the read', async () => {
     const { p, reads } = port();
-    await moneyTotals(p, [{ id: 'a', filters: { ...ca, supplierCode: '123' } }]);
+    await moneyTotals(p, [{ id: 'a', filters: { ...ca, supplierCode: '123' } }], undefined, CLEARS);
     expect(reads[0]?.supplierRef).toBe('ref-123');
   });
 
@@ -501,7 +652,8 @@ describe('moneyTotals (batch)', () => {
         await moneyTotals(
           p,
           [{ id: 'a', filters: { ...ca, supplierCode: '123' } }],
-          disclosure(['123'])
+          disclosure(['123']),
+          CLEARS
         )
       )._unsafeUnwrap();
       expect(reads[0]?.supplierRef).toBe('ref-123');
@@ -513,9 +665,169 @@ describe('moneyTotals (batch)', () => {
       const result = await moneyTotals(
         p,
         [{ id: 'a', filters: { ...ca, supplierCode: '123' } }],
-        disclosure(['123'], 'v1', 'v2')
+        disclosure(['123'], 'v1', 'v2'),
+        CLEARS
       );
       expect(result._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+    });
+  });
+
+  describe('PROC-DG0B: a supplier filter needs the names view to clear its code', () => {
+    const d6 = {
+      enforced: true,
+      publicSupplierCodes: () =>
+        Promise.resolve(
+          ok(Object.assign(new Set(['123']), { asOf: '2026-11-20T00:00:00.000000Z' }))
+        ),
+      privacyAsOf: () => Promise.resolve(ok('2026-11-20T00:00:00.000000Z')),
+    };
+    const withheld = async (clearance?: Parameters<typeof moneyTotals>[3]) => {
+      const { p, reads } = port();
+      const [answer] = (
+        await moneyTotals(p, [{ id: 'a', filters: { ...ca, supplierCode: '123' } }], d6, clearance)
+      )._unsafeUnwrap();
+      expect(reads).toEqual([]);
+      expect(answer?.notes.map((n) => n.key)).toEqual(['withheld_d6']);
+      expect(answer?.filtersApplied.supplierCode).toBeNull();
+      expect(JSON.stringify(answer)).not.toContain('123');
+    };
+
+    it('withholds a D6-public code the view does not clear, and echoes nothing', async () => {
+      await withheld({ clearedSupplierCodes: () => Promise.resolve(ok(new Set<string>())) });
+    });
+
+    it('withholds every supplier filter without a clearance port (fail closed)', async () => {
+      await withheld(undefined);
+    });
+
+    it('fails the batch when the clearance cannot be read, rather than guess', async () => {
+      const { p, reads } = port();
+      const result = await moneyTotals(
+        p,
+        [{ id: 'a', filters: { ...ca, supplierCode: '123' } }],
+        d6,
+        { clearedSupplierCodes: () => Promise.resolve(err(serviceUnavailable('names view down'))) }
+      );
+      expect(result._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+      expect(reads).toEqual([]);
+    });
+
+    it('refuses (retryable) a supplier read whose clearance is gone once it is read', async () => {
+      let calls = 0;
+      const { p } = port();
+      const result = await moneyTotals(
+        p,
+        [{ id: 'a', filters: { ...ca, supplierCode: '123' } }],
+        d6,
+        {
+          clearedSupplierCodes: (codes) => {
+            calls += 1;
+            return Promise.resolve(ok(new Set(calls === 1 ? codes : [])));
+          },
+        }
+      );
+      expect(result._unsafeUnwrapErr()).toMatchObject({
+        type: 'ServiceUnavailable',
+        message: expect.stringContaining('repeat the request') as unknown,
+      });
+      expect(JSON.stringify(result)).not.toContain('123');
+    });
+
+    it('confirms only the codes it read: a cleared code without a build ref never aborts the batch', async () => {
+      let calls = 0;
+      const both = {
+        ...d6,
+        publicSupplierCodes: () =>
+          Promise.resolve(
+            ok(Object.assign(new Set(['123', '999']), { asOf: '2026-11-20T00:00:00.000000Z' }))
+          ),
+      };
+      const { p } = port();
+      const answers = (
+        await moneyTotals(
+          p,
+          [
+            { id: 'a', filters: { ...ca, supplierCode: '123' } },
+            { id: 'b', filters: { ...ca, supplierCode: '999' } },
+          ],
+          both,
+          {
+            clearedSupplierCodes: (codes) => {
+              calls += 1;
+              // The confirmation no longer clears 999, which read nothing (no ref in the build).
+              return Promise.resolve(
+                ok(new Set(calls === 1 ? codes : codes.filter((c) => c === '123')))
+              );
+            },
+          }
+        )
+      )._unsafeUnwrap();
+      expect(answers.map((a) => a.filtersApplied.supplierCode)).toEqual(['123', null]);
+    });
+
+    it('reads a zero-padded code by its clean form on every lookup', async () => {
+      const asked: (readonly string[])[] = [];
+      const padded = {
+        ...d6,
+        publicSupplierCodes: () =>
+          Promise.resolve(
+            ok(Object.assign(new Set(['14399840']), { asOf: '2026-11-20T00:00:00.000000Z' }))
+          ),
+      };
+      const looked: string[] = [];
+      const base = port();
+      const p: MoneyTotalsPort = {
+        ...base.p,
+        supplierRef: (_build, code) => {
+          looked.push(code);
+          return Promise.resolve(ok('ref-x'));
+        },
+      };
+      const [answer] = (
+        await moneyTotals(
+          p,
+          [{ id: 'a', filters: { ...ca, supplierCode: '0014399840' } }],
+          padded,
+          {
+            clearedSupplierCodes: (codes) => {
+              asked.push(codes);
+              return Promise.resolve(ok(new Set(codes)));
+            },
+          }
+        )
+      )._unsafeUnwrap();
+      expect(asked[0]).toEqual(['14399840']);
+      expect(looked).toEqual(['14399840']);
+      expect(base.reads[0]?.supplierRef).toBe('ref-x');
+      expect(answer?.filtersApplied.supplierCode).toBe('14399840');
+    });
+
+    it('asks once per batch (and once to confirm), only for D6-public codes, and reads a cleared one', async () => {
+      const asked: (readonly string[])[] = [];
+      const { p, reads } = port();
+      const [a, b, c] = (
+        await moneyTotals(
+          p,
+          [
+            { id: 'a', filters: { ...ca, supplierCode: '123' } },
+            { id: 'b', filters: { ...ca, supplierCode: '123', statuses: ['cancelled'] } },
+            { id: 'c', filters: { ...ca, supplierCode: '999' } },
+          ],
+          d6,
+          {
+            clearedSupplierCodes: (codes) => {
+              asked.push(codes);
+              return Promise.resolve(ok(new Set(codes)));
+            },
+          }
+        )
+      )._unsafeUnwrap();
+      // One read for the batch, and one after the supplier read confirms it still holds.
+      expect(asked).toEqual([['123'], ['123']]);
+      expect(reads[0]?.supplierRef).toBe('ref-123');
+      expect(a?.filtersApplied.supplierCode).toBe('123');
+      expect(b?.filtersApplied.supplierCode).toBe('123');
+      expect(c?.filtersApplied.supplierCode).toBeNull();
     });
   });
 

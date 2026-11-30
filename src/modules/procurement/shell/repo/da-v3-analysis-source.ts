@@ -66,6 +66,8 @@ import {
   SUPPLIER_DISCLOSURE,
   SUPPLIER_DISCLOSURE_NAME,
   supplierNamesByCode,
+  clearedSupplierNamesByCode,
+  clearedSupplierCodes,
   type PartyJoins,
 } from './da-v3-sql.js';
 import {
@@ -81,6 +83,7 @@ import {
   servedSupplierName,
   undisclosedNaming,
   type ServedSupplierKind,
+  type SupplierClearancePort,
   type SupplierNaming,
 } from '../../core/supplier-naming.js';
 
@@ -92,6 +95,7 @@ import type {
   AnalysisRecordRow,
   AnalysisRepo,
   AnalysisStatsRead,
+  CaSupplierNamesPort,
   ConcentrationRead,
   DaSupplierNamesPort,
 } from '../../core/ports.js';
@@ -134,6 +138,9 @@ export interface DaV3AnalysisSource {
   recordsFor: AnalysisRepo['recordsFor'];
   /** PROC-B51G: the D6-gated names of a breakdown's company buckets (`DaSupplierNamesPort`). */
   namesOf: DaSupplierNamesPort['namesOf'];
+  /** The names view's clearance only (`CaSupplierNamesPort`, the money-build contract grain). */
+  clearedNamesOf: CaSupplierNamesPort['clearedNamesOf'];
+  clearedSupplierCodes: SupplierClearancePort['clearedSupplierCodes'];
 }
 
 // ── errors and snapshots ─────────────────────────────────────────────────────
@@ -174,6 +181,12 @@ interface Ctx {
   readonly disclosedColumn: boolean;
   /** The rollup tables this login can read in this snapshot (absent: read live). */
   readonly rollups: ReadonlySet<string>;
+  /**
+   * PROC-DG0B: the read's supplier scope code (leading zeros dropped) when the names view clears
+   * it in this snapshot. A supplier scope matches only this code, so a read that never looked its
+   * code up matches nothing (fail closed).
+   */
+  readonly clearedSupplier?: string;
 }
 
 /** Which rollups exist and are readable: absent ones are read live, so nothing depends on them. */
@@ -220,7 +233,9 @@ const snapshot = async <T>(
   timeoutMs: number,
   expectBuild: string | null,
   read: (ctx: Ctx) => Promise<Result<T, ApiError>>,
-  seen?: ReadSeen
+  seen?: ReadSeen,
+  /** The read's supplier scope, if any: looked up in the names view in this snapshot. */
+  supplierCode?: string
 ): Promise<Result<T, ApiError>> => {
   try {
     return await db
@@ -245,7 +260,19 @@ const snapshot = async <T>(
           seen.column = column;
         }
         const rollups = await probeRollups(trx);
-        return read({ trx, privacy, rollups, disclosedColumn: column === 'readable' });
+        // The same snapshot as the read, so the view and the facts are of one publication.
+        const code = supplierCode === undefined ? undefined : withoutLeadingZeros(supplierCode);
+        const cleared =
+          code !== undefined && privacy && (await clearedSupplierCodes(trx, [code])).has(code)
+            ? code
+            : undefined;
+        return read({
+          trx,
+          privacy,
+          rollups,
+          disclosedColumn: column === 'readable',
+          ...(cleared !== undefined && { clearedSupplier: cleared }),
+        });
       });
   } catch (error) {
     return err(readError(error));
@@ -385,8 +412,9 @@ const liveFacts = (ctx: Ctx, geo: boolean, pointReads: boolean, joins: PartyJoin
     // disclosed code; once it carries supplier_disclosed the subquery requires that column. It also
     // requires a valid status and an equal, non-null code on the same unique party key (no per-row
     // probe of `s`); with supplier_disclosure unreadable nothing matches.
+    // PROC-DG0B: and only for the code the names view cleared in this snapshot.
     supplierScope: (code) =>
-      ctx.privacy
+      ctx.privacy && ctx.clearedSupplier === code
         ? partyIds(
             'supplier',
             sql`p.supplier_party_id`,
@@ -422,8 +450,9 @@ const rollupFacts = (ctx: Ctx, table: string, keys: readonly RollupKey[]): Facts
     // A public code's id, looked up once, so the scope uses the rollup's supplier_ref index. The
     // lookup IS the D6 test: the view holds the id only while the code is disclosed (both its
     // columns are unique in supplier_privacy, and its ids are positive identities).
+    // PROC-DG0B: and only for the code the names view cleared in this snapshot.
     supplierScope: (code) =>
-      withSupplier
+      withSupplier && ctx.clearedSupplier === code
         ? sql`r.supplier_ref > 0 and r.supplier_ref = (select sp.supplier_id from ${PRIVACY_TABLE} sp
             where sp.fiscal_code_clean = ${code})`
         : sql`false`,
@@ -966,6 +995,10 @@ const recordSupplier = (
   return withheld;
 };
 
+/** SQLSTATE 42501 (insufficient privilege), as the names lookup keeps it. */
+const isPermissionDenied = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && 'code' in error && error.code === '42501';
+
 // ── the source ───────────────────────────────────────────────────────────────
 
 export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSource => {
@@ -1228,7 +1261,8 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
           if (c.isErr()) return err(c.error);
           return ok(await readStats(ctx, c.value));
         },
-        seen
+        seen,
+        scope.supplierCui
       )
     );
 
@@ -1282,7 +1316,8 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
             }))
           );
         },
-        seen
+        seen,
+        scope.supplierCui
       )
     );
 
@@ -1406,7 +1441,8 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
             }))
           );
         },
-        seen
+        seen,
+        scope.supplierCui
       )
     );
 
@@ -1502,7 +1538,8 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
           });
           return ok({ buckets, totals, rankedBy });
         },
-        seen
+        seen,
+        scope.supplierCui
       )
     );
 
@@ -1570,7 +1607,8 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
             unknownSupplierMeasure: unknownIsZero ? null : row.unknown,
           } satisfies ConcentrationRead);
         },
-        seen
+        seen,
+        scope.supplierCui
       )
     );
 
@@ -1725,7 +1763,8 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
             }),
           });
         },
-        seen
+        seen,
+        scope.supplierCui
       ),
       seen
     );
@@ -1742,13 +1781,62 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
         db,
         STATEMENT_TIMEOUT_MS,
         buildId,
-        async (ctx) =>
-          ctx.privacy
-            ? ok(await supplierNamesByCode(ctx.trx, codes))
-            : err(REPUBLISHED('not_readable')),
+        async (ctx) => {
+          if (!ctx.privacy) return err(REPUBLISHED('not_readable'));
+          // PROC-DG0B: the names view only. Unreadable, no ranked code can be shown, so the
+          // ranking is refused retryably (never named from the registry).
+          const names = await clearedSupplierNamesByCode(ctx.trx, codes);
+          return names === null ? err(REPUBLISHED('not_readable')) : ok(names);
+        },
         seen
       ),
       seen
+    );
+  };
+
+  const clearedNamesOf: DaV3AnalysisSource['clearedNamesOf'] = async (buildId, codes) => {
+    const seen: ReadSeen = { privacy: false };
+    return settled(
+      buildId,
+      await snapshot(
+        db,
+        STATEMENT_TIMEOUT_MS,
+        buildId,
+        async (ctx) => {
+          if (!ctx.privacy) return err(REPUBLISHED('not_readable'));
+          try {
+            return ok(await clearedSupplierNamesByCode(ctx.trx, codes));
+          } catch (error) {
+            // PROC-DG0B: the view's grant revoked after its probe: read as not readable (every
+            // code withheld), never an error only a D6-public code could cause. The lookup is
+            // this transaction's last statement.
+            if (isPermissionDenied(error)) return ok(null);
+            throw error;
+          }
+        },
+        seen
+      ),
+      seen
+    );
+  };
+
+  // PROC-DG0B: the names view's clearance now, for an echo or a totals filter (callers re-check D6
+  // after it). By the code as given; looked up without leading zeros, as the view keys it.
+  const clearedCodesNow: DaV3AnalysisSource['clearedSupplierCodes'] = async (codes) => {
+    if (codes.length === 0) return ok(new Set());
+    const read = await snapshot(db, STATEMENT_TIMEOUT_MS, null, async (ctx) => {
+      try {
+        return ok(await clearedSupplierCodes(ctx.trx, codes.map(withoutLeadingZeros)));
+      } catch (error) {
+        // The grant revoked between the probe and the read: nothing is cleared, the same answer
+        // a D6-withheld code gets (never an error only a D6-public code could cause). The
+        // statement is this transaction's last, so its abort costs nothing.
+        if (isPermissionDenied(error)) return ok(new Set<string>());
+        throw error;
+      }
+    });
+    return read.map(
+      (cleared) => new Set(codes.filter((code) => cleared.has(withoutLeadingZeros(code))))
     );
   };
 
@@ -1761,5 +1849,7 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
     concentrationFor,
     recordsFor,
     namesOf,
+    clearedNamesOf,
+    clearedSupplierCodes: clearedCodesNow,
   };
 };

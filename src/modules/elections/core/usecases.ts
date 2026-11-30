@@ -106,6 +106,10 @@ const toPage = <R, V>(
 
 const toOccurrence = (record: ElectionOccurrenceRecord): Result<ElectionOccurrence, ApiError> => {
   if (
+    (record.referendumValidity != null &&
+      record.referendumValidity !== 'valid_binding' &&
+      record.referendumValidity !== 'valid_consultative' &&
+      record.referendumValidity !== 'quorum_not_met') ||
     !member(ELECTION_ROUNDS, record.round) ||
     !member(ELECTION_OCCURRENCE_KINDS, record.kind) ||
     !member(ELECTION_STATUSES, record.status)
@@ -115,10 +119,17 @@ const toOccurrence = (record: ElectionOccurrenceRecord): Result<ElectionOccurren
     occurrenceKey: record.occurrenceKey,
     eventKey: record.eventKey,
     ballotDate: record.ballotDate,
+    ...(record.ballotEndDate == null ? {} : { ballotEndDate: record.ballotEndDate }),
+    ...(record.referendumValidity == null ? {} : { referendumValidity: record.referendumValidity }),
     round: record.round,
     kind: record.kind,
     status: record.status,
-    offices: record.offices.map(({ office, contests }) => ({ office, contests })),
+    offices: record.offices.map(({ office, contests, hasNationalTotals, firstCountyTotal }) => ({
+      office,
+      contests,
+      ...(hasNationalTotals === undefined ? {} : { hasNationalTotals }),
+      ...(firstCountyTotal === undefined ? {} : { firstCountyTotal }),
+    })),
   });
 };
 
@@ -233,7 +244,7 @@ export const getElectionResult = async (
   if (record.value === null) return ok(null);
   const found = record.value;
   if (found.place.placeKey !== request.scopeKey) return err(unexpected('result scope'));
-  const figures = toScopeFigures(found, found.contest !== null);
+  const figures = toScopeFigures(found, found.contest !== null, found.occurrenceKey);
   if (figures.isErr()) return err(figures.error);
   const coverage = toCoverage(found.coverage);
   if (coverage.isErr()) return err(coverage.error);
@@ -265,6 +276,10 @@ export const listElectionResultScopes = async (
     (member(ELECTION_PLACE_TYPES, request.scopeType)
       ? null
       : invalidInput('Invalid scopeType.', 'scopeType')) ??
+    (request.placeSearch !== undefined &&
+    (request.placeSearch.trim().length === 0 || request.placeSearch.length > 100)
+      ? invalidInput('Place search must contain 1 to 100 characters.', 'placeSearch')
+      : null) ??
     checkPage(request.page, request.pageSize);
   if (bad !== null) return err(bad);
   const records = await deps.repo.listResultScopes(request);
@@ -274,7 +289,7 @@ export const listElectionResultScopes = async (
   return toPage(records.value, request, (record) => {
     const parts = parsePlaceKey(record.place.placeKey);
     if (parts?.placeType !== request.scopeType) return err(unexpected('result scope'));
-    return toScopeFigures(record, request.contestKey !== null);
+    return toScopeFigures(record, request.contestKey !== null, request.occurrenceKey);
   });
 };
 

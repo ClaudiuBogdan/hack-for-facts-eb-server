@@ -6,7 +6,8 @@
  * or source pointers.
  */
 import fastifyLib, { type FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ok } from 'neverthrow';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { makeGraphQLPlugin } from '@/infra/graphql/index.js';
 import {
@@ -24,6 +25,7 @@ import { createKernelMcpServer } from '@/modules/shared/shell/mcp/server.js';
 
 import {
   COUNCIL,
+  EVENT_RECORD,
   EVENT,
   MAYOR,
   OCCURRENCE,
@@ -100,6 +102,48 @@ const RESULT = `occurrenceKey eventKey office contest { ${CONTEST} } ${FIGURES} 
 const EVENT_FIELDS = `eventKey family year publication { publicationId activatedAt } occurrences { occurrenceKey eventKey ballotDate round kind status offices { office contests } }`;
 
 describe('elections GraphQL and MCP parity', () => {
+  it('returns a consolidated referendum period and leaves old occurrence metadata empty', async () => {
+    const key = 'ro:referendum:2018';
+    const period = {
+      occurrenceKey: key + ':2018-10-06',
+      eventKey: key,
+      ballotDate: '2018-10-06',
+      ballotEndDate: '2018-10-07',
+      referendumValidity: 'quorum_not_met' as const,
+      round: 'r1',
+      kind: 'general',
+      status: 'held',
+      offices: [{ office: 'referendum:q1', contests: 1 }],
+    };
+    const read = (eventKey: string) =>
+      gql(
+        'query($k: ID!) { electionEvent(eventKey: $k) { occurrences { ballotDate ballotEndDate referendumValidity } } }',
+        { k: eventKey }
+      );
+    const spy = vi.spyOn(repo, 'eventByKey');
+    try {
+      spy.mockResolvedValueOnce(ok({ ...EVENT_RECORD, eventKey: key, occurrences: [period] }));
+      const recent = await read(key);
+      expect(recent.body.errors).toBeUndefined();
+      expect(recent.body.data?.['electionEvent']).toMatchObject({
+        occurrences: [
+          {
+            ballotDate: '2018-10-06',
+            ballotEndDate: '2018-10-07',
+            referendumValidity: 'quorum_not_met',
+          },
+        ],
+      });
+      const previous = await read(EVENT);
+      expect(previous.body.errors).toBeUndefined();
+      expect(previous.body.data?.['electionEvent']).toMatchObject({
+        occurrences: [{ ballotEndDate: null, referendumValidity: null }],
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('returns the same events and event detail on both surfaces', async () => {
     const page = await gql(`{ electionEvents { items { ${EVENT_FIELDS} } total hasMore } }`);
     expect(page.body.errors, page.raw).toBeUndefined();

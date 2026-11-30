@@ -26,12 +26,15 @@ import {
   disclosureKeyOf,
   invalidInput,
   serviceUnavailable,
+  withoutLeadingZeros,
   type ApiError,
   type SupplierDisclosurePort,
 } from '@/modules/shared/index.js';
 
 import { CA_FLOOR_DAY } from './ca-records.js';
 import { carriesPersonalCode, hasPersonCodeRun } from './free-text-rule.js';
+
+import type { SupplierClearancePort } from './supplier-naming.js';
 
 export const PROCUREMENT_KINDS = [
   'direct_acquisition',
@@ -228,6 +231,9 @@ export const parseTotalsRequest = (input: TotalsRequestInput): Result<TotalsRequ
       from,
       to,
       ...codes,
+      // One form for every lookup (D6, the names view, the build's supplier map): '0014399840'
+      // is '14399840' (PROC-DG0B review).
+      supplierCode: codes.supplierCode === null ? null : withoutLeadingZeros(codes.supplierCode),
       cpvPrefix,
       vatBases: vatBases.value,
       q,
@@ -477,6 +483,8 @@ export const composeTotals = (
     let listValue = 0n;
     let withheldCount = 0n;
     let withheldSum = 0n;
+    let jointCount = 0n;
+    let jointSum = 0n;
     for (const row of rows) {
       popCount += row.count;
       const reason = exclusionOf(row, request);
@@ -498,6 +506,12 @@ export const composeTotals = (
       if (row.withheldSupplier) {
         withheldCount += row.count;
         withheldSum += row.sumBani;
+      }
+      // Joint wins are counted in a total without a supplier filter (under one they are
+      // `association_unattributed`, excluded above): disclosed with their money (PROC-006).
+      if (row.jointWin) {
+        jointCount += row.count;
+        jointSum += row.sumBani;
       }
       if (request.currencySubtotals && row.currency !== null) {
         const prior = currencies.get(row.currency) ?? { sum: 0n, count: 0n };
@@ -549,6 +563,15 @@ export const composeTotals = (
         valueKind,
         count: withheldCount.toString(),
         valueLei: baniToLei(withheldSum),
+      });
+    }
+    if (jointCount > 0n) {
+      disclosures.push({
+        // The label set has joint_win as a flag; the disclosure carries its money too.
+        ...labelFor(labels, 'flag', 'joint_win'),
+        valueKind,
+        count: jointCount.toString(),
+        valueLei: baniToLei(jointSum),
       });
     }
     if (listValue > 0n) {
@@ -753,7 +776,12 @@ export const moneyTotals = async (
   port: MoneyTotalsPort,
   inputs: readonly TotalsRequestInput[],
   /** Site-wide D6; absent or not enforced means the build's supplier map alone decides. */
-  disclosure?: SupplierDisclosurePort
+  disclosure?: SupplierDisclosurePort,
+  /**
+   * PROC-DG0B: the names view's clearance. A supplier filter is read only for a code it clears;
+   * absent, every supplier filter is withheld (fail closed).
+   */
+  clearance?: SupplierClearancePort
 ): Promise<Result<readonly TotalsAnswer[], ApiError>> => {
   if (inputs.length === 0) return err(invalidInput('requests must not be empty', 'requests'));
   if (inputs.length > MAX_TOTALS_REQUESTS) {
@@ -796,6 +824,25 @@ export const moneyTotals = async (
     disclosureKey = disclosureKeyOf(codes.value);
   }
 
+  // PROC-DG0B: the batch's supplier codes D6 lists, cleared by the names view in one read (after
+  // D6, so a publish between the two is caught by the fresh D6 check below).
+  const filtered = [
+    ...new Set(
+      requests.flatMap((r) =>
+        r.filters.supplierCode !== null &&
+        (publicCodes === null || publicCodes.has(r.filters.supplierCode))
+          ? [r.filters.supplierCode]
+          : []
+      )
+    ),
+  ];
+  let cleared: ReadonlySet<string> = new Set();
+  if (filtered.length > 0 && clearance !== undefined) {
+    const read = await clearance.clearedSupplierCodes(filtered);
+    if (read.isErr()) return err(read.error);
+    cleared = read.value;
+  }
+
   // One read per distinct non-status filter set, for the union of its value kinds.
   const groups = new Map<string, { filters: TotalsFilters; kinds: Set<ValueKind> }>();
   for (const request of requests) {
@@ -809,7 +856,11 @@ export const moneyTotals = async (
       const filters = aggregateFiltersOf(group.filters);
       let ref: string | null = null;
       if (filters.supplierCode !== null) {
-        if (publicCodes !== null && !publicCodes.has(filters.supplierCode)) {
+        // Not public (D6), or not cleared by the names view (PROC-DG0B): withheld, never read.
+        if (
+          (publicCodes !== null && !publicCodes.has(filters.supplierCode)) ||
+          !cleared.has(filters.supplierCode)
+        ) {
           return [key, ok({ rows: [], withheld: true, supplierRead: false })] as const;
         }
         const found = await port.supplierRef(factBuild, filters.supplierCode);
@@ -822,16 +873,39 @@ export const moneyTotals = async (
       const rows = await port.aggregate(factBuild, filters, ref, [...group.kinds], caFloor);
       return [
         key,
-        rows.map((value) => ({ rows: value, withheld: false, supplierRead: ref !== null })),
+        rows.map((value) => ({
+          rows: value,
+          withheld: false,
+          supplierRead: ref !== null,
+          code: filters.supplierCode,
+        })),
       ] as const;
     })
   );
   const byKey = new Map<string, { rows: readonly FactAggregate[]; withheld: boolean }>();
   let readASupplier = false;
+  const readCodes = new Set<string>();
   for (const [key, read] of reads) {
     if (read.isErr()) return err(read.error);
     byKey.set(key, read.value);
-    if (read.value.supplierRead) readASupplier = true;
+    if (read.value.supplierRead) {
+      readASupplier = true;
+      if ('code' in read.value && read.value.code !== null) readCodes.add(read.value.code);
+    }
+  }
+  // PROC-DG0B: a supplier read under the names view's clearance is served only if the view
+  // still clears it (a view-only change, such as a revoked grant, during the read: repeat).
+  if (readASupplier) {
+    // Only the codes whose facts were read: a cleared code the build gives no ref read nothing.
+    const read = [...readCodes];
+    const again = clearance === undefined ? undefined : await clearance.clearedSupplierCodes(read);
+    if (again === undefined || again.isErr() || !read.every((code) => again.value.has(code))) {
+      return err(
+        serviceUnavailable(
+          'the supplier names view changed during this request; repeat the request'
+        )
+      );
+    }
   }
   // A publish during the request that withheld a filtered supplier: repeat, as
   // the analysis API does, so every answer is decided under its key.

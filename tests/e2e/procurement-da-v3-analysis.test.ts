@@ -67,6 +67,15 @@ let container: StartedPostgreSqlContainer | undefined;
 let db: Kysely<ProdDatabase> | undefined;
 let dockerAvailable = false;
 
+/**
+ * Analysis deps over one DA v3 source, as production wires them: its names view clearance is the
+ * one the final check of a supplier answer reads (PROC-82X4 review).
+ */
+const daDeps = (source: ReturnType<typeof makeDaV3AnalysisSource>) => ({
+  analysisRepo: makeDaRoutingAnalysisRepo(makeUnconfiguredAnalysisRepo(), source),
+  supplierClearance: { clearedSupplierCodes: source.clearedSupplierCodes },
+});
+
 const it = (name: string, test: () => unknown): void => {
   vitestIt(name, async ({ skip }) => {
     if (!dockerAvailable) skip();
@@ -208,6 +217,7 @@ const APPROVED_TABLES = [
   'supplier_disclosure',
   'da_parties_public',
   'party_public_names',
+  'supplier_names_public',
 ];
 
 const columnsOf = async (trx: Kysely<ProdDatabase>): Promise<Map<string, Set<string>>> => {
@@ -280,6 +290,14 @@ const publishPrivacy = async (trx: Kysely<ProdDatabase>): Promise<void> => {
   await sql`insert into procurement_v3.party_public_names values
     (${COMPANY.fiscalCode}, ${COMPANY_REGISTRY_NAME}, true, true),
     (${SOLE_TRADER.fiscalCode}, ${`${SECRET} REGISTRY PFA`}, false, false)`.execute(trx);
+  // The names view (naming step 2, granted on prod). PROC-DG0B: a supplier code scopes a read, keys
+  // a ranking or names a row only with a view row that shows it; the company has one.
+  await sql`create table procurement_v3.supplier_names_public (
+    fiscal_code_clean text primary key, naming text, display_name text, code_shown boolean)`.execute(
+    trx
+  );
+  await sql`insert into procurement_v3.supplier_names_public values
+    (${COMPANY.fiscalCode}, 'named', ${COMPANY_REGISTRY_NAME}, true)`.execute(trx);
   await sql`update procurement_v3.da_release set data_as_of = ${AS_OF_2}`.execute(trx);
 };
 
@@ -303,10 +321,7 @@ beforeAll(async () => {
   });
   await load(db);
   deps = {
-    analysisRepo: makeDaRoutingAnalysisRepo(
-      makeUnconfiguredAnalysisRepo(),
-      makeDaV3AnalysisSource(db)
-    ),
+    ...daDeps(makeDaV3AnalysisSource(db)),
   };
 });
 
@@ -533,6 +548,9 @@ describe('rollups answer exactly as the live rows', () => {
     );
     await sql`insert into procurement_v3.supplier_privacy (fiscal_code_clean, public, supplier_kind)
       values ('2000002', true, 'company')`.execute(trx);
+    // Named by the view (code only), so its supplier scopes read rows (PROC-DG0B).
+    await sql`insert into procurement_v3.supplier_names_public values
+      ('2000002', 'withheld', null, true)`.execute(trx);
     await sql`insert into core.public_entities values ('1000001', '777')`.execute(trx);
     await sql`insert into companies_v2.registrations values ('1000002', '777')`.execute(trx);
     await sql`insert into core.territories (territorial_siruta_code, county_code, region)
@@ -701,10 +719,7 @@ describe('rollups answer exactly as the live rows', () => {
     await sql`update procurement_v3.da_release set data_as_of = ${AS_OF_2}`.execute(db);
     await seed(db);
     const live = await battery({
-      analysisRepo: makeDaRoutingAnalysisRepo(
-        makeUnconfiguredAnalysisRepo(),
-        makeDaV3AnalysisSource(db)
-      ),
+      ...daDeps(makeDaV3AnalysisSource(db)),
     });
     await buildRollups(db);
     // The rollup answers are read as the API's login under the approved grants (SEC-GRANTS-PROC-2211):
@@ -730,10 +745,7 @@ describe('rollups answer exactly as the live rows', () => {
     });
     try {
       const rolled = await battery({
-        analysisRepo: makeDaRoutingAnalysisRepo(
-          makeUnconfiguredAnalysisRepo(),
-          makeDaV3AnalysisSource(logged)
-        ),
+        ...daDeps(makeDaV3AnalysisSource(logged)),
       });
       expect(rolled.length).toBe(live.length);
       // Parity of answers, not of failures: every live answer is a real one.
@@ -793,10 +805,7 @@ describe('rollups answer exactly as the live rows', () => {
       const quarterly = async (window: Record<string, unknown> = {}) =>
         analysisSeries(
           {
-            analysisRepo: makeDaRoutingAnalysisRepo(
-              makeUnconfiguredAnalysisRepo(),
-              makeDaV3AnalysisSource(logged)
-            ),
+            ...daDeps(makeDaV3AnalysisSource(logged)),
           },
           { scope: { ...DA, ...window }, measure: 'distinctSuppliers', bucket: 'quarter' }
         );
@@ -839,10 +848,7 @@ describe('rollups answer exactly as the live rows', () => {
         db
       );
       const moved = await battery({
-        analysisRepo: makeDaRoutingAnalysisRepo(
-          makeUnconfiguredAnalysisRepo(),
-          makeDaV3AnalysisSource(logged)
-        ),
+        ...daDeps(makeDaV3AnalysisSource(logged)),
       });
       for (let index = 0; index < live.length; index += 1)
         expect({ index, answer: moved[index] }).toEqual({ index, answer: live[index] });
@@ -897,10 +903,7 @@ describe('rollups answer exactly as the live rows', () => {
           )
           .execute(db);
       const zeroed = await battery({
-        analysisRepo: makeDaRoutingAnalysisRepo(
-          makeUnconfiguredAnalysisRepo(),
-          makeDaV3AnalysisSource(logged)
-        ),
+        ...daDeps(makeDaV3AnalysisSource(logged)),
       });
       for (let index = 0; index < live.length; index += 1)
         expect({ index, answer: zeroed[index] }).toEqual({ index, answer: live[index] });
@@ -909,10 +912,7 @@ describe('rollups answer exactly as the live rows', () => {
       const withheldBucket = async () => {
         const answer = await analysisBreakdown(
           {
-            analysisRepo: makeDaRoutingAnalysisRepo(
-              makeUnconfiguredAnalysisRepo(),
-              makeDaV3AnalysisSource(logged)
-            ),
+            ...daDeps(makeDaV3AnalysisSource(logged)),
           },
           { scope: { ...DA, year: 2025 }, dimension: 'supplier', topN: 10 }
         );
@@ -945,10 +945,7 @@ describe('rollups answer exactly as the live rows', () => {
         statements.length = 0;
         failedStatements.length = 0;
         const closed = await battery({
-          analysisRepo: makeDaRoutingAnalysisRepo(
-            makeUnconfiguredAnalysisRepo(),
-            makeDaV3AnalysisSource(logged)
-          ),
+          ...daDeps(makeDaV3AnalysisSource(logged)),
           supplierDisclosure: makeSupplierDisclosureRepo(logged, true),
         });
         // The same refusals, by position, type and message; no statement failed (a caught error
@@ -1166,7 +1163,7 @@ describe('rollups answer exactly as the live rows', () => {
     const scope = { ...DA, supplierCui: COMPANY.fiscalCode ?? '', from: '2023-01' };
     const ask = async (source: ReturnType<typeof makeDaV3AnalysisSource>) => {
       const d = {
-        analysisRepo: makeDaRoutingAnalysisRepo(makeUnconfiguredAnalysisRepo(), source),
+        ...daDeps(source),
       };
       return [
         await analysisStats(d, { scope }),
@@ -1303,7 +1300,7 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
     const ask = (namesOf: DaV3Names = source.namesOf) =>
       analysisBreakdown(
         {
-          analysisRepo: makeDaRoutingAnalysisRepo(makeUnconfiguredAnalysisRepo(), source),
+          ...daDeps(source),
           daSupplierNames: { namesOf },
         },
         { scope: DA, dimension: 'supplier', topN: 10 }
@@ -1319,8 +1316,8 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
       );
     const expected = {
       [COMPANY.fiscalCode ?? '']: ['company', COMPANY_REGISTRY_NAME],
-      // Disclosed, its name in the registry but not public.
-      '2000002': ['company', null],
+      // Disclosed, shown by its code only (its registry name is never read).
+      '2000002': ['code_only', null],
       natural_person: ['natural_person', null],
     };
     try {
@@ -1358,16 +1355,29 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
       expect(
         (await source.namesOf('1', [COMPANY.fiscalCode ?? '']))._unsafeUnwrapErr()
       ).toMatchObject({ type: 'ServiceUnavailable' });
-      // Without the name gate a named answer is refused, never served from another name source.
-      await sql`revoke select on procurement_v3.party_public_names from procurement_api_read`.execute(
+      // Without the names view a ranking is refused, never named from another source (PROC-DG0B:
+      // the registry stays readable and names the company).
+      await sql`revoke select on procurement_v3.supplier_names_public from procurement_api_read`.execute(
         db
       );
       try {
         expect((await ask())._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
       } finally {
-        await sql`grant select on procurement_v3.party_public_names to procurement_api_read`.execute(
+        await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
           db
         );
+      }
+      // A ranked code with no view row (not named yet) refuses the ranking, naming no code.
+      await sql`delete from procurement_v3.supplier_names_public where fiscal_code_clean = '2000002'`.execute(
+        db
+      );
+      try {
+        const refused = await ask();
+        expect(refused._unsafeUnwrapErr().type).toBe('Database');
+        expect(JSON.stringify(refused)).not.toContain('2000002');
+      } finally {
+        await sql`insert into procurement_v3.supplier_names_public values
+          ('2000002', 'withheld', null, true)`.execute(db);
       }
     } finally {
       await sql`delete from procurement_v3.party_public_names where fiscal_code_clean = '2000002'`.execute(
@@ -1481,10 +1491,7 @@ describe('naming step 2b: the D6 column and the cache', () => {
     });
     // One source for the whole test: its cache is what is under test.
     const apiDeps: AnalysisDeps = {
-      analysisRepo: makeDaRoutingAnalysisRepo(
-        makeUnconfiguredAnalysisRepo(),
-        makeDaV3AnalysisSource(logged)
-      ),
+      ...daDeps(makeDaV3AnalysisSource(logged)),
     };
     const suppliers = async () =>
       (await analysisConcentration(apiDeps, { scope: DA, basis: 'value' }))._unsafeUnwrap()[0]
@@ -1568,10 +1575,7 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
     // A new source per read set: the cache is keyed by build and column state, which the view
     // switch leaves unchanged, so every comparison below runs its SQL cold.
     const fresh = (): AnalysisDeps => ({
-      analysisRepo: makeDaRoutingAnalysisRepo(
-        makeUnconfiguredAnalysisRepo(),
-        makeDaV3AnalysisSource(logged)
-      ),
+      ...daDeps(makeDaV3AnalysisSource(logged)),
     });
     const SORTS = ['value_desc', 'date_desc'] as const;
     const RECORD_SCOPES = [
@@ -1601,11 +1605,16 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
     };
     // Rollups (seeded above) and live rows: a value bound forces the live supplier key.
     const LIVE = { ...DA, valueMin: 0 } as const;
+    // The supplier breakdown as answered: without the names view's grant it is refused (PROC-DG0B:
+    // no code is shown that the view cannot clear; the final check reads the clearance again).
+    const settled = <T, E>(result: {
+      isOk(): boolean;
+      _unsafeUnwrap(): T;
+      _unsafeUnwrapErr(): E;
+    }) => (result.isOk() ? { ok: result._unsafeUnwrap() } : { err: result._unsafeUnwrapErr() });
     const aggregatesOf = async (deps: AnalysisDeps, scope: typeof DA | typeof LIVE) => ({
       stats: (await analysisStats(deps, { scope }))._unsafeUnwrap().blocks[0]?.recordCount,
-      buckets: (
-        await analysisBreakdown(deps, { scope, dimension: 'supplier', topN: 50 })
-      )._unsafeUnwrap(),
+      buckets: settled(await analysisBreakdown(deps, { scope, dimension: 'supplier', topN: 50 })),
       concentration: (await analysisConcentration(deps, { scope, basis: 'value' }))._unsafeUnwrap(),
       distinctByYear: (
         await analysisSeries(deps, { scope, measure: 'distinctSuppliers', bucket: 'year' })
@@ -1677,16 +1686,20 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
     const company = COMPANY.fiscalCode ?? '';
     try {
       try {
-        // Before the naming grant: what the revoke below must return to.
-        const withoutNames = { pages: await pages(), aggregates: await aggregates() };
-        await sql`create table procurement_v3.supplier_names_public (
-          fiscal_code_clean text primary key, naming text, display_name text, code_shown boolean)`.execute(
+        // Without the naming grant: what the revoke below must return to.
+        await sql`revoke select on procurement_v3.supplier_names_public from procurement_api_read`.execute(
           owner
         );
+        const withoutNames = { pages: await pages(), aggregates: await aggregates() };
+        for (const side of [withoutNames.aggregates.rollup, withoutNames.aggregates.live])
+          expect(side.buckets).toMatchObject({ err: { type: 'ServiceUnavailable' } });
+        // The company's row is the fixture's; step 2b's suppliers get theirs here.
         await sql`insert into procurement_v3.supplier_names_public values
           (${company}, 'named', ${COMPANY_REGISTRY_NAME}, true),
           (${soleTrader}, 'masked', ${MASKED}, true),
-          (${unverified}, 'withheld', null, true)`.execute(owner);
+          (${unverified}, 'withheld', null, true)
+          on conflict (fiscal_code_clean) do update set naming = excluded.naming,
+            display_name = excluded.display_name, code_shown = excluded.code_shown`.execute(owner);
         await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
           owner
         );
@@ -1702,6 +1715,8 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
         expect(Number(before.company.liveCount)).toBeGreaterThan(0);
         expect(before.soleTrader.count).toBe('0');
         expect(before.unverified.count).toBe('0');
+        for (const side of [before.aggregates.rollup, before.aggregates.live])
+          expect(side.buckets).toHaveProperty('ok');
 
         // 120020: the column only. Records, aggregates and scopes are exactly as before.
         await view('gate').execute(owner);
@@ -1834,7 +1849,11 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
         await sql`grant select on procurement_v3.da_parties_public to procurement_api_read`.execute(
           owner
         );
-        await sql`drop table if exists procurement_v3.supplier_names_public`.execute(owner);
+        await sql`delete from procurement_v3.supplier_names_public
+          where fiscal_code_clean in (${soleTrader}, ${unverified})`.execute(owner);
+        await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
+          owner
+        );
       }
     } finally {
       await logged.destroy();

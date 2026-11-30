@@ -157,7 +157,10 @@ describe('elections REST reads', () => {
     expect(result.body.data).toMatchObject({
       contest: { contestKey: COUNCIL },
       place: { placeKey: 'county:AB', placeType: 'county' },
-      participation: { percent: '50.00' },
+      participation: null,
+      turnout: expect.arrayContaining([
+        expect.objectContaining({ measure: 'registered', issues: ['PROTOCOL_LIST_TOTAL'] }),
+      ]),
     });
     expect(
       (

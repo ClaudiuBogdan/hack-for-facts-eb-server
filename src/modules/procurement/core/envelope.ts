@@ -43,6 +43,11 @@ export interface AnswerEnvelope {
    * answer carrying it must not be cached.
    */
   readonly disclosureKey?: string | null;
+  /**
+   * Contract blocks read from the money build: the first award day the figures count (YYYY-MM-DD,
+   * the release's published floor). Null on other grains, so a client never parses the build id.
+   */
+  readonly caAwardDayFrom?: string | null;
 }
 
 export interface EnvelopeReads {

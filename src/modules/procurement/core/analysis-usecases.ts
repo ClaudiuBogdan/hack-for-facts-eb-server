@@ -38,6 +38,7 @@ import {
   busyRetryLater,
   retryAfterSecondsOf,
   serviceUnavailable,
+  withoutLeadingZeros,
   type ApiError,
   type SupplierDisclosurePort,
 } from '@/modules/shared/index.js';
@@ -52,6 +53,13 @@ import {
   supplierScoped,
   type AnalysisScope,
 } from './analysis-scope.js';
+import {
+  CA_JOINT_SUPPLIER_KEY,
+  CA_MONEY_JOINT_NOTE,
+  CA_MONEY_SUPPLIER_BUCKETS_NOTE,
+  CA_WITHHELD_SUPPLIER_KEY,
+} from './ca-money-analysis.js';
+import { CA_MONEY_DIMENSIONS } from './ca-money-scope.js';
 import { routeAnalysis, type AnalysisRoute } from './combinations.js';
 import {
   DA_NATURAL_PERSON_BUCKET,
@@ -91,8 +99,10 @@ import {
 } from './ports.js';
 import { sourceNotes } from './source-capture.js';
 import {
+  clearsSupplierCode,
   servedSupplierName,
   type ServedSupplierKind,
+  type SupplierClearancePort,
   type SupplierNaming,
 } from './supplier-naming.js';
 
@@ -115,6 +125,11 @@ export interface AnalysisDeps {
    * (`displayName` null); never any other name source.
    */
   readonly daSupplierNames?: DaSupplierNamesPort;
+  /**
+   * PROC-DG0B: the names view's clearance. With D6 enforced, a supplier code is echoed only when
+   * this clears it; absent, no code is echoed (fail closed).
+   */
+  readonly supplierClearance?: SupplierClearancePort;
 }
 
 /**
@@ -127,7 +142,8 @@ const servedKeys = (gen: ActiveGeneration): readonly (string | undefined)[] => [
 ];
 
 /**
- * The echoed scope: a supplier code D6 withholds is never repeated in a response.
+ * The echoed scope: a supplier code D6 withholds, or the names view does not clear (PROC-DG0B),
+ * is never repeated in a response.
  * The echo is shared by every block of the answer, so the code is echoed only when
  * the set that lists it public comes from the very publication EVERY block can be
  * keyed by (`servedKeys`): an echo decided under another state (a publish, or
@@ -145,9 +161,54 @@ const echoScope = async (
   if (codes.isErr() || !codes.value.has(scope.supplierCui))
     return canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
   const key = disclosureKeyOf(codes.value);
-  return servedKeys(gen).every((served) => served === key)
+  if (!servedKeys(gen).every((served) => served === key))
+    return canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
+  // PROC-DG0B: and only a code the names view clears. Read after D6: a publish between the two
+  // moves every block's key, and the blocks re-check D6 after their reads.
+  const cleared =
+    deps.supplierClearance === undefined
+      ? undefined
+      : await deps.supplierClearance.clearedSupplierCodes([scope.supplierCui]);
+  return cleared !== undefined && cleared.isOk() && cleared.value.has(scope.supplierCui)
     ? canonicalScopeEcho(scope)
     : canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
+};
+
+/**
+ * PROC-DG0B: an answer that echoes a supplier code is served only if the names view still clears
+ * it once the answer is built. The echo is decided before the reads and each read decides its own
+ * clearance, so a view-only change between them (a revoked grant) would echo a code the reads
+ * withheld; it is refused as retryable instead. A publish between them is caught by the reads.
+ */
+const echoConfirmed = async <T>(
+  deps: AnalysisDeps,
+  scopes: readonly AnalysisScope[],
+  answer: Result<T, ApiError>
+): Promise<Result<T, ApiError>> => {
+  if (answer.isErr() || deps.supplierDisclosure?.enforced !== true) return answer;
+  const served = JSON.stringify(answer.value);
+  const echoed = [
+    ...new Set(
+      scopes.flatMap((scope) =>
+        scope.supplierCui !== undefined && served.includes(canonicalScopeEcho(scope))
+          ? [scope.supplierCui]
+          : []
+      )
+    ),
+  ];
+  if (echoed.length === 0) return answer;
+  const cleared =
+    deps.supplierClearance === undefined
+      ? undefined
+      : await deps.supplierClearance.clearedSupplierCodes(echoed);
+  if (cleared !== undefined && cleared.isOk() && echoed.every((code) => cleared.value.has(code)))
+    return answer;
+  return err(
+    serviceUnavailable(
+      'the supplier names view changed during this request; repeat the request',
+      'republished'
+    )
+  );
 };
 
 // ── result shapes ──────────────────────────────────────────────────────────────
@@ -221,7 +282,7 @@ export interface AnalysisBreakdownBucket {
    * DA supplier buckets under D6: `company` for a named supplier, `natural_person`
    * for the one withheld bucket. Absent elsewhere (and while D6 is off on legacy).
    */
-  readonly displayKind?: ServedSupplierKind | 'natural_person';
+  readonly displayKind?: ServedSupplierKind | 'natural_person' | 'withheld' | 'joint';
   /**
    * With `displayKind` (PROC-B51G): a company bucket's public registry name, only when its
    * supplier name is public; null for natural_person and for a company whose name is not public.
@@ -330,6 +391,46 @@ const MODIFICATION_COUNTS_NOTE =
 const LEGACY_CONTRACT_POPULATION_NOTE =
   'temporary framework-role compatibility mode: contract analytics include standalone awards, framework ceilings and call-offs from the legacy build-8 population; these are legacy totals, not purchases-only spending, until the framework-role data build is published';
 
+/** The money-build contract grain could not be read (PROC-KB0Z). */
+const CA_MONEY_UNAVAILABLE = 'contract awards are unavailable: the money build could not be read';
+/** A shape the money-build contract grain does not answer yet (PROC-KB0Z slice a). */
+const CA_MONEY_SHAPE_UNSERVED =
+  'this answer is not yet served for contract awards from the money build (stats, series, records and breakdowns by authority, supplier, CPV level, procedure type and buyer county are)';
+/** Every money-build contract records page (PROC-KB0Z). */
+const CA_MONEY_RECORDS_NOTE =
+  'contract records are the money build’s records of this scope, one per contract, in its order: date, valueRon (the lei the figures count, null where they count none), status, kind and CPV are the build’s, so the pages sum to the figures; title, buyer and supplier come from the published contract-award records (a joint award names no supplier)';
+/** A money-build contract records page with a row the published records no longer hold. */
+const caMoneyDetailsMissingNote = (missing: number): string =>
+  `${String(missing)} record(s) on this page have no published contract-award details now (detailsAvailable false: not in the current release or before its published floor, or the contract-award records are not served): they are listed with the money build’s figures, without title, buyer or supplier`;
+/** A supplier scope the money build reads nothing for (PROC-KB0Z): abstains, never zeros. */
+const CA_MONEY_SUPPLIER_WITHHELD =
+  'contract awards of this supplier are not in the money build’s public suppliers (withheld under D6, or not given a public id in this build): its figures are withheld, not zero';
+
+/**
+ * A supplier scope the money-build contract grain reads nothing for abstains (as totals answer
+ * withheld_d6), so no page reads "0 contract awards" for a firm whose list is populated.
+ */
+const caSupplierGate = async (
+  deps: AnalysisDeps,
+  route: AnalysisRoute,
+  scope: AnalysisScope,
+  gen: ActiveGeneration
+): Promise<Result<readonly GateDecision[], ApiError>> => {
+  if (
+    route.grain !== 'contract' ||
+    gen.capabilities.contractMoneyV3 !== true ||
+    gen.capabilities.contractMoneyV3Unavailable === true ||
+    scope.supplierCui === undefined ||
+    deps.analysisRepo.supplierScopeWithheld === undefined
+  )
+    return ok([]);
+  const withheld = await deps.analysisRepo.supplierScopeWithheld(route, scope, gen);
+  if (withheld.isErr()) return err(withheld.error);
+  return ok(
+    withheld.value ? [{ allow: false, degraded: false, caveats: [CA_MONEY_SUPPLIER_WITHHELD] }] : []
+  );
+};
+
 const grainNotes = (
   grain: AnalysisGrain,
   capabilities: GenerationCapabilities
@@ -417,6 +518,11 @@ const scopeNotes = (
   ...grainNotes(grain, gen.capabilities),
   ...sourceNotes(grain, gen.sourceCapture),
   ...(gen.notes ?? []),
+  ...(grain === 'contract' &&
+  gen.capabilities.contractMoneyV3 === true &&
+  scope.supplierCui !== undefined
+    ? [CA_MONEY_JOINT_NOTE]
+    : []),
 ];
 
 /** The stats read projected onto the envelope's fields. */
@@ -535,15 +641,24 @@ const envelopeOn = (
   ...[policy, ...rest]: Parameters<typeof buildEnvelope>
 ): AnswerEnvelope => {
   const v3 = policy.grain === 'direct_acquisition' && gen.capabilities.directAcquisitionV3 === true;
+  const caMoney = policy.grain === 'contract' && gen.capabilities.contractMoneyV3 === true;
   const envelope = buildEnvelope(
-    v3 ? { ...policy, dateBasis: 'finalization_day (direct acquisitions release 1)' } : policy,
+    v3
+      ? { ...policy, dateBasis: 'finalization_day (direct acquisitions release 1)' }
+      : caMoney
+        ? { ...policy, dateBasis: 'award_day (contract conclusion, money build)' }
+        : policy,
     ...rest
   );
-  const disclosureKey = policy.grain === 'direct_acquisition' ? (gen.disclosureKey ?? 'off') : null;
+  // D6 decides which supplier scopes the money-build contract grain reads, as on the DA grain.
+  const disclosureKey =
+    policy.grain === 'direct_acquisition' || caMoney ? (gen.disclosureKey ?? 'off') : null;
   // The amount fields keep their names; the structured basis says what they sum.
+  // The floor the money-build contract figures count from (null on every other grain).
+  const caAwardDayFrom = caMoney ? (gen.caAwardDayFrom ?? null) : null;
   return v3 && envelope.valueBasis === 'awarded'
-    ? { ...envelope, valueBasis: 'counted', disclosureKey }
-    : { ...envelope, disclosureKey };
+    ? { ...envelope, valueBasis: 'counted', disclosureKey, caAwardDayFrom }
+    : { ...envelope, disclosureKey, caAwardDayFrom };
 };
 
 /** AND-compose gate decisions: any abstain blocks; degradations and caveats merge. */
@@ -571,9 +686,34 @@ const shapeGate = (
   cov: readonly BasisCoverageRow[] | undefined,
   grain: AnalysisGrain,
   scope: AnalysisScope,
-  options: { readonly isSeries?: boolean; readonly dimension?: BreakdownDimension }
+  options: {
+    readonly isSeries?: boolean;
+    readonly dimension?: BreakdownDimension;
+    /** The shapes that do not read stats or a plain series (the money contract grain abstains). */
+    readonly shape?: 'concentration' | 'records' | 'distinct';
+  }
 ): GateDecision => {
   const decisions: GateDecision[] = [];
+  if (grain === 'contract' && gen.capabilities.contractMoneyV3 === true) {
+    if (gen.capabilities.contractMoneyV3Unavailable === true) {
+      decisions.push({
+        allow: false,
+        degraded: false,
+        caveats: [CA_MONEY_UNAVAILABLE],
+        reason: 'MISSING_QUALITY_VERDICT',
+      });
+    } else if (
+      (options.dimension !== undefined && !CA_MONEY_DIMENSIONS.has(options.dimension)) ||
+      (options.shape !== undefined && options.shape !== 'records')
+    ) {
+      decisions.push({
+        allow: false,
+        degraded: false,
+        caveats: [CA_MONEY_SHAPE_UNSERVED],
+        reason: 'GENERATION_LACKS_CAPABILITY',
+      });
+    }
+  }
   if (grain !== 'direct_acquisition' && gen.capabilities.analysisBaseUnavailable === true) {
     decisions.push({
       allow: false,
@@ -781,7 +921,10 @@ const statsBlockFor = async (
   ];
   const spendGates = spend !== null ? [spend] : [];
   const moneyAllowed = spend?.allow ?? false;
-  const blockGate = shapeGate(gen, cov, grain, scope, {});
+  const shapeR = shapeGate(gen, cov, grain, scope, {});
+  const withheldR = shapeR.allow ? await caSupplierGate(deps, route, scope, gen) : ok([]);
+  if (withheldR.isErr()) return err(withheldR.error);
+  const blockGate = composeGates([shapeR, ...withheldR.value]);
 
   // An abstaining time/geo class blocks the whole block for this grain — no read
   // happens and nothing is fabricated (envelope reads are null, not zero).
@@ -855,9 +998,13 @@ const statsBlockFor = async (
   // Only supplier-money reads have a withheld population (repo profile
   // election mirrors supplierScoped) — a buyer read under value bounds is
   // NOT affected and gets no consortium caveat.
+  // The money build flags joint wins itself and totals quote their money per firm
+  // (association_unattributed), so that source's amount is served as read (CA_MONEY_JOINT_NOTE).
   const withheldD =
     moneyAllowed && grain === 'contract' && supplierScoped(scope)
-      ? withheldDisclosure(scope, read.valueWithheldAssociationSum, read.valueAwardedSum)
+      ? gen.capabilities.contractMoneyV3 === true
+        ? { ron: read.valueWithheldAssociationSum, caveats: [] as readonly string[] }
+        : withheldDisclosure(scope, read.valueWithheldAssociationSum, read.valueAwardedSum)
       : { ron: null, caveats: [] as readonly string[] };
   const withheld = withheldD.ron !== null ? d(withheldD.ron).toFixed(MONEY_DP) : null;
 
@@ -916,7 +1063,7 @@ const statsWithGen = async (
 };
 
 /** `procurementStats` — labeled per-grain blocks; no cross-grain sum exists. */
-export const analysisStats = async (
+const analysisStatsRead = async (
   deps: AnalysisDeps,
   input: { readonly scope: AnalysisScope; readonly build?: string }
 ): Promise<Result<AnalysisStatsResult, ApiError>> => {
@@ -936,7 +1083,7 @@ const bucketLabel = (month: string, bucket: SeriesBucket): string => {
   return `${year}-Q${String(q)}`;
 };
 
-export const analysisSeries = async (
+const analysisSeriesRead = async (
   deps: AnalysisDeps,
   input: {
     readonly scope: AnalysisScope;
@@ -1025,8 +1172,17 @@ export const analysisSeries = async (
       continue;
     }
 
+    const seriesShape = shapeGate(gen, cov, grain, scope, {
+      isSeries: true,
+      ...(policy.law === 'distinct' && { shape: 'distinct' as const }),
+    });
+    const withheldSeries = seriesShape.allow
+      ? await caSupplierGate(deps, route, scope, gen)
+      : ok<readonly GateDecision[], ApiError>([]);
+    if (withheldSeries.isErr()) return err(withheldSeries.error);
     const gated = composeGates([
-      shapeGate(gen, cov, grain, scope, { isSeries: true }),
+      seriesShape,
+      ...withheldSeries.value,
       ...(policy.gateClass === 'spend' ? [spend] : []),
     ]);
     if (!gated.allow) {
@@ -1168,7 +1324,10 @@ const breakdownBlockFor = async (
   // The ranking money is the grain's ANCHOR basis (ceiling on frameworks);
   // the counts-only modification grain has NO money gate (spend = null).
   const spend = anchorMoneyGate(gen, cov, grain);
-  const blockGate = shapeGate(gen, cov, grain, scope, { dimension });
+  const shapeR = shapeGate(gen, cov, grain, scope, { dimension });
+  const withheldR = shapeR.allow ? await caSupplierGate(deps, route, scope, gen) : ok([]);
+  if (withheldR.isErr()) return err(withheldR.error);
+  const blockGate = composeGates([shapeR, ...withheldR.value]);
   const spendGates = spend !== null ? [spend] : [];
   const moneyAllowed = spend?.allow ?? false;
 
@@ -1215,6 +1374,28 @@ const breakdownBlockFor = async (
     requestedRankedBy
   );
   if (readR.isErr()) return err(readR.error);
+  if (readR.value.abstainCaveat !== undefined) {
+    return ok({
+      grain,
+      dimension,
+      rankedBy: requestedRankedBy,
+      buckets: [],
+      valueWithheldAssociationSum: null,
+      meta: envelopeOn(
+        gen,
+        rankPolicy(requestedRankedBy),
+        composeGates([
+          { allow: false, degraded: false, caveats: [readR.value.abstainCaveat] },
+          ...spendGates,
+        ]),
+        gen.buildId,
+        null,
+        canonicalScope,
+        moneyAllowed,
+        scopeNotes(grain, scope, gen)
+      ),
+    });
+  }
   const { buckets, totals } = readR.value;
   // The repo may downgrade a value ranking to counts when the scope holds no
   // value-bearing row on THIS breakdown's money basis (an all-zero ORDER BY is
@@ -1293,6 +1474,36 @@ const breakdownBlockFor = async (
       )
     );
   }
+  // Contract supplier buckets from the money build (PROC-KB0Z slice b): the source folded every
+  // code today's D6 does not list, and every code the names gate may not show, into key withheld
+  // BEFORE ranking, and returns the naming it read under the publication the answer is keyed by.
+  const caSupplierBuckets =
+    route.grain === 'contract' &&
+    gen.capabilities.contractMoneyV3 === true &&
+    dimension === 'supplier';
+  const caNames: ReadonlyMap<string, SupplierNaming> = readR.value.names ?? new Map();
+  if (caSupplierBuckets) {
+    const codes = buckets.flatMap((b) =>
+      b.kind === 'top' &&
+      b.key !== null &&
+      b.key !== CA_WITHHELD_SUPPLIER_KEY &&
+      b.key !== CA_JOINT_SUPPLIER_KEY
+        ? [b.key]
+        : []
+    );
+    // Defence in depth: the source never ranks such a code; should one arrive, nothing is served.
+    if (
+      codes.some(
+        (code) => isWithheldOrganizationIdentifier(code) || !clearsSupplierCode(caNames.get(code))
+      )
+    ) {
+      return err(
+        databaseError(
+          'Contract-award supplier breakdown refused: a ranked supplier code was not cleared by the names gate.'
+        )
+      );
+    }
+  }
   const outBuckets: AnalysisBreakdownBucket[] = buckets.map((b) => {
     const basisValue = rankedBy === 'value' ? d(b.valueAwardedSum) : d(b.recordCount);
     // Null-law (review F7): a bucket with NO valued rows emits null money —
@@ -1315,6 +1526,10 @@ const breakdownBlockFor = async (
         b.kind === 'top' && {
           ...bucketNaming(b.key, names),
         }),
+      ...(caSupplierBuckets &&
+        b.kind === 'top' && {
+          ...caBucketNaming(b.key, caNames),
+        }),
     };
   });
 
@@ -1328,8 +1543,15 @@ const breakdownBlockFor = async (
   // request or supplier-keyed dimension — mirrors the repo's election).
   const supplierMoneyRead =
     grain === 'contract' && (supplierScoped(scope) || SUPPLIER_KEYED_DIMS.has(dimension));
-  const withheldD =
-    moneyAllowed && supplierMoneyRead
+  // The money build: a supplier scope's joint-win money is served as totals quote it; a supplier
+  // breakdown shows joint wins as their own bucket (key joint), so nothing else is withheld.
+  const caMoneyBlock = grain === 'contract' && gen.capabilities.contractMoneyV3 === true;
+  const withheldD = caMoneyBlock
+    ? {
+        ron: moneyAllowed && supplierScoped(scope) ? totals.valueWithheldAssociationSum : null,
+        caveats: dimension === 'supplier' ? [CA_MONEY_SUPPLIER_BUCKETS_NOTE] : [],
+      }
+    : moneyAllowed && supplierMoneyRead
       ? withheldDisclosure(scope, totals.valueWithheldAssociationSum, totals.valueAwardedSum)
       : { ron: null, caveats: [] as readonly string[] };
   return ok({
@@ -1368,7 +1590,103 @@ const bucketNaming = (
   return { displayKind: naming.kind, displayName: servedSupplierName(naming) };
 };
 
-export const analysisBreakdown = async (
+/**
+ * A contract supplier bucket's kind and name from the money build: the withheld and joint
+ * buckets carry no name; a public code takes its naming, or is a `company` with no name where
+ * no naming was read.
+ */
+const caBucketNaming = (
+  key: string | null,
+  names: ReadonlyMap<string, SupplierNaming>
+): { displayKind: ServedSupplierKind | 'withheld' | 'joint'; displayName: string | null } => {
+  if (key === CA_WITHHELD_SUPPLIER_KEY) return { displayKind: 'withheld', displayName: null };
+  if (key === CA_JOINT_SUPPLIER_KEY) return { displayKind: 'joint', displayName: null };
+  const naming = key === null ? undefined : names.get(key);
+  if (naming === undefined || naming.kind === 'hidden')
+    return { displayKind: 'company', displayName: null };
+  return { displayKind: naming.kind, displayName: servedSupplierName(naming) };
+};
+
+/**
+ * The supplier codes a breakdown block shows by code: its firm buckets, never a reserved group
+ * (withheld, joint, natural_person, ...), which is never a code's digits.
+ */
+const shownSupplierCodes = (block: AnalysisBreakdownBlock): string[] =>
+  block.dimension === 'supplier'
+    ? block.buckets.flatMap((b) =>
+        b.kind === 'top' && b.key !== null && /^[0-9]+$/u.test(b.key) ? [b.key] : []
+      )
+    : [];
+
+/**
+ * The FINAL check of an assembled breakdown or facets answer that shows supplier codes. A later
+ * block's read may outlast a supplier block's own checks, so the whole answer is re-checked once
+ * it is built, the D6 publication LAST (PROC-82X4 review round 2):
+ * 1. every supplier code a names-gated block shows (v3 direct acquisitions, money-build contract
+ *    awards) against the names view's clearance read now: a hide, or the view's grant revoked
+ *    during the request, refuses the answer. No clearance reader clears nothing (fail closed);
+ * 2. then a fresh D6 publication: every money-build contract supplier block's key must still be
+ *    current, and every code a contract or names-gated block shows still public, so a supplier
+ *    D6 removed while step 1 ran is caught too.
+ * The legacy grain keeps D6 alone (PROC-DG0B). Either refusal is retryable and carries no code.
+ * A change after step 2 is outside this answer, as for any read.
+ */
+const finalSupplierCheck = async (
+  deps: AnalysisDeps,
+  gen: ActiveGeneration,
+  blocks: readonly AnalysisBreakdownBlock[]
+): Promise<Result<null, ApiError>> => {
+  const contract = blocks.filter(
+    (block) =>
+      block.grain === 'contract' &&
+      block.dimension === 'supplier' &&
+      block.meta.dateBasis.startsWith('award_day') &&
+      block.buckets.length > 0
+  );
+  // Only the blocks whose codes the names view cleared: the v3 direct-acquisition grain and the
+  // money-build contract grain.
+  const gated = blocks.filter(
+    (block) =>
+      (block.grain === 'direct_acquisition' && gen.capabilities.directAcquisitionV3 === true) ||
+      (block.grain === 'contract' && gen.capabilities.contractMoneyV3 === true)
+  );
+  const gatedCodes = [...new Set(gated.flatMap(shownSupplierCodes))];
+  if (gatedCodes.length > 0) {
+    const cleared =
+      deps.supplierClearance === undefined
+        ? ok<ReadonlySet<string>, ApiError>(new Set())
+        : await deps.supplierClearance.clearedSupplierCodes(gatedCodes);
+    if (cleared.isErr()) return err(cleared.error);
+    if (!gatedCodes.every((code) => cleared.value.has(code)))
+      return err(
+        serviceUnavailable(
+          'the supplier names gate changed during this request; repeat the request',
+          'republished'
+        )
+      );
+  }
+  const publicCodes = [...new Set([...contract, ...gated].flatMap(shownSupplierCodes))];
+  if (
+    (contract.length === 0 && publicCodes.length === 0) ||
+    deps.supplierDisclosure?.enforced !== true
+  )
+    return ok(null);
+  const fresh = await deps.supplierDisclosure.publicSupplierCodes({ fresh: true });
+  if (fresh.isErr()) return err(fresh.error);
+  const key = disclosureKeyOf(fresh.value);
+  const stale =
+    contract.some((block) => block.meta.disclosureKey !== key) ||
+    publicCodes.some((code) => !fresh.value.has(code));
+  return stale
+    ? err(
+        serviceUnavailable(
+          'the supplier privacy list was republished during this request; repeat the request'
+        )
+      )
+    : ok(null);
+};
+
+const analysisBreakdownRead = async (
   deps: AnalysisDeps,
   input: {
     readonly scope: AnalysisScope;
@@ -1410,12 +1728,14 @@ export const analysisBreakdown = async (
     if (blockR.isErr()) return err(blockR.error);
     blocks.push(blockR.value);
   }
+  const finalR = await finalSupplierCheck(deps, gcR.value.gen, blocks);
+  if (finalR.isErr()) return err(finalR.error);
   return ok(blocks);
 };
 
 // ── concentration ──────────────────────────────────────────────────────────────
 
-export const analysisConcentration = async (
+const analysisConcentrationRead = async (
   deps: AnalysisDeps,
   input: {
     readonly scope: AnalysisScope;
@@ -1446,7 +1766,7 @@ export const analysisConcentration = async (
     const basis: 'value' | 'count' = input.basis ?? 'count';
     const policy = anchorPolicy(grain, basis === 'value' ? 'valueAwardedSum' : 'recordCount');
 
-    const blockGate = shapeGate(gen, cov, grain, input.scope, {});
+    const blockGate = shapeGate(gen, cov, grain, input.scope, { shape: 'concentration' });
     const requestedGate = basis === 'value' ? composeGates([blockGate, spend]) : blockGate;
     if (!requestedGate.allow) {
       blocks.push({
@@ -1559,7 +1879,7 @@ export const analysisConcentration = async (
 
 // ── share (a validated derivation over two stats reads, design §3.3) ───────────
 
-export const analysisShare = async (
+const analysisShareRead = async (
   deps: AnalysisDeps,
   input: {
     readonly numerator: AnalysisScope;
@@ -1716,7 +2036,7 @@ export const analysisShare = async (
  * require an EXPLICIT grain (an implicit grain would multiply the reads per
  * grain and blow the ≤4-statement budget).
  */
-export const analysisFacets = async (
+const analysisFacetsRead = async (
   deps: AnalysisDeps,
   input: {
     readonly scope: AnalysisScope;
@@ -1789,6 +2109,8 @@ export const analysisFacets = async (
       blocks.push(blockR.value);
     }
   }
+  const finalR = await finalSupplierCheck(deps, gcR.value.gen, blocks);
+  if (finalR.isErr()) return err(finalR.error);
   return ok({ blocks });
 };
 
@@ -1822,6 +2144,8 @@ export interface AnalysisRecordsMeta {
   readonly caveats: readonly string[];
   /** As on AnswerEnvelope: the D6 state of a DA page; null on other grains. */
   readonly disclosureKey: string | null;
+  /** As on AnswerEnvelope: the money-build contract grain's first counted award day; else null. */
+  readonly caAwardDayFrom: string | null;
 }
 
 export interface AnalysisRecordsResult {
@@ -1853,7 +2177,7 @@ const servedIdentifier = (cui: string | null): string | null =>
  * spend gate abstains (and a value order is refused then: it would rank by
  * money the answer withholds).
  */
-export const analysisRecords = async (
+const analysisRecordsRead = async (
   deps: AnalysisDeps,
   input: {
     readonly scope: AnalysisScope;
@@ -1907,13 +2231,19 @@ export const analysisRecords = async (
     gcR.value.gen.capabilities
   );
   const { gen, cov } = sourceFor(gcR.value.gen, gcR.value.cov, grain);
+  // The same routing as the stats block: a scope the stats refuse, the records refuse.
   if (routesR.isErr()) return err(routesR.error);
   const route = routesR.value.find((candidate) => candidate.grain === grain);
   if (route === undefined || routesR.value.length !== 1) {
     return err(databaseError(`records routing did not resolve the single grain ${grain}`));
   }
+  const caMoneyRecords = grain === 'contract' && gen.capabilities.contractMoneyV3 === true;
 
-  const blockGate = shapeGate(gen, cov, grain, scope, {});
+  const shapeR = shapeGate(gen, cov, grain, scope, { shape: 'records' });
+  // A supplier scope the money build reads nothing for abstains, as its stats block does.
+  const withheldR = shapeR.allow ? await caSupplierGate(deps, route, scope, gen) : ok([]);
+  if (withheldR.isErr()) return err(withheldR.error);
+  const blockGate = composeGates([shapeR, ...withheldR.value]);
   const spend = anchorMoneyGate(gen, cov, grain);
   const moneyAllowed = spend?.allow ?? false;
   const gate = composeGates([blockGate, ...(spend !== null ? [spend] : [])]);
@@ -1931,16 +2261,22 @@ export const analysisRecords = async (
   const canonicalScope = await echoScope(deps, scope, gen);
   const caveats = [
     ...gate.caveats,
-    ...(grain === 'contract' ? [CONTRACT_MEMBER_ROWS_NOTE] : []),
+    ...(grain === 'contract'
+      ? [caMoneyRecords ? CA_MONEY_RECORDS_NOTE : CONTRACT_MEMBER_ROWS_NOTE]
+      : []),
     ...scopeNotes(grain, scope, gen),
   ];
-  const meta = (answerability: AnalysisRecordsMeta['answerability']): AnalysisRecordsMeta => ({
+  const meta = (
+    answerability: AnalysisRecordsMeta['answerability'],
+    pageCaveats: readonly string[] = []
+  ): AnalysisRecordsMeta => ({
     answerability,
     reason: gate.reason ?? null,
     buildId: gen.buildId,
     canonicalScope,
-    caveats,
+    caveats: [...caveats, ...pageCaveats],
     disclosureKey: grain === 'direct_acquisition' ? (gen.disclosureKey ?? 'off') : null,
+    caAwardDayFrom: caMoneyRecords ? (gen.caAwardDayFrom ?? null) : null,
   });
 
   // The same block gate as the stats block: an abstaining time/geo class
@@ -1973,6 +2309,7 @@ export const analysisRecords = async (
       valueRon: moneyAllowed ? row.valueRon : null,
     };
   });
+  const missing = items.filter((item) => item.detailsAvailable === false).length;
   return ok({
     grain,
     total: readR.value.total,
@@ -1980,6 +2317,112 @@ export const analysisRecords = async (
     pageSize,
     sort,
     items,
-    meta: meta(gate.allow && !gate.degraded ? 'served' : 'degraded'),
+    meta: meta(
+      gate.allow && !gate.degraded ? 'served' : 'degraded',
+      missing > 0 ? [caMoneyDetailsMissingNote(missing)] : []
+    ),
   });
+};
+
+/** analysisStats, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisStats = async (
+  deps: AnalysisDeps,
+  input: { readonly scope: AnalysisScope; readonly build?: string }
+): Promise<Result<AnalysisStatsResult, ApiError>> =>
+  echoConfirmed(deps, [input.scope], await analysisStatsRead(deps, input));
+
+/** analysisSeries, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisSeries = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly scope: AnalysisScope;
+    readonly bucket: SeriesBucket;
+    readonly measure: MeasureId;
+    readonly build?: string;
+  }
+): Promise<Result<readonly AnalysisSeriesBlock[], ApiError>> =>
+  echoConfirmed(deps, [input.scope], await analysisSeriesRead(deps, input));
+
+/** analysisBreakdown, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisBreakdown = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly scope: AnalysisScope;
+    readonly dimension: BreakdownDimension;
+    readonly topN?: number;
+    readonly rankBy?: 'value' | 'count';
+    readonly build?: string;
+  }
+): Promise<Result<readonly AnalysisBreakdownBlock[], ApiError>> =>
+  echoConfirmed(deps, [input.scope], await analysisBreakdownRead(deps, input));
+
+/** analysisConcentration, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisConcentration = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly scope: AnalysisScope;
+    readonly basis?: 'value' | 'count';
+    readonly build?: string;
+  }
+): Promise<Result<readonly AnalysisConcentrationBlock[], ApiError>> =>
+  echoConfirmed(deps, [input.scope], await analysisConcentrationRead(deps, input));
+
+/** analysisShare, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisShare = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly numerator: AnalysisScope;
+    readonly denominator: AnalysisScope;
+    readonly build?: string;
+  }
+): Promise<Result<AnalysisShareResult, ApiError>> =>
+  echoConfirmed(deps, [input.numerator, input.denominator], await analysisShareRead(deps, input));
+
+/** analysisFacets, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisFacets = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly scope: AnalysisScope;
+    readonly dimensions: readonly BreakdownDimension[];
+    readonly topN?: number;
+    readonly rankBy?: 'value' | 'count';
+    readonly build?: string;
+  }
+): Promise<Result<AnalysisFacetsResult, ApiError>> =>
+  echoConfirmed(deps, [input.scope], await analysisFacetsRead(deps, input));
+
+/** analysisRecords, with the echoed supplier code confirmed after the answer (PROC-DG0B). */
+export const analysisRecords = async (
+  deps: AnalysisDeps,
+  input: {
+    readonly scope: AnalysisScope;
+    readonly build?: string;
+    readonly sort?: string;
+    readonly page?: number;
+    readonly pageSize?: number;
+  }
+): Promise<Result<AnalysisRecordsResult, ApiError>> => {
+  const answer = await echoConfirmed(deps, [input.scope], await analysisRecordsRead(deps, input));
+  // A served money-build contract page of a supplier scope lists that supplier's awards: once the
+  // names view's final check passed, D6 is read fresh LAST, and a code it no longer lists refuses
+  // the page as retryable (Sol round 2; the stats share the earlier order).
+  const code = input.scope.supplierCui;
+  if (
+    answer.isErr() ||
+    code === undefined ||
+    answer.value.grain !== 'contract' ||
+    answer.value.meta.answerability === 'abstained' ||
+    !answer.value.items.every((item) => item.detailsAvailable !== undefined) ||
+    deps.supplierDisclosure?.enforced !== true
+  )
+    return answer;
+  const fresh = await deps.supplierDisclosure.publicSupplierCodes({ fresh: true });
+  if (fresh.isErr()) return err(fresh.error);
+  return fresh.value.has(withoutLeadingZeros(code))
+    ? answer
+    : err(
+        serviceUnavailable(
+          'the supplier privacy list was republished during this request; repeat the request'
+        )
+      );
 };

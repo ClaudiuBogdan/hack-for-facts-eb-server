@@ -162,7 +162,8 @@ const build = async (
   const disclosure: SupplierDisclosurePort = {
     enforced,
     privacyAsOf: () => Promise.resolve(ok(null)),
-    publicSupplierCodes: () => Promise.resolve(ok(new FiscalCodeSet(['14399840'], PUBLISHED))),
+    publicSupplierCodes: () =>
+      Promise.resolve(ok(new FiscalCodeSet(['14399840', '2000002'], PUBLISHED))),
   };
   const repo = withDaDisclosure(base, disclosure);
   const instance = fastifyLib({ logger: false });
@@ -174,6 +175,9 @@ const build = async (
           repo,
           analysis,
           supplierDisclosure: disclosure,
+          supplierClearance: {
+            clearedSupplierCodes: (codes: readonly string[]) => Promise.resolve(ok(new Set(codes))),
+          },
           ...(daSupplierNames !== undefined && { daSupplierNames }),
         }) as unknown as Record<string, never>,
       ],
@@ -429,7 +433,81 @@ describe('PROC-VDWQ: GraphQL answers naming a DA supplier are never cacheable', 
     const unnamed = await post(app, BREAKDOWN);
     expect(unnamed.body.errors).toBeUndefined();
     expect(unnamed.raw).not.toContain('FIRMA EXEMPLU SRL');
-    expect(unnamed.cacheControl).toBeUndefined();
+    // PROC-DG0B: its keys are supplier codes the names view clears per answer: never cacheable.
+    expect(unnamed.cacheControl).toBe('no-store');
+  });
+});
+
+describe('PROC-KB0Z: contract supplier breakdowns from the money build are never cacheable', () => {
+  it('marks a supplier breakdown no-store even when only keys are selected; a CPV one is not', async () => {
+    const query = (dimension: string) => /* GraphQL */ `
+      query {
+        procurementBreakdown(scope: { grain: contract }, dimension: ${dimension}, topN: 5) {
+          buckets {
+            key
+          }
+        }
+      }
+    `;
+    const repo = () =>
+      fakeAnalysisRepo({
+        generation: {
+          ...generation(undefined, { ...PUBLISHED_CAPABILITIES, contractMoneyV3: true }),
+          disclosureKey: PUBLISHED,
+        },
+        breakdown: {
+          totals: statsRead({ rows: '3', withValue: '3', valueAwardedSum: '13' }),
+          buckets: [
+            {
+              kind: 'top',
+              key: '14399840',
+              recordCount: '3',
+              withValue: '3',
+              valueAwardedSum: '13',
+            },
+          ],
+          // Read from the names view (PROC-DG0B: only a view row clears a ranked code).
+          names: new Map([
+            ['14399840', { kind: 'company', name: 'FIRMA EXEMPLU SRL', source: 'view' } as const],
+          ]),
+        },
+      }).repo;
+    const namesOf: DaSupplierNamesPort = { namesOf: () => Promise.resolve(ok(companyNames([]))) };
+    app = await build(true, repo(), namesOf);
+    const supplier = await post(app, query('supplier'));
+    expect(supplier.body.errors).toBeUndefined();
+    expect(supplier.cacheControl).toBe('no-store');
+    const cpv = await post(app, query('cpvDivision'));
+    expect(cpv.body.errors).toBeUndefined();
+    expect(cpv.cacheControl).toBeUndefined();
+    await app.close();
+  });
+});
+
+describe('PROC-DG0B: an analysis answer scoped to a supplier code is never cacheable', () => {
+  it('marks every shape with a supplierCui no-store; the same scope without it is not', async () => {
+    const repo = fakeAnalysisRepo({
+      generation: {
+        ...generation(undefined, { ...PUBLISHED_CAPABILITIES, contractMoneyV3: true }),
+        disclosureKey: PUBLISHED,
+      },
+    }).repo;
+    app = await build(true, repo);
+    const scoped = '{ grain: contract, supplierCui: "29999999" }';
+    for (const query of [
+      `query { procurementStats(scope: ${scoped}) { blocks { recordCount } } }`,
+      `query { procurementSeries(scope: ${scoped}, bucket: year, measure: recordCount) { points { bucket } } }`,
+      `query { procurementBreakdown(scope: ${scoped}, dimension: cpvDivision) { buckets { key } } }`,
+    ]) {
+      const answer = await post(app, query);
+      expect(answer.cacheControl, query).toBe('no-store');
+    }
+    const plain = await post(
+      app,
+      'query { procurementStats(scope: { grain: contract }) { blocks { recordCount } } }'
+    );
+    expect(plain.cacheControl).toBeUndefined();
+    await app.close();
   });
 });
 
@@ -445,11 +523,12 @@ describe('PROC-VDWQ: only a selected DA supplier name marks the answer', () => {
     }
   `;
 
-  it('marks a legacy DA supplier name or displayName, not its code alone', async () => {
+  it('marks a legacy DA supplier name, displayName or code (PROC-DG0B), not its kind alone', async () => {
     app = await build(true);
     for (const [fields, marked] of [
-      ['cui', false],
-      ['cui displayKind', false],
+      ['displayKind', false],
+      ['cui', true],
+      ['cui displayKind', true],
       ['name', true],
       ['displayName', true],
     ] as const) {
@@ -506,7 +585,8 @@ describe('PROC-VDWQ: only a selected DA supplier name marks the answer', () => {
     app = await build(true, records('direct_acquisition'));
     for (const [fields, marked] of [
       ['total', false],
-      ['items { id supplier { cui } }', false],
+      // PROC-DG0B: a served supplier code marks the page too.
+      ['items { id supplier { cui } }', true],
       ['items { id supplier { name } }', true],
     ] as const) {
       const answer = await post(app, RECORDS('direct_acquisition', fields));
@@ -535,8 +615,12 @@ describe('PROC-VDWQ: only a selected DA supplier name marks the answer', () => {
     expect(named.body.errors).toBeUndefined();
     expect(named.raw).toContain('FIRMA EXEMPLU SRL');
     expect(named.cacheControl).toBe('no-store');
+    // PROC-DG0B: its code alone marks it too; its kind alone does not.
     const code = await post(app, RECORDS('cui'));
     expect(code.body.errors).toBeUndefined();
-    expect(code.cacheControl).toBeUndefined();
+    expect(code.cacheControl).toBe('no-store');
+    const kind = await post(app, RECORDS('displayKind'));
+    expect(kind.body.errors).toBeUndefined();
+    expect(kind.cacheControl).toBeUndefined();
   });
 });

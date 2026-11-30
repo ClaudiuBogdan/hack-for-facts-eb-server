@@ -99,6 +99,8 @@ export interface ProcurementResolverDeps {
   readonly routeAnalysis?: AnalysisDeps['routeAnalysis'];
   /** The D6-gated names of DA supplier buckets (PROC-B51G). */
   readonly daSupplierNames?: AnalysisDeps['daSupplierNames'];
+  /** PROC-DG0B: the names view's clearance (scope echo); absent, no supplier code is echoed. */
+  readonly supplierClearance?: AnalysisDeps['supplierClearance'];
 }
 
 /**
@@ -231,6 +233,7 @@ export const makeProcurementResolvers = (
     ...(deps.routeAnalysis !== undefined && { routeAnalysis: deps.routeAnalysis }),
     ...(deps.supplierDisclosure !== undefined && { supplierDisclosure: deps.supplierDisclosure }),
     ...(deps.daSupplierNames !== undefined && { daSupplierNames: deps.daSupplierNames }),
+    ...(deps.supplierClearance !== undefined && { supplierClearance: deps.supplierClearance }),
   };
 
   const modificationsLoader = makeBatchLoader<readonly ProcurementModification[]>(
@@ -312,6 +315,15 @@ export const makeProcurementResolvers = (
 
   const analysisScope = (raw: RawAnalysisScopeInput | null | undefined) =>
     unwrap(translateAnalysisScope(raw));
+  /**
+   * PROC-DG0B: an analysis answer scoped to a supplier code rests on the names view's clearance,
+   * which no key covers, so it is never cacheable.
+   */
+  const scopeOf = (context: unknown, raw: RawAnalysisScopeInput | null | undefined) => {
+    const code: unknown = raw?.['supplierCui'];
+    if (code !== undefined && code !== null) markNoStore(context);
+    return analysisScope(raw);
+  };
 
   /** `{ items, total, estimated, … }` → the SDL's page shape. */
   const toPage = <T>(result: OffsetSearchResult<T>) => ({
@@ -367,10 +379,11 @@ export const makeProcurementResolvers = (
       // ── analysis surface (one scope, six shapes; design §5.3) ───────────────
       procurementStats: async (
         _r: unknown,
-        a: { scope?: RawAnalysisScopeInput | null; build?: string | null }
+        a: { scope?: RawAnalysisScopeInput | null; build?: string | null },
+        ctx: unknown
       ) =>
         unwrap(
-          await analysisStats(analysisDeps, { scope: analysisScope(a.scope), ...pinOf(a.build) })
+          await analysisStats(analysisDeps, { scope: scopeOf(ctx, a.scope), ...pinOf(a.build) })
         ),
       procurementSeries: async (
         _r: unknown,
@@ -379,11 +392,12 @@ export const makeProcurementResolvers = (
           bucket: SeriesBucket;
           measure: MeasureId;
           build?: string | null;
-        }
+        },
+        ctx: unknown
       ) =>
         unwrap(
           await analysisSeries(analysisDeps, {
-            scope: analysisScope(a.scope),
+            scope: scopeOf(ctx, a.scope),
             bucket: a.bucket,
             measure: a.measure,
             ...pinOf(a.build),
@@ -397,11 +411,12 @@ export const makeProcurementResolvers = (
           topN?: number | null;
           rankBy?: 'value' | 'count' | null;
           build?: string | null;
-        }
+        },
+        ctx: unknown
       ) =>
         unwrap(
           await analysisBreakdown(analysisDeps, {
-            scope: analysisScope(a.scope),
+            scope: scopeOf(ctx, a.scope),
             dimension: a.dimension,
             ...(a.topN !== undefined && a.topN !== null && { topN: a.topN }),
             ...(a.rankBy !== undefined && a.rankBy !== null && { rankBy: a.rankBy }),
@@ -414,12 +429,13 @@ export const makeProcurementResolvers = (
           numerator: RawAnalysisScopeInput;
           denominator: RawAnalysisScopeInput;
           build?: string | null;
-        }
+        },
+        ctx: unknown
       ) =>
         unwrap(
           await analysisShare(analysisDeps, {
-            numerator: analysisScope(a.numerator),
-            denominator: analysisScope(a.denominator),
+            numerator: scopeOf(ctx, a.numerator),
+            denominator: scopeOf(ctx, a.denominator),
             ...pinOf(a.build),
           })
         ),
@@ -431,11 +447,12 @@ export const makeProcurementResolvers = (
           topN?: number | null;
           rankBy?: 'value' | 'count' | null;
           build?: string | null;
-        }
+        },
+        ctx: unknown
       ) =>
         unwrap(
           await analysisFacets(analysisDeps, {
-            scope: analysisScope(a.scope),
+            scope: scopeOf(ctx, a.scope),
             dimensions: a.dimensions,
             ...(a.topN !== undefined && a.topN !== null && { topN: a.topN }),
             ...(a.rankBy !== undefined && a.rankBy !== null && { rankBy: a.rankBy }),
@@ -452,11 +469,12 @@ export const makeProcurementResolvers = (
           sort?: string | null;
           page?: number | null;
           pageSize?: number | null;
-        }
+        },
+        ctx: unknown
       ) => {
         const result = unwrap(
           await analysisRecords(analysisDeps, {
-            scope: analysisScope(a.scope),
+            scope: scopeOf(ctx, a.scope),
             ...pinOf(a.build),
             ...(a.sort !== undefined && a.sort !== null && { sort: a.sort }),
             ...(a.page !== undefined && a.page !== null && { page: a.page }),
@@ -465,6 +483,15 @@ export const makeProcurementResolvers = (
         );
         // Display-only labels, after membership and money are fixed.
         const items = await withDisplayTitles(repo, result);
+        // Contract-award winners and buyers come from a release that moves under a fixed build id,
+        // gated by the names view and D6 per answer: never cacheable, as every contract-award
+        // answer, an empty page included (Sol round 2: an empty page names nothing either way). The
+        // legacy contract grain's rows (no detailsAvailable) keep their headers.
+        if (
+          result.grain === 'contract' &&
+          (items.length === 0 || items.some((item) => item.detailsAvailable !== undefined))
+        )
+          markNoStore(ctx);
         return {
           ...result,
           items: items.map((item) => ({
@@ -486,6 +513,7 @@ export const makeProcurementResolvers = (
             recordKind: item.recordKind,
             cpvCode: item.cpvCode,
             cpvLabel: item.cpvLabel ?? null,
+            detailsAvailable: item.detailsAvailable ?? null,
           })),
         };
       },
@@ -550,7 +578,8 @@ export const makeProcurementResolvers = (
       // ── concentration (generation-stamped analysis package) ────────────────
       procurementConcentration: async (
         _r: unknown,
-        a: { scope?: RawAnalysisScopeInput | null; basis?: string | null; build?: string | null }
+        a: { scope?: RawAnalysisScopeInput | null; basis?: string | null; build?: string | null },
+        ctx: unknown
       ) => {
         const basis = a.basis ?? undefined;
         if (basis !== undefined && basis !== 'value' && basis !== 'count') {
@@ -562,7 +591,7 @@ export const makeProcurementResolvers = (
         }
         return unwrap(
           await analysisConcentration(analysisDeps, {
-            scope: analysisScope(a.scope),
+            scope: scopeOf(ctx, a.scope),
             ...(basis !== undefined && { basis }),
             ...pinOf(a.build),
           })
@@ -612,6 +641,12 @@ export const makeProcurementResolvers = (
     // PROC-VDWQ: a DA supplier's name (tagged where built) makes the answer never cacheable; a
     // displayName that is only the code (no name) does not.
     ProcurementParty: {
+      // PROC-DG0B: a DA supplier's code is shown only while the names view clears it, which no
+      // key covers, so a served code makes the answer never cacheable too.
+      cui: (p: { cui: string | null }, _a: unknown, context: unknown) => {
+        if (p.cui !== null && hasDaSupplierName(p)) markNoStore(context);
+        return p.cui;
+      },
       name: (p: { name: string | null }, _a: unknown, context: unknown) => {
         if (p.name !== null && hasDaSupplierName(p)) markNoStore(context);
         return p.name;
@@ -621,7 +656,8 @@ export const makeProcurementResolvers = (
         _a: unknown,
         context: unknown
       ) => {
-        if (p.name !== null && hasDaSupplierName(p)) markNoStore(context);
+        // PROC-DG0B: a code-only displayName is the supplier's code, which the view clears too.
+        if (p.displayName !== null && hasDaSupplierName(p)) markNoStore(context);
         return p.displayName;
       },
     },
@@ -634,6 +670,29 @@ export const makeProcurementResolvers = (
         const name = publicPartyName(h.supplierName ?? null);
         if (name !== null && hasDaSupplierName(h)) markNoStore(context);
         return name;
+      },
+    },
+    ProcurementBreakdownBlock: {
+      // A contract supplier breakdown from the money build shows codes the names view clears per
+      // answer: a code_shown change moves no key, so such an answer is never cacheable (PROC-KB0Z).
+      buckets: (
+        block: {
+          grain: string;
+          dimension: string;
+          buckets: readonly unknown[];
+          meta: { dateBasis: string };
+        },
+        _a: unknown,
+        context: unknown
+      ) => {
+        if (
+          block.dimension === 'supplier' &&
+          ((block.grain === 'contract' && block.meta.dateBasis.startsWith('award_day')) ||
+            // PROC-DG0B: DA supplier keys are codes the names view clears per answer too.
+            block.grain === 'direct_acquisition')
+        )
+          markNoStore(context);
+        return block.buckets;
       },
     },
     ProcurementBreakdownBucket: {

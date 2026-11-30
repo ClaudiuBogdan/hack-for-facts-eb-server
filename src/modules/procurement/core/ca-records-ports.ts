@@ -74,10 +74,20 @@ export interface CaWinnerKeys {
   readonly anyDisclosed: boolean;
 }
 
-/** The keys a list is drawn from: one source and its match ids. */
-export interface CaKeySet {
+/** One source's part of a key set: the source and its match ids (each once). */
+export interface CaKeySource {
   readonly sourceName: string;
   readonly matchIds: readonly string[];
+}
+
+/**
+ * The keys a list is drawn from: every source the code wins in, ordered by source name, each with
+ * its match ids (PROC-4ZMQ: release 2 added the e-licitatie archive host as a second source). A key
+ * set always has at least one source. The list orders the records of all sources in one statement,
+ * by the sort and then (source_name, match_id), so offset paging is stable across sources.
+ */
+export interface CaKeySet {
+  readonly sources: readonly CaKeySource[];
 }
 
 export interface CaRecordsReader {
@@ -109,6 +119,14 @@ export interface CaRecordsReader {
   lotsOf(key: CaKey): Promise<Result<readonly CaLotRow[], ApiError>>;
   /** Today's key of an appearance (`ca_record_keys_public`), for an id issued by an earlier build. */
   currentKeyOf(appearance: CaAppearance): Promise<Result<CaKey | null, ApiError>>;
+  /**
+   * Today's keys of many appearances in one read (PROC-KB0Z records: build ids a release re-keyed),
+   * keyed by `caRecordIdOf` of the appearance's own key; an appearance the release no longer holds
+   * is absent.
+   */
+  currentKeysOf(
+    appearances: readonly CaAppearance[]
+  ): Promise<Result<ReadonlyMap<string, CaKey>, ApiError>>;
   /** The buyer's person flag and masked name, read from one of its records; null with none. */
   buyerProbe(buyerCode: string): Promise<Result<CaBuyerProbe | null, ApiError>>;
   /** The winner code's gate (two by-code reads); call before reading any of its records. */
@@ -134,6 +152,16 @@ export interface CaRecordsReader {
   ): Promise<Result<ReadonlyMap<string, string>, ApiError>>;
 }
 
+/** How one snapshot runs. */
+export interface CaSnapshotOptions {
+  /**
+   * The statement timeout of this snapshot's queries, in ms, when it must be shorter than the
+   * repo's 10 s (the repo never lengthens it). The winner summary, a probe the client abandons at
+   * 6 s, runs under 5 s so an abandoned scan stops before it (PROC-JTCQ).
+   */
+  readonly statementTimeoutMs?: number;
+}
+
 export interface CaRecordsRepo {
   /** False when PROCUREMENT_CA_RECORDS_ENABLED is off: every snapshot refuses without a query. */
   readonly enabled: boolean;
@@ -143,6 +171,7 @@ export interface CaRecordsRepo {
    * names and disclosure views are no less readable (otherwise a retryable unavailable error).
    */
   snapshot<T>(
-    read: (reader: CaRecordsReader) => Promise<Result<T, ApiError>>
+    read: (reader: CaRecordsReader) => Promise<Result<T, ApiError>>,
+    options?: CaSnapshotOptions
   ): Promise<Result<T, ApiError>>;
 }

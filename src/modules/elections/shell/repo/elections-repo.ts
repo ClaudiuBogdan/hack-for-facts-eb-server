@@ -147,12 +147,16 @@ interface ContestRow extends PlaceColumns {
   office: string;
   status: string;
   replaced_by: string | null;
+  ballot_question: string | null;
+  ballot_kind: string | null;
   jurisdiction_key: string;
 }
 
 const CONTEST_SELECT = sql`
   select c.publication_id::text as publication_id, c.contest_key, c.occurrence_key, o.event_key,
     c.office, c.status, c.replaced_by, c.jurisdiction_key,
+    to_jsonb(c)->>'ballot_kind' as ballot_kind,
+    case when c.office like 'referendum:q%' then to_jsonb(c)->>'ballot_question' end as ballot_question,
     p.place_name, p.place_county_code, p.place_county_name
   from elections.active_serving_contests c
   join elections.serving_occurrences o
@@ -166,6 +170,8 @@ const toContestRecord = (row: ContestRow): ElectionContestRecord => ({
   office: row.office,
   status: row.status,
   replacedBy: row.replaced_by,
+  ballotQuestion: row.ballot_question,
+  ballotKind: row.ballot_kind,
   jurisdiction: toPlaceRecord(row.jurisdiction_key, row),
 });
 
@@ -180,6 +186,7 @@ interface TallyRow {
   display_label: string | null;
   reported_labels: string[] | null;
   reported_label: string;
+  reported_place_name?: string | null;
   measure: string;
   allocation_phase: string;
   value: string;
@@ -193,10 +200,16 @@ interface TallyRow {
   issues: string[];
 }
 
+// Older generations and pre-migration schemas have no public historical name.
+const historicalPlaceLabel = sql`case when t.scope_type='uat'
+  and (t.office like 'referendum:q%' or t.office in ('european_parliament', 'president'))
+  and 'HISTORICAL_UAT_BOUNDARIES'=any(t.issues) then to_jsonb(t)->>'reported_place_name' end`;
+
 /** The competitor is joined, never filtered: a tally without its competitor fails the response. */
 const TALLY_SELECT = sql`
   select t.contest_key, t.scope_key, t.competitor_key, k.competitor_kind, k.actor_key,
     k.display_label, k.reported_labels, t.reported_label, t.measure, t.allocation_phase,
+    ${historicalPlaceLabel} as reported_place_name,
     t.value::text as value, t.construction, t.source_level, t.finality, t.counted_population,
     t.geographic_completeness, t.includes_diaspora, t.status, t.issues
   from elections.result_tallies t
@@ -358,21 +371,19 @@ interface FigureScope {
   contestKey: string | null;
 }
 
+interface ScopedFigures {
+  tallies: ElectionTallyRecord[];
+  turnout: ElectionTurnoutRecord[];
+  reportedPlaceName?: string;
+}
+
 /** Tallies and turnout of the given scopes, grouped by scope key. */
 const figuresOf = async (
   trx: Db,
   scope: FigureScope,
   scopeKeys: readonly string[]
-): Promise<
-  Result<
-    Map<string, { tallies: ElectionTallyRecord[]; turnout: ElectionTurnoutRecord[] }>,
-    ApiError
-  >
-> => {
-  const out = new Map<
-    string,
-    { tallies: ElectionTallyRecord[]; turnout: ElectionTurnoutRecord[] }
-  >();
+): Promise<Result<Map<string, ScopedFigures>, ApiError>> => {
+  const out = new Map<string, ScopedFigures>();
   if (scopeKeys.length === 0) return ok(out);
   const keys = [...scopeKeys];
   const tallyRows = (
@@ -397,7 +408,17 @@ const figuresOf = async (
   for (const row of tallyRows) {
     const tally = toTallyRecord(row);
     if (tally.isErr()) return err(tally.error);
-    out.get(row.scope_key)?.tallies.push(tally.value);
+    const bucket = out.get(row.scope_key);
+    if (bucket === undefined) return err(databaseError('Election tally outside requested scope.'));
+    if (row.reported_place_name != null) {
+      if (
+        bucket.reportedPlaceName !== undefined &&
+        bucket.reportedPlaceName !== row.reported_place_name
+      )
+        return err(databaseError('Conflicting historical election place labels.'));
+      bucket.reportedPlaceName = row.reported_place_name;
+    }
+    bucket.tallies.push(tally.value);
   }
   for (const row of turnoutRows) out.get(row.scope_key)?.turnout.push(toTurnoutRecord(row));
   return ok(out);
@@ -434,6 +455,8 @@ interface OccurrenceRow {
   occurrence_key: string;
   event_key: string;
   ballot_date: string;
+  ballot_end_date: string | null;
+  referendum_validity: ElectionOccurrenceRecord['referendumValidity'];
   round_label: string;
   occurrence_kind: string;
   status: string;
@@ -453,7 +476,8 @@ const occurrencesOf = async (
   const occurrences = (
     await sql<OccurrenceRow>`
       select o.publication_id::text as publication_id, o.occurrence_key, o.event_key,
-        o.ballot_date::text as ballot_date, o.round_label, o.occurrence_kind, o.status
+        o.ballot_date::text as ballot_date, to_jsonb(o)->>'ballot_end_date' as ballot_end_date,
+        to_jsonb(o)->>'referendum_validity' as referendum_validity, o.round_label, o.occurrence_kind, o.status
       from elections.serving_occurrences o
       where o.publication_id = any(${publications}::bigint[])
       order by o.event_key collate "C", o.ballot_date, o.occurrence_key collate "C"
@@ -472,22 +496,63 @@ const occurrencesOf = async (
   ).rows;
   if (duplicated.length > 0) return err(databaseError('Elections occurrence is active twice.'));
   const counts = (
-    await sql<{ publication_id: string; occurrence_key: string; office: string; contests: string }>`
-      select c.publication_id::text as publication_id, c.occurrence_key, c.office,
-        count(*)::text as contests
-      from elections.serving_contests c
-      where c.publication_id = any(${publications}::bigint[])
-      group by c.publication_id, c.occurrence_key, c.office
-      order by c.office collate "C"
+    await sql<{
+      publication_id: string;
+      occurrence_key: string;
+      office: string;
+      contests: string;
+      has_national_totals: boolean;
+      first_county_total: string | null;
+    }>`
+      with recorded as (
+        select c.publication_id, c.occurrence_key, c.office, count(*) as n
+        from elections.serving_contests c where c.publication_id = any(${publications}::bigint[])
+        group by c.publication_id, c.occurrence_key, c.office
+        union all
+        select distinct f.publication_id, f.occurrence_key, f.office, 0::bigint
+        from elections.figure_coverage f where f.publication_id = any(${publications}::bigint[])
+          and f.scope_type in ('national','county') and f.state = 'usable'
+      )
+      select k.publication_id::text as publication_id, k.occurrence_key, k.office, k.n::text as contests,
+        (exists (select 1 from elections.result_tallies f where f.publication_id=k.publication_id and f.occurrence_key=k.occurrence_key
+          and f.office=k.office and f.scope_key='national' and f.contest_key is null)
+         or exists (select 1 from elections.turnout_figures f where f.publication_id=k.publication_id and f.occurrence_key=k.occurrence_key
+          and f.office=k.office and f.scope_key='national' and f.contest_key is null)) as has_national_totals,
+        (
+          select min(c.scope_key) from (
+            (select f.scope_key from elections.result_tallies f where f.publication_id=k.publication_id
+              and f.occurrence_key=k.occurrence_key and f.office=k.office and f.scope_type='county'
+              and f.contest_key is null order by f.scope_key limit 1)
+            union all
+            (select f.scope_key from elections.turnout_figures f where f.publication_id=k.publication_id
+              and f.occurrence_key=k.occurrence_key and f.office=k.office and f.scope_type='county'
+              and f.contest_key is null order by f.scope_key limit 1)
+          ) c
+        ) as first_county_total
+      from (select publication_id,occurrence_key,office,max(n) n from recorded group by publication_id,occurrence_key,office) k
+      order by k.publication_id,k.occurrence_key,k.office
     `.execute(trx)
   ).rows;
-  const officesBy = new Map<string, { office: string; contests: number }[]>();
+  const officesBy = new Map<
+    string,
+    {
+      office: string;
+      contests: number;
+      hasNationalTotals: boolean;
+      firstCountyTotal: string | null;
+    }[]
+  >();
   for (const row of counts) {
     const contests = exactCount(row.contests);
     if (contests.isErr()) return err(contests.error);
     const key = `${row.publication_id}\u0000${row.occurrence_key}`;
     const list = officesBy.get(key) ?? [];
-    list.push({ office: row.office, contests: contests.value });
+    list.push({
+      office: row.office,
+      contests: contests.value,
+      hasNationalTotals: row.has_national_totals,
+      firstCountyTotal: row.first_county_total,
+    });
     officesBy.set(key, list);
   }
   const eventOf = new Map(events.map((row) => [row.publication_id, row.event_key]));
@@ -501,6 +566,8 @@ const occurrencesOf = async (
       occurrenceKey: row.occurrence_key,
       eventKey: row.event_key,
       ballotDate: row.ballot_date,
+      ballotEndDate: row.ballot_end_date,
+      referendumValidity: row.referendum_validity ?? null,
       round: row.round_label,
       kind: row.occurrence_kind,
       status: row.status,
@@ -635,7 +702,10 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
       if (contest === null) return ok(null);
       const figures = await figuresOf(trx, scope, [request.scopeKey]);
       if (figures.isErr()) return err(figures.error);
-      const found = figures.value.get(request.scopeKey) ?? { tallies: [], turnout: [] };
+      const found: ScopedFigures = figures.value.get(request.scopeKey) ?? {
+        tallies: [],
+        turnout: [],
+      };
       const coverageRows = (
         await sql<{
           measure: string;
@@ -677,7 +747,10 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
         eventKey: anchor.value.event_key,
         office: request.office,
         contest: contest === undefined ? null : toContestRecord(contest),
-        place,
+        place:
+          found.reportedPlaceName === undefined
+            ? place
+            : { ...place, name: found.reportedPlaceName },
         tallies: found.tallies,
         turnout: found.turnout,
         coverage,
@@ -716,16 +789,43 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
       const children = sql`
         select s.scope_key from (${scopes}) as s
         ${own === null ? sql`` : sql`where s.scope_key <> ${own}`}`;
+      // Filter the whole population before counting and paging. Current names,
+      // SIRUTA codes and the name printed on a historical return are searchable.
+      const term = request.placeSearch
+        ?.trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/\p{M}/gu, '');
+      const matches = (value: RawBuilder<unknown>) =>
+        sql`strpos(translate(lower(${value}), 'ăâîșşțţĂÂÎȘŞȚŢ', 'aaissttaaisstt'), ${term}) > 0`;
+      const filtered =
+        term === undefined
+          ? children
+          : sql`
+        select s.scope_key from (${children}) s
+        where ${matches(sql.ref('s.scope_key'))}
+          or s.scope_key in (
+            select case when ${request.scopeType}='county' then 'county:'||r.county_code else 'uat:'||r.siruta_code end
+            from core.territories r
+            where (${request.scopeType}='county' and r.county_code is not null and ${matches(sql.ref('r.county_name'))})
+               or (${request.scopeType}='uat' and r.siruta_code is not null and ${matches(sql.ref('r.name'))})
+          )
+          or s.scope_key in (
+            select t.scope_key from elections.result_tallies t
+            where t.publication_id=${scope.publicationId}::bigint and t.occurrence_key=${scope.occurrenceKey}
+              and t.office=${scope.office} and ${contestIs(sql.ref('t.contest_key'), scope.contestKey)}
+              and t.scope_type=${request.scopeType} and ${matches(historicalPlaceLabel)}
+          )`;
       const total = (
         await sql<{
           total: string;
-        }>`select count(*)::text as total from (${children}) as c`.execute(trx)
+        }>`select count(*)::text as total from (${filtered}) as c`.execute(trx)
       ).rows[0]?.total;
       const count = exactCount(total);
       if (count.isErr()) return err(count.error);
       const keys = (
         await sql<{ scope_key: string }>`
-          ${children} order by s.scope_key collate "C" ${page(request)}
+          ${filtered} order by s.scope_key collate "C" ${page(request)}
         `.execute(trx)
       ).rows.map((row) => row.scope_key);
       const figures = await figuresOf(trx, scope, keys);
@@ -737,7 +837,14 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
         const found = figures.value.get(key);
         if (place === undefined || found === undefined)
           return err(databaseError('Elections scope vanished mid-read.'));
-        items.push({ place, tallies: found.tallies, turnout: found.turnout });
+        items.push({
+          place:
+            found.reportedPlaceName === undefined
+              ? place
+              : { ...place, name: found.reportedPlaceName },
+          tallies: found.tallies,
+          turnout: found.turnout,
+        });
       }
       return ok({ items, total: count.value });
     });

@@ -21,7 +21,7 @@
 import { sql, type Kysely, type RawBuilder } from 'kysely';
 
 import {
-  namingFromRegistry,
+  clearsSupplierCode,
   namingFromView,
   type SupplierNaming,
   type SupplierNamesViewRow,
@@ -40,7 +40,6 @@ export const DA_PARTIES_PUBLIC = daV3Table('da_parties_public');
 export const SUPPLIER_DISCLOSURE = daV3Table('supplier_disclosure');
 /** The view the D6 probes check (unqualified name, for `to_regclass`). */
 export const SUPPLIER_DISCLOSURE_NAME = `${DA_RELEASE_SCHEMA}.supplier_disclosure`;
-const PUBLIC_NAMES = daV3Table('party_public_names');
 
 /**
  * One public party per purchase row (`b` buyer, `s` supplier), for point reads: list pages, detail,
@@ -192,19 +191,49 @@ const probeSupplierNames = async (trx: Kysely<ProdDatabase>): Promise<boolean> =
  * How each of these DISCLOSED supplier codes is named, by code only (never a join
  * or a scan: each view is fenced by `fiscal_code_clean = any($1)`). Every code
  * gets an entry. With `supplier_names_public` readable (probed in this
- * transaction, never cached): its naming, a code with no row being code only.
- * Without it, as before naming step 2: a company, named by its public registry
- * name (`party_public_names`) or with no name. See `core/supplier-naming.ts`.
+ * transaction, never cached): its naming, a code with no row being hidden (PROC-DG0B).
+ * Without it every code is hidden: withheld, never named from the registry (PROC-DG0B, root 28
+ * Nov). See `core/supplier-naming.ts`.
  */
 export const supplierNamesByCode = async (
   trx: Kysely<ProdDatabase>,
   codes: readonly string[]
 ): Promise<ReadonlyMap<string, SupplierNaming>> => {
   try {
-    return await readSupplierNames(trx, codes);
+    return (await readSupplierNames(trx, codes, false)) ?? new Map();
   } catch (error) {
     throw namesLookupError(error);
   }
+};
+
+/**
+ * The namings of `codes` from the names view ONLY (`code_shown` decides): null when the view is
+ * not readable, never the registry fallback. The money-build contract grain's supplier rankings
+ * show a code only with the view's clearance (PROC-KB0Z).
+ */
+export const clearedSupplierNamesByCode = async (
+  trx: Kysely<ProdDatabase>,
+  codes: readonly string[]
+): Promise<ReadonlyMap<string, SupplierNaming> | null> => {
+  try {
+    return await readSupplierNames(trx, codes, true);
+  } catch (error) {
+    throw namesLookupError(error);
+  }
+};
+
+/**
+ * PROC-DG0B: the codes among `codes` the names view clears in THIS snapshot (`clearsSupplierCode`):
+ * the one test before a supplier code scopes a read. The view not readable clears none (fail
+ * closed, never the registry fallback); no code asked reads nothing.
+ */
+export const clearedSupplierCodes = async (
+  trx: Kysely<ProdDatabase>,
+  codes: readonly string[]
+): Promise<ReadonlySet<string>> => {
+  const names = await clearedSupplierNamesByCode(trx, codes);
+  if (names === null) return new Set();
+  return new Set(codes.filter((code) => clearsSupplierCode(names.get(code))));
 };
 
 /**
@@ -222,17 +251,28 @@ const namesLookupError = (error: unknown): Error => {
   return code === undefined ? sanitized : Object.assign(sanitized, { code });
 };
 
+/** A supplier the names view cannot clear (it is not readable): withheld, never named. */
+const WITHHELD_NAMING: SupplierNaming = { kind: 'hidden', name: null };
+
 const readSupplierNames = async (
   trx: Kysely<ProdDatabase>,
-  codes: readonly string[]
-): Promise<ReadonlyMap<string, SupplierNaming>> => {
+  codes: readonly string[],
+  requireView: boolean
+): Promise<ReadonlyMap<string, SupplierNaming> | null> => {
   const unique = [...new Set(codes)];
   const names = new Map<string, SupplierNaming>();
+  // No code asked: nothing is read, not even the grant (no code can need clearance).
   if (unique.length === 0) return names;
-  const viewReadable = await probeSupplierNames(trx);
+  // PROC-DG0B (root, 28 Nov): no registry fallback. Without the view nothing clears a code
+  // (`code_shown` is never bypassed), so every supplier is withheld.
+  if (!(await probeSupplierNames(trx))) {
+    if (requireView) return null;
+    for (const code of unique) names.set(code, WITHHELD_NAMING);
+    return names;
+  }
   for (let start = 0; start < unique.length; start += NAME_LOOKUP_CHUNK) {
     const chunk = unique.slice(start, start + NAME_LOOKUP_CHUNK);
-    if (viewReadable) {
+    {
       const result = await sql<{
         code: string;
         naming: string | null;
@@ -255,16 +295,6 @@ const readSupplierNames = async (
         rows.set(row.code, prior === undefined ? next : stricterRow(prior, next));
       }
       for (const code of chunk) names.set(code, namingFromView(rows.get(code)));
-    } else {
-      const result = await sql<{ code: string; name: string | null }>`
-        select n.fiscal_code_clean as code, n.registry_name as name
-        from ${PUBLIC_NAMES} n
-        where n.fiscal_code_clean = any(${chunk}::text[]) and n.supplier_name_public is true`.execute(
-        trx
-      );
-      const registry = new Map<string, string>();
-      for (const row of result.rows) if (row.name !== null) registry.set(row.code, row.name);
-      for (const code of chunk) names.set(code, namingFromRegistry(registry.get(code)));
     }
   }
   return names;
