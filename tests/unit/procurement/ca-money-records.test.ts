@@ -471,6 +471,27 @@ describe('money-build contract records: a supplier scope’s fresh D6 check runs
   });
 });
 
+describe('money-build contract records: the floor in the meta', () => {
+  it('is the floor the page was read under, not a fixed day', async () => {
+    const build = fakeBuild(FACTS);
+    const floors: string[] = [];
+    const port: CaMoneyPort = {
+      ...build.port,
+      caFloor: () => Promise.resolve(ok('2019-07-01')),
+      contractRecords: (b, query, ref, floor, page) => {
+        floors.push(floor);
+        return build.port.contractRecords(b, query, ref, floor, page);
+      },
+    };
+    const page = (
+      await analysisRecords(depsOf(port, detailsPort()), { scope: { grain: 'contract' } })
+    )._unsafeUnwrap();
+    expect(page.meta.caAwardDayFrom).toBe('2019-07-01');
+    expect(floors).toEqual(['2019-07-01']);
+    expect(page.meta.buildId.endsWith('20190701')).toBe(true);
+  });
+});
+
 describe('money-build contract records: details the views do not hold', () => {
   it('lists a record the release no longer holds with the build’s fields only, and says so', async () => {
     const records = detailsPort(['seap:ca:1:1']);

@@ -1537,6 +1537,7 @@ describe('the floor a release publishes (da_release.ca_award_day_from)', () => {
       await setFloor('2026-01-01');
       const reanchored = (await getCaRecord(deps, 'seap:ca:901:1'))._unsafeUnwrapErr();
       expect(reanchored).toMatchObject({ type: 'NotFound', resource: OUTSIDE_WINDOW_RESOURCE });
+      expect(outsideWindowFloor(reanchored)).toBe('2026-01-01');
       expect(reanchored.message).toContain('2026-01-01');
       // A day to_char overflows on (past the timestamp range), one before the era, or an infinite
       // one is no floor: the fallback serves.
