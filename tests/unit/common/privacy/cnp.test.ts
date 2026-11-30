@@ -1,0 +1,206 @@
+/**
+ * The API's CNP mask (owner decision of 30 Nov 2026). Every code here is synthetic: built from
+ * made-up digits with the checksum computed below, no real person's.
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  CNP_PLACEHOLDER,
+  inputHoldsCnp,
+  isValidCnp,
+  maskCnpDeep,
+  maskCnpJson,
+  maskCnpRuns,
+} from '@/common/privacy/cnp.js';
+
+/** Parses a body this test built or received (trusted test data). */
+const parse = (text: string): unknown =>
+  // eslint-disable-next-line no-restricted-syntax -- the test parses a body it just produced
+  JSON.parse(text);
+
+const WEIGHTS = [2, 7, 9, 1, 4, 6, 3, 5, 8, 2, 7, 9];
+/** A synthetic CNP: 12 chosen digits plus their control digit. */
+const cnp = (twelve: string): string => {
+  const sum = WEIGHTS.reduce((acc, w, i) => acc + Number(twelve.charAt(i)) * w, 0);
+  const rest = sum % 11;
+  return `${twelve}${String(rest === 10 ? 1 : rest)}`;
+};
+
+const A = cnp('180010140123'); // 1800101401237
+const B = cnp('290123047001'); // 2|90|12|30|47|001: county 47 (old Bucharest sector 7): still masked
+const C = cnp('512123170045'); // county 70
+const wrongControl = (code: string): string =>
+  `${code.slice(0, 12)}${String((Number(code.slice(12)) + 1) % 10)}`;
+
+describe('isValidCnp', () => {
+  it('accepts the synthetic codes, whatever the county', () => {
+    expect(A).toBe('1800101401237');
+    for (const code of [A, B, C]) expect(isValidCnp(code)).toBe(true);
+  });
+
+  it('refuses a wrong control digit, month, day, first digit or length', () => {
+    expect(isValidCnp(wrongControl(A))).toBe(false);
+    expect(isValidCnp(cnp('180130140123'))).toBe(false); // month 13
+    expect(isValidCnp(cnp('180000140123'))).toBe(false); // month 00
+    expect(isValidCnp(cnp('180010040123'))).toBe(false); // day 00
+    expect(isValidCnp(cnp('180132440123'))).toBe(false); // month 13, day 24
+    expect(isValidCnp(cnp('180013440123'))).toBe(false); // day 34
+    expect(isValidCnp(cnp('080010140123'))).toBe(false); // first digit 0
+    expect(isValidCnp(A.slice(0, 12))).toBe(false);
+    expect(isValidCnp(`${A}0`)).toBe(false);
+    expect(isValidCnp(`${A.slice(0, 6)}x${A.slice(7)}`)).toBe(false);
+  });
+});
+
+describe('maskCnpRuns', () => {
+  it('masks each valid run with the same-length placeholder', () => {
+    const text = `Subsemnatul, CNP ${A}, domiciliat; martor ${B}.`;
+    const masked = maskCnpRuns(text);
+    expect(masked.count).toBe(2);
+    expect(masked.text).toBe(
+      `Subsemnatul, CNP ${CNP_PLACEHOLDER}, domiciliat; martor ${CNP_PLACEHOLDER}.`
+    );
+    expect(masked.text.length).toBe(text.length);
+    expect(CNP_PLACEHOLDER).toHaveLength(13);
+    expect(/[0-9]/u.test(CNP_PLACEHOLDER)).toBe(false);
+  });
+
+  it('leaves invalid runs and runs inside longer digit strings', () => {
+    const text = `nr. ${wrongControl(A)} / ${A}9 / 9${A} / ${A.slice(0, 12)}`;
+    expect(maskCnpRuns(text)).toEqual({ text, count: 0 });
+  });
+
+  it('masks a run glued to letters, and around multibyte text', () => {
+    const text = `CNP${A}ă — șțî ${B}🙂${C}`;
+    const masked = maskCnpRuns(text);
+    expect(masked.count).toBe(3);
+    expect(masked.text).toBe(`CNP${CNP_PLACEHOLDER}ă — șțî ${CNP_PLACEHOLDER}🙂${CNP_PLACEHOLDER}`);
+  });
+
+  it('leaves a run inside a hex token of 16+ characters with a letter (a hash)', () => {
+    const sha = `ab${A}cdef0123456789abcdef0123456789abcdef0123456789ab`;
+    expect(maskCnpRuns(`sha256 ${sha}`).count).toBe(0);
+    // 15 characters: not a hash, masked.
+    expect(maskCnpRuns(`ab${A}`).count).toBe(1);
+  });
+
+  it('is idempotent', () => {
+    const once = maskCnpRuns(`x ${A} y`).text;
+    expect(maskCnpRuns(once)).toEqual({ text: once, count: 0 });
+  });
+});
+
+describe('maskCnpJson', () => {
+  it('masks inside strings with the same length, and the body still parses', () => {
+    const body = JSON.stringify({ text: `a ${A} b`, nested: [B], sha: 'f'.repeat(64) });
+    const masked = maskCnpJson(body);
+    expect(masked.count).toBe(2);
+    expect(masked.text.length).toBe(body.length);
+    expect(parse(masked.text)).toEqual({
+      text: `a ${CNP_PLACEHOLDER} b`,
+      nested: [CNP_PLACEHOLDER],
+      sha: 'f'.repeat(64),
+    });
+  });
+
+  it('quotes the placeholder for a bare number, so the body still parses', () => {
+    const body = `{"id":${A},"neg":-${B},"float":${C}.5,"ok":1234567890123,"list":[${A}]}`;
+    const masked = maskCnpJson(body);
+    expect(masked.count).toBe(4);
+    expect(parse(masked.text)).toEqual({
+      id: CNP_PLACEHOLDER,
+      neg: CNP_PLACEHOLDER,
+      float: CNP_PLACEHOLDER,
+      ok: 1234567890123,
+      list: [CNP_PLACEHOLDER],
+    });
+  });
+
+  it('handles escapes: an escaped quote does not end the string, an escape is a boundary', () => {
+    const body = JSON.stringify({ t: `"${A}"\n${B}\\`, u: `\u0001${C}` });
+    const masked = maskCnpJson(body);
+    expect(masked.count).toBe(3);
+    expect(parse(masked.text)).toEqual({
+      t: `"${CNP_PLACEHOLDER}"\n${CNP_PLACEHOLDER}\\`,
+      u: `\u0001${CNP_PLACEHOLDER}`,
+    });
+  });
+
+  it('still masks text that is not well-formed JSON', () => {
+    expect(maskCnpJson(`{"a": "${A}`).count).toBe(1);
+    expect(maskCnpJson(`data: ${A} "${B}`).count).toBe(2);
+  });
+
+  it('every masked JSON body parses (mixed strings and numbers)', () => {
+    const values = [A, B, C, wrongControl(A)];
+    for (let k = 0; k < 64; k += 1) {
+      const pick = (n: number): string => values[(k + n) % values.length] ?? A;
+      const doc = {
+        n: Number(pick(0)),
+        s: `${pick(1)} ${pick(2)}`,
+        arr: [Number(pick(3)), pick(0), { deep: `x${pick(1)}y` }],
+        sha: `${pick(2)}abcdef0123456789`,
+      };
+      const masked = maskCnpJson(JSON.stringify(doc));
+      expect(() => parse(masked.text)).not.toThrow();
+      expect(inputHoldsCnp(parse(masked.text))).toBe(
+        // The hash-glued run is left alone by design; nothing else survives.
+        isValidCnp(pick(2))
+      );
+    }
+  });
+});
+
+describe('maskCnpDeep', () => {
+  it('masks strings and numbers in a nested value, and keeps an unchanged value as is', () => {
+    const value = { a: [`x ${A}`, Number(B)], b: { c: 7, d: null, e: true } };
+    const masked = maskCnpDeep(value);
+    expect(masked.count).toBe(2);
+    expect(masked.value).toEqual({ a: [`x ${CNP_PLACEHOLDER}`, CNP_PLACEHOLDER], b: value.b });
+    const clean = { a: 'nothing', n: 1234567890123 };
+    expect(maskCnpDeep(clean).value).toBe(clean);
+  });
+});
+
+describe('inputHoldsCnp', () => {
+  it('finds a CNP in a string, a number, a key or a nested value', () => {
+    expect(inputHoldsCnp(A)).toBe(true);
+    expect(inputHoldsCnp(Number(A))).toBe(true);
+    expect(inputHoldsCnp({ filter: { cui: { eq: Number(B) } } })).toBe(true);
+    expect(inputHoldsCnp({ [`k${C}`]: 1 })).toBe(true);
+    expect(inputHoldsCnp(`query { company(cui: "${A}") { name } }`)).toBe(true);
+    // No hash exception on input: refused, not served.
+    expect(inputHoldsCnp(`abcdef${A}abcdef`)).toBe(true);
+  });
+
+  it('passes ordinary inputs', () => {
+    expect(inputHoldsCnp({ cui: '14841555', q: 'spital 2024', page: 2 })).toBe(false);
+    expect(inputHoldsCnp(wrongControl(A))).toBe(false);
+    expect(inputHoldsCnp(`${A}0`)).toBe(false);
+    expect(inputHoldsCnp(null)).toBe(false);
+  });
+});
+
+describe('the known false-mask cost', () => {
+  it('about 0.37% of random 13-digit numbers pass the checks (12% × 31% × 10%)', () => {
+    // xorshift32: deterministic, integer only.
+    let seed = 0x2f6b_1d3a;
+    const next = (): number => {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      return seed >>> 0;
+    };
+    const SAMPLES = 400_000;
+    let passed = 0;
+    for (let k = 0; k < SAMPLES; k += 1) {
+      let run = String(1 + (next() % 9));
+      for (let d = 1; d < 13; d += 1) run += String(next() % 10);
+      if (isValidCnp(run)) passed += 1;
+    }
+    // Recorded: 0.372% expected; the sample lands within ±0.03 points of it.
+    expect(passed / SAMPLES).toBeGreaterThan(0.0034);
+    expect(passed / SAMPLES).toBeLessThan(0.004);
+  });
+});
