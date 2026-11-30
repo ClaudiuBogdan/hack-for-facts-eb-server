@@ -409,8 +409,18 @@ const load = async (db: Kysely<ProdDatabase>): Promise<void> => {
   // PROC-4ZMQ: two sources. TWO_SOURCE_WINNER: seap 4001 (2024) and 4002 (2022); archive 4101 (2019) and
   // 4102 (2018), both before the floor, as every archive record on prod (release 2). MIXED_SOURCE_WINNER:
   // seap 4201 (2023-07-07) and 4202 (2021-05-05); archive 4211 keyed ca:4201:1 (the same match id as seap's
-  // 4201, on the same day; publication ids are unique), 4203 (2022-09-09) and 4204 (undated).
-  const sourceRecords: [string, string, string | null, string | null, string, string?][] = [
+  // 4201, on the same day; publication ids are unique), 4203 (2022-09-09, under identity review) and 4204
+  // (undated). The archive's 4212 is keyed ca:4202:1, seap 4202's match id, but won by an unidentified party:
+  // a read that matched every source against every match id would count it for MIXED_SOURCE_WINNER.
+  const sourceRecords: [
+    string,
+    string,
+    string | null,
+    string | null,
+    string | null,
+    (string | undefined)?,
+    Fact['status']?,
+  ][] = [
     ['seap', '4001', '2024-02-02', '100.00', TWO_SOURCE_WINNER],
     ['seap', '4002', '2022-03-03', '200.00', TWO_SOURCE_WINNER],
     [ARCHIVE, '4101', '2019-04-04', '50.00', TWO_SOURCE_WINNER],
@@ -418,10 +428,11 @@ const load = async (db: Kysely<ProdDatabase>): Promise<void> => {
     ['seap', '4201', '2023-07-07', '10.00', MIXED_SOURCE_WINNER],
     ['seap', '4202', '2021-05-05', '20.00', MIXED_SOURCE_WINNER],
     [ARCHIVE, '4211', '2023-07-07', '30.00', MIXED_SOURCE_WINNER, '4201'],
-    [ARCHIVE, '4203', '2022-09-09', null, MIXED_SOURCE_WINNER],
+    [ARCHIVE, '4203', '2022-09-09', null, MIXED_SOURCE_WINNER, undefined, 'identity_review'],
     [ARCHIVE, '4204', null, '40.00', MIXED_SOURCE_WINNER],
+    [ARCHIVE, '4212', '2023-08-08', '60.00', null, '4202'],
   ];
-  for (const [source, pub, day, amount, code, matchPub] of sourceRecords) {
+  for (const [source, pub, day, amount, code, matchPub, status] of sourceRecords) {
     await factSql({
       pub,
       contract: '1',
@@ -430,6 +441,7 @@ const load = async (db: Kysely<ProdDatabase>): Promise<void> => {
       buyer: SOURCES_BUYER,
       source,
       ...(matchPub === undefined ? {} : { matchPub }),
+      ...(status === undefined ? {} : { status }),
     }).execute(db);
     await publicationSql(pub, `Doua surse ${pub}`, day, source).execute(db);
     await winnerSql(pub, '1', 'w1', 1, code, source).execute(db);
@@ -1101,17 +1113,44 @@ describe('a winner code’s contract awards', () => {
     const S = 'seap:ca:4201:1';
     const A3 = `${ARCHIVE}:ca:4203:1`;
     const S2 = 'seap:ca:4202:1';
-    // In the window: both 4201s (2023-07-07, one match id in each source), the archive's 4203 (no value) and
-    // seap's 4202; the archive's 4204 is undated.
+    // In the window: both 4201s (2023-07-07, one match id in each source), the archive's 4203 (no value,
+    // under review) and seap's 4202; the archive's 4204 is undated; the archive's 4212 (ca:4202:1) is not
+    // the code's.
     const summary = (
       await caWinnerSummary(deps, { winnerFiscalCode: MIXED_SOURCE_WINNER })
     )._unsafeUnwrap();
     expect(summary).toMatchObject({
       recordCount: 4,
       valuedCount: 3,
-      identityReviewCount: 0,
+      identityReviewCount: 1,
       undatedCount: 1,
     });
+    // An explicit window across sources: from and to inclusive, the archive's review record alone in 2022;
+    // both 4201s on the window's last day.
+    for (const [from, to, ids, review] of [
+      ['2022-01-01', '2022-12-31', [A3], 1],
+      ['2023-01-01', '2023-07-07', [A, S], 0],
+    ] as const) {
+      const inWindow = (
+        await caWinnerSummary(deps, { winnerFiscalCode: MIXED_SOURCE_WINNER, from, to })
+      )._unsafeUnwrap();
+      expect(inWindow).toMatchObject({
+        recordCount: ids.length,
+        identityReviewCount: review,
+        undatedCount: 1,
+      });
+      const listed = (
+        await listCaWinnerRecords(deps, {
+          winnerFiscalCode: MIXED_SOURCE_WINNER,
+          from,
+          to,
+          page: 1,
+          pageSize: 20,
+        })
+      )._unsafeUnwrap();
+      expect(listed.total).toBe(ids.length);
+      expect(listed.items.map((item) => item.recordId)).toEqual(ids);
+    }
     // A tie on the sort key breaks by (source_name, match_id): the archive host sorts first.
     const expected = {
       awardDayDesc: [A, S, A3, S2],
