@@ -63,7 +63,9 @@ export const cnpMaskedUiStream = (): TransformStream<UIMessageChunk, UIMessageCh
         case 'tool-input-delta':
           return;
         default:
-          controller.enqueue(maskCnpDeep(chunk, { keepKeys: AGENT_ID_KEYS }).value);
+          controller.enqueue(
+            maskCnpDeep(chunk, { keepKeys: AGENT_ID_KEYS, keepKeysMaxDepth: 0 }).value
+          );
       }
     },
     flush(controller) {

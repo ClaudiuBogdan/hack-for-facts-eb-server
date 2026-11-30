@@ -31,6 +31,7 @@ const HEX4 = /^[0-9a-fA-F]{4}$/u;
 const ZERO = 48;
 const NINE = 57;
 const QUOTE = 34;
+const POINT = 46;
 const BACKSLASH = 92;
 const MINUS = 45;
 
@@ -66,6 +67,14 @@ export interface CnpMaskResult {
 }
 
 /** The valid CNP runs among the maximal digit runs of `text[from, to)`, as start offsets. */
+/**
+ * Whether the run `text[start, end)` is part of a decimal number (`1800101401237.45`, `0.1800101401237`):
+ * a CNP is never written with a fraction, and a money figure with a 13-digit integer part is not one.
+ */
+const inDecimal = (text: string, start: number, end: number): boolean =>
+  (text.charCodeAt(end) === POINT && isDigit(text.charCodeAt(end + 1))) ||
+  (start >= 2 && text.charCodeAt(start - 1) === POINT && isDigit(text.charCodeAt(start - 2)));
+
 const validRunsIn = (text: string, from: number, to: number): number[] => {
   const starts: number[] = [];
   let i = from;
@@ -76,7 +85,8 @@ const validRunsIn = (text: string, from: number, to: number): number[] => {
     }
     let j = i;
     while (j < to && isDigit(text.charCodeAt(j))) j += 1;
-    if (j - i === CNP_LENGTH && isValidCnp(text.slice(i, j))) starts.push(i);
+    if (j - i === CNP_LENGTH && !inDecimal(text, i, j) && isValidCnp(text.slice(i, j)))
+      starts.push(i);
     i = j;
   }
   return starts;
@@ -193,6 +203,11 @@ const numberHoldsCnp = (value: number | bigint): boolean =>
 export interface CnpDeepOptions {
   /** Keys whose values are kept as they are (correlation ids: masking one could merge two). */
   readonly keepKeys?: ReadonlySet<string>;
+  /**
+   * The deepest object (0 = the value itself) whose `keepKeys` are kept; deeper ones, such as a
+   * tool's input or output, are masked whole. Required with `keepKeys`.
+   */
+  readonly keepKeysMaxDepth?: number;
 }
 
 /**
@@ -208,12 +223,13 @@ export const maskCnpDeep = <T>(
 ): { readonly value: T; readonly count: number } => {
   let count = 0;
   const keep = options.keepKeys;
+  const keepDepth = options.keepKeysMaxDepth ?? -1;
   const text = (node: string): string => {
     const masked = maskCnpRuns(node);
     count += masked.count;
     return masked.text;
   };
-  const walk = (node: unknown, key: string): unknown => {
+  const walk = (node: unknown, key: string, depth: number): unknown => {
     if (typeof node === 'string') return text(node);
     if (typeof node === 'number' || typeof node === 'bigint') {
       if (!numberHoldsCnp(node)) return node;
@@ -224,15 +240,17 @@ export const maskCnpDeep = <T>(
     const toJson = (node as { toJSON?: unknown }).toJSON;
     if (typeof toJson === 'function') {
       const json: unknown = (toJson as (key: string) => unknown).call(node, key);
-      if (json !== node) return walk(json, key);
+      if (json !== node) return walk(json, key, depth);
     }
-    if (Array.isArray(node)) return node.map((child, index) => walk(child, String(index)));
+    if (Array.isArray(node))
+      return node.map((child, index) => walk(child, String(index), depth + 1));
     const copy: Record<string, unknown> = {};
     for (const [name, child] of Object.entries(node))
-      copy[text(name)] = keep?.has(name) === true ? child : walk(child, name);
+      copy[text(name)] =
+        depth <= keepDepth && keep?.has(name) === true ? child : walk(child, name, depth + 1);
     return copy;
   };
-  const masked = walk(value, '') as T;
+  const masked = walk(value, '', 0) as T;
   return { value: count === 0 ? value : masked, count };
 };
 
@@ -245,8 +263,6 @@ const decodeEscapes = (text: string): string =>
     return code <= 0x10ffff ? String.fromCodePoint(code) : escape;
   });
 
-const DOT = 46;
-
 /**
  * Whether a number literal in `text` that is not a plain digit run (a fraction, an exponent) has
  * a valid CNP's value as JavaScript reads it (a JSON number, a GraphQL Float): `1.800101401237e12`,
@@ -257,12 +273,12 @@ const literalHoldsCnp = (text: string): boolean => {
   let i = 0;
   while (i < n) {
     const c = text.charCodeAt(i);
-    if (!isDigit(c) && c !== DOT) {
+    if (!isDigit(c) && c !== POINT) {
       i += 1;
       continue;
     }
     let j = i;
-    while (j < n && (isDigit(text.charCodeAt(j)) || text.charCodeAt(j) === DOT)) j += 1;
+    while (j < n && (isDigit(text.charCodeAt(j)) || text.charCodeAt(j) === POINT)) j += 1;
     let end = j;
     const e = text.charCodeAt(j);
     if (e === 101 || e === 69) {

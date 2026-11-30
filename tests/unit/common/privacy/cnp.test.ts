@@ -100,6 +100,16 @@ describe('maskCnpRuns', () => {
   });
 });
 
+describe('decimal numbers', () => {
+  it('a 13-digit integer part or fraction of a decimal is not a CNP (money figures)', () => {
+    const text = `total ${A}.45 RON, rata 0.${A}, CNP ${A}. Semnat.`;
+    const masked = maskCnpRuns(text);
+    expect(masked.count).toBe(1);
+    expect(masked.text).toBe(`total ${A}.45 RON, rata 0.${A}, CNP ${CNP_PLACEHOLDER}. Semnat.`);
+    expect(maskCnpJson(`{"sum":"${A}.45","n":${A}.45}`).count).toBe(0);
+  });
+});
+
 describe('maskCnpForLog', () => {
   it('masks a run glued to hex letters too (no hash exception in logs)', () => {
     expect(maskCnpForLog(`/x/face${A}`)).toBe(`/x/face${CNP_PLACEHOLDER}`);
@@ -121,13 +131,14 @@ describe('maskCnpJson', () => {
   });
 
   it('quotes the placeholder for a bare number, so the body still parses', () => {
-    const body = `{"id":${A},"neg":-${B},"float":${C}.5,"ok":1234567890123,"list":[${A}]}`;
+    const body = `{"id":${A},"neg":-${B},"exp":${C}e0,"float":${C}.5,"ok":1234567890123,"list":[${A}]}`;
     const masked = maskCnpJson(body);
     expect(masked.count).toBe(4);
     expect(parse(masked.text)).toEqual({
       id: CNP_PLACEHOLDER,
       neg: CNP_PLACEHOLDER,
-      float: CNP_PLACEHOLDER,
+      exp: CNP_PLACEHOLDER,
+      float: Number(`${C}.5`), // a decimal is not a CNP
       ok: 1234567890123,
       list: [CNP_PLACEHOLDER],
     });
@@ -200,10 +211,12 @@ describe('maskCnpDeep', () => {
     };
     expect(maskCnpDeep(selfish).value).toMatchObject({ n: CNP_PLACEHOLDER });
     // Kept keys (correlation ids) are not masked.
-    expect(maskCnpDeep({ id: `call_${A}`, text: A }, { keepKeys: new Set(['id']) }).value).toEqual({
-      id: `call_${A}`,
-      text: CNP_PLACEHOLDER,
-    });
+    expect(
+      maskCnpDeep(
+        { id: `call_${A}`, text: A, input: { id: A } },
+        { keepKeys: new Set(['id']), keepKeysMaxDepth: 0 }
+      ).value
+    ).toEqual({ id: `call_${A}`, text: CNP_PLACEHOLDER, input: { id: CNP_PLACEHOLDER } });
     const clean = { a: 'nothing', n: 1234567890123 };
     expect(maskCnpDeep(clean).value).toBe(clean);
   });

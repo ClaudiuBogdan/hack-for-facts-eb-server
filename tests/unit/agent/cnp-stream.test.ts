@@ -61,10 +61,13 @@ describe('cnpMaskedUiStream', () => {
         type: 'tool-input-available',
         toolCallId: `call_${A}`,
         toolName: 'search',
-        input: { q: A },
+        input: { q: A, id: A },
       },
     ]);
     expect(out.map((c) => c.type)).toEqual(['tool-input-start', 'tool-input-available']);
-    expect(out[1]).toMatchObject({ toolCallId: `call_${A}`, input: { q: CNP_PLACEHOLDER } });
+    expect(out[1]).toMatchObject({
+      toolCallId: `call_${A}`,
+      input: { q: CNP_PLACEHOLDER, id: CNP_PLACEHOLDER },
+    });
   });
 });

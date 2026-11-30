@@ -177,7 +177,9 @@ export const makeAgentRoutes = (deps: AgentRoutesDeps): FastifyPluginAsync => {
       // Ids are kept: masking two ids could merge two tool calls.
       const canonicalMessages = maskCnpDeep(
         [...history.value.filter((message) => message.role !== 'system'), lastMessage],
-        { keepKeys: AGENT_ID_KEYS }
+        // Messages (depth 1) and their parts (depth 3) keep their ids; a tool's input or output
+        // (deeper) is masked whole.
+        { keepKeys: AGENT_ID_KEYS, keepKeysMaxDepth: 3 }
       ).value as UIMessage[];
 
       // Persist the user turn BEFORE the provider call (crash-safe).
