@@ -63,9 +63,11 @@ export const RenderResponseSchema = Type.Object({
     /** Generation identity — the same values the ETag is built from. */
     runId: Type.String(),
     /**
-     * sha256 of the SOURCE text, before the API's CNP mask: the generation identity, not a hash
-     * of the served body. A body with a masked CNP folds to a different hash.
+     * Opaque identity of the served generation, `gen1:<documentId>:<runId>:<compilerVersion>`:
+     * derived from no text (a public hash of the unmasked text would confirm a masked CNP).
      */
+    generationToken: Type.String(),
+    /** Deprecated alias of `generationToken` (it carried the source text's sha256 before the CNP mask). */
     textSha256: Type.String(),
     compilerVersion: Type.String(),
     compiledAt: Type.String(),

@@ -113,11 +113,23 @@ behaviour unchanged.
   A pair displays a single newline after the last header chunk. Its synthetic paragraph occupies one UTF-16 code
   unit, including when either page already has edge whitespace. The form SHA-256 covers the UTF-8 encoding of
   header text, newline and body text. A cold hash uses the DDL's `render_chunk_text` fold. The API caches the hash
-  by form and composition digest and rechecks the gate on each read. GraphQL folds only when the selection names
-  `textSha256`, with fragments resolved first, so a status or count selection never folds a composition. A REST
-  read of a pair still folds once per composition and process on a cold cache; publishing the folded hash with the
-  composition (scrapper) removes that. For pairs, the TLDF generation body hash is the composition digest and the compiler and
+  by form and composition digest and rechecks the gate on each read. The hash is internal: the usecase compares it
+  across the manifest and chunks, and the fold gate compares it with raw. A REST read of a pair still folds once per
+  composition and process on a cold cache; publishing the folded hash with the composition (scrapper) removes that.
+  GraphQL never folds. For pairs, the TLDF generation body hash is the composition digest and the compiler and
   parser versions describe the body. `meta.renderHead` records these substitutions.
+
+  **No text hash is public (CNP mask, 2026-11-30).** The API masks valid CNPs in every response body (owner
+  decision `20261130-mask-cnps-at-the-api-and-serve-sole-traders-masked`, scrapper repo). A public hash of the
+  unmasked text would confirm a guessed CNP, so the render routes and GraphQL serve the opaque generation token
+  `gen1:<documentId>:<runId>:<compilerVersion>` instead (`core/generation-token.ts`, root's ruling A). It goes in:
+  - `meta.generationToken`, with `meta.textSha256` as its deprecated alias (the client's schema still needs the key);
+  - the TLDF head's `text_sha256` and `generation.body_sha256`, whose keys stay so TLDF 1.1 readers parse;
+  - GraphQL `LegalRenderInfo.generationToken`, with `textSha256` deprecated to the same value;
+  - the ETag, `W/"<token>-m<CNP_MASK_VERSION>"` (legacy source only; legal_v2 is `no-store`).
+
+  `meta.bodyMask` (`cnp/<version>`) names the mask the body went through. The placeholder has the CNP's length, so
+  spans and offsets stay valid.
 
   Conversion (`core/v2/tldf-unit.ts`):
   - every stored chunk is validated (TypeBox), and the TLDF 1.1 output is built from an allowlist, never spread;

@@ -18,7 +18,7 @@
  * time by index; the manifest declares the extent up front.
  *
  * GENERATION-IDENTITY ETag — deliberately NOT a payload hash. The tag is
- * `W/"<run_id>-<text_sha256[:16]>-<compiler_version>-m<CNP_MASK_VERSION>"`, read from
+ * `W/"<generation token>-m<CNP_MASK_VERSION>"` (`core/generation-token.ts`), read from
  * `document_generations`: the generation row and the payload rows are bound
  * structurally (composite FK + jsonb CHECKs) and replaced in one transaction,
  * so the identity IS a validator for the bytes — hashing multi-MB payloads
@@ -34,9 +34,11 @@
  * char offsets stay valid. The served bytes are therefore the generation's bytes passed through
  * one mask rule: the ETag names the rule's version, so a rule change (or the first masked
  * deploy) never answers 304 to a client holding a body served under another rule.
- * `text_sha256` (meta, the tldf head and GraphQL) stays the SOURCE text's hash, before the mask:
- * it is the generation identity the manifest/chunk consistency check and the raw fold gate
- * compare, not a hash of the served body. `meta.bodyMask` says which mask the body went through.
+ * No hash of the source text leaves this route: a public hash of the unmasked text would
+ * confirm a guessed CNP. `meta.generationToken`, the tldf head's `text_sha256` and
+ * `generation.body_sha256`, and the ETag carry the opaque generation token instead;
+ * `meta.textSha256` is its deprecated alias (the client's schema still requires the key).
+ * `meta.bodyMask` says which mask the body went through.
  *
  * TYPED ERRORS. Module-local render errors map here (the kernel HTTP_STATUS
  * has no 403/409 variants): RENDER_RESTRICTED → 403, RENDER_UNAVAILABLE /
@@ -59,6 +61,7 @@ import {
   type RenderParams,
   type RenderQuery,
 } from './schemas.js';
+import { legalGenerationToken, withPublicGenerationToken } from '../../core/generation-token.js';
 import { getDocumentRenderChunk } from '../../core/usecases.js';
 
 import type { LegalRenderRepo, LegalRenderSource } from '../../core/ports.js';
@@ -93,11 +96,11 @@ const SHARED_CACHE_STALE_WHILE_REVALIDATE_SECONDS = 60;
 export const LEGAL_RENDER_BODY_MASK = `cnp/${CNP_MASK_VERSION}`;
 
 /**
- * `W/"<run_id>-<text_sha256[:16]>-<compiler_version>-m<CNP_MASK_VERSION>"`: the generation
- * identity plus the version of the mask applied to the served body.
+ * `W/"<generation token>-m<CNP_MASK_VERSION>"`: the generation identity (derived from no text)
+ * plus the version of the mask applied to the served body.
  */
 export const legalRenderEtag = (info: LegalRenderInfo): string =>
-  `W/"${info.runId}-${info.textSha256.slice(0, 16)}-${info.compilerVersion}-m${CNP_MASK_VERSION}"`;
+  `W/"${legalGenerationToken(info)}-m${CNP_MASK_VERSION}"`;
 
 /**
  * RFC 9110 `If-None-Match`: a comma-separated list of entity tags, or `*`.
@@ -207,6 +210,7 @@ export const makeLegalRoutes = (deps: MakeLegalRoutesDeps): FastifyPluginAsync =
       }
 
       const payload: LegalRenderPayload = outcome.value;
+      const generationToken = legalGenerationToken(payload.info);
       if (payload.cacheable === false) {
         // legal_v2: no validator covers what can change under one composition
         // (link targets, custody); never cached, never revalidated.
@@ -225,12 +229,14 @@ export const makeLegalRoutes = (deps: MakeLegalRoutesDeps): FastifyPluginAsync =
           kind: payload.kind,
           chunkIndex: payload.chunkIndex,
           chunkCount: payload.info.chunkCount ?? 1,
-          tldf: payload.tldf,
+          tldf: withPublicGenerationToken(payload.tldf, generationToken),
         },
         meta: {
           requestId: request.id,
           runId: payload.info.runId,
-          textSha256: payload.info.textSha256,
+          generationToken,
+          /** Deprecated alias of generationToken; never the text hash (see the docblock). */
+          textSha256: generationToken,
           compilerVersion: payload.info.compilerVersion,
           compiledAt: payload.info.compiledAt,
           bodyMask: LEGAL_RENDER_BODY_MASK,

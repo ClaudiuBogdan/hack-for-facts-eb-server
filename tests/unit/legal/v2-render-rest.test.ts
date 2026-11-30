@@ -14,7 +14,6 @@ import fastifyLib, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
-
 import {
   makeLegalRenderRepoV2,
   makeLegalRenderSourceV2,
@@ -104,7 +103,9 @@ describe('legal_v2 render route', () => {
     expect(body.data).toMatchObject({ documentId: 'f9', kind: 'envelope', chunkCount: 1 });
     expect(body.meta).toMatchObject({
       runId: '55',
-      textSha256: unit.textSha256,
+      // The generation token, never the unit's text hash (core/generation-token.ts).
+      generationToken: 'gen1:f9:55:unit-compiler-v1',
+      textSha256: 'gen1:f9:55:unit-compiler-v1',
       renderSource: 'legal_v2:tldf-unit/1',
       bodyMask: `cnp/${CNP_MASK_VERSION}`,
       servedForm: { documentId: 'f9', versionKind: 'original', caveat: null },
@@ -116,6 +117,12 @@ describe('legal_v2 render route', () => {
       marks: { kind: string; link?: { kind: string; target_act_id?: number; href?: string } }[];
     };
     expect(tldf.format_version).toBe('1.1');
+    // Neither source hash leaves the server: the head carries the token in both slots.
+    expect(res.body).not.toContain(unit.textSha256);
+    expect(res.body).not.toContain('b'.repeat(64));
+    expect((body.data.tldf as { text_sha256: unknown }).text_sha256).toBe(
+      'gen1:f9:55:unit-compiler-v1'
+    );
     expect(tldf.generation.run_id).toBe(55);
     const links = tldf.marks.filter((m) => m.kind === 'reference').map((m) => m.link);
     expect(links[0]).toEqual({ kind: 'act' });

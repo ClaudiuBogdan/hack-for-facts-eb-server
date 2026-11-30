@@ -383,7 +383,7 @@ run('legal_v2 on real DDL', () => {
 
   it('gates render metadata, link locators and image descriptions', async () => {
     const data = await gql(`{ legalAct(actId: "7") { documents { documentId readable
-      render { renderStatus privacyClass textSha256 compilerVersion compiledAt chunkCount } } } }`);
+      render { renderStatus privacyClass generationToken textSha256 compilerVersion compiledAt chunkCount } } } }`);
     const docs = (data['legalAct'] as { documents: Record<string, unknown>[] }).documents;
     const byId = new Map(docs.map((d) => [d['documentId'], d]));
     expect(byId.get('f103')).toEqual({
@@ -392,6 +392,7 @@ run('legal_v2 on real DDL', () => {
       render: {
         renderStatus: 'content_unavailable',
         privacyClass: 'restricted',
+        generationToken: '',
         textSha256: '',
         compilerVersion: '',
         compiledAt: '',
@@ -543,15 +544,25 @@ run('legal_v2 on real DDL', () => {
     });
 
     const result = await gql(`{ legalAct(actId: "7") { canonical { documentId readable sourceUrl
-      render { renderStatus textSha256 chunkCount } } } }`);
+      render { renderStatus generationToken textSha256 chunkCount } } } }`);
+    // GraphQL serves the opaque generation token, never the text hash (deprecated textSha256 is
+    // its alias): a public hash of the unmasked text would confirm a CNP the API masks.
+    const head = (await source.read('f106', 0))._unsafeUnwrap().info;
+    const token = `gen1:f106:${head.runId}:${head.compilerVersion}`;
     expect(result['legalAct']).toEqual({
       canonical: {
         documentId: 'f106',
         readable: true,
         sourceUrl: portalUrl('5106'),
-        render: { renderStatus: 'served', textSha256: sha(PAIR_TEXT), chunkCount: 4 },
+        render: {
+          renderStatus: 'served',
+          generationToken: token,
+          textSha256: token,
+          chunkCount: 4,
+        },
       },
     });
+    expect(JSON.stringify(result)).not.toContain(sha(PAIR_TEXT));
   });
 
   it('translates outline, presentation nodes and verified search ranges into the same UTF-16 text', async () => {
