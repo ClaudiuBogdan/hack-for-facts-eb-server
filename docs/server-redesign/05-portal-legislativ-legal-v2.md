@@ -130,9 +130,12 @@ behaviour unchanged.
   - the ETag, `W/"<token>-m<CNP_MASK_VERSION>"` (legacy source only; legal_v2 is `no-store`).
 
   `meta.bodyMask` (`cnp/<version>`) names the mask the body went through. The placeholder has the CNP's length, so
-  spans and offsets stay valid. The response hook masks each JSON string alone, so the route first masks each
-  block's reading text, runs joined in fold order, to catch a CNP split across runs (`core/mask-runs.ts`; none
-  among 683 on three dev forms, 2026-11-30).
+  spans and offsets stay valid. The response hook masks each JSON string alone. A run's `sep` is the source's exact
+  gap, so the payload's fold is the source text, and the route first masks every CNP in that fold with a strict
+  matcher, giving each run back its slice (`core/mask-runs.ts`). That covers a CNP split across runs, children or
+  sibling blocks, and one right after hex letters, which the hook's digest exception would pass. None was split
+  among 683 on three dev forms (2026-11-30). A CNP split across two chunks of one document is not covered; it needs
+  a source with no gap between top-level blocks at a chunk boundary.
 
   Conversion (`core/v2/tldf-unit.ts`):
   - every stored chunk is validated (TypeBox), and the TLDF 1.1 output is built from an allowlist, never spread;

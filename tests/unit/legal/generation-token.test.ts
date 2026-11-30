@@ -53,7 +53,7 @@ const run = (text: string, start: number, extra: Record<string, unknown> = {}) =
   ...extra,
 });
 
-describe('maskCnpAcrossRuns', () => {
+describe("maskCnpAcrossRuns (the payload's reading text)", () => {
   it('the fixture CNP is valid', () => {
     expect(isValidCnp(CNP)).toBe(true);
   });
@@ -82,32 +82,58 @@ describe('maskCnpAcrossRuns', () => {
     expect(tldf.blocks[0]?.content[0]?.text).toBe(a);
   });
 
-  it('masks a split inside nested children, and a child between runs breaks the line', () => {
-    const a = CNP.slice(0, 7);
-    const b = CNP.slice(7);
-    // The child holds the CNP split across two of its runs.
-    const child = { id: 'c', span: [7, 20], content: [run(a, 7), run(b, 14)] };
-    const tldf = {
-      blocks: [
+  it('masks across a block and its child, and across sibling blocks, when the source has no gap', () => {
+    const head = `CNP ${CNP.slice(0, 6)}`;
+    const tail = CNP.slice(6);
+    // A cell's own run ends with six digits; its child block starts with seven (no sep).
+    const cell = {
+      id: 'cell',
+      span: [0, head.length + tail.length],
+      content: [run(head, 0)],
+      children: [
         {
-          id: 'p',
-          span: [0, 40],
-          // The parent's two halves are separated by the child in reading order: no join.
-          content: [run(a, 0), run(b, 25)],
-          children: [child],
+          id: 'cell.1',
+          span: [head.length, head.length + tail.length],
+          content: [run(tail, head.length)],
         },
       ],
     };
-    const out = maskCnpAcrossRuns(tldf) as {
-      blocks: { content: { text: string }[]; children: { content: { text: string }[] }[] }[];
-    };
-    expect(out.blocks[0]?.children[0]?.content.map((r) => r.text).join('')).toBe(CNP_PLACEHOLDER);
-    expect(out.blocks[0]?.content.map((r) => r.text)).toEqual([a, b]);
+    // Two sibling top-level blocks, the second starting with no gap.
+    const siblings = [
+      { id: 'a', span: [0, head.length], content: [run(head, 0)] },
+      {
+        id: 'b',
+        span: [head.length, head.length + tail.length],
+        content: [run(tail, head.length)],
+      },
+    ];
+    for (const blocks of [[cell], siblings]) {
+      const out = maskCnpAcrossRuns({ blocks });
+      const text = JSON.stringify(out);
+      expect(text).not.toContain(CNP.slice(0, 6));
+      expect(text).not.toContain(tail);
+      expect(text).toContain(`CNP ${CNP_PLACEHOLDER.slice(0, 6)}`);
+      expect(text).toContain(CNP_PLACEHOLDER.slice(6));
+    }
   });
 
-  it('leaves a CNP inside a single run to the response hook', () => {
-    const tldf = { blocks: [{ id: 'p', span: [0, 13], content: [run(CNP, 0)] }] };
+  it('a source gap (sep) keeps two digit groups apart', () => {
+    const blocks = [
+      { id: 'a', span: [0, 6], content: [run(CNP.slice(0, 6), 0)] },
+      { id: 'b', span: [7, 14], content: [run(CNP.slice(6), 7, { sep: '\n' })] },
+    ];
+    const tldf = { blocks };
     expect(maskCnpAcrossRuns(tldf)).toBe(tldf);
+  });
+
+  it('masks a CNP inside one run, also right after hex letters (no digest exception in prose)', () => {
+    for (const text of [CNP, `abc${CNP}`, `x ${CNP} y ${CNP}`]) {
+      const tldf = { blocks: [{ id: 'p', span: [0, text.length], content: [run(text, 0)] }] };
+      const out = maskCnpAcrossRuns(tldf) as { blocks: { content: { text: string }[] }[] };
+      const masked = out.blocks[0]?.content[0]?.text ?? '';
+      expect(masked).toHaveLength(text.length);
+      expect(masked).not.toContain(CNP);
+    }
   });
 
   it('returns the same object when nothing is split', () => {
