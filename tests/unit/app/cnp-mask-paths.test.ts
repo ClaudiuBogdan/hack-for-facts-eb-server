@@ -1,0 +1,75 @@
+/**
+ * The CNP mask on the paths the response hook never sees as JSON text it could safely rewrite
+ * (owner decision of 30 Nov 2026): MCP tool output (JSON nested in a JSON string; also what the
+ * agent's in-process tools return) and the hijacked CSV exports. Synthetic codes only.
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import { CNP_PLACEHOLDER, inputHoldsCnp } from '@/common/privacy/cnp.js';
+import { writeToResponseStream } from '@/modules/campaign-admin/shell/rest/csv.js';
+import { createMcpHttpDispatcher } from '@/modules/shared/shell/mcp/http-dispatch.js';
+import { createKernelMcpServer, withCnpMaskedOutput } from '@/modules/shared/shell/mcp/server.js';
+
+import type { KernelMcpTool } from '@/modules/shared/shell/mcp/types.js';
+import type { ServerResponse } from 'node:http';
+
+/** Parses a body this test built or received (trusted test data). */
+const parse = (text: string): unknown =>
+  // eslint-disable-next-line no-restricted-syntax -- the test parses a body it just produced
+  JSON.parse(text);
+
+const A = '1800101401237';
+
+const tool: KernelMcpTool = {
+  name: 'get_test_item',
+  description: 'test',
+  inputShape: {},
+  handler: () =>
+    Promise.resolve({
+      ok: true,
+      kind: 'item',
+      item: { text: `CNP ${A}`, code: Number(A), nested: [{ note: `x${A}` }] },
+      summary: `one item, ${A}`,
+    }),
+};
+
+describe('MCP tool output', () => {
+  it('is masked at value level: structuredContent and the text JSON agree and parse', async () => {
+    const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer([tool]));
+    const res = (await dispatcher.dispatch({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'get_test_item', arguments: {} },
+    })) as { result: { content: { text: string }[]; structuredContent: unknown } };
+    await dispatcher.close();
+    const text = parse(res.result.content[0]?.text ?? 'null');
+    expect(text).toEqual(res.result.structuredContent);
+    expect(inputHoldsCnp(text)).toBe(false);
+    expect(text).toMatchObject({
+      item: {
+        text: `CNP ${CNP_PLACEHOLDER}`,
+        code: CNP_PLACEHOLDER,
+        nested: [{ note: `x${CNP_PLACEHOLDER}` }],
+      },
+      summary: `one item, ${CNP_PLACEHOLDER}`,
+    });
+  });
+
+  it('withCnpMaskedOutput masks an in-process call (the agent path)', async () => {
+    const out = await withCnpMaskedOutput(tool).handler({});
+    expect(inputHoldsCnp(out)).toBe(false);
+  });
+});
+
+describe('hijacked CSV exports', () => {
+  it('mask each written chunk, keeping the row quoting', async () => {
+    const written: string[] = [];
+    const response = {
+      write: (chunk: string) => (written.push(chunk), true),
+    } as unknown as ServerResponse;
+    await writeToResponseStream(response, `"Ion, ${A}",${A}\n`);
+    expect(written).toEqual([`"Ion, ${CNP_PLACEHOLDER}",${CNP_PLACEHOLDER}\n`]);
+  });
+});

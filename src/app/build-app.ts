@@ -10,6 +10,7 @@ import fastifyLib, { type FastifyInstance, type FastifyError } from 'fastify';
 import { err, ok, type Result } from 'neverthrow';
 
 import { resolveBuildPlan, type AppOptions } from './build-plan.js';
+import { registerCnpMask } from './cnp-mask.js';
 // NOTE: `registerRedesignSurface` (and the whole redesign module graph it pulls in)
 // is loaded via a dynamic import() inside the feature-gated block below — NOT a
 // static import — so that when the kernel config is omitted (unit-test
@@ -20,6 +21,7 @@ import {
   BUDGET_DOCUMENT_INTERACTION_ID,
   DEBATE_REQUEST_INTERACTION_ID,
 } from '../common/campaign-user-interactions.js';
+import { maskCnpRuns } from '../common/privacy/cnp.js';
 import { CacheNamespace, initCache } from '../infra/cache/index.js';
 import { systemClock } from '../infra/clock/index.js';
 import {
@@ -552,6 +554,9 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
       ...fastifyOptions.routerOptions,
     },
   });
+  // The CNP mask (owner decision of 30 Nov 2026) before any other hook, plugin or route: every
+  // legacy route and the redesign surface mounted below are masked by this one registration.
+  registerCnpMask(app);
   const repoLogger = app.log as unknown as import('pino').Logger;
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
@@ -635,8 +640,9 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
         req: {
           method: request.method,
           // The path only: a query string can carry a personal code a caller typed (a value the
-          // route refuses still arrives in the URL), and request logs are kept.
-          url: getRequestPath(request.url),
+          // route refuses still arrives in the URL), and request logs are kept. A CNP in the path
+          // is masked too.
+          url: maskCnpRuns(getRequestPath(request.url)).text,
           host: request.host,
           remoteAddress: request.ip,
           remotePort: request.socket.remotePort,
@@ -667,8 +673,9 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
         req: {
           method: request.method,
           // The path only: a query string can carry a personal code a caller typed (a value the
-          // route refuses still arrives in the URL), and request logs are kept.
-          url: getRequestPath(request.url),
+          // route refuses still arrives in the URL), and request logs are kept. A CNP in the path
+          // is masked too.
+          url: maskCnpRuns(getRequestPath(request.url)).text,
           host: request.host,
           remoteAddress: request.ip,
           remotePort: request.socket.remotePort,
