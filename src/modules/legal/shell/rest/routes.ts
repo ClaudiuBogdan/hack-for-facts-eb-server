@@ -18,7 +18,7 @@
  * time by index; the manifest declares the extent up front.
  *
  * GENERATION-IDENTITY ETag — deliberately NOT a payload hash. The tag is
- * `W/"<run_id>-<text_sha256[:16]>-<compiler_version>"`, read from
+ * `W/"<run_id>-<text_sha256[:16]>-<compiler_version>-m<CNP_MASK_VERSION>"`, read from
  * `document_generations`: the generation row and the payload rows are bound
  * structurally (composite FK + jsonb CHECKs) and replaced in one transaction,
  * so the identity IS a validator for the bytes — hashing multi-MB payloads
@@ -28,6 +28,16 @@
  * every chunk of one generation; that is sound because an ETag is scoped to
  * its URL.
  *
+ * CNP MASK (owner decision 2026-11-30, docs/project/decisions/20261130-mask-cnps-at-the-api-
+ * and-serve-sole-traders-masked.md in the scrapper repo). The app-wide response hook replaces
+ * every valid CNP in the body with a same-length placeholder AFTER this handler, so spans and
+ * char offsets stay valid. The served bytes are therefore the generation's bytes passed through
+ * one mask rule: the ETag names the rule's version, so a rule change (or the first masked
+ * deploy) never answers 304 to a client holding a body served under another rule.
+ * `text_sha256` (meta, the tldf head and GraphQL) stays the SOURCE text's hash, before the mask:
+ * it is the generation identity the manifest/chunk consistency check and the raw fold gate
+ * compare, not a hash of the served body. `meta.bodyMask` says which mask the body went through.
+ *
  * TYPED ERRORS. Module-local render errors map here (the kernel HTTP_STATUS
  * has no 403/409 variants): RENDER_RESTRICTED → 403, RENDER_UNAVAILABLE /
  * RENDER_INCONSISTENT → 409, render_not_found → 404; kernel `ApiError`s keep
@@ -36,6 +46,7 @@
  * shared cache.
  */
 
+import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
 import { httpStatusFor, type ApiError } from '@/modules/shared/index.js';
 
 import {
@@ -78,9 +89,15 @@ const DEFAULT_RENDER_TTL_SECONDS = 600;
 export const LEGAL_RENDER_SHARED_CACHE_TTL_SECONDS = 300;
 const SHARED_CACHE_STALE_WHILE_REVALIDATE_SECONDS = 60;
 
-/** `W/"<run_id>-<text_sha256[:16]>-<compiler_version>"` — generation identity. */
+/** The mask the served body went through (`meta.bodyMask`); the ETag carries the same version. */
+export const LEGAL_RENDER_BODY_MASK = `cnp/${CNP_MASK_VERSION}`;
+
+/**
+ * `W/"<run_id>-<text_sha256[:16]>-<compiler_version>-m<CNP_MASK_VERSION>"`: the generation
+ * identity plus the version of the mask applied to the served body.
+ */
 export const legalRenderEtag = (info: LegalRenderInfo): string =>
-  `W/"${info.runId}-${info.textSha256.slice(0, 16)}-${info.compilerVersion}"`;
+  `W/"${info.runId}-${info.textSha256.slice(0, 16)}-${info.compilerVersion}-m${CNP_MASK_VERSION}"`;
 
 /**
  * RFC 9110 `If-None-Match`: a comma-separated list of entity tags, or `*`.
@@ -216,6 +233,7 @@ export const makeLegalRoutes = (deps: MakeLegalRoutesDeps): FastifyPluginAsync =
           textSha256: payload.info.textSha256,
           compilerVersion: payload.info.compilerVersion,
           compiledAt: payload.info.compiledAt,
+          bodyMask: LEGAL_RENDER_BODY_MASK,
           ...(payload.renderSource !== undefined && { renderSource: payload.renderSource }),
           ...payload.extraMeta,
         },

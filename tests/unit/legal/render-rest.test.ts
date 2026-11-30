@@ -24,6 +24,7 @@ import fastifyLib, { type FastifyInstance } from 'fastify';
 import { err, ok } from 'neverthrow';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
 import { getDocumentRenderChunk } from '@/modules/legal/core/usecases.js';
 import {
   LEGAL_RENDER_SHARED_CACHE_TTL_SECONDS,
@@ -220,9 +221,14 @@ describe('GET /api/v1/legal/documents/:documentId/render', () => {
     const first = await instance.inject({ url: '/api/v1/legal/documents/100023/render' });
     const info = docs.get('100023')?.info;
     if (info === undefined) throw new Error('fixture doc missing');
-    const expectedTag = `W/"${info.runId}-${info.textSha256.slice(0, 16)}-${info.compilerVersion}"`;
+    // The tag names the CNP mask's version: the body is the generation passed through that rule.
+    const expectedTag = `W/"${info.runId}-${info.textSha256.slice(0, 16)}-${info.compilerVersion}-m${CNP_MASK_VERSION}"`;
     expect(legalRenderEtag(info)).toBe(expectedTag);
     expect(first.headers.etag).toBe(expectedTag);
+    // textSha256 stays the source hash; bodyMask names the mask the body went through.
+    const firstMeta = first.json<{ meta: Record<string, unknown> }>().meta;
+    expect(firstMeta['textSha256']).toBe(info.textSha256);
+    expect(firstMeta['bodyMask']).toBe(`cnp/${CNP_MASK_VERSION}`);
     expect(first.headers['cache-control']).toContain('public');
     // The shared-cache window is bounded (M/M04): a public → restricted flip
     // on a URL with no generation component must stop being served within
@@ -248,6 +254,16 @@ describe('GET /api/v1/legal/documents/:documentId/render', () => {
       headers: { 'if-none-match': expectedTag.replace(/^W\//u, '') },
     });
     expect(strongEcho.statusCode).toBe(304);
+
+    // A tag from before the mask (or from another mask version) is not this representation:
+    // the client gets the masked body, never a 304 that keeps an unmasked one.
+    const premask = await instance.inject({
+      url: '/api/v1/legal/documents/100023/render',
+      headers: {
+        'if-none-match': `W/"${info.runId}-${info.textSha256.slice(0, 16)}-${info.compilerVersion}"`,
+      },
+    });
+    expect(premask.statusCode).toBe(200);
   });
 
   it('404s an unknown document', async () => {

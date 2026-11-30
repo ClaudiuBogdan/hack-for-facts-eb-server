@@ -62,9 +62,15 @@ export const RenderResponseSchema = Type.Object({
     requestId: Type.String(),
     /** Generation identity — the same values the ETag is built from. */
     runId: Type.String(),
+    /**
+     * sha256 of the SOURCE text, before the API's CNP mask: the generation identity, not a hash
+     * of the served body. A body with a masked CNP folds to a different hash.
+     */
     textSha256: Type.String(),
     compilerVersion: Type.String(),
     compiledAt: Type.String(),
+    /** The mask the served body went through, `cnp/<CNP_MASK_VERSION>` (same-length placeholder). */
+    bodyMask: Type.String(),
     /** legal_v2 only: where the body came from ('legal_v2:tldf-unit/1'). */
     renderSource: Type.Optional(Type.String()),
     /** legal_v2 only: the served form (kind, caveat, Portal label and date, source URL). */

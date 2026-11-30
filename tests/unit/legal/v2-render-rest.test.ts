@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import fastifyLib, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
+
 import {
   makeLegalRenderRepoV2,
   makeLegalRenderSourceV2,
@@ -104,6 +106,7 @@ describe('legal_v2 render route', () => {
       runId: '55',
       textSha256: unit.textSha256,
       renderSource: 'legal_v2:tldf-unit/1',
+      bodyMask: `cnp/${CNP_MASK_VERSION}`,
       servedForm: { documentId: 'f9', versionKind: 'original', caveat: null },
       renderHead: { version: 1 },
     });

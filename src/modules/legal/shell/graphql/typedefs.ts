@@ -215,6 +215,7 @@ const objectsAndQuery = /* GraphQL */ `
     documentId: String!
     renderStatus: String!
     privacyClass: String!
+    "sha256 of the source text before the API's CNP mask (the generation identity), not of the served body: a body with a masked CNP folds to a different hash."
     textSha256: String!
     compilerVersion: String!
     compiledAt: String!
