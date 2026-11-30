@@ -336,29 +336,34 @@ const recordKindOf = (kind: ContractKind | null): string | null =>
 
 /**
  * A records row: date, value, status, kind and CPV from the build (so the page sums to its
- * figures); title, buyer and winner from the views' details. A fact whose details the release no
- * longer holds is still listed (never dropped: the total is the figures' count), with no title,
+ * figures); title, buyer and winner from the views' details (no supplier for a fact the build marks
+ * a joint win). A fact whose details the release no longer holds is still listed (never dropped: the total is the figures' count), with no title,
  * buyer or supplier, and `detailsAvailable` false.
  */
 export const caMoneyRecordRow = (
   fact: CaMoneyRecordFact,
   query: CaMoneyQuery,
   detail: CaMoneyRecordDetail | undefined
-): AnalysisRecordRow => ({
-  id: fact.recordId,
-  date: fact.awardDay,
-  title: detail?.title ?? null,
-  authorityCui: detail?.authorityCui ?? null,
-  authorityName: detail?.authorityName ?? null,
-  supplierCui: detail?.supplierCui ?? null,
-  supplierName: detail?.supplierName ?? null,
-  supplierDisplayKind: detail?.supplierDisplayKind ?? null,
-  valueRon: caMoneyCountedLei(fact, query),
-  status: fact.status,
-  recordKind: recordKindOf(fact.contractKind),
-  cpvCode: fact.cpvCode,
-  detailsAvailable: detail !== undefined,
-});
+): AnalysisRecordRow => {
+  // A fact the build counts as a joint win names no supplier, whatever winners a later release
+  // lists for its id (Sol round 1): its money is never shown beside one firm.
+  const supplier = fact.jointWin ? undefined : detail;
+  return {
+    id: fact.recordId,
+    date: fact.awardDay,
+    title: detail?.title ?? null,
+    authorityCui: detail?.authorityCui ?? null,
+    authorityName: detail?.authorityName ?? null,
+    supplierCui: supplier?.supplierCui ?? null,
+    supplierName: supplier?.supplierName ?? null,
+    supplierDisplayKind: supplier?.supplierDisplayKind ?? null,
+    valueRon: caMoneyCountedLei(fact, query),
+    status: fact.status,
+    recordKind: recordKindOf(fact.contractKind),
+    cpvCode: fact.cpvCode,
+    detailsAvailable: detail !== undefined,
+  };
+};
 
 /** The series measures this source serves (the anchor ones, as the DA grain does). */
 const SERIES_MEASURES: ReadonlySet<MeasureId> = new Set([

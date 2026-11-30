@@ -400,7 +400,7 @@ const CA_MONEY_RECORDS_NOTE =
   'contract records are the money build’s records of this scope, one per contract, in its order: date, valueRon (the lei the figures count, null where they count none), status, kind and CPV are the build’s, so the pages sum to the figures; title, buyer and supplier come from the published contract-award records (a joint award names no supplier)';
 /** A money-build contract records page with a row the published records no longer hold. */
 const caMoneyDetailsMissingNote = (missing: number): string =>
-  `${String(missing)} record(s) on this page are not in the published contract-award records of the current release (detailsAvailable false): they are listed with the money build’s figures, without title, buyer or supplier, until the next money build`;
+  `${String(missing)} record(s) on this page have no published contract-award details now (detailsAvailable false: not in the current release or before its published floor, or the contract-award records are not served): they are listed with the money build’s figures, without title, buyer or supplier`;
 /** A supplier scope the money build reads nothing for (PROC-KB0Z): abstains, never zeros. */
 const CA_MONEY_SUPPLIER_WITHHELD =
   'contract awards of this supplier are not in the money build’s public suppliers (withheld under D6, or not given a public id in this build): its figures are withheld, not zero';

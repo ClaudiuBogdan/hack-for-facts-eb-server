@@ -1249,7 +1249,8 @@ describe('money-build record details for analysis records (PROC-KB0Z)', () => {
       'seap:ca:1007:1',
       // A person buyer: never named by code.
       'seap:ca:2001:1',
-      // The archive host's own record (PROC-4ZMQ's second source).
+      // The archive host's records: one in the window (keyed ca:4201:1), one before the floor (2019).
+      `${ARCHIVE}:ca:4201:1`,
       `${ARCHIVE}:ca:4101:1`,
       // Gone from the release, and not an id at all: absent.
       'seap:ca:999999:1',
@@ -1263,7 +1264,7 @@ describe('money-build record details for analysis records (PROC-KB0Z)', () => {
         'seap:ca:901:1',
         'seap:ca:1007:1',
         'seap:ca:2001:1',
-        `${ARCHIVE}:ca:4101:1`,
+        `${ARCHIVE}:ca:4201:1`,
       ].sort()
     );
     expect(details.get('seap:ca:1001:1')).toEqual({
@@ -1293,10 +1294,12 @@ describe('money-build record details for analysis records (PROC-KB0Z)', () => {
     expect(person?.authorityName).toContain('*');
     expect(JSON.stringify([...details.values()])).not.toContain(PERSON_REGISTRY_NAME);
     expect(JSON.stringify([...details.values()])).not.toContain(SECRET_WINNER_NAME);
-    expect(details.get(`${ARCHIVE}:ca:4101:1`)).toMatchObject({
-      supplierCui: TWO_SOURCE_WINNER,
-      supplierName: 'DOUA SURSE SRL',
+    expect(details.get(`${ARCHIVE}:ca:4201:1`)).toMatchObject({
+      supplierCui: MIXED_SOURCE_WINNER,
+      supplierName: 'SURSE MIXTE SRL',
     });
+    // Before the floor: no details, as the single-record read refuses it.
+    expect(details.has(`${ARCHIVE}:ca:4101:1`)).toBe(false);
   });
 
   it('reads many re-keyed appearances in one statement', async () => {

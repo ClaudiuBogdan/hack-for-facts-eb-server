@@ -406,6 +406,64 @@ describe('money-build contract records: the pages count and sum to the figures',
   });
 });
 
+describe('money-build contract records: the build decides a joint win', () => {
+  it('names no supplier for a fact the build marks a joint win, whatever the release lists', async () => {
+    // The details port names one winner for every id, fact 3 (a joint win in the build) included.
+    const deps = depsOf(fakeBuild(FACTS).port, detailsPort());
+    const page = (
+      await analysisRecords(deps, { scope: { grain: 'contract', year: 2025 }, pageSize: 100 })
+    )._unsafeUnwrap();
+    expect(page.items.find((item) => item.id === 'seap:ca:3:1')).toMatchObject({
+      title: 'Contract 3',
+      supplierCui: null,
+      supplierName: null,
+      supplierDisplayKind: null,
+      valueRon: '30.00',
+      detailsAvailable: true,
+    });
+    expect(page.items.find((item) => item.id === 'seap:ca:1:1')?.supplierCui).toBe(PUBLIC);
+  });
+});
+
+describe('money-build contract records: a supplier scope’s fresh D6 check runs last', () => {
+  it('reads the details before the fresh D6 publication, and refuses when D6 moved', async () => {
+    const events: string[] = [];
+    let fresh = 0;
+    const moving: SupplierDisclosurePort = {
+      enforced: true,
+      publicSupplierCodes: (options) => {
+        if (options?.fresh === true) {
+          fresh += 1;
+          events.push('d6 fresh');
+        }
+        // The withheld-scope gate's fresh read sees today's publication; the one after the page a
+        // new one.
+        const asOf = options?.fresh === true && fresh > 1 ? '2026-11-29T10:00:00.000000Z' : AS_OF;
+        return Promise.resolve(
+          ok(Object.assign(new Set([PUBLIC]), { asOf }) as PublicSupplierCodes)
+        );
+      },
+      privacyAsOf: () => Promise.resolve(ok(AS_OF)),
+    };
+    const records = detailsPort();
+    const logged: CaMoneyRecordDetailsPort = {
+      detailsOf: (ids) => {
+        events.push('details');
+        return records.detailsOf(ids);
+      },
+    };
+    const deps = depsOf(fakeBuild(FACTS).port, logged, moving);
+    const answer = await analysisRecords(deps, {
+      scope: { grain: 'contract', supplierCui: PUBLIC, year: 2025 },
+    });
+    expect(answer._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(fresh).toBeGreaterThan(0);
+    expect(events.indexOf('details')).toBeGreaterThanOrEqual(0);
+    // The last fresh D6 read follows the details read.
+    expect(events.lastIndexOf('d6 fresh')).toBeGreaterThan(events.indexOf('details'));
+  });
+});
+
 describe('money-build contract records: details the views do not hold', () => {
   it('lists a record the release no longer holds with the build’s fields only, and says so', async () => {
     const records = detailsPort(['seap:ca:1:1']);

@@ -43,7 +43,6 @@ import {
   type CaMoneyRow,
 } from '../../core/ca-money-analysis.js';
 import {
-  STATUSES,
   VALUE_KINDS,
   type ContractKind,
   type AggregateFilters,
@@ -203,17 +202,20 @@ const countedBaniSql = (query: CaMoneyQuery): string =>
     query.filters.supplierCode === null ? '' : ` AND NOT has(flags, 'joint_win')`
   }, amount_bani, NULL)`;
 
-/** Each order ends in the record id (unique per fact of one scope: one shape per contract kind). */
+/**
+ * Each order ends in the fact's key (record id, then value kind): one record's facts share its
+ * contract kind, so one scope holds one fact per record; the value kind keeps the order total anyway.
+ */
 const recordOrder = (sort: CaMoneyRecordPageRequest['sort'], query: CaMoneyQuery): string => {
   switch (sort) {
     case 'date_desc':
-      return 'award_day DESC NULLS LAST, record_id ASC';
+      return 'award_day DESC NULLS LAST, record_id ASC, value_kind ASC';
     case 'date_asc':
-      return 'award_day ASC NULLS LAST, record_id ASC';
+      return 'award_day ASC NULLS LAST, record_id ASC, value_kind ASC';
     case 'value_desc':
-      return `${countedBaniSql(query)} DESC NULLS LAST, award_day DESC NULLS LAST, record_id ASC`;
+      return `${countedBaniSql(query)} DESC NULLS LAST, award_day DESC NULLS LAST, record_id ASC, value_kind ASC`;
     case 'value_asc':
-      return `${countedBaniSql(query)} ASC NULLS LAST, award_day DESC NULLS LAST, record_id ASC`;
+      return `${countedBaniSql(query)} ASC NULLS LAST, award_day DESC NULLS LAST, record_id ASC, value_kind ASC`;
   }
 };
 
@@ -624,13 +626,13 @@ export const makeClickhouseMoneyRepo = (deps: {
       if (rows.isErr()) return err(rows.error);
       const facts: CaMoneyRecordFact[] = [];
       for (const row of rows.value) {
-        // A kind or status outside the schema is never guessed into a row.
+        // A kind outside the schema is never guessed into a row. A status is listed as the build
+        // writes it, as the stats count it (a status the totals rule does not count counts no lei).
         if (
           (row.contract_kind !== null && !CONTRACT_KINDS.includes(row.contract_kind)) ||
-          !(VALUE_KINDS as readonly string[]).includes(row.value_kind) ||
-          !(STATUSES as readonly string[]).includes(row.status)
+          !(VALUE_KINDS as readonly string[]).includes(row.value_kind)
         ) {
-          return err(databaseError('the money build holds an unknown record kind or status'));
+          return err(databaseError('the money build holds an unknown record kind'));
         }
         facts.push({
           recordId: row.record_id,

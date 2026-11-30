@@ -706,20 +706,29 @@ export const makeCaMoneyAnalysisSource = (
   const recordsFor: CaMoneyAnalysisSource['recordsFor'] = async (_route, scope, gen, page) => {
     const query = compileCaMoneyScope(scope);
     if (query.isErr()) return err(query.error);
-    const read = await guarded<CaMoneyRecordPage>(
+    // The details are read inside the guarded read, so a supplier scope's fresh D6 check runs after
+    // them, last (Sol round 1): a code D6 drops during the request refuses the page.
+    const read = await guarded<{
+      readonly page: CaMoneyRecordPage;
+      readonly details: ReadonlyMap<string, CaMoneyRecordDetail>;
+    }>(
       gen,
       query.value,
-      (build, floor, ref) => port.contractRecords(build, query.value, ref, floor, page),
-      { total: 0, facts: [] }
+      async (build, floor, ref) => {
+        const facts = await port.contractRecords(build, query.value, ref, floor, page);
+        if (facts.isErr()) return err(facts.error);
+        const details = await detailsOf(facts.value.facts.map((fact) => fact.recordId));
+        if (details.isErr()) return err(details.error);
+        return ok({ page: facts.value, details: details.value });
+      },
+      { page: { total: 0, facts: [] }, details: new Map() }
     );
     if (read.isErr()) return err(read.error);
-    const { facts, total } = read.value.value;
-    const details = await detailsOf(facts.map((fact) => fact.recordId));
-    if (details.isErr()) return err(details.error);
+    const { page: found, details } = read.value.value;
     return ok({
-      total: String(total),
-      rows: facts.map((fact) =>
-        caMoneyRecordRow(fact, query.value, details.value.get(fact.recordId))
+      total: String(found.total),
+      rows: found.facts.map((fact) =>
+        caMoneyRecordRow(fact, query.value, details.get(fact.recordId))
       ),
     });
   };

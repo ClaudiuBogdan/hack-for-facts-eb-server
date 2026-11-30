@@ -598,7 +598,8 @@ export const caMoneyRecordDetailOf = (record: CaRecord): CaMoneyRecordDetail => 
  * The details of money-build record ids (`<source>:ca:<publication>:<contract>`) in one snapshot:
  * each id by its own key first; an id the release re-keyed through the keys view (one batch read);
  * then the rows, their winners and buyers' names, mapped as every contract-award surface maps them.
- * An id the release no longer holds, or one that does not parse, is absent from the answer.
+ * An id the release no longer holds, one dated before the release's published floor, or one that
+ * does not parse, is absent from the answer.
  */
 export const caMoneyRecordDetails = async (
   deps: CaRecordsDeps,
@@ -610,7 +611,7 @@ export const caMoneyRecordDetails = async (
     if (appearance !== null) parsed.set(id, appearance);
   }
   if (parsed.size === 0) return ok(new Map());
-  return inSnapshot(deps, async (reader) => {
+  return inSnapshot(deps, async (reader, _envelope, floor) => {
     const own = (id: string): CaKey => {
       const p = parsed.get(id);
       return { sourceName: p?.sourceName ?? '', matchId: p?.matchId ?? '' };
@@ -653,7 +654,10 @@ export const caMoneyRecordDetails = async (
     const details = new Map<string, CaMoneyRecordDetail>();
     for (const [id, key] of keyOf) {
       const record = recordOf.get(caRecordIdOf(key));
-      if (record !== undefined) details.set(id, caMoneyRecordDetailOf(record));
+      // A record before the release's published floor has no details here, as the single-record
+      // read refuses it (Sol round 1): the build row is still listed, without them.
+      if (record !== undefined && !isBeforeFloor(record.awardDay, floor))
+        details.set(id, caMoneyRecordDetailOf(record));
     }
     return ok(details);
   });

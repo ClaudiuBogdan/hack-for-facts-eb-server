@@ -352,6 +352,42 @@ describe('makeClickhouseMoneyRepo', () => {
     expect(aliases.filter((alias) => factColumns.includes(alias ?? ''))).toEqual([]);
   });
 
+  it('ends every order in the fact key, and applies a procedure type and every framework role', async () => {
+    const sqls: string[] = [];
+    const r: ClickhouseReader = {
+      query: (text) => {
+        sqls.push(text);
+        return Promise.resolve(ok((sqls.length % 2 === 1 ? [{ n: '0' }] : []) as never));
+      },
+    };
+    const repo = makeClickhouseMoneyRepo({ db, reader: r });
+    const all: CaMoneyQuery = {
+      ...query(filters()),
+      valueKinds: ['awarded', 'framework_ceiling'],
+      shapes: [
+        { contractKind: 'ordinary', valueKind: 'awarded' },
+        { contractKind: 'call_off', valueKind: 'awarded' },
+        { contractKind: 'framework_agreement', valueKind: 'framework_ceiling' },
+      ],
+      procedureType: 'Licitatie deschisa',
+    };
+    for (const sort of ['date_desc', 'date_asc', 'value_desc', 'value_asc'] as const)
+      await repo.contractRecords('17', all, null, '2021-01-01', { sort, offset: 0, limit: 5 });
+    const pages = sqls.filter((_text, i) => i % 2 === 1);
+    expect(pages).toHaveLength(4);
+    for (const text of pages) {
+      expect(text).toMatch(/record_id ASC, value_kind ASC\s+LIMIT 5 OFFSET 0$/u);
+      expect(text).toContain("procedure_type = 'Licitatie deschisa'");
+      expect(text).toContain(
+        "(contract_kind = 'framework_agreement' AND value_kind = 'framework_ceiling')"
+      );
+    }
+    // The count reads the same WHERE as each page.
+    const whereOf = (text: string | undefined) =>
+      text?.split('WHERE')[1]?.split('ORDER BY')[0]?.trim();
+    expect(whereOf(sqls[0])).toBe(whereOf(sqls[1]));
+  });
+
   it('orders contract records by the counted lei, a supplier scope’s joint wins counting none', async () => {
     const sqls: string[] = [];
     const r: ClickhouseReader = {
@@ -373,10 +409,10 @@ describe('makeClickhouseMoneyRepo', () => {
     const counted =
       "if(status IN ('awarded') AND additive AND amount_bani IS NOT NULL, amount_bani, NULL)";
     expect(sqls[1]).toContain(
-      `ORDER BY ${counted} DESC NULLS LAST, award_day DESC NULLS LAST, record_id ASC`
+      `ORDER BY ${counted} DESC NULLS LAST, award_day DESC NULLS LAST, record_id ASC, value_kind ASC`
     );
     expect(sqls[3]).toContain(
-      `ORDER BY ${counted} ASC NULLS LAST, award_day DESC NULLS LAST, record_id ASC`
+      `ORDER BY ${counted} ASC NULLS LAST, award_day DESC NULLS LAST, record_id ASC, value_kind ASC`
     );
     // Unwindowed: undated records are listed (no dated condition).
     expect(sqls[3]).not.toContain('award_day IS NOT NULL');
@@ -386,7 +422,7 @@ describe('makeClickhouseMoneyRepo', () => {
     expect(sqls[5]).toContain("has(supplier_refs, 'r1')");
   });
 
-  it('refuses a records page with an unknown kind or status, or a bad window', async () => {
+  it('refuses a records page with an unknown kind or a bad window; lists an unknown status as written', async () => {
     const odd = (row: Record<string, unknown>) => {
       let calls = 0;
       const r: ClickhouseReader = {
@@ -410,7 +446,18 @@ describe('makeClickhouseMoneyRepo', () => {
     };
     const q = query(filters());
     const page = { sort: 'date_desc' as const, offset: 0, limit: 10 };
-    for (const bad of [{ contract_kind: 'mystery' }, { status: 'guessed' }, { value_kind: 'x' }])
+    // A status the schema does not know is listed as the stats count it (Sol round 1).
+    const later = (
+      await odd({ ...base, status: 'later_status' }).contractRecords(
+        '17',
+        q,
+        null,
+        '2021-01-01',
+        page
+      )
+    )._unsafeUnwrap();
+    expect(later.facts[0]?.status).toBe('later_status');
+    for (const bad of [{ contract_kind: 'mystery' }, { value_kind: 'x' }])
       expect(
         (
           await odd({ ...base, ...bad }).contractRecords('17', q, null, '2021-01-01', page)
