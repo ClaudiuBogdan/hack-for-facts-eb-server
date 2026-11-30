@@ -62,6 +62,7 @@ import {
   type RenderQuery,
 } from './schemas.js';
 import { legalGenerationToken, withPublicGenerationToken } from '../../core/generation-token.js';
+import { maskCnpAcrossRuns } from '../../core/mask-runs.js';
 import { getDocumentRenderChunk } from '../../core/usecases.js';
 
 import type { LegalRenderRepo, LegalRenderSource } from '../../core/ports.js';
@@ -229,7 +230,9 @@ export const makeLegalRoutes = (deps: MakeLegalRoutesDeps): FastifyPluginAsync =
           kind: payload.kind,
           chunkIndex: payload.chunkIndex,
           chunkCount: payload.info.chunkCount ?? 1,
-          tldf: withPublicGenerationToken(payload.tldf, generationToken),
+          // A CNP split across runs of one block is masked here; the app-wide hook masks the
+          // rest of the body (core/mask-runs.ts).
+          tldf: withPublicGenerationToken(maskCnpAcrossRuns(payload.tldf), generationToken),
         },
         meta: {
           requestId: request.id,

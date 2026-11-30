@@ -122,14 +122,17 @@ behaviour unchanged.
   **No text hash is public (CNP mask, 2026-11-30).** The API masks valid CNPs in every response body (owner
   decision `20261130-mask-cnps-at-the-api-and-serve-sole-traders-masked`, scrapper repo). A public hash of the
   unmasked text would confirm a guessed CNP, so the render routes and GraphQL serve the opaque generation token
-  `gen1:<documentId>:<runId>:<compilerVersion>` instead (`core/generation-token.ts`, root's ruling A). It goes in:
+  `gen1:<documentId>:<runId>:<compilerVersion>` instead (`core/generation-token.ts`, root's ruling A). Each part is
+  percent-encoded, and the token is empty unless a public generation is served. It goes in:
   - `meta.generationToken`, with `meta.textSha256` as its deprecated alias (the client's schema still needs the key);
   - the TLDF head's `text_sha256` and `generation.body_sha256`, whose keys stay so TLDF 1.1 readers parse;
   - GraphQL `LegalRenderInfo.generationToken`, with `textSha256` deprecated to the same value;
   - the ETag, `W/"<token>-m<CNP_MASK_VERSION>"` (legacy source only; legal_v2 is `no-store`).
 
   `meta.bodyMask` (`cnp/<version>`) names the mask the body went through. The placeholder has the CNP's length, so
-  spans and offsets stay valid.
+  spans and offsets stay valid. The response hook masks each JSON string alone, so the route first masks each
+  block's reading text, runs joined in fold order, to catch a CNP split across runs (`core/mask-runs.ts`; none
+  among 683 on three dev forms, 2026-11-30).
 
   Conversion (`core/v2/tldf-unit.ts`):
   - every stored chunk is validated (TypeBox), and the TLDF 1.1 output is built from an allowlist, never spread;

@@ -96,10 +96,10 @@ afterEach(async () => {
   app = undefined;
 });
 
-const build = async (): Promise<FastifyInstance> => {
+const build = async (from: LegalRenderSource = source): Promise<FastifyInstance> => {
   const instance = fastifyLib({ logger: false });
   registerCnpMask(instance);
-  await instance.register(makeLegalRoutes({ render: unusedRepo, source }), {
+  await instance.register(makeLegalRoutes({ render: unusedRepo, source: from }), {
     prefix: '/api/v1/legal',
   });
   await instance.ready();
@@ -171,5 +171,42 @@ describe('legal render behind the CNP mask', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).not.toContain(CNP);
     expect(res.body).toContain(CNP_PLACEHOLDER);
+  });
+
+  it('masks a CNP split across two runs, which the body hook alone would miss', async () => {
+    const left = `${BEFORE}${CNP.slice(0, 6)}`;
+    const right = `${CNP.slice(6)}${AFTER}`;
+    const split = {
+      ...envelope,
+      blocks: [
+        {
+          ...envelope.blocks[0],
+          content: [
+            { text: left, span: [0, left.length] },
+            { text: right, span: [left.length, TEXT.length], role: 'bdy' },
+          ],
+        },
+      ],
+    };
+    const splitSource: LegalRenderSource = {
+      read: (documentId, chunkIndex) =>
+        Promise.resolve(
+          ok({
+            kind: 'envelope',
+            chunkIndex,
+            info: { ...info, documentId },
+            tldf: split,
+            cacheable: true,
+          } satisfies LegalRenderPayload)
+        ),
+    };
+    const instance = await build(splitSource);
+    const res = await instance.inject({ url: '/api/v1/legal/documents/424242/render' });
+    expect(res.statusCode).toBe(200);
+    const runs = res.json<{ data: { tldf: typeof split } }>().data.tldf.blocks[0]?.content;
+    expect(runs?.map((r) => r.text).join('')).toBe(`${BEFORE}${CNP_PLACEHOLDER}${AFTER}`);
+    expect(runs?.map((r) => r.text.length)).toEqual([left.length, right.length]);
+    expect(res.body).not.toContain(CNP.slice(0, 6));
+    expect(res.body).not.toContain(CNP.slice(6));
   });
 });

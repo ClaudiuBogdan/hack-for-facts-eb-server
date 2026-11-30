@@ -10,23 +10,26 @@
  * against raw). Root's ruling A, 2026-11-30.
  *
  * WHAT IT IS. `gen1:<documentId>:<runId>:<compilerVersion>`: the document, its generation pin
- * (legacy: the structure run id; legal_v2: the form's receipt id) and the compiler version.
- * It is derived from no text, so it says nothing about the content; equal tokens mean the same
- * generation. Empty when no generation is served (as `textSha256` was).
- *
- * The token is also the ETag's opaque-tag, so any character outside RFC 9110 `etagc`
- * (`%x21 / %x23-7E`) is replaced by `_`.
+ * (legacy: the structure run id; legal_v2: the form's receipt id) and the compiler version, each
+ * percent-encoded (`encodeURIComponent`), so the `:` separators are unambiguous and the token
+ * holds only RFC 9110 `etagc` characters with no comma: it is also the ETag's opaque-tag, and
+ * `If-None-Match` is split on commas. It is derived from no text, so it says nothing about the
+ * content; equal tokens mean the same generation. Empty unless a public generation is served
+ * (as `textSha256` was for anything not served).
  */
 import type { LegalRenderInfo } from './types.js';
 
-const NOT_ETAGC = /[^\x21\x23-\x7E]/gu;
-
 export const legalGenerationToken = (
-  info: Pick<LegalRenderInfo, 'documentId' | 'runId' | 'compilerVersion'>
+  info: Pick<
+    LegalRenderInfo,
+    'documentId' | 'runId' | 'compilerVersion' | 'renderStatus' | 'privacyClass'
+  >
 ): string =>
-  info.runId === ''
+  info.runId === '' || info.renderStatus !== 'served' || info.privacyClass !== 'public'
     ? ''
-    : `gen1:${info.documentId}:${info.runId}:${info.compilerVersion}`.replace(NOT_ETAGC, '_');
+    : ['gen1', info.documentId, info.runId, info.compilerVersion]
+        .map((part) => encodeURIComponent(part))
+        .join(':');
 
 /**
  * The served TLDF payload with its head hashes (`text_sha256`, `generation.body_sha256`)

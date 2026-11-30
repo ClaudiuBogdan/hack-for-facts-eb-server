@@ -30,12 +30,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { makeExecutableSchema } from '@graphql-tools/schema';
+import fastifyLib from 'fastify';
 import { graphql, type GraphQLSchema } from 'graphql';
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import { ok } from 'neverthrow';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { legalGenerationToken } from '@/modules/legal/core/generation-token.js';
 import { provenFold } from '@/modules/legal/core/tldf/fold.js';
 import { reassembleTldf } from '@/modules/legal/core/tldf/reassemble.js';
 import { computeDefaultForm } from '@/modules/legal/core/v2/forms.js';
@@ -60,6 +62,7 @@ import {
 import { makeLegalV2HitVerifier } from '@/modules/legal/shell/repo/v2/search-verify-v2.js';
 import { readFormsForActs, toFormState } from '@/modules/legal/shell/repo/v2/v2-reads.js';
 import { makeLegalVocabRepo } from '@/modules/legal/shell/repo/vocab-repo.js';
+import { makeLegalRoutes } from '@/modules/legal/shell/rest/routes.js';
 import { scalarResolvers, scalarTypeDefs } from '@/modules/shared/shell/graphql/scalars.js';
 
 import {
@@ -548,7 +551,8 @@ run('legal_v2 on real DDL', () => {
     // GraphQL serves the opaque generation token, never the text hash (deprecated textSha256 is
     // its alias): a public hash of the unmasked text would confirm a CNP the API masks.
     const head = (await source.read('f106', 0))._unsafeUnwrap().info;
-    const token = `gen1:f106:${head.runId}:${head.compilerVersion}`;
+    const token = legalGenerationToken(head);
+    expect(token).toMatch(/^gen1:f106:\d+:/u);
     expect(result['legalAct']).toEqual({
       canonical: {
         documentId: 'f106',
@@ -563,6 +567,38 @@ run('legal_v2 on real DDL', () => {
       },
     });
     expect(JSON.stringify(result)).not.toContain(sha(PAIR_TEXT));
+
+    // The pair over HTTP: the manifest and every chunk carry the same token in both head slots,
+    // and neither the folded text hash nor the composition digest appears in any raw body.
+    const internalDigest = (rows[0]?.payload as unknown as { generation: { body_sha256: string } })
+      .generation.body_sha256;
+    expect(internalDigest).toMatch(/^[0-9a-f]{64}$/u);
+    const http = fastifyLib({ logger: false });
+    await http.register(makeLegalRoutes({ render: makeLegalRenderRepoV2(db), source }), {
+      prefix: '/api/v1/legal',
+    });
+    try {
+      for (const i of [0, 1, 2, 3]) {
+        const res = await http.inject({
+          url:
+            i === 0
+              ? '/api/v1/legal/documents/f106/render'
+              : `/api/v1/legal/documents/f106/render/chunks/${String(i)}`,
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.body).not.toContain(sha(PAIR_TEXT));
+        expect(res.body).not.toContain(internalDigest);
+        const served = res.json<{
+          data: { tldf: { text_sha256: string; generation: { body_sha256: string } } };
+          meta: { generationToken: string };
+        }>();
+        expect(served.meta.generationToken).toBe(token);
+        expect(served.data.tldf.text_sha256).toBe(token);
+        expect(served.data.tldf.generation.body_sha256).toBe(token);
+      }
+    } finally {
+      await http.close();
+    }
   });
 
   it('translates outline, presentation nodes and verified search ranges into the same UTF-16 text', async () => {
