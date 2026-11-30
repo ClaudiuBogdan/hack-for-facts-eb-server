@@ -724,6 +724,9 @@ export const makeCaMoneyAnalysisSource = (
       { page: { total: 0, facts: [] }, details: new Map() }
     );
     if (read.isErr()) return err(read.error);
+    // The gate found this supplier scope readable; withheld now means D6 or the names view moved
+    // during the request: refused as retryable, never a page of zero (Sol round 2).
+    if (read.value.withheld) return err(REPUBLISHED());
     const { page: found, details } = read.value.value;
     return ok({
       total: String(found.total),

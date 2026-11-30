@@ -38,6 +38,7 @@ import {
   busyRetryLater,
   retryAfterSecondsOf,
   serviceUnavailable,
+  withoutLeadingZeros,
   type ApiError,
   type SupplierDisclosurePort,
 } from '@/modules/shared/index.js';
@@ -2395,5 +2396,28 @@ export const analysisRecords = async (
     readonly page?: number;
     readonly pageSize?: number;
   }
-): Promise<Result<AnalysisRecordsResult, ApiError>> =>
-  echoConfirmed(deps, [input.scope], await analysisRecordsRead(deps, input));
+): Promise<Result<AnalysisRecordsResult, ApiError>> => {
+  const answer = await echoConfirmed(deps, [input.scope], await analysisRecordsRead(deps, input));
+  // A served money-build contract page of a supplier scope lists that supplier's awards: once the
+  // names view's final check passed, D6 is read fresh LAST, and a code it no longer lists refuses
+  // the page as retryable (Sol round 2; the stats share the earlier order).
+  const code = input.scope.supplierCui;
+  if (
+    answer.isErr() ||
+    code === undefined ||
+    answer.value.grain !== 'contract' ||
+    answer.value.meta.answerability === 'abstained' ||
+    !answer.value.items.every((item) => item.detailsAvailable !== undefined) ||
+    deps.supplierDisclosure?.enforced !== true
+  )
+    return answer;
+  const fresh = await deps.supplierDisclosure.publicSupplierCodes({ fresh: true });
+  if (fresh.isErr()) return err(fresh.error);
+  return fresh.value.has(withoutLeadingZeros(code))
+    ? answer
+    : err(
+        serviceUnavailable(
+          'the supplier privacy list was republished during this request; repeat the request'
+        )
+      );
+};

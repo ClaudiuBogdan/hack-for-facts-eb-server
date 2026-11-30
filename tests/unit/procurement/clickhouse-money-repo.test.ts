@@ -378,8 +378,9 @@ describe('makeClickhouseMoneyRepo', () => {
     for (const text of pages) {
       expect(text).toMatch(/record_id ASC, value_kind ASC\s+LIMIT 5 OFFSET 0$/u);
       expect(text).toContain("procedure_type = 'Licitatie deschisa'");
+      // Exactly the three shapes, never a cross pair (ordinary/framework_ceiling).
       expect(text).toContain(
-        "(contract_kind = 'framework_agreement' AND value_kind = 'framework_ceiling')"
+        "((contract_kind = 'ordinary' AND value_kind = 'awarded') OR (contract_kind = 'call_off' AND value_kind = 'awarded') OR (contract_kind = 'framework_agreement' AND value_kind = 'framework_ceiling'))"
       );
     }
     // The count reads the same WHERE as each page.

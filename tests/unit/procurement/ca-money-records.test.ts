@@ -235,20 +235,26 @@ const detailsPort = (
 const depsOf = (
   port: CaMoneyPort,
   records?: CaMoneyRecordDetailsPort,
-  disclosure: SupplierDisclosurePort = d6()
+  disclosure: SupplierDisclosurePort = d6(),
+  /** The names view clears PUBLIC on these calls (1-based); every call when absent. */
+  clearsOn?: (call: number) => boolean
 ) => {
+  let call = 0;
   // The names view clears PUBLIC (PROC-DG0B: a supplier scope reads only a cleared code).
   const names = {
-    clearedNamesOf: (_build: string, codes: readonly string[]) =>
-      Promise.resolve(
+    clearedNamesOf: (_build: string, codes: readonly string[]) => {
+      call += 1;
+      const clears = clearsOn === undefined || clearsOn(call);
+      return Promise.resolve(
         ok(
           new Map(
             codes
-              .filter((code) => code === PUBLIC)
+              .filter((code) => clears && code === PUBLIC)
               .map((code) => [code, { kind: 'company', name: 'ALFA SRL', source: 'view' }] as const)
           ) as never
         )
-      ),
+      );
+    },
   };
   const notIn = () => Promise.resolve(err(serviceUnavailable('not in this test')));
   return {
@@ -527,6 +533,45 @@ describe('money-build contract records: details the views do not hold', () => {
 });
 
 describe('money-build contract records: gates as the figures', () => {
+  it('refuses a supplier page when D6 drops the code after the final names check', async () => {
+    let fresh = 0;
+    const dropping: SupplierDisclosurePort = {
+      enforced: true,
+      publicSupplierCodes: (options) => {
+        if (options?.fresh === true) fresh += 1;
+        // Every read lists PUBLIC until the last fresh one, after the page and its names check.
+        const list = options?.fresh === true && fresh >= 3 ? [] : [PUBLIC];
+        return Promise.resolve(
+          ok(Object.assign(new Set(list), { asOf: AS_OF }) as PublicSupplierCodes)
+        );
+      },
+      privacyAsOf: () => Promise.resolve(ok(AS_OF)),
+    };
+    const answer = await analysisRecords(depsOf(fakeBuild(FACTS).port, detailsPort(), dropping), {
+      scope: { grain: 'contract', supplierCui: PUBLIC, year: 2025 },
+    });
+    expect(fresh).toBe(3);
+    expect(answer._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    // Without a supplier scope no extra read is made.
+    fresh = 0;
+    const plain = await analysisRecords(depsOf(fakeBuild(FACTS).port, detailsPort(), dropping), {
+      scope: { grain: 'contract', year: 2025 },
+    });
+    expect(plain.isOk()).toBe(true);
+    expect(fresh).toBe(0);
+  });
+
+  it('refuses, retryably, a supplier scope the names view stops clearing after the gate', async () => {
+    const build = fakeBuild(FACTS);
+    // The gate's read clears PUBLIC; the page's own guarded read no longer does.
+    const deps = depsOf(build.port, detailsPort(), d6(), (call) => call === 1);
+    const answer = await analysisRecords(deps, {
+      scope: { grain: 'contract', supplierCui: PUBLIC, year: 2025 },
+    });
+    expect(answer._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(build.pages).toBe(0);
+  });
+
   it('abstains a supplier scope the build reads nothing for, reading no page', async () => {
     const build = fakeBuild(FACTS);
     const records = detailsPort();

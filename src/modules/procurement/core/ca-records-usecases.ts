@@ -648,7 +648,12 @@ export const caMoneyRecordDetails = async (
         for (const row of more.value) rowOf.set(caRecordIdOf(row), row);
       }
     }
-    const records = await recordsOf(reader, [...rowOf.values()]);
+    // Only rows on or after the release's floor are mapped (their winners read): a record before it
+    // has no details here, and its lookups never fail the page (Sol round 2).
+    const records = await recordsOf(
+      reader,
+      [...rowOf.values()].filter((row) => !isBeforeFloor(row.awardDay, floor))
+    );
     if (records.isErr()) return err(records.error);
     const recordOf = new Map(records.value.map((record) => [record.recordId, record]));
     const details = new Map<string, CaMoneyRecordDetail>();
