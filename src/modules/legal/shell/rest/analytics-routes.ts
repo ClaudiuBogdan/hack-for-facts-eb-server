@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 
 import { err, ok, type Result } from 'neverthrow';
 
+import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
 import { httpStatusFor, invalidInput, type ApiError } from '@/modules/shared/index.js';
 
 import { ifNoneMatchSatisfied } from './routes.js';
@@ -94,9 +95,14 @@ export const decodeAnalyticsQuery = (raw: unknown): Result<LegalAnalyticsArgs, A
   return ok(out as LegalAnalyticsArgs);
 };
 
-/** The validator of an answer: its layer id and canonical arguments. */
+/**
+ * The validator of an answer: its layer id and canonical arguments, plus the CNP mask's version.
+ * The app-wide hook masks CNPs in the body after this handler (owner decision 2026-11-30), so a
+ * copy served under another mask rule, or before the mask, is another representation: it must
+ * not revalidate with a 304.
+ */
 export const legalAnalyticsEtag = (layerId: string, cacheKey: string): string =>
-  `W/"legal-analytics-${layerId}-${createHash('sha256').update(cacheKey).digest('hex').slice(0, 20)}"`;
+  `W/"legal-analytics-${layerId}-${createHash('sha256').update(cacheKey).digest('hex').slice(0, 20)}-m${CNP_MASK_VERSION}"`;
 
 export const makeLegalAnalyticsRoutes =
   (deps: LegalAnalyticsDeps): FastifyPluginAsync =>
