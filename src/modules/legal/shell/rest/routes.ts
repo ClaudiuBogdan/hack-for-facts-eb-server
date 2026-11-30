@@ -18,7 +18,7 @@
  * time by index; the manifest declares the extent up front.
  *
  * GENERATION-IDENTITY ETag — deliberately NOT a payload hash. The tag is
- * `W/"<generation token>-m<CNP_MASK_VERSION>"` (`core/generation-token.ts`), read from
+ * `W/"<generation token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>"` (`core/generation-token.ts`), read from
  * `document_generations`: the generation row and the payload rows are bound
  * structurally (composite FK + jsonb CHECKs) and replaced in one transaction,
  * so the identity IS a validator for the bytes — hashing multi-MB payloads
@@ -62,7 +62,7 @@ import {
   type RenderQuery,
 } from './schemas.js';
 import { legalGenerationToken, withPublicGenerationToken } from '../../core/generation-token.js';
-import { maskCnpAcrossRuns } from '../../core/mask-runs.js';
+import { LEGAL_FOLD_MASK_VERSION, maskCnpAcrossRuns } from '../../core/mask-runs.js';
 import { getDocumentRenderChunk } from '../../core/usecases.js';
 
 import type { LegalRenderRepo, LegalRenderSource } from '../../core/ports.js';
@@ -94,14 +94,17 @@ export const LEGAL_RENDER_SHARED_CACHE_TTL_SECONDS = 300;
 const SHARED_CACHE_STALE_WHILE_REVALIDATE_SECONDS = 60;
 
 /** The mask the served body went through (`meta.bodyMask`); the ETag carries the same version. */
-export const LEGAL_RENDER_BODY_MASK = `cnp/${CNP_MASK_VERSION}`;
+export const LEGAL_RENDER_BODY_MASK = `cnp/${CNP_MASK_VERSION}+tldf-fold/${LEGAL_FOLD_MASK_VERSION}`;
+
+/** Both mask versions, as the ETag names them. */
+const MASK_TAG = `m${CNP_MASK_VERSION}.${LEGAL_FOLD_MASK_VERSION}`;
 
 /**
- * `W/"<generation token>-m<CNP_MASK_VERSION>"`: the generation identity (derived from no text)
- * plus the version of the mask applied to the served body.
+ * `W/"<generation token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>"`: the generation identity
+ * (derived from no text) plus the versions of the masks applied to the served body.
  */
 export const legalRenderEtag = (info: LegalRenderInfo): string =>
-  `W/"${legalGenerationToken(info)}-m${CNP_MASK_VERSION}"`;
+  `W/"${legalGenerationToken(info)}-${MASK_TAG}"`;
 
 /**
  * RFC 9110 `If-None-Match`: a comma-separated list of entity tags, or `*`.

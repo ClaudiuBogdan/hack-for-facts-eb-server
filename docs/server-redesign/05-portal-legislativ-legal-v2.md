@@ -127,9 +127,9 @@ behaviour unchanged.
   - `meta.generationToken`, with `meta.textSha256` as its deprecated alias (the client's schema still needs the key);
   - the TLDF head's `text_sha256` and `generation.body_sha256`, whose keys stay so TLDF 1.1 readers parse;
   - GraphQL `LegalRenderInfo.generationToken`, with `textSha256` deprecated to the same value;
-  - the ETag, `W/"<token>-m<CNP_MASK_VERSION>"` (legacy source only; legal_v2 is `no-store`).
+  - the ETag, `W/"<token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>"` (legacy source only; legal_v2 is `no-store`).
 
-  `meta.bodyMask` (`cnp/<version>`) names the mask the body went through. The placeholder has the CNP's length, so
+  `meta.bodyMask` (`cnp/<version>+tldf-fold/<version>`) names the masks the body went through. The placeholder has the CNP's length, so
   spans and offsets stay valid. The response hook masks each JSON string alone. A run's `sep` is the source's exact
   gap, so the payload's fold is the source text, and the route first masks every CNP in that fold with a strict
   matcher, giving each run back its slice (`core/mask-runs.ts`). That covers a CNP split across runs, children or

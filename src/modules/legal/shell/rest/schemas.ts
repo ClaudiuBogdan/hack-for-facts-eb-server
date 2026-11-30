@@ -71,7 +71,7 @@ export const RenderResponseSchema = Type.Object({
     textSha256: Type.String(),
     compilerVersion: Type.String(),
     compiledAt: Type.String(),
-    /** The mask the served body went through, `cnp/<CNP_MASK_VERSION>` (same-length placeholder). */
+    /** The mask the served body went through, `cnp/<CNP_MASK_VERSION>+tldf-fold/<LEGAL_FOLD_MASK_VERSION>`. */
     bodyMask: Type.String(),
     /** legal_v2 only: where the body came from ('legal_v2:tldf-unit/1'). */
     renderSource: Type.Optional(Type.String()),

@@ -7,7 +7,10 @@ import { describe, expect, it } from 'vitest';
 
 import { CNP_PLACEHOLDER, isValidCnp } from '@/common/privacy/cnp.js';
 import { legalGenerationToken } from '@/modules/legal/core/generation-token.js';
-import { maskCnpAcrossRuns } from '@/modules/legal/core/mask-runs.js';
+import { LEGAL_FOLD_MASK_VERSION, maskCnpAcrossRuns } from '@/modules/legal/core/mask-runs.js';
+import { tldfToPlainText } from '@/modules/legal/core/tldf/fold.js';
+
+import type { TldfEnvelope } from '@/modules/legal/core/tldf/types.js';
 
 const WEIGHTS = [2, 7, 9, 1, 4, 6, 3, 5, 8, 2, 7, 9];
 const withChecksum = (twelve: string): string => {
@@ -114,6 +117,87 @@ describe("maskCnpAcrossRuns (the payload's reading text)", () => {
       expect(text).not.toContain(tail);
       expect(text).toContain(`CNP ${CNP_PLACEHOLDER.slice(0, 6)}`);
       expect(text).toContain(CNP_PLACEHOLDER.slice(6));
+    }
+  });
+
+  it('masks a CNP a reader sees alone even when a neighbouring line touches it in the source', () => {
+    // A digit-ending sibling block, then a block whose CNP is split across two runs, no gaps:
+    // the fold holds 5 + 13 digits, the reader shows "12345" and the CNP on separate lines.
+    const half = CNP.slice(0, 6);
+    const rest = CNP.slice(6);
+    const blocks = [
+      { id: 'a', span: [0, 5], content: [run('12345', 0)] },
+      { id: 'b', span: [5, 18], content: [run(half, 5), run(rest, 11)] },
+    ];
+    const out = maskCnpAcrossRuns({ blocks }) as { blocks: { content: { text: string }[] }[] };
+    expect(out.blocks[0]?.content[0]?.text).toBe('12345');
+    expect(out.blocks[1]?.content.map((r) => r.text).join('')).toBe(CNP_PLACEHOLDER);
+  });
+
+  it('agrees with tldfToPlainText on a nested fixture (tie, sep, 3-run match, 2 matches in a run)', () => {
+    const a = CNP.slice(0, 3);
+    const b = CNP.slice(3, 8);
+    const c = CNP.slice(8);
+    const two = `${CNP} și ${CNP}`;
+    // Block 'p': a run and a child that START at the same offset (the run folds first), then,
+    // after a sep, a CNP split across three runs. Block 'q' holds two CNPs in one run. Block 'r'
+    // holds none and must keep its identity.
+    const tieRun = run('Art. ', 0);
+    const child = { id: 'p.1', span: [0, 4], content: [run('nr. ', 5)] };
+    const p = {
+      id: 'p',
+      span: [0, 30],
+      content: [tieRun, run(a, 10, { sep: ' ' }), run(b, 13), run(c, 18)],
+      children: [child],
+    };
+    const q = { id: 'q', span: [31, 31 + two.length], content: [run(two, 31, { sep: '\n' })] };
+    const r = { id: 'r', span: [60, 64], content: [run('fără', 60, { sep: '\n' })] };
+    const tldf = { blocks: [p, q, r] };
+    const out = maskCnpAcrossRuns(tldf) as { blocks: typeof tldf.blocks };
+
+    const before = tldfToPlainText(tldf as unknown as TldfEnvelope);
+    const after = tldfToPlainText(out as unknown as TldfEnvelope);
+    expect(before).toBe(`Art. nr.  ${CNP}\n${two}\nfără`);
+    expect(after).toBe(before.split(CNP).join(CNP_PLACEHOLDER));
+    expect(after).toHaveLength(before.length);
+    expect(out.blocks[2]).toBe(r);
+    expect((out.blocks[0] as { children?: unknown } | undefined)?.children).toBe(p.children);
+  });
+
+  it('masks a 4 MiB run with many CNPs quickly (one join per run)', () => {
+    const filler = 'x'.repeat(6000);
+    const text = Array.from({ length: 700 }, () => `${filler} ${CNP} `).join('');
+    const tldf = { blocks: [{ id: 'p', span: [0, text.length], content: [run(text, 0)] }] };
+    const t0 = performance.now();
+    const out = maskCnpAcrossRuns(tldf) as { blocks: { content: { text: string }[] }[] };
+    const ms = performance.now() - t0;
+    expect(out.blocks[0]?.content[0]?.text).not.toContain(CNP);
+    expect(out.blocks[0]?.content[0]?.text).toHaveLength(text.length);
+    expect(ms).toBeLessThan(500);
+  });
+
+  it('GOLDEN: what this rule masks; a change here needs LEGAL_FOLD_MASK_VERSION bumped', () => {
+    expect(LEGAL_FOLD_MASK_VERSION).toBe('1');
+    const cases: [string[], string[]][] = [
+      [[`CNP ${CNP}.`], [`CNP ${CNP_PLACEHOLDER}.`]],
+      [[`abc${CNP}`], [`abc${CNP_PLACEHOLDER}`]],
+      [
+        [CNP.slice(0, 4), CNP.slice(4)],
+        [CNP_PLACEHOLDER.slice(0, 4), CNP_PLACEHOLDER.slice(4)],
+      ],
+      [[`${CNP}0`], [`${CNP}0`]],
+    ];
+    for (const [input, expected] of cases) {
+      let at = 0;
+      const content = input.map((text) => {
+        const r = run(text, at);
+        at += text.length;
+        return r;
+      });
+      const out = maskCnpAcrossRuns({ blocks: [{ id: 'p', span: [0, at], content }] }) as {
+        blocks: { content: { text: string }[] }[];
+      };
+      expect(out.blocks[0]?.content.map((r) => r.text)).toEqual(expected);
     }
   });
 

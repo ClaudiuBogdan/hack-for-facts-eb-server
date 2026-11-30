@@ -14,6 +14,7 @@ import fastifyLib, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
+import { LEGAL_FOLD_MASK_VERSION } from '@/modules/legal/core/mask-runs.js';
 import {
   makeLegalRenderRepoV2,
   makeLegalRenderSourceV2,
@@ -107,7 +108,7 @@ describe('legal_v2 render route', () => {
       generationToken: 'gen1:f9:55:unit-compiler-v1',
       textSha256: 'gen1:f9:55:unit-compiler-v1',
       renderSource: 'legal_v2:tldf-unit/1',
-      bodyMask: `cnp/${CNP_MASK_VERSION}`,
+      bodyMask: `cnp/${CNP_MASK_VERSION}+tldf-fold/${LEGAL_FOLD_MASK_VERSION}`,
       servedForm: { documentId: 'f9', versionKind: 'original', caveat: null },
       renderHead: { version: 1 },
     });

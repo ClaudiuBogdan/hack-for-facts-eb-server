@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { registerCnpMask } from '@/app/cnp-mask.js';
 import { CNP_MASK_VERSION, CNP_PLACEHOLDER, isValidCnp } from '@/common/privacy/cnp.js';
 import { legalGenerationToken } from '@/modules/legal/core/generation-token.js';
+import { LEGAL_FOLD_MASK_VERSION } from '@/modules/legal/core/mask-runs.js';
 import { legalRenderEtag, makeLegalRoutes } from '@/modules/legal/shell/rest/routes.js';
 
 import type { LegalRenderRepo, LegalRenderSource } from '@/modules/legal/core/ports.js';
@@ -138,7 +139,7 @@ describe('legal render behind the CNP mask', () => {
     expect(body.meta).toMatchObject({
       generationToken: token,
       textSha256: token,
-      bodyMask: `cnp/${CNP_MASK_VERSION}`,
+      bodyMask: `cnp/${CNP_MASK_VERSION}+tldf-fold/${LEGAL_FOLD_MASK_VERSION}`,
     });
   });
 
@@ -147,7 +148,9 @@ describe('legal render behind the CNP mask', () => {
     const first = await instance.inject({ url: '/api/v1/legal/documents/424242/render' });
     const tag = legalRenderEtag(info);
     expect(first.headers.etag).toBe(tag);
-    expect(tag).toBe(`W/"gen1:424242:77:tldf-compiler-v4-m${CNP_MASK_VERSION}"`);
+    expect(tag).toBe(
+      `W/"gen1:424242:77:tldf-compiler-v4-m${CNP_MASK_VERSION}.${LEGAL_FOLD_MASK_VERSION}"`
+    );
 
     const same = await instance.inject({
       url: '/api/v1/legal/documents/424242/render',

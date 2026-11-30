@@ -26,6 +26,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
 import { legalGenerationToken } from '@/modules/legal/core/generation-token.js';
+import { LEGAL_FOLD_MASK_VERSION } from '@/modules/legal/core/mask-runs.js';
 import { getDocumentRenderChunk } from '@/modules/legal/core/usecases.js';
 import {
   LEGAL_RENDER_SHARED_CACHE_TTL_SECONDS,
@@ -255,7 +256,7 @@ describe('GET /api/v1/legal/documents/:documentId/render', () => {
     if (info === undefined) throw new Error('fixture doc missing');
     // The tag is the generation token (derived from no text) plus the CNP mask's version: the
     // body is the generation passed through that rule.
-    const expectedTag = `W/"gen1:100023:${info.runId}:${info.compilerVersion}-m${CNP_MASK_VERSION}"`;
+    const expectedTag = `W/"gen1:100023:${info.runId}:${info.compilerVersion}-m${CNP_MASK_VERSION}.${LEGAL_FOLD_MASK_VERSION}"`;
     expect(legalRenderEtag(info)).toBe(expectedTag);
     expect(first.headers.etag).toBe(expectedTag);
     expect(first.headers.etag).not.toContain(info.textSha256.slice(0, 16));
@@ -263,7 +264,9 @@ describe('GET /api/v1/legal/documents/:documentId/render', () => {
     const firstMeta = first.json<{ meta: Record<string, unknown> }>().meta;
     expect(firstMeta['generationToken']).toBe(legalGenerationToken(info));
     expect(firstMeta['textSha256']).toBe(legalGenerationToken(info));
-    expect(firstMeta['bodyMask']).toBe(`cnp/${CNP_MASK_VERSION}`);
+    expect(firstMeta['bodyMask']).toBe(
+      `cnp/${CNP_MASK_VERSION}+tldf-fold/${LEGAL_FOLD_MASK_VERSION}`
+    );
     expect(first.headers['cache-control']).toContain('public');
     // The shared-cache window is bounded (M/M04): a public → restricted flip
     // on a URL with no generation component must stop being served within

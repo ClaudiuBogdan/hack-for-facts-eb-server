@@ -31,6 +31,13 @@ interface Block {
   readonly children?: readonly Block[];
 }
 
+/**
+ * The version of THIS rule (which text is read, how a match is projected back). It is part of
+ * the legal render ETag and `meta.bodyMask` next to the shared CNP_MASK_VERSION: bump it with any
+ * change to what this masks, so no body masked under another rule revalidates with a 304.
+ */
+export const LEGAL_FOLD_MASK_VERSION = '1';
+
 const CNP_LENGTH = 13;
 const isDigit = (c: number): boolean => c >= 48 && c <= 57;
 
@@ -51,8 +58,16 @@ export const strictCnpStarts = (text: string): number[] => {
   return starts;
 };
 
-/** Every run of the payload, in fold order (`tldfToPlainText`). */
-const foldRuns = (blocks: readonly Block[], out: Run[]): void => {
+/**
+ * Every run of the payload, in fold order (`tldfToPlainText`), with its display LINE: the runs of
+ * one block with no child between them. The reader shows each line on its own, so a line edge is
+ * also a digit boundary for what a reader sees.
+ */
+const foldRuns = (
+  blocks: readonly Block[],
+  out: { run: Run; line: number }[],
+  state: { line: number }
+): void => {
   for (const block of blocks) {
     const items: { start: number; order: number; run?: Run; child?: Block }[] = [
       ...(block.content ?? []).map((run) => ({ start: run.span[0], order: 0, run })),
@@ -60,49 +75,98 @@ const foldRuns = (blocks: readonly Block[], out: Run[]): void => {
     ];
     // By start; a run before a child at an equal start (fold.ts).
     items.sort((a, b) => (a.start === b.start ? a.order - b.order : a.start - b.start));
+    state.line += 1;
     for (const item of items) {
-      if (item.run !== undefined) out.push(item.run);
-      else if (item.child !== undefined) foldRuns([item.child], out);
+      if (item.run !== undefined) out.push({ run: item.run, line: state.line });
+      else if (item.child !== undefined) {
+        foldRuns([item.child], out, state);
+        state.line += 1;
+      }
     }
   }
 };
 
 /** The blocks with each replaced run swapped in; unchanged subtrees keep their identity. */
-const rebuild = (blocks: readonly Block[], replaced: ReadonlyMap<Run, Run>): Block[] =>
-  blocks.map((block) => {
-    const content = block.content?.map((run) => replaced.get(run) ?? run);
-    const children = block.children === undefined ? undefined : rebuild(block.children, replaced);
-    const contentChanged = content?.some((run, i) => run !== block.content?.[i]) === true;
-    const childrenChanged = children?.some((child, i) => child !== block.children?.[i]) === true;
-    if (!contentChanged && !childrenChanged) return block;
-    return {
+const rebuild = (blocks: readonly Block[], replaced: ReadonlyMap<Run, Run>): readonly Block[] => {
+  const next: Block[] = [];
+  let changed = 0;
+  for (const block of blocks) {
+    const mapped = block.content?.map((run) => replaced.get(run) ?? run);
+    const contentChanged = mapped?.some((run, i) => run !== block.content?.[i]) === true;
+    const rebuilt = block.children === undefined ? undefined : rebuild(block.children, replaced);
+    const childrenChanged = rebuilt !== undefined && rebuilt !== block.children;
+    if (!contentChanged && !childrenChanged) {
+      next.push(block);
+      continue;
+    }
+    changed += 1;
+    // An unchanged array keeps its identity.
+    next.push({
       ...block,
-      ...(content !== undefined && { content }),
-      ...(children !== undefined && { children }),
-    };
-  });
+      ...(contentChanged && { content: mapped }),
+      ...(childrenChanged && { children: rebuilt }),
+    });
+  }
+  return changed > 0 ? next : blocks;
+};
 
 /** The TLDF payload (envelope or chunk) with every CNP in its reading text masked. */
 export const maskCnpAcrossRuns = (tldf: Record<string, unknown>): Record<string, unknown> => {
   const blocks = tldf['blocks'];
   if (!Array.isArray(blocks)) return tldf;
-  const runs: Run[] = [];
-  foldRuns(blocks as Block[], runs);
+  const placed: { run: Run; line: number }[] = [];
+  foldRuns(blocks as Block[], placed, { line: 0 });
+  const runs = placed.map((p) => p.run);
 
-  // Where each run's text starts in the fold.
+  // Two readings of the same text. The fold is the source text (digits that touch there
+  // touched in the source); the display text adds a non-digit at every line edge (what a reader
+  // sees joined). A CNP in either is masked: neighbouring digits in another line must not hide
+  // one a reader sees alone.
   const textStart: number[] = [];
+  const displayShift: number[] = [];
   let fold = '';
-  for (const run of runs) {
+  let display = '';
+  placed.forEach(({ run, line }, k) => {
+    if (k > 0 && placed[k - 1]?.line !== line) display += '\u0000';
     fold += run.sep ?? '';
+    display += run.sep ?? '';
     textStart.push(fold.length);
+    displayShift.push(display.length - fold.length);
     fold += run.text;
-  }
-  const starts = strictCnpStarts(fold);
+    display += run.text;
+  });
+  const fromDisplay = (at: number): number => {
+    // The run holding display offset `at` (a CNP never covers a line edge in the display).
+    let lo = 0;
+    let hi = runs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if ((textStart[mid] ?? 0) + (displayShift[mid] ?? 0) <= at) lo = mid;
+      else hi = mid - 1;
+    }
+    return at - (displayShift[lo] ?? 0);
+  };
+  const starts = [
+    ...new Set([...strictCnpStarts(fold), ...strictCnpStarts(display).map(fromDisplay)]),
+  ].sort((a, b) => a - b);
   if (starts.length === 0) return tldf;
 
-  // A sep is a single non-digit gap, so a CNP covers run text only: mask it run by run.
-  // One pass: starts and runs are both in fold order.
-  const texts = new Map<number, string>();
+  // The masked fold, built once (overlapping matches from the two readings share their chars).
+  // A sep is a single non-digit gap, so a match covers run text only.
+  const parts: string[] = [];
+  let last = 0;
+  for (const start of starts) {
+    const stop = start + CNP_LENGTH;
+    if (stop <= last) continue;
+    if (start >= last) parts.push(fold.slice(last, start), CNP_PLACEHOLDER);
+    else parts.push(CNP_PLACEHOLDER.slice(last - start));
+    last = stop;
+  }
+  parts.push(fold.slice(last));
+  const masked = parts.join('');
+
+  // Each run touched by a match takes its slice of the masked fold (one pass, both in order).
+  const replaced = new Map<Run, Run>();
   let k = 0;
   for (const start of starts) {
     const stop = start + CNP_LENGTH;
@@ -110,23 +174,10 @@ export const maskCnpAcrossRuns = (tldf: Record<string, unknown>): Record<string,
     for (let j = k; j < runs.length && (textStart[j] ?? 0) < stop; j += 1) {
       const run = runs[j];
       const at = textStart[j];
-      if (run === undefined || at === undefined) continue;
-      const from = Math.max(start, at);
-      const to = Math.min(stop, at + run.text.length);
-      if (from >= to) continue;
-      const text = texts.get(j) ?? run.text;
-      texts.set(
-        j,
-        text.slice(0, from - at) +
-          CNP_PLACEHOLDER.slice(from - start, to - start) +
-          text.slice(to - at)
-      );
+      if (run === undefined || at === undefined || replaced.has(run)) continue;
+      const text = masked.slice(at, at + run.text.length);
+      if (text !== run.text) replaced.set(run, { ...run, text });
     }
-  }
-  const replaced = new Map<Run, Run>();
-  for (const [j, text] of texts) {
-    const run = runs[j];
-    if (run !== undefined && text !== run.text) replaced.set(run, { ...run, text });
   }
   return { ...tldf, blocks: rebuild(blocks as Block[], replaced) };
 };
