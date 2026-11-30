@@ -48,6 +48,7 @@ export const electionsTypeDefs =
   `
   ${enumOf('ElectionFamily', ELECTION_FAMILIES)}
   ${enumOf('ElectionRound', ELECTION_ROUNDS)}
+  enum ElectionReferendumValidity { valid_binding valid_consultative quorum_not_met }
   ${enumOf('ElectionOccurrenceKind', ELECTION_OCCURRENCE_KINDS)}
   "held, or annulled: an annulled contest may have no figures; one annulled after its count keeps the counted figures."
   ${enumOf('ElectionStatus', ELECTION_STATUSES)}
@@ -72,6 +73,9 @@ export const electionsTypeDefs =
   type ElectionOfficeCount {
     office: String!
     contests: Int!
+    "Whether an office-level national summary is available on this day."
+    hasNationalTotals: Boolean
+    firstCountyTotal: String
   }
 
   "One ballot day of an event; the date is its identity, the round an attribute."
@@ -79,6 +83,8 @@ export const electionsTypeDefs =
     occurrenceKey: ID!
     eventKey: ID!
     ballotDate: Date!
+    ballotEndDate: Date
+    referendumValidity: ElectionReferendumValidity
     round: ElectionRound!
     kind: ElectionOccurrenceKind!
     status: ElectionStatus!
@@ -207,6 +213,10 @@ export const electionsTypeDefs =
     jurisdiction: ElectionPlace!
     status: ElectionStatus!
     replacedBy: ID
+    "Question as printed on this referendum ballot."
+    ballotQuestion: String
+    "Documented kind of this contest on a mixed historical voting day."
+    ballotKind: String
     "Null without votes at the jurisdiction (mandates only, or annulled without figures). An annulled count keeps its race; a race never names a winner."
     race: ElectionRace
   }
@@ -295,6 +305,7 @@ export const electionsTypeDefs =
       occurrenceKey: ID!
       office: String!
       scopeType: ElectionPlaceType!
+      placeSearch: String
       contestKey: ID
       page: Int = 1
       pageSize: Int = 20
@@ -364,6 +375,7 @@ export const makeElectionsResolvers = (deps: ElectionsDeps) => ({
         occurrenceKey: string;
         office: string;
         scopeType: ElectionPlaceType;
+        placeSearch?: string | null;
         contestKey?: string | null;
       }
     ) =>
@@ -372,6 +384,7 @@ export const makeElectionsResolvers = (deps: ElectionsDeps) => ({
           occurrenceKey: args.occurrenceKey,
           office: args.office,
           scopeType: args.scopeType,
+          ...(args.placeSearch == null ? {} : { placeSearch: args.placeSearch }),
           contestKey: args.contestKey ?? null,
           ...pageOf(args),
         })

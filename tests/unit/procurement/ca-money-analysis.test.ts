@@ -384,6 +384,7 @@ const fakePort = (
         reads.push({ filters: query.filters, ref, kinds: query.valueKinds, floor, dimension });
         return Promise.resolve(ok(options.keyRows ?? [keyRow()]));
       },
+      contractRecords: () => Promise.resolve(ok({ total: 0, facts: [] })),
       contractCoverage: () =>
         Promise.resolve(
           ok({
@@ -601,7 +602,7 @@ describe('the money-build contract source', () => {
     expect(distinct?.meta.answerability).toBe('abstained');
   });
 
-  it('abstains on breakdowns, concentration and records instead of failing the request', async () => {
+  it('abstains on breakdowns and concentration instead of failing the request', async () => {
     const fake = fakePort();
     const d = deps(fake.port);
     const breakdown = (
@@ -613,9 +614,6 @@ describe('the money-build contract source', () => {
       await analysisConcentration(d, { scope: { grain: 'contract' } })
     )._unsafeUnwrap()[0];
     expect(concentration?.meta.answerability).toBe('abstained');
-    const records = (await analysisRecords(d, { scope: { grain: 'contract' } }))._unsafeUnwrap();
-    expect(records.meta.answerability).toBe('abstained');
-    expect(records.total).toBeNull();
     expect(fake.reads).toEqual([]);
   });
 
@@ -729,10 +727,11 @@ describe('the money-build contract source, review round 1', () => {
       })
     )._unsafeUnwrap()[0];
     expect(distinct?.meta.answerability).toBe('abstained');
-    const records = (
-      await analysisRecords(d, { scope: { grain: 'contract', buyerRegion: 'Centru' } })
-    )._unsafeUnwrap();
-    expect(records.meta.answerability).toBe('abstained');
+    // Records are served (PROC-KB0Z, 30 Nov): a scope the stats refuse, they refuse.
+    const records = await analysisRecords(d, {
+      scope: { grain: 'contract', buyerRegion: 'Centru' },
+    });
+    expect(records._unsafeUnwrapErr().type).toBe('InvalidInput');
     expect(fake.reads).toEqual([]);
   });
 

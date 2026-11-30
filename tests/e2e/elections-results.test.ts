@@ -638,7 +638,7 @@ const CONTEST = `contestKey occurrenceKey eventKey office jurisdiction { ${PLACE
 const FIGURES = `place { ${PLACE} } tallies { ${TALLY} } turnout { measure ${QUALITY} } participation { ${SHARE} } race { ${RACE} }`;
 const RESULT = `occurrenceKey eventKey office contest { ${CONTEST} } ${FIGURES} coverage { measure allocationPhase placeSpecific state issues }`;
 const OCCURRENCE =
-  'occurrenceKey eventKey ballotDate round kind status offices { office contests }';
+  'occurrenceKey eventKey ballotDate round kind status offices { office contests hasNationalTotals firstCountyTotal }';
 const EVENT = `eventKey family year publication { publicationId activatedAt } occurrences { ${OCCURRENCE} }`;
 
 const ready = (skip: () => void): boolean => {
@@ -969,12 +969,10 @@ describe('elections results — real DDL, real app, external fixture', () => {
       'valid',
       'invalid',
     ]);
-    expect(result.participation).toEqual({
-      percent: '50.00',
-      numerator: '1000',
-      denominator: '2000',
-      basis: 'registered_same_scope',
-    });
+    expect(result.participation).toBeNull();
+    expect(result.turnout).toContainEqual(
+      expect.objectContaining({ measure: 'registered', issues: ['PROTOCOL_LIST_TOTAL'] })
+    );
     expect(result.coverage).toEqual([
       {
         measure: 'mandates',
@@ -1077,6 +1075,23 @@ describe('elections results — real DDL, real app, external fixture', () => {
       `/results?occurrenceKey=${encodeURIComponent(JUNE)}&office=county_council&scopeType=uat&contestKey=${encodeURIComponent(COUNCIL)}`
     );
     expect(breakdown.status, breakdown.raw).toBe(200);
+    const child = await rest(
+      `/results/lookup?occurrenceKey=${encodeURIComponent(JUNE)}&office=county_council&scopeKey=uat:1017&contestKey=${encodeURIComponent(COUNCIL)}`
+    );
+    const qualified = {
+      place: expect.objectContaining({ placeKey: 'uat:1017' }),
+      participation: null,
+      turnout: expect.arrayContaining([
+        expect.objectContaining({
+          measure: 'registered',
+          value: '4000',
+          issues: ['PROTOCOL_LIST_TOTAL'],
+        }),
+      ]),
+    };
+    expect(child.status, child.raw).toBe(200);
+    expect(child.body.data).toMatchObject(qualified);
+    expect(breakdown.body.data).toContainEqual(expect.objectContaining(qualified));
     const items = breakdown.body.data as {
       place: { placeKey: string };
       race: { leader: { share: { percent: string } | null } } | null;
@@ -1117,6 +1132,18 @@ describe('elections results — real DDL, real app, external fixture', () => {
       `/results?occurrenceKey=${encodeURIComponent(JUNE)}&office=mayor&scopeType=uat&contestKey=${encodeURIComponent(COUNCIL)}`
     );
     expect(missing.status).toBe(404);
+  });
+
+  it('uses the same requested place filter before counting and paging', async ({ skip }) => {
+    if (!ready(skip)) return;
+    const url = `/results?occurrenceKey=${encodeURIComponent(JUNE)}&office=county_council&scopeType=uat&contestKey=${encodeURIComponent(COUNCIL)}&pageSize=1`;
+    const page = await rest(url + '&placeSearch=albac');
+    expect(page.status, page.raw).toBe(200);
+    expect(page.body.meta?.page?.total).toBe(1);
+    expect(page.body.data).toMatchObject([{ place: { placeKey: 'uat:1026', name: 'ALBAC' } }]);
+    const empty = await rest(url + '&placeSearch=no-such-commune');
+    expect(empty.body.meta?.page?.total).toBe(0);
+    expect(empty.body.data).toEqual([]);
   });
 
   it('never derives diaspora participation and marks national figures that include the diaspora', async ({

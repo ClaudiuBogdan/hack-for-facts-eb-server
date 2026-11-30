@@ -999,6 +999,13 @@ export const procurementTypeDefs = /* GraphQL */ `
     (null) and this names the purchase.
     """
     cpvLabel: String
+    """
+    Contract grain from the money build only: false when the published contract-award records no
+    longer hold this build record (title, authority and supplier are then null; date, valueRon,
+    status, kind and CPV are the build's, so the page still sums to its figures). Null on other
+    grains.
+    """
+    detailsAvailable: Boolean
   }
 
   type ProcurementRecordsMeta {

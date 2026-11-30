@@ -36,6 +36,15 @@ import {
   SUPPLIER_DISCLOSURE_NAME,
   SUPPLIER_NAMES_NAME,
 } from './da-v3-sql.js';
+import {
+  caRecordIdOf,
+  type CaAppearance,
+  type CaKey,
+  type CaListSort,
+  type CaLotRow,
+  type CaRecordRow,
+  type CaWinnerRow,
+} from '../../core/ca-records.js';
 import { namingFromView, type SupplierNamesViewRow } from '../../core/supplier-naming.js';
 
 import type {
@@ -48,14 +57,6 @@ import type {
   CaWinnerGate,
   CaWinnerKeys,
 } from '../../core/ca-records-ports.js';
-import type {
-  CaAppearance,
-  CaKey,
-  CaListSort,
-  CaLotRow,
-  CaRecordRow,
-  CaWinnerRow,
-} from '../../core/ca-records.js';
 
 type Db = Kysely<ProdDatabase>;
 
@@ -339,9 +340,20 @@ const RECORD_COLUMNS = sql`
 
 /** A buyer's records (the plain column). */
 const buyerScope = (buyerCode: string): RawBuilder<unknown> => sql`r.buyer_code = ${buyerCode}`;
-/** A key set's records: one source's match ids, as every by-key read probes them. */
+/**
+ * A key set's records: each source's match ids, probed as every by-key read probes them, the
+ * sources OR-ed (PROC-4ZMQ). An empty key set matches nothing.
+ */
 const keySetScope = (keys: CaKeySet): RawBuilder<unknown> =>
-  sql`r.source_name = ${keys.sourceName} and r.match_id = any(${keys.matchIds}::text[])`;
+  keys.sources.length === 0
+    ? sql`false`
+    : sql`(${sql.join(
+        keys.sources.map(
+          (source) =>
+            sql`(r.source_name = ${source.sourceName} and r.match_id = any(${source.matchIds}::text[]))`
+        ),
+        sql` or `
+      )})`;
 
 interface PageQuery {
   readonly window: CaWindow;
@@ -479,6 +491,23 @@ export const currentKeySql = (
   where k.source_name = ${appearance.sourceName}
     and k.publication_id = ${appearance.publicationId}
     and k.contract_id = ${appearance.contractId}`;
+
+/** Today's keys of many appearances: one probe of the keys view by (source, publication, contract). */
+export const currentKeysSql = (
+  appearances: readonly CaAppearance[]
+): RawBuilder<{
+  source_name: string;
+  publication_id: string;
+  contract_id: string;
+  match_id: string;
+}> => sql`
+  select k.source_name, k.publication_id, k.contract_id, k.match_id
+  from ${KEYS} k
+  join unnest(${appearances.map((a) => a.sourceName)}::text[], ${appearances.map(
+    (a) => a.publicationId
+  )}::text[], ${appearances.map((a) => a.contractId)}::text[]) as x(source_name, publication_id, contract_id)
+    on k.source_name = x.source_name and k.publication_id = x.publication_id
+      and k.contract_id = x.contract_id`;
 
 /** Any one record of a buyer (a keys step on the plain column). */
 export const buyerAnyKeySql = (
@@ -651,6 +680,22 @@ const makeReader = (trx: Db, access: Access): CaRecordsReader => ({
       const result = await currentKeySql(appearance).execute(trx);
       const row = result.rows[0];
       return row === undefined ? null : { sourceName: row.source_name, matchId: row.match_id };
+    }),
+
+  currentKeysOf: (appearances) =>
+    attempt(async () => {
+      const found = new Map<string, CaKey>();
+      if (appearances.length === 0) return found;
+      const result = await currentKeysSql(appearances).execute(trx);
+      for (const row of result.rows)
+        found.set(
+          caRecordIdOf({
+            sourceName: row.source_name,
+            matchId: `ca:${row.publication_id}:${row.contract_id}`,
+          }),
+          { sourceName: row.source_name, matchId: row.match_id }
+        );
+      return found;
     }),
 
   buyerProbe: (buyerCode) =>

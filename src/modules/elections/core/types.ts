@@ -18,7 +18,13 @@ export type ElectionFamily = (typeof ELECTION_FAMILIES)[number];
 export const ELECTION_ROUNDS = ['r1', 'r2', 'r3', 'unknown'] as const;
 export type ElectionRound = (typeof ELECTION_ROUNDS)[number];
 
-export const ELECTION_OCCURRENCE_KINDS = ['general', 'runoff', 'repeat', 'partial'] as const;
+export const ELECTION_OCCURRENCE_KINDS = [
+  'general',
+  'runoff',
+  'repeat',
+  'partial',
+  'mixed',
+] as const;
 export type ElectionOccurrenceKind = (typeof ELECTION_OCCURRENCE_KINDS)[number];
 
 /**
@@ -37,6 +43,7 @@ export const ELECTION_COMPETITOR_KINDS = [
   'list',
   'independent',
   'independents_bucket',
+  'ballot_option',
 ] as const;
 export type ElectionCompetitorKind = (typeof ELECTION_COMPETITOR_KINDS)[number];
 
@@ -86,13 +93,21 @@ export type ElectionCoverageState = (typeof ELECTION_COVERAGE_STATES)[number];
 export const ELECTION_ISSUE_CODES = [
   'MISSING_SCOPE',
   'MEASURE_NOT_IN_INPUT',
+  'INCOMPLETE_BALLOT_ROSTER',
+  'EDITION_FINAL_ALLOCATION',
   'UAT_UNMAPPED',
   'OFFICIAL_TOTAL_DIFFERS',
+  'NATIONAL_REPORT_OMITS_COMPETITOR',
+  'HISTORICAL_UAT_BOUNDARIES',
+  'EUROPEAN_SEAT_EFFECTIVE_2020',
   'REFERENCE_SECONDARY_SOURCE',
   'CONTAINS_ANNULLED_CONTEST',
   'PROTOCOL_HEADER_INCONSISTENT',
   'POSTAL_REGISTRATIONS_NOT_IN_SOURCE',
   'POSTAL_VOTED_ENVELOPES',
+  'PROTOCOL_LIST_TOTAL',
+  'TURNOUT_INCLUDES_SUPPLEMENTARY_VOTERS',
+  'ZERO_ORDINARY_STATION_RETURN',
   'SUPERSEDED_IN_EXPORT',
   'CAPITAL_UNPUBLISHED',
   'NOT_IN_SOURCE',
@@ -104,12 +119,16 @@ export const ELECTION_ISSUE_CODES = [
 export interface ElectionOfficeCountRecord {
   readonly office: string;
   readonly contests: number;
+  readonly hasNationalTotals?: boolean;
+  readonly firstCountyTotal?: string | null;
 }
 
 export interface ElectionOccurrenceRecord {
   readonly occurrenceKey: string;
   readonly eventKey: string;
   readonly ballotDate: string;
+  readonly ballotEndDate?: string | null;
+  readonly referendumValidity?: string | null;
   readonly round: string;
   readonly kind: string;
   readonly status: string;
@@ -179,6 +198,8 @@ export interface ElectionContestRecord {
   readonly office: string;
   readonly status: string;
   readonly replacedBy: string | null;
+  readonly ballotQuestion?: string | null;
+  readonly ballotKind?: string | null;
   readonly jurisdiction: ElectionPlaceRecord;
 }
 
@@ -240,6 +261,7 @@ export interface ElectionResultScopesRequest extends ElectionPageRequest {
   readonly office: string;
   readonly contestKey: string | null;
   readonly scopeType: ElectionPlaceType;
+  readonly placeSearch?: string;
 }
 
 // ── Served views ──
@@ -255,6 +277,8 @@ export interface ElectionPage<T> {
 export interface ElectionOfficeCount {
   readonly office: string;
   readonly contests: number;
+  readonly hasNationalTotals?: boolean;
+  readonly firstCountyTotal?: string | null;
 }
 
 /** One ballot day of an event. The round is an attribute; the date is the identity. */
@@ -262,6 +286,8 @@ export interface ElectionOccurrence {
   readonly occurrenceKey: string;
   readonly eventKey: string;
   readonly ballotDate: string;
+  readonly ballotEndDate?: string | null;
+  readonly referendumValidity?: 'valid_binding' | 'valid_consultative' | 'quorum_not_met' | null;
   readonly round: ElectionRound;
   readonly kind: ElectionOccurrenceKind;
   readonly status: ElectionStatus;
@@ -388,6 +414,8 @@ export interface ElectionContest {
   readonly jurisdiction: ElectionPlace;
   readonly status: ElectionStatus;
   readonly replacedBy: string | null;
+  readonly ballotQuestion?: string | null;
+  readonly ballotKind?: string | null;
   /**
    * Null when the contest has no votes at its jurisdiction (mandates only, or annulled
    * without figures). An annulled count keeps its race; a race never names a winner.
