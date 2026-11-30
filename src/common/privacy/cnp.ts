@@ -12,7 +12,9 @@
  * and are masked wrongly (12% month × 31% day × 10% checksum; pinned in the unit test). To keep
  * that cost off hashes, a run inside a hex token (`[0-9a-fA-F]`) of 16 or more characters that
  * holds a letter is left alone: a sha256, an asset digest. A CNP glued to such a token is missed;
- * none of the 683 CNPs measured in the legislation texts touches a letter.
+ * none of the 683 CNPs measured in the legislation texts touches a letter. A decimal written whole
+ * (a bare JSON number with a fraction, or a JSON string whose whole value is one, as money is served)
+ * is not a CNP; a run inside longer text is masked, decimal or not (root, 30 Nov).
  *
  * Pure: no I/O, no throws.
  */
@@ -68,12 +70,11 @@ export interface CnpMaskResult {
 
 /** The valid CNP runs among the maximal digit runs of `text[from, to)`, as start offsets. */
 /**
- * Whether the run `text[start, end)` is part of a decimal number (`1800101401237.45`, `0.1800101401237`):
- * a CNP is never written with a fraction, and a money figure with a 13-digit integer part is not one.
+ * A decimal number written whole: a bare JSON number with a fraction, or a JSON string whose whole
+ * value is one (`"1800101401237.45"`, how this API serves money). It is not a CNP (root, 30 Nov:
+ * only these; a run inside longer text masks, decimal or not).
  */
-const inDecimal = (text: string, start: number, end: number): boolean =>
-  (text.charCodeAt(end) === POINT && isDigit(text.charCodeAt(end + 1))) ||
-  (start >= 2 && text.charCodeAt(start - 1) === POINT && isDigit(text.charCodeAt(start - 2)));
+const WHOLE_DECIMAL = /^-?[0-9]+\.[0-9]+$/u;
 
 const validRunsIn = (text: string, from: number, to: number): number[] => {
   const starts: number[] = [];
@@ -85,8 +86,7 @@ const validRunsIn = (text: string, from: number, to: number): number[] => {
     }
     let j = i;
     while (j < to && isDigit(text.charCodeAt(j))) j += 1;
-    if (j - i === CNP_LENGTH && !inDecimal(text, i, j) && isValidCnp(text.slice(i, j)))
-      starts.push(i);
+    if (j - i === CNP_LENGTH && isValidCnp(text.slice(i, j))) starts.push(i);
     i = j;
   }
   return starts;
@@ -161,6 +161,18 @@ export const maskCnpRuns = (text: string): CnpMaskResult => maskText(text, true)
  */
 export const maskCnpForLog = (text: string): string => maskText(text, false).text;
 
+/** The index of the quote closing a JSON string whose content starts at `from` (n if none). */
+const closingQuote = (text: string, from: number): number => {
+  let i = from;
+  while (i < text.length) {
+    const c = text.charCodeAt(i);
+    if (c === BACKSLASH) i += 2;
+    else if (c === QUOTE) return i;
+    else i += 1;
+  }
+  return text.length;
+};
+
 /**
  * Masks every valid CNP run in serialized JSON. Inside a string a run becomes the placeholder (same
  * length); a bare number holding a run becomes the quoted placeholder, so the body stays valid JSON.
@@ -174,14 +186,21 @@ export const maskCnpJson = (text: string): CnpMaskResult => {
   while (i < n) {
     const c = text.charCodeAt(i);
     if (c === QUOTE) {
-      // The string's closing quote (or the end of a truncated body).
+      // A string whose whole value is one decimal number (money) is not read; any other is masked
+      // up to its closing quote (or the end of a truncated body).
+      const close = closingQuote(text, i + 1);
+      if (close < n && WHOLE_DECIMAL.test(text.slice(i + 1, close))) {
+        i = close + 1;
+        continue;
+      }
       i = maskSpan(text, i + 1, n, true, true, out, state) + 1;
       continue;
     }
     if (isDigit(c) || c === MINUS) {
       let j = i;
       while (j < n && isNumberChar(text.charCodeAt(j))) j += 1;
-      if (validRunsIn(text, i, j).length > 0) {
+      // A bare number with a fraction is a decimal, not a CNP.
+      if (!WHOLE_DECIMAL.test(text.slice(i, j)) && validRunsIn(text, i, j).length > 0) {
         out.push(text.slice(state.last, i), `"${CNP_PLACEHOLDER}"`);
         state.last = j;
         state.count += 1;
@@ -197,7 +216,9 @@ export const maskCnpJson = (text: string): CnpMaskResult => {
 };
 
 /** A number's digits as written in JSON (an integer's sign aside). */
+/** A number holding a valid run; a number with a fraction is a decimal, never a CNP. */
 const numberHoldsCnp = (value: number | bigint): boolean =>
+  (typeof value === 'bigint' || Number.isInteger(value)) &&
   validRunsIn(String(value), 0, String(value).length).length > 0;
 
 export interface CnpDeepOptions {
@@ -230,7 +251,7 @@ export const maskCnpDeep = <T>(
     return masked.text;
   };
   const walk = (node: unknown, key: string, depth: number): unknown => {
-    if (typeof node === 'string') return text(node);
+    if (typeof node === 'string') return WHOLE_DECIMAL.test(node) ? node : text(node);
     if (typeof node === 'number' || typeof node === 'bigint') {
       if (!numberHoldsCnp(node)) return node;
       count += 1;
@@ -300,6 +321,8 @@ const literalHoldsCnp = (text: string): boolean => {
 };
 
 const stringHoldsCnp = (text: string): boolean => {
+  // A whole decimal is a decimal unless JavaScript would round it to a CNP (a GraphQL Float).
+  if (WHOLE_DECIMAL.test(text)) return literalHoldsCnp(text);
   if (validRunsIn(text, 0, text.length).length > 0) return true;
   const decoded = text.includes('\\') ? decodeEscapes(text) : text;
   if (decoded !== text && validRunsIn(decoded, 0, decoded.length).length > 0) return true;

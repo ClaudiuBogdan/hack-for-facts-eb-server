@@ -9,9 +9,12 @@
  * typed error taxonomy with its actionable session payload.
  */
 
+import { createHash } from 'node:crypto';
+
 import fastifyLib, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
 import { STENOGRAM_TRANSCRIPT_CHUNK } from '@/modules/parliament/core/usecases.js';
 import { makeParliamentRoutes } from '@/modules/parliament/shell/rest/routes.js';
 
@@ -188,6 +191,40 @@ describe('GET /stenograms/:sessionKey/transcript — one response is the WHOLE s
     const body = res.json<TranscriptBody>();
     expect(body.data.segments).toHaveLength(2_401);
     expect(body.data.segments[0]?.position).toBe(0);
+  });
+});
+
+describe('ETag after the CNP mask (owner decision of 30 Nov 2026)', () => {
+  // Synthetic: made-up digits with a computed checksum, no real person's.
+  const CNP_A = '1800101401237';
+  const CNP_B = '2901230470013';
+  const withCode = (code: string): FakeStenogramData => ({
+    ...COMPLETE,
+    segments: stenogramReading(3).map((segment, i) => ({
+      segment: i === 1 ? { ...segment, text: `Petentul, CNP ${code}, a depus.` } : segment,
+    })),
+  });
+
+  it('carries the mask version, and a pre-mask tag gets a 200 (masked), the current one a 304', async () => {
+    const instance = await buildApp(withCode(CNP_A));
+    const first = await get(instance, TRANSCRIPT_URL);
+    const etag = etagOf(first);
+    expect(etag).toMatch(new RegExp(`^"[A-Za-z0-9_-]+-m${CNP_MASK_VERSION}"$`, 'u'));
+    const preMask = `"${createHash('sha256').update('anything').digest('base64url')}"`;
+    const stale = await get(instance, TRANSCRIPT_URL, { 'if-none-match': preMask });
+    expect(stale.statusCode).toBe(200);
+    const fresh = await get(instance, TRANSCRIPT_URL, { 'if-none-match': etag });
+    expect(fresh.statusCode).toBe(304);
+    expect(etagOf(fresh)).toBe(etag);
+  });
+
+  it('is computed over the masked text: two transcripts differing only in a CNP share it', async () => {
+    const a = await buildApp(withCode(CNP_A));
+    const tagA = etagOf(await get(a, TRANSCRIPT_URL));
+    await a.close();
+    app = undefined;
+    const b = await buildApp(withCode(CNP_B));
+    expect(etagOf(await get(b, TRANSCRIPT_URL))).toBe(tagA);
   });
 });
 
