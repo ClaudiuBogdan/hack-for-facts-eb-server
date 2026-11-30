@@ -32,6 +32,14 @@ import type { KernelMcpResource, KernelMcpTool, McpToolOutput } from './types.js
  * body could break it. Its arguments are checked too. Used for the MCP server and for the agent, which calls tools in-process and
  * never passes through the response hook.
  */
+/**
+ * The output exactly as JSON.stringify writes it (toJSON with its key, arrays, instances), so the
+ * masked `structuredContent` and the stringified `content[].text` are the same value.
+ */
+const asSerialized = (output: McpToolOutput): McpToolOutput =>
+  // eslint-disable-next-line no-restricted-syntax -- re-reading this process's own JSON.stringify
+  JSON.parse(JSON.stringify(output)) as McpToolOutput;
+
 export const withCnpMaskedOutput = (tool: KernelMcpTool): KernelMcpTool => ({
   ...tool,
   handler: async (args) =>
@@ -45,7 +53,7 @@ export const withCnpMaskedOutput = (tool: KernelMcpTool): KernelMcpTool => ({
           error:
             'The request carries a personal numeric code (CNP), which this API does not accept.',
         }
-      : maskCnpDeep(await tool.handler(args)).value,
+      : maskCnpDeep(asSerialized(await tool.handler(args))).value,
 });
 
 const toolResponse = (output: McpToolOutput) => ({

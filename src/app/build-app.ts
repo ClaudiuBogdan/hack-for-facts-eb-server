@@ -10,7 +10,7 @@ import fastifyLib, { type FastifyInstance, type FastifyError } from 'fastify';
 import { err, ok, type Result } from 'neverthrow';
 
 import { resolveBuildPlan, type AppOptions } from './build-plan.js';
-import { cnpSafeFrameworkErrors, registerCnpMask } from './cnp-mask.js';
+import { cnpSafeFrameworkErrors, cnpSafeLogPath, registerCnpMask } from './cnp-mask.js';
 // NOTE: `registerRedesignSurface` (and the whole redesign module graph it pulls in)
 // is loaded via a dynamic import() inside the feature-gated block below — NOT a
 // static import — so that when the kernel config is omitted (unit-test
@@ -658,8 +658,8 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
           method: request.method,
           // The path only: a query string can carry a personal code a caller typed (a value the
           // route refuses still arrives in the URL), and request logs are kept. A CNP in the path
-          // is masked too.
-          url: maskCnpForLog(getRequestPath(request.url)),
+          // (percent-encoded too) is masked.
+          url: cnpSafeLogPath(request.url),
           host: request.host,
           remoteAddress: request.ip,
           remotePort: request.socket.remotePort,
@@ -691,8 +691,8 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
           method: request.method,
           // The path only: a query string can carry a personal code a caller typed (a value the
           // route refuses still arrives in the URL), and request logs are kept. A CNP in the path
-          // is masked too.
-          url: maskCnpForLog(getRequestPath(request.url)),
+          // (percent-encoded too) is masked.
+          url: cnpSafeLogPath(request.url),
           host: request.host,
           remoteAddress: request.ip,
           remotePort: request.socket.remotePort,

@@ -189,6 +189,21 @@ describe('maskCnpDeep', () => {
       item: { code: CNP_PLACEHOLDER },
       at: '1970-01-01T00:00:00.000Z',
     });
+    // toJSON is called with its key (as JSON.stringify does); one returning itself does not loop.
+    const keyed = { item: { toJSON: (key: string) => (key === 'item' ? Number(A) : 0) } };
+    expect(maskCnpDeep(keyed).value).toEqual({ item: CNP_PLACEHOLDER });
+    const selfish = {
+      toJSON(): unknown {
+        return this;
+      },
+      n: Number(A),
+    };
+    expect(maskCnpDeep(selfish).value).toMatchObject({ n: CNP_PLACEHOLDER });
+    // Kept keys (correlation ids) are not masked.
+    expect(maskCnpDeep({ id: `call_${A}`, text: A }, { keepKeys: new Set(['id']) }).value).toEqual({
+      id: `call_${A}`,
+      text: CNP_PLACEHOLDER,
+    });
     const clean = { a: 'nothing', n: 1234567890123 };
     expect(maskCnpDeep(clean).value).toBe(clean);
   });
@@ -209,6 +224,17 @@ describe('inputHoldsCnp', () => {
     expect(inputHoldsCnp(`{ x(n: 1.${A.slice(1)}e12) }`)).toBe(true);
     expect(inputHoldsCnp(`{ x(n: ${A.slice(0, 7)}.${A.slice(7)}e6) }`)).toBe(true);
     expect(inputHoldsCnp('{ x(n: 1.5e3, m: 2e21) }')).toBe(false);
+    // Rounded by JavaScript to the integer (a GraphQL Float), and the 8-hex braced escape.
+    expect(inputHoldsCnp(`{ x(n: ${String(Number(A) - 1)}.99999) }`)).toBe(true);
+    expect(inputHoldsCnp(`{ x(n: 1.${A.slice(1)}00001e12) }`)).toBe(true);
+    expect(inputHoldsCnp(`{ c(cui: "\\u{00000031}${A.slice(1)}") }`)).toBe(true);
+  });
+
+  it('scans a long digit run in linear time (no regex backtracking)', () => {
+    const long = `${'7'.repeat(200_000)} name ${'1.'.repeat(50_000)}e`;
+    const started = performance.now();
+    expect(inputHoldsCnp(long)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   it('passes ordinary inputs', () => {

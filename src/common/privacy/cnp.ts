@@ -17,8 +17,6 @@
  * Pure: no I/O, no throws.
  */
 
-import { Decimal } from 'decimal.js';
-
 /** 13 characters like a CNP, no digits (owner, 30 Nov). */
 export const CNP_PLACEHOLDER = '[CNP********]';
 
@@ -192,44 +190,54 @@ export const maskCnpJson = (text: string): CnpMaskResult => {
 const numberHoldsCnp = (value: number | bigint): boolean =>
   validRunsIn(String(value), 0, String(value).length).length > 0;
 
+export interface CnpDeepOptions {
+  /** Keys whose values are kept as they are (correlation ids: masking one could merge two). */
+  readonly keepKeys?: ReadonlySet<string>;
+}
+
 /**
  * Masks a JSON-shaped value before it is serialized, as JSON.stringify would see it: strings and
  * object keys as free text (same length), a number holding a valid run becomes the placeholder
- * string, an object with `toJSON` is masked through it, and any other object is copied by its own
- * enumerable entries (a class instance included).
+ * string, an object with `toJSON` is masked through it (called with its key), and any other object
+ * is copied by its own enumerable entries (a class instance included). A caller that needs the
+ * exact serialized shape masks `JSON.parse(JSON.stringify(value))` instead.
  */
-export const maskCnpDeep = <T>(value: T): { readonly value: T; readonly count: number } => {
+export const maskCnpDeep = <T>(
+  value: T,
+  options: CnpDeepOptions = {}
+): { readonly value: T; readonly count: number } => {
   let count = 0;
+  const keep = options.keepKeys;
   const text = (node: string): string => {
     const masked = maskCnpRuns(node);
     count += masked.count;
     return masked.text;
   };
-  const walk = (node: unknown): unknown => {
+  const walk = (node: unknown, key: string): unknown => {
     if (typeof node === 'string') return text(node);
     if (typeof node === 'number' || typeof node === 'bigint') {
       if (!numberHoldsCnp(node)) return node;
       count += 1;
       return CNP_PLACEHOLDER;
     }
-    if (Array.isArray(node)) return node.map(walk);
-    if (typeof node === 'object' && node !== null) {
-      const toJson = (node as { toJSON?: unknown }).toJSON;
-      if (typeof toJson === 'function') return walk((toJson as () => unknown).call(node));
-      const copy: Record<string, unknown> = {};
-      for (const [key, child] of Object.entries(node)) copy[text(key)] = walk(child);
-      return copy;
+    if (typeof node !== 'object' || node === null) return node;
+    const toJson = (node as { toJSON?: unknown }).toJSON;
+    if (typeof toJson === 'function') {
+      const json: unknown = (toJson as (key: string) => unknown).call(node, key);
+      if (json !== node) return walk(json, key);
     }
-    return node;
+    if (Array.isArray(node)) return node.map((child, index) => walk(child, String(index)));
+    const copy: Record<string, unknown> = {};
+    for (const [name, child] of Object.entries(node))
+      copy[text(name)] = keep?.has(name) === true ? child : walk(child, name);
+    return copy;
   };
-  const masked = walk(value) as T;
+  const masked = walk(value, '') as T;
   return { value: count === 0 ? value : masked, count };
 };
 
-/** A GraphQL or JSON unicode escape (`\u0031`, `\u{31}`), decoded. */
-const UNICODE_ESCAPE = /\\u(?:\{([0-9a-fA-F]{1,6})\}|([0-9a-fA-F]{4}))/gu;
-/** A number written with an exponent (`1.800101401237e12`). */
-const EXPONENT_NUMBER = /(?:[0-9]+\.?[0-9]*|\.[0-9]+)[eE][-+]?[0-9]+/gu;
+/** A GraphQL or JSON unicode escape (`\\u0031`, `\\u{31}`: GraphQL allows up to 8 hex digits). */
+const UNICODE_ESCAPE = /\\u(?:\{([0-9a-fA-F]{1,8})\}|([0-9a-fA-F]{4}))/gu;
 
 const decodeEscapes = (text: string): string =>
   text.replace(UNICODE_ESCAPE, (escape, braced: string | undefined, four: string | undefined) => {
@@ -237,12 +245,40 @@ const decodeEscapes = (text: string): string =>
     return code <= 0x10ffff ? String.fromCodePoint(code) : escape;
   });
 
-/** Whether a number written with an exponent in `text` is a valid CNP's value. */
-const exponentHoldsCnp = (text: string): boolean => {
-  for (const match of text.matchAll(EXPONENT_NUMBER)) {
-    const parsed = new Decimal(match[0]);
-    if (parsed.isInteger() && parsed.abs().lt('1e14') && isValidCnp(parsed.abs().toFixed(0)))
-      return true;
+const DOT = 46;
+
+/**
+ * Whether a number literal in `text` that is not a plain digit run (a fraction, an exponent) has
+ * a valid CNP's value as JavaScript reads it (a JSON number, a GraphQL Float): `1.800101401237e12`,
+ * `1800101401236.99999` (rounds to an integer). One linear pass, no regex backtracking.
+ */
+const literalHoldsCnp = (text: string): boolean => {
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    const c = text.charCodeAt(i);
+    if (!isDigit(c) && c !== DOT) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j < n && (isDigit(text.charCodeAt(j)) || text.charCodeAt(j) === DOT)) j += 1;
+    let end = j;
+    const e = text.charCodeAt(j);
+    if (e === 101 || e === 69) {
+      let k = j + 1;
+      const sign = text.charCodeAt(k);
+      if (sign === 43 || sign === MINUS) k += 1;
+      let m = k;
+      while (m < n && isDigit(text.charCodeAt(m))) m += 1;
+      if (m > k) end = m;
+    }
+    if (end > j || text.slice(i, j).includes('.')) {
+      const parsed = Number(text.slice(i, end));
+      if (Number.isInteger(parsed) && parsed > 0 && parsed < 1e14 && isValidCnp(String(parsed)))
+        return true;
+    }
+    i = end;
   }
   return false;
 };
@@ -251,7 +287,7 @@ const stringHoldsCnp = (text: string): boolean => {
   if (validRunsIn(text, 0, text.length).length > 0) return true;
   const decoded = text.includes('\\') ? decodeEscapes(text) : text;
   if (decoded !== text && validRunsIn(decoded, 0, decoded.length).length > 0) return true;
-  return /[eE]/u.test(decoded) && exponentHoldsCnp(decoded);
+  return literalHoldsCnp(decoded);
 };
 
 /**

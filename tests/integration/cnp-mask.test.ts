@@ -81,6 +81,16 @@ const probeRoutes = (app: FastifyInstance): void => {
   app.post('/api/v1/mcp', () => ({ jsonrpc: '2.0', id: 1, result: {} }));
   app.post('/api/v1/webhooks/clerk', () => ({ received: true }));
   app.post('/api/v1/webhooks/resend/:id', () => ({ received: true }));
+  app.get('/probe/utf16-bom', (_request, reply) =>
+    reply
+      .type('application/xml')
+      .send(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`<a>${A}</a>`, 'utf16le')]))
+  );
+  app.get('/probe/utf16-quoted', (_request, reply) =>
+    reply
+      .header('content-type', 'text/plain; note="x;charset=utf-8"; charset=utf-16le')
+      .send(Buffer.from(A, 'utf16le'))
+  );
   app.get('/probe/utf16', (_request, reply) =>
     reply.type('text/plain; charset=utf-16le').send(Buffer.from(A, 'utf16le'))
   );
@@ -262,6 +272,15 @@ describe('round 1 fixes', () => {
     expect(res.rawPayload.includes(Buffer.from(A, 'utf16le'))).toBe(false);
   });
 
+  it('fails closed on UTF-16 behind a BOM or a quoted parameter (self-read, after round 2)', async () => {
+    const app = await bare({ maskFirst: true });
+    for (const url of ['/probe/utf16-bom', '/probe/utf16-quoted']) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(500);
+      expect(res.rawPayload.includes(Buffer.from(A, 'utf16le'))).toBe(false);
+    }
+  });
+
   it('a webhook URL is not refused either', async () => {
     const app = await bare({ maskFirst: true });
     const res = await app.inject({
@@ -296,9 +315,14 @@ describe('round 1 fixes', () => {
 
   it('a malformed URL is answered without echoing a code', async () => {
     const app = await bare({ maskFirst: true });
-    const res = await app.inject({ method: 'GET', url: `/probe/items/${A}%ZZ` });
+    const res = await app.inject({
+      method: 'GET',
+      url: `/probe/items/${A}%ZZ`,
+      headers: { 'request-id': A },
+    });
     expect(res.statusCode).toBeGreaterThanOrEqual(400);
     expect(res.body).not.toContain(A);
+    expect(res.json()).not.toHaveProperty('meta');
   });
 });
 
