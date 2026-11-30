@@ -104,6 +104,16 @@ const NAMED_OFF_GATE_WINNER = cui('5100007');
 const CODE_ONLY_OFF_GATE_WINNER = cui('5100008');
 /** A valid code no record or view knows. */
 const UNKNOWN_WINNER = cui('5100006');
+/**
+ * PROC-4ZMQ, release 2's shape: a gate code with records in the current source and older ones in the
+ * archive host (all before the floor).
+ */
+const TWO_SOURCE_WINNER = cui('5100009');
+/** PROC-4ZMQ: a gate code with dated records in both sources, a shared award day and a shared match id. */
+const MIXED_SOURCE_WINNER = cui('5100010');
+const SOURCES_BUYER = cui('4300006');
+/** The archive host's source name on prod (release 2); it sorts before the fixtures' 'seap'. */
+const ARCHIVE = 'elicitatie_istoric_api_pub';
 const BUYER_NAME = 'PRIMARIA TESTULUI';
 const PERSON_REGISTRY_NAME = 'POPESCU IONELA PFA';
 const SECRET_WINNER_NAME = 'SECRETA PERSOANA';
@@ -173,6 +183,8 @@ interface Fact {
   day: string | null;
   buyer: string;
   evidencePub?: string;
+  /** The source; 'seap' when absent. */
+  source?: string;
 }
 
 const factSql = (f: Fact): RawBuilder<unknown> => {
@@ -187,7 +199,7 @@ const factSql = (f: Fact): RawBuilder<unknown> => {
       members, flag_page_value, flag_list_value, flag_foreign_lei_equivalent, flag_zero, flag_negative,
       flag_currency_unknown, flag_rate_unknown, flag_native_ron_disagrees, flag_unverified_head,
       flag_history_incomplete, flag_kind_unknown, flag_change_carried, superseded_at)
-    values ('seap', ${`ca:${f.matchPub ?? f.pub}:${f.contract}`}, ${valueKind}, ${f.kind ?? 'plain_contract'},
+    values (${f.source ?? 'seap'}, ${`ca:${f.matchPub ?? f.pub}:${f.contract}`}, ${valueKind}, ${f.kind ?? 'plain_contract'},
       ${status}, 'named_head', ${f.pub}, ${f.contract}, ${f.evidencePub ?? f.pub}, ${f.contract},
       ${f.amount}::numeric, 1, ${f.amount}::numeric,
       ${valueKind === 'modification_change' ? 'view_ron_change' : 'view_ron'},
@@ -200,14 +212,15 @@ const factSql = (f: Fact): RawBuilder<unknown> => {
 const publicationSql = (
   pub: string,
   title: string | null,
-  day: string | null
+  day: string | null,
+  source = 'seap'
 ): RawBuilder<unknown> =>
   sql`insert into procurement_v3.ca_publications (source_name, publication_id, family, public_id, raw_item_ref,
       raw_item_key, source_url, notice_no, notice_no_status, title, listing_status, publication_at_status,
       publication_day, chain_reference, procedure_id_status, category_code_status, list_value_status,
       list_view_agree, list_view_differences, buyer_fiscal_code_status, expected_rule_version, part_summary,
       list_payload_key)
-    values ('seap', ${pub}, 'ca', ${`pub-${pub}`}, ${Number(pub)}, ${`raw-${pub}`},
+    values (${source}, ${pub}, 'ca', ${`pub-${pub}`}, ${Number(pub)}, ${`raw-${pub}`},
       ${`https://e-licitatie.example/ca/${pub}`}, ${`CAN${pub}`}, 'valid', ${title}, 'listed', 'valid',
       ${day}::date, ${`chain-${pub}`}, 'valid', 'valid', 'valid', 'agree', '{}', 'valid', 'r1', '{}'::jsonb,
       ${`payload-${pub}`})`;
@@ -217,12 +230,13 @@ const winnerSql = (
   contract: string,
   key: string,
   order: number,
-  code: string | null
+  code: string | null,
+  source = 'seap'
 ) =>
   sql`insert into procurement_v3.ca_contract_winners (source_name, publication_id, contract_id, winner_key,
       page_order, view_order, view_code_clean, view_code_status, page_code_clean, page_code_status,
       link_status, party_eligible)
-    values ('seap', ${pub}, ${contract}, ${key}, ${order}, ${order}, ${code},
+    values (${source}, ${pub}, ${contract}, ${key}, ${order}, ${order}, ${code},
       ${code === null ? 'missing' : 'valid'}, ${code}, ${code === null ? 'missing' : 'valid'}, 'linked', true)`;
 
 const lotSql = (pub: string, contract: string, lot: string, order: number, title: string) => [
@@ -259,7 +273,8 @@ const load = async (db: Kysely<ProdDatabase>): Promise<void> => {
     (${PERSON_BUYER}, ${PERSON_REGISTRY_NAME}, true, true)`.execute(db);
   await sql`insert into procurement_v3.supplier_privacy (fiscal_code_clean, supplier_kind, public, method)
     values (${GATE_WINNER}, 'company', true, 'test'), (${PERSON_BUYER}, 'sole_trader', false, 'test'),
-      (${GATE_MASKED_WINNER}, 'company', true, 'test')`.execute(db);
+      (${GATE_MASKED_WINNER}, 'company', true, 'test'), (${TWO_SOURCE_WINNER}, 'company', true, 'test'),
+      (${MIXED_SOURCE_WINNER}, 'company', true, 'test')`.execute(db);
   await sql`insert into procurement_v3.da_buyer_geography values (${BUYER}, '54975', 'CJ', 'Nord-Vest', now())`.execute(
     db
   );
@@ -271,6 +286,8 @@ const load = async (db: Kysely<ProdDatabase>): Promise<void> => {
     namingSql(GATE_MASKED_WINNER, 'masked', 'Ma*** Ga***'),
     namingSql(NAMED_OFF_GATE_WINNER, 'named'),
     namingSql(CODE_ONLY_OFF_GATE_WINNER, 'code_only'),
+    namingSql(TWO_SOURCE_WINNER, 'named'),
+    namingSql(MIXED_SOURCE_WINNER, 'named'),
   ])
     await statement.execute(db);
   await sql`insert into procurement_v3.supplier_names_public values
@@ -279,7 +296,9 @@ const load = async (db: Kysely<ProdDatabase>): Promise<void> => {
     (${WITHHELD_WINNER}, 'withheld', ${SECRET_WINNER_NAME}, false),
     (${GATE_MASKED_WINNER}, 'masked', 'Ma*** Ga***', true),
     (${NAMED_OFF_GATE_WINNER}, 'named', 'BETA SERVICII SRL', true),
-    (${CODE_ONLY_OFF_GATE_WINNER}, 'code_only', null, true)`.execute(db);
+    (${CODE_ONLY_OFF_GATE_WINNER}, 'code_only', null, true),
+    (${TWO_SOURCE_WINNER}, 'named', 'DOUA SURSE SRL', true),
+    (${MIXED_SOURCE_WINNER}, 'named', 'SURSE MIXTE SRL', true)`.execute(db);
 
   // Buyer's records: 1001 awarded 2025 (a change fact, two lots); 1002 a framework 2024 with a joint win;
   // 1003 under identity review 2023; 1004 before the floor (2019); 1005 undated; 1006 superseded;
@@ -387,6 +406,34 @@ const load = async (db: Kysely<ProdDatabase>): Promise<void> => {
     winnerSql('3006', '1', 'w2', 2, NAMED_OFF_GATE_WINNER),
   ])
     await statement.execute(db);
+  // PROC-4ZMQ: two sources. TWO_SOURCE_WINNER: seap 4001 (2024) and 4002 (2022); archive 4101 (2019) and
+  // 4102 (2018), both before the floor, as every archive record on prod (release 2). MIXED_SOURCE_WINNER:
+  // seap 4201 (2023-07-07) and 4202 (2021-05-05); archive 4211 keyed ca:4201:1 (the same match id as seap's
+  // 4201, on the same day; publication ids are unique), 4203 (2022-09-09) and 4204 (undated).
+  const sourceRecords: [string, string, string | null, string | null, string, string?][] = [
+    ['seap', '4001', '2024-02-02', '100.00', TWO_SOURCE_WINNER],
+    ['seap', '4002', '2022-03-03', '200.00', TWO_SOURCE_WINNER],
+    [ARCHIVE, '4101', '2019-04-04', '50.00', TWO_SOURCE_WINNER],
+    [ARCHIVE, '4102', '2018-01-01', null, TWO_SOURCE_WINNER],
+    ['seap', '4201', '2023-07-07', '10.00', MIXED_SOURCE_WINNER],
+    ['seap', '4202', '2021-05-05', '20.00', MIXED_SOURCE_WINNER],
+    [ARCHIVE, '4211', '2023-07-07', '30.00', MIXED_SOURCE_WINNER, '4201'],
+    [ARCHIVE, '4203', '2022-09-09', null, MIXED_SOURCE_WINNER],
+    [ARCHIVE, '4204', null, '40.00', MIXED_SOURCE_WINNER],
+  ];
+  for (const [source, pub, day, amount, code, matchPub] of sourceRecords) {
+    await factSql({
+      pub,
+      contract: '1',
+      amount,
+      day,
+      buyer: SOURCES_BUYER,
+      source,
+      ...(matchPub === undefined ? {} : { matchPub }),
+    }).execute(db);
+    await publicationSql(pub, `Doua surse ${pub}`, day, source).execute(db);
+    await winnerSql(pub, '1', 'w1', 1, code, source).execute(db);
+  }
   for (const statement of [
     ...lotSql('1001', '1', 'L1', 1, 'Lotul 1'),
     ...lotSql('1001', '1', 'L2', 2, 'Lotul 2'),
@@ -573,17 +620,21 @@ describe('reader rule 1 on the real views', () => {
     for (const relation of COMPUTED_RELATIONS) expect(names).not.toContain(relation);
   });
 
-  it('a winner’s key-set page and counts read no computed column', async () => {
-    const keys = {
+  it('a winner’s key-set page and counts read no computed column, from one source or two (PROC-4ZMQ)', async () => {
+    const seap = {
       sourceName: 'seap',
       matchIds: Array.from({ length: 5000 }, (_v, i) => `ca:b${String(i + 1)}:1`),
     };
-    const statements = [
+    const archive = {
+      sourceName: ARCHIVE,
+      matchIds: ['ca:4101:1', 'ca:4102:1', 'ca:4201:1', 'ca:4203:1'],
+    };
+    const statements = [{ sources: [seap] }, { sources: [archive, seap] }].flatMap((keys) => [
       keySetCountsSql(keys, WINDOW),
       ...(['awardDayDesc', 'awardDayAsc', 'amountDesc'] as const).map((sort) =>
         keySetPageSql({ keys, window: WINDOW, sort, offset: 0, limit: 50 })
       ),
-    ];
+    ]);
     for (const statement of statements) {
       const names = (await planOf(statement)).map((r) => r.relation);
       expect(names.filter((name) => name === 'ca_money_facts')).toHaveLength(1);
@@ -1020,6 +1071,121 @@ describe('a winner code’s contract awards', () => {
       )._unsafeUnwrapErr();
       expect(refused).toMatchObject({ type: 'NotFound', resource: 'contractAwardWinner' });
     }
+  });
+
+  it('serves a code that also wins in the archive host, as release 2 publishes it (PROC-4ZMQ)', async () => {
+    // seap 4001 and 4002 in the window; the archive's 4101 (2019) and 4102 (2018) before the floor.
+    const summary = (
+      await caWinnerSummary(deps, { winnerFiscalCode: TWO_SOURCE_WINNER })
+    )._unsafeUnwrap();
+    expect(summary).toMatchObject({
+      recordCount: 2,
+      valuedCount: 2,
+      identityReviewCount: 0,
+      undatedCount: 0,
+      winner: { fiscalCode: TWO_SOURCE_WINNER, name: 'DOUA SURSE SRL', disclosed: true },
+    });
+    const page = (
+      await listCaWinnerRecords(deps, {
+        winnerFiscalCode: TWO_SOURCE_WINNER,
+        page: 1,
+        pageSize: 20,
+      })
+    )._unsafeUnwrap();
+    expect(page.total).toBe(2);
+    expect(page.items.map((item) => item.recordId)).toEqual(['seap:ca:4001:1', 'seap:ca:4002:1']);
+  });
+
+  it('orders and pages a code’s records across both sources, one total order (PROC-4ZMQ)', async () => {
+    const A = `${ARCHIVE}:ca:4201:1`;
+    const S = 'seap:ca:4201:1';
+    const A3 = `${ARCHIVE}:ca:4203:1`;
+    const S2 = 'seap:ca:4202:1';
+    // In the window: both 4201s (2023-07-07, one match id in each source), the archive's 4203 (no value) and
+    // seap's 4202; the archive's 4204 is undated.
+    const summary = (
+      await caWinnerSummary(deps, { winnerFiscalCode: MIXED_SOURCE_WINNER })
+    )._unsafeUnwrap();
+    expect(summary).toMatchObject({
+      recordCount: 4,
+      valuedCount: 3,
+      identityReviewCount: 0,
+      undatedCount: 1,
+    });
+    // A tie on the sort key breaks by (source_name, match_id): the archive host sorts first.
+    const expected = {
+      awardDayDesc: [A, S, A3, S2],
+      awardDayAsc: [S2, A3, A, S],
+      amountDesc: [A, S2, S, A3],
+    } as const;
+    for (const sort of ['awardDayDesc', 'awardDayAsc', 'amountDesc'] as const) {
+      const all = (
+        await listCaWinnerRecords(deps, {
+          winnerFiscalCode: MIXED_SOURCE_WINNER,
+          sort,
+          page: 1,
+          pageSize: 20,
+        })
+      )._unsafeUnwrap();
+      expect(all.total).toBe(4);
+      expect(all.hasMore).toBe(false);
+      expect(all.items.map((item) => item.recordId)).toEqual(expected[sort]);
+      // Every page boundary: one record a page, and three a page (the second page holds the last one).
+      const ones: string[] = [];
+      for (const page of [1, 2, 3, 4]) {
+        const answer = (
+          await listCaWinnerRecords(deps, {
+            winnerFiscalCode: MIXED_SOURCE_WINNER,
+            sort,
+            page,
+            pageSize: 1,
+          })
+        )._unsafeUnwrap();
+        expect(answer.total).toBe(4);
+        expect(answer.hasMore).toBe(page < 4);
+        ones.push(...answer.items.map((item) => item.recordId));
+      }
+      expect(ones).toEqual(expected[sort]);
+      const past = (
+        await listCaWinnerRecords(deps, {
+          winnerFiscalCode: MIXED_SOURCE_WINNER,
+          sort,
+          page: 5,
+          pageSize: 1,
+        })
+      )._unsafeUnwrap();
+      expect(past.items).toEqual([]);
+      expect(past.hasMore).toBe(false);
+      const threes = await Promise.all(
+        [1, 2].map(async (page) =>
+          (
+            await listCaWinnerRecords(deps, {
+              winnerFiscalCode: MIXED_SOURCE_WINNER,
+              sort,
+              page,
+              pageSize: 3,
+            })
+          )._unsafeUnwrap()
+        )
+      );
+      expect(threes.map((answer) => answer.items.length)).toEqual([3, 1]);
+      expect(threes.map((answer) => answer.hasMore)).toEqual([true, false]);
+      expect(threes.flatMap((answer) => answer.items.map((item) => item.recordId))).toEqual(
+        expected[sort]
+      );
+    }
+    // Each source's record of the shared match id is its own record, with its own winner.
+    const page = (
+      await listCaWinnerRecords(deps, {
+        winnerFiscalCode: MIXED_SOURCE_WINNER,
+        page: 1,
+        pageSize: 2,
+      })
+    )._unsafeUnwrap();
+    expect(page.items.map((item) => item.winners.map((w) => w.fiscalCode))).toEqual([
+      [MIXED_SOURCE_WINNER],
+      [MIXED_SOURCE_WINNER],
+    ]);
   });
 
   it('refuses a malformed code before any read', async () => {

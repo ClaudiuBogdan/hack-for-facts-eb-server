@@ -371,15 +371,28 @@ const winnerKeySet = async (
   const keys = found.value.keys;
   if (keys.length > CA_WINNER_MAX_KEYS)
     return err(serviceUnavailable('This supplier has more contract awards than a list may read.'));
-  const first = keys[0];
-  if (first === undefined) return ok({ winner, keys: null });
-  // One source today (prod, 25 Nov); offset paging across sources would need another shape.
-  if (keys.some((key) => key.sourceName !== first.sourceName))
-    return err(contractBreak('winner key set'));
-  return ok({
-    winner,
-    keys: { sourceName: first.sourceName, matchIds: keys.map((key) => key.matchId) },
-  });
+  if (keys.length === 0) return ok({ winner, keys: null });
+  // Every source the code wins in (PROC-4ZMQ: release 2 added the archive host): one statement
+  // orders all of them, so offset paging is the same as for one source.
+  return ok({ winner, keys: keySetOf(keys) });
+};
+
+/**
+ * The key set of a winner's keys: grouped by source, the sources ordered by name, each match id
+ * once, in the order first seen. Never empty for a non-empty key list.
+ */
+export const keySetOf = (keys: readonly CaKey[]): CaKeySet => {
+  const bySource = new Map<string, Set<string>>();
+  for (const key of keys) {
+    const ids = bySource.get(key.sourceName) ?? new Set<string>();
+    ids.add(key.matchId);
+    bySource.set(key.sourceName, ids);
+  }
+  return {
+    sources: [...bySource.keys()]
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .map((sourceName) => ({ sourceName, matchIds: [...(bySource.get(sourceName) ?? [])] })),
+  };
 };
 
 const NO_COUNTS: CaCounts = {

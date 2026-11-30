@@ -74,10 +74,20 @@ export interface CaWinnerKeys {
   readonly anyDisclosed: boolean;
 }
 
-/** The keys a list is drawn from: one source and its match ids. */
-export interface CaKeySet {
+/** One source's part of a key set: the source and its match ids (each once). */
+export interface CaKeySource {
   readonly sourceName: string;
   readonly matchIds: readonly string[];
+}
+
+/**
+ * The keys a list is drawn from: every source the code wins in, ordered by source name, each with
+ * its match ids (PROC-4ZMQ: release 2 added the e-licitatie archive host as a second source). A key
+ * set always has at least one source. The list orders the records of all sources in one statement,
+ * by the sort and then (source_name, match_id), so offset paging is stable across sources.
+ */
+export interface CaKeySet {
+  readonly sources: readonly CaKeySource[];
 }
 
 export interface CaRecordsReader {

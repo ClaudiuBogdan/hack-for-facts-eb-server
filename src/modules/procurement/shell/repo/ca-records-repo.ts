@@ -339,9 +339,20 @@ const RECORD_COLUMNS = sql`
 
 /** A buyer's records (the plain column). */
 const buyerScope = (buyerCode: string): RawBuilder<unknown> => sql`r.buyer_code = ${buyerCode}`;
-/** A key set's records: one source's match ids, as every by-key read probes them. */
+/**
+ * A key set's records: each source's match ids, probed as every by-key read probes them, the
+ * sources OR-ed (PROC-4ZMQ). An empty key set matches nothing.
+ */
 const keySetScope = (keys: CaKeySet): RawBuilder<unknown> =>
-  sql`r.source_name = ${keys.sourceName} and r.match_id = any(${keys.matchIds}::text[])`;
+  keys.sources.length === 0
+    ? sql`false`
+    : sql`(${sql.join(
+        keys.sources.map(
+          (source) =>
+            sql`(r.source_name = ${source.sourceName} and r.match_id = any(${source.matchIds}::text[]))`
+        ),
+        sql` or `
+      )})`;
 
 interface PageQuery {
   readonly window: CaWindow;
