@@ -22,6 +22,7 @@
 import {
   CNP_MASK_VERSION,
   inputHoldsCnp,
+  maskCnpForLog,
   maskCnpJson,
   maskCnpRuns,
 } from '../common/privacy/cnp.js';
@@ -56,6 +57,12 @@ const decodedPath = (path: string): string => {
 const routeOf = (request: FastifyRequest): string =>
   request.routeOptions.url ?? decodedPath(pathOf(request.url));
 
+/**
+ * A request path as a log may keep it: no query string, percent-decoded (so an encoded code is
+ * seen) and CNP-masked with no hash exception.
+ */
+export const cnpSafeLogPath = (url: string): string => maskCnpForLog(decodedPath(pathOf(url)));
+
 const isBodyChecked = (path: string): boolean =>
   path === GRAPHQL_PATH ||
   path === MCP_PATH ||
@@ -87,18 +94,18 @@ const refuse = (request: FastifyRequest, reply: FastifyReply, id: unknown): Fast
 type BodyMode = 'json' | 'text' | 'binary';
 
 /** Charsets whose digits, quotes and backslashes are single ASCII bytes. */
+const UTF16_BE_BOM = Buffer.from([0xfe, 0xff]);
+const UTF16_LE_BOM = Buffer.from([0xff, 0xfe]);
 const ASCII_CHARSETS = new Set(['utf-8', 'utf8', 'us-ascii', 'ascii', 'iso-8859-1', 'latin1']);
 
+const CHARSET = /charset\s*=\s*"?([^";\s]+)/giu;
+
 const modeOf = (contentType: string): BodyMode => {
-  const [head, ...params] = contentType.split(';');
-  const type = (head ?? '').trim().toLowerCase();
-  const charset = params
-    .map((param) => param.trim().toLowerCase())
-    .find((param) => param.startsWith('charset='))
-    ?.slice('charset='.length)
-    .replace(/"/gu, '');
-  // A body in another charset (UTF-16) cannot be read byte-wise: not passed through.
-  if (charset !== undefined && !ASCII_CHARSETS.has(charset)) return 'binary';
+  const type = (contentType.split(';')[0] ?? '').trim().toLowerCase();
+  // A body in another charset (UTF-16) cannot be read byte-wise: not passed through. Every
+  // charset= the header names counts, quoted parameters included (no parameter parsing to fool).
+  for (const match of contentType.matchAll(CHARSET))
+    if (!ASCII_CHARSETS.has((match[1] ?? '').toLowerCase())) return 'binary';
   if (type === '' || type.startsWith('text/'))
     return type === 'text/event-stream' ? 'json' : 'text';
   if (type === 'application/json' || type.endsWith('+json')) return 'json';
@@ -203,6 +210,15 @@ export const maskPayload = async (
 
   if (body.length === 0) return body;
   if (mode === 'binary') return failClosed(request, reply, 'binary');
+  // A UTF-16/32 body under a text type (a BOM, or the NUL bytes of its ASCII characters): its
+  // digits are not single bytes, so it cannot be read here.
+  if (
+    Buffer.isBuffer(body) &&
+    (body.includes(0) ||
+      body.subarray(0, 2).equals(UTF16_BE_BOM) ||
+      body.subarray(0, 2).equals(UTF16_LE_BOM))
+  )
+    return failClosed(request, reply, 'charset');
 
   const text = typeof body === 'string' ? body : body.toString('latin1');
   const masked = maskText(mode, text);
@@ -222,11 +238,11 @@ export const maskPayload = async (
 /**
  * Fastify's `frameworkErrors` handler, set on both apps: a URL the router cannot decode is
  * answered outside the hooks, and the default body echoes the raw URL (a CNP in it included). This
- * one names no input.
+ * one names no input, not even the request id (a caller may set it through a header).
  */
 export const cnpSafeFrameworkErrors = (
   error: { readonly code?: string },
-  request: FastifyRequest,
+  _request: FastifyRequest,
   reply: FastifyReply
 ): void => {
   const badUrl = error.code === 'FST_ERR_BAD_URL';
@@ -237,7 +253,6 @@ export const cnpSafeFrameworkErrors = (
       ok: false,
       error: badUrl ? 'INVALID_INPUT' : 'INTERNAL_SERVER_ERROR',
       message: badUrl ? 'The request URL is not valid.' : 'The request could not be routed.',
-      meta: { requestId: request.id },
     });
 };
 

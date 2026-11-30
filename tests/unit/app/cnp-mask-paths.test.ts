@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { cnpSafeLogPath } from '@/app/cnp-mask.js';
 import { CNP_PLACEHOLDER, inputHoldsCnp } from '@/common/privacy/cnp.js';
 import { writeToResponseStream } from '@/modules/campaign-admin/shell/rest/csv.js';
 import { createMcpHttpDispatcher } from '@/modules/shared/shell/mcp/http-dispatch.js';
@@ -74,6 +75,38 @@ describe('MCP tool output', () => {
     const out = await withCnpMaskedOutput(spy).handler({ filter: { cui: { eq: Number(A) } } });
     expect(called).toBe(false);
     expect(out).toMatchObject({ ok: false, errorCode: 'BAD_USER_INPUT' });
+  });
+});
+
+describe('a tool whose output serializes differently from its value', () => {
+  it('masks what JSON.stringify writes (toJSON with its key): text and structuredContent agree', async () => {
+    const keyed: KernelMcpTool = {
+      ...tool,
+      handler: () =>
+        Promise.resolve({
+          ok: true,
+          kind: 'item',
+          item: { toJSON: (key: string) => (key === 'item' ? { code: Number(A) } : null) },
+        }),
+    };
+    const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer([keyed]));
+    const res = (await dispatcher.dispatch({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'get_test_item', arguments: {} },
+    })) as { result: { content: { text: string }[]; structuredContent: unknown } };
+    await dispatcher.close();
+    const text = parse(res.result.content[0]?.text ?? 'null');
+    expect(text).toEqual(res.result.structuredContent);
+    expect(text).toMatchObject({ item: { code: CNP_PLACEHOLDER } });
+  });
+});
+
+describe('the legacy log path', () => {
+  it('is decoded, stripped of its query and masked with no hash exception', () => {
+    expect(cnpSafeLogPath(`/x/%31${A.slice(1)}?q=${A}`)).toBe(`/x/${CNP_PLACEHOLDER}`);
+    expect(cnpSafeLogPath(`/x/face${A}`)).toBe(`/x/face${CNP_PLACEHOLDER}`);
   });
 });
 

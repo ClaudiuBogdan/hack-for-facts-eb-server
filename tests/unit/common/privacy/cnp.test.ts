@@ -100,6 +100,16 @@ describe('maskCnpRuns', () => {
   });
 });
 
+describe('decimal numbers', () => {
+  it('a 13-digit integer part or fraction of a decimal is not a CNP (money figures)', () => {
+    const text = `total ${A}.45 RON, rata 0.${A}, CNP ${A}. Semnat.`;
+    const masked = maskCnpRuns(text);
+    expect(masked.count).toBe(1);
+    expect(masked.text).toBe(`total ${A}.45 RON, rata 0.${A}, CNP ${CNP_PLACEHOLDER}. Semnat.`);
+    expect(maskCnpJson(`{"sum":"${A}.45","n":${A}.45}`).count).toBe(0);
+  });
+});
+
 describe('maskCnpForLog', () => {
   it('masks a run glued to hex letters too (no hash exception in logs)', () => {
     expect(maskCnpForLog(`/x/face${A}`)).toBe(`/x/face${CNP_PLACEHOLDER}`);
@@ -121,13 +131,14 @@ describe('maskCnpJson', () => {
   });
 
   it('quotes the placeholder for a bare number, so the body still parses', () => {
-    const body = `{"id":${A},"neg":-${B},"float":${C}.5,"ok":1234567890123,"list":[${A}]}`;
+    const body = `{"id":${A},"neg":-${B},"exp":${C}e0,"float":${C}.5,"ok":1234567890123,"list":[${A}]}`;
     const masked = maskCnpJson(body);
     expect(masked.count).toBe(4);
     expect(parse(masked.text)).toEqual({
       id: CNP_PLACEHOLDER,
       neg: CNP_PLACEHOLDER,
-      float: CNP_PLACEHOLDER,
+      exp: CNP_PLACEHOLDER,
+      float: Number(`${C}.5`), // a decimal is not a CNP
       ok: 1234567890123,
       list: [CNP_PLACEHOLDER],
     });
@@ -189,6 +200,23 @@ describe('maskCnpDeep', () => {
       item: { code: CNP_PLACEHOLDER },
       at: '1970-01-01T00:00:00.000Z',
     });
+    // toJSON is called with its key (as JSON.stringify does); one returning itself does not loop.
+    const keyed = { item: { toJSON: (key: string) => (key === 'item' ? Number(A) : 0) } };
+    expect(maskCnpDeep(keyed).value).toEqual({ item: CNP_PLACEHOLDER });
+    const selfish = {
+      toJSON(): unknown {
+        return this;
+      },
+      n: Number(A),
+    };
+    expect(maskCnpDeep(selfish).value).toMatchObject({ n: CNP_PLACEHOLDER });
+    // Kept keys (correlation ids) are not masked.
+    expect(
+      maskCnpDeep(
+        { id: `call_${A}`, text: A, input: { id: A } },
+        { keepKeys: new Set(['id']), keepKeysMaxDepth: 0 }
+      ).value
+    ).toEqual({ id: `call_${A}`, text: CNP_PLACEHOLDER, input: { id: CNP_PLACEHOLDER } });
     const clean = { a: 'nothing', n: 1234567890123 };
     expect(maskCnpDeep(clean).value).toBe(clean);
   });
@@ -209,6 +237,17 @@ describe('inputHoldsCnp', () => {
     expect(inputHoldsCnp(`{ x(n: 1.${A.slice(1)}e12) }`)).toBe(true);
     expect(inputHoldsCnp(`{ x(n: ${A.slice(0, 7)}.${A.slice(7)}e6) }`)).toBe(true);
     expect(inputHoldsCnp('{ x(n: 1.5e3, m: 2e21) }')).toBe(false);
+    // Rounded by JavaScript to the integer (a GraphQL Float), and the 8-hex braced escape.
+    expect(inputHoldsCnp(`{ x(n: ${String(Number(A) - 1)}.99999) }`)).toBe(true);
+    expect(inputHoldsCnp(`{ x(n: 1.${A.slice(1)}00001e12) }`)).toBe(true);
+    expect(inputHoldsCnp(`{ c(cui: "\\u{00000031}${A.slice(1)}") }`)).toBe(true);
+  });
+
+  it('scans a long digit run in linear time (no regex backtracking)', () => {
+    const long = `${'7'.repeat(200_000)} name ${'1.'.repeat(50_000)}e`;
+    const started = performance.now();
+    expect(inputHoldsCnp(long)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   it('passes ordinary inputs', () => {
