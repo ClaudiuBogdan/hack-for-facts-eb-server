@@ -102,8 +102,8 @@ describe('maskCnpRuns', () => {
 
 describe('decimal numbers (root, 30 Nov: only a bare JSON number or a whole-decimal string)', () => {
   it('a money field whose digits pass the CNP test stays, as a string or a bare number', () => {
-    const body = JSON.stringify({ valueRon: `${A}.45`, neg: `-${A}.45`, rate: `0.${A}` });
-    expect(maskCnpJson(`${body.slice(0, -1)},"n":${A}.45,"f":0.${A}}`).count).toBe(0);
+    const body = JSON.stringify({ valueRon: `${A}.45`, neg: `-${A}.45`, small: `${A}.5` });
+    expect(maskCnpJson(`${body.slice(0, -1)},"n":${A}.45,"m":-${A}.45}`).count).toBe(0);
     const value = { valueRon: `${A}.45`, n: Number(`${A}.45`) };
     expect(maskCnpDeep(value).value).toBe(value);
     expect(inputHoldsCnp({ minValue: `${A}.45`, max: Number(`${A}.45`) })).toBe(false);
@@ -123,6 +123,29 @@ describe('decimal numbers (root, 30 Nov: only a bare JSON number or a whole-deci
       expect(maskCnpDeep({ t: prose }).count).toBe(1);
       expect(inputHoldsCnp(prose)).toBe(true);
     }
+  });
+
+  it('a whole decimal whose value is a CNP, or whose fraction holds one, is masked and refused', () => {
+    // Integral values (as JavaScript reads them), and a CNP in the fraction (two CNPs).
+    for (const whole of [`${A}.0`, `${A}.00`, `${A}.00001`, `${A}.${B}`, `0.${A}`, `-${A}.0`]) {
+      const json = maskCnpJson(JSON.stringify({ v: whole }));
+      expect(json.count).toBeGreaterThan(0);
+      expect(inputHoldsCnp(parse(json.text))).toBe(false);
+      const deep = maskCnpDeep({ v: whole });
+      expect(deep.count).toBeGreaterThan(0);
+      expect(inputHoldsCnp(deep.value)).toBe(false);
+      expect(inputHoldsCnp(whole)).toBe(true);
+    }
+    // Bare numbers: an integral decimal and a CNP fraction.
+    const bare = maskCnpJson(`{"a":${A}.0,"b":${A}.00,"c":${A}.${B},"d":0.${A}}`);
+    expect(bare.count).toBe(4);
+    expect(parse(bare.text)).toEqual({
+      a: CNP_PLACEHOLDER,
+      b: CNP_PLACEHOLDER,
+      c: CNP_PLACEHOLDER,
+      d: CNP_PLACEHOLDER,
+    });
+    expect(maskCnpDeep({ n: Number(`${A}.0`), f: Number(`0.${A}`) }).count).toBe(2);
   });
 
   it('a bare integer, and a whole-decimal string that rounds to a CNP as an input, still count', () => {

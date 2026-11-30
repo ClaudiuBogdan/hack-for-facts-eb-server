@@ -93,6 +93,53 @@ const validRunsIn = (text: string, from: number, to: number): number[] => {
 };
 
 /**
+ * Whether a number literal in `text` that is not a plain digit run (a fraction, an exponent) has
+ * a valid CNP's value as JavaScript reads it (a JSON number, a GraphQL Float): `1.800101401237e12`,
+ * `1800101401236.99999` (rounds to an integer). One linear pass, no regex backtracking.
+ */
+const literalHoldsCnp = (text: string): boolean => {
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    const c = text.charCodeAt(i);
+    if (!isDigit(c) && c !== POINT) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j < n && (isDigit(text.charCodeAt(j)) || text.charCodeAt(j) === POINT)) j += 1;
+    let end = j;
+    const e = text.charCodeAt(j);
+    if (e === 101 || e === 69) {
+      let k = j + 1;
+      const sign = text.charCodeAt(k);
+      if (sign === 43 || sign === MINUS) k += 1;
+      let m = k;
+      while (m < n && isDigit(text.charCodeAt(m))) m += 1;
+      if (m > k) end = m;
+    }
+    if (end > j || text.slice(i, j).includes('.')) {
+      const parsed = Number(text.slice(i, end));
+      if (Number.isInteger(parsed) && parsed > 0 && parsed < 1e14 && isValidCnp(String(parsed)))
+        return true;
+    }
+    i = end;
+  }
+  return false;
+};
+
+/**
+ * A whole decimal that is a money figure, never a CNP: it matches WHOLE_DECIMAL, its value is not
+ * an integer that is a CNP once JavaScript reads it ("1800101401237.0", ".00001"), and its fraction
+ * holds no CNP run ("1800101401237.1800101401237", "0.1800101401237").
+ */
+const isMoneyDecimal = (text: string): boolean => {
+  if (!WHOLE_DECIMAL.test(text) || literalHoldsCnp(text)) return false;
+  const point = text.indexOf('.');
+  return validRunsIn(text, point + 1, text.length).length === 0;
+};
+
+/**
  * The runs to mask in one maximal hex token `text[from, to)`: none when the token is a hash (16 or
  * more characters with a letter), else its valid CNP runs.
  */
@@ -189,7 +236,7 @@ export const maskCnpJson = (text: string): CnpMaskResult => {
       // A string whose whole value is one decimal number (money) is not read; any other is masked
       // up to its closing quote (or the end of a truncated body).
       const close = closingQuote(text, i + 1);
-      if (close < n && WHOLE_DECIMAL.test(text.slice(i + 1, close))) {
+      if (close < n && isMoneyDecimal(text.slice(i + 1, close))) {
         i = close + 1;
         continue;
       }
@@ -200,7 +247,7 @@ export const maskCnpJson = (text: string): CnpMaskResult => {
       let j = i;
       while (j < n && isNumberChar(text.charCodeAt(j))) j += 1;
       // A bare number with a fraction is a decimal, not a CNP.
-      if (!WHOLE_DECIMAL.test(text.slice(i, j)) && validRunsIn(text, i, j).length > 0) {
+      if (!isMoneyDecimal(text.slice(i, j)) && validRunsIn(text, i, j).length > 0) {
         out.push(text.slice(state.last, i), `"${CNP_PLACEHOLDER}"`);
         state.last = j;
         state.count += 1;
@@ -216,10 +263,11 @@ export const maskCnpJson = (text: string): CnpMaskResult => {
 };
 
 /** A number's digits as written in JSON (an integer's sign aside). */
-/** A number holding a valid run; a number with a fraction is a decimal, never a CNP. */
-const numberHoldsCnp = (value: number | bigint): boolean =>
-  (typeof value === 'bigint' || Number.isInteger(value)) &&
-  validRunsIn(String(value), 0, String(value).length).length > 0;
+/** A number holding a valid run, as JavaScript writes it; a money decimal is not one. */
+const numberHoldsCnp = (value: number | bigint): boolean => {
+  const written = String(value);
+  return !isMoneyDecimal(written) && validRunsIn(written, 0, written.length).length > 0;
+};
 
 export interface CnpDeepOptions {
   /** Keys whose values are kept as they are (correlation ids: masking one could merge two). */
@@ -251,7 +299,7 @@ export const maskCnpDeep = <T>(
     return masked.text;
   };
   const walk = (node: unknown, key: string, depth: number): unknown => {
-    if (typeof node === 'string') return WHOLE_DECIMAL.test(node) ? node : text(node);
+    if (typeof node === 'string') return isMoneyDecimal(node) ? node : text(node);
     if (typeof node === 'number' || typeof node === 'bigint') {
       if (!numberHoldsCnp(node)) return node;
       count += 1;
@@ -284,45 +332,9 @@ const decodeEscapes = (text: string): string =>
     return code <= 0x10ffff ? String.fromCodePoint(code) : escape;
   });
 
-/**
- * Whether a number literal in `text` that is not a plain digit run (a fraction, an exponent) has
- * a valid CNP's value as JavaScript reads it (a JSON number, a GraphQL Float): `1.800101401237e12`,
- * `1800101401236.99999` (rounds to an integer). One linear pass, no regex backtracking.
- */
-const literalHoldsCnp = (text: string): boolean => {
-  const n = text.length;
-  let i = 0;
-  while (i < n) {
-    const c = text.charCodeAt(i);
-    if (!isDigit(c) && c !== POINT) {
-      i += 1;
-      continue;
-    }
-    let j = i;
-    while (j < n && (isDigit(text.charCodeAt(j)) || text.charCodeAt(j) === POINT)) j += 1;
-    let end = j;
-    const e = text.charCodeAt(j);
-    if (e === 101 || e === 69) {
-      let k = j + 1;
-      const sign = text.charCodeAt(k);
-      if (sign === 43 || sign === MINUS) k += 1;
-      let m = k;
-      while (m < n && isDigit(text.charCodeAt(m))) m += 1;
-      if (m > k) end = m;
-    }
-    if (end > j || text.slice(i, j).includes('.')) {
-      const parsed = Number(text.slice(i, end));
-      if (Number.isInteger(parsed) && parsed > 0 && parsed < 1e14 && isValidCnp(String(parsed)))
-        return true;
-    }
-    i = end;
-  }
-  return false;
-};
-
 const stringHoldsCnp = (text: string): boolean => {
   // A whole decimal is a decimal unless JavaScript would round it to a CNP (a GraphQL Float).
-  if (WHOLE_DECIMAL.test(text)) return literalHoldsCnp(text);
+  if (isMoneyDecimal(text)) return false;
   if (validRunsIn(text, 0, text.length).length > 0) return true;
   const decoded = text.includes('\\') ? decodeEscapes(text) : text;
   if (decoded !== text && validRunsIn(decoded, 0, decoded.length).length > 0) return true;

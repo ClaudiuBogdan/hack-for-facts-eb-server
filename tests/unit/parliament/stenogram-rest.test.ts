@@ -9,8 +9,6 @@
  * typed error taxonomy with its actionable session payload.
  */
 
-import { createHash } from 'node:crypto';
-
 import fastifyLib, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -205,14 +203,17 @@ describe('ETag after the CNP mask (owner decision of 30 Nov 2026)', () => {
     })),
   });
 
-  it('carries the mask version, and a pre-mask tag gets a 200 (masked), the current one a 304', async () => {
-    const instance = await buildApp(withCode(CNP_A));
-    const first = await get(instance, TRANSCRIPT_URL);
-    const etag = etagOf(first);
+  it('carries the mask version, and a pre-mask tag gets a 200, the current one a 304', async () => {
+    // COMPLETE holds no CNP, so its masked payload is its source payload: the tag the code issued
+    // before the mask (sha256 of the canonical payload, no suffix) is this tag without its suffix.
+    const instance = await buildApp(COMPLETE);
+    const etag = etagOf(await get(instance, TRANSCRIPT_URL));
     expect(etag).toMatch(new RegExp(`^"[A-Za-z0-9_-]+-m${CNP_MASK_VERSION}"$`, 'u'));
-    const preMask = `"${createHash('sha256').update('anything').digest('base64url')}"`;
+    const preMask = etag.replace(`-m${CNP_MASK_VERSION}"`, '"');
+    expect(preMask).toMatch(/^"[A-Za-z0-9_-]{43}"$/u);
     const stale = await get(instance, TRANSCRIPT_URL, { 'if-none-match': preMask });
     expect(stale.statusCode).toBe(200);
+    expect(etagOf(stale)).toBe(etag);
     const fresh = await get(instance, TRANSCRIPT_URL, { 'if-none-match': etag });
     expect(fresh.statusCode).toBe(304);
     expect(etagOf(fresh)).toBe(etag);

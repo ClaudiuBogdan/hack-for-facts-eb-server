@@ -91,6 +91,15 @@ const probeRoutes = (app: FastifyInstance): void => {
       .header('content-type', 'text/plain; note="x;charset=utf-8"; charset=utf-16le')
       .send(Buffer.from(A, 'utf16le'))
   );
+  // No NUL byte in either: each check must stand on its own.
+  app.get('/probe/charset-only', (_request, reply) =>
+    reply.type('text/plain; charset=windows-1250').send(Buffer.from(`x ${A}`, 'latin1'))
+  );
+  app.get('/probe/bom-only', (_request, reply) =>
+    reply
+      .type('application/xml')
+      .send(Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(`<a>${A}</a>`, 'latin1')]))
+  );
   app.get('/probe/utf16', (_request, reply) =>
     reply.type('text/plain; charset=utf-16le').send(Buffer.from(A, 'utf16le'))
   );
@@ -278,6 +287,15 @@ describe('round 1 fixes', () => {
       const res = await app.inject({ method: 'GET', url });
       expect(res.statusCode).toBe(500);
       expect(res.rawPayload.includes(Buffer.from(A, 'utf16le'))).toBe(false);
+    }
+  });
+
+  it('fails closed on a declared non-UTF-8 charset alone, and on a BOM alone (no NUL bytes)', async () => {
+    const app = await bare({ maskFirst: true });
+    for (const url of ['/probe/charset-only', '/probe/bom-only']) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(500);
+      expect(res.body).not.toContain(A);
     }
   });
 
