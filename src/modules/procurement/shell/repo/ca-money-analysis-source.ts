@@ -321,6 +321,7 @@ export const makeCaMoneyAnalysisSource = (
       quality: { contract: quality.value },
       capabilities: CA_MONEY_CAPABILITIES,
       disclosureKey,
+      caAwardDayFrom: floor,
       notes: [CA_MONEY_VALUE_NOTE],
     });
   };

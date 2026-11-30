@@ -654,9 +654,11 @@ const envelopeOn = (
   const disclosureKey =
     policy.grain === 'direct_acquisition' || caMoney ? (gen.disclosureKey ?? 'off') : null;
   // The amount fields keep their names; the structured basis says what they sum.
+  // The floor the money-build contract figures count from (null on every other grain).
+  const caAwardDayFrom = caMoney ? (gen.caAwardDayFrom ?? null) : null;
   return v3 && envelope.valueBasis === 'awarded'
-    ? { ...envelope, valueBasis: 'counted', disclosureKey }
-    : { ...envelope, disclosureKey };
+    ? { ...envelope, valueBasis: 'counted', disclosureKey, caAwardDayFrom }
+    : { ...envelope, disclosureKey, caAwardDayFrom };
 };
 
 /** AND-compose gate decisions: any abstain blocks; degradations and caveats merge. */
@@ -2142,6 +2144,8 @@ export interface AnalysisRecordsMeta {
   readonly caveats: readonly string[];
   /** As on AnswerEnvelope: the D6 state of a DA page; null on other grains. */
   readonly disclosureKey: string | null;
+  /** As on AnswerEnvelope: the money-build contract grain's first counted award day; else null. */
+  readonly caAwardDayFrom: string | null;
 }
 
 export interface AnalysisRecordsResult {
@@ -2272,6 +2276,7 @@ const analysisRecordsRead = async (
     canonicalScope,
     caveats: [...caveats, ...pageCaveats],
     disclosureKey: grain === 'direct_acquisition' ? (gen.disclosureKey ?? 'off') : null,
+    caAwardDayFrom: caMoneyRecords ? (gen.caAwardDayFrom ?? null) : null,
   });
 
   // The same block gate as the stats block: an abstaining time/geo class

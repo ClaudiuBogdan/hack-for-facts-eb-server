@@ -150,6 +150,11 @@ type).
   agreements, whose money is the ceiling; `all` selects both.
 - **Build id.** The money build id followed by the floor day (`YYYYMMDD`): a floor that moves under one build
   is a new build for pins and caches.
+- **The floor as a field (client, root 30 Nov).** Every contract block and records page from the money build
+  carries `meta.caAwardDayFrom` (YYYY-MM-DD, the floor its figures count from, the same day as in the build id;
+  null on other grains), so a client reads it rather than parsing the build id. A contract award refused as
+  before the floor (`NOT_FOUND`, `extensions.reason` `OUTSIDE_PUBLISHED_WINDOW`) carries `extensions.floor`,
+  the release's published floor.
 - **Breakdowns (slice b).** By authority, supplier, CPV division, group, class, category and code
   (canonical 8-digit level keys; a code coded at a coarser level is unknown), procedure type (the portal
   label, as money build 2 carries it) and buyer county. One statement per breakdown tallies each key by the

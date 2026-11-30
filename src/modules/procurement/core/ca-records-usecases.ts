@@ -13,6 +13,7 @@ import {
   notFound,
   serviceUnavailable,
   type ApiError,
+  type NotFoundError,
 } from '@/modules/shared/index.js';
 
 import {
@@ -103,6 +104,25 @@ export interface CaRecordDetail extends CaEnvelope {
 
 /** The refusal for a record before the floor: it is loaded, but outside the published window. */
 export const OUTSIDE_WINDOW_RESOURCE = 'contractAwardOutsideWindow';
+
+/** The outside-window refusal, carrying the release's floor (YYYY-MM-DD) for the GraphQL extension. */
+export const outsideWindow = (floor: string): NotFoundError & { readonly floor: string } =>
+  Object.assign(
+    notFound(
+      `Contract award is outside the published window (award day from ${floor}).`,
+      OUTSIDE_WINDOW_RESOURCE
+    ),
+    { floor }
+  );
+
+/** The floor an outside-window refusal carries; null for every other error. */
+export const outsideWindowFloor = (error: ApiError): string | null =>
+  error.type === 'NotFound' &&
+  error.resource === OUTSIDE_WINDOW_RESOURCE &&
+  'floor' in error &&
+  typeof error.floor === 'string'
+    ? error.floor
+    : null;
 
 /**
  * The one answer for every winner code outside the gate (not D6-disclosed, its code not shown, no
@@ -533,13 +553,7 @@ export const getCaRecord = async (
       if (dated.isErr()) return err(dated.error);
     }
     if (dated.value === null) return err(notFound('Contract award not found.', 'contractAward'));
-    if (isBeforeFloor(dated.value.awardDay, floor))
-      return err(
-        notFound(
-          `Contract award is outside the published window (award day from ${floor}).`,
-          OUTSIDE_WINDOW_RESOURCE
-        )
-      );
+    if (isBeforeFloor(dated.value.awardDay, floor)) return err(outsideWindow(floor));
     const rows = await reader.recordsByKeys([key]);
     if (rows.isErr()) return err(rows.error);
     const row = rows.value[0];

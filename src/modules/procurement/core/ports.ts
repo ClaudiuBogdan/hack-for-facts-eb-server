@@ -205,6 +205,11 @@ export interface ActiveGeneration extends PublishedGeneration {
    * gate decides which supplier codes its breakdowns may show. Absent: none can be shown.
    */
   readonly namesBuildId?: string;
+  /**
+   * The money-build contract grain only: the first award day its figures count (the release's
+   * published floor, as in the build id). Envelopes carry it as `caAwardDayFrom`.
+   */
+  readonly caAwardDayFrom?: string;
 }
 
 /** One stats read — everything the stats block AND its envelope need. */

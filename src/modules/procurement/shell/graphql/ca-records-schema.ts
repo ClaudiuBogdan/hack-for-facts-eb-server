@@ -19,6 +19,7 @@ import {
   listCaBuyerRecords,
   listCaWinnerRecords,
   OUTSIDE_WINDOW_RESOURCE,
+  outsideWindowFloor,
   type CaRecordsDeps,
 } from '../../core/ca-records-usecases.js';
 
@@ -217,7 +218,8 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     ): ProcurementCaRecordPage!
     """
     One contract award with its winners and lots. NOT_FOUND when absent; NOT_FOUND with
-    extensions.reason OUTSIDE_PUBLISHED_WINDOW when its award day is before the floor. Its own
+    extensions.reason OUTSIDE_PUBLISHED_WINDOW and extensions.floor (YYYY-MM-DD, the release's
+    published floor) when its award day is before the floor. Its own
     snapshot: compare dataAsOf with the other contract-award fields of the operation.
     """
     procurementContractAward(recordId: ID!): ProcurementCaRecordDetail!
@@ -256,7 +258,11 @@ const unwrap = <T>(result: Result<T, ApiError>): T => {
         extensions: {
           code: GRAPHQL_ERROR_CODE[error.type],
           ...(error.type === 'NotFound' &&
-            error.resource === OUTSIDE_WINDOW_RESOURCE && { reason: 'OUTSIDE_PUBLISHED_WINDOW' }),
+            error.resource === OUTSIDE_WINDOW_RESOURCE && {
+              reason: 'OUTSIDE_PUBLISHED_WINDOW',
+              // The release's floor (YYYY-MM-DD), so a client never parses the message.
+              ...(outsideWindowFloor(error) !== null && { floor: outsideWindowFloor(error) }),
+            }),
         },
       }),
       error.type === 'ServiceUnavailable' ? error.reason : undefined

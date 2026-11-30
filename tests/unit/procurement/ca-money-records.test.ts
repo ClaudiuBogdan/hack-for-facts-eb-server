@@ -403,6 +403,7 @@ describe('money-build contract records: the pages count and sum to the figures',
       detailsAvailable: true,
     });
     expect(page.items.find((item) => item.id === 'seap:ca:4:1')?.recordKind).toBe('contract_award');
+    expect(page.meta.caAwardDayFrom).toBe('2021-01-01');
     expect(
       page.meta.caveats.some((c) => c.startsWith('contract records are the money build'))
     ).toBe(true);

@@ -496,6 +496,8 @@ describe('the money-build contract source', () => {
     expect(block?.recordCount).toBe('10');
     expect(block?.valueAwardedSum).toBe('1000.00');
     expect(block?.meta.buildId).toBe('220210101');
+    // The floor its figures count from, so a client never parses the build id.
+    expect(block?.meta.caAwardDayFrom).toBe('2021-01-01');
     expect(block?.meta.disclosureKey).toBe(AS_OF);
     expect(block?.meta.dateBasis).toMatch(/^award_day/u);
     expect(block?.meta.caveats).toContain(CA_MONEY_VALUE_NOTE);
@@ -602,6 +604,17 @@ describe('the money-build contract source', () => {
     expect(distinct?.meta.answerability).toBe('abstained');
   });
 
+  it('carries the floor its figures count from, the one in the build id, whatever the release publishes', async () => {
+    for (const floor of [null, '2019-07-01', '2022-01-01']) {
+      const fake = fakePort({ floor });
+      const block = (
+        await analysisStats(deps(fake.port), { scope: { grain: 'contract' } })
+      )._unsafeUnwrap().blocks[0];
+      expect(block?.meta.caAwardDayFrom?.replace(/-/gu, '')).toBe(block?.meta.buildId.slice(-8));
+      expect(fake.reads[0]?.floor).toBe(block?.meta.caAwardDayFrom);
+    }
+  });
+
   it('abstains on breakdowns and concentration instead of failing the request', async () => {
     const fake = fakePort();
     const d = deps(fake.port);
@@ -653,8 +666,9 @@ describe('the money-build contract source', () => {
     expect(contract?.meta.answerability).toBe('abstained');
     expect(contract?.recordCount).toBeNull();
     expect(fake.reads).toEqual([]);
-    // The other grains still answer from the base.
+    // The other grains still answer from the base, with no contract floor.
     expect(blocks.find((b) => b.grain === 'procedure')?.meta.answerability).not.toBe('abstained');
+    expect(blocks.find((b) => b.grain === 'procedure')?.meta.caAwardDayFrom).toBeNull();
     expect(base.calls.filter((call) => call.grain === 'contract')).toEqual([]);
   });
 });

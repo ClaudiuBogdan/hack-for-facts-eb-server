@@ -27,6 +27,7 @@ import {
   listCaBuyerRecords,
   listCaWinnerRecords,
   OUTSIDE_WINDOW_RESOURCE,
+  outsideWindowFloor,
   type CaRecordsDeps,
 } from '@/modules/procurement/core/ca-records-usecases.js';
 import {
@@ -1351,6 +1352,11 @@ describe('one contract award', () => {
   it('refuses a record before the floor as outside the published window', async () => {
     const refused = (await getCaRecord(deps, 'seap:ca:1004:1'))._unsafeUnwrapErr();
     expect(refused).toMatchObject({ type: 'NotFound', resource: OUTSIDE_WINDOW_RESOURCE });
+    // The refusal carries the release's floor, for the GraphQL extension.
+    expect(outsideWindowFloor(refused)).toBe('2021-01-01');
+    // No other error carries one.
+    const absent = (await getCaRecord(deps, 'seap:ca:999999:1'))._unsafeUnwrapErr();
+    expect(outsideWindowFloor(absent)).toBeNull();
   });
 
   it('serves an undated record, and refuses absent, superseded and malformed ids', async () => {
@@ -1487,6 +1493,11 @@ describe('the floor a release publishes (da_release.ca_award_day_from)', () => {
         await caBuyerSummary(deps, { buyerFiscalCode: BUYER, from: '2010-01-01' })
       )._unsafeUnwrap();
       expect(early.window.from).toBe('2018-01-01');
+      // A floor after a record's award day: its refusal carries the published floor.
+      await setFloor('2019-06-01');
+      const refused = (await getCaRecord(deps, 'seap:ca:1004:1'))._unsafeUnwrapErr();
+      expect(outsideWindowFloor(refused)).toBe('2019-06-01');
+      await setFloor('2018-01-01');
       const list = (
         await listCaBuyerRecords(deps, {
           buyerFiscalCode: BUYER,
@@ -1733,7 +1744,13 @@ describe('GraphQL', () => {
       expect(outside.body.errors?.[0]?.extensions).toMatchObject({
         code: 'NOT_FOUND',
         reason: 'OUTSIDE_PUBLISHED_WINDOW',
+        floor: '2021-01-01',
       });
+      // An absent record's NOT_FOUND carries no reason and no floor.
+      const absent = await gql(
+        '{ procurementContractAward(recordId: "seap:ca:999999:1") { record { recordId } } }'
+      );
+      expect(absent.body.errors?.[0]?.extensions?.['floor']).toBeUndefined();
       const detail = await gql(
         '{ procurementContractAward(recordId: "seap:ca:901:1") { reanchored record { recordId lotCount } lots { lotOrder } } }'
       );
