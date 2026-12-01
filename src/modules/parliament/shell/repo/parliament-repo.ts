@@ -1090,10 +1090,11 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
 
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
-      const needle = '%' + escapeLike(foldDiacritics(q)) + '%';
-      conds.push(
-        sql`lower(translate(coalesce(m.full_name, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-      );
+      const name = sql`lower(translate(coalesce(m.full_name, ''), ${FOLD_FROM}, ${FOLD_TO}))`;
+      for (const word of foldDiacritics(q.trim()).split(/\s+/u)) {
+        const needle = '%' + escapeLike(word) + '%';
+        conds.push(sql`${name} like ${needle} escape '\\'`);
+      }
     }
     return ok(conds);
   };
@@ -1588,11 +1589,20 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     if (q !== undefined && q.trim() !== '') {
       const folded = '%' + escapeLike(foldDiacritics(q)) + '%';
       const raw = '%' + escapeLike(q) + '%';
-      conds.push(
-        sql`(lower(translate(coalesce(b.title, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${folded} escape '\\'
-             or coalesce(b.plx_number, '') like ${raw} escape '\\'
-             or coalesce(b.senate_number, '') like ${raw} escape '\\')`
-      );
+      const reference = /^(?:(pl[- ]?x|l)\s*)?(\d+)\s*\/\s*(\d{4})$/iu.exec(q.trim());
+      if (reference?.[2] !== undefined && reference[3] !== undefined) {
+        const [, family, number, year] = reference;
+        const plx = sql`(b.plx_number = ${number} and b.plx_year = ${Number(year)})`;
+        const senate = sql`(upper(b.senate_number) in (${number}, ${'L' + number}) and b.senate_year = ${Number(year)})`;
+        if (family === undefined) conds.push(sql`(${plx} or ${senate})`);
+        else conds.push(family.toLowerCase() === 'l' ? senate : plx);
+      } else {
+        conds.push(
+          sql`(lower(translate(coalesce(b.title, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${folded} escape '\\'
+               or coalesce(b.plx_number, '') like ${raw} escape '\\'
+               or coalesce(b.senate_number, '') like ${raw} escape '\\')`
+        );
+      }
     }
     return ok(conds);
   };

@@ -115,7 +115,7 @@ describe('resolve_entity', () => {
 
     expect(res.ok).toBe(true);
     expect(res.kind).toBe('entity_resolution');
-    expect(res.link).toBe('https://transparenta.eu/entitati/4305857');
+    expect(res.link).toBe('https://transparenta.eu/entities/4305857');
     const item = res.item as Record<string, unknown>;
     expect(item['cui']).toBe('4305857');
     expect(item['name']).toBe('Municipiul Cluj-Napoca');
@@ -143,7 +143,7 @@ describe('get_entity_snapshot', () => {
 
     expect(res.ok).toBe(true);
     expect(res.kind).toBe('entity_snapshot');
-    expect(res.link).toBe('https://transparenta.eu/entitati/4305857');
+    expect(res.link).toBe('https://transparenta.eu/entities/4305857');
     const item = res.item as Record<string, unknown>;
     expect(item['cui']).toBe('4305857');
     expect(item['documentCount']).toBe(7);

@@ -62,7 +62,7 @@ const n = (x: number): string => String(x);
 
 export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMcpTool[] => {
   const { clientBaseUrl } = deps;
-  const entityLink = (cui: string): string => `${clientBaseUrl}/entitati/${cui}`;
+  const entityLink = (cui: string): string => `${clientBaseUrl}/entities/${cui}`;
   const territoryLink = (siruta: string): string => `${clientBaseUrl}/teritorii/${siruta}`;
 
   const resolveFilter: KernelMcpTool = {

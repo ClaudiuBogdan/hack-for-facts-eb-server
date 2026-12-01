@@ -70,6 +70,7 @@ import {
 } from '../modules/budget/index.js';
 import { makeClerkUserDeletionRoutes } from '../modules/clerk-webhooks/index.js';
 import { makeCompaniesModule } from '../modules/companies/index.js';
+import { createDatasetRepo, getStaticChartAnalytics } from '../modules/datasets/index.js';
 import { makeElectionsModule } from '../modules/elections/index.js';
 import { makeDbHealthChecker } from '../modules/health/index.js';
 import { makeInsNativeModule, type InsReadSession } from '../modules/ins-native/index.js';
@@ -705,6 +706,31 @@ export const registerRedesignSurface = async (
     });
     kernel.contributors.register(budget.contributor);
     moduleSlices.push(budget.graphqlSlice);
+    // Saved chart datasets are bundled with the API image.
+    const datasetRepo = createDatasetRepo({ rootDir: './datasets/yaml' });
+    moduleSlices.push({
+      source: 'static-chart-datasets',
+      typeDefs:
+        'extend type Query { staticChartAnalytics(seriesIds: [ID!]!, lang: String): [AnalyticsSeries!]! }',
+    });
+    moduleResolvers.push({
+      Query: {
+        staticChartAnalytics: async (
+          _root: unknown,
+          args: { seriesIds: string[]; lang?: string | null }
+        ) => {
+          const result = await getStaticChartAnalytics(
+            { datasetRepo },
+            {
+              seriesIds: args.seriesIds,
+              lang: args.lang ?? undefined,
+            }
+          );
+          if (result.isErr()) throw new Error('Static chart datasets could not be loaded');
+          return result.value;
+        },
+      },
+    });
     moduleResolvers.push(budget.graphqlResolvers);
     moduleMcpTools.push(...budget.mcpTools);
     moduleMcpResources.push(...budget.mcpResources);

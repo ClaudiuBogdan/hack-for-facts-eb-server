@@ -113,7 +113,7 @@ const render = (output: ToolEnvelope, handle: WidgetHandle): void => {
     const open = (): void => {
       const cui = tr.dataset['cui'];
       if (cui !== undefined && cui !== '')
-        handle.openLink(`${SITE_BASE}/entitati/${encodeURIComponent(cui)}`);
+        handle.openLink(`${SITE_BASE}/entities/${encodeURIComponent(cui)}`);
     };
     tr.addEventListener('click', open);
     tr.addEventListener('keydown', (event) => {

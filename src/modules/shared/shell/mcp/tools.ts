@@ -31,7 +31,7 @@ export interface KernelMcpDeps {
   readonly clientBaseUrl: string;
 }
 
-const entityLink = (base: string, cui: string): string => `${base}/entitati/${cui}`;
+const entityLink = (base: string, cui: string): string => `${base}/entities/${cui}`;
 
 /**
  * A registry NGO's one client address, by the client's own search rule
