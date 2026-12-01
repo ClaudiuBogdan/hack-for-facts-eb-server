@@ -134,8 +134,17 @@ behaviour unchanged.
   gap, so the payload's fold is the source text, and the route first masks every CNP in that fold with a strict
   matcher, giving each run back its slice (`core/mask-runs.ts`). That covers a CNP split across runs, children or
   sibling blocks, and one right after hex letters, which the hook's digest exception would pass. None was split
-  among 683 on three dev forms (2026-11-30). A CNP split across two chunks of one document is not covered; it needs
-  a source with no gap between top-level blocks at a chunk boundary.
+  among 683 on three dev forms (2026-11-30); all 683 were masked live on Chronos dev (2026-12-01).
+
+  A CNP split across two chunks of one document is not covered: each chunk is a separate response, masked alone.
+  It needs digits on both sides of a chunk cut, in one of two places:
+  - a text-only unit, which the compiler cuts every 32,768 UTF-16 units with no separator;
+  - a structured chunk boundary where two top-level blocks have no gap between them.
+
+  A count over every multi-chunk unit on 2026-12-01 (5,933 units, legislation-prod) found 0 such cuts: every
+  structured cut had a separator, and none of the 5 text-only cuts had a digit on both sides. The next loader
+  version adds a compiler gate against such a cut and a blocking post-load check, so the route has no cross-chunk
+  pass.
 
   Conversion (`core/v2/tldf-unit.ts`):
   - every stored chunk is validated (TypeBox), and the TLDF 1.1 output is built from an allowlist, never spread;

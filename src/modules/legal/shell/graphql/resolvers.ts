@@ -46,6 +46,7 @@ import {
   type ResolveLegalFiltersDeps,
 } from '../../core/usecases.js';
 import { bridgedOrNull } from '../../core/v2/bridge.js';
+import { noticesShown } from '../../core/v2/notices.js';
 import { legalActsSpec } from '../filters/legal-acts.spec.js';
 import {
   LINKS_SORT,
@@ -237,7 +238,18 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
    * (explicit nulls included) when the parent is a card, else the batched selection. The posture,
    * the latest ids and the canonical document therefore never come from two different reads.
    */
-  const v2DefaultOf = async (parent: LegalAct): Promise<V2DefaultFields> => {
+  // One default-form read per parent object (Sol's review of ba76d604): every field of a node,
+  // newerNotAvailable and notices included, reads the same selection.
+  const v2Defaults = new WeakMap<object, Promise<V2DefaultFields>>();
+  const v2DefaultOf = (parent: LegalAct): Promise<V2DefaultFields> => {
+    let pending = v2Defaults.get(parent);
+    if (pending === undefined) {
+      pending = v2DefaultRead(parent);
+      v2Defaults.set(parent, pending);
+    }
+    return pending;
+  };
+  const v2DefaultRead = async (parent: LegalAct): Promise<V2DefaultFields> => {
     if ('canonical' in parent) {
       const card = parent as LegalActCard;
       return {
@@ -529,6 +541,15 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       citationKeys: async (parent: LegalAct) => {
         const card = unwrap(await cardOf(parent));
         return card?.citationKeys ?? [];
+      },
+      // One read per node for both warnings (Sol's review of 9a2d874c, finding 3): the parent card when the
+      // parent is one, and the newerNotAvailable count this node shows (v2DefaultOf), so a reader never gets the
+      // count and a newer_version_not_served notice for the same thing.
+      notices: async (parent: LegalAct) => {
+        if (!isV2(parent)) return [];
+        const card =
+          'canonical' in parent ? (parent as LegalActCard) : unwrap(await cardOf(parent));
+        return noticesShown(card?.notices, (await v2DefaultOf(parent)).newerNotAvailable);
       },
       versionCount: (parent: LegalAct) => resolveVersionCount(parent, acts),
       // The act-card path already carries the count; every other path reads it

@@ -116,6 +116,15 @@ describe('legal_v2 pg target guard (pure)', () => {
 
 const MIGRATION = '20261116T100000__legal_v2_schema.ts';
 const MIGRATION_SHA256 = '6e2a5f738148d2b2638ae715cd36b4a2bed21599aaa1e11bbea1922c739070b7';
+/** The act notices' tables; applied by their case only when the scrapper checkout carries them. */
+const NOTICES_MIGRATION = '20261201T100000__legal_v2_act_notices.ts';
+const NOTICES_MIGRATION_SHA256 = '3d6362bac9bd1e0039e61324aa7d93abbbb2a0e2ff8bd25545c5dc21952db95f';
+const NOTICES_MIGRATION_PRESENT = ((): boolean => {
+  const root = process.env['SCRAPPER_REPO_ROOT'] ?? '';
+  return (
+    root !== '' && fs.existsSync(path.join(root, 'src', 'db', 'prod-migrations', NOTICES_MIGRATION))
+  );
+})();
 
 /**
  * The owner's default-form policy as the scrapper implements it: the raw
@@ -1455,6 +1464,189 @@ run('legal_v2 on real DDL', () => {
     const def = (await v2Acts.defaultFormsForActs?.(['13']))?._unsafeUnwrap().get('13');
     expect(def).toMatchObject({ positionDate: null, formsWithoutPosition: 1 });
   });
+
+  // The act notices (scrapper migration 20261201T100000; owner, 2026-11-29). Until a scrapper
+  // checkout carries that migration the case is skipped: every card above was served with the
+  // tables absent, which is the path a server deployed before the migration takes.
+  it.skipIf(!NOTICES_MIGRATION_PRESENT)(
+    "serves the published set's notices, dropping a newer version the card already counts",
+    async () => {
+      const root = process.env['SCRAPPER_REPO_ROOT'] ?? '';
+      const full = path.join(root, 'src', 'db', 'prod-migrations', NOTICES_MIGRATION);
+      const actual = createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+      if (actual !== NOTICES_MIGRATION_SHA256) {
+        throw new Error(`migration drift: ${NOTICES_MIGRATION} ${actual}`);
+      }
+      const mod = (await import(pathToFileURL(full).href)) as {
+        up: (d: Kysely<unknown>) => Promise<void>;
+      };
+      await mod.up(db as unknown as Kysely<unknown>);
+      // a page each act serves publicly (a notice names only such a page)
+      const servedPage = async (act: number): Promise<string> =>
+        (
+          (
+            await q(
+              `select u.page_id from legal_v2.form_current_components c
+                 join legal_v2.forms f on f.form_id = c.form_id
+                 join legal_v2.text_units u on u.unit_id = c.unit_id
+                where f.act_id = $1 and not f.ended and f.privacy_class = 'public'
+                  and u.privacy_class = 'public'
+                order by u.page_id limit 1`,
+              [act]
+            )
+          ).rows[0] as { page_id: string }
+        ).page_id;
+      const p7 = await servedPage(7);
+      const p10 = await servedPage(10);
+      // seeded with triggers off, as the fixture is, so the set is inserted as published
+      await q('set session_replication_role = replica');
+      const set = await q(
+        `insert into legal_v2.act_notice_set (gate_label, sources, counts, code_dirty, published_at)
+         values ('gate-test', '{}', '{}', true, now()) returning set_id`
+      );
+      const setId = (set.rows[0] as { set_id: string }).set_id;
+      await q(
+        `insert into legal_v2.act_notice (set_id, act_id, kind, page_id, portal_url, form_id,
+           newest_listed_date, newest_listed_label, newer_versions, evidence, note) values
+         ($1, 7, 'newer_version_not_served', $2, $4, 101, '2026-08-08', 'Consolidarea din 08.08.2026', 2,
+          '{known-newer}', 'newer'),
+         ($1, 7, 'text_may_differ', $2, $4, 999999, null, null, null, '{0123456789abcdef}', 'differs'),
+         ($1, 7, 'annex_not_served', 424242, $4, null, null, null, null, '{0123456789abcdef}', 'a page act 7 does not serve'),
+         ($1, 10, 'newer_version_not_served', $3, $4, null, '2026-08-08', null, null, '{known-newer}', 'newer'),
+         ($1, 9, 'annex_not_served', 1, $4, null, null, null, null, '{0123456789abcdef}', 'restricted act')`,
+        [setId, p7, p10, portalUrl('1')]
+      );
+      await q(`insert into legal_v2.current_act_notice_set (set_id) values ($1)`, [setId]);
+      // a fresh repository: the one above has seen the tables absent within the minute
+      const repo = makeLegalActsRepoV2({
+        db,
+        legacy: makeLegalActsRepo(db, V2_BRIDGE_GATE),
+        today: () => '2026-11-20',
+      });
+      const card7 = (await repo.getActCard({ actId: '7' }))._unsafeUnwrap();
+      const card10 = (await repo.getActCard({ actId: '10' }))._unsafeUnwrap();
+      const newer7 = {
+        kind: 'newer_version_not_served',
+        portalUrl: portalUrl('1'),
+        pageId: p7,
+        documentId: 'f101',
+        newestListedDate: '2026-08-08',
+        newestListedLabel: 'Consolidarea din 08.08.2026',
+        newerVersions: 2,
+      };
+      const differs7 = {
+        kind: 'text_may_differ',
+        portalUrl: portalUrl('1'),
+        pageId: p7,
+        documentId: null,
+        newestListedDate: null,
+        newestListedLabel: null,
+        newerVersions: null,
+      };
+      // the card holds every notice whose page the act still serves publicly (not page 424242)
+      expect(card7?.notices).toEqual([newer7, differs7]);
+      expect(card10?.notices?.map((n) => n.kind)).toEqual(['newer_version_not_served']);
+      expect(card10?.newerNotAvailable).toBeGreaterThan(0);
+      // a response shows newer_version_not_served only beside its own newerNotAvailable of 0, on a schema
+      // over the fresh repository (the suite's has seen the tables absent within the minute)
+      const freshSchema = makeExecutableSchema({
+        typeDefs: `${scalarTypeDefs}
+          type PageInfo { hasNextPage: Boolean!, endCursor: String }
+          type Entity { _stub: String }
+          type Query { _root: String }
+          ${legalTypeDefs}
+          ${monitorulTypeDefs}`,
+        resolvers: [
+          scalarResolvers,
+          makeLegalResolvers({
+            acts: repo,
+            graph: {} as never,
+            outline: {} as never,
+            render: {} as never,
+            searchDeps: {} as never,
+            resolveDeps: { base: repo, acts: repo, vocab: {} as never },
+          }) as never,
+          {
+            LegalAct: { gazettePublications: () => [] },
+            Query: {
+              moIssues: () => ({
+                edges: [],
+                pageInfo: { hasNextPage: false, endCursor: null },
+                total: 0,
+              }),
+            },
+          },
+        ],
+      });
+      for (const actId of ['7', '10']) {
+        const res = await graphql({
+          schema: freshSchema,
+          source: `{ legalAct(actId: "${actId}") { newerNotAvailable notices { kind pageId } } }`,
+        });
+        expect(res.errors ?? []).toEqual([]);
+        const data = res.data as Record<string, unknown>;
+
+        const act = data['legalAct'] as {
+          newerNotAvailable: number;
+          notices: { kind: string }[];
+        };
+        expect(
+          act.notices.some((n) => n.kind === 'newer_version_not_served'),
+          actId
+        ).toBe(act.newerNotAvailable === 0);
+      }
+      // Sol round 2 of ba76d604, SHOULD: a notice names its form only while that exact form serves the
+      // notice's page. A public form of act 7 on the card that does not serve p7 (as after a reload moved
+      // the page to another form), while another form still serves p7, so the notice itself stays.
+      const elsewhere = (
+        await q(
+          `select f.form_id::text as form_id from legal_v2.forms f
+            where f.act_id = 7 and f.privacy_class = 'public' and not f.ended
+              and not exists (select 1 from legal_v2.form_components c
+                                join legal_v2.text_units u on u.unit_id = c.unit_id
+                               where c.form_id = f.form_id and u.page_id = $1)
+            order by f.form_id limit 1`,
+          [p7]
+        )
+      ).rows[0] as { form_id: string } | undefined;
+      expect(elsewhere).toBeDefined();
+      const cardFormIds = new Set(
+        (await readFormsForActs(db, ['7']))._unsafeUnwrap().map((f) => f.form_id)
+      );
+      expect(cardFormIds.has(elsewhere?.form_id ?? '')).toBe(true);
+      await q(
+        `insert into legal_v2.act_notice (set_id, act_id, kind, page_id, portal_url, form_id,
+           newest_listed_date, newest_listed_label, newer_versions, evidence, note) values
+         ($1, 7, 'annex_not_served', $2, $3, $4, null, null, null, '{0123456789abcdef}', 'moved form')`,
+        [setId, p7, portalUrl('1'), elsewhere?.form_id]
+      );
+      const moved = (await repo.getActCard({ actId: '7' }))
+        ._unsafeUnwrap()
+        ?.notices?.find((n) => n.kind === 'annex_not_served' && n.pageId === p7);
+      expect(moved).toBeDefined();
+      expect(moved?.documentId).toBeNull();
+      // Sol round 2 of ba76d604, blocker 1: a page served only through a restricted composition
+      // (form_current restricted, the form and its unit public) is not served, so its notice is not
+      // either. The control is above: act 10's newer-version notice on p10 is on the card.
+      await q(
+        `update legal_v2.form_current set privacy_class = 'restricted'
+          where form_id in (select c.form_id from legal_v2.form_components c
+                              join legal_v2.forms f on f.form_id = c.form_id
+                              join legal_v2.text_units u on u.unit_id = c.unit_id
+                             where f.act_id = 10 and u.page_id = $1)`,
+        [p10]
+      );
+      const restricted10 = (await repo.getActCard({ actId: '10' }))._unsafeUnwrap();
+      expect((restricted10?.notices ?? []).filter((n) => n.pageId === p10)).toEqual([]);
+      // a rolled-back migration: the same repository serves cards with no notices, not an error
+      await q(
+        'drop table legal_v2.act_notice, legal_v2.current_act_notice_set, legal_v2.act_notice_set cascade'
+      );
+      expect((await repo.getActCard({ actId: '7' }))._unsafeUnwrap()?.notices).toEqual([]);
+      // the restricted act 9 has no card, so its notice is never served
+      expect((await repo.getActCard({ actId: '9' }))._unsafeUnwrap()).toBeNull();
+    }
+  );
 });
 
 /** The fixture, written with triggers off. */

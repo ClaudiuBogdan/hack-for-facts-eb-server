@@ -14,9 +14,11 @@
  * exactly 13 digits not touching another digit. The hook's hex-token exception (for digests) does
  * not apply to prose: "abc" before a CNP must not exempt it.
  *
- * Bounds: one payload. A CNP split across two chunks of one document (only where the source has
- * no gap between two top-level blocks at a chunk boundary) is not seen here. Copy-on-write: a
- * payload with no CNP in its runs is returned as is.
+ * Bounds: one payload. A CNP split across two chunks of one document is not seen here. That needs
+ * digits on both sides of a chunk cut: a text-only unit's 32,768-unit cut, or two top-level blocks
+ * with no gap at a structured boundary. The corpus held none on 2026-12-01. The next loader version adds
+ * a compiler gate and a blocking post-load check for it (docs/server-redesign/05). Copy-on-write: a payload with no CNP in
+ * its runs is returned as is.
  */
 import { CNP_PLACEHOLDER, isValidCnp } from '@/common/privacy/cnp.js';
 

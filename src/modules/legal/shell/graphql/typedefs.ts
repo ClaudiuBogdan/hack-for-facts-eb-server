@@ -118,6 +118,8 @@ const objectsAndQuery = /* GraphQL */ `
     summary: LegalActSummary
     aliases: [String!]!
     citationKeys: [LegalCitationKey!]!
+    "legal_v2 only: the warnings the act page shows, each with its official Portal link (owner, 2026-11-29: public with warnings). Only what the other fields cannot express: newer_version_not_served (only when newerNotAvailable is 0), text_may_differ, annex_not_served. Empty when none, and on the legacy source."
+    notices: [LegalActNotice!]!
     "Exact number of the act's document expressions (act_documents rows)."
     versionCount: Int!
     "Incoming modifica/completeaza references on the act, of any date — the §5.2-C honesty badge. References, not distinct amending acts or legal changes, and not dated against any one expression. It also counts the judicial court references the timeline omits (I-28)."
@@ -268,6 +270,21 @@ const objectsAndQuery = /* GraphQL */ `
     actNumber: String!
     actYear: Int!
     issuerSlug: String!
+  }
+
+  "legal_v2: one warning of an act page (legal_v2.act_notice, the published set)."
+  type LegalActNotice {
+    "newer_version_not_served | text_may_differ | annex_not_served"
+    kind: String!
+    "The official Portal page to verify on (legislatie.just.ro). Never our own page."
+    portalUrl: String!
+    pageId: String!
+    "The form concerned (f<form_id>), when it is one of the act's forms."
+    documentId: String
+    "newer_version_not_served only: the newest date the Portal lists, its label and how many versions are newer."
+    newestListedDate: Date
+    newestListedLabel: String
+    newerVersions: Int
   }
 
   type LegalReferenceEdge {
