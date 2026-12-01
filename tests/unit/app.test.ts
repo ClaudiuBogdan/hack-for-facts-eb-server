@@ -2134,10 +2134,12 @@ describe('App Factory', () => {
       app.get('/probe-query', async () => ({ ok: true }));
       await app.ready();
 
-      // A synthetic personal code in a query parameter (as a caller may type into any filter).
+      // A 13-digit code in a query parameter (as a caller may type into any filter). Its checksum
+      // fails, so the CNP guard lets it through and the log rule itself is what is tested; a valid
+      // CNP is refused before any log (below).
       const response = await app.inject({
         method: 'GET',
-        url: '/probe-query?buyerFiscalCode=1960101123456&q=ion%40example.ro',
+        url: '/probe-query?buyerFiscalCode=1960101123457&q=ion%40example.ro',
       });
 
       await flushLogs();
@@ -2145,7 +2147,7 @@ describe('App Factory', () => {
       // A missing route answers with its path only (non-production names the route).
       const missing = await app.inject({
         method: 'GET',
-        url: '/missing-route?buyerFiscalCode=1960101123456',
+        url: '/missing-route?buyerFiscalCode=1960101123457',
       });
       expect(missing.statusCode).toBe(404);
       expect(missing.json<{ message: string }>().message).toBe(
@@ -2158,9 +2160,18 @@ describe('App Factory', () => {
       expect(getLogsForPath(logs.entries, '/probe-query', 'incoming request')).toHaveLength(1);
       expect(getLogsForPath(logs.entries, '/probe-query', 'request completed')).toHaveLength(1);
       const raw = JSON.stringify(logs.entries);
-      expect(raw).not.toContain('1960101123456');
+      expect(raw).not.toContain('1960101123457');
       expect(raw).not.toContain('buyerFiscalCode');
       expect(raw).not.toContain('example.ro');
+
+      // A valid (synthetic) CNP in the query: refused by the mask's guard, never logged.
+      const refused = await app.inject({
+        method: 'GET',
+        url: '/probe-query?buyerFiscalCode=1960101123456',
+      });
+      await flushLogs();
+      expect(refused.statusCode).toBe(400);
+      expect(JSON.stringify(logs.entries)).not.toContain('1960101123456');
 
       await app.close();
     });

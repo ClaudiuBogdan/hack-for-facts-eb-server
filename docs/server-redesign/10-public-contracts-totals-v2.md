@@ -150,6 +150,11 @@ type).
   agreements, whose money is the ceiling; `all` selects both.
 - **Build id.** The money build id followed by the floor day (`YYYYMMDD`): a floor that moves under one build
   is a new build for pins and caches.
+- **The floor as a field (client, root 30 Nov).** Every contract block and records page from the money build
+  carries `meta.caAwardDayFrom` (YYYY-MM-DD, the floor its figures count from, the same day as in the build id;
+  null on other grains), so a client reads it rather than parsing the build id. A contract award refused as
+  before the floor (`NOT_FOUND`, `extensions.reason` `OUTSIDE_PUBLISHED_WINDOW`) carries `extensions.floor`,
+  the release's published floor.
 - **Breakdowns (slice b).** By authority, supplier, CPV division, group, class, category and code
   (canonical 8-digit level keys; a code coded at a coarser level is unknown), procedure type (the portal
   label, as money build 2 carries it) and buyer county. One statement per breakdown tallies each key by the
@@ -180,7 +185,19 @@ type).
   tail code's money in `other` rather than `withheld` until the next stamp; aggregate only, no code shown.
 - **Withheld supplier scopes.** A supplier scope the build reads nothing for (not public now, or no public
   id) abstains with a caveat, as totals answer `withheld_d6`, never "0 contract awards".
-- **Not served yet.** Concentration, records, distinct counts and the other dimensions (status, record kind,
+- **Records (owner via procurement-prod, root 30 Nov).** `procurementRecords` lists the records one stats
+  block counts. Ids, order and total come from the money build with the stats' own WHERE and shapes (dated
+  only in a window), so `total` is the block's `recordCount`; date, `valueRon`, status, kind and CPV are the
+  build's, and `valueRon` is the lei the figures count (null where they count none, as a joint win in a
+  supplier scope), so the values sum to `valueAwardedSum`. Every order ends in the record id. Title, buyer
+  and supplier come from the contract-award views by key (`ca_records_public` and its winners, gated as those
+  surfaces gate them; a build id the release re-keyed through `ca_record_keys_public`); a joint award, or a
+  winner the gate withholds, names no supplier. A build record the release no longer holds is still listed,
+  with the build's fields only and `detailsAvailable` false, and the page says how many; with the views off
+  or unreadable every row is listed that way. A withheld supplier scope abstains as its stats do. Answers are
+  `no-store`. Under money build 2 and release 2, 642 of 859,630 listed ids (0.07 %) have no details
+  (procurement-prod, 30 Nov); build 3 lines them up.
+- **Not served yet.** Concentration, distinct counts and the other dimensions (status, record kind,
   framework role, buyer region and SIRUTA) abstain on this source (`GENERATION_LACKS_CAPABILITY`) rather
   than fail a request. Buyer region and SIRUTA, status, title search and value bounds are refused by name
   as scope fields. Supplier geography stays refused (capability `supplierGeography`, D4/M3).

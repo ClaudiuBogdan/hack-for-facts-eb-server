@@ -146,6 +146,12 @@ export interface CaWinnerRow extends CaKey {
   readonly supplierDisclosed: boolean | null;
   /** From `supplier_names_public` by code; absent when there is no code or the view is unreadable. */
   readonly naming?: SupplierNaming;
+  /**
+   * PROC-7MDE: a winner with no code whose portal country is foreign: its country (ISO 3166-1
+   * alpha-2) and its name as published. Null or absent otherwise, or while the view lacks them.
+   */
+  readonly foreignCountry?: string | null;
+  readonly foreignName?: string | null;
 }
 
 export interface CaLotRow extends CaKey {
@@ -190,7 +196,8 @@ export interface CaBuyer {
  * company | person_masked | code_only (as on the DA path) | withheld (a code the naming rule does
  * not show: no code, no name) | unidentified (the source gives no usable code).
  */
-export type CaWinnerKind = 'company' | 'person_masked' | 'code_only' | 'withheld' | 'unidentified';
+export type CaWinnerKind =
+  'company' | 'person_masked' | 'code_only' | 'withheld' | 'unidentified' | 'foreign';
 
 export interface CaWinner {
   readonly order: number | null;
@@ -199,6 +206,8 @@ export interface CaWinner {
   readonly name: string | null;
   /** True for a code in the DA gate (supplier_disclosure); null when no code is shown. */
   readonly disclosed: boolean | null;
+  /** `foreign` winners only (PROC-7MDE): the winner's country, ISO 3166-1 alpha-2. */
+  readonly country?: string;
 }
 
 export interface CaLot {
@@ -283,9 +292,32 @@ const allowlisted = (text: string | null, format: RegExp): string | null =>
   text !== null && format.test(text) ? withoutCodeRun(text) : null;
 
 /** A masked or registry name as served: the personal-code screen and any 11+ digit run withhold it. */
+/** A foreign country code as the view gives it: ISO 3166-1 alpha-2, upper case, never RO; else null. */
+export const foreignCountryOf = (country: string | null): string | null =>
+  country !== null && /^[A-Z]{2}$/u.test(country) && country !== 'RO' ? country : null;
+
 const servedName = (name: string | null): string | null => {
   const screened = publicPartyName(name);
   return screened === null || hasPersonCodeRun(screened) ? null : screened;
+};
+
+/**
+ * The digits a foreign winner's name may hold (in total, whatever separates them): no foreign tax
+ * number may reach any field until the owner rules on it (PROC-7MDE, root 30 Nov). Every EU VAT
+ * number, the UK UTR and the Turkish VKN carry at least 7 digits; 6 or more in a name withhold it.
+ */
+const FOREIGN_NAME_MAX_DIGITS = 5;
+
+/**
+ * A foreign winner's published name, trimmed, through the same screens, and withheld when it holds
+ * more digits than FOREIGN_NAME_MAX_DIGITS (a tax or personal number written into the name, Sol
+ * round 1); an empty one is none.
+ */
+const foreignNameOf = (name: string | null): string | null => {
+  const trimmed = name?.trim() ?? '';
+  if (trimmed === '') return null;
+  const digits = trimmed.replace(/[^0-9]/gu, '').length;
+  return digits > FOREIGN_NAME_MAX_DIGITS ? null : servedName(trimmed);
 };
 
 /**
@@ -326,7 +358,24 @@ const WITHHELD: Omit<CaWinner, 'order'> = {
  */
 export const toCaWinner = (row: CaWinnerRow): CaWinner => {
   const order = row.winnerOrder;
-  if (row.fiscalCode === null || !isPublicCode(row.fiscalCode)) {
+  if (row.fiscalCode === null) {
+    // PROC-7MDE (owner, 30 Nov): a winner with no code and a foreign portal country is shown with
+    // its country and its name as published (the person-masking exception for foreign contract-award
+    // winners only); the server's own personal-code screen still applies. Never a code, never
+    // disclosed. Without a country nothing is shown.
+    const country = foreignCountryOf(row.foreignCountry ?? null);
+    return country === null
+      ? { order, displayKind: 'unidentified', fiscalCode: null, name: null, disclosed: null }
+      : {
+          order,
+          displayKind: 'foreign',
+          fiscalCode: null,
+          name: foreignNameOf(row.foreignName ?? null),
+          disclosed: null,
+          country,
+        };
+  }
+  if (!isPublicCode(row.fiscalCode)) {
     return { order, displayKind: 'unidentified', fiscalCode: null, name: null, disclosed: null };
   }
   const naming = row.naming;

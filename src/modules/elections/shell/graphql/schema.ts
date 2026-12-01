@@ -73,6 +73,9 @@ export const electionsTypeDefs =
   type ElectionOfficeCount {
     office: String!
     contests: Int!
+    "Whether an office-level national summary is available on this day."
+    hasNationalTotals: Boolean
+    firstCountyTotal: String
   }
 
   "One ballot day of an event; the date is its identity, the round an attribute."
@@ -212,6 +215,8 @@ export const electionsTypeDefs =
     replacedBy: ID
     "Question as printed on this referendum ballot."
     ballotQuestion: String
+    "Documented kind of this contest on a mixed historical voting day."
+    ballotKind: String
     "Null without votes at the jurisdiction (mandates only, or annulled without figures). An annulled count keeps its race; a race never names a winner."
     race: ElectionRace
   }

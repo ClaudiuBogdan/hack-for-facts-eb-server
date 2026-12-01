@@ -28,15 +28,23 @@ import {
   type AggregateFilters,
   type ContractKind,
   type FactAggregate,
+  type FactStatus,
   type TotalsFilters,
   type ValueKind,
 } from './money-totals.js';
 
 import type { GrainQualityVerdict } from './gate-v2.js';
-import type { AnalysisSeriesRow, AnalysisStatsRead } from './ports.js';
+import type {
+  AnalysisRecordRow,
+  AnalysisRecordsSort,
+  AnalysisSeriesRow,
+  AnalysisStatsRead,
+} from './ports.js';
 
 /** The statuses a contract-grain figure counts (the totals default). */
 const COUNTED_STATUSES = ['awarded'] as const;
+/** The same statuses, for the shell's value order (it must order by exactly the counted lei). */
+export const CA_MONEY_COUNTED_STATUSES: readonly FactStatus[] = COUNTED_STATUSES;
 
 /** Attached to every contract-grain envelope this source answers. */
 export const CA_MONEY_VALUE_NOTE =
@@ -245,6 +253,118 @@ export const caMoneyStats = (
   };
 };
 
+// ── Records (PROC-KB0Z: the rows one stats block counts) ───────────────────────
+
+/**
+ * One fact of a records page as the money build holds it: the population, its order and every
+ * figure come from the build, under the stats' own WHERE and shapes; only the row's details (title,
+ * buyer, winner) are read from production's contract-award views, by key.
+ */
+export interface CaMoneyRecordFact {
+  /** `<source_name>:<match_id>`, as the build keys it (the contract-award record id). */
+  readonly recordId: string;
+  readonly contractKind: ContractKind | null;
+  readonly valueKind: ValueKind;
+  readonly status: FactStatus;
+  readonly additive: boolean;
+  /** YYYY-MM-DD; null when undated (only an unwindowed scope lists one). */
+  readonly awardDay: string | null;
+  readonly amountBani: bigint | null;
+  readonly jointWin: boolean;
+  readonly cpvCode: string | null;
+}
+
+/** A page of facts and the exact size of its population (the stats `rows`). */
+export interface CaMoneyRecordPage {
+  readonly total: number;
+  readonly facts: readonly CaMoneyRecordFact[];
+}
+
+export interface CaMoneyRecordPageRequest {
+  readonly sort: AnalysisRecordsSort;
+  readonly offset: number;
+  readonly limit: number;
+}
+
+/**
+ * A record's details from production's contract-award views, gated as those surfaces gate them
+ * (the names view and D6 for winners, the person flag for buyers, the free-text rule for titles).
+ * A joint award, or a winner the gate withholds, names no supplier.
+ */
+export interface CaMoneyRecordDetail {
+  readonly title: string | null;
+  readonly authorityCui: string | null;
+  readonly authorityName: string | null;
+  readonly supplierCui: string | null;
+  readonly supplierName: string | null;
+  readonly supplierDisplayKind: 'company' | 'person_masked' | 'code_only' | null;
+}
+
+/** The views' details of build record ids; an id the release no longer holds is absent. */
+export interface CaMoneyRecordDetailsPort {
+  detailsOf(
+    recordIds: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, CaMoneyRecordDetail>, ApiError>>;
+}
+
+/**
+ * The lei a fact adds to its scope's valueAwardedSum (the stats' own rule, `exclusionOf` under the
+ * counted statuses): null when the figures leave it out (another status, not additive, no amount,
+ * or a joint win in a supplier scope). Summed over a scope's records it is the scope's sum.
+ */
+export const caMoneyCountedLei = (fact: CaMoneyRecordFact, query: CaMoneyQuery): string | null => {
+  if (fact.amountBani === null) return null;
+  const dated = fact.awardDay !== null;
+  const counted =
+    exclusionOf(
+      {
+        status: fact.status,
+        additive: fact.additive,
+        hasAmount: true,
+        dated,
+        inRange: dated,
+        jointWin: fact.jointWin,
+      },
+      { filters: { ...query.filters, statuses: COUNTED_STATUSES } }
+    ) === null;
+  return counted ? baniToLei(fact.amountBani) : null;
+};
+
+/** The record kind a contract kind is listed as (the scope's recordKind values). */
+const recordKindOf = (kind: ContractKind | null): string | null =>
+  kind === null ? null : kind === 'framework_agreement' ? 'framework_agreement' : 'contract_award';
+
+/**
+ * A records row: date, value, status, kind and CPV from the build (so the page sums to its
+ * figures); title, buyer and winner from the views' details (no supplier for a fact the build marks
+ * a joint win). A fact whose details the release no longer holds is still listed (never dropped: the total is the figures' count), with no title,
+ * buyer or supplier, and `detailsAvailable` false.
+ */
+export const caMoneyRecordRow = (
+  fact: CaMoneyRecordFact,
+  query: CaMoneyQuery,
+  detail: CaMoneyRecordDetail | undefined
+): AnalysisRecordRow => {
+  // A fact the build counts as a joint win names no supplier, whatever winners a later release
+  // lists for its id (Sol round 1): its money is never shown beside one firm.
+  const supplier = fact.jointWin ? undefined : detail;
+  return {
+    id: fact.recordId,
+    date: fact.awardDay,
+    title: detail?.title ?? null,
+    authorityCui: detail?.authorityCui ?? null,
+    authorityName: detail?.authorityName ?? null,
+    supplierCui: supplier?.supplierCui ?? null,
+    supplierName: supplier?.supplierName ?? null,
+    supplierDisplayKind: supplier?.supplierDisplayKind ?? null,
+    valueRon: caMoneyCountedLei(fact, query),
+    status: fact.status,
+    recordKind: recordKindOf(fact.contractKind),
+    cpvCode: fact.cpvCode,
+    detailsAvailable: detail !== undefined,
+  };
+};
+
 /** The series measures this source serves (the anchor ones, as the DA grain does). */
 const SERIES_MEASURES: ReadonlySet<MeasureId> = new Set([
   'recordCount',
@@ -334,6 +454,17 @@ export interface CaMoneyPort {
     dimension: string
   ): Promise<Result<readonly CaMoneyKeyRow[], ApiError>>;
   contractCoverage(build: string, caFloor: string): Promise<Result<CaMoneyCoverage, ApiError>>;
+  /**
+   * One page of the scope's facts (the stats' WHERE and shapes, dated only when windowed), ordered
+   * by `sort` and then the record id, and the exact count of the population.
+   */
+  contractRecords(
+    build: string,
+    query: CaMoneyQuery,
+    supplierRef: string | null,
+    caFloor: string,
+    page: CaMoneyRecordPageRequest
+  ): Promise<Result<CaMoneyRecordPage, ApiError>>;
 }
 
 const ratio = (part: string, whole: string): number => {

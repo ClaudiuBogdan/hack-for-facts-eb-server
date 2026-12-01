@@ -30,10 +30,12 @@ export const withDisplayTitles = async (
   repo: ProcurementRepo,
   result: AnalysisRecordsResult
 ): Promise<readonly DisplayedRecord[]> => {
-  const titles =
-    result.grain === 'contract' && result.items.length > 0
-      ? await repo.contractsByIds(result.items.map((item) => item.id))
-      : null;
+  // Money-build contract rows (PROC-KB0Z) carry the contract-award views' gated details already
+  // (`detailsAvailable` set): no legacy contract read, no supplier name from it.
+  const legacyContract = (item: AnalysisRecordsResult['items'][number]): boolean =>
+    result.grain === 'contract' && item.detailsAvailable === undefined;
+  const legacyIds = result.items.filter(legacyContract).map((item) => item.id);
+  const titles = legacyIds.length > 0 ? await repo.contractsByIds(legacyIds) : null;
   const contracts = titles?.isOk() === true ? titles.value : null;
   return result.items.map(({ titleWithheld, supplierPerson: _person, ...item }) => {
     const contract = contracts?.get(item.id);
@@ -44,7 +46,7 @@ export const withDisplayTitles = async (
       // person's, whatever the build says), never one that may carry a personal code; null when not
       // read. On another grain the usecase already nulled a person's name (`supplierPerson`).
       // And only for the same supplier: the production row's served code must equal the record's.
-      ...(result.grain === 'contract' && {
+      ...(legacyContract(item) && {
         supplierName:
           contract !== undefined && servedCode(contract.supplierCui) === item.supplierCui
             ? publicPartyName(contract.supplierName)

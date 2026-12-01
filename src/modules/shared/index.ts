@@ -452,6 +452,7 @@ export type {
   McpToolOutput,
 } from './shell/mcp/types.js';
 export { kernelToolInputSchema } from './shell/mcp/input-schema.js';
+export { withCnpMaskedOutput } from './shell/mcp/server.js';
 export { createMcpHttpDispatcher, type McpHttpDispatcher } from './shell/mcp/http-dispatch.js';
 export { createCache, type CacheConfig, type KernelCache } from './shell/middleware/cache.js';
 export {

@@ -217,7 +217,12 @@ const objectsAndQuery = /* GraphQL */ `
     documentId: String!
     renderStatus: String!
     privacyClass: String!
+    "Opaque identity of the served generation (document, load run or receipt, compiler version), derived from no text; empty when nothing is served. Equal tokens mean the same generation."
+    generationToken: String!
     textSha256: String!
+      @deprecated(
+        reason: "Use generationToken. Since the API masks CNPs this carries the same opaque token, never a hash of the text."
+      )
     compilerVersion: String!
     compiledAt: String!
     "Physical chunk count; null when a generation exists but render rows are missing (inconsistent — the REST route answers 409)."

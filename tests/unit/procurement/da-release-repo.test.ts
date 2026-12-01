@@ -52,8 +52,15 @@ const run = async (
   const captured: CapturedQuery[] = [];
   const transactions: unknown[] = [];
   const db = makeCapturingDb(captured, {
-    respond: (text) => {
+    respond: (text, parameters) => {
       if (text.includes('as names_readable')) return [{ names_readable: probe.names === true }];
+      // PROC-NPT7: the test supplier's public party row, read alone to resolve a supplier filter.
+      if (
+        respond === undefined &&
+        text.trim().startsWith('select pp.source_name, pp.portal_party_id from') &&
+        parameters.includes('supplier')
+      )
+        return [{ source_name: 'seap', portal_party_id: '900' }];
       if (text.includes('as disclosed_column') && !text.includes('as as_of'))
         return [
           {
@@ -193,6 +200,115 @@ describe('snapshot', () => {
   });
 });
 
+describe('a supplier filter alone reads by resolved party ids (PROC-NPT7)', () => {
+  it('binds the ids of every source the code has, or matches nothing with no party row', async () => {
+    const multi = await run(
+      (r) =>
+        r.listPurchases({
+          sort: 'finalizationDesc',
+          filter: { supplierFiscalCode: '14399840' },
+          ...PAGE,
+        }),
+      undefined,
+      (text) => {
+        if (text.trim().startsWith('select pp.source_name, pp.portal_party_id from'))
+          return [
+            { source_name: 'seap', portal_party_id: '900' },
+            { source_name: 'seap', portal_party_id: '901' },
+            { source_name: 'archive', portal_party_id: 'a-9' },
+          ];
+        if (text.includes('supplier_names_public')) return [CLEARED_ROW];
+        if (text.includes('as total')) return [{ total: '0' }];
+        return [];
+      }
+    );
+    const ids = multi.captured.find((q) => q.sql.includes('"p"."supplier_party_id" = any('));
+    expect(ids?.sql).toMatch(
+      /\(\("p"\."source_name" = \$\d+ and "p"\."supplier_party_id" = any\(\$\d+::text\[\]\)\) or \("p"\."source_name" = \$\d+ and "p"\."supplier_party_id" = any\(\$\d+::text\[\]\)\)\)/u
+    );
+    expect(ids?.parameters).toEqual(
+      expect.arrayContaining(['seap', ['900', '901'], 'archive', ['a-9']])
+    );
+    const none = await run(
+      (r) =>
+        r.listPurchases({
+          sort: 'finalizationDesc',
+          filter: { supplierFiscalCode: '14399840' },
+          ...PAGE,
+        }),
+      undefined,
+      (text) => {
+        if (text.includes('supplier_names_public')) return [CLEARED_ROW];
+        if (text.includes('as total')) return [{ total: '0' }];
+        return [];
+      }
+    );
+    const data = none.captured.filter((q) =>
+      q.sql.includes('from "procurement_v3"."da_purchases" p')
+    );
+    expect(data.length).toBeGreaterThan(0);
+    for (const q of data) expect(q.sql).toMatch(/where true and false/u);
+  });
+
+  it('reads a denied party lookup as no party under a savepoint, as an uncleared code answers', async () => {
+    const denied = await run(
+      (r) => r.totals({ filter: { supplierFiscalCode: '14399840' }, groupBy: null, ...PAGE }),
+      undefined,
+      (text) => {
+        if (text.trim().startsWith('select pp.source_name, pp.portal_party_id from'))
+          throw Object.assign(new Error('permission denied for view da_parties_public'), {
+            code: '42501',
+          });
+        if (text.includes('supplier_names_public')) return [CLEARED_ROW];
+        if (text.includes('as counted_count'))
+          return [
+            {
+              counted_value: null,
+              counted_count: '0',
+              symbolic_price_count: '0',
+              purchase_count: '0',
+            },
+          ];
+        return [];
+      }
+    );
+    expect(denied.result.isOk()).toBe(true);
+    const texts = denied.captured.map((q) => q.sql.trim());
+    const at = texts.findIndex((t) =>
+      t.startsWith('select pp.source_name, pp.portal_party_id from')
+    );
+    expect(texts[at - 1]).toBe('savepoint supplier_party_keys');
+    expect(texts[at + 1]).toBe('rollback to savepoint supplier_party_keys');
+    // The totals then read nothing of the code, as for a code the names view does not clear.
+    expect(texts.slice(at + 2).some((t) => t.includes('where true and false'))).toBe(true);
+  });
+
+  it('answers supplier totals from the rollup by the same ids, and an uncleared code from nothing', async () => {
+    const rollup = (names: boolean) =>
+      run((r) => r.totals({ filter: { supplierFiscalCode: '14399840' }, groupBy: null, ...PAGE }), {
+        supplier_disclosure: true,
+        listed_now: true,
+        superseded_at: true,
+        names,
+        allTime: true,
+      });
+    const cleared = await rollup(true);
+    const overall = cleared.captured.find((q) =>
+      q.sql.includes('da_rollup_supplier_party_month" r')
+    );
+    expect(overall?.sql).toContain('"r"."supplier_party_id" = any(');
+    expect(overall?.parameters).toEqual(expect.arrayContaining(['seap', ['900']]));
+    expect(cleared.sql).not.toContain('from "procurement_v3"."da_purchases" p');
+    // The names view not readable: the code clears nothing, and the rollup reads nothing of it.
+    const uncleared = await rollup(false);
+    const closed = uncleared.captured.find((q) =>
+      q.sql.includes('da_rollup_supplier_party_month" r')
+    );
+    expect(closed?.sql).toMatch(/r\.purchases > 0 and false/u);
+    expect(uncleared.sql).not.toContain('"r"."supplier_party_id" = any(');
+  });
+});
+
 describe('joins and D6', () => {
   /** A fenced lateral probe of the public party view for one purchase's buyer or supplier. */
   const lateralProbe = (alias: string, kind: string, column: string) =>
@@ -240,8 +356,9 @@ describe('joins and D6', () => {
         ...PAGE,
       })
     );
-    // The supplier filter goes by party ids: still no party row in the count.
-    expect(count(bySupplier.sql)).toContain('pp.party_kind');
+    // The supplier filter goes by its resolved party ids (PROC-NPT7): still no party row in the count.
+    expect(count(bySupplier.sql)).toContain('"p"."supplier_party_id" = any(');
+    expect(count(bySupplier.sql)).not.toContain('pp.party_kind');
     expect(count(bySupplier.sql)).not.toContain('left join');
   });
 
@@ -255,11 +372,16 @@ describe('joins and D6', () => {
     );
     expect(sql).toMatch(lateralProbe('s', 'supplier', 'supplier_party_id'));
     expect(sql).not.toContain(' sv ');
-    // The public view holds a supplier row only when D6 names it: the party-id match is the test,
-    // with no per-row probe of `s` in the filter.
+    // The public view holds a supplier row only when D6 names it: the party rows are read first, in
+    // the same snapshot and with the same condition as the subquery was (PROC-NPT7), and the list
+    // matches their ids, with no per-row probe of `s` in the filter.
     expect(sql).toMatch(
-      /where true and \(p\.source_name, p\.supplier_party_id\) in \(select pp\.source_name, pp\.portal_party_id from "procurement_v3"\."da_parties_public" pp\s+where pp\.party_kind = \$\d+ and pp\.fiscal_code_status = 'valid' and pp\.fiscal_code_clean = \$\d+\) and p\.finalization_day is not null\s+order by/u
+      /select pp\.source_name, pp\.portal_party_id from "procurement_v3"\."da_parties_public" pp\s+where pp\.party_kind = \$\d+ and pp\.fiscal_code_status = 'valid'\s+and pp\.fiscal_code_clean = \$\d+/u
     );
+    expect(sql).toMatch(
+      /where true and \(\("p"\."source_name" = \$\d+ and "p"\."supplier_party_id" = any\(\$\d+::text\[\]\)\)\) and p\.finalization_day is not null\s+order by/u
+    );
+    expect(sql).not.toContain('(p.source_name, p.supplier_party_id) in (select');
   });
 
   it("reads a withheld supplier as a party by the purchase's own id, never from a party row", async () => {
@@ -768,7 +890,10 @@ describe('naming step 2b: the explicit D6 column', () => {
     );
     // The supplier filter: only a disclosed code matches (an undisclosed one lists nothing).
     expect(list.sql).toContain('pp.party_kind = $');
-    expect(list.sql).toContain('and pp.supplier_disclosed is true)');
+    // The party rows a supplier filter resolves to need the column too (PROC-NPT7: read first).
+    expect(list.sql).toMatch(
+      /select pp\.source_name, pp\.portal_party_id from[\s\S]*and pp\.supplier_disclosed is true/u
+    );
     // The row: D6 needs the column, and a row that only shows its code is marked apart.
     expect(list.sql).toContain('and s.supplier_disclosed is true) as "s_supplier_public"');
     expect(list.sql).toContain('and s.supplier_disclosed is false) as "s_supplier_undisclosed"');
@@ -893,14 +1018,18 @@ describe('naming step 2b: the explicit D6 column', () => {
     ])('%s: nothing matches, as for a code D6 withholds', async (_label, view, names) => {
       const { sql } = await filtered(view, names);
       expect(sql).toMatch(/where false and p\.finalization_day is not null\s+order by/u);
-      expect(sql).not.toContain('pp.party_kind');
+      // PROC-NPT7 review: the party lookup runs for any code, before the names view is asked, so a
+      // lookup that errors or waits cannot tell cleared codes from the others.
+      expect(sql).toContain('pp.party_kind = $');
+      expect(sql).not.toContain('"p"."supplier_party_id" = any(');
       expect(sql).not.toContain('party_public_names');
     });
 
     it('a cleared code filters by its party ids, looked up in the same transaction', async () => {
       const { sql } = await filtered([CLEARED_ROW], true);
       expect(sql).toContain('pp.party_kind = $');
-      expect(sql.indexOf('v.code_shown')).toBeLessThan(sql.indexOf('pp.party_kind'));
+      // The lookup first, then the clearance (PROC-NPT7 review round 2), then the rows.
+      expect(sql.indexOf('pp.party_kind')).toBeLessThan(sql.indexOf('v.code_shown'));
     });
 
     it('a disclosed row without a view row, or without the grant, is withheld', async () => {

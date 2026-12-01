@@ -24,6 +24,7 @@ import {
   registerChronosDevNotificationDelivery,
   type ChronosDevEmailConfig,
 } from './chronos-dev-notification-delivery.js';
+import { cnpSafeFrameworkErrors, registerCnpMask } from './cnp-mask.js';
 import {
   registerOwningResultFinalizer,
   withOwningResultGuard,
@@ -77,6 +78,7 @@ import {
   type KernelMcpTool,
   type AnnualPopulationPort,
   type RateLimiter,
+  withCnpMaskedOutput,
 } from '../modules/shared/index.js';
 
 import type {
@@ -279,6 +281,8 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
   const app = fastifyLib({
     logger: { level: deps.logLevel ?? 'info' },
     disableRequestLogging: true,
+    // A URL the router cannot decode is answered outside the hooks: never echo it (CNP mask).
+    frameworkErrors: cnpSafeFrameworkErrors,
     routerOptions: { maxParamLength: 512 },
     // Rate limits and logs key on the client IP; behind the gateway that means
     // trusting X-Forwarded-For (X/F15). Off only for a directly exposed process.
@@ -421,8 +425,13 @@ export const registerRedesignSurface = async (
   app: FastifyInstance,
   deps: BuildRedesignAppDeps
 ): Promise<Kernel> => {
-  // Registered FIRST so its onSend hook wraps every route declared below (Fastify
-  // hooks are inherited by routes registered after the plugin, not before).
+  // The CNP mask (owner decision of 30 Nov 2026) comes before everything: its onSend must run
+  // before compression, so the compressed or cached body is the masked one (an instance hook runs
+  // before the plugin's per-route one in any case). A legacy parent that already added it at its
+  // root is found by its decorator.
+  registerCnpMask(app);
+  // Registered FIRST (after the mask) so its onSend hook wraps every route declared below
+  // (Fastify hooks are inherited by routes registered after the plugin, not before).
   await registerCompression(app);
 
   const kernel = await makeKernel({
@@ -1000,7 +1009,8 @@ export const registerRedesignSurface = async (
   if (deps.agent !== undefined) {
     const { makeAgentModule } = await import('../modules/agent/index.js');
     const agent = makeAgentModule({
-      tools: [...kernel.mcpTools, ...moduleMcpTools],
+      // In-process tool calls never pass the response hook: their output is CNP-masked here.
+      tools: [...kernel.mcpTools, ...moduleMcpTools].map(withCnpMaskedOutput),
       userDb: deps.agent.userDb,
       redis: deps.agent.redis,
       authProvider: deps.agent.authProvider,

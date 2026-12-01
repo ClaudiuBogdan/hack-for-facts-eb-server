@@ -51,6 +51,8 @@
 
 import { createHash } from 'node:crypto';
 
+import { CNP_MASK_VERSION, maskCnpJson } from '@/common/privacy/cnp.js';
+
 import {
   TranscriptErrorSchema,
   TranscriptParamsSchema,
@@ -147,9 +149,16 @@ const canonicalTranscriptPayload = (transcript: ParliamentStenogramTranscript): 
   ]);
 };
 
-/** A strong ETag over the canonical payload. Quoted per RFC 9110. */
+/**
+ * A strong ETag over the canonical payload as served: CNP-masked (owner decision of 30 Nov 2026),
+ * so the tag is no hash of a CNP the body withholds, and suffixed with the mask version, so a tag
+ * issued before the mask (or under an older rule) no longer revalidates an unmasked copy. Quoted
+ * per RFC 9110.
+ */
 export const transcriptEtag = (transcript: ParliamentStenogramTranscript): string =>
-  `"${createHash('sha256').update(canonicalTranscriptPayload(transcript)).digest('base64url')}"`;
+  `"${createHash('sha256')
+    .update(maskCnpJson(canonicalTranscriptPayload(transcript)).text)
+    .digest('base64url')}-m${CNP_MASK_VERSION}"`;
 
 /**
  * RFC 9110 `If-None-Match`: a comma-separated list of entity tags, or `*`. Weak

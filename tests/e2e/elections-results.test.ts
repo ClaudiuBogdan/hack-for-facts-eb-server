@@ -638,7 +638,7 @@ const CONTEST = `contestKey occurrenceKey eventKey office jurisdiction { ${PLACE
 const FIGURES = `place { ${PLACE} } tallies { ${TALLY} } turnout { measure ${QUALITY} } participation { ${SHARE} } race { ${RACE} }`;
 const RESULT = `occurrenceKey eventKey office contest { ${CONTEST} } ${FIGURES} coverage { measure allocationPhase placeSpecific state issues }`;
 const OCCURRENCE =
-  'occurrenceKey eventKey ballotDate round kind status offices { office contests }';
+  'occurrenceKey eventKey ballotDate round kind status offices { office contests hasNationalTotals firstCountyTotal }';
 const EVENT = `eventKey family year publication { publicationId activatedAt } occurrences { ${OCCURRENCE} }`;
 
 const ready = (skip: () => void): boolean => {

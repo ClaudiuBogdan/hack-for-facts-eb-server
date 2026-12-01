@@ -36,6 +36,15 @@ import {
   SUPPLIER_DISCLOSURE_NAME,
   SUPPLIER_NAMES_NAME,
 } from './da-v3-sql.js';
+import {
+  caRecordIdOf,
+  type CaAppearance,
+  type CaKey,
+  type CaListSort,
+  type CaLotRow,
+  type CaRecordRow,
+  type CaWinnerRow,
+} from '../../core/ca-records.js';
 import { namingFromView, type SupplierNamesViewRow } from '../../core/supplier-naming.js';
 
 import type {
@@ -48,14 +57,6 @@ import type {
   CaWinnerGate,
   CaWinnerKeys,
 } from '../../core/ca-records-ports.js';
-import type {
-  CaAppearance,
-  CaKey,
-  CaListSort,
-  CaLotRow,
-  CaRecordRow,
-  CaWinnerRow,
-} from '../../core/ca-records.js';
 
 type Db = Kysely<ProdDatabase>;
 
@@ -76,6 +77,13 @@ export const CA_VIEW_NAMES = [
   'ca_record_keys_public',
 ].map((view) => `${DA_RELEASE_SCHEMA}.${view}`);
 const PUBLIC_NAMES_NAME = `${DA_RELEASE_SCHEMA}.party_public_names`;
+const WINNERS_NAME = `${DA_RELEASE_SCHEMA}.ca_record_winners_public`;
+/**
+ * PROC-7MDE: the winners view's foreign-winner columns (country, published name). Read only once the
+ * catalog shows both and this login may select them, so the API can ship before the view gains them
+ * (a missing column would otherwise refuse every contract-award read as not deployed).
+ */
+const FOREIGN_COLUMNS = ['foreign_country', 'foreign_name'] as const;
 
 const AS_OF_SQL = sql`to_char(max(data_as_of) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const STATEMENT_TIMEOUT_MS = 10_000;
@@ -134,6 +142,8 @@ interface Access {
   readonly disclosure: boolean;
   /** The release's `ca_award_day_from` as `YYYY-MM-DD`; null when absent, not granted or null. */
   readonly floor: string | null;
+  /** The winners view's foreign-winner columns exist and are readable (PROC-7MDE). */
+  readonly foreign: boolean;
 }
 
 /** The errors a floor read may meet when the column or its grant goes between the check and the read. */
@@ -184,6 +194,7 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
     disclosure: boolean;
     release: boolean;
     floor_readable: boolean | null;
+    foreign_readable: boolean | null;
   }>`
     select ${sql.join(
       CA_VIEW_NAMES.map((name) => privilege(name)),
@@ -203,7 +214,12 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
       -- meanwhile; by number it answers null for one.
       coalesce((select has_column_privilege(a.attrelid, a.attnum, 'SELECT') from pg_attribute a
         where a.attrelid = to_regclass(${RELEASE_NAME}) and a.attname = ${FLOOR_COLUMN}
-          and a.attnum > 0 and not a.attisdropped), false) as floor_readable`.execute(db);
+          and a.attnum > 0 and not a.attisdropped), false) as floor_readable,
+      -- PROC-7MDE: both foreign-winner columns, each present and selectable (by number, as above).
+      coalesce((select count(*) = ${FOREIGN_COLUMNS.length} and bool_and(has_column_privilege(a.attrelid,
+          a.attnum, 'SELECT')) from pg_attribute a
+        where a.attrelid = to_regclass(${WINNERS_NAME}) and a.attname = any(${[...FOREIGN_COLUMNS]}::text[])
+          and a.attnum > 0 and not a.attisdropped), false) as foreign_readable`.execute(db);
   const row = result.rows[0];
   let asOf: string | null = null;
   let floor: string | null = null;
@@ -222,6 +238,7 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
     registry: row?.registry === true,
     disclosure: row?.disclosure === true,
     floor,
+    foreign: row?.foreign_readable === true,
   };
 };
 
@@ -339,9 +356,20 @@ const RECORD_COLUMNS = sql`
 
 /** A buyer's records (the plain column). */
 const buyerScope = (buyerCode: string): RawBuilder<unknown> => sql`r.buyer_code = ${buyerCode}`;
-/** A key set's records: one source's match ids, as every by-key read probes them. */
+/**
+ * A key set's records: each source's match ids, probed as every by-key read probes them, the
+ * sources OR-ed (PROC-4ZMQ). An empty key set matches nothing.
+ */
 const keySetScope = (keys: CaKeySet): RawBuilder<unknown> =>
-  sql`r.source_name = ${keys.sourceName} and r.match_id = any(${keys.matchIds}::text[])`;
+  keys.sources.length === 0
+    ? sql`false`
+    : sql`(${sql.join(
+        keys.sources.map(
+          (source) =>
+            sql`(r.source_name = ${source.sourceName} and r.match_id = any(${source.matchIds}::text[]))`
+        ),
+        sql` or `
+      )})`;
 
 interface PageQuery {
   readonly window: CaWindow;
@@ -439,15 +467,20 @@ export const awardDaySql = (key: CaKey): RawBuilder<{ award_day: string | null }
 /** The winners of one source's keys. */
 export const winnerRowsSql = (
   sourceName: string,
-  matchIds: readonly string[]
+  matchIds: readonly string[],
+  /** Read the foreign-winner columns (PROC-7MDE): only when the catalog shows them readable. */
+  foreign = false
 ): RawBuilder<{
   source_name: string;
   match_id: string;
   winner_order: number | null;
   fiscal_code_clean: string | null;
   supplier_disclosed: boolean | null;
+  foreign_country: string | null;
+  foreign_name: string | null;
 }> => sql`
-  select w.source_name, w.match_id, w.winner_order, w.fiscal_code_clean, w.supplier_disclosed
+  select w.source_name, w.match_id, w.winner_order, w.fiscal_code_clean, w.supplier_disclosed,
+    ${foreign ? sql`w.foreign_country, w.foreign_name` : sql`null::text as foreign_country, null::text as foreign_name`}
   from ${WINNERS} w
   where w.source_name = ${sourceName} and w.match_id = any(${matchIds}::text[])`;
 
@@ -479,6 +512,23 @@ export const currentKeySql = (
   where k.source_name = ${appearance.sourceName}
     and k.publication_id = ${appearance.publicationId}
     and k.contract_id = ${appearance.contractId}`;
+
+/** Today's keys of many appearances: one probe of the keys view by (source, publication, contract). */
+export const currentKeysSql = (
+  appearances: readonly CaAppearance[]
+): RawBuilder<{
+  source_name: string;
+  publication_id: string;
+  contract_id: string;
+  match_id: string;
+}> => sql`
+  select k.source_name, k.publication_id, k.contract_id, k.match_id
+  from ${KEYS} k
+  join unnest(${appearances.map((a) => a.sourceName)}::text[], ${appearances.map(
+    (a) => a.publicationId
+  )}::text[], ${appearances.map((a) => a.contractId)}::text[]) as x(source_name, publication_id, contract_id)
+    on k.source_name = x.source_name and k.publication_id = x.publication_id
+      and k.contract_id = x.contract_id`;
 
 /** Any one record of a buyer (a keys step on the plain column). */
 export const buyerAnyKeySql = (
@@ -588,14 +638,16 @@ const makeReader = (trx: Db, access: Access): CaRecordsReader => ({
     attempt(async () => {
       const rows: CaWinnerRow[] = [];
       for (const [sourceName, matchIds] of bySource(keys)) {
-        const result = await winnerRowsSql(sourceName, matchIds).execute(trx);
-        for (const row of result.rows)
+        const result = await foreignAwareWinnerRows(trx, sourceName, matchIds, access.foreign);
+        for (const row of result)
           rows.push({
             sourceName: row.source_name,
             matchId: row.match_id,
             winnerOrder: row.winner_order,
             fiscalCode: row.fiscal_code_clean,
             supplierDisclosed: row.supplier_disclosed,
+            foreignCountry: row.foreign_country,
+            foreignName: row.foreign_name,
           });
       }
       // Every code is named through supplier_names_public only (no registry fallback); without
@@ -653,6 +705,22 @@ const makeReader = (trx: Db, access: Access): CaRecordsReader => ({
       return row === undefined ? null : { sourceName: row.source_name, matchId: row.match_id };
     }),
 
+  currentKeysOf: (appearances) =>
+    attempt(async () => {
+      const found = new Map<string, CaKey>();
+      if (appearances.length === 0) return found;
+      const result = await currentKeysSql(appearances).execute(trx);
+      for (const row of result.rows)
+        found.set(
+          caRecordIdOf({
+            sourceName: row.source_name,
+            matchId: `ca:${row.publication_id}:${row.contract_id}`,
+          }),
+          { sourceName: row.source_name, matchId: row.match_id }
+        );
+      return found;
+    }),
+
   buyerProbe: (buyerCode) =>
     attempt(async (): Promise<CaBuyerProbe | null> => {
       // Keys step: any one record of the buyer (plain columns), then its person flag by key.
@@ -683,6 +751,32 @@ const makeReader = (trx: Db, access: Access): CaRecordsReader => ({
       return names;
     }),
 });
+
+/**
+ * One source's winner rows. With the foreign-winner columns (PROC-7MDE) the read runs under a
+ * savepoint: a column dropped or its grant lost between the probe and the read reads as without
+ * them (typed nulls), never a refused request (Sol round 1). The view itself gone still fails.
+ */
+const foreignAwareWinnerRows = async (
+  trx: Db,
+  sourceName: string,
+  matchIds: readonly string[],
+  foreign: boolean
+) => {
+  if (!foreign) return (await winnerRowsSql(sourceName, matchIds, false).execute(trx)).rows;
+  await sql`savepoint ca_foreign`.execute(trx);
+  try {
+    const result = await winnerRowsSql(sourceName, matchIds, true).execute(trx);
+    await sql`release savepoint ca_foreign`.execute(trx);
+    return result.rows;
+  } catch (error) {
+    const state = sqlStateOf(error);
+    if (state === null || !FLOOR_GONE.has(state)) throw error;
+    await sql`rollback to savepoint ca_foreign`.execute(trx);
+    await sql`release savepoint ca_foreign`.execute(trx);
+    return (await winnerRowsSql(sourceName, matchIds, false).execute(trx)).rows;
+  }
+};
 
 const disabled = (): ApiError =>
   serviceUnavailable('Contract awards are not enabled on this server.', 'not_enabled');
@@ -733,7 +827,9 @@ export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
         !now.release ||
         !now.views ||
         (!now.names && before.names) ||
-        (!now.disclosure && before.disclosure);
+        (!now.disclosure && before.disclosure) ||
+        // The foreign-winner columns withdrawn during the read: their names are not served (Sol).
+        (!now.foreign && before.foreign);
       if (lost) return err(REPUBLISHED('not_readable'));
       return now.asOf === before.asOf ? result : err(REPUBLISHED());
     } catch (error) {

@@ -1,0 +1,446 @@
+/**
+ * The API's CNP mask on every route (owner decision of 30 Nov 2026): the response hook, its order
+ * against the real compression plugin on both apps, the fail-closed paths and the input guard.
+ * Every code here is synthetic (made-up digits with a computed checksum).
+ */
+
+import { Readable, Writable } from 'node:stream';
+import { brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
+
+import fastifyLib, { type FastifyInstance } from 'fastify';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { buildApp } from '@/app/build-app.js';
+import { buildRedesignApp, registerCompression } from '@/app/build-redesign-app.js';
+import { cnpSafeFrameworkErrors, registerCnpMask } from '@/app/cnp-mask.js';
+import { CNP_PLACEHOLDER, inputHoldsCnp } from '@/common/privacy/cnp.js';
+
+import { makeTestConfig } from '../fixtures/builders.js';
+import { makeFakeBudgetDb, makeFakeDatasetRepo } from '../fixtures/fakes.js';
+
+/** Parses a body this test built or received (trusted test data). */
+const parse = (text: string): unknown =>
+  // eslint-disable-next-line no-restricted-syntax -- the test parses a body it just produced
+  JSON.parse(text);
+
+const A = '1800101401237';
+const B = '2901230470013'; // county 47
+const BIG = 'Lorem ipsum dolor sit amet. '.repeat(200); // past the 1 KiB compression threshold
+
+const doc = () => ({
+  text: `${BIG} Subsemnatul, CNP ${A}, martor ${B}. ${BIG}`,
+  span: { charStart: BIG.length + 18, charEnd: BIG.length + 31 },
+  number: Number(A),
+  sha: `ab${A}cdef0123456789abcdef0123456789abcdef0123456789ab`,
+});
+
+const apps: FastifyInstance[] = [];
+afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+
+interface LogLine {
+  readonly msg?: string;
+  readonly cnpMasked?: number;
+  readonly reason?: string;
+}
+
+const capturingLogger = () => {
+  const lines: string[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      lines.push(chunk.toString('utf8'));
+      callback();
+    },
+  });
+  return { lines, logger: { level: 'info', stream } };
+};
+
+const probeRoutes = (app: FastifyInstance): void => {
+  app.get('/probe/json', () => doc());
+  app.get('/probe/buffer', (_request, reply) =>
+    reply.type('text/plain; charset=utf-8').send(Buffer.from(`ăîș ${A} ţ`, 'utf8'))
+  );
+  app.get('/probe/stream', (_request, reply) =>
+    reply
+      .type('text/csv; charset=utf-8')
+      .send(Readable.from([`a,${A.slice(0, 6)}`, `${A.slice(6)},b\n`]))
+  );
+  app.get('/probe/encoded', (_request, reply) =>
+    reply
+      .header('content-encoding', 'gzip')
+      .type('application/json')
+      .send(gzipSync(JSON.stringify({ a: A })))
+  );
+  app.get('/probe/binary', (_request, reply) =>
+    reply.type('image/png').send(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+  );
+  app.get('/probe/items/:id', (request) => ({ id: (request.params as { id: string }).id }));
+  app.get('/probe/search', () => ({ ok: true }));
+  app.post('/api/v1/graphql', () => ({ data: { ok: true } }));
+  app.post('/api/v1/mcp', () => ({ jsonrpc: '2.0', id: 1, result: {} }));
+  app.post('/api/v1/webhooks/clerk', () => ({ received: true }));
+  app.post('/api/v1/webhooks/resend/:id', () => ({ received: true }));
+  app.get('/probe/utf16-bom', (_request, reply) =>
+    reply
+      .type('application/xml')
+      .send(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`<a>${A}</a>`, 'utf16le')]))
+  );
+  app.get('/probe/utf16-quoted', (_request, reply) =>
+    reply
+      .header('content-type', 'text/plain; note="x;charset=utf-8"; charset=utf-16le')
+      .send(Buffer.from(A, 'utf16le'))
+  );
+  // No NUL byte in either: each check must stand on its own.
+  app.get('/probe/charset-only', (_request, reply) =>
+    reply.type('text/plain; charset=windows-1250').send(Buffer.from(`x ${A}`, 'latin1'))
+  );
+  app.get('/probe/bom-only', (_request, reply) =>
+    reply
+      .type('application/xml')
+      .send(Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(`<a>${A}</a>`, 'latin1')]))
+  );
+  app.get('/probe/utf16', (_request, reply) =>
+    reply.type('text/plain; charset=utf-16le').send(Buffer.from(A, 'utf16le'))
+  );
+  app.post('/probe/other', () => ({ stored: true }));
+};
+
+const bare = async (opts: { maskFirst: boolean; logger?: ReturnType<typeof capturingLogger> }) => {
+  // Both apps turn Fastify's request logging off (the legacy one logs the path itself).
+  const app = fastifyLib({
+    logger: opts.logger?.logger ?? false,
+    disableRequestLogging: true,
+    frameworkErrors: cnpSafeFrameworkErrors,
+  });
+  apps.push(app);
+  if (opts.maskFirst) registerCnpMask(app);
+  await registerCompression(app);
+  if (!opts.maskFirst) registerCnpMask(app);
+  probeRoutes(app);
+  await app.ready();
+  return app;
+};
+
+describe('the response hook', () => {
+  it('masks a JSON body: same length in strings, quoted bare numbers, hashes left, still JSON', async () => {
+    const app = await bare({ maskFirst: true });
+    const res = await app.inject({ method: 'GET', url: '/probe/json' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json<ReturnType<typeof doc>>();
+    expect(body.text).toBe(
+      `${BIG} Subsemnatul, CNP ${CNP_PLACEHOLDER}, martor ${CNP_PLACEHOLDER}. ${BIG}`
+    );
+    expect(body.text.slice(body.span.charStart, body.span.charEnd)).toBe(CNP_PLACEHOLDER);
+    expect(body.number).toBe(CNP_PLACEHOLDER);
+    expect(body.sha).toBe(doc().sha);
+  });
+
+  it('masks before compression: a gzip and a br body decode to the masked text', async () => {
+    const app = await bare({ maskFirst: true });
+    for (const [encoding, decode] of [
+      ['gzip', gunzipSync],
+      ['br', brotliDecompressSync],
+    ] as const) {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/probe/json',
+        headers: { 'accept-encoding': encoding },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-encoding']).toBe(encoding);
+      const text = decode(res.rawPayload).toString('utf8');
+      expect(text).toContain(CNP_PLACEHOLDER);
+      expect(inputHoldsCnp(parse(text))).toBe(true); // only the hash-glued run
+      expect(text).not.toContain(` ${A},`);
+      expect(text).not.toContain(B);
+    }
+  });
+
+  it('still masks first when registered after compression (compression is a route-level hook)', async () => {
+    // @fastify/compress adds its onSend to each route (onRoute); Fastify runs instance hooks
+    // before route hooks, so the mask cannot be ordered after it by accident.
+    const app = await bare({ maskFirst: false });
+    const res = await app.inject({
+      method: 'GET',
+      url: '/probe/json',
+      headers: { 'accept-encoding': 'gzip' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-encoding']).toBe('gzip');
+    const body = parse(gunzipSync(res.rawPayload).toString('utf8')) as ReturnType<typeof doc>;
+    expect(body.number).toBe(CNP_PLACEHOLDER);
+  });
+
+  it('masks a Buffer (multibyte around the run) and a stream split mid-run', async () => {
+    const app = await bare({ maskFirst: true });
+    const buffer = await app.inject({ method: 'GET', url: '/probe/buffer' });
+    expect(buffer.body).toBe(`ăîș ${CNP_PLACEHOLDER} ţ`);
+    const stream = await app.inject({ method: 'GET', url: '/probe/stream' });
+    expect(stream.statusCode).toBe(200);
+    expect(stream.body).toBe(`a,${CNP_PLACEHOLDER},b\n`);
+  });
+
+  it('fails closed on a body it cannot read: an encoded one, a binary type', async () => {
+    const app = await bare({ maskFirst: true });
+    for (const url of ['/probe/encoded', '/probe/binary']) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(500);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.headers['content-encoding']).toBeUndefined();
+      expect(res.json<{ error: string }>().error).toBe('INTERNAL_SERVER_ERROR');
+    }
+  });
+
+  it('logs a per-route count only, never a value', async () => {
+    const log = capturingLogger();
+    const app = await bare({ maskFirst: true, logger: log });
+    await app.inject({ method: 'GET', url: '/probe/json' });
+    await app.inject({ method: 'GET', url: `/probe/items/${A}` });
+    const lines = log.lines.map((line) => parse(line) as LogLine);
+    expect(lines.filter((l) => l.msg === 'cnp mask: runs masked').map((l) => l.cnpMasked)).toEqual([
+      3,
+    ]);
+    expect(log.lines.some((line) => line.includes(A) || line.includes(B))).toBe(false);
+  });
+});
+
+describe('the input guard', () => {
+  it('refuses a CNP in a path parameter or a query value (REST envelope, no-store)', async () => {
+    const app = await bare({ maskFirst: true });
+    for (const url of [`/probe/items/${A}`, `/probe/search?q=x%20${A}`, `/probe/search?cui=${B}`]) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(400);
+      expect(res.headers['cache-control']).toBe('no-store');
+      const body = res.json<{ error: string; message: string }>();
+      expect(body.error).toBe('INVALID_INPUT');
+      expect(body.message).not.toMatch(/[0-9]/u);
+    }
+    expect(
+      (await app.inject({ method: 'GET', url: '/probe/search?cui=14841555' })).statusCode
+    ).toBe(200);
+  });
+
+  it('refuses a CNP in GraphQL variables or query text, numbers too (GraphQL error shape)', async () => {
+    const app = await bare({ maskFirst: true });
+    for (const payload of [
+      { query: 'query($c: String!){ company(cui: $c) { name } }', variables: { c: A } },
+      { query: 'query($c: Float){ x(n: $c) }', variables: { c: Number(B) } },
+      { query: `{ company(cui: "${A}") { name } }` },
+    ]) {
+      const res = await app.inject({ method: 'POST', url: '/api/v1/graphql', payload });
+      expect(res.statusCode).toBe(400);
+      expect(
+        res.json<{ errors: { extensions: { code: string } }[] }>().errors[0]?.extensions.code
+      ).toBe('BAD_USER_INPUT');
+    }
+    const get = await app.inject({
+      method: 'GET',
+      url: `/api/v1/graphql?query=${encodeURIComponent(`{ company(cui: "${A}") { name } }`)}`,
+    });
+    expect(get.statusCode).toBe(400);
+  });
+
+  it('refuses a numeric cui.eq in an MCP tool call (JSON-RPC error with the id)', async () => {
+    const app = await bare({ maskFirst: true });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/mcp',
+      payload: {
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'tools/call',
+        params: { name: 'search_companies', arguments: { filter: { cui: { eq: Number(A) } } } },
+      },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({
+      jsonrpc: '2.0',
+      id: 7,
+      error: { code: -32602, message: expect.not.stringMatching(/[0-9]/u) as unknown },
+    });
+  });
+
+  it('leaves webhooks and other request bodies alone', async () => {
+    const app = await bare({ maskFirst: true });
+    expect(
+      (await app.inject({ method: 'POST', url: '/api/v1/webhooks/clerk', payload: { phone: A } }))
+        .statusCode
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: 'POST', url: '/probe/other', payload: { note: A } })).statusCode
+    ).toBe(200);
+  });
+});
+
+describe('round 1 fixes', () => {
+  it('fails closed on a text body in a charset it cannot read (UTF-16)', async () => {
+    const app = await bare({ maskFirst: true });
+    const res = await app.inject({ method: 'GET', url: '/probe/utf16' });
+    expect(res.statusCode).toBe(500);
+    expect(res.rawPayload.includes(Buffer.from(A, 'utf16le'))).toBe(false);
+  });
+
+  it('fails closed on UTF-16 behind a BOM or a quoted parameter (self-read, after round 2)', async () => {
+    const app = await bare({ maskFirst: true });
+    for (const url of ['/probe/utf16-bom', '/probe/utf16-quoted']) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(500);
+      expect(res.rawPayload.includes(Buffer.from(A, 'utf16le'))).toBe(false);
+    }
+  });
+
+  it('fails closed on a declared non-UTF-8 charset alone, and on a BOM alone (no NUL bytes)', async () => {
+    const app = await bare({ maskFirst: true });
+    for (const url of ['/probe/charset-only', '/probe/bom-only']) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(500);
+      expect(res.body).not.toContain(A);
+    }
+  });
+
+  it('a webhook URL is not refused either', async () => {
+    const app = await bare({ maskFirst: true });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/webhooks/resend/${A}`,
+      payload: {},
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('an encoded path matching the MCP route still has its body checked', async () => {
+    const app = await bare({ maskFirst: true });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/%6dcp',
+      payload: { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { arguments: { q: A } } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json<{ id: number }>().id).toBe(9);
+  });
+
+  it('refuses a GraphQL literal written through a unicode escape or an exponent', async () => {
+    const app = await bare({ maskFirst: true });
+    for (const query of [
+      `{ company(cui: "\\u0031${A.slice(1)}") { name } }`,
+      `{ x(n: 1.${A.slice(1)}e12) }`,
+    ]) {
+      const res = await app.inject({ method: 'POST', url: '/api/v1/graphql', payload: { query } });
+      expect(res.statusCode).toBe(400);
+    }
+  });
+
+  it('a malformed URL is answered without echoing a code', async () => {
+    const app = await bare({ maskFirst: true });
+    const res = await app.inject({
+      method: 'GET',
+      url: `/probe/items/${A}%ZZ`,
+      headers: { 'request-id': A },
+    });
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect(res.body).not.toContain(A);
+    expect(res.json()).not.toHaveProperty('meta');
+  });
+});
+
+describe('both apps', () => {
+  const kernelConfig = {
+    prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
+    meiliHost: '',
+    meiliApiKey: '',
+    opensearchUrl: '',
+  };
+
+  it('redesign app: the mask runs before its compression (gzip and br decode masked)', async () => {
+    const built = await buildRedesignApp({
+      logLevel: 'silent',
+      modules: ['reference'],
+      procurementWarmCache: false,
+      kernelConfig,
+    });
+    apps.push(built.app);
+    // Added after the real surface: the same scope, so the real hook order applies.
+    built.app.get('/probe/json', () => doc());
+    await built.app.ready();
+    for (const [encoding, decode] of [
+      ['gzip', gunzipSync],
+      ['br', brotliDecompressSync],
+    ] as const) {
+      const res = await built.app.inject({
+        method: 'GET',
+        url: '/probe/json',
+        headers: { 'accept-encoding': encoding },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-encoding']).toBe(encoding);
+      const body = parse(decode(res.rawPayload).toString('utf8')) as ReturnType<typeof doc>;
+      expect(body.number).toBe(CNP_PLACEHOLDER);
+      expect(body.text).not.toContain(A);
+    }
+    const mcp = await built.app.inject({
+      method: 'POST',
+      url: '/api/v1/mcp',
+      payload: {
+        jsonrpc: '2.0',
+        id: 'x',
+        method: 'tools/call',
+        params: { arguments: { cui: { eq: Number(A) } } },
+      },
+    });
+    expect(mcp.statusCode).toBe(400);
+    const bad = await built.app.inject({
+      method: 'GET',
+      url: `/api/v1/legal/documents/${A}%ZZ/render`,
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.body).not.toContain(A);
+  });
+
+  it('legacy app: one mask at the root covers the mounted surface (registered once) and compresses masked', async () => {
+    const app = await buildApp({
+      fastifyOptions: { logger: false },
+      deps: {
+        budgetDb: makeFakeBudgetDb(),
+        datasetRepo: makeFakeDatasetRepo(),
+        config: makeTestConfig(),
+        redesignKernelConfig: kernelConfig,
+      },
+    });
+    apps.push(app);
+    expect(app.hasDecorator('cnpMaskRegistered')).toBe(true);
+    // The legacy topology: the mask at the root, compression in the mounted child scope (as
+    // registerRedesignSurface registers it). Parent hooks run before the child's.
+    await app.register(async (child) => {
+      registerCnpMask(child); // finds the decorator: no second hook
+      await registerCompression(child);
+      child.get('/probe/json', () => doc());
+    });
+    await app.ready();
+    const res = await app.inject({
+      method: 'GET',
+      url: '/probe/json',
+      headers: { 'accept-encoding': 'gzip' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-encoding']).toBe('gzip');
+    const body = parse(gunzipSync(res.rawPayload).toString('utf8')) as ReturnType<typeof doc>;
+    expect(body.number).toBe(CNP_PLACEHOLDER);
+    expect(body.text.slice(body.span.charStart, body.span.charEnd)).toBe(CNP_PLACEHOLDER);
+    const mcp = await app.inject({
+      method: 'POST',
+      url: '/api/v1/mcp',
+      payload: {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { arguments: { q: `x ${A}` } },
+      },
+    });
+    expect(mcp.statusCode).toBe(400);
+    expect(mcp.json<{ id: number }>().id).toBe(3);
+    const bad = await app.inject({ method: 'GET', url: `/probe/json/${A}%ZZ` });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.body).not.toContain(A);
+  });
+});

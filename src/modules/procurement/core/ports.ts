@@ -205,6 +205,11 @@ export interface ActiveGeneration extends PublishedGeneration {
    * gate decides which supplier codes its breakdowns may show. Absent: none can be shown.
    */
   readonly namesBuildId?: string;
+  /**
+   * The money-build contract grain only: the first award day its figures count (the release's
+   * published floor, as in the build id). Envelopes carry it as `caAwardDayFrom`.
+   */
+  readonly caAwardDayFrom?: string;
 }
 
 /** One stats read — everything the stats block AND its envelope need. */
@@ -359,6 +364,12 @@ export interface AnalysisRecordRow {
    * shown in the title's place while free text is withheld (`title` is null).
    */
   readonly cpvLabel?: string | null;
+  /**
+   * Contract grain from the money build only (PROC-KB0Z): false when the published contract-award
+   * views no longer hold this build record (its title, buyer and supplier are then null; its date,
+   * value, status, kind and CPV are the build's). Absent on other grains.
+   */
+  readonly detailsAvailable?: boolean;
 }
 
 /** A record page and the exact size of its population (the stats `recordCount`). */

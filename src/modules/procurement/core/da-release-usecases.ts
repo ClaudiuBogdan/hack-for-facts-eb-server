@@ -141,6 +141,9 @@ export type DaPurchaseFilterInput = Static<typeof DaPurchaseFilterSchema>;
 const PURCHASE_ID = /^[0-9a-f]{64}$/u;
 
 const isCalendarDay = (day: string): boolean => {
+  // PostgreSQL has no year 0 (a JavaScript Date does): refused here, so no path binds it and
+  // errors where another answers nothing (PROC-NPT7 review).
+  if (day.startsWith('0000')) return false;
   const parsed = new Date(`${day}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day;
 };

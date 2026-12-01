@@ -815,6 +815,12 @@ export const procurementTypeDefs = /* GraphQL */ `
     canonicalScope: String!
     "DA blocks, and contract blocks read from the money build (dateBasis award_day): the D6 state served under (off, unavailable, or the supplier_privacy publication); key their caches by (buildId, disclosureKey). Never cache such an answer whose key is unavailable. Keys never cover supplier names (a name can be withdrawn without any key moving): do not keep a name beyond its response. Null on other grains."
     disclosureKey: String
+    """
+    Contract blocks read from the money build (dateBasis award_day): the first award day their
+    figures count (YYYY-MM-DD), the release's published floor. Earlier awards are not published
+    yet; read this rather than the build id. Null on other grains.
+    """
+    caAwardDayFrom: Date
   }
 
   "Per-measure money verdict: one stats block can carry different answerabilities per money basis (e.g. awarded disclosed + estimated abstained)."
@@ -999,6 +1005,13 @@ export const procurementTypeDefs = /* GraphQL */ `
     (null) and this names the purchase.
     """
     cpvLabel: String
+    """
+    Contract grain from the money build only: false when the published contract-award records no
+    longer hold this build record (title, authority and supplier are then null; date, valueRon,
+    status, kind and CPV are the build's, so the page still sums to its figures). Null on other
+    grains.
+    """
+    detailsAvailable: Boolean
   }
 
   type ProcurementRecordsMeta {
@@ -1009,6 +1022,8 @@ export const procurementTypeDefs = /* GraphQL */ `
     caveats: [String!]!
     "DA pages: the D6 state served under; key DA caches by (buildId, disclosureKey). Never cache a DA page whose key is unavailable. Null on other grains."
     disclosureKey: String
+    "Contract pages from the money build: the first award day the records count (as ProcurementAnswerMeta.caAwardDayFrom). Null on other grains."
+    caAwardDayFrom: Date
   }
 
   """

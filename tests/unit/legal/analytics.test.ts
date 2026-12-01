@@ -11,6 +11,7 @@ import { graphql } from 'graphql';
 import { err, ok, type Result } from 'neverthrow';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
 import {
   encodeActsCursor,
   parseLegalAnalyticsRequest,
@@ -479,7 +480,9 @@ describe('legal analytics surfaces', () => {
     expect(first.statusCode).toBe(200);
     expect(first.headers['cache-control']).toMatch(/^public, max-age=\d+/u);
     const etag = String(first.headers.etag);
-    expect(etag).toMatch(/^W\/"legal-analytics-7-[0-9a-f]{20}"$/u);
+    // The layer, the arguments and the CNP mask's version (the body is masked after the handler).
+    expect(etag).toMatch(/^W\/"legal-analytics-7-[0-9a-f]{20}-m[^"]+"$/u);
+    expect(etag.endsWith(`-m${CNP_MASK_VERSION}"`)).toBe(true);
     expect(first.json()).toMatchObject({
       ok: true,
       data: { total: 3, uncertain: 0, unplaced: 1 },
@@ -492,6 +495,12 @@ describe('legal analytics surfaces', () => {
     });
     expect(again.statusCode).toBe(304);
     expect(f.calls.read).toBe(reads);
+    // A pre-mask tag (no mask suffix) is not this representation: 200, never 304.
+    const premask = await app.inject({
+      url: '/api/v1/legal/analytics/summary?population=stock',
+      headers: { 'if-none-match': etag.replace(`-m${CNP_MASK_VERSION}"`, '"') },
+    });
+    expect(premask.statusCode).toBe(200);
     const bad = await app.inject({ url: '/api/v1/legal/analytics/summary?lens=type' });
     expect(bad.statusCode).toBe(400);
     expect(bad.headers['cache-control']).toBe('no-store');
