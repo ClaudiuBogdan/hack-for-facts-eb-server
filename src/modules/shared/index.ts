@@ -149,6 +149,7 @@ export interface Kernel {
   ): McpHttpDispatcher;
   readonly mcpTools: readonly KernelMcpTool[];
   health(): Promise<HealthReport>;
+  servingDatabaseHealth(): Promise<ServiceStatus>;
   close(): Promise<void>;
 }
 
@@ -267,37 +268,40 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
   });
   const mcpResources = makeKernelMcpResources();
 
+  const withTimeout = async (
+    fn: () => Promise<{ ok: boolean; error?: string }>
+  ): Promise<ServiceStatus> => {
+    const start = Date.now();
+    const r = await Promise.race([
+      fn(),
+      new Promise<{ ok: boolean; error?: string }>((resolve) =>
+        setTimeout(() => {
+          resolve({ ok: false, error: 'health probe timeout' });
+        }, 4000)
+      ),
+    ]);
+    const latencyMs = Date.now() - start;
+    return r.ok
+      ? { status: 'ok', latencyMs }
+      : { status: 'error', latencyMs, error: r.error ?? '' };
+  };
+
+  const servingDatabaseHealth = () =>
+    withTimeout(async () => {
+      try {
+        await pool.query('select 1');
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : 'db error' };
+      }
+    });
+
   const health = async (): Promise<HealthReport> => {
-    // Bound the whole probe so a hung dependency can't stall the liveness check.
-    const withTimeout = async (
-      fn: () => Promise<{ ok: boolean; error?: string }>
-    ): Promise<ServiceStatus> => {
-      const start = Date.now();
-      const r = await Promise.race([
-        fn(),
-        new Promise<{ ok: boolean; error?: string }>((resolve) =>
-          setTimeout(() => {
-            resolve({ ok: false, error: 'health probe timeout' });
-          }, 4000)
-        ),
-      ]);
-      const latencyMs = Date.now() - start;
-      return r.ok
-        ? { status: 'ok', latencyMs }
-        : { status: 'error', latencyMs, error: r.error ?? '' };
-    };
     const disabled: ServiceStatus = { status: 'disabled' };
     const configured = (v: string | undefined): boolean => v !== undefined && v !== '';
 
     const [postgres, meilisearch, opensearch, synthetic] = await Promise.all([
-      withTimeout(async () => {
-        try {
-          await pool.query('select 1');
-          return { ok: true };
-        } catch (e) {
-          return { ok: false, error: e instanceof Error ? e.message : 'db error' };
-        }
-      }),
+      servingDatabaseHealth(),
       configured(config.meiliHost)
         ? withTimeout(async () => {
             const r = await meiliClient.healthCheck();
@@ -318,7 +322,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
         : Promise.resolve(disabled),
     ]);
 
-    // Liveness: only postgres is critical (§14.11). Any CONFIGURED aux service
+    // Any configured auxiliary service
     // erroring → degraded; disabled aux services do not degrade.
     const auxDown = [meilisearch, opensearch, synthetic].some((s) => s.status === 'error');
     const overall: HealthReport['overall'] =
@@ -395,6 +399,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     },
     mcpTools,
     health,
+    servingDatabaseHealth,
     async close(): Promise<void> {
       await procurement.close();
       await db.destroy();
