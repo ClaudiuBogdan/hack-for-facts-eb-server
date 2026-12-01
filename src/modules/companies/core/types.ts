@@ -821,10 +821,11 @@ export interface CompanyCoverage {
 }
 
 /**
- * The /companies hub landing aggregate: three heavy `countBy` legs composed into
- * one answer. ~30s to compute end-to-end (status ≈4.5s, county ≈1.9s, caenDivision
- * ≈23.6s — measured on prod 2026-07-09), so it is ONLY ever served from the
- * module's stale-while-revalidate cache, never computed on a request path.
+ * The /companies hub landing aggregate: three heavy legs composed into one
+ * answer (the status mix, the active count and the county mix; several
+ * seconds of full-population scans), so it is served from the module's
+ * stale-while-revalidate cache: only a cold read of a registry scope waits for
+ * the legs, once for every concurrent caller.
  *
  * `computedAt` is stamped by the shell (no clock in core).
  */
@@ -843,11 +844,14 @@ export interface CompanyHubStats {
   /** Top 10 county consensus buckets among ACTIVE companies; basis buckets excluded (see coverage). */
   readonly topCounties: readonly CompanyGroupCount[];
   /**
-   * (revision, CAEN division) buckets among ACTIVE companies, count-desc, from
-   * observations on the identifier carrying the active observation. Distinct
-   * CUIs per bucket; buckets overlap and do not sum to a population.
+   * (revision, CAEN division) buckets among ACTIVE companies. NULL: not
+   * computed, never "no division". The division grouping is served only for
+   * companies named by cui (at most `CAEN_DIVISION_MAX_COMPANIES`), so the
+   * hub has no CAEN leg (27 November 2026). It returns as a list only when
+   * the data side stores divisions per edition AND this module reads them:
+   * distinct CUIs per bucket; buckets overlap and do not sum to a population.
    */
-  readonly caenDivisions: readonly CompanyGroupCount[];
+  readonly caenDivisions: readonly CompanyGroupCount[] | null;
   /** Territory coverage of the ACTIVE population (from the county leg). */
   readonly coverage: CompanyCoverage;
   /** The scope the legs were computed under; the cache serves it only while it is current. */

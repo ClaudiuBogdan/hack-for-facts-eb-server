@@ -21,6 +21,7 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { ACTIVITY_AGGREGATE_GROUP_BOUND } from '@/modules/companies/core/activity-selection.js';
+import { CAEN_DIVISION_MAX_COMPANIES, hasCaenCriterion } from '@/modules/companies/core/filters.js';
 import { REGISTRY_CAPABILITY_LOST_MESSAGE } from '@/modules/companies/core/registry.js';
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 import {
@@ -122,46 +123,124 @@ describe('directory CAEN predicates and the caenDivision facet', () => {
     expect(compiled).not.toContain(CLASS_PREDICATE);
   });
 
+  it.each([
+    [{}],
+    [{ caenCode: {} }],
+    [{ caenCode: { eq: '6201' } }],
+    [{ caenCode: { eq: 6201 } }],
+    [{ caenCode: { eq: ['6201'] } }],
+    [{ caenCode: { eq: null } }],
+    [{ caenCode: { in: [] } }],
+    [{ caenCode: { in: ['6201', '4711'] } }],
+    [{ caenCode: { prefix: '62' } }],
+    [{ caenCode: { prefix: 62 } }],
+    [{ onrcCaen: {} }],
+    [{ onrcCaen: { eq: 'rev2:6201' } }],
+    [{ onrcCaen: { in: [] } }],
+    [{ onrcCaen: { in: ['rev2:6201'] } }],
+    [{ exclude: {} }],
+    [{ exclude: { caenCode: {} } }],
+    [{ exclude: { caenCode: { eq: '4711' } } }],
+    [{ exclude: { caenCode: { in: [] } } }],
+    [{ exclude: { caenCode: { prefix: '47' } } }],
+    [{ exclude: { onrcCaen: { eq: 'rev3:4711' } } }],
+    [{ exclude: { onrcCaen: { in: [] } } }],
+    [{ status: { eq: '1048' }, county: { eq: 'CJ' }, exclude: { status: { eq: '1084' } } }],
+  ])(
+    'hasCaenCriterion says exactly whether the compiled filter reads the CAEN view: %j',
+    (filter) => {
+      // The caenDivision rule refuses on `hasCaenCriterion`; the cost it avoids is in the SQL.
+      const { db } = scriptedDb();
+      const conds = registryConditions(filter as never, '7')._unsafeUnwrap();
+      const compiled = sql`select ${sql.join([sql`true`, ...conds.conds], sql` and `)}`.compile(
+        db
+      ).sql;
+      expect(hasCaenCriterion(filter as never)).toBe(
+        compiled.includes('companies_v2.onrc_published_caen_observations')
+      );
+    }
+  );
+
   it('counts only CLASS observations in the caenDivision facet', async () => {
     const { db, statements } = scriptedDb();
     const repo = makeCompaniesRepo(db);
-    await repo.countBy('caenDivision', { status: { eq: '1048' } }, PUBLISHED_SCOPE);
+    await repo.countBy('caenDivision', { cui: { eq: CUI } }, PUBLISHED_SCOPE);
     const facet = statements.find((s) => s.sql.includes('left(c.caen_code, 2)'));
-    expect(facet?.sql).toContain(`where c.caen_code is not null and c.${CLASS_PREDICATE}`);
+    expect(facet?.sql).toContain(
+      `and c.cui = fil.cui and c.caen_code is not null and c.${CLASS_PREDICATE} group by 1, 2`
+    );
   });
 });
 
-describe('the caenDivision facet reads a one-company scope per CUI and keeps the set join otherwise', () => {
-  const facetOf = async (
-    filter: Parameters<ReturnType<typeof makeCompaniesRepo>['countBy']>[1]
+describe('the caenDivision facet reads the named companies per CUI, in one statement, up to a bound', () => {
+  type Filter = Parameters<ReturnType<typeof makeCompaniesRepo>['countBy']>[1];
+  const BOUND = CAEN_DIVISION_MAX_COMPANIES;
+  /** The statement's one row when the scope holds no classified activity. */
+  const noGroup = (population: number) => ({
+    key: null,
+    revision: null,
+    cnt: null,
+    population: String(population),
+  });
+
+  /** One facet read against a scripted database that answers the facet with `rows`. */
+  const read = async (
+    filter: Filter,
+    rows: readonly unknown[] = [noGroup(0)],
+    options: Parameters<typeof makeCompaniesRepo>[1] = {}
   ) => {
-    const { db, statements } = scriptedDb();
-    await makeCompaniesRepo(db).countBy('caenDivision', filter, PUBLISHED_SCOPE);
-    // The budget statement, the facet and the population, in that order.
-    expect(statements.map((s) => s.sql.split(' ').slice(0, 3).join(' '))).toEqual([
-      'set local statement_timeout',
-      'with filtered as',
-      'select count(*)::text as',
-    ]);
-    expect(statements[0]?.sql).toBe('set local statement_timeout = 45000');
-    return { facet: statements[1]?.sql ?? '', parameters: statements[1]?.parameters ?? [] };
+    const { db, statements } = scriptedDb((s) =>
+      s.sql.startsWith('with filtered as') ? rows : []
+    );
+    const result = await makeCompaniesRepo(db, options).countBy(
+      'caenDivision',
+      filter,
+      PUBLISHED_SCOPE
+    );
+    return { result, statements };
   };
+
+  const facetOf = async (filter: Filter) => {
+    const { statements } = await read(filter);
+    // ONE statement: no budget statement, no transaction, no separate population count.
+    expect(statements.map((s) => s.sql.split(' ').slice(0, 3).join(' '))).toEqual([
+      'with filtered as',
+    ]);
+    return { facet: statements[0]?.sql ?? '', parameters: statements[0]?.parameters ?? [] };
+  };
+
+  it('the bound is 10,000 companies', () => {
+    expect(BOUND).toBe(10_000);
+  });
 
   it.each([
     ['a positive CUI', { cui: { eq: CUI } }],
     ['a one-value CUI list', { cui: { in: [CUI] } }],
     ['an empty CUI list (no company)', { cui: { in: [] } }],
-    [
-      'a positive CUI and a same-identifier CAEN key',
-      { cui: { eq: CUI }, onrcCaen: { eq: 'rev2:8552' } },
-    ],
     ['a one-value CUI list and a status', { cui: { in: [CUI] }, status: { eq: '1048' } }],
     [
       'a positive CUI with a longer CUI list and an exclusion (all ANDed)',
       { cui: { eq: CUI, in: [CUI, '6488696', '1234567'] }, exclude: { cui: { eq: '6488696' } } },
     ],
+    // The lists the deleted set join used to read.
+    ['a multi-value CUI list', { cui: { in: [CUI, '9921004'] } }],
+    [
+      'a multi-value CUI list and a status',
+      { cui: { in: [CUI, '9921004'] }, status: { eq: '1048' } },
+    ],
+    [
+      'a CUI list, a county and a status',
+      { cui: { in: [CUI, '9921004'] }, county: { eq: 'CJ' }, status: { eq: '1048' } },
+    ],
+    [
+      'a CUI list and an excluded status',
+      { cui: { in: [CUI, '9921004'] }, exclude: { status: { eq: '1048' } } },
+    ],
+    ['a CUI list and a legal form', { cui: { in: [CUI, '9921004'] }, legalForm: { eq: 'SRL' } }],
+    ['a CUI list and an empty CAEN field (no predicate)', { cui: { in: [CUI] }, caenCode: {} }],
   ] as const)('%s: a grouped LATERAL bound to each filtered CUI', async (_name, filter) => {
     const { facet } = await facetOf(filter);
+    expect(facet.match(/lateral/gu)).toHaveLength(1);
     const lateral = facet.slice(facet.indexOf('cross join lateral ('), facet.indexOf(') cd '));
     expect(lateral).not.toBe('');
     // Both public views, both bound to the outer CUI and the pinned edition, inside the lateral.
@@ -172,37 +251,165 @@ describe('the caenDivision facet reads a one-company scope per CUI and keeps the
     expect(lateral).toContain(
       `and c.cui = fil.cui and c.caen_code is not null and c.${CLASS_PREDICATE} group by 1, 2`
     );
-    expect(facet.slice(facet.indexOf('select cd.key'), facet.indexOf('cross join lateral'))).toBe(
-      'select cd.key, cd.revision, count(distinct fil.cui)::text as cnt, (select n from population) as population from filtered fil '
+    // The scope is cut at bound + 1 and counted in the same statement.
+    expect(facet.slice(facet.indexOf(' limit '), facet.indexOf('cross join lateral'))).toBe(
+      ` limit ${String(BOUND + 1)} ), population as materialized (select count(*) as n from filtered), buckets as ( select cd.key, cd.revision, count(distinct fil.cui) as cnt from filtered fil `
     );
+    // The per-CUI reads run only for a population within the bound; the
+    // population row is returned with or without a bucket.
     expect(facet.slice(facet.indexOf(') cd ') + 4)).toBe(
-      ' group by 1, 2 order by count(distinct fil.cui) desc, 1 limit 500'
+      ` where (select n from population) <= ${String(BOUND)} group by 1, 2 order by count(distinct fil.cui) desc, 1 limit 500 ) select b.key, b.revision, b.cnt::text as cnt, p.n::text as population from population p left join buckets b on true order by b.cnt desc nulls last, b.key`
     );
   });
 
+  it('no scope is read by a set join over the whole CAEN view any more', async () => {
+    const { facet } = await facetOf({ cui: { in: [CUI, '9921004'] }, status: { eq: '1048' } });
+    // The only read of the CAEN view is the one bound to the outer CUI.
+    expect(facet.match(/companies_v2\.onrc_published_caen_observations c /gu)).toHaveLength(1);
+    expect(facet).not.toContain('join companies_v2.onrc_published_identifier_profiles i on');
+  });
+
   it.each([
-    ['a multi-value CUI list', { cui: { in: [CUI, '6488696'] } }],
-    [
-      'a multi-value CUI list and a status',
-      { cui: { in: [CUI, '6488696'] }, status: { eq: '1048' } },
-    ],
-    ['a status', { status: { eq: '1048' } }],
-    ['a same-identifier CAEN key', { onrcCaen: { eq: 'rev2:8552' } }],
-    ['a broad CAEN code', { caenCode: { in: ['6201'] } }],
+    ['no filter', {}],
+    ['an empty cui object', { cui: {} }],
+    ['an absent cui', { cui: undefined }],
+    ['a null cui', { cui: null }],
+    ['a cui eq that is not a string or a number', { cui: { eq: [CUI] } }],
+    ['a cui in that is not a list', { cui: { in: 'x' } }],
+    ['a status alone', { status: { eq: '1048' } }],
+    ['a county alone', { county: { eq: 'CJ' } }],
+    ['a county and a status', { county: { eq: 'CJ' }, status: { eq: '1048' } }],
     ['an excluded CUI only', { exclude: { cui: { eq: CUI } } }],
+    // Compiles to a condition that restricts nothing: still no company is named.
+    ['an excluded empty CUI list', { exclude: { cui: { in: [] } } }],
     [
       'an excluded one-value list and a status',
       { exclude: { cui: { in: [CUI] } }, status: { eq: '1048' } },
     ],
-    ['an empty cui object', { cui: {} }],
-    ['an absent cui', { cui: undefined }],
-    ['no filter', {}],
-  ] as const)('%s: the set join, unchanged', async (_name, filter) => {
-    const { facet } = await facetOf(filter);
-    expect(facet).not.toContain('lateral');
-    expect(facet).toMatch(
-      /\) select coalesce\(c\.caen_revision, 'unknown'\) \|\| ':' \|\| left\(c\.caen_code, 2\) as key, c\.caen_revision as revision, count\(distinct fil\.cui\)::text as cnt, \(select n from population\) as population from filtered fil join companies_v2\.onrc_published_identifier_profiles i on i\.edition_id = \$\d+::bigint and i\.cui = fil\.cui and .* join companies_v2\.onrc_published_caen_observations c on c\.edition_id = i\.edition_id and c\.identifier_key = i\.identifier_key and c\.cui = i\.cui where c\.caen_code is not null and c\.caen_class_state = 'class' group by 1, 2 order by count\(distinct fil\.cui\) desc, 1 limit 500$/u
+    ['a county with a CAEN code', { county: { eq: 'CJ' }, caenCode: { eq: '6201' } }],
+  ] as const)('%s: no company is named, refused before any statement', async (_name, filter) => {
+    // Some of these shapes are outside the filter type: a direct caller can still pass them.
+    const { result, statements } = await read(filter as Filter);
+    const error = result._unsafeUnwrapErr();
+    expect(error.type).toBe('InvalidInput');
+    expect(error.message).toContain('needs a cui eq or a cui in list of at most 10000 CUIs');
+    expect(error).toMatchObject({ field: 'filter' });
+    expect(statements).toEqual([]);
+  });
+
+  it.each([
+    ['a broad CAEN code', { cui: { in: [CUI, '9921004'] }, caenCode: { in: ['6201'] } }],
+    ['a CAEN prefix', { cui: { eq: CUI }, caenCode: { prefix: '62' } }],
+    ['a same-identifier CAEN key', { cui: { eq: CUI }, onrcCaen: { eq: 'rev2:8552' } }],
+    ['an excluded CAEN code', { cui: { eq: CUI }, exclude: { caenCode: { eq: '4711' } } }],
+    ['an excluded CAEN key', { cui: { eq: CUI }, exclude: { onrcCaen: { eq: 'rev3:4711' } } }],
+    [
+      'a CAEN code beside a county and a status',
+      {
+        cui: { in: [CUI] },
+        county: { eq: 'CJ' },
+        status: { eq: '1048' },
+        caenCode: { eq: '6201' },
+      },
+    ],
+  ] as const)(
+    'named companies with %s: the CAEN-code predicate is refused before any statement',
+    async (_name, filter) => {
+      const { result, statements } = await read(filter);
+      const error = result._unsafeUnwrapErr();
+      expect(error.type).toBe('InvalidInput');
+      expect(error.message).toContain('does not accept a CAEN-code predicate');
+      expect(error).toMatchObject({ field: 'filter' });
+      expect(statements).toEqual([]);
+    }
+  );
+
+  it('a cui list is served up to the bound in length and refused above it before any statement', async () => {
+    const options = { caenDivisionMaxCompanies: 3 };
+    const three = [CUI, '9921004', '1234567'];
+    const served = await read({ cui: { in: three } }, [noGroup(3)], options);
+    expect(served.result._unsafeUnwrap().denominator).toBe(3);
+    expect(served.statements).toHaveLength(1);
+
+    const longer = await read({ cui: { in: [...three, '9900099'] } }, [noGroup(4)], options);
+    const error = longer.result._unsafeUnwrapErr();
+    expect(error.type).toBe('InvalidInput');
+    expect(error.message).toContain('at most 3 companies');
+    expect(error).toMatchObject({ field: 'filter' });
+    expect(longer.statements).toEqual([]);
+
+    // A positive CUI beside it does not lift the bound: every entry is a bound parameter.
+    const withEq = await read(
+      { cui: { eq: CUI, in: [...three, '9900099'] } },
+      [noGroup(1)],
+      options
     );
+    expect(withEq.result.isErr() && withEq.result.error.message).toContain('at most 3 companies');
+    expect(withEq.statements).toEqual([]);
+    const within = await read({ cui: { eq: CUI, in: three } }, [noGroup(1)], options);
+    expect(within.result._unsafeUnwrap().denominator).toBe(1);
+  });
+
+  it('a scope without classified activity keeps its population as the denominator', async () => {
+    const { result } = await read({ cui: { in: [CUI, '9921004'] } }, [noGroup(2)]);
+    expect(result._unsafeUnwrap()).toMatchObject({ groups: [], denominator: 2 });
+  });
+
+  it('the buckets and the population come from the same rows', async () => {
+    const { result, statements } = await read({ cui: { in: [CUI, '9921004'] } }, [
+      { key: 'rev2:62', revision: 'rev2', cnt: '2', population: '2' },
+      { key: 'unknown:47', revision: null, cnt: '1', population: '2' },
+    ]);
+    expect(result._unsafeUnwrap()).toMatchObject({
+      groups: [
+        { key: 'rev2:62', label: null, count: 2, basis: null },
+        { key: 'unknown:47', label: null, count: 1, basis: 'unknown_revision' },
+      ],
+      denominator: 2,
+    });
+    expect(statements).toHaveLength(1);
+  });
+
+  it('the statement bounds itself too: a population above the bound is refused, on `filter`', async () => {
+    // Not reachable through a list within the bound (a CUI is one company at
+    // most); the statement still cuts the scope and the answer is still checked.
+    const options = { caenDivisionMaxCompanies: 3 };
+    const filter = { cui: { in: [CUI, '9921004', '1234567'] } };
+    const atBound = await read(filter, [noGroup(3)], options);
+    expect(atBound.result._unsafeUnwrap().denominator).toBe(3);
+    expect(atBound.statements[0]?.sql).toContain(' limit 4 ), population as materialized');
+    expect(atBound.statements[0]?.sql).toContain(' where (select n from population) <= 3 group by');
+
+    const over = await read(filter, [noGroup(4)], options);
+    expect(over.result.isErr()).toBe(true);
+    const error = over.result._unsafeUnwrapErr();
+    expect(error.type).toBe('InvalidInput');
+    expect(error.message).toContain('at most 3 companies');
+    expect(error).toMatchObject({ field: 'filter' });
+    // Refused, never a partial answer: a bucket row beside an over-bound population is dropped.
+    const overWithRows = await read(
+      filter,
+      [{ key: 'rev2:62', revision: 'rev2', cnt: '4', population: '4' }],
+      options
+    );
+    expect(overWithRows.result.isErr()).toBe(true);
+  });
+
+  it.each([0, -2, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53])(
+    'a bound of %s is refused when the repository is built, before any SQL can carry it',
+    (bound) => {
+      const { db, statements } = scriptedDb();
+      expect(() => makeCompaniesRepo(db, { caenDivisionMaxCompanies: bound })).toThrow(
+        'caenDivisionMaxCompanies must be a positive integer'
+      );
+      expect(statements).toEqual([]);
+    }
+  );
+
+  it('refuses the default bound plus one', async () => {
+    const { result } = await read({ cui: { eq: CUI } }, [noGroup(BOUND + 1)]);
+    expect(result.isErr() && result.error.type).toBe('InvalidInput');
+    expect(result.isErr() && result.error.message).toContain('at most 10000 companies');
   });
 
   it('keeps every predicate of a bounded scope ANDed in the population: eq, a longer in and the exclusion', async () => {
@@ -210,7 +417,7 @@ describe('the caenDivision facet reads a one-company scope per CUI and keeps the
       cui: { eq: CUI, in: [CUI, '6488696', '1234567'] },
       exclude: { cui: { eq: '6488696' } },
     });
-    const population = facet.slice(0, facet.indexOf('), population as'));
+    const population = facet.slice(0, facet.indexOf(' limit '));
     expect(population).toMatch(/"o"\."cui" = \$\d+/u);
     expect(population).toMatch(/"o"\."cui" in \(\$\d+, \$\d+, \$\d+\)/u);
     expect(population).toMatch(/ and not "o"\."cui" = \$\d+\s*$/u);
@@ -219,42 +426,32 @@ describe('the caenDivision facet reads a one-company scope per CUI and keeps the
     expect(parameters).toContain('1234567');
   });
 
-  it('keeps the set join for a malformed CUI value the kernel still compiles, and refuses one it cannot, before any SQL', async () => {
-    // A non-string `eq` (the usecase normalizes to strings; the repo is also reachable directly) is not the validated singleton.
-    for (const eq of [2816464, ['2816464']]) {
-      const { facet } = await facetOf({ cui: { eq } });
-      expect(facet).not.toContain('lateral');
-    }
-    const { db, statements } = scriptedDb();
-    const refused = await makeCompaniesRepo(db).countBy(
-      'caenDivision',
-      { cui: { in: 'x' } },
-      PUBLISHED_SCOPE
-    );
-    expect(refused.isErr() && refused.error.type).toBe('InvalidInput');
-    expect(statements).toEqual([]);
+  it('a numeric CUI names its company like a string: one equality on the spine', async () => {
+    // The usecase normalizes to strings; the repository is also reachable directly.
+    const { facet, parameters } = await facetOf({ cui: { eq: Number(CUI) } });
+    expect(facet.slice(0, facet.indexOf(' limit '))).toMatch(/ and "o"\."cui" = \$\d+\s*$/u);
+    expect(parameters).toContain(CUI);
+    expect(facet).toContain('cross join lateral (');
   });
 
   it('compiles an empty CUI list to no company: the population is false, never all companies', async () => {
     const { facet } = await facetOf({ cui: { in: [] } });
-    expect(facet.slice(0, facet.indexOf('), population as'))).toMatch(/ and false\s*$/u);
+    expect(facet.slice(0, facet.indexOf(' limit '))).toMatch(/ and false\s*$/u);
   });
 
   it('keeps the same-identifier predicates on the identifier the lateral reads, with the request’s values', async () => {
     const { facet, parameters } = await facetOf({
       cui: { eq: CUI },
-      onrcCaen: { eq: 'rev2:8552' },
       status: { eq: '1048' },
+      county: { eq: 'CJ' },
     });
     const lateral = facet.slice(facet.indexOf('cross join lateral ('), facet.indexOf(') cd '));
     expect(lateral).toContain('i.status_codes && array(select jsonb_array_elements_text(');
-    expect(lateral).toMatch(
-      /exists \(select 1 from companies_v2\.onrc_published_caen_observations c where c\.edition_id = i\.edition_id and c\.identifier_key = i\.identifier_key and c\.cui = i\.cui and c\.caen_class_state = 'class'/u
-    );
+    expect(lateral).toContain('i.county_codes && array(');
     expect(parameters).toContain('7');
     expect(parameters).toContain(CUI);
-    expect(parameters).toContain('[{"revision":"rev2","code":"8552"}]');
     expect(parameters).toContain('["1048"]');
+    expect(parameters).toContain('["CJ"]');
   });
 });
 

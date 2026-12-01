@@ -669,6 +669,38 @@ output: { ok, kind:'resolution', query, matches: [{ value, label, cui?, confiden
   catalog Amount Integrity Gate (which governs the _flows/public-money_ surface, not
   company turnover). Count-weighted rankings allowed.
 
+  **CAEN division: named companies only (27 November 2026).** `groupBy=caenDivision` is read
+  per company, in one statement. The rule (`caenDivisionScopeRefusal`, decided on the filter:
+  a refused grouping issues no statement of its own; the request still reads the registry
+  scope, as every request does):
+
+  - The filter must name its companies: a `cui` eq, or a `cui` in list of at most 10,000
+    entries (`CAEN_DIVISION_MAX_COMPANIES`; counted as given, and beside an eq too). Other
+    predicates (a county, a status, a legal form) only narrow the named companies.
+  - Without a `cui` inclusion (no filter, a county, a status, an exclusion alone) it is refused.
+  - With a CAEN-code predicate (`caenCode`, `onrcCaen`, also under `exclude`) it is refused.
+  - A refusal is `INVALID_INPUT` with a message that names the rule (neither transport carries
+    the field name). Nothing is answered in part.
+
+  Why, from plans and measurements on the serving database on that day:
+
+  - A set join over the published CAEN view does not finish: at every scope size the planner
+    expects one row from the view, which holds every observation of the edition, and reads
+    the organizations once per observation row.
+  - Read per named company, a list of 10,000 CUIs takes 0.9 s, and 0.3 s with a county and a
+    status beside it.
+  - A scope without named companies is never cut short when it is small, so it costs what its
+    whole driving set costs, whatever its population. That is why the rule asks for named
+    companies and not for a small population.
+  - Beside a `cui` list a CAEN-code predicate is evaluated for the whole county, not for the
+    named companies: 8.1 s for 5,000 CUIs, 11.0 s for 10,000. So it is refused with this
+    grouping.
+
+  The hub (`companyHubStats`, `company_hub_stats`) has no CAEN leg for the same reason: its
+  `caenDivisions` is null, meaning not computed, never an empty list. Whole-county and hub
+  divisions come back only when the data side stores divisions per edition and this module
+  reads them.
+
 All tool outputs carry `asOf` (onrc/anaf watermarks) and a `coverage` block where
 a count/aggregate is returned (catalog Core Rule).
 

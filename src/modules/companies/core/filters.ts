@@ -27,7 +27,7 @@
  * declared-fiscal-list state, never an ONRC activity state.
  */
 
-import type { CollectionFilterSpec } from '@/modules/shared/index.js';
+import type { CollectionFilterSpec, FilterInput } from '@/modules/shared/index.js';
 
 /** Edition-bound filter fields (refused while no ONRC edition is published). */
 export const COMPANY_REGISTRY_FILTER_FIELDS = [
@@ -50,6 +50,84 @@ export const COMPANY_AGGREGATE_DRIVING_FIELDS = [
   'caenCode',
   'onrcCaen',
 ] as const;
+
+/**
+ * The most companies `groupBy=caenDivision` is served for: the longest `cui`
+ * list it accepts. The grouping reads every named company on its own, through
+ * the published views bound to its CUI. Measured on the serving database on
+ * 27 November 2026: a list of 10,000 CUIs in 0.9 s, and in 0.3 s with a
+ * county and a status beside it. A longer list is refused, never answered in
+ * part.
+ */
+export const CAEN_DIVISION_MAX_COMPANIES = 10_000;
+
+/** The operators each CAEN field compiles to a predicate (registry-sql.ts). */
+const CAEN_CRITERION_OPS = {
+  caenCode: ['eq', 'in', 'prefix'],
+  onrcCaen: ['eq', 'in'],
+} as const;
+
+/** The operand shapes `stringValues` (shell/repo/filter-helpers.ts) reads per operator. */
+const OPERAND_READ: Readonly<Record<string, (value: unknown) => boolean>> = {
+  eq: (value) => typeof value === 'string' || typeof value === 'number',
+  in: (value) => Array.isArray(value) && value.length > 0,
+  prefix: (value) => typeof value === 'string',
+};
+
+const hasOperand = (ff: unknown, ops: readonly string[]): boolean => {
+  if (typeof ff !== 'object' || ff === null) return false;
+  const record = ff as Readonly<Record<string, unknown>>;
+  return ops.some((op) => OPERAND_READ[op]?.(record[op]) === true);
+};
+
+/** A CAEN predicate actually applies: an empty `{}` field compiles to none. */
+export const hasCaenCriterion = (filter: FilterInput): boolean =>
+  Object.entries(CAEN_CRITERION_OPS).some(
+    ([field, ops]) => hasOperand(filter[field], ops) || hasOperand(filter.exclude?.[field], ops)
+  );
+
+/** Why a filter cannot scope `groupBy=caenDivision`. */
+export type CaenDivisionScopeRefusal = 'cuiRequired' | 'cuiListTooLong' | 'caenPredicate';
+
+/**
+ * Whether a filter can scope `groupBy=caenDivision`: null, or the reason it
+ * cannot. Decided on the filter alone: a refused grouping issues no statement.
+ *
+ *  - The filter must NAME its companies: a `cui` eq (a string or a number),
+ *    or a `cui` in list. The list holds at most `bound` entries, counted as
+ *    given and beside an eq too: every entry is a bound parameter of the
+ *    statement. Every other predicate only narrows the named companies. A
+ *    county, a status or an exclusion names no company: such a scope is never
+ *    cut short when it is small, so it costs what its whole driving set
+ *    costs, whatever its population.
+ *  - A CAEN-code predicate (`caenCode`, `onrcCaen`, also under `exclude`) is
+ *    not accepted beside them. The database evaluates it for every identifier
+ *    of the county and status next to it, not for the named companies:
+ *    measured at 8.1 s for 5,000 CUIs and 11.0 s for 10,000 in one county,
+ *    where the same lists without it took under a second.
+ */
+export const caenDivisionScopeRefusal = (
+  filter: FilterInput,
+  bound: number
+): CaenDivisionScopeRefusal | null => {
+  const cui: unknown = filter['cui'];
+  // Only the criterion's OWN operands, in the shapes that are sure to compile
+  // to a condition on the CUI: the filter compiler enumerates own keys.
+  const operands =
+    typeof cui === 'object' && cui !== null && !Array.isArray(cui) ? Object.entries(cui) : [];
+  let named = false;
+  let listed = 0;
+  for (const [op, value] of operands as [string, unknown][]) {
+    if (op === 'eq' && (typeof value === 'string' || typeof value === 'number')) named = true;
+    if (op === 'in' && Array.isArray(value)) {
+      named = true;
+      listed = value.length;
+    }
+  }
+  if (!named) return 'cuiRequired';
+  if (listed > bound) return 'cuiListTooLong';
+  return hasCaenCriterion(filter) ? 'caenPredicate' : null;
+};
 
 export const companiesFilterSpec: CollectionFilterSpec = {
   collection: 'companies',

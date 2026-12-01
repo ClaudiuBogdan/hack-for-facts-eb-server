@@ -428,7 +428,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
   const countyProfile: KernelMcpTool = {
     name: 'company_county_profile',
     description:
-      "Count-ranked company aggregate over EXACTLY the list_companies predicates and one pinned ONRC edition (meta.registry), with the filtered population as denominator and a coverage block. county/status: each company counts once, under its complete consensus value (county key = county code, label = canonical name; status label = API nomenclature) or an explicit basis bucket ((multiple_values), (partial_observations), (missing), (unresolved), (not_in_edition)) - never coerced into a value. caenDivision: buckets '<revision>:<division>' ('unknown:' for an unknown revision) of the public ONRC observations on identifiers that satisfy the filter's same-identifier criteria; a company counts once per bucket and buckets overlap, so they do not sum to the population. Refused while no edition is published (an error, never zeros). Value-weighted (\"biggest by turnover\") rankings are NOT offered (count-only).",
+      "Count-ranked company aggregate over EXACTLY the list_companies predicates and one pinned ONRC edition (meta.registry), with the filtered population as denominator and a coverage block. county/status: each company counts once, under its complete consensus value (county key = county code, label = canonical name; status label = API nomenclature) or an explicit basis bucket ((multiple_values), (partial_observations), (missing), (unresolved), (not_in_edition)) - never coerced into a value. caenDivision: buckets '<revision>:<division>' ('unknown:' for an unknown revision) of the public ONRC observations on identifiers that satisfy the filter's same-identifier criteria; a company counts once per bucket and buckets overlap, so they do not sum to the population. caenDivision needs the companies named by cui: a cui eq, or a cui in list of at most 10,000 CUIs, which other predicates may narrow. Without one (no filter, a county, a status), or with a CAEN-code predicate (caenCode, onrcCaen, also under exclude), the tool answers an error, never a partial result. Refused while no edition is published (an error, never zeros). Value-weighted (\"biggest by turnover\") rankings are NOT offered (count-only).",
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
@@ -436,7 +436,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
         .describe('A companies filter object (e.g. { county: { in: ["Cluj"] } }).'),
       groupBy: z
         .enum(['county', 'status', 'caenDivision'])
-        .describe('Grouping dimension. county requires a selective filter.'),
+        .describe(
+          'Grouping dimension. county requires a selective filter; caenDivision a cui eq or a cui in list of at most 10,000 CUIs, and no caenCode or onrcCaen.'
+        ),
     },
     async handler(args): Promise<McpToolOutput> {
       const groupBy = strArg(args, 'groupBy') as CompanyGroupBy;
@@ -469,7 +471,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
   const hubStats: KernelMcpTool = {
     name: 'company_hub_stats',
     description:
-      "CUI directory-spine company overview under the CURRENT ONRC edition (NOT the whole ONRC registry): total spine companies; activeCompanies = companies with ANY public original 1048 observation (counted on its own; a company with a conflicting code is active here and in the (multiple_values) status bucket); the status consensus mix with explicit basis buckets; the top 10 county consensus buckets among active companies; and '<revision>:<division>' CAEN buckets of active companies (overlapping). Takes no arguments. Cached per registry scope: every call rechecks the current scope, never serves figures of another edition, and errors (never zeros) when no edition is published. computedAt says when the legs ran.",
+      'CUI directory-spine company overview under the CURRENT ONRC edition (NOT the whole ONRC registry): total spine companies; activeCompanies = companies with ANY public original 1048 observation (counted on its own; a company with a conflicting code is active here and in the (multiple_values) status bucket); the status consensus mix with explicit basis buckets; and the top 10 county consensus buckets among active companies. caenDivisions is null: the CAEN buckets of active companies are not computed (not available, never zero); use company_county_profile with groupBy caenDivision for companies named by cui (at most 10,000). Takes no arguments. Cached per registry scope: every call rechecks the current scope, never serves figures of another edition, and errors (never zeros) when no edition is published. computedAt says when the legs ran.',
     inputShape: {},
     async handler(): Promise<McpToolOutput> {
       const res = await deps.hubStats.get();
@@ -494,7 +496,10 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
           (topCounty !== undefined
             ? `; most active in ${topCounty.label ?? topCounty.key} (${n(topCounty.count)})`
             : '') +
-          `; ${n(s.caenDivisions.length)} CAEN bucket(s). Computed ${s.computedAt}. ${registrySentence(s.registry)}. ${s.coverage.note}`,
+          (s.caenDivisions === null
+            ? '; CAEN buckets: not available'
+            : `; ${n(s.caenDivisions.length)} CAEN bucket(s)`) +
+          `. Computed ${s.computedAt}. ${registrySentence(s.registry)}. ${s.coverage.note}`,
       };
     },
   };
