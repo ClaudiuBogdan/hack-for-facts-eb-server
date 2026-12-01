@@ -43,13 +43,16 @@ import {
 } from '@/modules/procurement/shell/repo/da-v3-analysis-source.js';
 import {
   baseTypeDefs,
+  maskPersonName,
   mergeGraphqlSlices,
   scalarResolvers,
   type ProdDatabase,
 } from '@/modules/shared/index.js';
+import { makeNaturalPersonFormRepo } from '@/modules/shared/shell/repo/natural-person-form-repo.js';
 import { makeSupplierDisclosureRepo } from '@/modules/shared/shell/repo/supplier-disclosure-repo.js';
 
 import { dockerCliUp } from './disposable-postgres.js';
+import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
 import {
   BAD_CODE_SUPPLIER,
   BUYER,
@@ -1403,6 +1406,7 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
       }),
     });
     const module = makeProcurementModule({
+      naturalPersonForms: noNaturalPersonForms,
       db: api,
       warmCache: false,
       legacyEnabled: false,
@@ -1890,5 +1894,105 @@ describe('a geography-scoped supplier breakdown (CPV x county x month timed out,
     expect(breakdown?.meta.counts).toEqual(stats?.meta.counts);
     expect(breakdown?.meta.undatedInScope).toEqual(stats?.meta.undatedInScope);
     noLeak({ breakdown, concentration });
+  });
+});
+
+/**
+ * PROC-DNZ3 (owner, 1 Dec): a DA party whose code is a natural-person form in the published
+ * registry edition is served with its name masked on the analysis records page, through the
+ * production wiring (the release readers: procurement-da-release.test.ts); when the edition cannot
+ * be read the answer is the error. The registry tables are the minimal shape the kernel's
+ * forms read takes, made here and dropped after.
+ */
+describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
+  it('serves the buyer masked on the records page, and fails closed', async () => {
+    if (db === undefined || container === undefined) throw new Error('no database');
+    await sql.raw(approvedAnalysisGrants(await columnsOf(db))).execute(db);
+    const admin = db;
+    await sql`create table companies_v2.onrc_current_publication (
+                publication_state text, edition_id bigint)`.execute(admin);
+    await sql`create table companies_v2.onrc_published_profiles (
+                edition_id bigint, cui text, eligibility_reason text, legal_form text)`.execute(
+      admin
+    );
+    const api = new Kysely<ProdDatabase>({
+      dialect: new PostgresDialect({
+        pool: new pg.Pool({
+          host: container.getHost(),
+          port: container.getPort(),
+          database: container.getDatabase(),
+          user: API_LOGIN,
+          password: API_LOGIN,
+          max: 2,
+        }),
+      }),
+    });
+    const module = makeProcurementModule({
+      // The kernel's forms read, on the kernel's own login.
+      naturalPersonForms: makeNaturalPersonFormRepo(admin),
+      db: api,
+      warmCache: false,
+      legacyEnabled: false,
+      daV3Enabled: true,
+    });
+    const { typeDefs } = mergeGraphqlSlices(baseTypeDefs, [module.graphqlSlice]);
+    const app = fastifyLib({ logger: false });
+    const query = async (text: string): Promise<{ data?: unknown; errors?: unknown }> =>
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/graphql',
+          headers: { 'content-type': 'application/json' },
+          payload: JSON.stringify({ query: text }),
+        })
+      ).json();
+    // The records page; the release readers are covered in procurement-da-release.test.ts.
+    const READS = [
+      '{ procurementRecords(scope: { grain: direct_acquisition }, pageSize: 100) { items { authority { cui name displayName } supplier { name } } } }',
+    ];
+    const masked = maskPersonName(BUYER.name) ?? '';
+    // The buyer's own word (no other fixture party has it; its second word, EXEMPLU, they share).
+    const hiddenWords = ['COMUNA'];
+    try {
+      await app.register(
+        makeGraphQLPlugin({
+          schema: [typeDefs],
+          resolvers: [{ ...scalarResolvers, ...module.graphqlResolvers }],
+          isProduction: false,
+          enableGraphiQL: false,
+        })
+      );
+      await app.ready();
+      expect(hiddenWords.length).toBeGreaterThan(0);
+      // Published, the buyer a sole trader (PF); the company supplier is not in it.
+      await sql`insert into companies_v2.onrc_current_publication values ('published', 7)`.execute(
+        admin
+      );
+      await sql`insert into companies_v2.onrc_published_profiles
+                  values (7, ${BUYER.fiscalCode}, null, 'PF'),
+                         (7, ${COMPANY.fiscalCode}, null, 'SRL')`.execute(admin);
+      for (const read of READS) {
+        const body = await query(read);
+        expect(body.errors, read).toBeUndefined();
+        const raw = JSON.stringify(body.data);
+        expect(raw, read).toContain(masked);
+        for (const word of hiddenWords) expect(raw.toUpperCase(), read).not.toContain(word);
+      }
+      // No published edition: nothing says who is a sole trader, so no party name is served.
+      await sql`update companies_v2.onrc_current_publication set publication_state = 'draft'`.execute(
+        admin
+      );
+      for (const read of READS) {
+        const body = await query(read);
+        expect(body.errors, read).toBeDefined();
+        for (const word of hiddenWords)
+          expect(JSON.stringify(body.data ?? null).toUpperCase(), read).not.toContain(word);
+      }
+    } finally {
+      await app.close();
+      await api.destroy();
+      await sql`drop table companies_v2.onrc_published_profiles`.execute(admin);
+      await sql`drop table companies_v2.onrc_current_publication`.execute(admin);
+    }
   });
 });

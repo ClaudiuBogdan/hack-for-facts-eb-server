@@ -29,11 +29,15 @@ import {
   listDaPurchases,
   type DaReleaseDeps,
 } from '@/modules/procurement/core/da-release-usecases.js';
+import { maskedDaReleaseRepo } from '@/modules/procurement/core/da-served-names.js';
 import { makeDaReleaseRepo } from '@/modules/procurement/shell/repo/da-release-repo.js';
+import { maskPersonName, type ProdDatabase } from '@/modules/shared/index.js';
+import { makeNaturalPersonFormRepo } from '@/modules/shared/shell/repo/natural-person-form-repo.js';
 
 import { dockerCliUp } from './disposable-postgres.js';
 import {
   BAD_CODE_SUPPLIER,
+  BUYER,
   COMPANY,
   ITEMS,
   NATURAL_PERSON,
@@ -44,7 +48,6 @@ import {
 } from '../fixtures/procurement/da-release.js';
 
 import type { DaPartyRecord } from '@/modules/procurement/core/da-release.js';
-import type { ProdDatabase } from '@/modules/shared/index.js';
 
 let container: StartedPostgreSqlContainer | undefined;
 let db: Kysely<ProdDatabase> | undefined;
@@ -1756,6 +1759,99 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
       }
     } finally {
       await logged.destroy();
+    }
+  });
+});
+
+/**
+ * PROC-DNZ3 (owner, 1 Dec): a party whose code is a natural-person form in the published registry
+ * edition is served with its name masked by every reader of the release repository (lists, detail,
+ * totals groups), the buyer's name as read and a disclosed supplier's naming alike, as production
+ * wires it (`maskedDaReleaseRepo` over the kernel's forms read). With no published edition the
+ * answer is the error. The registry tables are the minimal shape the forms read takes, made here and
+ * dropped after.
+ */
+describe('PROC-DNZ3: party names of a natural-person form', () => {
+  it('masks the buyer and a named supplier on lists, detail and totals, and fails closed', async () => {
+    if (db === undefined || container === undefined) throw new Error('no database');
+    const admin = db;
+    // The public views and the approved-grant login, as the earlier phase leaves them (run alone,
+    // made here).
+    if (reader === undefined) {
+      await addPendingColumns(admin);
+      reader = new Kysely<ProdDatabase>({
+        dialect: new PostgresDialect({
+          pool: new pg.Pool({
+            host: container.getHost(),
+            port: container.getPort(),
+            database: container.getDatabase(),
+            user: API_LOGIN,
+            password: API_LOGIN,
+            max: 2,
+          }),
+        }),
+      });
+    }
+    await sql`create schema if not exists companies_v2`.execute(admin);
+    await sql`create table companies_v2.onrc_current_publication (
+                publication_state text, edition_id bigint)`.execute(admin);
+    await sql`create table companies_v2.onrc_published_profiles (
+                edition_id bigint, cui text, eligibility_reason text, legal_form text)`.execute(
+      admin
+    );
+    const masked: DaReleaseDeps = {
+      repo: maskedDaReleaseRepo(makeDaReleaseRepo(reader, true), makeNaturalPersonFormRepo(admin)),
+    };
+    const purchaseId =
+      PURCHASES.find((row) => row.buyer?.portalPartyId === BUYER.portalPartyId)?.purchaseId ?? '';
+    const answers = async () => ({
+      list: await listDaPurchases(masked, ALL),
+      detail: await getDaPurchase(masked, purchaseId),
+      byBuyer: await daPurchaseTotals(masked, { groupBy: 'buyer', ...ALL }),
+      bySupplier: await daPurchaseTotals(masked, { groupBy: 'supplier', ...ALL }),
+    });
+    const buyerMasked = maskPersonName(BUYER.name) ?? '';
+    try {
+      expect(purchaseId).not.toBe('');
+      // The buyer a sole trader (PF) in the published edition; the company is not in it.
+      await sql`insert into companies_v2.onrc_current_publication values ('published', 7)`.execute(
+        admin
+      );
+      await sql`insert into companies_v2.onrc_published_profiles
+                  values (7, ${BUYER.fiscalCode}, null, 'PF')`.execute(admin);
+      const first = await answers();
+      for (const [read, answer] of Object.entries(first)) {
+        expect(answer.isOk(), read).toBe(true);
+        const raw = JSON.stringify(answer._unsafeUnwrap());
+        expect(raw, read).not.toContain('COMUNA');
+        if (read !== 'bySupplier') expect(raw, read).toContain(buyerMasked);
+      }
+      // The company supplier, not a natural-person form, keeps its registry name.
+      expect(JSON.stringify(first.list._unsafeUnwrap())).toContain(COMPANY_REGISTRY_NAME);
+      expect(JSON.stringify(first.bySupplier._unsafeUnwrap())).toContain(COMPANY_REGISTRY_NAME);
+
+      // The company registered as a natural-person form too (by its legal form): its naming masked.
+      await sql`insert into companies_v2.onrc_published_profiles
+                  values (7, ${COMPANY.fiscalCode}, null, 'PFA')`.execute(admin);
+      const second = await answers();
+      const companyMasked = maskPersonName(COMPANY_REGISTRY_NAME) ?? '';
+      for (const [read, answer] of Object.entries(second)) {
+        expect(answer.isOk(), read).toBe(true);
+        expect(JSON.stringify(answer._unsafeUnwrap()), read).not.toContain('REGISTRU');
+      }
+      expect(JSON.stringify(second.list._unsafeUnwrap())).toContain(companyMasked);
+      expect(JSON.stringify(second.bySupplier._unsafeUnwrap())).toContain(companyMasked);
+
+      // No published edition: nothing says who is a sole trader, so no answer names a party.
+      await sql`update companies_v2.onrc_current_publication set publication_state = 'draft'`.execute(
+        admin
+      );
+      for (const [read, answer] of Object.entries(await answers())) {
+        expect(answer.isErr(), read).toBe(true);
+      }
+    } finally {
+      await sql`drop table companies_v2.onrc_published_profiles`.execute(admin);
+      await sql`drop table companies_v2.onrc_current_publication`.execute(admin);
     }
   });
 });

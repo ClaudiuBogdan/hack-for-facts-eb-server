@@ -12,6 +12,7 @@ import { analysisBreakdown, analysisStats } from './core/analysis-usecases.js';
 import { caMoneyRecordDetails } from './core/ca-records-usecases.js';
 import { DA_LIST_MAX_WINDOW_DAYS_DEFAULT } from './core/constants.js';
 import { makeDaTotalsCache, type DaReleaseDeps } from './core/da-release-usecases.js';
+import { maskedDaRecordsFor, maskedDaReleaseRepo } from './core/da-served-names.js';
 import { makeProcurementContributor } from './shell/contributor.js';
 import { caRecordsTypeDefs, makeCaRecordsResolvers } from './shell/graphql/ca-records-schema.js';
 import { daReleaseTypeDefs, makeDaReleaseResolvers } from './shell/graphql/da-release-schema.js';
@@ -60,6 +61,7 @@ import type {
   GraphqlSlice,
   KernelMcpTool,
   Logger,
+  NaturalPersonFormRepo,
   ProdDatabase,
   SourceContributor,
   SupplierDisclosurePort,
@@ -69,6 +71,11 @@ import type { Kysely } from 'kysely';
 
 export interface ProcurementModuleDeps {
   readonly db: Kysely<ProdDatabase>;
+  /**
+   * The registry forms behind the kernel's name mask (`Kernel.naturalPersonForms`): direct
+   * acquisitions' party names are served masked for a natural-person form (PROC-DNZ3).
+   */
+  readonly naturalPersonForms: NaturalPersonFormRepo;
   readonly clientBaseUrl?: string;
   /** Cap on a bare-date DA list window (days). Default 366. Env: PROCUREMENT_DA_LIST_MAX_WINDOW_DAYS. */
   readonly daListMaxWindowDays?: number;
@@ -242,8 +249,15 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
   // ── DA release 1 (W2): with PROCUREMENT_DA_V3_ENABLED the analysis API's
   // direct_acquisition grain is answered from procurement_v3; every other
   // grain stays on ClickHouse. Off, the analysis repo is unchanged.
-  const daV3Source =
-    deps.daV3Enabled === true ? makeDaV3AnalysisSource(deps.db, deps.logger) : undefined;
+  // Its records page serves party names masked for a natural-person form (PROC-DNZ3).
+  const daV3Source = (() => {
+    if (deps.daV3Enabled !== true) return undefined;
+    const source = makeDaV3AnalysisSource(deps.db, deps.logger);
+    return {
+      ...source,
+      recordsFor: maskedDaRecordsFor(source.recordsFor, deps.naturalPersonForms),
+    };
+  })();
   // The contract-award views (PROCUREMENT_CA_RECORDS_ENABLED); analysis records read their details.
   const caRecords = { repo: makeCaRecordsRepo(deps.db, deps.caRecordsEnabled === true) };
   // ── Contract awards (PROC-KB0Z): with PROCUREMENT_CA_ANALYSIS_ENABLED the contract grain is
@@ -269,7 +283,9 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
 
   const daV3Enabled = deps.daV3Enabled ?? false;
   const daRelease: DaReleaseDeps = {
-    repo: makeDaReleaseRepo(deps.db, daV3Enabled),
+    // Every party name it serves (lists, detail, totals groups, MCP) masked for a natural-person
+    // form (PROC-DNZ3).
+    repo: maskedDaReleaseRepo(makeDaReleaseRepo(deps.db, daV3Enabled), deps.naturalPersonForms),
     totalsCache: makeDaTotalsCache(),
     ...(deps.supplierDisclosure !== undefined && { supplierDisclosure: deps.supplierDisclosure }),
   };

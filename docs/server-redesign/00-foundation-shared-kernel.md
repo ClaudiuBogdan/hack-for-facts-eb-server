@@ -864,7 +864,11 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   answer whose names sit at any depth; PNRR wraps its whole repository this
   way). A read that assembles its page inside a database snapshot masks the
   page it returns, after the read (budget `entityAnalytics`,
-  `maskedEntityNames`): the forms are a statement of their own. A module that
+  `maskedEntityNames`): the forms are a statement of their own. Procurement's
+  direct acquisitions do both: the release repository is wrapped at its
+  snapshot reader (lists, detail, totals groups and their MCP tools), and the
+  direct-acquisition records page masks the rows it returns
+  (`procurement/core/da-served-names.ts`, PROC-DNZ3). A module that
   already holds the edition's profile row applies `isNaturalPersonForm` to that
   row (companies); with no published edition pinned, its reads that serve a
   name answer the "registry not published" refusal instead, and its reads that

@@ -353,9 +353,13 @@ export const daPurchaseTotals = async (
   if (fault !== null) return err(fault);
   const shape = { groupBy, page: request.page, pageSize: request.pageSize };
   // Supplier groups carry registry names (party_public_names reads the registry live: a
-  // name or privacy change does not move data_as_of), so they are never cached.
+  // name or privacy change does not move data_as_of), so they are never cached. Buyer groups
+  // neither: a buyer's name is served masked by the registry edition's verdict (PROC-DNZ3), which
+  // a new edition can change without moving data_as_of.
   const cache =
-    isEmptyFilter(filter.value) && groupBy !== 'supplier' ? deps.totalsCache : undefined;
+    isEmptyFilter(filter.value) && groupBy !== 'supplier' && groupBy !== 'buyer'
+      ? deps.totalsCache
+      : undefined;
 
   return inSnapshot(deps, async (reader, envelope) => {
     const key = `${envelope.dataAsOf}|${String(reader.supplierPrivacyTable())}|${groupBy ?? ''}|${String(shape.page)}|${String(shape.pageSize)}`;

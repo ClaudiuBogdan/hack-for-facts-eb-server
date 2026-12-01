@@ -282,16 +282,20 @@ describe('totals', () => {
     expect(log.reads.filter((read) => read.method === 'totals')).toHaveLength(2);
   });
 
-  it('never caches supplier groups (their registry names change without data_as_of moving)', async () => {
+  it('never caches supplier or buyer groups (their served names change without data_as_of moving)', async () => {
     const log: SnapshotLog = { opened: 0, reads: [] };
     const deps = { repo: makeFakeDaRepo({ log }), totalsCache: makeDaTotalsCache() };
     await daPurchaseTotals(deps, { groupBy: 'supplier', ...PAGE });
     await daPurchaseTotals(deps, { groupBy: 'supplier', ...PAGE });
     expect(log.reads.filter((read) => read.method === 'totals')).toHaveLength(2);
-    // Buyer groups (names in the publication) still are.
+    // Buyer groups neither (PROC-DNZ3): a new registry edition can mask a buyer's name.
     await daPurchaseTotals(deps, { groupBy: 'buyer', ...PAGE });
     await daPurchaseTotals(deps, { groupBy: 'buyer', ...PAGE });
-    expect(log.reads.filter((read) => read.method === 'totals')).toHaveLength(3);
+    expect(log.reads.filter((read) => read.method === 'totals')).toHaveLength(4);
+    // Groups without names still are.
+    await daPurchaseTotals(deps, { groupBy: 'cpvDivision', ...PAGE });
+    await daPurchaseTotals(deps, { groupBy: 'cpvDivision', ...PAGE });
+    expect(log.reads.filter((read) => read.method === 'totals')).toHaveLength(5);
   });
 
   it('drops cached answers when dataAsOf moves', async () => {

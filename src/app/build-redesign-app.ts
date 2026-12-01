@@ -718,6 +718,7 @@ export const registerRedesignSurface = async (
       db: kernel.procurementDb,
       logger: app.log,
       supplierDisclosure: kernel.supplierDisclosure,
+      naturalPersonForms: kernel.naturalPersonForms,
       ...(composition.search !== undefined && {
         opensearch: {
           url: composition.search.url,

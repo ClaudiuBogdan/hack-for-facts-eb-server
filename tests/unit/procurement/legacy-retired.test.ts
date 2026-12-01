@@ -28,6 +28,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { ProcurementRepo } from '@/modules/procurement/core/ports.js';
 
@@ -82,6 +83,7 @@ const build = (
   options: { legacy?: boolean; v3?: boolean; daList?: boolean } = {}
 ) =>
   makeProcurementModule({
+    naturalPersonForms: noNaturalPersonForms,
     db: makeCapturingDb(captured, {
       respond: (text) =>
         text.includes('cpv_divisions')
@@ -172,6 +174,7 @@ describe('the module with legacy off', () => {
   it('with DA v3 on, a legacy grain abstains as unavailable and reads only procurement_v3', async () => {
     const captured: CapturedQuery[] = [];
     const module = makeProcurementModule({
+      naturalPersonForms: noNaturalPersonForms,
       db: makeCapturingDb(captured, {
         respond: (text) => {
           if (text.includes('as build_id'))
@@ -220,6 +223,7 @@ describe('the module with legacy off', () => {
 
   it('with DA v3 on, a frameworkRole figure abstains like its grain, never INVALID_INPUT', async () => {
     const module = makeProcurementModule({
+      naturalPersonForms: noNaturalPersonForms,
       db: makeCapturingDb([], {
         respond: (text) => {
           if (text.includes('as build_id'))
@@ -265,6 +269,7 @@ describe('the module with legacy off', () => {
 
   it("with DA v3 on, a legacy grain's records page abstains for every order", async () => {
     const module = makeProcurementModule({
+      naturalPersonForms: noNaturalPersonForms,
       db: makeCapturingDb([], {
         respond: (text) => {
           if (text.includes('as build_id'))
@@ -380,6 +385,7 @@ describe('the legacy DA list retired (PROCUREMENT_LEGACY_DA_LIST_ENABLED=false)'
     };
     for (const legacy of [true, false]) {
       const module = makeProcurementModule({
+        naturalPersonForms: noNaturalPersonForms,
         db: makeCapturingDb(captured, { respond: () => [] }),
         warmCache: false,
         legacyEnabled: legacy,
