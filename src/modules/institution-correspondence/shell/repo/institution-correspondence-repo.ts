@@ -2,6 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import { sql, type SelectQueryBuilder } from 'kysely';
 import { err, ok } from 'neverthrow';
 
+import { PUBLIC_DEBATE_CAMPAIGN_KEY } from '@/common/campaign-keys.js';
 import { deserialize } from '@/infra/cache/serialization.js';
 
 import {
@@ -771,4 +772,24 @@ export const makeInstitutionCorrespondenceRepo = (
       }
     },
   };
+};
+
+export const makeSentThreadCandidateLookup = (db: UserDbClient) => async (address: string) => {
+  try {
+    const rows = await db
+      .selectFrom('institutionemailthreads')
+      .selectAll()
+      .where(
+        sql<boolean>`coalesce(campaign_key, record->>'campaignKey', record->>'campaign') = ${PUBLIC_DEBATE_CAMPAIGN_KEY}`
+      )
+      .where(sql<boolean>`record->>'submissionPath' = 'platform_send'`)
+      .where(sql<boolean>`lower(trim(record->>'institutionEmail')) = ${address}`)
+      .where('phase', 'not in', ['sending', 'failed'])
+      .orderBy('thread_key')
+      .limit(21)
+      .execute();
+    return ok(rows.map(mapThreadRow));
+  } catch {
+    return err(createDatabaseError('Failed to load previously sent reply candidates'));
+  }
 };

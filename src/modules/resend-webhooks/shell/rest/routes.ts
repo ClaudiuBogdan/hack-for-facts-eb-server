@@ -40,11 +40,16 @@ export type ResendWebhookRoutesDeps = {
   | {
       emailEventsRepo: ResendWebhookEmailEventsRepository;
       sideEffect?: ResendWebhookSideEffect;
-      onVerifiedEvent?: never;
+      onVerifiedEvent?: (
+        event: ResendEmailWebhookEvent,
+        svixId: string
+      ) => Promise<'processed' | 'ignored'>;
+      shouldPersistEvent?: (event: ResendEmailWebhookEvent) => boolean;
     }
   | {
       emailEventsRepo?: never;
       sideEffect?: never;
+      shouldPersistEvent?: never;
       onVerifiedEvent: (
         event: ResendEmailWebhookEvent,
         svixId: string
@@ -53,7 +58,14 @@ export type ResendWebhookRoutesDeps = {
 );
 
 export const makeResendWebhookRoutes = (deps: ResendWebhookRoutesDeps): FastifyPluginAsync => {
-  const { webhookVerifier, emailEventsRepo, logger, sideEffect, onVerifiedEvent } = deps;
+  const {
+    webhookVerifier,
+    emailEventsRepo,
+    logger,
+    sideEffect,
+    onVerifiedEvent,
+    shouldPersistEvent,
+  } = deps;
   const log = logger.child({ routes: 'resend-webhooks' });
 
   const runSideEffect = async (
@@ -71,8 +83,8 @@ export const makeResendWebhookRoutes = (deps: ResendWebhookRoutesDeps): FastifyP
         storedEvent,
       });
       return true;
-    } catch (error) {
-      log.error({ svixId, error }, 'Resend webhook side effect failed');
+    } catch {
+      log.error({ svixId }, 'Resend webhook side effect failed');
       return false;
     }
   };
@@ -153,7 +165,7 @@ export const makeResendWebhookRoutes = (deps: ResendWebhookRoutesDeps): FastifyP
         }
 
         const event: ResendEmailWebhookEvent = parsedEvent.value;
-        if (onVerifiedEvent !== undefined) {
+        if (onVerifiedEvent !== undefined && shouldPersistEvent?.(event) !== true) {
           try {
             const status = await onVerifiedEvent(event, svixId);
             return await reply.status(200).send({ status });
@@ -163,6 +175,9 @@ export const makeResendWebhookRoutes = (deps: ResendWebhookRoutesDeps): FastifyP
           }
         }
 
+        if (emailEventsRepo === undefined) {
+          return reply.status(500).send({ error: 'Internal server error' });
+        }
         const insertResult = await emailEventsRepo.insert({ svixId, event });
 
         if (insertResult.isErr()) {
@@ -170,7 +185,7 @@ export const makeResendWebhookRoutes = (deps: ResendWebhookRoutesDeps): FastifyP
             const existingResult = await emailEventsRepo.findBySvixId(svixId);
             if (existingResult.isErr()) {
               log.error(
-                { svixId, error: existingResult.error },
+                { svixId, errorType: existingResult.error.type },
                 'Failed to load duplicate resend webhook event'
               );
               return reply.status(500).send({ error: 'Internal server error' });
@@ -190,7 +205,7 @@ export const makeResendWebhookRoutes = (deps: ResendWebhookRoutesDeps): FastifyP
           }
 
           log.error(
-            { svixId, error: insertResult.error },
+            { svixId, errorType: insertResult.error.type },
             'Failed to persist resend webhook event'
           );
           return reply.status(500).send({ error: 'Internal server error' });

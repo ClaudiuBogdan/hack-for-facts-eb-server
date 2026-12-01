@@ -13,6 +13,7 @@ import {
 } from '../../core/usecases/helpers.js';
 import { reconcilePlatformSendSuccess } from '../../core/usecases/reconcile-platform-send-success.js';
 
+import type { InstitutionCorrespondenceError } from '../../core/errors.js';
 import type {
   CorrespondenceReceivedEmailFetcher,
   InstitutionCorrespondenceRepository,
@@ -34,6 +35,7 @@ import type {
   ResendWebhookSideEffect,
   ResendWebhookSideEffectInput,
 } from '@/modules/resend-webhooks/index.js';
+import type { Result } from 'neverthrow';
 import type { Logger } from 'pino';
 
 export interface InstitutionCorrespondenceResendSideEffectDeps {
@@ -47,6 +49,9 @@ export interface InstitutionCorrespondenceResendSideEffectDeps {
   captureAddress: string;
   auditCcRecipients: string[];
   updatePublisher?: PublicDebateEntityUpdatePublisher;
+  findSentThreadCandidates?: (
+    address: string
+  ) => Promise<Result<readonly ThreadRecord[], InstitutionCorrespondenceError>>;
   logger: Logger;
 }
 
@@ -321,6 +326,7 @@ export const makeInstitutionCorrespondenceResendSideEffect = (
     captureAddress,
     auditCcRecipients,
     updatePublisher,
+    findSentThreadCandidates,
     logger,
   } = deps;
   const log = logger.child({ component: 'InstitutionCorrespondenceResendSideEffect' });
@@ -687,6 +693,44 @@ export const makeInstitutionCorrespondenceResendSideEffect = (
         }
       }
 
+      if (
+        thread === null &&
+        findSentThreadCandidates !== undefined &&
+        [...receivedEmail.to, ...receivedEmail.cc, ...receivedEmail.bcc].some(
+          (address) => normalizeEmailAddress(address) === normalizeEmailAddress(captureAddress)
+        )
+      ) {
+        const sender = normalizeEmailAddress(receivedEmail.from);
+        const subject = normalizeSubjectForThreadMatching(receivedEmail.subject);
+        if (sender !== '' && subject !== '' && !ownedAddresses.has(sender)) {
+          const candidates = await findSentThreadCandidates(sender);
+          if (candidates.isErr()) throw new Error(candidates.error.message);
+          const matches = candidates.value.filter((candidate) =>
+            candidate.record.correspondence.some(
+              (entry) =>
+                entry.direction === 'outbound' &&
+                entry.source === 'platform_send' &&
+                entry.resendEmailId !== null &&
+                entry.resendEmailId.trim() !== '' &&
+                Date.parse(entry.occurredAt) <= receivedEmail.createdAt.getTime() &&
+                entry.toAddresses.some((address) => normalizeEmailAddress(address) === sender) &&
+                normalizeSubjectForThreadMatching(entry.subject) === subject
+            )
+          );
+          if (matches.length === 1 && candidates.value.length < 21) {
+            thread = matches[0] ?? null;
+            matchedBy = 'recipient';
+            matchReason = 'matched_by_sent_thread_address_and_subject';
+          } else if (matches.length > 1 || candidates.value.length >= 21) {
+            deferredUnmatchedMetadata = buildUnmatchedMetadata(
+              'ambiguous_sent_thread_address_and_subject',
+              receivedEmail,
+              { matchStatus: 'ambiguous' }
+            );
+          }
+        }
+      }
+
       if (thread === null) {
         const candidateEmails = extractInstitutionCandidateEmails(receivedEmail, ownedAddresses);
         if (candidateEmails.length > 0) {
@@ -791,11 +835,15 @@ export const makeInstitutionCorrespondenceResendSideEffect = (
         }),
       });
 
-      if (onPendingReplyCreated !== undefined) {
+      const persistedEntry = appendResult.value.record.correspondence.find(
+        (entry) =>
+          entry.id === inboundEntry.id || entry.resendEmailId === inboundEntry.resendEmailId
+      );
+      if (onPendingReplyCreated !== undefined && persistedEntry !== undefined) {
         try {
           await onPendingReplyCreated({
             threadId: appendResult.value.id,
-            basedOnEntryId: inboundEntry.id,
+            basedOnEntryId: persistedEntry.id,
           });
         } catch (error) {
           log.error(

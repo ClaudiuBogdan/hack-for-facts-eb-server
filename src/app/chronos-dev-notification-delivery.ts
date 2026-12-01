@@ -22,9 +22,14 @@ import {
   assertUserDataOwnerCanWrite,
   UserDataOwnerDeletedError,
 } from '../infra/database/user/owner-write-guard.js';
-import { makeWebhookVerifier } from '../infra/email/client.js';
+import { makeReceivedEmailFetcher, makeWebhookVerifier } from '../infra/email/client.js';
 import { makeUnsubscribeTokenSigner } from '../infra/unsubscribe/token.js';
 import { makeEmailRenderer } from '../modules/email-templates/index.js';
+import {
+  makeInstitutionCorrespondenceRepo,
+  makeInstitutionCorrespondenceResendSideEffect,
+  makeSentThreadCandidateLookup,
+} from '../modules/institution-correspondence/index.js';
 import {
   createEmailSendError,
   createValidationError,
@@ -39,6 +44,7 @@ import {
 } from '../modules/notification-delivery/index.js';
 import { makeNotificationsRepo } from '../modules/notifications/index.js';
 import {
+  makeResendWebhookEmailEventsRepo,
   makeResendWebhookRoutes,
   type ResendEmailWebhookEvent,
 } from '../modules/resend-webhooks/index.js';
@@ -91,6 +97,11 @@ export interface ChronosDevEmailConfig {
   readonly signingSecret: string;
   readonly environment?: string;
   readonly send?: SendConfig;
+  readonly incoming?: {
+    readonly apiKey: string;
+    readonly captureAddress: string;
+    readonly auditCcRecipients: string[];
+  };
 }
 
 function httpsOrigin(value: string | undefined): string | undefined {
@@ -135,9 +146,25 @@ export function loadChronosDevEmailConfig(
     apiBaseUrl === devApiBaseUrl
       ? devEnvironment
       : sanitizeResendTagValue(new URL(apiBaseUrl).hostname);
-  const webhook = { signingSecret, ...(environment !== devEnvironment && { environment }) };
-  if (enabled !== 'true') return webhook;
   const apiKey = env['RESEND_API_KEY'];
+  const captureAddress = env['FUNKY_EMAIL_REPLY_TO_ADDRESS']?.trim().toLowerCase();
+  const hasCaptureAddress = captureAddress !== undefined && captureAddress !== '';
+  if (hasCaptureAddress && !/^re_[A-Za-z0-9_-]+$/.test(apiKey ?? '')) {
+    throw new Error('Funky incoming replies require a Resend API key');
+  }
+  const webhook = {
+    signingSecret,
+    ...(environment !== devEnvironment && { environment }),
+    ...(hasCaptureAddress &&
+      apiKey !== undefined && {
+        incoming: {
+          apiKey,
+          captureAddress,
+          auditCcRecipients: env['FUNKY_EMAIL_FROM_ADDRESS_CC']?.split(',') ?? [],
+        },
+      }),
+  };
+  if (enabled !== 'true') return webhook;
   const campaignFrom = env['FUNKY_EMAIL_FROM_ADDRESS']?.trim();
   const from =
     campaignFrom !== undefined && campaignFrom !== ''
@@ -525,13 +552,43 @@ export async function registerChronosDevNotificationDelivery(
   const logger = app.log as Logger;
   let campaign: ChronosDevCampaignWelcome | undefined;
   await app.register(async (scope) => {
-    await scope.register(
-      makeResendWebhookRoutes({
-        webhookVerifier: makeWebhookVerifier({ webhookSecret: config.signingSecret, logger }),
-        onVerifiedEvent: makeChronosDevDeliveryReceiptHandler(db, logger, config.environment),
-        logger,
-      })
-    );
+    const onVerifiedEvent = makeChronosDevDeliveryReceiptHandler(db, logger, config.environment);
+    const webhookVerifier = makeWebhookVerifier({ webhookSecret: config.signingSecret, logger });
+    const incoming = config.incoming;
+    if (incoming === undefined) {
+      await scope.register(makeResendWebhookRoutes({ webhookVerifier, onVerifiedEvent, logger }));
+    } else {
+      const privateLogger = logger.child({}, { level: 'silent' });
+      const emailEventsRepo = makeResendWebhookEmailEventsRepo({ db, logger: privateLogger });
+      await scope.register(
+        makeResendWebhookRoutes({
+          webhookVerifier,
+          emailEventsRepo,
+          onVerifiedEvent,
+          shouldPersistEvent: (event) =>
+            event.type === 'email.received' &&
+            [...event.data.to, ...(event.data.cc ?? []), ...(event.data.bcc ?? [])].some(
+              (address) => address.trim().toLowerCase() === incoming.captureAddress
+            ),
+          sideEffect: makeInstitutionCorrespondenceResendSideEffect({
+            repo: makeInstitutionCorrespondenceRepo({ db, logger: privateLogger }),
+            officialEmailLookup: { findEntitiesByOfficialEmails: () => Promise.resolve(ok([])) },
+            selfSendContextLookup: { findByInteractionKey: () => Promise.resolve(ok(null)) },
+            findSentThreadCandidates: makeSentThreadCandidateLookup(db),
+            emailEventsRepo,
+            receivedEmailFetcher: makeReceivedEmailFetcher({
+              apiKey: incoming.apiKey,
+              fromAddress: incoming.captureAddress,
+              logger: privateLogger,
+            }),
+            captureAddress: incoming.captureAddress,
+            auditCcRecipients: incoming.auditCcRecipients,
+            logger: privateLogger,
+          }),
+          logger,
+        })
+      );
+    }
     const send = config.send;
     if (send === undefined) return;
     if (entityRepo === undefined)

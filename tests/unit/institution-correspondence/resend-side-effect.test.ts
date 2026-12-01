@@ -82,6 +82,100 @@ const createStoredEvent = (
 });
 
 describe('makeInstitutionCorrespondenceResendSideEffect', () => {
+  it.each([1, 2])(
+    'routes a capture-only reply with %i confirmed sent candidates',
+    async (count) => {
+      const sender = 'office@example.test';
+      const sentAt = '2026-03-24T11:00:00.000Z';
+      const receivedAt = '2026-03-25T13:00:00.000Z';
+      const threads = Array.from({ length: count }, (_, n) =>
+        createThreadRecord({
+          id: 'existing-thread-' + String(n),
+          threadKey: 'existing-thread-key-' + String(n),
+          phase: 'awaiting_reply',
+          record: createThreadAggregateRecord({
+            submissionPath: 'platform_send',
+            institutionEmail: sender,
+            correspondence: [
+              createPlatformSendOutboundEntry({
+                resendEmailId: 'sent-' + String(n),
+                subject,
+                toAddresses: [sender],
+                occurredAt: sentAt,
+              }),
+            ],
+          }),
+        })
+      );
+      const repo = makeInMemoryCorrespondenceRepo({ threads });
+      const updateStoredEvent = vi.fn(async () => ok(createStoredEvent()));
+      const sideEffect = makeInstitutionCorrespondenceResendSideEffect({
+        repo,
+        officialEmailLookup: { findEntitiesByOfficialEmails: async () => ok([]) },
+        selfSendContextLookup: { findByInteractionKey: async () => ok(null) },
+        findSentThreadCandidates: async () => ok(threads),
+        emailEventsRepo: {
+          insert: async () => ok(createStoredEvent()),
+          findBySvixId: async () => ok(null),
+          findThreadKeyByMessageReferences: async () => ok(null),
+          updateStoredEvent,
+        },
+        receivedEmailFetcher: {
+          getReceivedEmail: async () =>
+            ok({
+              id: 'reply-fixture',
+              from: sender,
+              to: [captureAddress],
+              cc: [],
+              bcc: [],
+              replyTo: [],
+              subject: 'Re: ' + subject,
+              html: null,
+              text: 'Private fixture',
+              headers: {},
+              messageId: null,
+              attachments: [],
+              createdAt: new Date(receivedAt),
+              rawDownloadUrl: null,
+              rawExpiresAt: null,
+            }),
+        },
+        captureAddress,
+        auditCcRecipients: [],
+        logger: testLogger,
+      });
+      const input = {
+        event: {
+          type: 'email.received' as const,
+          created_at: receivedAt,
+          data: {
+            email_id: 'reply-fixture',
+            from: sender,
+            to: [captureAddress],
+            subject: 'Re: ' + subject,
+            created_at: receivedAt,
+          },
+        },
+        storedEvent: createStoredEvent({ emailId: 'reply-fixture', fromAddress: sender }),
+      };
+      await sideEffect.handle(input);
+      await sideEffect.handle(input);
+      const thread = await repo.findThreadById('existing-thread-0');
+      expect(thread.isOk() && thread.value?.phase).toBe(
+        count === 1 ? 'reply_received_unreviewed' : 'awaiting_reply'
+      );
+      expect(thread.isOk() && thread.value?.record.correspondence).toHaveLength(
+        count === 1 ? 2 : 1
+      );
+      expect(updateStoredEvent).toHaveBeenLastCalledWith(
+        'stored-1',
+        expect.objectContaining({
+          metadata: expect.objectContaining({ matchStatus: count === 1 ? 'matched' : 'ambiguous' }),
+        })
+      );
+    }
+  );
+
   it('reconciles email.sent into awaiting_reply for platform-send threads and publishes thread_started once', async () => {
     const emailCreatedAt = new Date('2026-04-03T16:43:05.312Z');
     const eventCreatedAt = new Date('2026-04-03T16:49:05.312Z');

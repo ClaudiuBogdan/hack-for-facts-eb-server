@@ -201,6 +201,7 @@ export {
 
 export {
   makeInstitutionCorrespondenceRepo,
+  makeSentThreadCandidateLookup,
   type InstitutionCorrespondenceRepoConfig,
 } from './shell/repo/institution-correspondence-repo.js';
 
