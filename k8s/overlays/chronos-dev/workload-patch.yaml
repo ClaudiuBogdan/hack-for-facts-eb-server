@@ -16,6 +16,9 @@ spec:
         reported-execution-revision: 4bd09e2a
     spec:
       serviceAccountName: hack-for-facts-eb-server
+      imagePullSecrets:
+        - name: registry-credentials
+        - name: transparenta-eu-dev-griffin-registry-pull
       automountServiceAccountToken: false
       securityContext:
         seccompProfile:
