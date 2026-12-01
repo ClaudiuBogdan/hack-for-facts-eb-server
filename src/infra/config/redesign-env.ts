@@ -61,6 +61,8 @@ const RedesignEnvSchema = Type.Object({
   CLERK_SECRET_KEY: Type.Optional(Type.String({ minLength: 1 })),
   CLERK_JWT_KEY: Type.Optional(Type.String({ minLength: 1 })),
   CLERK_ISSUER: Type.Optional(Type.String({ minLength: 1 })),
+  CLERK_PUBLISHABLE_KEY: Type.Optional(Type.String({ minLength: 1 })),
+  AUTH_DOCUMENT_RELAY_KEY: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9_-]{43,128}$' })),
   CLERK_AUTHORIZED_PARTIES: Type.Optional(Type.String({ minLength: 1 })),
   UNSUBSCRIBE_HMAC_SECRET: Type.Optional(Type.String({ minLength: 32 })),
   BULLMQ_REDIS_URL: Type.Optional(Type.String({ minLength: 1 })),
@@ -214,6 +216,9 @@ export interface RedesignConfig {
     readonly jwtKey: string;
     readonly issuer: string;
     readonly authorizedParties: readonly string[];
+    readonly publishableKey?: string;
+    readonly relayKey?: string;
+    readonly secretKey?: string;
   };
   readonly userData?: {
     readonly url: string;
@@ -275,6 +280,8 @@ const STANDALONE_ONLY_KEYS = [
   'CLERK_SECRET_KEY',
   'CLERK_JWT_KEY',
   'CLERK_ISSUER',
+  'CLERK_PUBLISHABLE_KEY',
+  'AUTH_DOCUMENT_RELAY_KEY',
   'CLERK_AUTHORIZED_PARTIES',
   'UNSUBSCRIBE_HMAC_SECRET',
   'BULLMQ_REDIS_URL',
@@ -670,7 +677,14 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
       throw new Error(
         'Clerk issuer and authorized parties must be explicit HTTPS or loopback origins'
       );
-    auth = { jwtKey, issuer, authorizedParties };
+    auth = {
+      jwtKey,
+      issuer,
+      authorizedParties,
+      ...(e.CLERK_PUBLISHABLE_KEY === undefined ? {} : { publishableKey: e.CLERK_PUBLISHABLE_KEY }),
+      ...(e.CLERK_SECRET_KEY === undefined ? {} : { secretKey: e.CLERK_SECRET_KEY }),
+      ...(e.AUTH_DOCUMENT_RELAY_KEY === undefined ? {} : { relayKey: e.AUTH_DOCUMENT_RELAY_KEY }),
+    };
   }
 
   let userData: RedesignConfig['userData'];

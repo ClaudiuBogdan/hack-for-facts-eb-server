@@ -1,6 +1,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
+  CLERK_PUBLISHABLE_KEY: pk_test_aW5maW5pdGUtYnVmZmFsby0xNS5jbGVyay5hY2NvdW50cy5kZXYk
   name: hack-for-facts-eb-server-config
   namespace: hack-for-facts
 data:

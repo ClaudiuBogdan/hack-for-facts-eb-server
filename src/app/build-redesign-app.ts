@@ -21,6 +21,7 @@ import fastifyLib, { type FastifyInstance, type FastifyReply } from 'fastify';
 import mercuriusPlugin from 'mercurius';
 
 import { registerAccessLog, type AccessLogMode } from './access-log.js';
+import { registerAuthDocumentRoute, type AuthDocumentConfig } from './auth-document-route.js';
 import { registerAuthSessionRoute } from './auth-session-route.js';
 import {
   registerChronosDevNotificationDelivery,
@@ -61,6 +62,7 @@ import {
   makeGraphQLContext,
   registerSessionCookieCache,
   type AuthProvider,
+  type ClerkCookieScope,
 } from '../modules/auth/index.js';
 import {
   makeBudgetModule,
@@ -128,6 +130,8 @@ export interface RedesignAgentDeps {
 }
 
 export interface BuildRedesignAppDeps {
+  readonly authCookieScope?: ClerkCookieScope;
+  readonly authDocument?: AuthDocumentConfig;
   readonly reportedExecutionSummaries?: boolean;
   readonly queueRedis?: QueueRedisHealthConfig;
   readonly kernelConfig: KernelConfig;
@@ -320,7 +324,7 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
   // Paging access (PAGING_AUTH_ENFORCED): the REST gates and the cache headers go on every route,
   // the usage signals' own included, so this route hook comes first. It adds no request hook.
   if (deps.pagingAuthEnforced === true) installPagingRoutes(app, deps.authProvider);
-  if (deps.authProvider !== undefined) registerSessionCookieCache(app);
+  if (deps.authProvider !== undefined) registerSessionCookieCache(app, deps.authCookieScope);
   // The usage signals before every other hook, plugin and route (CORS below answers a preflight
   // from a request hook).
   registerUsageSignals(app);
@@ -1176,7 +1180,17 @@ export const registerRedesignSurface = async (
     };
   };
   // Session check (owner, 1 Dec 2026): 204 or 401, private, no-store, no database read.
-  if (deps.authProvider !== undefined) registerAuthSessionRoute(app, deps.authProvider);
+  if (deps.authProvider !== undefined) {
+    registerAuthSessionRoute(app, deps.authProvider);
+    if (deps.authDocument !== undefined) {
+      registerAuthDocumentRoute(
+        app,
+        deps.authDocument,
+        deps.authProvider,
+        (key) => kernel.rateLimiter.consume(key).allowed
+      );
+    }
+  }
   app.get('/api/v1/health', async (_request, reply) => {
     const [report, dependencies] = await Promise.all([
       kernel.health(),

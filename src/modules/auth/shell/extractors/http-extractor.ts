@@ -1,14 +1,17 @@
+import { selectClerkCookie, type ClerkCookieScope } from './clerk-cookie.js';
 import { AUTH_HEADER, BEARER_PREFIX } from '../../core/types.js';
 
 import type { SessionExtractor } from '../../core/ports.js';
 import type { FastifyRequest } from 'fastify';
 
+const cookieScopes = new WeakMap<FastifyRequest, ClerkCookieScope>();
+
+export function setSessionCookieScope(request: FastifyRequest, scope: ClerkCookieScope): void {
+  cookieScopes.set(request, scope);
+}
+
 export function sessionCookieToken(request: FastifyRequest): string | null {
-  const cookies = request.headers.cookie?.split(';').map((part) => part.trim());
-  const values = cookies?.filter((part) => part.startsWith('__session='));
-  if (values?.length !== 1 || cookies?.includes('__client_uat=0') === true) return null;
-  const value = values[0]?.slice('__session='.length).trim();
-  return value === undefined || value === '' ? null : value;
+  return selectClerkCookie(request.headers.cookie ?? '', cookieScopes.get(request));
 }
 
 function acceptsSessionCookie(request: FastifyRequest): boolean {

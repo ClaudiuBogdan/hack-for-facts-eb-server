@@ -1,4 +1,5 @@
-import { sessionCookieToken } from '../extractors/http-extractor.js';
+import { type ClerkCookieScope } from '../extractors/clerk-cookie.js';
+import { sessionCookieToken, setSessionCookieScope } from '../extractors/http-extractor.js';
 
 import type { FastifyInstance, onSendHookHandler } from 'fastify';
 
@@ -30,8 +31,9 @@ const setSessionCacheHeaders: onSendHookHandler = (request, reply, payload, done
 };
 
 /** Keep cookie-authenticated responses private even when paging enforcement is off. */
-export function registerSessionCookieCache(app: FastifyInstance): void {
+export function registerSessionCookieCache(app: FastifyInstance, scope?: ClerkCookieScope): void {
   app.addHook('onRequest', (request, _reply, done) => {
+    if (scope !== undefined) setSessionCookieScope(request, scope);
     if (sessionCookieToken(request) !== null) {
       delete request.headers['if-none-match'];
       delete request.headers['if-modified-since'];

@@ -121,6 +121,7 @@ export { mcpSessionExtractor, makeMCPSessionExtractor } from './shell/extractors
 // Middleware (Fastify REST)
 // ─────────────────────────────────────────────────────────────────────────────
 
+export { clerkCookieScope, type ClerkCookieScope } from './shell/extractors/clerk-cookie.js';
 export { registerSessionCookieCache } from './shell/middleware/session-cookie-cache.js';
 
 export {

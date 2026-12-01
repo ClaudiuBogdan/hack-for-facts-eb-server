@@ -10,7 +10,7 @@ import { buildRedesignApp } from './app/build-redesign-app.js';
 import { loadChronosDevEmailConfig } from './app/chronos-dev-notification-delivery.js';
 import { loadRedesignConfig } from './infra/config/redesign-env.js';
 import { makeUserDataClient } from './infra/database/user-client.js';
-import { makeConfiguredJWTProvider } from './modules/auth/index.js';
+import { clerkCookieScope, makeConfiguredJWTProvider } from './modules/auth/index.js';
 
 const main = async (): Promise<void> => {
   const config = loadRedesignConfig(process.env);
@@ -23,6 +23,24 @@ const main = async (): Promise<void> => {
     throw new Error('Chronos dev notification delivery requires the user database');
   const authProvider =
     config.auth === undefined ? undefined : await makeConfiguredJWTProvider(config.auth);
+
+  const authCookieScope =
+    config.auth === undefined
+      ? undefined
+      : clerkCookieScope(config.auth.issuer, config.auth.publishableKey);
+
+  const auth = config.auth;
+  const authDocument =
+    auth?.publishableKey !== undefined &&
+    auth.secretKey !== undefined &&
+    auth.relayKey !== undefined
+      ? {
+          ...auth,
+          publishableKey: auth.publishableKey,
+          secretKey: auth.secretKey,
+          relayKey: auth.relayKey,
+        }
+      : undefined;
 
   const userDb = config.userData === undefined ? undefined : makeUserDataClient(config.userData);
   const { app, kernel } = await buildRedesignApp({
@@ -44,6 +62,8 @@ const main = async (): Promise<void> => {
         },
       }),
     ...(authProvider !== undefined && { authProvider }),
+    ...(authCookieScope !== undefined && { authCookieScope }),
+    ...(authDocument !== undefined && { authDocument }),
     logLevel: config.logLevel,
     corsAllowedOrigins: config.corsAllowedOrigins,
     trustProxy: config.trustProxy,
