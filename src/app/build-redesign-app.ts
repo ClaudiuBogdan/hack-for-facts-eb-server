@@ -289,6 +289,12 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
     trustProxy: fastifyTrustProxy(deps.trustProxy),
   });
 
+  app.addHook('onResponse', async (_request, reply) => {
+    if (reply.statusCode >= 500 && reply.statusCode <= 599) {
+      app.log.error({ event: 'transparenta.http.5xx' }, 'HTTP server error');
+    }
+  });
+
   // ── CORS ─────────────────────────────────────────────────────────────────────
   // The browser client calls /api/v1/graphql + /api/v1/mcp cross-origin, so the
   // API must answer OPTIONS preflight and set Access-Control-Allow-Origin.
