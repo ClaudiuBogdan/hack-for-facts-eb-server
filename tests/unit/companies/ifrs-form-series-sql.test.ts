@@ -461,11 +461,11 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
     }
   });
 
-  it('concurrent reads after the retry window share one probe', async () => {
+  it('reads that need the views share one views probe after the retry window; the complete statements answer is kept', async () => {
     let probes = 0;
     const { db } = scriptedDb((sql) => {
       if (sql.includes('limit')) probes += 1;
-      // The views stay missing, so the capability set is never complete.
+      // The views stay missing, so their capability is never complete.
       return sql.includes(IFRS_VIEW) || sql.includes(FORM_VIEW)
         ? pgError('42P01')
         : views([], [], [typedRow()])(sql);
@@ -475,6 +475,35 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
     try {
       now.mockReturnValue(1_000_000);
       await repo.getIfrsFormSeries(CUI);
+      // Three statement probes and one on each view.
+      expect(probes).toBe(5);
+      now.mockReturnValue(1_000_000 + 11 * 60 * 1000);
+      await Promise.all([
+        repo.getFinancials(CUI),
+        repo.getLongFormOnlyStatements(CUI),
+        repo.getIfrsFormSeries(CUI),
+        repo.getIfrsFormSeries(CUI),
+        repo.getIfrsFormSeries(CUI),
+      ]);
+      // One probe of the two views, shared; the statements were complete.
+      expect(probes).toBe(7);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('statement reads share one statements probe after the retry window; the complete views answer is kept', async () => {
+    let probes = 0;
+    const { db } = scriptedDb((sql) => {
+      if (sql.includes('limit')) probes += 1;
+      // The file-URL view stays missing, so the statements answer is never complete.
+      return sql.includes(RESOURCES) ? pgError('42P01') : views([ifrsRow()], [], [typedRow()])(sql);
+    });
+    const repo = makeCompaniesRepo(db);
+    const now = vi.spyOn(Date, 'now');
+    try {
+      now.mockReturnValue(1_000_000);
+      expect((await repo.getIfrsFormSeries(CUI))._unsafeUnwrap()?.years).toHaveLength(1);
       expect(probes).toBe(5);
       now.mockReturnValue(1_000_000 + 11 * 60 * 1000);
       await Promise.all([
@@ -482,25 +511,86 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
         repo.getLongFormOnlyStatements(CUI),
         repo.getIfrsFormSeries(CUI),
       ]);
-      expect(probes).toBe(10);
+      // One probe of the three statement capabilities, shared; the views were complete.
+      expect(probes).toBe(8);
     } finally {
       now.mockRestore();
     }
   });
 
-  it('a probe that fails while a read records a loss leaves no stale answer behind', async () => {
+  it('a views probe that fails while a read records a loss leaves no stale answer behind', async () => {
+    const T0 = 1_000_000;
+    let viewReads: 'ok' | 'held' | 'denied' = 'ok';
+    let readGate: Promise<void> | null = null;
+    let probeGate: Promise<void> | null = null;
+    const { db } = scriptedDb(async (sql) => {
+      const onViews = sql.includes(IFRS_VIEW) || sql.includes(FORM_VIEW);
+      if (sql.includes('limit')) {
+        if (onViews && probeGate !== null) {
+          await probeGate;
+          return pgError('57014');
+        }
+        return [];
+      }
+      if (onViews && viewReads === 'held' && readGate !== null) {
+        await readGate;
+        return pgError('42501');
+      }
+      if (onViews && viewReads === 'denied') return pgError('42501');
+      return views([ifrsRow()], [], [typedRow()])(sql);
+    });
+    const repo = makeCompaniesRepo(db);
+    const now = vi.spyOn(Date, 'now');
+    try {
+      // The views are readable: known as such.
+      now.mockReturnValue(T0);
+      expect((await repo.getIfrsFormSeries(CUI))._unsafeUnwrap()?.years).toHaveLength(1);
+      // An older read starts with that answer and waits on its statements.
+      const held = gate();
+      readGate = held.held;
+      viewReads = 'held';
+      const olderRead = repo.getIfrsFormSeries(CUI);
+      await settled();
+      // Another read loses the views and records it.
+      viewReads = 'denied';
+      expect((await repo.getIfrsFormSeries(CUI))._unsafeUnwrap()).toBeNull();
+      // The retry window ends; a new views probe starts and waits.
+      now.mockReturnValue(T0 + 11 * 60 * 1000);
+      const probe = gate();
+      probeGate = probe.held;
+      const duringProbe = repo.getIfrsFormSeries(CUI);
+      await settled();
+      // The older read loses the views too and records it on the pending probe.
+      held.release();
+      expect((await olderRead)._unsafeUnwrap()).toBeNull();
+      // The probe then fails with a real error: that read is an error.
+      probe.release();
+      expect((await duringProbe).isErr()).toBe(true);
+      // Nothing built from the old flags is left: the next read probes again
+      // and finds the views.
+      probeGate = null;
+      readGate = null;
+      viewReads = 'ok';
+      expect((await repo.getIfrsFormSeries(CUI))._unsafeUnwrap()?.years).toHaveLength(1);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('a statements probe that fails while a read records a loss leaves no stale answer behind', async () => {
     const QUALIFICATION = '"companies_v2"."financial_qualification_active"';
     const T0 = 1_000_000;
-    let viewsMissing = true;
-    let probeFails = false;
+    let urlsMissing = true;
     let probeGate: Promise<void> | null = null;
     let typedGate: Promise<void> | null = null;
     const { db } = scriptedDb(async (sql) => {
       const onViews = sql.includes(IFRS_VIEW) || sql.includes(FORM_VIEW);
       if (sql.includes('limit')) {
-        if (probeGate !== null) await probeGate;
-        if (onViews && probeFails) return pgError('57014');
-        return onViews && viewsMissing ? pgError('42P01') : [];
+        if (!onViews && probeGate !== null) {
+          await probeGate;
+          return pgError('57014');
+        }
+        return sql.includes(RESOURCES) && urlsMissing ? pgError('42P01') : [];
       }
       if (typedGate !== null && sql.includes(TYPED_READ) && sql.includes(QUALIFICATION)) {
         await typedGate;
@@ -510,38 +600,74 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
     });
     const repo = makeCompaniesRepo(db);
     const now = vi.spyOn(Date, 'now');
+    const reasonOf = async (): Promise<string | null | undefined> =>
+      (await repo.getFinancials(CUI))._unsafeUnwrap()[0]?.qualification.reason;
     try {
-      // The views are missing at first: known as unreadable.
+      // The file-URL view is missing at first: the statements answer is incomplete.
       now.mockReturnValue(T0);
-      expect((await repo.getIfrsFormSeries(CUI))._unsafeUnwrap()).toBeNull();
-      // A typed read starts and waits on its statement.
+      expect(await reasonOf()).not.toBe('qualification_unavailable');
+      // A typed read starts with that answer and waits on its statement.
       const typed = gate();
       typedGate = typed.held;
       const olderRead = repo.getFinancials(CUI);
       await settled();
-      // The retry window ends; the views are back; a new probe starts and waits.
+      // The retry window ends; the view is back; a new statements probe starts and waits.
       now.mockReturnValue(T0 + 11 * 60 * 1000);
-      viewsMissing = false;
-      probeFails = true;
+      urlsMissing = false;
       const probe = gate();
       probeGate = probe.held;
-      const duringProbe = repo.getIfrsFormSeries(CUI);
+      const duringProbe = repo.getLongFormOnlyStatements(CUI);
       await settled();
-      // The older read loses the qualification view and records it.
+      // The older read loses the qualification view and records it on the pending probe.
       typed.release();
-      expect((await olderRead).isOk()).toBe(true);
+      expect((await olderRead)._unsafeUnwrap()[0]?.qualification.reason).toBe(
+        'qualification_unavailable'
+      );
       // The probe then fails with a real error: that read is an error.
       probe.release();
       expect((await duringProbe).isErr()).toBe(true);
       // Nothing built from the old flags is left: the next read probes again
-      // and finds the views.
-      probeFails = false;
+      // and reads the qualification.
       probeGate = null;
       typedGate = null;
-      expect((await repo.getIfrsFormSeries(CUI))._unsafeUnwrap()?.years).toHaveLength(1);
+      expect(await reasonOf()).not.toBe('qualification_unavailable');
     } finally {
       now.mockRestore();
     }
+  });
+
+  it('a loss recorded from an older answer does not restore what another read lost since', async () => {
+    const QUALIFICATION = '"companies_v2"."financial_qualification_active"';
+    let qualifiedAttempts = 0;
+    let seriesGate: Promise<void> | null = null;
+    const { db } = scriptedDb(async (sql) => {
+      if (sql.includes('limit')) return [];
+      if (sql.includes(TYPED_READ) && sql.includes(QUALIFICATION)) {
+        qualifiedAttempts += 1;
+        return pgError('42501');
+      }
+      // The IFRS-file years with the file-URL join: held, then refused.
+      if (sql.includes(IFRS_VIEW) && sql.includes(RESOURCES)) {
+        if (seriesGate !== null) await seriesGate;
+        return pgError('42501');
+      }
+      return views([ifrsRow()], [], [typedRow()])(sql);
+    });
+    const repo = makeCompaniesRepo(db);
+    // A series read takes the complete statements answer and waits on its statement.
+    const held = gate();
+    seriesGate = held.held;
+    const series = repo.getIfrsFormSeries(CUI);
+    await settled();
+    // A typed read loses the qualification view: the statements alone from now on.
+    expect((await repo.getFinancials(CUI)).isOk()).toBe(true);
+    expect(qualifiedAttempts).toBe(1);
+    // The series read then loses the file URLs, and records that on top of
+    // what is known NOW, not of the answer it started with.
+    held.release();
+    expect((await series)._unsafeUnwrap()?.years).toHaveLength(1);
+    expect((await repo.getFinancials(CUI)).isOk()).toBe(true);
+    expect(qualifiedAttempts).toBe(1);
   });
 
   it('a real database error stays an error, never an empty or unknown answer', async () => {
@@ -577,22 +703,40 @@ describe('the company profile marks its own typed years', () => {
     (await makeCompaniesRepo(db).getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS))._unsafeUnwrap()
       ?.financials ?? [];
 
-  it('a profile that does not ask for the marks issues no read of them, only the shared probe', async () => {
+  it('a profile that does not ask for the marks issues no statement on the views, not even a probe', async () => {
     const { db, statements } = scriptedDb(profile(() => [markRow()]));
     const repo = makeCompaniesRepo(db);
-    const plain = (await repo.getProfileData(CUI, PUBLISHED_SCOPE))._unsafeUnwrap();
-    expect(plain?.financials.map((y) => y.reportingForm)).toEqual([null, null]);
-    expect(served(statements, FORM_VIEW)).toHaveLength(0);
-    expect(served(statements, IFRS_VIEW)).toHaveLength(0);
-    // The capability probe is shared with the typed statements read: on a cold
-    // repo it touches each view once (`limit 1`, the probe CUI), and never again
-    // while the capabilities are known.
     const onViews = (): Statement[] =>
       statements.filter((x) => x.sql.includes(FORM_VIEW) || x.sql.includes(IFRS_VIEW));
-    expect(onViews()).toHaveLength(2);
-    expect(onViews().every((x) => x.sql.includes('limit'))).toBe(true);
-    await repo.getProfileData(CUI, PUBLISHED_SCOPE);
-    expect(onViews()).toHaveLength(2);
+    const plain = (await repo.getProfileData(CUI, PUBLISHED_SCOPE))._unsafeUnwrap();
+    expect(plain?.financials.map((y) => y.reportingForm)).toEqual([null, null]);
+    // The views have their own probe: a read that serves no form never starts it.
+    expect(onViews()).toHaveLength(0);
+    (await repo.getFinancials(CUI))._unsafeUnwrap();
+    (await repo.getLongFormOnlyStatements(CUI))._unsafeUnwrap();
+    expect(onViews()).toHaveLength(0);
+    // The first read that needs the views probes each once (`limit 1`, the probe
+    // CUI), then reads the marks; later reads do not probe again.
+    await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS);
+    expect(onViews().filter((x) => x.sql.includes('limit'))).toHaveLength(2);
+    expect(onViews().filter((x) => !x.sql.includes('limit'))).toHaveLength(1);
+    await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS);
+    expect(onViews().filter((x) => x.sql.includes('limit'))).toHaveLength(2);
+  });
+
+  it('a real error of the views probe fails only the reads that need the views', async () => {
+    // The probe of the views times out; every other statement answers.
+    const { db } = scriptedDb((sql) =>
+      sql.includes('limit') && (sql.includes(FORM_VIEW) || sql.includes(IFRS_VIEW))
+        ? pgError('57014')
+        : profile(() => [markRow()])(sql)
+    );
+    const repo = makeCompaniesRepo(db);
+    expect((await repo.getProfileData(CUI, PUBLISHED_SCOPE)).isOk()).toBe(true);
+    expect((await repo.getFinancials(CUI)).isOk()).toBe(true);
+    expect((await repo.getLongFormOnlyStatements(CUI)).isOk()).toBe(true);
+    expect((await repo.getIfrsFormSeries(CUI)).isErr()).toBe(true);
+    expect((await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS)).isErr()).toBe(true);
   });
 
   it('one extra one-company statement; the year of the same publisher and layout is marked', async () => {

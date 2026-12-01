@@ -32,8 +32,7 @@ import {
 } from '../../core/types.js';
 import {
   makeCompanyCountyProfile,
-  makeCompanyFinancialQualityAssessment,
-  makeCompanyFinancials,
+  makeCompanyFinancialsAssessed,
   makeCompanyList,
   makeCompanyMainActivityHistory,
   makeCompanyProfile,
@@ -301,9 +300,12 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
     inputShape: { cui: z.string().describe('The company CUI/CIF (digits only).') },
     async handler(args): Promise<McpToolOutput> {
       const cui = strArg(args, 'cui');
-      const res = await makeCompanyFinancials(deps, cui);
+      // The statements and the advisory assessment are read under ONE pin, so
+      // the parent is rechecked once after both (an assessment failure is null
+      // beside the statements, never an error: H2).
+      const res = await makeCompanyFinancialsAssessed(deps, cui);
       if (res.isErr()) return errorOut('financials', res.error.message);
-      const f = res.value;
+      const f = res.value.financials;
       if (f === null)
         return {
           ok: true,
@@ -311,16 +313,13 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
           query: { cui },
           summary: `No financials for CUI ${cui}.`,
         };
-      // Advisory parity with GraphQL Company.financialQualityAssessment: an
-      // assessment failure must not take down the financials payload (H2).
-      const qa = await makeCompanyFinancialQualityAssessment(deps, cui);
       const ifrsYears = f.ifrsFormYears?.length ?? 0;
       return {
         ok: true,
         kind: 'financials',
         query: { cui },
         link: companyLink(cui),
-        item: { ...f, qualityAssessment: qa.isOk() ? qa.value : null },
+        item: { ...f, qualityAssessment: res.value.qualityAssessment },
         summary:
           `${n(f.years.length)} financial year(s) for CUI ${cui}` +
           (f.latest !== null

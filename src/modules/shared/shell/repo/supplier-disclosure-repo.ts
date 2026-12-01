@@ -27,7 +27,7 @@ import { sql, type Kysely } from 'kysely';
 import { ok, type Result } from 'neverthrow';
 
 import { makeDocumentRepo } from './document-repo.js';
-import { makeFlowsRepo } from './flows-repo.js';
+import { makeFlowsRepo, withPartyCodeRefusal } from './flows-repo.js';
 import { makeSearchRepo } from './search-repo.js';
 import { FiscalCodeSet, type PublicSupplierCodes } from '../../core/types.js';
 
@@ -309,7 +309,9 @@ export const makeDisclosedReadRepos = (
   const supplierDisclosure = makeSupplierDisclosureRepo(disclosureDb, enforced, Date.now, log);
   return {
     supplierDisclosure,
-    flowsRepo: withSupplierDisclosure(makeFlowsRepo(db), supplierDisclosure),
+    // The gate reads for the queried code before the repository does, so the
+    // identifier refusal is applied once more outside it.
+    flowsRepo: withPartyCodeRefusal(withSupplierDisclosure(makeFlowsRepo(db), supplierDisclosure)),
     documentRepo: withDocumentDisclosure(makeDocumentRepo(db), supplierDisclosure),
     searchRepo: withSearchDisclosure(makeSearchRepo(db), supplierDisclosure),
   };

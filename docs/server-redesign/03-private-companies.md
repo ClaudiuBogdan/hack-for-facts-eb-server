@@ -627,8 +627,18 @@ output: { ok, kind:'resolution', query, matches: [{ value, label, cui?, confiden
   (`items`, `denominator`, `coverage`, `caveats`). Calls `makeCompanyList`.
   Enforces the catalog **Entity Resolution Gate**: ranks/filters by CUI/code, not
   names; echoes resolved entities.
-- **`get_company_financials`** — `input { cui, yearFrom?, yearTo? }` → year series
-  - latest + trajectory. Calls `makeCompanyFinancials`.
+- **`get_company_financials`** — `input { cui }` → year series
+  - latest + trajectory. Calls `makeCompanyFinancialsAssessed`.
+  - **One pin (2026-11-26).** `companyFinancials` and this tool read under one pin and answer
+    after one parent recheck that follows every read they serve from (`runPinned`). The tool
+    reads the advisory quality assessment after the statements, inside the same pin, and not at
+    all when the statements answer is null.
+    GraphQL decides the served rows once more when the whole operation settled
+    (`confirmServedScope`, like `company`); an answer without a row of the CUI has nothing to
+    decide. Cost per attempt: one scope capture and one recheck, plus the final check on
+    GraphQL; a moved scope is read again once. A registry this runtime cannot read (missing or
+    ungranted views) does not block the answer, and the organization of a served CUI is checked
+    either way. Any other failure of the capture or of a recheck fails the call.
   - **IFRS-form series (PRIV-ZVPV, 2026-11-26).** `companyFinancials.ifrsFormYears`, and the
     same list on this tool, serve the Ministry of Finance IFRS-file years (filer class `ir`,
     FY2012–2018) from the view `companies_v2.ifrs_form_financials`. Each typed year carries
@@ -637,9 +647,10 @@ output: { ok, kind:'resolution', query, matches: [{ value, label, cui?, confiden
     own one-company statement and is never folded into the typed statements read; `company(cui)`
     reads the marks only when `financials { reportingForm | formEvidence }` is selected (the MCP
     snapshot always does), so a profile without them gains no read. Both views sit behind one
-    capability, probed together with the typed statements' capabilities (`limit 1` on the probe
-    CUI, once while the answer is complete, again after the retry window otherwise), so a real
-    error of that probe fails the read that started it. A figure is null for a
+    capability with its own probe (`limit 1` on the probe CUI), started only by a read that needs
+    the views: the series, or a profile that asks for the marks. It is kept while the answer is
+    complete and probed again after the retry window otherwise; a real error of it fails only
+    those reads. A figure is null for a
     blank source cell and for a layout without exactly one verified rule. The figures are source
     observations outside the admission policy: they never enter `years`, `latest`, `trajectory`,
     a summary or `hasFinancials`. A trajectory answers `reporting_form_changed` on all three

@@ -43,7 +43,7 @@ import {
   makeCompanyComposition,
   makeCompanyMainActivityHistory,
   makeCompanyCountyProfile,
-  makeCompanyFinancials,
+  makeCompanyFinancialsServed,
   makeCompanyList,
   makeCompanyRegistry,
   makeCompanyResolve,
@@ -350,8 +350,24 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
         };
       },
 
-      companyFinancials: async (_r: unknown, args: { cui: string }) =>
-        unwrap(await makeCompanyFinancials(deps, args.cui)),
+      companyFinancials: async (
+        _r: unknown,
+        args: { cui: string },
+        context?: unknown,
+        info?: GraphQLResolveInfo
+      ) => {
+        const served = unwrap(await makeCompanyFinancialsServed(deps, args.cui));
+        // Served rows are decided once more when the whole operation settled
+        // (another root may still be pending), else this root is withheld. An
+        // answer without a row of the CUI has nothing to decide. No re-read.
+        const guard = owningResultGuardOf(context);
+        if (served.servedCuis.length > 0 && guard !== null && info !== undefined) {
+          guard.confirm(responsePathOf(info.path), () =>
+            confirmServedScope(deps.repo, served.scope, served.servedCuis)
+          );
+        }
+        return served.financials;
+      },
 
       // Shared mappers — identical shape on GraphQL + MCP (audit M14); the
       // array field is the result's hits, without its metadata.
