@@ -948,6 +948,10 @@ anonymous and never rejects a first page.
   e.g. a committee's linked bills (up to 500), one project's history, or one contract's
   modifications. Their size belongs to the response-size and query-cost limits that ship with
   the rate limit (root, 1 Dec 2026).
-- **Before the switch can be turned on:** the PNRR dashboard snapshot (`GET /api/v1/pnrr/dashboard-snapshot`)
-  still returns the whole release over an unauthenticated read. It needs the private dashboard
-  channel (owner decision 5 of the design review) first.
+- **The PNRR dashboard snapshot stays public** (`GET /api/v1/pnrr/dashboard-snapshot`, the whole
+  release). The owner, 1 Dec 2026: "PNRR dashboard is ok." It is not an activation blocker; this
+  replaces the design review's decision 5 (a private channel).
+- **Before the switch can be turned on:**
+  - the client paging foundation is live on dev;
+  - the per-IP rate limit has shipped;
+  - root has the owner's go at switch-on time.
