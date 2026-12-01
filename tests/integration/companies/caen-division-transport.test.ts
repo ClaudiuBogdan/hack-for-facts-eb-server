@@ -28,6 +28,7 @@ import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo
 import { baseTypeDefs, mergeGraphqlSlices, scalarResolvers } from '@/modules/shared/index.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 import { PUBLISHED_SCOPE } from '../../unit/companies/registry-fixtures.js';
 import { stubFlows, stubRepo } from '../../unit/companies/repo-fixtures.js';
 
@@ -52,7 +53,7 @@ const world = (rows: readonly unknown[] = []) => {
     respond: (sql) => (sql.includes('with filtered as materialized') ? rows : []),
     onBeginTransaction: (settings) => transactions.push(settings),
   });
-  const repo = stubRepo({ countBy: makeCompaniesRepo(db).countBy });
+  const repo = stubRepo({ countBy: makeCompaniesRepo(db, noNaturalPersonForms).countBy });
   const deps = {
     repo,
     flowsRepo: stubFlows(),

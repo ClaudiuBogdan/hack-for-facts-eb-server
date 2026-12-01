@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 
 import { PUBLISHED_SCOPE } from './registry-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
@@ -47,7 +48,7 @@ describe('companies list — hasFinancials presence applies the financials priva
     { name: 'absent', isNull: true, prefix: 'not ' },
   ])('$name branch', async ({ isNull, prefix }) => {
     const { db, sql } = recordingDb();
-    const res = await makeCompaniesRepo(db).listCompanies(
+    const res = await makeCompaniesRepo(db, noNaturalPersonForms).listCompanies(
       { hasFinancials: { isNull } },
       'name',
       { page: 1, pageSize: 10 },

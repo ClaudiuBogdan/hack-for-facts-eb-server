@@ -51,6 +51,7 @@ import {
   type ApiError,
   type FilterInput,
   type MeiliClient,
+  type NaturalPersonFormRepo,
   type OffsetParams,
 } from '@/modules/shared/index.js';
 import { foldDiacritics } from '@/modules/shared/shell/repo/fold.js';
@@ -521,10 +522,12 @@ const cuiStateOf = (
 const mapListRow = (
   row: SpineRow,
   scope: CompanyRegistryEnvelope,
-  active: ReadonlySet<string>
+  active: ReadonlySet<string>,
+  inFormsRead: ReadonlySet<string>
 ): CompanyListRow => {
-  const profile = profileFromRow(row);
-  const { name, nameSource } = displayName(row.core_name, profile, row.cui);
+  const person = inFormsRead.has(row.cui);
+  const profile = profileFromRow(row, person);
+  const { name, nameSource } = displayName(row.core_name, profile, row.cui, person);
   const status = profile?.statusCode.value ?? null;
   return {
     cui: row.cui,
@@ -581,8 +584,14 @@ export interface CompaniesRepoOptions {
   readonly caenDivisionMaxCompanies?: number;
 }
 
+/**
+ * @param naturalPersonForms the kernel's registry forms. Every read that serves a company name
+ *   asks it once for the codes it serves, after the module's own refusals, and masks the name of
+ *   a code it gives (beside the ones the pinned profile gives). Its refusal is the read's.
+ */
 export const makeCompaniesRepo = (
   db: Db,
+  naturalPersonForms: NaturalPersonFormRepo,
   repoOptions: CompaniesRepoOptions = {}
 ): CompaniesRepository => {
   const meiliEntitiesIndex = repoOptions.meiliEntitiesIndex ?? 'entities';
@@ -1150,6 +1159,9 @@ export const makeCompaniesRepo = (
         .limit(1)
         .executeTakeFirst();
       if (org === undefined) return ok(null);
+      const forms = await naturalPersonForms.naturalPersonCodes([cui]);
+      if (forms.isErr()) return err(forms.error);
+      const person = forms.value.has(cui);
 
       // ONRC evidence of the pinned edition (or the envelope state alone),
       // ANAF fiscal and the financial statements: independent reads, so the
@@ -1172,7 +1184,7 @@ export const makeCompaniesRepo = (
         // Its own one-company statement, beside the statements read, and only
         // for a profile that serves the form of its years.
         options.formMarks === true ? readFormMarks(cui) : [],
-        readRegistryEvidence(db, scope, cui, isOnrcQualifiedCui(cui)).then(
+        readRegistryEvidence(db, scope, cui, isOnrcQualifiedCui(cui), person).then(
           (evidence) => ({ evidence, lost: false as const }),
           (error: unknown) => {
             if (isPublished(scope) && isCapabilityError(error)) {
@@ -1186,7 +1198,7 @@ export const makeCompaniesRepo = (
 
       const evidence = registry.evidence;
       const profile = evidence.profile;
-      const { name, nameSource } = displayName(org.name, profile, cui);
+      const { name, nameSource } = displayName(org.name, profile, cui, person);
       const status = profile?.statusCode.value ?? null;
       const territory = territoryOf(profile);
 
@@ -1205,7 +1217,7 @@ export const makeCompaniesRepo = (
         // Never an address: the edition exposes derived geography only.
         address: { display: '', county: territory?.countyName ?? null, locality: null },
         // The fiscal register's name of a natural-person form is served masked too.
-        fiscal: mapFiscal(fiscal, isNaturalPersonProfile(profile)),
+        fiscal: mapFiscal(fiscal, person || isNaturalPersonProfile(profile)),
         caenActivities: caenActivitiesOf(evidence.caenObservations, fiscal),
         // v2 person/role tables are privacy_class='restricted'. Keep the public
         // field stable but do not leak representative names without an API gate.
@@ -1282,7 +1294,9 @@ export const makeCompaniesRepo = (
         };
         return ok({ registry: scope, later: absent, earlier: null });
       }
-      const sides = await readDiffSides(db, scope, cui);
+      const forms = await naturalPersonForms.naturalPersonCodes([cui]);
+      if (forms.isErr()) return err(forms.error);
+      const sides = await readDiffSides(db, scope, cui, forms.value.has(cui));
       return ok({ registry: scope, later: sides.later, earlier: sides.earlier });
     } catch (error) {
       // Edition views and territory names only: a capability failure here is
@@ -1451,14 +1465,22 @@ export const makeCompaniesRepo = (
       const estimated = rawCount > LIST_TOTAL_CAP;
       const total = estimated ? LIST_TOTAL_CAP : rawCount;
 
-      const active = isPublished(scope)
-        ? await readActiveCuis(
-            db,
-            scope.editionId,
-            rows.rows.filter((r) => r.p_cui !== null).map((r) => r.cui)
-          )
-        : new Set<string>();
-      return ok({ rows: rows.rows.map((r) => mapListRow(r, scope, active)), total, estimated });
+      const [active, forms] = await Promise.all([
+        isPublished(scope)
+          ? readActiveCuis(
+              db,
+              scope.editionId,
+              rows.rows.filter((r) => r.p_cui !== null).map((r) => r.cui)
+            )
+          : new Set<string>(),
+        naturalPersonForms.naturalPersonCodes(rows.rows.map((r) => r.cui)),
+      ]);
+      if (forms.isErr()) return err(forms.error);
+      return ok({
+        rows: rows.rows.map((r) => mapListRow(r, scope, active, forms.value)),
+        total,
+        estimated,
+      });
     } catch (error) {
       return err(databaseError('listCompanies failed', error));
     }
@@ -1494,27 +1516,34 @@ export const makeCompaniesRepo = (
   const labelHits = async (
     candidates: readonly { cui: string; coreName: string; score: number | null }[],
     scope: CompanyRegistryEnvelope
-  ): Promise<CompanyNameHit[]> => {
+  ): Promise<Result<CompanyNameHit[], ApiError>> => {
+    if (candidates.length === 0) return ok([]);
+    // Every candidate, also one outside the edition's namespace: its directory name is served.
+    const forms = await naturalPersonForms.naturalPersonCodes(candidates.map((c) => c.cui));
+    if (forms.isErr()) return err(forms.error);
     const onrcNames = isPublished(scope)
       ? await readQualifiedNames(
           db,
           scope.editionId,
-          candidates.map((c) => c.cui).filter(isOnrcQualifiedCui)
+          candidates.map((c) => c.cui).filter(isOnrcQualifiedCui),
+          forms.value
         )
       : new Map<string, QualifiedName>();
-    return candidates.map((c): CompanyNameHit => {
-      const qualified = onrcNames.get(c.cui);
-      const onrc = qualified?.name ?? null;
-      return {
-        dim: 'name',
-        value: c.cui,
-        label:
-          onrc ?? servedCompanyName(c.coreName, qualified?.naturalPersonForm === true) ?? c.cui,
-        cui: c.cui,
-        confidence: c.score,
-        labelSource: onrc === null ? 'core_organization' : 'onrc_edition',
-      };
-    });
+    return ok(
+      candidates.map((c): CompanyNameHit => {
+        const qualified = onrcNames.get(c.cui);
+        const onrc = qualified?.name ?? null;
+        const person = forms.value.has(c.cui) || qualified?.naturalPersonForm === true;
+        return {
+          dim: 'name',
+          value: c.cui,
+          label: onrc ?? servedCompanyName(c.coreName, person) ?? c.cui,
+          cui: c.cui,
+          confidence: c.score,
+          labelSource: onrc === null ? 'core_organization' : 'onrc_edition',
+        };
+      })
+    );
   };
 
   const resolveByName = async (
@@ -1596,7 +1625,8 @@ export const makeCompaniesRepo = (
               return coreName === undefined ? [] : [{ cui: o.cui, coreName, score: o.score }];
             });
             const hits = await labelHits(candidates.slice(0, capped), scope);
-            if (hits.length > 0) return ok({ hits, degraded: false });
+            if (hits.isErr()) return err(hits.error);
+            if (hits.value.length > 0) return ok({ hits: hits.value, degraded: false });
           } catch (error) {
             return err(databaseError('resolveByName validation failed', error));
           }
@@ -1654,7 +1684,9 @@ export const makeCompaniesRepo = (
           b.score !== a.score ? b.score - a.score : a.cui < b.cui ? -1 : a.cui > b.cui ? 1 : 0
         )
         .slice(0, capped);
-      return ok({ hits: await labelHits(ranked, scope), degraded: engineNotCurrent });
+      const hits = await labelHits(ranked, scope);
+      if (hits.isErr()) return err(hits.error);
+      return ok({ hits: hits.value, degraded: engineNotCurrent });
     } catch (error) {
       return err(databaseError('resolveByName fallback failed', error));
     }
@@ -1694,15 +1726,20 @@ export const makeCompaniesRepo = (
         where i.edition_id = ${editionParam(scope.editionId)} and i.identifier_key = ${key}
         order by i.cui
         limit 50`.execute(db);
+      if (rows.rows.length === 0) return ok([]);
+      const forms = await naturalPersonForms.naturalPersonCodes(rows.rows.map((r) => r.cui));
+      if (forms.isErr()) return err(forms.error);
       const seen = new Set<string>();
       const hits: CompanyNameHit[] = [];
       for (const r of rows.rows) {
         if (seen.has(r.cui)) continue;
         seen.add(r.cui);
-        const naturalPerson = isNaturalPersonForm({
-          eligibilityReason: r.p_eligibility_reason,
-          legalForm: r.p_legal_form,
-        });
+        const naturalPerson =
+          forms.value.has(r.cui) ||
+          isNaturalPersonForm({
+            eligibilityReason: r.p_eligibility_reason,
+            legalForm: r.p_legal_form,
+          });
         const onrc = servedCompanyName(r.onrc_name, naturalPerson);
         hits.push({
           dim: 'regnum',
@@ -2007,10 +2044,12 @@ export const makeCompaniesRepo = (
     row: SliceRow,
     scope: CompanyRegistryEnvelope,
     latestFin: FinancialRow | null,
-    qualificationReadable: boolean
+    qualificationReadable: boolean,
+    inFormsRead: ReadonlySet<string>
   ): CompanyEntitySlice => {
-    const profile = profileFromRow(row);
-    const { name, nameSource } = displayName(row.core_name, profile, row.cui);
+    const person = inFormsRead.has(row.cui);
+    const profile = profileFromRow(row, person);
+    const { name, nameSource } = displayName(row.core_name, profile, row.cui, person);
     const status = profile?.statusCode.value ?? null;
     return {
       cui: row.cui,
@@ -2068,11 +2107,20 @@ export const makeCompaniesRepo = (
         readSpineRows(normalized, scope),
         latestFinancialsByCui(normalized),
       ]);
+      // After the rows: only the codes that are served are asked about.
+      const forms = await naturalPersonForms.naturalPersonCodes(rows.rows.map((row) => row.cui));
+      if (forms.isErr()) return err(forms.error);
       const out = new Map<string, CompanyEntitySlice>();
       for (const row of rows.rows) {
         out.set(
           row.cui,
-          sliceFromRow(row, scope, latest.rows.get(row.cui) ?? null, latest.qualificationReadable)
+          sliceFromRow(
+            row,
+            scope,
+            latest.rows.get(row.cui) ?? null,
+            latest.qualificationReadable,
+            forms.value
+          )
         );
       }
       return ok(out);
@@ -2093,7 +2141,10 @@ export const makeCompaniesRepo = (
       const spine = await readSpineRows([cui], scope);
       const row = spine.rows[0];
       if (row === undefined) return ok(null);
-      const profile = profileFromRow(row);
+      const forms = await naturalPersonForms.naturalPersonCodes([cui]);
+      if (forms.isErr()) return err(forms.error);
+      const person = forms.value.has(cui);
+      const profile = profileFromRow(row, person);
       // The badge counts exactly what the profile lists: the same caen
       // observations and the same ANAF fiscal CAEN code through the same builder.
       const [fin, fiscal, caen] = await Promise.all([
@@ -2108,7 +2159,7 @@ export const makeCompaniesRepo = (
           ? readCaenObservations(db, scope.editionId, cui)
           : Promise.resolve({ rows: [], truncated: false }),
       ]);
-      const { name, nameSource } = displayName(row.core_name, profile, cui);
+      const { name, nameSource } = displayName(row.core_name, profile, cui, person);
       const status = profile?.statusCode.value ?? null;
       return ok({
         cui,

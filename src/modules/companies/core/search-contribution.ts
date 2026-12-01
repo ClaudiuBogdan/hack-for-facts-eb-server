@@ -84,11 +84,13 @@ export const companySearchValues = (input: {
   readonly cui: string;
   readonly coreName: string;
   readonly profile: CompanyRegistryCuiProfile | null;
+  /** The kernel's forms read gives the code as a natural-person form. */
+  readonly inFormsRead: boolean;
   readonly hasActiveObservation: boolean;
   readonly identifiers: readonly string[];
 }): SearchHitCompany => {
   const { profile } = input;
-  const { name, nameSource } = displayName(input.coreName, profile, input.cui);
+  const { name, nameSource } = displayName(input.coreName, profile, input.cui, input.inFormsRead);
   return {
     registryState: profile === null ? 'not_in_edition' : 'in_edition',
     name,

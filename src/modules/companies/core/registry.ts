@@ -649,10 +649,14 @@ export type CompanyNameSource = 'onrc_edition' | 'core_organization';
 
 /**
  * The pinned profile is a natural-person form: the kernel's rule
- * (`isNaturalPersonForm`) on the two registry facts the profile carries. The
- * module holds the profile row of the pinned edition already, so it decides
- * on that row and reads nothing more. A code outside the edition has no
- * profile and is not one.
+ * (`isNaturalPersonForm`) on the two registry facts the profile carries.
+ *
+ * It is one of the two things that make a served name a natural person's.
+ * The other is the kernel's forms read (`NaturalPersonFormRepo`), which also
+ * knows the sealed editions: a code can be listed before the edition that
+ * names its form is the pinned one, and after it no longer is. Every read
+ * that serves a name asks it for its page of codes and masks when either
+ * says so (`inFormsRead` below and in the repository).
  */
 export const isNaturalPersonProfile = (profile: CompanyRegistryCuiProfile | null): boolean =>
   profile !== null &&
@@ -673,16 +677,20 @@ export const servedCompanyName = (
  * (never presented as this edition's observation). The profile's own name is
  * already in served form; the directory name of a natural-person form is
  * masked here, and its code stands in when the mask leaves nothing.
+ *
+ * `inFormsRead`: the kernel's forms read gives the code as a natural-person
+ * form (the profile was mapped with the same answer).
  */
 export const displayName = (
   coreName: string,
   profile: CompanyRegistryCuiProfile | null,
-  cui: string
+  cui: string,
+  inFormsRead: boolean
 ): { readonly name: string; readonly nameSource: CompanyNameSource } => {
   const onrc = profile?.name.value ?? null;
   if (onrc !== null) return { name: onrc, nameSource: 'onrc_edition' };
   return {
-    name: servedCompanyName(coreName, isNaturalPersonProfile(profile)) ?? cui,
+    name: servedCompanyName(coreName, inFormsRead || isNaturalPersonProfile(profile)) ?? cui,
     nameSource: 'core_organization',
   };
 };

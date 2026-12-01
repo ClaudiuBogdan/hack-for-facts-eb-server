@@ -25,6 +25,8 @@ import {
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 import { mapAssignment, rowWitness } from '@/modules/companies/shell/repo/main-activity-sql.js';
 
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
+
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
 interface Statement {
@@ -187,7 +189,9 @@ describe('readMainActivity (repo.getMainActivity)', () => {
       { assignment: assignmentRow(), flags: twoFlags() },
     ]);
     const res = (
-      await makeCompaniesRepo(db).getMainActivity(`RO ${CUI}`, { flags: true })
+      await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivity(`RO ${CUI}`, {
+        flags: true,
+      })
     )._unsafeUnwrap();
     expect(statements).toHaveLength(1);
     const text = statements[0]!.sql;
@@ -224,7 +228,7 @@ describe('readMainActivity (repo.getMainActivity)', () => {
   it('main only: never names the flag view (no irrelevant flag list)', async () => {
     const { db, statements } = scriptedDb(() => [{ assignment: assignmentRow() }]);
     const res = (
-      await makeCompaniesRepo(db).getMainActivity(CUI, { flags: false })
+      await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivity(CUI, { flags: false })
     )._unsafeUnwrap();
     expect(statements).toHaveLength(1);
     expect(statements[0]!.sql).not.toContain('main_caen_class_flags');
@@ -237,7 +241,7 @@ describe('readMainActivity (repo.getMainActivity)', () => {
         ? []
         : [{ assignment: assignmentRow(), flags: [] }]
     );
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     (await repo.getMainActivity(CUI, { flags: true }))._unsafeUnwrap();
     (await repo.readMainActivityWitness(CUI))._unsafeUnwrap();
     (
@@ -268,7 +272,9 @@ describe('readMainActivity (repo.getMainActivity)', () => {
         ],
       },
     ]);
-    const res = (await makeCompaniesRepo(db).getMainActivity(CUI, { flags: true }))._unsafeUnwrap();
+    const res = (
+      await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivity(CUI, { flags: true })
+    )._unsafeUnwrap();
     expect(res).toMatchObject({
       assignment: { state: 'none' },
       flags: { state: 'read', flags: [{ currentness: 'no_assignment' }] },
@@ -283,7 +289,9 @@ describe('readMainActivity (repo.getMainActivity)', () => {
       });
       for (const flags of [true, false]) {
         expect(
-          (await makeCompaniesRepo(db).getMainActivity(CUI, { flags }))._unsafeUnwrap()
+          (
+            await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivity(CUI, { flags })
+          )._unsafeUnwrap()
         ).toEqual({
           assignment: { state: 'unavailable' },
           flags: { state: flags ? 'unavailable' : 'not_requested' },
@@ -298,7 +306,7 @@ describe('readMainActivity (repo.getMainActivity)', () => {
         if (statement.sql.includes('main_caen_class_flags')) throw sqlState(code);
         return [{ assignment: assignmentRow() }];
       });
-      const repo = makeCompaniesRepo(db);
+      const repo = makeCompaniesRepo(db, noNaturalPersonForms);
       const res = (await repo.getMainActivity(CUI, { flags: true }))._unsafeUnwrap();
       expect(res.flags).toEqual({ state: 'unavailable' });
       expect(res.assignment.state).toBe('row');
@@ -314,7 +322,9 @@ describe('readMainActivity (repo.getMainActivity)', () => {
       throw sqlState('57014');
     });
     expect(
-      (await makeCompaniesRepo(db).getMainActivity(CUI, { flags: true }))._unsafeUnwrapErr().type
+      (
+        await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivity(CUI, { flags: true })
+      )._unsafeUnwrapErr().type
     ).toBe('Database');
   });
 
@@ -323,7 +333,9 @@ describe('readMainActivity (repo.getMainActivity)', () => {
       flagRow({ code: String(1000 + i).slice(-4) })
     );
     const { db } = scriptedDb(() => [{ assignment: assignmentRow(), flags }]);
-    const res = (await makeCompaniesRepo(db).getMainActivity(CUI, { flags: true }))._unsafeUnwrap();
+    const res = (
+      await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivity(CUI, { flags: true })
+    )._unsafeUnwrap();
     expect(res.flags).toEqual({ state: 'overflow' });
     expect(res.assignment).toMatchObject({ state: 'row', activity: { status: 'resolved' } });
   });
@@ -337,7 +349,9 @@ describe('readMainActivity (repo.getMainActivity)', () => {
     ]) {
       const { db } = scriptedDb(() => [answer]);
       expect(
-        (await makeCompaniesRepo(db).getMainActivity(CUI, { flags: true }))._unsafeUnwrapErr().type
+        (
+          await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivity(CUI, { flags: true })
+        )._unsafeUnwrapErr().type
       ).toBe('Database');
     }
   });
@@ -633,7 +647,9 @@ describe('readMainActivityWitness', () => {
     };
     const read = async (row: Record<string, unknown>) => {
       const { db, statements } = scriptedDb(() => [{ assignment: row }]);
-      const witness = (await makeCompaniesRepo(db).readMainActivityWitness(CUI))._unsafeUnwrap();
+      const witness = (
+        await makeCompaniesRepo(db, noNaturalPersonForms).readMainActivityWitness(CUI)
+      )._unsafeUnwrap();
       expectOnlyPublicViews(statements);
       return witness;
     };
@@ -648,16 +664,19 @@ describe('readMainActivityWitness', () => {
     expect(
       (
         await makeCompaniesRepo(
-          scriptedDb(() => [{ assignment: null }]).db
+          scriptedDb(() => [{ assignment: null }]).db,
+          noNaturalPersonForms
         ).readMainActivityWitness(CUI)
       )._unsafeUnwrap()
     ).toBe('none');
     const { db } = scriptedDb(() => {
       throw sqlState('42501');
     });
-    expect((await makeCompaniesRepo(db).readMainActivityWitness(CUI))._unsafeUnwrap()).toBe(
-      'unavailable'
-    );
+    expect(
+      (
+        await makeCompaniesRepo(db, noNaturalPersonForms).readMainActivityWitness(CUI)
+      )._unsafeUnwrap()
+    ).toBe('unavailable');
   });
 });
 
@@ -692,7 +711,7 @@ describe('readMainActivityHistory', () => {
   it('outcomes: the public resolutions view, newest first, keyset bound and limit', async () => {
     const { db, statements } = scriptedDb(() => [outcomeRow()]);
     const res = (
-      await makeCompaniesRepo(db).getMainActivityHistory(CUI, {
+      await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivityHistory(CUI, {
         kind: 'outcomes',
         beforeId: '40',
         limit: 21,
@@ -729,7 +748,7 @@ describe('readMainActivityHistory', () => {
       }),
     ]);
     const res = (
-      await makeCompaniesRepo(db).getMainActivityHistory(CUI, {
+      await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivityHistory(CUI, {
         kind: 'outcomes',
         beforeId: null,
         limit: 2,
@@ -745,7 +764,7 @@ describe('readMainActivityHistory', () => {
     const { db } = scriptedDb(() => [outcomeRow({ onrc_withdrawn: true })]);
     expect(
       (
-        await makeCompaniesRepo(db).getMainActivityHistory(CUI, {
+        await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivityHistory(CUI, {
           kind: 'outcomes',
           beforeId: null,
           limit: 2,
@@ -779,7 +798,7 @@ describe('readMainActivityHistory', () => {
       },
     ]);
     const res = (
-      await makeCompaniesRepo(db).getMainActivityHistory(CUI, {
+      await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivityHistory(CUI, {
         kind: 'evidence',
         beforeId: null,
         limit: 21,
@@ -816,7 +835,7 @@ describe('readMainActivityHistory', () => {
       }),
     ]);
     const o = (
-      await makeCompaniesRepo(outcomes.db).getMainActivityHistory(CUI, {
+      await makeCompaniesRepo(outcomes.db, noNaturalPersonForms).getMainActivityHistory(CUI, {
         kind: 'outcomes',
         beforeId: null,
         limit: 2,
@@ -851,7 +870,7 @@ describe('readMainActivityHistory', () => {
       },
     ]);
     const e = (
-      await makeCompaniesRepo(evidence.db).getMainActivityHistory(CUI, {
+      await makeCompaniesRepo(evidence.db, noNaturalPersonForms).getMainActivityHistory(CUI, {
         kind: 'evidence',
         beforeId: null,
         limit: 2,
@@ -866,7 +885,11 @@ describe('readMainActivityHistory', () => {
       { id: '11', anaf_withdrawn: false, onrc_withdrawn: true },
     ]);
     const res = (
-      await makeCompaniesRepo(db).readMainActivityHistoryVisibility(CUI, 'outcomes', ['11', '10'])
+      await makeCompaniesRepo(db, noNaturalPersonForms).readMainActivityHistoryVisibility(
+        CUI,
+        'outcomes',
+        ['11', '10']
+      )
     )._unsafeUnwrap();
     expectOnlyPublicViews(statements);
     expect(statements[0]!.sql).toContain('from companies_v2.main_caen_public_resolutions r');
@@ -880,7 +903,7 @@ describe('readMainActivityHistory', () => {
     });
     expect(
       (
-        await makeCompaniesRepo(db).getMainActivityHistory(CUI, {
+        await makeCompaniesRepo(db, noNaturalPersonForms).getMainActivityHistory(CUI, {
           kind: 'evidence',
           beforeId: null,
           limit: 2,

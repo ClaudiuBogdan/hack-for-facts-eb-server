@@ -27,6 +27,7 @@ import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo
 import { upstreamError } from '@/modules/shared/core/errors.js';
 
 import { MOVED_SCOPE, PUBLISHED_SCOPE, UNAVAILABLE_SCOPE } from './registry-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { MeiliClient, ProdDatabase, SearchHit } from '@/modules/shared/index.js';
 
@@ -156,7 +157,7 @@ describe('resolveByName over a witnessed palette generation', () => {
   it('accepts the engine candidates for the pinned published scope, labelled from the edition', async () => {
     const meili = meiliWith([indexHit()], [CONTROL_7]);
     const { db, statements } = scriptedDb();
-    const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
     const res = await repo.resolveByName('dedeman', 8, meili.client, PUBLISHED_SCOPE);
 
     expect(meili.searchEntities).toHaveBeenCalledWith('dedeman', 'entities', {
@@ -177,7 +178,7 @@ describe('resolveByName over a witnessed palette generation', () => {
   it('a witnessed zero takes the existing fallback as a healthy (not degraded) answer', async () => {
     const meili = meiliWith([], [CONTROL_7]);
     const { db, statements } = scriptedDb({ fallback: [] });
-    const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
     expect(
       (await repo.resolveByName('zzz', 8, meili.client, PUBLISHED_SCOPE))._unsafeUnwrap()
     ).toEqual({
@@ -190,7 +191,7 @@ describe('resolveByName over a witnessed palette generation', () => {
   it('drops an engine candidate whose CUI fails the kind=company validation', async () => {
     const meili = meiliWith([indexHit({ docKey: '4305857', cuis: ['4305857'] })], [CONTROL_7]);
     const { db } = scriptedDb({ fallback: [] });
-    const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
     // The validation answers only 2816464, so 4305857 is not a company: the
     // fallback answers (empty here), and the witnessed engine is not degraded.
     expect(
@@ -210,7 +211,7 @@ describe('resolveByName when the generation is not witnessed current', () => {
     async (_label, controls) => {
       const meili = meiliWith([indexHit()], controls === 'absent' ? 'absent' : [...controls]);
       const { db, statements } = scriptedDb();
-      const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
+      const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
       const res = await repo.resolveByName('dedeman', 8, meili.client, PUBLISHED_SCOPE);
       expect(res._unsafeUnwrap()).toEqual({
         hits: [NAME_HIT('DEDEMAN S.R.L.', 'onrc_edition', 1)],
@@ -225,7 +226,7 @@ describe('resolveByName when the generation is not witnessed current', () => {
   it('a published A → B move with identical values: the generation for A is stale', async () => {
     const meili = meiliWith([indexHit()], [CONTROL_7]);
     const { db } = scriptedDb();
-    const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
     // MOVED_SCOPE: edition 7, publication epoch 4 (everything else equal).
     const res = await repo.resolveByName('dedeman', 8, meili.client, MOVED_SCOPE);
     expect(res._unsafeUnwrap().degraded).toBe(true);
@@ -234,7 +235,7 @@ describe('resolveByName when the generation is not witnessed current', () => {
   it('a stale zero is never a healthy zero', async () => {
     const meili = meiliWith([], [null]);
     const { db } = scriptedDb({ fallback: [] });
-    const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
     expect(
       (await repo.resolveByName('zzz', 8, meili.client, PUBLISHED_SCOPE))._unsafeUnwrap()
     ).toEqual({ hits: [], degraded: true });
@@ -243,7 +244,7 @@ describe('resolveByName when the generation is not witnessed current', () => {
   it('a pin with no published edition is refused before anything is asked (a label needs the edition)', async () => {
     const meili = meiliWith([indexHit()], [CONTROL_7]);
     const { db, statements } = scriptedDb();
-    const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
     const res = await repo.resolveByName('dedeman', 8, meili.client, UNAVAILABLE_SCOPE);
     expect(res.isErr() && res.error.type).toBe('ServiceUnavailable');
     expect(res.isErr() && res.error.message).toContain('company names cannot be evaluated');
@@ -255,7 +256,7 @@ describe('resolveByName when the generation is not witnessed current', () => {
   it('an engine failure is degraded and reads the control once (nothing to witness)', async () => {
     const meili = meiliWith('down', [CONTROL_7]);
     const { db } = scriptedDb({ fallback: [] });
-    const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
     expect(
       (await repo.resolveByName('cluj', 8, meili.client, PUBLISHED_SCOPE))._unsafeUnwrap().degraded
     ).toBe(true);
@@ -265,7 +266,7 @@ describe('resolveByName when the generation is not witnessed current', () => {
 
   it('reports degraded when no engine is configured at all', async () => {
     const { db } = scriptedDb({ fallback: [] });
-    const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
     expect(
       (await repo.resolveByName('cluj', 8, null, PUBLISHED_SCOPE))._unsafeUnwrap().degraded
     ).toBe(true);
@@ -288,7 +289,7 @@ describe('the bounded pg fallback is deterministic (CQA-28)', () => {
   ];
   const resolve = async (rows: readonly unknown[], limit = 8) => {
     const { db, statements, parameters } = scriptedDb({ fallback: rows });
-    const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
     const res = await repo.resolveByName('dacia', limit, null, PUBLISHED_SCOPE);
     return { hits: res._unsafeUnwrap().hits, statements, parameters };
   };

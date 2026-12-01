@@ -1,8 +1,9 @@
 /**
- * Kernel — the read behind the name mask: the registry form of a page's codes
- * in the published edition. Pinned on the compiled SQL of the real repository
- * and on what it makes of the rows. One statement per page; without a
- * published edition there is no answer, and so no name is served.
+ * Kernel — the read behind the name mask: the registry forms of a page's codes
+ * in the published edition and in every sealed one. Pinned on the compiled SQL
+ * of the real repository and on what it makes of the rows. One statement per
+ * page; a code that any of those editions reads as a natural-person form is
+ * one; without a published edition there is no answer, and so no name is served.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -30,7 +31,7 @@ const build = (rows: readonly unknown[]) => {
 };
 
 describe('natural-person form repository', () => {
-  it('reads the forms of the given codes from the published edition, in one statement', async () => {
+  it('reads the forms of the given codes from the published and the sealed editions, in one statement', async () => {
     const { repo, captured } = build([
       published(PERSON, 'natural_person_form', 'PFA'),
       published(COMPANY, 'legal_person', 'SRL'),
@@ -42,8 +43,13 @@ describe('natural-person form repository', () => {
     expect(text).toBe(
       'select c.publication_state, c.edition_id::text as edition_id, p.cui, p.eligibility_reason, p.legal_form ' +
         'from companies_v2.onrc_current_publication c ' +
-        'left join companies_v2.onrc_published_profiles p ' +
-        'on p.edition_id = c.edition_id and p.cui = any($1::text[])'
+        'left join lateral ( ' +
+        'select distinct pr.cui, pr.eligibility_reason, pr.legal_form ' +
+        'from companies_v2.onrc_editions e ' +
+        'join companies_v2.onrc_edition_profiles pr on pr.edition_id = e.edition_id ' +
+        "where (e.state = 'verified' or e.edition_id = c.edition_id) " +
+        'and pr.cui = any($1::text[]) ' +
+        ') p on true'
     );
     expect(captured[0]?.parameters).toEqual([[PERSON, COMPANY, UNKNOWN]]);
   });
@@ -56,6 +62,32 @@ describe('natural-person form repository', () => {
     ]);
     const codes = (await repo.naturalPersonCodes([PERSON, COMPANY, UNKNOWN]))._unsafeUnwrap();
     expect([...codes].sort()).toEqual([PERSON, COMPANY].sort());
+  });
+
+  it.each([
+    ['first', [published(COMPANY, null, 'SRL'), published(COMPANY, 'natural_person_form', 'PFA')]],
+    ['last', [published(COMPANY, 'natural_person_form', 'PFA'), published(COMPANY, null, 'SRL')]],
+    [
+      'between two others',
+      [
+        published(COMPANY, null, 'SRL'),
+        published(COMPANY, null, 'II'),
+        published(COMPANY, null, 'SA'),
+        published(UNKNOWN, null, 'SRL'),
+      ],
+    ],
+  ])(
+    'takes a code that one edition reads as a natural-person form, whatever the others say (%s)',
+    async (_label, rows) => {
+      const { repo } = build(rows);
+      const codes = (await repo.naturalPersonCodes([COMPANY, UNKNOWN]))._unsafeUnwrap();
+      expect([...codes]).toEqual([COMPANY]);
+    }
+  );
+
+  it('leaves a code that every edition reads as a company', async () => {
+    const { repo } = build([published(COMPANY, null, 'SRL'), published(COMPANY, null, 'SA')]);
+    expect((await repo.naturalPersonCodes([COMPANY]))._unsafeUnwrap().size).toBe(0);
   });
 
   it('asks for each code once, and leaves out what is not a code', async () => {
@@ -93,6 +125,13 @@ describe('natural-person form repository', () => {
     ['a form with no code beside it', [published(null, null, 'PFA')]],
     ['a reason with no code beside it', [published(null, 'natural_person_form', null)]],
     ['a code that was not asked about', [published(COMPANY, null, 'SRL')]],
+    [
+      'one row that is not a form among the forms of a code',
+      [
+        published(PERSON, 'natural_person_form', 'PFA'),
+        { ...published(PERSON, null, 'SRL'), legal_form: 7 },
+      ],
+    ],
     ['an empty code', [published('', null, 'PFA')]],
   ])('gives no answer with %s', async (_label, rows) => {
     const { repo } = build(rows);

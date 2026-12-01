@@ -25,6 +25,7 @@ import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo
 import { mapIfrsFormYear, mapReportingFormMark } from '@/modules/companies/shell/repo/mappers.js';
 
 import { PUBLISHED_SCOPE } from './registry-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
@@ -167,7 +168,7 @@ const views =
   };
 
 const seriesOf = async (db: Kysely<ProdDatabase>) =>
-  (await makeCompaniesRepo(db).getIfrsFormSeries(CUI))._unsafeUnwrap();
+  (await makeCompaniesRepo(db, noNaturalPersonForms).getIfrsFormSeries(CUI))._unsafeUnwrap();
 
 describe('the IFRS-form series: two one-company statements, each behind its own gates', () => {
   it('reads the IFRS-file years public, witnessed and parent-gated, with its own gated file URL', async () => {
@@ -228,7 +229,7 @@ describe('the IFRS-form series: two one-company statements, each behind its own 
 
   it('never folds a view into the typed statements read, and never reads the stored net result', async () => {
     const { db, statements } = scriptedDb(views([], [markRow()], [typedRow()]));
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     const [year] = (await repo.getFinancials(CUI))._unsafeUnwrap();
     const typed = statements.filter((s) => s.sql.includes(TYPED_READ));
     expect(typed).toHaveLength(1);
@@ -333,7 +334,7 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
         const { db, statements } = scriptedDb((sql) =>
           sql.includes(missing) ? pgError(code) : views([ifrsRow()], [markRow()], [typedRow()])(sql)
         );
-        const repo = makeCompaniesRepo(db);
+        const repo = makeCompaniesRepo(db, noNaturalPersonForms);
         expect((await repo.getIfrsFormSeries(CUI))._unsafeUnwrap()).toBeNull();
         // One capability for both views: neither is read once one is unreadable.
         expect(served(statements, IFRS_VIEW)).toHaveLength(0);
@@ -364,7 +365,7 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
         ? pgError('42P01')
         : views([ifrsRow()], [])(sql)
     );
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     const now = vi.spyOn(Date, 'now');
     try {
       now.mockReturnValue(1_000_000);
@@ -395,7 +396,7 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
       }
       return views([ifrsRow()], [])(sql);
     });
-    const repo = makeCompaniesRepo(lostView.db);
+    const repo = makeCompaniesRepo(lostView.db, noNaturalPersonForms);
     expect((await repo.getIfrsFormSeries(CUI))._unsafeUnwrap()).toBeNull();
     // With the URL join, then without it; not read again inside the retry window.
     expect(viewReads).toBe(2);
@@ -408,7 +409,7 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
     const { db, statements } = scriptedDb((sql) =>
       sql.includes(FORM_VIEW) && !sql.includes('limit') ? pgError('42501') : views([], [])(sql)
     );
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     expect((await repo.getIfrsFormSeries(CUI))._unsafeUnwrap()).toBeNull();
     // The retry without the URL join failed too: the resource join was not the cause.
     await repo.getLongFormOnlyStatements(CUI);
@@ -429,7 +430,7 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
         ? pgError('42501')
         : views([ifrsRow()], [markRow()], [typedRow()])(sql)
     );
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     const [year] = (await repo.getFinancials(CUI))._unsafeUnwrap();
     expect(year?.qualification.reason).toBe('qualification_unavailable');
     expect((await repo.getIfrsFormSeries(CUI))._unsafeUnwrap()?.years).toHaveLength(1);
@@ -446,7 +447,9 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
         if (sql.includes(denied)) return pgError('42501');
         return sql.includes(failing) ? pgError('57014') : [];
       });
-      expect((await makeCompaniesRepo(atRead.db).getIfrsFormSeries(CUI)).isErr()).toBe(true);
+      expect(
+        (await makeCompaniesRepo(atRead.db, noNaturalPersonForms).getIfrsFormSeries(CUI)).isErr()
+      ).toBe(true);
       // At the probe: the read fails, and nothing is cached as unreadable.
       let broken = true;
       const atProbe = scriptedDb((sql) => {
@@ -454,7 +457,7 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
         if (sql.includes(denied)) return pgError('42501');
         return sql.includes(failing) ? pgError('57014') : [];
       });
-      const repo = makeCompaniesRepo(atProbe.db);
+      const repo = makeCompaniesRepo(atProbe.db, noNaturalPersonForms);
       expect((await repo.getIfrsFormSeries(CUI)).isErr()).toBe(true);
       broken = false;
       expect((await repo.getIfrsFormSeries(CUI))._unsafeUnwrap()?.years).toHaveLength(1);
@@ -470,7 +473,7 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
         ? pgError('42P01')
         : views([], [], [typedRow()])(sql);
     });
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     const now = vi.spyOn(Date, 'now');
     try {
       now.mockReturnValue(1_000_000);
@@ -499,7 +502,7 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
       // The file-URL view stays missing, so the statements answer is never complete.
       return sql.includes(RESOURCES) ? pgError('42P01') : views([ifrsRow()], [], [typedRow()])(sql);
     });
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     const now = vi.spyOn(Date, 'now');
     try {
       now.mockReturnValue(1_000_000);
@@ -539,7 +542,7 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
       if (onViews && viewReads === 'denied') return pgError('42501');
       return views([ifrsRow()], [], [typedRow()])(sql);
     });
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     const now = vi.spyOn(Date, 'now');
     try {
       // The views are readable: known as such.
@@ -598,7 +601,7 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
       }
       return views([ifrsRow()], [], [typedRow()])(sql);
     });
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     const now = vi.spyOn(Date, 'now');
     const reasonOf = async (): Promise<string | null | undefined> =>
       (await repo.getFinancials(CUI))._unsafeUnwrap()[0]?.qualification.reason;
@@ -653,7 +656,7 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
       }
       return views([ifrsRow()], [], [typedRow()])(sql);
     });
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     // A series read takes the complete statements answer and waits on its statement.
     const held = gate();
     seriesGate = held.held;
@@ -676,14 +679,18 @@ describe('a runtime that cannot read the views answers unknown, never none', () 
         const { db } = scriptedDb((sql) =>
           sql.includes(failing) && !sql.includes('limit') ? pgError(code) : views([], [])(sql)
         );
-        expect((await makeCompaniesRepo(db).getIfrsFormSeries(CUI)).isErr()).toBe(true);
+        expect(
+          (await makeCompaniesRepo(db, noNaturalPersonForms).getIfrsFormSeries(CUI)).isErr()
+        ).toBe(true);
       }
     }
   });
 
   it('refuses a malformed CUI before any statement', async () => {
     const { db, statements } = scriptedDb(views([], []));
-    expect((await makeCompaniesRepo(db).getIfrsFormSeries('abc')).isErr()).toBe(true);
+    expect(
+      (await makeCompaniesRepo(db, noNaturalPersonForms).getIfrsFormSeries('abc')).isErr()
+    ).toBe(true);
     expect(statements).toHaveLength(0);
   });
 });
@@ -700,12 +707,17 @@ describe('the company profile marks its own typed years', () => {
     };
   const WITH_MARKS = { formMarks: true } as const;
   const financialsOf = async (db: Kysely<ProdDatabase>) =>
-    (await makeCompaniesRepo(db).getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS))._unsafeUnwrap()
-      ?.financials ?? [];
+    (
+      await makeCompaniesRepo(db, noNaturalPersonForms).getProfileData(
+        CUI,
+        PUBLISHED_SCOPE,
+        WITH_MARKS
+      )
+    )._unsafeUnwrap()?.financials ?? [];
 
   it('a profile that does not ask for the marks issues no statement on the views, not even a probe', async () => {
     const { db, statements } = scriptedDb(profile(() => [markRow()]));
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     const onViews = (): Statement[] =>
       statements.filter((x) => x.sql.includes(FORM_VIEW) || x.sql.includes(IFRS_VIEW));
     const plain = (await repo.getProfileData(CUI, PUBLISHED_SCOPE))._unsafeUnwrap();
@@ -731,7 +743,7 @@ describe('the company profile marks its own typed years', () => {
         ? pgError('57014')
         : profile(() => [markRow()])(sql)
     );
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     expect((await repo.getProfileData(CUI, PUBLISHED_SCOPE)).isOk()).toBe(true);
     expect((await repo.getFinancials(CUI)).isOk()).toBe(true);
     expect((await repo.getLongFormOnlyStatements(CUI)).isOk()).toBe(true);
@@ -760,7 +772,7 @@ describe('the company profile marks its own typed years', () => {
         return pgError('42501');
       })
     );
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     const first = (await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS))._unsafeUnwrap();
     expect(first?.financials.map((y) => y.reportingForm)).toEqual([null, null]);
     expect(first?.financials).toHaveLength(2);
@@ -771,7 +783,7 @@ describe('the company profile marks its own typed years', () => {
 
   it('a real database error on the marks fails the profile that asked for them, and no other', async () => {
     const { db } = scriptedDb(profile(() => pgError('57014')));
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     expect((await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS)).isErr()).toBe(true);
     expect((await repo.getProfileData(CUI, PUBLISHED_SCOPE)).isOk()).toBe(true);
   });
@@ -795,7 +807,7 @@ describe('the company profile marks its own typed years', () => {
       }
       return sql.includes(TYPED_READ) ? [typedRow()] : [];
     });
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     for (let request = 0; request < 3; request += 1) {
       const data = (await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS))._unsafeUnwrap();
       expect(data?.financials).toHaveLength(1);

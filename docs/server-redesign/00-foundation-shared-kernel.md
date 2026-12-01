@@ -839,11 +839,12 @@ A company registered in a natural-person form (a sole trader, an individual or a
 family enterprise) is named after a person. Its profile is public; **its name is
 served masked on every surface** — GraphQL, REST, MCP and search hits.
 
-- **The rule** (`shared/core/person-name-mask.ts`, `isNaturalPersonForm`): the
-  code's row in the published registry edition
-  (`companies_v2.onrc_published_profiles`) has
-  `eligibility_reason = 'natural_person_form'` or one of the legal forms `PF`,
-  `PFA`, `II`, `IF`, `AF`. Nothing else decides it: no reading of the name itself.
+- **The rule** (`shared/core/person-name-mask.ts`, `isNaturalPersonForm`): a
+  row of the code in the published registry edition, or in any sealed edition
+  (published or not), has `eligibility_reason = 'natural_person_form'` or one of
+  the legal forms `PF`, `PFA`, `II`, `IF`, `AF`. One such row is enough, whatever
+  the other editions say of the code; an edition still being built says nothing.
+  Nothing else decides it: no reading of the name itself.
 - **The mask** (`maskPersonName`): per word, the first two letters and the last,
   one `*` for each letter between; a word of up to three characters and a
   legal-form word (`PFA`, `INTREPRINDERE INDIVIDUALA`, …) are kept whole. Per
@@ -852,10 +853,16 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   supplier's name: `AB12CD` is served `AB*D`. When the mask leaves nothing, the
   code stands in where a name is required.
 - **The read** (`NaturalPersonFormRepo.naturalPersonCodes`): the forms of the
-  codes of one answer, in one statement, bound to the published edition. It
-  **fails closed**: when no published edition can be read the result is an error,
-  and a read that serves names answers that error. Global search withholds its
-  hits keyed by a company code instead, as it does for a missing company check.
+  codes of one answer, in one statement, by code: the one row of
+  `companies_v2.onrc_current_publication`, then
+  `companies_v2.onrc_edition_profiles` (`edition_id`, `cui`,
+  `eligibility_reason`, `legal_form`) for the published edition and every
+  edition of `companies_v2.onrc_editions` (`edition_id`, `state`) in state
+  `verified`. It needs SELECT on those six columns and on the publication view,
+  and on nothing else of the two tables. It **fails closed**: when no published
+  edition can be read, or the profiles cannot, the result is an error, and a
+  read that serves names answers that error. Global search withholds its hits
+  keyed by a company code instead, as it does for a missing company check.
 - **Where it is applied.** The kernel hands out only the wrapped identity and
   flows repositories (`maskedIdentityRepo`, `maskedFlowsRepo`), so a module that
   reads names through the kernel serves them masked without doing anything. A
@@ -869,11 +876,14 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   snapshot reader (lists, detail, totals groups and their MCP tools), and the
   direct-acquisition records page masks its rows after its snapshot, by the
   buyer's stored code even where it serves none, before its after-read check
-  (`procurement/core/da-served-names.ts`, PROC-DNZ3). A module that
-  already holds the edition's profile row applies `isNaturalPersonForm` to that
-  row (companies); with no published edition pinned, its reads that serve a
-  name answer the "registry not published" refusal instead, and its reads that
-  serve none keep answering. Search hits are masked in the search use case,
+  (`procurement/core/da-served-names.ts`, PROC-DNZ3). The companies module
+  holds the profile row of the pinned edition and applies `isNaturalPersonForm`
+  to it; each of its reads that serves a name also asks the forms read, once,
+  for the codes it serves, and masks when either says so (the forms read is a
+  required argument of its repository and of its search reader). With no
+  published edition pinned, its reads that serve a name answer the "registry
+  not published" refusal instead, and its reads that serve none keep
+  answering. Search hits are masked in the search use case,
   after its candidate cache; a masked hit carries its masked title and company
   name and none of the index document's text beside them.
 - **Sorting and cursors.** Search and sort still work on the stored name. A
@@ -884,8 +894,12 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   these.** `tests/integration/shared/natural-person-name-sweep.pg.test.ts` calls
   every read of the composed application it can (each field, tool and route read
   by a code; each list, search and resolve) on the real schema and fails on any
-  stored spelling, in an answer or inside its cursors; it repeats them with no
-  published edition, where no name of a natural-person form is served at all.
+  stored spelling, in an answer or inside its cursors. Its fixture holds a sole
+  trader that only a sealed, unpublished edition knows, a code two editions
+  read differently, and a company that an edition still being built reads as a
+  sole trader. It repeats the reads with an earlier edition published again,
+  and with no published edition, where no name of a natural-person form is
+  served at all.
   The name fields of a module's answer types are classified in its own tests
   (`tests/unit/pnrr/served-names.test.ts` is the model).
 - Modules with naming rules of their own (procurement, ngos, judicial) keep them.

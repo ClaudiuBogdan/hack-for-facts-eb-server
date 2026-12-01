@@ -2,7 +2,7 @@
  * Budget — the entity names of grouped analytics, as served.
  *
  * An entity with no public-entity row is named by the directory. When its
- * code is a natural-person form of the published registry edition, that name
+ * code is a natural-person form by the kernel's forms read, that name
  * is served masked, as on every other surface (the kernel's standard); the
  * code stands in when the mask leaves nothing of it.
  *

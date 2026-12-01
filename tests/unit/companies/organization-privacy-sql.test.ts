@@ -35,6 +35,7 @@ import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo
 import { upstreamError } from '@/modules/shared/core/errors.js';
 
 import { PUBLISHED_SCOPE, UNAVAILABLE_SCOPE, WITHDRAWN_SCOPE } from './registry-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { CompanyRegistryEnvelope } from '@/modules/companies/core/registry.js';
 import type { MeiliClient, ProdDatabase } from '@/modules/shared/index.js';
@@ -201,46 +202,66 @@ const servesName = ([name]: readonly [string, Run]): boolean => NAME_SERVING_CAL
 
 /** Every ONRC-bearing repo read, under a given scope. */
 const registryCalls: readonly [string, Run][] = [
-  ['getProfileData', (db, s) => makeCompaniesRepo(db).getProfileData('2816464', s)],
+  [
+    'getProfileData',
+    (db, s) => makeCompaniesRepo(db, noNaturalPersonForms).getProfileData('2816464', s),
+  ],
   [
     'getRegistrationDiffData',
-    (db, s) => makeCompaniesRepo(db).getRegistrationDiffData('2816464', s),
+    (db, s) => makeCompaniesRepo(db, noNaturalPersonForms).getRegistrationDiffData('2816464', s),
   ],
   [
     'listCompanies (rows + bounded total)',
-    (db, s) => makeCompaniesRepo(db).listCompanies({}, 'name', { page: 1, pageSize: 10 }, s),
+    (db, s) =>
+      makeCompaniesRepo(db, noNaturalPersonForms).listCompanies(
+        {},
+        'name',
+        { page: 1, pageSize: 10 },
+        s
+      ),
   ],
   [
     'resolveByName pg fallback (engine down)',
-    (db, s) => makeCompaniesRepo(db).resolveByName('dedeman', 8, meiliDown, s),
+    (db, s) =>
+      makeCompaniesRepo(db, noNaturalPersonForms).resolveByName('dedeman', 8, meiliDown, s),
   ],
   [
     'resolveByName hit validation (engine up)',
-    (db, s) => makeCompaniesRepo(db).resolveByName('dedeman', 8, meiliWithHit, s),
+    (db, s) =>
+      makeCompaniesRepo(db, noNaturalPersonForms).resolveByName('dedeman', 8, meiliWithHit, s),
   ],
   [
     'profileSlicesForCuis',
-    (db, s) => makeCompaniesRepo(db).profileSlicesForCuis(['2816464', '111'], s),
+    (db, s) =>
+      makeCompaniesRepo(db, noNaturalPersonForms).profileSlicesForCuis(['2816464', '111'], s),
   ],
-  ['presenceCounts', (db, s) => makeCompaniesRepo(db).presenceCounts('2816464', s)],
+  [
+    'presenceCounts',
+    (db, s) => makeCompaniesRepo(db, noNaturalPersonForms).presenceCounts('2816464', s),
+  ],
 ];
 
 /** Reads that need a published edition (refused otherwise). */
 const publishedOnlyCalls: readonly [string, Run][] = [
   [
     'findByRegistrationNumber',
-    (db, s) => makeCompaniesRepo(db).findByRegistrationNumber('J40/1/2000', s),
+    (db, s) =>
+      makeCompaniesRepo(db, noNaturalPersonForms).findByRegistrationNumber('J40/1/2000', s),
   ],
-  ['countBy status', (db, s) => makeCompaniesRepo(db).countBy('status', {}, s)],
+  [
+    'countBy status',
+    (db, s) => makeCompaniesRepo(db, noNaturalPersonForms).countBy('status', {}, s),
+  ],
   [
     'countBy county',
-    (db, s) => makeCompaniesRepo(db).countBy('county', { status: { eq: '1048' } }, s),
+    (db, s) =>
+      makeCompaniesRepo(db, noNaturalPersonForms).countBy('county', { status: { eq: '1048' } }, s),
   ],
   [
     'countBy caenDivision',
     // The grouping is served for companies named by cui only.
     (db, s) =>
-      makeCompaniesRepo(db).countBy(
+      makeCompaniesRepo(db, noNaturalPersonForms).countBy(
         'caenDivision',
         { cui: { in: ['9921001', '9921004'] }, status: { eq: '1048' } },
         s
@@ -249,7 +270,7 @@ const publishedOnlyCalls: readonly [string, Run][] = [
   [
     'listCompanies (every registry filter, both sides, recorded-date sort)',
     (db, s) =>
-      makeCompaniesRepo(db).listCompanies(
+      makeCompaniesRepo(db, noNaturalPersonForms).listCompanies(
         {
           caenCode: { prefix: '62' },
           onrcCaen: { in: ['rev2:6201', 'rev0:1111'] },
@@ -292,7 +313,9 @@ describe('companies repo — every organizations read pins privacy_class = publi
   it('servedCompanyCuis: the presence seek of a read that serves no name', async () => {
     const { db, sql } = recordingDb();
     // An invented code (it fails the check digit).
-    expect((await makeCompaniesRepo(db).servedCompanyCuis(['9921001'])).isOk()).toBe(true);
+    expect(
+      (await makeCompaniesRepo(db, noNaturalPersonForms).servedCompanyCuis(['9921001'])).isOk()
+    ).toBe(true);
     const reads = organizationReads(sql);
     expect(reads).toHaveLength(1);
     expect(reads[0]).toMatch(GATE);
@@ -366,12 +389,12 @@ const ONRC_BASE_TABLES = [
 ];
 
 const D1_AND_ANAF_CALLS: readonly [string, Run][] = [
-  ['getFinancials', (db) => makeCompaniesRepo(db).getFinancials('2816464')],
+  ['getFinancials', (db) => makeCompaniesRepo(db, noNaturalPersonForms).getFinancials('2816464')],
   [
     'getFinancialQualityAssessment',
-    (db) => makeCompaniesRepo(db).getFinancialQualityAssessment('2816464'),
+    (db) => makeCompaniesRepo(db, noNaturalPersonForms).getFinancialQualityAssessment('2816464'),
   ],
-  ['resolveCounty', (db) => makeCompaniesRepo(db).resolveCounty('cluj')],
+  ['resolveCounty', (db) => makeCompaniesRepo(db, noNaturalPersonForms).resolveCounty('cluj')],
 ];
 
 describe('companies repo — every companies_v2 TABLE read pins its own privacy_class = public (CD-07)', () => {
@@ -515,9 +538,11 @@ describe('companies repo — the fiscal LEFT JOIN gate sits in ON, never in WHER
 describe('companies repo — profile activities and source dates', () => {
   it('reads ONRC activities from the pinned edition and the ANAF main activity from fiscal_status', async () => {
     const { db, statements } = scriptedDb();
-    expect((await makeCompaniesRepo(db).getProfileData('2816464', PUBLISHED_SCOPE)).isOk()).toBe(
-      true
-    );
+    expect(
+      (
+        await makeCompaniesRepo(db, noNaturalPersonForms).getProfileData('2816464', PUBLISHED_SCOPE)
+      ).isOk()
+    ).toBe(true);
     const caen = statements.find((s) =>
       s.sql.includes('companies_v2.onrc_published_caen_observations c')
     );
@@ -534,9 +559,11 @@ describe('companies repo — profile activities and source dates', () => {
     const inEdition = (sql: string): readonly unknown[] =>
       sql.includes('core.organizations o') ? [{ ...ORG_ROW, p_cui: '2816464' }] : defaultRows(sql);
     const { db, statements } = scriptedDb(inEdition);
-    expect((await makeCompaniesRepo(db).presenceCounts('2816464', PUBLISHED_SCOPE)).isOk()).toBe(
-      true
-    );
+    expect(
+      (
+        await makeCompaniesRepo(db, noNaturalPersonForms).presenceCounts('2816464', PUBLISHED_SCOPE)
+      ).isOk()
+    ).toBe(true);
     const caen = statements.find((s) =>
       s.sql.includes('companies_v2.onrc_published_caen_observations c')
     );
@@ -547,7 +574,7 @@ describe('companies repo — profile activities and source dates', () => {
   it('serves source dates: ONRC = the pinned edition source date, ANAF = status_date, unknown null', async () => {
     const rowsFor = (sql: string): readonly unknown[] =>
       sql.includes('"companies_v2"."fiscal_status" as "f"') ? [FISCAL_ROW] : defaultRows(sql);
-    const repo = makeCompaniesRepo(scriptedDb(rowsFor).db);
+    const repo = makeCompaniesRepo(scriptedDb(rowsFor).db, noNaturalPersonForms);
     const profile = (await repo.getProfileData('2816464', PUBLISHED_SCOPE))._unsafeUnwrap();
     expect(profile?.asOf).toEqual({ onrc: '2026-07-08', anaf: null });
     expect(profile?.fiscal?.asOf).toBeNull();
@@ -559,7 +586,10 @@ describe('companies repo — profile activities and source dates', () => {
         ? [{ ...FISCAL_ROW, status_date: '2026-06-15' }]
         : defaultRows(sql);
     const withDate = (
-      await makeCompaniesRepo(scriptedDb(dated).db).getProfileData('2816464', PUBLISHED_SCOPE)
+      await makeCompaniesRepo(scriptedDb(dated).db, noNaturalPersonForms).getProfileData(
+        '2816464',
+        PUBLISHED_SCOPE
+      )
     )._unsafeUnwrap();
     expect(withDate?.asOf).toEqual({ onrc: '2026-07-08', anaf: '2026-06-15' });
     expect(withDate?.fiscal?.asOf).toBe('2026-06-15');
@@ -567,7 +597,7 @@ describe('companies repo — profile activities and source dates', () => {
 
   it('a write or fetch time is never served as a source date', async () => {
     const { db, statements } = scriptedDb();
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     expect((await repo.getProfileData('2816464', PUBLISHED_SCOPE)).isOk()).toBe(true);
     expect((await repo.profileSlicesForCuis(['2816464'], PUBLISHED_SCOPE)).isOk()).toBe(true);
     expect((await repo.presenceCounts('2816464', PUBLISHED_SCOPE)).isOk()).toBe(true);
@@ -592,7 +622,7 @@ describe('standalone financial and quality reads by CUI: parent privacy, not mem
   /** The three standalone reads: the statements, the CUI's quality flags, the corpus-wide flag coverage. */
   const standaloneReads = async (): Promise<{ statement: Statement; alias: string }[]> => {
     const { db, statements } = scriptedDb();
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     expect((await repo.getFinancials('2816464')).isOk()).toBe(true);
     expect((await repo.getFinancialQualityAssessment('2816464')).isOk()).toBe(true);
     const of = (needle: string, alias: string): { statement: Statement; alias: string } => {
@@ -644,7 +674,7 @@ describe('standalone financial and quality reads by CUI: parent privacy, not mem
 
   it('the standalone financial history never consults the ONRC registry (independent of its state)', async () => {
     const { db, statements } = scriptedDb();
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     expect((await repo.getFinancials('2816464')).isOk()).toBe(true);
     expect(statements.map((s) => s.sql).join('\n')).not.toMatch(/onrc_/u);
   });

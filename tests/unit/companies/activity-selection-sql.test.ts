@@ -31,6 +31,7 @@ import {
 } from '@/modules/companies/shell/repo/registry-sql.js';
 
 import { PUBLISHED_SCOPE, UNPUBLISHED_SCOPE } from './registry-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
@@ -163,7 +164,7 @@ describe('directory CAEN predicates and the caenDivision facet', () => {
 
   it('counts only CLASS observations in the caenDivision facet', async () => {
     const { db, statements } = scriptedDb();
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     await repo.countBy('caenDivision', { cui: { eq: CUI } }, PUBLISHED_SCOPE);
     const facet = statements.find((s) => s.sql.includes('left(c.caen_code, 2)'));
     expect(facet?.sql).toContain(
@@ -187,12 +188,12 @@ describe('the caenDivision facet reads the named companies per CUI, in one state
   const read = async (
     filter: Filter,
     rows: readonly unknown[] = [noGroup(0)],
-    options: Parameters<typeof makeCompaniesRepo>[1] = {}
+    options: Parameters<typeof makeCompaniesRepo>[2] = {}
   ) => {
     const { db, statements } = scriptedDb((s) =>
       s.sql.startsWith('with filtered as') ? rows : []
     );
-    const result = await makeCompaniesRepo(db, options).countBy(
+    const result = await makeCompaniesRepo(db, noNaturalPersonForms, options).countBy(
       'caenDivision',
       filter,
       PUBLISHED_SCOPE
@@ -399,9 +400,9 @@ describe('the caenDivision facet reads the named companies per CUI, in one state
     'a bound of %s is refused when the repository is built, before any SQL can carry it',
     (bound) => {
       const { db, statements } = scriptedDb();
-      expect(() => makeCompaniesRepo(db, { caenDivisionMaxCompanies: bound })).toThrow(
-        'caenDivisionMaxCompanies must be a positive integer'
-      );
+      expect(() =>
+        makeCompaniesRepo(db, noNaturalPersonForms, { caenDivisionMaxCompanies: bound })
+      ).toThrow('caenDivisionMaxCompanies must be a positive integer');
       expect(statements).toEqual([]);
     }
   );
@@ -548,7 +549,7 @@ describe('the activity evidence reads', () => {
   it('reads the bounded exact aggregate, the DB-decided form/usability/catalogue and the candidates', async () => {
     const { db, statements } = scriptedDb(answer());
     const evidence = (
-      await makeCompaniesRepo(db).getActivityEvidence(CUI, PUBLISHED_SCOPE)
+      await makeCompaniesRepo(db, noNaturalPersonForms).getActivityEvidence(CUI, PUBLISHED_SCOPE)
     )._unsafeUnwrap();
     expect(evidence).toEqual({
       groups: [
@@ -594,7 +595,7 @@ describe('the activity evidence reads', () => {
 
   it('reads nothing without a published edition or outside the CUI namespace', async () => {
     const { db, statements } = scriptedDb(answer());
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     expect((await repo.getActivityEvidence(CUI, UNPUBLISHED_SCOPE))._unsafeUnwrap()).toBeNull();
     expect((await repo.getActivityEvidence('4', PUBLISHED_SCOPE))._unsafeUnwrap()).toBeNull();
     expect(statements).toEqual([]);
@@ -609,7 +610,9 @@ describe('the activity evidence reads', () => {
       })
     );
     expect(
-      (await makeCompaniesRepo(db).getActivityEvidence(CUI, PUBLISHED_SCOPE))._unsafeUnwrapErr()
+      (
+        await makeCompaniesRepo(db, noNaturalPersonForms).getActivityEvidence(CUI, PUBLISHED_SCOPE)
+      )._unsafeUnwrapErr()
     ).toEqual({ type: 'ServiceUnavailable', message: REGISTRY_CAPABILITY_LOST_MESSAGE });
   });
 
@@ -622,7 +625,7 @@ describe('the activity evidence reads', () => {
       })
     );
     const error = (
-      await makeCompaniesRepo(db).getActivityEvidence(CUI, PUBLISHED_SCOPE)
+      await makeCompaniesRepo(db, noNaturalPersonForms).getActivityEvidence(CUI, PUBLISHED_SCOPE)
     )._unsafeUnwrapErr();
     expect(error).toEqual({
       type: 'ServiceUnavailable',
@@ -639,8 +642,9 @@ describe('the activity evidence reads', () => {
       })
     );
     expect(
-      (await makeCompaniesRepo(db).getActivityEvidence(CUI, PUBLISHED_SCOPE))._unsafeUnwrapErr()
-        .type
+      (
+        await makeCompaniesRepo(db, noNaturalPersonForms).getActivityEvidence(CUI, PUBLISHED_SCOPE)
+      )._unsafeUnwrapErr().type
     ).toBe('Database');
   });
 
@@ -653,7 +657,7 @@ describe('the activity evidence reads', () => {
     }));
     const { db, statements } = scriptedDb(answer({ groups: () => overflow }));
     const evidence = (
-      await makeCompaniesRepo(db).getActivityEvidence(CUI, PUBLISHED_SCOPE)
+      await makeCompaniesRepo(db, noNaturalPersonForms).getActivityEvidence(CUI, PUBLISHED_SCOPE)
     )._unsafeUnwrap();
     expect(evidence?.groups).toHaveLength(ACTIVITY_AGGREGATE_GROUP_BOUND + 1);
     expect(statements.some((s) => s.sql.includes('core.classification_codes cc'))).toBe(false);

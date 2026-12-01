@@ -1795,7 +1795,10 @@ describe('PROC-DNZ3: party names of a natural-person form', () => {
     await sql`create schema if not exists companies_v2`.execute(admin);
     await sql`create table companies_v2.onrc_current_publication (
                 publication_state text, edition_id bigint)`.execute(admin);
-    await sql`create table companies_v2.onrc_published_profiles (
+    await sql`create table companies_v2.onrc_editions (edition_id bigint, state text)`.execute(
+      admin
+    );
+    await sql`create table companies_v2.onrc_edition_profiles (
                 edition_id bigint, cui text, eligibility_reason text, legal_form text)`.execute(
       admin
     );
@@ -1817,7 +1820,8 @@ describe('PROC-DNZ3: party names of a natural-person form', () => {
       await sql`insert into companies_v2.onrc_current_publication values ('published', 7)`.execute(
         admin
       );
-      await sql`insert into companies_v2.onrc_published_profiles
+      await sql`insert into companies_v2.onrc_editions values (7, 'verified')`.execute(admin);
+      await sql`insert into companies_v2.onrc_edition_profiles
                   values (7, ${BUYER.fiscalCode}, null, 'PF')`.execute(admin);
       const first = await answers();
       for (const [read, answer] of Object.entries(first)) {
@@ -1831,7 +1835,7 @@ describe('PROC-DNZ3: party names of a natural-person form', () => {
       expect(JSON.stringify(first.bySupplier._unsafeUnwrap())).toContain(COMPANY_REGISTRY_NAME);
 
       // The company registered as a natural-person form too (by its legal form): its naming masked.
-      await sql`insert into companies_v2.onrc_published_profiles
+      await sql`insert into companies_v2.onrc_edition_profiles
                   values (7, ${COMPANY.fiscalCode}, null, 'PFA')`.execute(admin);
       const second = await answers();
       const companyMasked = maskPersonName(COMPANY_REGISTRY_NAME) ?? '';
@@ -1850,7 +1854,8 @@ describe('PROC-DNZ3: party names of a natural-person form', () => {
         expect(answer.isErr(), read).toBe(true);
       }
     } finally {
-      await sql`drop table companies_v2.onrc_published_profiles`.execute(admin);
+      await sql`drop table companies_v2.onrc_edition_profiles`.execute(admin);
+      await sql`drop table companies_v2.onrc_editions`.execute(admin);
       await sql`drop table companies_v2.onrc_current_publication`.execute(admin);
     }
   });

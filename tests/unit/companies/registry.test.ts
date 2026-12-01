@@ -55,6 +55,7 @@ import {
   recheckOf,
 } from './registry-fixtures.js';
 import { stubFlows, stubRepo } from './repo-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { CompaniesRepository } from '@/modules/companies/core/ports.js';
 import type { CompanyRegistryEvidence } from '@/modules/companies/core/types.js';
@@ -219,7 +220,10 @@ describe('the edition input contract', () => {
   });
 
   it('refuses a malformed onrcCaen filter value with InvalidInput (published scope)', async () => {
-    const repo = makeCompaniesRepo(new Kysely<ProdDatabase>({ dialect: dummyDialect() }));
+    const repo = makeCompaniesRepo(
+      new Kysely<ProdDatabase>({ dialect: dummyDialect() }),
+      noNaturalPersonForms
+    );
     const res = await repo.listCompanies(
       { onrcCaen: { eq: '6201' } },
       'name',
@@ -246,7 +250,7 @@ describe('qualified scalars and attributed labels', () => {
   });
 
   it('no profile column means no profile (fail closed)', () => {
-    expect(profileFromRow({} as never)).toBeNull();
+    expect(profileFromRow({} as never, false)).toBeNull();
   });
 
   it('compatibility status labels are attributed (API nomenclature or the code), never observed', () => {
@@ -259,7 +263,7 @@ describe('qualified scalars and attributed labels', () => {
   });
 
   it('the display name is the qualified edition name, else the attributed directory name', () => {
-    expect(displayName('CORE SRL', null, '9920009')).toEqual({
+    expect(displayName('CORE SRL', null, '9920009', false)).toEqual({
       name: 'CORE SRL',
       nameSource: 'core_organization',
     });
@@ -395,7 +399,7 @@ describe('profile mapping under each registry state (scripted driver)', () => {
       dialect: dummyDialect((sql) => conflictRows(sql, statements)),
     });
     const profile = (
-      await makeCompaniesRepo(db).getProfileData('2816464', PUBLISHED_SCOPE)
+      await makeCompaniesRepo(db, noNaturalPersonForms).getProfileData('2816464', PUBLISHED_SCOPE)
     )._unsafeUnwrap();
     expect(profile?.registry.cuiState).toBe('in_edition');
     expect(profile?.name).toBe('DEDEMAN SRL');
@@ -430,7 +434,10 @@ describe('profile mapping under each registry state (scripted driver)', () => {
       const db = new Kysely<ProdDatabase>({
         dialect: dummyDialect((sql) => conflictRows(sql, statements)),
       });
-      const profile = await makeCompaniesRepo(db).getProfileData('2816464', scope);
+      const profile = await makeCompaniesRepo(db, noNaturalPersonForms).getProfileData(
+        '2816464',
+        scope
+      );
       expect(profile.isErr() && profile.error).toEqual({
         type: 'ServiceUnavailable',
         message: `ONRC registry edition is ${scope.state}: company names cannot be evaluated (${

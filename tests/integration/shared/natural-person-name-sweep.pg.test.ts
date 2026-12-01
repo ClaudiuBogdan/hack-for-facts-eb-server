@@ -34,11 +34,17 @@
  * who is a sole trader then, so no surface names one at all, and the reads that
  * serve no name still answer.
  */
+import { CompiledQuery, Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildRedesignApp } from '@/app/build-redesign-app.js';
+import { makeNaturalPersonFormRepo } from '@/modules/shared/shell/repo/natural-person-form-repo.js';
 
+import { makeProbeRoleLedger, newRunNonce, probeRoleName } from '../companies/probe-roles.js';
+
+import type { NaturalPersonFormRepo } from '@/modules/shared/core/ports.js';
+import type { ProdDatabase } from '@/modules/shared/shell/db/types.js';
 import type { FastifyInstance } from 'fastify';
 
 const DATABASE_URL = process.env['NAME_MASK_TEST_DATABASE_URL'] ?? '';
@@ -55,10 +61,22 @@ const PAYER = '9921005';
 /** A sole trader whose row in the edition has no name: the directory names it. */
 const PERSON_UNNAMED = '9921012';
 /** Every code of the fixture: each is read by code on every surface. */
-const FIXTURE_CODES: readonly string[] = [PERSON, PERSON_UNNAMED, CONTROL, PAYER];
+/** A sole trader that only a sealed edition, not published yet, knows. */
+const PERSON_SEALED = '9921020';
+/** A limited company in the published edition that a sealed edition reads as a sole trader. */
+const PERSON_LATER = '9921021';
+const FIXTURE_CODES: readonly string[] = [
+  PERSON,
+  PERSON_UNNAMED,
+  CONTROL,
+  PAYER,
+  PERSON_SEALED,
+  PERSON_LATER,
+];
 /** The registration numbers of the two sole traders, as the edition keys them. */
 const PERSON_NUMBER = 'F40/1/2020';
 const PERSON_UNNAMED_NUMBER = 'F40/3/2020';
+const PERSON_LATER_NUMBER = 'J40/9/2020';
 
 /** One spelling per stored place; every first word is found nowhere else. */
 const STORED = {
@@ -74,6 +92,22 @@ const STORED = {
   earlier: 'XEARLIER QVALERIAN PFA',
   directory: 'XDIRECT QVALERIAN II',
   directoryFolded: 'xdirect qvalerian ii',
+  // The sole trader of the sealed edition: an organization row as an edition adds one.
+  sealedOrganization: 'XAPPENDED QVALERIAN PFA',
+  sealedShown: 'XAPPSHOWN QVALERIAN PFA',
+  sealedFolded: 'xappfold qvalerian pfa',
+  sealedSourceName: 'Xappsursa Qvalerian',
+  sealedFiscal: 'XAPPFISCAL QVALERIAN PERSOANA FIZICA AUTORIZATA',
+  sealedAsPayee: 'XAPPPAYEE QVALERIAN',
+  sealedAsPayer: 'XAPPPAYER QVALERIAN',
+  sealedRegistry: 'XSEALED QVALERIAN PFA',
+  // The code the two editions read differently.
+  laterOrganization: 'XTURNED QVALERIAN SRL',
+  laterFolded: 'xturnfold qvalerian srl',
+  laterRegistry: 'XTURNREG QVALERIAN SRL',
+  laterSealedRegistry: 'XTURNSEAL QVALERIAN PFA',
+  laterObserved: 'XTURNOBS QVALERIAN SRL',
+  laterEarlier: 'XTURNOLD QVALERIAN SRL',
 } as const;
 
 /** The same spellings as served: first two characters, one star per hidden one, the last. */
@@ -89,6 +123,17 @@ const SERVED = {
   asPayer: 'XP***R QV******N',
   earlier: 'XE*****R QV******N PFA',
   directory: 'XD****T QV******N II',
+  sealedOrganization: 'XA******D QV******N PFA',
+  sealedFolded: 'xa*****d qv******n pfa',
+  sealedSourceName: 'Xa******a Qv******n',
+  sealedFiscal: 'XA*******L QV******N PERSOANA FIZICA AUTORIZATA',
+  sealedAsPayee: 'XA******E QV******N',
+  sealedAsPayer: 'XA******R QV******N',
+  laterOrganization: 'XT****D QV******N SRL',
+  laterFolded: 'xt******d qv******n srl',
+  laterRegistry: 'XT*****G QV******N SRL',
+  laterObserved: 'XT*****S QV******N SRL',
+  laterEarlier: 'XT*****D QV******N SRL',
 } as const;
 
 const CONTROL_NAME = 'ALFA CONTROL TEST SRL';
@@ -107,6 +152,20 @@ const INVENTED_WORDS = [
   'xpayer',
   'xearlier',
   'xdirect',
+  'xappended',
+  'xappshown',
+  'xappfold',
+  'xappsursa',
+  'xappfiscal',
+  'xapppayee',
+  'xapppayer',
+  'xsealed',
+  'xturned',
+  'xturnfold',
+  'xturnreg',
+  'xturnseal',
+  'xturnobs',
+  'xturnold',
   'qvalerian',
 ] as const;
 
@@ -190,7 +249,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
             (select count(*) from flows.money_flows)::text as flows,
             (select count(*) from core.organizations where cui = any($1::text[]))::text
               as organizations`,
-    [[PERSON, CONTROL, PAYER, PERSON_UNNAMED]]
+    [FIXTURE_CODES]
   );
   const counts = existing.rows[0];
   if (counts?.editions !== '0' || counts.flows !== '0' || counts.organizations !== '0') {
@@ -223,6 +282,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
     await organization(PERSON_UNNAMED, 'company', STORED.directory, STORED.directoryFolded, {});
     await organization(CONTROL, 'company', CONTROL_NAME, 'alfa control test srl', {});
     await organization(PAYER, 'public_entity', PAYER_NAME, 'primaria test orasul fictiv', {});
+    await organization(PERSON_LATER, 'company', STORED.laterOrganization, STORED.laterFolded, {});
     await q(`insert into core.public_entities (cui, name) values ($1, $2)`, [PAYER, PAYER_NAME]);
 
     for (const [index, [cui, legalName, legalForm]] of [
@@ -259,11 +319,30 @@ const seed = async (pool: pg.Pool): Promise<void> => {
     await flow('s1', PAYER, PAYER_NAME, PERSON, STORED.asPayee, '500.00', 'procurement_contract');
     await flow('s2', PAYER, PAYER_NAME, CONTROL, CONTROL_NAME, '400.00', 'procurement_contract');
     await flow('s3', PERSON, STORED.asPayer, CONTROL, CONTROL_NAME, '300.00', 'pnrr_subcontract');
+    await flow(
+      's4',
+      PAYER,
+      PAYER_NAME,
+      PERSON_SEALED,
+      STORED.sealedAsPayee,
+      '200.00',
+      'procurement_contract'
+    );
+    await flow(
+      's5',
+      PERSON_SEALED,
+      STORED.sealedAsPayer,
+      CONTROL,
+      CONTROL_NAME,
+      '100.00',
+      'pnrr_subcontract'
+    );
 
     const edition = async (
       contentKey: string,
       snapshot: string,
-      sourcePublishedAt: string
+      sourcePublishedAt: string,
+      state: 'verified' | 'building' = 'verified'
     ): Promise<string> => {
       const inserted = await q(
         `insert into companies_v2.onrc_editions
@@ -272,10 +351,10 @@ const seed = async (pool: pg.Pool): Promise<void> => {
             eligibility_policy_version, address_match_bundle_sha256, reference_bundle_sha256,
             state, seal)
          values ($1, $2, $3::date, $4::jsonb, 'onrc-interpretation-v1', 'onrc-privacy-v1',
-                 'onrc-dimension-v1', 'public-legal-person-v1', $5, $6, 'verified',
-                 '{"fixture":true}')
+                 'onrc-dimension-v1', 'public-legal-person-v1', $5, $6, $7,
+                 case when $7 = 'verified' then '{"fixture":true}'::jsonb end)
          returning edition_id::text as id`,
-        [contentKey, snapshot, sourcePublishedAt, MANIFEST, sha('d'), sha('e')]
+        [contentKey, snapshot, sourcePublishedAt, MANIFEST, sha('d'), sha('e'), state]
       );
       return String(inserted[0]?.['id']);
     };
@@ -343,6 +422,9 @@ const seed = async (pool: pg.Pool): Promise<void> => {
     // An earlier edition, in which the sole trader was observed under another spelling.
     const earlier = await edition(sha('9'), 'test-snapshot-earlier', '2025-06-01');
     await profile(earlier, PERSON, STORED.earlier, 'PFA', 'excluded', 'natural_person_form');
+    await profile(earlier, CONTROL, CONTROL_NAME, 'SRL', 'eligible', null);
+    await profile(earlier, PERSON_LATER, STORED.laterEarlier, 'SRL', 'eligible', null);
+    await observation(earlier, 2, PERSON_LATER, STORED.laterEarlier, 'SRL', PERSON_LATER_NUMBER);
     await observation(earlier, 1, PERSON, STORED.earlier, 'PFA', PERSON_NUMBER);
 
     // The edition that is served.
@@ -350,14 +432,59 @@ const seed = async (pool: pg.Pool): Promise<void> => {
     await profile(current, PERSON, STORED.registry, 'PFA', 'excluded', 'natural_person_form');
     await profile(current, PERSON_UNNAMED, null, 'II', 'excluded', 'natural_person_form');
     await profile(current, CONTROL, CONTROL_NAME, 'SRL', 'eligible', null);
+    await profile(current, PERSON_LATER, STORED.laterRegistry, 'SRL', 'eligible', null);
     await observation(current, 1, PERSON, STORED.observed, 'PFA', PERSON_NUMBER);
     await observation(current, 2, CONTROL, CONTROL_NAME, 'SRL', 'J40/2/2020');
     await identifier(current, 1, PERSON, PERSON_NUMBER);
     await identifier(current, 3, PERSON_UNNAMED, PERSON_UNNAMED_NUMBER);
+    await observation(current, 4, PERSON_LATER, STORED.laterObserved, 'SRL', PERSON_LATER_NUMBER);
+    await identifier(current, 4, PERSON_LATER, PERSON_LATER_NUMBER);
+
+    // An edition that is sealed and not published. Its new sole trader has an organization
+    // row already, written as an edition adds one: named, public, attributed to the edition.
+    const sealed = await edition(sha('c'), 'test-snapshot-sealed', '2026-06-01');
+    await profile(
+      sealed,
+      PERSON_SEALED,
+      STORED.sealedRegistry,
+      'PFA',
+      'excluded',
+      'natural_person_form'
+    );
+    await profile(sealed, CONTROL, CONTROL_NAME, 'SRL', 'eligible', null);
+    await profile(
+      sealed,
+      PERSON_LATER,
+      STORED.laterSealedRegistry,
+      'PFA',
+      'excluded',
+      'natural_person_form'
+    );
+    await q(
+      `insert into core.organizations
+         (cui, kind, name, display_name, normalized_name, first_seen_source, privacy_class, attrs)
+       values ($1, 'company', $2, $3, $4, 'test', 'public', $5::jsonb)`,
+      [
+        PERSON_SEALED,
+        STORED.sealedOrganization,
+        STORED.sealedShown,
+        STORED.sealedFolded,
+        JSON.stringify({
+          onrc_edition_id: Number(sealed),
+          onrc_spine_plan_sha256: sha('7'),
+          source_name: STORED.sealedSourceName,
+        }),
+      ]
+    );
+
+    // An edition still being built, not sealed: what it says of a code counts for nothing.
+    const building = await edition(sha('8'), 'test-snapshot-building', '2026-09-01', 'building');
+    await profile(building, CONTROL, CONTROL_NAME, 'PFA', 'excluded', 'natural_person_form');
 
     for (const [index, [cui, name]] of [
       [PERSON, STORED.fiscal],
       [CONTROL, CONTROL_NAME],
+      [PERSON_SEALED, STORED.sealedFiscal],
     ].entries()) {
       await q(
         `insert into companies_v2.fiscal_status
@@ -694,12 +821,64 @@ const CASES: readonly SweepCase[] = [
     shows: [CONTROL_NAME, 'alfa control test srl'],
   },
   {
+    id: 'graphql company: a limited company is named in full, whatever an edition still being built says',
+    call: () => graphql(`{ company(cui: "${CONTROL}") { cui name nameSource legalForm } }`),
+    shows: [`"name":"${CONTROL_NAME}","nameSource":"ONRC_EDITION","legalForm":"SRL"`],
+  },
+  {
     id: 'graphql organizationLabels: a batch with both',
     call: () =>
       graphql(
         `{ organizationLabels(cuis: ["${PERSON}", "${CONTROL}", "${PAYER}"]) { cui canonicalName displayName status } }`
       ),
     shows: [SERVED.organization, CONTROL_NAME, PAYER_NAME],
+  },
+  {
+    id: 'graphql entity: the organization of a sole trader only a sealed edition knows',
+    call: () =>
+      graphql(
+        `{ entity(cui: "${PERSON_SEALED}") { cui organization { cui name normalizedName attrs } } }`
+      ),
+    shows: [SERVED.sealedOrganization, SERVED.sealedFolded, SERVED.sealedSourceName],
+  },
+  {
+    id: 'graphql entity: a code that only a sealed edition reads as a sole trader',
+    call: () =>
+      graphql(
+        `{ entity(cui: "${PERSON_LATER}") { cui organization { cui name normalizedName } } }`
+      ),
+    shows: [SERVED.laterOrganization, SERVED.laterFolded],
+  },
+  {
+    id: 'graphql organizationLabels: a batch with the sole traders of a sealed edition',
+    call: () =>
+      graphql(
+        `{ organizationLabels(cuis: ["${PERSON_SEALED}", "${PERSON_LATER}", "${CONTROL}"]) { cui canonicalName displayName status } }`
+      ),
+    shows: [SERVED.sealedOrganization, SERVED.laterOrganization, CONTROL_NAME],
+  },
+  {
+    id: 'graphql referenceResolve: the sole trader of a sealed edition by one word of the stored name',
+    call: () =>
+      graphql(`
+        {
+          referenceResolve(dim: organization, q: "xappfold") {
+            kind
+            value
+            label
+            score
+            hint
+          }
+        }
+      `),
+    shows: [SERVED.sealedOrganization],
+    typed: ['xappfold'],
+  },
+  {
+    id: 'mcp resolve_entity: the sole trader of a sealed edition by one word of the stored name',
+    call: () => tool('resolve_entity', { query: 'xappfold' }),
+    shows: [SERVED.sealedOrganization],
+    typed: ['xappfold'],
   },
   {
     id: 'graphql referenceOrganization: the organization of a sole trader',
@@ -765,15 +944,72 @@ const CASES: readonly SweepCase[] = [
     shows: [SERVED.directory],
   },
   {
+    id: 'graphql company: everything of the sole trader only a sealed edition knows',
+    call: () => graphql(`{ company(cui: "${PERSON_SEALED}") { ${everythingOf('Company')} } }`),
+    shows: [`"cui":"${PERSON_SEALED}"`, SERVED.sealedOrganization, SERVED.sealedFiscal],
+  },
+  {
+    id: 'graphql company: everything of a code that only a sealed edition reads as a sole trader',
+    call: () => graphql(`{ company(cui: "${PERSON_LATER}") { ${everythingOf('Company')} } }`),
+    // The profile name, the name the edition observed, and the one of the edition before it.
+    shows: [
+      `"cui":"${PERSON_LATER}"`,
+      SERVED.laterRegistry,
+      SERVED.laterObserved,
+      SERVED.laterEarlier,
+      '"legalForm":"SRL"',
+    ],
+  },
+  {
+    id: 'graphql entity: the companies card of the sole trader only a sealed edition knows',
+    call: () =>
+      graphql(
+        `{ entity(cui: "${PERSON_SEALED}") { cui company { cui name nameSource legalForm registryCuiState } } }`
+      ),
+    shows: [
+      `"company":{"cui":"${PERSON_SEALED}","name":"${SERVED.sealedOrganization}","nameSource":"CORE_ORGANIZATION","legalForm":null,"registryCuiState":"NOT_IN_EDITION"}`,
+    ],
+  },
+  {
+    id: 'graphql entity: the companies card of a code that only a sealed edition reads as a sole trader',
+    call: () =>
+      graphql(
+        `{ entity(cui: "${PERSON_LATER}") { cui company { cui name nameSource legalForm registryCuiState } } }`
+      ),
+    shows: [
+      `"company":{"cui":"${PERSON_LATER}","name":"${SERVED.laterRegistry}","nameSource":"ONRC_EDITION","legalForm":"SRL","registryCuiState":"IN_EDITION"}`,
+    ],
+  },
+  {
+    id: 'mcp get_entity_snapshot: the sole trader only a sealed edition knows',
+    call: () => tool('get_entity_snapshot', { cui: PERSON_SEALED }),
+    shows: [SERVED.sealedOrganization, SERVED.sealedFolded],
+  },
+  {
     id: 'graphql company: everything of a limited company a sole trader paid',
     call: () => graphql(`{ company(cui: "${CONTROL}") { ${everythingOf('Company')} } }`),
     // A payer is named by its organization row, not by the spelling on the flow.
-    shows: [CONTROL_NAME, PAYER_NAME, SERVED.organization],
+    shows: [CONTROL_NAME, PAYER_NAME, SERVED.organization, SERVED.sealedOrganization],
   },
   {
     id: 'graphql companies: the directory, both forms on one page',
     call: () => graphql(`{ companies(first: 10) { ${everythingOf('CompanyConnection')} } }`),
-    shows: [SERVED.registry, CONTROL_NAME],
+    shows: [
+      SERVED.registry,
+      CONTROL_NAME,
+      // The codes a sealed edition reads as sole traders are listed, masked.
+      `"cui":"${PERSON_SEALED}"`,
+      SERVED.sealedOrganization,
+      `"cui":"${PERSON_LATER}"`,
+      SERVED.laterRegistry,
+    ],
+  },
+  {
+    id: 'graphql companies: the sole trader only a sealed edition knows, by one word of the stored name',
+    call: () =>
+      graphql(`{ companies(q: "xappfold", first: 10) { ${everythingOf('CompanyConnection')} } }`),
+    shows: [`"cui":"${PERSON_SEALED}"`, SERVED.sealedOrganization],
+    typed: ['xappfold'],
   },
   {
     id: 'graphql companies: found by one word of the stored name',
@@ -801,6 +1037,24 @@ const CASES: readonly SweepCase[] = [
     typed: ['xfolded'],
   },
   {
+    id: 'graphql companyResolve: the sole trader only a sealed edition knows, by one word',
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: NAME, q: "xappfold") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [`"cui":"${PERSON_SEALED}"`, SERVED.sealedOrganization],
+    typed: ['xappfold'],
+  },
+  {
+    id: 'graphql companyResolve: a code that only a sealed edition reads as a sole trader, by one word',
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: NAME, q: "xturnfold") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [`"cui":"${PERSON_LATER}"`, SERVED.laterRegistry],
+    typed: ['xturnfold'],
+  },
+  {
     id: 'graphql companyResolve: a sole trader the edition does not name, by one word',
     call: () =>
       graphql(
@@ -826,6 +1080,14 @@ const CASES: readonly SweepCase[] = [
     shows: [SERVED.directory],
   },
   {
+    id: 'graphql companyResolve: a code that only a sealed edition reads as a sole trader, by the registration number',
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: REGNUM, q: "${PERSON_LATER_NUMBER}") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [`"cui":"${PERSON_LATER}"`, SERVED.laterRegistry],
+  },
+  {
     id: 'graphql companyResolve: a limited company by name, in full',
     call: () =>
       graphql(
@@ -839,9 +1101,32 @@ const CASES: readonly SweepCase[] = [
     shows: [SERVED.registry],
   },
   {
+    id: 'mcp get_company_snapshot: the sole trader only a sealed edition knows',
+    call: () => tool('get_company_snapshot', { cui: PERSON_SEALED }),
+    shows: [SERVED.sealedOrganization, SERVED.sealedFiscal],
+  },
+  {
+    id: 'mcp get_company_snapshot: a code that only a sealed edition reads as a sole trader',
+    call: () => tool('get_company_snapshot', { cui: PERSON_LATER }),
+    shows: [SERVED.laterRegistry],
+  },
+  {
     id: 'mcp list_companies: the directory, both forms on one page',
     call: () => tool('list_companies', {}),
-    shows: [SERVED.registry, CONTROL_NAME],
+    shows: [
+      SERVED.registry,
+      CONTROL_NAME,
+      PERSON_SEALED,
+      SERVED.sealedOrganization,
+      PERSON_LATER,
+      SERVED.laterRegistry,
+    ],
+  },
+  {
+    id: 'mcp resolve_company_filter: the sole trader only a sealed edition knows, by one word',
+    call: () => tool('resolve_company_filter', { dim: 'name', q: 'xappfold' }),
+    shows: [PERSON_SEALED, SERVED.sealedOrganization],
+    typed: ['xappfold'],
   },
   {
     id: 'mcp list_companies: found by one word of the stored name',
@@ -1197,7 +1482,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     await pool?.end();
   });
 
-  it('holds a fixture the registry reads as two sole traders and one limited company', async () => {
+  it('holds a fixture the published edition reads as two sole traders and two limited companies', async () => {
     const rows = await pool?.query<{ cui: string; legal_form: string; reason: string | null }>(
       `select p.cui, p.legal_form, p.eligibility_reason as reason
          from companies_v2.onrc_published_profiles p
@@ -1209,6 +1494,38 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       { cui: PERSON, legal_form: 'PFA', reason: 'natural_person_form' },
       { cui: CONTROL, legal_form: 'SRL', reason: null },
       { cui: PERSON_UNNAMED, legal_form: 'II', reason: 'natural_person_form' },
+      { cui: PERSON_LATER, legal_form: 'SRL', reason: null },
+    ]);
+  });
+
+  it('holds a sealed edition and one being built, neither published, each with its own reading', async () => {
+    const rows = await pool?.query<{
+      snapshot: string;
+      state: string;
+      cui: string;
+      legal_form: string;
+      published: boolean;
+    }>(
+      `select e.source_snapshot_id as snapshot, e.state, pr.cui, pr.legal_form,
+              exists (select from companies_v2.onrc_published_profiles p
+                       where p.cui = pr.cui and p.edition_id = pr.edition_id) as published
+         from companies_v2.onrc_edition_profiles pr
+         join companies_v2.onrc_editions e on e.edition_id = pr.edition_id
+        where e.source_snapshot_id in ('test-snapshot-sealed', 'test-snapshot-building')
+        order by e.source_snapshot_id desc, pr.cui`
+    );
+    const sealed = { snapshot: 'test-snapshot-sealed', state: 'verified', published: false };
+    expect(rows?.rows).toEqual([
+      { ...sealed, cui: CONTROL, legal_form: 'SRL' },
+      { ...sealed, cui: PERSON_SEALED, legal_form: 'PFA' },
+      { ...sealed, cui: PERSON_LATER, legal_form: 'PFA' },
+      {
+        snapshot: 'test-snapshot-building',
+        state: 'building',
+        cui: CONTROL,
+        legal_form: 'PFA',
+        published: false,
+      },
     ]);
   });
 
@@ -1320,7 +1637,269 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     }
   );
 
-  // Last in the file: these change the publication, and put it back when done.
+  // ── the forms read under the grants it needs, and under one fewer ──────────
+
+  describe('the forms read, as a reader with only its own grants', () => {
+    const nonce = newRunNonce();
+    const READER = probeRoleName(nonce, 'forms');
+    const WITHOUT_PROFILES = probeRoleName(nonce, 'formsnoprofiles');
+    const roles = makeProbeRoleLedger(async (text) => {
+      await pool?.query(text);
+    });
+    const probes: { db: Kysely<ProdDatabase>; pool: pg.Pool }[] = [];
+
+    /** The real read over a pool whose every connection runs as `role`. */
+    const formsAs = (role: string): { forms: NaturalPersonFormRepo; probe: pg.Pool } => {
+      const probe = new pg.Pool({ connectionString: DATABASE_URL, max: 1 });
+      const db = new Kysely<ProdDatabase>({
+        dialect: new PostgresDialect({
+          pool: probe,
+          onCreateConnection: async (connection) => {
+            await connection.executeQuery(CompiledQuery.raw(`set role ${role}`));
+          },
+        }),
+      });
+      probes.push({ db, pool: probe });
+      return { forms: makeNaturalPersonFormRepo(db), probe };
+    };
+
+    beforeAll(async () => {
+      for (const role of [READER, WITHOUT_PROFILES]) {
+        await roles.create(role);
+        await pool?.query(`grant usage on schema companies_v2 to ${role}`);
+        await pool?.query(`grant select on companies_v2.onrc_current_publication to ${role}`);
+        await pool?.query(
+          `grant select (edition_id, state) on companies_v2.onrc_editions to ${role}`
+        );
+      }
+      await pool?.query(
+        `grant select (edition_id, cui, eligibility_reason, legal_form)
+           on companies_v2.onrc_edition_profiles to ${READER}`
+      );
+      // The second reader has the published views instead: what the read used before.
+      await pool?.query(
+        `grant select on companies_v2.onrc_published_profiles,
+                         companies_v2.onrc_published_editions to ${WITHOUT_PROFILES}`
+      );
+    });
+
+    afterAll(async () => {
+      for (const probe of probes) await probe.db.destroy();
+      await roles.cleanup();
+    });
+
+    it('reads every form with the publication row and six columns of two tables', async () => {
+      const { forms } = formsAs(READER);
+      const codes = (await forms.naturalPersonCodes(FIXTURE_CODES))._unsafeUnwrap();
+      expect([...codes].sort()).toEqual(
+        [PERSON, PERSON_UNNAMED, PERSON_SEALED, PERSON_LATER].sort()
+      );
+    });
+
+    it('and that reader can read no other column of the two tables', async () => {
+      const GRANTED: Readonly<Record<string, readonly string[]>> = {
+        onrc_editions: ['edition_id', 'state'],
+        onrc_edition_profiles: ['edition_id', 'cui', 'eligibility_reason', 'legal_form'],
+      };
+      const columns = await pool?.query<{ table_name: string; column_name: string }>(
+        `select table_name::text, column_name::text from information_schema.columns
+          where table_schema = 'companies_v2' and table_name = any($1::text[])
+          order by table_name, ordinal_position`,
+        [Object.keys(GRANTED)]
+      );
+      const { probe } = formsAs(READER);
+      const client = await probe.connect();
+      const readable: string[] = [];
+      try {
+        await client.query(`set role ${READER}`);
+        for (const { table_name: table, column_name: column } of columns?.rows ?? []) {
+          const read = await client
+            .query(`select ${column} from companies_v2.${table} limit 1`)
+            .then(
+              () => 'read',
+              (error: unknown) => (error instanceof Error ? error.message : String(error))
+            );
+          if (read === 'read') readable.push(`${table}.${column}`);
+          else expect(read, `${table}.${column}`).toMatch(/permission denied/u);
+        }
+      } finally {
+        client.release();
+      }
+      // Exactly the six: the name of a profile and every other fact of it stay closed.
+      expect(readable.sort()).toEqual(
+        Object.entries(GRANTED)
+          .flatMap(([table, names]) => names.map((name) => `${table}.${name}`))
+          .sort()
+      );
+      expect((columns?.rows ?? []).length).toBeGreaterThan(20);
+    });
+
+    it('gives no answer without the profiles of the editions, though the published ones can be read', async () => {
+      const { forms, probe } = formsAs(WITHOUT_PROFILES);
+      const client = await probe.connect();
+      try {
+        await client.query(`set role ${WITHOUT_PROFILES}`);
+        const published = await client.query<{ profiles: string }>(
+          'select count(*)::text as profiles from companies_v2.onrc_published_profiles'
+        );
+        expect(Number(published.rows[0]?.profiles)).toBeGreaterThan(0);
+      } finally {
+        client.release();
+      }
+      const result = await forms.naturalPersonCodes(FIXTURE_CODES);
+      expect(result.isErr()).toBe(true);
+      expect(result._unsafeUnwrapErr().message).toBe(
+        'the registry forms of the served names could not be read'
+      );
+    });
+  });
+
+  /** One statement as the seeding does it: no trigger of the platform's own entry runs. */
+  const alter = async (text: string, values: unknown[] = []): Promise<void> => {
+    const client = await pool?.connect();
+    if (client === undefined) throw new Error('no pool');
+    try {
+      await client.query('begin');
+      await client.query('set local session_replication_role = replica');
+      await client.query(text, values);
+      await client.query('commit');
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  };
+
+  // From here on the blocks change the publication, and put it back when done.
+
+  describe('while an earlier edition is the published one again', () => {
+    let pointer: Record<string, unknown> | undefined;
+
+    beforeAll(async () => {
+      pointer = (
+        await pool?.query<Record<string, unknown>>(
+          `select active_edition_id::text as active from companies_v2.onrc_publication where singleton`
+        )
+      )?.rows[0];
+      await alter(
+        `update companies_v2.onrc_publication
+            set active_edition_id = (select edition_id from companies_v2.onrc_editions
+                                      where source_snapshot_id = 'test-snapshot-earlier')
+          where singleton`
+      );
+      const state = await pool?.query<{ state: string; snapshot: string }>(
+        `select publication_state as state, source_snapshot_id as snapshot
+           from companies_v2.onrc_current_publication`
+      );
+      expect(state?.rows).toEqual([{ state: 'published', snapshot: 'test-snapshot-earlier' }]);
+    });
+
+    afterAll(async () => {
+      await alter(
+        `update companies_v2.onrc_publication set active_edition_id = $1::bigint where singleton`,
+        [pointer?.['active']]
+      );
+    });
+
+    it('no surface serves a stored spelling', async () => {
+      const sweeps = [
+        await sweepGraphqlByCode(),
+        await sweepMcpByCode(),
+        await sweepRestByCode(),
+        await sweepGraphqlLists(),
+        await sweepMcpLists(),
+        await sweepRestLists(),
+      ];
+      expect(sweeps.flatMap((sweep) => sweep.problems)).toEqual([]);
+      // Not by refusing: the reads answer under the earlier edition as they did under the later.
+      const outcomes = sweeps.flatMap((sweep) => sweep.outcomes);
+      expect(
+        outcomes
+          .filter((outcome) => answeredWhilePublished.has(outcome.call) && !outcome.succeeded)
+          .map((outcome) => `${outcome.call.slice(0, 160)}: ${outcome.start}`)
+      ).toEqual([]);
+      expect(outcomes.filter((outcome) => outcome.succeeded).length).toBeGreaterThan(100);
+    }, 900_000);
+
+    it('a sole trader that only the later edition knows is served masked', async () => {
+      // No profile in the published edition now: the directory row is all that names it.
+      const organization = await graphql(
+        `{ entity(cui: "${PERSON_UNNAMED}") { cui organization { cui name normalizedName } } }`
+      );
+      expect(organization.succeeded, organization.body.slice(0, 300)).toBe(true);
+      expect(organization.body).toContain(SERVED.directory);
+      const company = await graphql(
+        `{ company(cui: "${PERSON_UNNAMED}") { ${everythingOf('Company')} } }`
+      );
+      expect(company.succeeded, company.body.slice(0, 300)).toBe(true);
+      const named = await graphql(
+        `{ company(cui: "${PERSON_UNNAMED}") { cui name nameSource registry { cuiState } } }`
+      );
+      expect(named.body).toBe(
+        `{"data":{"company":{"cui":"${PERSON_UNNAMED}","name":"${SERVED.directory}","nameSource":"CORE_ORGANIZATION","registry":{"cuiState":"NOT_IN_EDITION"}}}}`
+      );
+      const listed = await graphql(
+        `{ companies(first: 10) { ${everythingOf('CompanyConnection')} } }`
+      );
+      expect(listed.succeeded, listed.body.slice(0, 300)).toBe(true);
+      expect(listed.body).toContain(`"cui":"${PERSON_UNNAMED}"`);
+      expect(listed.body).toContain(SERVED.directory);
+      for (const answer of [organization, company, listed]) {
+        expect(inventedWordsIn(answer.body)).toEqual([]);
+      }
+    });
+
+    it('the codes a sealed edition reads as sole traders are still served, masked', async () => {
+      const sealed = await graphql(
+        `{ company(cui: "${PERSON_SEALED}") { cui name nameSource registry { cuiState } } }`
+      );
+      expect(sealed.body).toBe(
+        `{"data":{"company":{"cui":"${PERSON_SEALED}","name":"${SERVED.sealedOrganization}","nameSource":"CORE_ORGANIZATION","registry":{"cuiState":"NOT_IN_EDITION"}}}}`
+      );
+      // The earlier edition has a profile of the other one, as a company, under its own spelling.
+      const later = await graphql(
+        `{ company(cui: "${PERSON_LATER}") { cui name nameSource legalForm registry { cuiState } } }`
+      );
+      expect(later.body).toBe(
+        `{"data":{"company":{"cui":"${PERSON_LATER}","name":"${SERVED.laterEarlier}","nameSource":"ONRC_EDITION","legalForm":"SRL","registry":{"cuiState":"IN_EDITION"}}}}`
+      );
+      const listed = await graphql(`
+        {
+          companies(first: 10) {
+            edges {
+              node {
+                cui
+                name
+              }
+            }
+          }
+        }
+      `);
+      expect(listed.succeeded, listed.body.slice(0, 300)).toBe(true);
+      expect(listed.body).toContain(
+        `{"cui":"${PERSON_SEALED}","name":"${SERVED.sealedOrganization}"}`
+      );
+      expect(listed.body).toContain(`{"cui":"${PERSON_LATER}","name":"${SERVED.laterEarlier}"}`);
+      const everything = await graphql(
+        `{ company(cui: "${PERSON_LATER}") { ${everythingOf('Company')} } }`
+      );
+      expect(everything.succeeded, everything.body.slice(0, 300)).toBe(true);
+      expect(inventedWordsIn(everything.body)).toEqual([]);
+    });
+
+    it('a limited company is still named in full', async () => {
+      const company = await graphql(`{ company(cui: "${CONTROL}") { cui name nameSource } }`);
+      expect(company.body).toBe(
+        `{"data":{"company":{"cui":"${CONTROL}","name":"${CONTROL_NAME}","nameSource":"ONRC_EDITION"}}}`
+      );
+      const organization = await graphql(
+        `{ entity(cui: "${CONTROL}") { cui organization { cui name } } }`
+      );
+      expect(organization.body).toContain(CONTROL_NAME);
+    });
+  });
+
   describe.each([
     [
       'no edition is the active one',
@@ -1328,29 +1907,14 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     ],
     [
       'the active edition is closed to the public',
+      // Only a sealed edition can be closed; the one still being built is left as it is.
       `update companies_v2.onrc_editions
           set public_access_enabled = false, access_withdrawal_reason = 'name mask sweep',
-              access_withdrawn_at = now()`,
+              access_withdrawn_at = now()
+        where state = 'verified'`,
     ],
   ])('while %s', (_state, change) => {
     let pointer: Record<string, unknown> | undefined;
-
-    /** One statement as the seeding does it: no trigger of the platform's own entry runs. */
-    const alter = async (text: string, values: unknown[] = []): Promise<void> => {
-      const client = await pool?.connect();
-      if (client === undefined) throw new Error('no pool');
-      try {
-        await client.query('begin');
-        await client.query('set local session_replication_role = replica');
-        await client.query(text, values);
-        await client.query('commit');
-      } catch (error) {
-        await client.query('rollback').catch(() => undefined);
-        throw error;
-      } finally {
-        client.release();
-      }
-    };
 
     beforeAll(async () => {
       pointer = (

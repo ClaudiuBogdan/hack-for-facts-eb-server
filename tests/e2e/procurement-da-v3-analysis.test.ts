@@ -1918,7 +1918,10 @@ describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
     const admin = db;
     await sql`create table companies_v2.onrc_current_publication (
                 publication_state text, edition_id bigint)`.execute(admin);
-    await sql`create table companies_v2.onrc_published_profiles (
+    await sql`create table companies_v2.onrc_editions (edition_id bigint, state text)`.execute(
+      admin
+    );
+    await sql`create table companies_v2.onrc_edition_profiles (
                 edition_id bigint, cui text, eligibility_reason text, legal_form text)`.execute(
       admin
     );
@@ -1977,8 +1980,9 @@ describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
       await sql`insert into companies_v2.onrc_current_publication values ('published', 7)`.execute(
         admin
       );
+      await sql`insert into companies_v2.onrc_editions values (7, 'verified')`.execute(admin);
       // The second by its eligibility reason alone (the rule's other branch).
-      await sql`insert into companies_v2.onrc_published_profiles
+      await sql`insert into companies_v2.onrc_edition_profiles
                   values (7, ${BUYER.fiscalCode}, null, 'PF'),
                          (7, ${BUYER_BAD_CODE.fiscalCode}, 'natural_person_form', null),
                          (7, ${COMPANY.fiscalCode}, null, 'SRL')`.execute(admin);
@@ -2005,7 +2009,8 @@ describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
     } finally {
       await app.close();
       await api.destroy();
-      await sql`drop table companies_v2.onrc_published_profiles`.execute(admin);
+      await sql`drop table companies_v2.onrc_edition_profiles`.execute(admin);
+      await sql`drop table companies_v2.onrc_editions`.execute(admin);
       await sql`drop table companies_v2.onrc_current_publication`.execute(admin);
     }
   });

@@ -38,6 +38,8 @@ import { mainActivityWitness } from '@/modules/companies/core/main-activity.js';
 import { makeCompanyComposition } from '@/modules/companies/core/usecases.js';
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
+
 import type { CompaniesRepository } from '@/modules/companies/core/ports.js';
 import type { FlowsRepo, ProdDatabase } from '@/modules/shared/index.js';
 
@@ -824,7 +826,7 @@ d('main activity reader over the REAL main CAEN DDL', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: URL, max: 4 });
     db = new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool }) });
-    repo = makeCompaniesRepo(db);
+    repo = makeCompaniesRepo(db, noNaturalPersonForms);
     await seed();
   }, 120_000);
 
@@ -931,7 +933,9 @@ d('main activity reader over the REAL main CAEN DDL', () => {
       },
     });
     const mainOnly = (
-      await makeCompaniesRepo(logging).getMainActivity(CUI.many, { flags: false })
+      await makeCompaniesRepo(logging, noNaturalPersonForms).getMainActivity(CUI.many, {
+        flags: false,
+      })
     )._unsafeUnwrap();
     expect(logged.join('\n')).not.toContain('main_caen_class_flags');
     expect(mainOnly).toMatchObject({
@@ -1087,7 +1091,7 @@ d('main activity reader over the REAL main CAEN DDL', () => {
         statements.push({ sql: event.query.sql, parameters: event.query.parameters });
       },
     });
-    const logged = makeCompaniesRepo(logging);
+    const logged = makeCompaniesRepo(logging, noNaturalPersonForms);
     await logged.getMainActivity(CUI.omv, { flags: true });
     await logged.getMainActivityHistory(CUI.history, {
       kind: 'outcomes',

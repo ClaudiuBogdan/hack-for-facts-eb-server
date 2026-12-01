@@ -414,13 +414,19 @@ const isNaturalPersonRow = (row: {
  * The qualified profile carried by a row, or null when the CUI has none in the
  * edition. The name of a natural-person form is carried masked: every read
  * that builds on the profile serves that form and never holds the other.
+ *
+ * `inFormsRead`: the kernel's forms read gives the code as a natural-person
+ * form. The name is then masked whatever this row's own form is.
  */
-export const profileFromRow = (row: ProfileColumnsRow): CompanyRegistryCuiProfile | null => {
+export const profileFromRow = (
+  row: ProfileColumnsRow,
+  inFormsRead: boolean
+): CompanyRegistryCuiProfile | null => {
   // No profile column at all reads as no profile (fail closed).
   if ((row.p_cui ?? null) === null) return null;
   const eligibility = row.p_legal_person_eligibility;
   const naturalPerson = isNaturalPersonRow(row);
-  const name = servedCompanyName(row.p_name, naturalPerson);
+  const name = servedCompanyName(row.p_name, inFormsRead || naturalPerson);
   const county = basisValue(row.p_county_code, row.p_county_basis ?? 'unresolved');
   const uat = basisValue(row.p_uat_siruta_code, row.p_uat_basis ?? 'unresolved');
   const profile: CompanyRegistryCuiProfile = {
@@ -743,7 +749,8 @@ export const readRegistryEvidence = async (
   db: Db,
   scope: CompanyRegistryEnvelope,
   cui: string,
-  isQualifiedCui: boolean
+  isQualifiedCui: boolean,
+  inFormsRead: boolean
 ): Promise<CompanyRegistryEvidence> => {
   if (!isPublished(scope)) {
     return {
@@ -798,9 +805,9 @@ export const readRegistryEvidence = async (
       limit ${OBSERVATION_LIST_BOUND + 1}`.execute(db),
   ]);
   const profileRow = profileRes.rows[0];
-  const profile = profileRow === undefined ? null : profileFromRow(profileRow);
+  const profile = profileRow === undefined ? null : profileFromRow(profileRow, inFormsRead);
   // Every name the registry observed for a natural-person form is served masked.
-  const naturalPerson = profileRow !== undefined && isNaturalPersonRow(profileRow);
+  const naturalPerson = inFormsRead || (profileRow !== undefined && isNaturalPersonRow(profileRow));
   const identifiers: CompanyRegistryIdentifier[] = identifierRes.rows
     .slice(0, IDENTIFIER_LIST_BOUND)
     .map((row) => ({
@@ -1087,11 +1094,15 @@ export interface QualifiedName {
  * Qualified edition names of spine CUIs (for name-resolution labels). A CUI
  * with a profile is always in the answer, with or without a name, so that the
  * directory name of a natural-person form is never used as it is.
+ *
+ * `inFormsRead`: the codes the kernel's forms read gives as natural-person
+ * forms; the edition's name of one is masked whatever its row says.
  */
 export const readQualifiedNames = async (
   db: Db,
   editionId: string,
-  cuis: readonly string[]
+  cuis: readonly string[],
+  inFormsRead: ReadonlySet<string>
 ): Promise<ReadonlyMap<string, QualifiedName>> => {
   if (cuis.length === 0) return new Map();
   const result = await sql<{
@@ -1107,7 +1118,7 @@ export const readQualifiedNames = async (
       and ${inTextList(sql`p.cui`, cuis)}`.execute(db);
   return new Map(
     result.rows.map((r) => {
-      const naturalPersonForm = isNaturalPersonRow(r);
+      const naturalPersonForm = inFormsRead.has(r.cui) || isNaturalPersonRow(r);
       return [r.cui, { name: servedCompanyName(r.name, naturalPersonForm), naturalPersonForm }];
     })
   );
@@ -1200,7 +1211,8 @@ const pushDistinct = (
 export const readDiffSides = async (
   db: Db,
   scope: CompanyRegistryEnvelope & { readonly editionId: string },
-  cui: string
+  cui: string,
+  inFormsRead: boolean
 ): Promise<{
   later: CompanyRegistrationEditionSide;
   earlier: CompanyRegistrationEditionSide | null;
@@ -1249,12 +1261,13 @@ export const readDiffSides = async (
       limit ${DIFF_VALUE_BOUND + 1}`.execute(db),
   ]);
   const present = new Set(presence.rows.map((r) => r.edition_id));
-  // The verdict of the pinned edition covers the names of both sides. Such a
-  // name leaves this read as a key of the stored value (so two names are
-  // compared as stored) beside its masked form, the only one shown.
-  const naturalPerson = presence.rows.some(
-    (r) => r.edition_id === scope.editionId && isNaturalPersonRow(r)
-  );
+  // One verdict covers the names of both sides: the pinned edition's, or the
+  // kernel's forms read. Such a name leaves this read as a key of the stored
+  // value (so two names are compared as stored) beside its masked form, the
+  // only one shown.
+  const naturalPerson =
+    inFormsRead ||
+    presence.rows.some((r) => r.edition_id === scope.editionId && isNaturalPersonRow(r));
   const valuesComplete = distinctValues.rows.length <= DIFF_VALUE_BOUND;
   const side = (
     editionId: string,

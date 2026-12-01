@@ -44,6 +44,7 @@ import { baseTypeDefs, mergeGraphqlSlices, scalarResolvers } from '@/modules/sha
 import { createProdDb, type ProdDb } from '@/modules/shared/shell/db/pool.js';
 
 import { dockerCliUp, teardownDisposablePostgres } from './disposable-postgres.js';
+import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
 import { UNAVAILABLE_SCOPE } from '../unit/companies/registry-fixtures.js';
 import { stubFlows } from '../unit/companies/repo-fixtures.js';
 
@@ -454,7 +455,7 @@ beforeAll(async () => {
   }
   await seed(admin);
 
-  repo = makeCompaniesRepo(prod.db);
+  repo = makeCompaniesRepo(prod.db, noNaturalPersonForms);
   const { typeDefs } = mergeGraphqlSlices(baseTypeDefs, [
     { source: 'companies', typeDefs: companiesTypeDefs },
   ]);
@@ -706,7 +707,7 @@ describe('the IFRS-form series over the real views', () => {
     await prod.db.transaction().execute((trx) => views.down(trx as unknown as Kysely<unknown>));
     try {
       // A repo that starts on a database without the views.
-      const before = makeCompaniesRepo(prod.db);
+      const before = makeCompaniesRepo(prod.db, noNaturalPersonForms);
       expect((await before.getIfrsFormSeries('3001'))._unsafeUnwrap()).toBeNull();
       const f = (await makeCompanyFinancials(deps(before), '3001'))._unsafeUnwrap();
       expect(f?.ifrsFormYears).toBeNull();

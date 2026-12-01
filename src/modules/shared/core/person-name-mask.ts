@@ -8,11 +8,12 @@
  *  - `isNaturalPersonForm`: which registry forms are a natural person's;
  *  - `maskPersonName`: how such a name is written.
  *
- * Nothing here reads or logs. The facts the rule takes come from the published
- * registry edition (`shell/repo/natural-person-form-repo`).
+ * Nothing here reads or logs. The facts the rule takes come from the registry
+ * editions: the published one and every sealed one
+ * (`shell/repo/natural-person-form-repo`).
  */
 
-/** What the published registry edition says about one code. */
+/** What one registry edition says about one code. */
 export interface RegistryForm {
   readonly eligibilityReason: string | null;
   readonly legalForm: string | null;

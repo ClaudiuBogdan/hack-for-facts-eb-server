@@ -6,7 +6,7 @@
  * MCP, the entity contributor) all read through one repository, so that
  * repository is wrapped once: every answer goes through the kernel's name mask
  * (`withMaskedNamePairs`), which masks a party's name when the code beside it
- * is a natural-person form in the published registry edition. An answer that
+ * is a natural-person form by the kernel's forms read. An answer that
  * holds no party costs no read. When the registry forms cannot be read the
  * answer is the error.
  */

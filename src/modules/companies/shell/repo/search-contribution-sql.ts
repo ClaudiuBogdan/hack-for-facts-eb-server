@@ -21,6 +21,7 @@ import { err, ok } from 'neverthrow';
 import {
   databaseError,
   organizationRowIsPublic,
+  type NaturalPersonFormRepo,
   type ProdDatabase,
   type SearchCuiParent,
 } from '@/modules/shared/index.js';
@@ -99,7 +100,14 @@ const readInstitutionCounties = async (
   return out;
 };
 
-export const makeCompanySearchReader = (db: Db): CompanySearchReadPort => ({
+/**
+ * @param naturalPersonForms the kernel's registry forms: asked once for the company codes whose
+ *   values are served, beside the pinned profiles. Its refusal is the read's.
+ */
+export const makeCompanySearchReader = (
+  db: Db,
+  naturalPersonForms: NaturalPersonFormRepo
+): CompanySearchReadPort => ({
   readSearchCompanies: async (cuis, scope, withValues) => {
     const requested = [...new Set(cuis)];
     const parents = new Map<string, SearchCuiParent>(
@@ -136,7 +144,8 @@ export const makeCompanySearchReader = (db: Db): CompanySearchReadPort => ({
         return ok(parents);
       }
       const editionId = scope.editionId;
-      const [profiles, active, identifiers, institutionCounties] = await Promise.all([
+      const [forms, profiles, active, identifiers, institutionCounties] = await Promise.all([
+        naturalPersonForms.naturalPersonCodes(companyCuis),
         sql<ProfileColumnsRow>`
           select ${profileColumns}
           from companies_v2.onrc_published_profiles p
@@ -146,17 +155,20 @@ export const makeCompanySearchReader = (db: Db): CompanySearchReadPort => ({
         readSearchIdentifiers(db, editionId, companyCuis),
         readInstitutionCounties(db, companyCuis),
       ]);
+      if (forms.isErr()) return err(forms.error);
       const profileByCui = new Map(
         profiles.rows.flatMap((row) => (row.p_cui === null ? [] : [[row.p_cui, row] as const]))
       );
       for (const [cui, coreName] of companies) {
         const row = profileByCui.get(cui);
+        const inFormsRead = forms.value.has(cui);
         parents.set(cui, {
           kind: 'company',
           values: companySearchValues({
             cui,
             coreName,
-            profile: row === undefined ? null : profileFromRow(row),
+            profile: row === undefined ? null : profileFromRow(row, inFormsRead),
+            inFormsRead,
             hasActiveObservation: active.has(cui),
             identifiers: identifiers.get(cui) ?? [],
           }),

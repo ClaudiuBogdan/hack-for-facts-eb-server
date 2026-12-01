@@ -60,7 +60,10 @@ export interface CompaniesModuleDeps {
   readonly db: Kysely<ProdDatabase>;
   readonly registry: ContributorRegistry;
   readonly flowsRepo: FlowsRepo;
-  /** The registry forms behind the name mask, for names this module reads by code alone. */
+  /**
+   * The registry forms behind the name mask. Every read of this module that serves a company
+   * name asks it for the codes it serves, beside the profile of the pinned edition.
+   */
   readonly naturalPersonForms: NaturalPersonFormRepo;
   /** Kernel Meili client for name resolution (null → pg fallback only). */
   readonly meili: MeiliClient | null;
@@ -94,7 +97,7 @@ export interface CompaniesModule {
 
 export const makeCompaniesModule = (deps: CompaniesModuleDeps): CompaniesModule => {
   const searchAccess = makeDatabaseSearchAccessCache(deps.db);
-  const repo = makeCompaniesRepo(deps.db, {
+  const repo = makeCompaniesRepo(deps.db, deps.naturalPersonForms, {
     ...(deps.meiliEntitiesIndex !== undefined && {
       meiliEntitiesIndex: deps.meiliEntitiesIndex,
     }),
@@ -154,7 +157,10 @@ export const makeCompaniesModule = (deps: CompaniesModuleDeps): CompaniesModule 
     ],
     contributor,
     searchContribution: {
-      ...makeCompanySearchContribution(repo, makeCompanySearchReader(deps.db)),
+      ...makeCompanySearchContribution(
+        repo,
+        makeCompanySearchReader(deps.db, deps.naturalPersonForms)
+      ),
       readAccessSnapshot: () => searchAccess.read(),
     },
     close: () => {

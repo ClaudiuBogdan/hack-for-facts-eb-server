@@ -33,6 +33,7 @@ import {
 } from '@/modules/companies/shell/repo/mappers.js';
 
 import { PUBLISHED_SCOPE } from './registry-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
@@ -171,7 +172,7 @@ const statementReads = (statements: readonly Statement[]): Statement[] =>
   statements.filter((s) => s.sql.includes(STATEMENT_READ));
 
 const yearsOf = async (db: Kysely<ProdDatabase>): Promise<readonly CompanyFinancialYear[]> =>
-  (await makeCompaniesRepo(db).getFinancials('42443305'))._unsafeUnwrap();
+  (await makeCompaniesRepo(db, noNaturalPersonForms).getFinancials('42443305'))._unsafeUnwrap();
 
 describe('one statement per financial read, every optional leg gated in ON', () => {
   it('joins the active qualification and the MFP resource in the same statement', async () => {
@@ -202,7 +203,7 @@ describe('one statement per financial read, every optional leg gated in ON', () 
 
   it('probes each capability once, gated, with the exact columns the read selects', async () => {
     const { db, statements } = scriptedDb(serving([finRow()]));
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     await repo.getFinancials('42443305');
     await repo.getFinancials('42443305');
     const probes = statements.filter((s) => !s.sql.includes(STATEMENT_READ));
@@ -343,7 +344,7 @@ describe('a runtime that cannot read the evaluator still serves every statement'
       }
       return sql.includes(STATEMENT_READ) ? [finRow()] : [];
     });
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     const [year] = (await repo.getFinancials('42443305'))._unsafeUnwrap();
     expect(failed).toBe(1);
     expect(year?.qualification.reason).toBe('qualification_unavailable');
@@ -358,7 +359,7 @@ describe('a runtime that cannot read the evaluator still serves every statement'
 
   it('a real database error is never masked by the fallback', async () => {
     const { db } = scriptedDb((sql) => (sql.includes(STATEMENT_READ) ? pgError('57014') : []));
-    const result = await makeCompaniesRepo(db).getFinancials('42443305');
+    const result = await makeCompaniesRepo(db, noNaturalPersonForms).getFinancials('42443305');
     expect(result.isErr()).toBe(true);
   });
 
@@ -371,7 +372,7 @@ describe('a runtime that cannot read the evaluator still serves every statement'
       }
       return sql.includes(STATEMENT_READ) ? [finRow()] : [];
     });
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     expect((await repo.getFinancials('42443305')).isErr()).toBe(true);
     // The next read probes again and serves the qualification.
     const [year] = (await repo.getFinancials('42443305'))._unsafeUnwrap();
@@ -399,7 +400,10 @@ describe('a runtime that cannot read the evaluator still serves every statement'
           : []
     );
     const slices = (
-      await makeCompaniesRepo(db).profileSlicesForCuis(['42443305'], PUBLISHED_SCOPE)
+      await makeCompaniesRepo(db, noNaturalPersonForms).profileSlicesForCuis(
+        ['42443305'],
+        PUBLISHED_SCOPE
+      )
     )._unsafeUnwrap();
     const result = slices.get('42443305');
     expect(result?.latestFinancial?.turnover).toBe('300000000000000');
@@ -553,7 +557,7 @@ describe('long-format-only statements: witnessed ledger metadata, never figures'
 
   it('one PK-bounded statement: public, live, long-only, mfp, witnessed, parent-gated, URL gated in ON', async () => {
     const { db, statements } = scriptedDb(ledger(LONG_ROWS));
-    await makeCompaniesRepo(db).getLongFormOnlyStatements(LONG_CUI);
+    await makeCompaniesRepo(db, noNaturalPersonForms).getLongFormOnlyStatements(LONG_CUI);
     const [read] = longReads(statements);
     const text = read?.sql ?? '';
     const param = (re: RegExp) => read?.parameters[Number(re.exec(text)?.[1]) - 1];
@@ -594,7 +598,9 @@ describe('long-format-only statements: witnessed ledger metadata, never figures'
 
   it('OMV shape: seven attributed years, the exact anchor snapshot and file, IFRS class verbatim', async () => {
     const { db } = scriptedDb(ledger(LONG_ROWS));
-    const out = (await makeCompaniesRepo(db).getLongFormOnlyStatements(LONG_CUI))._unsafeUnwrap();
+    const out = (
+      await makeCompaniesRepo(db, noNaturalPersonForms).getLongFormOnlyStatements(LONG_CUI)
+    )._unsafeUnwrap();
     expect(out?.map((s) => s.year)).toEqual([2018, 2017, 2016, 2015, 2014, 2013, 2012]);
     expect(out?.find((s) => s.year === 2013)).toEqual({
       year: 2013,
@@ -608,20 +614,24 @@ describe('long-format-only statements: witnessed ledger metadata, never figures'
   it('a missing URL or class stays null without hiding the observation', async () => {
     const { db } = scriptedDb(ledger([longRow(2012, { resource_url: null, filer_class: null })]));
     const [only] =
-      (await makeCompaniesRepo(db).getLongFormOnlyStatements(LONG_CUI))._unsafeUnwrap() ?? [];
+      (
+        await makeCompaniesRepo(db, noNaturalPersonForms).getLongFormOnlyStatements(LONG_CUI)
+      )._unsafeUnwrap() ?? [];
     expect(only).toMatchObject({ year: 2012, filerClass: null, resourceUrl: null });
   });
 
   it('known none is [], an unreadable ledger or witness is null (unknown), typed reads unaffected', async () => {
     const none = scriptedDb(ledger([]));
     expect(
-      (await makeCompaniesRepo(none.db).getLongFormOnlyStatements(LONG_CUI))._unsafeUnwrap()
+      (
+        await makeCompaniesRepo(none.db, noNaturalPersonForms).getLongFormOnlyStatements(LONG_CUI)
+      )._unsafeUnwrap()
     ).toEqual([]);
     for (const code of ['42P01', '42703', '42501']) {
       const { db, statements } = scriptedDb((sql) =>
         sql.includes(SELECTION) ? pgError(code) : sql.includes(STATEMENT_READ) ? [finRow()] : []
       );
-      const repo = makeCompaniesRepo(db);
+      const repo = makeCompaniesRepo(db, noNaturalPersonForms);
       expect((await repo.getLongFormOnlyStatements(LONG_CUI))._unsafeUnwrap()).toBeNull();
       const [year] = (await repo.getFinancials('42443305'))._unsafeUnwrap();
       expect(year?.qualification.assessment).toBe('assessed');
@@ -638,7 +648,7 @@ describe('long-format-only statements: witnessed ledger metadata, never figures'
           : [longRow(2012, { resource_url: undefined })]
         : []
     );
-    const repoA = makeCompaniesRepo(lostUrl.db);
+    const repoA = makeCompaniesRepo(lostUrl.db, noNaturalPersonForms);
     const [a] = (await repoA.getLongFormOnlyStatements(LONG_CUI))._unsafeUnwrap() ?? [];
     expect(a).toMatchObject({ year: 2012, resourceUrl: null });
     // The ledger itself lost: unknown, and not re-read inside the retry window.
@@ -651,7 +661,7 @@ describe('long-format-only statements: witnessed ledger metadata, never figures'
       }
       return [];
     });
-    const repoB = makeCompaniesRepo(lostLedger.db);
+    const repoB = makeCompaniesRepo(lostLedger.db, noNaturalPersonForms);
     expect((await repoB.getLongFormOnlyStatements(LONG_CUI))._unsafeUnwrap()).toBeNull();
     expect(ledgerReads).toBe(2);
     expect((await repoB.getLongFormOnlyStatements(LONG_CUI))._unsafeUnwrap()).toBeNull();
@@ -663,7 +673,7 @@ describe('long-format-only statements: witnessed ledger metadata, never figures'
     const { db } = scriptedDb((sql) =>
       sql.includes(SELECTION) && !granted ? pgError('42501') : ledger(LONG_ROWS)(sql)
     );
-    const repo = makeCompaniesRepo(db);
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
     const now = vi.spyOn(Date, 'now');
     try {
       now.mockReturnValue(1_000_000);
@@ -681,7 +691,11 @@ describe('long-format-only statements: witnessed ledger metadata, never figures'
   it('a real database error stays an error, never an empty or unknown answer', async () => {
     for (const code of ['57014', '08006']) {
       const { db } = scriptedDb((sql) => (isLongRead(sql) ? pgError(code) : []));
-      expect((await makeCompaniesRepo(db).getLongFormOnlyStatements(LONG_CUI)).isErr()).toBe(true);
+      expect(
+        (
+          await makeCompaniesRepo(db, noNaturalPersonForms).getLongFormOnlyStatements(LONG_CUI)
+        ).isErr()
+      ).toBe(true);
     }
   });
 });
@@ -775,7 +789,9 @@ describe('MFP statement provenance: every contributing file line (CQA-14)', () =
 
   it('the single-company reads select the ledger basis and the public contributing lines', async () => {
     const { db, statements } = scriptedDb(serving([mfpUnion()]));
-    const years = (await makeCompaniesRepo(db).getFinancials('21195169'))._unsafeUnwrap();
+    const years = (
+      await makeCompaniesRepo(db, noNaturalPersonForms).getFinancials('21195169')
+    )._unsafeUnwrap();
     const read = statementReads(statements)[0]?.sql ?? '';
     expect(read).toContain(LEDGER);
     expect(read).toContain(PROVENANCE);
@@ -802,7 +818,10 @@ describe('MFP statement provenance: every contributing file line (CQA-14)', () =
 
   it('the list slices never pay for provenance', async () => {
     const { db, statements } = scriptedDb(serving([]));
-    await makeCompaniesRepo(db).profileSlicesForCuis(['21195169'], PUBLISHED_SCOPE);
+    await makeCompaniesRepo(db, noNaturalPersonForms).profileSlicesForCuis(
+      ['21195169'],
+      PUBLISHED_SCOPE
+    );
     const reads = statementReads(statements);
     expect(reads.length).toBeGreaterThan(0);
     for (const read of reads) expect(read.sql).not.toContain(PROVENANCE);
@@ -812,7 +831,9 @@ describe('MFP statement provenance: every contributing file line (CQA-14)', () =
     const { db, statements } = scriptedDb((sql) =>
       sql.includes(SELECTION) ? pgError('42501') : sql.includes(STATEMENT_READ) ? [finRow()] : []
     );
-    const years = (await makeCompaniesRepo(db).getFinancials('42443305'))._unsafeUnwrap();
+    const years = (
+      await makeCompaniesRepo(db, noNaturalPersonForms).getFinancials('42443305')
+    )._unsafeUnwrap();
     expect(statementReads(statements)[0]?.sql).not.toContain(PROVENANCE);
     expect(years[0]?.source).toMatchObject({ selectionBasis: null, contributingSources: null });
   });
@@ -849,7 +870,7 @@ describe('MFP statement provenance: every contributing file line (CQA-14)', () =
         return [plain];
       };
       const { db, statements } = scriptedDb(answer);
-      const years = await read(makeCompaniesRepo(db));
+      const years = await read(makeCompaniesRepo(db, noNaturalPersonForms));
       expect(provenanceAttempts).toBe(1);
       expect(years).toHaveLength(1);
       expect(years[0]?.source).toMatchObject({ selectionBasis: null, contributingSources: null });
@@ -868,7 +889,9 @@ describe('MFP statement provenance: every contributing file line (CQA-14)', () =
           ? pgError('42501')
           : []
     );
-    const years = (await makeCompaniesRepo(db).getFinancials('21195169'))._unsafeUnwrap();
+    const years = (
+      await makeCompaniesRepo(db, noNaturalPersonForms).getFinancials('21195169')
+    )._unsafeUnwrap();
     const read = statementReads(statements)[0]?.sql ?? '';
     expect(read).toContain(PROVENANCE);
     expect(read).toContain('null::text as url');

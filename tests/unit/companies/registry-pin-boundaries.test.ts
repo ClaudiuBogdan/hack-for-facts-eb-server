@@ -64,6 +64,7 @@ import {
   recheckOf,
 } from './registry-fixtures.js';
 import { stubFlows, stubRepo } from './repo-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { CompaniesRepository, CompanyProfileData } from '@/modules/companies/core/ports.js';
 import type {
@@ -367,7 +368,7 @@ const scriptedRepo = (
       createQueryCompiler: () => new PostgresQueryCompiler(),
     },
   });
-  return { repo: makeCompaniesRepo(db), kinds };
+  return { repo: makeCompaniesRepo(db, noNaturalPersonForms), kinds };
 };
 
 // ── the eager snapshot: one pin, one recheck after every eager read ───────────
@@ -964,7 +965,12 @@ describe('the two-edition diff never compares incomplete value sets', () => {
         }
       },
     });
-    (await makeCompaniesRepo(db).getRegistrationDiffData(CUI, PUBLISHED_SCOPE))._unsafeUnwrap();
+    (
+      await makeCompaniesRepo(db, noNaturalPersonForms).getRegistrationDiffData(
+        CUI,
+        PUBLISHED_SCOPE
+      )
+    )._unsafeUnwrap();
     const values = statements.find((s) => kindOf(s.sql) === 'diff-values');
     expect(values?.sql).not.toMatch(/source_row_number/u);
     expect(values?.parameters.at(-1)).toBe(DIFF_VALUE_BOUND + 1);

@@ -1,15 +1,23 @@
 /**
  * Shared Kernel — the read behind the name mask (`core/person-name-mask`).
  *
- * For a page of codes: the registry form each has in the published edition
- * (`companies_v2.onrc_published_profiles` under the one row of
- * `companies_v2.onrc_current_publication`). The rule itself is the core's;
+ * For a page of codes: the registry forms each has in the published edition
+ * and in every sealed one, published or not. A code is a natural-person form
+ * when any of those editions reads it as one, whatever the others say: an
+ * organization can be listed from an edition before that edition is the
+ * published one, and after it no longer is. The rule itself is the core's;
  * this file only fetches the two facts it takes.
+ *
+ * It reads, by code:
+ *  - `companies_v2.onrc_current_publication` (its one row);
+ *  - `companies_v2.onrc_editions` (`edition_id`, `state`);
+ *  - `companies_v2.onrc_edition_profiles` (`edition_id`, `cui`,
+ *    `eligibility_reason`, `legal_form`), through its primary key.
  *
  * One statement per page. The publication row is always part of the answer,
  * so "none of these codes has a profile" and "no edition is published" are
  * told apart: the second is an error, and so is any row that is not what the
- * view promises. A caller that gets an error serves no name.
+ * statement promises. A caller that gets an error serves no name.
  */
 
 import { sql, type Kysely } from 'kysely';
@@ -47,8 +55,13 @@ export const makeNaturalPersonFormRepo = (db: Kysely<ProdDatabase>): NaturalPers
         select c.publication_state, c.edition_id::text as edition_id,
                p.cui, p.eligibility_reason, p.legal_form
           from companies_v2.onrc_current_publication c
-          left join companies_v2.onrc_published_profiles p
-            on p.edition_id = c.edition_id and p.cui = any(${asked}::text[])`.execute(db);
+          left join lateral (
+            select distinct pr.cui, pr.eligibility_reason, pr.legal_form
+              from companies_v2.onrc_editions e
+              join companies_v2.onrc_edition_profiles pr on pr.edition_id = e.edition_id
+             where (e.state = 'verified' or e.edition_id = c.edition_id)
+               and pr.cui = any(${asked}::text[])
+          ) p on true`.execute(db);
       if (rows.length === 0) return err(unreadable());
       const askedCodes = new Set(asked);
       const codes = new Set<string>();
@@ -65,6 +78,7 @@ export const makeNaturalPersonFormRepo = (db: Kysely<ProdDatabase>): NaturalPers
         }
         // A profile row is one of the asked codes; anything else is not this statement's answer.
         if (!askedCodes.has(row.cui)) return err(unreadable());
+        // One row per form an edition gives the code: one natural-person form is enough.
         if (
           isNaturalPersonForm({
             eligibilityReason: row.eligibility_reason,

@@ -40,6 +40,8 @@ import { makeCompanySearchContribution } from '@/modules/companies/core/search-c
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 import { makeCompanySearchReader } from '@/modules/companies/shell/repo/search-contribution-sql.js';
 
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
+
 import type { ProdDatabase, SearchCompanyContributionPort } from '@/modules/shared/index.js';
 
 const URL = process.env['COMPANIES_SEARCH_TEST_DATABASE_URL'] ?? '';
@@ -234,7 +236,10 @@ d('search contribution reader on the actual DDL', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: URL, max: 4 });
     db = new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool }) });
-    port = makeCompanySearchContribution(makeCompaniesRepo(db), makeCompanySearchReader(db));
+    port = makeCompanySearchContribution(
+      makeCompaniesRepo(db, noNaturalPersonForms),
+      makeCompanySearchReader(db, noNaturalPersonForms)
+    );
     await seed();
   }, 120_000);
 

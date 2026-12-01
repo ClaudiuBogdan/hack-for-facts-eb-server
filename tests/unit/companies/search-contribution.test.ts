@@ -85,6 +85,7 @@ describe('companySearchValues (contract §2, literal)', () => {
         cui: '9920009',
         coreName: 'ACME SRL',
         profile: PROFILE,
+        inFormsRead: false,
         hasActiveObservation: true,
         identifiers: ['J12/345/2010', 'RO12345678901', 'ROONRC.J12/345/2010', '12345678901'],
       })
@@ -105,6 +106,7 @@ describe('companySearchValues (contract §2, literal)', () => {
     const base = {
       cui: '9920009',
       coreName: 'ACME SRL',
+      inFormsRead: false,
       hasActiveObservation: false,
       identifiers: [],
     };
@@ -122,6 +124,7 @@ describe('companySearchValues (contract §2, literal)', () => {
         cui: '9920009',
         coreName: 'CORE ONLY SRL',
         profile: null,
+        inFormsRead: false,
         hasActiveObservation: false,
         identifiers: [],
       })
@@ -142,6 +145,7 @@ describe('companySearchValues (contract §2, literal)', () => {
       cui: '9920009',
       coreName: 'ACME SRL',
       profile: { ...PROFILE, name: { value: null, basis: 'multiple_values' } },
+      inFormsRead: false,
       hasActiveObservation: false,
       identifiers: [],
     });
@@ -161,6 +165,7 @@ const ACME = companySearchValues({
   cui: '9920009',
   coreName: 'ACME SRL',
   profile: PROFILE,
+  inFormsRead: false,
   hasActiveObservation: true,
   identifiers: ['J12/345/2010'],
 });
@@ -413,7 +418,7 @@ const scriptedReader = (
       }
     },
   });
-  return { reader: makeCompanySearchReader(db), statements };
+  return { reader: makeCompanySearchReader(db, noNaturalPersonForms), statements };
 };
 
 describe('makeCompanySearchReader', () => {

@@ -56,6 +56,7 @@ import {
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 
 import { makeProbeRoleLedger, newRunNonce, probeRoleName } from './probe-roles.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { CompaniesRepository } from '@/modules/companies/core/ports.js';
 import type { FilterInput, FlowsRepo, ProdDatabase } from '@/modules/shared/index.js';
@@ -721,7 +722,7 @@ const repoAs = (role: string): CompaniesRepository => {
     }),
   });
   probeDbs.push(probe);
-  return makeCompaniesRepo(probe);
+  return makeCompaniesRepo(probe, noNaturalPersonForms);
 };
 
 /** Spine + ANAF fiscal (known revision rev2) + one FY2024 statement for FISCAL_CUI. */
@@ -773,7 +774,7 @@ d('ONRC edition reader over the real 172000 views', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: URL, max: 4 });
     db = new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool }) });
-    repo = makeCompaniesRepo(db);
+    repo = makeCompaniesRepo(db, noNaturalPersonForms);
     await seed();
   }, 120_000);
 
@@ -1050,11 +1051,9 @@ d('ONRC edition reader over the real 172000 views', () => {
           }
         },
       });
-      const result = await makeCompaniesRepo(loggedDb, { caenDivisionMaxCompanies: bound }).countBy(
-        'caenDivision',
-        scoped,
-        scope
-      );
+      const result = await makeCompaniesRepo(loggedDb, noNaturalPersonForms, {
+        caenDivisionMaxCompanies: bound,
+      }).countBy('caenDivision', scoped, scope);
       return { result, issued };
     };
 
