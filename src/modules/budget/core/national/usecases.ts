@@ -151,6 +151,7 @@ interface CachePlan<T> {
   readonly key: unknown;
   /** Explicit snapshot precondition or cursor continuation: never use a probe. */
   readonly bypass: boolean;
+  readonly responseTtlMs?: number;
   /**
    * A cursor continuation (`after` set): its response is never stored — it can
    * never be looked up — but its observed snapshot still updates the probe. A
@@ -163,7 +164,7 @@ interface CachePlan<T> {
 const withCache = async <T>(
   cache: NationalResponseCache | undefined,
   plan: CachePlan<T>,
-  compute: () => Outcome<T>
+  compute: (readCached: (snapshots: readonly string[]) => T | undefined) => Outcome<T>
 ): Outcome<T> => {
   const base =
     cache === undefined
@@ -178,12 +179,18 @@ const withCache = async <T>(
   }
   // Freshness starts when the read is requested, before the snapshot is taken.
   const stamp = cache?.begin();
-  const result = await compute();
+  const snapshotCache = { hit: false };
+  const result = await compute((snapshots) => {
+    if (cache === undefined || base === null) return undefined;
+    const hit = cache.get(`${base}|${snapshots.join('|')}`);
+    snapshotCache.hit = hit !== undefined;
+    return hit as T | undefined;
+  });
   if (result.isOk() && cache !== undefined && stamp !== undefined && base !== null) {
     const snapshots = plan.snapshots(result.value);
     if (snapshots.length === plan.lanes.length) {
-      if (plan.continuation !== true) {
-        cache.set(`${base}|${snapshots.join('|')}`, result.value, stamp);
+      if (!snapshotCache.hit && plan.continuation !== true) {
+        cache.set(`${base}|${snapshots.join('|')}`, result.value, stamp, plan.responseTtlMs);
       }
       plan.lanes.forEach((lane, index) => {
         const snapshot = snapshots[index];
@@ -777,6 +784,8 @@ export const budgetExecutionObservations = async (
 
 // ── budgetNationalExecutionSeries ────────────────────────────────────────────
 
+const FULL_YEAR_SERIES_CACHE_TTL_MS = 60 * 60_000;
+
 export const budgetNationalExecutionSeries = async (
   deps: NationalUsecaseDeps,
   args: NationalRootArgs
@@ -786,6 +795,7 @@ export const budgetNationalExecutionSeries = async (
   const expected = validateExpectedSnapshot(args.expectedSnapshot);
   if (expected.isErr()) return err(expected.error);
   const q = query.value;
+  const fullYear = q.period.type === 'YEAR' && q.basis === 'FULL_YEAR';
   return withCache(
     deps.cache,
     {
@@ -794,13 +804,19 @@ export const budgetNationalExecutionSeries = async (
       // Item order is part of the key: the result array keeps the caller order.
       key: q,
       bypass: expected.value !== null,
+      ...(fullYear ? { responseTtlMs: FULL_YEAR_SERIES_CACHE_TTL_MS } : {}),
       snapshots: (value) => [value.snapshot],
     },
-    () =>
+    (readCached) =>
       deps.port.read(
         async (tx) => {
           const lane = await readExecutionLane(tx, expected.value);
           if (lane.isErr()) return err(lane.error);
+          // The transaction has checked the live snapshot and the caller's precondition.
+          if (fullYear) {
+            const cached = readCached([lane.value.snapshot]);
+            if (cached !== undefined) return ok(cached);
+          }
           const coverage = coverageOf(lane.value.leaves);
           if (coverage.isErr()) return err(coverage.error);
           const items = await tx.execution.catalogItems();

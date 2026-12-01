@@ -19,7 +19,7 @@ interface Entry {
 export interface KernelCache {
   /** Returns the cached value (caller casts) or undefined if absent/expired. */
   get(key: string): unknown;
-  set(key: string, value: unknown): void;
+  set(key: string, value: unknown, ttlMs?: number): void;
   invalidateByPrefix(prefix: string): void;
   /**
    * Read-through helper: returns the cached value, or computes it.
@@ -55,12 +55,12 @@ export const createCache = (config: CacheConfig): KernelCache => {
     return e.value;
   };
 
-  const set = (key: string, value: unknown): void => {
+  const set = (key: string, value: unknown, ttlMs = config.ttlMs): void => {
     if (store.size >= config.maxEntries) {
       const oldest = store.keys().next().value;
       if (oldest !== undefined) store.delete(oldest);
     }
-    store.set(key, { value, expiresAt: Date.now() + config.ttlMs });
+    store.set(key, { value, expiresAt: Date.now() + ttlMs });
   };
 
   return {

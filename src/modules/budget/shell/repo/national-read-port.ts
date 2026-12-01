@@ -426,7 +426,7 @@ export const NATIONAL_PROBE_TTL_MS = 30_000;
 export const NATIONAL_CACHE_MAX_RESPONSES = 64;
 /** Largest complete public payload admitted, in UTF-8 JSON bytes (256 KiB). */
 export const NATIONAL_CACHE_MAX_RESPONSE_BYTES = 262_144;
-/** Response time-to-live (unchanged); the entry and size caps bound retention. */
+/** Default response time-to-live. The entry and size caps bound retention. */
 export const NATIONAL_CACHE_RESPONSE_TTL_MS = 15 * 60_000;
 
 interface ProbeEntry {
@@ -515,12 +515,12 @@ export const makeNationalResponseCache = (
       probes.set(lane, { snapshot, stamp });
     },
     get: (key) => responses.get(key),
-    set: (key, value, stamp) => {
+    set: (key, value, stamp, ttlMs) => {
       if (!fresh(stamp)) return;
       const bytes = jsonBytes(value);
       // Oversized or unserialisable: skip before the kernel cache can evict anything.
       if (bytes === null || bytes > maxBytes) return;
-      responses.set(key, value);
+      responses.set(key, value, options.responseTtlMs ?? ttlMs);
     },
   };
 };

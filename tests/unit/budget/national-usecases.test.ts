@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   budgetApprovedRecords,
   budgetApprovedTotals,
+  budgetNationalCatalog,
   budgetNationalExecutionSeries,
   type NationalUsecaseDeps,
 } from '@/modules/budget/core/national/usecases.js';
@@ -18,6 +19,8 @@ import {
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 import {
   makeSourceWorld,
+  SELECTION_ROWS,
+  SELECTIONS,
   type SourceWorldOptions,
 } from '../../fixtures/national-budget/source-world.js';
 
@@ -64,9 +67,9 @@ const harness = (cached: boolean | NationalResponseCacheOptions = true) => {
       : {
           cache: {
             ...cache,
-            set: (key, value, stamp) => {
+            set: (key, value, stamp, ttlMs) => {
               sets.push(key);
-              cache.set(key, value, stamp);
+              cache.set(key, value, stamp, ttlMs);
             },
           },
         }),
@@ -90,6 +93,14 @@ const totalsInput = {
   creditTypes: ['BUDGET_CREDITS'],
   editionIds: [E2025],
   measureYears: [2025],
+};
+
+const fullYearSeries = {
+  input: {
+    itemIds: ['mfin.bgc.revenue.total'],
+    basis: 'FULL_YEAR',
+    period: { type: 'YEAR', selection: { dates: ['2025'] } },
+  },
 };
 
 afterEach(() => {
@@ -194,6 +205,60 @@ describe('national usecases: one transaction per root and bounded-stale cache', 
       'mfin.bgc.expenditure.total',
       'mfin.bgc.revenue.total',
     ]);
+  });
+
+  it('reuses full-year series for one hour while checking the live snapshot on every guarded read', async () => {
+    vi.useFakeTimers({ now: new Date('2026-10-03T10:00:00Z') });
+    const h = harness();
+    const first = (await budgetNationalExecutionSeries(h.deps, fullYearSeries))._unsafeUnwrap();
+    const guarded = { ...fullYearSeries, expectedSnapshot: first.snapshot };
+    vi.advanceTimersByTime(59 * 60_000);
+    const cached = (await budgetNationalExecutionSeries(h.deps, guarded))._unsafeUnwrap();
+    expect(cached).toEqual(first);
+    expect(h.transactions()).toBe(2);
+    expect(h.seriesViewReads()).toBe(1);
+    expect(h.sets).toHaveLength(1);
+
+    vi.advanceTimersByTime(60_000);
+    const expired = (await budgetNationalExecutionSeries(h.deps, guarded))._unsafeUnwrap();
+    expect(expired).toEqual(first);
+    expect(h.seriesViewReads()).toBe(2);
+    expect(h.sets).toHaveLength(2);
+  });
+
+  it('rejects a cached full-year result immediately after a bulletin changes the execution snapshot', async () => {
+    const h = harness();
+    const first = (await budgetNationalExecutionSeries(h.deps, fullYearSeries))._unsafeUnwrap();
+    const leaves = SELECTION_ROWS.filter(
+      (row) => !SELECTION_ROWS.some((candidate) => candidate.previous === row.selection)
+    );
+    h.move({
+      leaves: () =>
+        leaves.map((row) =>
+          row.selection === SELECTIONS.july2026
+            ? { ...row, selection: '7d7d7d7d-0000-4000-8000-000000002608', previous: row.selection }
+            : row
+        ),
+    });
+    const stale = await budgetNationalExecutionSeries(h.deps, {
+      ...fullYearSeries,
+      expectedSnapshot: first.snapshot,
+    });
+    expect(stale._unsafeUnwrapErr()).toMatchObject({
+      field: 'expectedSnapshot',
+      reason: 'SNAPSHOT_CHANGED',
+    });
+    expect(h.seriesViewReads()).toBe(1);
+
+    const catalog = (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
+    const fresh = (
+      await budgetNationalExecutionSeries(h.deps, {
+        ...fullYearSeries,
+        expectedSnapshot: catalog.snapshots.execution,
+      })
+    )._unsafeUnwrap();
+    expect(fresh.snapshot).not.toBe(first.snapshot);
+    expect(h.seriesViewReads()).toBe(2);
   });
 
   it('never caches failures and validates arguments before opening a transaction', async () => {

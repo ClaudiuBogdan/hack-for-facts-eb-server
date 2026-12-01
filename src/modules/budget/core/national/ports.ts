@@ -165,5 +165,5 @@ export interface NationalResponseCache {
   probe(lane: 'APPROVED' | 'EXECUTION'): string | undefined;
   remember(lane: 'APPROVED' | 'EXECUTION', snapshot: string, stamp: NationalCacheStamp): void;
   get(key: string): unknown;
-  set(key: string, value: unknown, stamp: NationalCacheStamp): void;
+  set(key: string, value: unknown, stamp: NationalCacheStamp, ttlMs?: number): void;
 }
