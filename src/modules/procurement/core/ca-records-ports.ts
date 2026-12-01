@@ -12,6 +12,7 @@
 
 import type {
   CaAppearance,
+  CaDescription,
   CaKey,
   CaListSort,
   CaLotRow,
@@ -117,6 +118,7 @@ export interface CaRecordsReader {
   /** The winners of these keys, each code with its naming from `supplier_names_public`. */
   winnersByKeys(keys: readonly CaKey[]): Promise<Result<readonly CaWinnerRow[], ApiError>>;
   lotsOf(key: CaKey): Promise<Result<readonly CaLotRow[], ApiError>>;
+  descriptionsOf?(key: CaKey): Promise<Result<readonly CaDescription[], ApiError>>;
   /** Today's key of an appearance (`ca_record_keys_public`), for an id issued by an earlier build. */
   currentKeyOf(appearance: CaAppearance): Promise<Result<CaKey | null, ApiError>>;
   /**

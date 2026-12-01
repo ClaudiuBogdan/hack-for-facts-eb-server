@@ -18,6 +18,8 @@
  * platform appends later reaches nothing until it is added here.
  */
 
+import { createHash } from 'node:crypto';
+
 import { sql, type Kysely, type RawBuilder } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
@@ -63,6 +65,8 @@ type Db = Kysely<ProdDatabase>;
 const RECORDS = daV3Table('ca_records_public');
 const WINNERS = daV3Table('ca_record_winners_public');
 const LOTS = daV3Table('ca_record_lots_public');
+const DESCRIPTIONS = daV3Table('ca_record_descriptions_public');
+const DESCRIPTIONS_NAME = `${DA_RELEASE_SCHEMA}.ca_record_descriptions_public`;
 const KEYS = daV3Table('ca_record_keys_public');
 const RELEASE = daV3Table('da_release');
 const PUBLIC_NAMES = daV3Table('party_public_names');
@@ -549,7 +553,24 @@ const countsOf = (result: { rows: readonly CountsRow[] }): CaCounts => {
 
 const HIDDEN_ROW: SupplierNamesViewRow = { naming: null, displayName: null, codeShown: false };
 
-const makeReader = (trx: Db, access: Access): CaRecordsReader => ({
+interface DescriptionCheck {
+  readonly key: CaKey;
+  readonly rows: readonly { readonly lot_order: number | null; readonly value: string }[];
+}
+
+const descriptionRows = (key: CaKey, fingerprint: boolean) =>
+  sql<{ lot_order: number | null; value: string }>`
+    select lot_order,
+      ${fingerprint ? sql`encode(sha256(convert_to(description, 'UTF8')), 'hex')` : sql`description`} as value
+    from ${DESCRIPTIONS}
+    where source_name = ${key.sourceName} and match_id = ${key.matchId}
+    order by lot_order nulls first`;
+
+const makeReader = (
+  trx: Db,
+  access: Access,
+  descriptionsRead: DescriptionCheck[]
+): CaRecordsReader => ({
   dataAsOf: () => Promise.resolve(ok(access.asOf)),
   namesReadable: () => access.names,
   releaseReadable: () => access.release,
@@ -698,6 +719,24 @@ const makeReader = (trx: Db, access: Access): CaRecordsReader => ({
       }));
     }),
 
+  descriptionsOf: (key) =>
+    attempt(async () => {
+      const probe = await sql<{
+        readable: boolean;
+      }>`select ${privilege(DESCRIPTIONS_NAME)} as readable`.execute(trx);
+      if (probe.rows[0]?.readable !== true) return [];
+      const { rows } = await descriptionRows(key, false).execute(trx);
+      if (rows.length === 0) return [];
+      descriptionsRead.push({
+        key,
+        rows: rows.map((row) => ({
+          lot_order: row.lot_order,
+          value: createHash('sha256').update(row.value).digest('hex'),
+        })),
+      });
+      return rows.map((row) => ({ lotOrder: row.lot_order, text: row.value }));
+    }),
+
   currentKeyOf: (appearance: CaAppearance) =>
     attempt(async () => {
       const result = await currentKeySql(appearance).execute(trx);
@@ -792,6 +831,7 @@ export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
   snapshot: async (read, options) => {
     if (!enabled) return err(disabled());
     const timeoutMs = snapshotTimeoutMs(options?.statementTimeoutMs);
+    const descriptionsRead: DescriptionCheck[] = [];
     try {
       const seen: { access: Access | null } = { access: null };
       const result = await db
@@ -809,18 +849,28 @@ export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
                 access.deployed ? 'not_readable' : 'not_deployed'
               )
             );
-          return read(makeReader(trx, access));
+          return read(makeReader(trx, access, descriptionsRead));
         });
       const before = seen.access;
       if (result.isErr() || before === null) return result;
       // After the read: the same release, and the names and D6 views no less readable than they were.
       // Read fresh (its own read-only transaction, so it sees the latest release and grants), under
       // the snapshot's timeout: a recheck waiting on a publish's lock stops with the read (PROC-JTCQ).
-      const now = await db.transaction().execute(async (trx) => {
-        await sql`set transaction read only`.execute(trx);
-        await sql`set local statement_timeout = ${sql.lit(timeoutMs)}`.execute(trx);
-        return probeAccess(trx, false);
-      });
+      const { now, descriptionsCurrent } = await db
+        .transaction()
+        .setIsolationLevel('repeatable read')
+        .execute(async (trx) => {
+          await sql`set transaction read only`.execute(trx);
+          await sql`set local statement_timeout = ${sql.lit(timeoutMs)}`.execute(trx);
+          const now = await probeAccess(trx, false);
+          for (const { key, rows } of descriptionsRead) {
+            const fresh = await descriptionRows(key, true).execute(trx);
+            if (JSON.stringify(fresh.rows) !== JSON.stringify(rows)) {
+              return { now, descriptionsCurrent: false };
+            }
+          }
+          return { now, descriptionsCurrent: true };
+        });
       // A grant lost during the read (the release column's included, whose loss also empties
       // asOf): the same answer, logged as a grant fault. Otherwise a changed release republished.
       const lost =
@@ -831,7 +881,7 @@ export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
         // The foreign-winner columns withdrawn during the read: their names are not served (Sol).
         (!now.foreign && before.foreign);
       if (lost) return err(REPUBLISHED('not_readable'));
-      return now.asOf === before.asOf ? result : err(REPUBLISHED());
+      return now.asOf === before.asOf && descriptionsCurrent ? result : err(REPUBLISHED());
     } catch (error) {
       return err(readError(error));
     }

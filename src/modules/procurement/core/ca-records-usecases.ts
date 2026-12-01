@@ -32,6 +32,7 @@ import {
   servedFloor,
   toCaWinner,
   type CaBuyer,
+  type CaDescription,
   type CaKey,
   type CaListSort,
   type CaLot,
@@ -98,6 +99,7 @@ export interface CaRecordPage extends CaEnvelope {
 export interface CaRecordDetail extends CaEnvelope {
   readonly record: CaRecord;
   readonly lots: readonly CaLot[];
+  readonly descriptions: readonly CaDescription[];
   /** True when the id asked for was issued by an earlier build and resolved through the keys view. */
   readonly reanchored: boolean;
 }
@@ -572,7 +574,10 @@ export const getCaRecord = async (
       if (lot.isErr()) return err(lot.error);
       lots.push(lot.value);
     }
-    return ok({ ...envelope, record, lots, reanchored });
+    const descriptions =
+      reader.descriptionsOf !== undefined ? await reader.descriptionsOf(key) : ok([]);
+    if (descriptions.isErr()) return err(descriptions.error);
+    return ok({ ...envelope, record, lots, descriptions: descriptions.value, reanchored });
   });
 };
 

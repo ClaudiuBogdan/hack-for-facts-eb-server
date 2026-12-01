@@ -183,11 +183,20 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     depthLimited: Boolean!
   }
 
+  """
+  Labelled short description. A null lotOrder identifies the current award notice.
+  """
+  type ProcurementCaDescription {
+    lotOrder: Int
+    text: String!
+  }
+
   type ProcurementCaRecordDetail {
     dataAsOf: DateTime!
     disclosureKey: String!
     record: ProcurementCaRecord!
     lots: [ProcurementCaLot!]!
+    descriptions: [ProcurementCaDescription!]!
     "True when the id asked for was issued by an earlier build; use record.recordId from now on."
     reanchored: Boolean!
   }

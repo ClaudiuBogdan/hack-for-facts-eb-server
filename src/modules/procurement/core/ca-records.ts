@@ -210,6 +210,11 @@ export interface CaWinner {
   readonly country?: string;
 }
 
+export interface CaDescription {
+  readonly lotOrder: number | null;
+  readonly text: string;
+}
+
 export interface CaLot {
   readonly lotOrder: number;
   readonly lotNumber: string | null;

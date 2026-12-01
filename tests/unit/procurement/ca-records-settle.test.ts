@@ -5,6 +5,8 @@
  * view (`not_deployed`) from a missing grant (`not_readable`).
  */
 
+import { createHash } from 'node:crypto';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -96,6 +98,70 @@ describe('contract-award snapshot reasons', () => {
     expect(missing.reason).toBe('not_deployed');
     expect(denied.reason).toBe('not_readable');
   });
+});
+
+describe('labelled contract-award descriptions', () => {
+  const key = { sourceName: 'elicitatie_api_pub', matchId: 'ca:1:2' };
+  const makeRead = (change: 'keep' | 'withdraw' | 'replace' | 'revoke' | 'unavailable') => {
+    let afterRead = false;
+    const captured: CapturedQuery[] = [];
+    const db = makeCapturingDb(captured, {
+      respond: (text) => {
+        if (text.includes('as views')) return [{ ...WORLD, registry: true }];
+        if (text.includes('as as_of')) return [{ as_of: P1 }];
+        if (text.includes('as readable')) return [{ readable: change !== 'unavailable' }];
+        if (!text.includes('ca_record_descriptions_public')) return [];
+        const rows = [
+          { lot_order: null, value: 'Labelled award' },
+          { lot_order: 2, value: 'Second labelled lot' },
+        ];
+        if (!afterRead) return rows;
+        if (change === 'revoke') throw Object.assign(new Error('revoked'), { code: '42501' });
+        if (change === 'withdraw') return [];
+        if (change === 'replace') rows[0] = { lot_order: null, value: 'Further redacted' };
+        return rows.map((row) => ({
+          lot_order: row.lot_order,
+          value: createHash('sha256').update(row.value).digest('hex'),
+        }));
+      },
+    });
+    const result = makeCaRecordsRepo(db, true).snapshot(async (reader) => {
+      if (reader.descriptionsOf === undefined) throw new Error('Description reader missing');
+      const descriptions = await reader.descriptionsOf(key);
+      afterRead = true;
+      return descriptions;
+    });
+    return { result, captured };
+  };
+
+  it('serves the notice and its labelled lot after a matching fingerprint check', async () => {
+    const { result, captured } = makeRead('keep');
+    expect((await result)._unsafeUnwrap()).toEqual([
+      { lotOrder: null, text: 'Labelled award' },
+      { lotOrder: 2, text: 'Second labelled lot' },
+    ]);
+    const validation = captured.find((read) => read.sql.includes('sha256('));
+    expect(validation?.parameters).toEqual([key.sourceName, key.matchId]);
+  });
+
+  it('omits descriptions when the public view is absent or unreadable', async () => {
+    const { result, captured } = makeRead('unavailable');
+    expect((await result)._unsafeUnwrap()).toEqual([]);
+    expect(
+      captured.some((read) =>
+        read.sql.includes('from "procurement_v3"."ca_record_descriptions_public"')
+      )
+    ).toBe(false);
+  });
+
+  it.each(['withdraw', 'replace', 'revoke'] as const)(
+    'refuses a label after %s without a new release timestamp',
+    async (change) => {
+      const result = await makeRead(change).result;
+      expect(failure(result).type).toBe('ServiceUnavailable');
+      expect(failure(result).reason).toBe(change === 'revoke' ? 'not_readable' : 'republished');
+    }
+  );
 });
 
 describe('contract-award snapshot statement timeout (PROC-JTCQ)', () => {
