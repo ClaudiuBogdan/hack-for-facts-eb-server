@@ -1,3 +1,5 @@
+import { Type } from '@sinclair/typebox';
+
 import {
   CampaignSubscriptionStatsParamsSchema,
   CampaignSubscriptionStatsResponseSchema,
@@ -41,6 +43,7 @@ export const makeCampaignSubscriptionStatsRoutes = (
           rateLimit,
         },
         schema: {
+          querystring: Type.Object({}),
           params: CampaignSubscriptionStatsParamsSchema,
           response: {
             200: CampaignSubscriptionStatsResponseSchema,

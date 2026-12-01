@@ -1,3 +1,4 @@
+import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { err, ok, type Result } from 'neverthrow';
 
@@ -380,6 +381,7 @@ export const makeCampaignEntityPublicConfigRoutes =
         preHandler: requireAuthHandler,
         ...(deps.rateLimit === undefined ? {} : { config: { rateLimit: deps.rateLimit } }),
         schema: {
+          querystring: Type.Object({}),
           params: CampaignEntityConfigParamsSchema,
           response: {
             200: CampaignEntityConfigPublicResponseSchema,
