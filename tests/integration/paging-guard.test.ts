@@ -6,7 +6,7 @@
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import fastifyLib, { type FastifyInstance } from 'fastify';
 import { GraphQLError } from 'graphql';
-import mercurius from 'mercurius';
+import mercuriusPlugin from 'mercurius';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -169,7 +169,7 @@ const buildApp = async (): Promise<FastifyInstance> => {
     }),
     registry
   );
-  await app.register(mercurius, {
+  await app.register(mercuriusPlugin, {
     schema,
     path: '/graphql',
     errorFormatter: withPagingDenialFormatter(makeGraphQLErrorFormatter(true)),
