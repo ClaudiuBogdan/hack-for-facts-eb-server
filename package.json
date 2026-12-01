@@ -62,7 +62,6 @@
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.24",
     "@ai-sdk/openai": "^4.0.24",
-    "@clerk/backend": "3.34.0",
     "@fastify/compress": "^9.1.0",
     "@fastify/cors": "^11.3.0",
     "@fastify/helmet": "^13.1.0",

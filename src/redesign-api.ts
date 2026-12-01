@@ -29,19 +29,6 @@ const main = async (): Promise<void> => {
       ? undefined
       : clerkCookieScope(config.auth.issuer, config.auth.publishableKey);
 
-  const auth = config.auth;
-  const authDocument =
-    auth?.publishableKey !== undefined &&
-    auth.secretKey !== undefined &&
-    auth.relayKey !== undefined
-      ? {
-          ...auth,
-          publishableKey: auth.publishableKey,
-          secretKey: auth.secretKey,
-          relayKey: auth.relayKey,
-        }
-      : undefined;
-
   const userDb = config.userData === undefined ? undefined : makeUserDataClient(config.userData);
   const { app, kernel } = await buildRedesignApp({
     kernelConfig: config.kernel,
@@ -63,7 +50,6 @@ const main = async (): Promise<void> => {
       }),
     ...(authProvider !== undefined && { authProvider }),
     ...(authCookieScope !== undefined && { authCookieScope }),
-    ...(authDocument !== undefined && { authDocument }),
     logLevel: config.logLevel,
     corsAllowedOrigins: config.corsAllowedOrigins,
     trustProxy: config.trustProxy,

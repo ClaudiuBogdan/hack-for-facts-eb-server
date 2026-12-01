@@ -21,7 +21,6 @@ import fastifyLib, { type FastifyInstance, type FastifyReply } from 'fastify';
 import mercuriusPlugin from 'mercurius';
 
 import { registerAccessLog, type AccessLogMode } from './access-log.js';
-import { registerAuthDocumentRoute, type AuthDocumentConfig } from './auth-document-route.js';
 import { registerAuthSessionRoute } from './auth-session-route.js';
 import {
   registerChronosDevNotificationDelivery,
@@ -131,7 +130,6 @@ export interface RedesignAgentDeps {
 
 export interface BuildRedesignAppDeps {
   readonly authCookieScope?: ClerkCookieScope;
-  readonly authDocument?: AuthDocumentConfig;
   readonly reportedExecutionSummaries?: boolean;
   readonly queueRedis?: QueueRedisHealthConfig;
   readonly kernelConfig: KernelConfig;
@@ -1180,17 +1178,7 @@ export const registerRedesignSurface = async (
     };
   };
   // Session check (owner, 1 Dec 2026): 204 or 401, private, no-store, no database read.
-  if (deps.authProvider !== undefined) {
-    registerAuthSessionRoute(app, deps.authProvider);
-    if (deps.authDocument !== undefined) {
-      registerAuthDocumentRoute(
-        app,
-        deps.authDocument,
-        deps.authProvider,
-        (key) => kernel.rateLimiter.consume(key).allowed
-      );
-    }
-  }
+  if (deps.authProvider !== undefined) registerAuthSessionRoute(app, deps.authProvider);
   app.get('/api/v1/health', async (_request, reply) => {
     const [report, dependencies] = await Promise.all([
       kernel.health(),
