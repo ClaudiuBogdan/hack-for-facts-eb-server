@@ -41,6 +41,24 @@ describe('GET /api/v1/auth/session', () => {
     expect(res.body).not.toContain(userIds.user1);
   });
 
+  it('accepts a same-origin session cookie and gives explicit authorization precedence', async () => {
+    const app = await buildApp();
+    const cookie = `theme=dark; __session=${tokens.user1}`;
+    const askWith = (headers: Record<string, string>) =>
+      app.inject({ method: 'GET', url: AUTH_SESSION_PATH, headers });
+    expect((await askWith({ cookie, 'sec-fetch-site': 'same-origin' })).statusCode).toBe(204);
+    expect((await askWith({ cookie, 'sec-fetch-site': 'same-site' })).statusCode).toBe(401);
+    expect((await askWith({ cookie, origin: 'https://other.example.com' })).statusCode).toBe(401);
+    expect((await askWith({ cookie, authorization: 'Bearer invalid' })).statusCode).toBe(401);
+    expect((await askWith({ cookie: `__session=${tokens.expired}` })).statusCode).toBe(401);
+    expect((await askWith({ cookie: `${cookie}; __session=${tokens.user1}` })).statusCode).toBe(
+      401
+    );
+    expect((await askWith({ cookie, authorization: `Bearer ${tokens.user2}` })).statusCode).toBe(
+      204
+    );
+  });
+
   it('answers 401 AUTH_REQUIRED for a missing, malformed, forged or expired token', async () => {
     const app = await buildApp();
     for (const authorization of [

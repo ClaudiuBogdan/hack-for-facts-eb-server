@@ -26,6 +26,7 @@ import {
   authenticate,
   httpSessionExtractor,
   isAuthenticated,
+  sessionCookieToken,
   type AuthProvider,
 } from '../modules/auth/index.js';
 import {
@@ -75,8 +76,8 @@ export const makePagingRegistry = (surfaces: readonly PagedSurface[]): PagingReg
 
 interface PagingState {
   readonly identity: PagingIdentity;
-  /** The request carried an Authorization header (valid or not). */
-  readonly authorizationSent: boolean;
+  /** The request carried session credentials (valid or not). */
+  readonly credentialsSent: boolean;
   /** A gate refused part of this request. */
   denied: boolean;
 }
@@ -97,7 +98,7 @@ export const markPagingDenied = (request: FastifyRequest | undefined): void => {
   if (state !== undefined) state.denied = true;
 };
 
-/** Verifies the bearer once; never rejects (a bad or expired token reads as anonymous). */
+/** Verifies the session token once; never rejects (a bad or expired token reads as anonymous). */
 const resolveIdentity = async (
   request: FastifyRequest,
   authProvider: AuthProvider
@@ -317,7 +318,7 @@ const cacheHeaders: onSendHookHandler = (request, reply, payload, done) => {
     done(null, payload);
     return;
   }
-  if (state.authorizationSent || state.denied) {
+  if (state.credentialsSent || state.denied) {
     void reply.header('cache-control', 'private, no-store');
     reply.removeHeader('etag');
     reply.removeHeader('last-modified');
@@ -326,7 +327,10 @@ const cacheHeaders: onSendHookHandler = (request, reply, payload, done) => {
   }
   const cacheControl = headerText(reply.getHeader('cache-control')).toLowerCase();
   if (!cacheControl.includes('no-store')) {
-    void reply.header('vary', mergeVary(reply.getHeader('vary'), 'Authorization'));
+    void reply.header(
+      'vary',
+      mergeVary(mergeVary(reply.getHeader('vary'), 'Authorization'), 'Cookie')
+    );
   }
   done(null, payload);
 };
@@ -372,7 +376,7 @@ export const registerPagingRoutes = (app: FastifyInstance, registry: PagingRegis
 };
 
 /**
- * Installs the identity hook in `app`'s scope. A request carrying `Authorization` loses its
+ * Installs the identity hook in `app`'s scope. A request carrying session credentials loses its
  * conditional headers: a token answer is never a 304 against a validator another identity got.
  * Without a verifier the switch cannot be honoured: a startup error.
  */
@@ -386,14 +390,15 @@ export const registerPagingIdentity = (
     );
   }
   app.addHook('onRequest', async (request) => {
-    const authorizationSent = request.headers.authorization !== undefined;
-    if (authorizationSent) {
+    const credentialsSent =
+      request.headers.authorization !== undefined || sessionCookieToken(request) !== null;
+    if (credentialsSent) {
       delete request.headers['if-none-match'];
       delete request.headers['if-modified-since'];
     }
     states.set(request, {
       identity: await resolveIdentity(request, authProvider),
-      authorizationSent,
+      credentialsSent,
       denied: false,
     });
   });

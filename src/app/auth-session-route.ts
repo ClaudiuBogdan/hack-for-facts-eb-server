@@ -1,5 +1,5 @@
 /**
- * `GET /api/v1/auth/session` (owner, 1 Dec 2026): whether the caller's bearer is a valid session.
+ * `GET /api/v1/auth/session` (owner, 1 Dec 2026): whether the caller has a valid session.
  * 204 when it is; 401 `AUTH_REQUIRED` when it is missing, malformed, expired or unverifiable.
  *
  * - **Cheap:** it verifies the token with the same verifier as every other read, and touches no

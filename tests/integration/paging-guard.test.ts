@@ -308,7 +308,7 @@ describe('REST', () => {
 });
 
 describe('cache headers', () => {
-  it('keeps a token answer private with no validators; varies public answers on Authorization', async () => {
+  it('keeps a token answer private with no validators; varies public answers on Authorization and Cookie', async () => {
     const app = await buildApp();
     const withToken = await app.inject({
       method: 'GET',
@@ -317,12 +317,20 @@ describe('cache headers', () => {
     });
     expect(withToken.headers['cache-control']).toBe('private, no-store');
     expect(withToken.headers.etag).toBeUndefined();
+    const withCookie = await app.inject({
+      method: 'GET',
+      url: '/list?page=2',
+      headers: { cookie: `__session=${tokens.user1}`, 'if-none-match': '"any"' },
+    });
+    expect(withCookie.statusCode).toBe(200);
+    expect(withCookie.headers['cache-control']).toBe('private, no-store');
+    expect(withCookie.headers.etag).toBeUndefined();
     // An invalid token too: its answer must never reach a shared cache.
     const invalid = await app.inject({ method: 'GET', url: '/public', headers: bearer('forged') });
     expect(invalid.headers['cache-control']).toBe('private, no-store');
     const anonymous = await app.inject({ method: 'GET', url: '/public' });
     expect(anonymous.headers['cache-control']).toBe('public, max-age=60');
-    expect(anonymous.headers.vary).toBe('Accept-Encoding, Authorization');
+    expect(anonymous.headers.vary).toBe('Accept-Encoding, Authorization, Cookie');
     const gqlAnswer = await gql(app, '{ list }', bearer(tokens.user1));
     expect(gqlAnswer.res.headers['cache-control']).toBe('private, no-store');
   });
@@ -486,7 +494,7 @@ describe('review round 1 fixes', () => {
     expect(withToken.headers['cache-control']).toBe('private, no-store');
     expect(withToken.headers.etag).toBeUndefined();
     const anonymous = await app.inject({ method: 'GET', url: '/early' });
-    expect(anonymous.headers.vary).toBe('Authorization');
+    expect(anonymous.headers.vary).toBe('Authorization, Cookie');
   });
 
   it('decides on what the route schema decoded: the value the handler reads', async () => {

@@ -57,7 +57,11 @@ import {
   makeGraphQLValidationRules,
 } from '../infra/graphql/security.js';
 import { makeQueueRedisHealth, type QueueRedisHealthConfig } from '../infra/queue/redis-health.js';
-import { makeGraphQLContext, type AuthProvider } from '../modules/auth/index.js';
+import {
+  makeGraphQLContext,
+  registerSessionCookieCache,
+  type AuthProvider,
+} from '../modules/auth/index.js';
 import {
   makeBudgetModule,
   makeBudgetMapRepo,
@@ -316,6 +320,7 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
   // Paging access (PAGING_AUTH_ENFORCED): the REST gates and the cache headers go on every route,
   // the usage signals' own included, so this route hook comes first. It adds no request hook.
   if (deps.pagingAuthEnforced === true) installPagingRoutes(app, deps.authProvider);
+  if (deps.authProvider !== undefined) registerSessionCookieCache(app);
   // The usage signals before every other hook, plugin and route (CORS below answers a preflight
   // from a request hook).
   registerUsageSignals(app);

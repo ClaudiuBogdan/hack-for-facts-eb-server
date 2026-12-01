@@ -59,6 +59,7 @@ import {
   type StatusEventRow,
   type SummaryRow,
 } from './mappers.js';
+import { optionalActVisible, type LegalBridgeGate } from './v2/gate.js';
 import { normalizeAlias, parseCitation } from '../../core/citation.js';
 import {
   AMENDMENT_RELATIONS,
@@ -76,7 +77,6 @@ import {
   type LegalVersionProvenance,
 } from '../../core/types.js';
 import { legalActsSpec } from '../filters/legal-acts.spec.js';
-import { optionalActVisible, type LegalBridgeGate } from './v2/gate.js';
 
 import type {
   LegalActListOptions,

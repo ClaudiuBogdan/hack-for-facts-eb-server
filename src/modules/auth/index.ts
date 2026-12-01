@@ -111,6 +111,7 @@ export {
 
 export {
   httpSessionExtractor,
+  sessionCookieToken,
   makeHttpSessionExtractor,
 } from './shell/extractors/http-extractor.js';
 
@@ -119,6 +120,8 @@ export { mcpSessionExtractor, makeMCPSessionExtractor } from './shell/extractors
 // ─────────────────────────────────────────────────────────────────────────────
 // Middleware (Fastify REST)
 // ─────────────────────────────────────────────────────────────────────────────
+
+export { registerSessionCookieCache } from './shell/middleware/session-cookie-cache.js';
 
 export {
   makeAuthMiddleware,

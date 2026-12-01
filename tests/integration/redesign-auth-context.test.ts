@@ -127,6 +127,22 @@ describe('redesign app: request-level authentication', () => {
     );
   });
 
+  it('passes a verified session cookie to GraphQL resolvers', async () => {
+    const cookie = `__session=${await sign({})}`;
+    expect(await probe(app, { cookie, 'sec-fetch-site': 'same-origin' })).toBe(
+      `user:user_2abc:${new Date(IN_ONE_HOUR * 1000).toISOString()}`
+    );
+    const signed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/graphql',
+      headers: { cookie, 'sec-fetch-site': 'same-origin' },
+      payload: { query: '{ authProbe }' },
+    });
+    expect(signed.headers['cache-control']).toBe('private, no-store');
+    expect(await probe(app, { cookie, 'sec-fetch-site': 'cross-site' })).toBe('anonymous:true');
+    expect(await probe(app, { cookie })).toBe('anonymous:true');
+  });
+
   it.each([
     ['no header', async () => ({})],
     ['a malformed header', async () => ({ authorization: 'Bearer not-a-jwt' })],

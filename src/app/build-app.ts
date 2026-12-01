@@ -45,7 +45,7 @@ import {
   makeAggregatedLineItemsRepo,
   makePopulationRepo,
 } from '../modules/aggregated-line-items/index.js';
-import { ANONYMOUS_SESSION } from '../modules/auth/index.js';
+import { ANONYMOUS_SESSION, registerSessionCookieCache } from '../modules/auth/index.js';
 import { makeAuthMiddleware } from '../modules/auth/shell/middleware/fastify-auth.js';
 import { makeClerkCampaignAdminPermissionAuthorizer } from '../modules/campaign-admin/index.js';
 import {
@@ -563,6 +563,7 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
       ...fastifyOptions.routerOptions,
     },
   });
+  if (deps.authProvider !== undefined) registerSessionCookieCache(app);
   // The usage signals before every other hook, plugin and route: one registration covers every
   // legacy route and the redesign surface mounted below.
   registerUsageSignals(app);
