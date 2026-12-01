@@ -10,13 +10,14 @@ import fastifyLib, { type FastifyInstance, type FastifyError } from 'fastify';
 import { err, ok, type Result } from 'neverthrow';
 
 import { resolveBuildPlan, type AppOptions } from './build-plan.js';
-import { cnpSafeFrameworkErrors, cnpSafeLogPath, registerCnpMask } from './cnp-mask.js';
+import { cnpSafeLogPath, registerCnpMask } from './cnp-mask.js';
 // NOTE: `registerRedesignSurface` (and the whole redesign module graph it pulls in)
 // is loaded via a dynamic import() inside the feature-gated block below — NOT a
 // static import — so that when the kernel config is omitted (unit-test
 // servers) the redesign code is never even imported, and an import-time error in
 // that subtree can never affect legacy boot.
 import { makePublicDebateSelfSendContextLookup } from './public-debate-self-send-context-lookup.js';
+import { registerUsageSignals, usageSignalFrameworkErrors } from './usage-signals.js';
 import {
   BUDGET_DOCUMENT_INTERACTION_ID,
   DEBATE_REQUEST_INTERACTION_ID,
@@ -552,13 +553,17 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
     // Fastify's own request log writes the full URL (query included) before any hook: the custom
     // onRequest/onResponse logs below write the CNP-masked path instead.
     disableRequestLogging: true,
-    // A URL the router cannot decode is answered outside the hooks: never echo it (CNP mask).
-    frameworkErrors: cnpSafeFrameworkErrors,
+    // A URL the router cannot decode is answered outside the hooks: never echo it (CNP mask),
+    // and it carries the usage signals like every other answer.
+    frameworkErrors: usageSignalFrameworkErrors,
     routerOptions: {
       maxParamLength: 512,
       ...fastifyOptions.routerOptions,
     },
   });
+  // The usage signals before every other hook, plugin and route: one registration covers every
+  // legacy route and the redesign surface mounted below.
+  registerUsageSignals(app);
   // The CNP mask (owner decision of 30 Nov 2026) before any other hook, plugin or route: every
   // legacy route and the redesign surface mounted below are masked by this one registration.
   registerCnpMask(app);

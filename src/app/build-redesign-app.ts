@@ -24,7 +24,7 @@ import {
   registerChronosDevNotificationDelivery,
   type ChronosDevEmailConfig,
 } from './chronos-dev-notification-delivery.js';
-import { cnpSafeFrameworkErrors, registerCnpMask } from './cnp-mask.js';
+import { registerCnpMask } from './cnp-mask.js';
 import {
   registerOwningResultFinalizer,
   withOwningResultGuard,
@@ -33,6 +33,7 @@ import { registerInsDatasetRequestRoutes } from './ins-dataset-request-routes.js
 import { makeInsGraphqlLifecycle } from './ins-graphql-session.js';
 import { registerNativeMapRoutes } from './native-map-routes.js';
 import { publicHealthReport, publicServiceStatus } from './public-health.js';
+import { registerUsageSignals, usageSignalFrameworkErrors } from './usage-signals.js';
 import { registerUserStoreRoutes } from './user-store-routes.js';
 import { fastifyTrustProxy, type TrustProxySetting } from '../infra/config/trust-proxy.js';
 import {
@@ -281,13 +282,17 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
   const app = fastifyLib({
     logger: { level: deps.logLevel ?? 'info' },
     disableRequestLogging: true,
-    // A URL the router cannot decode is answered outside the hooks: never echo it (CNP mask).
-    frameworkErrors: cnpSafeFrameworkErrors,
+    // A URL the router cannot decode is answered outside the hooks: never echo it (CNP mask),
+    // and it carries the usage signals like every other answer.
+    frameworkErrors: usageSignalFrameworkErrors,
     routerOptions: { maxParamLength: 512 },
     // Rate limits and logs key on the client IP; behind the gateway that means
     // trusting X-Forwarded-For (X/F15). Off only for a directly exposed process.
     trustProxy: fastifyTrustProxy(deps.trustProxy),
   });
+  // The usage signals before every other hook, plugin and route (CORS below answers a preflight
+  // from a request hook).
+  registerUsageSignals(app);
 
   app.addHook('onResponse', async (_request, reply) => {
     if (reply.statusCode >= 500 && reply.statusCode <= 599) {
