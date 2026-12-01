@@ -62,6 +62,7 @@ import {
   makeNationalReadPort,
   makeNationalResponseCache,
 } from './shell/repo/national-read-port.js';
+import { makeBudgetSitemapSources } from './shell/repo/sitemap-keys.js';
 
 import type { GroupedInput } from './core/legacy-analytics/grouped-types.js';
 import type {
@@ -83,6 +84,7 @@ import type {
   Logger,
   NaturalPersonFormRepo,
   ProdDatabase,
+  SitemapListSource,
   SourceContributor,
 } from '@/modules/shared/index.js';
 import type { Kysely } from 'kysely';
@@ -153,6 +155,8 @@ export interface BudgetModule {
   /** MCP App widget templates (SEP-1865) served by the kernel MCP server. */
   readonly mcpResources: readonly KernelMcpResource[];
   readonly contributor: SourceContributor;
+  /** The sitemap candidates of its pages (kernel `/api/v1/sitemap`): the public bodies. */
+  readonly sitemapSources: readonly SitemapListSource[];
 }
 
 /** Merge the legacy resolver map over the module's (both add `Query` fields). */
@@ -311,6 +315,11 @@ export const makeBudgetModule = (rawDeps: BudgetModuleDeps): BudgetModule => {
     ],
     mcpResources: makeBudgetMcpResources(),
     contributor,
+    sitemapSources: makeBudgetSitemapSources(
+      deps.db,
+      repo,
+      rawDeps.native?.reportedExecutionSummaries ?? false
+    ),
   };
 };
 

@@ -75,6 +75,17 @@ const litList = (values: readonly string[]): string => values.map(lit).join(', '
 const tableOf = (base: string, build: string): string => `${base}_b${build}`;
 
 /**
+ * A contract-award record of the money build: an ordinary or call-off contract's awarded value, or
+ * a framework agreement's ceiling, not dated before the build's contract-award floor. The one
+ * definition the coverage read and the buyer presence list share.
+ */
+export const contractAwardRecordWhere = (caFloor: string): string =>
+  `procurement_kind = 'contract_award'
+           AND ((contract_kind IN ('ordinary', 'call_off') AND value_kind = 'awarded')
+             OR (contract_kind = 'framework_agreement' AND value_kind = 'framework_ceiling'))
+           AND (award_day IS NULL OR award_day >= toDate(${lit(caFloor)}))`;
+
+/**
  * A build table that is gone (ClickHouse UNKNOWN_TABLE 60 / UNKNOWN_DATABASE 81),
  * or not readable by the API's ClickHouse user (ACCESS_DENIED 497: a build
  * activated before its per-build grant, SEC-GRANTS-PROC-2211), means the build
@@ -86,6 +97,33 @@ const notServed = <T>(result: Result<T, ApiError>): Result<T, ApiError> =>
   /\(code (60|81|497)\)/u.test(result.error.message)
     ? err(serviceUnavailable('the active money build is not available; retry later'))
     : result;
+
+const BuyerCodeRowSchema = Type.Object({ key: Type.String() }, { additionalProperties: false });
+
+/**
+ * The buyers present in one money build (the procurement buyer pages that are listed, owner
+ * decision of 1 Dec 2026): a buyer with an additive direct acquisition, or with a contract-award
+ * record (`contractAwardRecordWhere`). Read from that build's own facts table only; codes only.
+ */
+export const readPresentBuyerCodes = async (
+  reader: ClickhouseReader,
+  build: string,
+  caFloor: string
+): Promise<Result<readonly string[], ApiError>> => {
+  if (!BUILD_ID.test(build)) return err(databaseError('the active money build id is malformed'));
+  const rows = notServed(
+    await reader.query(
+      `SELECT buyer_code AS key
+         FROM ${tableOf('money_facts', build)}
+        WHERE buyer_code IS NOT NULL
+        GROUP BY buyer_code
+       HAVING countIf(procurement_kind = 'direct_acquisition' AND additive) > 0
+           OR countIf(${contractAwardRecordWhere(caFloor)}) > 0`,
+      BuyerCodeRowSchema
+    )
+  );
+  return rows.map((found) => found.map((row) => row.key));
+};
 
 const CountString = Type.String({ pattern: '^[0-9]+$' });
 const IntegerString = Type.String({ pattern: '^-?[0-9]+$' });
@@ -650,10 +688,7 @@ export const makeClickhouseMoneyRepo = (deps: {
     },
 
     contractCoverage: async (build, caFloor) => {
-      const record = `procurement_kind = 'contract_award'
-           AND ((contract_kind IN ('ordinary', 'call_off') AND value_kind = 'awarded')
-             OR (contract_kind = 'framework_agreement' AND value_kind = 'framework_ceiling'))
-           AND (award_day IS NULL OR award_day >= toDate(${lit(caFloor)}))`;
+      const record = contractAwardRecordWhere(caFloor);
       const valued = `status = 'awarded' AND additive AND amount_bani IS NOT NULL`;
       const rows = notServed(
         await deps.reader.query(

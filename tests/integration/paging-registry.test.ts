@@ -79,6 +79,7 @@ const PAGING_NAMES = new Set([
   'after',
   'before',
   'cursor',
+  'part',
 ]);
 
 const build = async (

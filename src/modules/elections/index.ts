@@ -21,6 +21,7 @@
 import { electionsTypeDefs, makeElectionsResolvers } from './shell/graphql/schema.js';
 import { makeElectionsMcpTools } from './shell/mcp/tools.js';
 import { makeElectionsRepo } from './shell/repo/elections-repo.js';
+import { makeElectionsSitemapSources } from './shell/repo/sitemap-keys.js';
 import { makeElectionsRestPlugin } from './shell/rest/routes.js';
 
 import type { ElectionsDeps } from './core/usecases.js';
@@ -37,6 +38,8 @@ export const makeElectionsModule = (deps: { db: Kysely<ProdDatabase>; enabled?: 
     graphqlResolvers: makeElectionsResolvers(usecaseDeps),
     mcpTools: enabled ? makeElectionsMcpTools(usecaseDeps) : [],
     restPlugin: makeElectionsRestPlugin(usecaseDeps),
+    /** The sitemap candidates of its pages (kernel `/api/v1/sitemap`); none while disabled. */
+    sitemapSources: enabled ? makeElectionsSitemapSources(deps.db) : [],
   };
 };
 

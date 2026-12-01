@@ -101,6 +101,12 @@ import {
   type KernelMcpTool,
   type AnnualPopulationPort,
   type RateLimiter,
+  type SitemapListSource,
+  createRateLimiter,
+  makeSitemapGuards,
+  makeSitemapStore,
+  registerSitemapRoutes,
+  SITEMAP_RATE_LIMIT,
   withCnpMaskedOutput,
 } from '../modules/shared/index.js';
 
@@ -569,6 +575,8 @@ export const registerRedesignSurface = async (
   let legalRoutes: import('fastify').FastifyPluginAsync | undefined;
   let judicialRoutes: import('fastify').FastifyPluginAsync | undefined;
   let electionsRoutes: import('fastify').FastifyPluginAsync | undefined;
+  // The sitemap candidates of the enabled modules' pages (kernel `/api/v1/sitemap`, step 1).
+  const sitemapSources: SitemapListSource[] = [];
   let procurementDaRoutes: import('fastify').FastifyPluginAsync | undefined;
   let procurementCaRoutes: import('fastify').FastifyPluginAsync | undefined;
 
@@ -593,6 +601,7 @@ export const registerRedesignSurface = async (
     moduleSlices.push(publicEnterprises.graphqlSlice);
     moduleResolvers.push(publicEnterprises.graphqlResolvers);
     moduleMcpTools.push(...publicEnterprises.mcpTools);
+    sitemapSources.push(...publicEnterprises.sitemapSources);
   }
 
   if (enabledModules.includes('elections')) {
@@ -605,6 +614,7 @@ export const registerRedesignSurface = async (
     moduleResolvers.push(elections.graphqlResolvers);
     moduleMcpTools.push(...elections.mcpTools);
     electionsRoutes = elections.restPlugin;
+    sitemapSources.push(...elections.sitemapSources);
   }
 
   if (enabledModules.includes('pnrr')) {
@@ -674,6 +684,7 @@ export const registerRedesignSurface = async (
     moduleSlices.push(insNative.graphqlSlice);
     moduleResolvers.push(insNative.graphqlResolvers);
     moduleMcpTools.push(...insNative.mcpTools);
+    sitemapSources.push(...insNative.sitemapSources);
   }
   // Factor set 2, admitted only while its promotion is recorded (the legacy pin
   // below deliberately reads without the promotion requirement).
@@ -712,6 +723,7 @@ export const registerRedesignSurface = async (
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
     });
     kernel.contributors.register(budget.contributor);
+    sitemapSources.push(...budget.sitemapSources);
     moduleSlices.push(budget.graphqlSlice);
     // Saved chart datasets are bundled with the API image.
     const datasetRepo = createDatasetRepo({ rootDir: './datasets/yaml' });
@@ -851,6 +863,7 @@ export const registerRedesignSurface = async (
     moduleResolvers.push(procurement.graphqlResolvers);
     moduleMcpTools.push(...procurement.mcpTools);
     kernel.contributors.register(procurement.contributor);
+    sitemapSources.push(...procurement.sitemapSources);
     procurementDaRoutes = procurement.daRestPlugin;
     procurementCaRoutes = procurement.caRestPlugin;
   }
@@ -976,6 +989,7 @@ export const registerRedesignSurface = async (
     // API-04: the public GET REST plugin over the SAME usecases (registered
     // with the other module REST plugins after GraphQL).
     judicialRoutes = judicial.restPlugin;
+    sitemapSources.push(...judicial.sitemapSources);
   }
 
   deps.registerContributors?.(kernel);
@@ -1065,6 +1079,24 @@ export const registerRedesignSurface = async (
   if (electionsRoutes !== undefined) {
     await app.register(electionsRoutes, { prefix: '/api/v1/elections' });
   }
+
+  // ── Sitemap key lists (owner-approved design and storage, 1 Dec 2026; step 1) ──
+  // One per-pod snapshot of every enabled type, built from the modules' candidates through the
+  // kernel's guards (the directory rule and the name mask's own natural-person-form function).
+  // Builds start at the pod's first sitemap request, after a random stagger, one at a time.
+  const sitemapStore = makeSitemapStore({
+    sources: sitemapSources,
+    guards: makeSitemapGuards(kernel.db, kernel.naturalPersonForms),
+    logger: app.log,
+  });
+  app.addHook('onClose', (_instance, done) => {
+    sitemapStore.close();
+    done();
+  });
+  registerSitemapRoutes(app, {
+    store: sitemapStore,
+    limiter: createRateLimiter(SITEMAP_RATE_LIMIT),
+  });
 
   // ── MCP (JSON-RPC over HTTP) ─────────────────────────────────────────────────
   // Direct JSON-RPC dispatch (no SDK hono/socket bridge, which crashes under

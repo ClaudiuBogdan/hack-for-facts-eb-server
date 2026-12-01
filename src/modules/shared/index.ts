@@ -442,6 +442,7 @@ export * from './core/errors.js';
 export * from './core/types.js';
 export * from './core/pagination.js';
 export * from './core/paging-access.js';
+export * from './core/sitemap.js';
 export * from './core/ports.js';
 export * from './core/filters/index.js';
 export * from './shell/filters/index.js';
@@ -536,6 +537,15 @@ export { foldDiacritics } from './shell/repo/fold.js';
  * (SEARCH_LAYER_REVIEW_2026-08-25.md F13/F16).
  */
 export { servableDocumentRowSql } from './shell/repo/document-privacy.js';
+export { makeSitemapGuards } from './shell/sitemap/guards.js';
+export {
+  makeSitemapStore,
+  type SitemapGuards,
+  type SitemapStore,
+  type SitemapStoreOptions,
+} from './shell/sitemap/snapshot-store.js';
+export { makeSqlSitemapSource } from './shell/sitemap/source.js';
+export { registerSitemapRoutes, SITEMAP_RATE_LIMIT } from './shell/sitemap/routes.js';
 
 /**
  * The minimal structured-logger contract modules accept (a pino `Logger` and

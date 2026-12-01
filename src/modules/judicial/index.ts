@@ -35,6 +35,7 @@ import { makeJudicialDecisionRepo } from './shell/repo/decisions-repo.js';
 import { makeJudicialLegalRefRepo } from './shell/repo/legal-ref-repo.js';
 import { makeJudicialLineageRepo } from './shell/repo/lineage-repo.js';
 import { makeJudicialPartyDictionaryRepo } from './shell/repo/party-dictionary-repo.js';
+import { makeJudicialSitemapSources } from './shell/repo/sitemap-keys.js';
 import { makeJudicialRestPlugin } from './shell/rest/routes.js';
 
 import type { JudicialRepos } from './core/usecases.js';
@@ -44,6 +45,7 @@ import type {
   KernelMcpTool,
   LegalActByIdLoader,
   ProdDatabase,
+  SitemapListSource,
   SourceContributor,
 } from '@/modules/shared/index.js';
 import type { FastifyPluginAsync } from 'fastify';
@@ -69,6 +71,8 @@ export interface JudicialModule {
   readonly restPlugin: FastifyPluginAsync;
   readonly contributor: SourceContributor;
   readonly repos: JudicialRepos;
+  /** The sitemap candidates of its pages (kernel `/api/v1/sitemap`). */
+  readonly sitemapSources: readonly SitemapListSource[];
 }
 
 export const makeJudicialModule = (deps: JudicialModuleDeps): JudicialModule => {
@@ -106,6 +110,7 @@ export const makeJudicialModule = (deps: JudicialModuleDeps): JudicialModule => 
     restPlugin,
     contributor,
     repos,
+    sitemapSources: makeJudicialSitemapSources(deps.db),
   };
 };
 

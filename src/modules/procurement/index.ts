@@ -51,6 +51,7 @@ import {
 } from './shell/repo/opensearch-list-repo.js';
 import { makeProcurementPresenceRepo } from './shell/repo/presence-repo.js';
 import { makeProcurementRepo } from './shell/repo/procurement-repo.js';
+import { makeProcurementSitemapSources } from './shell/repo/sitemap-keys.js';
 import { makeSupplierGeographyPolicy } from './shell/repo/supplier-geography-policy.js';
 import { makeCaRecordsRestPlugin } from './shell/rest/ca-records-routes.js';
 import { makeDaReleaseRestPlugin } from './shell/rest/da-release-routes.js';
@@ -63,6 +64,7 @@ import type {
   Logger,
   NaturalPersonFormRepo,
   ProdDatabase,
+  SitemapListSource,
   SourceContributor,
   SupplierDisclosurePort,
 } from '@/modules/shared/index.js';
@@ -170,6 +172,11 @@ export interface ProcurementModule {
   readonly daRestPlugin: FastifyPluginAsync;
   /** Contract-award records REST, mounted at `/api/v1/procurement/contract-awards`. */
   readonly caRestPlugin: FastifyPluginAsync;
+  /**
+   * The sitemap candidates of the buyer pages (kernel `/api/v1/sitemap`): the buyers of the active
+   * money build, while the totals read that build (ClickHouse configured, totals v2 on).
+   */
+  readonly sitemapSources: readonly SitemapListSource[];
 }
 
 /**
@@ -365,6 +372,10 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
     ),
     daRestPlugin: makeDaReleaseRestPlugin(daRelease),
     caRestPlugin: makeCaRecordsRestPlugin(caRecords),
+    sitemapSources:
+      moneyPort !== undefined && clickhouseReader !== undefined
+        ? makeProcurementSitemapSources(moneyPort, clickhouseReader)
+        : [],
   };
 };
 

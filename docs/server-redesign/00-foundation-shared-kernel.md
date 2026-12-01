@@ -962,3 +962,54 @@ anonymous and never rejects a first page.
   - the client paging foundation is live on dev;
   - the per-IP rate limit has shipped;
   - root has the owner's go at switch-on time.
+
+### 15.10 Sitemap key lists — the ids behind the client's child sitemaps (owner, 1 Dec 2026)
+
+The owner approved the client's child-sitemap design (with its privacy review's conditions) and,
+after an independent storage review, a per-pod in-memory snapshot for step 1. The kernel serves
+the route-parameter values of the detail pages that may be listed; the client turns them into
+sitemap files.
+
+- **Routes (anonymous, GET only):**
+  - `GET /api/v1/sitemap` returns `{ types: [{ type, parts, total }] }`. It answers 200 only when
+    every enabled type has a fresh list; otherwise 503 with `Retry-After`, never a partial index.
+  - `GET /api/v1/sitemap/{type}?part=n` returns `{ type, part, parts, total, keys }`, at most
+    50,000 keys a part, in a stable order. A ready type serves on its own.
+  - 404 for an unknown or disabled type, a malformed part or a part out of range; 503 while a
+    type's list is missing or expired; 429 from the routes' own per-IP bucket (60 a minute).
+  - A 200 is `public, max-age` of at most an hour and never past the list's expiry. Every error
+    is `no-store`; the paging hook keeps a request with credentials `private, no-store`. The
+    route is declared `open` in the paging registry, with `query.part`.
+- **Step-1 types:** `entities`, `procurement-institutions`, `public-enterprises`,
+  `public-enterprise-authorities`, `courts`, `ins-datasets`, `ins-territories`, `elections`,
+  `election-places`. The buyers are the ones present in the active money build (owner, 1 Dec
+  2026): an additive direct acquisition, or a contract-award record not dated before the build's
+  floor (the predicate the coverage read uses), read from that build only; the type is on while
+  ClickHouse and totals v2 are. Election contests are on hold. Awards and companies come later,
+  with a shared publisher decided then.
+- **Sources:** each module supplies its candidates (`SitemapListSource`, one read-only query over
+  what its detail page reads). The kernel never trusts them:
+  - a key is never rewritten: off its type's pattern, or holding a run of 11 or more digits, it
+    is dropped and counted;
+  - organization codes pass the directory rule: when a code has any `core.organizations` row,
+    every row must be `public`; with no row, only a public-body type (`entities` and the buyers)
+    lets membership in `core.public_entities` stand in; `privacy_class` is never the test of a
+    public body;
+  - organization codes pass G2: the name mask's own `NaturalPersonFormRepo` (§15.8), in batches
+    of 1,000; any code it gives is dropped and its error fails the build;
+  - the final, ordered list is checked again before it is published: the pattern, the 11-digit
+    run, the order, one part, and the directory rule and the function asked again over exactly
+    that list (a code turned non-public or a person form during the build fails it).
+- **Build controls:** one build at a time per pod, across all types; a request joins a waiting
+  build. A pod's first builds start at its first sitemap request, after a random stagger of up to
+  90 seconds. A list lives 24 hours and is refreshed at 20 hours plus up to an hour of jitter, the
+  old list serving until the new one is published. Each build has a 120-second deadline, which
+  every read of it races (a stalled read fails the build and frees the queue); the deadline, or the
+  store closing, aborts the build, so a source of several reads starts no further one. A failed
+  build is retried 3 times (about 1, 5 and 15 minutes), then at most once per 15 minutes on
+  request, also for a list past its refresh age whose refresh failed. Once closed, nothing starts
+  or publishes.
+- **G3:** every build attempt logs one line, counts only (info when published, warn when failed):
+  candidates, the drops by cause, rows, and the after-check counts (keys with an 11-digit run,
+  codes the directory rule refuses, codes the function gives; all must be 0). No key is ever
+  logged.

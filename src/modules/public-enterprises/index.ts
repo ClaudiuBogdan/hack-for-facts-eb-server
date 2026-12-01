@@ -10,6 +10,7 @@ import './shell/db/schema.js';
 import { makePublicEnterpriseResolvers, publicEnterpriseTypeDefs } from './shell/graphql/schema.js';
 import { makePublicEnterpriseMcpTools } from './shell/mcp/tools.js';
 import { makePublicEnterpriseRepo } from './shell/repo/public-enterprise-repo.js';
+import { makePublicEnterpriseSitemapSources } from './shell/repo/sitemap-keys.js';
 
 import type { PublicEnterpriseDeps } from './core/usecases.js';
 import type { GraphqlSlice, IdentityRepo, ProdDatabase } from '@/modules/shared/index.js';
@@ -35,6 +36,8 @@ export const makePublicEnterprisesModule = (deps: {
       PublicEnterpriseProfile: resolvers.PublicEnterpriseProfile,
     },
     mcpTools: enabled ? makePublicEnterpriseMcpTools(usecaseDeps) : [],
+    /** The sitemap candidates of its pages (kernel `/api/v1/sitemap`); none while disabled. */
+    sitemapSources: enabled ? makePublicEnterpriseSitemapSources(deps.db) : [],
   };
 };
 

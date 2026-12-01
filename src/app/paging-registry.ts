@@ -1798,6 +1798,14 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
       { kind: 'size', path: 'query.pageSize' },
     ],
   },
+  {
+    transport: 'rest',
+    name: 'GET /api/v1/sitemap/:type',
+    access: 'open',
+    args: [{ kind: 'page', path: 'query.part' }],
+    reason:
+      'Crawler key lists of the child sitemaps (owner-approved design and storage, 1 Dec): ids only, step-1 types.',
+  },
 ];
 
 /** REST GET routes without a query schema, each reviewed: why it takes no paging (or where it is declared). */

@@ -23,6 +23,7 @@ import {
 import { makeInsAnnualPopulationPort } from './shell/population/port.js';
 import { makeInsRepo } from './shell/repo/ins-repo.js';
 import { makeInsReadSession, type InsReadSession } from './shell/repo/read-session.js';
+import { makeInsSitemapSources } from './shell/repo/sitemap-keys.js';
 
 import type { AnnualPopulationAdmission } from './core/annual-population.js';
 import type { SectorPopulationAdmission } from './core/population-admission.js';
@@ -32,6 +33,7 @@ import type {
   KernelMcpTool,
   AnnualPopulationPort,
   ProdDatabase,
+  SitemapListSource,
   SourceContributor,
 } from '@/modules/shared/index.js';
 import type { Kysely } from 'kysely';
@@ -59,6 +61,8 @@ export interface InsNativeModule {
   readonly graphqlResolvers: Record<string, unknown>;
   readonly mcpTools: readonly KernelMcpTool[];
   readonly contributor: SourceContributor;
+  /** The sitemap candidates of its pages (kernel `/api/v1/sitemap`). */
+  readonly sitemapSources: readonly SitemapListSource[];
 }
 
 export const INS_NATIVE_SOURCE = 'ins';
@@ -107,6 +111,7 @@ export const makeInsNativeModule = (deps: InsNativeModuleDeps): InsNativeModule 
       repo,
       deps.territoryForCui === undefined ? {} : { territoryForCui: deps.territoryForCui }
     ),
+    sitemapSources: makeInsSitemapSources(deps.db),
   };
 };
 
