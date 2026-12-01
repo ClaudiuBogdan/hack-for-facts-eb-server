@@ -1548,6 +1548,49 @@ run('legal_v2 on real DDL', () => {
           actId
         ).toBe(act.newerNotAvailable === 0);
       }
+      // Sol round 2 of ba76d604, SHOULD: a notice names its form only while that exact form serves the
+      // notice's page. A public form of act 7 on the card that does not serve p7 (as after a reload moved
+      // the page to another form), while another form still serves p7, so the notice itself stays.
+      const elsewhere = (
+        await q(
+          `select f.form_id::text as form_id from legal_v2.forms f
+            where f.act_id = 7 and f.privacy_class = 'public' and not f.ended
+              and not exists (select 1 from legal_v2.form_components c
+                                join legal_v2.text_units u on u.unit_id = c.unit_id
+                               where c.form_id = f.form_id and u.page_id = $1)
+            order by f.form_id limit 1`,
+          [p7]
+        )
+      ).rows[0] as { form_id: string } | undefined;
+      expect(elsewhere).toBeDefined();
+      const cardFormIds = new Set(
+        (await readFormsForActs(db, ['7']))._unsafeUnwrap().map((f) => f.form_id)
+      );
+      expect(cardFormIds.has(elsewhere?.form_id ?? '')).toBe(true);
+      await q(
+        `insert into legal_v2.act_notice (set_id, act_id, kind, page_id, portal_url, form_id,
+           newest_listed_date, newest_listed_label, newer_versions, evidence, note) values
+         ($1, 7, 'annex_not_served', $2, $3, $4, null, null, null, '{0123456789abcdef}', 'moved form')`,
+        [setId, p7, portalUrl('1'), elsewhere?.form_id]
+      );
+      const moved = (await repo.getActCard({ actId: '7' }))
+        ._unsafeUnwrap()
+        ?.notices?.find((n) => n.kind === 'annex_not_served' && n.pageId === p7);
+      expect(moved).toBeDefined();
+      expect(moved?.documentId).toBeNull();
+      // Sol round 2 of ba76d604, blocker 1: a page served only through a restricted composition
+      // (form_current restricted, the form and its unit public) is not served, so its notice is not
+      // either. The control is above: act 10's newer-version notice on p10 is on the card.
+      await q(
+        `update legal_v2.form_current set privacy_class = 'restricted'
+          where form_id in (select c.form_id from legal_v2.form_components c
+                              join legal_v2.forms f on f.form_id = c.form_id
+                              join legal_v2.text_units u on u.unit_id = c.unit_id
+                             where f.act_id = 10 and u.page_id = $1)`,
+        [p10]
+      );
+      const restricted10 = (await repo.getActCard({ actId: '10' }))._unsafeUnwrap();
+      expect((restricted10?.notices ?? []).filter((n) => n.pageId === p10)).toEqual([]);
       // a rolled-back migration: the same repository serves cards with no notices, not an error
       await q(
         'drop table legal_v2.act_notice, legal_v2.current_act_notice_set, legal_v2.act_notice_set cascade'
