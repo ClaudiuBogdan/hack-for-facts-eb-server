@@ -1,5 +1,5 @@
 import { buildSchema, GraphQLError, Kind, parse, validate } from 'graphql';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { buildRedesignApp } from '@/app/build-redesign-app.js';
 import { HEAVY_BUDGET_FIELD_NAMES, makeGraphQLValidationRules } from '@/infra/graphql/security.js';
@@ -19,9 +19,11 @@ describe('redesign GraphQL security policy', () => {
   let app: FastifyInstance;
   let factAggregateExecutions = 0;
   const previousNodeEnv = process.env['NODE_ENV'];
+  const previousAccessLog = process.env['TRANSPARENTA_API_ACCESS_LOG'];
 
   beforeAll(async () => {
     process.env['NODE_ENV'] = 'production';
+    process.env['TRANSPARENTA_API_ACCESS_LOG'] = 'production';
     const built = await buildRedesignApp({
       logLevel: 'silent',
       modules: [],
@@ -71,6 +73,8 @@ describe('redesign GraphQL security policy', () => {
     await app.close();
     if (previousNodeEnv === undefined) delete process.env['NODE_ENV'];
     else process.env['NODE_ENV'] = previousNodeEnv;
+    if (previousAccessLog === undefined) delete process.env['TRANSPARENTA_API_ACCESS_LOG'];
+    else process.env['TRANSPARENTA_API_ACCESS_LOG'] = previousAccessLog;
   });
 
   const query = async (source: string, expectedStatus = 200): Promise<GraphQLResponse> => {
@@ -82,6 +86,84 @@ describe('redesign GraphQL security policy', () => {
     expect(response.statusCode).toBe(expectedStatus);
     return response.json<GraphQLResponse>();
   };
+
+  it('records real GraphQL request metadata without client-controlled values', async () => {
+    const log = vi.spyOn(app.log, 'info');
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/graphql?private=private-url-sentinel',
+        headers: {
+          host: 'api.transparenta.eu',
+          'cf-connecting-ip': '203.0.113.123',
+          authorization: 'Bearer private-token-sentinel',
+          'x-transparenta-synthetic-request-id': 'private-id-sentinel',
+        },
+        payload: {
+          operationName: 'CallerChosenIdentifier',
+          query:
+            'query CallerChosenIdentifier { ...Canary } query Unselected { securityTestFailure } fragment Canary on Query { CallerAlias: budgetAggregateByClassification budgetAggregateTimeseries @skip(if: true) }',
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['x-transparenta-synthetic-request-id']).toBeUndefined();
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'transparenta.http.access',
+          access: expect.objectContaining({
+            'server.address': 'api.transparenta.eu',
+            'http.request.method': 'POST',
+            'http.route': '/api/v1/graphql',
+            'http.response.status_code': 200,
+            'graphql.operation.type': 'query',
+            'graphql.outcome': 'success',
+            'graphql.root_fields': 'budgetAggregateByClassification',
+          }) as unknown,
+        }),
+        'HTTP access'
+      );
+      const captured = JSON.stringify(log.mock.calls);
+      for (const sentinel of [
+        'client.address',
+        '203.0.113.123',
+        'private-url-sentinel',
+        'private-token-sentinel',
+        'private-id-sentinel',
+        'CallerChosenIdentifier',
+        'CallerAlias',
+      ]) {
+        expect(captured).not.toContain(sentinel);
+      }
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('keeps GraphQL outcomes distinct from HTTP status', async () => {
+    const log = vi.spyOn(app.log, 'info');
+    try {
+      await query('{ securityTestFailure }');
+      await query('{ nonexistentCanaryField }', 400);
+      expect(log.mock.calls.map(([record]) => record)).toEqual([
+        expect.objectContaining({
+          access: expect.objectContaining({
+            'http.response.status_code': 200,
+            'graphql.outcome': 'error',
+            'graphql.root_fields': 'other',
+          }) as unknown,
+        }),
+        expect.objectContaining({
+          access: expect.objectContaining({
+            'http.response.status_code': 400,
+            'graphql.outcome': 'rejected',
+            'graphql.root_fields': '',
+          }) as unknown,
+        }),
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
 
   it('blocks introspection in production', async () => {
     const response = await query('{ __schema { queryType { name } } }');

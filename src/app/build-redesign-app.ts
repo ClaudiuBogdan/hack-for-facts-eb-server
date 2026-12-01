@@ -49,6 +49,7 @@ import {
 import { PAGED_SURFACES } from './paging-registry.js';
 import { publicHealthReport, publicServiceStatus } from './public-health.js';
 import { registerUsageSignals, usageSignalFrameworkErrors } from './usage-signals.js';
+import { registerAccessLog, type AccessLogMode } from './access-log.js';
 import { registerUserStoreRoutes } from './user-store-routes.js';
 import { fastifyTrustProxy, type TrustProxySetting } from '../infra/config/trust-proxy.js';
 import {
@@ -363,10 +364,12 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
   });
 
   try {
-    const kernel = await registerRedesignSurface(app, {
-      ...deps,
-      modules: deps.modules ?? SHARED_DEFAULT_MODULES,
-    });
+    const accessMode = process.env['TRANSPARENTA_API_ACCESS_LOG'];
+    const kernel = await registerRedesignSurface(
+      app,
+      { ...deps, modules: deps.modules ?? SHARED_DEFAULT_MODULES },
+      accessMode === 'synthetic' || accessMode === 'production' ? accessMode : undefined
+    );
     if (deps.userData !== undefined) {
       const campaignEntityRepo =
         deps.userData.email?.send === undefined ? undefined : makePublicEntityRepo(kernel.db);
@@ -470,8 +473,11 @@ const installPagingRoutes = (
 
 export const registerRedesignSurface = async (
   app: FastifyInstance,
-  deps: BuildRedesignAppDeps
+  deps: BuildRedesignAppDeps,
+  accessMode?: AccessLogMode
 ): Promise<Kernel> => {
+  const registerGraphqlAccessLog =
+    accessMode === undefined ? undefined : registerAccessLog(app, accessMode);
   // The CNP mask (owner decision of 30 Nov 2026) comes before everything: its onSend must run
   // before compression, so the compressed or cached body is the masked one (an instance hook runs
   // before the plugin's per-route one in any case). A legacy parent that already added it at its
@@ -991,6 +997,7 @@ export const registerRedesignSurface = async (
   });
   insLifecycle?.registerHooks();
   registerOwningResultFinalizer(app);
+  registerGraphqlAccessLog?.(schema);
 
   if (pnrrRestPlugin !== undefined) {
     await app.register(pnrrRestPlugin, { prefix: '/api/v1/pnrr' });
