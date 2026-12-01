@@ -12,7 +12,7 @@ spec:
   template:
     metadata:
       annotations:
-        image-sha: 2a53f4663c1c8b4cc1cbe485af1dc022b1556f4b
+        image-sha: f15c379621e09e78bbcfe6380a4f23aa8c7554cf
         reported-execution-revision: 4bd09e2a
     spec:
       serviceAccountName: hack-for-facts-eb-server
