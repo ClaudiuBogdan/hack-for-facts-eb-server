@@ -229,6 +229,8 @@ const REDESIGN_SURFACE_ROUTE_PATHS = new Set([
   '/api/v1/live',
   '/api/v1/health',
   '/api/v1/ready',
+  // The session check verifies the bearer itself: the legacy middleware must not answer first.
+  '/api/v1/auth/session',
 ]);
 // GET/HEAD-only public data prefixes of the redesign REST surface. Every route
 // registered under these prefixes is a public read (legal render additionally

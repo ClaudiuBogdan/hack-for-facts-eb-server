@@ -944,9 +944,10 @@ anonymous and never rejects a first page.
   - a gated size whose schema default is over 100 without a declared `defaultSize`;
   - an unwired gate;
   - a change to the owner-approved gated set.
-- **Open by the owner's decision (1 Dec 2026):** `parliamentMembers` (a bounded public roster; the
-  hemicycle reads it whole) and the `electionContests` group (one election's race catalog, not
-  results). Results and competitors stay gated.
+- **Open by the owner's decision (1 Dec 2026):** `parliamentMembers` (the public roster of members
+  of parliament, all legislatures; the hemicycle reads it whole) and the `electionContests` group
+  (races with leader, runner-up and margin; the county charts read them whole). The owner chose
+  this knowing what the items carry. Full results and competitors stay gated.
 - **Session check:** `GET /api/v1/auth/session` answers 204 for a valid bearer and 401
   `AUTH_REQUIRED` otherwise. It is always `private, no-store`, reads no database and returns no
   identity. It is served wherever a verifier is configured, whatever the switch.

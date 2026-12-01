@@ -89,6 +89,12 @@ describe('shouldBypassGlobalAuthValidation — redesign public GET prefixes', ()
     }
   );
 
+  it('bypasses the session check, which verifies the bearer itself (GET and HEAD)', () => {
+    expect(shouldBypassGlobalAuthValidation(req('GET', '/api/v1/auth/session'))).toBe(true);
+    expect(shouldBypassGlobalAuthValidation(req('HEAD', '/api/v1/auth/session'))).toBe(true);
+    expect(shouldBypassGlobalAuthValidation(req('GET', '/api/v1/auth/sessions'))).toBe(false);
+  });
+
   it.each(['/api/v1/live', '/api/v1/health', '/api/v1/ready'])(
     'bypasses auth for the probe route %s only when the surface is mounted',
     (url) => {

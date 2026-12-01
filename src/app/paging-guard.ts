@@ -83,6 +83,10 @@ interface PagingState {
 
 const states = new WeakMap<object, PagingState>();
 
+/** The identity the guard verified for this request, or undefined when the guard is not on. */
+export const recordedPagingIdentity = (request: FastifyRequest): PagingIdentity | undefined =>
+  states.get(request)?.identity;
+
 /** The paging identity the guard recorded for a request (anonymous when it recorded none). */
 export const pagingIdentityOf = (request: FastifyRequest): PagingIdentity =>
   states.get(request)?.identity ?? 'anonymous';

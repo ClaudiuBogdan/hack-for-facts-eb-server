@@ -3,13 +3,15 @@
  * 204 when it is; 401 `AUTH_REQUIRED` when it is missing, malformed, expired or unverifiable.
  *
  * - **Cheap:** it verifies the token with the same verifier as every other read, and touches no
- *   database. Clients ask "is this session still good" here, rather than through a read that
+ *   database. With the paging guard on, it reuses the guard's verdict for the request, so the
+ *   token is verified once. Clients ask "is this session still good" here, rather than through a read that
  *   loads user data.
  * - **Private:** every answer is `Cache-Control: private, no-store`.
  * - **No body:** no identity, claims or user data is ever returned, and a 401 carries the
  *   error code only.
  */
 
+import { recordedPagingIdentity } from './paging-guard.js';
 import {
   authenticate,
   httpSessionExtractor,
@@ -38,8 +40,15 @@ export const registerAuthSessionRoute = (
 ): void => {
   app.get(AUTH_SESSION_PATH, async (request, reply) => {
     void reply.header('cache-control', 'private, no-store');
+    // With the paging guard on, its verdict for this request is the answer: one verification, and
+    // the session check never disagrees with the identity the gates use.
+    const recorded = recordedPagingIdentity(request);
     const token = httpSessionExtractor.extractToken(request);
-    if (token !== null && (await sessionIsValid(token, authProvider))) {
+    const valid =
+      recorded !== undefined
+        ? recorded === 'user'
+        : token !== null && (await sessionIsValid(token, authProvider));
+    if (valid) {
       return reply.code(204).send();
     }
     return reply.code(401).send({ ok: false, error: AUTH_REQUIRED_CODE });

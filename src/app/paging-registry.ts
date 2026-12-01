@@ -361,7 +361,7 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
       { kind: 'size', path: 'pageSize' },
     ],
     reason:
-      "One election's race catalog (offices and jurisdictions), not results; the county charts read it whole (owner, 1 Dec).",
+      'Races with leader, runner-up and margin; the county charts read them whole (owner, 1 Dec, knowingly). Full results and competitors stay gated.',
   },
   {
     transport: 'graphql',
@@ -673,7 +673,7 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
       { kind: 'size', path: 'pageSize' },
     ],
     reason:
-      'Public roster of members of parliament, bounded (about 470 per legislature), public figures; the hemicycle reads it whole (owner, 1 Dec).',
+      'Public roster of members of parliament (public figures; about 470 per legislature); the hemicycle reads it whole (owner, 1 Dec).',
   },
   {
     transport: 'graphql',
@@ -1234,7 +1234,8 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
       { kind: 'page', path: 'page' },
       { kind: 'size', path: 'pageSize' },
     ],
-    reason: "One election's race catalog (offices and jurisdictions), not results (owner, 1 Dec).",
+    reason:
+      'Races with leader, runner-up and margin; the county charts read them whole (owner, 1 Dec, knowingly). Full results and competitors stay gated.',
   },
   {
     transport: 'mcp',
@@ -1587,7 +1588,8 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
       { kind: 'page', path: 'query.page' },
       { kind: 'size', path: 'query.pageSize' },
     ],
-    reason: "One election's race catalog (offices and jurisdictions), not results (owner, 1 Dec).",
+    reason:
+      'Races with leader, runner-up and margin; the county charts read them whole (owner, 1 Dec, knowingly). Full results and competitors stay gated.',
   },
   {
     transport: 'rest',

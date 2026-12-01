@@ -6,6 +6,7 @@ import fastifyLib, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { AUTH_SESSION_PATH, registerAuthSessionRoute } from '@/app/auth-session-route.js';
+import { makePagingRegistry, registerPagingGuard } from '@/app/paging-guard.js';
 import { createTestAuthProvider } from '@/modules/auth/index.js';
 
 const { provider, tokens, userIds } = createTestAuthProvider();
@@ -65,5 +66,64 @@ describe('GET /api/v1/auth/session', () => {
     await app.ready();
     const res = await ask(app, `Bearer ${tokens.user1}`);
     expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('GET /api/v1/auth/session with the paging guard on', () => {
+  const countingProvider = (failAfter: number) => {
+    let calls = 0;
+    return {
+      calls: () => calls,
+      provider: {
+        verifyToken: (token: string) => {
+          calls += 1;
+          return calls > failAfter
+            ? Promise.reject(new Error('verifier down'))
+            : provider.verifyToken(token);
+        },
+      },
+    };
+  };
+
+  const buildGuarded = async (verifier: typeof provider): Promise<FastifyInstance> => {
+    const app = fastifyLib({ logger: false });
+    apps.push(app);
+    registerPagingGuard(app, { registry: makePagingRegistry([]), authProvider: verifier });
+    registerAuthSessionRoute(app, verifier);
+    await app.ready();
+    return app;
+  };
+
+  it("verifies once and answers with the guard's verdict", async () => {
+    // The verifier fails from its second call: the session check must not call it again.
+    const counting = countingProvider(1);
+    const app = await buildGuarded(counting.provider);
+    const res = await ask(app, `Bearer ${tokens.user1}`);
+    expect(res.statusCode).toBe(204);
+    expect(counting.calls()).toBe(1);
+    expect(res.headers['cache-control']).toBe('private, no-store');
+  });
+
+  it('answers HEAD and every bad header like GET, with no body on HEAD', async () => {
+    const app = await buildGuarded(provider);
+    for (const authorization of ['Bearer ', `bearer ${tokens.user1}`, `Bearer ${tokens.expired}`]) {
+      const get = await ask(app, authorization);
+      expect(get.statusCode, authorization).toBe(401);
+      expect(get.json()).toEqual({ ok: false, error: 'AUTH_REQUIRED' });
+      const head = await app.inject({
+        method: 'HEAD',
+        url: AUTH_SESSION_PATH,
+        headers: { authorization },
+      });
+      expect(head.statusCode, authorization).toBe(401);
+      expect(head.body).toBe('');
+      expect(head.headers['cache-control']).toBe('private, no-store');
+    }
+    const head = await app.inject({
+      method: 'HEAD',
+      url: AUTH_SESSION_PATH,
+      headers: { authorization: `Bearer ${tokens.user1}` },
+    });
+    expect(head.statusCode).toBe(204);
   });
 });
