@@ -19,6 +19,7 @@ export type QueueRedisFactory = (url: string, options: RedisOptions) => QueueRed
 
 export interface ConnectQueueRedisConfig {
   redisUrl: string;
+  redisUsername?: string;
   redisPassword?: string;
   redisTls?: RedisOptions['tls'];
   logger: Logger;
@@ -36,12 +37,14 @@ const normalizeRedisError = (error: unknown): Error => {
 export const connectQueueRedis = async (config: ConnectQueueRedisConfig): Promise<QueueRedis> => {
   const {
     redisUrl,
+    redisUsername,
     redisPassword,
     redisTls,
     logger,
     redisFactory = (url, options) => new Redis(url, options),
   } = config;
   const redis = redisFactory(redisUrl, {
+    ...(redisUsername === undefined ? {} : { username: redisUsername }),
     ...(redisPassword !== undefined && redisPassword !== '' ? { password: redisPassword } : {}),
     ...(redisTls !== undefined ? { tls: redisTls, connectTimeout: 3000 } : {}),
     maxRetriesPerRequest: null,

@@ -62,6 +62,7 @@ const RedesignEnvSchema = Type.Object({
   CLERK_AUTHORIZED_PARTIES: Type.Optional(Type.String({ minLength: 1 })),
   UNSUBSCRIBE_HMAC_SECRET: Type.Optional(Type.String({ minLength: 32 })),
   BULLMQ_REDIS_URL: Type.Optional(Type.String({ minLength: 1 })),
+  BULLMQ_REDIS_USERNAME: Type.Optional(Type.String({ minLength: 1 })),
   BULLMQ_REDIS_PASSWORD: Type.Optional(Type.String({ minLength: 1 })),
   BULLMQ_REDIS_CA_FILE: Type.Optional(Type.String({ minLength: 1 })),
   // ── behind-proxy client identity (review X/F15) ─────────────────────────
@@ -273,6 +274,7 @@ const STANDALONE_ONLY_KEYS = [
   'CLERK_AUTHORIZED_PARTIES',
   'UNSUBSCRIBE_HMAC_SECRET',
   'BULLMQ_REDIS_URL',
+  'BULLMQ_REDIS_USERNAME',
   'BULLMQ_REDIS_PASSWORD',
   'BULLMQ_REDIS_CA_FILE',
   'COMPANIES_ANALYTICS_CLICKHOUSE_URL',
@@ -308,10 +310,18 @@ const parseRedesignEnv = (env: NodeJS.ProcessEnv): RedesignEnv =>
 function composeQueueRedis(env: RedesignEnv): QueueRedisHealthConfig | undefined {
   const {
     BULLMQ_REDIS_URL: url,
+    BULLMQ_REDIS_USERNAME: username,
     BULLMQ_REDIS_PASSWORD: password,
     BULLMQ_REDIS_CA_FILE: caFile,
   } = env;
-  if (url === undefined && password === undefined && caFile === undefined) return undefined;
+  if (
+    url === undefined &&
+    username === undefined &&
+    password === undefined &&
+    caFile === undefined
+  ) {
+    return undefined;
+  }
   if (url === undefined || password === undefined || caFile === undefined) {
     throw new Error('BullMQ Redis requires a TLS URL, password and CA file');
   }
@@ -332,7 +342,7 @@ function composeQueueRedis(env: RedesignEnv): QueueRedisHealthConfig | undefined
   ) {
     throw new Error('BullMQ Redis requires a rediss URL targeting database 0 without overrides');
   }
-  return { url, password, caFile };
+  return { url, password, caFile, ...(username === undefined ? {} : { username }) };
 }
 
 const splitCsv = (raw: string | undefined): readonly string[] =>

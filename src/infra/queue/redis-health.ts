@@ -5,12 +5,14 @@ import { Redis } from 'ioredis';
 
 export interface QueueRedisHealthConfig {
   readonly url: string;
+  readonly username?: string;
   readonly password: string;
   readonly caFile: string;
 }
 
 export const makeQueueRedisHealth = (config: QueueRedisHealthConfig) => {
   const redis = new Redis(config.url, {
+    ...(config.username === undefined ? {} : { username: config.username }),
     password: config.password,
     tls: {
       ca: readFileSync(config.caFile),

@@ -633,6 +633,7 @@ async function startScopedDelivery(
       });
   return startNotificationDeliveryRuntime({
     redisUrl: send.redis.url,
+    ...(send.redis.username === undefined ? {} : { redisUsername: send.redis.username }),
     redisPassword: send.redis.password,
     redisTls: {
       ca: readFileSync(send.redis.caFile),

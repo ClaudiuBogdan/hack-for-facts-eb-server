@@ -78,6 +78,17 @@ describe('BullMQ Redis health configuration', () => {
     ).toThrow(/requires a TLS URL, password and CA file/);
   });
 
+  it('passes a named ACL user separately from the TLS URL', () => {
+    expect(loadRedesignConfig({ ...base, ...redisConfig }).queueRedis?.username).toBeUndefined();
+    expect(
+      loadRedesignConfig({ ...base, ...redisConfig, BULLMQ_REDIS_USERNAME: 'probe-reader' })
+        .queueRedis?.username
+    ).toBe('probe-reader');
+    expect(() => loadRedesignConfig({ ...base, BULLMQ_REDIS_USERNAME: 'probe-reader' })).toThrow(
+      /requires a TLS URL, password and CA file/
+    );
+  });
+
   it.each([
     'redis://queue.example.invalid:6379/0',
     'rediss://name:fixture@queue.example.invalid:6379/0',

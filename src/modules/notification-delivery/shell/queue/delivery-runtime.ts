@@ -48,6 +48,7 @@ export interface NotificationDeliveryWorkerDeps {
 
 export interface NotificationDeliveryRuntimeConfig {
   redisUrl: string;
+  redisUsername?: string;
   redisPassword?: string;
   bullmqPrefix: string;
   logger: Logger;
@@ -76,6 +77,7 @@ export const startNotificationDeliveryRuntime: NotificationDeliveryRuntimeFactor
 ) => {
   const {
     redisUrl,
+    redisUsername,
     redisPassword,
     bullmqPrefix,
     logger,
@@ -92,6 +94,7 @@ export const startNotificationDeliveryRuntime: NotificationDeliveryRuntimeFactor
   const redis = await connectQueueRedis({
     redisUrl,
     logger: log,
+    ...(redisUsername === undefined ? {} : { redisUsername }),
     ...(redisPassword !== undefined ? { redisPassword } : {}),
     ...(redisTls !== undefined ? { redisTls } : {}),
     ...(redisFactory !== undefined ? { redisFactory } : {}),
