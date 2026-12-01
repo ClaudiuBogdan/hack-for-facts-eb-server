@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { makeDaV3AnalysisSource } from '@/modules/procurement/shell/repo/da-v3-analysis-source.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 import { SYNTHETIC_CNP } from '../../fixtures/procurement/personal-code.js';
 
 import type { AnalysisScope } from '@/modules/procurement/core/analysis-scope.js';
@@ -105,7 +106,7 @@ const run = async (
     },
     onBeginTransaction: (settings) => isolation.push(settings.isolationLevel),
   });
-  const result = await read(makeDaV3AnalysisSource(db));
+  const result = await read(makeDaV3AnalysisSource(db, noNaturalPersonForms));
   const data = captured
     .map((query) => query.sql)
     .filter(
@@ -190,7 +191,9 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
 
   it('names in the publication the buckets came from, settled after the read', async () => {
     const { db, captured } = namesDb({ privacy: true, build: BUILD });
-    const names = await makeDaV3AnalysisSource(db).namesOf(BUILD, ['14399840']);
+    const names = await makeDaV3AnalysisSource(db, noNaturalPersonForms).namesOf(BUILD, [
+      '14399840',
+    ]);
     expect([...names._unsafeUnwrap()]).toEqual([
       ['14399840', { kind: 'company', name: 'EXEMPLU REGISTRU SA', source: 'view' }],
     ]);
@@ -205,7 +208,10 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
       { privacy: false, build: BUILD },
       { privacy: true, build: '1763500000000000' },
     ]) {
-      const names = await makeDaV3AnalysisSource(namesDb(after).db).namesOf(BUILD, ['14399840']);
+      const names = await makeDaV3AnalysisSource(namesDb(after).db, noNaturalPersonForms).namesOf(
+        BUILD,
+        ['14399840']
+      );
       expect(names._unsafeUnwrapErr()).toMatchObject({
         type: 'ServiceUnavailable',
         message: expect.stringContaining('repeat the request') as unknown,
@@ -813,7 +819,7 @@ describe('the publication-keyed cache', () => {
         return [];
       },
     });
-    return { state, captured, source: makeDaV3AnalysisSource(db) };
+    return { state, captured, source: makeDaV3AnalysisSource(db, noNaturalPersonForms) };
   };
 
   it('never returns a scoped (uncached) read that a publish overtook', async () => {
@@ -846,11 +852,16 @@ describe('the publication-keyed cache', () => {
         return [];
       },
     });
-    const page = await makeDaV3AnalysisSource(db).recordsFor(ROUTE, AUTHORITY, GEN, {
-      sort: 'date_desc',
-      offset: 0,
-      limit: 25,
-    });
+    const page = await makeDaV3AnalysisSource(db, noNaturalPersonForms).recordsFor(
+      ROUTE,
+      AUTHORITY,
+      GEN,
+      {
+        sort: 'date_desc',
+        offset: 0,
+        limit: 25,
+      }
+    );
     expect(page.isErr() && page.error.message).toContain('republished');
   });
 
@@ -881,7 +892,11 @@ describe('the publication-keyed cache', () => {
           return [];
         },
       });
-      const read = await makeDaV3AnalysisSource(db).statsFor(ROUTE, AUTHORITY, GEN);
+      const read = await makeDaV3AnalysisSource(db, noNaturalPersonForms).statsFor(
+        ROUTE,
+        AUTHORITY,
+        GEN
+      );
       expect(read.isOk()).toBe(served);
       if (read.isErr()) expect(read.error.message).toContain('republished');
     }
@@ -907,11 +922,16 @@ describe('the publication-keyed cache', () => {
         return [];
       },
     });
-    const page = await makeDaV3AnalysisSource(db).recordsFor(ROUTE, AUTHORITY, GEN, {
-      sort: 'date_desc',
-      offset: 0,
-      limit: 25,
-    });
+    const page = await makeDaV3AnalysisSource(db, noNaturalPersonForms).recordsFor(
+      ROUTE,
+      AUTHORITY,
+      GEN,
+      {
+        sort: 'date_desc',
+        offset: 0,
+        limit: 25,
+      }
+    );
     expect(page.isErr() && page.error.message).toContain('republished');
   });
 
@@ -1117,7 +1137,7 @@ describe('naming step 2b: the D6 column in the cache key and the after-read chec
         return [];
       },
     });
-    return { state, source: makeDaV3AnalysisSource(db) };
+    return { state, source: makeDaV3AnalysisSource(db, noNaturalPersonForms) };
   };
   const unfiltered = (source: ReturnType<typeof makeDaV3AnalysisSource>) =>
     source.statsFor(ROUTE, {}, GEN);
@@ -1243,7 +1263,9 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
         return [];
       },
     });
-    const cleared = await makeDaV3AnalysisSource(db).clearedSupplierCodes(['14399840']);
+    const cleared = await makeDaV3AnalysisSource(db, noNaturalPersonForms).clearedSupplierCodes([
+      '14399840',
+    ]);
     expect([...cleared._unsafeUnwrap()]).toEqual([]);
     // Any other failure is an error, never a silent "not cleared".
     const failing = makeCapturingDb([], {
@@ -1255,9 +1277,13 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
         return [];
       },
     });
-    expect((await makeDaV3AnalysisSource(failing).clearedSupplierCodes(['14399840'])).isErr()).toBe(
-      true
-    );
+    expect(
+      (
+        await makeDaV3AnalysisSource(failing, noNaturalPersonForms).clearedSupplierCodes([
+          '14399840',
+        ])
+      ).isErr()
+    ).toBe(true);
   });
 
   it('clearedNamesOf: a grant revoked between the probe and the read reads as unreadable (null)', async () => {
@@ -1279,7 +1305,9 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
         return [];
       },
     });
-    const names = await makeDaV3AnalysisSource(db).clearedNamesOf(BUILD, ['14399840']);
+    const names = await makeDaV3AnalysisSource(db, noNaturalPersonForms).clearedNamesOf(BUILD, [
+      '14399840',
+    ]);
     expect(names._unsafeUnwrap()).toBeNull();
   });
 

@@ -47,6 +47,7 @@ import {
   withoutLeadingZeros,
   type ApiError,
   type Logger,
+  type NaturalPersonFormRepo,
   type ProdDatabase,
 } from '@/modules/shared/index.js';
 
@@ -79,6 +80,7 @@ import {
   type MeasureId,
   type SeriesBucket,
 } from '../../core/constants.js';
+import { servedDaRecordRows, type DaRecordRowToServe } from '../../core/da-served-names.js';
 import {
   servedSupplierName,
   undisclosedNaming,
@@ -92,7 +94,6 @@ import type { GrainQualityVerdict } from '../../core/gate-v2.js';
 import type {
   ActiveGeneration,
   AnalysisBreakdownBucketRow,
-  AnalysisRecordRow,
   AnalysisRepo,
   AnalysisStatsRead,
   CaSupplierNamesPort,
@@ -954,6 +955,8 @@ interface RecordRow {
   id: string;
   date: string | null;
   authority_cui: string | null;
+  /** The buyer's stored code whatever its status: the name mask's lookup only, never served. */
+  authority_code: string | null;
   authority_name: string | null;
   supplier_cui: string | null;
   /** `undisclosed`: naming step 2b, the code is shown without D6 disclosing it (row level only). */
@@ -1001,7 +1004,15 @@ const isPermissionDenied = (error: unknown): boolean =>
 
 // ── the source ───────────────────────────────────────────────────────────────
 
-export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSource => {
+/**
+ * @param naturalPersonForms the kernel's registry forms (PROC-DNZ3): the records page serves a
+ *   natural-person form's party name masked, and is the error when they cannot be read.
+ */
+export const makeDaV3AnalysisSource = (
+  db: Db,
+  naturalPersonForms: NaturalPersonFormRepo,
+  logger?: Logger
+): DaV3AnalysisSource => {
   const qualityByBuild = new Map<string, Promise<Result<GrainQualityVerdict, ApiError>>>();
   let cacheBuild: string | null = null;
   const cache = new Map<string, Result<unknown, ApiError>>();
@@ -1615,51 +1626,70 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
   // Never cached (a page), so settled directly: a page a publish overtook is not served.
   const recordsFor: DaV3AnalysisSource['recordsFor'] = async (_route, scope, gen, page) => {
     const seen: ReadSeen = { privacy: false };
-    return settled(
+    // PROC-DNZ3: the page's party names of a natural-person form masked, by the buyer's stored
+    // code, after the snapshot (its connection released) and before the after-read publication
+    // check (`settled`), so a page withdrawn while the registry was read is still refused. Fails
+    // closed: a registry read error is the page's error.
+    const read = await readRecordsPage(scope, gen, page, seen);
+    const served = read.isErr()
+      ? err(read.error)
+      : (await servedDaRecordRows(naturalPersonForms, read.value.rows)).map((rows) => ({
+          total: read.value.total,
+          rows,
+        }));
+    return settled(gen.buildId, served, seen);
+  };
+
+  /** One records page as read in one snapshot, each row with its buyer's stored code. */
+  const readRecordsPage = async (
+    scope: AnalysisScope,
+    gen: ActiveGeneration,
+    page: Parameters<DaV3AnalysisSource['recordsFor']>[3],
+    seen: ReadSeen
+  ): Promise<Result<{ total: string; rows: DaRecordRowToServe[] }, ApiError>> =>
+    snapshot(
+      db,
+      STATEMENT_TIMEOUT_MS,
       gen.buildId,
-      await snapshot(
-        db,
-        STATEMENT_TIMEOUT_MS,
-        gen.buildId,
-        async (ctx) => {
-          // The page lists purchases (live rows, parties probed per row); its total is a count
-          // (a rollup when one covers it, else the live rows joined plainly).
-          const c = compile(ctx, scope, undefined, true, true);
-          if (c.isErr()) return err(c.error);
-          // Without pinned geography a geography scope's total stays live like its rows: the
-          // rollups place the buyer as of the DA publish, the kernel join as of today, and a page
-          // must agree with itself. With it, both place the buyer the same way.
-          const geoScoped =
-            scope.buyerRegion !== undefined ||
-            scope.buyerCounty !== undefined ||
-            scope.buyerSiruta !== undefined;
-          const counting =
-            geoScoped && !ctx.rollups.has(BUYER_GEOGRAPHY)
-              ? compile(ctx, scope, undefined, true)
-              : compile(ctx, scope);
-          if (counting.isErr()) return err(counting.error);
-          const money = sql`case when p.counted then p.counted_value end`;
-          const where = sql`${c.value.where} and ${c.value.dated}`;
-          const from = c.value.facts.from;
-          const isNamed = c.value.facts.supplierNamed;
-          if (isNamed === null) return err(databaseError('records read live rows only'));
-          // Naming step 2b: a supplier whose code is shown without D6 disclosing it, on this page
-          // (before the column exists the statement is as it was).
-          const isUndisclosed = undisclosedSupplierSql(ctx.privacy, ctx.disclosedColumn);
-          const undisclosedOr = ctx.disclosedColumn ? sql` or ${isUndisclosed}` : sql``;
-          const undisclosedWhen = ctx.disclosedColumn
-            ? sql`
+      async (ctx) => {
+        // The page lists purchases (live rows, parties probed per row); its total is a count
+        // (a rollup when one covers it, else the live rows joined plainly).
+        const c = compile(ctx, scope, undefined, true, true);
+        if (c.isErr()) return err(c.error);
+        // Without pinned geography a geography scope's total stays live like its rows: the
+        // rollups place the buyer as of the DA publish, the kernel join as of today, and a page
+        // must agree with itself. With it, both place the buyer the same way.
+        const geoScoped =
+          scope.buyerRegion !== undefined ||
+          scope.buyerCounty !== undefined ||
+          scope.buyerSiruta !== undefined;
+        const counting =
+          geoScoped && !ctx.rollups.has(BUYER_GEOGRAPHY)
+            ? compile(ctx, scope, undefined, true)
+            : compile(ctx, scope);
+        if (counting.isErr()) return err(counting.error);
+        const money = sql`case when p.counted then p.counted_value end`;
+        const where = sql`${c.value.where} and ${c.value.dated}`;
+        const from = c.value.facts.from;
+        const isNamed = c.value.facts.supplierNamed;
+        if (isNamed === null) return err(databaseError('records read live rows only'));
+        // Naming step 2b: a supplier whose code is shown without D6 disclosing it, on this page
+        // (before the column exists the statement is as it was).
+        const isUndisclosed = undisclosedSupplierSql(ctx.privacy, ctx.disclosedColumn);
+        const undisclosedOr = ctx.disclosedColumn ? sql` or ${isUndisclosed}` : sql``;
+        const undisclosedWhen = ctx.disclosedColumn
+          ? sql`
                     when ${isUndisclosed} then 'undisclosed'`
-            : sql``;
-          // Without a geography scope the filter reads only the purchase row (party scopes go by
-          // party ids), so the page is chosen from da_purchases alone and only its rows probe their
-          // parties: probing first would run a lateral probe per candidate row before the sort
-          // (prod, 22 Nov: a supplier with 514k purchases timed out at 15 s).
-          const rowsFrom = (extra: Sql, order: Sql, limit: number, offset: number): Sql =>
-            geoScoped
-              ? sql`${from}
+          : sql``;
+        // Without a geography scope the filter reads only the purchase row (party scopes go by
+        // party ids), so the page is chosen from da_purchases alone and only its rows probe their
+        // parties: probing first would run a lateral probe per candidate row before the sort
+        // (prod, 22 Nov: a supplier with 514k purchases timed out at 15 s).
+        const rowsFrom = (extra: Sql, order: Sql, limit: number, offset: number): Sql =>
+          geoScoped
+            ? sql`${from}
         where ${where} and ${extra}`
-              : sql`from (
+            : sql`from (
           select p.purchase_id, p.source_name, p.buyer_party_id, p.supplier_party_id,
                  p.finalization_day, p.counted, p.counted_value, p.outcome,
                  p.category_code, p.category_as_written
@@ -1668,11 +1698,12 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
           order by ${order}
           limit ${limit} offset ${offset}) p
         ${purchaseParties(true, undefined, ctx.disclosedColumn)}`;
-          const pageOf = (extra: Sql, order: Sql, limit: number, offset: number) =>
-            sql<RecordRow>`
+        const pageOf = (extra: Sql, order: Sql, limit: number, offset: number) =>
+          sql<RecordRow>`
         select p.purchase_id as id,
                p.finalization_day::text as date,
                case when b.fiscal_code_status = 'valid' then b.fiscal_code_clean end as authority_cui,
+               b.fiscal_code_clean as authority_code,
                b.name_as_written as authority_name,
                case when ${isNamed}${undisclosedOr} then s.fiscal_code_clean end as supplier_cui,
                case when p.supplier_party_id is null then null
@@ -1684,91 +1715,89 @@ export const makeDaV3AnalysisSource = (db: Db, logger?: Logger): DaV3AnalysisSou
         ${rowsFrom(extra, order, limit, offset)}
         order by ${order}
         ${geoScoped ? sql`limit ${limit} offset ${offset}` : sql``}`.execute(ctx.trx);
-          // Every order runs in two phases, the same order as `key desc|asc nulls last,
-          // purchase_id desc|asc`: the rows with a key by an order an index serves, then the rest
-          // by id, the offset carried across. A single nulls-last (or expression) order sorts every
-          // purchase: the date order over all years timed out (PROC-AP75); phase 1 uses
-          // da_purchases_finalization_day_idx (23 ms on prod), the value order the where-counted
-          // (counted_value, purchase_id) index.
-          const desc = page.sort === 'date_desc' || page.sort === 'value_desc';
-          const byDate = page.sort === 'date_desc' || page.sort === 'date_asc';
-          const keyed = byDate
-            ? sql`p.finalization_day is not null`
-            : sql`p.counted and p.counted_value is not null`;
-          const keyedOrder = byDate
-            ? desc
-              ? sql`p.finalization_day desc, p.purchase_id desc`
-              : sql`p.finalization_day asc, p.purchase_id asc`
-            : desc
-              ? sql`p.counted_value desc, p.purchase_id desc`
-              : sql`p.counted_value asc, p.purchase_id asc`;
-          const first = (await pageOf(keyed, keyedOrder, page.limit, page.offset)).rows;
-          let rows: RecordRow[] = first;
-          if (first.length < page.limit) {
-            // The keyed rows before this page: offset + what it read, unless it read none, then
-            // counted, capped at the offset (all the carry needs): with no party join without a
-            // geography scope (party scopes resolve party ids through their own subquery on the
-            // public view), else over the live rows joined plainly (the scope reads the buyer).
-            let before = page.offset + first.length;
-            if (first.length === 0 && page.offset > 0) {
-              const plain = compile(ctx, scope, undefined, true);
-              if (plain.isErr()) return err(plain.error);
-              const n = await sql<{ n: string }>`
+        // Every order runs in two phases, the same order as `key desc|asc nulls last,
+        // purchase_id desc|asc`: the rows with a key by an order an index serves, then the rest
+        // by id, the offset carried across. A single nulls-last (or expression) order sorts every
+        // purchase: the date order over all years timed out (PROC-AP75); phase 1 uses
+        // da_purchases_finalization_day_idx (23 ms on prod), the value order the where-counted
+        // (counted_value, purchase_id) index.
+        const desc = page.sort === 'date_desc' || page.sort === 'value_desc';
+        const byDate = page.sort === 'date_desc' || page.sort === 'date_asc';
+        const keyed = byDate
+          ? sql`p.finalization_day is not null`
+          : sql`p.counted and p.counted_value is not null`;
+        const keyedOrder = byDate
+          ? desc
+            ? sql`p.finalization_day desc, p.purchase_id desc`
+            : sql`p.finalization_day asc, p.purchase_id asc`
+          : desc
+            ? sql`p.counted_value desc, p.purchase_id desc`
+            : sql`p.counted_value asc, p.purchase_id asc`;
+        const first = (await pageOf(keyed, keyedOrder, page.limit, page.offset)).rows;
+        let rows: RecordRow[] = first;
+        if (first.length < page.limit) {
+          // The keyed rows before this page: offset + what it read, unless it read none, then
+          // counted, capped at the offset (all the carry needs): with no party join without a
+          // geography scope (party scopes resolve party ids through their own subquery on the
+          // public view), else over the live rows joined plainly (the scope reads the buyer).
+          let before = page.offset + first.length;
+          if (first.length === 0 && page.offset > 0) {
+            const plain = compile(ctx, scope, undefined, true);
+            if (plain.isErr()) return err(plain.error);
+            const n = await sql<{ n: string }>`
               select count(*)::text as n from (
                 select 1 ${geoScoped ? plain.value.facts.from : sql`from ${PURCHASES} p`}
                 where ${plain.value.where} and ${plain.value.dated} and ${keyed}
                 limit ${page.offset}) as capped`.execute(ctx.trx);
-              before = Number(n.rows[0]?.n ?? '0');
-            }
-            const rest = (
-              await pageOf(
-                sql`not (${keyed})`,
-                desc ? sql`p.purchase_id desc` : sql`p.purchase_id asc`,
-                page.limit - first.length,
-                Math.max(0, page.offset - before)
-              )
-            ).rows;
-            rows = [...first, ...rest];
+            before = Number(n.rows[0]?.n ?? '0');
           }
-          const t = counting.value;
-          const total = await sql<{ total: string }>`
+          const rest = (
+            await pageOf(
+              sql`not (${keyed})`,
+              desc ? sql`p.purchase_id desc` : sql`p.purchase_id asc`,
+              page.limit - first.length,
+              Math.max(0, page.offset - before)
+            )
+          ).rows;
+          rows = [...first, ...rest];
+        }
+        const t = counting.value;
+        const total = await sql<{ total: string }>`
         select (${t.facts.rows(t.dated)})::text as total ${t.facts.from} where ${t.where}`.execute(
-            ctx.trx
-          );
-          // Disclosed suppliers' naming, by this page's codes only.
-          const names = await supplierNamesByCode(
-            ctx.trx,
-            rows.flatMap((row) => row.supplier_cui ?? [])
-          );
-          return ok({
-            total: total.rows[0]?.total ?? '0',
-            rows: rows.map((row): AnalysisRecordRow => {
-              const supplier = recordSupplier(row.supplier_cui, row.supplier_display_kind, names);
-              return {
-                id: row.id,
-                date: row.date,
-                // Free text is withheld until reviewed: the CPV label stands in the title's place.
-                title: null,
-                authorityCui: row.authority_cui,
-                authorityName: row.authority_name,
-                supplierCui: supplier.cui,
-                supplierName: supplier.name,
-                supplierDisplayKind: supplier.kind,
-                valueRon: row.value_ron,
-                status: row.status,
-                recordKind: null,
-                cpvCode: row.cpv_code,
-                cpvLabel: row.cpv_label,
-              };
-            }),
-          });
-        },
-        seen,
-        scope.supplierCui
-      ),
-      seen
+          ctx.trx
+        );
+        // Disclosed suppliers' naming, by this page's codes only.
+        const names = await supplierNamesByCode(
+          ctx.trx,
+          rows.flatMap((row) => row.supplier_cui ?? [])
+        );
+        const mapped = rows.map((row): DaRecordRowToServe => {
+          const supplier = recordSupplier(row.supplier_cui, row.supplier_display_kind, names);
+          return {
+            authorityCode: row.authority_code,
+            row: {
+              id: row.id,
+              date: row.date,
+              // Free text is withheld until reviewed: the CPV label stands in the title's place.
+              title: null,
+              authorityCui: row.authority_cui,
+              authorityName: row.authority_name,
+              supplierCui: supplier.cui,
+              supplierName: supplier.name,
+              supplierDisplayKind: supplier.kind,
+              valueRon: row.value_ron,
+              status: row.status,
+              recordKind: null,
+              cpvCode: row.cpv_code,
+              cpvLabel: row.cpv_label,
+            },
+          };
+        });
+        return ok({ total: total.rows[0]?.total ?? '0', rows: mapped });
+      },
+      seen,
+      scope.supplierCui
     );
-  };
 
   // In the publication the buckets were read from, with supplier_disclosure readable, in one
   // snapshot, and settled after it like a records page: a publish or a revoked grant before or

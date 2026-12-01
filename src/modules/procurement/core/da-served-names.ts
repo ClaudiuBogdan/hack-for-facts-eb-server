@@ -13,9 +13,14 @@
  *  - the DA release repository (`DaReleaseRepo`): `procurementDaPurchases`, `procurementDaPurchase`
  *    and `procurementDaTotals` party groups, and their MCP tools, all read through its snapshot;
  *  - the analysis records page of the direct-acquisition grain (`procurementRecords`, the v3
- *    source's `recordsFor`), whose buyer name is read from the same view.
+ *    source's `recordsFor`), whose buyer name is read from the same view: the source masks its
+ *    rows inside its snapshot, before its after-read publication check, by the buyer's STORED code
+ *    (the page serves a buyer's code only when it is valid, its name whatever the status).
  *
- * A party with no code can not be looked up and is served as read: the registry rule needs a code.
+ * A code is looked up as read, normalized (`normalizeCui`: no RO prefix, digits only) and without
+ * leading zeros. A party with no code can not be looked up and is served as read: the registry rule
+ * needs a code. A party that carries no name asks for no verdict, so a nameless answer does not
+ * depend on the registry.
  */
 
 import {
@@ -27,24 +32,34 @@ import {
 
 import type { DaReleaseReader, DaReleaseRepo } from './da-release-ports.js';
 import type { DaPartyRecord, DaPurchaseRecord, DaTotalsGroupRecord } from './da-release.js';
-import type { AnalysisRecordRow, AnalysisRepo } from './ports.js';
+import type { AnalysisRecordRow } from './ports.js';
 import type { Result } from 'neverthrow';
 
 type Mask = (name: string | null) => string | null;
 type IsPerson = (code: string | null | undefined) => boolean;
 
-/** The codes a party is looked up by: as read, and normalized (no RO prefix, digits only). */
+/** The codes a party is looked up by: as read, normalized, and normalized without leading zeros. */
 const codesOf = (code: string | null | undefined): string[] => {
   if (typeof code !== 'string' || code.trim() === '') return [];
   const normalized = normalizeCui(code);
-  return normalized !== null && normalized !== code ? [code, normalized] : [code];
+  const unpadded = normalized?.replace(/^0+/u, '') ?? '';
+  return [
+    ...new Set([
+      code,
+      ...(normalized === null ? [] : [normalized]),
+      ...(unpadded === '' ? [] : [unpadded]),
+    ]),
+  ];
 };
 
 const personCode = (code: string | null | undefined, isPerson: IsPerson): boolean =>
   codesOf(code).some((one) => isPerson(one));
 
+/** A party's codes to look up: none when it carries no name to serve. */
 const partyCodes = (party: DaPartyRecord | null): string[] =>
-  party === null ? [] : codesOf(party.fiscalCode);
+  party === null || (party.name === null && (party.naming?.name ?? null) === null)
+    ? []
+    : codesOf(party.fiscalCode);
 
 /** A party as served: a natural-person form's name, and its naming's name, masked. */
 const servedParty = (
@@ -125,35 +140,41 @@ export const maskedDaReleaseRepo = (
     repo.snapshot((reader) => read(maskedReader(reader, forms)), options),
 });
 
-/** Analysis records rows with the buyer's and the supplier's names as served. */
-const servedRecordRows = (
+/** A records row, with its buyer's stored code (the row serves it only when valid). */
+export interface DaRecordRowToServe {
+  readonly row: AnalysisRecordRow;
+  readonly authorityCode: string | null;
+}
+
+/**
+ * Records rows with the buyer's and the supplier's names as served: the buyer looked up by its
+ * stored code (and the served one), the supplier by its served code (a supplier's name is served
+ * only beside it).
+ */
+export const servedDaRecordRows = (
   forms: NaturalPersonFormRepo,
-  rows: readonly AnalysisRecordRow[]
+  rows: readonly DaRecordRowToServe[]
 ): Promise<Result<readonly AnalysisRecordRow[], ApiError>> =>
   withMaskedNames(
     forms,
     rows,
-    (row) => [...codesOf(row.authorityCui), ...codesOf(row.supplierCui)],
-    (row, isPerson, mask) => ({
-      ...row,
-      authorityName: personCode(row.authorityCui, isPerson)
-        ? mask(row.authorityName)
-        : row.authorityName,
-      supplierName: personCode(row.supplierCui, isPerson)
-        ? mask(row.supplierName)
-        : row.supplierName,
+    ({ row, authorityCode }) => [
+      ...(row.authorityName === null
+        ? []
+        : [...codesOf(authorityCode), ...codesOf(row.authorityCui)]),
+      ...(row.supplierName === null ? [] : codesOf(row.supplierCui)),
+    ],
+    ({ row, authorityCode }, isPerson, mask) => ({
+      authorityCode,
+      row: {
+        ...row,
+        authorityName:
+          personCode(authorityCode, isPerson) || personCode(row.authorityCui, isPerson)
+            ? mask(row.authorityName)
+            : row.authorityName,
+        supplierName: personCode(row.supplierCui, isPerson)
+          ? mask(row.supplierName)
+          : row.supplierName,
+      },
     })
-  );
-
-/** A direct-acquisition records reader whose page serves party names masked. */
-export const maskedDaRecordsFor =
-  (
-    recordsFor: AnalysisRepo['recordsFor'],
-    forms: NaturalPersonFormRepo
-  ): AnalysisRepo['recordsFor'] =>
-  async (route, scope, generation, page) => {
-    const read = await recordsFor(route, scope, generation, page);
-    if (read.isErr()) return read;
-    const rows = await servedRecordRows(forms, read.value.rows);
-    return rows.map((served) => ({ ...read.value, rows: served }));
-  };
+  ).then((served) => served.map((items) => items.map((item) => item.row)));

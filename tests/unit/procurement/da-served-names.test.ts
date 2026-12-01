@@ -7,8 +7,8 @@ import { err, ok, type Result } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import {
-  maskedDaRecordsFor,
   maskedDaReleaseRepo,
+  servedDaRecordRows,
 } from '@/modules/procurement/core/da-served-names.js';
 import {
   maskPersonName,
@@ -28,7 +28,7 @@ import type {
   DaPurchaseRecord,
   DaTotalsGroupRecord,
 } from '@/modules/procurement/core/da-release.js';
-import type { AnalysisRecordRow, AnalysisRepo } from '@/modules/procurement/core/ports.js';
+import type { AnalysisRecordRow } from '@/modules/procurement/core/ports.js';
 
 /** A forms read that names `persons` and counts the codes it was asked for. */
 const formsOf = (
@@ -186,6 +186,22 @@ describe('maskedDaReleaseRepo', () => {
     expect(value(await repo.snapshot((reader) => reader.totals(TOTALS))).groups).toEqual([]);
   });
 
+  it('asks no verdict for a party that carries no name (a withheld supplier)', async () => {
+    const withheld: DaPurchaseRecord = {
+      ...ROW,
+      buyer: null,
+      supplier: {
+        ...COMPANY,
+        name: null,
+        naming: { kind: 'code_only', name: null, source: 'view' },
+      },
+    };
+    const repo = maskedDaReleaseRepo(repoOf([withheld], []), unreadableForms);
+    expect(value(await repo.snapshot((reader) => reader.listPurchases(QUERY))).rows).toEqual([
+      withheld,
+    ]);
+  });
+
   it('passes the snapshot options and the enabled flag through', async () => {
     const inner = repoOf([ROW]);
     const repo = maskedDaReleaseRepo(inner, formsOf([]));
@@ -195,7 +211,7 @@ describe('maskedDaReleaseRepo', () => {
   });
 });
 
-describe('maskedDaRecordsFor', () => {
+describe('servedDaRecordRows', () => {
   const RECORD: AnalysisRecordRow = {
     id: 'p1',
     date: '2025-01-01',
@@ -211,44 +227,56 @@ describe('maskedDaRecordsFor', () => {
     cpvCode: null,
     cpvLabel: null,
   };
-  const recordsOf =
-    (rows: readonly AnalysisRecordRow[]): AnalysisRepo['recordsFor'] =>
-    () =>
-      Promise.resolve(ok({ total: String(rows.length), rows }));
-  const call = (recordsFor: AnalysisRepo['recordsFor']) =>
-    recordsFor(
-      'direct_acquisition' as never,
-      {},
-      {} as never,
-      { sort: 'date_desc', offset: 0, limit: 20 } as never
-    );
+  const one = (row: AnalysisRecordRow, authorityCode: string | null = row.authorityCui) => [
+    { row, authorityCode },
+  ];
 
   it('masks the buyer and the supplier of a natural-person form, each by its own code', async () => {
-    const read = value(
-      await call(maskedDaRecordsFor(recordsOf([RECORD]), formsOf([RECORD.authorityCui ?? ''])))
-    );
-    expect(read.rows[0]?.authorityName).toBe(maskPersonName(RECORD.authorityName));
-    expect(read.rows[0]?.supplierName).toBe(RECORD.supplierName);
-    expect(read.total).toBe('1');
+    const read = value(await servedDaRecordRows(formsOf([RECORD.authorityCui ?? '']), one(RECORD)));
+    expect(read[0]?.authorityName).toBe(maskPersonName(RECORD.authorityName));
+    expect(read[0]?.supplierName).toBe(RECORD.supplierName);
+    expect({ ...read[0], authorityName: null }).toEqual({ ...RECORD, authorityName: null });
     const both = value(
-      await call(
-        maskedDaRecordsFor(
-          recordsOf([RECORD]),
-          formsOf([RECORD.authorityCui ?? '', RECORD.supplierCui ?? ''])
-        )
+      await servedDaRecordRows(
+        formsOf([RECORD.authorityCui ?? '', RECORD.supplierCui ?? '']),
+        one(RECORD)
       )
     );
-    expect(both.rows[0]?.supplierName).toBe(maskPersonName(RECORD.supplierName));
+    expect(both[0]?.supplierName).toBe(maskPersonName(RECORD.supplierName));
+  });
+
+  it('looks a buyer up by its stored code when the page serves none (an invalid status)', async () => {
+    const unserved = { ...RECORD, authorityCui: null };
+    const read = value(await servedDaRecordRows(formsOf(['4305857']), one(unserved, '4305857')));
+    expect(read[0]?.authorityName).toBe(maskPersonName(RECORD.authorityName));
+    expect(read[0]?.authorityCui).toBeNull();
+  });
+
+  it('matches a zero-padded or prefixed stored code to the registry code', async () => {
+    for (const stored of ['004305857', 'RO 004305857', ' 4305857 ']) {
+      const read = value(
+        await servedDaRecordRows(
+          formsOf(['4305857']),
+          one({ ...RECORD, authorityCui: null }, stored)
+        )
+      );
+      expect(read[0]?.authorityName, stored).toBe(maskPersonName(RECORD.authorityName));
+    }
+  });
+
+  it('serves a name the mask leaves nothing of as null', async () => {
+    const digits = { ...RECORD, authorityName: '123 456' };
+    const read = value(await servedDaRecordRows(formsOf(['4305857']), one(digits)));
+    expect(read[0]?.authorityName).toBeNull();
   });
 
   it('fails closed when the forms cannot be read', async () => {
-    expect((await call(maskedDaRecordsFor(recordsOf([RECORD]), unreadableForms))).isErr()).toBe(
-      true
-    );
+    expect((await servedDaRecordRows(unreadableForms, one(RECORD))).isErr()).toBe(true);
   });
 
-  it('answers an empty page without a forms read', async () => {
-    const read = await call(maskedDaRecordsFor(recordsOf([]), unreadableForms));
-    expect(value(read).rows).toEqual([]);
+  it('asks no verdict for a page without names (an empty page, nameless parties)', async () => {
+    expect(value(await servedDaRecordRows(unreadableForms, []))).toEqual([]);
+    const nameless = { ...RECORD, authorityName: null, supplierName: null };
+    expect(value(await servedDaRecordRows(unreadableForms, one(nameless)))).toEqual([nameless]);
   });
 });

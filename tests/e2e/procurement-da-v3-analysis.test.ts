@@ -56,6 +56,7 @@ import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
 import {
   BAD_CODE_SUPPLIER,
   BUYER,
+  BUYER_BAD_CODE,
   COMPANY,
   NATURAL_PERSON,
   PURCHASES,
@@ -324,7 +325,7 @@ beforeAll(async () => {
   });
   await load(db);
   deps = {
-    ...daDeps(makeDaV3AnalysisSource(db)),
+    ...daDeps(makeDaV3AnalysisSource(db, noNaturalPersonForms)),
   };
 });
 
@@ -476,7 +477,7 @@ describe('with supplier_disclosure and the public party views', () => {
 
   it('refuses a read against a moved publication', async () => {
     if (db === undefined) throw new Error('no database');
-    const source = makeDaV3AnalysisSource(db);
+    const source = makeDaV3AnalysisSource(db, noNaturalPersonForms);
     const gen = (await source.generation())._unsafeUnwrap();
     if (gen === null) throw new Error('no generation');
     await sql`update procurement_v3.da_release set data_as_of = now()`.execute(db);
@@ -722,7 +723,7 @@ describe('rollups answer exactly as the live rows', () => {
     await sql`update procurement_v3.da_release set data_as_of = ${AS_OF_2}`.execute(db);
     await seed(db);
     const live = await battery({
-      ...daDeps(makeDaV3AnalysisSource(db)),
+      ...daDeps(makeDaV3AnalysisSource(db, noNaturalPersonForms)),
     });
     await buildRollups(db);
     // The rollup answers are read as the API's login under the approved grants (SEC-GRANTS-PROC-2211):
@@ -748,7 +749,7 @@ describe('rollups answer exactly as the live rows', () => {
     });
     try {
       const rolled = await battery({
-        ...daDeps(makeDaV3AnalysisSource(logged)),
+        ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
       });
       expect(rolled.length).toBe(live.length);
       // Parity of answers, not of failures: every live answer is a real one.
@@ -808,7 +809,7 @@ describe('rollups answer exactly as the live rows', () => {
       const quarterly = async (window: Record<string, unknown> = {}) =>
         analysisSeries(
           {
-            ...daDeps(makeDaV3AnalysisSource(logged)),
+            ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
           },
           { scope: { ...DA, ...window }, measure: 'distinctSuppliers', bucket: 'quarter' }
         );
@@ -851,7 +852,7 @@ describe('rollups answer exactly as the live rows', () => {
         db
       );
       const moved = await battery({
-        ...daDeps(makeDaV3AnalysisSource(logged)),
+        ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
       });
       for (let index = 0; index < live.length; index += 1)
         expect({ index, answer: moved[index] }).toEqual({ index, answer: live[index] });
@@ -906,7 +907,7 @@ describe('rollups answer exactly as the live rows', () => {
           )
           .execute(db);
       const zeroed = await battery({
-        ...daDeps(makeDaV3AnalysisSource(logged)),
+        ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
       });
       for (let index = 0; index < live.length; index += 1)
         expect({ index, answer: zeroed[index] }).toEqual({ index, answer: live[index] });
@@ -915,7 +916,7 @@ describe('rollups answer exactly as the live rows', () => {
       const withheldBucket = async () => {
         const answer = await analysisBreakdown(
           {
-            ...daDeps(makeDaV3AnalysisSource(logged)),
+            ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
           },
           { scope: { ...DA, year: 2025 }, dimension: 'supplier', topN: 10 }
         );
@@ -948,7 +949,7 @@ describe('rollups answer exactly as the live rows', () => {
         statements.length = 0;
         failedStatements.length = 0;
         const closed = await battery({
-          ...daDeps(makeDaV3AnalysisSource(logged)),
+          ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
           supplierDisclosure: makeSupplierDisclosureRepo(logged, true),
         });
         // The same refusals, by position, type and message; no statement failed (a caught error
@@ -999,7 +1000,7 @@ describe('rollups answer exactly as the live rows', () => {
 
   it('pages records by value and by date in exactly the single-ORDER-BY order, across the keyed/unkeyed boundary', async () => {
     if (db === undefined) throw new Error('no database');
-    const source = makeDaV3AnalysisSource(db);
+    const source = makeDaV3AnalysisSource(db, noNaturalPersonForms);
     const gen = (await source.generation())._unsafeUnwrap();
     if (gen === null) throw new Error('no generation');
     const undated = await sql<{ n: string }>`select count(*)::text as n
@@ -1044,7 +1045,7 @@ describe('rollups answer exactly as the live rows', () => {
       }),
     });
     try {
-      const geoSource = makeDaV3AnalysisSource(api);
+      const geoSource = makeDaV3AnalysisSource(api, noNaturalPersonForms);
       const geoGen = (await geoSource.generation())._unsafeUnwrap();
       if (geoGen === null) throw new Error('no generation');
       const scope = { ...DA, buyerCounty: 'AB' };
@@ -1096,7 +1097,7 @@ describe('rollups answer exactly as the live rows', () => {
       },
     });
     try {
-      const source = makeDaV3AnalysisSource(logged);
+      const source = makeDaV3AnalysisSource(logged, noNaturalPersonForms);
       const gen = (await source.generation())._unsafeUnwrap();
       if (gen === null) throw new Error('no generation');
       const cases = [
@@ -1174,7 +1175,7 @@ describe('rollups answer exactly as the live rows', () => {
         await analysisBreakdown(d, { scope, dimension: 'cpvDivision', topN: 3, rankBy: 'value' }),
       ];
     };
-    const current = await ask(makeDaV3AnalysisSource(db));
+    const current = await ask(makeDaV3AnalysisSource(db, noNaturalPersonForms));
     const statements: string[] = [];
     const logged = new Kysely<ProdDatabase>({
       dialect: new PostgresDialect({
@@ -1187,7 +1188,7 @@ describe('rollups answer exactly as the live rows', () => {
     await sql`alter table procurement_v3.da_rollup_supplier_month
       rename column supplier_ref to supplier_key`.execute(db);
     try {
-      const earlier = await ask(makeDaV3AnalysisSource(logged));
+      const earlier = await ask(makeDaV3AnalysisSource(logged, noNaturalPersonForms));
       expect(earlier.every((answer) => answer.isOk())).toBe(true);
       expect(earlier).toEqual(current);
       expect(statements.some((text) => text.includes('da_rollup_supplier_month'))).toBe(false);
@@ -1200,7 +1201,9 @@ describe('rollups answer exactly as the live rows', () => {
 
   it('reads the quality verdict from da_release when the platform publishes it, equal to live', async () => {
     if (db === undefined) throw new Error('no database');
-    const liveGen = (await makeDaV3AnalysisSource(db).generation())._unsafeUnwrap();
+    const liveGen = (
+      await makeDaV3AnalysisSource(db, noNaturalPersonForms).generation()
+    )._unsafeUnwrap();
     await sql
       .raw(
         `
@@ -1255,7 +1258,9 @@ describe('rollups answer exactly as the live rows', () => {
       },
     });
     try {
-      const published = (await makeDaV3AnalysisSource(logged).generation())._unsafeUnwrap();
+      const published = (
+        await makeDaV3AnalysisSource(logged, noNaturalPersonForms).generation()
+      )._unsafeUnwrap();
       expect(published?.quality).toEqual(liveGen?.quality);
       expect(published?.buildId).toBe(liveGen?.buildId);
       // The published columns answered: the whole-table scan never ran.
@@ -1263,7 +1268,9 @@ describe('rollups answer exactly as the live rows', () => {
       // A partial payload is not a measurement: the reader measures live and agrees.
       await sql`update procurement_v3.da_release set dated = null`.execute(db);
       statements.length = 0;
-      const partial = (await makeDaV3AnalysisSource(logged).generation())._unsafeUnwrap();
+      const partial = (
+        await makeDaV3AnalysisSource(logged, noNaturalPersonForms).generation()
+      )._unsafeUnwrap();
       expect(partial?.quality).toEqual(liveGen?.quality);
       expect(statements.some((text) => text.includes('with per_buyer'))).toBe(true);
     } finally {
@@ -1299,7 +1306,7 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
       }),
     });
     // One source for every call: its per-publication cache is warm after the first.
-    const source = makeDaV3AnalysisSource(api);
+    const source = makeDaV3AnalysisSource(api, noNaturalPersonForms);
     const ask = (namesOf: DaV3Names = source.namesOf) =>
       analysisBreakdown(
         {
@@ -1495,7 +1502,7 @@ describe('naming step 2b: the D6 column and the cache', () => {
     });
     // One source for the whole test: its cache is what is under test.
     const apiDeps: AnalysisDeps = {
-      ...daDeps(makeDaV3AnalysisSource(logged)),
+      ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
     };
     const suppliers = async () =>
       (await analysisConcentration(apiDeps, { scope: DA, basis: 'value' }))._unsafeUnwrap()[0]
@@ -1579,7 +1586,7 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
     // A new source per read set: the cache is keyed by build and column state, which the view
     // switch leaves unchanged, so every comparison below runs its SQL cold.
     const fresh = (): AnalysisDeps => ({
-      ...daDeps(makeDaV3AnalysisSource(logged)),
+      ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
     });
     const SORTS = ['value_desc', 'date_desc'] as const;
     const RECORD_SCOPES = [
@@ -1951,8 +1958,10 @@ describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
       '{ procurementRecords(scope: { grain: direct_acquisition }, pageSize: 100) { items { authority { cui name displayName } supplier { name } } } }',
     ];
     const masked = maskPersonName(BUYER.name) ?? '';
-    // The buyer's own word (no other fixture party has it; its second word, EXEMPLU, they share).
-    const hiddenWords = ['COMUNA'];
+    // A buyer whose code fails its checksum: the page serves no code for it, its name it does.
+    const maskedBadCode = maskPersonName(BUYER_BAD_CODE.name) ?? '';
+    // Each buyer's own word (no other fixture party has it; EXEMPLU, they share).
+    const hiddenWords = ['COMUNA', 'SCOALA'];
     try {
       await app.register(
         makeGraphQLPlugin({
@@ -1968,14 +1977,17 @@ describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
       await sql`insert into companies_v2.onrc_current_publication values ('published', 7)`.execute(
         admin
       );
+      // The second by its eligibility reason alone (the rule's other branch).
       await sql`insert into companies_v2.onrc_published_profiles
                   values (7, ${BUYER.fiscalCode}, null, 'PF'),
+                         (7, ${BUYER_BAD_CODE.fiscalCode}, 'natural_person_form', null),
                          (7, ${COMPANY.fiscalCode}, null, 'SRL')`.execute(admin);
       for (const read of READS) {
         const body = await query(read);
         expect(body.errors, read).toBeUndefined();
         const raw = JSON.stringify(body.data);
         expect(raw, read).toContain(masked);
+        expect(raw, read).toContain(maskedBadCode);
         for (const word of hiddenWords) expect(raw.toUpperCase(), read).not.toContain(word);
       }
       // No published edition: nothing says who is a sole trader, so no party name is served.

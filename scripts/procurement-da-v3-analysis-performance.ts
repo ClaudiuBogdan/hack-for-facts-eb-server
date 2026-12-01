@@ -29,6 +29,7 @@ import {
 import { makeUnconfiguredAnalysisRepo } from '../src/modules/procurement/shell/repo/clickhouse-analysis-repo.js';
 import { makeDaRoutingAnalysisRepo } from '../src/modules/procurement/shell/repo/da-routing-analysis-repo.js';
 import { makeDaV3AnalysisSource } from '../src/modules/procurement/shell/repo/da-v3-analysis-source.js';
+import { makeNaturalPersonFormRepo } from '../src/modules/shared/shell/repo/natural-person-form-repo.js';
 
 import type { AnalysisScope } from '../src/modules/procurement/core/analysis-scope.js';
 import type { ProdDatabase } from '../src/modules/shared/index.js';
@@ -176,7 +177,8 @@ const main = async (): Promise<void> => {
   });
   const db = new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool }) });
   try {
-    const source = makeDaV3AnalysisSource(db);
+    // Records pages mask as production does (PROC-DNZ3): the kernel's registry forms read.
+    const source = makeDaV3AnalysisSource(db, makeNaturalPersonFormRepo(db));
     const deps: AnalysisDeps = {
       analysisRepo: makeDaRoutingAnalysisRepo(makeUnconfiguredAnalysisRepo(), source),
     };

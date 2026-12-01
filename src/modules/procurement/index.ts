@@ -12,7 +12,7 @@ import { analysisBreakdown, analysisStats } from './core/analysis-usecases.js';
 import { caMoneyRecordDetails } from './core/ca-records-usecases.js';
 import { DA_LIST_MAX_WINDOW_DAYS_DEFAULT } from './core/constants.js';
 import { makeDaTotalsCache, type DaReleaseDeps } from './core/da-release-usecases.js';
-import { maskedDaRecordsFor, maskedDaReleaseRepo } from './core/da-served-names.js';
+import { maskedDaReleaseRepo } from './core/da-served-names.js';
 import { makeProcurementContributor } from './shell/contributor.js';
 import { caRecordsTypeDefs, makeCaRecordsResolvers } from './shell/graphql/ca-records-schema.js';
 import { daReleaseTypeDefs, makeDaReleaseResolvers } from './shell/graphql/da-release-schema.js';
@@ -223,7 +223,8 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
   // echoed, read from the serving DB whatever the DA v3 flag (totals and the legacy grain need it
   // too). Building the reader runs no query; an unreadable view clears nothing.
   const supplierClearance: SupplierClearancePort = {
-    clearedSupplierCodes: makeDaV3AnalysisSource(deps.db, deps.logger).clearedSupplierCodes,
+    clearedSupplierCodes: makeDaV3AnalysisSource(deps.db, deps.naturalPersonForms, deps.logger)
+      .clearedSupplierCodes,
   };
   const legacyAnalysis = (): AnalysisRepo => {
     const generationRepo = makeProcurementGenerationRepo(deps.db, Date.now, deps.logger);
@@ -250,14 +251,10 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
   // direct_acquisition grain is answered from procurement_v3; every other
   // grain stays on ClickHouse. Off, the analysis repo is unchanged.
   // Its records page serves party names masked for a natural-person form (PROC-DNZ3).
-  const daV3Source = (() => {
-    if (deps.daV3Enabled !== true) return undefined;
-    const source = makeDaV3AnalysisSource(deps.db, deps.logger);
-    return {
-      ...source,
-      recordsFor: maskedDaRecordsFor(source.recordsFor, deps.naturalPersonForms),
-    };
-  })();
+  const daV3Source =
+    deps.daV3Enabled === true
+      ? makeDaV3AnalysisSource(deps.db, deps.naturalPersonForms, deps.logger)
+      : undefined;
   // The contract-award views (PROCUREMENT_CA_RECORDS_ENABLED); analysis records read their details.
   const caRecords = { repo: makeCaRecordsRepo(deps.db, deps.caRecordsEnabled === true) };
   // ── Contract awards (PROC-KB0Z): with PROCUREMENT_CA_ANALYSIS_ENABLED the contract grain is
