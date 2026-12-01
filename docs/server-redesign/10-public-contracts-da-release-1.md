@@ -28,8 +28,11 @@ only what the API adds or decides.
   decides field by field. The unit is free text (43,729 distinct values), so it is gated like the names.
 - The API reads free text only from the platform's masked columns (SEC-GRANTS-PROC-2211): `title_shown`,
   `item_name_shown` and `item_unit_shown`, and serves each only where its row's flag is also true. The raw `title`,
-  `description`, `name` and `unit` columns are never read (the API's grant does not cover them). Purchase
-  descriptions are never read at all and are always served withheld.
+  `description`, `name` and `unit` columns are never read (the API's grant does not cover them).
+- Purchase detail reads the labelled `description_shown` only when both columns are readable and
+  `description_public` is true. Before sending the detail, the API checks again that the description is still
+  public and unchanged. A change or loss of the grant produces a retryable error. Detail responses use
+  `Cache-Control: no-store`. Lists continue to omit description text.
 - Money columns carry at most 2 decimals; the data platform enforces this with a build STOP.
 - A field that is not marked public is served as null, with `titleWithheld` / `descriptionWithheld` /
   `nameWithheld` set to `"privacy"`. The SQL never selects the text in that case.

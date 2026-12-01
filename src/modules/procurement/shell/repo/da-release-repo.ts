@@ -12,12 +12,14 @@
  * `party_public_names`, by code, after a page is read. Columns are named: the
  * contract's unserved columns (estimates, amount/currency/VAT basis, rule
  * conditions, keys, internal review columns, raw free text) are never selected;
- * free text is read only from the platform's `*_shown` columns, and purchase
- * descriptions are never read.
+ * free text is read only from the platform's `*_shown` columns. Purchase
+ * details also recheck the labelled description after the snapshot.
  *
  * D6 in SQL (`namedSupplier`) is used only to filter and to bucket totals;
  * every party that reaches a response is re-checked by the core rule.
  */
+
+import { createHash } from 'node:crypto';
 
 import { Decimal } from 'decimal.js';
 import { sql, type Kysely, type RawBuilder } from 'kysely';
@@ -76,6 +78,7 @@ export { DA_RELEASE_SCHEMA } from './da-v3-sql.js';
 
 const table = daV3Table;
 const PURCHASES = table('da_purchases');
+const PURCHASES_NAME = `${DA_RELEASE_SCHEMA}.da_purchases`;
 const PARTIES = DA_PARTIES_PUBLIC;
 const RULES = table('da_value_rules');
 const ITEMS = table('da_items');
@@ -261,7 +264,7 @@ interface Columns {
    * Free text (decision 2026-11-10: restricted until the platform marks a field
    * public). Read only from the platform's `*_shown` column, and only while its
    * public flag exists too; otherwise the text is never selected and the field
-   * is served withheld. Purchase descriptions are never read.
+   * is served withheld.
    */
   readonly titleShown: boolean;
   readonly itemNameShown: boolean;
@@ -279,7 +282,7 @@ const shownText = (present: boolean, flag: string, column: string, alias: string
     : sql`null::text as ${sql.id(alias)}, false as ${sql.id(`${alias}_public`)}`;
 
 /** Dates and timestamps as text, so the driver never builds a JS Date. Money stays numeric text. */
-const purchaseSelect = (columns: Columns) => sql`
+const purchaseSelect = (columns: Columns, descriptionReadable = false) => sql`
   select
     p.purchase_id, p.native_id, p.code, p.source_url, p.outcome, p.state_label,
     p.publication_day::text as publication_day,
@@ -296,7 +299,7 @@ const purchaseSelect = (columns: Columns) => sql`
     p.symbolic_price,
     ${columns.listedNow ? sql`p.listed_now` : sql`null::boolean`} as listed_now,
     ${shownText(columns.titleShown, 'p.title_public', 'p.title_shown', 'title')},
-    null::text as description, false as description_public,
+    ${shownText(descriptionReadable, 'p.description_public', 'p.description_shown', 'description')},
     p.category_code, p.category_as_written, p.acquisition_type_label,
     ${partyColumns('b', columns)},
     ${partyColumns('s', columns)}
@@ -990,7 +993,31 @@ const allTimeSupplierTotals = async (
   return ok({ overall: toMeasures(overall.value), groups: groups.value, groupCount: count.value });
 };
 
-const makeReader = (trx: Db, columns: Columns): DaReleaseReader => ({
+/** Both labelled description columns must exist and be readable by the runtime role. */
+const PURCHASE_DESCRIPTION_READABLE_SQL = sql`(
+    select count(*) = 2 and bool_and(has_column_privilege(a.attrelid, a.attnum, 'SELECT'))
+    from pg_attribute a
+    where a.attrelid = to_regclass(${PURCHASES_NAME})
+      and a.attnum > 0 and not a.attisdropped
+      and a.attname in ('description_shown', 'description_public')
+  )`;
+
+const canReadPurchaseDescription = async (db: Db): Promise<boolean> => {
+  const result = await sql<{ description_readable: boolean }>`
+    select ${PURCHASE_DESCRIPTION_READABLE_SQL} as description_readable`.execute(db);
+  return result.rows[0]?.description_readable === true;
+};
+
+interface ShownDescription {
+  readonly purchaseId: string;
+  readonly fingerprint: string;
+}
+
+const makeReader = (
+  trx: Db,
+  columns: Columns,
+  markDescriptionRead: (description: ShownDescription) => void
+): DaReleaseReader => ({
   dataAsOf: () =>
     attempt(async () => {
       const result = await sql<{ data_as_of: string | null }>`
@@ -1069,11 +1096,18 @@ const makeReader = (trx: Db, columns: Columns): DaReleaseReader => ({
 
   purchaseById: async (purchaseId) => {
     const found = await attempt(async () => {
+      const descriptionReadable = await canReadPurchaseDescription(trx);
       const result = await sql<PurchaseRow>`
-        ${purchaseSelect(columns)}
+        ${purchaseSelect(columns, descriptionReadable)}
         where p.purchase_id = ${purchaseId}
         limit 1`.execute(trx);
       const row = result.rows[0];
+      if (row?.description_public === true && row.description !== null) {
+        markDescriptionRead({
+          purchaseId,
+          fingerprint: createHash('sha256').update(row.description).digest('hex'),
+        });
+      }
       return row === undefined ? null : toPurchaseRecord(row);
     });
     if (found.isErr() || found.value === null) return found;
@@ -1285,8 +1319,10 @@ const REPUBLISHED = (reason: 'republished' | 'not_readable' = 'republished'): Ap
  * statement. D6 is readable only with the grant and a column that is absent or readable.
  */
 const probeRelease = async (
-  db: Db
+  db: Db,
+  description: ShownDescription | null
 ): Promise<{
+  readonly descriptionCurrent: boolean;
   readonly asOf: string | null;
   readonly privacy: boolean;
   readonly column: DisclosedColumn;
@@ -1297,6 +1333,7 @@ const probeRelease = async (
     privacy: boolean | null;
     disclosed_column: string | null;
     names_view: boolean | null;
+    description_current: boolean | null;
   }>`
     select ${AS_OF_SQL} as as_of,
            coalesce(
@@ -1304,7 +1341,17 @@ const probeRelease = async (
              false
            ) as privacy,
            ${DISCLOSED_COLUMN_STATE_SQL} as disclosed_column,
-           ${NAMES_VIEW_READABLE_SQL} as names_view
+           ${NAMES_VIEW_READABLE_SQL} as names_view,
+           ${
+             description === null
+               ? sql`true`
+               : sql`exists (
+                 select 1 from ${PURCHASES} p
+                 where p.purchase_id = ${description.purchaseId}
+                   and p.description_public is true
+                   and sha256(convert_to(p.description_shown, 'UTF8')) = decode(${description.fingerprint}, 'hex')
+               )`
+           } as description_current
     from ${RELEASE}`.execute(db);
   const row = result.rows[0];
   const column = disclosedColumnOf(row?.disclosed_column);
@@ -1313,6 +1360,7 @@ const probeRelease = async (
     privacy: row?.privacy === true && column !== 'denied',
     column,
     names: row?.names_view === true,
+    descriptionCurrent: row?.description_current === true,
   };
 };
 
@@ -1328,6 +1376,7 @@ export const makeDaReleaseRepo = (db: Db, enabled: boolean): DaReleaseRepo => ({
     if (!enabled) return err(disabled());
     try {
       const seen = {
+        description: null as ShownDescription | null,
         asOf: null as string | null,
         privacy: false,
         column: 'absent' as DisclosedColumn,
@@ -1350,15 +1399,21 @@ export const makeDaReleaseRepo = (db: Db, enabled: boolean): DaReleaseRepo => ({
               select ${NAMES_VIEW_READABLE_SQL} as names_view`.execute(trx);
             seen.names = names.rows[0]?.names_view === true;
           }
-          return read(makeReader(trx, columns));
+          return read(
+            makeReader(trx, columns, (description) => {
+              seen.description = description;
+            })
+          );
         });
       if (options?.settle !== true || result.isErr()) return result;
-      const now = await probeRelease(db);
+      const now = await probeRelease(db, seen.description);
       // A D6 column that appeared, went or changed grant during the read: repeat the request.
       if (now.asOf !== seen.asOf) return err(REPUBLISHED());
       // PROC-DG0B: the names view's grant lost during the read: the codes it cleared are no
       // longer shown, so the answer is not served (repeat; it then withholds them).
       if (seen.names && !now.names) return err(REPUBLISHED('not_readable'));
+      // A text can be withdrawn or relabelled without changing the release timestamp.
+      if (seen.description !== null && !now.descriptionCurrent) return err(REPUBLISHED());
       if ((now.privacy || !seen.privacy) && now.column === seen.column) return result;
       // A gate grant lost or a column denied is a grant fault; a column that appeared or went
       // while still readable is a change of publication.

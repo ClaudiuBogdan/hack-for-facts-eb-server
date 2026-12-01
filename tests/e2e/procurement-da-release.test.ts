@@ -271,10 +271,11 @@ const addPendingColumns = async (trx: Kysely<ProdDatabase>): Promise<void> => {
     add column item_name_shown text, add column item_name_public boolean,
     add column item_unit_shown text, add column item_unit_public boolean`.execute(trx);
   await sql`update procurement_v3.da_purchases set title_public = true, title_shown = title,
-    description_public = true, description_shown = description
+    description_public = true, description_shown = 'Materiale [e-mail]'
     where purchase_id = ${PURCHASES[0]?.purchaseId ?? ''}`.execute(trx);
   await sql`update procurement_v3.da_purchases set title_public = false,
-    title_shown = ${`${SECRET} shown but not public`}
+    title_shown = ${`${SECRET} shown but not public`},
+    description_public = false, description_shown = ${`${SECRET} description not public`}
     where purchase_id = ${PURCHASES[2]?.purchaseId ?? ''}`.execute(trx);
   await sql`update procurement_v3.da_items set item_unit_public = true, item_unit_shown = unit,
     item_name_public = true, item_name_shown = name where item_index = 0`.execute(trx);
@@ -492,10 +493,36 @@ describe('after the public views and the pending columns exist, under the approv
       false
     );
     const first = list.items.find((item) => item.purchaseId === PURCHASES[0]?.purchaseId);
-    // The description is never read, even where the platform marks it public.
+    // List responses leave the description to the detail API.
     expect(first).toMatchObject({
       title: 'Public title 1',
       titleWithheld: null,
+      description: null,
+      descriptionWithheld: 'privacy',
+    });
+    const detailId = PURCHASES[0]?.purchaseId ?? '';
+    const withoutGrant = (await getDaPurchase(deps(), detailId))._unsafeUnwrap();
+    expect(withoutGrant.purchase).toMatchObject({
+      description: null,
+      descriptionWithheld: 'privacy',
+    });
+    await sql`grant select (description_shown) on procurement_v3.da_purchases to procurement_api_read`.execute(
+      db
+    );
+    const approved = (await getDaPurchase(deps(), detailId))._unsafeUnwrap();
+    expect(approved.purchase).toMatchObject({
+      description: 'Materiale [e-mail]',
+      descriptionWithheld: null,
+    });
+    const withheld = (await getDaPurchase(deps(), PURCHASES[2]?.purchaseId ?? ''))._unsafeUnwrap();
+    expect(withheld.purchase).toMatchObject({ description: null, descriptionWithheld: 'privacy' });
+    expect(JSON.stringify(approved)).not.toContain(SECRET);
+    expect(JSON.stringify(withheld)).not.toContain(SECRET);
+    await sql`revoke select (description_shown) on procurement_v3.da_purchases from procurement_api_read`.execute(
+      db
+    );
+    const afterRevoke = (await getDaPurchase(deps(), detailId))._unsafeUnwrap();
+    expect(afterRevoke.purchase).toMatchObject({
       description: null,
       descriptionWithheld: 'privacy',
     });

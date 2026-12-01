@@ -95,7 +95,11 @@ const gql = async (s: Surfaces, query: string, variables: Record<string, unknown
     headers: { 'content-type': 'application/json' },
     payload: JSON.stringify({ query, variables }),
   });
-  return { raw: res.body, body: res.json<GqlResponse>() };
+  return {
+    raw: res.body,
+    body: res.json<GqlResponse>(),
+    cacheControl: res.headers['cache-control'],
+  };
 };
 
 const rest = async (s: Surfaces, url: string) => {
@@ -256,12 +260,13 @@ describe('free-text privacy gate', () => {
   });
 
   it('serves title, description and line names only when marked public, else null with a marker', async () => {
-    const { body, raw } = await gql(
+    const { body, raw, cacheControl } = await gql(
       surfaces,
       `query($id: ID!) { procurementDaPurchase(purchaseId: $id) { purchase { title titleWithheld description descriptionWithheld categoryLabel } items { name nameWithheld unit unitWithheld } } }`,
       { id: PURCHASES[1]?.purchaseId ?? '' }
     );
     expect(raw).not.toContain(SECRET);
+    expect(cacheControl).toBe('no-store');
     expect(body.data?.['procurementDaPurchase']).toEqual({
       purchase: {
         title: null,

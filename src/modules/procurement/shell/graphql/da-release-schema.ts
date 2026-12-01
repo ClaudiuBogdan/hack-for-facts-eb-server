@@ -395,8 +395,14 @@ export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
         )
       );
     },
-    procurementDaPurchase: async (_root: unknown, args: { purchaseId: string }) =>
-      withMeta(unwrap(await getDaPurchase(deps, args.purchaseId))),
+    procurementDaPurchase: async (
+      _root: unknown,
+      args: { purchaseId: string },
+      context: unknown
+    ) => {
+      markNoStore(context);
+      return withMeta(unwrap(await getDaPurchase(deps, args.purchaseId)));
+    },
     procurementDaTotals: async (
       _root: unknown,
       args: PageArgs & { filter?: unknown; groupBy?: string | null },

@@ -8,6 +8,8 @@
  * names come from `party_public_names` by code; free text is read only from
  * the `*_shown` columns once present; driver faults map to typed errors.
  */
+import { createHash } from 'node:crypto';
+
 import { describe, expect, it } from 'vitest';
 
 import { toSupplier } from '@/modules/procurement/core/da-release.js';
@@ -35,6 +37,7 @@ const run = async (
     superseded_at?: boolean;
     /** The *_shown text columns and their flags (title, item name, item unit). */
     shown?: boolean;
+    descriptionReadable?: boolean;
     /** Naming step 2b: da_parties_public.supplier_disclosed exists (readable, or 'denied'). */
     disclosed?: boolean | 'denied';
     /** The all-time supplier totals table is readable and fresh. */
@@ -75,6 +78,9 @@ const run = async (
       if (text.includes('as usable')) return [{ usable: probe.allTime === true }];
       if (text.includes('as fresh')) return [{ fresh: probe.allTime === true }];
       if (text.includes('has_table_privilege')) return [{ present: probe.supplier_disclosure }];
+      if (text.includes('as description_readable')) {
+        return [{ description_readable: probe.descriptionReadable === true }];
+      }
       if (text.includes('from pg_attribute')) {
         const present: [string, string, boolean | undefined][] = [
           ['da_purchases', 'listed_now', probe.listed_now],
@@ -465,7 +471,7 @@ describe('review fixes', () => {
   /** Raw free text the grant does not cover: never named in any statement. */
   const RAW_TEXT = [
     /"?p"?\."?title"?[ ,]/u,
-    /"?p"?\."?description/u,
+    /"?p"?\."?description"?[ ,]/u,
     /"?i"?\."?name"?[ ,]/u,
     /"?i"?\."?unit"?[ ,]/u,
   ];
@@ -473,14 +479,14 @@ describe('review fixes', () => {
   it('never selects free text before its shown column and flag exist', async () => {
     const before = await run((r) => r.purchaseById(ID).then(() => r.itemsOf(ID)));
     expect(before.sql).toContain('null::text as "title"');
-    expect(before.sql).toContain('null::text as description, false as description_public');
+    expect(before.sql).toContain('null::text as "description", false as "description_public"');
     expect(before.sql).toContain('null::text as "name"');
     expect(before.sql).toContain('null::text as "unit"');
     for (const raw of RAW_TEXT) expect(before.sql).not.toMatch(raw);
-    expect(before.sql).not.toContain('_shown');
+    expect(before.sql).not.toMatch(/"(?:p|i)"\."[^"]+_shown"/u);
   });
 
-  it('serves only the shown text, gated per row, once present; never a description', async () => {
+  it('serves shown text per row and withholds descriptions without both column grants', async () => {
     const after = await run((r) => r.purchaseById(ID).then(() => r.itemsOf(ID)), {
       supplier_disclosure: true,
       listed_now: true,
@@ -496,8 +502,30 @@ describe('review fixes', () => {
     expect(after.sql).toContain(
       'case when "i"."item_unit_public" is true then "i"."item_unit_shown" end as "unit"'
     );
-    expect(after.sql).toContain('null::text as description, false as description_public');
+    expect(after.sql).toContain('null::text as "description", false as "description_public"');
     for (const raw of RAW_TEXT) expect(after.sql).not.toMatch(raw);
+  });
+
+  it('selects only the row-gated labelled description on the detail read', async () => {
+    const probe = {
+      supplier_disclosure: true,
+      listed_now: true,
+      superseded_at: true,
+      shown: true,
+      descriptionReadable: true,
+    };
+    const detail = await run((r) => r.purchaseById(ID), probe);
+    expect(detail.sql).toContain(
+      'case when "p"."description_public" is true then "p"."description_shown" end as "description"'
+    );
+    for (const raw of RAW_TEXT) expect(detail.sql).not.toMatch(raw);
+    const list = await run(
+      (r) => r.listPurchases({ sort: 'finalizationDesc', filter: {}, ...PAGE }),
+      probe
+    );
+    expect(list.sql).not.toContain('as description_readable');
+    expect(list.sql).toContain('null::text as "description", false as "description_public"');
+    expect(list.sql).not.toContain('"p"."description_shown"');
   });
 
   it('formats timestamps with microseconds', async () => {
@@ -737,26 +765,53 @@ describe('settled snapshots (the after-read rule)', () => {
     column?: string;
     /** PROC-DG0B: this login may read the names view. */
     names?: boolean;
+    descriptionReadable?: boolean;
+    description?: string | null;
   }
   const settledRead = async (world: World, after: (world: World) => void, settle: boolean) => {
     const db = makeCapturingDb([], {
-      respond: (text) => {
+      respond: (text, parameters) => {
         if (
           text.includes('as disclosed_column') &&
           !text.includes('as build_id') &&
           !text.includes('as as_of')
         )
           return [{ disclosed_column: world.column ?? 'absent' }];
-        if (text.includes('as privacy'))
+        if (text.includes('as privacy')) {
+          if (text.includes('sha256(') && world.descriptionReadable !== true) {
+            throw Object.assign(new Error('description grant revoked'), { code: '42501' });
+          }
           return [
             {
               as_of: world.asOf,
               privacy: world.privacy,
               disclosed_column: world.column ?? 'absent',
               names_view: world.names ?? false,
+              description_current:
+                world.description !== null &&
+                parameters.includes(
+                  createHash('sha256')
+                    .update(world.description ?? 'Labelled purchase description')
+                    .digest('hex')
+                ),
             },
           ];
+        }
         if (text.includes('as names_view')) return [{ names_view: world.names ?? false }];
+        if (text.includes('as description_readable')) {
+          return [{ description_readable: world.descriptionReadable ?? false }];
+        }
+        if (text.includes('where p.purchase_id =')) {
+          return [
+            {
+              purchase_id: ID,
+              description_public: true,
+              description: world.description ?? 'Labelled purchase description',
+              b_portal_party_id: null,
+              s_portal_party_id: null,
+            },
+          ];
+        }
         if (text.includes('has_table_privilege')) return [{ present: world.privacy }];
         if (text.includes('as data_as_of')) return [{ data_as_of: world.asOf }];
         if (text.includes('as as_of')) return [{ as_of: world.asOf }];
@@ -766,6 +821,9 @@ describe('settled snapshots (the after-read rule)', () => {
     return makeDaReleaseRepo(db, true).snapshot(
       async (reader) => {
         const asOf = await reader.dataAsOf();
+        if (world.descriptionReadable === true) {
+          expect((await reader.purchaseById(ID))._unsafeUnwrap()?.description).not.toBeNull();
+        }
         after(world);
         return asOf;
       },
@@ -783,6 +841,30 @@ describe('settled snapshots (the after-read rule)', () => {
   /** The log reason of a refusal (never in a response). */
   const reasonOf = (result: { _unsafeUnwrapErr: () => object }) =>
     (result._unsafeUnwrapErr() as { reason?: string }).reason;
+
+  it('refuses the whole detail response if its description grant is revoked during the read', async () => {
+    const read = await settledRead(
+      { asOf: P1, privacy: true, descriptionReadable: true },
+      (world) => (world.descriptionReadable = false),
+      true
+    );
+    expect(read._unsafeUnwrapErr()).toMatchObject({
+      type: 'ServiceUnavailable',
+      reason: 'not_readable',
+    });
+  });
+
+  it.each([null, 'A revised, more redacted description'])(
+    'refuses a change to the description under the same release: %s',
+    async (description) => {
+      const read = await settledRead(
+        { asOf: P1, privacy: true, descriptionReadable: true },
+        (world) => (world.description = description),
+        true
+      );
+      expect(republished(read)).toBe(true);
+    }
+  );
 
   it('PROC-DG0B: refuses a read the names view grant was revoked during; answers if it stays', async () => {
     const revoked = await settledRead(
