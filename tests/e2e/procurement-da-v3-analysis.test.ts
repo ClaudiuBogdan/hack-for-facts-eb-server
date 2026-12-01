@@ -1988,6 +1988,8 @@ describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
         const raw = JSON.stringify(body.data);
         expect(raw, read).toContain(masked);
         expect(raw, read).toContain(maskedBadCode);
+        // Its stored code is the lookup's only: the page still serves no code for it.
+        expect(raw, read).not.toContain(BUYER_BAD_CODE.fiscalCode ?? '~');
         for (const word of hiddenWords) expect(raw.toUpperCase(), read).not.toContain(word);
       }
       // No published edition: nothing says who is a sole trader, so no party name is served.

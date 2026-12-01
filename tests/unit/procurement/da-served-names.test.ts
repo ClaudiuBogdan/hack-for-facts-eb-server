@@ -264,6 +264,17 @@ describe('servedDaRecordRows', () => {
     }
   });
 
+  it('never reads a personal-code-shaped code without its leading zeros', async () => {
+    // 13 digits: not shortened into the 8-digit company code it would otherwise become.
+    const read = value(
+      await servedDaRecordRows(
+        formsOf(['14399840']),
+        one({ ...RECORD, authorityCui: null }, '0000014399840')
+      )
+    );
+    expect(read[0]?.authorityName).toBe(RECORD.authorityName);
+  });
+
   it('serves a name the mask leaves nothing of as null', async () => {
     const digits = { ...RECORD, authorityName: '123 456' };
     const read = value(await servedDaRecordRows(formsOf(['4305857']), one(digits)));

@@ -867,7 +867,7 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   `maskedEntityNames`): the forms are a statement of their own. Procurement's
   direct acquisitions do both: the release repository is wrapped at its
   snapshot reader (lists, detail, totals groups and their MCP tools), and the
-  direct-acquisition records page masks its rows inside its snapshot, by the
+  direct-acquisition records page masks its rows after its snapshot, by the
   buyer's stored code even where it serves none, before its after-read check
   (`procurement/core/da-served-names.ts`, PROC-DNZ3). A module that
   already holds the edition's profile row applies `isNaturalPersonForm` to that

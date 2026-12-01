@@ -14,8 +14,10 @@
  *    and `procurementDaTotals` party groups, and their MCP tools, all read through its snapshot;
  *  - the analysis records page of the direct-acquisition grain (`procurementRecords`, the v3
  *    source's `recordsFor`), whose buyer name is read from the same view: the source masks its
- *    rows inside its snapshot, before its after-read publication check, by the buyer's STORED code
- *    (the page serves a buyer's code only when it is valid, its name whatever the status).
+ *    rows after its snapshot (the connection released) and before its after-read publication
+ *    check, by the buyer's STORED code (the page serves a buyer's code only when it is valid, its
+ *    name whatever the status). The release repository masks inside its snapshot, before its own
+ *    after-read check: the registry read then holds a second connection.
  *
  * A code is looked up as read, normalized (`normalizeCui`: no RO prefix, digits only) and without
  * leading zeros. A party with no code can not be looked up and is served as read: the registry rule
@@ -24,6 +26,7 @@
  */
 
 import {
+  MAX_SERVED_CUI_DIGITS,
   normalizeCui,
   withMaskedNames,
   type ApiError,
@@ -42,7 +45,12 @@ type IsPerson = (code: string | null | undefined) => boolean;
 const codesOf = (code: string | null | undefined): string[] => {
   if (typeof code !== 'string' || code.trim() === '') return [];
   const normalized = normalizeCui(code);
-  const unpadded = normalized?.replace(/^0+/u, '') ?? '';
+  // Only an organization code (up to 10 digits) is read without padding: a longer one is a
+  // personal-code shape, never shortened into another identifier.
+  const unpadded =
+    normalized !== null && normalized.length <= MAX_SERVED_CUI_DIGITS
+      ? normalized.replace(/^0+/u, '')
+      : '';
   return [
     ...new Set([
       code,
