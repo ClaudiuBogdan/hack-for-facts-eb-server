@@ -23,6 +23,7 @@ import {
   type ToolSet,
 } from 'ai';
 
+import { maskCnpDeep } from '@/common/privacy/cnp.js';
 import {
   makeAuthMiddleware,
   requireAuthHandler,
@@ -30,6 +31,7 @@ import {
   type AuthProvider,
 } from '@/modules/auth/index.js';
 
+import { AGENT_ID_KEYS, cnpMaskedUiStream } from './cnp-stream.js';
 import { AGENT_ERROR_HTTP_STATUS, agentErrorMessage, type AgentError } from '../../core/errors.js';
 import { ChatRequestSchema, MAX_CHAT_BODY_BYTES, type QuotaConfig } from '../../core/types.js';
 import {
@@ -170,10 +172,15 @@ export const makeAgentRoutes = (deps: AgentRoutesDeps): FastifyPluginAsync => {
 
       // Ignore legacy system rows that may have been accepted before the
       // server-owned-history boundary was introduced.
-      const canonicalMessages = [
-        ...history.value.filter((message) => message.role !== 'system'),
-        lastMessage,
-      ] as UIMessage[];
+      // The stored history is CNP-masked before the model reads it (owner decision of 30 Nov
+      // 2026): with tool output masked and a CNP in the request refused, the model is given none.
+      // Ids are kept: masking two ids could merge two tool calls.
+      const canonicalMessages = maskCnpDeep(
+        [...history.value.filter((message) => message.role !== 'system'), lastMessage],
+        // Messages (depth 1) and their parts (depth 3) keep their ids; a tool's input or output
+        // (deeper) is masked whole.
+        { keepKeys: AGENT_ID_KEYS, keepKeysMaxDepth: 3 }
+      ).value as UIMessage[];
 
       // Persist the user turn BEFORE the provider call (crash-safe).
       const persistedUser = await deps.repo.appendMessages(userId, conversation.id, [lastMessage]);
@@ -269,7 +276,8 @@ export const makeAgentRoutes = (deps: AgentRoutesDeps): FastifyPluginAsync => {
       }
       await pipeUIMessageStreamToResponse({
         response: reply.raw,
-        stream: uiStream,
+        // CNP mask (owner decision of 30 Nov 2026): the hijacked reply never passes the hook.
+        stream: uiStream.pipeThrough(cnpMaskedUiStream()),
         headers: { ...rawHeaders, 'cache-control': 'no-store' },
       });
       return reply;

@@ -1,3 +1,5 @@
+import { maskCnpRuns } from '@/common/privacy/cnp.js';
+
 import type { ServerResponse } from 'node:http';
 
 export type CampaignAdminExportLocale = 'en' | 'ro';
@@ -97,10 +99,16 @@ export function setCsvDownloadHeaders(input: {
   }
 }
 
+/**
+ * Writes one chunk of a hijacked export, CNP-masked (owner decision of 30 Nov 2026): a hijacked
+ * reply never passes the response hook. Each chunk is a whole CSV row or header, so no run is split
+ * across two writes; the placeholder has no comma or quote, so the row's quoting is unchanged.
+ */
 export async function writeToResponseStream(
   response: ServerResponse,
-  chunk: string
+  rawChunk: string
 ): Promise<void> {
+  const chunk = maskCnpRuns(rawChunk).text;
   if (response.write(chunk)) {
     return;
   }
