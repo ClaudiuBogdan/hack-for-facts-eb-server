@@ -24,6 +24,9 @@ import fastifyLib, { type FastifyInstance } from 'fastify';
 import { err, ok } from 'neverthrow';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
+import { legalGenerationToken } from '@/modules/legal/core/generation-token.js';
+import { LEGAL_FOLD_MASK_VERSION } from '@/modules/legal/core/mask-runs.js';
 import { getDocumentRenderChunk } from '@/modules/legal/core/usecases.js';
 import {
   LEGAL_RENDER_SHARED_CACHE_TTL_SECONDS,
@@ -188,6 +191,31 @@ interface ErrBody {
   readonly detail?: string;
 }
 
+/**
+ * The stored payload as the route must serve it: byte-faithful except the two head hashes,
+ * which carry the opaque generation token (no hash of the source text leaves the server once
+ * the API masks CNPs; core/generation-token.ts).
+ */
+const servedForm = (
+  stored: Record<string, unknown> | undefined,
+  info: LegalRenderInfo | undefined
+): Record<string, unknown> => {
+  if (stored === undefined || info === undefined) throw new Error('fixture missing');
+  const token = legalGenerationToken(info);
+  const generation = stored['generation'] as Record<string, unknown>;
+  return { ...stored, text_sha256: token, generation: { ...generation, body_sha256: token } };
+};
+
+/** The raw response carries neither source hash, in any field. */
+const expectNoSourceHash = (raw: string, stored: Record<string, unknown> | undefined): void => {
+  const textSha = stored?.['text_sha256'];
+  const bodySha = (stored?.['generation'] as { body_sha256?: unknown } | undefined)?.body_sha256;
+  expect(typeof textSha === 'string' && textSha.length === 64).toBe(true);
+  expect(typeof bodySha === 'string' && bodySha.length === 64).toBe(true);
+  expect(raw).not.toContain(String(textSha).slice(0, 16));
+  expect(raw).not.toContain(String(bodySha).slice(0, 16));
+};
+
 describe('GET /api/v1/legal/documents/:documentId/render', () => {
   it('serves the COMPLETE envelope for a single-chunk document, byte-faithful', async () => {
     const instance = await buildApp();
@@ -197,9 +225,14 @@ describe('GET /api/v1/legal/documents/:documentId/render', () => {
     const body = JSON.parse(res.body) as OkBody;
     expect(body.data.kind).toBe('envelope');
     expect(body.data.chunkCount).toBe(1);
-    // Deep equality against the STORED payload: nothing stripped, nothing added.
-    expect(body.data.tldf).toEqual(singleRows[0]?.tldf);
-    expect(body.meta.textSha256).toBe(docs.get('100023')?.info.textSha256);
+    // Deep equality against the STORED payload: nothing stripped, nothing added, and the head
+    // hashes replaced by the generation token.
+    const info = docs.get('100023')?.info;
+    if (info === undefined) throw new Error('fixture doc missing');
+    expect(body.data.tldf).toEqual(servedForm(singleRows[0]?.tldf, info));
+    expect(body.meta.textSha256).toBe(legalGenerationToken(info));
+    expect(body.meta.textSha256).toMatch(/^gen1:100023:/u);
+    expectNoSourceHash(res.body, singleRows[0]?.tldf);
   });
 
   it('serves the MANIFEST for a chunked document — never a partial blocks[]', async () => {
@@ -210,8 +243,9 @@ describe('GET /api/v1/legal/documents/:documentId/render', () => {
     const body = JSON.parse(res.body) as OkBody;
     expect(body.data.kind).toBe('manifest');
     expect(body.data.chunkCount).toBe(3);
-    expect(body.data.tldf).toEqual(chunkedRows[0]?.tldf);
+    expect(body.data.tldf).toEqual(servedForm(chunkedRows[0]?.tldf, docs.get('100019')?.info));
     expect(body.data.tldf['physical']).toBe('manifest');
+    expectNoSourceHash(res.body, chunkedRows[0]?.tldf);
     expect(body.data.tldf['blocks']).toBeUndefined();
   });
 
@@ -220,9 +254,19 @@ describe('GET /api/v1/legal/documents/:documentId/render', () => {
     const first = await instance.inject({ url: '/api/v1/legal/documents/100023/render' });
     const info = docs.get('100023')?.info;
     if (info === undefined) throw new Error('fixture doc missing');
-    const expectedTag = `W/"${info.runId}-${info.textSha256.slice(0, 16)}-${info.compilerVersion}"`;
+    // The tag is the generation token (derived from no text) plus the CNP mask's version: the
+    // body is the generation passed through that rule.
+    const expectedTag = `W/"gen1:100023:${info.runId}:${info.compilerVersion}-m${CNP_MASK_VERSION}.${LEGAL_FOLD_MASK_VERSION}"`;
     expect(legalRenderEtag(info)).toBe(expectedTag);
     expect(first.headers.etag).toBe(expectedTag);
+    expect(first.headers.etag).not.toContain(info.textSha256.slice(0, 16));
+    // meta carries the token (textSha256 is its deprecated alias); bodyMask names the mask.
+    const firstMeta = first.json<{ meta: Record<string, unknown> }>().meta;
+    expect(firstMeta['generationToken']).toBe(legalGenerationToken(info));
+    expect(firstMeta['textSha256']).toBe(legalGenerationToken(info));
+    expect(firstMeta['bodyMask']).toBe(
+      `cnp/${CNP_MASK_VERSION}+tldf-fold/${LEGAL_FOLD_MASK_VERSION}`
+    );
     expect(first.headers['cache-control']).toContain('public');
     // The shared-cache window is bounded (M/M04): a public → restricted flip
     // on a URL with no generation component must stop being served within
@@ -248,6 +292,16 @@ describe('GET /api/v1/legal/documents/:documentId/render', () => {
       headers: { 'if-none-match': expectedTag.replace(/^W\//u, '') },
     });
     expect(strongEcho.statusCode).toBe(304);
+
+    // A tag from before the mask (or from another mask version) is not this representation:
+    // the client gets the masked body, never a 304 that keeps an unmasked one.
+    const premask = await instance.inject({
+      url: '/api/v1/legal/documents/100023/render',
+      headers: {
+        'if-none-match': `W/"${info.runId}-${info.textSha256.slice(0, 16)}-${info.compilerVersion}"`,
+      },
+    });
+    expect(premask.statusCode).toBe(200);
   });
 
   it('404s an unknown document', async () => {
@@ -325,7 +379,8 @@ describe('GET /api/v1/legal/documents/:documentId/render/chunks/:chunkIndex', ()
     const body = JSON.parse(res.body) as OkBody;
     expect(body.data.kind).toBe('chunk');
     expect(body.data.chunkIndex).toBe(1);
-    expect(body.data.tldf).toEqual(chunkedRows[1]?.tldf);
+    expect(body.data.tldf).toEqual(servedForm(chunkedRows[1]?.tldf, docs.get('100019')?.info));
+    expectNoSourceHash(res.body, chunkedRows[1]?.tldf);
   });
 
   it('chunk 0 of a chunked document is the manifest again', async () => {
