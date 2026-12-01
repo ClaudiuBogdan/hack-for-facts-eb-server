@@ -153,12 +153,23 @@ const collect = async (stream: NodeJS.ReadableStream): Promise<Buffer | null> =>
   return Buffer.concat(chunks);
 };
 
-/** The answer for a body the hook cannot read: never the body itself. */
+/**
+ * The client has already gone: its connection is closed, so no answer reaches it. A client that
+ * aborts a compressed reply (a deadline, a navigation) makes the compressed stream fail, and the
+ * error path sends again with the first attempt's `content-encoding` still set.
+ */
+const clientGone = (request: FastifyRequest, reply: FastifyReply): boolean =>
+  request.raw.destroyed || reply.raw.destroyed;
+
+/**
+ * The answer for a body the hook cannot read: never the body itself. Logged as an error, unless
+ * the client has already gone (then nothing is served to anyone): logged at info.
+ */
 const failClosed = (request: FastifyRequest, reply: FastifyReply, reason: string): string => {
-  request.log.error(
-    { route: request.routeOptions.url ?? 'unmatched', reason },
-    'cnp mask: body not readable, refused'
-  );
+  const route = request.routeOptions.url ?? 'unmatched';
+  if (clientGone(request, reply))
+    request.log.info({ route, reason }, 'cnp mask: client gone, refused');
+  else request.log.error({ route, reason }, 'cnp mask: body not readable, refused');
   void reply.code(500);
   for (const name of [
     'content-encoding',

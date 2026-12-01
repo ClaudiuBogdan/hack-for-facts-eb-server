@@ -4,6 +4,7 @@
  * Every code here is synthetic (made-up digits with a computed checksum).
  */
 
+import { request as httpRequest } from 'node:http';
 import { Readable, Writable } from 'node:stream';
 import { brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
 
@@ -14,6 +15,7 @@ import { buildApp } from '@/app/build-app.js';
 import { buildRedesignApp, registerCompression } from '@/app/build-redesign-app.js';
 import { cnpSafeFrameworkErrors, registerCnpMask } from '@/app/cnp-mask.js';
 import { CNP_PLACEHOLDER, inputHoldsCnp } from '@/common/privacy/cnp.js';
+import { makeGraphQLPlugin } from '@/infra/graphql/index.js';
 
 import { makeTestConfig } from '../fixtures/builders.js';
 import { makeFakeBudgetDb, makeFakeDatasetRepo } from '../fixtures/fakes.js';
@@ -190,6 +192,86 @@ describe('the response hook', () => {
       expect(res.headers['content-encoding']).toBeUndefined();
       expect(res.json<{ error: string }>().error).toBe('INTERNAL_SERVER_ERROR');
     }
+  });
+
+  it('logs a live encoded body it refuses as an error', async () => {
+    const log = capturingLogger();
+    const app = await bare({ maskFirst: true, logger: log });
+    const res = await app.inject({ method: 'GET', url: '/probe/encoded' });
+    expect(res.statusCode).toBe(500);
+    const lines = log.lines.map((line) => parse(line) as LogLine & { level?: number });
+    expect(
+      lines
+        .filter((l) => l.msg?.startsWith('cnp mask:') === true)
+        .map((l) => [l.level, l.msg, l.reason])
+    ).toEqual([[50, 'cnp mask: body not readable, refused', 'encoded']]);
+  });
+
+  it('logs at info, still refusing, when the client left a compressed reply', async () => {
+    const log = capturingLogger();
+    // As production: the mask, then compression, then GraphQL, whose error handler answers a
+    // failed reply again (with the first attempt's headers).
+    const app = fastifyLib({ logger: log.logger, disableRequestLogging: true });
+    apps.push(app);
+    registerCnpMask(app);
+    await registerCompression(app);
+    await app.register(
+      makeGraphQLPlugin({
+        schema: ['type Query { slow: String! }'],
+        resolvers: [
+          {
+            Query: {
+              // Slow enough for the client to leave first, large enough to be compressed.
+              slow: async () => {
+                await new Promise((resolve) => setTimeout(resolve, 300));
+                return 'x'.repeat(200_000);
+              },
+            },
+          },
+        ],
+        isProduction: true,
+        enableGraphiQL: false,
+      }),
+      { prefix: '/api/v1' }
+    );
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address() as { port: number };
+    // The client asks for gzip and leaves before the reply is written (a deadline, a navigation).
+    await new Promise<void>((resolve) => {
+      const body = JSON.stringify({ query: '{ slow }' });
+      const req = httpRequest({
+        host: '127.0.0.1',
+        port,
+        path: '/api/v1/graphql',
+        method: 'POST',
+        headers: {
+          'accept-encoding': 'gzip',
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(body),
+        },
+      });
+      req.on('error', () => {
+        resolve();
+      });
+      req.end(body);
+      setTimeout(() => {
+        req.destroy();
+        resolve();
+      }, 100);
+    });
+    const cnpLines = async () => {
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        const lines = log.lines
+          .map((line) => parse(line) as LogLine & { level?: number })
+          .filter((l) => l.msg?.startsWith('cnp mask:') === true);
+        if (lines.length > 0) return lines;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return [];
+    };
+    expect((await cnpLines()).map((l) => [l.level, l.msg, l.reason])).toEqual([
+      [30, 'cnp mask: client gone, refused', 'encoded'],
+    ]);
   });
 
   it('logs a per-route count only, never a value', async () => {
