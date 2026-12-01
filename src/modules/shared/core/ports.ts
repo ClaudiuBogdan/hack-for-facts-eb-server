@@ -195,6 +195,24 @@ export interface SearchRepo {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Natural-person forms (the name mask, `core/person-name-mask`)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface NaturalPersonFormRepo {
+  /**
+   * The codes among `cuis` whose form in the published registry edition is a
+   * natural person's: a name served for one of them is served masked. One
+   * read per page of codes; none when no code is given.
+   *
+   * Err: the forms could not be read, or no edition is published. A caller
+   * then serves no name: an answer without this read is never a masked one.
+   */
+  naturalPersonCodes(
+    cuis: Iterable<string | null | undefined>
+  ): Promise<Result<ReadonlySet<string>, ApiError>>;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Documents (§4.5)
 // ─────────────────────────────────────────────────────────────────────────────
 

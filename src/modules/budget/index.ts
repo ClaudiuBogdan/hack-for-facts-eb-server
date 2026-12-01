@@ -81,6 +81,7 @@ import type {
   KernelMcpResource,
   KernelMcpTool,
   Logger,
+  NaturalPersonFormRepo,
   ProdDatabase,
   SourceContributor,
 } from '@/modules/shared/index.js';
@@ -112,6 +113,8 @@ export interface BudgetModuleDeps {
   readonly classificationAnalytics?: (
     input: GroupedInput
   ) => ReturnType<typeof groupedClassificationAnalytics>;
+  /** The registry forms behind the name mask, for the entity names of grouped analytics. */
+  readonly naturalPersonForms: NaturalPersonFormRepo;
   readonly db: Kysely<ProdDatabase>;
   readonly registry: ContributorRegistry;
   /**
@@ -222,6 +225,7 @@ export const makeBudgetModule = (rawDeps: BudgetModuleDeps): BudgetModule => {
       ? {}
       : { classificationAnalytics: deps.classificationAnalytics }),
     grouped: makeGroupedAnalyticsRepo(deps.db),
+    naturalPersonForms: deps.naturalPersonForms,
     factors: deps.legacyFactors,
     population: legacyPopulation,
     onClamped: (info) =>

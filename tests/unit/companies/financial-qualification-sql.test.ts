@@ -32,7 +32,7 @@ import {
   type FinancialRow,
 } from '@/modules/companies/shell/repo/mappers.js';
 
-import { UNAVAILABLE_SCOPE } from './registry-fixtures.js';
+import { PUBLISHED_SCOPE } from './registry-fixtures.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
@@ -395,7 +395,7 @@ describe('a runtime that cannot read the evaluator still serves every statement'
           : []
     );
     const slices = (
-      await makeCompaniesRepo(db).profileSlicesForCuis(['42443305'], UNAVAILABLE_SCOPE)
+      await makeCompaniesRepo(db).profileSlicesForCuis(['42443305'], PUBLISHED_SCOPE)
     )._unsafeUnwrap();
     const result = slices.get('42443305');
     expect(result?.latestFinancial?.turnover).toBe('300000000000000');
@@ -798,7 +798,7 @@ describe('MFP statement provenance: every contributing file line (CQA-14)', () =
 
   it('the list slices never pay for provenance', async () => {
     const { db, statements } = scriptedDb(serving([]));
-    await makeCompaniesRepo(db).profileSlicesForCuis(['21195169'], UNAVAILABLE_SCOPE);
+    await makeCompaniesRepo(db).profileSlicesForCuis(['21195169'], PUBLISHED_SCOPE);
     const reads = statementReads(statements);
     expect(reads.length).toBeGreaterThan(0);
     for (const read of reads) expect(read.sql).not.toContain(PROVENANCE);
@@ -822,7 +822,7 @@ describe('MFP statement provenance: every contributing file line (CQA-14)', () =
         repo.getFinancials('21195169').then((r) => r._unsafeUnwrap()),
       (repo: ReturnType<typeof makeCompaniesRepo>) =>
         repo
-          .getProfileData('21195169', UNAVAILABLE_SCOPE)
+          .getProfileData('21195169', PUBLISHED_SCOPE)
           .then((r) => r._unsafeUnwrap()?.financials ?? []),
     ]) {
       let provenanceAttempts = 0;

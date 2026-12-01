@@ -39,6 +39,7 @@ import type { CompaniesRepository } from './core/ports.js';
 import type {
   ContributorRegistry,
   FlowsRepo,
+  NaturalPersonFormRepo,
   GraphqlSlice,
   KernelMcpTool,
   Logger,
@@ -59,6 +60,8 @@ export interface CompaniesModuleDeps {
   readonly db: Kysely<ProdDatabase>;
   readonly registry: ContributorRegistry;
   readonly flowsRepo: FlowsRepo;
+  /** The registry forms behind the name mask, for names this module reads by code alone. */
+  readonly naturalPersonForms: NaturalPersonFormRepo;
   /** Kernel Meili client for name resolution (null → pg fallback only). */
   readonly meili: MeiliClient | null;
   /** Palette index for name resolution (kernel `PROD_MEILI_INDEXES[0]`). */
@@ -124,7 +127,7 @@ export const makeCompaniesModule = (deps: CompaniesModuleDeps): CompaniesModule 
       ? null
       : {
           releases: makeAnalyticsReleaseSource(deps.db, analyticsDeps.logger),
-          labels: makeAnalyticsLabelSource(deps.db, analyticsDeps.logger),
+          labels: makeAnalyticsLabelSource(deps.db, deps.naturalPersonForms, analyticsDeps.logger),
           engine: makeClickhouseAnalyticsEngine(reader, analyticsDeps.clickhouse.database),
           database: analyticsDeps.clickhouse.database,
         };

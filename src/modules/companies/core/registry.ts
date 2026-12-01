@@ -25,6 +25,8 @@
 import { err, ok, type Result } from 'neverthrow';
 
 import {
+  isNaturalPersonForm,
+  maskPersonName,
   serviceUnavailable,
   type ApiError,
   type BigIntString,
@@ -119,6 +121,14 @@ export const registryNotPublished = (scope: CompanyRegistryEnvelope, what: strin
   serviceUnavailable(
     `ONRC registry edition is ${scope.state}: ${what} cannot be evaluated (${scope.reason ?? 'no published edition'})`
   );
+
+/**
+ * The refusal of a read that serves a company's name while no published
+ * edition is pinned; null under a published one. The edition's profile row
+ * says whose name is a natural person's, so without it no name is served.
+ */
+export const companyNamesRefusal = (scope: CompanyRegistryEnvelope): ApiError | null =>
+  isPublished(scope) ? null : registryNotPublished(scope, 'company names');
 
 /** True when the input (or its exclude) carries an edition-bound field. */
 export const usesRegistryFilters = (input: FilterInput): boolean => {
@@ -638,18 +648,43 @@ export const compatStatus = (
 export type CompanyNameSource = 'onrc_edition' | 'core_organization';
 
 /**
+ * The pinned profile is a natural-person form: the kernel's rule
+ * (`isNaturalPersonForm`) on the two registry facts the profile carries. The
+ * module holds the profile row of the pinned edition already, so it decides
+ * on that row and reads nothing more. A code outside the edition has no
+ * profile and is not one.
+ */
+export const isNaturalPersonProfile = (profile: CompanyRegistryCuiProfile | null): boolean =>
+  profile !== null &&
+  isNaturalPersonForm({
+    eligibilityReason: profile.eligibilityReason,
+    legalForm: profile.legalForm.value,
+  });
+
+/** A company name as served: masked for a natural-person form, as read otherwise. */
+export const servedCompanyName = (
+  name: string | null,
+  naturalPersonForm: boolean
+): string | null => (naturalPersonForm ? maskPersonName(name) : name);
+
+/**
  * The display name: the edition's qualified public CUI name when it has one,
  * else the directory spine's core organization name, attributed as such
- * (never presented as this edition's observation).
+ * (never presented as this edition's observation). The profile's own name is
+ * already in served form; the directory name of a natural-person form is
+ * masked here, and its code stands in when the mask leaves nothing.
  */
 export const displayName = (
   coreName: string,
-  profile: CompanyRegistryCuiProfile | null
+  profile: CompanyRegistryCuiProfile | null,
+  cui: string
 ): { readonly name: string; readonly nameSource: CompanyNameSource } => {
   const onrc = profile?.name.value ?? null;
-  return onrc !== null
-    ? { name: onrc, nameSource: 'onrc_edition' }
-    : { name: coreName, nameSource: 'core_organization' };
+  if (onrc !== null) return { name: onrc, nameSource: 'onrc_edition' };
+  return {
+    name: servedCompanyName(coreName, isNaturalPersonProfile(profile)) ?? cui,
+    nameSource: 'core_organization',
+  };
 };
 
 /**

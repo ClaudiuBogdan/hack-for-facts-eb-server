@@ -1,0 +1,1424 @@
+/**
+ * The name of a natural-person form is served masked on every surface — a sweep
+ * through the composed application on real DDL. Not part of the default runs:
+ * without its database URL the suite is skipped.
+ *
+ * Prerequisite: `NAME_MASK_TEST_DATABASE_URL` points at a FRESH, DISPOSABLE
+ * PostgreSQL database on localhost on which the scrapper's prod migration chain
+ * has been applied. The file refuses a URL that is not a plain one of a local
+ * database with its port and database name written out, and a database that
+ * already holds a registry edition, a money flow or one of the fixture's
+ * organizations. Every seeded row stays behind. Never point it at a shared or
+ * production database.
+ *
+ * The fixture: one invented sole trader (`PERSON`) whose name is spelled with a
+ * different invented word in every place a name is stored, a second one the
+ * edition does not name (`PERSON_UNNAMED`), one limited company (`CONTROL`) and
+ * one public body (`PAYER`), in a published registry edition that follows an
+ * earlier one. Seeding is one transaction under `session_replication_role = replica`, for
+ * the fixture only; the tables, their CHECK constraints, the views and the
+ * application's SQL are the real ones. Every code fails the company check
+ * digit.
+ *
+ * Each case calls one surface of the application built by `buildRedesignApp`
+ * and holds three things, so that a case cannot pass by answering nothing:
+ *  - the call succeeds;
+ *  - none of the invented words appears anywhere in the answer, in any case and
+ *    with or without diacritics;
+ *  - the answer shows what the case names: the masked form of the spelling it
+ *    reads, and the limited company's name in full where it reads one.
+ * The expected texts are written by hand from the mask's rule.
+ *
+ * The generated sweeps then run again with no published edition (once with no
+ * active edition, once with the active one closed to the public). Nothing says
+ * who is a sole trader then, so no surface names one at all, and the reads that
+ * serve no name still answer.
+ */
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { buildRedesignApp } from '@/app/build-redesign-app.js';
+
+import type { FastifyInstance } from 'fastify';
+
+const DATABASE_URL = process.env['NAME_MASK_TEST_DATABASE_URL'] ?? '';
+const d = DATABASE_URL.length > 0 ? describe : describe.skip;
+
+// ── fixture (hand-written, synthetic) ─────────────────────────────────────────
+
+/** A sole trader: in the edition as a natural-person form. */
+const PERSON = '9921001';
+/** A limited company in the same edition. */
+const CONTROL = '9921004';
+/** A public body, outside the edition. */
+const PAYER = '9921005';
+/** A sole trader whose row in the edition has no name: the directory names it. */
+const PERSON_UNNAMED = '9921012';
+/** Every code of the fixture: each is read by code on every surface. */
+const FIXTURE_CODES: readonly string[] = [PERSON, PERSON_UNNAMED, CONTROL, PAYER];
+/** The registration numbers of the two sole traders, as the edition keys them. */
+const PERSON_NUMBER = 'F40/1/2020';
+const PERSON_UNNAMED_NUMBER = 'F40/3/2020';
+
+/** One spelling per stored place; every first word is found nowhere else. */
+const STORED = {
+  registry: 'XREGISTRU QVALERIAN PFA',
+  organization: 'XORGANIZ QVALERIAN PFA',
+  folded: 'xfolded qvalerian pfa',
+  sourceName: 'Xsursa Qvalerian',
+  registration: 'XLEGALNAME QVALERIAN PFA',
+  observed: 'XOBSERVED QVALERIAN PFA',
+  fiscal: 'XFISCAL QVALERIAN PERSOANA FIZICA AUTORIZATA',
+  asPayee: 'XPAYEE QVALERIAN',
+  asPayer: 'XPAYER QVALERIAN',
+  earlier: 'XEARLIER QVALERIAN PFA',
+  directory: 'XDIRECT QVALERIAN II',
+  directoryFolded: 'xdirect qvalerian ii',
+} as const;
+
+/** The same spellings as served: first two characters, one star per hidden one, the last. */
+const SERVED = {
+  registry: 'XR******U QV******N PFA',
+  organization: 'XO*****Z QV******N PFA',
+  folded: 'xf****d qv******n pfa',
+  sourceName: 'Xs***a Qv******n',
+  registration: 'XL*******E QV******N PFA',
+  observed: 'XO******D QV******N PFA',
+  fiscal: 'XF****L QV******N PERSOANA FIZICA AUTORIZATA',
+  asPayee: 'XP***E QV******N',
+  asPayer: 'XP***R QV******N',
+  earlier: 'XE*****R QV******N PFA',
+  directory: 'XD****T QV******N II',
+} as const;
+
+const CONTROL_NAME = 'ALFA CONTROL TEST SRL';
+const PAYER_NAME = 'PRIMARIA TEST ORASUL FICTIV';
+
+/** No answer may hold any of these, in any case, with or without diacritics. */
+const INVENTED_WORDS = [
+  'xregistru',
+  'xorganiz',
+  'xfolded',
+  'xsursa',
+  'xlegalname',
+  'xobserved',
+  'xfiscal',
+  'xpayee',
+  'xpayer',
+  'xearlier',
+  'xdirect',
+  'qvalerian',
+] as const;
+
+const fold = (text: string): string => text.normalize('NFKD').replace(/[̀-ͯ]/gu, '').toLowerCase();
+
+/**
+ * What the opaque tokens of an answer hold, read as base64url text: a keyset
+ * cursor carries the sort keys of its row that way.
+ */
+const insideTokens = (answer: string): string =>
+  [...answer.matchAll(/[A-Za-z0-9_-]{8,}/gu)]
+    .map((token) => Buffer.from(token[0], 'base64url').toString('utf8'))
+    .join('\n');
+
+/**
+ * The invented words an answer holds, in its text or inside its opaque tokens,
+ * each with the text around it. `typed` are the words the caller put in the
+ * request: the text of an answer may repeat them (the echo of a query), and no
+ * others. Inside a token nothing is an echo: a word there is a stored value.
+ */
+const inventedWordsIn = (answer: string, typed: readonly string[] = []): string[] => {
+  const text = fold(answer);
+  const tokens = fold(insideTokens(answer));
+  return INVENTED_WORDS.flatMap((word) => {
+    const found = [
+      ...(typed.includes(word) || !text.includes(word) ? [] : [text]),
+      ...(tokens.includes(word) ? [tokens] : []),
+    ][0];
+    if (found === undefined) return [];
+    const at = found.indexOf(word);
+    return [`${word}: …${found.slice(Math.max(0, at - 90), at + 60)}…`];
+  });
+};
+
+const sha = (c: string): string => c.repeat(64);
+const resource = (name: string) => ({
+  bytes: 1000,
+  data_rows: 10,
+  object_uri: `s3://onrc-test/${name}.csv`,
+  object_version_id: 'v1',
+  sha256: sha('c'),
+  source_url: `https://example.invalid/onrc/${name}.csv`,
+});
+const MANIFEST = JSON.stringify({
+  resources: {
+    OD_CAEN_AUTORIZAT: resource('caen'),
+    OD_FIRME: resource('firme'),
+    OD_STARE_FIRMA: resource('stare'),
+  },
+  row_hash_algorithm: 'sha256-json-stringify-csv-row-v1',
+  row_number_convention: 'data_row_1_based_after_header',
+});
+
+// ── database ──────────────────────────────────────────────────────────────────
+
+/**
+ * Only a plain URL of a local database, with its port and database name written
+ * out. The error carries no part of the URL.
+ */
+const isPlainLocalUrl = (raw: string): boolean => {
+  try {
+    const url = new URL(raw);
+    return (
+      /^postgres(ql)?:$/u.test(url.protocol) &&
+      (url.hostname === '127.0.0.1' || url.hostname === 'localhost') &&
+      url.port !== '' &&
+      /^\/[^/]+$/u.test(url.pathname) &&
+      url.search === '' &&
+      url.hash === ''
+    );
+  } catch {
+    return false;
+  }
+};
+
+type Query = (text: string, values?: unknown[]) => Promise<Record<string, unknown>[]>;
+
+const seed = async (pool: pg.Pool): Promise<void> => {
+  const existing = await pool.query<{ editions: string; flows: string; organizations: string }>(
+    `select (select count(*) from companies_v2.onrc_editions)::text as editions,
+            (select count(*) from flows.money_flows)::text as flows,
+            (select count(*) from core.organizations where cui = any($1::text[]))::text
+              as organizations`,
+    [[PERSON, CONTROL, PAYER, PERSON_UNNAMED]]
+  );
+  const counts = existing.rows[0];
+  if (counts?.editions !== '0' || counts.flows !== '0' || counts.organizations !== '0') {
+    throw new Error('refusing a database that already holds an edition, a flow or the fixture');
+  }
+  const client = await pool.connect();
+  const q: Query = async (text, values = []) =>
+    (await client.query(text, values)).rows as Record<string, unknown>[];
+  try {
+    await q('begin');
+    await q('set local session_replication_role = replica');
+
+    const organization = (
+      cui: string,
+      kind: string,
+      name: string,
+      folded: string | null,
+      attrs: Record<string, unknown>
+    ) =>
+      q(
+        `insert into core.organizations
+           (cui, kind, name, normalized_name, first_seen_source, privacy_class, attrs)
+         values ($1, $2, $3, $4, 'test', 'public', $5::jsonb)`,
+        [cui, kind, name, folded, JSON.stringify(attrs)]
+      );
+    await organization(PERSON, 'company', STORED.organization, STORED.folded, {
+      source_name: STORED.sourceName,
+      category: 'test',
+    });
+    await organization(PERSON_UNNAMED, 'company', STORED.directory, STORED.directoryFolded, {});
+    await organization(CONTROL, 'company', CONTROL_NAME, 'alfa control test srl', {});
+    await organization(PAYER, 'public_entity', PAYER_NAME, 'primaria test orasul fictiv', {});
+    await q(`insert into core.public_entities (cui, name) values ($1, $2)`, [PAYER, PAYER_NAME]);
+
+    for (const [index, [cui, legalName, legalForm]] of [
+      [PERSON, STORED.registration, 'PFA'],
+      [CONTROL, CONTROL_NAME, 'SRL'],
+    ].entries()) {
+      await q(
+        `insert into companies_v2.registrations
+           (cui, organization_id, legal_name, normalized_legal_name, legal_form,
+            registration_date_source, source_snapshot_id, source_row_number, source_url,
+            raw_row_sha256)
+         values ($1, $2, $3, $3, $4, 'missing', 'test', $5, 'https://example.invalid/test', $6)`,
+        [cui, `test:${String(cui)}`, legalName, legalForm, index + 1, sha('a')]
+      );
+    }
+
+    const flow = (
+      ref: string,
+      payer: string,
+      payerName: string,
+      payee: string,
+      payeeName: string,
+      ron: string,
+      type: string
+    ) =>
+      q(
+        `insert into flows.money_flows
+           (flow_type, source_id, source_ref, payer_cui, payer_name, payee_cui, payee_name,
+            amount_ron, currency, flow_date, flow_year)
+         values ($7, 'test', $1, $2, $3, $4, $5, $6::numeric, 'RON',
+                 '2024-05-05'::date, 2024)`,
+        [ref, payer, payerName, payee, payeeName, ron, type]
+      );
+    await flow('s1', PAYER, PAYER_NAME, PERSON, STORED.asPayee, '500.00', 'procurement_contract');
+    await flow('s2', PAYER, PAYER_NAME, CONTROL, CONTROL_NAME, '400.00', 'procurement_contract');
+    await flow('s3', PERSON, STORED.asPayer, CONTROL, CONTROL_NAME, '300.00', 'pnrr_subcontract');
+
+    const edition = async (
+      contentKey: string,
+      snapshot: string,
+      sourcePublishedAt: string
+    ): Promise<string> => {
+      const inserted = await q(
+        `insert into companies_v2.onrc_editions
+           (content_key, source_snapshot_id, source_published_at, manifest,
+            interpretation_version, privacy_policy_version, dimension_policy_version,
+            eligibility_policy_version, address_match_bundle_sha256, reference_bundle_sha256,
+            state, seal)
+         values ($1, $2, $3::date, $4::jsonb, 'onrc-interpretation-v1', 'onrc-privacy-v1',
+                 'onrc-dimension-v1', 'public-legal-person-v1', $5, $6, 'verified',
+                 '{"fixture":true}')
+         returning edition_id::text as id`,
+        [contentKey, snapshot, sourcePublishedAt, MANIFEST, sha('d'), sha('e')]
+      );
+      return String(inserted[0]?.['id']);
+    };
+    const profile = (
+      editionId: string,
+      cui: string,
+      name: string | null,
+      legalForm: string,
+      eligibility: string,
+      reason: string | null
+    ) =>
+      q(
+        `insert into companies_v2.onrc_edition_profiles
+           (edition_id, cui, identity_observations, identifier_count, unresolved_identifier_count,
+            unidentified_observations, name, name_basis, legal_form, legal_form_basis,
+            recorded_date, recorded_date_basis, county_code, county_basis, uat_siruta_code,
+            uat_basis, status_code, status_basis, caen_coverage, status_coverage,
+            legal_person_eligibility, eligibility_reason, eligibility_policy_version,
+            privacy_class)
+         values ($1::bigint, $2, 1, 1, 0, 0, $3, $4, $5, 'single_observation',
+                 null, 'missing', null, 'missing', null, 'missing', null, 'missing', 'complete',
+                 'complete', $6, $7, 'public-legal-person-v1', 'public')`,
+        [
+          editionId,
+          cui,
+          name,
+          name === null ? 'missing' : 'single_observation',
+          legalForm,
+          eligibility,
+          reason,
+        ]
+      );
+    const observation = (
+      editionId: string,
+      row: number,
+      cui: string,
+      name: string,
+      legalForm: string,
+      key: string
+    ) =>
+      q(
+        `insert into companies_v2.onrc_identity_observations
+           (edition_id, source_row_number, source_row_sha256, cui_token, cui_token_class, cui,
+            cui_checksum, identifier_token, identifier_key, name_token, euid_token,
+            legal_form_token, recorded_date_token, recorded_date_state, recorded_date,
+            privacy_class, address_privacy_class)
+         values ($1::bigint, $2, $3, $4, 'public_shape_2_10', $4, 'invalid', $5, $5, $6, null, $7,
+                 null, 'blank', null, 'public', 'personal_moderate')`,
+        [editionId, row, sha('f'), cui, key, name, legalForm]
+      );
+    const identifier = (editionId: string, row: number, cui: string, key: string) =>
+      q(
+        `insert into companies_v2.onrc_identifier_profiles
+           (edition_id, identifier_key, identity_resolution, cui, identity_row_count,
+            identity_row_numbers, status_codes, public_status_codes, status_summary_code,
+            status_summary_basis, status_observations, unparsed_status_observations,
+            restricted_status_observations, county_codes, county_basis, caen_observations,
+            unparsed_caen_observations, unknown_revision_caen_observations,
+            restricted_caen_observations, privacy_class)
+         values ($1::bigint, $2, 'resolved_cui', $3, 1, array[$4::int], '{}', '{}', null,
+                 'none_observed', 0, 0, 0, '{}', 'missing', 0, 0, 0, 0, 'public')`,
+        [editionId, key, cui, row]
+      );
+
+    // An earlier edition, in which the sole trader was observed under another spelling.
+    const earlier = await edition(sha('9'), 'test-snapshot-earlier', '2025-06-01');
+    await profile(earlier, PERSON, STORED.earlier, 'PFA', 'excluded', 'natural_person_form');
+    await observation(earlier, 1, PERSON, STORED.earlier, 'PFA', PERSON_NUMBER);
+
+    // The edition that is served.
+    const current = await edition(sha('b'), 'test-snapshot', '2026-01-01');
+    await profile(current, PERSON, STORED.registry, 'PFA', 'excluded', 'natural_person_form');
+    await profile(current, PERSON_UNNAMED, null, 'II', 'excluded', 'natural_person_form');
+    await profile(current, CONTROL, CONTROL_NAME, 'SRL', 'eligible', null);
+    await observation(current, 1, PERSON, STORED.observed, 'PFA', PERSON_NUMBER);
+    await observation(current, 2, CONTROL, CONTROL_NAME, 'SRL', 'J40/2/2020');
+    await identifier(current, 1, PERSON, PERSON_NUMBER);
+    await identifier(current, 3, PERSON_UNNAMED, PERSON_UNNAMED_NUMBER);
+
+    for (const [index, [cui, name]] of [
+      [PERSON, STORED.fiscal],
+      [CONTROL, CONTROL_NAME],
+    ].entries()) {
+      await q(
+        `insert into companies_v2.fiscal_status
+           (cui, registered_name, normalized_registered_name, is_vat_payer, is_inactive,
+            source_snapshot_id, source_row_number, source_url, privacy_class)
+         values ($1, $2, $2, false, false, 'test', $3, 'https://example.invalid/test', 'public')`,
+        [cui, name, index + 1]
+      );
+    }
+
+    // Publish both, as the platform's own entry does: an event each, then the pointer.
+    await q(`update companies_analytics.privacy_state set epoch = epoch + 1 where singleton`);
+    const publish = async (
+      editionId: string,
+      previous: string | null,
+      epoch: number
+    ): Promise<unknown> => {
+      const event = await q(
+        `insert into companies_v2.onrc_publications
+           (event_kind, edition_id, previous_active_edition_id, new_active_edition_id,
+            publication_epoch, privacy_epoch, load_run_id, actor, reason, receipt, transaction_id)
+         values ('publish', $1::bigint, $2::bigint, $1::bigint, $3,
+                 (select epoch from companies_analytics.privacy_state where singleton), $4,
+                 'fixture', 'name mask sweep', '{}'::jsonb, pg_current_xact_id())
+         returning event_id::text as id`,
+        [editionId, previous, epoch, 990000 + epoch]
+      );
+      return event[0]?.['id'];
+    };
+    await publish(earlier, null, 1);
+    const lastEvent = await publish(current, earlier, 2);
+    await q(
+      `update companies_v2.onrc_publication
+          set active_edition_id = $1::bigint, previous_edition_id = $2::bigint, epoch = 2,
+              last_event_id = $3::bigint
+        where singleton`,
+      [current, earlier, lastEvent]
+    );
+    await q('commit');
+  } catch (error) {
+    await q('rollback').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+};
+
+// ── the surfaces ──────────────────────────────────────────────────────────────
+
+interface Answer {
+  /** The call succeeded: a 200, no GraphQL error, no tool error. */
+  readonly succeeded: boolean;
+  /** The whole body, as sent. */
+  readonly body: string;
+}
+
+let app: FastifyInstance | undefined;
+
+const application = (): FastifyInstance => {
+  if (app === undefined) throw new Error('application not built');
+  return app;
+};
+
+const graphql = async (query: string): Promise<Answer> => {
+  const response = await application().inject({
+    method: 'POST',
+    url: '/api/v1/graphql',
+    headers: { 'content-type': 'application/json' },
+    payload: JSON.stringify({ query }),
+  });
+  const succeeded = response.statusCode === 200 && !/"errors"\s*:/u.test(response.body);
+  return { succeeded, body: response.body };
+};
+
+let toolCalls = 0;
+
+/**
+ * One MCP tool call. The endpoint allows an address a fixed number of calls a
+ * minute; that limit is not what the sweep reads, so each call comes from an
+ * address of its own.
+ */
+const tool = async (name: string, args: Record<string, unknown>): Promise<Answer> => {
+  toolCalls += 1;
+  const response = await application().inject({
+    method: 'POST',
+    url: '/api/v1/mcp',
+    remoteAddress: `10.${String((toolCalls >> 16) & 255)}.${String((toolCalls >> 8) & 255)}.${String(toolCalls & 255)}`,
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    payload: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    }),
+  });
+  const succeeded =
+    response.statusCode === 200 &&
+    !/"isError"\s*:\s*true/u.test(response.body) &&
+    !/"error"\s*:\s*\{/u.test(response.body);
+  return { succeeded, body: response.body };
+};
+
+// ── every read by code, taken from the application itself ────────────────────
+
+interface TypeRef {
+  readonly kind: string;
+  readonly name: string | null;
+  readonly ofType: TypeRef | null;
+}
+interface SchemaField {
+  readonly name: string;
+  readonly args: readonly { readonly name: string; readonly type: TypeRef }[];
+  readonly type: TypeRef;
+}
+interface SchemaType {
+  readonly kind: string;
+  readonly name: string;
+  readonly fields: readonly SchemaField[] | null;
+  readonly possibleTypes: readonly { readonly name: string }[] | null;
+  readonly inputFields: readonly { readonly name: string; readonly type: TypeRef }[] | null;
+  readonly enumValues: readonly { readonly name: string }[] | null;
+}
+
+const INTROSPECTION = `
+  { schema: __schema { queryType { name } types { kind name possibleTypes { name }
+      inputFields { name type { ...Ref } } enumValues { name }
+      fields { name args { name type { ...Ref } } type { ...Ref } } } } }
+  fragment Ref on __Type { kind name ofType { kind name ofType { kind name ofType { kind name } } } }`;
+
+const namedType = (ref: TypeRef): string =>
+  ref.name ?? (ref.ofType === null ? '' : namedType(ref.ofType));
+
+/** Every field of a type that can be asked without an argument, down to `depth` levels. */
+const selectionOf = (
+  types: ReadonlyMap<string, SchemaType>,
+  typeName: string,
+  depth: number,
+  above: readonly string[] = []
+): string => {
+  const type = types.get(typeName);
+  if (type === undefined) return '';
+  if (type.kind === 'UNION' || type.kind === 'INTERFACE') {
+    const members = (type.possibleTypes ?? [])
+      .map((member) => [member.name, selectionOf(types, member.name, depth, above)] as const)
+      .filter(([, inner]) => inner !== '')
+      .map(([name, inner]) => `... on ${name} { ${inner} }`);
+    return ['__typename', ...members].join(' ');
+  }
+  const parts: string[] = [];
+  for (const field of type.fields ?? []) {
+    if (field.args.some((argument) => argument.type.kind === 'NON_NULL')) continue;
+    const target = types.get(namedType(field.type));
+    if (target === undefined || target.kind === 'SCALAR' || target.kind === 'ENUM') {
+      parts.push(field.name);
+    } else if (depth > 1 && !above.includes(target.name)) {
+      const inner = selectionOf(types, target.name, depth - 1, [...above, typeName]);
+      if (inner !== '') parts.push(`${field.name} { ${inner} }`);
+    }
+  }
+  return parts.join(' ');
+};
+
+let schemaTypes: ReadonlyMap<string, SchemaType> = new Map();
+let queryRoot = 'Query';
+
+/** Every field of a GraphQL type, as deep as the application's depth limit allows. */
+const everythingOf = (typeName: string): string => selectionOf(schemaTypes, typeName, 7);
+
+/** The root fields whose one required argument is a company code. */
+const fieldsReadByCode = (types: ReadonlyMap<string, SchemaType>, root: string): SchemaField[] =>
+  (types.get(root)?.fields ?? []).filter((field) => {
+    const required = field.args.filter((argument) => argument.type.kind === 'NON_NULL');
+    return required.length === 1 && namedType(required[0]?.type ?? field.type) === 'CUI';
+  });
+
+// ── every list, search and resolve, taken from the application itself ────────
+
+/** The word both sole traders' names share, and how it is served. */
+const FAMILY_WORD = 'qvalerian';
+const FAMILY_WORD_SERVED = 'qv******n';
+/** The arguments and inputs through which a caller types a name. */
+const NAME_INPUTS: readonly string[] = ['q', 'query', 'search', 'name', 'text', 'term'];
+/** At most this many calls for one field or tool (its dimensions times its name inputs). */
+const CALLS_PER_READ = 24;
+
+/** Every way of choosing one value per key. */
+const combinations = (
+  choices: readonly (readonly [string, readonly string[]])[]
+): Record<string, string>[] =>
+  choices.reduce<Record<string, string>[]>(
+    (rows, [key, values]) =>
+      rows.flatMap((row) => values.map((value) => ({ ...row, [key]: value }))),
+    [{}]
+  );
+
+/**
+ * The calls that read a root field as a list, a search or a resolve: one per
+ * value of each required dimension, with the sole trader's code where a code is
+ * required and the shared word where a name is, then once more per optional
+ * name input. Null: the field needs an argument this sweep cannot give.
+ */
+const listCallsOf = (
+  types: ReadonlyMap<string, SchemaType>,
+  field: SchemaField,
+  depth: number
+): { readonly query: string; readonly typed: readonly string[] }[] | null => {
+  const required: (readonly [string, readonly string[]])[] = [];
+  const optional: string[] = [];
+  for (const argument of field.args) {
+    const named = namedType(argument.type);
+    const type = types.get(named);
+    const nameInput = NAME_INPUTS.includes(argument.name) && named === 'String';
+    if (argument.type.kind !== 'NON_NULL') {
+      if (nameInput) optional.push(`${argument.name}: "${FAMILY_WORD}"`);
+      for (const input of type?.inputFields ?? []) {
+        const others = (type?.inputFields ?? []).filter(
+          (other) => other.name !== input.name && other.type.kind === 'NON_NULL'
+        );
+        if (
+          NAME_INPUTS.includes(input.name) &&
+          namedType(input.type) === 'String' &&
+          others.length === 0
+        ) {
+          optional.push(`${argument.name}: { ${input.name}: "${FAMILY_WORD}" }`);
+        }
+      }
+    } else if (type?.kind === 'ENUM') {
+      required.push([argument.name, (type.enumValues ?? []).map((value) => value.name)]);
+    } else if (named === 'CUI') {
+      required.push([argument.name, [`"${PERSON}"`]]);
+    } else if (nameInput) {
+      required.push([argument.name, [`"${FAMILY_WORD}"`]]);
+    } else {
+      return null;
+    }
+  }
+  const inner = selectionOf(types, namedType(field.type), depth);
+  const selection = inner === '' ? '' : ` { ${inner} }`;
+  const calls: { query: string; typed: readonly string[] }[] = [];
+  for (const row of combinations(required)) {
+    const base = Object.entries(row).map(([name, value]) => `${name}: ${value}`);
+    for (const extra of [null, ...optional]) {
+      const args = extra === null ? base : [...base, extra];
+      const text = args.length === 0 ? '' : `(${args.join(', ')})`;
+      calls.push({
+        query: `{ ${field.name}${text}${selection} }`,
+        typed: text.includes(FAMILY_WORD) ? [FAMILY_WORD] : [],
+      });
+    }
+  }
+  return calls.slice(0, CALLS_PER_READ);
+};
+
+interface ToolInput {
+  readonly required?: readonly string[];
+  readonly properties?: Readonly<
+    Record<string, { readonly type?: unknown; readonly enum?: readonly unknown[] }>
+  >;
+}
+
+/** The same for an MCP tool, from its input schema. */
+const toolCallsOf = (
+  input: ToolInput
+): { readonly args: Record<string, string>; readonly typed: readonly string[] }[] | null => {
+  const required: (readonly [string, readonly string[]])[] = [];
+  const optional: string[] = [];
+  for (const [name, property] of Object.entries(input.properties ?? {})) {
+    const nameInput = NAME_INPUTS.includes(name) && property.type === 'string';
+    const values = (property.enum ?? []).filter(
+      (value): value is string => typeof value === 'string'
+    );
+    if (!(input.required ?? []).includes(name)) {
+      if (nameInput) optional.push(name);
+    } else if (values.length > 0) {
+      required.push([name, values]);
+    } else if (name === 'cui') {
+      required.push([name, [PERSON]]);
+    } else if (nameInput) {
+      required.push([name, [FAMILY_WORD]]);
+    } else {
+      return null;
+    }
+  }
+  const calls: { args: Record<string, string>; typed: readonly string[] }[] = [];
+  for (const row of combinations(required)) {
+    for (const extra of [null, ...optional]) {
+      const args = extra === null ? row : { ...row, [extra]: FAMILY_WORD };
+      calls.push({
+        args,
+        typed: Object.values(args).includes(FAMILY_WORD) ? [FAMILY_WORD] : [],
+      });
+    }
+  }
+  return calls.slice(0, CALLS_PER_READ);
+};
+
+/** Every GET route of the application, from its own route tree. */
+const getRoutes = (): string[] => {
+  const above: string[] = [];
+  const routes: string[] = [];
+  for (const line of application().printRoutes({ commonPrefix: false }).split('\n')) {
+    const match = /^((?:[│ ] {3})*)[├└]── (\S+)(?: \(([^)]*)\))?/u.exec(line);
+    if (match === null) continue;
+    above.length = (match[1] ?? '').length / 4;
+    above.push(match[2] ?? '');
+    if ((match[3] ?? '').split(', ').includes('GET')) routes.push(above.join(''));
+  }
+  return routes;
+};
+
+interface SweepCase {
+  /** `<transport> <name>: <what is read>`. */
+  readonly id: string;
+  readonly call: () => Promise<Answer>;
+  /** Texts the answer must show: masked spellings, and names served in full. */
+  readonly shows: readonly string[];
+  /** Invented words the request itself carries (a query); the answer may repeat only these. */
+  readonly typed?: readonly string[];
+}
+
+const CASES: readonly SweepCase[] = [
+  {
+    id: 'graphql entity: the organization of a sole trader',
+    call: () =>
+      graphql(
+        `{ entity(cui: "${PERSON}") { cui organization { cui name normalizedName attrs } } }`
+      ),
+    shows: [SERVED.organization, SERVED.folded, SERVED.sourceName],
+  },
+  {
+    id: 'graphql entity: the organization of a limited company, in full',
+    call: () =>
+      graphql(`{ entity(cui: "${CONTROL}") { cui organization { cui name normalizedName } } }`),
+    shows: [CONTROL_NAME, 'alfa control test srl'],
+  },
+  {
+    id: 'graphql organizationLabels: a batch with both',
+    call: () =>
+      graphql(
+        `{ organizationLabels(cuis: ["${PERSON}", "${CONTROL}", "${PAYER}"]) { cui canonicalName displayName status } }`
+      ),
+    shows: [SERVED.organization, CONTROL_NAME, PAYER_NAME],
+  },
+  {
+    id: 'graphql referenceOrganization: the organization of a sole trader',
+    call: () =>
+      graphql(`{ referenceOrganization(cui: "${PERSON}") { cui name normalizedName attrs } }`),
+    shows: [SERVED.organization, SERVED.folded, SERVED.sourceName],
+  },
+  {
+    id: 'graphql referenceResolve: an organization by one word of the stored name',
+    call: () =>
+      graphql(`
+        {
+          referenceResolve(dim: organization, q: "xfolded") {
+            kind
+            value
+            label
+            score
+            hint
+          }
+        }
+      `),
+    shows: [SERVED.organization],
+    typed: ['xfolded'],
+  },
+  {
+    id: 'mcp resolve_reference_filter: an organization by one word of the stored name',
+    call: () => tool('resolve_reference_filter', { dim: 'organization', q: 'xfolded' }),
+    shows: [SERVED.organization],
+    typed: ['xfolded'],
+  },
+  {
+    id: 'mcp resolve_entity: by code',
+    call: () => tool('resolve_entity', { query: PERSON }),
+    shows: [SERVED.organization],
+  },
+  {
+    id: 'mcp resolve_entity: by one word of the stored name',
+    call: () => tool('resolve_entity', { query: 'xfolded' }),
+    shows: [SERVED.organization],
+    typed: ['xfolded'],
+  },
+  {
+    id: 'mcp resolve_entity: a limited company by name, in full',
+    call: () => tool('resolve_entity', { query: CONTROL_NAME }),
+    shows: [CONTROL_NAME],
+  },
+  {
+    id: 'mcp get_entity_snapshot: a sole trader',
+    call: () => tool('get_entity_snapshot', { cui: PERSON }),
+    shows: [SERVED.organization, SERVED.registry],
+  },
+
+  // ── companies: the registry name, the observed names, the fiscal name ──────
+  {
+    id: 'graphql company: everything of a sole trader',
+    call: () => graphql(`{ company(cui: "${PERSON}") { ${everythingOf('Company')} } }`),
+    // The earlier spelling is the other side of the comparison with the edition before.
+    shows: [SERVED.registry, SERVED.observed, SERVED.fiscal, SERVED.earlier],
+  },
+  {
+    id: 'graphql company: a sole trader the edition does not name',
+    call: () => graphql(`{ company(cui: "${PERSON_UNNAMED}") { ${everythingOf('Company')} } }`),
+    shows: [SERVED.directory],
+  },
+  {
+    id: 'graphql company: everything of a limited company a sole trader paid',
+    call: () => graphql(`{ company(cui: "${CONTROL}") { ${everythingOf('Company')} } }`),
+    // A payer is named by its organization row, not by the spelling on the flow.
+    shows: [CONTROL_NAME, PAYER_NAME, SERVED.organization],
+  },
+  {
+    id: 'graphql companies: the directory, both forms on one page',
+    call: () => graphql(`{ companies(first: 10) { ${everythingOf('CompanyConnection')} } }`),
+    shows: [SERVED.registry, CONTROL_NAME],
+  },
+  {
+    id: 'graphql companies: found by one word of the stored name',
+    call: () =>
+      graphql(`{ companies(q: "xfolded", first: 10) { ${everythingOf('CompanyConnection')} } }`),
+    shows: [SERVED.registry],
+    typed: ['xfolded'],
+  },
+  {
+    id: 'graphql companyResolve: by one word of the stored name',
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: NAME, q: "xfolded") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [SERVED.registry],
+    typed: ['xfolded'],
+  },
+  {
+    id: 'graphql companyResolveResult: by one word of the stored name',
+    call: () =>
+      graphql(
+        `{ companyResolveResult(dim: NAME, q: "xfolded") { ${everythingOf('CompanyResolveResult')} } }`
+      ),
+    shows: [SERVED.registry],
+    typed: ['xfolded'],
+  },
+  {
+    id: 'graphql companyResolve: a sole trader the edition does not name, by one word',
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: NAME, q: "xdirect") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [SERVED.directory],
+    typed: ['xdirect'],
+  },
+  {
+    id: 'graphql companyResolve: by the registration number',
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: REGNUM, q: "${PERSON_NUMBER}") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [SERVED.registry],
+  },
+  {
+    id: 'graphql companyResolve: by the registration number, named by the directory',
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: REGNUM, q: "${PERSON_UNNAMED_NUMBER}") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [SERVED.directory],
+  },
+  {
+    id: 'graphql companyResolve: a limited company by name, in full',
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: NAME, q: "alfa control") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [CONTROL_NAME],
+  },
+  {
+    id: 'mcp get_company_snapshot: a sole trader',
+    call: () => tool('get_company_snapshot', { cui: PERSON }),
+    shows: [SERVED.registry],
+  },
+  {
+    id: 'mcp list_companies: the directory, both forms on one page',
+    call: () => tool('list_companies', {}),
+    shows: [SERVED.registry, CONTROL_NAME],
+  },
+  {
+    id: 'mcp list_companies: found by one word of the stored name',
+    call: () => tool('list_companies', { q: 'xfolded' }),
+    shows: [SERVED.registry],
+    typed: ['xfolded'],
+  },
+  {
+    id: 'mcp resolve_company_filter: by one word of the stored name',
+    call: () => tool('resolve_company_filter', { dim: 'name', q: 'xfolded' }),
+    shows: [SERVED.registry],
+    typed: ['xfolded'],
+  },
+  {
+    id: 'mcp resolve_company_filter: by the registration number',
+    call: () => tool('resolve_company_filter', { dim: 'regnum', q: PERSON_NUMBER }),
+    shows: [SERVED.registry],
+  },
+];
+
+/**
+ * The by-code reads that answer for the sole trader's code in this fixture, in
+ * the application's own order. Pinned so that the generated sweep cannot pass
+ * by every read answering nothing.
+ */
+const GRAPHQL_FIELDS_ANSWERING_BY_CODE: readonly string[] = [
+  'entity',
+  'referenceOrganization',
+  'primariiEntitySnapshots',
+  'primariiEntitySalaryClaims',
+  'company',
+  'companyMainActivityHistory',
+];
+/**
+ * The lists, searches and resolves that name a sole trader of this fixture
+ * (masked), in the application's own order. Pinned for the same reason.
+ */
+const GRAPHQL_LISTS_NAMING_A_SOLE_TRADER: readonly string[] = [
+  'entity',
+  'referenceOrganization',
+  'referenceResolve',
+  'primariiResolve',
+  'company',
+  'companies',
+  'companyResolve',
+  'companyResolveResult',
+];
+const MCP_LISTS_NAMING_A_SOLE_TRADER: readonly string[] = [
+  'resolve_entity',
+  'get_entity_snapshot',
+  'resolve_reference_filter',
+  'resolve_primarii_filters',
+  'resolve_company_filter',
+  'get_company_snapshot',
+  'list_companies',
+];
+/** None: the REST routes serve PNRR, procurement, courts, laws and elections, empty or unpublished here. */
+const REST_LISTS_NAMING_A_SOLE_TRADER: readonly string[] = [];
+
+/**
+ * What still answers for the sole trader's code while no registry edition is
+ * published: reads that serve no name. Everything that would name a company is
+ * refused in that state, since the edition is what says whose name is a person's.
+ */
+const GRAPHQL_FIELDS_ANSWERING_WITHOUT_AN_EDITION: readonly string[] = [
+  'primariiEntitySnapshots',
+  'primariiEntitySalaryClaims',
+  'companyMainActivityHistory',
+];
+const MCP_TOOLS_ANSWERING_WITHOUT_AN_EDITION: readonly string[] = [
+  'get_pnrr_entity',
+  'get_reference_public_entity',
+  'get_primarii_entity_transparency',
+  'get_company_financials',
+  'get_company_main_activity_history',
+  'get_company_litigation',
+  'list_company_litigation_cases',
+];
+
+const MCP_TOOLS_ANSWERING_BY_CODE: readonly string[] = [
+  'get_entity_snapshot',
+  'get_pnrr_entity',
+  'get_reference_public_entity',
+  'get_primarii_entity_transparency',
+  'get_company_snapshot',
+  'get_company_financials',
+  'get_company_main_activity_history',
+  'get_company_litigation',
+  'list_company_litigation_cases',
+];
+
+// ── the generated sweeps ──────────────────────────────────────────────────────
+
+/** One generated call: what it asked, whether it answered, and how its answer starts. */
+interface Outcome {
+  readonly call: string;
+  readonly succeeded: boolean;
+  /** It carries the refusal of a read that needs the published edition. */
+  readonly refusedForTheEdition: boolean;
+  readonly start: string;
+}
+
+/** The refusals this standard gives while no published edition can be read. */
+const EDITION_REFUSAL =
+  /ONRC registry edition is \w+: .{1,80}? cannot be evaluated|the registry forms of the served names could not be read/u;
+
+const outcomeOf = (call: string, succeeded: boolean, body: string): Outcome => ({
+  call,
+  succeeded,
+  refusedForTheEdition: EDITION_REFUSAL.test(body),
+  start: body.slice(0, 300),
+});
+
+const graphqlAnswered = (response: { statusCode: number; body: string }): boolean =>
+  response.statusCode === 200 && !/"errors"\s*:/u.test(response.body);
+
+/** The generated calls that answered under the published edition. */
+const answeredWhilePublished = new Set<string>();
+
+const rememberAnswered = (sweep: { outcomes: readonly Outcome[] }): void => {
+  for (const outcome of sweep.outcomes) {
+    if (outcome.succeeded) answeredWhilePublished.add(outcome.call);
+  }
+};
+
+/** Notes `name` once when the answer names the sole trader, in the masked form. */
+const noteNaming = (naming: string[], name: string, body: string): void => {
+  if (fold(body).includes(FAMILY_WORD_SERVED) && !naming.includes(name)) naming.push(name);
+};
+
+const postGraphql = (query: string) =>
+  application().inject({
+    method: 'POST',
+    url: '/api/v1/graphql',
+    headers: { 'content-type': 'application/json' },
+    payload: JSON.stringify({ query }),
+  });
+
+const listedTools = async (): Promise<{ name: string; inputSchema: ToolInput }[]> => {
+  const listed = await application().inject({
+    method: 'POST',
+    url: '/api/v1/mcp',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    payload: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  });
+  return listed.json<{ result: { tools: { name: string; inputSchema: ToolInput }[] } }>().result
+    .tools;
+};
+
+/** Every GraphQL field read by one code, for each code of the fixture. */
+const sweepGraphqlByCode = async () => {
+  const problems: string[] = [];
+  const notAnswered: string[] = [];
+  const answered: string[] = [];
+  const naming: string[] = [];
+  const outcomes: Outcome[] = [];
+  // Each code of the fixture: a sole trader is also named in what its counterparties serve.
+  for (const cui of FIXTURE_CODES) {
+    for (const field of fieldsReadByCode(schemaTypes, queryRoot)) {
+      const argument = field.args.find((candidate) => candidate.type.kind === 'NON_NULL');
+      const inner = selectionOf(schemaTypes, namedType(field.type), 7);
+      const response = await postGraphql(
+        `{ ${field.name}(${argument?.name ?? 'cui'}: "${cui}")${inner === '' ? '' : ` { ${inner} }`} }`
+      );
+      const read = `${field.name} ${cui}`;
+      outcomes.push(outcomeOf(`graphql ${read}`, graphqlAnswered(response), response.body));
+      problems.push(...inventedWordsIn(response.body).map((found) => `${read}: ${found}`));
+      noteNaming(naming, field.name, response.body);
+      if (response.statusCode !== 200) {
+        notAnswered.push(
+          `${read}: status ${String(response.statusCode)} ${response.body.slice(0, 300)}`
+        );
+        continue;
+      }
+      const value = response.json<{ data?: Record<string, unknown> | null }>().data?.[field.name];
+      if (
+        cui === PERSON &&
+        value !== null &&
+        value !== undefined &&
+        !(Array.isArray(value) && value.length === 0)
+      ) {
+        answered.push(field.name);
+      }
+    }
+  }
+  return { problems, notAnswered, answered, naming, outcomes };
+};
+
+/** Every MCP tool whose only required input is a code, for each code of the fixture. */
+const sweepMcpByCode = async () => {
+  const tools = (await listedTools()).filter(
+    (candidate) =>
+      'cui' in (candidate.inputSchema.properties ?? {}) &&
+      (candidate.inputSchema.required ?? []).every((name) => name === 'cui')
+  );
+  const problems: string[] = [];
+  const answered: string[] = [];
+  const naming: string[] = [];
+  const outcomes: Outcome[] = [];
+  for (const cui of FIXTURE_CODES) {
+    for (const candidate of tools) {
+      const answer = await tool(candidate.name, { cui });
+      outcomes.push(outcomeOf(`mcp ${candidate.name} ${cui}`, answer.succeeded, answer.body));
+      if (cui === PERSON && answer.succeeded) answered.push(candidate.name);
+      noteNaming(naming, candidate.name, answer.body);
+      problems.push(
+        ...inventedWordsIn(answer.body).map((found) => `${candidate.name} ${cui}: ${found}`)
+      );
+    }
+  }
+  return { problems, answered, naming, outcomes };
+};
+
+/** Every REST route with a code in its path, for the sole trader's code. */
+const sweepRestByCode = async () => {
+  const routes = getRoutes()
+    .filter((route) => route.includes(':cui'))
+    .map((route) => route.replace(':cui', PERSON));
+  const problems: string[] = [];
+  const naming: string[] = [];
+  const statuses: (readonly [string, number])[] = [];
+  const outcomes: Outcome[] = [];
+  for (const url of routes) {
+    const response = await application().inject({ method: 'GET', url });
+    statuses.push([url, response.statusCode]);
+    outcomes.push(outcomeOf(`rest ${url}`, response.statusCode === 200, response.body));
+    noteNaming(naming, url, response.body);
+    problems.push(...inventedWordsIn(response.body).map((found) => `${url}: ${found}`));
+  }
+  return { problems, statuses, naming, outcomes };
+};
+
+/** Every GraphQL list, search and resolve, in each combination the generator builds. */
+const sweepGraphqlLists = async () => {
+  const problems: string[] = [];
+  const naming: string[] = [];
+  const tooLarge: string[] = [];
+  const outcomes: Outcome[] = [];
+  let called = 0;
+  for (const field of schemaTypes.get(queryRoot)?.fields ?? []) {
+    // As deep as the application allows; shallower when it refuses the size of the query.
+    for (const depth of [7, 4, 2]) {
+      let refused = false;
+      for (const call of listCallsOf(schemaTypes, field, depth) ?? []) {
+        const response = await postGraphql(call.query);
+        called += 1;
+        outcomes.push(outcomeOf(`graphql ${call.query}`, graphqlAnswered(response), response.body));
+        refused ||= response.body.includes('exceeds maximum');
+        problems.push(
+          ...inventedWordsIn(response.body, call.typed).map(
+            (found) => `${call.query.slice(0, 80)}: ${found}`
+          )
+        );
+        noteNaming(naming, field.name, response.body);
+      }
+      if (!refused) break;
+      if (depth === 2) tooLarge.push(field.name);
+    }
+  }
+  return { problems, naming, tooLarge, called, outcomes };
+};
+
+/** Every MCP list, search and resolve, in each combination the generator builds. */
+const sweepMcpLists = async () => {
+  const problems: string[] = [];
+  const naming: string[] = [];
+  const outcomes: Outcome[] = [];
+  let called = 0;
+  for (const candidate of await listedTools()) {
+    for (const call of toolCallsOf(candidate.inputSchema) ?? []) {
+      const answer = await tool(candidate.name, call.args);
+      called += 1;
+      outcomes.push(
+        outcomeOf(
+          `mcp ${candidate.name} ${JSON.stringify(call.args)}`,
+          answer.succeeded,
+          answer.body
+        )
+      );
+      problems.push(
+        ...inventedWordsIn(answer.body, call.typed).map(
+          (found) => `${candidate.name} ${JSON.stringify(call.args)}: ${found}`
+        )
+      );
+      noteNaming(naming, candidate.name, answer.body);
+    }
+  }
+  return { problems, naming, called, outcomes };
+};
+
+/** Every REST list and search: as it is, and with the family word in each name input. */
+const sweepRestLists = async () => {
+  const routes = getRoutes().filter(
+    (route) => route.startsWith('/api/v1/') && !route.includes(':') && !/graphql|mcp/u.test(route)
+  );
+  const problems: string[] = [];
+  const naming: string[] = [];
+  const outcomes: Outcome[] = [];
+  for (const route of routes) {
+    for (const query of ['', ...NAME_INPUTS.map((name) => `?${name}=${FAMILY_WORD}`)]) {
+      const response = await application().inject({ method: 'GET', url: `${route}${query}` });
+      outcomes.push(outcomeOf(`rest ${route}${query}`, response.statusCode === 200, response.body));
+      problems.push(
+        ...inventedWordsIn(response.body, query === '' ? [] : [FAMILY_WORD]).map(
+          (found) => `${route}${query}: ${found}`
+        )
+      );
+      noteNaming(naming, route, response.body);
+    }
+  }
+  return { problems, naming, routes: routes.length, outcomes };
+};
+
+d('the name of a natural-person form, on every surface (real DDL)', () => {
+  let pool: pg.Pool | undefined;
+
+  beforeAll(async () => {
+    if (!isPlainLocalUrl(DATABASE_URL)) {
+      throw new Error(
+        'NAME_MASK_TEST_DATABASE_URL must be a plain localhost URL with a port and a database'
+      );
+    }
+    pool = new pg.Pool({ connectionString: DATABASE_URL, max: 2 });
+    await seed(pool);
+    const built = await buildRedesignApp({
+      logLevel: 'silent',
+      procurementWarmCache: false,
+      kernelConfig: {
+        prodDatabaseUrl: DATABASE_URL,
+        poolMax: 4,
+        meiliHost: '',
+        meiliApiKey: '',
+        opensearchUrl: '',
+      },
+    });
+    app = built.app;
+    await app.ready();
+    const introspected = await app.inject({
+      method: 'POST',
+      url: '/api/v1/graphql',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({ query: INTROSPECTION }),
+    });
+    const schema = introspected.json<{
+      data: { schema: { queryType: { name: string }; types: SchemaType[] } };
+    }>().data.schema;
+    schemaTypes = new Map(schema.types.map((type) => [type.name, type]));
+    queryRoot = schema.queryType.name;
+  }, 180_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await pool?.end();
+  });
+
+  it('holds a fixture the registry reads as two sole traders and one limited company', async () => {
+    const rows = await pool?.query<{ cui: string; legal_form: string; reason: string | null }>(
+      `select p.cui, p.legal_form, p.eligibility_reason as reason
+         from companies_v2.onrc_published_profiles p
+         join companies_v2.onrc_current_publication c on c.edition_id = p.edition_id
+        where c.publication_state = 'published'
+        order by p.cui`
+    );
+    expect(rows?.rows).toEqual([
+      { cui: PERSON, legal_form: 'PFA', reason: 'natural_person_form' },
+      { cui: CONTROL, legal_form: 'SRL', reason: null },
+      { cui: PERSON_UNNAMED, legal_form: 'II', reason: 'natural_person_form' },
+    ]);
+  });
+
+  it('reads inside an opaque token: a stored spelling in a cursor is found', () => {
+    const cursor = Buffer.from(JSON.stringify({ k: [STORED.registry, PERSON] })).toString(
+      'base64url'
+    );
+    expect(inventedWordsIn(JSON.stringify({ endCursor: cursor }))).not.toEqual([]);
+    const masked = Buffer.from(JSON.stringify({ k: [SERVED.registry, PERSON] })).toString(
+      'base64url'
+    );
+    expect(inventedWordsIn(JSON.stringify({ endCursor: masked }))).toEqual([]);
+  });
+
+  it('reads inside a short token too', () => {
+    const short = Buffer.from('xsursa').toString('base64url');
+    expect(short).toHaveLength(8);
+    expect(inventedWordsIn(JSON.stringify({ endCursor: short }))).not.toEqual([]);
+  });
+
+  it('takes a typed word for the echo of the query in the text of an answer, never inside a token', () => {
+    expect(inventedWordsIn(JSON.stringify({ query: 'qvalerian' }), ['qvalerian'])).toEqual([]);
+    const cursor = Buffer.from(JSON.stringify({ k: ['qvalerian', PERSON] })).toString('base64url');
+    expect(inventedWordsIn(JSON.stringify({ endCursor: cursor }), ['qvalerian'])).not.toEqual([]);
+  });
+
+  it('serves no stored spelling from any GraphQL field that is read by a code', async () => {
+    const sweep = await sweepGraphqlByCode();
+    rememberAnswered(sweep);
+    expect(sweep.problems).toEqual([]);
+    expect(sweep.notAnswered).toEqual([]);
+    // Not vacuous: these are the fields that answer for the sole trader's code.
+    expect(sweep.answered).toEqual(GRAPHQL_FIELDS_ANSWERING_BY_CODE);
+  });
+
+  it('serves no stored spelling from any MCP tool that is read by a code', async () => {
+    const sweep = await sweepMcpByCode();
+    rememberAnswered(sweep);
+    expect(sweep.problems).toEqual([]);
+    expect(sweep.answered).toEqual(MCP_TOOLS_ANSWERING_BY_CODE);
+  });
+
+  it('serves no stored spelling from any REST route that is read by a code', async () => {
+    const sweep = await sweepRestByCode();
+    rememberAnswered(sweep);
+    expect(sweep.problems).toEqual([]);
+    // The PNRR tables are empty here: the module answers that it has no release to serve.
+    // Its names are pinned on the wrapped repository (`tests/unit/pnrr/served-names.test.ts`).
+    expect(sweep.statuses).toEqual([
+      [`/api/v1/pnrr/organizations/${PERSON}`, 503],
+      [`/api/v1/judicial/companies/${PERSON}/litigation`, 200],
+      [`/api/v1/judicial/companies/${PERSON}/cases`, 200],
+    ]);
+  });
+
+  it('budget entityAnalytics, whose filter the generated sweep cannot build, answers through the mask', async () => {
+    // No execution line in this fixture, so no row: the masked names of this read are pinned
+    // on the wire schema, for both of its reads (`tests/unit/budget/legacy-analytics/entity-names.test.ts`).
+    const answer = await graphql(`{
+      entityAnalytics(
+        filter: {
+          account_category: ch
+          report_period: { type: YEAR, selection: { dates: ["2024"] } }
+          entity_cuis: ["${PERSON}", "${PERSON_UNNAMED}"]
+        }
+      ) {
+        nodes { entity_cui entity_name }
+        pageInfo { totalCount }
+      }
+    }`);
+    expect(inventedWordsIn(answer.body)).toEqual([]);
+    expect(answer.body).toBe(
+      '{"data":{"entityAnalytics":{"nodes":[],"pageInfo":{"totalCount":0}}}}'
+    );
+  });
+
+  it('serves no stored spelling from any GraphQL list, search or resolve', async () => {
+    const sweep = await sweepGraphqlLists();
+    rememberAnswered(sweep);
+    expect(sweep.problems).toEqual([]);
+    expect(sweep.tooLarge).toEqual([]);
+    expect(sweep.called).toBeGreaterThan(300);
+    expect(sweep.naming).toEqual(GRAPHQL_LISTS_NAMING_A_SOLE_TRADER);
+  }, 600_000);
+
+  it('serves no stored spelling from any MCP list, search or resolve', async () => {
+    const sweep = await sweepMcpLists();
+    rememberAnswered(sweep);
+    expect(sweep.problems).toEqual([]);
+    expect(sweep.called).toBeGreaterThan(100);
+    expect(sweep.naming).toEqual(MCP_LISTS_NAMING_A_SOLE_TRADER);
+  }, 600_000);
+
+  it('serves no stored spelling from any REST list or search', async () => {
+    const sweep = await sweepRestLists();
+    rememberAnswered(sweep);
+    expect(sweep.problems).toEqual([]);
+    expect(sweep.routes).toBeGreaterThan(30);
+    expect(sweep.naming).toEqual(REST_LISTS_NAMING_A_SOLE_TRADER);
+  }, 600_000);
+
+  it.each(CASES.map((sweepCase) => [sweepCase.id, sweepCase] as const))(
+    '%s',
+    async (_id, sweepCase) => {
+      const answer = await sweepCase.call();
+      expect(answer.succeeded, answer.body.slice(0, 600)).toBe(true);
+      expect(inventedWordsIn(answer.body, sweepCase.typed)).toEqual([]);
+      for (const text of sweepCase.shows) expect(answer.body).toContain(text);
+    }
+  );
+
+  // Last in the file: these change the publication, and put it back when done.
+  describe.each([
+    [
+      'no edition is the active one',
+      `update companies_v2.onrc_publication set active_edition_id = null where singleton`,
+    ],
+    [
+      'the active edition is closed to the public',
+      `update companies_v2.onrc_editions
+          set public_access_enabled = false, access_withdrawal_reason = 'name mask sweep',
+              access_withdrawn_at = now()`,
+    ],
+  ])('while %s', (_state, change) => {
+    let pointer: Record<string, unknown> | undefined;
+
+    /** One statement as the seeding does it: no trigger of the platform's own entry runs. */
+    const alter = async (text: string, values: unknown[] = []): Promise<void> => {
+      const client = await pool?.connect();
+      if (client === undefined) throw new Error('no pool');
+      try {
+        await client.query('begin');
+        await client.query('set local session_replication_role = replica');
+        await client.query(text, values);
+        await client.query('commit');
+      } catch (error) {
+        await client.query('rollback').catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    };
+
+    beforeAll(async () => {
+      pointer = (
+        await pool?.query<Record<string, unknown>>(
+          `select active_edition_id::text as active from companies_v2.onrc_publication where singleton`
+        )
+      )?.rows[0];
+      await alter(change);
+      const state = await pool?.query<{ state: string }>(
+        `select publication_state as state from companies_v2.onrc_current_publication`
+      );
+      expect(state?.rows.map((row) => row.state)).not.toContain('published');
+    });
+
+    afterAll(async () => {
+      await alter(
+        `update companies_v2.onrc_publication set active_edition_id = $1::bigint where singleton`,
+        [pointer?.['active']]
+      );
+      await alter(
+        `update companies_v2.onrc_editions
+            set public_access_enabled = true, access_withdrawal_reason = null,
+                access_withdrawn_at = null`
+      );
+    });
+
+    it('no surface names a sole trader, as stored or masked', async () => {
+      const sweeps = [
+        await sweepGraphqlByCode(),
+        await sweepMcpByCode(),
+        await sweepRestByCode(),
+        await sweepGraphqlLists(),
+        await sweepMcpLists(),
+        await sweepRestLists(),
+      ];
+      expect(sweeps.flatMap((sweep) => sweep.problems)).toEqual([]);
+      // Without the edition nobody is known to be a sole trader, so no name is served at all.
+      expect(sweeps.flatMap((sweep) => sweep.naming)).toEqual([]);
+      // Not for another reason: a call that answered under the published edition
+      // still answers, or is refused for the edition. No other failure is read here.
+      const outcomes = sweeps.flatMap((sweep) => sweep.outcomes);
+      expect(answeredWhilePublished.size).toBeGreaterThan(100);
+      expect(
+        outcomes
+          .filter(
+            (outcome) =>
+              answeredWhilePublished.has(outcome.call) &&
+              !outcome.succeeded &&
+              !outcome.refusedForTheEdition
+          )
+          .map((outcome) => `${outcome.call.slice(0, 160)}: ${outcome.start}`)
+      ).toEqual([]);
+      // And the refusal is what stopped the rest: the pass is not one of calls that all answer.
+      expect(outcomes.filter((outcome) => outcome.refusedForTheEdition).length).toBeGreaterThan(0);
+    }, 900_000);
+
+    it('the reads that serve no name still answer for the same code', async () => {
+      const byCode = await sweepGraphqlByCode();
+      expect(byCode.answered).toEqual(GRAPHQL_FIELDS_ANSWERING_WITHOUT_AN_EDITION);
+      expect((await sweepMcpByCode()).answered).toEqual(MCP_TOOLS_ANSWERING_WITHOUT_AN_EDITION);
+      // The profile is refused as a whole; the financial statements of the same code are not.
+      const profile = await graphql(`{ company(cui: "${PERSON}") { cui name } }`);
+      expect(profile.succeeded).toBe(false);
+      expect(profile.body).toContain('company names cannot be evaluated');
+      const financials = await graphql(
+        `{ companyFinancials(cui: "${PERSON}") { years { year } } }`
+      );
+      expect(financials.succeeded, financials.body.slice(0, 300)).toBe(true);
+    });
+  });
+});

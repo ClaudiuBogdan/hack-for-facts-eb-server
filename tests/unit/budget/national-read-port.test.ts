@@ -27,6 +27,7 @@ import {
 import { makeCapturingDb } from '../../fixtures/capturing-db.js';
 import { makeSourceWorld } from '../../fixtures/national-budget/source-world.js';
 import { makeTimedDb, toSqlDmy } from '../../fixtures/national-budget/timed-driver.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { NationalReadTx } from '@/modules/budget/core/national/ports.js';
 
@@ -881,6 +882,7 @@ describe('ISO dates whatever the session DateStyle', () => {
     });
     const budget = makeBudgetModule({
       db: timed.db,
+      naturalPersonForms: noNaturalPersonForms,
       registry,
       legacyFactors: factors,
       nationalCache: null,

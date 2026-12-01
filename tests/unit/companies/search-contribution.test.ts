@@ -45,6 +45,7 @@ import {
 
 import { MOVED_SCOPE, PUBLISHED_SCOPE, UNPUBLISHED_SCOPE, recheckOf } from './registry-fixtures.js';
 import { stubFlows, stubRepo } from './repo-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type {
   MeiliClient,
@@ -81,6 +82,7 @@ describe('companySearchValues (contract §2, literal)', () => {
   it('an edition profile with a public 1048: in edition, qualified name, active', () => {
     expect(
       companySearchValues({
+        cui: '9920009',
         coreName: 'ACME SRL',
         profile: PROFILE,
         hasActiveObservation: true,
@@ -100,7 +102,12 @@ describe('companySearchValues (contract §2, literal)', () => {
   });
 
   it('no 1048: inactive only with complete status coverage, else unknown', () => {
-    const base = { coreName: 'ACME SRL', hasActiveObservation: false, identifiers: [] };
+    const base = {
+      cui: '9920009',
+      coreName: 'ACME SRL',
+      hasActiveObservation: false,
+      identifiers: [],
+    };
     expect(companySearchValues({ ...base, profile: PROFILE }).active).toBe(false);
     for (const statusCoverage of ['complete_empty', 'partial', 'unresolved'] as const) {
       expect(companySearchValues({ ...base, profile: { ...PROFILE, statusCoverage } }).active).toBe(
@@ -112,6 +119,7 @@ describe('companySearchValues (contract §2, literal)', () => {
   it('a core-only company is not_in_edition with the attributed core name and nothing else', () => {
     expect(
       companySearchValues({
+        cui: '9920009',
         coreName: 'CORE ONLY SRL',
         profile: null,
         hasActiveObservation: false,
@@ -131,6 +139,7 @@ describe('companySearchValues (contract §2, literal)', () => {
 
   it('a profile without a qualified name keeps the core name, attributed as such', () => {
     const values = companySearchValues({
+      cui: '9920009',
       coreName: 'ACME SRL',
       profile: { ...PROFILE, name: { value: null, basis: 'multiple_values' } },
       hasActiveObservation: false,
@@ -149,6 +158,7 @@ describe('companySearchValues (contract §2, literal)', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const ACME = companySearchValues({
+  cui: '9920009',
   coreName: 'ACME SRL',
   profile: PROFILE,
   hasActiveObservation: true,
@@ -586,6 +596,7 @@ const chain = (
   const deps: GlobalSearchDeps = {
     meiliClient: meili,
     meiliIndexes: ['entities'],
+    naturalPersonForms: noNaturalPersonForms,
     companySearch: {
       ...makeCompanySearchContribution(repo, reader),
       readAccessSnapshot: () => {

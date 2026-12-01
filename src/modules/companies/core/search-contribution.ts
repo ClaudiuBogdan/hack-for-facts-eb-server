@@ -81,13 +81,14 @@ const PERSONAL_SHAPED = /^(RO)?[0-9]{11,}$/iu;
  * original 1048, false only with complete status coverage, else unknown.
  */
 export const companySearchValues = (input: {
+  readonly cui: string;
   readonly coreName: string;
   readonly profile: CompanyRegistryCuiProfile | null;
   readonly hasActiveObservation: boolean;
   readonly identifiers: readonly string[];
 }): SearchHitCompany => {
   const { profile } = input;
-  const { name, nameSource } = displayName(input.coreName, profile);
+  const { name, nameSource } = displayName(input.coreName, profile, input.cui);
   return {
     registryState: profile === null ? 'not_in_edition' : 'in_edition',
     name,

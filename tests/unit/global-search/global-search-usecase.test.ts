@@ -26,6 +26,7 @@ import {
 } from '@/modules/shared/core/usecases/global-search.js';
 
 import { CONTROL_A, recordingCompanies } from './search-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { EntitiesSearchResult, MeiliClient } from '@/modules/shared/core/ports.js';
 
@@ -79,6 +80,7 @@ const makeDeps = (opts: {
   const deps: GlobalSearchDeps = {
     meiliClient,
     meiliIndexes: opts.meiliIndexes ?? ['entities'],
+    naturalPersonForms: noNaturalPersonForms,
     companySearch: recordingCompanies({}).port,
   };
   return { deps, spies: { meiliSearch } };
@@ -307,11 +309,17 @@ describe('makeGlobalSearch — the honest degrade (D5)', () => {
 
   it('never reads search.documents — the ILIKE scan cannot come back', async () => {
     // The degrade path has NO repo dependency at all now; `GlobalSearchDeps`
-    // carries only the Meili client, the index list and the companies
-    // module's bounded company port (never a text fallback). A future fallback
-    // would have to add a dep back, which this assertion makes visible.
+    // carries only the Meili client, the index list, the companies module's
+    // bounded company port and the registry-forms read of the name mask (codes
+    // in, forms out: never a text fallback). A future fallback would have to
+    // add a dep back, which this assertion makes visible.
     const { deps } = makeDeps({ meili: meiliDown });
-    expect(Object.keys(deps).sort()).toEqual(['companySearch', 'meiliClient', 'meiliIndexes']);
+    expect(Object.keys(deps).sort()).toEqual([
+      'companySearch',
+      'meiliClient',
+      'meiliIndexes',
+      'naturalPersonForms',
+    ]);
   });
 });
 

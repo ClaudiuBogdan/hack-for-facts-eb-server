@@ -38,7 +38,13 @@ import {
 } from '@/modules/shared/shell/graphql/resolvers.js';
 import { baseTypeDefs } from '@/modules/shared/shell/graphql/typedefs.js';
 
-import { CONTROL_A, ngoHit, recordingCompanies } from '../unit/global-search/search-fixtures.js';
+import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
+import {
+  CONTROL_A,
+  ngoHit,
+  recordingCompanies,
+  staleCompanyHit,
+} from '../unit/global-search/search-fixtures.js';
 
 import type {
   FlowSummary,
@@ -105,6 +111,7 @@ const makeDeps = (opts: {
   cache?: KernelCache;
   searchSpy?: ReturnType<typeof vi.fn>;
   companies?: ReturnType<typeof recordingCompanies>;
+  naturalPersonForms?: GlobalSearchDeps['naturalPersonForms'];
 }): { deps: KernelResolverDeps; cache: KernelCache } => {
   const searchEntities =
     opts.searchSpy ??
@@ -119,6 +126,7 @@ const makeDeps = (opts: {
   const globalSearchDeps: GlobalSearchDeps = {
     meiliClient: { searchEntities, readGenerationControl: async () => ok(CONTROL_A) } as never,
     meiliIndexes: ['entities'],
+    naturalPersonForms: opts.naturalPersonForms ?? noNaturalPersonForms,
     companySearch: (opts.companies ?? recordingCompanies({})).port,
   };
   const cache = opts.cache ?? makeRecordingCache();
@@ -173,6 +181,157 @@ describe('searchEntities resolver — happy path', () => {
     expect(result.hits).toHaveLength(1);
     expect(result.hits[0]!.id).toBe('company:9');
     expect(result.estimatedTotalHits).toBe(1);
+  });
+
+  it('serves a hit of a natural-person form with its masked name, on a cached page too', async () => {
+    const document = staleCompanyHit();
+    const soleTrader: SearchHit = {
+      ...document,
+      attrs: { ...document.attrs, company_name: 'TESTESCU FICTIV PFA', company_legal_form: 'PFA' },
+    };
+    const { deps } = makeDeps({
+      hits: [soleTrader, ngoHit()],
+      naturalPersonForms: { naturalPersonCodes: async () => ok(new Set(['123'])) },
+    });
+    for (const request of ['the first request', 'the request answered from the cache']) {
+      const result = await resolver(deps)(null, { q: 'testescu' }, ctx());
+      const masked = result.hits.find((hit) => hit.docKey === '123');
+      expect(masked?.title, request).toBe('TE*****U FI***V PFA');
+      expect(masked?.company?.name).toBe('TE*****U FI***V PFA');
+      expect(JSON.stringify(result.hits)).not.toMatch(/TESTESCU|FICTIV|ACME OLD/u);
+      // A hit of another form on the same page is served as before.
+      expect(result.hits.some((hit) => hit.title === ngoHit().title)).toBe(true);
+    }
+  });
+});
+
+/**
+ * The web client reads a search answer under a strict schema: a hit without the
+ * fields below, or a company document without a whole company part, makes it
+ * refuse the answer. A masked hit has to keep that shape.
+ */
+describe('searchEntities — a masked hit keeps the shape the web client reads', () => {
+  /** What the client selects for a hit, and for its company part. */
+  const HIT_FIELDS =
+    'id docType title snippet score docId docKey subtitle countyName url cuis identifiers roles ' +
+    'isActive isUat entityTags ngoRegistryNumber ngoRegistryStatus';
+  const COMPANY_FIELDS =
+    'registryState name nameSource legalForm countyCode countyName active identifiers';
+
+  interface ClientHit {
+    docType: string;
+    title: string;
+    docId: string | null;
+    docKey: string | null;
+    subtitle: string | null;
+    url: string | null;
+    cuis: string[] | null;
+    company: {
+      registryState: string;
+      name: string;
+      nameSource: string;
+      identifiers: string[];
+    } | null;
+  }
+  interface ClientAnswer {
+    degraded: boolean;
+    companyContribution: string;
+    companyContributionReason: string | null;
+    hits: ClientHit[];
+  }
+
+  const soleTraderNamed = (name: string): SearchHit => {
+    const document = staleCompanyHit();
+    return {
+      ...document,
+      attrs: { ...document.attrs, company_name: name, company_legal_form: 'PFA' },
+    };
+  };
+
+  const ask = async (
+    hits: readonly SearchHit[],
+    naturalPersonForms: GlobalSearchDeps['naturalPersonForms']
+  ): Promise<ClientAnswer> => {
+    const { deps } = makeDeps({ hits, naturalPersonForms });
+    const schema = makeExecutableSchema({
+      typeDefs: baseTypeDefs,
+      resolvers: makeKernelResolvers(deps) as never,
+      resolverValidationOptions: { requireResolversToMatchSchema: 'ignore' },
+    });
+    const response = await graphql({
+      schema,
+      source: `{ searchEntities(q: "testescu") { degraded companyContribution companyContributionReason
+        hits { ${HIT_FIELDS} company { ${COMPANY_FIELDS} } } } }`,
+      contextValue: ctx(),
+    });
+    expect(response.errors).toBeUndefined();
+    return (response.data as { searchEntities: ClientAnswer }).searchEntities;
+  };
+
+  /** The client's rules for one company document. */
+  const expectReadableCompanyDocument = (hit: ClientHit | undefined, cui: string): void => {
+    expect(hit?.docType).toBe('company');
+    expect(hit?.title.trim()).not.toBe('');
+    // Its link is built from the code.
+    expect(hit?.cuis).toEqual([cui]);
+    expect(hit?.docKey).toBe(cui);
+    expect(hit?.docId).toBe(`company:${cui}`);
+    // A company document comes with its whole company part.
+    expect(hit?.company).not.toBeNull();
+    expect(['IN_EDITION', 'NOT_IN_EDITION']).toContain(hit?.company?.registryState);
+    expect(['onrc_edition', 'core_organization']).toContain(hit?.company?.nameSource);
+    expect(hit?.company?.name.trim()).not.toBe('');
+    expect(Array.isArray(hit?.company?.identifiers)).toBe(true);
+  };
+
+  const persons = (...cuis: string[]): GlobalSearchDeps['naturalPersonForms'] => ({
+    naturalPersonCodes: async () => ok(new Set(cuis)),
+  });
+
+  it('a masked company document: its code, its link fields and its whole company part', async () => {
+    const answer = await ask([soleTraderNamed('TESTESCU FICTIV PFA')], persons('123'));
+    expect(answer).toMatchObject({
+      degraded: false,
+      companyContribution: 'CURRENT',
+      companyContributionReason: null,
+    });
+    const hit = answer.hits[0];
+    expectReadableCompanyDocument(hit, '123');
+    expect(hit?.title).toBe('TE*****U FI***V PFA');
+    expect(hit?.company?.name).toBe('TE*****U FI***V PFA');
+    // The subtitle of a company document is built by the API; the index address is not served.
+    expect(hit?.subtitle).toMatch(/^PFA/u);
+    expect(hit?.url).toBeNull();
+    expect(JSON.stringify(answer)).not.toMatch(/TESTESCU|FICTIV/u);
+  });
+
+  it('a name the mask leaves nothing of: the code stands in, never a blank', async () => {
+    const answer = await ask([soleTraderNamed('12345')], persons('123'));
+    const hit = answer.hits[0];
+    expectReadableCompanyDocument(hit, '123');
+    expect(hit?.title).toBe('123');
+    expect(hit?.company?.name).toBe('123');
+  });
+
+  it('the same document unmasked reads the same way', async () => {
+    const answer = await ask([soleTraderNamed('TESTESCU FICTIV PFA')], persons());
+    expectReadableCompanyDocument(answer.hits[0], '123');
+    expect(answer.hits[0]?.title).toBe('TESTESCU FICTIV PFA');
+  });
+
+  it('a failed forms read: no company document and no company part, reported as unavailable', async () => {
+    const answer = await ask([soleTraderNamed('TESTESCU FICTIV PFA'), ngoHit()], {
+      naturalPersonCodes: async () => err(serviceUnavailable('the forms could not be read')),
+    });
+    // The client refuses an UNAVAILABLE answer that still serves company values.
+    expect(answer).toMatchObject({
+      degraded: false,
+      companyContribution: 'UNAVAILABLE',
+      companyContributionReason: 'company_check_unavailable',
+    });
+    expect(answer.hits.filter((hit) => hit.docType === 'company' || hit.company !== null)).toEqual(
+      []
+    );
   });
 });
 

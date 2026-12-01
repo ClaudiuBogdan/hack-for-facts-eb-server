@@ -45,6 +45,7 @@ import { GRAPHQL_ERROR_CODE, type ApiError } from '@/modules/shared/core/errors.
 import { makeCapturingDb, type CapturedQuery } from '../fixtures/capturing-db.js';
 import { toFakeInsVariables, toFakeInsWorld } from '../fixtures/ins-native/corpus-world.js';
 import { makeFakeRepo } from '../fixtures/ins-native/fake-repo.js';
+import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
 import { loadCorpus, type CorpusCase } from '../golden-master/corpus.js';
 
 import type {
@@ -288,6 +289,7 @@ describe('legacy client roots on the kernel endpoint (corpus replay over fakes)'
     const db = makeCapturingDb(captured);
     const budget = makeBudgetModule({
       db,
+      naturalPersonForms: noNaturalPersonForms,
       registry: makeRegistry(),
       legacyFactors: factors,
       legacyDimensions: dimensions,

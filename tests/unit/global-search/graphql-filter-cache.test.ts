@@ -11,6 +11,7 @@ import { createCache } from '@/modules/shared/shell/middleware/cache.js';
 import { createRateLimiter } from '@/modules/shared/shell/middleware/rate-limiter.js';
 
 import { CONTROL_A, recordingCompanies } from './search-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 interface Args {
   q: string;
@@ -29,6 +30,7 @@ function fixture() {
       meiliClient: { searchEntities, readGenerationControl },
       meiliIndexes: ['entities'],
       companySearch: recordingCompanies({}).port,
+      naturalPersonForms: noNaturalPersonForms,
     },
     cache: createCache({ ttlMs: 60_000, maxEntries: 20 }),
     rateLimiter: createRateLimiter({ maxTokens: 100, windowMs: 60_000 }),

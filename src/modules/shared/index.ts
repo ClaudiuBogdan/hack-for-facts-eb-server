@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { err } from 'neverthrow';
 
 import { serviceUnavailable, type ApiError } from './core/errors.js';
+import { maskedFlowsRepo, maskedIdentityRepo } from './core/name-masked-repos.js';
 import { type Entity360Deps } from './core/usecases/entity-360.js';
 import { type GlobalSearchDeps } from './core/usecases/global-search.js';
 import { createContributorRegistry } from './core/usecases/registry.js';
@@ -31,6 +32,7 @@ import { makeKernelMcpResources } from './shell/mcp/widgets/resources.js';
 import { createCache, type KernelCache } from './shell/middleware/cache.js';
 import { createRateLimiter, type RateLimiter } from './shell/middleware/rate-limiter.js';
 import { makeIdentityRepo } from './shell/repo/identity-repo.js';
+import { makeNaturalPersonFormRepo } from './shell/repo/natural-person-form-repo.js';
 import { makeDisclosedReadRepos } from './shell/repo/supplier-disclosure-repo.js';
 import { makeTerritoryRepo } from './shell/repo/territory-repo.js';
 
@@ -44,6 +46,7 @@ import type {
   IdentityRepo,
   LegalActByIdLoader,
   MeiliClient,
+  NaturalPersonFormRepo,
   OpenSearchClient,
   SearchCompanyContributionPort,
   SearchRepo,
@@ -102,9 +105,13 @@ export interface Kernel {
   readonly pool: ProdDb['pool'];
   /** The procurement module's database: its own pool when configured, else `db` itself. */
   readonly procurementDb: ProdDb['db'];
+  /** With every organization name as served (`core/name-masked-repos`). */
   readonly identityRepo: IdentityRepo;
   readonly territoryRepo: TerritoryRepo;
+  /** With every party name as served (`core/name-masked-repos`). */
   readonly flowsRepo: FlowsRepo;
+  /** The registry forms behind the name mask, for a module's own reads (`withMaskedNames`). */
+  readonly naturalPersonForms: NaturalPersonFormRepo;
   /** Site-wide D6: the public DA supplier codes (see `SupplierDisclosurePort`). */
   readonly supplierDisclosure: SupplierDisclosurePort;
   readonly searchRepo: SearchRepo;
@@ -176,16 +183,22 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     ...(config.dbSsl !== undefined && { ssl: config.dbSsl }),
   });
 
-  const identityRepo = makeIdentityRepo(db);
+  // A name of a natural-person form is served masked. The mask is the outermost
+  // layer of the identity and flows repositories, and these two are the only
+  // ones the kernel hands out: no caller can reach an unmasked one.
+  const naturalPersonForms = makeNaturalPersonFormRepo(db);
+  const identityRepo = maskedIdentityRepo(makeIdentityRepo(db), naturalPersonForms);
   const territoryRepo = makeTerritoryRepo(db);
   // Flows and documents can carry a direct-acquisition supplier: built only
   // through the D6-gated composition.
-  const { supplierDisclosure, flowsRepo, documentRepo, searchRepo } = makeDisclosedReadRepos(
+  const disclosed = makeDisclosedReadRepos(
     db,
     config.supplierDisclosureEnforced === true,
     config.logger ?? console,
     procurement.db
   );
+  const { supplierDisclosure, documentRepo, searchRepo } = disclosed;
+  const flowsRepo = maskedFlowsRepo(disclosed.flowsRepo, naturalPersonForms);
 
   // Prefer the search-only key (read paths shouldn't carry the master key);
   // fall back to the general Meili key when no dedicated search key is set.
@@ -255,6 +268,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     meiliClient,
     meiliIndexes: config.meiliIndexes ?? [...DEFAULT_MEILI_INDEXES],
     companySearch: companySearchDelegate,
+    naturalPersonForms,
     ...(config.logger !== undefined && { logger: config.logger }),
   };
 
@@ -338,6 +352,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     identityRepo,
     territoryRepo,
     flowsRepo,
+    naturalPersonForms,
     supplierDisclosure,
     searchRepo,
     documentRepo,
@@ -415,6 +430,8 @@ export * from './core/ports.js';
 export * from './core/filters/index.js';
 export * from './shell/filters/index.js';
 export { createContributorRegistry } from './core/usecases/registry.js';
+export { withMaskedNamePairs, withMaskedNames, type NamePair } from './core/name-masked-repos.js';
+export { isNaturalPersonForm, maskPersonName, type RegistryForm } from './core/person-name-mask.js';
 export {
   makeEntity360,
   makeEntityProfileSlice,

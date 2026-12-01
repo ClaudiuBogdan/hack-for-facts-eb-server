@@ -20,6 +20,8 @@
  * editions decides whether an index is needed. None is assumed here.
  */
 
+import { createHash } from 'node:crypto';
+
 import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { sql, type Kysely, type RawBuilder } from 'kysely';
@@ -29,7 +31,9 @@ import {
   databaseError,
   invalidInput,
   isCountyTerritory,
+  isNaturalPersonForm,
   isUatPresentationTerritory,
+  maskPersonName,
   organizationRowIsPublic,
   serviceUnavailable,
   type ApiError,
@@ -48,6 +52,8 @@ import {
   isCompanyCaenClassState,
   isPublished,
   parseOnrcCaenSelector,
+  isNaturalPersonProfile,
+  servedCompanyName,
   unavailableRegistry,
   type CompanyCaenClassState,
   type CompanyRegistryBasis,
@@ -397,19 +403,32 @@ export interface ProfileColumnsRow {
   p_eligibility_policy_version: string | null;
 }
 
-/** The qualified profile carried by a row, or null when the CUI has none in the edition. */
+/** The row is a natural-person form: the kernel's rule on the row's own two facts. */
+const isNaturalPersonRow = (row: {
+  readonly p_eligibility_reason: string | null;
+  readonly p_legal_form: string | null;
+}): boolean =>
+  isNaturalPersonForm({ eligibilityReason: row.p_eligibility_reason, legalForm: row.p_legal_form });
+
+/**
+ * The qualified profile carried by a row, or null when the CUI has none in the
+ * edition. The name of a natural-person form is carried masked: every read
+ * that builds on the profile serves that form and never holds the other.
+ */
 export const profileFromRow = (row: ProfileColumnsRow): CompanyRegistryCuiProfile | null => {
   // No profile column at all reads as no profile (fail closed).
   if ((row.p_cui ?? null) === null) return null;
   const eligibility = row.p_legal_person_eligibility;
+  const naturalPerson = isNaturalPersonRow(row);
+  const name = servedCompanyName(row.p_name, naturalPerson);
   const county = basisValue(row.p_county_code, row.p_county_basis ?? 'unresolved');
   const uat = basisValue(row.p_uat_siruta_code, row.p_uat_basis ?? 'unresolved');
-  return {
+  const profile: CompanyRegistryCuiProfile = {
     identityObservations: row.p_identity_observations ?? 0,
     identifierCount: row.p_identifier_count ?? 0,
     unresolvedIdentifierCount: row.p_unresolved_identifier_count ?? 0,
     unidentifiedObservations: row.p_unidentified_observations ?? 0,
-    name: basisValue(row.p_name, row.p_name_basis ?? 'unresolved'),
+    name: basisValue(name, row.p_name_basis ?? 'unresolved'),
     legalForm: basisValue(row.p_legal_form, row.p_legal_form_basis ?? 'unresolved'),
     recordedDate: basisValue(row.p_recorded_date, row.p_recorded_date_basis ?? 'unresolved'),
     countyCode: county,
@@ -424,6 +443,13 @@ export const profileFromRow = (row: ProfileColumnsRow): CompanyRegistryCuiProfil
     eligibilityReason: row.p_eligibility_reason,
     eligibilityPolicyVersion: row.p_eligibility_policy_version ?? '',
   };
+  // Every later read takes the verdict from the mapped profile. A row whose
+  // form the mapping cannot carry (a basis this build does not know beside a
+  // legal form) would lose it there, so it is refused instead of served.
+  if (naturalPerson && !isNaturalPersonProfile(profile)) {
+    throw new Error('the registry profile of a served name is not in a form this build reads');
+  }
+  return profile;
 };
 
 interface ProvenanceRow {
@@ -773,6 +799,8 @@ export const readRegistryEvidence = async (
   ]);
   const profileRow = profileRes.rows[0];
   const profile = profileRow === undefined ? null : profileFromRow(profileRow);
+  // Every name the registry observed for a natural-person form is served masked.
+  const naturalPerson = profileRow !== undefined && isNaturalPersonRow(profileRow);
   const identifiers: CompanyRegistryIdentifier[] = identifierRes.rows
     .slice(0, IDENTIFIER_LIST_BOUND)
     .map((row) => ({
@@ -796,7 +824,7 @@ export const readRegistryEvidence = async (
     .map((row) => ({
       id: observationId(editionId, row),
       identifierKey: row.identifier_key,
-      name: row.name,
+      name: servedCompanyName(row.name, naturalPerson),
       euid: row.euid,
       legalForm: row.legal_form,
       recordedDate: row.recorded_date,
@@ -1048,18 +1076,41 @@ export const readActiveCuis = async (
   return new Set(result.rows.map((r) => r.cui));
 };
 
-/** Qualified edition names of spine CUIs (for name-resolution labels). */
+/** What the pinned edition says of one spine CUI, for a name-resolution label. */
+export interface QualifiedName {
+  /** The edition's name in served form (masked for a natural-person form); null when it has none. */
+  readonly name: string | null;
+  readonly naturalPersonForm: boolean;
+}
+
+/**
+ * Qualified edition names of spine CUIs (for name-resolution labels). A CUI
+ * with a profile is always in the answer, with or without a name, so that the
+ * directory name of a natural-person form is never used as it is.
+ */
 export const readQualifiedNames = async (
   db: Db,
   editionId: string,
   cuis: readonly string[]
-): Promise<ReadonlyMap<string, string>> => {
+): Promise<ReadonlyMap<string, QualifiedName>> => {
   if (cuis.length === 0) return new Map();
-  const result = await sql<{ cui: string; name: string }>`
-    select p.cui, p.name from companies_v2.onrc_published_profiles p
-    where p.edition_id = ${editionParam(editionId)} and p.name is not null
+  const result = await sql<{
+    cui: string;
+    name: string | null;
+    p_legal_form: string | null;
+    p_eligibility_reason: string | null;
+  }>`
+    select p.cui, p.name, p.legal_form as p_legal_form,
+           p.eligibility_reason as p_eligibility_reason
+    from companies_v2.onrc_published_profiles p
+    where p.edition_id = ${editionParam(editionId)}
       and ${inTextList(sql`p.cui`, cuis)}`.execute(db);
-  return new Map(result.rows.map((r) => [r.cui, r.name]));
+  return new Map(
+    result.rows.map((r) => {
+      const naturalPersonForm = isNaturalPersonRow(r);
+      return [r.cui, { name: servedCompanyName(r.name, naturalPersonForm), naturalPersonForm }];
+    })
+  );
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1120,6 +1171,9 @@ const emptyValues = (): Record<CompanyRegistrationField, CompanyRegistrationValu
   locality: [],
 });
 
+/** A comparison key for a name that is not served as stored: equal names, equal keys. */
+const nameKey = (name: string): string => `n:${createHash('sha256').update(name).digest('hex')}`;
+
 const pushDistinct = (
   list: CompanyRegistrationValue[],
   key: string | null,
@@ -1168,8 +1222,14 @@ export const readDiffSides = async (
   ];
   const editionList = sql.join(editions.map(editionParam));
   const [presence, distinctValues] = await Promise.all([
-    sql<{ edition_id: string }>`
-      select p.edition_id::text as edition_id from companies_v2.onrc_published_profiles p
+    sql<{
+      edition_id: string;
+      p_legal_form: string | null;
+      p_eligibility_reason: string | null;
+    }>`
+      select p.edition_id::text as edition_id, p.legal_form as p_legal_form,
+             p.eligibility_reason as p_eligibility_reason
+      from companies_v2.onrc_published_profiles p
       where p.edition_id in (${editionList}) and p.cui = ${cui}`.execute(db),
     sql<{ edition_id: string; field: string; key: string; display: string | null }>`
       select v.edition_id::text as edition_id, v.field, v.key,
@@ -1189,6 +1249,12 @@ export const readDiffSides = async (
       limit ${DIFF_VALUE_BOUND + 1}`.execute(db),
   ]);
   const present = new Set(presence.rows.map((r) => r.edition_id));
+  // The verdict of the pinned edition covers the names of both sides. Such a
+  // name leaves this read as a key of the stored value (so two names are
+  // compared as stored) beside its masked form, the only one shown.
+  const naturalPerson = presence.rows.some(
+    (r) => r.edition_id === scope.editionId && isNaturalPersonRow(r)
+  );
   const valuesComplete = distinctValues.rows.length <= DIFF_VALUE_BOUND;
   const side = (
     editionId: string,
@@ -1198,7 +1264,11 @@ export const readDiffSides = async (
     // An incomplete read carries no values at all: never a partial set.
     for (const row of valuesComplete ? distinctValues.rows : []) {
       if (row.edition_id !== editionId || !isDiffField(row.field)) continue;
-      pushDistinct(values[row.field], row.key, row.display);
+      if (row.field === 'legalName' && naturalPerson) {
+        pushDistinct(values.legalName, nameKey(row.key), maskPersonName(row.key) ?? cui);
+      } else {
+        pushDistinct(values[row.field], row.key, row.display);
+      }
     }
     for (const list of Object.values(values)) list.sort((a, b) => a.key.localeCompare(b.key));
     return {

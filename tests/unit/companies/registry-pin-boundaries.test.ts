@@ -14,8 +14,9 @@
  *    empty-list shortcut, on the one usecase every transport calls.
  *  - The two-edition diff never compares incomplete value sets.
  *  - A partial registry footprint pins `unavailable` at capture; a capability
- *    lost after the capture discards the attempt and re-pins, keeping the
- *    fiscal/financial content and the parent-privacy recheck.
+ *    lost after the capture discards the attempt and re-pins.
+ *  - No company name is served while no edition is published: the reads that
+ *    serve one are refused unread, and the financial reads keep answering.
  */
 
 import {
@@ -26,7 +27,7 @@ import {
   PostgresQueryCompiler,
   type DatabaseConnection,
 } from 'kysely';
-import { err, ok } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -42,6 +43,7 @@ import {
 } from '@/modules/companies/core/registry.js';
 import {
   diffRegistryEditions,
+  makeCompanyFinancials,
   makeCompanyList,
   makeCompanyProfile,
   makeCompanyProfileData,
@@ -69,6 +71,7 @@ import type {
   CompanyRegistrationEditionSide,
 } from '@/modules/companies/core/types.js';
 import type {
+  ApiError,
   ContributorRegistry,
   FilterInput,
   FlowsRepo,
@@ -176,12 +179,14 @@ const kindOf = (text: string): string => {
     return text.includes('as private_cuis') ? 'recheck' : 'capture';
   }
   if (text.includes('as private_cuis')) return 'privacy';
+  if (text.includes('select o.cui from core.organizations o')) return 'served';
   if (text.includes('select distinct o.edition_id, x.field, x.key')) return 'diff-values';
   if (text.includes('select p.edition_id::text as edition_id')) return 'diff-presence';
   if (text.includes('from companies_v2.onrc_published_editions e')) return 'editions';
+  // Before the organization seek: the statements read alone carries a parent subquery.
+  if (text.includes('from "companies_v2"."financials" as "fin"')) return 'financials';
   if (text.includes('from "core"."organizations"')) return 'org';
   if (text.includes('"companies_v2"."fiscal_status" as "f"')) return 'fiscal';
-  if (text.includes('from "companies_v2"."financials" as "fin"')) return 'financials';
   if (text.includes('from companies_v2.onrc_published_profiles p')) return 'profile';
   if (text.includes('from companies_v2.onrc_published_identifier_profiles i')) return 'identifiers';
   if (text.includes('from companies_v2.onrc_published_identity_observations o')) return 'identity';
@@ -300,6 +305,8 @@ const defaultRows = (kind: string): readonly unknown[] => {
       return [{ private_cuis: [] }];
     case 'org':
       return [{ org_id: '1517396', cui: CUI, name: 'CORE NAME' }];
+    case 'served':
+      return [{ cui: CUI }];
     case 'fiscal':
       return [
         {
@@ -604,6 +611,14 @@ describe('the mandatory parent-privacy recheck fails closed (repository catch)',
 
 const NON_PUBLISHED = [UNPUBLISHED_SCOPE, WITHDRAWN_SCOPE, UNAVAILABLE_SCOPE];
 
+/** The refusal of a read that serves a company's name under a scope with no published edition. */
+const namesRefusal = (scope: CompanyRegistryEnvelope) => ({
+  type: 'ServiceUnavailable',
+  message: `ONRC registry edition is ${scope.state}: company names cannot be evaluated (${
+    scope.reason ?? 'no published edition'
+  })`,
+});
+
 const nameHit = (cui: string) => ({
   dim: 'name' as const,
   value: cui,
@@ -857,6 +872,78 @@ describe('the two-edition diff never compares incomplete value sets', () => {
     expect(diffRegistryEditions(data).status).toBe('ambiguous');
   });
 
+  describe('the names of a natural-person form', () => {
+    const PERSON_FORM = { p_legal_form: 'PFA', p_eligibility_reason: 'natural_person_form' };
+    /** Edition 7 is pinned; `names` are the distinct stored names per edition. */
+    const personDiff = async (names: readonly (readonly [edition: string, name: string])[]) => {
+      const { repo } = scriptedRepo((kind) => {
+        if (kind === 'editions') return [{ edition_id: '6', source_published_at: '2026-05-06' }];
+        if (kind === 'diff-presence') {
+          return [
+            { edition_id: '7', ...PERSON_FORM },
+            { edition_id: '6', ...PERSON_FORM },
+          ];
+        }
+        if (kind === 'diff-values') {
+          return names.map(([edition, name]) => ({
+            edition_id: edition,
+            field: 'legalName',
+            key: name,
+            display: null,
+          }));
+        }
+        return defaultRows(kind);
+      });
+      const data = (await repo.getRegistrationDiffData(CUI, PUBLISHED_SCOPE))._unsafeUnwrap();
+      // Whatever the comparison says, the repository hands on no stored spelling.
+      expect(JSON.stringify(data)).not.toMatch(/QZABX|QZCDX|QZEFGX/u);
+      return diffRegistryEditions(data);
+    };
+
+    it('are compared as stored and served masked: two names that mask alike are a change', async () => {
+      expect(
+        await personDiff([
+          ['6', 'QZABX PFA'],
+          ['7', 'QZCDX PFA'],
+        ])
+      ).toMatchObject({
+        status: 'changed',
+        changes: [{ field: 'legalName', from: 'QZ**X PFA', to: 'QZ**X PFA' }],
+      });
+    });
+
+    it('are unchanged when the stored name is the same on both sides', async () => {
+      expect(
+        await personDiff([
+          ['6', 'QZABX PFA'],
+          ['7', 'QZABX PFA'],
+        ])
+      ).toMatchObject({ status: 'unchanged', changes: [] });
+    });
+
+    it('stay two values of one edition when they mask alike', async () => {
+      expect(
+        await personDiff([
+          ['6', 'QZABX PFA'],
+          ['6', 'QZCDX PFA'],
+          ['7', 'QZEFGX PFA'],
+        ])
+      ).toMatchObject({ status: 'ambiguous', changes: [] });
+    });
+
+    it('show the code where the mask leaves nothing of a name', async () => {
+      expect(
+        await personDiff([
+          ['6', '2024'],
+          ['7', 'QZABX PFA'],
+        ])
+      ).toMatchObject({
+        status: 'changed',
+        changes: [{ field: 'legalName', from: CUI, to: 'QZ**X PFA' }],
+      });
+    });
+  });
+
   it('the values read deduplicates in SQL and bounds DISTINCT values, never raw observation rows', async () => {
     const statements: { sql: string; parameters: readonly unknown[] }[] = [];
     const db = new Kysely<ProdDatabase>({
@@ -885,11 +972,65 @@ describe('the two-edition diff never compares incomplete value sets', () => {
   });
 });
 
+// ── no company name without a published edition ──────────────────────────────
+
+/** The reads of the repository that serve a company's name. */
+const NAME_READS: readonly {
+  readonly read: string;
+  readonly run: (
+    repo: CompaniesRepository,
+    scope: CompanyRegistryEnvelope
+  ) => Promise<Result<unknown, ApiError>>;
+}[] = [
+  { read: 'getProfileData', run: (repo, scope) => repo.getProfileData(CUI, scope) },
+  {
+    read: 'listCompanies',
+    run: (repo, scope) => repo.listCompanies({}, 'cui', { page: 1, pageSize: 10 }, scope),
+  },
+  { read: 'resolveByName', run: (repo, scope) => repo.resolveByName('core', 5, null, scope) },
+  { read: 'presenceCounts', run: (repo, scope) => repo.presenceCounts(CUI, scope) },
+  { read: 'profileSlicesForCuis', run: (repo, scope) => repo.profileSlicesForCuis([CUI], scope) },
+];
+
+describe('no company name is served while no registry edition is published', () => {
+  it.each(
+    NON_PUBLISHED.flatMap((scope) =>
+      NAME_READS.map((nameRead) => ({ ...nameRead, scope, state: scope.state }))
+    )
+  )('$read under a registry that is $state: refused, and nothing is read', async (c) => {
+    const { repo, kinds } = scriptedRepo();
+    const res = await c.run(repo, c.scope);
+    expect(res.isErr() && res.error).toEqual(namesRefusal(c.scope));
+    expect(kinds).toEqual([]);
+  });
+
+  it.each(NAME_READS)('$read answers under a published edition', async ({ run }) => {
+    const { repo } = scriptedRepo();
+    expect((await run(repo, PUBLISHED_SCOPE)).isOk()).toBe(true);
+  });
+
+  it.each(NON_PUBLISHED)(
+    'a read that serves no name keeps answering under a registry that is $state',
+    async (scope) => {
+      const { repo } = scriptedRepo();
+      expect((await repo.getFinancials(CUI))._unsafeUnwrap().map((f) => f.turnover)).toEqual([
+        '100.00',
+      ]);
+      expect([...(await repo.servedCompanyCuis([CUI]))._unsafeUnwrap()]).toEqual([CUI]);
+      expect((await repo.countCompanies({}, scope)).isOk()).toBe(true);
+      expect((await repo.getRegistrationDiffData(CUI, scope))._unsafeUnwrap()).toMatchObject({
+        later: null,
+        earlier: null,
+      });
+    }
+  );
+});
+
 // ── a partial registry footprint, or a capability lost after the capture ──────
 
 describe('a partial registry footprint degrades to UNAVAILABLE; a lost capability re-pins', () => {
   it.each(['42501', '42P01'])(
-    '%s on an observation view at capture pins UNAVAILABLE; the profile keeps fiscal, financial and the privacy recheck',
+    '%s on an observation view at capture pins UNAVAILABLE: the profile is refused unread, the financials stay served',
     async (code) => {
       const { repo, kinds } = scriptedRepo((kind, text) => {
         if (text.includes(STATUS_VIEW)) throw denied(code);
@@ -897,24 +1038,21 @@ describe('a partial registry footprint degrades to UNAVAILABLE; a lost capabilit
       });
       expect((await repo.captureRegistryScope())._unsafeUnwrap()).toEqual(unavailableRegistry());
       kinds.length = 0;
-      const profile = (await makeCompanyProfileData({ repo }, CUI))._unsafeUnwrap();
-      expect(profile?.registry.registry).toEqual(unavailableRegistry());
-      expect(registryScopeKey(profile?.registry.registry ?? PUBLISHED_SCOPE)).toBe(
-        'onrc:unavailable:-:-:-'
-      );
-      expect(profile?.registry.cuiState).toBe('unavailable');
-      expect(profile?.name).toBe('CORE NAME');
-      expect(profile?.nameSource).toBe('core_organization');
-      expect(profile?.fiscal?.vatPayer).toBe(true);
-      expect(profile?.financials.map((f) => [f.year, f.turnover])).toEqual([[2024, '100.00']]);
-      expect(kinds.filter((k) => ONRC_DATA_KINDS.includes(k))).toEqual([]);
-      // The mandatory parent-privacy recheck still ran for the returned CUI.
-      expect(kinds).toContain('privacy');
+      const profile = await makeCompanyProfileData({ repo }, CUI);
+      expect(profile.isErr() && profile.error).toEqual(namesRefusal(unavailableRegistry()));
+      // No name without an edition: nothing of the company was read for the refused profile.
+      expect(
+        kinds.filter((k) => [...ONRC_DATA_KINDS, 'org', 'fiscal', 'financials'].includes(k))
+      ).toEqual([]);
+      const financials = (
+        await makeCompanyFinancials({ repo, flowsRepo: stubFlows(), meili: null }, CUI)
+      )._unsafeUnwrap();
+      expect(financials?.years.map((f) => [f.year, f.turnover])).toEqual([[2024, '100.00']]);
     }
   );
 
   it.each(['42501', '42P01'])(
-    '%s on the status view AFTER a published capture discards the attempt and re-pins UNAVAILABLE (snapshot + MCP)',
+    '%s on the status view AFTER a published capture discards the attempt; the UNAVAILABLE re-pin is refused (snapshot + MCP)',
     async (code) => {
       const lostAfterFirstCapture = () => {
         let captures = 0;
@@ -929,37 +1067,21 @@ describe('a partial registry footprint degrades to UNAVAILABLE; a lost capabilit
       };
 
       const usecase = lostAfterFirstCapture();
-      const snapshot = (
-        await makeCompanyProfile({ repo: usecase.repo, flowsRepo: stubFlows(), meili: null }, CUI)
-      )._unsafeUnwrap();
+      const snapshot = await makeCompanyProfile(
+        { repo: usecase.repo, flowsRepo: stubFlows(), meili: null },
+        CUI
+      );
       expect(usecase.kinds.filter((k) => k === 'capture')).toHaveLength(2);
-      expect(snapshot?.registry.registry).toEqual(unavailableRegistry());
-      expect(snapshot?.registry.identifiers).toEqual([]);
-      expect(snapshot?.registry.statusObservations).toEqual([]);
-      expect(snapshot?.name).toBe('CORE NAME');
-      expect(snapshot?.fiscal?.vatPayer).toBe(true);
-      expect(snapshot?.financials.map((f) => f.turnover)).toEqual(['100.00']);
-      expect(snapshot?.registrationDiff).toMatchObject({
-        status: 'not_comparable',
-        reason: 'registry_unavailable',
-      });
-      // Nothing of the published attempt (its profile row was read) survives.
-      expect(JSON.stringify(snapshot)).not.toContain('ONRC NAME SRL');
+      // The re-pin has no edition: the snapshot is refused, and nothing of the
+      // published attempt (its profile row was read) survives.
+      expect(snapshot.isErr() && snapshot.error).toEqual(namesRefusal(unavailableRegistry()));
 
       const mcp = lostAfterFirstCapture();
       const out = await mcpTool(mcpDeps(mcp.repo), 'get_company_snapshot').handler({ cui: CUI });
-      expect(out).toMatchObject({
-        ok: true,
-        item: {
-          name: 'CORE NAME',
-          fiscal: { vatPayer: true },
-          latestFinancial: { year: 2024, turnover: '100.00' },
-          registry: {
-            registry: { state: 'UNAVAILABLE', scopeKey: 'onrc:unavailable:-:-:-' },
-            cuiState: 'UNAVAILABLE',
-          },
-          registrationDiff: { status: 'NOT_COMPARABLE', reason: 'registry_unavailable' },
-        },
+      expect(out).toEqual({
+        ok: false,
+        kind: 'company',
+        error: namesRefusal(unavailableRegistry()).message,
       });
     }
   );
@@ -974,12 +1096,11 @@ describe('a partial registry footprint degrades to UNAVAILABLE; a lost capabilit
       if (kind === 'status') lost = true; // the grant goes right after the evidence read
       return rows;
     });
-    const profile = (await makeCompanyProfileData({ repo }, CUI))._unsafeUnwrap();
+    const profile = await makeCompanyProfileData({ repo }, CUI);
     expect(captures).toBe(2);
     expect(kinds).toContain('recheck');
-    expect(profile?.registry.registry).toEqual(unavailableRegistry());
-    expect(profile?.name).toBe('CORE NAME');
-    expect(profile?.financials).toHaveLength(1);
+    // The moved scope is re-pinned UNAVAILABLE: no name is served under it.
+    expect(profile.isErr() && profile.error).toEqual(namesRefusal(unavailableRegistry()));
   });
 
   it('a capability back on the retry serves the PUBLISHED re-read, never the lost attempt', async () => {
@@ -1023,16 +1144,14 @@ describe('a partial registry footprint degrades to UNAVAILABLE; a lost capabilit
     expect(kinds).not.toContain('capture');
   });
 
-  it('a partial footprint never relaxes the mandatory parent privacy: unreadable organizations still refuse', async () => {
-    const { repo } = scriptedRepo((kind, text) => {
+  it('a partial footprint with unreadable organizations refuses the profile all the same', async () => {
+    const { repo, kinds } = scriptedRepo((kind, text) => {
       if (text.includes(STATUS_VIEW) || kind === 'privacy') throw denied('42501');
       return defaultRows(kind);
     });
     const res = await makeCompanyProfileData({ repo }, CUI);
-    expect(res.isErr() && res.error).toEqual({
-      type: 'ServiceUnavailable',
-      message: COMPANY_ACCESS_UNREADABLE_MESSAGE,
-    });
+    expect(res.isErr() && res.error.type).toBe('ServiceUnavailable');
+    expect(kinds).not.toContain('org');
   });
 });
 
@@ -1296,51 +1415,26 @@ const catalogRows =
     return defaultRows(kind);
   };
 
-describe('an unreadable CAEN catalog: UNAVAILABLE registry, fiscal and financial facts kept', () => {
+describe('an unreadable CAEN catalog pins UNAVAILABLE: no name is served, the financials are kept', () => {
   it.each(['42501', '42P01'])(
-    '%s on the catalog: UNAVAILABLE envelope; fiscal row, financials and the ANAF code/revision stay; no label; the parent check still runs',
+    '%s on the catalog: the profile, the snapshot and the entity presence are refused; the financials stay served',
     async (code) => {
       const { repo, kinds } = scriptedRepo(catalogRows(code));
-      const profile = (await makeCompanyProfileData({ repo }, CUI))._unsafeUnwrap();
-      expect(profile?.registry.registry).toEqual(unavailableRegistry());
-      expect(profile?.name).toBe('CORE NAME');
-      expect(profile?.fiscal).toEqual({
-        vatPayer: true,
-        declaredFiscallyInactive: false,
-        mainCaenCode: '4752',
-        mainCaenRev: 'rev2',
-        registeredName: null,
-        asOf: '2026-06-15',
-      });
-      expect(profile?.financials.map((f) => [f.year, f.turnover])).toEqual([[2024, '100.00']]);
-      // The ANAF activity keeps its own code and revision; its label is unavailable, never borrowed.
-      expect(profile?.caenActivities).toEqual([
-        {
-          code: '4752',
-          rev: 'rev2',
-          source: 'anaf',
-          classState: null,
-          label: null,
-          labelSource: null,
-        },
-      ]);
-      expect(kinds.filter((k) => ONRC_DATA_KINDS.includes(k))).toEqual([]);
-      expect(kinds).toContain('privacy');
+      const refusal = namesRefusal(unavailableRegistry());
+      const profile = await makeCompanyProfileData({ repo }, CUI);
+      expect(profile.isErr() && profile.error).toEqual(refusal);
+      expect(kinds.filter((k) => [...ONRC_DATA_KINDS, 'org', 'fiscal'].includes(k))).toEqual([]);
 
-      // The eager snapshot and the entity presence keep the same independent content.
-      const snapshot = (
-        await makeCompanyProfile({ repo, flowsRepo: stubFlows(), meili: null }, CUI)
+      const snapshot = await makeCompanyProfile({ repo, flowsRepo: stubFlows(), meili: null }, CUI);
+      expect(snapshot.isErr() && snapshot.error).toEqual(refusal);
+      // To the entity page this is an advisory error: no company badge, nothing named.
+      const presence = await makeCompaniesContributor(repo).presenceFor(CUI);
+      expect(presence.isErr() && presence.error).toEqual(refusal);
+
+      const financials = (
+        await makeCompanyFinancials({ repo, flowsRepo: stubFlows(), meili: null }, CUI)
       )._unsafeUnwrap();
-      expect(snapshot?.fiscal?.mainCaenCode).toBe('4752');
-      expect(snapshot?.financials).toHaveLength(1);
-      expect(snapshot?.registrationDiff).toMatchObject({ reason: 'registry_unavailable' });
-      const presence = (await makeCompaniesContributor(repo).presenceFor(CUI))._unsafeUnwrap();
-      expect(presence?.attrs).toMatchObject({
-        registryState: 'unavailable',
-        registryScopeKey: 'onrc:unavailable:-:-:-',
-        financials: 1,
-        caenActivities: 1,
-      });
+      expect(financials?.years.map((f) => [f.year, f.turnover])).toEqual([[2024, '100.00']]);
     }
   );
 

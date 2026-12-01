@@ -549,6 +549,7 @@ export const registerRedesignSurface = async (
     const pnrr = makePnrrModule({
       db: kernel.db,
       registry: kernel.contributors,
+      naturalPersonForms: kernel.naturalPersonForms,
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
     });
     kernel.contributors.register(pnrr.contributor);
@@ -643,6 +644,7 @@ export const registerRedesignSurface = async (
         reportedExecutionSummaries: deps.reportedExecutionSummaries ?? false,
       },
       registry: kernel.contributors,
+      naturalPersonForms: kernel.naturalPersonForms,
       legacyFactors,
       logger: app.log,
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
@@ -770,6 +772,7 @@ export const registerRedesignSurface = async (
       db: kernel.db,
       registry: kernel.contributors,
       flowsRepo: kernel.flowsRepo,
+      naturalPersonForms: kernel.naturalPersonForms,
       meili: kernel.clients.meiliClient,
       // Same resolution as the kernel's global search (global-search.ts):
       // first configured index, `entities` by default.

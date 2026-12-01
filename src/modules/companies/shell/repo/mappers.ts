@@ -3,7 +3,7 @@
  * `employees` stay strings (precision-safe); `is_active` is NEVER read (§13-R1).
  */
 
-import { CAEN_CATALOG_SOURCE, onrcActivityKeys } from '../../core/registry.js';
+import { CAEN_CATALOG_SOURCE, onrcActivityKeys, servedCompanyName } from '../../core/registry.js';
 import {
   COMPANY_FINANCIAL_METRICS,
   COMPANY_METRIC_STATUSES,
@@ -145,7 +145,8 @@ export const mapFiscal = (
         /** ANAF's state date ('YYYY-MM-DD'); NULL stays unknown, never a retrieval time. */
         status_date: string | null;
       }
-    | undefined
+    | undefined,
+  naturalPersonForm: boolean
 ): CompanyFiscal | null => {
   if (row === undefined) return null;
   return {
@@ -153,7 +154,7 @@ export const mapFiscal = (
     declaredFiscallyInactive: row.is_inactive,
     mainCaenCode: row.main_caen_code,
     mainCaenRev: row.main_caen_rev === '' ? null : row.main_caen_rev,
-    registeredName: row.registered_name,
+    registeredName: servedCompanyName(row.registered_name, naturalPersonForm),
     asOf: row.status_date,
   };
 };

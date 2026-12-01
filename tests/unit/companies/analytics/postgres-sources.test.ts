@@ -17,6 +17,7 @@ import {
   type Driver,
   type QueryResult,
 } from 'kysely';
+import { err, ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import { companyAnalysisRecords } from '@/modules/companies/core/analytics-usecases.js';
@@ -24,6 +25,12 @@ import {
   makeAnalyticsLabelSource,
   makeAnalyticsReleaseSource,
 } from '@/modules/companies/shell/analytics/postgres-sources.js';
+import {
+  serviceUnavailable,
+  type Logger,
+  type NaturalPersonFormRepo,
+  type ProdDatabase,
+} from '@/modules/shared/index.js';
 
 import {
   DATASET,
@@ -32,8 +39,6 @@ import {
   makeInMemoryEngine,
   releaseRow as analyticsReleaseRow,
 } from './analytics-fixtures.js';
-
-import type { Logger, ProdDatabase } from '@/modules/shared/index.js';
 
 interface Recorder {
   readonly queries: string[];
@@ -228,6 +233,14 @@ describe('companies analytics PostgreSQL sources', () => {
   });
 });
 
+/** A forms read that takes the given codes as natural-person forms, or fails. */
+const formsTaking = (persons: readonly string[], fails = false): NaturalPersonFormRepo => ({
+  naturalPersonCodes: async (cuis) =>
+    fails
+      ? err(serviceUnavailable('the registry forms of the served names could not be read'))
+      : ok(new Set([...cuis].filter((cui): cui is string => persons.includes(cui ?? '')))),
+});
+
 /**
  * A fake primary whose label rows honour publicity: a withdrawn row simply
  * stops matching, as the real public predicates make it. Any query that
@@ -254,10 +267,42 @@ const labelWorld = () => {
     state.territory = false;
     state.organization = false;
   };
-  return { recorder, withdraw, labels: makeAnalyticsLabelSource(makeFakeDb(recorder)) };
+  return {
+    recorder,
+    withdraw,
+    labels: makeAnalyticsLabelSource(makeFakeDb(recorder), formsTaking([])),
+  };
 };
 
 describe('companies analytics labels', () => {
+  it('labels a natural-person form with its masked name, and nothing when the forms cannot be read', async () => {
+    const rows = [
+      { cui: '9921001', name: 'TESTESCU FICTIV PFA' },
+      { cui: '9921004', name: 'ALFA TEST SRL' },
+      { cui: '9921012', name: '12345' },
+    ];
+    const recorder: Recorder = { queries: [], parameters: [], rowsFor: () => rows };
+    const codes = rows.map((row) => row.cui);
+    const names = (
+      await makeAnalyticsLabelSource(
+        makeFakeDb(recorder),
+        formsTaking(['9921001', '9921012'])
+      ).companyNames(codes)
+    )._unsafeUnwrap();
+    // The third name is digits only: the mask leaves nothing, so the code has no label.
+    expect([...names.entries()]).toEqual([
+      ['9921001', 'TE*****U FI***V PFA'],
+      ['9921004', 'ALFA TEST SRL'],
+    ]);
+
+    const failed = await makeAnalyticsLabelSource(
+      makeFakeDb(recorder),
+      formsTaking([], true)
+    ).companyNames(codes);
+    expect(failed.isErr()).toBe(true);
+    expect(JSON.stringify(failed)).not.toContain('TESTESCU');
+  });
+
   it('reads every label fresh, each with its public predicate (no cache to outlive a withdrawal)', async () => {
     const { recorder, withdraw, labels } = labelWorld();
     const readAll = async () => ({
@@ -340,7 +385,10 @@ describe('CAEN catalog candidates', () => {
       ],
     };
     const rows = (
-      await makeAnalyticsLabelSource(makeFakeDb(recorder)).caenDescriptions(['4100', '4100'])
+      await makeAnalyticsLabelSource(makeFakeDb(recorder), formsTaking([])).caenDescriptions([
+        '4100',
+        '4100',
+      ])
     )._unsafeUnwrap();
     expect(rows.get('4100')).toEqual([
       { revision: 'rev0', label: null },

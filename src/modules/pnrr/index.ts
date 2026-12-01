@@ -9,6 +9,7 @@
 
 import './shell/db/schema.js';
 
+import { maskedPnrrRepo } from './core/served-names.js';
 import { makePnrrContributor } from './shell/contributor.js';
 import { makePnrrResolvers } from './shell/graphql/resolvers.js';
 import { pnrrTypeDefs } from './shell/graphql/typedefs.js';
@@ -21,6 +22,7 @@ import type {
   ContributorRegistry,
   GraphqlSlice,
   KernelMcpTool,
+  NaturalPersonFormRepo,
   ProdDatabase,
   SourceContributor,
 } from '@/modules/shared/index.js';
@@ -30,6 +32,8 @@ import type { Kysely } from 'kysely';
 export interface PnrrModuleDeps {
   readonly db: Kysely<ProdDatabase>;
   readonly registry: ContributorRegistry;
+  /** The registry forms behind the name mask (`core/served-names`). */
+  readonly naturalPersonForms: NaturalPersonFormRepo;
   /** Client base URL for MCP deep links (defaults to the public site). */
   readonly clientBaseUrl?: string;
 }
@@ -44,7 +48,8 @@ export interface PnrrModule {
 }
 
 export const makePnrrModule = (deps: PnrrModuleDeps): PnrrModule => {
-  const repo = makePnrrRepo(deps.db);
+  // The one repository every surface of the module reads through, with party names as served.
+  const repo = maskedPnrrRepo(makePnrrRepo(deps.db), deps.naturalPersonForms);
   const contributor = makePnrrContributor(repo);
   const clientBaseUrl = deps.clientBaseUrl ?? 'https://transparenta.eu';
 

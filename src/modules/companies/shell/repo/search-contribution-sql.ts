@@ -154,6 +154,7 @@ export const makeCompanySearchReader = (db: Db): CompanySearchReadPort => ({
         parents.set(cui, {
           kind: 'company',
           values: companySearchValues({
+            cui,
             coreName,
             profile: row === undefined ? null : profileFromRow(row),
             hasActiveObservation: active.has(cui),

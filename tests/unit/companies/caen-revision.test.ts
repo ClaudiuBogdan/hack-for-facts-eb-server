@@ -30,14 +30,17 @@ const observation = (
 describe('CAEN source revisions', () => {
   it('exposes unknown fiscal revision without inventing revision 2, and borrows no label', () => {
     expect(
-      mapFiscal({
-        is_vat_payer: null,
-        is_inactive: false,
-        main_caen_code: '6210',
-        main_caen_rev: null,
-        registered_name: null,
-        status_date: null,
-      })?.mainCaenRev
+      mapFiscal(
+        {
+          is_vat_payer: null,
+          is_inactive: false,
+          main_caen_code: '6210',
+          main_caen_rev: null,
+          registered_name: null,
+          status_date: null,
+        },
+        false
+      )?.mainCaenRev
     ).toBeNull();
     const [anaf] = caenActivitiesOf([], {
       main_caen_code: '6210',

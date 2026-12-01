@@ -41,6 +41,7 @@ import {
   databaseError,
   invalidInput,
   isCountyTerritory,
+  isNaturalPersonForm,
   normalizeCui,
   offsetFor,
   organizationRowIsPublic,
@@ -101,6 +102,7 @@ import {
   readDiffSides,
   readPublishedEditions,
   readQualifiedNames,
+  type QualifiedName,
   readRegistryEvidence,
   registryConditions,
   type ProfileColumnsRow,
@@ -113,7 +115,9 @@ import {
 import { COMPANY_AGGREGATE_DRIVING_FIELDS, companiesFilterSpec } from '../../core/filters.js';
 import {
   compatStatus,
+  companyNamesRefusal,
   displayName,
+  isNaturalPersonProfile,
   isOnrcQualifiedCui,
   isPublished,
   onrcCaenKey,
@@ -121,6 +125,7 @@ import {
   registryCapabilityLost,
   registryNotPublished,
   registryScopeKey,
+  servedCompanyName,
   singleIdentifierKey,
   usesRegistryFilters,
   type CompanyRegistryEnvelope,
@@ -464,7 +469,7 @@ const mapListRow = (
   active: ReadonlySet<string>
 ): CompanyListRow => {
   const profile = profileFromRow(row);
-  const { name, nameSource } = displayName(row.core_name, profile);
+  const { name, nameSource } = displayName(row.core_name, profile, row.cui);
   const status = profile?.statusCode.value ?? null;
   return {
     cui: row.cui,
@@ -1083,6 +1088,8 @@ export const makeCompaniesRepo = (
   ): Promise<Result<CompanyProfileData | null, ApiError>> => {
     const cui = normalizeCui(rawCui);
     if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
+    const refusal = companyNamesRefusal(scope);
+    if (refusal !== null) return err(refusal);
     try {
       // Presence first via the cheap org seek (organizations_cui_uq).
       const org = await db
@@ -1130,7 +1137,7 @@ export const makeCompaniesRepo = (
 
       const evidence = registry.evidence;
       const profile = evidence.profile;
-      const { name, nameSource } = displayName(org.name, profile);
+      const { name, nameSource } = displayName(org.name, profile, cui);
       const status = profile?.statusCode.value ?? null;
       const territory = territoryOf(profile);
 
@@ -1148,7 +1155,8 @@ export const makeCompaniesRepo = (
         territory,
         // Never an address: the edition exposes derived geography only.
         address: { display: '', county: territory?.countyName ?? null, locality: null },
-        fiscal: mapFiscal(fiscal),
+        // The fiscal register's name of a natural-person form is served masked too.
+        fiscal: mapFiscal(fiscal, isNaturalPersonProfile(profile)),
         caenActivities: caenActivitiesOf(evidence.caenObservations, fiscal),
         // v2 person/role tables are privacy_class='restricted'. Keep the public
         // field stable but do not leak representative names without an API gate.
@@ -1366,6 +1374,9 @@ export const makeCompaniesRepo = (
     if (condsRes.isErr()) return err(condsRes.error);
     const order = orderByFor(sort, scope);
     if (order.isErr()) return err(order.error);
+    // After the refusals of the criteria themselves, which say more.
+    const refusal = companyNamesRefusal(scope);
+    if (refusal !== null) return err(refusal);
     const where = composeWhere(condsRes.value.conds);
     try {
       const rows = await sql<SpineRow>`
@@ -1441,16 +1452,18 @@ export const makeCompaniesRepo = (
           scope.editionId,
           candidates.map((c) => c.cui).filter(isOnrcQualifiedCui)
         )
-      : new Map<string, string>();
+      : new Map<string, QualifiedName>();
     return candidates.map((c): CompanyNameHit => {
-      const onrc = onrcNames.get(c.cui);
+      const qualified = onrcNames.get(c.cui);
+      const onrc = qualified?.name ?? null;
       return {
         dim: 'name',
         value: c.cui,
-        label: onrc ?? c.coreName,
+        label:
+          onrc ?? servedCompanyName(c.coreName, qualified?.naturalPersonForm === true) ?? c.cui,
         cui: c.cui,
         confidence: c.score,
-        labelSource: onrc === undefined ? 'core_organization' : 'onrc_edition',
+        labelSource: onrc === null ? 'core_organization' : 'onrc_edition',
       };
     });
   };
@@ -1461,6 +1474,8 @@ export const makeCompaniesRepo = (
     meili: MeiliClient | null,
     scope: CompanyRegistryEnvelope
   ): Promise<Result<{ hits: readonly CompanyNameHit[]; degraded: boolean }, ApiError>> => {
+    const refusal = companyNamesRefusal(scope);
+    if (refusal !== null) return err(refusal);
     const capped = Math.min(Math.max(Math.floor(limit), 1), 50);
     // PRIMARY: the palette index, filtered to identities that play the
     // `company` ROLE. `roles` rather than `doc_type`: the palette collapses
@@ -1612,8 +1627,15 @@ export const makeCompaniesRepo = (
     if (key === null) return ok([]);
     if (!isPublished(scope)) return err(registryNotPublished(scope, 'registration-number lookup'));
     try {
-      const rows = await sql<{ cui: string; core_name: string; onrc_name: string | null }>`
-        select i.cui, o.name as core_name, p.name as onrc_name
+      const rows = await sql<{
+        cui: string;
+        core_name: string;
+        onrc_name: string | null;
+        p_legal_form: string | null;
+        p_eligibility_reason: string | null;
+      }>`
+        select i.cui, o.name as core_name, p.name as onrc_name,
+               p.legal_form as p_legal_form, p.eligibility_reason as p_eligibility_reason
         from companies_v2.onrc_published_identifier_profiles i
         join core.organizations o
           on o.cui = i.cui and o.kind = 'company' and ${organizationRowIsPublic('o.privacy_class')}
@@ -1628,13 +1650,18 @@ export const makeCompaniesRepo = (
       for (const r of rows.rows) {
         if (seen.has(r.cui)) continue;
         seen.add(r.cui);
+        const naturalPerson = isNaturalPersonForm({
+          eligibilityReason: r.p_eligibility_reason,
+          legalForm: r.p_legal_form,
+        });
+        const onrc = servedCompanyName(r.onrc_name, naturalPerson);
         hits.push({
           dim: 'regnum',
           value: r.cui,
-          label: r.onrc_name ?? r.core_name,
+          label: onrc ?? servedCompanyName(r.core_name, naturalPerson) ?? r.cui,
           cui: r.cui,
           confidence: null,
-          labelSource: r.onrc_name === null ? 'core_organization' : 'onrc_edition',
+          labelSource: onrc === null ? 'core_organization' : 'onrc_edition',
         });
       }
       return ok(hits);
@@ -1905,6 +1932,25 @@ export const makeCompaniesRepo = (
         and ${organizationRowIsPublic('o.privacy_class')}
         and length(o.cui) <= ${sql.lit(MAX_SERVED_CUI_DIGITS)}`.execute(db);
 
+  const servedCompanyCuis = async (
+    cuis: readonly string[]
+  ): Promise<Result<ReadonlySet<string>, ApiError>> => {
+    const normalized = [
+      ...new Set(cuis.map((c) => normalizeCui(c)).filter((c): c is string => c !== null)),
+    ];
+    if (normalized.length === 0) return ok(new Set<string>());
+    try {
+      const rows = await sql<{ cui: string }>`
+        select o.cui from core.organizations o
+        where ${inTextList(sql`o.cui`, normalized)} and o.kind = 'company'
+          and ${organizationRowIsPublic('o.privacy_class')}
+          and length(o.cui) <= ${sql.lit(MAX_SERVED_CUI_DIGITS)}`.execute(db);
+      return ok(new Set(rows.rows.map((row) => row.cui)));
+    } catch (error) {
+      return err(databaseError('servedCompanyCuis failed', error));
+    }
+  };
+
   /** Pure assembly: the latest financial is fetched separately and passed in. */
   const sliceFromRow = (
     row: SliceRow,
@@ -1913,7 +1959,7 @@ export const makeCompaniesRepo = (
     qualificationReadable: boolean
   ): CompanyEntitySlice => {
     const profile = profileFromRow(row);
-    const { name, nameSource } = displayName(row.core_name, profile);
+    const { name, nameSource } = displayName(row.core_name, profile, row.cui);
     const status = profile?.statusCode.value ?? null;
     return {
       cui: row.cui,
@@ -1960,6 +2006,8 @@ export const makeCompaniesRepo = (
     cuis: readonly string[],
     scope: CompanyRegistryEnvelope
   ): Promise<Result<ReadonlyMap<string, CompanyEntitySlice>, ApiError>> => {
+    const refusal = companyNamesRefusal(scope);
+    if (refusal !== null) return err(refusal);
     const normalized = [
       ...new Set(cuis.map((c) => normalizeCui(c)).filter((c): c is string => c !== null)),
     ];
@@ -1988,6 +2036,8 @@ export const makeCompaniesRepo = (
   ): Promise<Result<CompanyPresenceCounts | null, ApiError>> => {
     const cui = normalizeCui(rawCui);
     if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
+    const refusal = companyNamesRefusal(scope);
+    if (refusal !== null) return err(refusal);
     try {
       const spine = await readSpineRows([cui], scope);
       const row = spine.rows[0];
@@ -2007,7 +2057,7 @@ export const makeCompaniesRepo = (
           ? readCaenObservations(db, scope.editionId, cui)
           : Promise.resolve({ rows: [], truncated: false }),
       ]);
-      const { name, nameSource } = displayName(row.core_name, profile);
+      const { name, nameSource } = displayName(row.core_name, profile, cui);
       const status = profile?.statusCode.value ?? null;
       return ok({
         cui,
@@ -2055,6 +2105,7 @@ export const makeCompaniesRepo = (
     resolveCaen,
     resolveCounty,
     countBy,
+    servedCompanyCuis,
     presenceCounts,
     profileSlicesForCuis,
     publishedEditions,

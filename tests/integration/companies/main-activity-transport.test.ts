@@ -208,34 +208,9 @@ const makeWorld = (over: Partial<World> = {}): { world: World; repo: CompaniesRe
       world.events.push('history-visibility');
       return ok(currentVisibility(kind, ids));
     }),
-    profileSlicesForCuis: vi.fn(async (cuis: readonly string[], scope: CompanyRegistryEnvelope) =>
-      ok(
-        new Map(
-          cuis.includes(CUI)
-            ? [
-                [
-                  CUI,
-                  {
-                    cui: CUI,
-                    name: 'OMV PETROM SA',
-                    nameSource: 'core_organization' as const,
-                    legalForm: null,
-                    headlineStatus: null,
-                    vatPayer: null,
-                    declaredFiscallyInactive: null,
-                    registrationDate: null,
-                    registrationDatePresent: false,
-                    territory: null,
-                    latestFinancial: null,
-                    registryCuiState: 'in_edition' as const,
-                    registry: scope,
-                    asOf: { onrc: null, anaf: null },
-                  },
-                ],
-              ]
-            : []
-        )
-      )
+    // The history's presence check: the public spine seek, with no name read.
+    servedCompanyCuis: vi.fn(async (cuis: readonly string[]) =>
+      ok(new Set(cuis.includes(CUI) ? [CUI] : []))
     ),
   });
   return { world, repo };

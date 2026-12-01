@@ -18,7 +18,13 @@
  * Search labels and company values come from a witnessed Meili generation.
  * The companies module refreshes a read-only access snapshot in the background
  * once per minute; it expires within the user-approved three-minute bound.
- * Search and final serialization read memory only, never hydrate or query PG.
+ * Search and final serialization read memory only, never hydrate or query PG,
+ * with one exception: the name mask. A hit whose code is a natural-person form
+ * (`person-name-mask`) is served with its name masked, decided by the registry
+ * forms of the page's codes, read in one statement per answer and applied
+ * after the candidate cache, so a cached page is masked by the forms as they
+ * are now. When that read fails, every CUI identity is withheld, as for a
+ * missing check.
  * Missing/expired access or an unwitnessed generation withholds CUI identities;
  * a source-scope change withholds company-owned values until a new generation.
  * Candidate caching, source-role separation, and honest outage behavior remain.
@@ -53,6 +59,7 @@ import {
   validEntityTags,
 } from '../filters/meili-array.js';
 import { searchQueryProblem, type SearchPolicy } from '../filters/search-policy.js';
+import { maskPersonName } from '../person-name-mask.js';
 import { projectedCompanyValues } from '../projected-company-values.js';
 import {
   PALETTE_GENERATION_CONTROL_ID,
@@ -78,6 +85,7 @@ import {
 import type {
   EntitiesSearchResult,
   MeiliClient,
+  NaturalPersonFormRepo,
   SearchCandidateCache,
   SearchCompanyContributionPort,
   SearchCuiParent,
@@ -105,6 +113,8 @@ export interface GlobalSearchDeps {
    * contribution is unavailable.
    */
   readonly companySearch?: SearchCompanyContributionPort;
+  /** The registry forms behind the name mask: read once per answer, for the page's codes. */
+  readonly naturalPersonForms: NaturalPersonFormRepo;
   /** Candidate-answer cache (GraphQL); absent → every request fetches candidates. */
   readonly candidateCache?: SearchCandidateCache;
 }
@@ -331,6 +341,8 @@ interface ServingContext {
   readonly parents: ReadonlyMap<string, SearchCuiParent> | null;
   /** A witnessed `palette-company-v1` generation: company keys are separable. */
   readonly separable: boolean;
+  /** The codes of this page that are natural-person forms: their names are served masked. */
+  readonly personForms: ReadonlySet<string>;
 }
 
 /** One CUI-identity hit with its company-owned fields refreshed from `values`, or removed. */
@@ -399,6 +411,48 @@ const refreshIdentity = (
   };
 };
 
+/**
+ * The forms an identifier of a company is written in: its code, a registration
+ * number, a European identifier. The index can hold any text where an
+ * identifier belongs, so a value of any other form is not one.
+ */
+const IDENTIFIER_FORMS: readonly RegExp[] = [
+  /^(?:RO)?\d{1,10}$/iu,
+  /^[JFC][\d/]{3,20}$/iu,
+  /^ROONRC\.[JFC][\d/]{3,20}$/iu,
+];
+
+const identifierShaped = (value: string): boolean =>
+  IDENTIFIER_FORMS.some((form) => form.test(value));
+
+/**
+ * A served CUI identity of a natural-person form: the name masked wherever it
+ * is served (the title, the company values), the code standing in when the
+ * mask leaves nothing. Only a company document's subtitle is built here (legal
+ * form and county); any other subtitle or snippet is index text and is not
+ * served, and neither the index document nor its address travels with the hit.
+ * Of its identifiers only those in a known form are kept (`IDENTIFIER_FORMS`).
+ */
+const personFormIdentity = (hit: SearchHit, cui: string): SearchHit => {
+  const companyDocument = hit.docType === 'company';
+  const rest = omit(hit, ['subtitle', 'url'] as const);
+  return {
+    ...rest,
+    title: maskPersonName(hit.title) ?? cui,
+    snippet: companyDocument ? hit.snippet : null,
+    ...(companyDocument && hit.subtitle !== undefined && { subtitle: hit.subtitle }),
+    ...(hit.identifiers != null && { identifiers: hit.identifiers.filter(identifierShaped) }),
+    attrs: {},
+    ...(hit.company != null && {
+      company: {
+        ...hit.company,
+        name: maskPersonName(hit.company.name) ?? cui,
+        identifiers: hit.company.identifiers.filter(identifierShaped),
+      },
+    }),
+  };
+};
+
 /** Withhold, keep or refresh one candidate under the answer's serving context. */
 const serveCandidate = (hit: SearchHit, context: ServingContext): SearchHit | null => {
   const key = identityKeyOf(hit);
@@ -422,7 +476,8 @@ const serveCandidate = (hit: SearchHit, context: ServingContext): SearchHit | nu
     parent.kind === 'company' && context.state !== 'unavailable' ? parent.values : null;
   // A company document is all company-owned: nothing current to show → withheld.
   if (hit.docType === 'company' && values === null) return null;
-  return refreshIdentity(hit, key.cui, parent, values, context.separable);
+  const served = refreshIdentity(hit, key.cui, parent, values, context.separable);
+  return context.personForms.has(key.cui) ? personFormIdentity(served, key.cui) : served;
 };
 
 /** The CUIs of an answer's CUI identities (the privacy batch, and what the final check rechecks). */
@@ -731,15 +786,20 @@ export const makeGlobalSearch = async (
     );
   }
   const companyScope = access?.scopeKey ?? null;
+  // The name mask, after the candidate cache: the registry forms of this page's
+  // codes as they are now. Unreadable: no identity can be served with a name.
+  const forms = await deps.naturalPersonForms.naturalPersonCodes(servedIdentityCuis(candidates));
+  const formsUnreadable = forms.isErr();
   const context: ServingContext = {
-    state: current && !malformed ? 'current' : 'unavailable',
-    parents: access !== null && witness.witnessed ? parents : null,
+    state: current && !malformed && !formsUnreadable ? 'current' : 'unavailable',
+    parents: access !== null && witness.witnessed && !formsUnreadable ? parents : null,
     separable: witness.witnessed,
+    personForms: forms.isOk() ? forms.value : new Set<string>(),
   };
   const reason: SearchCompanyContributionReason | null =
-    current && !malformed
+    current && !malformed && !formsUnreadable
       ? null
-      : access === null || malformed
+      : access === null || malformed || formsUnreadable
         ? 'company_check_unavailable'
         : !witness.witnessed
           ? witness.reason
