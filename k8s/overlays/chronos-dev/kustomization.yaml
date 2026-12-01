@@ -23,5 +23,5 @@ patches:
 # Chronos image pin is independent of the shared Phoenix base.
 images:
 - name: harbor.devostack.com/hack-for-facts/hack-for-facts-eb-server
-  newName: harbor.devostack.com/hack-for-facts/hack-for-facts-eb-server
-  newTag: 006886a73725459eab9e468043e21b489e312a87
+  newName: harbor.musclecode.io/transparenta-eu-services/hack-for-facts-eb-server
+  newTag: 2a53f4663c1c8b4cc1cbe485af1dc022b1556f4b
