@@ -20,6 +20,7 @@ import { makeExecutableSchema } from '@graphql-tools/schema';
 import fastifyLib, { type FastifyInstance, type FastifyReply } from 'fastify';
 import mercuriusPlugin from 'mercurius';
 
+import { registerAccessLog, type AccessLogMode } from './access-log.js';
 import { registerAuthSessionRoute } from './auth-session-route.js';
 import {
   registerChronosDevNotificationDelivery,
@@ -49,7 +50,6 @@ import {
 import { PAGED_SURFACES } from './paging-registry.js';
 import { publicHealthReport, publicServiceStatus } from './public-health.js';
 import { registerUsageSignals, usageSignalFrameworkErrors } from './usage-signals.js';
-import { registerAccessLog, type AccessLogMode } from './access-log.js';
 import { registerUserStoreRoutes } from './user-store-routes.js';
 import { fastifyTrustProxy, type TrustProxySetting } from '../infra/config/trust-proxy.js';
 import {
