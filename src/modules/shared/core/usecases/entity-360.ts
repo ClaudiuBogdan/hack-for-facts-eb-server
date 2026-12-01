@@ -71,7 +71,7 @@ export interface Entity360 {
  * in both cases is the point — the same wording the companies surface uses, so
  * the two can't drift into disagreeing about the same identifier.
  */
-const withheldIdentifier = (): ApiError =>
+export const withheldIdentifier = (): ApiError =>
   invalidInput(
     `identifiers longer than ${String(MAX_SERVED_CUI_DIGITS)} digits are not served`,
     'cui'

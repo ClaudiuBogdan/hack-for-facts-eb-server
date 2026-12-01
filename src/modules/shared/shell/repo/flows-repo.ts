@@ -13,30 +13,67 @@
 import { sql, type Kysely } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
+import {
+  organizationIdentifierIsServable,
+  organizationRowIsPublic,
+} from './organization-privacy.js';
 import { databaseError, invalidInput, type ApiError } from '../../core/errors.js';
 import { filterHash } from '../../core/filters/derive.js';
 import { buildNextCursor, decodeCursor, type CursorPage } from '../../core/pagination.js';
+import {
+  isWithheldOrganizationIdentifier,
+  type Counterparty,
+  type CounterpartyNetwork,
+  type FlowAggregateGroup,
+  type FlowDirection,
+  type FlowSummary,
+  type FlowTypeBreakdown,
+  type FlowYearBreakdown,
+  type MoneyFlow,
+  type NetworkEdge,
+  type NetworkNode,
+} from '../../core/types.js';
+import { withheldIdentifier } from '../../core/usecases/entity-360.js';
 import { isPlaceholderName } from '../../core/usecases/organization-labels.js';
 
 import type { FlowListOptions, FlowReadOptions, FlowsRepo } from '../../core/ports.js';
-import type {
-  Counterparty,
-  CounterpartyNetwork,
-  FlowAggregateGroup,
-  FlowDirection,
-  FlowSummary,
-  FlowTypeBreakdown,
-  FlowYearBreakdown,
-  MoneyFlow,
-  NetworkEdge,
-  NetworkNode,
-} from '../../core/types.js';
 import type { ProdDatabase } from '../db/types.js';
 
 type Db = Kysely<ProdDatabase>;
 
 const cuiColumnFor = (direction: FlowDirection): 'payer_cui' | 'payee_cui' =>
   direction === 'in' ? 'payee_cui' : 'payer_cui';
+
+/**
+ * The kernel's served-identifier rule on a party column (PRJ-NY8D): a party
+ * code is returned only when it has at most `MAX_SERVED_CUI_DIGITS` characters.
+ * The test is on the column's text, so a code written longer with a prefix is
+ * left out too; a flow with no code on that side passes. Applied in SQL, before
+ * any ranking, limit or page cut, so a row that is left out never takes a place.
+ */
+const servedCode = (column: 'payer_cui' | 'payee_cui') => organizationIdentifierIsServable(column);
+
+/**
+ * A party read asked FOR a longer code gets the kernel's typed refusal before
+ * any statement (the same answer whether or not a row exists). `makeFlowsRepo`
+ * applies it to itself. A decorator that reads for the queried code before the
+ * repository does is wrapped in it again, so the refusal still comes first.
+ */
+export const withPartyCodeRefusal = (flows: FlowsRepo): FlowsRepo => ({
+  ...flows,
+  getTopCounterparties: async (cui, direction, limit, options) =>
+    isWithheldOrganizationIdentifier(cui)
+      ? err(withheldIdentifier())
+      : flows.getTopCounterparties(cui, direction, limit, options),
+  listFlows: async (cui, options) =>
+    isWithheldOrganizationIdentifier(cui)
+      ? err(withheldIdentifier())
+      : flows.listFlows(cui, options),
+  getCounterpartyNetwork: async (rootCui, depth, nodeLimit, options) =>
+    isWithheldOrganizationIdentifier(rootCui)
+      ? err(withheldIdentifier())
+      : flows.getCounterpartyNetwork(rootCui, depth, nodeLimit, options),
+});
 
 /** Stable filter hash for a flow list query (binds the cursor — §14.3). */
 const flowFhash = (cui: string, o: FlowListOptions): string =>
@@ -53,7 +90,7 @@ const flowFhash = (cui: string, o: FlowListOptions): string =>
     })
   );
 
-export const makeFlowsRepo = (db: Db): FlowsRepo => ({
+const readFlows = (db: Db): FlowsRepo => ({
   async getFlowSummary(
     cui: string,
     direction: FlowDirection,
@@ -158,6 +195,7 @@ export const makeFlowsRepo = (db: Db): FlowsRepo => ({
         ])
         .where(self, '=', cui)
         .where(cp, 'is not', null)
+        .where(servedCode(cp))
         .$if(excluded.length > 0, (q) => q.where('flow_type', 'not in', excluded))
         .groupBy(cp)
         .orderBy(sql`sum(amount_ron) desc nulls last`)
@@ -168,7 +206,8 @@ export const makeFlowsRepo = (db: Db): FlowsRepo => ({
       // (diacritics dropped, `RO`+CUI prefixes, old abbreviations). Overlay the
       // canonical `core.organizations.name` when the counterparty CUI is a known org
       // (any kind — many payers are public entities), keeping the flows-side name as
-      // a fallback. Bounded by the ≤100 top-N, so it's one small extra lookup.
+      // a fallback. Public rows only, as every identity read of the kernel. Bounded
+      // by the ≤100 top-N, so it's one small extra lookup.
       const cpCuis = rows.map((r) => r.cp_cui).filter((c): c is string => c !== null);
       const canonicalName = new Map<string, string>();
       if (cpCuis.length > 0) {
@@ -176,6 +215,7 @@ export const makeFlowsRepo = (db: Db): FlowsRepo => ({
           .selectFrom('core.organizations')
           .select(['cui', 'name'])
           .where('cui', 'in', cpCuis)
+          .where(organizationRowIsPublic('privacy_class'))
           .execute();
         // 23,093 `kind='unknown'` rows are minted placeholders whose name IS the
         // CUI (measured 2026-08-25) — overlaying one DEGRADES a real flows-side
@@ -218,7 +258,13 @@ export const makeFlowsRepo = (db: Db): FlowsRepo => ({
     }
 
     try {
-      let query = db.selectFrom('flows.money_flows').where(col, '=', cui);
+      // A flow with a longer code on EITHER side is left out whole: its title and
+      // names are not served beside a blanked code.
+      let query = db
+        .selectFrom('flows.money_flows')
+        .where(col, '=', cui)
+        .where(servedCode('payer_cui'))
+        .where(servedCode('payee_cui'));
       if (options.flowType !== undefined) query = query.where('flow_type', '=', options.flowType);
       const excluded = [...(options.excludeFlowTypes ?? [])];
       if (excluded.length > 0) query = query.where('flow_type', 'not in', excluded);
@@ -322,8 +368,10 @@ export const makeFlowsRepo = (db: Db): FlowsRepo => ({
     const effectiveDepth = Math.min(Math.max(depth, 1), 2);
     const effectiveNodeLimit = Math.min(Math.max(nodeLimit, 1), 50);
 
-    const directRows = async (cui: string, perSide: number) =>
-      db
+    // Each side ranks and limits inside its own subquery: an ORDER BY or LIMIT of
+    // one side written after the UNION is not a statement Postgres accepts.
+    const directRows = async (cui: string, perSide: number) => {
+      const paid = db
         .selectFrom('flows.money_flows')
         .select([
           'payee_cui as cp_cui',
@@ -334,28 +382,33 @@ export const makeFlowsRepo = (db: Db): FlowsRepo => ({
         ])
         .where('payer_cui', '=', cui)
         .where('payee_cui', 'is not', null)
+        .where(servedCode('payee_cui'))
         .$if(excluded.length > 0, (q) => q.where('flow_type', 'not in', excluded))
         .groupBy('payee_cui')
         .orderBy(sql`sum(amount_ron) desc nulls last`)
-        .limit(perSide)
-        .unionAll(
-          db
-            .selectFrom('flows.money_flows')
-            .select([
-              'payer_cui as cp_cui',
-              sql<string | null>`max(payer_name)`.as('cp_name'),
-              sql<string>`'in'`.as('direction'),
-              sql<string>`coalesce(sum(amount_ron), 0)`.as('total'),
-              sql<string>`count(*)`.as('flow_count'),
-            ])
-            .where('payee_cui', '=', cui)
-            .where('payer_cui', 'is not', null)
-            .$if(excluded.length > 0, (q) => q.where('flow_type', 'not in', excluded))
-            .groupBy('payer_cui')
-            .orderBy(sql`sum(amount_ron) desc nulls last`)
-            .limit(perSide)
-        )
+        .limit(perSide);
+      const received = db
+        .selectFrom('flows.money_flows')
+        .select([
+          'payer_cui as cp_cui',
+          sql<string | null>`max(payer_name)`.as('cp_name'),
+          sql<string>`'in'`.as('direction'),
+          sql<string>`coalesce(sum(amount_ron), 0)`.as('total'),
+          sql<string>`count(*)`.as('flow_count'),
+        ])
+        .where('payee_cui', '=', cui)
+        .where('payer_cui', 'is not', null)
+        .where(servedCode('payer_cui'))
+        .$if(excluded.length > 0, (q) => q.where('flow_type', 'not in', excluded))
+        .groupBy('payer_cui')
+        .orderBy(sql`sum(amount_ron) desc nulls last`)
+        .limit(perSide);
+      return db
+        .selectFrom(paid.as('paid'))
+        .selectAll()
+        .unionAll(db.selectFrom(received.as('received')).selectAll())
         .execute();
+    };
 
     try {
       const nodes = new Map<string, NetworkNode>();
@@ -365,6 +418,7 @@ export const makeFlowsRepo = (db: Db): FlowsRepo => ({
         .selectFrom('core.organizations')
         .select(['name'])
         .where('cui', '=', rootCui)
+        .where(organizationRowIsPublic('privacy_class'))
         .limit(1)
         .executeTakeFirst();
       nodes.set(rootCui, {
@@ -470,3 +524,6 @@ export const makeFlowsRepo = (db: Db): FlowsRepo => ({
     }
   },
 });
+
+/** The flows repository, with the identifier refusal ahead of every party read. */
+export const makeFlowsRepo = (db: Db): FlowsRepo => withPartyCodeRefusal(readFlows(db));
