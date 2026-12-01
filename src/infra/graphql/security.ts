@@ -97,6 +97,8 @@ export const makeGraphQLValidationRules = (isProduction: boolean): ValidationRul
  * normalization/population explanations the client shows verbatim).
  */
 const SAFE_ERROR_CODES = new Set([
+  // A later page of a gated list, asked anonymously (paging access, owner 1 Dec 2026).
+  'AUTH_REQUIRED',
   'UNAUTHENTICATED',
   'FORBIDDEN',
   'BAD_USER_INPUT',
@@ -148,6 +150,7 @@ export const withLoggedReason = <E extends object>(error: E, reason: string | un
  * `other_code`, so a code built from caller text can never reach a log line.
  */
 const KNOWN_CODES: ReadonlySet<string> = new Set([
+  'AUTH_REQUIRED',
   'BAD_USER_INPUT',
   'INVALID_INPUT',
   'NOT_FOUND',

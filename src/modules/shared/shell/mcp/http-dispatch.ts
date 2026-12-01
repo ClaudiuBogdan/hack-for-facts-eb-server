@@ -14,6 +14,7 @@
  * Fastify `inject()` alike.
  */
 
+import type { PagingIdentity } from '../../core/paging-access.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 interface JsonRpcMessage {
@@ -34,12 +35,19 @@ interface DispatchTransport {
   onerror?: (error: Error) => void;
 }
 
-/** Factory for a freshly-built MCP server (kernel + module tools registered). */
-export type McpServerFactory = () => McpServer;
+/** What one HTTP request tells the server it builds: the caller's paging identity. */
+export interface McpDispatchContext {
+  readonly pagingIdentity?: PagingIdentity;
+  /** Called when the paging gate refuses a tool call of this request. */
+  readonly onDenied?: () => void;
+}
+
+/** Factory for a freshly-built MCP server (kernel + module tools registered), per request. */
+export type McpServerFactory = (context?: McpDispatchContext) => McpServer;
 
 export interface McpHttpDispatcher {
   /** Dispatch one JSON-RPC request and return the response (or null for notifications). */
-  dispatch(message: unknown): Promise<JsonRpcMessage | null>;
+  dispatch(message: unknown, context?: McpDispatchContext): Promise<JsonRpcMessage | null>;
   close(): Promise<void>;
 }
 
@@ -75,7 +83,7 @@ export const createMcpHttpDispatcher = (makeServer: McpServerFactory): McpHttpDi
   let closed = false;
 
   return {
-    async dispatch(raw: unknown): Promise<JsonRpcMessage | null> {
+    async dispatch(raw: unknown, context?: McpDispatchContext): Promise<JsonRpcMessage | null> {
       if (closed)
         return { jsonrpc: '2.0', id: null, error: { code: -32_000, message: 'dispatcher closed' } };
 
@@ -83,7 +91,7 @@ export const createMcpHttpDispatcher = (makeServer: McpServerFactory): McpHttpDi
 
       const message = raw;
       const clientId = message.id;
-      const server = makeServer();
+      const server = makeServer(context);
 
       let resolveOnce: ((m: JsonRpcMessage | null) => void) | undefined;
       let responseTimer: ReturnType<typeof setTimeout> | undefined;

@@ -84,6 +84,11 @@ const main = async (): Promise<void> => {
   delete process.env['PGSSLMODE'];
 
   // Parse and validate environment
+  // Paging access (owner, 1 Dec 2026) is built for the redesign entrypoint only: its verifier here
+  // takes no issuer, so the switch must not be set on this entrypoint until it does.
+  if (process.env['PAGING_AUTH_ENFORCED'] === 'true') {
+    throw new Error('PAGING_AUTH_ENFORCED is not supported on the legacy entrypoint (dist/api.js)');
+  }
   const env = parseEnv(process.env);
   const config = createConfig(env);
 

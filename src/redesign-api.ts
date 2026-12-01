@@ -51,6 +51,7 @@ const main = async (): Promise<void> => {
     ngoRegistryEnabled: config.ngoRegistryEnabled ?? false,
     publicEnterprisesEnabled: config.publicEnterprisesEnabled ?? false,
     electionsEnabled: config.electionsEnabled ?? false,
+    pagingAuthEnforced: config.pagingAuthEnforced,
     ...(config.legalSearch !== undefined && { legalSearch: config.legalSearch }),
     ...(config.legalSource !== undefined && { legalSource: config.legalSource }),
     ...(config.companiesAnalytics !== undefined && {

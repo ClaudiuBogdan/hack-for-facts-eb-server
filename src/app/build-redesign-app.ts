@@ -32,6 +32,19 @@ import {
 import { registerInsDatasetRequestRoutes } from './ins-dataset-request-routes.js';
 import { makeInsGraphqlLifecycle } from './ins-graphql-session.js';
 import { registerNativeMapRoutes } from './native-map-routes.js';
+import {
+  guardSchemaPaging,
+  makePagingRegistry,
+  mcpGateFor,
+  markPagingDenied,
+  pagingIdentityOf,
+  pagingRegistryOf,
+  type PagingRegistry,
+  registerPagingIdentity,
+  registerPagingRoutes,
+  withPagingDenialFormatter,
+} from './paging-guard.js';
+import { PAGED_SURFACES } from './paging-registry.js';
 import { publicHealthReport, publicServiceStatus } from './public-health.js';
 import { registerUsageSignals, usageSignalFrameworkErrors } from './usage-signals.js';
 import { registerUserStoreRoutes } from './user-store-routes.js';
@@ -181,6 +194,12 @@ export interface BuildRedesignAppDeps {
    * where every caller is anonymous.
    */
   readonly authProvider?: AuthProvider;
+  /**
+   * Paging access (owner decision, 1 Dec 2026; env PAGING_AUTH_ENFORCED, off by default): an
+   * anonymous caller reads only the first page of a gated list, at most 100 rows. Needs
+   * `authProvider`; on without it the surface refuses to start. Off, nothing of it is installed.
+   */
+  readonly pagingAuthEnforced?: boolean;
   readonly userData?: {
     readonly db: Kysely<UserDatabase>;
     readonly signingSecret: string;
@@ -290,6 +309,9 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
     // trusting X-Forwarded-For (X/F15). Off only for a directly exposed process.
     trustProxy: fastifyTrustProxy(deps.trustProxy),
   });
+  // Paging access (PAGING_AUTH_ENFORCED): the REST gates and the cache headers go on every route,
+  // the usage signals' own included, so this route hook comes first. It adds no request hook.
+  if (deps.pagingAuthEnforced === true) installPagingRoutes(app, deps.authProvider);
   // The usage signals before every other hook, plugin and route (CORS below answers a preflight
   // from a request hook).
   registerUsageSignals(app);
@@ -432,6 +454,17 @@ export const registerCompression = async (app: FastifyInstance): Promise<void> =
  * The kernel's `onClose` hook is added to the passed scope, so it closes when
  * the owning app closes.
  */
+/** The paging registry and its route hooks; without a verifier the switch fails startup. */
+const installPagingRoutes = (
+  app: FastifyInstance,
+  authProvider: AuthProvider | undefined
+): PagingRegistry => {
+  if (authProvider === undefined) registerPagingIdentity(app, undefined); // throws
+  const registry = makePagingRegistry(PAGED_SURFACES);
+  registerPagingRoutes(app, registry);
+  return registry;
+};
+
 export const registerRedesignSurface = async (
   app: FastifyInstance,
   deps: BuildRedesignAppDeps
@@ -444,6 +477,13 @@ export const registerRedesignSurface = async (
   // Registered FIRST (after the mask) so its onSend hook wraps every route declared below
   // (Fastify hooks are inherited by routes registered after the plugin, not before).
   await registerCompression(app);
+  // Paging access: the REST gates and cache headers are on already when `buildRedesignApp`
+  // composed this app (before its first route); otherwise they go on here. Then the identity hook.
+  const pagingRegistry =
+    deps.pagingAuthEnforced === true
+      ? (pagingRegistryOf(app) ?? installPagingRoutes(app, deps.authProvider))
+      : undefined;
+  if (pagingRegistry !== undefined) registerPagingIdentity(app, deps.authProvider);
 
   const kernel = await makeKernel({
     ...deps.kernelConfig,
@@ -909,10 +949,15 @@ export const registerRedesignSurface = async (
 
   // The kernel resolver map is a plain resolver object; @graphql-tools types it
   // as IResolvers. Cast through unknown — shape is correct at runtime.
-  const schema = makeExecutableSchema({
+  const executableSchema = makeExecutableSchema({
     typeDefs,
     resolvers: mergedResolvers as unknown as Record<string, never>,
   });
+  // Paging access: every gated field of the final schema, root or nested, wrapped once.
+  const schema =
+    pagingRegistry === undefined
+      ? executableSchema
+      : guardSchemaPaging(executableSchema, pagingRegistry);
 
   const isProduction = process.env['NODE_ENV'] === 'production';
 
@@ -934,7 +979,11 @@ export const registerRedesignSurface = async (
     graphiql: deps.enableGraphiQL ?? !isProduction,
     allowBatchedQueries: false,
     validationRules: makeGraphQLValidationRules(isProduction),
-    errorFormatter: makeGraphQLErrorFormatter(isProduction),
+    // A refused gated list answers `data: null` for the whole operation (no partial data).
+    errorFormatter:
+      pagingRegistry === undefined
+        ? makeGraphQLErrorFormatter(isProduction)
+        : withPagingDenialFormatter(makeGraphQLErrorFormatter(isProduction)),
     context: graphqlContext,
   });
   insLifecycle?.registerHooks();
@@ -980,7 +1029,8 @@ export const registerRedesignSurface = async (
   // listen and inject() alike.
   const mcpDispatcher = kernel.buildMcpDispatcher(
     [...moduleMcpTools, ...(deps.mcpTools ?? [])],
-    moduleMcpResources
+    moduleMcpResources,
+    pagingRegistry === undefined ? {} : { gateFor: mcpGateFor(pagingRegistry) }
   );
 
   // The route is anonymous until per-user MCP auth lands, so it gets the same
@@ -1006,7 +1056,17 @@ export const registerRedesignSurface = async (
           error: { code: -32000, message: 'Rate limit exceeded — retry later' },
         });
     }
-    const response = await mcpDispatcher.dispatch(request.body);
+    const response = await mcpDispatcher.dispatch(
+      request.body,
+      pagingRegistry === undefined
+        ? undefined
+        : {
+            pagingIdentity: pagingIdentityOf(request),
+            onDenied: () => {
+              markPagingDenied(request);
+            },
+          }
+    );
     if (response === null) return reply.code(202).send();
     return reply.code(200).send(response);
   });

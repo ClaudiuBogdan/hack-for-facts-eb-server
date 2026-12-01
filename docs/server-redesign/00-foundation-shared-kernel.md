@@ -903,3 +903,51 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   The name fields of a module's answer types are classified in its own tests
   (`tests/unit/pnrr/served-names.test.ts` is the model).
 - Modules with naming rules of their own (procurement, ngos, judicial) keep them.
+
+### 15.9 Paging access — later pages of index lists need a signed-in user (owner, 1 Dec 2026)
+
+Behind `PAGING_AUTH_ENFORCED` (off by default; redesign entrypoint only, the legacy one refuses
+to start with it): an anonymous caller reads only the first page of a **gated** list, at most 100
+rows. A larger requested size, or a larger implicit default, is trimmed to 100. A later page, a
+non-zero offset or any continuation token is refused with `AUTH_REQUIRED`. A signed-in caller,
+verified by the Clerk verifier, pages as before. A missing, expired or invalid token reads as
+anonymous and never rejects a first page.
+
+- **The rule** (`shared/core/paging-access.ts`, pure) and **the registry** (`src/app/paging-registry.ts`,
+  `PAGED_SURFACES`): every paged GraphQL field (root or nested, inside input objects too), MCP
+  tool and REST route is declared `gated` or `open`, each `open` one with its reason.
+- **The transports** (`src/app/paging-guard.ts`):
+  - GraphQL wraps each gated field's resolver. A refused operation answers `data: null` and its
+    refusals only, never a sibling's error.
+  - REST answers 401 from a first pre-handler.
+  - MCP answers a tool error with `errorCode: AUTH_REQUIRED` from the dispatcher; the CNP refusal
+    stays first.
+  - A response to a request carrying `Authorization`, or one a gate refused, is `private, no-store`
+    with no validators. Other cacheable responses vary on `Authorization`.
+- **Unreadable numbers fail closed.** For an anonymous caller on a gated list, a page, offset
+  or size the rule can't read exactly (`"2abc"`, `"0500"` as raw text) is refused, so a
+  lenient decoder can't read it as a later page or more rows. A token request loses its
+  conditional headers, so it is never answered 304.
+- **One access per record set.** `SAME_DATA_GROUPS` lists the surfaces that serve the same
+  records on different transports or paths; a list gated on one is gated on all. An open
+  GraphQL list whose items are a gated list's item type needs a reviewed reason
+  (`OPEN_SAME_ITEM_REVIEWED`).
+- **A new paged surface is declared in the registry.** `tests/integration/paging-registry.test.ts`
+  scans the composed app with every flag on, the user features included. It fails on:
+  - an undeclared paging argument: a GraphQL argument, an MCP schema path through refs and
+    alternatives, a REST query or body schema key, or a paging key a schema-less handler reads.
+    A schema-less handler's keys are found by comparing its answer to each key with its answer
+    to an unknown control key; a route whose answers can't show this is reviewed by hand
+    (`Unreadable:`);
+  - a stale declaration;
+  - a paging argument inside a list;
+  - a gated size whose schema default is over 100 without a declared `defaultSize`;
+  - an unwired gate;
+  - a change to the owner-approved gated set.
+- **Not paging, so not gated:** lists nested in one record's detail with no paging arguments,
+  e.g. a committee's linked bills (up to 500), one project's history, or one contract's
+  modifications. Their size belongs to the response-size and query-cost limits that ship with
+  the rate limit (root, 1 Dec 2026).
+- **Before the switch can be turned on:** the PNRR dashboard snapshot (`GET /api/v1/pnrr/dashboard-snapshot`)
+  still returns the whole release over an unauthenticated read. It needs the private dashboard
+  channel (owner decision 5 of the design review) first.

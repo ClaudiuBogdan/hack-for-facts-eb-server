@@ -51,6 +51,8 @@ const RedesignEnvSchema = Type.Object({
   NGO_REGISTRY_ENABLED: Type.Optional(Type.String()),
   PUBLIC_ENTERPRISES_ENABLED: Type.Optional(Type.String()),
   ELECTIONS_ENABLED: Type.Optional(Type.String()),
+  /** Paging access (owner, 1 Dec 2026): 'true' gates later pages of index lists. Off by default. */
+  PAGING_AUTH_ENFORCED: Type.Optional(Type.String()),
   LOG_LEVEL: Type.Optional(Type.String()),
   USER_DATA_DATABASE_URL: Type.Optional(Type.String({ minLength: 1 })),
   USER_DATA_DB_CA_FILE: Type.Optional(Type.String({ minLength: 1 })),
@@ -198,6 +200,8 @@ export interface RedesignConfig {
   readonly ngoRegistryEnabled?: boolean;
   readonly publicEnterprisesEnabled?: boolean;
   readonly electionsEnabled?: boolean;
+  /** PAGING_AUTH_ENFORCED: anonymous callers read only the first page of gated lists. */
+  readonly pagingAuthEnforced: boolean;
   readonly legalSearch?: LegalSearchComposition;
   /** LEGAL_SOURCE: which schema serves acts, versions and text (default 'legacy'). */
   readonly legalSource?: 'legacy' | 'v2';
@@ -708,6 +712,7 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
   return {
     ...composeEmbeddedKernel(e),
     reportedExecutionSummaries: e.BUDGET_REPORTED_EXECUTION_SUMMARIES === 'true',
+    pagingAuthEnforced: e.PAGING_AUTH_ENFORCED === 'true',
     ...(companiesAnalytics !== undefined && { companiesAnalytics }),
     ...(queueRedis !== undefined && { queueRedis }),
     ...(auth !== undefined && { auth }),

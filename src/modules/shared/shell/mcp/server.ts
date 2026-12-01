@@ -23,6 +23,11 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { inputHoldsCnp, maskCnpDeep } from '@/common/privacy/cnp.js';
 
 import { kernelToolInputSchema } from './input-schema.js';
+import {
+  AUTH_REQUIRED_CODE,
+  AUTH_REQUIRED_MESSAGE,
+  type PagingDecision,
+} from '../../core/paging-access.js';
 
 import type { KernelMcpResource, KernelMcpTool, McpToolOutput } from './types.js';
 
@@ -69,6 +74,25 @@ const READ_ONLY_ANNOTATIONS = {
   openWorldHint: false,
 } as const;
 
+/**
+ * A per-request paging gate (owner decision, 1 Dec 2026): the decision for one tool call, made
+ * on the arguments as validated and defaulted. A refusal answers the ordinary tool error with
+ * `errorCode: AUTH_REQUIRED` and no data.
+ */
+export type McpToolGate = (toolName: string, args: Record<string, unknown>) => PagingDecision;
+
+export interface KernelMcpServerOptions {
+  readonly gate?: McpToolGate;
+}
+
+/** The tool error a refused later page answers with: no data, the shared code and message. */
+export const authRequiredToolOutput = (): McpToolOutput => ({
+  ok: false,
+  kind: 'error',
+  errorCode: AUTH_REQUIRED_CODE,
+  error: AUTH_REQUIRED_MESSAGE,
+});
+
 export interface KernelMcpServerConfig {
   readonly name?: string;
   readonly version?: string;
@@ -78,7 +102,8 @@ export interface KernelMcpServerConfig {
 export const createKernelMcpServer = (
   tools: readonly KernelMcpTool[],
   config: KernelMcpServerConfig = {},
-  resources: readonly KernelMcpResource[] = []
+  resources: readonly KernelMcpResource[] = [],
+  options: KernelMcpServerOptions = {}
 ): McpServer => {
   const server = new McpServer(
     {
@@ -100,7 +125,16 @@ export const createKernelMcpServer = (
       // brands them WRITE/DESTRUCTIVE and prompts accordingly) — false here.
       annotations: READ_ONLY_ANNOTATIONS,
     };
-    const handler = async (args: Record<string, unknown>) => toolResponse(await tool.handler(args));
+    const handler = async (args: Record<string, unknown>) => {
+      // The CNP refusal comes first, for any identity (the masked tool answers it); only then the
+      // paging gate, on the arguments the tool reads.
+      if (options.gate !== undefined && !inputHoldsCnp(args)) {
+        const decision = options.gate(tool.name, args);
+        if (decision.kind === 'deny') return toolResponse(authRequiredToolOutput());
+        return toolResponse(await tool.handler({ ...decision.args }));
+      }
+      return toolResponse(await tool.handler(args));
+    };
     if (tool.ui !== undefined) {
       const { resourceUri, visibility } = tool.ui;
       registerAppTool(

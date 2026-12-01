@@ -25,8 +25,12 @@ import { makeKernelLoaders, type KernelLoaders } from './shell/graphql/dataloade
 import { mergeGraphqlSlices, type GraphqlSlice } from './shell/graphql/merge.js';
 import { makeKernelResolvers } from './shell/graphql/resolvers.js';
 import { baseTypeDefs } from './shell/graphql/typedefs.js';
-import { createMcpHttpDispatcher, type McpHttpDispatcher } from './shell/mcp/http-dispatch.js';
-import { createKernelMcpServer } from './shell/mcp/server.js';
+import {
+  createMcpHttpDispatcher,
+  type McpDispatchContext,
+  type McpHttpDispatcher,
+} from './shell/mcp/http-dispatch.js';
+import { createKernelMcpServer, type McpToolGate } from './shell/mcp/server.js';
 import { makeKernelMcpTools } from './shell/mcp/tools.js';
 import { makeKernelMcpResources } from './shell/mcp/widgets/resources.js';
 import { createCache, type KernelCache } from './shell/middleware/cache.js';
@@ -152,12 +156,18 @@ export interface Kernel {
    */
   buildMcpDispatcher(
     moduleTools: readonly KernelMcpTool[],
-    moduleResources?: readonly KernelMcpResource[]
+    moduleResources?: readonly KernelMcpResource[],
+    options?: McpDispatcherOptions
   ): McpHttpDispatcher;
   readonly mcpTools: readonly KernelMcpTool[];
   health(): Promise<HealthReport>;
   servingDatabaseHealth(): Promise<ServiceStatus>;
   close(): Promise<void>;
+}
+
+/** How the dispatcher builds each request's server: its paging gate from the request's context. */
+export interface McpDispatcherOptions {
+  readonly gateFor?: (context: McpDispatchContext | undefined) => McpToolGate | undefined;
 }
 
 // The global entity search queries the single `entities` index (the scrapper's
@@ -393,15 +403,20 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     },
     buildMcpDispatcher(
       moduleTools: readonly KernelMcpTool[],
-      moduleResources: readonly KernelMcpResource[] = []
+      moduleResources: readonly KernelMcpResource[] = [],
+      options: McpDispatcherOptions = {}
     ) {
-      // Per-request server factory (MCP session state must not cross requests).
-      return createMcpHttpDispatcher(() =>
-        createKernelMcpServer([...mcpTools, ...moduleTools], {}, [
-          ...mcpResources,
-          ...moduleResources,
-        ])
-      );
+      // Per-request server factory (MCP session state must not cross requests). A paging gate,
+      // when given, is built per request from that request's dispatch context (its identity).
+      return createMcpHttpDispatcher((context) => {
+        const gate = options.gateFor?.(context);
+        return createKernelMcpServer(
+          [...mcpTools, ...moduleTools],
+          {},
+          [...mcpResources, ...moduleResources],
+          gate === undefined ? {} : { gate }
+        );
+      });
     },
     buildMcpServer(
       moduleTools: readonly KernelMcpTool[],
@@ -426,6 +441,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
 export * from './core/errors.js';
 export * from './core/types.js';
 export * from './core/pagination.js';
+export * from './core/paging-access.js';
 export * from './core/ports.js';
 export * from './core/filters/index.js';
 export * from './shell/filters/index.js';
@@ -474,8 +490,16 @@ export type {
   McpToolOutput,
 } from './shell/mcp/types.js';
 export { kernelToolInputSchema } from './shell/mcp/input-schema.js';
-export { withCnpMaskedOutput } from './shell/mcp/server.js';
-export { createMcpHttpDispatcher, type McpHttpDispatcher } from './shell/mcp/http-dispatch.js';
+export {
+  authRequiredToolOutput,
+  withCnpMaskedOutput,
+  type McpToolGate,
+} from './shell/mcp/server.js';
+export {
+  createMcpHttpDispatcher,
+  type McpDispatchContext,
+  type McpHttpDispatcher,
+} from './shell/mcp/http-dispatch.js';
 export { createCache, type CacheConfig, type KernelCache } from './shell/middleware/cache.js';
 export {
   makeConcurrencyGate,
