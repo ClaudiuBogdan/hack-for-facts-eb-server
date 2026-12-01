@@ -37,7 +37,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { selectActivity, type CompanyActivitySelection } from './activity-selection.js';
-import { COMPANY_REGISTRY_FILTER_FIELDS } from './filters.js';
+import { COMPANY_REGISTRY_FILTER_FIELDS, hasCaenCriterion } from './filters.js';
 import {
   MAIN_HISTORY_DEFAULT_PAGE,
   MAIN_HISTORY_MAX_PAGE,
@@ -156,31 +156,6 @@ const withheldIdentifier = (): ApiError => ({
  */
 export const CAEN_CLASS_LIST_CAVEAT =
   'CAEN criteria (caenCode, onrcCaen) match qualified ONRC class observations only (four-digit original token, known revision, catalog label). A CAEN exclusion keeps a company only when its CAEN coverage is complete and no qualified class has the code: a short token or unlabeled key with the same digits neither matches nor blocks the exclusion, while an unparsed or unknown-revision observation makes coverage partial, so the company is not kept. No qualified match is not proof that no source observation or activity exists.';
-
-/** The operators each CAEN field compiles to a predicate (registry-sql.ts). */
-const CAEN_CRITERION_OPS = {
-  caenCode: ['eq', 'in', 'prefix'],
-  onrcCaen: ['eq', 'in'],
-} as const;
-
-/** The operand shapes `stringValues` (shell/repo/filter-helpers.ts) reads per operator. */
-const OPERAND_READ: Readonly<Record<string, (value: unknown) => boolean>> = {
-  eq: (value) => typeof value === 'string' || typeof value === 'number',
-  in: (value) => Array.isArray(value) && value.length > 0,
-  prefix: (value) => typeof value === 'string',
-};
-
-const hasOperand = (ff: unknown, ops: readonly string[]): boolean => {
-  if (typeof ff !== 'object' || ff === null) return false;
-  const record = ff as Readonly<Record<string, unknown>>;
-  return ops.some((op) => OPERAND_READ[op]?.(record[op]) === true);
-};
-
-/** A CAEN predicate actually applies: an empty `{}` field compiles to none. */
-const hasCaenCriterion = (filter: FilterInput): boolean =>
-  Object.entries(CAEN_CRITERION_OPS).some(
-    ([field, ops]) => hasOperand(filter[field], ops) || hasOperand(filter.exclude?.[field], ops)
-  );
 
 /**
  * Reject an empty `in: []` on any field (inclusion or exclude). The kernel
@@ -1719,9 +1694,6 @@ export const makeCompanyHubStats = async (
       // Leg 3 — COUNTY consensus over the active population.
       const countyRes = await deps.repo.countBy('county', filterActive, s);
       if (countyRes.isErr()) return err(countyRes.error);
-      // Leg 4 — (revision, division) over the active identifiers' observations.
-      const caenRes = await deps.repo.countBy('caenDivision', filterActive, s);
-      if (caenRes.isErr()) return err(caenRes.error);
       return ok({
         totalCompanies: statusRes.value.denominator,
         activeCompanies: activeRes.value,
@@ -1731,7 +1703,10 @@ export const makeCompanyHubStats = async (
         topCounties: countyRes.value.groups
           .filter((g) => g.basis === null)
           .slice(0, TOP_COUNTIES_CAP),
-        caenDivisions: caenRes.value.groups,
+        // No CAEN leg: the division grouping is served only for companies
+        // named by cui and would refuse the active population. Null, never
+        // an empty list (that would read as "no division").
+        caenDivisions: null,
         coverage: countyRes.value.coverage,
       });
     },

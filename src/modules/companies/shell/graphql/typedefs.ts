@@ -1147,8 +1147,8 @@ const objectsAndQuery = /* GraphQL */ `
     statusMix: [CompanyGroupCount!]!
     "Top 10 county consensus buckets among ACTIVE companies; basis buckets excluded (see coverage)."
     topCounties: [CompanyGroupCount!]!
-    "(revision, CAEN division) buckets among ACTIVE companies from observations on the identifier carrying the active observation; distinct CUIs per bucket, overlapping."
-    caenDivisions: [CompanyGroupCount!]!
+    "(revision, CAEN division) buckets among ACTIVE companies. NULL: not computed, never 'no division' (the division grouping is served only for companies named by cui, at most 10,000). A list of overlapping buckets, distinct CUIs per bucket, only once divisions are stored per edition and this API reads them."
+    caenDivisions: [CompanyGroupCount!]
     "Territory coverage of the ACTIVE population."
     coverage: CompanyCoverage!
     registry: CompanyRegistryEnvelope!
@@ -1220,7 +1220,7 @@ const objectsAndQuery = /* GraphQL */ `
       limit: Int = 10
       registryScope: String
     ): CompanyResolveResult
-    "Count-ranked county/status/CAEN-division profile over the list's exact predicates. groupBy=COUNTY requires a selective filter. Needs a PUBLISHED edition. Nullable for per-field error isolation (audit H2)."
+    "Count-ranked county/status/CAEN-division profile over the list's exact predicates. groupBy=COUNTY requires a selective filter. groupBy=CAEN_DIVISION needs the companies named by cui: a cui eq, or a cui in list of at most 10,000 CUIs, which other predicates may narrow. Without one (no filter, a county, a status), or with a CAEN-code predicate (caenCode, onrcCaen, also under exclude), it is refused with INVALID_INPUT, never answered in part. Needs a PUBLISHED edition. Nullable for per-field error isolation (audit H2)."
     companyCountyProfile(
       filter: CompaniesFilter
       groupBy: CompanyGroupBy = COUNTY

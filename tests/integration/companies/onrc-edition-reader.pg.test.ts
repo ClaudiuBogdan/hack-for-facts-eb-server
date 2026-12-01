@@ -903,7 +903,7 @@ d('ONRC edition reader over the real 172000 views', () => {
     expect(caen.denominator).toBe(3); // conflict, split, withdrawn: the population, not a bucket sum
   });
 
-  it('a CAEN-division facet bounded to one company reads it per CUI: class buckets only, the same answer as the set join', async () => {
+  it('a CAEN-division facet reads every scope per CUI: class buckets only, one company and a list alike', async () => {
     const scope = await capture();
     const editionId = scope.editionId ?? '';
     await withReplica(async () => {
@@ -957,10 +957,11 @@ d('ONRC edition reader over the real 172000 views', () => {
       result.groups.map((g) => [g.key, g.count, g.basis]);
 
     // A spine-shaped CUI no organization carries: the two-value list it
-    // completes holds exactly the same one company, but is not a singleton
-    // bound, so it is read by the set join.
+    // completes holds exactly the same one company. Written when a list was
+    // read by a set join over the whole CAEN view; the assertions are
+    // unchanged now that every scope is read per CUI.
     const ABSENT_CUI = '9900099';
-    /** The facet of one company through BOTH forms: `eq` (per CUI) and a two-value `in` (set join). */
+    /** The facet of one company through a positive CUI (`eq`) and through a two-value `in`. */
     const bothForms = async (cui: string, extra: FilterInput = {}) => {
       const perCui = await facet({ ...extra, cui: { eq: cui } });
       const setJoin = await facet({ ...extra, cui: { in: [cui, ABSENT_CUI] } });
@@ -982,7 +983,7 @@ d('ONRC edition reader over the real 172000 views', () => {
     const partial = await bothForms(CUI.partial);
     expect(partial.groups).toEqual([]);
     expect(partial.denominator).toBe(1);
-    // The same-identifier scope holds per CUI in both forms: split's 6201 is on its 1084 identifier.
+    // The same-identifier scope holds per CUI for both filters: split's 6201 is on its 1084 identifier.
     expect(pairs(await bothForms(CUI.split, { status: { eq: '1048' } }))).toEqual([]);
     expect(pairs(await bothForms(CUI.split, { status: { eq: '1084' } }))).toEqual([
       ['rev2:62', 1, null],
@@ -1006,17 +1007,16 @@ d('ONRC edition reader over the real 172000 views', () => {
     const none = await facet({ cui: { in: [] } });
     expect(none.groups).toEqual([]);
     expect(none.denominator).toBe(0);
-    // The set join over many companies: distinct CUIs per (revision, division),
-    // overlapping; the denominator is the population, never a bucket sum (the
-    // short-token company adds no bucket).
+    // Many companies: distinct CUIs per (revision, division), overlapping;
+    // the denominator is the population, never a bucket sum (the short-token
+    // company adds no bucket).
     const all = await facet({ cui: { in: [...SEEDED, SHORT_TOKEN_CUI] } });
     expect(pairs(all)).toEqual([
       ['rev2:62', 2, null], // conflict, split
       ['rev0:11', 1, null], // complete
     ]);
     expect(all.denominator).toBe(SEEDED.length + 1);
-    // Its buckets are the per-company answers summed: the set join and the
-    // per-CUI form agree company by company.
+    // Its buckets are the per-company answers summed.
     const perCompany = await Promise.all(
       [...SEEDED, SHORT_TOKEN_CUI].map(async (cui) => pairs(await facet({ cui: { eq: cui } })))
     );
@@ -1026,6 +1026,86 @@ d('ONRC edition reader over the real 172000 views', () => {
         summed.set(String(key), (summed.get(String(key)) ?? 0) + Number(count));
     }
     expect(Object.fromEntries(summed)).toEqual({ 'rev2:62': 2, 'rev0:11': 1 });
+  });
+
+  it('a CAEN-division facet is served for named companies up to its bound; anything else is refused before any statement', async () => {
+    const scope = await capture();
+    const filter: FilterInput = { cui: { in: [...SEEDED] } };
+    const expected = [
+      ['rev2:62', 2], // conflict, split
+      ['rev0:11', 1], // complete
+    ];
+    const served = (await repo.countBy('caenDivision', filter, scope))._unsafeUnwrap();
+    expect(served.groups.map((g) => [g.key, g.count])).toEqual(expected);
+    expect(served.denominator).toBe(SEEDED.length);
+
+    /** One read through a repository that logs every statement it issues. */
+    const logged = async (bound: number, scoped: FilterInput) => {
+      const issued: { sql: string; parameters: readonly unknown[] }[] = [];
+      const loggedDb = new Kysely<ProdDatabase>({
+        dialect: new PostgresDialect({ pool }),
+        log: (event) => {
+          if (event.level === 'query') {
+            issued.push({ sql: event.query.sql, parameters: event.query.parameters });
+          }
+        },
+      });
+      const result = await makeCompaniesRepo(loggedDb, { caenDivisionMaxCompanies: bound }).countBy(
+        'caenDivision',
+        scoped,
+        scope
+      );
+      return { result, issued };
+    };
+
+    // A list exactly as long as the bound: the same answer, in ONE statement.
+    const atBound = await logged(SEEDED.length, filter);
+    expect(atBound.result._unsafeUnwrap()).toEqual(served);
+    expect(atBound.issued).toHaveLength(1);
+
+    // Refused before any statement, although the database could answer each of them.
+    const refusals: [string, number, FilterInput, string][] = [
+      [
+        'a list one longer than the bound',
+        SEEDED.length - 1,
+        filter,
+        `at most ${String(SEEDED.length - 1)} companies`,
+      ],
+      ['no filter', 1_000_000, {}, 'needs a cui eq or a cui in list'],
+      ['a status alone', 1_000_000, { status: { eq: '1048' } }, 'needs a cui eq or a cui in list'],
+      [
+        'named companies with a CAEN code',
+        1_000_000,
+        { cui: { in: [...SEEDED] }, caenCode: { eq: '6201' } },
+        'does not accept a CAEN-code predicate',
+      ],
+      [
+        'named companies with an excluded CAEN key',
+        1_000_000,
+        { cui: { in: [...SEEDED] }, exclude: { onrcCaen: { eq: 'rev2:6201' } } },
+        'does not accept a CAEN-code predicate',
+      ],
+    ];
+    for (const [name, bound, scoped, text] of refusals) {
+      const { result, issued } = await logged(bound, scoped);
+      expect(result.isErr() && result.error.type, name).toBe('InvalidInput');
+      expect(result.isErr() && result.error.message, name).toContain(text);
+      expect(issued, name).toEqual([]);
+    }
+
+    // The served statement, explained with its own parameters: the CAEN rows of
+    // the named companies are read, and the scope holds exactly the list.
+    const plan = (
+      await q(
+        `explain (analyze, costs off, timing off, summary off) ${atBound.issued[0]?.sql ?? ''}`,
+        [...(atBound.issued[0]?.parameters ?? [])]
+      )
+    ).map((row) => String(row['QUERY PLAN']));
+    const caenReads = plan.filter((line) => line.includes(' on onrc_caen_observations'));
+    expect(caenReads.length).toBeGreaterThan(0);
+    expect(caenReads.some((line) => line.includes('never executed'))).toBe(false);
+    const cut = new RegExp(`Limit \\(actual rows=${String(SEEDED.length)}(\\.0+)? loops=1\\)`, 'u');
+    expect(plan.some((line) => cut.test(line))).toBe(true);
   });
 
   it('registration-number lookup normalizes exactly like the edition (whitespace removed, upper-cased)', async () => {

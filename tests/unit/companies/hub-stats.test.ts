@@ -116,12 +116,13 @@ const okLegs = (): Readonly<Record<CompanyGroupBy, CountByResult>> => ({
 });
 
 describe('makeCompanyHubStats (usecase)', () => {
-  it('runs every leg sequentially under the ONE given scope, active-filtered where it matters', async () => {
+  it('runs its three legs sequentially under the ONE given scope, active-filtered where it matters', async () => {
     const { repo, calls } = makeRepoFake(okLegs());
     const stats = unwrap(await makeCompanyHubStats({ repo }, PUBLISHED_SCOPE));
 
     // Leg ORDER is part of the contract: concurrent heavy scans saturate the pool (M7).
-    expect(calls.map((c) => c.leg)).toEqual(['status', 'countCompanies', 'county', 'caenDivision']);
+    // No CAEN leg: the division grouping is served for a bounded population only.
+    expect(calls.map((c) => c.leg)).toEqual(['status', 'countCompanies', 'county']);
     expect(calls.every((c) => c.scope === PUBLISHED_SCOPE)).toBe(true);
     expect(calls[0]?.filter).toEqual({});
     for (const c of calls.slice(1)) expect(c.filter).toEqual({ status: { eq: '1048' } });
@@ -142,10 +143,17 @@ describe('makeCompanyHubStats (usecase)', () => {
     );
   });
 
-  it('keeps revision-qualified CAEN buckets (overlapping) and the unknown-revision bucket explicit', async () => {
-    const { repo } = makeRepoFake(okLegs());
-    const stats = unwrap(await makeCompanyHubStats({ repo }, PUBLISHED_SCOPE));
-    expect(stats.caenDivisions.map((d) => d.key)).toEqual(['rev2:47', 'rev3:47', 'unknown:62']);
+  it('answers the CAEN buckets as null (not computed), never as an empty list, and never asks for them', async () => {
+    // A repository that WOULD answer buckets, and one whose division leg fails: the hub is the same.
+    for (const caenDivision of [
+      okLegs().caenDivision,
+      err(dbErr('division boom')) as CountByResult,
+    ]) {
+      const { repo, calls } = makeRepoFake({ ...okLegs(), caenDivision });
+      const stats = unwrap(await makeCompanyHubStats({ repo }, PUBLISHED_SCOPE));
+      expect(stats.caenDivisions).toBeNull();
+      expect(calls.some((c) => c.leg === 'caenDivision')).toBe(false);
+    }
   });
 
   it('drops basis buckets from topCounties (they are not counties) and caps it at 10', async () => {
@@ -173,6 +181,18 @@ describe('makeCompanyHubStats (usecase)', () => {
   });
 
   it('fails fast on the first failing leg and does not run the rest', async () => {
+    // The county leg is the last one now, so a failure there leaves nothing to skip:
+    // fail the active count (leg 2) and the status leg (leg 1) as well.
+    const active = makeRepoFake(okLegs(), { active: err(dbErr('active boom')) });
+    const second = await makeCompanyHubStats({ repo: active.repo }, PUBLISHED_SCOPE);
+    expect(second.isErr() && second.error.message).toBe('active boom');
+    expect(active.calls.map((c) => c.leg)).toEqual(['status', 'countCompanies']);
+
+    const status = makeRepoFake({ ...okLegs(), status: err(dbErr('status boom')) });
+    const first = await makeCompanyHubStats({ repo: status.repo }, PUBLISHED_SCOPE);
+    expect(first.isErr() && first.error.message).toBe('status boom');
+    expect(status.calls.map((c) => c.leg)).toEqual(['status']);
+
     const legs = { ...okLegs(), county: err(dbErr('county boom')) as CountByResult };
     const { repo, calls } = makeRepoFake(legs);
     const res = await makeCompanyHubStats({ repo }, PUBLISHED_SCOPE);
@@ -189,7 +209,7 @@ const data = (total: number, registry = PUBLISHED_SCOPE): CompanyHubStatsData =>
   activeCompanies: 1,
   statusMix: [],
   topCounties: [],
-  caenDivisions: [],
+  caenDivisions: null,
   coverage,
   registry,
 });
@@ -261,9 +281,10 @@ describe('makeHubStatsProvider (shell cache)', () => {
     const first = provider.get();
     await flush();
     c.resolveWith(ok(data(10)));
-    await first;
+    // Computed and cached alike: the CAEN buckets stay null (not computed), never a list.
+    expect((await first)._unsafeUnwrap().caenDivisions).toBeNull();
     await provider.get();
-    await provider.get();
+    expect((await provider.get())._unsafeUnwrap().caenDivisions).toBeNull();
     expect(cap.reads()).toBe(3);
     expect(c.calls()).toBe(1);
   });

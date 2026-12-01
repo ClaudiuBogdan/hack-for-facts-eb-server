@@ -238,7 +238,13 @@ const publishedOnlyCalls: readonly [string, Run][] = [
   ],
   [
     'countBy caenDivision',
-    (db, s) => makeCompaniesRepo(db).countBy('caenDivision', { status: { eq: '1048' } }, s),
+    // The grouping is served for companies named by cui only.
+    (db, s) =>
+      makeCompaniesRepo(db).countBy(
+        'caenDivision',
+        { cui: { in: ['9921001', '9921004'] }, status: { eq: '1048' } },
+        s
+      ),
   ],
   [
     'listCompanies (every registry filter, both sides, recorded-date sort)',

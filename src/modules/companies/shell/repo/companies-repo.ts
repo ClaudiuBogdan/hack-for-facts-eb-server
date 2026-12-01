@@ -112,7 +112,13 @@ import {
   activityCatalogCodes,
   type CompanyActivityEvidence,
 } from '../../core/activity-selection.js';
-import { COMPANY_AGGREGATE_DRIVING_FIELDS, companiesFilterSpec } from '../../core/filters.js';
+import {
+  CAEN_DIVISION_MAX_COMPANIES,
+  COMPANY_AGGREGATE_DRIVING_FIELDS,
+  caenDivisionScopeRefusal,
+  companiesFilterSpec,
+  type CaenDivisionScopeRefusal,
+} from '../../core/filters.js';
 import {
   compatStatus,
   companyNamesRefusal,
@@ -163,29 +169,20 @@ type Db = Kysely<import('@/modules/shared/index.js').ProdDatabase>;
 const LIST_TOTAL_CAP = 10_000;
 const NAME_FALLBACK_SCAN = 200;
 
-/**
- * Per-statement budget for the `groupBy=caenDivision` aggregate ONLY. Measured at
- * 23.6s on prod for the broadest realistic driver (`status.eq='1048'`, 1.72M
- * companies) — over the 15s pool default, so the leg always aborted. 45s leaves
- * headroom for a cold buffer cache. Callers must treat this grouping as an
- * offline/cached answer, never an interactive one (see `companyHubStats`).
- */
-const CAEN_DIVISION_TIMEOUT_MS = 45_000;
-
-/**
- * Whether a validated filter LOGICALLY bounds its population to at most one
- * company: a top-level positive `cui.eq` (every other predicate, an `in` list
- * or an `exclude` included, is ANDed with it), or a top-level `cui.in` of at
- * most one value (an empty `in` compiles to false: no company). Not a size
- * threshold: a multi-value `in` without `eq`, an `exclude` alone, an empty
- * or malformed `cui` object or none at all is not a singleton bound.
- */
-const boundsToOneCompany = (filter: FilterInput): boolean => {
-  // Optional access also answers false for a runtime null.
-  const ops = filter['cui'] as Readonly<Record<string, unknown>> | null | undefined;
-  const values = ops?.['in'];
-  return typeof ops?.['eq'] === 'string' || (Array.isArray(values) && values.length <= 1);
+/** What each caenDivision refusal tells the caller: the rule, and what to change. */
+const CAEN_DIVISION_REFUSALS: Readonly<
+  Record<CaenDivisionScopeRefusal, (bound: number) => string>
+> = {
+  cuiRequired: (bound) =>
+    `groupBy=caenDivision is read per named company: the filter needs a cui eq or a cui in list of at most ${String(bound)} CUIs. A county, a status or another predicate is not enough on its own; beside the cui list it narrows it`,
+  cuiListTooLong: (bound) =>
+    `groupBy=caenDivision is served for at most ${String(bound)} companies: shorten the cui list`,
+  caenPredicate: () =>
+    'groupBy=caenDivision does not accept a CAEN-code predicate (caenCode or onrcCaen, also under exclude): remove it; the answer lists the divisions of the named companies',
 };
+
+const caenDivisionRefused = (reason: CaenDivisionScopeRefusal, bound: number): ApiError =>
+  invalidInput(CAEN_DIVISION_REFUSALS[reason](bound), 'filter');
 
 const composeWhere = (conds: readonly RawBuilder<unknown>[]): RawBuilder<SqlBool> =>
   conds.length === 0 ? sql<SqlBool>`true` : sql<SqlBool>`${sql.join(conds, sql` and `)}`;
@@ -577,6 +574,11 @@ export interface CompaniesRepoOptions {
    * degraded signal (SEARCH_LAYER_REVIEW_2026-08-25.md F11).
    */
   readonly meiliEntitiesIndex?: string;
+  /**
+   * The largest population `groupBy=caenDivision` is served for. Defaults to
+   * `CAEN_DIVISION_MAX_COMPANIES`; the tests pass a small one.
+   */
+  readonly caenDivisionMaxCompanies?: number;
 }
 
 export const makeCompaniesRepo = (
@@ -584,6 +586,11 @@ export const makeCompaniesRepo = (
   repoOptions: CompaniesRepoOptions = {}
 ): CompaniesRepository => {
   const meiliEntitiesIndex = repoOptions.meiliEntitiesIndex ?? 'entities';
+  const caenDivisionBound = repoOptions.caenDivisionMaxCompanies ?? CAEN_DIVISION_MAX_COMPANIES;
+  // The bound is written into the statement text: a wiring mistake fails here, not in SQL.
+  if (!Number.isSafeInteger(caenDivisionBound) || caenDivisionBound < 1) {
+    throw new Error('caenDivisionMaxCompanies must be a positive integer');
+  }
   // The quality-flag coverage triple is CUI-invariant (a corpus-wide constant),
   // so recomputing it per request would heap-scan the whole flags table on every
   // profile view — and that table grows on the next derive run. Memoized with a
@@ -1791,7 +1798,11 @@ export const makeCompaniesRepo = (
    * explicit basis bucket; denominator = the population. CAEN division:
    * (revision, division) buckets of the public observations on identifiers
    * that satisfy the filter's same-identifier criteria, distinct CUIs per
-   * bucket, overlapping; denominator = the population, counted separately.
+   * bucket, overlapping; denominator = the population, counted in the same
+   * statement. It is served for companies NAMED by the filter: a `cui` eq or
+   * a `cui` in list of at most `CAEN_DIVISION_MAX_COMPANIES`, which other
+   * predicates may narrow, and no CAEN-code predicate. Anything else is
+   * refused and the grouping issues no statement.
    * Every grouping needs a published edition (never an empty facet).
    */
   const countBy = async (
@@ -1809,6 +1820,13 @@ export const makeCompaniesRepo = (
       if (gate.isErr()) return err(gate.error);
     }
     if (!isPublished(scope)) return err(registryNotPublished(scope, `the ${groupBy} grouping`));
+    // The grouping is read per NAMED company: the filter must carry a cui
+    // inclusion within the bound and no CAEN-code predicate. Decided on the
+    // filter, before it is compiled (`caenDivisionScopeRefusal` has the why).
+    if (groupBy === 'caenDivision') {
+      const refusal = caenDivisionScopeRefusal(filter, caenDivisionBound);
+      if (refusal !== null) return err(caenDivisionRefused(refusal, caenDivisionBound));
+    }
     const editionId = scope.editionId;
     const condsRes = buildListConditions(filter, scope);
     if (condsRes.isErr()) return err(condsRes.error);
@@ -1817,27 +1835,40 @@ export const makeCompaniesRepo = (
 
     try {
       if (groupBy === 'caenDivision') {
-        // The filtered population first (materialized), then its identifiers
-        // that satisfy the same-identifier criteria, then their public CAEN
-        // observations. The leg keeps its own statement budget (precedent:
-        // the former caen_profile leg measured 23.6s); the pool default is
-        // never raised.
+        // Per named CUI: a LATERAL with its own GROUP BY (never flattened
+        // into a set join), both views bound to the outer CUI, so the
+        // (edition, cui) indexes serve it. A set join gives the planner no
+        // CUI to bind: it expects one row from the published CAEN view,
+        // which holds every observation of the edition, and then reads
+        // core.organizations once per observation row, whatever the size of
+        // the scope. The unfiltered request ran for the whole 45 s budget
+        // that form had; both are gone.
         //
-        // A filter bounded to one company reads it per CUI: a LATERAL with
-        // its own GROUP BY (never flattened back into the set join), both
-        // views bound to that CUI, so the (edition, cui) indexes serve it.
-        // The set join gave the planner no CUI to bind and it read the whole
-        // edition's CAEN view: one CUI timed out at 45 s on edition 1, the
-        // per-CUI form ran in 1.9 ms. Both forms count each (revision,
-        // division) once per CUI; the denominator is the population either
-        // way. Every other scope (a CUI list, a status, a CAEN key) keeps the
-        // set join, which still reads the whole view.
-        const perCui = boundsToOneCompany(filter);
-        const classified = perCui
-          ? sql`
-            select cd.key, cd.revision,
-                   count(distinct fil.cui)::text as cnt,
-                   (select n from population) as population
+        // ONE statement under the pool's statement timeout: the scope, its
+        // population, and the buckets. The population row comes back with or
+        // without a bucket, so the denominator needs no second read.
+        //
+        // The filter was already held to the bound above (a CUI is one
+        // company at most). The statement bounds itself as well: the scope is
+        // cut at bound + 1, the per-CUI reads run only within the bound, and
+        // a population above it is refused below, never served in part.
+        const result = await sql<{
+          key: string | null;
+          revision: string | null;
+          cnt: string | null;
+          population: string;
+        }>`
+          with filtered as materialized (
+            select o.cui as cui
+            from core.organizations o
+            ${registryJoin(scope)}
+            ${FISCAL_JOIN}
+            where ${where}
+            limit ${sql.lit(caenDivisionBound + 1)}
+          ),
+          population as materialized (select count(*) as n from filtered),
+          buckets as (
+            select cd.key, cd.revision, count(distinct fil.cui) as cnt
             from filtered fil
             cross join lateral (
               select coalesce(c.caen_revision, 'unknown') || ':' || left(c.caen_code, 2) as key,
@@ -1851,57 +1882,35 @@ export const makeCompaniesRepo = (
                 and c.caen_code is not null and c.caen_class_state = 'class'
               group by 1, 2
             ) cd
+            where (select n from population) <= ${sql.lit(caenDivisionBound)}
             group by 1, 2
             order by count(distinct fil.cui) desc, 1
-            limit 500`
-          : sql`
-            select coalesce(c.caen_revision, 'unknown') || ':' || left(c.caen_code, 2) as key,
-                   c.caen_revision as revision,
-                   count(distinct fil.cui)::text as cnt,
-                   (select n from population) as population
-            from filtered fil
-            join companies_v2.onrc_published_identifier_profiles i
-              on i.edition_id = ${editionParam(editionId)} and i.cui = fil.cui
-             and ${identifierPredicate}
-            join companies_v2.onrc_published_caen_observations c
-              on c.edition_id = i.edition_id and c.identifier_key = i.identifier_key and c.cui = i.cui
-            where c.caen_code is not null and c.caen_class_state = 'class'
-            group by 1, 2
-            order by count(distinct fil.cui) desc, 1
-            limit 500`;
-        const rows = await db.transaction().execute(async (trx) => {
-          await sql`set local statement_timeout = ${sql.lit(CAEN_DIVISION_TIMEOUT_MS)}`.execute(
-            trx
-          );
-          const r = await sql<{
-            key: string;
-            revision: string | null;
-            cnt: string;
-            population: string;
-          }>`
-            with filtered as materialized (
-              select o.cui as cui
-              from core.organizations o
-              ${registryJoin(scope)}
-              ${FISCAL_JOIN}
-              where ${where}
-            ),
-            population as (select count(*)::text as n from filtered)${classified}
-          `.execute(trx);
-          const population = await sql<{ n: string }>`
-            select count(*)::text as n from core.organizations o
-            ${registryJoin(scope)} ${FISCAL_JOIN} where ${where}`.execute(trx);
-          return { rows: r.rows, population: Number(population.rows[0]?.n ?? 0) };
-        });
-        const groups: CompanyGroupCount[] = rows.rows.map((r) => ({
-          key: r.key,
-          label: null,
-          count: Number(r.cnt),
-          basis: r.revision === null ? 'unknown_revision' : null,
-        }));
+            limit 500
+          )
+          select b.key, b.revision, b.cnt::text as cnt, p.n::text as population
+          from population p
+          left join buckets b on true
+          order by b.cnt desc nulls last, b.key
+        `.execute(db);
+        const population = Number(result.rows[0]?.population ?? 0);
+        if (population > caenDivisionBound) {
+          return err(caenDivisionRefused('cuiListTooLong', caenDivisionBound));
+        }
+        const groups: CompanyGroupCount[] = result.rows.flatMap((r) =>
+          r.key === null || r.cnt === null
+            ? []
+            : [
+                {
+                  key: r.key,
+                  label: null,
+                  count: Number(r.cnt),
+                  basis: r.revision === null ? 'unknown_revision' : null,
+                },
+              ]
+        );
         return ok({
           groups,
-          denominator: rows.population,
+          denominator: population,
           coverage: {
             territoryMatched: null,
             territoryUnmatched: null,
