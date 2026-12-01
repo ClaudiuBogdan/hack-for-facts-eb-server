@@ -944,6 +944,12 @@ anonymous and never rejects a first page.
   - a gated size whose schema default is over 100 without a declared `defaultSize`;
   - an unwired gate;
   - a change to the owner-approved gated set.
+- **Open by the owner's decision (1 Dec 2026):** `parliamentMembers` (a bounded public roster; the
+  hemicycle reads it whole) and the `electionContests` group (one election's race catalog, not
+  results). Results and competitors stay gated.
+- **Session check:** `GET /api/v1/auth/session` answers 204 for a valid bearer and 401
+  `AUTH_REQUIRED` otherwise. It is always `private, no-store`, reads no database and returns no
+  identity. It is served wherever a verifier is configured, whatever the switch.
 - **Not paging, so not gated:** lists nested in one record's detail with no paging arguments,
   e.g. a committee's linked bills (up to 500), one project's history, or one contract's
   modifications. Their size belongs to the response-size and query-cost limits that ship with

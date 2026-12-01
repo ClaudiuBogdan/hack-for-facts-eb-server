@@ -1,0 +1,69 @@
+/**
+ * `GET /api/v1/auth/session` (owner, 1 Dec 2026): 204 for a valid session, 401 `AUTH_REQUIRED`
+ * otherwise; always private, no-store; no identity in any answer.
+ */
+import fastifyLib, { type FastifyInstance } from 'fastify';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { AUTH_SESSION_PATH, registerAuthSessionRoute } from '@/app/auth-session-route.js';
+import { createTestAuthProvider } from '@/modules/auth/index.js';
+
+const { provider, tokens, userIds } = createTestAuthProvider();
+
+const apps: FastifyInstance[] = [];
+afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+
+const buildApp = async (): Promise<FastifyInstance> => {
+  const app = fastifyLib({ logger: false });
+  apps.push(app);
+  registerAuthSessionRoute(app, provider);
+  await app.ready();
+  return app;
+};
+
+const ask = async (app: FastifyInstance, authorization?: string) =>
+  app.inject({
+    method: 'GET',
+    url: AUTH_SESSION_PATH,
+    headers: authorization === undefined ? {} : { authorization },
+  });
+
+describe('GET /api/v1/auth/session', () => {
+  it('answers 204 with no body for a valid session', async () => {
+    const app = await buildApp();
+    const res = await ask(app, `Bearer ${tokens.user1}`);
+    expect(res.statusCode).toBe(204);
+    expect(res.body).toBe('');
+    expect(res.headers['cache-control']).toBe('private, no-store');
+    expect(res.body).not.toContain(userIds.user1);
+  });
+
+  it('answers 401 AUTH_REQUIRED for a missing, malformed, forged or expired token', async () => {
+    const app = await buildApp();
+    for (const authorization of [
+      undefined,
+      'Basic abc',
+      'Bearer',
+      'Bearer forged',
+      `Bearer ${tokens.expired}`,
+    ]) {
+      const res = await ask(app, authorization);
+      expect(res.statusCode, String(authorization)).toBe(401);
+      expect(res.json()).toEqual({ ok: false, error: 'AUTH_REQUIRED' });
+      expect(res.headers['cache-control']).toBe('private, no-store');
+    }
+  });
+
+  it('answers 401 when the verifier itself fails', async () => {
+    const app = fastifyLib({ logger: false });
+    apps.push(app);
+    registerAuthSessionRoute(app, {
+      verifyToken: () => Promise.reject(new Error('verifier down')),
+    });
+    await app.ready();
+    const res = await ask(app, `Bearer ${tokens.user1}`);
+    expect(res.statusCode).toBe(401);
+  });
+});

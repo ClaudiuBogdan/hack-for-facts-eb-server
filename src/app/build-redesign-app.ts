@@ -20,6 +20,7 @@ import { makeExecutableSchema } from '@graphql-tools/schema';
 import fastifyLib, { type FastifyInstance, type FastifyReply } from 'fastify';
 import mercuriusPlugin from 'mercurius';
 
+import { registerAuthSessionRoute } from './auth-session-route.js';
 import {
   registerChronosDevNotificationDelivery,
   type ChronosDevEmailConfig,
@@ -1136,6 +1137,8 @@ export const registerRedesignSurface = async (
       ...(queueRedis !== undefined && { queueRedis }),
     };
   };
+  // Session check (owner, 1 Dec 2026): 204 or 401, private, no-store, no database read.
+  if (deps.authProvider !== undefined) registerAuthSessionRoute(app, deps.authProvider);
   app.get('/api/v1/health', async (_request, reply) => {
     const [report, dependencies] = await Promise.all([
       kernel.health(),

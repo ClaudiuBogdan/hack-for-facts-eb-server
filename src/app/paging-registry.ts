@@ -355,11 +355,13 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   {
     transport: 'graphql',
     name: 'Query.electionContests',
-    access: 'gated',
+    access: 'open',
     args: [
       { kind: 'page', path: 'page' },
       { kind: 'size', path: 'pageSize' },
     ],
+    reason:
+      "One election's race catalog (offices and jurisdictions), not results; the county charts read it whole (owner, 1 Dec).",
   },
   {
     transport: 'graphql',
@@ -665,11 +667,13 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   {
     transport: 'graphql',
     name: 'Query.parliamentMembers',
-    access: 'gated',
+    access: 'open',
     args: [
       { kind: 'page', path: 'page' },
       { kind: 'size', path: 'pageSize' },
     ],
+    reason:
+      'Public roster of members of parliament, bounded (about 470 per legislature), public figures; the hemicycle reads it whole (owner, 1 Dec).',
   },
   {
     transport: 'graphql',
@@ -1225,11 +1229,12 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   {
     transport: 'mcp',
     name: 'list_election_contests',
-    access: 'gated',
+    access: 'open',
     args: [
       { kind: 'page', path: 'page' },
       { kind: 'size', path: 'pageSize' },
     ],
+    reason: "One election's race catalog (offices and jurisdictions), not results (owner, 1 Dec).",
   },
   {
     transport: 'mcp',
@@ -1577,11 +1582,12 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   {
     transport: 'rest',
     name: 'GET /api/v1/elections/contests',
-    access: 'gated',
+    access: 'open',
     args: [
       { kind: 'page', path: 'query.page' },
       { kind: 'size', path: 'query.pageSize' },
     ],
+    reason: "One election's race catalog (offices and jurisdictions), not results (owner, 1 Dec).",
   },
   {
     transport: 'rest',
@@ -1860,6 +1866,7 @@ export const UNSCHEMED_ROUTES: Readonly<Record<string, string>> = {
   '/graphiql/config.js': 'Unreadable: GraphiQL asset; reads no query.',
   '/graphiql/main.js': 'Unreadable: GraphiQL asset; reads no query.',
   '/graphiql/sw.js': 'Unreadable: GraphiQL asset; reads no query.',
+  '/api/v1/auth/session': 'Unreadable: the session check (204 or 401); reads no query.',
 };
 
 /**
