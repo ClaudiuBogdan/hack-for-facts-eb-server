@@ -29,6 +29,7 @@ import {
   registerOwningResultFinalizer,
   withOwningResultGuard,
 } from './companies-graphql-access.js';
+import { registerFunkyReadRoutes } from './funky-read-routes.js';
 import { registerInsDatasetRequestRoutes } from './ins-dataset-request-routes.js';
 import { makeInsGraphqlLifecycle } from './ins-graphql-session.js';
 import { registerNativeMapRoutes } from './native-map-routes.js';
@@ -379,6 +380,7 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
                 ? undefined
                 : { getById: (cui) => campaignEntityRepo.findByCui(cui, false) }
             );
+      await registerFunkyReadRoutes(app, deps.userData.db, kernel.db, deps.authProvider);
       await registerUserStoreRoutes(app, {
         db: deps.userData.db,
         authProvider: deps.authProvider,

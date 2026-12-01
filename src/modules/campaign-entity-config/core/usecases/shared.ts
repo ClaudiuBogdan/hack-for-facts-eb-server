@@ -22,7 +22,7 @@ import type {
   CampaignEntityConfigSortBy,
   CampaignEntityConfigSortOrder,
 } from '../types.js';
-import type { Entity, EntityError, EntityRepository } from '@/modules/entity/index.js';
+import type { Entity } from '@/modules/entity/index.js';
 import type { LearningProgressError } from '@/modules/learning-progress/core/errors.js';
 import type { LearningProgressRepository } from '@/modules/learning-progress/core/ports.js';
 import type {
@@ -32,7 +32,16 @@ import type {
 
 export interface CampaignEntityConfigDeps {
   readonly learningProgressRepo: LearningProgressRepository;
-  readonly entityRepo: EntityRepository;
+  readonly entityRepo: {
+    getById(
+      cui: string
+    ): Promise<Result<Pick<Entity, 'name'> | null, { message: string; retryable?: boolean }>>;
+    getByIds(
+      cuis: string[]
+    ): Promise<
+      Result<ReadonlyMap<string, Pick<Entity, 'name'>>, { message: string; retryable?: boolean }>
+    >;
+  };
 }
 
 function normalizeEntityName(name: string): string | null {
@@ -53,7 +62,10 @@ export function mapLearningProgressError(error: LearningProgressError): Campaign
   return createDatabaseError(error.message, 'retryable' in error ? error.retryable : true);
 }
 
-export function mapEntityError(error: EntityError): CampaignEntityConfigError {
+export function mapEntityError(error: {
+  message: string;
+  retryable?: boolean;
+}): CampaignEntityConfigError {
   return createDatabaseError(error.message, 'retryable' in error ? error.retryable : true);
 }
 
@@ -410,7 +422,7 @@ export async function loadEntityNameMapForEntityCuis(
 export async function loadEntityByCui(
   deps: Pick<CampaignEntityConfigDeps, 'entityRepo'>,
   entityCui: string
-): Promise<Result<Entity | null, CampaignEntityConfigError>> {
+): Promise<Result<Pick<Entity, 'name'> | null, CampaignEntityConfigError>> {
   const entityResult = await deps.entityRepo.getById(entityCui);
   if (entityResult.isErr()) {
     return err(mapEntityError(entityResult.error));
@@ -422,7 +434,7 @@ export async function loadEntityByCui(
 export async function loadRequiredEntityByCui(
   deps: Pick<CampaignEntityConfigDeps, 'entityRepo'>,
   entityCui: string
-): Promise<Result<Entity, CampaignEntityConfigError>> {
+): Promise<Result<Pick<Entity, 'name'>, CampaignEntityConfigError>> {
   const entityResult = await loadEntityByCui(deps, entityCui);
   if (entityResult.isErr()) {
     return err(entityResult.error);

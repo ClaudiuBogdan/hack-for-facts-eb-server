@@ -57,6 +57,16 @@ import type { CountedCursorPage, CursorPageRequest, PublicEntityRepo } from '../
 
 type Db = Kysely<ProdDatabase>;
 
+// Preserve the legacy territory codes and include county executives.
+export const readUatReferencesByCui = (db: Db, cuis: readonly string[]) =>
+  db
+    .selectFrom('core.public_entities as e')
+    .leftJoin('core.territories as u', 'u.id', 'e.territory_id')
+    .select(['e.cui as entity_cui', 'u.siruta_code as siruta_code', 'u.name as uat_name'])
+    .where('e.cui', 'in', cuis)
+    .where('e.is_territorial_executive', '=', true)
+    .execute();
+
 const clampFirst = (first: number): number => Math.min(Math.max(Math.floor(first), 1), 100);
 const clampLimit = (limit: number, max = 100): number =>
   Math.min(Math.max(Math.floor(limit), 1), max);

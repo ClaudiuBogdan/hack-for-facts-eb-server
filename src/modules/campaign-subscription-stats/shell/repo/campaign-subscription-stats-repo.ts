@@ -59,7 +59,7 @@ class KyselyCampaignSubscriptionStatsRepo implements CampaignSubscriptionStatsRe
 
   constructor(
     private readonly userDb: UserDbClient,
-    private readonly budgetDb: BudgetDbClient,
+    private readonly readUatMetadata: CampaignUatMetadataReader,
     logger: Logger
   ) {
     this.log = logger.child({ repo: 'CampaignSubscriptionStatsRepo' });
@@ -101,23 +101,10 @@ class KyselyCampaignSubscriptionStatsRepo implements CampaignSubscriptionStatsRe
 
       const entityCuis = perEntityRows.map((row) => row.entity_cui);
 
-      const metadataResult = await this.budgetDb.transaction().execute(async (trx) => {
-        await setStatementTimeout(trx, QUERY_TIMEOUT_MS);
-
-        return sql<CampaignUatMetadataRow>`
-          SELECT
-            e.cui AS entity_cui,
-            u.siruta_code AS siruta_code,
-            u.name AS uat_name
-          FROM entities AS e
-          LEFT JOIN uats AS u ON u.id = e.uat_id
-          WHERE e.cui IN (${sql.join(entityCuis)})
-            AND e.is_uat = TRUE
-        `.execute(trx);
-      });
+      const metadataRows = await this.readUatMetadata(entityCuis);
 
       const metadataByEntityCui = new Map<string, CampaignUatMetadataRow>();
-      for (const row of metadataResult.rows) {
+      for (const row of metadataRows) {
         metadataByEntityCui.set(row.entity_cui, row);
       }
 
@@ -155,20 +142,45 @@ class KyselyCampaignSubscriptionStatsRepo implements CampaignSubscriptionStatsRe
   }
 }
 
-export interface CampaignSubscriptionStatsRepoOptions {
+type CampaignUatMetadataReader = (cuis: string[]) => Promise<readonly CampaignUatMetadataRow[]>;
+
+interface CampaignSubscriptionStatsRepoOptionsBase {
   userDb: UserDbClient;
-  budgetDb: BudgetDbClient;
   logger: Logger;
   cache?: SilentCachePort;
   keyBuilder?: KeyBuilder;
 }
+
+export type CampaignSubscriptionStatsRepoOptions = CampaignSubscriptionStatsRepoOptionsBase &
+  ({ readonly budgetDb: BudgetDbClient } | { readonly readUatMetadata: CampaignUatMetadataReader });
+
+const makeLegacyUatMetadataReader =
+  (db: BudgetDbClient): CampaignUatMetadataReader =>
+  async (entityCuis) => {
+    const result = await db.transaction().execute(async (trx) => {
+      await setStatementTimeout(trx, QUERY_TIMEOUT_MS);
+
+      return sql<CampaignUatMetadataRow>`
+          SELECT
+            e.cui AS entity_cui,
+            u.siruta_code AS siruta_code,
+            u.name AS uat_name
+          FROM entities AS e
+          LEFT JOIN uats AS u ON u.id = e.uat_id
+          WHERE e.cui IN (${sql.join(entityCuis)})
+            AND e.is_uat = TRUE
+        `.execute(trx);
+    });
+
+    return result.rows;
+  };
 
 export const makeCampaignSubscriptionStatsReader = (
   options: CampaignSubscriptionStatsRepoOptions
 ): CampaignSubscriptionStatsReader => {
   const repo = new KyselyCampaignSubscriptionStatsRepo(
     options.userDb,
-    options.budgetDb,
+    'budgetDb' in options ? makeLegacyUatMetadataReader(options.budgetDb) : options.readUatMetadata,
     options.logger
   );
 

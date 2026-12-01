@@ -49,6 +49,7 @@ import {
   normalizeEntityCui,
   normalizeOptionalQuery,
   validateUpdatedAtRange,
+  type CampaignEntityConfigDeps,
 } from '../../core/usecases/shared.js';
 import { upsertCampaignEntityConfig } from '../../core/usecases/upsert-campaign-entity-config.js';
 
@@ -60,8 +61,8 @@ import type {
   CampaignEntityConfigSortOrder,
   CampaignEntityConfigValues,
 } from '../../core/types.js';
-import type { EntityRepository } from '@/modules/entity/index.js';
 import type { LearningProgressRepository } from '@/modules/learning-progress/index.js';
+import type { RateLimitOptions } from '@fastify/rate-limit';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 
 const DEFAULT_LIST_LIMIT = 50;
@@ -322,7 +323,7 @@ function toCampaignEntityConfigExportRow(item: CampaignEntityConfigExportItem): 
 
 async function resolveCampaignEntityConfigPutValues(input: {
   learningProgressRepo: LearningProgressRepository;
-  entityRepo: EntityRepository;
+  entityRepo: CampaignEntityConfigDeps['entityRepo'];
   campaignKey: CampaignEntityConfigCampaignKey;
   entityCui: string;
   body: CampaignEntityConfigPutBody;
@@ -358,36 +359,26 @@ async function resolveCampaignEntityConfigPutValues(input: {
 
 export interface MakeCampaignEntityConfigRoutesDeps {
   readonly learningProgressRepo: LearningProgressRepository;
-  readonly entityRepo: EntityRepository;
+  readonly entityRepo: CampaignEntityConfigDeps['entityRepo'];
   readonly audienceReader?: unknown;
   readonly permissionAuthorizer: CampaignAdminPermissionAuthorizer;
   readonly enabledCampaignKeys: readonly CampaignEntityConfigCampaignKey[];
 }
 
-export const makeCampaignEntityConfigRoutes = (
-  deps: MakeCampaignEntityConfigRoutesDeps
-): FastifyPluginAsync => {
-  if (typeof deps.permissionAuthorizer.hasPermission !== 'function') {
-    throw new Error('Campaign entity config routes require a permission authorizer.');
-  }
-
-  if (deps.enabledCampaignKeys.length === 0) {
-    throw new Error('Campaign entity config routes require at least one enabled campaign key.');
-  }
-
-  return async (fastify) => {
+export const makeCampaignEntityPublicConfigRoutes =
+  (
+    deps: Pick<
+      MakeCampaignEntityConfigRoutesDeps,
+      'learningProgressRepo' | 'entityRepo' | 'enabledCampaignKeys'
+    > & { readonly rateLimit?: RateLimitOptions }
+  ): FastifyPluginAsync =>
+  async (fastify) => {
     const enabledCampaignKeys = new Set<string>(deps.enabledCampaignKeys);
-    const adminAuthHook = makeCampaignEntityConfigAuthHook({
-      permissionAuthorizer: deps.permissionAuthorizer,
-      enabledCampaignKeys,
-    });
-
-    fastify.decorateRequest('campaignEntityConfigAccess', null);
-
     fastify.get<{ Params: CampaignEntityConfigParams }>(
       '/api/v1/campaigns/:campaignKey/entities/:entityCui/config',
       {
         preHandler: requireAuthHandler,
+        ...(deps.rateLimit === undefined ? {} : { config: { rateLimit: deps.rateLimit } }),
         schema: {
           params: CampaignEntityConfigParamsSchema,
           response: {
@@ -434,6 +425,29 @@ export const makeCampaignEntityConfigRoutes = (
         });
       }
     );
+  };
+
+export const makeCampaignEntityConfigRoutes = (
+  deps: MakeCampaignEntityConfigRoutesDeps
+): FastifyPluginAsync => {
+  if (typeof deps.permissionAuthorizer.hasPermission !== 'function') {
+    throw new Error('Campaign entity config routes require a permission authorizer.');
+  }
+
+  if (deps.enabledCampaignKeys.length === 0) {
+    throw new Error('Campaign entity config routes require at least one enabled campaign key.');
+  }
+
+  return async (fastify) => {
+    const enabledCampaignKeys = new Set<string>(deps.enabledCampaignKeys);
+    const adminAuthHook = makeCampaignEntityConfigAuthHook({
+      permissionAuthorizer: deps.permissionAuthorizer,
+      enabledCampaignKeys,
+    });
+
+    fastify.decorateRequest('campaignEntityConfigAccess', null);
+
+    await fastify.register(makeCampaignEntityPublicConfigRoutes(deps));
 
     fastify.get<{ Params: CampaignEntityConfigParams }>(
       '/api/v1/admin/campaigns/:campaignKey/entities/:entityCui/config',

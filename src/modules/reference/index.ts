@@ -79,6 +79,6 @@ export type { PublicEntityRepo, ClassificationRepo, TerritoryQueryRepo } from '.
 export * from './core/types.js';
 export { REFERENCE_FILTER_SPECS } from './core/filters.js';
 export { makeReferenceContributor, toProfileSlice } from './shell/contributor.js';
-export { makePublicEntityRepo } from './shell/repo/public-entity-repo.js';
+export { makePublicEntityRepo, readUatReferencesByCui } from './shell/repo/public-entity-repo.js';
 export { makeClassificationRepo } from './shell/repo/classification-repo.js';
 export { makeTerritoryQueryRepo } from './shell/repo/territory-query-repo.js';

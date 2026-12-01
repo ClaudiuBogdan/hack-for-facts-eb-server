@@ -66,6 +66,7 @@ export {
 
 export {
   makeCampaignEntityConfigRoutes,
+  makeCampaignEntityPublicConfigRoutes,
   type MakeCampaignEntityConfigRoutesDeps,
 } from './shell/rest/routes.js';
 
