@@ -259,7 +259,7 @@ describe('qualified scalars and attributed labels', () => {
   });
 
   it('the display name is the qualified edition name, else the attributed directory name', () => {
-    expect(displayName('CORE SRL', null)).toEqual({
+    expect(displayName('CORE SRL', null, '9920009')).toEqual({
       name: 'CORE SRL',
       nameSource: 'core_organization',
     });
@@ -424,30 +424,21 @@ describe('profile mapping under each registry state (scripted driver)', () => {
   });
 
   it.each([UNPUBLISHED_SCOPE, WITHDRAWN_SCOPE, UNAVAILABLE_SCOPE])(
-    '$state: the registry state only — no ONRC value, no legacy fallback, fiscal and financials intact',
+    '$state: no profile — the directory name is not served without the edition, and nothing is read',
     async (scope) => {
       const statements: string[] = [];
       const db = new Kysely<ProdDatabase>({
         dialect: dummyDialect((sql) => conflictRows(sql, statements)),
       });
-      const profile = (
-        await makeCompaniesRepo(db).getProfileData('2816464', scope)
-      )._unsafeUnwrap();
-      expect(profile?.registry.cuiState).toBe(scope.state);
-      expect(profile?.name).toBe('CORE NAME');
-      expect(profile?.nameSource).toBe('core_organization');
-      expect(profile?.legalForm).toBeNull();
-      expect(profile?.headlineStatus).toBeNull();
-      expect(profile?.registrationDate).toBeNull();
-      expect(profile?.codInmatriculare).toBeNull();
-      expect(profile?.territory).toBeNull();
-      expect(profile?.asOf.onrc).toBeNull();
-      expect(profile?.fiscal?.vatPayer).toBe(true);
-      const all = statements.join('\n');
-      expect(all).not.toMatch(
-        /onrc_|registrations|registration_history|status_flags|caen_profile|eu_branches/u
-      );
-      expect(all).toContain('"companies_v2"."financials" as "fin"');
+      const profile = await makeCompaniesRepo(db).getProfileData('2816464', scope);
+      expect(profile.isErr() && profile.error).toEqual({
+        type: 'ServiceUnavailable',
+        message: `ONRC registry edition is ${scope.state}: company names cannot be evaluated (${
+          scope.reason ?? 'no published edition'
+        })`,
+      });
+      // No legacy fallback, and no read at all.
+      expect(statements).toEqual([]);
     }
   );
 });

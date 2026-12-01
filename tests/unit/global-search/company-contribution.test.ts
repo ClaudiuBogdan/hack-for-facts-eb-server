@@ -43,6 +43,7 @@ import {
   shortKeyInstitutionHit,
   staleCompanyHit,
 } from './search-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { SearchHitCompany } from '@/modules/shared/core/types.js';
 
@@ -80,6 +81,7 @@ const setup = (
   const deps: GlobalSearchDeps = {
     meiliClient: m.client,
     meiliIndexes: ['entities'],
+    naturalPersonForms: noNaturalPersonForms,
     companySearch: c.port,
   };
   return { deps, meili: m, companies: c };

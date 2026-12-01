@@ -37,8 +37,10 @@ import {
   isCountyTerritory,
   isUatPresentationTerritory,
   organizationRowIsPublic,
+  withMaskedNames,
   type ApiError,
   type Logger,
+  type NaturalPersonFormRepo,
   type ProdDatabase,
 } from '@/modules/shared/index.js';
 
@@ -302,7 +304,11 @@ const asMap = (rows: readonly { key: string; label: string | null }[]): Map<stri
  * row stopped being public (the epoch guard lets a NEW release answer at
  * once), so every read carries its public predicate instead.
  */
-export const makeAnalyticsLabelSource = (db: Db, logger?: Logger): CompanyAnalysisLabelSource => {
+export const makeAnalyticsLabelSource = (
+  db: Db,
+  naturalPersonForms: NaturalPersonFormRepo,
+  logger?: Logger
+): CompanyAnalysisLabelSource => {
   const failed = (operation: string, cause: unknown): ApiError => {
     logger?.warn({ operation }, 'companies analytics label read failed');
     return databaseError('companies analytics labels are unavailable', cause);
@@ -324,8 +330,10 @@ export const makeAnalyticsLabelSource = (db: Db, logger?: Logger): CompanyAnalys
     sql<SqlBool>`${sql.ref(column)} in (select jsonb_array_elements_text(${textArray(values)}))`;
 
   return {
-    companyNames: (cuis) =>
-      read('companyNames', async () => {
+    // The name of a natural-person form is its masked one; a name the mask
+    // leaves nothing of is no label. Without the forms there are no labels.
+    companyNames: async (cuis) => {
+      try {
         const rows = await db
           .selectFrom('core.organizations as o')
           .select(['o.cui', 'o.name'])
@@ -334,8 +342,20 @@ export const makeAnalyticsLabelSource = (db: Db, logger?: Logger): CompanyAnalys
           .where(organizationRowIsPublic('o.privacy_class'))
           .where(sql<boolean>`length(o.cui) <= ${sql.lit(MAX_SERVED_CUI_DIGITS)}`)
           .execute();
-        return rows.map((row) => ({ key: row.cui ?? '', label: row.name }));
-      }),
+        const served = await withMaskedNames(
+          naturalPersonForms,
+          rows.map((row): { key: string; label: string | null } => ({
+            key: row.cui ?? '',
+            label: row.name,
+          })),
+          (row) => [row.key],
+          (row, isPerson, mask) => (isPerson(row.key) ? { ...row, label: mask(row.label) } : row)
+        );
+        return served.map(asMap);
+      } catch (cause) {
+        return err(failed('companyNames', cause));
+      }
+    },
 
     countyLabels: (codes) =>
       read('countyLabels', async () => {

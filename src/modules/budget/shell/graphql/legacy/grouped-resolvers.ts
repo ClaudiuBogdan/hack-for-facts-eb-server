@@ -1,12 +1,17 @@
 import { GraphQLError } from 'graphql';
 
-import { GRAPHQL_ERROR_CODE, type ApiError } from '@/modules/shared/index.js';
+import {
+  GRAPHQL_ERROR_CODE,
+  type ApiError,
+  type NaturalPersonFormRepo,
+} from '@/modules/shared/index.js';
 
 import {
   groupedEntityAnalytics,
   groupedClassificationAnalytics,
   type GroupedAnalyticsDeps,
 } from '../../../core/legacy-analytics/grouped-usecase.js';
+import { maskedEntityNames } from '../../../core/legacy-analytics/served-entity-names.js';
 
 import type { GroupedInput } from '../../../core/legacy-analytics/grouped-types.js';
 import type { Result } from 'neverthrow';
@@ -29,6 +34,8 @@ const unwrap = <T>(result: Result<T, ApiError>): T => {
 /** Decimal-to-Float conversion is confined to this compatibility wire boundary. */
 export const makeBudgetGroupedResolvers = (
   deps: GroupedAnalyticsDeps & {
+    /** The registry forms behind the name mask: an entity may be named by the directory. */
+    readonly naturalPersonForms: NaturalPersonFormRepo;
     readonly entityAnalytics?: (input: GroupedInput) => ReturnType<typeof groupedEntityAnalytics>;
     readonly classificationAnalytics?: (
       input: GroupedInput
@@ -37,8 +44,13 @@ export const makeBudgetGroupedResolvers = (
 ): Record<string, unknown> => ({
   Query: {
     entityAnalytics: async (_: unknown, args: GroupedInput) => {
+      // Both reads of the page (the native adapter, or the repository) end here: the one
+      // place its entity names are served from, so the one place they are masked.
       const page = unwrap(
-        await (deps.entityAnalytics?.(args) ?? groupedEntityAnalytics(deps, args))
+        await maskedEntityNames(
+          deps.naturalPersonForms,
+          await (deps.entityAnalytics?.(args) ?? groupedEntityAnalytics(deps, args))
+        )
       );
       return {
         ...page,

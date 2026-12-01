@@ -13,6 +13,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { makeCapturingDb } from '../../fixtures/capturing-db.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 const fixture = readFileSync(
   new URL('../../fixtures/national-budget/schema-v3.graphql', import.meta.url),
@@ -36,6 +37,7 @@ describe('national GraphQL slice', () => {
   it('is composed into the budget slice once, with the canonical series and seven roots', () => {
     const budget = makeBudgetModule({
       db: makeCapturingDb([]),
+      naturalPersonForms: noNaturalPersonForms,
       registry,
       legacyFactors: factors,
       nationalCache: null,
@@ -69,6 +71,7 @@ describe('national GraphQL slice', () => {
   it('declares no lazy field resolvers: only Query roots', () => {
     const budget = makeBudgetModule({
       db: makeCapturingDb([]),
+      naturalPersonForms: noNaturalPersonForms,
       registry,
       legacyFactors: factors,
       nationalCache: null,

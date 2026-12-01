@@ -1,0 +1,316 @@
+/**
+ * PNRR — the repository as the module's surfaces get it: a beneficiary, an
+ * applicant, a contractor or an entity that is a natural-person form is named
+ * masked, whatever read returned it. An in-memory repository stands in for
+ * the SQL one; expected values are written by hand. Names and codes are
+ * invented (the codes fail the check digit).
+ */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { err, ok, type Result } from 'neverthrow';
+import { describe, expect, it } from 'vitest';
+
+import { PNRR_NAME_PAIRS, maskedPnrrRepo } from '@/modules/pnrr/core/served-names.js';
+import {
+  serviceUnavailable,
+  type ApiError,
+  type NaturalPersonFormRepo,
+} from '@/modules/shared/index.js';
+
+import type { PnrrRepository } from '@/modules/pnrr/core/ports.js';
+
+const PERSON = '9921001';
+const COMPANY = '9921004';
+const NAME = 'TESTESCU FICTIV PFA';
+const MASKED = 'TE*****U FI***V PFA';
+const COMPANY_NAME = 'ALFA TEST SRL';
+
+const forms = (answer: 'ok' | 'fails' = 'ok') => {
+  const asked: string[][] = [];
+  const repo: NaturalPersonFormRepo = {
+    naturalPersonCodes: async (cuis) => {
+      const codes = [...cuis].filter((cui): cui is string => typeof cui === 'string');
+      asked.push(codes);
+      return answer === 'fails'
+        ? err(serviceUnavailable('the registry forms of the served names could not be read'))
+        : ok(new Set(codes.filter((cui) => cui === PERSON)));
+    },
+  };
+  return { repo, asked };
+};
+
+/** A repository that answers the given reads; the test never calls another. */
+const answering = (reads: Record<string, () => Promise<Result<unknown, ApiError>>>) =>
+  reads as unknown as PnrrRepository;
+
+const page = <T>(items: T[]) => ({ items, next: 'cursor-1' });
+const both = (code: string, name: string) => [
+  { [code]: PERSON, [name]: NAME, amount: '1.00' },
+  { [code]: COMPANY, [name]: COMPANY_NAME, amount: '2.00' },
+  { [code]: null, [name]: 'NO CODE NAME', amount: '3.00' },
+];
+const servedBoth = (code: string, name: string) => [
+  { [code]: PERSON, [name]: MASKED, amount: '1.00' },
+  { [code]: COMPANY, [name]: COMPANY_NAME, amount: '2.00' },
+  { [code]: null, [name]: 'NO CODE NAME', amount: '3.00' },
+];
+
+const NO_PAGE = { first: 10, after: null } as never;
+const NO_FILTER = {} as never;
+
+describe('the PNRR repository every surface gets', () => {
+  it.each([
+    ['listPayments', 'beneficiaryCui', 'beneficiaryName'],
+    ['listCommitments', 'beneficiaryCui', 'beneficiaryName'],
+    ['listProjects', 'beneficiaryCui', 'beneficiaryName'],
+    ['listAcquisitions', 'beneficiaryCui', 'beneficiaryName'],
+    ['listFundingApplicationListings', 'applicantCui', 'applicantName'],
+    ['listContractors', 'contractorCui', 'contractorName'],
+    ['listEntities', 'cui', 'name'],
+  ] as const)('%s: a page with both forms, the cursor kept', async (method, code, name) => {
+    const f = forms();
+    const repo = maskedPnrrRepo(
+      answering({ [method]: async () => ok(page(both(code, name))) }),
+      f.repo
+    );
+    const read = repo[method] as unknown as (
+      ...args: unknown[]
+    ) => Promise<Result<{ items: unknown[]; next: string | null }, ApiError>>;
+    const served = (await read(NO_FILTER, NO_PAGE))._unsafeUnwrap();
+    expect(served).toEqual({ items: servedBoth(code, name), next: 'cursor-1' });
+    expect(f.asked).toEqual([[PERSON, COMPANY]]);
+  });
+
+  it('one record and its history', async () => {
+    const project = { projectKey: 'p1', beneficiaryCui: PERSON, beneficiaryName: NAME };
+    const repo = maskedPnrrRepo(
+      answering({
+        getProject: async () => ok(project),
+        getProjectHistory: async () => ok([project, { ...project, beneficiaryName: 'Testescu' }]),
+        getCommitment: async () => ok({ beneficiaryCui: PERSON, beneficiaryName: NAME }),
+        getEntity: async () => ok({ cui: PERSON, name: NAME, nameSource: 'anaf' }),
+      }),
+      forms().repo
+    );
+    expect((await repo.getProject('p1'))._unsafeUnwrap()).toMatchObject({
+      beneficiaryName: MASKED,
+    });
+    expect(
+      (await repo.getProjectHistory('p1'))._unsafeUnwrap().map((row) => row.beneficiaryName)
+    ).toEqual([MASKED, 'Te*****u']);
+    expect((await repo.getCommitment('c1'))._unsafeUnwrap()).toMatchObject({
+      beneficiaryName: MASKED,
+    });
+    expect((await repo.getEntity(PERSON))._unsafeUnwrap()).toEqual({
+      cui: PERSON,
+      name: MASKED,
+      nameSource: 'anaf',
+    });
+  });
+
+  it('an acquisition with its announcement and contractors, each by its own code', async () => {
+    const f = forms();
+    const repo = maskedPnrrRepo(
+      answering({
+        getAcquisition: async () =>
+          ok({
+            acquisition: { beneficiaryCui: COMPANY, beneficiaryName: COMPANY_NAME },
+            announcement: { applicantCui: PERSON, applicantName: NAME, projectName: 'Proiect' },
+            lots: [{ lotKey: 'l1' }],
+            contractors: [
+              { contractorCui: PERSON, contractorName: 'Testescu Fictiv' },
+              { contractorCui: null, contractorName: 'FOREIGN LTD' },
+            ],
+          }),
+      }),
+      f.repo
+    );
+    expect((await repo.getAcquisition('a1'))._unsafeUnwrap()).toEqual({
+      acquisition: { beneficiaryCui: COMPANY, beneficiaryName: COMPANY_NAME },
+      announcement: { applicantCui: PERSON, applicantName: MASKED, projectName: 'Proiect' },
+      lots: [{ lotKey: 'l1' }],
+      contractors: [
+        { contractorCui: PERSON, contractorName: 'Te*****u Fi***v' },
+        { contractorCui: null, contractorName: 'FOREIGN LTD' },
+      ],
+    });
+    expect(f.asked).toHaveLength(1);
+  });
+
+  it('the contractors of a ranking and of a batch of acquisitions', async () => {
+    const repo = maskedPnrrRepo(
+      answering({
+        rankContractors: async () => ok(both('contractorCui', 'contractorName')),
+        contractorsForAcquisitions: async () =>
+          ok(new Map([['a1', both('contractorCui', 'contractorName')]])),
+      }),
+      forms().repo
+    );
+    expect((await repo.rankContractors(NO_FILTER, 'value', 10))._unsafeUnwrap()).toEqual(
+      servedBoth('contractorCui', 'contractorName')
+    );
+    expect((await repo.contractorsForAcquisitions(['a1']))._unsafeUnwrap().get('a1')).toEqual(
+      servedBoth('contractorCui', 'contractorName')
+    );
+  });
+
+  it('the hits of an entity or contractor resolve, and no other dimension', async () => {
+    const hits = (dim: string) => [
+      { dim, value: PERSON, label: NAME, score: 0.9 },
+      { dim, value: COMPANY, label: COMPANY_NAME, score: 0.8 },
+    ];
+    const f = forms();
+    const repo = maskedPnrrRepo(
+      answering({ resolveDimension: async () => ok(hits('entity')) }),
+      f.repo
+    );
+    expect((await repo.resolveDimension('entity', 'testescu', 5))._unsafeUnwrap()).toEqual([
+      { dim: 'entity', value: PERSON, label: MASKED, score: 0.9 },
+      { dim: 'entity', value: COMPANY, label: COMPANY_NAME, score: 0.8 },
+    ]);
+    expect(f.asked).toEqual([[PERSON, COMPANY]]);
+
+    const contractors = maskedPnrrRepo(
+      answering({ resolveDimension: async () => ok(hits('contractor')) }),
+      forms().repo
+    );
+    expect(
+      (await contractors.resolveDimension('contractor', 'x', 5))._unsafeUnwrap()[0]?.label
+    ).toBe(MASKED);
+
+    // A component's value is a component code, never a company code.
+    const g = forms();
+    const components = maskedPnrrRepo(
+      answering({ resolveDimension: async () => ok(hits('component')) }),
+      g.repo
+    );
+    expect((await components.resolveDimension('component', 'x', 5))._unsafeUnwrap()).toEqual(
+      hits('component')
+    );
+    expect(g.asked).toEqual([]);
+  });
+
+  it('the code as the label when the mask leaves nothing of a resolve hit', async () => {
+    const repo = maskedPnrrRepo(
+      answering({
+        resolveDimension: async () =>
+          ok([{ dim: 'entity', value: PERSON, label: '12345', score: null }]),
+      }),
+      forms().repo
+    );
+    expect((await repo.resolveDimension('entity', '1', 5))._unsafeUnwrap()[0]?.label).toBe(PERSON);
+  });
+
+  it('gives the error, and no name, when the forms cannot be read', async () => {
+    const repo = maskedPnrrRepo(
+      answering({
+        listPayments: async () => ok(page(both('beneficiaryCui', 'beneficiaryName'))),
+        resolveDimension: async () => ok([{ dim: 'entity', value: PERSON, label: NAME }]),
+      }),
+      forms('fails').repo
+    );
+    const payments = await repo.listPayments(NO_FILTER, NO_PAGE);
+    expect(payments.isErr()).toBe(true);
+    expect(JSON.stringify(payments)).not.toContain('TESTESCU');
+    expect((await repo.resolveDimension('entity', 't', 5)).isErr()).toBe(true);
+  });
+
+  it('gives the repository error as it is, and an answer without a code without reading', async () => {
+    const f = forms();
+    const failure: Result<never, ApiError> = err(serviceUnavailable('down'));
+    const overview = { meta: { releaseId: 'r1' }, program: { projectCount: 3 } };
+    const repo = maskedPnrrRepo(
+      answering({
+        listPayments: async () => failure,
+        getOverview: async () => ok(overview),
+        listComponents: async () => ok([{ componentCode: 'C1', componentName: 'Apa' }]),
+      }),
+      f.repo
+    );
+    expect((await repo.listPayments(NO_FILTER, NO_PAGE)).isErr()).toBe(true);
+    expect((await repo.getOverview({} as never))._unsafeUnwrap()).toBe(overview);
+    expect((await repo.listComponents())._unsafeUnwrap()).toEqual([
+      { componentCode: 'C1', componentName: 'Apa' },
+    ]);
+    expect(f.asked).toEqual([]);
+  });
+});
+
+describe('the name fields of the PNRR answers', () => {
+  /** Fields that name something other than a party with a code. */
+  const NOT_A_PARTY_NAME = new Set([
+    'callName',
+    'componentName',
+    'countyName',
+    'endpointName',
+    'fileName',
+    'localityName',
+    'measureName',
+    'projectName',
+    'resourceName',
+    // An institution of the programme, served with no code of its own.
+    'responsibleInstitutionName',
+  ]);
+
+  /** Every label and title of the answers, by type, with what it names. */
+  const LABELS_AND_TITLES: Readonly<Record<string, string>> = {
+    'PnrrResolveHit.label':
+      'a party for the entity and contractor dimensions: masked in resolveDimension',
+    'PnrrProjectFacetValue.label': 'a component, a measure, a status or a county',
+    'PnrrPaymentAggRow.label': 'a component, a measure, a county or a year',
+    'PnrrFundingCall.title': 'the title of a funding call',
+    'PnrrCommitment.contractTitle': 'the title of a financing contract (free text)',
+    'PnrrProject.contractTitle': 'the title of a financing contract (free text)',
+    'PnrrProject.timelineLabel': 'a step of the project timeline',
+    'PnrrPlaceProfile.sourceLocalityLabelValue': 'always null',
+    'PnrrPlaceSummary.sourceLocalityLabelValue': 'always null',
+  };
+
+  it('are each a party name masked by the code beside it, or declared as something else', () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('../../../src/modules/pnrr/core/types.ts', import.meta.url)),
+      'utf8'
+    );
+    const unclassified: string[] = [];
+    const labels: string[] = [];
+    for (const block of source.split(/^export interface /mu).slice(1)) {
+      const type = /^\w+/u.exec(block)?.[0] ?? '';
+      const body = block.slice(0, block.indexOf('\n}'));
+      const fields = [...body.matchAll(/readonly (\w+)\??:/gu)].map((match) => match[1] ?? '');
+      for (const field of fields) {
+        if (/^(label|title)$|(Label|Title|LabelValue)$/u.test(field)) {
+          labels.push(`${type}.${field}`);
+          continue;
+        }
+        if (!/^name$|Name$/u.test(field) || NOT_A_PARTY_NAME.has(field)) continue;
+        const pair = PNRR_NAME_PAIRS.find((candidate) => candidate.name === field);
+        if (pair === undefined || !fields.includes(pair.code)) {
+          unclassified.push(`${type}.${field}`);
+        }
+      }
+    }
+    expect(unclassified).toEqual([]);
+    // A label or a title added to an answer has to be placed in the list first.
+    expect(labels.sort()).toEqual(Object.keys(LABELS_AND_TITLES).sort());
+    expect(PNRR_NAME_PAIRS).toEqual([
+      { code: 'cui', name: 'name' },
+      { code: 'beneficiaryCui', name: 'beneficiaryName' },
+      { code: 'applicantCui', name: 'applicantName' },
+      { code: 'contractorCui', name: 'contractorName' },
+    ]);
+  });
+});
+
+describe('the PNRR module', () => {
+  it('builds its repository once, and only wrapped', () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('../../../src/modules/pnrr/index.ts', import.meta.url)),
+      'utf8'
+    );
+    expect(source.match(/makePnrrRepo\(/gu)).toHaveLength(1);
+    expect(source).toContain(
+      'const repo = maskedPnrrRepo(makePnrrRepo(deps.db), deps.naturalPersonForms);'
+    );
+  });
+});

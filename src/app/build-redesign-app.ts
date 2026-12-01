@@ -5,7 +5,7 @@
  *  - GraphQL at `/api/v1/graphql` (kernel base Query + module slices, stitched).
  *  - MCP at `/api/v1/mcp` (stateless streamable-HTTP transport).
  *  - `GET /api/v1/health` (liveness; degrades on aux down, never hard-fails).
- *  - `GET /api/v1/ready` (readiness; gates deploys — fails if postgres is down).
+ *  - `GET /api/v1/ready` (readiness; gates traffic on critical dependencies).
  *
  * Surface = GraphQL + MCP only (REST deferred per the kernel brief). Source
  * modules are registered through `deps.graphqlSlices` / `deps.mcpTools` /
@@ -32,7 +32,7 @@ import {
 import { registerInsDatasetRequestRoutes } from './ins-dataset-request-routes.js';
 import { makeInsGraphqlLifecycle } from './ins-graphql-session.js';
 import { registerNativeMapRoutes } from './native-map-routes.js';
-import { publicHealthReport } from './public-health.js';
+import { publicHealthReport, publicServiceStatus } from './public-health.js';
 import { registerUserStoreRoutes } from './user-store-routes.js';
 import { fastifyTrustProxy, type TrustProxySetting } from '../infra/config/trust-proxy.js';
 import {
@@ -289,6 +289,12 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
     trustProxy: fastifyTrustProxy(deps.trustProxy),
   });
 
+  app.addHook('onResponse', async (_request, reply) => {
+    if (reply.statusCode >= 500 && reply.statusCode <= 599) {
+      app.log.error({ event: 'transparenta.http.5xx' }, 'HTTP server error');
+    }
+  });
+
   // ── CORS ─────────────────────────────────────────────────────────────────────
   // The browser client calls /api/v1/graphql + /api/v1/mcp cross-origin, so the
   // API must answer OPTIONS preflight and set Access-Control-Allow-Origin.
@@ -470,6 +476,10 @@ export const registerRedesignSurface = async (
       })
     );
   }
+  const procurementDbHealth =
+    deps.kernelConfig.procurementDatabaseUrl === undefined
+      ? undefined
+      : makeDbHealthChecker(kernel.procurementDb, { name: 'procurement-database' });
   const queueRedisHealth =
     deps.queueRedis === undefined ? undefined : makeQueueRedisHealth(deps.queueRedis);
   if (queueRedisHealth !== undefined) {
@@ -539,6 +549,7 @@ export const registerRedesignSurface = async (
     const pnrr = makePnrrModule({
       db: kernel.db,
       registry: kernel.contributors,
+      naturalPersonForms: kernel.naturalPersonForms,
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
     });
     kernel.contributors.register(pnrr.contributor);
@@ -633,6 +644,7 @@ export const registerRedesignSurface = async (
         reportedExecutionSummaries: deps.reportedExecutionSummaries ?? false,
       },
       registry: kernel.contributors,
+      naturalPersonForms: kernel.naturalPersonForms,
       legacyFactors,
       logger: app.log,
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
@@ -760,6 +772,7 @@ export const registerRedesignSurface = async (
       db: kernel.db,
       registry: kernel.contributors,
       flowsRepo: kernel.flowsRepo,
+      naturalPersonForms: kernel.naturalPersonForms,
       meili: kernel.clients.meiliClient,
       // Same resolution as the kernel's global search (global-search.ts):
       // first configured index, `entities` by default.
@@ -1024,8 +1037,8 @@ export const registerRedesignSurface = async (
     await app.register(agent.routesPlugin, { prefix: '/api/v1/agent' });
   }
 
-  const publicUserDataHealth = async () => {
-    const check = await userDataHealth?.();
+  const publicDbHealth = async (probe: typeof userDataHealth) => {
+    const check = await probe?.();
     // Public status excludes the checker's database error message and connection details.
     return check === undefined ? undefined : { status: check.status, latencyMs: check.latencyMs };
   };
@@ -1043,35 +1056,45 @@ export const registerRedesignSurface = async (
   // The public bodies carry status + latency + a coded reason; the raw
   // dependency error (driver message, host names, TLS details) goes to the log
   // only (X/F14).
-  const publicReport = async () => {
-    const [report, userDatabase] = await Promise.all([kernel.health(), publicUserDataHealth()]);
-    const { publicReport: sanitized, detail } = publicHealthReport(report);
-    if (detail.length > 0) app.log.warn({ dependencies: detail }, 'dependency health errors');
+  const configuredDependencyHealth = async () => {
+    const [userDatabase, procurementDatabase, queueRedis] = await Promise.all([
+      publicDbHealth(userDataHealth),
+      publicDbHealth(procurementDbHealth),
+      queueRedisHealth?.check(),
+    ]);
     return {
-      report: sanitized,
-      userDatabase,
-      postgresOk: report.postgres.status === 'ok',
+      ...(userDatabase !== undefined && { userDatabase }),
+      ...(procurementDatabase !== undefined && { procurementDatabase }),
+      ...(queueRedis !== undefined && { queueRedis }),
     };
   };
   app.get('/api/v1/health', async (_request, reply) => {
-    const [{ report, userDatabase }, queueRedis] = await Promise.all([
-      publicReport(),
-      queueRedisHealth?.check(),
+    const [report, dependencies] = await Promise.all([
+      kernel.health(),
+      configuredDependencyHealth(),
     ]);
-    // Dependency report never hard-fails on aux down (§14.11); always 200.
-    return reply.code(200).send({
-      ...report,
-      ...(userDatabase !== undefined && { userDatabase }),
-      ...(queueRedis !== undefined && { queueRedis }),
-    });
+    const { publicReport, detail } = publicHealthReport(report);
+    if (detail.length > 0) app.log.warn({ dependencies: detail }, 'dependency health errors');
+    return reply.code(200).send({ ...publicReport, ...dependencies });
   });
 
   app.get('/api/v1/ready', { logLevel: 'silent' }, async (_request, reply) => {
-    const { report, userDatabase, postgresOk } = await publicReport();
-    const ready = postgresOk && (userDatabase === undefined || userDatabase.status === 'healthy');
+    const [postgres, dependencies] = await Promise.all([
+      kernel.servingDatabaseHealth(),
+      configuredDependencyHealth(),
+    ]);
+    const ready =
+      postgres.status === 'ok' &&
+      Object.values(dependencies).every((dependency) => dependency.status === 'healthy');
     return reply
+      .header('Cache-Control', 'no-store')
       .code(ready ? 200 : 503)
-      .send({ ready, ...report, ...(userDatabase !== undefined && { userDatabase }) });
+      .send({
+        ready,
+        overall: ready ? 'healthy' : 'degraded',
+        postgres: publicServiceStatus(postgres),
+        ...dependencies,
+      });
   });
 
   return kernel;

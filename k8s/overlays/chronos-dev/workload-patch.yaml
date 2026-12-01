@@ -12,10 +12,13 @@ spec:
   template:
     metadata:
       annotations:
-        image-sha: 006886a73725459eab9e468043e21b489e312a87
+        image-sha: af7df28fcc78810c8ee6b035db85e4b1ce6d96f8
         reported-execution-revision: 4bd09e2a
     spec:
       serviceAccountName: hack-for-facts-eb-server
+      imagePullSecrets:
+        - name: registry-credentials
+        - name: transparenta-eu-dev-griffin-registry-pull
       automountServiceAccountToken: false
       securityContext:
         seccompProfile:

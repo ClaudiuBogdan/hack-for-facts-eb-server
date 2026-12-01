@@ -188,6 +188,17 @@ type Run = (
   scope: CompanyRegistryEnvelope
 ) => Promise<{ isOk(): boolean }>;
 
+/** The reads below that serve a company's name: refused whole without a published edition. */
+const NAME_SERVING_CALLS: readonly string[] = [
+  'getProfileData',
+  'listCompanies (rows + bounded total)',
+  'resolveByName pg fallback (engine down)',
+  'resolveByName hit validation (engine up)',
+  'profileSlicesForCuis',
+  'presenceCounts',
+];
+const servesName = ([name]: readonly [string, Run]): boolean => NAME_SERVING_CALLS.includes(name);
+
 /** Every ONRC-bearing repo read, under a given scope. */
 const registryCalls: readonly [string, Run][] = [
   ['getProfileData', (db, s) => makeCompaniesRepo(db).getProfileData('2816464', s)],
@@ -270,6 +281,19 @@ describe('companies repo — every organizations read pins privacy_class = publi
     for (const statement of reads) {
       expect(statement).toMatch(GATE);
     }
+  });
+
+  it('servedCompanyCuis: the presence seek of a read that serves no name', async () => {
+    const { db, sql } = recordingDb();
+    // An invented code (it fails the check digit).
+    expect((await makeCompaniesRepo(db).servedCompanyCuis(['9921001'])).isOk()).toBe(true);
+    const reads = organizationReads(sql);
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toMatch(GATE);
+    expect(reads[0]).toContain("o.kind = 'company'");
+    // The spine alone: it selects the code, and reads no name, registry or fiscal relation.
+    expect(reads[0]).toMatch(/^\s*select o\.cui from core\.organizations o\s/u);
+    expect(reads[0]).not.toMatch(/onrc_|companies_v2/u);
   });
 });
 
@@ -391,7 +415,28 @@ describe('companies repo — ONRC reads: published views bound to the pinned edi
     }
   );
 
-  it.each(registryCalls)(
+  it('the name-serving reads of this inventory are all in it', () => {
+    expect(registryCalls.filter(servesName).map(([name]) => name)).toEqual(NAME_SERVING_CALLS);
+  });
+
+  it.each(registryCalls.filter(servesName))(
+    '%s serves a company name: refused, with no statement, when the registry is not published',
+    async (_name, run) => {
+      for (const scope of [UNAVAILABLE_SCOPE, WITHDRAWN_SCOPE]) {
+        const { db, statements } = scriptedDb();
+        const res = (await run(db, scope)) as unknown as {
+          isErr(): boolean;
+          error?: { type: string; message: string };
+        };
+        expect(res.isErr()).toBe(true);
+        expect(res.error?.type).toBe('ServiceUnavailable');
+        expect(res.error?.message).toContain('company names cannot be evaluated');
+        expect(statements).toEqual([]);
+      }
+    }
+  );
+
+  it.each(registryCalls.filter((call) => !servesName(call)))(
     '%s touches no ONRC view when the registry is not published',
     async (_name, run) => {
       for (const scope of [UNAVAILABLE_SCOPE, WITHDRAWN_SCOPE]) {
@@ -500,8 +545,8 @@ describe('companies repo — profile activities and source dates', () => {
     const profile = (await repo.getProfileData('2816464', PUBLISHED_SCOPE))._unsafeUnwrap();
     expect(profile?.asOf).toEqual({ onrc: '2026-07-08', anaf: null });
     expect(profile?.fiscal?.asOf).toBeNull();
-    const unpublished = (await repo.getProfileData('2816464', WITHDRAWN_SCOPE))._unsafeUnwrap();
-    expect(unpublished?.asOf.onrc).toBeNull();
+    // Without a published edition there is no profile, so no source date of one.
+    expect((await repo.getProfileData('2816464', WITHDRAWN_SCOPE)).isErr()).toBe(true);
 
     const dated = (sql: string): readonly unknown[] =>
       sql.includes('"companies_v2"."fiscal_status" as "f"')

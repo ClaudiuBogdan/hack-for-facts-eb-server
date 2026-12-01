@@ -1,0 +1,114 @@
+/**
+ * Kernel — the served name of a natural-person form.
+ *
+ * Two pure functions: the rule (which registry forms are a natural person's)
+ * and the mask (how such a name is written). Every expected value is derived
+ * by hand from the rule's text; the names are invented.
+ */
+import { describe, expect, it } from 'vitest';
+
+import {
+  NATURAL_PERSON_LEGAL_FORMS,
+  isNaturalPersonForm,
+  maskPersonName,
+} from '@/modules/shared/core/person-name-mask.js';
+
+describe('isNaturalPersonForm', () => {
+  it('takes a profile whose eligibility reason says so, whatever its legal form', () => {
+    expect(isNaturalPersonForm({ eligibilityReason: 'natural_person_form', legalForm: null })).toBe(
+      true
+    );
+    expect(
+      isNaturalPersonForm({ eligibilityReason: 'natural_person_form', legalForm: 'SRL' })
+    ).toBe(true);
+  });
+
+  it.each(['PF', 'PFA', 'II', 'IF', 'AF'])('takes the legal form %s under any reason', (form) => {
+    expect(isNaturalPersonForm({ eligibilityReason: null, legalForm: form })).toBe(true);
+    expect(isNaturalPersonForm({ eligibilityReason: 'another_reason', legalForm: form })).toBe(
+      true
+    );
+  });
+
+  it('lists exactly those five forms', () => {
+    expect([...NATURAL_PERSON_LEGAL_FORMS].sort()).toEqual(['AF', 'IF', 'II', 'PF', 'PFA']);
+  });
+
+  it.each([
+    ['a limited company', { eligibilityReason: 'legal_person', legalForm: 'SRL' }],
+    ['a profile that states neither', { eligibilityReason: null, legalForm: null }],
+    ['a form written in another case', { eligibilityReason: null, legalForm: 'pfa' }],
+    ['a form with dots', { eligibilityReason: null, legalForm: 'P.F.A.' }],
+    ['a longer form that starts like one', { eligibilityReason: null, legalForm: 'IFN' }],
+    ['a reason that only resembles it', { eligibilityReason: 'natural_person', legalForm: null }],
+  ])('does not take %s', (_label, form) => {
+    expect(isNaturalPersonForm(form)).toBe(false);
+  });
+});
+
+describe('maskPersonName', () => {
+  it('shows the first two and the last character of a word, one star per hidden character', () => {
+    expect(maskPersonName('TESTESCU FICTIV')).toBe('TE*****U FI***V');
+    expect(maskPersonName('QARB')).toBe('QA*B');
+  });
+
+  it('shows a word of up to three characters whole', () => {
+    expect(maskPersonName('TESTESCU QAB')).toBe('TE*****U QAB');
+    expect(maskPersonName('AB C DEF')).toBe('AB C DEF');
+  });
+
+  it('shows a legal-form word whole, in any case, with or without dots or diacritics', () => {
+    expect(maskPersonName('TESTESCU FICTIV QARBIN - INTREPRINDERE INDIVIDUALA')).toBe(
+      'TE*****U FI***V QA***N - INTREPRINDERE INDIVIDUALA'
+    );
+    expect(maskPersonName('Şaţăbîn Î.I. persoană fizică autorizată')).toBe(
+      'Şa****n Î.I. persoană fizică autorizată'
+    );
+    expect(maskPersonName('Testescu Intreprinderea Familiala')).toBe(
+      'Te*****u Intreprinderea Familiala'
+    );
+    // A word that only resembles a legal form is a word like any other.
+    expect(maskPersonName('TESTESCU AUTORIZAT')).toBe('TE*****U AU******T');
+  });
+
+  it('keeps the punctuation around a word and masks what is between', () => {
+    expect(maskPersonName('"TESTESCU", FICTIV P.F.A.')).toBe('"TE*****U", FI***V P.F.A.');
+    expect(maskPersonName('(TESTESCU)')).toBe('(TE*****U)');
+  });
+
+  it('removes every digit, then reads each run of white space as one space', () => {
+    expect(maskPersonName('9920654 701233 TESTESCU QAB')).toBe('TE*****U QAB');
+    expect(maskPersonName(' TESTESCU  QAB\t١٢ ５ ')).toBe('TE*****U QAB');
+    expect(maskPersonName('TESTESCU2 FICTIV')).toBe('TE*****U FI***V');
+  });
+
+  it('removes every digit before the words are masked', () => {
+    expect(maskPersonName('AB12CD')).toBe('AB*D');
+    // A number written into a name: no digit of it is shown.
+    expect(maskPersonName('TESTESCU000000 FICTIV')).toBe('TE*****U FI***V');
+    // Digits only: nothing is left, so the caller's code stands in.
+    expect(maskPersonName('000000')).toBeNull();
+  });
+
+  it('counts characters, not code units, on the composed form', () => {
+    // S + combining cedilla is one letter once composed.
+    expect(maskPersonName('S\u0327QABIN')).toBe('\u015EQ***N');
+    // A ligature is one character and is not read as its letters.
+    expect(maskPersonName('ﬁZICA')).toBe('ﬁZ**A');
+  });
+
+  it('gives null when nothing is left to show', () => {
+    expect(maskPersonName('1234 5678')).toBeNull();
+    expect(maskPersonName('٣٤ ５')).toBeNull();
+    expect(maskPersonName('   ')).toBeNull();
+    expect(maskPersonName('')).toBeNull();
+    expect(maskPersonName(null)).toBeNull();
+  });
+
+  it('is stable: masking a masked name changes nothing', () => {
+    for (const name of ['TESTESCU FICTIV PFA', '"TESTESCU", FICTIV P.F.A.', 'Şaţăbîn Î.I.']) {
+      const once = maskPersonName(name);
+      expect(maskPersonName(once)).toBe(once);
+    }
+  });
+});

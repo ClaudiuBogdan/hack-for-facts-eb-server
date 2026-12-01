@@ -25,6 +25,7 @@ import {
   SELECTION_ROWS,
   SELECTIONS,
 } from '../../fixtures/national-budget/source-world.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { ContributorRegistry, SourceContributor } from '@/modules/shared/index.js';
 import type { FastifyInstance } from 'fastify';
@@ -129,6 +130,7 @@ beforeAll(async () => {
   });
   const budget = makeBudgetModule({
     db,
+    naturalPersonForms: noNaturalPersonForms,
     registry: makeRegistry(),
     legacyFactors: factors,
     nationalCache: null,

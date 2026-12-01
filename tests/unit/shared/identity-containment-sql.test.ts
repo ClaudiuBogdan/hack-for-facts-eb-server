@@ -28,6 +28,8 @@ import {
 } from '@/modules/shared/core/usecases/global-search.js';
 import { makeIdentityRepo } from '@/modules/shared/shell/repo/identity-repo.js';
 
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
+
 import type { MeiliClient } from '@/modules/shared/core/ports.js';
 import type { ProdDatabase } from '@/modules/shared/shell/db/types.js';
 
@@ -166,7 +168,11 @@ describe('global search — the DEGRADED path issues no statement at all', () =>
     // — any statement appearing on this recorder would mean a read crept back in.
     void db;
     const res = await makeGlobalSearch(
-      { meiliClient: engineDown, meiliIndexes: ['entities'] },
+      {
+        meiliClient: engineDown,
+        meiliIndexes: ['entities'],
+        naturalPersonForms: noNaturalPersonForms,
+      },
       { q }
     );
     return { result: res._unsafeUnwrap(), sql };

@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest';
 
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 
-import { UNAVAILABLE_SCOPE } from './registry-fixtures.js';
+import { PUBLISHED_SCOPE } from './registry-fixtures.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
@@ -51,7 +51,7 @@ describe('companies list — hasFinancials presence applies the financials priva
       { hasFinancials: { isNull } },
       'name',
       { page: 1, pageSize: 10 },
-      UNAVAILABLE_SCOPE
+      PUBLISHED_SCOPE
     );
     expect(res.isOk()).toBe(true);
     // The rows query and the bounded-total subquery share the predicate.

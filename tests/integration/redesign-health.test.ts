@@ -9,6 +9,11 @@
  * The pool points at a closed port, so every dependency check fails fast.
  */
 
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { rootCertificates } from 'node:tls';
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildRedesignApp } from '@/app/build-redesign-app.js';
@@ -77,4 +82,62 @@ describe('redesign health probes', () => {
     expect(body.postgres.reason).toMatch(/^(error|timeout)$/u);
     expect(body.postgres.error).toBeUndefined();
   });
+});
+
+describe('configured critical dependencies', () => {
+  const unreachable = 'postgres://unused:unused@127.0.0.1:1/unused';
+
+  it.each([undefined, 'procurementDatabase', 'queueRedis'] as const)(
+    'gates readiness on %s and keeps optional search outside the gate',
+    async (failed) => {
+      const fixture = await mkdtemp(join(tmpdir(), 'redesign-health-'));
+      try {
+        const caFile = join(fixture, 'ca.pem');
+        await writeFile(caFile, rootCertificates.join('\n'));
+        const built = await buildRedesignApp({
+          logLevel: 'silent',
+          modules: [],
+          kernelConfig: {
+            prodDatabaseUrl: unreachable,
+            ...(failed === 'procurementDatabase' && { procurementDatabaseUrl: unreachable }),
+            meiliHost: '',
+            meiliApiKey: '',
+            opensearchUrl: '',
+          },
+          ...(failed === 'queueRedis' && {
+            queueRedis: { url: 'rediss://127.0.0.1:1/0', password: 'unused', caFile },
+          }),
+        });
+        try {
+          built.kernel.servingDatabaseHealth = async () => ({ status: 'ok' });
+          let diagnosticCalls = 0;
+          built.kernel.health = async () => {
+            diagnosticCalls += 1;
+            return {
+              overall: 'degraded',
+              postgres: { status: 'ok' },
+              meilisearch: { status: 'error' },
+              opensearch: { status: 'disabled' },
+              synthetic: { status: 'disabled' },
+            };
+          };
+          const response = await built.app.inject('/api/v1/ready');
+          expect(response.statusCode).toBe(failed === undefined ? 200 : 503);
+          expect(response.json()).toMatchObject({
+            ready: failed === undefined,
+            ...(failed !== undefined && { [failed]: { status: 'unhealthy' } }),
+          });
+          expect((await built.app.inject('/api/v1/live')).statusCode).toBe(200);
+          expect(diagnosticCalls).toBe(0);
+          expect(response.headers['cache-control']).toBe('no-store');
+          expect((await built.app.inject('/api/v1/health')).statusCode).toBe(200);
+        } finally {
+          await built.app.close();
+        }
+      } finally {
+        await rm(fixture, { recursive: true, force: true });
+      }
+    },
+    60_000
+  );
 });

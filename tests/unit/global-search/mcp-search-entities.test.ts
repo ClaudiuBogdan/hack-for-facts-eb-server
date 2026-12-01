@@ -28,6 +28,7 @@ import {
   recordingCompanies,
   staleCompanyHit,
 } from './search-fixtures.js';
+import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { SearchHit } from '@/modules/shared/core/types.js';
 import type { GlobalSearchDeps } from '@/modules/shared/core/usecases/global-search.js';
@@ -66,7 +67,8 @@ const buildTools = (
         estimatedTotalHits?: number;
       }
     | 'err',
-  companies: Parameters<typeof recordingCompanies>[0] = {}
+  companies: Parameters<typeof recordingCompanies>[0] = {},
+  naturalPersonForms: GlobalSearchDeps['naturalPersonForms'] = noNaturalPersonForms
 ): readonly KernelMcpTool[] => {
   const searchEntities = vi.fn(async () =>
     meiliResult === 'err'
@@ -82,6 +84,7 @@ const buildTools = (
   const globalSearchDeps: GlobalSearchDeps = {
     meiliClient: { searchEntities, readGenerationControl: async () => ok(CONTROL_A) } as never,
     meiliIndexes: ['entities'],
+    naturalPersonForms,
     companySearch: recordingCompanies(companies).port,
   };
 
@@ -124,6 +127,7 @@ const pagedTool = (
           readGenerationControl: async () => ok(CONTROL_A),
         } as never,
         meiliIndexes: ['entities'],
+        naturalPersonForms: noNaturalPersonForms,
         companySearch: recorder.port,
       },
       clientBaseUrl: 'https://transparenta.eu',
@@ -185,6 +189,45 @@ describe('search_entities — structured envelope', () => {
       continuation: { candidatesReturned: 1, nextOffset: null },
     });
     expect(res.summary).toContain('acme');
+  });
+
+  it('serves a hit of a natural-person form with its masked name and none of its index attributes', async () => {
+    const document = staleCompanyHit();
+    const soleTrader: SearchHit = {
+      ...document,
+      attrs: { ...document.attrs, company_name: 'TESTESCU FICTIV PFA', company_legal_form: 'PFA' },
+    };
+    // Another identity of the form, whose document carries display attributes of its own.
+    const familyEnterprise = makeHit({
+      id: 'organization:77',
+      docId: 'organization:77',
+      docKey: '77',
+      cuis: ['77'],
+      title: 'TESTESCU FICTIV II',
+      subtitle: 'Testescu Fictiv · Cluj',
+      attrs: { visibility: 'public', attrs: { kind: 'ii', contact: 'TESTESCU FICTIV' } },
+    });
+    const tools = buildTools(
+      { hits: [soleTrader, familyEnterprise, makeHit()] },
+      {},
+      { naturalPersonCodes: async () => ok(new Set(['123', '77'])) }
+    );
+    const res = await getSearchTool(tools).handler({ query: 'testescu' });
+
+    expect(res.ok).toBe(true);
+    const items = res.items as { docKey?: string; title: string; attrs?: unknown }[];
+    const masked = items.find((item) => item.docKey === '123');
+    expect(masked?.title).toBe('TE*****U FI***V PFA');
+    expect(masked).toMatchObject({ company: { name: 'TE*****U FI***V PFA' } });
+    // The index document's own attributes do not travel with a masked hit.
+    expect(masked).not.toHaveProperty('attrs');
+    const other = items.find((item) => item.docKey === '77');
+    expect(other?.title).toBe('TE*****U FI***V II');
+    expect(other).not.toHaveProperty('attrs');
+    expect(other).not.toHaveProperty('subtitle');
+    expect(JSON.stringify(res)).not.toMatch(/TESTESCU|FICTIV|ACME OLD/u);
+    // A hit of another form on the same page is served as before.
+    expect(items.some((item) => item.title === 'PRIMARIA ACME')).toBe(true);
   });
 
   it('serves the witnessed Meili company contribution without database reads', async () => {
@@ -629,6 +672,7 @@ describe('search_entities — arg coercion', () => {
       globalSearchDeps: {
         meiliClient: { searchEntities } as never,
         meiliIndexes: ['entities'],
+        naturalPersonForms: noNaturalPersonForms,
       },
       clientBaseUrl: 'https://transparenta.eu',
     };
@@ -663,7 +707,11 @@ describe('search_entities — arg coercion', () => {
       makeKernelMcpTools({
         identityRepo: { searchByName: vi.fn(async () => ok([])) } as never,
         entity360Deps: {} as never,
-        globalSearchDeps: { meiliClient: { searchEntities } as never, meiliIndexes: ['entities'] },
+        globalSearchDeps: {
+          meiliClient: { searchEntities } as never,
+          meiliIndexes: ['entities'],
+          naturalPersonForms: noNaturalPersonForms,
+        },
         clientBaseUrl: 'https://transparenta.eu',
       })
     );

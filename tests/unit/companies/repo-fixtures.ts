@@ -55,6 +55,7 @@ export const stubRepo = (
       coverage: { territoryMatched: null, territoryUnmatched: null, note: '' },
     })
   ),
+  servedCompanyCuis: vi.fn(async () => ok(new Set<string>())),
   presenceCounts: vi.fn(async () => ok(null)),
   profileSlicesForCuis: vi.fn(async () => ok(new Map())),
   publishedEditions: vi.fn(async () => ok([])),

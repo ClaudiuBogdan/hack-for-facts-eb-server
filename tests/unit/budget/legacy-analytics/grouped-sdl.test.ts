@@ -17,6 +17,7 @@ import { budgetTypeDefs } from '@/modules/budget/shell/graphql/typedefs.js';
 import { baseTypeDefs, mergeGraphqlSlices, scalarResolvers } from '@/modules/shared/index.js';
 
 import { extractDefinitions } from './extract-sdl.js';
+import { noNaturalPersonForms } from '../../../fixtures/natural-person-forms.js';
 
 const EntityAnalyticsSchema = readFileSync(
   new URL('./fixtures/legacy-entity-analytics.graphql', import.meta.url),
@@ -83,6 +84,7 @@ describe('native grouped root contract', () => {
             entities: () => Promise.resolve(ok(page)),
             classifications: () => Promise.resolve(ok(page)),
           },
+          naturalPersonForms: noNaturalPersonForms,
           factors: { yearly: () => Promise.resolve(ok(null)) },
           population: { scopedPopulation: () => Promise.resolve(ok(null)) },
         }),

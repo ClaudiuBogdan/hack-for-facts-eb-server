@@ -693,18 +693,11 @@ describe('the IFRS-form series over the real views', () => {
     });
   });
 
-  it('the company profile marks its own typed years from the same view, when asked', async () => {
-    const profile = (
-      await r().getProfileData('3006', UNAVAILABLE_SCOPE, { formMarks: true })
-    )._unsafeUnwrap();
-    expect(profile?.financials.map((y) => [y.year, y.reportingForm])).toEqual([
-      [2021, null],
-      [2020, 'ifrs'],
-      [2019, 'ifrs'],
-    ]);
-    // Not asked: the marks are not read, and no year claims a form.
-    const plain = (await r().getProfileData('3006', UNAVAILABLE_SCOPE))._unsafeUnwrap();
-    expect(plain?.financials.map((y) => y.reportingForm)).toEqual([null, null, null]);
+  it('the company profile is refused here: it needs a published registry edition, which this database does not hold', async () => {
+    // The profile marks its years with the very statement the series above is read with;
+    // whether it asks for them is pinned in tests/unit/companies/ifrs-form-series-sql.test.ts.
+    const profile = await r().getProfileData('3006', UNAVAILABLE_SCOPE, { formMarks: true });
+    expect(profile.isErr() && profile.error.type).toBe('ServiceUnavailable');
   });
 
   it('with the views dropped the series is unknown and the typed statements are still served', async () => {
@@ -726,10 +719,6 @@ describe('the IFRS-form series over the real views', () => {
       expect(f?.longFormOnly).toHaveLength(4);
       // The repo that had probed them: the loss is found by the read, not an error.
       expect((await r().getIfrsFormSeries('3001'))._unsafeUnwrap()).toBeNull();
-      const profile = (
-        await r().getProfileData('3006', UNAVAILABLE_SCOPE, { formMarks: true })
-      )._unsafeUnwrap();
-      expect(profile?.financials.map((y) => y.reportingForm)).toEqual([null, null, null]);
     } finally {
       await prod.db.transaction().execute((trx) => views.up(trx as unknown as Kysely<unknown>));
     }

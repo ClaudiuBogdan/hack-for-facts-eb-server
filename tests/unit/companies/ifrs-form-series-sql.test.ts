@@ -24,7 +24,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 import { mapIfrsFormYear, mapReportingFormMark } from '@/modules/companies/shell/repo/mappers.js';
 
-import { UNAVAILABLE_SCOPE } from './registry-fixtures.js';
+import { PUBLISHED_SCOPE } from './registry-fixtures.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
@@ -700,7 +700,7 @@ describe('the company profile marks its own typed years', () => {
     };
   const WITH_MARKS = { formMarks: true } as const;
   const financialsOf = async (db: Kysely<ProdDatabase>) =>
-    (await makeCompaniesRepo(db).getProfileData(CUI, UNAVAILABLE_SCOPE, WITH_MARKS))._unsafeUnwrap()
+    (await makeCompaniesRepo(db).getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS))._unsafeUnwrap()
       ?.financials ?? [];
 
   it('a profile that does not ask for the marks issues no statement on the views, not even a probe', async () => {
@@ -708,7 +708,7 @@ describe('the company profile marks its own typed years', () => {
     const repo = makeCompaniesRepo(db);
     const onViews = (): Statement[] =>
       statements.filter((x) => x.sql.includes(FORM_VIEW) || x.sql.includes(IFRS_VIEW));
-    const plain = (await repo.getProfileData(CUI, UNAVAILABLE_SCOPE))._unsafeUnwrap();
+    const plain = (await repo.getProfileData(CUI, PUBLISHED_SCOPE))._unsafeUnwrap();
     expect(plain?.financials.map((y) => y.reportingForm)).toEqual([null, null]);
     // The views have their own probe: a read that serves no form never starts it.
     expect(onViews()).toHaveLength(0);
@@ -717,10 +717,10 @@ describe('the company profile marks its own typed years', () => {
     expect(onViews()).toHaveLength(0);
     // The first read that needs the views probes each once (`limit 1`, the probe
     // CUI), then reads the marks; later reads do not probe again.
-    await repo.getProfileData(CUI, UNAVAILABLE_SCOPE, WITH_MARKS);
+    await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS);
     expect(onViews().filter((x) => x.sql.includes('limit'))).toHaveLength(2);
     expect(onViews().filter((x) => !x.sql.includes('limit'))).toHaveLength(1);
-    await repo.getProfileData(CUI, UNAVAILABLE_SCOPE, WITH_MARKS);
+    await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS);
     expect(onViews().filter((x) => x.sql.includes('limit'))).toHaveLength(2);
   });
 
@@ -732,11 +732,11 @@ describe('the company profile marks its own typed years', () => {
         : profile(() => [markRow()])(sql)
     );
     const repo = makeCompaniesRepo(db);
-    expect((await repo.getProfileData(CUI, UNAVAILABLE_SCOPE)).isOk()).toBe(true);
+    expect((await repo.getProfileData(CUI, PUBLISHED_SCOPE)).isOk()).toBe(true);
     expect((await repo.getFinancials(CUI)).isOk()).toBe(true);
     expect((await repo.getLongFormOnlyStatements(CUI)).isOk()).toBe(true);
     expect((await repo.getIfrsFormSeries(CUI)).isErr()).toBe(true);
-    expect((await repo.getProfileData(CUI, UNAVAILABLE_SCOPE, WITH_MARKS)).isErr()).toBe(true);
+    expect((await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS)).isErr()).toBe(true);
   });
 
   it('one extra one-company statement; the year of the same publisher and layout is marked', async () => {
@@ -761,19 +761,19 @@ describe('the company profile marks its own typed years', () => {
       })
     );
     const repo = makeCompaniesRepo(db);
-    const first = (await repo.getProfileData(CUI, UNAVAILABLE_SCOPE, WITH_MARKS))._unsafeUnwrap();
+    const first = (await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS))._unsafeUnwrap();
     expect(first?.financials.map((y) => y.reportingForm)).toEqual([null, null]);
     expect(first?.financials).toHaveLength(2);
     // Not read again inside the retry window.
-    await repo.getProfileData(CUI, UNAVAILABLE_SCOPE, WITH_MARKS);
+    await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS);
     expect(attempts).toBe(1);
   });
 
   it('a real database error on the marks fails the profile that asked for them, and no other', async () => {
     const { db } = scriptedDb(profile(() => pgError('57014')));
     const repo = makeCompaniesRepo(db);
-    expect((await repo.getProfileData(CUI, UNAVAILABLE_SCOPE, WITH_MARKS)).isErr()).toBe(true);
-    expect((await repo.getProfileData(CUI, UNAVAILABLE_SCOPE)).isOk()).toBe(true);
+    expect((await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS)).isErr()).toBe(true);
+    expect((await repo.getProfileData(CUI, PUBLISHED_SCOPE)).isOk()).toBe(true);
   });
 
   it('two capabilities lost in one profile read are both remembered', async () => {
@@ -797,7 +797,7 @@ describe('the company profile marks its own typed years', () => {
     });
     const repo = makeCompaniesRepo(db);
     for (let request = 0; request < 3; request += 1) {
-      const data = (await repo.getProfileData(CUI, UNAVAILABLE_SCOPE, WITH_MARKS))._unsafeUnwrap();
+      const data = (await repo.getProfileData(CUI, PUBLISHED_SCOPE, WITH_MARKS))._unsafeUnwrap();
       expect(data?.financials).toHaveLength(1);
     }
     // Neither fallback restores what the other one learned.

@@ -878,8 +878,9 @@ export const makeCompanyMainActivityHistory = async (
     scope: CompanyRegistryEnvelope
   ): Promise<Result<CompanyMainActivityHistoryAnswer | null, ApiError>> => {
     // Presence by the profile's own public spine seek: never a history of a
-    // CUI the directory does not serve.
-    const present = await deps.repo.profileSlicesForCuis([cui], scope);
+    // CUI the directory does not serve. The seek reads no name, so this read
+    // also answers without a published edition.
+    const present = await deps.repo.servedCompanyCuis([cui]);
     if (present.isErr()) return err(present.error);
     if (!present.value.has(cui)) return ok(null);
     const rows = await readSettledHistory(deps.repo, cui, {

@@ -216,6 +216,13 @@ export interface CompaniesRepository extends CompanyRegistryScopePort {
     scope: CompanyRegistryEnvelope
   ): Promise<Result<CompanyCountByResult, ApiError>>;
 
+  /**
+   * Which of these codes the directory serves as a company: the public spine
+   * seek alone. It reads no name, so it also answers without a published
+   * edition (presence for a read that serves no name).
+   */
+  servedCompanyCuis(cuis: readonly string[]): Promise<Result<ReadonlySet<string>, ApiError>>;
+
   // ── contributor support (§4) ──
   /** Compact presence + counts for entity-360 badges. */
   presenceCounts(

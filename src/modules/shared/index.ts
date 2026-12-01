@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { err } from 'neverthrow';
 
 import { serviceUnavailable, type ApiError } from './core/errors.js';
+import { maskedFlowsRepo, maskedIdentityRepo } from './core/name-masked-repos.js';
 import { type Entity360Deps } from './core/usecases/entity-360.js';
 import { type GlobalSearchDeps } from './core/usecases/global-search.js';
 import { createContributorRegistry } from './core/usecases/registry.js';
@@ -31,6 +32,7 @@ import { makeKernelMcpResources } from './shell/mcp/widgets/resources.js';
 import { createCache, type KernelCache } from './shell/middleware/cache.js';
 import { createRateLimiter, type RateLimiter } from './shell/middleware/rate-limiter.js';
 import { makeIdentityRepo } from './shell/repo/identity-repo.js';
+import { makeNaturalPersonFormRepo } from './shell/repo/natural-person-form-repo.js';
 import { makeDisclosedReadRepos } from './shell/repo/supplier-disclosure-repo.js';
 import { makeTerritoryRepo } from './shell/repo/territory-repo.js';
 
@@ -44,6 +46,7 @@ import type {
   IdentityRepo,
   LegalActByIdLoader,
   MeiliClient,
+  NaturalPersonFormRepo,
   OpenSearchClient,
   SearchCompanyContributionPort,
   SearchRepo,
@@ -102,9 +105,13 @@ export interface Kernel {
   readonly pool: ProdDb['pool'];
   /** The procurement module's database: its own pool when configured, else `db` itself. */
   readonly procurementDb: ProdDb['db'];
+  /** With every organization name as served (`core/name-masked-repos`). */
   readonly identityRepo: IdentityRepo;
   readonly territoryRepo: TerritoryRepo;
+  /** With every party name as served (`core/name-masked-repos`). */
   readonly flowsRepo: FlowsRepo;
+  /** The registry forms behind the name mask, for a module's own reads (`withMaskedNames`). */
+  readonly naturalPersonForms: NaturalPersonFormRepo;
   /** Site-wide D6: the public DA supplier codes (see `SupplierDisclosurePort`). */
   readonly supplierDisclosure: SupplierDisclosurePort;
   readonly searchRepo: SearchRepo;
@@ -149,6 +156,7 @@ export interface Kernel {
   ): McpHttpDispatcher;
   readonly mcpTools: readonly KernelMcpTool[];
   health(): Promise<HealthReport>;
+  servingDatabaseHealth(): Promise<ServiceStatus>;
   close(): Promise<void>;
 }
 
@@ -175,16 +183,22 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     ...(config.dbSsl !== undefined && { ssl: config.dbSsl }),
   });
 
-  const identityRepo = makeIdentityRepo(db);
+  // A name of a natural-person form is served masked. The mask is the outermost
+  // layer of the identity and flows repositories, and these two are the only
+  // ones the kernel hands out: no caller can reach an unmasked one.
+  const naturalPersonForms = makeNaturalPersonFormRepo(db);
+  const identityRepo = maskedIdentityRepo(makeIdentityRepo(db), naturalPersonForms);
   const territoryRepo = makeTerritoryRepo(db);
   // Flows and documents can carry a direct-acquisition supplier: built only
   // through the D6-gated composition.
-  const { supplierDisclosure, flowsRepo, documentRepo, searchRepo } = makeDisclosedReadRepos(
+  const disclosed = makeDisclosedReadRepos(
     db,
     config.supplierDisclosureEnforced === true,
     config.logger ?? console,
     procurement.db
   );
+  const { supplierDisclosure, documentRepo, searchRepo } = disclosed;
+  const flowsRepo = maskedFlowsRepo(disclosed.flowsRepo, naturalPersonForms);
 
   // Prefer the search-only key (read paths shouldn't carry the master key);
   // fall back to the general Meili key when no dedicated search key is set.
@@ -254,6 +268,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     meiliClient,
     meiliIndexes: config.meiliIndexes ?? [...DEFAULT_MEILI_INDEXES],
     companySearch: companySearchDelegate,
+    naturalPersonForms,
     ...(config.logger !== undefined && { logger: config.logger }),
   };
 
@@ -267,37 +282,40 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
   });
   const mcpResources = makeKernelMcpResources();
 
+  const withTimeout = async (
+    fn: () => Promise<{ ok: boolean; error?: string }>
+  ): Promise<ServiceStatus> => {
+    const start = Date.now();
+    const r = await Promise.race([
+      fn(),
+      new Promise<{ ok: boolean; error?: string }>((resolve) =>
+        setTimeout(() => {
+          resolve({ ok: false, error: 'health probe timeout' });
+        }, 4000)
+      ),
+    ]);
+    const latencyMs = Date.now() - start;
+    return r.ok
+      ? { status: 'ok', latencyMs }
+      : { status: 'error', latencyMs, error: r.error ?? '' };
+  };
+
+  const servingDatabaseHealth = () =>
+    withTimeout(async () => {
+      try {
+        await pool.query('select 1');
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : 'db error' };
+      }
+    });
+
   const health = async (): Promise<HealthReport> => {
-    // Bound the whole probe so a hung dependency can't stall the liveness check.
-    const withTimeout = async (
-      fn: () => Promise<{ ok: boolean; error?: string }>
-    ): Promise<ServiceStatus> => {
-      const start = Date.now();
-      const r = await Promise.race([
-        fn(),
-        new Promise<{ ok: boolean; error?: string }>((resolve) =>
-          setTimeout(() => {
-            resolve({ ok: false, error: 'health probe timeout' });
-          }, 4000)
-        ),
-      ]);
-      const latencyMs = Date.now() - start;
-      return r.ok
-        ? { status: 'ok', latencyMs }
-        : { status: 'error', latencyMs, error: r.error ?? '' };
-    };
     const disabled: ServiceStatus = { status: 'disabled' };
     const configured = (v: string | undefined): boolean => v !== undefined && v !== '';
 
     const [postgres, meilisearch, opensearch, synthetic] = await Promise.all([
-      withTimeout(async () => {
-        try {
-          await pool.query('select 1');
-          return { ok: true };
-        } catch (e) {
-          return { ok: false, error: e instanceof Error ? e.message : 'db error' };
-        }
-      }),
+      servingDatabaseHealth(),
       configured(config.meiliHost)
         ? withTimeout(async () => {
             const r = await meiliClient.healthCheck();
@@ -318,7 +336,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
         : Promise.resolve(disabled),
     ]);
 
-    // Liveness: only postgres is critical (§14.11). Any CONFIGURED aux service
+    // Any configured auxiliary service
     // erroring → degraded; disabled aux services do not degrade.
     const auxDown = [meilisearch, opensearch, synthetic].some((s) => s.status === 'error');
     const overall: HealthReport['overall'] =
@@ -334,6 +352,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     identityRepo,
     territoryRepo,
     flowsRepo,
+    naturalPersonForms,
     supplierDisclosure,
     searchRepo,
     documentRepo,
@@ -395,6 +414,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     },
     mcpTools,
     health,
+    servingDatabaseHealth,
     async close(): Promise<void> {
       await procurement.close();
       await db.destroy();
@@ -410,6 +430,8 @@ export * from './core/ports.js';
 export * from './core/filters/index.js';
 export * from './shell/filters/index.js';
 export { createContributorRegistry } from './core/usecases/registry.js';
+export { withMaskedNamePairs, withMaskedNames, type NamePair } from './core/name-masked-repos.js';
+export { isNaturalPersonForm, maskPersonName, type RegistryForm } from './core/person-name-mask.js';
 export {
   makeEntity360,
   makeEntityProfileSlice,

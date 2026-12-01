@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeGlobalSearch } from '@/modules/shared/core/usecases/global-search.js';
 import { makeMeiliClient } from '@/modules/shared/shell/clients/meili-client.js';
 
+import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
 import { CONTROL_A, recordingCompanies } from '../unit/global-search/search-fixtures.js';
 
 import type { SearchHitCompany } from '@/modules/shared/core/types.js';
@@ -238,6 +239,7 @@ describe.skipIf(host === undefined || host === '')(
               apiKey: 'search-disposable-test-master-key',
             }),
             meiliIndexes: [index],
+            naturalPersonForms: noNaturalPersonForms,
             searchPolicy: policy,
             companySearch: companies.port,
           },

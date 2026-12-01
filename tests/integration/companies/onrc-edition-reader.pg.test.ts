@@ -797,12 +797,16 @@ d('ONRC edition reader over the real 172000 views', () => {
       { filter: { status: { eq: '1048' } }, sort: 'cui', page: { page: 1, pageSize: 10 } }
     );
     expect(list.isErr() && list.error.type).toBe('ServiceUnavailable');
-    const profile = (await makeCompanyProfileData({ repo }, CUI.conflict))._unsafeUnwrap();
-    expect(profile?.registry.cuiState).toBe('unpublished');
-    expect(profile?.legalForm).toBeNull();
-    expect(profile?.headlineStatus).toBeNull();
-    expect(profile?.name).toBe(`CORE NAME ${CUI.conflict}`);
-    expect(profile?.nameSource).toBe('core_organization');
+    // No name without the edition that says which legal form the company is.
+    const profile = await makeCompanyProfileData({ repo }, CUI.conflict);
+    expect(profile.isErr() && profile.error.type).toBe('ServiceUnavailable');
+    expect(profile.isErr() && profile.error.message).toContain(
+      'ONRC registry edition is unpublished: company names cannot be evaluated'
+    );
+    // The directory row is still there for a read that serves no name.
+    expect([...(await repo.servedCompanyCuis([CUI.conflict]))._unsafeUnwrap()]).toEqual([
+      CUI.conflict,
+    ]);
   });
 
   it('publishes edition 1: the envelope pins it with both epochs and the eligibility policy', async () => {
@@ -1260,7 +1264,7 @@ d('ONRC edition reader over the real 172000 views', () => {
       });
     });
 
-    it('a missing catalog grant keeps the fiscal and financial content; the ANAF label is its own revision or null', async () => {
+    it('a missing catalog grant refuses the profile, whose name needs the registry, and keeps the financial statements', async () => {
       const full = (
         await makeCompanyProfileData({ repo: repoAs(PROBE_ROLES.full) }, FISCAL_CUI)
       )._unsafeUnwrap();
@@ -1283,28 +1287,16 @@ d('ONRC edition reader over the real 172000 views', () => {
         },
       ]);
 
-      const noCatalog = (
-        await makeCompanyProfileData({ repo: repoAs(PROBE_ROLES.noCatalog) }, FISCAL_CUI)
-      )._unsafeUnwrap();
-      expect(noCatalog?.registry.registry.state).toBe('unavailable');
-      expect(noCatalog?.registry.cuiState).toBe('unavailable');
-      expect(noCatalog?.name).toBe('FISCAL SPINE SRL');
-      expect(noCatalog?.fiscal).toMatchObject({
-        vatPayer: true,
-        mainCaenCode: '6201',
-        mainCaenRev: 'rev2',
-      });
-      expect(noCatalog?.financials.map((f) => [f.year, f.turnover])).toEqual([[2024, '100.00']]);
-      expect(noCatalog?.caenActivities).toEqual([
-        {
-          code: '6201',
-          rev: 'rev2',
-          source: 'anaf',
-          classState: null,
-          label: null,
-          labelSource: null,
-        },
-      ]);
+      const noCatalog = repoAs(PROBE_ROLES.noCatalog);
+      expect((await noCatalog.captureRegistryScope())._unsafeUnwrap().state).toBe('unavailable');
+      const refused = await makeCompanyProfileData({ repo: noCatalog }, FISCAL_CUI);
+      expect(refused.isErr() && refused.error.type).toBe('ServiceUnavailable');
+      expect(refused.isErr() && refused.error.message).toContain(
+        'ONRC registry edition is unavailable: company names cannot be evaluated'
+      );
+      // The statements are read without the registry, and name no one.
+      const statements = (await noCatalog.getFinancials(FISCAL_CUI))._unsafeUnwrap();
+      expect(statements.map((f) => [f.year, f.turnover])).toEqual([[2024, '100.00']]);
     });
   });
 
@@ -1339,14 +1331,17 @@ d('ONRC edition reader over the real 172000 views', () => {
     expect(await listCuis({ status: { eq: '1048' } })).not.toContain(CUI.withdrawn);
   });
 
-  it('an access withdrawal of the active edition is WITHDRAWN: registry facts unavailable, fiscal/financial unaffected', async () => {
+  it('an access withdrawal of the active edition is WITHDRAWN: no profile and no registry fact, the financial statements unaffected', async () => {
     await withdraw(editions.e2);
     const scope = await capture();
     expect(scope.state).toBe('withdrawn');
-    const profile = (await makeCompanyProfileData({ repo }, CUI.conflict))._unsafeUnwrap();
-    expect(profile?.registry.cuiState).toBe('withdrawn');
-    expect(profile?.legalForm).toBeNull();
-    expect(profile?.registry.identifiers).toEqual([]);
+    const profile = await makeCompanyProfileData({ repo }, CUI.conflict);
+    expect(profile.isErr() && profile.error.type).toBe('ServiceUnavailable');
+    expect(profile.isErr() && profile.error.message).toContain(
+      'ONRC registry edition is withdrawn: company names cannot be evaluated'
+    );
+    const statements = (await repo.getFinancials(FISCAL_CUI))._unsafeUnwrap();
+    expect(statements.map((f) => [f.year, f.turnover])).toEqual([[2024, '100.00']]);
     const facet = await repo.countBy('status', { cui: { in: [...SEEDED] } }, scope);
     expect(facet.isErr() && facet.error.type).toBe('ServiceUnavailable');
     // The pinned historical read of edition 2 is refused by the views too.

@@ -468,6 +468,8 @@ modules.
   surfaces (the old `pnrr.announcement_contacts_private` exclusion).
 - Any column the source NOTES mark PII/manual-review is excluded from default
   projections; plans enumerate excluded columns.
+- **Natural-person forms** (sole traders, individual and family enterprises): the
+  profile is public, the name is served only masked, on every surface — §15.8.
 
 ### 8.3 Observability
 
@@ -830,3 +832,55 @@ locale does not fold `Ş/Ţ/Ă/Î/Â`. The kernel identity search / discovery re
 fold diacritics **in TS** (or read a loader-normalized column) — never call
 `unaccent()` and never rely on `core.organizations.name` having a trigram index
 (it doesn't): name search is Meili-primary with a bounded/capped pg fallback.
+
+### 15.8 Names of natural-person forms — served masked (kernel standard)
+
+A company registered in a natural-person form (a sole trader, an individual or a
+family enterprise) is named after a person. Its profile is public; **its name is
+served masked on every surface** — GraphQL, REST, MCP and search hits.
+
+- **The rule** (`shared/core/person-name-mask.ts`, `isNaturalPersonForm`): the
+  code's row in the published registry edition
+  (`companies_v2.onrc_published_profiles`) has
+  `eligibility_reason = 'natural_person_form'` or one of the legal forms `PF`,
+  `PFA`, `II`, `IF`, `AF`. Nothing else decides it: no reading of the name itself.
+- **The mask** (`maskPersonName`): per word, the first two letters and the last,
+  one `*` for each letter between; a word of up to three characters and a
+  legal-form word (`PFA`, `INTREPRINDERE INDIVIDUALA`, …) are kept whole. Per
+  word it is the form the procurement module serves a masked name in. Every
+  digit is removed first, as `procurement_v3.mask_supplier_text` does for a
+  supplier's name: `AB12CD` is served `AB*D`. When the mask leaves nothing, the
+  code stands in where a name is required.
+- **The read** (`NaturalPersonFormRepo.naturalPersonCodes`): the forms of the
+  codes of one answer, in one statement, bound to the published edition. It
+  **fails closed**: when no published edition can be read the result is an error,
+  and a read that serves names answers that error. Global search withholds its
+  hits keyed by a company code instead, as it does for a missing company check.
+- **Where it is applied.** The kernel hands out only the wrapped identity and
+  flows repositories (`maskedIdentityRepo`, `maskedFlowsRepo`), so a module that
+  reads names through the kernel serves them masked without doing anything. A
+  module that reads a name next to its code from its own tables masks at its
+  repository port, with `withMaskedNames` (rows) or `withMaskedNamePairs` (an
+  answer whose names sit at any depth; PNRR wraps its whole repository this
+  way). A read that assembles its page inside a database snapshot masks the
+  page it returns, after the read (budget `entityAnalytics`,
+  `maskedEntityNames`): the forms are a statement of their own. A module that
+  already holds the edition's profile row applies `isNaturalPersonForm` to that
+  row (companies); with no published edition pinned, its reads that serve a
+  name answer the "registry not published" refusal instead, and its reads that
+  serve none keep answering. Search hits are masked in the search use case,
+  after its candidate cache; a masked hit carries its masked title and company
+  name and none of the index document's text beside them.
+- **Sorting and cursors.** Search and sort still work on the stored name. A
+  keyset cursor carries the sort keys of its row, so a list that masks a name
+  does not put that name in its cursor: it pages by offset, or by a key that is
+  not a name.
+- **A new read that serves a name next to a company code goes through one of
+  these.** `tests/integration/shared/natural-person-name-sweep.pg.test.ts` calls
+  every read of the composed application it can (each field, tool and route read
+  by a code; each list, search and resolve) on the real schema and fails on any
+  stored spelling, in an answer or inside its cursors; it repeats them with no
+  published edition, where no name of a natural-person form is served at all.
+  The name fields of a module's answer types are classified in its own tests
+  (`tests/unit/pnrr/served-names.test.ts` is the model).
+- Modules with naming rules of their own (procurement, ngos, judicial) keep them.

@@ -240,16 +240,16 @@ describe('resolveByName when the generation is not witnessed current', () => {
     ).toEqual({ hits: [], degraded: true });
   });
 
-  it('an unpublished pin is never witnessed (the control is only for a published scope)', async () => {
+  it('a pin with no published edition is refused before anything is asked (a label needs the edition)', async () => {
     const meili = meiliWith([indexHit()], [CONTROL_7]);
-    const { db } = scriptedDb();
+    const { db, statements } = scriptedDb();
     const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
     const res = await repo.resolveByName('dedeman', 8, meili.client, UNAVAILABLE_SCOPE);
-    // No edition: the spine name, attributed as such, from the fallback.
-    expect(res._unsafeUnwrap()).toEqual({
-      hits: [NAME_HIT('DEDEMAN SRL', 'core_organization', 1)],
-      degraded: true,
-    });
+    expect(res.isErr() && res.error.type).toBe('ServiceUnavailable');
+    expect(res.isErr() && res.error.message).toContain('company names cannot be evaluated');
+    expect(statements).toEqual([]);
+    expect(meili.searchEntities).not.toHaveBeenCalled();
+    expect(meili.readGenerationControl).not.toHaveBeenCalled();
   });
 
   it('an engine failure is degraded and reads the control once (nothing to witness)', async () => {
@@ -289,7 +289,7 @@ describe('the bounded pg fallback is deterministic (CQA-28)', () => {
   const resolve = async (rows: readonly unknown[], limit = 8) => {
     const { db, statements, parameters } = scriptedDb({ fallback: rows });
     const repo = makeCompaniesRepo(db, { meiliEntitiesIndex: 'entities' });
-    const res = await repo.resolveByName('dacia', limit, null, UNAVAILABLE_SCOPE);
+    const res = await repo.resolveByName('dacia', limit, null, PUBLISHED_SCOPE);
     return { hits: res._unsafeUnwrap().hits, statements, parameters };
   };
 

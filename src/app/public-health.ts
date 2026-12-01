@@ -26,7 +26,7 @@ export interface PublicHealthReport {
 
 const DEPENDENCIES = ['postgres', 'meilisearch', 'opensearch', 'synthetic'] as const;
 
-const toPublic = (s: ServiceStatus): PublicServiceStatus => ({
+export const publicServiceStatus = (s: ServiceStatus): PublicServiceStatus => ({
   status: s.status,
   ...(s.latencyMs !== undefined && { latencyMs: s.latencyMs }),
   ...(s.status === 'error' && {
@@ -43,10 +43,10 @@ export const publicHealthReport = (
 } => ({
   publicReport: {
     overall: report.overall,
-    postgres: toPublic(report.postgres),
-    meilisearch: toPublic(report.meilisearch),
-    opensearch: toPublic(report.opensearch),
-    synthetic: toPublic(report.synthetic),
+    postgres: publicServiceStatus(report.postgres),
+    meilisearch: publicServiceStatus(report.meilisearch),
+    opensearch: publicServiceStatus(report.opensearch),
+    synthetic: publicServiceStatus(report.synthetic),
   },
   detail: DEPENDENCIES.flatMap((dependency) => {
     const s = report[dependency];

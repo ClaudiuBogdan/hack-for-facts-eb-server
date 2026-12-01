@@ -1199,9 +1199,9 @@ const objectsAndQuery = /* GraphQL */ `
   }
 
   extend type Query {
-    "Directory company profile by CUI (pinned registry evidence + fiscal + financials + public money)."
+    "Directory company profile by CUI (pinned registry evidence + fiscal + financials + public money). Needs a PUBLISHED edition (SERVICE_UNAVAILABLE otherwise): a company name is served only with the edition that says which legal form it is; companyFinancials still answers."
     company(cui: CUI!): Company
-    "Filterable company list. q (name) resolves via Meili first, then hydrates by CUI; connection-only. Registry filters/sorts need a PUBLISHED edition (SERVICE_UNAVAILABLE otherwise). Nullable: an error isolates to this field instead of nulling the whole response (audit H2)."
+    "Filterable company list. q (name) resolves via Meili first, then hydrates by CUI; connection-only. Needs a PUBLISHED edition (SERVICE_UNAVAILABLE otherwise), for the rows' names as for registry filters/sorts. Nullable: an error isolates to this field instead of nulling the whole response (audit H2)."
     companies(
       filter: CompaniesFilter
       q: String
@@ -1211,7 +1211,7 @@ const objectsAndQuery = /* GraphQL */ `
     ): CompanyConnection
     "Full financials series + computed latest + trajectory + long-format-only statements for a CUI. Source observations by CUI: a result does not assert that the CUI is a company or listed in the company directory (see CompanyFinancials). Null only when neither a typed nor a long-format statement is known."
     companyFinancials(cui: CUI!): CompanyFinancials
-    "Resolve free text to a filter value: name→CUI (Meili candidates rehydrated from the public spine), regnum→CUI list (the pinned edition's normalized identifier), caen→code with revision and onrcCaen key, county→canonical. Nullable for per-field error isolation (audit H2)."
+    "Resolve free text to a filter value: name→CUI (Meili candidates rehydrated from the public spine), regnum→CUI list (the pinned edition's normalized identifier), caen→code with revision and onrcCaen key, county→canonical. NAME and REGNUM need a PUBLISHED edition (SERVICE_UNAVAILABLE otherwise). Nullable for per-field error isolation (audit H2)."
     companyResolve(dim: CompanyResolveDim!, q: String!, limit: Int = 10): [CompanyResolveHit!]
     "companyResolve with its metadata (degraded, ambiguous) and, for NAME/REGNUM, the registry scope of the hits. registryScope (NAME/REGNUM only): the scopeKey the caller's page is bound to; a key this API did not issue, or a scope that is not the pinned one (also after a move during the request), is refused with INVALID_INPUT, never re-pinned. Omit it to take the current scope. limit <= 0 returns no hits, still scoped. Nullable: a refusal nulls this field only."
     companyResolveResult(
