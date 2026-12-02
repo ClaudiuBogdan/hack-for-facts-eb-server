@@ -25,11 +25,15 @@ import {
   ELECTION_TALLY_MEASURES,
   ELECTION_TURNOUT_MEASURES,
   type ElectionPlaceType,
+  type ElectionScopeFigures,
+  type ElectionAllocationPhase,
+  type ElectionUatTableRequest,
 } from '../../core/types.js';
 import {
   getElectionContest,
   getElectionEvent,
   getElectionResult,
+  getElectionUatTable,
   listElectionCompetitors,
   listElectionContests,
   listElectionEvents,
@@ -224,7 +228,7 @@ export const electionsTypeDefs =
   type ElectionScopeFigures {
     place: ElectionPlace!
     "Votes by value, then mandates by phase."
-    tallies: [ElectionTally!]!
+    tallies(measures: [String!], allocationPhases: [ElectionAllocationPhase!]): [ElectionTally!]!
     turnout: [ElectionTurnoutFigure!]!
     "voted / registered, only when both are complete and unflagged; never for the diaspora."
     participation: ElectionShare
@@ -239,11 +243,64 @@ export const electionsTypeDefs =
     "Null for the office aggregate."
     contest: ElectionContest
     place: ElectionPlace!
-    tallies: [ElectionTally!]!
+    tallies(measures: [String!], allocationPhases: [ElectionAllocationPhase!]): [ElectionTally!]!
     turnout: [ElectionTurnoutFigure!]!
     participation: ElectionShare
     race: ElectionRace
     coverage: [ElectionCoverageCell!]!
+  }
+
+  type ElectionMapCompetitor {
+    kind: ElectionCompetitorKind!
+    actorKey: String
+    label: String!
+  }
+  type ElectionActorVoteColumn {
+    actorKey: String!
+    votes: [BigInt]!
+  }
+  type ElectionColumnQuality {
+    coverageState: ElectionCoverageState
+    column: String!
+    status: ElectionFigureStatus
+    completeness: ElectionCompleteness
+    finality: ElectionFinality
+    issues: [String!]!
+  }
+  type ElectionPlaceQuality {
+    placeIndex: Int!
+    quality: ElectionColumnQuality!
+  }
+  type ElectionUnmatchedUats {
+    count: Int!
+    placeKeys: [ID!]!
+  }
+  type ElectionUatTable {
+    unmatched: ElectionUnmatchedUats!
+    publicationId: BigInt!
+    occurrenceKey: ID!
+    office: String!
+    requestedCountyCode: String
+    siruta: [String!]!
+    name: [String!]!
+    countyCode: [String]!
+    registered: [BigInt]!
+    voted: [BigInt]!
+    valid: [BigInt]!
+    participationPercent: [String]!
+    leader: [Int]!
+    runnerUp: [Int]!
+    leaderVotes: [BigInt]!
+    runnerUpVotes: [BigInt]!
+    marginVotes: [BigInt]!
+    marginPoints: [String]!
+    tied: [Boolean]!
+    competitorCount: [Int]!
+    awarded: [Int]!
+    competitors: [ElectionMapCompetitor!]!
+    actorVotes: [ElectionActorVoteColumn!]!
+    qualityDefaults: [ElectionColumnQuality!]!
+    qualityExceptions: [ElectionPlaceQuality!]!
   }
 
   type ElectionEventPage {
@@ -279,6 +336,8 @@ export const electionsTypeDefs =
   }
 
   extend type Query {
+    "Aligned figure columns over the current public UAT roster for one occurrence and office."
+    electionUatTable(occurrenceKey: ID!, office: String!, countyCode: String, actorKeys: [String!]): ElectionUatTable!
     "Events with published figures, in eventKey order. pageSize up to 100."
     electionEvents(page: Int = 1, pageSize: Int = 20): ElectionEventPage!
     "Null when the event has no published figures."
@@ -338,8 +397,30 @@ const pageOf = (args: ElectionPageArgs) => ({
   pageSize: args.pageSize ?? 20,
 });
 
+const filteredTallies = (
+  result: ElectionScopeFigures,
+  {
+    measures,
+    allocationPhases,
+  }: {
+    measures?: readonly string[] | null;
+    allocationPhases?: readonly ElectionAllocationPhase[] | null;
+  }
+) =>
+  measures == null && allocationPhases == null
+    ? result.tallies
+    : result.tallies.filter(
+        (tally) =>
+          (measures == null || measures.includes(tally.measure)) &&
+          (allocationPhases == null || allocationPhases.includes(tally.allocationPhase))
+      );
+
 export const makeElectionsResolvers = (deps: ElectionsDeps) => ({
+  ElectionResult: { tallies: filteredTallies },
+  ElectionScopeFigures: { tallies: filteredTallies },
   Query: {
+    electionUatTable: async (_root: unknown, args: ElectionUatTableRequest) =>
+      unwrap(await getElectionUatTable(deps, args)),
     electionEvents: async (_root: unknown, args: ElectionPageArgs) =>
       unwrap(await listElectionEvents(deps, pageOf(args))),
     electionEvent: async (_root: unknown, args: { eventKey: string }) =>

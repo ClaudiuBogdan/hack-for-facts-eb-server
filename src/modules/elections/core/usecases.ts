@@ -23,6 +23,7 @@ import {
   electionContestsFilterSpec,
   isOffice,
   isOpaqueText,
+  isPublicActorKey,
   MAX_KEY_LENGTH,
   validateFilter,
 } from './filters.js';
@@ -48,7 +49,9 @@ import {
   type ElectionResultRequest,
   type ElectionResultScopesRequest,
   type ElectionScopeFigures,
+  type ElectionUatTableRequest,
 } from './types.js';
+import { buildUatTable, MAX_UAT_ACTORS } from './uat-table.js';
 
 import type { ElectionsRepository } from './ports.js';
 
@@ -306,4 +309,21 @@ export const listElectionCompetitors = async (
   if (records.isErr()) return err(records.error);
   if (records.value === null) return err(notFound('Election event not found.', 'event'));
   return toPage(records.value, request, toCompetitor);
+};
+
+export const getElectionUatTable = async (
+  deps: ElectionsDeps,
+  request: ElectionUatTableRequest
+) => {
+  const bad = checkKey(request.occurrenceKey, 'occurrenceKey') ?? checkOffice(request.office);
+  if (bad !== null) return err(bad);
+  if (request.countyCode != null && !/^[A-Z]{1,2}$/u.test(request.countyCode))
+    return err(invalidInput('Invalid countyCode.', 'countyCode'));
+  const keys = request.actorKeys ?? [];
+  if (keys.length > MAX_UAT_ACTORS || keys.some((key) => !isPublicActorKey(key)))
+    return err(invalidInput('Invalid actorKeys.', 'actorKeys'));
+  const result = await deps.repo.uatTable(request);
+  if (result.isErr()) return err(result.error);
+  if (result.value === null) return err(notFound('Election occurrence not found.', 'occurrence'));
+  return buildUatTable(request, result.value);
 };

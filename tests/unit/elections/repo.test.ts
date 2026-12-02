@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { getElectionUatTable } from '@/modules/elections/core/usecases.js';
 import { makeElectionsRepo } from '@/modules/elections/shell/repo/elections-repo.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
@@ -23,6 +24,8 @@ const respond = (text: string): readonly unknown[] => {
     return [{ publication_id: '7', event_key: 'ro:local:2024' }];
   if (text.includes('select a.publication_id::text as publication_id'))
     return [{ publication_id: '7' }];
+  if (text.includes('from elections.serving_contests where'))
+    return [{ contest_key: CONTEST, jurisdiction_key: 'uat:1017', status: 'held' }];
   if (text.includes('from elections.active_serving_contests c'))
     return [
       {
@@ -112,6 +115,7 @@ const READS: [string, (repo: ReturnType<typeof makeElectionsRepo>) => Promise<un
         ...PAGE,
       }),
   ],
+  ['uatTable', (repo) => repo.uatTable({ occurrenceKey: OCCURRENCE, office: 'mayor' })],
 ];
 
 describe('elections repository SQL', () => {
@@ -291,4 +295,383 @@ describe('elections repository SQL', () => {
       [{ office: 'mayor', contests: 5 }],
     ]);
   });
+});
+
+describe('UAT table scope targets', () => {
+  it.each([
+    ['mayor', 'uat:1017'],
+    ['chamber', 'county:AB'],
+    ['senate', 'county:AB'],
+    ['president', 'national'],
+    ['european_parliament', 'national'],
+    ['referendum:q1', 'national'],
+    ['general_mayor', 'uat:179132'],
+  ])('reads %s at the UAT inside its applicable contest', async (office, jurisdiction) => {
+    const capital = office === 'general_mayor';
+    const siruta = capital ? '179132' : '1017';
+    const countyCode = capital ? 'B' : 'AB';
+    const contest = 'opaque-contest';
+    const captured: CapturedQuery[] = [];
+    const db = makeCapturingDb(captured, {
+      respond: (query) => {
+        if (query.includes('active_serving_occurrences'))
+          return [{ publication_id: '7', status: 'held' }];
+        if (query.includes('from elections.serving_contests'))
+          return [{ contest_key: contest, jurisdiction_key: jurisdiction, status: 'held' }];
+        if (query.includes('with figure_scopes')) return [];
+        if (query.includes('select distinct on (r.siruta_code)'))
+          return [{ siruta_code: siruta, name: 'Public UAT', county_code: countyCode }];
+        if (query.includes('from elections.turnout_figures'))
+          return [
+            { scope_key: 'uat:' + siruta, contest_key: contest, measure: 'valid', value: '77' },
+          ];
+        return [];
+      },
+    });
+    const result = await makeElectionsRepo(db, true).uatTable({
+      occurrenceKey: OCCURRENCE,
+      office,
+      countyCode,
+    });
+    expect(result._unsafeUnwrap()?.rows[0]).toMatchObject({
+      jurisdictionKey: jurisdiction,
+      place: { placeKey: 'uat:' + siruta },
+      turnout: [{ measure: 'valid', value: '77' }],
+    });
+    const roster = captured.find((q) => q.sql.includes('from core.territories'));
+    expect(roster?.sql).toContain("privacy_class = 'public'");
+    expect(roster?.sql).toContain("'sector'");
+    expect(roster?.parameters).toContain(countyCode);
+    expect(captured.filter((q) => q.sql.includes('active_serving_occurrences'))).toHaveLength(1);
+    const facts = captured.filter((q) => q.sql.includes('value::text as value'));
+    const singleSeat = office === 'mayor' || office === 'general_mayor';
+    expect(facts).toHaveLength(singleSeat ? 3 : 2);
+    expect(
+      facts.some((q) => q.sql.includes("t.measure = 'votes' and t.allocation_phase = 'none'"))
+    ).toBe(true);
+    expect(
+      facts.some((q) => q.sql.includes("t.measure = 'mandates' and t.allocation_phase = 'final'"))
+    ).toBe(singleSeat);
+    for (const q of facts) {
+      expect(q.parameters).toEqual(expect.arrayContaining(['7', OCCURRENCE, office, [contest]]));
+      expect(q.sql).toMatch(/\b[tf]\.contest_key = any\(\$\d+::text\[\]\)/u);
+      expect(q.parameters.filter(Array.isArray)).toEqual([[contest]]);
+      expect(q.sql).not.toMatch(/reported_labels|source_pointer|to_jsonb/);
+      expect(
+        q.sql.includes('elections.result_tallies') && q.sql.includes('elections.turnout_figures')
+      ).toBe(false);
+    }
+  });
+  it.each([
+    { occurrenceKey: 'ro:referendum:2018:2018-10-06', sirutas: ['1017'], jurisdiction: 'national' },
+    {
+      occurrenceKey: 'ro:referendum:2026:2026-06-14:2026-06-14',
+      sirutas: ['119386'],
+      jurisdiction: 'uat:119386',
+    },
+    {
+      occurrenceKey: 'ro:referendum:2024:2024-11-24',
+      sirutas: ['179132', '179141', '179150', '179169', '179178', '179187', '179196'],
+      jurisdiction: 'uat:179132',
+    },
+  ])(
+    'reads the city, sector or commune scope of the published $occurrenceKey contest',
+    async ({ occurrenceKey, sirutas, jurisdiction }) => {
+      const contest = 'published-question';
+      const places = sirutas.map((siruta, index) => ({
+        siruta_code: siruta,
+        name: 'Place ' + siruta,
+        county_code: siruta === '119386' ? 'MS' : siruta === '1017' ? 'AB' : 'B',
+        parent_uat_siruta: index === 0 ? null : '179132',
+      }));
+      const db = makeCapturingDb([], {
+        respond: (query) => {
+          if (query.includes('active_serving_occurrences'))
+            return [{ publication_id: '7', status: 'held' }];
+          if (query.includes('from elections.serving_contests'))
+            return [
+              {
+                contest_key: contest,
+                jurisdiction_key: jurisdiction,
+                status: 'held',
+                replaced_by: null,
+              },
+            ];
+          if (query.includes('select distinct on (r.siruta_code)')) {
+            expect(query).toMatch(/parent\.siruta_code as parent_uat_siruta/u);
+            expect(query).toMatch(
+              /parent\.id = r\.parent_id.*parent\.level = 'uat'.*parent\.privacy_class = 'public'/u
+            );
+            return places;
+          }
+          if (
+            !query.includes('with figure_scopes') &&
+            query.includes('from elections.turnout_figures')
+          )
+            return sirutas.map((siruta, i) => ({
+              scope_key: 'uat:' + siruta,
+              contest_key: contest,
+              measure: 'valid',
+              value: String(100 + i),
+            }));
+          return [];
+        },
+      });
+      const read = await makeElectionsRepo(db, true).uatTable({
+        occurrenceKey,
+        office: 'referendum:q1',
+      });
+      expect(read._unsafeUnwrap()?.rows).toMatchObject(
+        sirutas.map((siruta, i) => ({
+          place: { placeKey: 'uat:' + siruta },
+          jurisdictionKey: jurisdiction,
+          turnout: [{ measure: 'valid', value: String(100 + i) }],
+        }))
+      );
+    }
+  );
+
+  it('uses the sector, then the county, then the national contest for a county-constituency office', async () => {
+    const siruta = '179141';
+    const parent = '179132';
+    const jurisdictions = ['uat:' + siruta, 'county:B', 'national'];
+    for (const [i, expected] of jurisdictions.entries()) {
+      const db = makeCapturingDb([], {
+        respond: (query) => {
+          if (query.includes('active_serving_occurrences'))
+            return [{ publication_id: '7', status: 'held' }];
+          if (query.includes('from elections.serving_contests'))
+            return ['uat:' + parent, ...jurisdictions.slice(i)].map((key) => ({
+              contest_key: 'contest:' + key,
+              jurisdiction_key: key,
+              status: 'held',
+              replaced_by: null,
+            }));
+          if (query.includes('select distinct on (r.siruta_code)'))
+            return [
+              {
+                siruta_code: siruta,
+                name: 'Sector 1',
+                county_code: 'B',
+                parent_uat_siruta: parent,
+              },
+            ];
+          return [];
+        },
+      });
+      const read = await makeElectionsRepo(db, true).uatTable({
+        occurrenceKey: OCCURRENCE,
+        office: 'chamber',
+      });
+      expect(read._unsafeUnwrap()?.rows[0]?.jurisdictionKey).toBe(expected);
+    }
+  });
+
+  it('resolves a replacement or a sole held contest and confines ambiguity to the affected UAT', async () => {
+    const contest = (
+      key: string,
+      jurisdiction: string,
+      status = 'held',
+      replacedBy: string | null = null
+    ) => ({ contest_key: key, jurisdiction_key: jurisdiction, status, replaced_by: replacedBy });
+    const contests = [
+      contest('one', 'uat:1017'),
+      contest('two', 'uat:1017'),
+      contest('old', 'uat:1026', 'held', 'new'),
+      contest('new', 'uat:1026'),
+      contest('void', 'uat:1035', 'annulled'),
+      contest('held', 'uat:1035'),
+      contest('county', 'county:AB'),
+      contest('country', 'national'),
+    ];
+    const sirutas = ['1017', '1026', '1035', '1044', '1053'];
+    const db = makeCapturingDb([], {
+      respond: (query) => {
+        if (query.includes('active_serving_occurrences'))
+          return [{ publication_id: '7', status: 'held' }];
+        if (query.includes('from elections.serving_contests')) {
+          expect(query).toContain('replaced_by');
+          return contests;
+        }
+        if (query.includes('select distinct on (r.siruta_code)'))
+          return sirutas.map((siruta) => ({
+            siruta_code: siruta,
+            name: 'Place ' + siruta,
+            county_code: siruta === '1053' ? 'CJ' : 'AB',
+          }));
+        if (
+          !query.includes('with figure_scopes') &&
+          query.includes('from elections.turnout_figures')
+        )
+          return sirutas.flatMap((siruta) =>
+            contests.map((c, i) => ({
+              contest_key: c.contest_key,
+              scope_key: 'uat:' + siruta,
+              measure: 'valid',
+              value: String(i),
+              construction: 'published',
+              source_level: 'published_total',
+              finality: 'final',
+              geographic_completeness: 'complete',
+              includes_diaspora: null,
+              status: 'VERIFIED',
+              issues: [],
+            }))
+          );
+        return [];
+      },
+    });
+    const table = (
+      await getElectionUatTable(
+        { repo: makeElectionsRepo(db, true) },
+        {
+          occurrenceKey: OCCURRENCE,
+          office: 'chamber',
+        }
+      )
+    )._unsafeUnwrap();
+    expect(table.valid).toEqual([null, '3', '5', '6', '7']);
+    expect(table.qualityExceptions.filter((e) => e.quality.column === 'valid')).toEqual([
+      {
+        placeIndex: 0,
+        quality: expect.objectContaining({ issues: ['MISSING_SCOPE:uat:1017'] }) as unknown,
+      },
+    ]);
+  });
+
+  it('binds distinct contest keys for shared constituencies and discards cross-contest figures', async () => {
+    const captured: CapturedQuery[] = [];
+    const db = makeCapturingDb(captured, {
+      respond: (query) => {
+        if (query.includes('active_serving_occurrences'))
+          return [{ publication_id: '7', status: 'held' }];
+        if (query.includes('from elections.serving_contests'))
+          return ['AB', 'CJ'].map((county) => ({
+            contest_key: county,
+            jurisdiction_key: 'county:' + county,
+            status: 'held',
+          }));
+        if (query.includes('with figure_scopes')) return [];
+        if (query.includes('select distinct on (r.siruta_code)'))
+          return [
+            { siruta_code: '1017', name: 'Place A', county_code: 'AB' },
+            { siruta_code: '1026', name: 'Place B', county_code: 'AB' },
+            { siruta_code: '54975', name: 'Place C', county_code: 'CJ' },
+          ];
+        if (query.includes('from elections.result_tallies'))
+          return [{ scope_key: 'uat:1017', contest_key: 'CJ', competitor_kind: null }];
+        if (query.includes('from elections.turnout_figures'))
+          return ['AB', 'CJ'].map((contestKey) => ({
+            scope_key: 'uat:1017',
+            contest_key: contestKey,
+            measure: 'valid',
+            value: '14',
+          }));
+        return [];
+      },
+    });
+    const read = await makeElectionsRepo(db, true).uatTable({
+      occurrenceKey: OCCURRENCE,
+      office: 'chamber',
+    });
+    const facts = captured.filter((q) => q.sql.includes('value::text as value'));
+    for (const q of facts) expect(q.parameters.filter(Array.isArray)).toEqual([['AB', 'CJ']]);
+    expect(read._unsafeUnwrap()?.rows[0]).toMatchObject({
+      tallies: [],
+      turnout: [{ measure: 'valid', value: '14' }],
+    });
+    expect(facts).toHaveLength(2);
+  });
+
+  it.each([undefined, 'AB'])(
+    'excludes a restricted UAT and reports only the retired turnout scope (county %s)',
+    async (countyCode) => {
+      const territories = [
+        { siruta_code: '1017', name: 'Public UAT', county_code: 'AB', privacy_class: 'public' },
+        {
+          siruta_code: '9020',
+          name: 'Restricted UAT',
+          county_code: 'AB',
+          privacy_class: 'restricted',
+        },
+      ];
+      const turnoutScopes = ['1017', '9010', '9020'];
+      const captured: CapturedQuery[] = [];
+      const db = makeCapturingDb(captured, {
+        respond: (query) => {
+          if (query.includes('active_serving_occurrences'))
+            return [{ publication_id: '7', status: 'held' }];
+          if (query.includes('from elections.serving_contests'))
+            return [
+              {
+                contest_key: 'county-contest',
+                jurisdiction_key: 'county:AB',
+                status: 'held',
+                replaced_by: null,
+              },
+            ];
+          if (query.includes('select distinct on (r.siruta_code)')) {
+            expect(query).toContain("where r.privacy_class = 'public'");
+            return territories.filter((row) => row.privacy_class === 'public');
+          }
+          if (query.includes('with figure_scopes')) {
+            // Pin the SQL predicate before supplying its fixture result. Both territory rows veto a scope.
+            expect(query).toMatch(
+              /not exists \(select 1 from core\.territories r\s+where r\.siruta_code = substr\(s\.scope_key, 5\)\)/u
+            );
+            return turnoutScopes
+              .filter((siruta) => !territories.some((row) => row.siruta_code === siruta))
+              .map((siruta) => ({ scope_key: 'uat:' + siruta }));
+          }
+          return [];
+        },
+      });
+      const read = await getElectionUatTable(
+        { repo: makeElectionsRepo(db, true) },
+        {
+          occurrenceKey: OCCURRENCE,
+          office: 'chamber',
+          countyCode: countyCode ?? null,
+        }
+      );
+      expect(read._unsafeUnwrap()).toMatchObject({
+        siruta: ['1017'],
+        unmatched: { count: 1, placeKeys: ['uat:9010'] },
+      });
+      const inventory = captured.find((q) => q.sql.includes('with figure_scopes'));
+      expect(inventory?.sql).toMatch(
+        /from elections\.result_tallies[\s\S]+union[\s\S]+from elections\.turnout_figures/u
+      );
+      expect(inventory?.sql).toContain('select distinct s.scope_key');
+      if (countyCode !== undefined) {
+        expect(inventory?.sql).toMatch(/s\.contest_key = any\(/u);
+        expect(inventory?.parameters).toContainEqual(['county-contest']);
+      }
+    }
+  );
+
+  it.each(['office', 'countyCode'])(
+    'rejects unknown %s before reading any figures',
+    async (field) => {
+      const captured: CapturedQuery[] = [];
+      const db = makeCapturingDb(captured, {
+        respond: (query) => {
+          if (query.includes('active_serving_occurrences'))
+            return [{ publication_id: '7', status: 'held' }];
+          if (field === 'countyCode' && query.includes('from elections.serving_contests'))
+            return [{ contest_key: CONTEST, jurisdiction_key: 'uat:1017', status: 'held' }];
+          return [];
+        },
+      });
+      const result = await makeElectionsRepo(db, true).uatTable({
+        occurrenceKey: OCCURRENCE,
+        office: field === 'office' ? 'missing' : 'mayor',
+        countyCode: 'ZZ',
+      });
+      expect(result._unsafeUnwrapErr()).toMatchObject({ type: 'InvalidInput', field });
+      expect(captured.some((q) => /elections\.(result_tallies|turnout_figures)/u.test(q.sql))).toBe(
+        false
+      );
+    }
+  );
 });

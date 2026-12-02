@@ -5,9 +5,9 @@
  * repository (C key order, exact totals) and records each call, so surface
  * tests can prove a refusal happened before any read.
  */
-import { ok } from 'neverthrow';
+import { err, ok } from 'neverthrow';
 
-import { offsetFor } from '@/modules/shared/index.js';
+import { invalidInput, offsetFor } from '@/modules/shared/index.js';
 
 import type {
   ElectionCompetitorRecord,
@@ -121,10 +121,40 @@ const contest = (
 
 const MAYOR_FIGURES = figures(ALBA_IULIA, '600', '350', '950');
 const COUNCIL_FIGURES = figures(ALBA, '2000', '1000', '3000');
-const COUNCIL_CHILDREN = [
-  figures(ALBA_IULIA, '1200', '600', '1800'),
-  figures(ALBAC, '800', '400', null),
-];
+const councilChild = figures(ALBA_IULIA, '1200', '600', '1800');
+const COUNCIL_CHILDREN = [councilChild, figures(ALBAC, '800', '400', null)];
+// A second council return has comparable registered and voted counts for the tally-selection tests.
+export const PRIOR_COUNCIL_OCCURRENCE = 'ro:local:2020:2020-09-27';
+export const PRIOR_COUNCIL = PRIOR_COUNCIL_OCCURRENCE + ':county_council:county:AB';
+const priorCouncilContest = {
+  contestKey: PRIOR_COUNCIL,
+  occurrenceKey: PRIOR_COUNCIL_OCCURRENCE,
+  eventKey: 'ro:local:2020',
+  office: 'county_council',
+  jurisdiction: ALBA,
+  status: 'held',
+  replacedBy: null,
+};
+const priorCouncilChild: ElectionResultRecord = {
+  ...priorCouncilContest,
+  contest: priorCouncilContest,
+  coverage: [],
+  place: ALBA_IULIA,
+  tallies: [
+    ...councilChild.tallies,
+    { ...votes(PARTY_A, '1'), measure: 'mandates', allocationPhase: 'final' },
+  ],
+  turnout: [turnout('registered', '4000'), turnout('voted', '2000'), turnout('valid', '1800')],
+};
+const isPriorCouncil = (request: {
+  occurrenceKey: string;
+  office: string;
+  contestKey: string | null;
+}) =>
+  request.occurrenceKey === PRIOR_COUNCIL_OCCURRENCE &&
+  request.office === 'county_council' &&
+  request.contestKey === PRIOR_COUNCIL;
+
 const AGGREGATE = figures(ALBA, '600', '350', '950');
 
 const CONTESTS = [
@@ -190,6 +220,10 @@ export const makeFakeElectionsRepo = (): FakeElectionsRepo => {
     },
     result: (request) => {
       calls.push('result');
+      if (isPriorCouncil(request))
+        return Promise.resolve(
+          ok(request.scopeKey === priorCouncilChild.place.placeKey ? priorCouncilChild : null)
+        );
       if (request.occurrenceKey !== OCCURRENCE) return Promise.resolve(ok(null));
       const found = CONTESTS.find((item) => item.contestKey === request.contestKey);
       if (request.contestKey !== null && found?.office !== request.office)
@@ -235,6 +269,10 @@ export const makeFakeElectionsRepo = (): FakeElectionsRepo => {
     },
     listResultScopes: (request) => {
       calls.push('listResultScopes');
+      if (isPriorCouncil(request))
+        return Promise.resolve(
+          ok(pageOf(request.scopeType === 'uat' ? [priorCouncilChild] : [], request))
+        );
       if (request.occurrenceKey !== OCCURRENCE) return Promise.resolve(ok(null));
       if (request.contestKey === COUNCIL && request.office === 'county_council')
         return Promise.resolve(
@@ -245,6 +283,36 @@ export const makeFakeElectionsRepo = (): FakeElectionsRepo => {
           ok(pageOf(request.scopeType === 'county' ? [AGGREGATE] : [], request))
         );
       return Promise.resolve(ok(null));
+    },
+    uatTable: (request) => {
+      calls.push('uatTable');
+      if (request.occurrenceKey !== OCCURRENCE) return Promise.resolve(ok(null));
+      if (request.office !== 'mayor')
+        return Promise.resolve(err(invalidInput('Unknown office.', 'office')));
+      const places = [
+        { ...MAYOR_FIGURES, jurisdictionKey: ALBA_IULIA.placeKey, annulled: false },
+        { place: ALBAC, jurisdictionKey: null, annulled: false, turnout: [], tallies: [] },
+        {
+          place: {
+            placeKey: 'uat:54975',
+            name: 'CLUJ-NAPOCA',
+            countyCode: 'CJ',
+            countyName: 'CLUJ',
+          },
+          jurisdictionKey: null,
+          annulled: false,
+          turnout: [],
+          tallies: [],
+        },
+      ];
+      const rows = places.filter(
+        (row) => request.countyCode == null || row.place.countyCode === request.countyCode
+      );
+      if (rows.length === 0)
+        return Promise.resolve(err(invalidInput('Unknown county code.', 'countyCode')));
+      const unmatchedPlaceKeys =
+        request.countyCode == null || request.countyCode === 'AB' ? ['uat:9010'] : [];
+      return Promise.resolve(ok({ publicationId: '2', coverage: [], rows, unmatchedPlaceKeys }));
     },
     listCompetitors: (request) => {
       calls.push('listCompetitors');

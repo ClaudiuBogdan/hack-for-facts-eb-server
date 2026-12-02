@@ -216,6 +216,26 @@ export interface ElectionScopeFiguresRecord {
   readonly turnout: readonly ElectionTurnoutRecord[];
 }
 
+export interface ElectionUatRowRecord extends ElectionScopeFiguresRecord {
+  readonly jurisdictionKey: string | null;
+  readonly annulled: boolean;
+  readonly ambiguousContest?: boolean;
+}
+
+export interface ElectionUatTableRecord {
+  readonly unmatchedPlaceKeys: readonly string[];
+  readonly publicationId: string;
+  readonly rows: readonly ElectionUatRowRecord[];
+  readonly coverage: readonly ElectionCoverageRecord[];
+}
+
+export interface ElectionUatTableRequest {
+  readonly occurrenceKey: string;
+  readonly office: string;
+  readonly countyCode?: string | null;
+  readonly actorKeys?: readonly string[] | null;
+}
+
 export interface ElectionResultRecord extends ElectionScopeFiguresRecord {
   readonly occurrenceKey: string;
   readonly eventKey: string;
@@ -440,3 +460,47 @@ export interface ElectionResult extends ElectionScopeFigures {
   readonly contest: ElectionContest | null;
   readonly coverage: readonly ElectionCoverageCell[];
 }
+
+/** Each UAT contributes exactly one cell in every place and figure column. */
+export interface ElectionUatCells {
+  siruta: string;
+  name: string;
+  countyCode: string | null;
+  registered: string | null;
+  voted: string | null;
+  valid: string | null;
+  participationPercent: string | null;
+  leader: number | null;
+  runnerUp: number | null;
+  leaderVotes: string | null;
+  runnerUpVotes: string | null;
+  marginVotes: string | null;
+  marginPoints: string | null;
+  tied: boolean | null;
+  competitorCount: number | null;
+  awarded: number | null;
+}
+
+export interface ElectionColumnQuality {
+  readonly coverageState: ElectionCoverageState | null;
+  readonly column: string;
+  readonly status: ElectionFigureStatus | null;
+  readonly completeness: ElectionCompleteness | null;
+  readonly finality: ElectionFinality | null;
+  readonly issues: readonly string[];
+}
+
+export type ElectionUatCompetitor = Pick<ElectionCompetitor, 'kind' | 'actorKey' | 'label'>;
+export type ElectionUatTable = {
+  readonly [K in keyof ElectionUatCells]: readonly ElectionUatCells[K][];
+} & {
+  readonly publicationId: string;
+  readonly occurrenceKey: string;
+  readonly office: string;
+  readonly requestedCountyCode: string | null;
+  readonly unmatched: { readonly count: number; readonly placeKeys: readonly string[] };
+  readonly competitors: readonly ElectionUatCompetitor[];
+  readonly actorVotes: readonly { actorKey: string; votes: readonly (string | null)[] }[];
+  readonly qualityDefaults: readonly ElectionColumnQuality[];
+  readonly qualityExceptions: readonly { placeIndex: number; quality: ElectionColumnQuality }[];
+};

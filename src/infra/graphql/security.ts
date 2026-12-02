@@ -1,6 +1,8 @@
 import {
   GraphQLError,
+  Kind,
   NoSchemaIntrospectionCustomRule,
+  OperationTypeNode,
   type ASTNode,
   type GraphQLFormattedError,
   type ValidationRule,
@@ -20,6 +22,7 @@ const MAX_QUERY_DEPTH = 10;
  */
 const MAX_QUERY_FIELDS = 500;
 const MAX_QUERY_ALIASES = 50;
+const MAX_ELECTION_UAT_TABLE_READS = 4;
 const MAX_HEAVY_BUDGET_FIELDS = 2;
 export const HEAVY_BUDGET_FIELD_NAMES = [
   'budgetAggregateByClassification',
@@ -82,10 +85,43 @@ const makeDocumentSizeRule = (): ValidationRule => (context) => {
   };
 };
 
+/** GraphQL executes merged root fields once per response name, including fields in fragments. */
+const electionUatTableLimit: ValidationRule = (context) => ({
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- GraphQL AST visitor key.
+  OperationDefinition(operation) {
+    if (operation.operation !== OperationTypeNode.QUERY) return;
+    const names = new Set<string>();
+    const roots = new Set([operation.selectionSet]);
+    for (const root of roots) {
+      for (const selection of root.selections) {
+        if (selection.kind !== Kind.FIELD) {
+          const fragment =
+            selection.kind === Kind.INLINE_FRAGMENT
+              ? selection
+              : context.getFragment(selection.name.value);
+          if (fragment != null) roots.add(fragment.selectionSet);
+        } else if (selection.name.value === 'electionUatTable') {
+          names.add(selection.alias?.value ?? selection.name.value);
+          if (names.size > MAX_ELECTION_UAT_TABLE_READS) {
+            context.reportError(
+              validationError(
+                `electionUatTable allows at most ${String(MAX_ELECTION_UAT_TABLE_READS)} reads per operation.`,
+                selection
+              )
+            );
+            return;
+          }
+        }
+      }
+    }
+  },
+});
+
 /** Shared validation policy for every public GraphQL surface. */
 export const makeGraphQLValidationRules = (isProduction: boolean): ValidationRule[] => [
   depthLimit(MAX_QUERY_DEPTH) as ValidationRule,
   makeDocumentSizeRule(),
+  electionUatTableLimit,
   ...(isProduction ? [NoSchemaIntrospectionCustomRule] : []),
 ];
 

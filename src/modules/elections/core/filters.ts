@@ -107,6 +107,12 @@ export const isOpaqueText = (value: string, maxLength: number): boolean =>
   // eslint-disable-next-line no-control-regex -- Rejecting control characters is the point.
   !/[\u0000-\u001f\u007f]/u.test(value);
 
+/** The actor spine keys normalized labels by slug. Contest-local namespaces contain colons. */
+export const isPublicActorKey = (key: string): boolean =>
+  key.length <= MAX_KEY_LENGTH &&
+  /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(key) &&
+  !/[0-9]{11}/u.test(key);
+
 export const isOffice = (value: string): boolean => value.length <= 64 && OFFICE.test(value);
 
 const acceptsValue = (spec: CollectionFilterSpec, field: string, value: unknown): boolean => {

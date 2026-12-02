@@ -9,6 +9,8 @@ import fastifyLib, { type FastifyInstance } from 'fastify';
 import { ok } from 'neverthrow';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { guardSchemaPaging, makePagingRegistry } from '@/app/paging-guard.js';
+import { PAGED_SURFACES } from '@/app/paging-registry.js';
 import { makeGraphQLPlugin } from '@/infra/graphql/index.js';
 import {
   electionsTypeDefs,
@@ -29,6 +31,8 @@ import {
   EVENT,
   MAYOR,
   OCCURRENCE,
+  PRIOR_COUNCIL,
+  PRIOR_COUNCIL_OCCURRENCE,
   makeFakeElectionsRepo,
 } from '../../fixtures/elections/results.js';
 
@@ -41,15 +45,14 @@ beforeAll(async () => {
     { source: 'elections', typeDefs: electionsTypeDefs },
   ]);
   app = fastifyLib({ logger: false });
-  await app.register(
-    makeGraphQLPlugin({
-      schema: [typeDefs],
-      resolvers: [{ ...scalarResolvers, ...makeElectionsResolvers({ repo }) }],
-      isProduction: false,
-      enableGraphiQL: false,
-    })
-  );
+  await makeGraphQLPlugin({
+    schema: [typeDefs],
+    resolvers: [{ ...scalarResolvers, ...makeElectionsResolvers({ repo }) }],
+    isProduction: false,
+    enableGraphiQL: false,
+  })(app, {});
   await app.ready();
+  guardSchemaPaging(app.graphql.schema, makePagingRegistry(PAGED_SURFACES));
 });
 
 afterAll(async () => {
@@ -64,12 +67,16 @@ interface GqlResponse {
   }[];
 }
 
-const gql = async (query: string, variables: Record<string, unknown> = {}) => {
+const gql = async (
+  query: string,
+  variables: Record<string, unknown> = {},
+  operationName?: string
+) => {
   const res = await app.inject({
     method: 'POST',
     url: '/graphql',
     headers: { 'content-type': 'application/json' },
-    payload: JSON.stringify({ query, variables }),
+    payload: JSON.stringify({ query, variables, operationName }),
   });
   return { status: res.statusCode, raw: res.body, body: res.json<GqlResponse>() };
 };
@@ -279,6 +286,119 @@ describe('elections GraphQL contract', () => {
       'electionEvents',
       'electionResult',
       'electionResultScopes',
+      'electionUatTable',
     ]);
   });
+});
+
+describe('public UAT table and tallies selections', () => {
+  it('serves the unpaged analysis anonymously while scopes page two requires identity', async () => {
+    const read = await gql(
+      `query($o:ID!) { electionUatTable(occurrenceKey:$o,office:"mayor",countyCode:"AB") {
+      requestedCountyCode countyCode siruta leaderVotes participationPercent unmatched { count placeKeys }
+      qualityDefaults {column status completeness finality issues}
+    } }`,
+      { o: OCCURRENCE }
+    );
+    expect(read.body.errors, read.raw).toBeUndefined();
+    expect(read.body.data?.['electionUatTable']).toMatchObject({
+      requestedCountyCode: 'AB',
+      unmatched: { count: 1, placeKeys: ['uat:9010'] },
+      countyCode: ['AB', 'AB'],
+      siruta: ['1017', '1026'],
+      leaderVotes: ['600', null],
+      participationPercent: [null, null],
+    });
+    const denied = await gql(
+      `query($o:ID!) { electionResultScopes(occurrenceKey:$o,office:"mayor",scopeType:uat,page:2) {total} }`,
+      { o: OCCURRENCE }
+    );
+    expect(denied.body.errors?.[0]?.extensions?.['code']).toBe('AUTH_REQUIRED');
+  });
+
+  const tableField = (alias: string) =>
+    `${alias}: electionUatTable(occurrenceKey:"${OCCURRENCE}", office:"mayor") { siruta }`;
+
+  it('accepts two table aliases and counts each operation separately', async () => {
+    const pair = `${tableField('first')} ${tableField('second')}`;
+    const result = await gql(`{ ${pair} }`);
+    expect(result.body.errors, result.raw).toBeUndefined();
+    expect(Object.keys(result.body.data ?? {})).toEqual(['first', 'second']);
+    const document = `query Selected { ...Pair ${tableField('third')} ${tableField('fourth')} }
+      query Other { ...Pair ${tableField('fifth')} } fragment Pair on Query { ${pair} }`;
+    const multiple = await gql(document, {}, 'Selected');
+    expect(multiple.body.errors, multiple.raw).toBeUndefined();
+    expect(Object.keys(multiple.body.data ?? {})).toHaveLength(4);
+  });
+
+  it('refuses a fifth table alias before executing any table read, including fragment selections', async () => {
+    const before = repo.calls.length;
+    const result = await gql(`{ ${tableField('one')} ${tableField('two')} ...Extra }
+      fragment Extra on Query { ${tableField('three')} ... on Query { ${tableField('four')} ${tableField('five')} } }`);
+    expect(result.body.errors?.[0]?.message).toMatch(/electionUatTable.*4/u);
+    expect(repo.calls.slice(before)).toEqual([]);
+  });
+
+  it.each(['detail', 'scope'])(
+    'filters %s tallies independently per alias after deriving figures',
+    async (owner) => {
+      const fields = `race { ${RACE} } turnout { measure ${QUALITY} } participation { ${SHARE} }`;
+      const vote = `measure value share { ${SHARE} }`;
+      const selection = `a:tallies(measures:["mandates"],allocationPhases:[final]) { measure }
+      b:tallies(allocationPhases:[none]) { ${vote} } empty:tallies(measures:[]) { measure }
+      phases:tallies(allocationPhases:[]) { measure } mismatch:tallies(measures:["votes"],allocationPhases:[final]) { measure }
+      unknown:tallies(measures:["unknown"]) { measure } tallies { ${vote} } ${fields}`;
+      const query = (select: string) =>
+        owner === 'detail'
+          ? `query($o:ID!, $c:ID!) { r:electionResult(occurrenceKey:$o, office:"county_council",contestKey:$c,scopeKey:"uat:1017"){ ${select} } }`
+          : `query($o:ID!, $c:ID!) { r:electionResultScopes(occurrenceKey:$o, office:"county_council",contestKey:$c,scopeType:uat){ items { ${select} } } }`;
+      const first = async (select: string) => {
+        const result = await gql(query(select), { o: PRIOR_COUNCIL_OCCURRENCE, c: PRIOR_COUNCIL });
+        expect(result.body.errors, result.raw).toBeUndefined();
+        const answer = result.body.data?.['r'] as Record<string, unknown> & {
+          items?: Record<string, unknown>[];
+        };
+        return answer.items?.[0] ?? answer;
+      };
+      const original = await first(`tallies { ${vote} } ${fields}`);
+      expect(original).toMatchObject({
+        participation: { percent: '50.00' },
+        race: { marginVotes: '600' },
+        turnout: expect.arrayContaining([
+          expect.objectContaining({ measure: 'valid', value: '1800' }),
+        ]) as unknown,
+      });
+      const filtered = await first(selection);
+      expect(filtered).toMatchObject({
+        ...original,
+        a: [{ measure: 'mandates' }],
+        b: [
+          {
+            measure: 'votes',
+            value: '1200',
+            share: {
+              percent: '66.67',
+              numerator: '1200',
+              denominator: '1800',
+              basis: 'valid_votes_same_scope',
+            },
+          },
+          {
+            measure: 'votes',
+            value: '600',
+            share: {
+              percent: '33.33',
+              numerator: '600',
+              denominator: '1800',
+              basis: 'valid_votes_same_scope',
+            },
+          },
+        ],
+        empty: [],
+        phases: [],
+        mismatch: [],
+        unknown: [],
+      });
+    }
+  );
 });

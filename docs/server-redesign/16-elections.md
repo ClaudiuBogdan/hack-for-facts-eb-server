@@ -75,11 +75,84 @@ public provenance contract exists), manifests, `attrs` and inactive generations.
 | `GET /contests/lookup?contestKey`                                            | `electionContest`      | —                             |
 | `GET /results/lookup?occurrenceKey&office&scopeKey[&contestKey]`             | `electionResult`       | `get_election_result`         |
 | `GET /results?occurrenceKey&office&scopeType[&contestKey]`                   | `electionResultScopes` | `list_election_result_scopes` |
+| `GET /uat-table?occurrenceKey&office[&countyCode][&actorKeys]`                 | `electionUatTable`     | —                             |
 | `GET /competitors?eventKey&kinds`                                            | `electionCompetitors`  | `list_election_competitors`   |
 
 All three call the same usecases. REST decodes the query, checks it against a
 TypeBox schema per route, and answers with the shared envelope and
 `Cache-Control: no-store`.
+
+### UAT table
+
+`electionUatTable(occurrenceKey: ID!, office: String!, countyCode: String, actorKeys: [String!])`
+and its REST mirror serve one unpaged public analysis read. Anonymous clients can read the entire
+table with paging enforcement enabled. Page two of `electionResultScopes` still requires sign-in.
+The office must occur on that ballot, the county must exist in the public territory reference,
+and the request may include at most 12 actor keys. Repeat `actorKeys` in the REST query string.
+Use the public actor spine's lowercase ASCII letters and digits, with single hyphens between
+words (for example `partidul-a`). The API rejects contest-local keys and runs of 11 or more digits.
+A well-formed actor key with no tally yields null cells. Each GraphQL operation may select up to
+four distinct `electionUatTable` response names, including selections through fragments.
+
+The table carries `publicationId`, `occurrenceKey`, `office` and the nullable filter
+`requestedCountyCode`. The `siruta`, `name` and `countyCode` columns describe today's public
+UAT roster in SIRUTA order, including each București sector. A published tally or turnout
+scope whose SIRUTA has **no row at all** in `core.territories` appears once in
+`unmatched.placeKeys` (for example `uat:9010`). `unmatched.count` is the length of this list.
+A restricted territory is absent from both the roster and the unmatched inventory. The nationwide
+inventory includes places with unknown county. A county cut includes historical scopes identified
+by a contest with that county jurisdiction. These keys have no index in the aligned columns.
+
+For each UAT the reader first looks for a published contest at that jurisdiction. Sânger’s 2026
+referendum, for example, uses its commune contest. If there is no UAT contest, a county-constituency
+office uses the county contest. For other offices, a sector can have its own figures in its parent
+municipality's contest, as in the 2024 București referendum. The national contest is the fallback
+for every office. Each figure must match both the selected contest and the row's own scope.
+The reader pins the active occurrence once and fetches figures by distinct contest key in one
+read-only transaction.
+
+Within one jurisdiction, an explicit replacement on that occurrence supersedes the earlier
+contest. If several candidates remain, a sole held contest applies. Unresolved duplicates yield
+null figures and a place-level `MISSING_SCOPE:uat:<SIRUTA>` quality exception on each figure
+column. Other UATs retain their figures.
+
+- Every figure column aligns with `siruta`. Missing values are null. Published zero counts are
+  `"0"`. Counts and percentages use the same decimal strings as result detail.
+- `registered`, `voted`, `valid` and `participationPercent` use the detail turnout rules,
+  including the occurrence-specific registration caveat.
+- `leader`, `runnerUp`, their vote counts, `marginVotes`, `marginPoints`, `tied` and
+  `competitorCount` use the detail race calculation. A tie has `tied: true`, both display
+  slots with their votes and a vote margin of `"0"`. Its points margin is `"0.00"` when
+  comparable shares exist and null otherwise. All race cells are null when detail has no race,
+  including incomplete or suspect vote rosters. A counted annulled contest keeps the same race
+  as detail, carries `CONTAINS_ANNULLED_CONTEST` in its quality, and always has a null `awarded`.
+  A single comparable competitor has no runner-up or margins.
+- `awarded` requires one positive, published, final, non-suspect `mandates/final` tally of
+  exactly one at the UAT jurisdiction of a held single-seat contest. It can identify an award
+  on an incomplete vote roster. A lead in votes supplies no allocation evidence.
+- `leader`, `runnerUp` and `awarded` are zero-based indices into `competitors`. Its public
+  fields are `kind`, `actorKey` and the display `label`, including independent ballot names.
+  `actorVotes` contains an aligned votes vector per distinct requested actor, in first-requested order.
+- `qualityDefaults` gives the most frequent quality among rows with unambiguous or absent contests
+  for each figure column, including
+  `actorVotes:<actorKey>`. Apply each `qualityExceptions` entry at its zero-based `placeIndex`
+  for `quality.column`. Derived columns carry the least certain status, partial completeness
+  if any input is partial, unknown finality for mixed inputs, and the union of public issues.
+  `coverageState` is the published state when the relevant coverage cells agree. A place-specific
+  cell overrides the UAT default. A default usable state can coexist with a missing figure.
+
+Each request resolves the active publication and the public territory roster. The roster and its
+privacy decisions can change independently of an elections publication. Caching this projection
+would also require a territory revision or invalidation signal.
+
+### GraphQL tally selections
+
+Both `ElectionResult.tallies` and `ElectionScopeFigures.tallies` accept optional
+`measures: [String!]` and `allocationPhases: [ElectionAllocationPhase!]`. Omitting both returns
+the full ordered list. An empty list selects no rows. Supplying both selects their intersection,
+for example `tallies(measures: ["mandates"], allocationPhases: [final])`. Each field alias filters
+the already-computed figures independently. Shares, race, turnout and participation retain their
+full-result values.
 
 ## 5. Tests
 
@@ -97,7 +170,7 @@ TypeBox schema per route, and answers with the shared envelope and
 
 Foundation §5.3 lets each endpoint choose offset or cursor pagination and §14.4
 admits offset with a total where the count is cheap; §6.2 asks GraphQL lists for
-Relay connections backed by the REST cursor. Every elections list is a bounded
+Relay connections backed by the REST cursor. Every paginated elections list is a bounded
 collection of one active generation with an indexed, exact count (events: a
 handful; contests of one occurrence, places of one office, competitors of one
 event: at most a few thousand), so REST uses offset pages: `page` ≥ 1, `pageSize`

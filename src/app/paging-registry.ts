@@ -384,6 +384,13 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'graphql',
+    name: 'Query.electionUatTable',
+    access: 'open',
+    args: [],
+    reason: 'Unpaged public UAT analysis for one occurrence and office.',
+  },
+  {
+    transport: 'graphql',
     name: 'Query.entityAnalytics',
     access: 'gated',
     args: [
@@ -1612,6 +1619,13 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'rest',
+    name: 'GET /api/v1/elections/uat-table',
+    access: 'open',
+    args: [],
+    reason: 'Unpaged public UAT analysis for one occurrence and office.',
+  },
+  {
+    transport: 'rest',
     name: 'GET /api/v1/judicial/acts/:targetActId/cases',
     access: 'gated',
     args: [
@@ -1829,6 +1843,7 @@ export const UNSCHEMED_ROUTES: Readonly<Record<string, string>> = {
   '/api/v1/elections/events/lookup': 'One record by its natural key; no paging.',
   '/api/v1/elections/results': 'Declared in PAGED_SURFACES (decodes its own page/pageSize).',
   '/api/v1/elections/results/lookup': 'One record by its natural key; no paging.',
+  '/api/v1/elections/uat-table': 'Unpaged public UAT analysis for one occurrence and office.',
   '/api/v1/health': 'Unreadable: service health (its answer varies per call); reads no query.',
   '/api/v1/judicial/acts/:targetActId/cases':
     'Declared in PAGED_SURFACES (decodes its own first/after).',
@@ -1973,6 +1988,7 @@ export const SAME_DATA_GROUPS: readonly (readonly string[])[] = [
   ],
   ['graphql Query.parliamentStenogramSessions', 'mcp search_parliament_stenogram_sessions'],
   ['graphql Query.parliamentStenogramSession', 'mcp get_parliament_stenogram_session'],
+  ['graphql Query.electionUatTable', 'rest GET /api/v1/elections/uat-table'],
   ['graphql Query.electionEvents', 'mcp list_election_events', 'rest GET /api/v1/elections/events'],
   [
     'graphql Query.electionContests',
