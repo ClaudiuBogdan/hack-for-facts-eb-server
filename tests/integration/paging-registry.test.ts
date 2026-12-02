@@ -389,6 +389,7 @@ afterAll(async () => {
 
 describe('every paging argument is declared, and every declaration exists', () => {
   it('GraphQL: any object field, inside input objects at any depth', () => {
+    const entries = declared('graphql');
     const found = new Map<string, string[]>();
     for (const type of types.values()) {
       if (type.kind !== 'OBJECT' || type.name.startsWith('__')) continue;
@@ -397,10 +398,11 @@ describe('every paging argument is declared, and every declaration exists', () =
           ...(PAGING_NAMES.has(arg.name) ? [arg.name] : []),
           ...inputPaths(types, named(arg.type), `${arg.name}.`, new Set()),
         ]);
-        if (paths.length > 0) found.set(`${type.name}.${field.name}`, paths.sort());
+        const name = `${type.name}.${field.name}`;
+        if (paths.length > 0 || entries.has(name)) found.set(name, paths.sort());
       }
     }
-    expect(Object.fromEntries(found)).toEqual(Object.fromEntries(declared('graphql')));
+    expect(Object.fromEntries(found)).toEqual(Object.fromEntries(entries));
   });
 
   it('MCP: every tool input schema', () => {
@@ -413,6 +415,7 @@ describe('every paging argument is declared, and every declaration exists', () =
   });
 
   it('REST: query and body schemas, and the query keys each schema-less handler reads', async () => {
+    const entries = declared('rest');
     const catalog = pagingRouteCatalogOf(app).filter(
       (route) => route.method !== 'HEAD' && !route.url.includes('*')
     );
@@ -434,11 +437,12 @@ describe('every paging argument is declared, and every declaration exists', () =
           for (const key of read ?? []) paths.add(`query.${key}`);
         }
       }
-      if (paths.size > 0) found.set(`${route.method} ${route.url}`, [...paths].sort());
+      const name = `${route.method} ${route.url}`;
+      if (paths.size > 0 || entries.has(name)) found.set(name, [...paths].sort());
     }
     // A handler whose answers show nothing is reviewed by hand, its reason marked `Unreadable:`.
     expect([...unreadable]).toEqual([]);
-    expect(Object.fromEntries(found)).toEqual(Object.fromEntries(declared('rest')));
+    expect(Object.fromEntries(found)).toEqual(Object.fromEntries(entries));
     expect([...new Set(unschemed)].sort()).toEqual(Object.keys(UNSCHEMED_ROUTES).sort());
   }, 300_000);
 });

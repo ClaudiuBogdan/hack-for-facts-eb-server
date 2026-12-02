@@ -9,6 +9,7 @@
  *   GET /contests/lookup      contestKey
  *   GET /results/lookup       occurrenceKey, office, scopeKey (required), contestKey
  *   GET /results              occurrenceKey, office, scopeType (required), contestKey, page, pageSize
+ *   GET /uat-table            occurrenceKey, office (required), countyCode, actorKeys (repeated)
  *   GET /competitors          eventKey (required), kinds, page, pageSize
  *
  * Keys travel as query parameters, never path segments: they are opaque keys
@@ -46,10 +47,12 @@ import {
   type ElectionPage,
   type ElectionPlaceType,
 } from '../../core/types.js';
+import { MAX_UAT_ACTORS } from '../../core/uat-table.js';
 import {
   getElectionContest,
   getElectionEvent,
   getElectionResult,
+  getElectionUatTable,
   listElectionCompetitors,
   listElectionContests,
   listElectionEvents,
@@ -82,6 +85,12 @@ const PARAMS = {
     occurrenceKey: 'string',
     ...filterParams(electionContestsFilterSpec),
     ...PAGE_PARAMS,
+  },
+  uatTable: {
+    occurrenceKey: 'string',
+    office: 'string',
+    countyCode: 'string',
+    actorKeys: 'stringList',
   },
   contest: { contestKey: 'string' },
   result: { occurrenceKey: 'string', office: 'string', scopeKey: 'string', contestKey: 'string' },
@@ -184,6 +193,15 @@ const QUERY = {
       jurisdictionTypes: listOf(oneOf(ELECTION_PLACE_TYPES)),
       countyCodes: listOf(Type.String({ pattern: '^[A-Z]{1,2}$' })),
       ...Page,
+    },
+    strict
+  ),
+  uatTable: Type.Object(
+    {
+      occurrenceKey: Key,
+      office: Office,
+      countyCode: Type.Optional(Type.String({ pattern: '^[A-Z]{1,2}$' })),
+      actorKeys: Type.Optional(Type.Array(Key, { maxItems: MAX_UAT_ACTORS })),
     },
     strict
   ),
@@ -390,6 +408,20 @@ export const makeElectionsRestPlugin =
         ...pageOf(decoded.value),
       });
       return sendPage(request, reply, result, 'places');
+    });
+
+    fastify.get('/uat-table', async (request, reply) => {
+      const decoded = decode(request.query, 'uatTable');
+      if (decoded.isErr()) return sendError(request, reply, decoded.error);
+      const input = decoded.value;
+      // decode checked the strict UAT query schema, including the repeated actor keys.
+      const result = await getElectionUatTable(deps, {
+        occurrenceKey: input['occurrenceKey'] as string,
+        office: input['office'] as string,
+        countyCode: optionalKey(input, 'countyCode'),
+        actorKeys: (input['actorKeys'] ?? []) as string[],
+      });
+      return sendItem(request, reply, result, 'uat table');
     });
 
     fastify.get('/competitors', async (request, reply) => {

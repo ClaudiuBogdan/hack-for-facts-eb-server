@@ -325,3 +325,44 @@ describe('elections REST mounts with the module', () => {
     expect(res.statusCode).toBe(404);
   }, 60_000);
 });
+
+describe('UAT table REST mirror', () => {
+  const url = '/uat-table?occurrenceKey=' + q(OCCURRENCE) + '&office=mayor';
+  it('reads the county and repeated actors and excludes internal competitor fields', async () => {
+    const res = await get(url + '&countyCode=AB&actorKeys=partidul-a&actorKeys=missing');
+    expect(res.status, res.raw).toBe(200);
+    expect(res.body.data).toMatchObject({
+      requestedCountyCode: 'AB',
+      siruta: ['1017', '1026'],
+      actorVotes: [
+        { actorKey: 'partidul-a', votes: ['600', null] },
+        { actorKey: 'missing', votes: [null, null] },
+      ],
+    });
+    expect(res.raw).not.toMatch(/competitorKey|reportedLabel/);
+  });
+  it('keeps UATs without figures in the nationwide roster and applies the county cut to those too', async () => {
+    expect((await get(url)).body.data).toMatchObject({
+      requestedCountyCode: null,
+      siruta: ['1017', '1026', '54975'],
+      unmatched: { count: 1, placeKeys: ['uat:9010'] },
+      countyCode: ['AB', 'AB', 'CJ'],
+      leaderVotes: ['600', null, null],
+    });
+    expect((await get(url + '&countyCode=CJ')).body.data).toMatchObject({
+      requestedCountyCode: 'CJ',
+      siruta: ['54975'],
+      unmatched: { count: 0, placeKeys: [] },
+      leaderVotes: [null],
+    });
+  });
+  it.each([
+    [url + '&countyCode=ZZ', 'countyCode'],
+    [url.replace('mayor', 'absent'), 'office'],
+    [url + '&page=2', 'query'],
+  ])('rejects %s', async (path, field) => {
+    const res = await get(path);
+    expect(res.status).toBe(400);
+    expect(res.body.field).toBe(field);
+  });
+});

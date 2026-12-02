@@ -402,24 +402,30 @@ export const toContest = (
     }))
   );
 
+export const toCoverageCell = (
+  record: ElectionCoverageRecord
+): Result<ElectionCoverageCell, ApiError> => {
+  const phase = checked(ELECTION_ALLOCATION_PHASES, record.allocationPhase, 'allocation phase');
+  if (phase.isErr()) return err(phase.error);
+  const state = checked(ELECTION_COVERAGE_STATES, record.state, 'coverage state');
+  if (state.isErr()) return err(state.error);
+  return publicIssues(record.issues).map((issues) => ({
+    measure: record.measure,
+    allocationPhase: phase.value,
+    placeSpecific: record.scopeKey !== null,
+    state: state.value,
+    issues,
+  }));
+};
+
 export const toCoverage = (
   records: readonly ElectionCoverageRecord[]
 ): Result<ElectionCoverageCell[], ApiError> => {
   const cells: ElectionCoverageCell[] = [];
   for (const record of records) {
-    const phase = checked(ELECTION_ALLOCATION_PHASES, record.allocationPhase, 'allocation phase');
-    if (phase.isErr()) return err(phase.error);
-    const state = checked(ELECTION_COVERAGE_STATES, record.state, 'coverage state');
-    if (state.isErr()) return err(state.error);
-    const issues = publicIssues(record.issues);
-    if (issues.isErr()) return err(issues.error);
-    cells.push({
-      measure: record.measure,
-      allocationPhase: phase.value,
-      placeSpecific: record.scopeKey !== null,
-      state: state.value,
-      issues: issues.value,
-    });
+    const cell = toCoverageCell(record);
+    if (cell.isErr()) return err(cell.error);
+    cells.push(cell.value);
   }
   return ok(cells);
 };

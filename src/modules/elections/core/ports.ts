@@ -10,6 +10,8 @@ import type {
   ElectionResultRequest,
   ElectionResultScopesRequest,
   ElectionScopeFiguresRecord,
+  ElectionUatTableRecord,
+  ElectionUatTableRequest,
 } from './types.js';
 import type { ApiError } from '@/modules/shared/index.js';
 import type { Result } from 'neverthrow';
@@ -53,6 +55,10 @@ export interface ElectionsRepository {
   listResultScopes(
     request: ElectionResultScopesRequest
   ): Promise<Result<ElectionRecordPage<ElectionScopeFiguresRecord> | null, ApiError>>;
+  /** The current public roster and its contest-scoped figures in one snapshot. */
+  uatTable(
+    request: ElectionUatTableRequest
+  ): Promise<Result<ElectionUatTableRecord | null, ApiError>>;
   /** Null when the event has no active generation. */
   listCompetitors(
     request: ElectionCompetitorPageRequest

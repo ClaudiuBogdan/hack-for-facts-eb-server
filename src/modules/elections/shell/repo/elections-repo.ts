@@ -3,6 +3,8 @@ import { err, ok, type Result } from 'neverthrow';
 
 import {
   databaseError,
+  invalidInput,
+  isUatPresentationTerritory,
   offsetFor,
   serviceUnavailable,
   timeoutError,
@@ -26,6 +28,8 @@ import type {
   ElectionScopeFiguresRecord,
   ElectionTallyRecord,
   ElectionTurnoutRecord,
+  ElectionUatTableRecord,
+  ElectionUatTableRequest,
 } from '../../core/types.js';
 
 /**
@@ -118,6 +122,7 @@ const toPlaceRecord = (placeKey: string, row: PlaceColumns): ElectionPlaceRecord
 // ── Occurrence and contest anchors ──
 
 interface Anchor {
+  status: string;
   publication_id: string;
   event_key: string;
 }
@@ -129,7 +134,7 @@ const occurrenceAnchor = async (
 ): Promise<Result<Anchor | null, ApiError>> => {
   const rows = (
     await sql<Anchor>`
-      select o.publication_id::text as publication_id, o.event_key
+      select o.publication_id::text as publication_id, o.event_key, o.status
       from elections.active_serving_occurrences o
       where o.occurrence_key = ${occurrenceKey}
       limit 2
@@ -206,15 +211,15 @@ const historicalPlaceLabel = sql`case when t.scope_type='uat'
   and 'HISTORICAL_UAT_BOUNDARIES'=any(t.issues) then to_jsonb(t)->>'reported_place_name' end`;
 
 /** The competitor is joined, never filtered: a tally without its competitor fails the response. */
-const TALLY_SELECT = sql`
-  select t.contest_key, t.scope_key, t.competitor_key, k.competitor_kind, k.actor_key,
-    k.display_label, k.reported_labels, t.reported_label, t.measure, t.allocation_phase,
-    ${historicalPlaceLabel} as reported_place_name,
-    t.value::text as value, t.construction, t.source_level, t.finality, t.counted_population,
-    t.geographic_completeness, t.includes_diaspora, t.status, t.issues
-  from elections.result_tallies t
+const TALLY_COLUMNS = sql`t.contest_key, t.scope_key, t.competitor_key, k.competitor_kind, k.actor_key,
+    k.display_label, t.measure, t.allocation_phase, t.value::text as value, t.construction,
+    t.source_level, t.finality, t.counted_population, t.geographic_completeness, t.includes_diaspora,
+    t.status, t.issues`;
+const TALLY_FROM = sql`from elections.result_tallies t
   left join elections.serving_competitors k
     on k.publication_id = t.publication_id and k.competitor_key = t.competitor_key`;
+const TALLY_SELECT = sql`select ${TALLY_COLUMNS}, k.reported_labels, t.reported_label,
+    ${historicalPlaceLabel} as reported_place_name ${TALLY_FROM}`;
 
 const toTallyRecord = (row: TallyRow): Result<ElectionTallyRecord, ApiError> =>
   row.competitor_kind === null || row.display_label === null || row.reported_labels === null
@@ -594,6 +599,166 @@ const toEventRecords = async (
   );
 };
 
+const COUNTY_CONSTITUENCY_OFFICES = new Set([
+  'chamber',
+  'senate',
+  'county_council',
+  'county_council_president',
+]);
+type UatContest = Pick<ContestRow, 'contest_key' | 'jurisdiction_key' | 'status' | 'replaced_by'>;
+
+/** Repeats on another date do not supersede the count on this occurrence. */
+const applicableContest = (matches: readonly UatContest[]): UatContest | undefined => {
+  if (matches.length <= 1) return matches[0];
+  const keys = new Set(matches.map((contest) => contest.contest_key));
+  const current = matches.filter(
+    (contest) => contest.replaced_by === null || !keys.has(contest.replaced_by)
+  );
+  if (current.length === 1) return current[0];
+  const held = current.filter((contest) => contest.status === 'held');
+  return held.length === 1 ? held[0] : undefined;
+};
+
+const readUatRows = async (
+  trx: Db,
+  anchor: Anchor,
+  request: ElectionUatTableRequest
+): Promise<Result<ElectionUatTableRecord, ApiError>> => {
+  const { publication_id: publicationId } = anchor;
+  const { occurrenceKey, office, countyCode } = request;
+  const generation = sql`publication_id = ${publicationId}::bigint and occurrence_key = ${occurrenceKey} and office = ${office}`;
+  const contests = (
+    await sql<UatContest>`
+    select contest_key, jurisdiction_key, status, replaced_by from elections.serving_contests where ${generation}
+  `.execute(trx)
+  ).rows;
+  if (contests.length === 0) {
+    // The occurrence catalogue also includes offices with only usable aggregate coverage.
+    const exists = await sql`select 1 from elections.figure_coverage where ${generation}
+      and scope_type in ('county','national') and state = 'usable' limit 1`.execute(trx);
+    if (exists.rows.length === 0)
+      return err(invalidInput('Unknown office for this occurrence.', 'office'));
+  }
+  const places = (
+    await sql<{
+      siruta_code: string;
+      name: string;
+      county_code: string | null;
+      parent_uat_siruta: string | null;
+    }>`
+    select distinct on (r.siruta_code) r.siruta_code, r.name, r.county_code,
+      parent.siruta_code as parent_uat_siruta from core.territories r
+    left join core.territories parent on parent.id = r.parent_id and parent.level = 'uat' and parent.privacy_class = 'public'
+    where r.privacy_class = 'public' and ${isUatPresentationTerritory('r')} and r.siruta_code is not null
+      ${countyCode == null ? sql`` : sql`and r.county_code = ${countyCode}`}
+    order by r.siruta_code, r.id
+  `.execute(trx)
+  ).rows;
+  if (countyCode != null && places.length === 0) {
+    const known =
+      await sql`select 1 from core.territories where privacy_class = 'public' and county_code = ${countyCode} limit 1`.execute(
+        trx
+      );
+    if (known.rows.length === 0) return err(invalidInput('Unknown county code.', 'countyCode'));
+  }
+  const contestsByJurisdiction = groupBy(contests, (c) => c.jurisdiction_key);
+  const countyConstituency = COUNTY_CONSTITUENCY_OFFICES.has(office);
+  const targetContestByPlace = new Map<string, string>();
+  const rows = new Map<string, ElectionUatTableRecord['rows'][number] & ScopedFigures>();
+  for (const p of places) {
+    const placeKey = 'uat:' + p.siruta_code;
+    // Sector figures on a citywide ballot belong to the parent municipality's contest.
+    const parent =
+      !countyConstituency && p.parent_uat_siruta != null
+        ? contestsByJurisdiction.get('uat:' + p.parent_uat_siruta)
+        : undefined;
+    const county =
+      countyConstituency && p.county_code !== null
+        ? contestsByJurisdiction.get('county:' + p.county_code)
+        : undefined;
+    const matches =
+      contestsByJurisdiction.get(placeKey) ??
+      county ??
+      parent ??
+      contestsByJurisdiction.get('national') ??
+      [];
+    const contest = applicableContest(matches);
+    if (contest !== undefined) targetContestByPlace.set(placeKey, contest.contest_key);
+    rows.set(placeKey, {
+      place: { placeKey, name: p.name, countyCode: p.county_code, countyName: null },
+      jurisdictionKey: contest?.jurisdiction_key ?? null,
+      ambiguousContest: matches.length > 1 && contest === undefined,
+      annulled: anchor.status === 'annulled' || contest?.status === 'annulled',
+      turnout: [],
+      tallies: [],
+    });
+  }
+  if (targetContestByPlace.size > 0) {
+    const contestKeys = [...new Set(targetContestByPlace.values())];
+    const tallyBase = sql`select ${TALLY_COLUMNS} ${TALLY_FROM}
+      where t.publication_id = ${publicationId}::bigint and t.occurrence_key = ${occurrenceKey}
+        and t.office = ${office} and t.scope_type = 'uat' and t.contest_key = any(${contestKeys}::text[])`;
+    type MapTallyRow = Omit<TallyRow, 'reported_labels' | 'reported_label'>;
+    const votes =
+      await sql<MapTallyRow>`${tallyBase} and t.measure = 'votes' and t.allocation_phase = 'none'`.execute(
+        trx
+      );
+    const awards =
+      office === 'mayor' || office === 'general_mayor'
+        ? (
+            await sql<MapTallyRow>`${tallyBase} and t.measure = 'mandates' and t.allocation_phase = 'final'`.execute(
+              trx
+            )
+          ).rows
+        : [];
+    for (const t of [...votes.rows, ...awards]) {
+      if (targetContestByPlace.get(t.scope_key) !== t.contest_key) continue;
+      const tally = toTallyRecord({ ...t, reported_labels: [], reported_label: '' });
+      if (tally.isErr()) return err(tally.error);
+      rows.get(t.scope_key)?.tallies.push(tally.value);
+    }
+    const turnout = await sql<TurnoutRow>`${TURNOUT_SELECT}
+      where f.publication_id = ${publicationId}::bigint and f.occurrence_key = ${occurrenceKey} and f.office = ${office}
+        and f.scope_type = 'uat' and f.contest_key = any(${contestKeys}::text[])
+        and f.measure in ('registered','voted','valid')`.execute(trx);
+    for (const f of turnout.rows) {
+      if (targetContestByPlace.get(f.scope_key) === f.contest_key)
+        rows.get(f.scope_key)?.turnout.push(toTurnoutRecord(f));
+    }
+  }
+  const coverage = await sql<ElectionCoverageRecord>`
+    select measure, allocation_phase as "allocationPhase", scope_key as "scopeKey", state, issues
+    from elections.figure_coverage where ${generation} and scope_type = 'uat'
+      and (scope_key is null or scope_key = any(${[...rows.keys()]}::text[]))
+      and ((measure in ('votes','turnout:valid','turnout:voted','turnout:registered') and allocation_phase = 'none')
+        or (measure='mandates' and allocation_phase='final'))`.execute(trx);
+  // A retired UAT can have its own contest, or only a turnout figure. Discover scopes
+  // independently of the roster-derived targets and of the measures used by map columns.
+  const figureScope = sql`${generation} and scope_type = 'uat'`;
+  const countyFilter =
+    countyCode == null
+      ? sql``
+      : sql`and s.contest_key = any(${(contestsByJurisdiction.get('county:' + countyCode) ?? []).map((c) => c.contest_key)}::text[])`;
+  const unmatched = await sql<{ scope_key: string }>`
+    with figure_scopes as (
+      select contest_key, scope_key from elections.result_tallies where ${figureScope}
+      union
+      select contest_key, scope_key from elections.turnout_figures where ${figureScope}
+    )
+    select distinct s.scope_key from figure_scopes s
+    where not exists (select 1 from core.territories r
+      where r.siruta_code = substr(s.scope_key, 5))
+      ${countyFilter}
+    order by s.scope_key
+  `.execute(trx);
+  return ok({
+    publicationId,
+    rows: [...rows.values()],
+    coverage: coverage.rows,
+    unmatchedPlaceKeys: unmatched.rows.map((r) => r.scope_key),
+  });
+};
+
 // ── Repository ──
 
 export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository => ({
@@ -847,6 +1012,15 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
         });
       }
       return ok({ items, total: count.value });
+    });
+  },
+
+  uatTable: async (request) => {
+    if (!enabled) return err(disabled());
+    return readOnly(db, async (trx) => {
+      const anchor = await occurrenceAnchor(trx, request.occurrenceKey);
+      if (anchor.isErr()) return err(anchor.error);
+      return anchor.value === null ? ok(null) : readUatRows(trx, anchor.value, request);
     });
   },
 
