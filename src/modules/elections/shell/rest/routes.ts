@@ -2,6 +2,7 @@
  * Elections REST: the GET reads under `/api/v1/elections`, over the SAME
  * usecases GraphQL and MCP call (no SQL, projection or rule of its own).
  *
+ *   GET /issue-descriptions   Romanian glossary of public issue codes
  *   GET /events               page, pageSize
  *   GET /events/lookup        eventKey
  *   GET /contests             occurrenceKey (required), offices, statuses, jurisdictionTypes,
@@ -51,6 +52,7 @@ import { MAX_UAT_ACTORS } from '../../core/uat-table.js';
 import {
   getElectionContest,
   getElectionEvent,
+  getElectionIssueDescriptions,
   getElectionResult,
   getElectionUatTable,
   listElectionCompetitors,
@@ -79,6 +81,7 @@ const filterParams = (spec: CollectionFilterSpec): ParamTable =>
   );
 
 const PARAMS = {
+  issueDescriptions: {},
   events: { ...PAGE_PARAMS },
   event: { eventKey: 'string' },
   contests: {
@@ -183,6 +186,7 @@ const strict = { additionalProperties: false };
 
 /** The decoded query of every route, checked at the route boundary (foundation §6.1). */
 const QUERY = {
+  issueDescriptions: Type.Object({}, strict),
   events: Type.Object({ ...Page }, strict),
   event: Type.Object({ eventKey: Key }, strict),
   contests: Type.Object(
@@ -325,6 +329,12 @@ export const makeElectionsRestPlugin =
         .send({ ok: true as const, data: result.value, requestId: request.id });
     };
 
+    fastify.get('/issue-descriptions', async (request, reply) => {
+      const decoded = decode(request.query, 'issueDescriptions');
+      if (decoded.isErr()) return sendError(request, reply, decoded.error);
+      return sendItem(request, reply, getElectionIssueDescriptions(deps), 'issue descriptions');
+    });
+
     fastify.get('/events', async (request, reply) => {
       const decoded = decode(request.query, 'events');
       if (decoded.isErr()) return sendError(request, reply, decoded.error);
@@ -379,6 +389,7 @@ export const makeElectionsRestPlugin =
       const result = await getElectionResult(deps, {
         ...keys.value,
         contestKey: optionalKey(decoded.value, 'contestKey'),
+        includeCandidate: true,
       });
       return sendItem(request, reply, result, 'result');
     });
@@ -405,6 +416,7 @@ export const makeElectionsRestPlugin =
           ? { placeSearch: decoded.value['placeSearch'] }
           : {}),
         contestKey: optionalKey(decoded.value, 'contestKey'),
+        includeCandidate: true,
         ...pageOf(decoded.value),
       });
       return sendPage(request, reply, result, 'places');

@@ -20,7 +20,8 @@ import type { Result } from 'neverthrow';
  * Reads only the active generation of each event: `elections.serving_active`
  * and the `elections.active_*` views of the scrapper's serving model, plus
  * territory names from `core.territories`. Nothing reads an inactive or
- * unsealed generation, attrs, raw rows or candidate names. A disabled
+ * unsealed generation, attrs or raw rows. REST and GraphQL result reads may
+ * request a unique public ballot name on a single-seat vote row. A disabled
  * repository refuses every call without querying.
  */
 export interface ElectionsRepository {

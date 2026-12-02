@@ -28,20 +28,22 @@ audited generation; the server reads only that generation.
 | `serving_contests` + `core.territories` names          | `ElectionContest`, `ElectionPlace`                                       |
 | `serving_competitors`                                  | `ElectionCompetitor` (party and minority keys are the spine `actor_key`) |
 | `result_tallies`                                       | `ElectionTally` (votes, and mandates per allocation phase)               |
+| `serving_candidacies` + `candidate_tallies`             | `ElectionTally.candidate` (printed public ballot name)                    |
 | `turnout_figures`                                      | `ElectionTurnoutFigure`                                                  |
 | `figure_coverage`                                      | `ElectionCoverageCell`                                                   |
 
-Every read first resolves the active publication of its event (through the
+A result read first resolves the active publication of its event (through the
 `active_*` views), then reads that publication's rows by `publication_id`, in one
 read-only, repeatable-read transaction with a 5 s statement timeout. An event's
 family and year are parts of its key (`ro:<family>:<year>[:<first ballot date>]`).
-Place names come from `core.territories` by SIRUTA or county code; diaspora and
-national have none, nor does a retired SIRUTA.
+Place lookups, searches and place sitemap entries use public rows of `core.territories`.
+Diaspora and national places have no reference name. A historical UAT can retain the
+name printed on a presidential, European Parliament or referendum return carrying
+`HISTORICAL_UAT_BOUNDARIES`. Place search includes that printed name.
 
-Not served: candidate tallies and candidacy names (results stay party-level, a
-user decision of 2026-10-20; independents appear as competitors under their ballot
-label), decision ids, source pointers, the generation's source selections (until a
-public provenance contract exists), manifests, `attrs` and inactive generations.
+The public candidate projection contains only the ballot label. Candidacy keys, candidate-level
+vote totals, decision ids, source pointers, source selections, manifests, `attrs` and inactive
+generations stay internal.
 
 ## 3. Figure rules
 
@@ -69,6 +71,7 @@ public provenance contract exists), manifests, `attrs` and inactive generations.
 
 | REST (`/api/v1/elections`)                                                   | GraphQL                | MCP                           |
 | ---------------------------------------------------------------------------- | ---------------------- | ----------------------------- |
+| `GET /issue-descriptions`                                                    | `electionIssueDescriptions` | —                         |
 | `GET /events`                                                                | `electionEvents`       | `list_election_events`        |
 | `GET /events/lookup?eventKey`                                                | `electionEvent`        | `get_election_event`          |
 | `GET /contests?occurrenceKey&offices&statuses&jurisdictionTypes&countyCodes` | `electionContests`     | `list_election_contests`      |
@@ -81,6 +84,32 @@ public provenance contract exists), manifests, `attrs` and inactive generations.
 All three call the same usecases. REST decodes the query, checks it against a
 TypeBox schema per route, and answers with the shared envelope and
 `Cache-Control: no-store`.
+
+### Result detail and scope lists
+
+For Chamber and Senate, a county or diaspora request without a contest first uses the published
+office aggregate at that place. If either tallies or turnout exist there, that aggregate supplies
+the entire row, including any missing measures. Otherwise the reader uses the figures of the
+unique constituency contest whose jurisdiction equals that place in the active publication,
+occurrence and office. Both the list and the detail preserve the contest's tallies, turnout
+and participation. `contest` and `race` stay null on the office aggregate. A place enters the
+list only when it has figures. A national minority contest has a different jurisdiction.
+
+For each office, the event catalogue’s `firstCountyTotal` is the first place key in that same
+county list, ordered with PostgreSQL’s `"C"` collation. An edition with figures only for Alba
+returns `county:AB`. An office with no eligible county figures returns null.
+
+On REST and GraphQL, a vote tally inside a mayor, general mayor, county council president or
+president contest can carry `candidate: { label }`. Both the candidacy and its tally must be public
+and match the publication, contest and competitor. The tally must also match the occurrence,
+office and requested scope. An alliance recorded as a `list` can sponsor one candidate in a single-seat
+contest. Zero or multiple public matches yield null, even when printed names coincide. Mandates,
+aggregate buckets, office aggregates and all multi-seat contests also yield a null candidate.
+Only the REST and GraphQL result detail and scope list read ballot names.
+
+`electionIssueDescriptions` and `GET /api/v1/elections/issue-descriptions` return the same
+unpaged public glossary with one Romanian description per accepted issue code. For a qualified
+issue such as `MISSING_SCOPE:county:AB`, look up the portion before the first colon.
 
 ### UAT table
 

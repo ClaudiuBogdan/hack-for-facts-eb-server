@@ -216,6 +216,8 @@ const toTallyWithoutShare = (
               toQuality(record).map((quality) => ({
                 ...quality,
                 competitor,
+                candidate:
+                  record.candidateLabel === undefined ? null : { label: record.candidateLabel },
                 reportedLabel: record.reportedLabel,
                 measure,
                 allocationPhase,

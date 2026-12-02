@@ -171,6 +171,7 @@ export interface ElectionFigureQualityRecord {
 }
 
 export interface ElectionTallyRecord extends ElectionFigureQualityRecord {
+  readonly candidateLabel?: string;
   readonly competitor: ElectionCompetitorRecord;
   readonly reportedLabel: string;
   readonly measure: string;
@@ -269,6 +270,8 @@ export interface ElectionCompetitorPageRequest extends ElectionPageRequest {
 
 /** One scope's figures: in a contest (contestKey) or the office aggregate (contestKey null). */
 export interface ElectionResultRequest {
+  /** Internal opt-in for the REST and GraphQL ballot-name projection. */
+  readonly includeCandidate?: boolean;
   readonly occurrenceKey: string;
   readonly office: string;
   readonly contestKey: string | null;
@@ -277,6 +280,8 @@ export interface ElectionResultRequest {
 
 /** The child scopes of one type: a contest's breakdown, or the office aggregate's places. */
 export interface ElectionResultScopesRequest extends ElectionPageRequest {
+  /** Internal opt-in for the REST and GraphQL ballot-name projection. */
+  readonly includeCandidate?: boolean;
   readonly occurrenceKey: string;
   readonly office: string;
   readonly contestKey: string | null;
@@ -372,7 +377,12 @@ interface ElectionFigureQuality {
   readonly issues: readonly string[];
 }
 
+export interface ElectionCandidate {
+  readonly label: string;
+}
+
 export interface ElectionTally extends ElectionFigureQuality {
+  readonly candidate: ElectionCandidate | null;
   readonly competitor: ElectionCompetitor;
   /** The label as the source printed it for this figure. */
   readonly reportedLabel: string;

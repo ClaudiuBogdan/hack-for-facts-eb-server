@@ -138,6 +138,8 @@ const CAPITAL = `${JUNE}:general_mayor:uat:179132`;
 const MIXED = `${RUNOFF}:mayor:uat:179141`;
 const SUSPECTED = `${RUNOFF}:mayor:uat:54975`;
 const CHAMBER = `${DEC}:chamber:county:CJ`;
+const SUCEAVA = `${DEC}:chamber:county:SV`;
+const MINORITIES = `${DEC}:chamber:national:minorities`;
 const ABROAD = `${DEC}:chamber:diaspora`;
 const IND = `${CLUJ}:ind:ion-pop`;
 /** A value only the inactive or unpublished generations hold. */
@@ -264,7 +266,7 @@ const seed = async (db: Kysely<unknown>): Promise<void> => {
   await sql`
     create table core.territories (
       id integer primary key, siruta_code text, name text not null,
-      county_code text not null, county_name text not null
+      county_code text not null, county_name text not null, privacy_class text not null default 'public'
     )`.execute(db);
   await sql`
     insert into core.territories (id, siruta_code, name, county_code, county_name) values
@@ -274,6 +276,10 @@ const seed = async (db: Kysely<unknown>): Promise<void> => {
       (4, '179132', 'MUNICIPIUL BUCUREȘTI', 'B', 'MUNICIPIUL BUCUREȘTI'),
       (5, '179141', 'SECTORUL 1', 'B', 'MUNICIPIUL BUCUREȘTI'),
       (6, null, 'Centru', 'AB', 'ALBA')`.execute(db);
+
+  // A lower id would win both lateral name lookups without the public-row predicate.
+  await sql`insert into core.territories (id, siruta_code, name, county_code, county_name, privacy_class)
+    values (0, '1026', 'Loc restricționat', 'AB', 'Județ restricționat', 'restricted')`.execute(db);
 
   const competitors = (publication: number, rows: readonly (readonly string[])[]) =>
     sql`
@@ -463,6 +469,24 @@ const seed = async (db: Kysely<unknown>): Promise<void> => {
         ],
         [RUNOFF, 'mayor', SUSPECTED, 'uat:54975', 'partidul-b', 'votes', 'none', '200'],
       ]).execute(db);
+      await sql`insert into elections.serving_candidacies
+        (publication_id, candidacy_key, contest_key, competitor_key, printed_name, decision_ids)
+        values (${p}, 'example-cluj', ${CLUJ}, 'partidul-a', 'Ion Exemplu', '{}'),
+               (${p}, 'example-alba-1', ${ALBA}, 'partidul-a', 'Ana Exemplu', '{}'),
+               (${p}, 'example-alba-2', ${ALBA}, 'partidul-a', 'Ana Exemplu', '{}'),
+               (${p}, 'example-capital', ${CAPITAL}, 'partidul-a', 'Ana Exemplu', '{}')`.execute(
+        db
+      );
+      await sql`insert into elections.candidate_tallies
+        (publication_id, occurrence_key, office, contest_key, scope_key, scope_type, candidacy_key,
+         competitor_key, value, construction, source_level, finality, geographic_completeness,
+         status, issues, decision_ids, source_pointer)
+        select t.publication_id, t.occurrence_key, t.office, t.contest_key, t.scope_key, t.scope_type,
+          b.candidacy_key, t.competitor_key, t.value, t.construction, t.source_level, t.finality,
+          t.geographic_completeness, t.status, t.issues, t.decision_ids, t.source_pointer
+        from elections.result_tallies t join elections.serving_candidacies b
+          using (publication_id, contest_key, competitor_key)
+        where t.publication_id = ${p} and t.measure = 'votes'`.execute(db);
       await insertTurnout(p, [
         ...turnoutOf(JUNE, 'mayor', ALBA, 'uat:1017', ['2000', '1000', '950', '50']),
         ...turnoutOf(JUNE, 'mayor', CLUJ, 'uat:54975', ['1500', '920', '900', '20']),
@@ -500,15 +524,22 @@ const seed = async (db: Kysely<unknown>): Promise<void> => {
       await contests(p, [
         [CHAMBER, DEC, 'chamber', 'county:CJ', 'held', null],
         [ABROAD, DEC, 'chamber', 'diaspora', 'held', null],
+        [SUCEAVA, DEC, 'chamber', 'county:SV', 'held', null],
+        [MINORITIES, DEC, 'chamber', 'national', 'held', null],
       ]).execute(db);
       await competitors(p, [
         ['partidul-a', 'party', 'partidul-a', 'PARTIDUL A'],
         ['partidul-b', 'party', 'partidul-b', 'PARTIDUL B'],
+        ['organizatia-exemplu', 'minority_org', 'organizatia-exemplu', 'Organizația Exemplu'],
       ]).execute(db);
       await insertTallies(p, [
         [DEC, 'chamber', CHAMBER, 'county:CJ', 'partidul-a', 'votes', 'none', '100'],
         [DEC, 'chamber', CHAMBER, 'county:CJ', 'partidul-b', 'votes', 'none', '50'],
         [DEC, 'chamber', ABROAD, 'diaspora', 'partidul-a', 'votes', 'none', '39'],
+        [DEC, 'chamber', SUCEAVA, 'county:SV', 'partidul-a', 'votes', 'none', '70'],
+        [DEC, 'chamber', null, 'county:SV', 'partidul-a', 'votes', 'none', '0'],
+        [DEC, 'chamber', MINORITIES, 'county:AB', 'organizatia-exemplu', 'votes', 'none', '12'],
+        [DEC, 'chamber', MINORITIES, 'county:CJ', 'organizatia-exemplu', 'votes', 'none', '5'],
         [
           DEC,
           'chamber',
@@ -523,6 +554,7 @@ const seed = async (db: Kysely<unknown>): Promise<void> => {
         [DEC, 'chamber', null, 'national', 'partidul-b', 'votes', 'none', '50', { diaspora: true }],
       ]).execute(db);
       await insertTurnout(p, [
+        [DEC, 'chamber', SUCEAVA, 'county:SV', 'valid', '70'],
         ...turnoutOf(DEC, 'chamber', CHAMBER, 'county:CJ', ['300', '160', '150', '8']),
         ...turnoutOf(DEC, 'chamber', ABROAD, 'diaspora', ['10', '40', '39', '1']),
         [
@@ -631,7 +663,7 @@ const COMPETITOR = 'competitorKey kind actorKey label reportedLabels';
 const PLACE = 'placeKey placeType sirutaCode countyCode name countyName';
 const QUALITY =
   'value construction sourceLevel finality geographicCompleteness includesDiaspora status issues';
-const TALLY = `competitor { ${COMPETITOR} } reportedLabel measure allocationPhase countedPopulation share { ${SHARE} } ${QUALITY}`;
+const TALLY = `candidate { label } competitor { ${COMPETITOR} } reportedLabel measure allocationPhase countedPopulation share { ${SHARE} } ${QUALITY}`;
 const RACE_ENTRY = `competitor { ${COMPETITOR} } votes share { ${SHARE} }`;
 const RACE = `competitorCount status geographicCompleteness finality issues leader { ${RACE_ENTRY} } runnerUp { ${RACE_ENTRY} } marginVotes marginPoints tied`;
 const CONTEST = `contestKey occurrenceKey eventKey office jurisdiction { ${PLACE} } status replacedBy race { ${RACE} }`;
@@ -1134,6 +1166,106 @@ describe('elections results — real DDL, real app, external fixture', () => {
     expect(missing.status).toBe(404);
   });
 
+  it('projects each parliamentary constituency as its own place on both no-contest reads', async ({
+    skip,
+  }) => {
+    if (!ready(skip)) return;
+    const base = `occurrenceKey=${encodeURIComponent(DEC)}&office=chamber`;
+    for (const [type, key, contest] of [
+      ['county', 'county:CJ', CHAMBER],
+      ['diaspora', 'diaspora', ABROAD],
+    ] as const) {
+      const explicit = await rest(
+        `/results/lookup?${base}&scopeKey=${key}&contestKey=${encodeURIComponent(contest)}`
+      );
+      const { tallies, turnout, participation, place } = explicit.body.data as Record<
+        string,
+        unknown
+      >;
+      const figures = { tallies, turnout, participation, place, race: null };
+      const aggregate = await rest(`/results/lookup?${base}&scopeKey=${key}`);
+      expect(aggregate.body.data).toMatchObject({ ...figures, contest: null });
+      const page = await rest(`/results?${base}&scopeType=${type}`);
+      if (type === 'diaspora') {
+        expect(page.body.meta?.page?.total).toBe(1);
+        expect(page.body.data).toEqual([figures]);
+      } else {
+        expect(page.body.meta?.page?.total).toBe(2);
+        expect(page.body.data).toMatchObject([
+          figures,
+          { place: { placeKey: 'county:SV' }, tallies: [{ value: '0' }], turnout: [], race: null },
+        ]);
+      }
+    }
+  });
+
+  it('discovers eligible counties and keeps office, constituency and minority figures separate', async ({
+    skip,
+  }) => {
+    if (!ready(skip)) return;
+    const event = await rest(`/events/lookup?eventKey=${PARL}`);
+    expect(event.body.data).toMatchObject({
+      occurrences: [{ offices: [{ office: 'chamber', firstCountyTotal: 'county:CJ' }] }],
+    });
+    const base = `/results/lookup?occurrenceKey=${DEC}&office=chamber`;
+    const suceava = base + '&scopeKey=county:SV';
+    expect((await rest(suceava)).body.data).toMatchObject({
+      contest: null,
+      tallies: [{ value: '0' }],
+      turnout: [],
+      participation: null,
+    });
+    expect((await rest(suceava + '&contestKey=' + SUCEAVA)).body.data).toMatchObject({
+      tallies: [{ value: '70' }],
+      turnout: [{ measure: 'valid', value: '70' }],
+    });
+    const alba = base + '&scopeKey=county:AB';
+    expect((await rest(alba)).status).toBe(404);
+    expect((await rest(alba + '&contestKey=' + MINORITIES)).body.data).toMatchObject({
+      tallies: [{ value: '12' }],
+    });
+  });
+
+  it('returns the scoped ballot label on result reads and omits the name from MCP', async ({
+    skip,
+  }) => {
+    if (!ready(skip)) return;
+    const query = `occurrenceKey=${encodeURIComponent(JUNE)}&office=general_mayor&contestKey=${encodeURIComponent(CAPITAL)}`;
+    for (const [contest, scopeKey, votes, candidate] of [
+      [CLUJ, 'uat:54975', '400', { label: 'Ion Exemplu' }],
+      [ALBA, 'uat:1017', '500', null],
+    ] as const) {
+      const detail = await rest(
+        `/results/lookup?occurrenceKey=${JUNE}&office=mayor&contestKey=${contest}&scopeKey=${scopeKey}`
+      );
+      expect(detail.status, detail.raw).toBe(200);
+      const { tallies } = detail.body.data as {
+        tallies: { competitor: { competitorKey: string }; candidate: unknown; value: string }[];
+      };
+      expect(tallies.filter((t) => t.competitor.competitorKey === 'partidul-a')).toMatchObject([
+        { value: votes, candidate },
+      ]);
+    }
+    const page = await rest(`/results?${query}&scopeType=uat`);
+    expect(page.body.data).toMatchObject([{ tallies: [{ candidate: { label: 'Ana Exemplu' } }] }]);
+    const graph = await gqlData(
+      'electionResultScopes',
+      `query($o:ID!, $c:ID!) {
+      electionResultScopes(occurrenceKey:$o, office:"general_mayor", contestKey:$c, scopeType:uat) {
+        items { tallies { candidate { label } } }
+      } }`,
+      { o: JUNE, c: CAPITAL }
+    );
+    expect(graph).toEqual({ items: [{ tallies: [{ candidate: { label: 'Ana Exemplu' } }] }] });
+    const tool = await mcp('list_election_result_scopes', {
+      occurrenceKey: JUNE,
+      office: 'general_mayor',
+      contestKey: CAPITAL,
+      scopeType: 'uat',
+    });
+    expect(tool['items']).toMatchObject([{ tallies: [{ candidate: null }] }]);
+  });
+
   it('uses the same requested place filter before counting and paging', async ({ skip }) => {
     if (!ready(skip)) return;
     const url = `/results?occurrenceKey=${encodeURIComponent(JUNE)}&office=county_council&scopeType=uat&contestKey=${encodeURIComponent(COUNCIL)}&pageSize=1`;
@@ -1141,7 +1273,7 @@ describe('elections results — real DDL, real app, external fixture', () => {
     expect(page.status, page.raw).toBe(200);
     expect(page.body.meta?.page?.total).toBe(1);
     expect(page.body.data).toMatchObject([{ place: { placeKey: 'uat:1026', name: 'ALBAC' } }]);
-    const empty = await rest(url + '&placeSearch=no-such-commune');
+    const empty = await rest(url + '&placeSearch=restrictionat');
     expect(empty.body.meta?.page?.total).toBe(0);
     expect(empty.body.data).toEqual([]);
   });

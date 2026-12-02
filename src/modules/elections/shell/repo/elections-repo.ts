@@ -13,6 +13,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { inValues } from '../../core/filters.js';
+import { parsePlaceKey } from '../../core/keys.js';
 
 import type { ElectionsRepository } from '../../core/ports.js';
 import type {
@@ -37,7 +38,8 @@ import type {
  * publication of its event (`elections.serving_active`, through the
  * `active_*` views), then reads that publication's rows by `publication_id`,
  * which leads every generation table's unique index. Columns are named: no
- * attrs, decision ids, source pointers or candidate rows are read.
+ * attrs, decision ids or source pointers are exposed. A qualified ballot-name
+ * projection is available on scoped REST and GraphQL vote rows.
  */
 
 type Db = Kysely<ProdDatabase>;
@@ -96,12 +98,12 @@ const placeJoin = (key: RawBuilder<unknown>) => sql`
     from (select 1) as one
     left join lateral (
       select t.name, t.county_code, t.county_name from core.territories t
-      where ${key} like 'uat:%' and t.siruta_code = substr(${key}, 5)
+      where t.privacy_class = 'public' and ${key} like 'uat:%' and t.siruta_code = substr(${key}, 5)
       order by t.id limit 1
     ) as u on true
     left join lateral (
       select t.county_code, t.county_name from core.territories t
-      where ${key} like 'county:%' and t.county_code = substr(${key}, 8)
+      where t.privacy_class = 'public' and ${key} like 'county:%' and t.county_code = substr(${key}, 8)
       order by t.id limit 1
     ) as k on true
   ) as p on true`;
@@ -191,6 +193,7 @@ interface TallyRow {
   display_label: string | null;
   reported_labels: string[] | null;
   reported_label: string;
+  candidate_label?: string | null;
   reported_place_name?: string | null;
   measure: string;
   allocation_phase: string;
@@ -218,8 +221,28 @@ const TALLY_COLUMNS = sql`t.contest_key, t.scope_key, t.competitor_key, k.compet
 const TALLY_FROM = sql`from elections.result_tallies t
   left join elections.serving_competitors k
     on k.publication_id = t.publication_id and k.competitor_key = t.competitor_key`;
-const TALLY_SELECT = sql`select ${TALLY_COLUMNS}, k.reported_labels, t.reported_label,
-    ${historicalPlaceLabel} as reported_place_name ${TALLY_FROM}`;
+const SINGLE_SEAT_OFFICES = new Set([
+  'mayor',
+  'general_mayor',
+  'county_council_president',
+  'president',
+]);
+
+// Correlated only to vote rows in the bounded result read. Keep keys inside SQL.
+const CANDIDATE_COLUMN = sql`, case when t.measure = 'votes'
+  and k.competitor_kind in ('party', 'minority_org', 'list', 'independent') then (
+    select min(b.printed_name) from elections.candidate_tallies x
+    join elections.serving_candidacies b using (publication_id, contest_key, competitor_key, candidacy_key)
+    where x.publication_id = t.publication_id and x.occurrence_key = t.occurrence_key
+      and x.office = t.office and x.contest_key = t.contest_key
+      and x.scope_key = t.scope_key and x.competitor_key = t.competitor_key
+      and x.privacy_class = 'public' and b.privacy_class = 'public'
+    having count(distinct b.candidacy_key) = 1
+  ) end as candidate_label`;
+
+const tallySelect = (includeCandidate = false) => sql`select ${TALLY_COLUMNS},
+    k.reported_labels, t.reported_label, ${historicalPlaceLabel} as reported_place_name
+    ${includeCandidate ? CANDIDATE_COLUMN : sql``} ${TALLY_FROM}`;
 
 const toTallyRecord = (row: TallyRow): Result<ElectionTallyRecord, ApiError> =>
   row.competitor_kind === null || row.display_label === null || row.reported_labels === null
@@ -232,6 +255,7 @@ const toTallyRecord = (row: TallyRow): Result<ElectionTallyRecord, ApiError> =>
           label: row.display_label,
           reportedLabels: row.reported_labels,
         },
+        ...(row.candidate_label == null ? {} : { candidateLabel: row.candidate_label }),
         reportedLabel: row.reported_label,
         measure: row.measure,
         allocationPhase: row.allocation_phase,
@@ -319,7 +343,7 @@ const raceInputs = async (
     as x(occurrence_key, office, contest_key, scope_key)`;
   const votes = (
     await sql<TallyRow>`
-      ${TALLY_SELECT}
+      ${tallySelect()}
       join ${target}
         on t.occurrence_key = x.occurrence_key and t.office = x.office
         and t.contest_key = x.contest_key and t.scope_key = x.scope_key
@@ -369,12 +393,68 @@ const placesOf = async (
   return new Map(rows.map((row) => [row.place_key, toPlaceRecord(row.place_key, row)]));
 };
 
-interface FigureScope {
-  publicationId: string;
-  occurrenceKey: string;
-  office: string;
+interface FigureScope<T = string> {
+  publicationId: T;
+  occurrenceKey: T;
+  office: T;
   contestKey: string | null;
+  includeCandidate?: boolean;
 }
+
+const PARLIAMENTARY_OFFICES = ['chamber', 'senate'];
+
+/** At most one eligible parliamentary contest per requested county or diaspora jurisdiction. */
+const constituenciesFor = (
+  scope: FigureScope<string | RawBuilder<unknown>>,
+  scopeType: string | undefined
+) => {
+  if (
+    scope.contestKey !== null ||
+    (scopeType !== 'county' && scopeType !== 'diaspora') ||
+    (typeof scope.office === 'string' && !PARLIAMENTARY_OFFICES.includes(scope.office))
+  )
+    return null;
+  // Catalogue rows supply the office as a column. A direct result request has already checked it.
+  const officeFilter =
+    typeof scope.office === 'string'
+      ? sql``
+      : sql`and ${scope.office} = any(${PARLIAMENTARY_OFFICES}::text[])`;
+  return sql`
+    select c.jurisdiction_key, min(c.contest_key) as contest_key from elections.serving_contests c
+    where c.publication_id = ${scope.publicationId}::bigint
+      and c.occurrence_key = ${scope.occurrenceKey} and c.office = ${scope.office} ${officeFilter}
+      and split_part(c.jurisdiction_key, ':', 1) = ${scopeType}
+    group by c.jurisdiction_key having count(*) = 1`;
+};
+
+const figureContest = (scope: FigureScope, scopeType: string | undefined, alias: 't' | 'f') => {
+  const contest = sql.ref(alias + '.contest_key');
+  const requested = contestIs(contest, scope.contestKey);
+  const constituencies = constituenciesFor(scope, scopeType);
+  return constituencies === null
+    ? requested
+    : sql`(${requested} or (${sql.ref(alias + '.scope_key')}, ${contest}) in (${constituencies}))`;
+};
+
+/** Shared by the catalogue and the result list. Probe each constituency at its own scope
+ * using the generation tables' (publication, occurrence, office, contest, scope) indexes. */
+const figureScopeKeys = (scope: FigureScope<string | RawBuilder<unknown>>, scopeType: string) => {
+  const keys = (table: RawBuilder<unknown>, contest: RawBuilder<unknown>) => sql`
+    select f.scope_key from ${table} f
+    where f.publication_id = ${scope.publicationId}::bigint
+      and f.occurrence_key = ${scope.occurrenceKey} and f.office = ${scope.office}
+      and f.scope_type = ${scopeType} and ${contest}`;
+  const requested = contestIs(sql.ref('f.contest_key'), scope.contestKey);
+  const scopes = sql`${keys(sql`elections.result_tallies`, requested)}
+    union ${keys(sql`elections.turnout_figures`, requested)}`;
+  const constituencies = constituenciesFor(scope, scopeType);
+  if (constituencies === null) return scopes;
+  const ownScope = sql`f.contest_key = j.contest_key and f.scope_key = j.jurisdiction_key`;
+  return sql`${scopes}
+    union select j.jurisdiction_key as scope_key from (${constituencies}) j
+    where exists (${keys(sql`elections.result_tallies`, ownScope)})
+       or exists (${keys(sql`elections.turnout_figures`, ownScope)})`;
+};
 
 interface ScopedFigures {
   tallies: ElectionTallyRecord[];
@@ -386,17 +466,22 @@ interface ScopedFigures {
 const figuresOf = async (
   trx: Db,
   scope: FigureScope,
-  scopeKeys: readonly string[]
+  scopeKeys: readonly string[],
+  scopeType: string | undefined
 ): Promise<Result<Map<string, ScopedFigures>, ApiError>> => {
   const out = new Map<string, ScopedFigures>();
   if (scopeKeys.length === 0) return ok(out);
   const keys = [...scopeKeys];
+  const includeCandidate =
+    scope.includeCandidate === true &&
+    scope.contestKey !== null &&
+    SINGLE_SEAT_OFFICES.has(scope.office);
   const tallyRows = (
     await sql<TallyRow>`
-      ${TALLY_SELECT}
+      ${tallySelect(includeCandidate)}
       where t.publication_id = ${scope.publicationId}::bigint
         and t.occurrence_key = ${scope.occurrenceKey} and t.office = ${scope.office}
-        and ${contestIs(sql.ref('t.contest_key'), scope.contestKey)}
+        and ${figureContest(scope, scopeType, 't')}
         and t.scope_key = any(${keys}::text[])
     `.execute(trx)
   ).rows;
@@ -405,12 +490,19 @@ const figuresOf = async (
       ${TURNOUT_SELECT}
       where f.publication_id = ${scope.publicationId}::bigint
         and f.occurrence_key = ${scope.occurrenceKey} and f.office = ${scope.office}
-        and ${contestIs(sql.ref('f.contest_key'), scope.contestKey)}
+        and ${figureContest(scope, scopeType, 'f')}
         and f.scope_key = any(${keys}::text[])
     `.execute(trx)
   ).rows;
+  // A published office aggregate owns the whole place, even if it has only turnout or only tallies.
+  const aggregateScopes = new Set<string>();
+  for (const row of tallyRows) if (row.contest_key === null) aggregateScopes.add(row.scope_key);
+  for (const row of turnoutRows) if (row.contest_key === null) aggregateScopes.add(row.scope_key);
+  const selected = (row: TallyRow | TurnoutRow) =>
+    row.contest_key === null || !aggregateScopes.has(row.scope_key);
   for (const key of keys) out.set(key, { tallies: [], turnout: [] });
   for (const row of tallyRows) {
+    if (!selected(row)) continue;
     const tally = toTallyRecord(row);
     if (tally.isErr()) return err(tally.error);
     const bucket = out.get(row.scope_key);
@@ -425,7 +517,8 @@ const figuresOf = async (
     }
     bucket.tallies.push(tally.value);
   }
-  for (const row of turnoutRows) out.get(row.scope_key)?.turnout.push(toTurnoutRecord(row));
+  for (const row of turnoutRows)
+    if (selected(row)) out.get(row.scope_key)?.turnout.push(toTurnoutRecord(row));
   return ok(out);
 };
 
@@ -500,6 +593,12 @@ const occurrencesOf = async (
     `.execute(trx)
   ).rows;
   if (duplicated.length > 0) return err(databaseError('Elections occurrence is active twice.'));
+  const catalogueScope = {
+    publicationId: sql`k.publication_id`,
+    occurrenceKey: sql`k.occurrence_key`,
+    office: sql`k.office`,
+    contestKey: null,
+  };
   const counts = (
     await sql<{
       publication_id: string;
@@ -524,15 +623,8 @@ const occurrencesOf = async (
          or exists (select 1 from elections.turnout_figures f where f.publication_id=k.publication_id and f.occurrence_key=k.occurrence_key
           and f.office=k.office and f.scope_key='national' and f.contest_key is null)) as has_national_totals,
         (
-          select min(c.scope_key) from (
-            (select f.scope_key from elections.result_tallies f where f.publication_id=k.publication_id
-              and f.occurrence_key=k.occurrence_key and f.office=k.office and f.scope_type='county'
-              and f.contest_key is null order by f.scope_key limit 1)
-            union all
-            (select f.scope_key from elections.turnout_figures f where f.publication_id=k.publication_id
-              and f.occurrence_key=k.occurrence_key and f.office=k.office and f.scope_type='county'
-              and f.contest_key is null order by f.scope_key limit 1)
-          ) c
+          select s.scope_key from (${figureScopeKeys(catalogueScope, 'county')}) s
+          order by s.scope_key collate "C" limit 1
         ) as first_county_total
       from (select publication_id,occurrence_key,office,max(n) n from recorded group by publication_id,occurrence_key,office) k
       order by k.publication_id,k.occurrence_key,k.office
@@ -739,6 +831,7 @@ const readUatRows = async (
     countyCode == null
       ? sql``
       : sql`and s.contest_key = any(${(contestsByJurisdiction.get('county:' + countyCode) ?? []).map((c) => c.contest_key)}::text[])`;
+  // Every existing reference vetoes an unmatched key, including a restricted reference.
   const unmatched = await sql<{ scope_key: string }>`
     with figure_scopes as (
       select contest_key, scope_key from elections.result_tallies where ${figureScope}
@@ -862,10 +955,16 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
         occurrenceKey: request.occurrenceKey,
         office: request.office,
         contestKey: request.contestKey,
+        includeCandidate: request.includeCandidate === true,
       };
       const contest = await contestIn(trx, scope);
       if (contest === null) return ok(null);
-      const figures = await figuresOf(trx, scope, [request.scopeKey]);
+      const figures = await figuresOf(
+        trx,
+        scope,
+        [request.scopeKey],
+        parsePlaceKey(request.scopeKey)?.placeType
+      );
       if (figures.isErr()) return err(figures.error);
       const found: ScopedFigures = figures.value.get(request.scopeKey) ?? {
         tallies: [],
@@ -935,22 +1034,12 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
         occurrenceKey: request.occurrenceKey,
         office: request.office,
         contestKey: request.contestKey,
+        includeCandidate: request.includeCandidate === true,
       };
       const contest = await contestIn(trx, scope);
       if (contest === null) return ok(null);
       const own = contest === undefined ? null : contest.jurisdiction_key;
-      const scopes = sql`
-        select t.scope_key from elections.result_tallies t
-        where t.publication_id = ${scope.publicationId}::bigint
-          and t.occurrence_key = ${scope.occurrenceKey} and t.office = ${scope.office}
-          and ${contestIs(sql.ref('t.contest_key'), scope.contestKey)}
-          and t.scope_type = ${request.scopeType}
-        union
-        select f.scope_key from elections.turnout_figures f
-        where f.publication_id = ${scope.publicationId}::bigint
-          and f.occurrence_key = ${scope.occurrenceKey} and f.office = ${scope.office}
-          and ${contestIs(sql.ref('f.contest_key'), scope.contestKey)}
-          and f.scope_type = ${request.scopeType}`;
+      const scopes = figureScopeKeys(scope, request.scopeType);
       const children = sql`
         select s.scope_key from (${scopes}) as s
         ${own === null ? sql`` : sql`where s.scope_key <> ${own}`}`;
@@ -972,8 +1061,9 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
           or s.scope_key in (
             select case when ${request.scopeType}='county' then 'county:'||r.county_code else 'uat:'||r.siruta_code end
             from core.territories r
-            where (${request.scopeType}='county' and r.county_code is not null and ${matches(sql.ref('r.county_name'))})
-               or (${request.scopeType}='uat' and r.siruta_code is not null and ${matches(sql.ref('r.name'))})
+            where r.privacy_class = 'public'
+              and ((${request.scopeType}='county' and r.county_code is not null and ${matches(sql.ref('r.county_name'))})
+               or (${request.scopeType}='uat' and r.siruta_code is not null and ${matches(sql.ref('r.name'))}))
           )
           or s.scope_key in (
             select t.scope_key from elections.result_tallies t
@@ -993,7 +1083,7 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
           ${filtered} order by s.scope_key collate "C" ${page(request)}
         `.execute(trx)
       ).rows.map((row) => row.scope_key);
-      const figures = await figuresOf(trx, scope, keys);
+      const figures = await figuresOf(trx, scope, keys, request.scopeType);
       if (figures.isErr()) return err(figures.error);
       const places = await placesOf(trx, keys);
       const items: ElectionScopeFiguresRecord[] = [];

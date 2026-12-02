@@ -32,6 +32,7 @@ import {
 import {
   getElectionContest,
   getElectionEvent,
+  getElectionIssueDescriptions,
   getElectionResult,
   getElectionUatTable,
   listElectionCompetitors,
@@ -140,7 +141,17 @@ export const electionsTypeDefs =
     basis: String!
   }
 
+  type ElectionIssueDescription {
+    code: String!
+    description: String!
+  }
+
+  type ElectionCandidate {
+    label: String!
+  }
+
   type ElectionTally {
+    candidate: ElectionCandidate
     competitor: ElectionCompetitor!
     "The label as the source printed it for this figure."
     reportedLabel: String!
@@ -336,6 +347,8 @@ export const electionsTypeDefs =
   }
 
   extend type Query {
+    "Romanian explanations for the public figure and coverage issue codes."
+    electionIssueDescriptions: [ElectionIssueDescription!]!
     "Aligned figure columns over the current public UAT roster for one occurrence and office."
     electionUatTable(occurrenceKey: ID!, office: String!, countyCode: String, actorKeys: [String!]): ElectionUatTable!
     "Events with published figures, in eventKey order. pageSize up to 100."
@@ -419,6 +432,7 @@ export const makeElectionsResolvers = (deps: ElectionsDeps) => ({
   ElectionResult: { tallies: filteredTallies },
   ElectionScopeFigures: { tallies: filteredTallies },
   Query: {
+    electionIssueDescriptions: () => unwrap(getElectionIssueDescriptions(deps)),
     electionUatTable: async (_root: unknown, args: ElectionUatTableRequest) =>
       unwrap(await getElectionUatTable(deps, args)),
     electionEvents: async (_root: unknown, args: ElectionPageArgs) =>
@@ -448,6 +462,7 @@ export const makeElectionsResolvers = (deps: ElectionsDeps) => ({
           office: args.office,
           scopeKey: args.scopeKey,
           contestKey: args.contestKey ?? null,
+          includeCandidate: true,
         })
       ),
     electionResultScopes: async (
@@ -467,6 +482,7 @@ export const makeElectionsResolvers = (deps: ElectionsDeps) => ({
           scopeType: args.scopeType,
           ...(args.placeSearch == null ? {} : { placeSearch: args.placeSearch }),
           contestKey: args.contestKey ?? null,
+          includeCandidate: true,
           ...pageOf(args),
         })
       ),

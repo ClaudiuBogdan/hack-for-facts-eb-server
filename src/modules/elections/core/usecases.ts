@@ -6,6 +6,7 @@ import {
   MAX_PAGE_SIZE,
   notFound,
   offsetFor,
+  serviceUnavailable,
   type ApiError,
 } from '@/modules/shared/index.js';
 
@@ -27,6 +28,7 @@ import {
   MAX_KEY_LENGTH,
   validateFilter,
 } from './filters.js';
+import { ELECTION_ISSUE_DESCRIPTIONS } from './issue-descriptions.js';
 import { parseEventKey, parsePlaceKey } from './keys.js';
 import {
   ELECTION_OCCURRENCE_KINDS,
@@ -57,7 +59,13 @@ import type { ElectionsRepository } from './ports.js';
 
 export interface ElectionsDeps {
   readonly repo: ElectionsRepository;
+  readonly enabled?: boolean;
 }
+
+export const getElectionIssueDescriptions = (deps: ElectionsDeps) =>
+  deps.enabled === false
+    ? err(serviceUnavailable('Elections are not enabled on this server.'))
+    : ok(ELECTION_ISSUE_DESCRIPTIONS);
 
 const unexpected = (what: string): ApiError =>
   databaseError(`Unexpected elections ${what} value; response refused.`);

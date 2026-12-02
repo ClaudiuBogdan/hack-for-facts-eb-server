@@ -11,6 +11,7 @@ import { err } from 'neverthrow';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildRedesignApp } from '@/app/build-redesign-app.js';
+import { ELECTION_ISSUE_CODES } from '@/modules/elections/core/types.js';
 import { makeElectionsMcpTools } from '@/modules/elections/shell/mcp/tools.js';
 import { makeElectionsRestPlugin } from '@/modules/elections/shell/rest/routes.js';
 import {
@@ -90,6 +91,19 @@ const get = async (url: string, target: FastifyInstance = app) => {
 const q = encodeURIComponent;
 
 describe('elections REST reads', () => {
+  it('returns one Romanian description per accepted public issue code without paging', async () => {
+    const read = await get('/issue-descriptions');
+    expect(read.status, read.raw).toBe(200);
+    const entries = read.body.data as { code: string; description: string }[];
+    expect(entries.map((entry) => entry.code)).toEqual([...ELECTION_ISSUE_CODES]);
+    expect(entries.every((entry) => entry.description.trim().length > 0)).toBe(true);
+    expect(entries.find((entry) => entry.code === 'PROTOCOL_LIST_TOTAL')?.description).toMatch(
+      /suplimentare.*mobil.*corespondență/u
+    );
+    expect(read.body.meta).toBeUndefined();
+    expect((await get('/issue-descriptions?page=2')).status).toBe(400);
+  });
+
   it('pages events with the same items and meta as MCP', async () => {
     const res = await get('/events');
     expect(res.status, res.raw).toBe(200);
@@ -147,6 +161,15 @@ describe('elections REST reads', () => {
     const unknown = await get('/contests?occurrenceKey=ro:local:2016:2016-06-05');
     expect(unknown.status).toBe(404);
     expect(unknown.body).toMatchObject({ error: 'NotFound', resource: 'occurrence' });
+  });
+
+  it('serves just the qualified ballot label in a mayor result', async () => {
+    const read = await get(
+      `/results/lookup?occurrenceKey=${q(OCCURRENCE)}&office=mayor&scopeKey=uat:1017&contestKey=${q(MAYOR)}`
+    );
+    expect(read.body.data).toMatchObject({
+      tallies: [{ candidate: { label: 'Ion Exemplu' } }, { candidate: null }],
+    });
   });
 
   it('serves a result and its breakdown, the same as MCP', async () => {
@@ -311,7 +334,9 @@ describe('elections REST mounts with the module', () => {
   };
 
   it('refuses every read while disabled (the default) without a query', async () => {
-    const res = await get('/events', await boot(['elections']));
+    const disabled = await boot(['elections']);
+    expect((await get('/issue-descriptions', disabled)).status).toBe(503);
+    const res = await get('/events', disabled);
     expect(res.status).toBe(503);
     expect(res.body).toMatchObject({ ok: false, error: 'ServiceUnavailable' });
   }, 60_000);

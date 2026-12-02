@@ -3,8 +3,8 @@
  * audited generation of aggregate figures (votes and mandates per competitor,
  * turnout, coverage) at UAT, county, diaspora and national scope, read only
  * through `elections.serving_active` and the generation tables it activates.
- * Results are party-level: candidate tallies and names are not served
- * (independents appear as competitors under their ballot label). Race figures
+ * Scoped single-seat vote tallies can include the printed public ballot name
+ * on the REST and GraphQL result surfaces. Race figures
  * (leader, runner-up, margin) and shares are computed here from one scope's
  * figures and never sum across scopes, measures or mandate phases.
  * Issues are served as public codes (a missing place keeps its key; any other
@@ -31,7 +31,7 @@ import type { Kysely } from 'kysely';
 export const makeElectionsModule = (deps: { db: Kysely<ProdDatabase>; enabled?: boolean }) => {
   const enabled = deps.enabled ?? false;
   const repo = makeElectionsRepo(deps.db, enabled);
-  const usecaseDeps: ElectionsDeps = { repo };
+  const usecaseDeps: ElectionsDeps = { repo, enabled };
   return {
     repo,
     graphqlSlice: { source: 'elections', typeDefs: electionsTypeDefs } satisfies GraphqlSlice,

@@ -33,7 +33,9 @@ export const makeElectionsSitemapSources = (db: Kysely<ProdDatabase>) => [
                    and c.jurisdiction_key <> 'uat:179132')
                   or c.contest_key = 'ro:local:2024:2024-06-09:general_mayor:uat:179132')
              and exists (select 1 from core.territories t
-                          where t.siruta_code::text = substr(c.jurisdiction_key, 5))`.execute(db)
+                          where t.privacy_class = 'public' and t.siruta_code::text = substr(c.jurisdiction_key, 5))`.execute(
+          db
+        )
       ).rows
   ),
 ];

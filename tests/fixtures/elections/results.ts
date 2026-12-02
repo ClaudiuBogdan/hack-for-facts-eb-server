@@ -255,6 +255,14 @@ export const makeFakeElectionsRepo = (): FakeElectionsRepo => {
                 jurisdiction: found.jurisdiction,
               },
         ...scope,
+        tallies:
+          found?.contestKey === MAYOR && request.includeCandidate === true
+            ? scope.tallies.map((tally) =>
+                tally.competitor.competitorKey === PARTY_A.competitorKey
+                  ? { ...tally, candidateLabel: 'Ion Exemplu' }
+                  : tally
+              )
+            : scope.tallies,
         coverage: [
           {
             measure: 'votes',

@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { guardSchemaPaging, makePagingRegistry } from '@/app/paging-guard.js';
 import { PAGED_SURFACES } from '@/app/paging-registry.js';
 import { makeGraphQLPlugin } from '@/infra/graphql/index.js';
+import { ELECTION_ISSUE_CODES } from '@/modules/elections/core/types.js';
 import {
   electionsTypeDefs,
   makeElectionsResolvers,
@@ -100,7 +101,7 @@ const COMPETITOR = 'competitorKey kind actorKey label reportedLabels';
 const PLACE = 'placeKey placeType sirutaCode countyCode name countyName';
 const QUALITY =
   'value construction sourceLevel finality geographicCompleteness includesDiaspora status issues';
-const TALLY = `competitor { ${COMPETITOR} } reportedLabel measure allocationPhase countedPopulation share { ${SHARE} } ${QUALITY}`;
+const TALLY = `candidate { label } competitor { ${COMPETITOR} } reportedLabel measure allocationPhase countedPopulation share { ${SHARE} } ${QUALITY}`;
 const RACE_ENTRY = `competitor { ${COMPETITOR} } votes share { ${SHARE} }`;
 const RACE = `competitorCount status geographicCompleteness finality issues leader { ${RACE_ENTRY} } runnerUp { ${RACE_ENTRY} } marginVotes marginPoints tied`;
 const CONTEST = `contestKey occurrenceKey eventKey office jurisdiction { ${PLACE} } status replacedBy race { ${RACE} }`;
@@ -183,7 +184,17 @@ describe('elections GraphQL and MCP parity', () => {
       { o: OCCURRENCE, c: MAYOR }
     );
     expect(result.body.errors, result.raw).toBeUndefined();
-    expect(result.body.data?.['electionResult']).toEqual(
+    const resultItem = result.body.data?.['electionResult'] as {
+      tallies: { candidate: unknown }[];
+    };
+    expect(resultItem.tallies.map((row) => row.candidate)).toEqual([
+      { label: 'Ion Exemplu' },
+      null,
+    ]);
+    expect({
+      ...resultItem,
+      tallies: resultItem.tallies.map((t) => ({ ...t, candidate: null })),
+    }).toEqual(
       (
         await callTool('get_election_result', {
           occurrenceKey: OCCURRENCE,
@@ -286,6 +297,17 @@ describe('elections GraphQL and MCP parity', () => {
 });
 
 describe('elections GraphQL contract', () => {
+  it('serves the complete issue glossary anonymously', async () => {
+    const read = await gql('{ electionIssueDescriptions { code description } }');
+    expect(read.body.errors, read.raw).toBeUndefined();
+    const entries = read.body.data?.['electionIssueDescriptions'] as {
+      code: string;
+      description: string;
+    }[];
+    expect(entries.map((entry) => entry.code)).toEqual([...ELECTION_ISSUE_CODES]);
+    expect(entries.every((entry) => entry.description.trim().length > 0)).toBe(true);
+  });
+
   interface TypeRef {
     readonly kind: string;
     readonly name: string | null;
@@ -304,7 +326,7 @@ describe('elections GraphQL contract', () => {
   const named = (type: TypeRef | null): string | null =>
     type === null ? null : (type.name ?? named(type.ofType));
 
-  it('exposes no candidate, attrs, decision, source pointer or source file field at any depth', async () => {
+  it('allows only the ballot label on a candidate and excludes internal fields at every depth', async () => {
     const forbidden =
       /candida|attrs|decision|pointer|printed|person|source(?!Level)|sha256|manifest|path/iu;
     const seen = new Set<string>();
@@ -317,11 +339,23 @@ describe('elections GraphQL contract', () => {
       const type = await typeOf(name);
       for (const field of type?.fields ?? []) {
         if (name === 'Query' && !field.name.startsWith('election')) continue;
+        if (name === 'ElectionTally' && field.name === 'candidate') {
+          expect(field.type.name).toBe('ElectionCandidate');
+          expect(
+            (await typeOf('ElectionCandidate'))?.fields?.map((f) => [
+              f.name,
+              f.type.kind,
+              named(f.type),
+            ])
+          ).toEqual([['label', 'NON_NULL', 'String']]);
+          continue;
+        }
         if (forbidden.test(field.name)) offending.push(`${name}.${field.name}`);
         const target = named(field.type);
         if (target?.startsWith('Election') === true) queue.push(target);
       }
     }
+    expect((await typeOf('ElectionTally'))?.fields?.map((f) => f.name)).toContain('candidate');
     expect(offending).toEqual([]);
     expect(seen.size).toBeGreaterThan(10);
     const query = (await typeOf('Query'))?.fields
@@ -334,6 +368,7 @@ describe('elections GraphQL contract', () => {
       'electionContests',
       'electionEvent',
       'electionEvents',
+      'electionIssueDescriptions',
       'electionResult',
       'electionResultScopes',
       'electionUatTable',
