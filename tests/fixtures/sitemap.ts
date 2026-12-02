@@ -1,11 +1,15 @@
 /**
- * Fakes for the sitemap key lists: a clock and timers moved by hand, a candidate source, and the
- * guards (the directory rule and the natural-person-form function) over fixed sets.
+ * Fakes for the sitemap key lists: a clock and timers moved by hand, a candidate source, the
+ * guards (the directory rule, the natural-person-form function, the name markers and the page
+ * names) over fixed sets, and the identity read behind the organization label.
  */
-import { ok, type Result } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 
-import type { ApiError } from '@/modules/shared/core/errors.js';
+import { databaseError, type ApiError } from '@/modules/shared/core/errors.js';
+
+import type { IdentityRepo } from '@/modules/shared/core/ports.js';
 import type { SitemapListSource, SitemapTypeName } from '@/modules/shared/core/sitemap.js';
+import type { Organization } from '@/modules/shared/core/types.js';
 import type {
   SitemapGuards,
   SitemapTimers,
@@ -70,17 +74,59 @@ export const fakeSitemapSource = (
 });
 
 /**
- * Every code passes the directory rule; the function gives the `persons` among those asked, and
- * the name markers the `marked` among those asked.
+ * Every code passes the directory rule; the function gives the `persons` among those asked, the
+ * name markers the `marked` and the page names the `unnamed` among those asked.
  */
 export const fakeSitemapGuards = (
   persons: readonly string[] = [],
-  marked: readonly string[] = []
+  marked: readonly string[] = [],
+  unnamed: readonly string[] = []
 ): SitemapGuards => ({
   directoryAllowed: async (_spec, codes) => ok(new Set(codes)),
   personCodes: async (codes) => ok(new Set(codes.filter((c) => persons.includes(c)))),
   nameMarked: async (codes) => ok(new Set(codes.filter((c) => marked.includes(c)))),
+  unnamed: async (codes) => ok(new Set(codes.filter((c) => unnamed.includes(c)))),
 });
+
+/** A directory row named `name`, for the identity read behind the organization label. */
+const organizationNamed = (cui: string, name: string): Organization => ({
+  orgId: '1',
+  cui,
+  registrationNumber: null,
+  kind: 'company',
+  name,
+  normalizedName: null,
+  countyName: null,
+  localityName: null,
+  sirutaCode: null,
+  firstSeenSource: 'test',
+  attrs: {},
+});
+
+/**
+ * The identity read behind the organization label (`findManyByCui`): `names` gives each code's
+ * directory name, and a code not in it has no row. Each call's codes are kept; `failing` fails
+ * every call.
+ */
+export const namingIdentity = (
+  names: Readonly<Record<string, string>>,
+  failing = false
+): Pick<IdentityRepo, 'findManyByCui'> & { calls: string[][] } => {
+  const calls: string[][] = [];
+  return {
+    calls,
+    findManyByCui: async (cuis) => {
+      calls.push([...cuis]);
+      if (failing) return err(databaseError('findManyByCui failed'));
+      const rows = new Map<string, Organization>();
+      for (const cui of cuis) {
+        const name = names[cui];
+        if (name !== undefined) rows.set(cui, organizationNamed(cui, name));
+      }
+      return ok(rows);
+    },
+  };
+};
 
 /**
  * An invented company code: `base` followed by a check digit that is WRONG for it (the company

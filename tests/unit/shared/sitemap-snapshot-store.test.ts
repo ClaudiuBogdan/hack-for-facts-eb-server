@@ -98,6 +98,7 @@ const guards = (
     allowed?: (spec: SitemapTypeSpec) => ReadonlySet<string> | null;
     persons?: (codes: readonly string[]) => Result<ReadonlySet<string>, ApiError>;
     marked?: (codes: readonly string[]) => Result<ReadonlySet<string>, ApiError>;
+    unnamed?: (codes: readonly string[]) => Result<ReadonlySet<string>, ApiError>;
     onCall?: () => void;
   } = {}
 ): SitemapGuards & { personCalls: string[][] } => {
@@ -117,6 +118,10 @@ const guards = (
     nameMarked: async (codes) => {
       opts.onCall?.();
       return opts.marked?.(codes) ?? ok(new Set<string>());
+    },
+    unnamed: async (codes) => {
+      opts.onCall?.();
+      return opts.unnamed?.(codes) ?? ok(new Set<string>());
     },
   };
 };
@@ -348,6 +353,93 @@ describe('sitemap snapshot: the name markers of the buyers', () => {
     let calls = 0;
     const g = guards({
       marked: () => {
+        calls += 1;
+        return ok(new Set<string>());
+      },
+    });
+    const { store } = storeWith([source('entities', ['9921004'])], g, t);
+    store.start();
+    await t.advance(0);
+    expect(store.read('entities')?.kind).toBe('ready');
+    expect(calls).toBe(0);
+  });
+});
+
+describe('sitemap snapshot: the page names of the buyers', () => {
+  it('drops the buyers their page cannot name, counts them, and checks the final list again', async () => {
+    const t = manualTime();
+    const asked: string[][] = [];
+    const g = guards({
+      // A marked name goes first: the page names are asked about what the markers kept.
+      marked: (codes) => ok(new Set(codes.filter((c) => c === '9921001'))),
+      unnamed: (codes) => {
+        asked.push([...codes]);
+        return ok(new Set(codes.filter((c) => c === '9921012')));
+      },
+    });
+    const { store, lines } = storeWith(
+      [source('procurement-institutions', ['9921001', '9921004', '9921012'])],
+      g,
+      t
+    );
+    store.start();
+    await t.advance(0);
+    const read = store.read('procurement-institutions');
+    expect(read?.kind === 'ready' ? read.snapshot.keys : null).toEqual(['9921004']);
+    expect(asked).toEqual([['9921004', '9921012'], ['9921004']]);
+    expect(lines).toContainEqual(
+      expect.objectContaining({ outcome: 'published', droppedNameless: 1, finalNameless: 0 })
+    );
+  });
+
+  it('fails when the after-check finds a page it cannot name on the final list', async () => {
+    const t = manualTime();
+    let call = 0;
+    const g = guards({
+      unnamed: (codes) => {
+        call += 1;
+        // A name turns into a placeholder between the first read and the after-check.
+        return ok(new Set(call === 1 ? [] : codes.filter((c) => c === '9921005')));
+      },
+    });
+    const { store, lines } = storeWith(
+      [source('procurement-institutions', ['9921004', '9921005', '9921012'])],
+      g,
+      t
+    );
+    store.start();
+    await t.advance(0);
+    expect(store.read('procurement-institutions')?.kind).toBe('unavailable');
+    expect(JSON.stringify(lines)).toContain('a code its page cannot name on the final list');
+  });
+
+  it('fails when the page names cannot be read, first or in the after-check', async () => {
+    for (const failing of [1, 2]) {
+      const t = manualTime();
+      let call = 0;
+      const g = guards({
+        unnamed: () => {
+          call += 1;
+          return call === failing
+            ? err(serviceUnavailable('the labels could not be read'))
+            : ok(new Set<string>());
+        },
+      });
+      const { store, lines } = storeWith([source('procurement-institutions', ['9921004'])], g, t);
+      store.start();
+      await t.advance(0);
+      expect(store.read('procurement-institutions')?.kind, String(failing)).toBe('unavailable');
+      expect(JSON.stringify(lines), String(failing)).toContain(
+        failing === 1 ? 'page names: ' : 'page names after-check: '
+      );
+    }
+  });
+
+  it('never reads the page names for a type without the guard', async () => {
+    const t = manualTime();
+    let calls = 0;
+    const g = guards({
+      unnamed: () => {
         calls += 1;
         return ok(new Set<string>());
       },

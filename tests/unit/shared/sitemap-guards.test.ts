@@ -19,7 +19,7 @@ import { serviceUnavailable } from '@/modules/shared/core/errors.js';
 import { sitemapType } from '@/modules/shared/core/sitemap.js';
 import { makeSitemapGuards, SITEMAP_GUARD_BATCH } from '@/modules/shared/shell/sitemap/guards.js';
 
-import { inventedCode } from '../../fixtures/sitemap.js';
+import { inventedCode, namingIdentity } from '../../fixtures/sitemap.js';
 
 import type { NaturalPersonFormRepo } from '@/modules/shared/core/ports.js';
 import type { ProdDatabase } from '@/modules/shared/index.js';
@@ -42,6 +42,9 @@ const spec = (type: string) => {
 const codes = (n: number): string[] =>
   Array.from({ length: n }, (_, i) => inventedCode(9_950_000 + i));
 
+/** The identity read of the page names, for the guards that never ask it. */
+const UNUSED_IDENTITY = namingIdentity({});
+
 /** Two codes the fake function gives, on either side of the first batch boundary. */
 const picked = [codes(2_500)[999] ?? '', codes(2_500)[2_001] ?? ''] as const;
 
@@ -56,7 +59,7 @@ describe('sitemap guards: the natural-person-form function', () => {
       },
     };
     const all = codes(2_500);
-    const found = await makeSitemapGuards(db, forms).personCodes(all, () => true);
+    const found = await makeSitemapGuards(db, forms, UNUSED_IDENTITY).personCodes(all, () => true);
     expect(SITEMAP_GUARD_BATCH).toBe(1_000);
     expect(asked.map((batch) => batch.length)).toEqual([1_000, 1_000, 500]);
     expect(asked.flat()).toEqual(all);
@@ -71,7 +74,10 @@ describe('sitemap guards: the natural-person-form function', () => {
         return err(serviceUnavailable('the registry forms could not be read'));
       },
     };
-    const found = await makeSitemapGuards(db, forms).personCodes(codes(2_500), () => true);
+    const found = await makeSitemapGuards(db, forms, UNUSED_IDENTITY).personCodes(
+      codes(2_500),
+      () => true
+    );
     expect(found.isErr()).toBe(true);
     expect(calls).toBe(1);
   });
@@ -85,13 +91,17 @@ describe('sitemap guards: the natural-person-form function', () => {
       },
     };
     let live = true;
-    const guards = makeSitemapGuards(db, {
-      naturalPersonCodes: async (cuis) => {
-        const answer = await forms.naturalPersonCodes(cuis);
-        live = false;
-        return answer;
+    const guards = makeSitemapGuards(
+      db,
+      {
+        naturalPersonCodes: async (cuis) => {
+          const answer = await forms.naturalPersonCodes(cuis);
+          live = false;
+          return answer;
+        },
       },
-    });
+      UNUSED_IDENTITY
+    );
     const found = await guards.personCodes(codes(2_500), () => live);
     expect(found.isErr()).toBe(true);
     expect(calls).toBe(1);
@@ -105,7 +115,7 @@ describe('sitemap guards: the natural-person-form function', () => {
         return ok(new Set<string>());
       },
     };
-    const found = await makeSitemapGuards(db, forms).personCodes([], () => true);
+    const found = await makeSitemapGuards(db, forms, UNUSED_IDENTITY).personCodes([], () => true);
     expect([...found._unsafeUnwrap()]).toEqual([]);
     expect(calls).toBe(0);
   });
@@ -144,19 +154,27 @@ describe('sitemap guards: the directory rule answer', () => {
   });
 
   it('takes an answer that names each asked code once', async () => {
-    const guards = makeSitemapGuards(answering([row(a, true, true), row(b, true, false)]), NOBODY);
+    const guards = makeSitemapGuards(
+      answering([row(a, true, true), row(b, true, false)]),
+      NOBODY,
+      UNUSED_IDENTITY
+    );
     const allowed = await guards.directoryAllowed(spec('entities'), [a, b], () => true);
     expect([...allowed._unsafeUnwrap()]).toEqual([a]);
   });
 
   it('refuses an answer that names a code twice in place of another', async () => {
-    const guards = makeSitemapGuards(answering([row(a, true, true), row(a, true, false)]), NOBODY);
+    const guards = makeSitemapGuards(
+      answering([row(a, true, true), row(a, true, false)]),
+      NOBODY,
+      UNUSED_IDENTITY
+    );
     const allowed = await guards.directoryAllowed(spec('entities'), [a, b], () => true);
     expect(allowed.isErr()).toBe(true);
   });
 
   it('asks about a code given twice once', async () => {
-    const guards = makeSitemapGuards(answering([row(a, true, true)]), NOBODY);
+    const guards = makeSitemapGuards(answering([row(a, true, true)]), NOBODY, UNUSED_IDENTITY);
     const allowed = await guards.directoryAllowed(spec('entities'), [a, a], () => true);
     expect([...allowed._unsafeUnwrap()]).toEqual([a]);
   });
@@ -206,7 +224,8 @@ describe('sitemap guards: the name markers answer', () => {
         row(c, true, false, []),
         row(d, false, false, ['\u200B', 'TESTARE ALFA SA']),
       ]),
-      NOBODY
+      NOBODY,
+      UNUSED_IDENTITY
     );
     const marked = await guards.nameMarked([a, b, c, d], () => true);
     expect([...marked._unsafeUnwrap()].sort()).toEqual([a, b].sort());
@@ -220,7 +239,8 @@ describe('sitemap guards: the name markers answer', () => {
         row(c, false, true, ['TESTARE ION PFA']),
         row(d, false, false, ['TESTARE ALFA SA', 'Testare Alfa']),
       ]),
-      NOBODY
+      NOBODY,
+      UNUSED_IDENTITY
     );
     const marked = await guards.nameMarked([a, b, c, d], () => true);
     expect([...marked._unsafeUnwrap()]).toEqual([a]);
@@ -238,17 +258,85 @@ describe('sitemap guards: the name markers answer', () => {
       ],
     ];
     for (const [why, database] of cases) {
-      const marked = await makeSitemapGuards(database, NOBODY).nameMarked([a, b], () => true);
+      const marked = await makeSitemapGuards(database, NOBODY, UNUSED_IDENTITY).nameMarked(
+        [a, b],
+        () => true
+      );
       expect(marked.isErr(), why).toBe(true);
     }
   });
 
   it('refuses a failed directory read too', async () => {
-    const allowed = await makeSitemapGuards(failing(), NOBODY).directoryAllowed(
+    const allowed = await makeSitemapGuards(failing(), NOBODY, UNUSED_IDENTITY).directoryAllowed(
       spec('entities'),
       [a],
       () => true
     );
     expect(allowed.isErr()).toBe(true);
+  });
+});
+
+describe('sitemap guards: the page name of the buyers', () => {
+  const [a, b, c, d, e, f, g, h] = [
+    992_120, 992_121, 992_122, 992_123, 992_124, 992_125, 992_128, 992_129,
+  ].map(inventedCode) as [string, string, string, string, string, string, string, string];
+
+  it('gives the codes the organization label does not name, as the buyer page reads it', async () => {
+    const identity = namingIdentity({
+      [a]: 'TESTARE ALFA SA',
+      // A minted placeholder: the code itself is its name, with spaces or without.
+      [b]: b,
+      [e]: ` ${e} `,
+      // The code with an invisible character the trim keeps: the page shows only the code.
+      [g]: `${g}\u2060`,
+      // The code within a name is a name.
+      [h]: `TESTARE ${h} SA`,
+      // Names that show nothing.
+      [d]: ' ',
+      [f]: '-.-',
+      // c has no row.
+    });
+    const unnamed = await makeSitemapGuards(db, NOBODY, identity).unnamed(
+      [a, b, c, d, e, f, g, h],
+      () => true
+    );
+    expect([...unnamed._unsafeUnwrap()].sort()).toEqual([b, c, d, e, f, g].sort());
+  });
+
+  it('asks in batches of the bound of the label read, each code once', async () => {
+    const all = codes(600);
+    // A placeholder at the start of the second batch and at the end of the last.
+    const second = all[250] ?? '';
+    const last = all[599] ?? '';
+    const identity = namingIdentity(
+      Object.fromEntries(
+        all.map((code) => [code, code === second || code === last ? code : 'TESTARE SA'])
+      )
+    );
+    const unnamed = await makeSitemapGuards(db, NOBODY, identity).unnamed(
+      [...all, all[0] ?? ''],
+      () => true
+    );
+    expect([...unnamed._unsafeUnwrap()]).toEqual([second, last]);
+    expect(identity.calls.map((call) => call.length)).toEqual([250, 250, 100]);
+    expect(identity.calls.flat()).toEqual(all);
+  });
+
+  it('fails on a failed read, and stops between batches at the deadline', async () => {
+    const failed = await makeSitemapGuards(db, NOBODY, namingIdentity({}, true)).unnamed(
+      [a],
+      () => true
+    );
+    expect(failed.isErr()).toBe(true);
+    const identity = namingIdentity({});
+    let asked = 0;
+    const late = await makeSitemapGuards(db, NOBODY, identity).unnamed(codes(600), () => {
+      asked += 1;
+      return asked === 1;
+    });
+    expect(late._unsafeUnwrapErr()).toEqual(
+      serviceUnavailable('the sitemap build passed its deadline')
+    );
+    expect(identity.calls).toHaveLength(1);
   });
 });

@@ -114,9 +114,7 @@ describe('organizationLabels', () => {
 
   it('propagates a repo failure as an error, never as unnamed organizations', async () => {
     const findManyByCui = vi.fn(async () => err(databaseError('boom', new Error('boom'))));
-    const res = await makeOrganizationLabels({ identityRepo: { findManyByCui } as never }, [
-      '36727850',
-    ]);
+    const res = await makeOrganizationLabels({ identityRepo: { findManyByCui } }, ['36727850']);
 
     expect(res.isErr()).toBe(true);
   });

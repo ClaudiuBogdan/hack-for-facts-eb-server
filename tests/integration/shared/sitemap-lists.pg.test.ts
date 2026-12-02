@@ -24,7 +24,9 @@ import { makeElectionsSitemapSources } from '@/modules/elections/shell/repo/site
 import { makeInsSitemapSources } from '@/modules/ins-native/shell/repo/sitemap-keys.js';
 import { makeJudicialSitemapSources } from '@/modules/judicial/shell/repo/sitemap-keys.js';
 import { makePublicEnterpriseSitemapSources } from '@/modules/public-enterprises/shell/repo/sitemap-keys.js';
+import { maskedIdentityRepo } from '@/modules/shared/core/name-masked-repos.js';
 import { sitemapType, type SitemapTypeSpec } from '@/modules/shared/core/sitemap.js';
+import { makeIdentityRepo } from '@/modules/shared/shell/repo/identity-repo.js';
 import { makeNaturalPersonFormRepo } from '@/modules/shared/shell/repo/natural-person-form-repo.js';
 import { makeSitemapGuards } from '@/modules/shared/shell/sitemap/guards.js';
 import { makeSitemapStore } from '@/modules/shared/shell/sitemap/snapshot-store.js';
@@ -60,6 +62,11 @@ const MARKED = {
   blankName: inventedCode(992_109), // a blank name, no profile
   buildingProfile: inventedCode(992_114), // 'TESTARE DAN PFA', a profile in an edition being built only
 } as const;
+/** Buyers for the page names. */
+const NAMELESS = {
+  placeholder: inventedCode(992_126), // its directory name is the code itself
+  named: inventedCode(992_127), // 'TESTARE GAMA SA'
+} as const;
 const COURT = 'TRIBFICTIV';
 
 const sha = (c: string): string => c.repeat(64);
@@ -83,6 +90,10 @@ const MANIFEST = JSON.stringify({
 
 let pool: Pool;
 let db: Kysely<ProdDatabase>;
+
+/** The identity read the kernel's resolvers use: the directory, with every name as served. */
+const identityOf = (database: Kysely<ProdDatabase>) =>
+  maskedIdentityRepo(makeIdentityRepo(database), makeNaturalPersonFormRepo(database));
 
 const seed = async (): Promise<void> => {
   const existing = await pool.query<{ n: string }>(
@@ -130,6 +141,8 @@ const seed = async (): Promise<void> => {
     await organization(MARKED.sealedProfile, 'company', 'public', 'TESTARE ANA PFA');
     await organization(MARKED.blankName, 'company', 'public', ' ');
     await organization(MARKED.buildingProfile, 'company', 'public', 'TESTARE DAN PFA');
+    await organization(NAMELESS.placeholder, 'company', 'public', NAMELESS.placeholder);
+    await organization(NAMELESS.named, 'company', 'public', 'TESTARE GAMA SA');
     await q(`insert into core.public_entities (cui, name) values ($1, 'FIXTURE BODY')`, [
       MARKED.publicBody,
     ]);
@@ -254,7 +267,7 @@ d('sitemap lists on the real schema', () => {
   });
 
   it('lets a public-body type stand in the list for a missing row, and a row always decides', async () => {
-    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db));
+    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db), identityOf(db));
     const entities = await guards.directoryAllowed(spec('entities'), ALL, always);
     expect([...entities._unsafeUnwrap()].sort()).toEqual(
       [CODE.publicBody, CODE.bodyWithoutRow, CODE.soleTraderBody, CODE.publishedPerson].sort()
@@ -266,7 +279,7 @@ d('sitemap lists on the real schema', () => {
   });
 
   it('asks the name mask function: a form in the published or in a sealed edition, across batches', async () => {
-    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db));
+    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db), identityOf(db));
     // 2,500 codes, the two persons on either side of the first batch boundary.
     const filler = Array.from({ length: 2_498 }, (_, i) => inventedCode(9_940_000 + i));
     const codes = [
@@ -282,7 +295,7 @@ d('sitemap lists on the real schema', () => {
   });
 
   it('gives the buyers outside the list with no profile whose name carries a legal-form marker', async () => {
-    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db));
+    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db), identityOf(db));
     // A profile in a sealed edition exempts a code as one in the published edition does.
     const marked = await guards.nameMarked(Object.values(MARKED), always);
     expect([...marked._unsafeUnwrap()].sort()).toEqual(
@@ -290,11 +303,29 @@ d('sitemap lists on the real schema', () => {
     );
   });
 
+  it('gives the buyers the organization label does not name: a placeholder, a blank name, no row', async () => {
+    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db), identityOf(db));
+    const unnamed = await guards.unnamed(
+      [
+        NAMELESS.placeholder,
+        NAMELESS.named,
+        MARKED.blankName,
+        CODE.bodyWithoutRow,
+        CODE.publicBody,
+      ],
+      always
+    );
+    // A body in the public-entities list with no row is named by nothing the label reads: left out.
+    expect([...unnamed._unsafeUnwrap()].sort()).toEqual(
+      [NAMELESS.placeholder, MARKED.blankName, CODE.bodyWithoutRow].sort()
+    );
+  });
+
   it('builds and publishes only the public bodies that pass every guard, in order', async () => {
     const time = manualTime();
     const store = makeSitemapStore({
       sources: [fakeSitemapSource('entities', [...ALL, '99210050012', '09921004'])],
-      guards: makeSitemapGuards(db, makeNaturalPersonFormRepo(db)),
+      guards: makeSitemapGuards(db, makeNaturalPersonFormRepo(db), identityOf(db)),
       logger: { info: () => undefined, warn: () => undefined },
       now: time.now,
       timers: time.timers,
@@ -353,7 +384,7 @@ d('sitemap lists on the real schema', () => {
       MARKED.blankName,
       MARKED.buildingProfile,
     ].sort();
-    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db));
+    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db), identityOf(db));
     // The published edition closed to the public: the publication reads as unavailable.
     await withdraw(
       `update companies_v2.onrc_editions e

@@ -56,6 +56,12 @@ export interface SitemapTypeSpec {
    * the natural-person-form function cannot see such a code (personal-data, 1 Dec, the buyers).
    */
   readonly nameMarkerGuard: boolean;
+  /**
+   * A code is kept only when the organization label names it (`organizationLabels`, the read the
+   * buyer page names itself by): a placeholder, blank or missing name leaves it out (owner, 2 Dec,
+   * the buyers).
+   */
+  readonly pageNameGuard: boolean;
 }
 
 const NUMERIC_CODE = /^[1-9][0-9]{0,9}$/u;
@@ -70,6 +76,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     organizationCodes: true,
     publicEntityStandsIn: true,
     nameMarkerGuard: false,
+    pageNameGuard: false,
   },
   {
     type: 'procurement-institutions',
@@ -78,6 +85,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     organizationCodes: true,
     publicEntityStandsIn: true,
     nameMarkerGuard: true,
+    pageNameGuard: true,
   },
   {
     type: 'public-enterprises',
@@ -86,6 +94,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     organizationCodes: true,
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
+    pageNameGuard: false,
   },
   {
     type: 'public-enterprise-authorities',
@@ -94,6 +103,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     organizationCodes: true,
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
+    pageNameGuard: false,
   },
   {
     type: 'courts',
@@ -102,6 +112,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     organizationCodes: false,
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
+    pageNameGuard: false,
   },
   {
     type: 'ins-datasets',
@@ -110,6 +121,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     organizationCodes: false,
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
+    pageNameGuard: false,
   },
   {
     type: 'ins-territories',
@@ -118,6 +130,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     organizationCodes: false,
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
+    pageNameGuard: false,
   },
   {
     type: 'elections',
@@ -126,6 +139,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     organizationCodes: false,
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
+    pageNameGuard: false,
   },
   {
     type: 'election-places',
@@ -134,6 +148,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     organizationCodes: false,
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
+    pageNameGuard: false,
   },
 ];
 
@@ -239,6 +254,13 @@ export const hasNaturalPersonFormMarker = (name: string): boolean => {
 
 /** The name holds no letter and no digit once read as above: nothing to test. */
 export const isBlankName = (name: string): boolean => wordsOf(name).length === 0;
+
+/**
+ * A name whose letters and digits, read as the markers read them, are `code` alone: a page so
+ * named shows only its code (a placeholder with an invisible character, say).
+ */
+export const isOnlyTheCode = (name: string, code: string): boolean =>
+  wordsOf(name).join('') === code;
 
 const BY_NAME = new Map(SITEMAP_TYPES.map((spec) => [spec.type, spec]));
 

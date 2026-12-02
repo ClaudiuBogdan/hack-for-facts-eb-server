@@ -1005,9 +1005,16 @@ sitemap files.
     FIZICA AUTORIZATA, INTREPRINDERE INDIVIDUALA or FAMILIALA however divided; any case,
     diacritics, compatibility forms, small capitals, invisible characters), or when it has no name
     to test;
+  - the buyers also pass the page names (owner, 2 Dec): a code is kept only when the organization
+    label names it. The guard calls the kernel's own label use case (`makeOrganizationLabels`,
+    behind `organizationLabels`) over the identity read the resolvers use, in batches of its bound
+    (250), so it reads the name the buyer page shows. A placeholder (the code itself, also with
+    invisible characters), a blank name or no directory row drops the code. A change to that read reaches the list with no change
+    to the guard;
   - the final, ordered list is checked again before it is published: the pattern, the 11-digit
-    run, the order, one part, and the function, the name markers and the directory rule asked again
-    over exactly that list (a code turned non-public or a person form during the build fails it).
+    run, the order, one part, and the function, the name markers, the page names and the directory
+    rule asked again over exactly that list (a code turned non-public or a person form during the
+    build fails it).
 - **Build controls:** one build at a time per pod, across all types; a request joins a waiting
   build. A pod's first builds start at its first sitemap request, after a random stagger of up to
   90 seconds. A list lives 24 hours and is refreshed at 20 hours plus up to an hour of jitter, the
@@ -1018,6 +1025,7 @@ sitemap files.
   request, also for a list past its refresh age whose refresh failed. Once closed, nothing starts
   or publishes.
 - **G3:** every build attempt logs one line, counts only (info when published, warn when failed):
-  candidates, the drops by cause (`droppedNameMarker` for the name markers), rows, and the
-  after-check counts (keys with an 11-digit run, codes the directory rule refuses, codes the
-  function gives, codes the name markers give; all must be 0). No key or name is ever logged.
+  candidates, the drops by cause (`droppedNameMarker` for the name markers, `droppedNameless` for
+  the page names), rows, and the after-check counts (keys with an 11-digit run, codes the directory
+  rule refuses, codes the function gives, codes the name markers give, codes the label does not
+  name; all must be 0). No key or name is ever logged.

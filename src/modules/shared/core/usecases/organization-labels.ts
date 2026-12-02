@@ -68,7 +68,7 @@ const UNAVAILABLE: OrganizationLabel = {
 export const isPlaceholderName = (name: string, cui: Cui): boolean => name.trim() === cui;
 
 export interface OrganizationLabelsDeps {
-  readonly identityRepo: IdentityRepo;
+  readonly identityRepo: Pick<IdentityRepo, 'findManyByCui'>;
 }
 
 export const makeOrganizationLabels = async (

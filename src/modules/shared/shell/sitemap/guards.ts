@@ -14,9 +14,15 @@
  *    (`hasNaturalPersonFormMarker`), or when it has no name to test (fail-closed). A profile
  *    counts only while an edition is published, as the forms read requires. The names are read to
  *    test them only, never kept or logged.
+ *  - the page names (owner, 2 Dec, the buyers): a code is kept only when the organization label
+ *    names it. The label is the kernel's own use case (`makeOrganizationLabels`, behind
+ *    `organizationLabels`) over the identity read the GraphQL resolvers use, so the list reads the
+ *    name the buyer page shows: a placeholder (the code itself, also with invisible characters), a
+ *    blank name or no row leaves the code out. A change to that read reaches the list with no change here.
  *
- * Both read in batches of at most 1,000 codes, one statement each, and stop between batches once
- * the build's deadline has passed. Nothing of a code is logged here.
+ * The directory rule and the name markers read in batches of at most 1,000 codes, one statement
+ * each, and the page names in batches of the label read's own bound (250); every guard stops
+ * between batches once the build's deadline has passed. Nothing of a code is logged here.
  */
 
 import { sql, type Kysely } from 'kysely';
@@ -26,11 +32,16 @@ import { serviceUnavailable, type ApiError } from '../../core/errors.js';
 import {
   hasNaturalPersonFormMarker,
   isBlankName,
+  isOnlyTheCode,
   type SitemapTypeSpec,
 } from '../../core/sitemap.js';
+import {
+  makeOrganizationLabels,
+  MAX_ORGANIZATION_LABELS,
+} from '../../core/usecases/organization-labels.js';
 
 import type { SitemapGuards } from './snapshot-store.js';
-import type { NaturalPersonFormRepo } from '../../core/ports.js';
+import type { IdentityRepo, NaturalPersonFormRepo } from '../../core/ports.js';
 import type { ProdDatabase } from '../db/types.js';
 
 /** The most codes one statement of a guard asks about. */
@@ -55,18 +66,19 @@ interface DirectoryRow {
 }
 
 /** The codes in batches, each code once (a batch's answer must name each of its codes once). */
-const batches = (codes: readonly string[]): string[][] => {
+const batches = (codes: readonly string[], size = SITEMAP_GUARD_BATCH): string[][] => {
   const unique = [...new Set(codes)];
   const out: string[][] = [];
-  for (let i = 0; i < unique.length; i += SITEMAP_GUARD_BATCH) {
-    out.push(unique.slice(i, i + SITEMAP_GUARD_BATCH));
+  for (let i = 0; i < unique.length; i += size) {
+    out.push(unique.slice(i, i + size));
   }
   return out;
 };
 
 export const makeSitemapGuards = (
   db: Kysely<ProdDatabase>,
-  naturalPersonForms: NaturalPersonFormRepo
+  naturalPersonForms: NaturalPersonFormRepo,
+  identity: Pick<IdentityRepo, 'findManyByCui'>
 ): SitemapGuards => ({
   async directoryAllowed(
     spec: SitemapTypeSpec,
@@ -171,6 +183,26 @@ export const makeSitemapGuards = (
       }
     }
     return ok(marked);
+  },
+
+  async unnamed(
+    codes: readonly string[],
+    live: () => boolean
+  ): Promise<Result<ReadonlySet<string>, ApiError>> {
+    const unnamed = new Set<string>();
+    for (const batch of batches(codes, MAX_ORGANIZATION_LABELS)) {
+      if (!live()) return err(serviceUnavailable(DEADLINE_MESSAGE));
+      const labels = await makeOrganizationLabels({ identityRepo: identity }, batch);
+      if (labels.isErr()) return err(labels.error);
+      // The answer is in the order asked, one label per code.
+      batch.forEach((code, index) => {
+        const label = labels.value[index];
+        const name = label?.status === 'named' ? label.canonicalName : null;
+        // No name, a blank one, or one that shows only the code names no page.
+        if (name === null || isBlankName(name) || isOnlyTheCode(name, code)) unnamed.add(code);
+      });
+    }
+    return ok(unnamed);
   },
 
   async personCodes(

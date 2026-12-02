@@ -1082,11 +1082,12 @@ export const registerRedesignSurface = async (
 
   // ── Sitemap key lists (owner-approved design and storage, 1 Dec 2026; step 1) ──
   // One per-pod snapshot of every enabled type, built from the modules' candidates through the
-  // kernel's guards (the directory rule and the name mask's own natural-person-form function).
+  // kernel's guards (the directory rule, the name mask's own natural-person-form function, and for
+  // the buyers the name markers and the organization label over the same identity read).
   // Builds start at the pod's first sitemap request, after a random stagger, one at a time.
   const sitemapStore = makeSitemapStore({
     sources: sitemapSources,
-    guards: makeSitemapGuards(kernel.db, kernel.naturalPersonForms),
+    guards: makeSitemapGuards(kernel.db, kernel.naturalPersonForms, kernel.identityRepo),
     logger: app.log,
   });
   app.addHook('onClose', (_instance, done) => {
