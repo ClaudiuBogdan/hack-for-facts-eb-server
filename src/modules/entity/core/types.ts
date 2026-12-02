@@ -160,18 +160,6 @@ export interface EntityConnection {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Entity financial totals.
- */
-export interface EntityTotals {
-  /** Total income for the period */
-  totalIncome: number;
-  /** Total expenses for the period */
-  totalExpenses: number;
-  /** Budget balance (income - expenses) */
-  budgetBalance: number;
-}
-
-/**
  * Re-export analytics types for convenience.
  */
 export type { ReportPeriodInput, NormalizationMode, AnalyticsSeries, DataSeries };

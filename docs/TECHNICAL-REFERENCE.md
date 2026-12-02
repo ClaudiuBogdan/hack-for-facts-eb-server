@@ -68,7 +68,7 @@ Each `ExecutionLineItem` record is a fact in the main partitioned table, with th
 ### 4.1 Schema Design Principles
 
 - **Partitioning:** `ExecutionLineItems` is partitioned by **Year** (Range) and sub-partitioned by **Report Type** (List) for query performance.
-- **Materialized Views:** Pre-aggregated views (`mv_summary_monthly`, `mv_summary_quarterly`, `mv_summary_annual`) are used to speed up high-level dashboard queries.
+- **Materialized Views:** Pre-aggregated commitment views (`mv_angajamente_summary_*`) and report availability (`mv_report_availability`). The execution summaries (`mv_summary_*`, which left transfers out) were removed on 2 Dec 2026; the legacy newsletter sums the line items, every line counted.
 - **Text Search:** `pg_trgm` (trigram) indexes are used for fuzzy search on names (Entities, UATs) and descriptions.
 - **Money:** Uses `NUMERIC(18,2)` to ensure precision (no floats).
 
@@ -81,11 +81,11 @@ Each `ExecutionLineItem` record is a fact in the main partitioned table, with th
 | `UATs`               | Geographic units (counties, cities, communes) | None         |
 | `Reports`            | Metadata for imported files                   | None         |
 | `Tags`               | Dynamic labeling system                       | None         |
-| `mv_summary_*`       | Materialized views for fast aggregation       | N/A          |
+| `mv_angajamente_*`   | Commitment views for fast aggregation         | N/A          |
 
 ### 4.3 Rollup Strategy
 
-Materialized views (`mv_*`) are the primary source for dashboard totals to avoid scanning the massive `ExecutionLineItems` table for every request.
+Materialized views (`mv_*`) pre-aggregate the commitment summaries and report availability. Execution totals have no summary view since 2 Dec 2026 (the former `mv_summary_*` left transfers out): a legacy reader such as the newsletter sums `ExecutionLineItems` for one entity, period and report type, every line counted.
 
 - **Refresh:** Materialized views are refreshed after significant data ingestion events.
 - **Indices:** Views have unique indexes to support fast lookups by Entity/Year.

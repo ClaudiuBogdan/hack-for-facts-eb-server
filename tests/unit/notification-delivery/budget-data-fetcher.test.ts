@@ -9,7 +9,6 @@ import {
   toDeliveryError,
 } from '@/modules/notification-delivery/shell/data/budget-data-fetcher.js';
 
-import type { AnalyticsFilter } from '@/common/types/analytics.js';
 import type { ClassificationPeriodData } from '@/modules/aggregated-line-items/index.js';
 import type { NormalizationFactors } from '@/modules/normalization/index.js';
 import type { DataFetcher } from '@/modules/notification-delivery/core/ports.js';
@@ -18,9 +17,9 @@ const testLogger = pinoLogger({ level: 'silent' });
 const REPORT_TYPE = 'Executie bugetara agregata la nivel de ordonator principal';
 
 interface TotalsFixture {
-  totalIncome: number;
-  totalExpenses: number;
-  budgetBalance: number;
+  totalIncome: Decimal;
+  totalExpenses: Decimal;
+  budgetBalance: Decimal;
 }
 
 const makeTotals = (
@@ -28,9 +27,9 @@ const makeTotals = (
   totalExpenses: string,
   budgetBalance: string
 ): TotalsFixture => ({
-  totalIncome: Number(totalIncome),
-  totalExpenses: Number(totalExpenses),
-  budgetBalance: Number(budgetBalance),
+  totalIncome: new Decimal(totalIncome),
+  totalExpenses: new Decimal(totalExpenses),
+  budgetBalance: new Decimal(budgetBalance),
 });
 
 const makeClassificationRow = (
@@ -64,10 +63,6 @@ const makeAnalyticsAlertConfig = (
   conditions: [],
 });
 
-const getPeriodDate = (period: AnalyticsFilter['report_period']): string => {
-  return period.selection.dates?.[0] ?? '';
-};
-
 const makeFetcher = (input: {
   totalsByPeriod: Record<string, TotalsFixture>;
   ytdTotals?: {
@@ -79,14 +74,13 @@ const makeFetcher = (input: {
   normalizationFactors?: NormalizationFactors;
 }): {
   fetcher: DataFetcher;
-  getTotals: ReturnType<typeof vi.fn>;
+  getPeriodTotals: ReturnType<typeof vi.fn>;
   getMonthlyYtdTotals: ReturnType<typeof vi.fn>;
   getClassificationPeriodData: ReturnType<typeof vi.fn>;
 } => {
-  const getTotals = vi.fn(async (_entityCui: string, period: AnalyticsFilter['report_period']) => {
-    const periodKey = getPeriodDate(period);
-    return ok(input.totalsByPeriod[periodKey] ?? makeTotals('0', '0', '0'));
-  });
+  const getPeriodTotals = vi.fn(async ({ periodKey }: { periodKey: string }) =>
+    ok(input.totalsByPeriod[periodKey] ?? makeTotals('0', '0', '0'))
+  );
   const getMonthlyYtdTotals = vi.fn(async () =>
     ok(
       input.ytdTotals ?? {
@@ -123,9 +117,9 @@ const makeFetcher = (input: {
     entityProfileRepo: {
       getByEntityCui: async () => ok(null),
     } as never,
-    entityAnalyticsSummaryRepo: {
-      getTotals,
-    } as never,
+    periodTotalsReader: {
+      getPeriodTotals,
+    },
     monthlyYtdTotalsReader: {
       getMonthlyYtdTotals,
     },
@@ -153,7 +147,7 @@ const makeFetcher = (input: {
 
   return {
     fetcher,
-    getTotals,
+    getPeriodTotals,
     getMonthlyYtdTotals,
     getClassificationPeriodData,
   };
@@ -294,7 +288,7 @@ describe('makeBudgetDataFetcher', () => {
   });
 
   it('returns separate monthly delta and YTD totals for monthly newsletters', async () => {
-    const { fetcher, getMonthlyYtdTotals } = makeFetcher({
+    const { fetcher, getMonthlyYtdTotals, getPeriodTotals } = makeFetcher({
       totalsByPeriod: {
         '2026-03': makeTotals('100', '40', '60'),
         '2026-02': makeTotals('80', '30', '50'),
@@ -321,9 +315,14 @@ describe('makeBudgetDataFetcher', () => {
       periodKey: '2026-03',
       reportType: REPORT_TYPE,
     });
+    // The month and the month before, each read as one period of the entity's report type.
+    expect(getPeriodTotals.mock.calls.map((call): unknown => call[0])).toEqual([
+      { entityCui: '123', periodKey: '2026-03', periodType: 'monthly', reportType: REPORT_TYPE },
+      { entityCui: '123', periodKey: '2026-02', periodType: 'monthly', reportType: REPORT_TYPE },
+    ]);
   });
 
-  it('calculates top expense percentages from filtered monthly category totals', async () => {
+  it('calculates top expense percentages from every monthly category, transfers included', async () => {
     const { fetcher, getClassificationPeriodData } = makeFetcher({
       totalsByPeriod: {
         '2026-03': makeTotals('508688538.67', '286933346.55', '221755192.12'),
@@ -362,14 +361,13 @@ describe('makeBudgetDataFetcher', () => {
       account_category: 'ch',
       report_type: REPORT_TYPE,
       entity_cuis: ['123'],
-      exclude: {
-        economic_prefixes: ['51.01', '51.02'],
-      },
       report_period: {
         type: 'MONTH',
         selection: { dates: ['2026-03'] },
       },
     });
+    // No exclusion: transfers count among the categories (owner decision, 2 Dec 2026).
+    expect(getClassificationPeriodData.mock.calls[0]?.[0]).not.toHaveProperty('exclude');
   });
 
   it('treats improving negative balances as positive movement', async () => {

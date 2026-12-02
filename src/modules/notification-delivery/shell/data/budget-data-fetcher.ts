@@ -26,11 +26,7 @@ import type {
 import type { AnalyticsFilter, Currency, PeriodDate } from '@/common/types/analytics.js';
 import type { BudgetDbClient } from '@/infra/database/client.js';
 import type { DatasetRepo } from '@/modules/datasets/index.js';
-import type {
-  EntityAnalyticsSummaryRepository,
-  EntityProfileRepository,
-  EntityRepository,
-} from '@/modules/entity/index.js';
+import type { EntityProfileRepository, EntityRepository } from '@/modules/entity/index.js';
 import type { PopulationRepository, NormalizationPort } from '@/modules/normalization/index.js';
 import type {
   AnalyticsSeriesAlertConfig,
@@ -43,11 +39,6 @@ import type { Logger } from 'pino';
 const DEFAULT_TOP_CATEGORIES_LIMIT = 5;
 const MAX_AGGREGATED_ITEMS_LIMIT = 100_000;
 const DEFAULT_CURRENCY = 'RON';
-const EXPENSE_TRANSFER_ECONOMIC_PREFIXES = ['51.01', '51.02'];
-
-const toDecimal = (value: Decimal | number | string): Decimal => {
-  return value instanceof Decimal ? value : new Decimal(value);
-};
 
 export const toDeliveryError = (message: string, error: unknown): DeliveryError => {
   if (isDeliveryError(error)) {
@@ -266,7 +257,7 @@ const resolveCurrency = (value: unknown, normalization: unknown): Currency | nul
 export interface BudgetDataFetcherConfig {
   entityRepo: EntityRepository;
   entityProfileRepo: EntityProfileRepository;
-  entityAnalyticsSummaryRepo: EntityAnalyticsSummaryRepository;
+  periodTotalsReader: PeriodTotalsReader;
   monthlyYtdTotalsReader: MonthlyYtdTotalsReader;
   aggregatedLineItemsRepo: AggregatedLineItemsRepository;
   normalization: NormalizationPort;
@@ -291,6 +282,111 @@ export interface BudgetMonthlyYtdTotalsReaderConfig {
   budgetDb: BudgetDbClient;
   logger: Logger;
 }
+
+export interface PeriodTotalsReaderInput {
+  entityCui: string;
+  /** `YYYY-MM`, `YYYY-Qn` or `YYYY`, by `periodType`. */
+  periodKey: string;
+  periodType: 'monthly' | 'quarterly' | 'yearly';
+  reportType: string;
+}
+
+/** An entity's income, expenses and balance for one period, every line counted. */
+export interface PeriodTotalsReader {
+  getPeriodTotals(
+    input: PeriodTotalsReaderInput
+  ): Promise<Result<NewsletterFinancialSummary, DeliveryError>>;
+}
+
+export type BudgetPeriodTotalsReaderConfig = BudgetMonthlyYtdTotalsReaderConfig;
+
+interface ParsedPeriod {
+  readonly year: number;
+  /** The month or quarter of the period; null for a year. */
+  readonly part: number | null;
+}
+
+const parsePeriodKey = (
+  periodKey: string,
+  periodType: 'monthly' | 'quarterly' | 'yearly'
+): ParsedPeriod | null => {
+  const pattern =
+    periodType === 'monthly'
+      ? /^(?<year>\d{4})-(?<part>0[1-9]|1[0-2])$/u
+      : periodType === 'quarterly'
+        ? /^(?<year>\d{4})-Q(?<part>[1-4])$/u
+        : /^(?<year>\d{4})$/u;
+  const groups = pattern.exec(periodKey)?.groups;
+  if (groups === undefined) return null;
+  const year = Number.parseInt(groups['year'] ?? '', 10);
+  const part = groups['part'] === undefined ? null : Number.parseInt(groups['part'], 10);
+  return { year, part };
+};
+
+/**
+ * The newsletter's period totals as plain line-item sums over the budget database, every line
+ * counted: transfers included (owner decision, 2 Dec 2026, BUD-1WE7). The period rules are the
+ * former summaries' (a year: the yearly rows' YTD amounts; a quarter: the quarterly rows'
+ * quarterly amounts; a month: the month's monthly amounts), with no exclusion. All main
+ * creditors are summed; the balance is income less expenses.
+ */
+export const makeBudgetPeriodTotalsReader = ({
+  budgetDb,
+  logger,
+}: BudgetPeriodTotalsReaderConfig): PeriodTotalsReader => {
+  const log = logger.child({ component: 'BudgetPeriodTotalsReader' });
+
+  return {
+    async getPeriodTotals({
+      entityCui,
+      periodKey,
+      periodType,
+      reportType,
+    }: PeriodTotalsReaderInput): Promise<Result<NewsletterFinancialSummary, DeliveryError>> {
+      const parsed = parsePeriodKey(periodKey, periodType);
+      if (parsed === null) {
+        return err(createValidationError(`Invalid ${periodType} period key '${periodKey}'`));
+      }
+      const amount =
+        periodType === 'monthly'
+          ? sql`eli.monthly_amount`
+          : periodType === 'quarterly'
+            ? sql`COALESCE(eli.quarterly_amount, 0)`
+            : sql`eli.ytd_amount`;
+      const period =
+        periodType === 'monthly'
+          ? sql`AND eli.month = ${parsed.part}`
+          : periodType === 'quarterly'
+            ? sql`AND eli.is_quarterly = true AND eli.quarter = ${parsed.part}`
+            : sql`AND eli.is_yearly = true`;
+
+      try {
+        const result = await sql<MonthlyYtdTotalsRow>`
+          SELECT
+            COALESCE(SUM(CASE WHEN eli.account_category = 'vn' THEN ${amount} ELSE 0 END), 0)::text AS total_income,
+            COALESCE(SUM(CASE WHEN eli.account_category = 'ch' THEN ${amount} ELSE 0 END), 0)::text AS total_expense,
+            COALESCE(SUM(CASE WHEN eli.account_category = 'vn' THEN ${amount} ELSE -${amount} END), 0)::text AS budget_balance
+          FROM executionlineitems eli
+          WHERE eli.entity_cui = ${entityCui}
+            AND eli.report_type = ${reportType}
+            AND eli.year = ${parsed.year}
+            ${period}
+        `.execute(budgetDb);
+
+        const row = result.rows[0];
+
+        return ok({
+          totalIncome: new Decimal(row?.total_income ?? '0'),
+          totalExpenses: new Decimal(row?.total_expense ?? '0'),
+          budgetBalance: new Decimal(row?.budget_balance ?? '0'),
+        });
+      } catch (error) {
+        log.warn({ entityCui, periodKey, error }, 'Failed to load period totals');
+        return err(createDatabaseError('Failed to load period totals'));
+      }
+    },
+  };
+};
 
 const parseMonthlyPeriodKey = (periodKey: string): { year: number; month: number } | null => {
   const match = /^(?<year>\d{4})-(?<month>0[1-9]|1[0-2])$/u.exec(periodKey);
@@ -342,20 +438,6 @@ export const makeBudgetMonthlyYtdTotalsReader = ({
             AND eli.report_type = ${reportType}
             AND eli.year = ${parsedPeriod.year}
             AND eli.month = ${parsedPeriod.month}
-            AND NOT (
-              eli.account_category = 'ch' AND (
-                eli.economic_code LIKE '51.01%' OR
-                eli.economic_code LIKE '51.02%'
-              )
-            )
-            AND NOT (
-              eli.account_category = 'vn' AND (
-                eli.functional_code LIKE '36.02.05%' OR
-                eli.functional_code LIKE '37.02.03%' OR
-                eli.functional_code LIKE '37.02.04%' OR
-                eli.functional_code LIKE '47.02.04%'
-              )
-            )
         `.execute(budgetDb);
 
         const row = result.rows[0];
@@ -377,7 +459,7 @@ export const makeBudgetDataFetcher = (config: BudgetDataFetcherConfig): DataFetc
   const {
     entityRepo,
     entityProfileRepo,
-    entityAnalyticsSummaryRepo,
+    periodTotalsReader,
     monthlyYtdTotalsReader,
     aggregatedLineItemsRepo,
     normalization,
@@ -406,9 +488,6 @@ export const makeBudgetDataFetcher = (config: BudgetDataFetcherConfig): DataFetc
           report_type: reportType,
           entity_cuis: [entityCui],
           report_period: buildReportPeriod(periodKey, periodType),
-          exclude: {
-            economic_prefixes: EXPENSE_TRANSFER_ECONOMIC_PREFIXES,
-          },
           normalization: 'total',
           inflation_adjusted: false,
           show_period_growth: false,
@@ -490,12 +569,12 @@ export const makeBudgetDataFetcher = (config: BudgetDataFetcherConfig): DataFetc
         return err(createValidationError(`Entity '${entityCui}' not found`));
       }
 
-      const period = buildReportPeriod(periodKey, periodType);
-      const totalsResult = await entityAnalyticsSummaryRepo.getTotals(
+      const totalsResult = await periodTotalsReader.getPeriodTotals({
         entityCui,
-        period,
-        entity.default_report_type
-      );
+        periodKey,
+        periodType,
+        reportType: entity.default_report_type,
+      });
 
       if (totalsResult.isErr()) {
         return err(
@@ -506,10 +585,7 @@ export const makeBudgetDataFetcher = (config: BudgetDataFetcherConfig): DataFetc
         );
       }
 
-      const totals = totalsResult.value;
-      const totalIncome = toDecimal(totals.totalIncome);
-      const totalExpenses = toDecimal(totals.totalExpenses);
-      const budgetBalance = toDecimal(totals.budgetBalance);
+      const { totalIncome, totalExpenses, budgetBalance } = totalsResult.value;
       const monthlyDelta =
         periodType === 'monthly'
           ? {
@@ -552,11 +628,12 @@ export const makeBudgetDataFetcher = (config: BudgetDataFetcherConfig): DataFetc
         previousPeriodKey === null
           ? undefined
           : await (async () => {
-              const previousTotalsResult = await entityAnalyticsSummaryRepo.getTotals(
+              const previousTotalsResult = await periodTotalsReader.getPeriodTotals({
                 entityCui,
-                buildReportPeriod(previousPeriodKey, periodType),
-                entity.default_report_type
-              );
+                periodKey: previousPeriodKey,
+                periodType,
+                reportType: entity.default_report_type,
+              });
 
               if (previousTotalsResult.isErr()) {
                 log.warn(
@@ -569,13 +646,13 @@ export const makeBudgetDataFetcher = (config: BudgetDataFetcherConfig): DataFetc
               const previousTotals = previousTotalsResult.value;
               const incomeChangePercent = calculatePercentChange(
                 totalIncome,
-                toDecimal(previousTotals.totalIncome)
+                previousTotals.totalIncome
               );
               const expensesChangePercent = calculatePercentChange(
                 totalExpenses,
-                toDecimal(previousTotals.totalExpenses)
+                previousTotals.totalExpenses
               );
-              const previousBudgetBalance = toDecimal(previousTotals.budgetBalance);
+              const previousBudgetBalance = previousTotals.budgetBalance;
               const balanceChangePercent = calculateBalancePercentChange(
                 budgetBalance,
                 previousBudgetBalance

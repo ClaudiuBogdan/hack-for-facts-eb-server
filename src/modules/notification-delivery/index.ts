@@ -182,9 +182,12 @@ export {
 export {
   makeBudgetDataFetcher,
   makeBudgetMonthlyYtdTotalsReader,
+  makeBudgetPeriodTotalsReader,
   type BudgetDataFetcherConfig,
   type BudgetMonthlyYtdTotalsReaderConfig,
+  type BudgetPeriodTotalsReaderConfig,
   type MonthlyYtdTotalsReader,
+  type PeriodTotalsReader,
 } from './shell/data/budget-data-fetcher.js';
 
 // Shell - Queue Workers

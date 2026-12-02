@@ -18,11 +18,7 @@ import {
 } from '../src/modules/aggregated-line-items/index.js';
 import { createDatasetRepo } from '../src/modules/datasets/index.js';
 import { makeEmailRenderer } from '../src/modules/email-templates/index.js';
-import {
-  makeEntityAnalyticsSummaryRepo,
-  makeEntityProfileRepo,
-  makeEntityRepo,
-} from '../src/modules/entity/index.js';
+import { makeEntityProfileRepo, makeEntityRepo } from '../src/modules/entity/index.js';
 import { NormalizationService } from '../src/modules/normalization/index.js';
 import {
   createComposeWorker,
@@ -34,6 +30,7 @@ import {
   MAX_RETRY_ATTEMPTS,
   makeBudgetDataFetcher,
   makeBudgetMonthlyYtdTotalsReader,
+  makeBudgetPeriodTotalsReader,
   makeClerkUserEmailFetcher,
   makeComposeJobScheduler,
   makeDeliveryRepo,
@@ -405,7 +402,10 @@ const main = async (): Promise<void> => {
   const dataFetcher = makeBudgetDataFetcher({
     entityRepo: makeEntityRepo(budgetDb),
     entityProfileRepo: makeEntityProfileRepo(budgetDb),
-    entityAnalyticsSummaryRepo: makeEntityAnalyticsSummaryRepo(budgetDb),
+    periodTotalsReader: makeBudgetPeriodTotalsReader({
+      budgetDb,
+      logger,
+    }),
     monthlyYtdTotalsReader: makeBudgetMonthlyYtdTotalsReader({
       budgetDb,
       logger,

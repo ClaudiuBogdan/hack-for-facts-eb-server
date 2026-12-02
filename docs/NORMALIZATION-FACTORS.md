@@ -395,10 +395,10 @@ This means when **multiple filter types** are combined:
 
 ### Safe Patterns
 
-The **Entity Analytics** module handles this correctly by computing population **per-row** in SQL:
+The shared population expression handles this correctly by computing population **per-row** in SQL:
 
 ```sql
--- From entity-analytics-repo.ts
+-- From src/infra/database/query-builders/expressions.ts (the population CASE)
 CASE
   WHEN e.is_uat = true THEN u.population              -- UAT's own population
   WHEN e.entity_type = 'admin_county_council' THEN cp.county_population  -- County's total

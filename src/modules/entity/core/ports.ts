@@ -5,15 +5,7 @@
  */
 
 import type { EntityError } from './errors.js';
-import type {
-  Entity,
-  EntityProfile,
-  EntityConnection,
-  EntityFilter,
-  EntityTotals,
-  ReportPeriodInput,
-  DataSeries,
-} from './types.js';
+import type { Entity, EntityProfile, EntityConnection, EntityFilter } from './types.js';
 import type { Result } from 'neverthrow';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -107,55 +99,4 @@ export interface EntityProfileRepository {
    * @returns Sparse map keyed by entity CUI
    */
   getByEntityCuis(cuis: string[]): Promise<Result<Map<string, EntityProfile>, EntityError>>;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Entity Analytics Summary Repository
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Repository interface for entity analytics summary data.
- * Uses materialized views (mv_summary_*) for efficient queries.
- */
-export interface EntityAnalyticsSummaryRepository {
-  /**
-   * Get aggregated totals for an entity over a period.
-   *
-   * Queries the appropriate materialized view based on period type:
-   * - YEAR -> mv_summary_annual
-   * - QUARTER -> mv_summary_quarterly
-   * - MONTH -> mv_summary_monthly
-   *
-   * @param cui - Entity CUI
-   * @param period - Period specification (type + selection)
-   * @param reportType - Report type filter (DB enum value)
-   * @param mainCreditorCui - Optional main creditor filter
-   * @returns Aggregated totals (income, expenses, balance)
-   */
-  getTotals(
-    cui: string,
-    period: ReportPeriodInput,
-    reportType: string,
-    mainCreditorCui?: string
-  ): Promise<Result<EntityTotals, EntityError>>;
-
-  /**
-   * Get financial trend data for an entity over a period.
-   *
-   * Returns a time series of values grouped by the period type.
-   *
-   * @param cui - Entity CUI
-   * @param period - Period specification (type + selection)
-   * @param reportType - Report type filter (DB enum value)
-   * @param metric - Which metric to return ('income' | 'expenses' | 'balance')
-   * @param mainCreditorCui - Optional main creditor filter
-   * @returns Time series data
-   */
-  getTrend(
-    cui: string,
-    period: ReportPeriodInput,
-    reportType: string,
-    metric: 'income' | 'expenses' | 'balance',
-    mainCreditorCui?: string
-  ): Promise<Result<DataSeries, EntityError>>;
 }

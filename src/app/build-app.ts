@@ -79,11 +79,7 @@ import {
 import { makeUserDataAnonymizationAdminEmailNotifier } from '../modules/clerk-webhooks/shell/anonymization/admin-email-notifier.js';
 import { makeUserDataAnonymizer } from '../modules/clerk-webhooks/shell/anonymization/user-data-anonymizer.js';
 import { makeEmailRenderer } from '../modules/email-templates/index.js';
-import {
-  makeEntityRepo,
-  makeEntityProfileRepo,
-  makeEntityAnalyticsSummaryRepo,
-} from '../modules/entity/index.js';
+import { makeEntityRepo, makeEntityProfileRepo } from '../modules/entity/index.js';
 import {
   makeHealthRoutes,
   makeDbHealthChecker,
@@ -130,6 +126,7 @@ import {
   makeAnafForexebugDigestTriggerRoutes,
   makeBudgetDataFetcher,
   makeBudgetMonthlyYtdTotalsReader,
+  makeBudgetPeriodTotalsReader,
   makeClerkUserEmailFetcher,
   makeDeliveryRepo,
   makeExtendedNotificationsRepo,
@@ -801,7 +798,6 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
   const rawAggregatedLineItemsRepo = makeAggregatedLineItemsRepo(budgetDb);
   const entityRepo = makeEntityRepo(budgetDb);
   const entityProfileRepo = makeEntityProfileRepo(budgetDb);
-  const entityAnalyticsSummaryRepo = makeEntityAnalyticsSummaryRepo(budgetDb);
   // ─────────────────────────────────────────────────────────────────────────────
   // Optionally mount the redesign kernel surface on the SAME port (/api/v1/*)
   // ─────────────────────────────────────────────────────────────────────────────
@@ -1179,7 +1175,10 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
                 dataFetcher: makeBudgetDataFetcher({
                   entityRepo,
                   entityProfileRepo,
-                  entityAnalyticsSummaryRepo,
+                  periodTotalsReader: makeBudgetPeriodTotalsReader({
+                    budgetDb,
+                    logger: repoLogger,
+                  }),
                   monthlyYtdTotalsReader: makeBudgetMonthlyYtdTotalsReader({
                     budgetDb,
                     logger: repoLogger,

@@ -243,38 +243,6 @@ export interface MvReportAvailability {
   latest_month: number;
 }
 
-export interface MvSummaryQuarterly {
-  year: number;
-  quarter: number;
-  entity_cui: string;
-  main_creditor_cui: string | null;
-  report_type: ReportType;
-  total_income: string;
-  total_expense: string;
-  budget_balance: string;
-}
-
-export interface MvSummaryMonthly {
-  year: number;
-  month: number;
-  entity_cui: string;
-  main_creditor_cui: string | null;
-  report_type: ReportType;
-  total_income: string;
-  total_expense: string;
-  budget_balance: string;
-}
-
-export interface MvSummaryAnnual {
-  year: number;
-  entity_cui: string;
-  main_creditor_cui: string | null;
-  report_type: ReportType;
-  total_income: string;
-  total_expense: string;
-  budget_balance: string;
-}
-
 export interface MvAngajamenteSummaryQuarterly {
   year: number;
   quarter: number;
@@ -347,9 +315,6 @@ export interface BudgetDatabase {
   functionalclassificationtags: FunctionalClassificationTags;
   economicclassificationtags: EconomicClassificationTags;
   mv_report_availability: MvReportAvailability;
-  mv_summary_quarterly: MvSummaryQuarterly;
-  mv_summary_monthly: MvSummaryMonthly;
-  mv_summary_annual: MvSummaryAnnual;
   mv_angajamente_summary_quarterly: MvAngajamenteSummaryQuarterly;
   mv_angajamente_summary_monthly: MvAngajamenteSummaryMonthly;
   mv_angajamente_summary_annual: MvAngajamenteSummaryAnnual;
