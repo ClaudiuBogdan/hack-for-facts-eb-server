@@ -159,13 +159,14 @@ export const ANALYSIS_SCOPE_ZOD_SHAPE = {
     .describe('Awarded-value upper bound, RON (restricts to accepted-value rows in range).'),
 } as const;
 
-const AWARDED_NOTE = 'Amounts are awarded value, not payments.';
+const AWARDED_NOTE =
+  'Read awarded value, not payments, for awards. Estimates, framework ceilings and modification-adjusted amounts are separate measures.';
 /** Direct acquisitions on release 1 sum the counted value, not the awarded value. */
 const COUNTED_NOTE =
   'Direct-acquisition amounts are the counted value, lei excluding VAT (release 1), not payments.';
 const moneyNote = (envelopes: readonly { caveats: readonly string[] }[]): string =>
   envelopes.some((e) => e.caveats.some((c) => c.includes('counted value')))
-    ? `${AWARDED_NOTE.replace('Amounts are', 'Other amounts are')} ${COUNTED_NOTE}`
+    ? `${AWARDED_NOTE} ${COUNTED_NOTE}`
     : AWARDED_NOTE;
 
 const strArg = (args: Record<string, unknown>, key: string): string => {
@@ -292,7 +293,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
   const searchContractsTool: KernelMcpTool = {
     name: 'search_procurement_contracts',
     description:
-      'Search supplier-level procurement contracts (SEAP). Filter by authority/supplier CUI, CPV code/division, value range (RESOLVED comparable value), date, status, valueState. Canonical-only by default. Cursor-paginated; no totals on the 1.9M-row table. Each item carries the value-model resolution (value.valueState / value.valueRonComparable).',
+      'Search the first page of supplier-level procurement contracts (SEAP). Filter by authority or supplier CUI, CPV division, minimum comparable RON value, year or valueState. Canonical-only by default. No totals. Each item carries the value-model resolution (value.valueState / value.valueRonComparable).',
     strictInput: true,
     inputShape: {
       authorityCui: z.string().optional(),
@@ -318,7 +319,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
         ok: true,
         kind: 'contract_list',
         query: filter,
-        link: `${clientBaseUrl}/procurement/contracts`,
+        link: `${clientBaseUrl}/procurement/analytics?tip=contracte&dupa=inregistrari`,
         items: res.value.items.map(withServedParties),
         summary: `${n(res.value.items.length)} contract(s)${res.value.next !== null ? ' (more available)' : ''}.`,
       };
@@ -328,7 +329,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
   const searchDaTool: KernelMcpTool = {
     name: 'search_procurement_direct_acquisitions',
     description:
-      'Search direct acquisitions (catalog buys; the 20M-row grain). A SELECTIVE filter is REQUIRED — at least one of authorityCui, supplierCui, cpvCode/Division, uniqueCode, or a bounded year/date window. Cursor-paginated; no totals.',
+      'Search the first page of direct acquisitions (catalog buys). Supply an authority CUI, supplier CUI, CPV division, portal unique code or year. No totals.',
     strictInput: true,
     inputShape: {
       authorityCui: z.string().optional(),
@@ -357,7 +358,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
           disclosure?.enforced === true
             ? Object.fromEntries(Object.entries(filter).filter(([key]) => key !== 'supplierCui'))
             : filter,
-        link: `${clientBaseUrl}/procurement/direct-acquisitions`,
+        link: `${clientBaseUrl}/procurement/analytics?tip=directe&dupa=inregistrari`,
         items: res.value.items.map(withServedParties),
         // D6: the key the page was served under (docs 10, monotonic keys).
         meta: {
@@ -403,7 +404,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
   const aggregateProcurement: KernelMcpTool = {
     name: 'aggregate_procurement',
     description:
-      'Aggregate procurement analytics over ONE scope: stats, series, breakdown, supplier concentration, or the records a stats block counts (shape=records, scope.grain direct_acquisition or contract). Money is AWARDED value, not payments; unsupported combinations are rejected by the pinned matrix. Every answer carries answerability, reason, buildId, and canonicalScope; pass build to pin follow-up calls to the same analysis build.',
+      'Aggregate procurement analytics over ONE scope: stats, series, breakdown, supplier concentration, or the records a stats block counts (shape=records, scope.grain direct_acquisition or contract). Read each monetary measure on its named basis (awarded, counted, estimated, ceiling or modification-adjusted); these are not payments; unsupported combinations are rejected by the pinned matrix. Every answer carries answerability, reason, buildId, and canonicalScope; pass build to pin follow-up calls to the same analysis build.',
     strictInput: true,
     inputShape: {
       scope: z.object(ANALYSIS_SCOPE_ZOD_SHAPE).strict().optional(),
@@ -455,7 +456,13 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
             scope,
             blocks,
             blocks.map((b) => b.meta),
-            blocks.some((b) => b.valueAwardedSum !== null || b.valueEstimatedSum !== null),
+            blocks.some(
+              (b) =>
+                b.valueAwardedSum !== null ||
+                b.valueEstimatedSum !== null ||
+                b.valueCeilingSum !== null ||
+                b.valueModAdjustedSum !== null
+            ),
             `${n(blocks.length)} per-grain stats block(s).`
           );
         }

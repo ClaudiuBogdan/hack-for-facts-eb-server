@@ -160,6 +160,7 @@ export async function registerCors(fastify: FastifyInstance, config: AppConfig):
       'authorization',
       'x-api-key',
       'accept',
+      'mcp-protocol-version',
       'mcp-session-id',
       'last-event-id',
     ],

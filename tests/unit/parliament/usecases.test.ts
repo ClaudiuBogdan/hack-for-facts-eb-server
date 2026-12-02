@@ -26,6 +26,7 @@ import {
   type ParliamentUsecaseDeps,
 } from '@/modules/parliament/core/usecases.js';
 import { memberSpeechesFhash } from '@/modules/parliament/index.js';
+import { makeParliamentMcpTools } from '@/modules/parliament/shell/mcp/tools.js';
 
 import type { LineageVoteRow, ParliamentRepo } from '@/modules/parliament/core/ports.js';
 import type { ApiError } from '@/modules/shared/index.js';
@@ -428,6 +429,25 @@ describe('getLineageForAct — marquee assembly + ballots gate', () => {
     role,
     resolutionStatus: 'linked',
     confidenceLabel: 'high',
+  });
+
+  it('preserves absent tallies separately from recorded zero and non-votes in MCP summaries', async () => {
+    const row = lineageRow('cdep:1');
+    const tally = { pentru: null, impotriva: 0, abtinere: null, nuAVotat: 2, present: null };
+    const repo = makeRepo({
+      billsForActId: () => okp([]),
+      votesForActId: () => okp([{ ...row, vote: { ...row.vote, tally } }]),
+    });
+    const tool = makeParliamentMcpTools({
+      ...deps(repo),
+      clientBaseUrl: 'https://example.test',
+      transcriptSearch: null,
+    }).find((entry) => entry.name === 'get_parliament_law_lineage')!;
+    const result = await tool.handler({ actId: '10' });
+    expect(result.summary).toContain(
+      'unreported for / 0 against / unreported abstained / 2 did not vote'
+    );
+    expect(result.link).toBe('https://example.test/legislation/acts/10');
   });
 
   it('assembles act → bills → votes and includes ballot counts only when requested', async () => {

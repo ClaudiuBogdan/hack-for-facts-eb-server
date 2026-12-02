@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { mcpToolError, invalidInput, type KernelMcpTool } from '@/modules/shared/index.js';
+
 import {
   commitmentDashboard,
   type CommitmentDashboardRepo,
@@ -10,7 +12,6 @@ import {
   COMMITMENT_REPORT_TYPES,
 } from '../../core/constants.js';
 
-import type { KernelMcpTool } from '@/modules/shared/index.js';
 const schema = z.object({
   cui: z.string(),
   mainCreditorCui: z.string().optional(),
@@ -31,7 +32,7 @@ export const makeCommitmentDashboardTool = (repo: CommitmentDashboardRepo): Kern
   async handler(args) {
     const parsed = schema.safeParse(args);
     if (!parsed.success)
-      return { ok: false, kind: 'commitment_dashboard', error: 'Invalid dashboard query' };
+      return mcpToolError('commitment_dashboard', invalidInput('Invalid dashboard query'));
     const { mainCreditorCui, currency, inflationAdjusted, ...required } = parsed.data;
     const result = await commitmentDashboard(repo, {
       ...required,
@@ -40,7 +41,7 @@ export const makeCommitmentDashboardTool = (repo: CommitmentDashboardRepo): Kern
       ...(inflationAdjusted !== undefined ? { inflationAdjusted } : {}),
     });
     return result.isErr()
-      ? { ok: false, kind: 'commitment_dashboard', error: result.error.message }
+      ? mcpToolError('commitment_dashboard', result.error)
       : { ok: true, kind: 'commitment_dashboard', item: result.value };
   },
 });

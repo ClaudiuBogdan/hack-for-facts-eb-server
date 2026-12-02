@@ -270,15 +270,10 @@ export const makeIdentityRepo = (db: Db): IdentityRepo => ({
 
   async resolve(cuiOrName: string): Promise<Result<OrgResolution | null, ApiError>> {
     // A pure-digit (after RO strip) input is treated as a CUI; else name search.
-    const asCui = cuiOrName
-      .toUpperCase()
-      .trim()
-      .replace(/^RO/u, '')
-      .replace(/[^0-9]/gu, '');
-    if (asCui.length > 0 && asCui === cuiOrName.toUpperCase().trim().replace(/^RO/u, '')) {
+    const asCui = /^(?:RO)?([0-9]+)$/iu.exec(cuiOrName.trim())?.[1];
+    if (asCui !== undefined) {
       const byCui = await this.findByCui(asCui);
-      if (byCui.isErr()) return err(byCui.error);
-      if (byCui.value !== null) return ok({ org: byCui.value, confidence: 1 });
+      return byCui.map((org) => (org === null ? null : { org, confidence: 1 }));
     }
     const byName = await this.searchByName(cuiOrName, 1);
     if (byName.isErr()) return err(byName.error);

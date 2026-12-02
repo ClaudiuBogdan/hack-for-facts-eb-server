@@ -18,11 +18,12 @@ import {
   RESOURCE_MIME_TYPE,
 } from '@modelcontextprotocol/ext-apps/server';
 // eslint-disable-next-line import-x/no-unresolved -- SDK wildcard subpath exports
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import { inputHoldsCnp, maskCnpDeep } from '@/common/privacy/cnp.js';
 
 import { kernelToolInputSchema } from './input-schema.js';
+import { GRAPHQL_ERROR_CODE } from '../../core/errors.js';
 import {
   AUTH_REQUIRED_CODE,
   AUTH_REQUIRED_MESSAGE,
@@ -32,12 +33,6 @@ import {
 import type { KernelMcpResource, KernelMcpTool, McpToolOutput } from './types.js';
 
 /**
- * A tool whose output is CNP-masked at value level (owner decision of 30 Nov 2026), before it is
- * stringified: `content[].text` is JSON inside a JSON string, so a byte-level mask of the HTTP
- * body could break it. Its arguments are checked too. Used for the MCP server and for the agent, which calls tools in-process and
- * never passes through the response hook.
- */
-/**
  * The output exactly as JSON.stringify writes it (toJSON with its key, arrays, instances), so the
  * masked `structuredContent` and the stringified `content[].text` are the same value.
  */
@@ -45,20 +40,53 @@ const asSerialized = (output: McpToolOutput): McpToolOutput =>
   // eslint-disable-next-line no-restricted-syntax -- re-reading this process's own JSON.stringify
   JSON.parse(JSON.stringify(output)) as McpToolOutput;
 
-export const withCnpMaskedOutput = (tool: KernelMcpTool): KernelMcpTool => ({
+const cnpRefusal = (): McpToolOutput => ({
+  ok: false,
+  kind: 'error',
+  errorType: 'InvalidInput',
+  errorCode: 'BAD_USER_INPUT',
+  error: 'The request carries a personal numeric code (CNP), which this API does not accept.',
+});
+
+/** Both the SDK and the in-process agent run tools through this privacy boundary. */
+export const withCnpMaskedOutput = (
+  tool: KernelMcpTool,
+  options: KernelMcpServerOptions = {}
+): KernelMcpTool => ({
   ...tool,
-  handler: async (args) =>
-    // Arguments holding a CNP (a caller's, or one the agent's model wrote) never reach the tool.
-    inputHoldsCnp(args)
-      ? {
+  handler: async (args) => {
+    try {
+      if (inputHoldsCnp(args)) {
+        return cnpRefusal();
+      }
+      const decision = options.gate?.(tool.name, args);
+      if (decision?.kind === 'deny') return authRequiredToolOutput();
+      const effectiveArgs = decision?.args ?? args;
+      if (effectiveArgs !== args && inputHoldsCnp(effectiveArgs)) return cnpRefusal();
+      const output = await tool.handler(effectiveArgs);
+      if (!output.ok && (output.errorType === 'Database' || output.errorType === 'Upstream')) {
+        options.onToolError?.(tool.name);
+        return {
           ok: false,
-          kind: 'error',
-          errorType: 'InvalidInput',
-          errorCode: 'BAD_USER_INPUT',
+          kind: maskCnpDeep(output.kind).value,
+          errorType: output.errorType,
+          errorCode: GRAPHQL_ERROR_CODE[output.errorType],
           error:
-            'The request carries a personal numeric code (CNP), which this API does not accept.',
-        }
-      : maskCnpDeep(asSerialized(await tool.handler(args))).value,
+            output.errorType === 'Database' ? 'Internal server error' : 'Upstream service failed',
+        };
+      }
+      return maskCnpDeep(asSerialized(output)).value;
+    } catch {
+      // The SDK otherwise returns the thrown message verbatim, including driver details.
+      options.onToolError?.(tool.name);
+      return {
+        ok: false,
+        kind: 'error',
+        errorCode: 'INTERNAL_SERVER_ERROR',
+        error: 'Internal server error',
+      };
+    }
+  },
 });
 
 const toolResponse = (output: McpToolOutput) => ({
@@ -83,6 +111,7 @@ export type McpToolGate = (toolName: string, args: Record<string, unknown>) => P
 
 export interface KernelMcpServerOptions {
   readonly gate?: McpToolGate;
+  readonly onToolError?: (toolName: string) => void;
 }
 
 /** The tool error a refused later page answers with: no data, the shared code and message. */
@@ -116,7 +145,8 @@ export const createKernelMcpServer = (
     }
   );
 
-  for (const tool of tools.map(withCnpMaskedOutput)) {
+  for (const definition of tools) {
+    const tool = withCnpMaskedOutput(definition, options);
     const base = {
       ...(tool.title !== undefined && { title: tool.title }),
       description: tool.description,
@@ -125,16 +155,7 @@ export const createKernelMcpServer = (
       // brands them WRITE/DESTRUCTIVE and prompts accordingly) — false here.
       annotations: READ_ONLY_ANNOTATIONS,
     };
-    const handler = async (args: Record<string, unknown>) => {
-      // The CNP refusal comes first, for any identity (the masked tool answers it); only then the
-      // paging gate, on the arguments the tool reads.
-      if (options.gate !== undefined && !inputHoldsCnp(args)) {
-        const decision = options.gate(tool.name, args);
-        if (decision.kind === 'deny') return toolResponse(authRequiredToolOutput());
-        return toolResponse(await tool.handler({ ...decision.args }));
-      }
-      return toolResponse(await tool.handler(args));
-    };
+    const handler = async (args: Record<string, unknown>) => toolResponse(await tool.handler(args));
     if (tool.ui !== undefined) {
       const { resourceUri, visibility } = tool.ui;
       registerAppTool(
@@ -157,28 +178,41 @@ export const createKernelMcpServer = (
 
   for (const resource of resources) {
     const mimeType = resource.mimeType ?? RESOURCE_MIME_TYPE;
-    registerAppResource(
-      server,
-      resource.name,
-      resource.uri,
-      {
-        mimeType,
-        ...(resource.title !== undefined && { title: resource.title }),
-        ...(resource.description !== undefined && { description: resource.description }),
-        ...(resource.meta !== undefined && { _meta: { ...resource.meta } }),
-      },
-      () => ({
-        contents: [
-          {
-            uri: resource.uri,
-            mimeType,
-            text: resource.text,
-            ...(resource.meta !== undefined && { _meta: { ...resource.meta } }),
-          },
-        ],
-      })
-    );
+    const metadata = {
+      mimeType,
+      ...(resource.title !== undefined && { title: resource.title }),
+      ...(resource.description !== undefined && { description: resource.description }),
+      ...(resource.meta !== undefined && { _meta: { ...resource.meta } }),
+    };
+    const read = (uri: URL) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType,
+          text: resource.text,
+          ...(resource.meta !== undefined && { _meta: { ...resource.meta } }),
+        },
+      ],
+    });
+    registerAppResource(server, resource.name, resource.uri, metadata, read);
+    for (const oldUri of resource.previousUris ?? []) {
+      // Retained descriptors can still request this exact address. A literal
+      // template with no list callback keeps resources/list on current versions.
+      // Fetches receive the corrected renderer; already-cached HTML stays with its host.
+      server.registerResource(
+        `${resource.name}-previous-${oldUri.slice(oldUri.lastIndexOf('/') + 1)}`,
+        new ResourceTemplate(oldUri, { list: undefined }),
+        metadata,
+        read
+      );
+    }
   }
 
+  // The registry is fixed at startup and the stateless HTTP endpoint offers no
+  // notification stream. Override the dynamic-registry hints set by registerTool/Resource.
+  server.server.registerCapabilities({
+    tools: { listChanged: false },
+    ...(resources.length > 0 && { resources: { listChanged: false } }),
+  });
   return server;
 };

@@ -191,7 +191,7 @@ type Shape = keyof typeof SHAPE_ARGS;
 export const makeCompanyAnalysisMcpTools = (
   deps: CompanyAnalysisMcpDeps
 ): readonly KernelMcpTool[] => {
-  const link = `${deps.clientBaseUrl}/companii`;
+  const link = `${deps.clientBaseUrl}/companies/analytics`;
 
   const respond = <T extends { readonly release: { readonly releaseId: string } }>(
     kind: string,
@@ -215,7 +215,7 @@ export const makeCompanyAnalysisMcpTools = (
   const releaseTool: KernelMcpTool = {
     name: 'get_company_analysis_release',
     description:
-      'Companies analytics capabilities: the active (or pinned) release id, the ONRC edition its company dimensions were exported from (release.source: edition, publication epoch, snapshot, source date, versions), fiscal years 2008–2025 with per-metric coverage (reported/missing/held counts), the metric-specific years on offer, dimensions, defaults (FY2024 when offered), limits and the input as-of line. Schemas companies-analytics-ch-v2 and -ch-v3 are served; only a release whose dimensions list ACTIVITY (v3) answers the ACTIVITY dimension and the activity/activityBasis filters (otherwise errorCode RELEASE_CAPABILITY_UNAVAILABLE). The MAIN_ACTIVITY dimension and the mainActivity/mainActivityStatus filters (the ANAF-assumed main activity) need a release listing MAIN_ACTIVITY (-ch-v4, staged: none is served yet); elsewhere RELEASE_CAPABILITY_UNAVAILABLE with capability MAIN_ACTIVITY, and never substitute ACTIVITY or MAIN_CAEN for it. Call first and pin release in every aggregate_companies call.',
+      'Companies analytics capabilities: the active (or pinned) release id, the ONRC edition its company dimensions were exported from (release.source: edition, publication epoch, snapshot, source date, versions), available fiscal years with per-metric coverage (reported/missing/held counts), the metric-specific years on offer, dimensions, defaults (FY2024 when offered), limits and the input as-of line. Schemas companies-analytics-ch-v2 and -ch-v3 are served; only a release whose dimensions list ACTIVITY (v3) answers the ACTIVITY dimension and the activity/activityBasis filters (otherwise errorCode RELEASE_CAPABILITY_UNAVAILABLE). The MAIN_ACTIVITY dimension and the mainActivity/mainActivityStatus filters (the ANAF-assumed main activity) need a release listing MAIN_ACTIVITY (-ch-v4, staged: none is served yet); elsewhere RELEASE_CAPABILITY_UNAVAILABLE with capability MAIN_ACTIVITY, and never substitute ACTIVITY or MAIN_CAEN for it. Call first and pin release in every aggregate_companies call.',
     strictInput: true,
     inputShape: { release },
     async handler(args): Promise<McpToolOutput> {

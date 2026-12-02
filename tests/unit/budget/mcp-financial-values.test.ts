@@ -1,0 +1,160 @@
+import { err, ok } from 'neverthrow';
+import { describe, expect, it } from 'vitest';
+
+import { makeBudgetMcpTools } from '@/modules/budget/shell/mcp/tools.js';
+import { withCnpMaskedOutput, type ApiError } from '@/modules/shared/index.js';
+
+import type { BudgetDiscoveryRepo, BudgetRepo } from '@/modules/budget/core/ports.js';
+import type {
+  AggregatedBudgetRow,
+  BudgetEntitySummary,
+  RankedEntity,
+} from '@/modules/budget/core/types.js';
+
+const toolFor = (repo: Partial<BudgetRepo>, name: string) =>
+  makeBudgetMcpTools({
+    repo: repo as BudgetRepo,
+    discovery: {} as BudgetDiscoveryRepo,
+    clientBaseUrl: 'https://transparenta.eu',
+  }).find((tool) => tool.name === name)!;
+
+const call = (repo: Partial<BudgetRepo>, name: string, args: Record<string, unknown>) =>
+  withCnpMaskedOutput(toolFor(repo, name)).handler(args);
+
+const bucket = (amount: string): AggregatedBudgetRow => ({
+  amount,
+  functionalCode: '65',
+  economicCode: null,
+  functionalName: 'Education',
+  economicName: null,
+  lineCount: 1,
+});
+
+const entity: RankedEntity = {
+  entityCui: '1234',
+  entityName: 'Example',
+  reportType: 'EXECUTION_DETAILED',
+  year: 2025,
+  amount: '3500.25',
+  perCapita: '35.0025',
+  population: 100,
+  countyCode: null,
+  countyName: null,
+  territoryId: null,
+  entityType: null,
+};
+
+describe('budget MCP financial results', () => {
+  it.each([
+    [['9007199254740992.01', '0.02'], '9007199254740992.03'],
+    [['0.10', '0.20'], '0.3'],
+    [['0.00'], '0'],
+    [[], null],
+  ] as const)('sums returned classification amounts %j exactly', async (amounts, expected) => {
+    const result = await call(
+      { aggregateByClassification: async () => ok(amounts.map(bucket)) },
+      'aggregate_budget_by_classification',
+      { year: 2025, limit: 2, minAmount: '0' }
+    );
+    expect(result).toMatchObject({
+      value: expected,
+      coverage: { buckets: amounts.length, valueScope: 'returned_buckets', limit: 2 },
+      query: { minAmount: '0', limit: 2 },
+      link: 'https://transparenta.eu/budget-explorer?view=treemap',
+    });
+  });
+
+  it.each([
+    ['TOTAL', 'amount', '3500.25', 'RON'],
+    ['TOTAL_EURO', 'amount', '3500.25', 'EUR'],
+    ['PER_CAPITA', 'perCapita', '35.0025', 'RON per resident'],
+    ['PER_CAPITA_EURO', 'perCapita', '35.0025', 'EUR per resident'],
+    ['PERCENT_GDP', 'amount', '3500.25', '% of GDP'],
+  ])('uses the ranking field and unit for %s', async (normalization, rankField, amount, unit) => {
+    const result = await call({ rankEntities: async () => ok([entity]) }, 'rank_budget_entities', {
+      year: 2025,
+      normalization,
+      ascending: true,
+      frequency: 'QUARTER',
+      quarter: 2,
+    });
+    expect(result.summary).toContain('smallest first, 2025 Q2');
+    expect(result).toMatchObject({
+      meta: { rankField, unit },
+      link: 'https://transparenta.eu/entity-analytics',
+    });
+    expect(result.summary).toContain(`Example = ${amount} ${unit}.`);
+  });
+
+  it.each([
+    ['Database', 'INTERNAL_SERVER_ERROR', 'Internal server error'],
+    ['Upstream', 'BAD_GATEWAY', 'Upstream service failed'],
+  ] as const)(
+    'redacts typed %s failures from budget reads',
+    async (type, errorCode, publicMessage) => {
+      const error: ApiError = {
+        type,
+        message: 'Internal connection detail',
+        cause: 'Internal driver cause',
+      };
+      const out = await call({ rankEntities: async () => err(error) }, 'rank_budget_entities', {
+        year: 2025,
+      });
+      expect(out).toEqual({
+        ok: false,
+        kind: 'ranking',
+        errorType: type,
+        errorCode,
+        error: publicMessage,
+      });
+    }
+  );
+
+  it('keeps a missing annual snapshot scoped to the request', async () => {
+    const result = await call(
+      { getEntitySummary: async () => ok([]), getCommitmentSummary: async () => ok([]) },
+      'get_budget_entity_snapshot',
+      { cui: '1234', year: 2099 }
+    );
+    expect(result).toMatchObject({
+      item: { execution: null, commitments: null },
+      query: { year: 2099, reportType: 'EXECUTION_DETAILED' },
+    });
+    expect(result.summary).toContain('in 2099');
+  });
+
+  it('identifies a single creditor row as a sample in a multi-creditor snapshot', async () => {
+    const row: BudgetEntitySummary = {
+      entityCui: '1234',
+      mainCreditorCui: '111',
+      reportType: 'EXECUTION_DETAILED',
+      period: { year: 2025, quarter: null, month: null },
+      totalIncome: '185.77',
+      totalExpense: '0',
+      budgetBalance: '185.77',
+    };
+    const result = await call(
+      {
+        getEntitySummary: async () => ok([row, { ...row, mainCreditorCui: '222' }]),
+        getCommitmentSummary: async () => ok([]),
+      },
+      'get_budget_entity_snapshot',
+      { cui: '1234', year: 2025 }
+    );
+    expect(result).toMatchObject({
+      meta: { executionRowsRead: 2, commitmentRowsRead: 0 },
+      item: { execution: row },
+    });
+    const link = new URL(result.link!);
+    expect(link.pathname).toBe('/entities/1234');
+    expect(Object.fromEntries(link.searchParams)).toMatchObject({
+      year: '2025',
+      report_type: 'DETAILED',
+      main_creditor_cui: '111',
+      currency: 'RON',
+      inflation_adjusted: 'false',
+    });
+    expect(result.summary).toContain('one row shown');
+    expect(result.summary).not.toContain('185.77');
+  });
+});

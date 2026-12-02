@@ -774,6 +774,7 @@ const TERRITORY: Territory = {
 const flowSummary = (direction: 'in' | 'out'): FlowSummary => ({
   direction,
   count: direction === 'in' ? 3 : 1,
+  knownAmountCount: direction === 'in' ? 3 : 1,
   totalAmountRon: '1000',
   minYear: 2020,
   maxYear: 2024,

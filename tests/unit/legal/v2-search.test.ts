@@ -172,6 +172,20 @@ describe('the engine transport', () => {
     );
   });
 
+  it.each(['POST', 'GET'])('keeps a %s transport exception private', async (failingMethod) => {
+    const cause = new Error('private-network-fixture');
+    const engine = makeLegalV2SearchEngine(
+      { url: 'https://os', actsIndex: 'a', unitsIndex: 'u' },
+      async (method) => {
+        if (method === failingMethod) throw cause;
+        return { status: 200, text: answer([]) };
+      }
+    );
+    const failure = (await engine.searchActs('example', {}, 5))._unsafeUnwrapErr();
+    expect(failure).toMatchObject({ type: 'Upstream', service: 'opensearch', cause });
+    expect(failure.message).not.toContain(cause.message);
+  });
+
   it('fails on a 403, never substituting an answer', async () => {
     const engine = makeLegalV2SearchEngine(
       { url: 'https://os', actsIndex: 'a', unitsIndex: 'u' },

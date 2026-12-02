@@ -5,8 +5,9 @@
  * value from the payload goes through `esc`.
  */
 
-import { ngoStatusChip } from './hit-link.js';
+import { hitHref, ngoStatusChip } from './hit-link.js';
 import { esc } from '../lib/format.js';
+import { SITE_BASE } from '../lib/links.js';
 
 export interface SearchHitView {
   readonly docType?: string;
@@ -34,6 +35,8 @@ const DOC_TYPE_LABELS: Record<string, string> = {
   organization_unclassified: 'Organizație',
   pnrr_entity: 'PNRR',
   mp: 'Parlamentar',
+  member: 'Parlamentar',
+  ins_dataset: 'Matrice INS',
   bill: 'Proiect de lege',
   committee: 'Comisie',
   legal_act: 'Act normativ',
@@ -81,7 +84,7 @@ const statusChip = (hit: SearchHitView): string | undefined => {
   return isInactive(hit) ? 'Inactiv' : undefined;
 };
 
-export const renderRow = (hit: SearchHitView, index: number): string => {
+export const renderRow = (hit: SearchHitView, site = SITE_BASE): string => {
   const cui =
     hit.docType !== undefined && CUI_DOC_TYPES.has(hit.docType) ? hit.cuis?.[0] : undefined;
   const metaParts: string[] = [];
@@ -96,11 +99,12 @@ export const renderRow = (hit: SearchHitView, index: number): string => {
     metaParts.push(`📍 ${esc(hit.countyName)}`);
   }
   const chip = statusChip(hit);
+  const url = hitHref(hit, site);
   return `
-    <li class="row" tabindex="0" role="option" data-index="${String(index)}" aria-label="${esc(hit.title)}">
+    <li class="row">
       <div class="row-top">
         <span class="badge${hit.docType === 'company' || hit.docType === 'organization' ? ' accent' : ''}">${esc(docTypeLabel(hit.docType))}</span>
-        <span class="row-title">${esc(hit.title)}</span>
+        ${url === undefined ? `<span class="row-title">${esc(hit.title)}</span>` : `<a class="row-title" href="${esc(url)}">${esc(hit.title)}</a>`}
         ${chip !== undefined ? `<span class="chip-inactive">${esc(chip)}</span>` : ''}
       </div>
       ${metaParts.length > 0 ? `<div class="row-meta">${metaParts.map((p) => `<span>${p}</span>`).join('')}</div>` : ''}

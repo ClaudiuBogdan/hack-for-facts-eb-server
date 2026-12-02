@@ -23,6 +23,7 @@ import {
   makePrimariiContributor,
   toProfileSlice,
 } from '@/modules/primarii-transparency/shell/contributor.js';
+import { makePrimariiMcpTools } from '@/modules/primarii-transparency/shell/mcp/tools.js';
 
 import type { PrimariiRepository } from '@/modules/primarii-transparency/core/ports.js';
 import type {
@@ -152,6 +153,21 @@ describe('territoryForEntity enriches via the kernel territoryForCui (single pat
     expect(res.isOk() && res.value?.countyName).toBe('NEAMT');
     expect(res.isOk() && res.value?.region).toBe('Nord-Est');
   });
+});
+
+it('returns the matched total and a usable MCP cursor for the filtered registry', async () => {
+  const tool = makePrimariiMcpTools({
+    ...makeDeps({
+      listEntities: (_filter, page) =>
+        okR({ items: [STATUS], next: page.after === undefined ? 'second' : null, totalCount: 2 }),
+    }),
+    clientBaseUrl: 'https://example.test',
+  }).find((candidate) => candidate.name === 'list_primarii_entities')!;
+  const first = await tool.handler({ limit: 1 });
+  expect(first.meta).toEqual({ totalCount: 2, nextCursor: 'second' });
+  expect(first.summary).toBe('1 UAT(s) on this page; 2 match the filter. More pages available.');
+  const last = await tool.handler({ limit: 1, after: first.meta?.['nextCursor'] });
+  expect(last.meta).toEqual({ totalCount: 2, nextCursor: null });
 });
 
 describe('resolveFilters routes dims + emits kernel ResolveHit (kind, not dim)', () => {

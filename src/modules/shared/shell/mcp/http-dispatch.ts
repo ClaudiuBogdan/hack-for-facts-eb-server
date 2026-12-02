@@ -14,25 +14,18 @@
  * Fastify `inject()` alike.
  */
 
+// eslint-disable-next-line import-x/no-unresolved -- SDK wildcard subpath exports
+import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
+
 import type { PagingIdentity } from '../../core/paging-access.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 
-interface JsonRpcMessage {
-  jsonrpc?: string;
-  id?: string | number | null;
-  method?: string;
-  result?: unknown;
-  error?: unknown;
-  [k: string]: unknown;
-}
-
-interface DispatchTransport {
-  start(): Promise<void>;
-  send(message: JsonRpcMessage): Promise<void>;
-  close(): Promise<void>;
-  onmessage?: (message: JsonRpcMessage) => void;
-  onclose?: () => void;
-  onerror?: (error: Error) => void;
+interface JsonRpcResponse {
+  readonly jsonrpc: '2.0';
+  readonly id: string | number | null;
+  readonly result?: unknown;
+  readonly error?: { readonly code: number; readonly message: string; readonly data?: unknown };
 }
 
 /** What one HTTP request tells the server it builds: the caller's paging identity. */
@@ -46,33 +39,16 @@ export interface McpDispatchContext {
 export type McpServerFactory = (context?: McpDispatchContext) => McpServer;
 
 export interface McpHttpDispatcher {
-  /** Dispatch one JSON-RPC request and return the response (or null for notifications). */
-  dispatch(message: unknown, context?: McpDispatchContext): Promise<JsonRpcMessage | null>;
+  /** Dispatch one request, or acknowledge a notification or response with null. */
+  dispatch(message: unknown, context?: McpDispatchContext): Promise<JsonRpcResponse | null>;
   close(): Promise<void>;
 }
 
-/** True only for a JSON-RPC RESPONSE (has result/error, no method). */
-const isResponse = (m: JsonRpcMessage): boolean =>
-  m.method === undefined && (m.result !== undefined || m.error !== undefined);
-
-const invalidRequest = (): JsonRpcMessage => ({
+const invalidRequest = (): JsonRpcResponse => ({
   jsonrpc: '2.0',
   id: null,
   error: { code: -32_600, message: 'Invalid Request' },
 });
-
-const isJsonRpcRequest = (raw: unknown): raw is JsonRpcMessage => {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
-  const message = raw as JsonRpcMessage;
-  if (message.jsonrpc !== '2.0' || typeof message.method !== 'string' || message.method === '') {
-    return false;
-  }
-  return (
-    message.id === undefined ||
-    typeof message.id === 'string' ||
-    (typeof message.id === 'number' && Number.isFinite(message.id))
-  );
-};
 
 /**
  * Build the per-request dispatcher. Each `dispatch` spins up a fresh server +
@@ -83,20 +59,25 @@ export const createMcpHttpDispatcher = (makeServer: McpServerFactory): McpHttpDi
   let closed = false;
 
   return {
-    async dispatch(raw: unknown, context?: McpDispatchContext): Promise<JsonRpcMessage | null> {
+    async dispatch(raw: unknown, context?: McpDispatchContext): Promise<JsonRpcResponse | null> {
       if (closed)
         return { jsonrpc: '2.0', id: null, error: { code: -32_000, message: 'dispatcher closed' } };
 
-      if (!isJsonRpcRequest(raw)) return invalidRequest();
-
-      const message = raw;
+      // Use the same envelope rules as the SDK. A message its protocol silently ignores
+      // must never tie up a pending request until the timeout.
+      const parsed = JSONRPCMessageSchema.safeParse(raw);
+      if (!parsed.success) return invalidRequest();
+      const message = parsed.data;
+      // This stateless endpoint issues no server-to-client requests. Notifications
+      // (including initialized) and client responses have no pending state to update.
+      if (!('method' in message) || !('id' in message)) return null;
       const clientId = message.id;
       const server = makeServer(context);
 
-      let resolveOnce: ((m: JsonRpcMessage | null) => void) | undefined;
+      let resolveOnce: ((m: JsonRpcResponse | null) => void) | undefined;
       let responseTimer: ReturnType<typeof setTimeout> | undefined;
 
-      const settle = (messageToSend: JsonRpcMessage | null): void => {
+      const settle = (messageToSend: JsonRpcResponse | null): void => {
         const resolve = resolveOnce;
         if (resolve === undefined) return;
         resolveOnce = undefined;
@@ -107,29 +88,26 @@ export const createMcpHttpDispatcher = (makeServer: McpServerFactory): McpHttpDi
         resolve(messageToSend);
       };
 
-      const transport: DispatchTransport = {
+      const transport: Transport = {
         start: () => Promise.resolve(),
-        close: () => Promise.resolve(),
+        close: () => {
+          transport.onclose?.();
+          return Promise.resolve();
+        },
         // Capture the FIRST response for this request id (ignore server-
         // originated requests/notifications, which carry a method).
         send: (out) => {
-          if (isResponse(out) && out.id === clientId) {
-            settle(out);
+          if (!('method' in out) && out.id === clientId) {
+            settle({ ...out, id: clientId });
           }
           return Promise.resolve();
         },
       };
 
       try {
-        await server.connect(transport as unknown as Parameters<typeof server.connect>[0]);
+        await server.connect(transport);
 
-        // Notification: fire and forget, no response expected.
-        if (clientId === undefined) {
-          transport.onmessage?.(message);
-          return null;
-        }
-
-        return await new Promise<JsonRpcMessage | null>((resolve) => {
+        return await new Promise<JsonRpcResponse | null>((resolve) => {
           resolveOnce = resolve;
           responseTimer = setTimeout(() => {
             settle({

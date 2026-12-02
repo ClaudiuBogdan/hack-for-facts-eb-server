@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PNRR_GRAIN_NOTE, type PnrrEntityProfile } from '@/modules/pnrr/core/types.js';
 import { getPnrrEntityProfile, listPnrrPayments } from '@/modules/pnrr/core/usecases.js';
 import { makePnrrContributor, toProfileSlice } from '@/modules/pnrr/shell/contributor.js';
+import { makePnrrMcpTools } from '@/modules/pnrr/shell/mcp/tools.js';
 import { databaseError, type ApiError } from '@/modules/shared/index.js';
 
 import type { PnrrRepository } from '@/modules/pnrr/core/ports.js';
@@ -134,5 +135,66 @@ describe('contributor', () => {
     const contributor = makePnrrContributor(repo);
     const res = await contributor.presenceFor('16054368');
     expect(res.isErr()).toBe(true);
+  });
+});
+
+describe('PNRR MCP cash amounts', () => {
+  it.each([
+    [null, 'net RON unavailable'],
+    ['0.00', '0.00 lei net cash'],
+  ] as const)('keeps net RON %s in the group summary', async (totalLei, expected) => {
+    const rows = [
+      {
+        key: 'C5',
+        label: null,
+        count: 1,
+        totalLei,
+        totalEur: '22.13',
+        grossLei: null,
+        reversalLei: null,
+        zeroAdjustmentCount: 0,
+      },
+    ];
+    const tools = makePnrrMcpTools({
+      repo: repoStub({ aggregatePayments: async () => ok(rows) }),
+      clientBaseUrl: 'https://transparenta.eu',
+    });
+    const out = await tools
+      .find((tool) => tool.name === 'aggregate_pnrr_payments')!
+      .handler({ groupBy: 'component', filter: { componentCode: { eq: 'C5' } } });
+    expect(out.items).toEqual(rows);
+    expect(out.summary).toContain(expected);
+  });
+  it('reports a reversal without inventing a gross disbursement', async () => {
+    const payments = {
+      ...PROFILE.payments,
+      count: 1,
+      totalLei: '-7.50',
+      totalEur: null,
+      grossLei: null,
+      reversalLei: '7.50',
+    };
+    const repo = repoStub({
+      getEntity: async () =>
+        ok({
+          cui: PROFILE.cui,
+          name: null,
+          nameSource: null,
+          caenCode: null,
+          isActive: null,
+          isVatPayer: null,
+          roles: { beneficiary: true, applicant: false, winner: false, subcontractor: false },
+          hubs: [],
+          firstSeenSource: null,
+        }),
+      getEntityProfile: async () => ok({ ...PROFILE, payments }),
+    });
+    const tools = makePnrrMcpTools({ repo, clientBaseUrl: 'https://transparenta.eu' });
+    const out = await tools
+      .find((tool) => tool.name === 'get_pnrr_entity')!
+      .handler({ cui: PROFILE.cui });
+    expect(out.item).toMatchObject({ profile: { payments } });
+    expect(out.summary).toContain('-7.50 lei net');
+    expect(out.summary).toContain('gross disbursements unavailable, reversals 7.50 lei');
   });
 });

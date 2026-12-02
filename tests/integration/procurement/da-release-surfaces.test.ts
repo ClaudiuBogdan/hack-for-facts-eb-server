@@ -343,6 +343,15 @@ describe('parity and envelope', () => {
     });
   });
 
+  it('reports no counted amount when matching purchases are uncounted', async () => {
+    const m = await callTool(surfaces.deps, 'aggregate_procurement_da_totals', { counted: false });
+    const restTotals = await rest(surfaces, '/totals?counted=false');
+    const expected = { overall: { countedValue: null, countedCount: '0' } };
+    expect(restTotals.body['data']).toMatchObject(expected);
+    expect(m.content['item']).toMatchObject(expected);
+    expect(m.content['summary']).toContain('No counted value');
+  });
+
   it('serves the same totals on all three surfaces', async () => {
     const g = await gql(
       surfaces,

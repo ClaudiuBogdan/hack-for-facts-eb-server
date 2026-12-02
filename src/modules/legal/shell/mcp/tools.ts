@@ -13,6 +13,14 @@
  */
 
 import {
+  invalidInput,
+  mcpToolError,
+  type FilterInput,
+  type KernelMcpTool,
+  type McpToolOutput,
+} from '@/modules/shared/index.js';
+
+import {
   countLegalActsInput,
   getLegalActInput,
   getLegalActLinksInput,
@@ -57,7 +65,6 @@ import type {
   LegalVersionProvenance,
 } from '../../core/types.js';
 import type { V2DefaultForm } from '../../core/v2/forms.js';
-import type { FilterInput, KernelMcpTool, McpToolOutput } from '@/modules/shared/index.js';
 
 /** The client search page's `q` bound (`legalFinderSearchSchema`). */
 const CLIENT_SEARCH_Q_MAX = 400;
@@ -87,11 +94,6 @@ const filterArg = (args: Record<string, unknown>): FilterInput => {
   const v = args['filter'];
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as FilterInput) : {};
 };
-const errorOut = (kind: string, message: string): McpToolOutput => ({
-  ok: false,
-  kind,
-  error: message,
-});
 const n = (x: number): string => String(x);
 
 /** Build the act ref from `actId` or `citation` args. */
@@ -142,10 +144,11 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     inputShape: resolveLegalFiltersInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = str(args, 'dim') as LegalResolveDim | undefined;
-      if (dim === undefined) return errorOut(LEGAL_MCP_KINDS.resolve, 'dim is required');
+      if (dim === undefined)
+        return mcpToolError(LEGAL_MCP_KINDS.resolve, invalidInput('dim is required'));
       const q = str(args, 'q') ?? '';
       const res = await resolveLegalFilters(resolveDeps, dim, q, intArg(args, 'limit', 10));
-      if (res.isErr()) return errorOut(LEGAL_MCP_KINDS.resolve, res.error.message);
+      if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.resolve, res.error);
       return {
         ok: true,
         kind: LEGAL_MCP_KINDS.resolve,
@@ -163,14 +166,15 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     inputShape: getLegalActInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);
-      if (ref === null) return errorOut(LEGAL_MCP_KINDS.actCard, 'actId or citation is required');
+      if (ref === null)
+        return mcpToolError(LEGAL_MCP_KINDS.actCard, invalidInput('actId or citation is required'));
       const res = await getAct(acts, ref);
-      if (res.isErr()) return errorOut(LEGAL_MCP_KINDS.actCard, res.error.message);
+      if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.actCard, res.error);
       const card = res.value;
       if (card === null)
         return { ok: true, kind: LEGAL_MCP_KINDS.actCard, query: ref, summary: 'No matching act.' };
       const provRes = await acts.versionProvenanceForActs([card.actId]);
-      if (provRes.isErr()) return errorOut(LEGAL_MCP_KINDS.actCard, provRes.error.message);
+      if (provRes.isErr()) return mcpToolError(LEGAL_MCP_KINDS.actCard, provRes.error);
       const provenance = provRes.value.get(card.actId) ?? null;
       const note = noteFor(provenance);
       // the notices shown beside the card's own newerNotAvailable count (core/v2/notices.ts)
@@ -201,16 +205,23 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     inputShape: searchLegalActsInput,
     async handler(args): Promise<McpToolOutput> {
       const q = str(args, 'q');
-      if (q === undefined) return errorOut(LEGAL_MCP_KINDS.search, 'q is required');
+      if (q === undefined)
+        return mcpToolError(LEGAL_MCP_KINDS.search, invalidInput('q is required'));
+      if (args['includeSuspicious'] === true)
+        return mcpToolError(
+          LEGAL_MCP_KINDS.search,
+          invalidInput('Suspicious or stub extractions cannot be included in legal search.')
+        );
       const channel = (str(args, 'channel') as 'auto' | 'sections' | 'docs' | undefined) ?? 'auto';
+      const filter = filterArg(args);
       const res = await searchLegal(searchDeps, {
         q,
-        filter: filterArg(args),
+        filter,
         channel,
         includeHistorical: boolArg(args, 'includeHistorical'),
         limit: intArg(args, 'limit', 20),
       });
-      if (res.isErr()) return errorOut(LEGAL_MCP_KINDS.search, res.error.message);
+      if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.search, res.error);
       const { acts: actHits, sections, caveats } = res.value;
       // What answered and how complete it is (I-23: these were dropped here).
       const completeness = {
@@ -240,7 +251,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       return {
         ok: true,
         kind: LEGAL_MCP_KINDS.search,
-        query: { q, channel },
+        query: { q, channel, filter, includeHistorical: boolArg(args, 'includeHistorical') },
         link: searchLink(q),
         items: stampedActs,
         item: { acts: stampedActs, sections: stampedSections, caveats, ...completeness },
@@ -259,9 +270,10 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     inputShape: getLegalActLinksInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);
-      if (ref === null) return errorOut(LEGAL_MCP_KINDS.links, 'actId or citation is required');
+      if (ref === null)
+        return mcpToolError(LEGAL_MCP_KINDS.links, invalidInput('actId or citation is required'));
       const actRes = await resolveCitedAct(acts, ref);
-      if (actRes.isErr()) return errorOut(LEGAL_MCP_KINDS.links, actRes.error.message);
+      if (actRes.isErr()) return mcpToolError(LEGAL_MCP_KINDS.links, actRes.error);
       const act = actRes.value;
       if (act === null)
         return { ok: true, kind: LEGAL_MCP_KINDS.links, query: ref, summary: 'No matching act.' };
@@ -285,7 +297,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       }
       if (direction === 'out') {
         const out = await getActLinksOut(graph, act.actId, relations, page);
-        if (out.isErr()) return errorOut(LEGAL_MCP_KINDS.links, out.error.message);
+        if (out.isErr()) return mcpToolError(LEGAL_MCP_KINDS.links, out.error);
         return {
           ok: true,
           kind: LEGAL_MCP_KINDS.links,
@@ -299,7 +311,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         };
       }
       const incoming = await getActLinksIn(graph, act.actId, relations, page);
-      if (incoming.isErr()) return errorOut(LEGAL_MCP_KINDS.links, incoming.error.message);
+      if (incoming.isErr()) return mcpToolError(LEGAL_MCP_KINDS.links, incoming.error);
       let items: readonly unknown[] = incoming.value.items;
       if (deps.v2 === true) {
         // legal_v2: the citing act as legal_v2 serves it (identity + gated
@@ -309,12 +321,12 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
           return id === null ? [] : [id];
         });
         const found = await acts.findActsByIds(ids);
-        if (found.isErr()) return errorOut(LEGAL_MCP_KINDS.links, found.error.message);
+        if (found.isErr()) return mcpToolError(LEGAL_MCP_KINDS.links, found.error);
         // One batched default-form read for every citing act (no per-row query).
         const defaultsRes =
           acts.defaultFormsForActs === undefined ? null : await acts.defaultFormsForActs(ids);
         if (defaultsRes?.isErr() === true) {
-          return errorOut(LEGAL_MCP_KINDS.links, defaultsRes.error.message);
+          return mcpToolError(LEGAL_MCP_KINDS.links, defaultsRes.error);
         }
         const defaults: ReadonlyMap<string, V2DefaultForm> =
           defaultsRes?.isOk() === true ? defaultsRes.value : new Map<string, V2DefaultForm>();
@@ -360,9 +372,13 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     inputShape: getLegalActTimelineInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);
-      if (ref === null) return errorOut(LEGAL_MCP_KINDS.timeline, 'actId or citation is required');
+      if (ref === null)
+        return mcpToolError(
+          LEGAL_MCP_KINDS.timeline,
+          invalidInput('actId or citation is required')
+        );
       const actRes = await resolveCitedAct(acts, ref);
-      if (actRes.isErr()) return errorOut(LEGAL_MCP_KINDS.timeline, actRes.error.message);
+      if (actRes.isErr()) return mcpToolError(LEGAL_MCP_KINDS.timeline, actRes.error);
       const act = actRes.value;
       if (act === null)
         return {
@@ -384,7 +400,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         };
       }
       const res = await getActTimeline(acts, graph, act.actId);
-      if (res.isErr()) return errorOut(LEGAL_MCP_KINDS.timeline, res.error.message);
+      if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.timeline, res.error);
       const { entries: events, complete } = res.value;
       const first = events[0]?.effectiveDate ?? '—';
       const last = events[events.length - 1]?.effectiveDate ?? '—';
@@ -411,23 +427,28 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       const documentId = str(args, 'documentId');
       const path = str(args, 'path');
       if (documentId === undefined || path === undefined) {
-        return errorOut(LEGAL_MCP_KINDS.node, 'documentId and path are required');
+        return mcpToolError(LEGAL_MCP_KINDS.node, invalidInput('documentId and path are required'));
       }
       const res = await getOutlineEntry(outline, documentId, path);
-      if (res.isErr()) return errorOut(LEGAL_MCP_KINDS.node, res.error.message);
+      if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.node, res.error);
       // The node belongs to THIS document, so it is stamped with that document's
       // own version rather than the act's canonical one.
       const provRes = await acts.versionProvenanceForDocument(documentId);
-      if (provRes.isErr()) return errorOut(LEGAL_MCP_KINDS.node, provRes.error.message);
+      if (provRes.isErr()) return mcpToolError(LEGAL_MCP_KINDS.node, provRes.error);
       const actIdRes = await acts.documentActId(documentId);
-      if (actIdRes.isErr()) return errorOut(LEGAL_MCP_KINDS.node, actIdRes.error.message);
+      if (actIdRes.isErr()) return mcpToolError(LEGAL_MCP_KINDS.node, actIdRes.error);
       const docLink =
         actIdRes.value === null
           ? `${clientBaseUrl}/legislation`
           : `${actLink(actIdRes.value)}?doc=${quoted(documentId)}&nod=${quoted(path)}`;
       const provenance = provRes.value;
       const note = noteFor(provenance);
-      const items = res.value === null ? [] : [res.value];
+      const entry = res.value;
+      const range =
+        typeof entry?.charStart === 'number' && entry.charEnd !== null
+          ? ` (chars ${String(entry.charStart)}–${String(entry.charEnd)})`
+          : '';
+      const items = entry === null ? [] : [entry];
       return {
         ok: true,
         kind: LEGAL_MCP_KINDS.node,
@@ -436,9 +457,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         items,
         meta: provenanceMeta(provenance, note),
         summary:
-          (res.value === null
+          (entry === null
             ? `No outline entry at ${path}.`
-            : `${res.value.label ?? res.value.nodeKind} at ${path} (chars ${String(res.value.charStart ?? 0)}–${String(res.value.charEnd ?? 0)}).`) +
+            : `${entry.label ?? entry.nodeKind} at ${path}${range}.`) +
           (note === null ? '' : ` ${note}`),
       };
     },
@@ -451,12 +472,13 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     inputShape: countLegalActsInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = str(args, 'groupBy') as LegalCountDimension | undefined;
-      if (dim === undefined) return errorOut(LEGAL_MCP_KINDS.counts, 'groupBy is required');
+      if (dim === undefined)
+        return mcpToolError(LEGAL_MCP_KINDS.counts, invalidInput('groupBy is required'));
       const filter = filterArg(args);
       const rawLimit = args['limit'];
       const topN = typeof rawLimit === 'number' ? Math.floor(rawLimit) : undefined;
       const res = await countLegalActs(acts, dim, filter, topN);
-      if (res.isErr()) return errorOut(LEGAL_MCP_KINDS.counts, res.error.message);
+      if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.counts, res.error);
       const { buckets, bucketsTruncated, otherCount } = res.value;
       const top = buckets[0];
       return {
@@ -497,7 +519,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         ...(undatedOnly && { undatedOnly }),
         page: { first: intArg(args, 'limit', 20), ...(after !== undefined && { after }) },
       });
-      if (res.isErr()) return errorOut(LEGAL_MCP_KINDS.changes, res.error.message);
+      if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.changes, res.error);
       const { items, next } = res.value;
       const newest = items[0]?.effectiveDate ?? '—';
       const oldest = items[items.length - 1]?.effectiveDate ?? '—';

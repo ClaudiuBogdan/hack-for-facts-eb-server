@@ -130,6 +130,7 @@ describe('judicial MCP tool links', () => {
       cui: '14399840',
       category: ['Penal'],
     });
+    expect(out.query).toMatchObject({ cui: '14399840', category: ['Penal'] });
     expect(out).not.toHaveProperty('link');
     const byYear = await tool('get_company_litigation').handler({
       cui: '14399840',

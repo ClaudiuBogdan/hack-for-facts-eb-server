@@ -16,8 +16,10 @@
  * failure carries the typed `errorType` / `errorCode` beside its message.
  */
 
+import { Decimal } from 'decimal.js';
+
 import {
-  GRAPHQL_ERROR_CODE,
+  mcpToolError,
   invalidInput,
   type ApiError,
   type CursorPageRequest,
@@ -133,15 +135,8 @@ const optionalDirectId = (
 };
 
 /** The typed failure envelope (message + errorType + aligned errorCode). */
-const failure = (kind: string, error: ApiError): McpToolOutput => ({
-  ok: false,
-  kind,
-  error: error.message,
-  errorType: error.type,
-  errorCode: GRAPHQL_ERROR_CODE[error.type],
-});
 const required = (kind: string, message: string, field: string): McpToolOutput =>
-  failure(kind, invalidInput(message, field));
+  mcpToolError(kind, invalidInput(message, field));
 const n = (x: number): string => String(x);
 
 /**
@@ -209,7 +204,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
       // The usecase validates dim / q / limit before any repo access.
       const dim = args['dim'];
       const res = await resolveJudicialFilters(repos, dim, args['q'], args['limit']);
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.resolve, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.resolve, res.error);
       // PRIVACY (S1, codex P0): NEVER echo the raw query `q` back on the output —
       // for dim='companyName' a person-name query reflected into the envelope would
       // itself be a leak. The output carries ONLY matched dictionary values (which
@@ -231,11 +226,12 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
     inputShape: getJudicialCaseInput,
     async handler(args): Promise<McpToolOutput> {
       const caseIdArg = optionalDirectId(args, 'caseId');
-      if (!caseIdArg.ok) return failure(JUDICIAL_MCP_KINDS.caseDetail, caseIdArg.error);
+      if (!caseIdArg.ok) return mcpToolError(JUDICIAL_MCP_KINDS.caseDetail, caseIdArg.error);
       const institutionArg = optionalString(args, 'institutionCode');
-      if (!institutionArg.ok) return failure(JUDICIAL_MCP_KINDS.caseDetail, institutionArg.error);
+      if (!institutionArg.ok)
+        return mcpToolError(JUDICIAL_MCP_KINDS.caseDetail, institutionArg.error);
       const numberArg = optionalString(args, 'caseNumber');
-      if (!numberArg.ok) return failure(JUDICIAL_MCP_KINDS.caseDetail, numberArg.error);
+      if (!numberArg.ok) return mcpToolError(JUDICIAL_MCP_KINDS.caseDetail, numberArg.error);
       const caseId = caseIdArg.value;
       const institutionCode = institutionArg.value;
       const caseNumber = numberArg.value;
@@ -251,7 +247,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
         ...(institutionCode !== undefined && { institutionCode }),
         ...(caseNumber !== undefined && { caseNumber }),
       });
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.caseDetail, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.caseDetail, res.error);
       const detail = res.value;
       if (detail === null) {
         return {
@@ -269,7 +265,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
           judicialCaseLink(clientBaseUrl, detail.case.institutionCode, detail.case.caseNumber)
         ),
         item: detail,
-        summary: `Case ${detail.case.caseNumber} at ${detail.case.institutionCode}: ${detail.case.stageName ?? detail.case.stage ?? 'n/a'}, ${n(detail.hearings.length)} hearings, ${n(detail.personPartyCount)} private-person parties (names withheld).`,
+        summary: `Case ${detail.case.caseNumber} at ${detail.case.institutionCode}: ${detail.case.stageName ?? detail.case.stage ?? 'n/a'}, ${n(detail.hearings.length)} hearings, ${n(detail.personPartyCount)} parties classified as person or unknown (names withheld).`,
       };
     },
   };
@@ -288,13 +284,14 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
           'groupBy'
         );
       }
-      const res = await getCourtCaseload(repos, groupBy, aggregateFilter(args));
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.caseload, res.error);
+      const filter = aggregateFilter(args);
+      const res = await getCourtCaseload(repos, groupBy, filter);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.caseload, res.error);
       const agg = res.value;
       return {
         ok: true,
         kind: JUDICIAL_MCP_KINDS.caseload,
-        query: { groupBy },
+        query: { groupBy, filter },
         ...withLink(
           judicialCaseloadLink(
             clientBaseUrl,
@@ -310,7 +307,10 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
         ),
         items: agg.groups,
         item: agg,
-        summary: `${n(agg.groups.length)} ${groupBy} group(s); ${n(agg.denominator)} cases (coverage ${(agg.coverage * 100).toFixed(0)}%).`,
+        summary:
+          agg.denominator === 0
+            ? 'No cases match these filters.'
+            : `${n(agg.groups.length)} ${groupBy} group(s); ${n(agg.denominator)} cases; ${new Decimal(agg.coverage).times(100).toFixed(0)}% have a recorded group value.`,
       };
     },
   };
@@ -332,14 +332,20 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
         yearFrom: args['yearFrom'],
         yearTo: args['yearTo'],
       });
-      if (filter.isErr()) return failure(JUDICIAL_MCP_KINDS.companyLitigation, filter.error);
+      if (filter.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.companyLitigation, filter.error);
       const res = await getCompanyLitigation(repos, cui, filter.value);
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.companyLitigation, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.companyLitigation, res.error);
       const s = res.value;
       return {
         ok: true,
         kind: JUDICIAL_MCP_KINDS.companyLitigation,
-        query: { cui },
+        query: {
+          cui: s.cui,
+          courtLevel: filter.value?.courtLevels,
+          category: filter.value?.categories,
+          yearFrom: filter.value?.yearFrom,
+          yearTo: filter.value?.yearTo,
+        },
         // The usecase's normalized CUI (`RO 14399840` reads as `14399840`), the one the client's profile route accepts;
         // a filtered summary is not what the profile's litigation band shows, so it gets no link.
         ...withLink(
@@ -350,7 +356,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
             : companyLitigationLink(clientBaseUrl, s.cui)
         ),
         item: s,
-        summary: `Company ${cui}: ${n(s.caseCount)} published case links (coverage ${(s.coverage * 100).toFixed(0)}%).${s.caveats.length > 0 ? ` ${s.caveats.join(' ')}` : ''}`,
+        summary: `Company ${s.cui}: ${n(s.caseCount)} published case links.${s.caveats.length > 0 ? ` ${s.caveats.join(' ')}` : ''}`,
       };
     },
   };
@@ -368,7 +374,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
       const caseId = caseIdArg;
       // The usecase rejects a negative, malformed or overflowing id before SQL.
       const res = await getCaseLegalRefs(repos, caseId);
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.legalRefs, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.legalRefs, res.error);
       const refs = res.value;
       const resolved = refs.filter((r) => r.resolutionStatus === 'unique').length;
       return {
@@ -393,7 +399,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
       const res = await listCourts(repos, flatToFilter(COURT_FLAT_RULES, args));
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.courts, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.courts, res.error);
       return {
         ok: true,
         kind: JUDICIAL_MCP_KINDS.courts,
@@ -417,7 +423,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
         return required(JUDICIAL_MCP_KINDS.court, 'institutionCode is required', 'institutionCode');
       }
       const res = await getCourtTree(repos, code);
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.court, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.court, res.error);
       if (res.value === null) {
         return {
           ok: true,
@@ -452,14 +458,14 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
         return required(JUDICIAL_MCP_KINDS.cases, 'dir must be ASC or DESC', 'dir');
       }
       const page = pageOf(args);
-      if (!page.ok) return failure(JUDICIAL_MCP_KINDS.cases, page.error);
+      if (!page.ok) return mcpToolError(JUDICIAL_MCP_KINDS.cases, page.error);
       const res = await listCases(repos, {
         filter: flatToFilter(CASE_FLAT_RULES, args),
         sort: sortArg,
         dir: dirArg === 'ASC' ? 'asc' : 'desc',
         page: page.page,
       });
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.cases, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.cases, res.error);
       const items = res.value.items.map((item) => item.node);
       return {
         ok: true,
@@ -484,7 +490,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
         return required(JUDICIAL_MCP_KINDS.lineage, 'caseId is required', 'caseId');
       }
       const res = await getCaseLineage(repos, caseId);
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.lineage, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.lineage, res.error);
       return {
         ok: true,
         kind: JUDICIAL_MCP_KINDS.lineage,
@@ -513,11 +519,11 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
         yearFrom: args['yearFrom'],
         yearTo: args['yearTo'],
       });
-      if (filter.isErr()) return failure(JUDICIAL_MCP_KINDS.companyCases, filter.error);
+      if (filter.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.companyCases, filter.error);
       const page = pageOf(args);
-      if (!page.ok) return failure(JUDICIAL_MCP_KINDS.companyCases, page.error);
+      if (!page.ok) return mcpToolError(JUDICIAL_MCP_KINDS.companyCases, page.error);
       const res = await listCompanyLitigationCases(repos, cui, page.page, filter.value);
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.companyCases, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.companyCases, res.error);
       return {
         ok: true,
         kind: JUDICIAL_MCP_KINDS.companyCases,
@@ -541,9 +547,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
         return required(JUDICIAL_MCP_KINDS.citingAct, 'targetActId is required', 'targetActId');
       }
       const page = pageOf(args);
-      if (!page.ok) return failure(JUDICIAL_MCP_KINDS.citingAct, page.error);
+      if (!page.ok) return mcpToolError(JUDICIAL_MCP_KINDS.citingAct, page.error);
       const res = await listCasesCitingAct(repos, targetActId, page.page);
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.citingAct, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.citingAct, res.error);
       const items = res.value.items.map((item) => item.node);
       return {
         ok: true,
@@ -564,7 +570,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
     strictInput: true,
     async handler(): Promise<McpToolOutput> {
       const res = await listDecisionIssuingBodies(repos);
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.issuingBodies, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.issuingBodies, res.error);
       return {
         ok: true,
         kind: JUDICIAL_MCP_KINDS.issuingBodies,
@@ -587,7 +593,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
         first: args['first'],
         after: args['after'],
       });
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.decisions, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.decisions, res.error);
       const items = res.value.items.map((item) => item.node);
       return {
         ok: true,
@@ -608,7 +614,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
       const res = await getDecision(repos, args['decisionId']);
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.decision, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.decision, res.error);
       const query = { decisionId: args['decisionId'] };
       if (res.value === null) {
         return {
@@ -636,7 +642,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
       const res = await getDecisionBySource(repos, args['sourceSystem'], args['sourceRef']);
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.decision, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.decision, res.error);
       const query = { sourceSystem: args['sourceSystem'], sourceRef: args['sourceRef'] };
       if (res.value === null) {
         return {
@@ -668,7 +674,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
         first: args['first'],
         after: args['after'],
       });
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.decisionLinks, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.decisionLinks, res.error);
       const items = res.value.items.map((item) => item.node);
       return {
         ok: true,
@@ -690,7 +696,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
     async handler(args): Promise<McpToolOutput> {
       const dim = args['dim'];
       const res = await resolveDecisionFilters(repos, dim, args['q'], args['limit']);
-      if (res.isErr()) return failure(JUDICIAL_MCP_KINDS.resolve, res.error);
+      if (res.isErr()) return mcpToolError(JUDICIAL_MCP_KINDS.resolve, res.error);
       // The query text is never echoed (same rule as resolve_judicial_filters).
       return {
         ok: true,

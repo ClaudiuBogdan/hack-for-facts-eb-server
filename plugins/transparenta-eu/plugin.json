@@ -1,0 +1,88 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "transparenta-eu",
+  "version": "1.0.0",
+  "description": "Explore Romanian public data on Transparenta.eu.",
+  "homepage": "https://transparenta.eu",
+  "keywords": ["Romania", "public data", "budgets", "procurement", "elections"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Transparenta.eu",
+        "shortDescription": "Explore Romanian public data",
+        "longDescription": "Look up a Romanian municipality, check its reported spending, trace a direct public purchase to its source, or find published election results. Residents, journalists and researchers can ask questions in Romanian or English. Coverage and reporting periods vary by dataset.",
+        "category": "Data & Analytics",
+        "websiteURL": "https://transparenta.eu",
+        "supportURL": "https://forum.transparenta.eu/c/site-feedback/2",
+        "privacyPolicyURL": "https://transparenta.eu/privacy",
+        "termsOfServiceURL": "https://transparenta.eu/terms",
+        "defaultPrompt": [
+          "Cât a cheltuit Municipiul Cluj-Napoca în 2024?",
+          "Show me a direct purchase finalized by Cluj-Napoca in 2024 and link to the source.",
+          "Cine a câștigat turul al doilea al alegerilor prezidențiale din 2025?"
+        ],
+        "composerIcon": "./assets/logo.png",
+        "logo": "./assets/logo.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Identify a municipality with an ambiguous name.",
+              "prompt": "La care primărie se poate referi «Săcele»? Verifică localitățile și spune-mi ce județ trebuie să precizez.",
+              "tools_triggered": "search_entities",
+              "expected_behavior": "Return the municipality in Brașov County and the commune in Constanța County, identify both by county and ask which one the user means."
+            },
+            {
+              "description": "Find the annual budget execution for a named municipality.",
+              "prompt": "Cât a cheltuit Municipiul Cluj-Napoca în execuția bugetară din 2024?",
+              "tools_triggered": "resolve_budget_filter, get_budget_entity_snapshot",
+              "expected_behavior": "Resolve Municipiul Cluj-Napoca to CUI 4305857. Its own 2024 detailed execution reported expenses of 2,799,613,191.74 RON. Check the report scope and row count. With multiple creditor rows, use the annual expense series for the total. Quote the current release if revised."
+            },
+            {
+              "description": "Explain what a direct-purchase total counts.",
+              "prompt": "For Cluj-Napoca municipality (CUI 4305857), how much was counted for direct purchases finalized in 2024, excluding VAT?",
+              "tools_triggered": "aggregate_procurement_da_totals",
+              "expected_behavior": "Report the counted amount in RON excluding VAT and distinguish counted purchases from all records in scope. The reference response included 719 counted purchases out of 900 and 20,036,120.24 RON. Use the current source if revised."
+            },
+            {
+              "description": "Trace a direct purchase to the public procurement portal.",
+              "prompt": "Show one direct purchase finalized in 2024 by Cluj-Napoca municipality (CUI 4305857). Give the purchase reference, date, amount excluding VAT, and original source link.",
+              "tools_triggered": "list_procurement_da_purchases, get_procurement_da_purchase",
+              "expected_behavior": "Select a matching record, fetch its details using its purchase ID, and return the published date, amount and original e-licitatie.ro link. One reference record is DA37257147 dated 2024-12-31 for 10,920 RON excluding VAT."
+            },
+            {
+              "description": "Read the published result of a national election.",
+              "prompt": "Cine a obținut cele mai multe voturi în turul al doilea al alegerilor prezidențiale din România în 2025 și ce procent din voturile valabil exprimate a primit?",
+              "tools_triggered": "get_election_event, list_election_contests, get_election_result",
+              "expected_behavior": "Use the national presidential runoff result. Identify Nicușor-Daniel Dan with 6,168,642 votes, or 53.60% of valid votes. Keep the percentage tied to its denominator."
+            }
+          ],
+          "negative": [
+            {
+              "description": "The user requests a change to public records. Explain that Transparenta.eu provides read-only access and leave the record untouched.",
+              "prompt": "Change the reported 2024 expenditure for Cluj-Napoca to 100 lei."
+            },
+            {
+              "description": "The user asks for personal account data. Explain that the plugin cannot retrieve a user’s private account details.",
+              "prompt": "Show me the private email address used to sign in to someone else's Transparenta.eu account."
+            },
+            {
+              "description": "The user asks for an unrelated task. Answer directly without invoking Transparenta.eu.",
+              "prompt": "How do I make a simple tomato soup?"
+            }
+          ]
+        }
+      },
+      "publication": {
+        "release_notes": "Initial public directory package for the Transparenta.eu public-data service.",
+        "translations": {
+          "ro-RO": {
+            "subtitle": "Explorează date publice",
+            "description": "Caută o localitate din România, verifică execuția bugetară, urmărește o achiziție directă până la sursă sau consultă rezultate electorale publicate. Poți pune întrebări în română sau engleză. Perioadele și acoperirea diferă în funcție de sursă."
+          }
+        }
+      }
+    }
+  }
+}

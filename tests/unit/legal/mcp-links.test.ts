@@ -4,21 +4,27 @@
  * client does not serve; the client's surface is `/legislation/...`, with the
  * act page's `doc`/`nod` parameters and section anchors.
  */
-import { ok } from 'neverthrow';
+import { err, ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import { makeMonitorulMcpTools } from '@/modules/legal/mo/mcp.js';
 import { makeLegalMcpTools } from '@/modules/legal/shell/mcp/tools.js';
+import {
+  kernelToolInputSchema,
+  upstreamError,
+  type KernelMcpTool,
+} from '@/modules/shared/index.js';
 
 import type { LegalActsRepo, LegalGraphRepo } from '@/modules/legal/core/ports.js';
 import type { MonitorulRepo } from '@/modules/legal/mo/ports.js';
-import type { KernelMcpTool } from '@/modules/shared/index.js';
 
 const BASE = 'https://transparenta.eu';
 const ACT = { actId: '66150', displayCitation: 'Legea nr. 227/2015', status: 'modificat' };
 const page = ok({ items: [], next: null });
 
 const acts = {
+  documentActId: async () => ok('66150'),
+  versionProvenanceForDocument: async () => ok(null),
   resolveActRef: async () => ok(ACT),
   findActById: async () => ok(ACT),
   resolveActCandidates: async () => ok([ACT]),
@@ -32,14 +38,17 @@ const graph = {
   incomingRefs: async () => page,
 } as unknown as LegalGraphRepo;
 
-const legalTools = makeLegalMcpTools({
+const legalDeps = {
   acts,
   graph,
-  outline: {} as never,
+  outline: {
+    entryByPath: async () => ok({ label: 'Article', charStart: 0, charEnd: null }),
+  } as never,
   searchDeps: {} as never,
   resolveDeps: {} as never,
   clientBaseUrl: BASE,
-});
+};
+const legalTools = makeLegalMcpTools(legalDeps);
 
 const moRepo = {
   getPublicationsForAct: async () => ok([]),
@@ -67,6 +76,43 @@ const run = async (
 };
 
 describe('legal MCP links open client pages', () => {
+  it('keeps the error type needed for public transport redaction', async () => {
+    const tools = makeLegalMcpTools({
+      ...legalDeps,
+      acts: {
+        ...acts,
+        getActCard: async () => err(upstreamError('service diagnostic', 'opensearch')),
+      },
+    });
+    const tool = tools.find((candidate) => candidate.name === 'get_legal_act')!;
+    expect(await tool.handler({ actId: '12' })).toMatchObject({
+      ok: false,
+      errorType: 'Upstream',
+      errorCode: 'BAD_GATEWAY',
+    });
+  });
+  it('rejects a scalar year instead of silently dropping it', () => {
+    const tool = legalTools.find((candidate) => candidate.name === 'search_legal_acts')!;
+    const schema = kernelToolInputSchema(tool);
+    expect(schema.safeParse({ q: 'buget', filter: { year: 2025 } }).success).toBe(false);
+    expect(schema.safeParse({ q: 'buget', filter: { year: { eq: 2025 } } }).success).toBe(true);
+  });
+  it('rejects an unsupported request for suspicious extractions', async () => {
+    const tool = legalTools.find((candidate) => candidate.name === 'search_legal_acts')!;
+    expect(await tool.handler({ q: 'example', includeSuspicious: true })).toMatchObject({
+      ok: false,
+      errorType: 'InvalidInput',
+    });
+  });
+
+  it('does not manufacture a zero character position for an incomplete locator', async () => {
+    const tool = legalTools.find((candidate) => candidate.name === 'get_legal_node')!;
+    const out = await tool.handler({ documentId: 'example', path: 'art:1' });
+    expect(out.summary).toContain('Article at art:1.');
+    expect(out.summary).not.toContain('chars');
+    expect(out.items).toEqual([{ label: 'Article', charStart: 0, charEnd: null }]);
+  });
+
   it('reference links go to the act page anchors, by direction', async () => {
     expect((await run(legalTools, 'get_legal_act_links', { actId: '66150' })).link).toBe(
       `${BASE}/legislation/acts/66150#act-references-in-heading`

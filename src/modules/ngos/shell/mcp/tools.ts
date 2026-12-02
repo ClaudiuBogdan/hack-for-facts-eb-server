@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import {
   GRAPHQL_ERROR_CODE,
+  mcpFilterSchema,
   toTypeBox,
   type ApiError,
   type FilterInput,
@@ -54,7 +55,7 @@ export const makeNgoRegistryMcpTools = (
     description:
       'Browse RNONG registry observations, including rows without CUI. Snapshot-bound pagination. Filters: name.contains, registryNumber.eq, county.eq, category.eq, status.eq, publicUtility.eq. Source assertions are not independently verified current legal status.',
     inputShape: {
-      filter: z.record(z.string(), z.unknown()).optional(),
+      filter: mcpFilterSchema(ngoRegistryFilterSpec).optional(),
       first: z.number().int().min(1).max(100).optional(),
       after: z.string().optional(),
     },

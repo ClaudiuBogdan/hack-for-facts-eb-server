@@ -75,6 +75,8 @@ export interface KernelMcpResource {
   readonly uri: string;
   readonly title?: string;
   readonly description?: string;
+  /** Exact former widget addresses that retained tool descriptors may still read. */
+  readonly previousUris?: readonly string[];
   /** Defaults to the MCP Apps HTML mimetype for `ui://` URIs. */
   readonly mimeType?: string;
   readonly meta?: Readonly<Record<string, unknown>>;

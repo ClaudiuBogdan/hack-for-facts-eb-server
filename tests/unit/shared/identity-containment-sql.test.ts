@@ -76,6 +76,14 @@ describe('identity repo — containment is in the SQL, not just the use case', (
     expect(sql[0]).toContain('privacy_class');
   });
 
+  it('treats a missing tax ID as an exact lookup without a name-search fallback', async () => {
+    const { db, sql } = recordingDb();
+    const result = await makeIdentityRepo(db).resolve('RO4305857');
+    expect(result._unsafeUnwrap()).toBeNull();
+    expect(sql).toHaveLength(1);
+    expect(sql[0]).not.toContain('ilike');
+  });
+
   it('findManyByCui is ONE statement for many keys, and drops withheld ids from it', async () => {
     const { db, sql } = recordingDb();
     await makeIdentityRepo(db).findManyByCui([SERVED, '4305857', WITHHELD_13, SERVED]);

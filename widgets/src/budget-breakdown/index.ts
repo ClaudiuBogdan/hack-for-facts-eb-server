@@ -3,7 +3,11 @@
  * horizontal bar list (functional × economic buckets, share of shown total).
  */
 
-import { bootstrapWidget, type ToolEnvelope, type WidgetHandle } from '../lib/bootstrap.js';
+import { Decimal } from 'decimal.js';
+
+import { bootstrapWidget, type ToolEnvelope } from '../lib/bootstrap.js';
+import { decimalAmount, magnitudeScale, magnitudeWidth } from '../lib/budget.js';
+import { SITE_BASE, httpLink } from '../lib/links.js';
 import { esc, formatCurrency } from '../lib/format.js';
 
 interface BucketView {
@@ -21,8 +25,6 @@ interface AggregateQuery {
   readonly entityCui?: string | null;
 }
 
-const SITE_BASE = 'https://transparenta.eu';
-
 const bucketLabel = (b: BucketView): { name: string; code: string } => {
   const fn = b.functionalName ?? b.functionalCode ?? '—';
   const ec = b.economicName ?? b.economicCode;
@@ -32,7 +34,7 @@ const bucketLabel = (b: BucketView): { name: string; code: string } => {
   };
 };
 
-const render = (output: ToolEnvelope, handle: WidgetHandle): void => {
+const render = (output: ToolEnvelope): void => {
   const root = document.getElementById('root');
   if (root === null) return;
 
@@ -45,13 +47,17 @@ const render = (output: ToolEnvelope, handle: WidgetHandle): void => {
   const query = (output.query ?? {}) as AggregateQuery;
   const category = query.accountCategory === 'INCOME' ? 'venituri' : 'cheltuieli';
 
-  const amounts = buckets.map((b) => Math.abs(Number(b.amount ?? 0)));
-  const max = Math.max(...amounts, 0);
-  const total = amounts.reduce((a, v) => a + (Number.isNaN(v) ? 0 : v), 0);
+  const amounts = buckets.map((bucket) => decimalAmount(bucket.amount));
+  const max = magnitudeScale(amounts);
+  const total = amounts.reduce<Decimal | null>(
+    (sum, value) => (sum !== null && value !== null ? sum.plus(value.abs()) : null),
+    new Decimal(0)
+  );
+  const url = httpLink(output.link) ?? `${SITE_BASE}/budget-explorer?view=treemap`;
 
   const header = `
     <div class="header">
-      <span class="title">Structura pe clasificații — ${esc(category)}</span>
+      <h2 class="title">Structura pe clasificații — ${esc(category)}</h2>
       <span class="context muted">${esc(String(query.year ?? ''))}${query.entityCui !== null && query.entityCui !== undefined ? ` · CUI ${esc(query.entityCui)}` : ''}</span>
     </div>`;
 
@@ -61,16 +67,18 @@ const render = (output: ToolEnvelope, handle: WidgetHandle): void => {
       : `<ul class="buckets">
         ${buckets
           .map((b, i) => {
-            const value = amounts[i] ?? 0;
-            const pct = max > 0 ? Math.max(1, (value / max) * 100) : 0;
-            const share = total > 0 ? ((value / total) * 100).toFixed(1).replace('.', ',') : '0';
+            const value = amounts[i] ?? null;
+            const share =
+              value !== null && total !== null && total.gt(0)
+                ? value.abs().div(total).mul(100).toFixed(1).replace('.', ',')
+                : null;
             const { name, code } = bucketLabel(b);
             return `<li class="bucket" title="${esc(code)}">
               <div class="bucket-top">
                 <span class="bucket-name">${esc(name)} <span class="bucket-code">${esc(code)}</span></span>
-                <span class="bucket-amount">${esc(formatCurrency(b.amount, { compact: true }))} <span class="bucket-share">${esc(share)}%</span></span>
+                <span class="bucket-amount">${esc(formatCurrency(b.amount, { compact: true }))} ${share === null ? '' : `<span class="bucket-share">${esc(share)}%</span>`}</span>
               </div>
-              <div class="bar-track"><div class="bar" style="width:${pct.toFixed(1)}%"></div></div>
+              <div class="bar-track"><div class="bar" style="width:${magnitudeWidth(value, max)}%"></div></div>
             </li>`;
           })
           .join('')}
@@ -78,15 +86,11 @@ const render = (output: ToolEnvelope, handle: WidgetHandle): void => {
 
   const footer = `
     <div class="footer">
-      <span class="muted">transparenta.eu · % din totalul afișat</span>
-      <a data-open-site tabindex="0">Deschide pe site →</a>
+      <span class="muted">transparenta.eu · % din suma valorilor absolute afișate</span>
+      <a href="${esc(url)}">Explorează bugetul pe site →</a>
     </div>`;
 
   root.innerHTML = `<div class="card">${header}${body}${footer}</div>`;
-
-  root.querySelector<HTMLElement>('[data-open-site]')?.addEventListener('click', () => {
-    handle.openLink(`${SITE_BASE}/buget/clasificatie`);
-  });
 };
 
 bootstrapWidget('transparenta-budget-breakdown', render);

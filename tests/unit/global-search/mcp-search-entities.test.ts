@@ -277,6 +277,8 @@ describe('search_entities — structured envelope', () => {
     expect(res).toEqual({
       ok: false,
       kind: 'entity_search',
+      errorType: 'ServiceUnavailable',
+      errorCode: 'SERVICE_UNAVAILABLE',
       error: 'the access of the served identities could not be rechecked; retry',
     });
   });
@@ -536,6 +538,31 @@ describe('search_entities — privacy whitelist (no visibility / no raw attrs le
     expect(item['subtitle']).toBe('CUI 42 · Cluj');
     expect(item['countyName']).toBe('Bihor');
     expect(item['cuis']).toEqual(['42']);
+  });
+
+  it('publishes only the supported text labels from nested index attributes', async () => {
+    const labels = {
+      kind: 'comisie',
+      status: 'activ',
+      group_name: 'Grup parlamentar',
+      chamber: 'Senat',
+      issuer: 'Parlamentul',
+      act_type: 'lege',
+      legal_form: 'SRL',
+      source: 'parliament',
+    };
+    const hit = makeHit({ attrs: { attrs: { ...labels, unreviewed: 'private fixture value' } } });
+    const res = await getSearchTool(buildTools({ hits: [hit] })).handler({ query: 'acme' });
+    expect(res.items?.[0]).toHaveProperty('attrs', labels);
+    expect(JSON.stringify(res)).not.toContain('private fixture value');
+  });
+
+  it('omits attributes when known labels contain unexpected types', async () => {
+    const hit = makeHit({
+      attrs: { attrs: { kind: { label: 'nested' }, status: ['nested'], source: 7 } },
+    });
+    const res = await getSearchTool(buildTools({ hits: [hit] })).handler({ query: 'acme' });
+    expect(res.items?.[0]).not.toHaveProperty('attrs');
   });
 
   it('omits attrs entirely when the hit has no nested attrs object', async () => {

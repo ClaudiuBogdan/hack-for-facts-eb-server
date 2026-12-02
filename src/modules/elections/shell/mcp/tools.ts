@@ -2,12 +2,11 @@ import { Value } from '@sinclair/typebox/value';
 import { z } from 'zod';
 
 import {
-  GRAPHQL_ERROR_CODE,
+  mcpToolError,
+  mcpFilterSchema,
   toTypeBox,
-  type ApiError,
   type FilterInput,
   type KernelMcpTool,
-  type McpToolOutput,
 } from '@/modules/shared/index.js';
 
 import { electionCompetitorsFilterSpec, electionContestsFilterSpec } from '../../core/filters.js';
@@ -22,13 +21,6 @@ import {
   type ElectionsDeps,
 } from '../../core/usecases.js';
 
-const failure = (kind: string, error: ApiError): McpToolOutput => ({
-  ok: false,
-  kind,
-  error: error.message,
-  errorType: error.type,
-  errorCode: GRAPHQL_ERROR_CODE[error.type],
-});
 const contestsFilterSchema = toTypeBox(electionContestsFilterSpec);
 const competitorsFilterSchema = toTypeBox(electionCompetitorsFilterSpec);
 
@@ -52,7 +44,7 @@ const text = (args: Record<string, unknown>, name: string): string =>
 const optionalText = (args: Record<string, unknown>, name: string): string | null =>
   typeof args[name] === 'string' ? args[name] : null;
 
-/** No `link`: the client has no live Elections route yet. Same usecases as GraphQL and REST. */
+/** The election tools call the same usecases as GraphQL and REST. */
 export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTool[] => [
   {
     name: 'list_election_events',
@@ -64,7 +56,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
       const kind = 'election_events';
       const { page, pageSize } = pageArgs(args);
       const result = await listElectionEvents(deps, { page, pageSize });
-      if (result.isErr()) return failure(kind, result.error);
+      if (result.isErr()) return mcpToolError(kind, result.error);
       const { items, total, hasMore } = result.value;
       return {
         ok: true,
@@ -86,7 +78,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
       const kind = 'election_event';
       const eventKey = text(args, 'eventKey');
       const result = await getElectionEvent(deps, eventKey);
-      if (result.isErr()) return failure(kind, result.error);
+      if (result.isErr()) return mcpToolError(kind, result.error);
       return {
         ok: true,
         kind,
@@ -105,14 +97,17 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
     strictInput: true,
     inputShape: {
       occurrenceKey: key,
-      filter: z.record(z.string(), z.unknown()).optional(),
+      filter: mcpFilterSchema(electionContestsFilterSpec).optional(),
       ...pageInput,
     },
     async handler(args) {
       const kind = 'election_contests';
       const filter = args['filter'] ?? {};
       if (!Value.Check(contestsFilterSchema, filter))
-        return failure(kind, { type: 'InvalidInput', message: 'Invalid election contest filter.' });
+        return mcpToolError(kind, {
+          type: 'InvalidInput',
+          message: 'Invalid election contest filter.',
+        });
       const occurrenceKey = text(args, 'occurrenceKey');
       const { page, pageSize } = pageArgs(args);
       const result = await listElectionContests(deps, {
@@ -121,7 +116,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
         page,
         pageSize,
       });
-      if (result.isErr()) return failure(kind, result.error);
+      if (result.isErr()) return mcpToolError(kind, result.error);
       const { items, total, hasMore } = result.value;
       return {
         ok: true,
@@ -135,7 +130,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
   },
   {
     name: 'get_election_result',
-    description: `Every figure of one place for an office on an occurrence: votes and mandates per competitor with shares of valid votes, turnout, participation and coverage. With contestKey, the contest's figures at scopeKey (its jurisdiction or a breakdown place); without, the office aggregate (e.g. county:CJ or national). Null when the place has no figures. ${FIGURES_NOTE}`,
+    description: `Every figure of one place for an office on an occurrence: votes and mandates per competitor with shares of valid votes, turnout, participation and coverage. With contestKey, the contest's figures at scopeKey (its jurisdiction or a breakdown place); without, the office aggregate (e.g. county:CJ or national). If the office aggregate is absent, list_election_contests can still supply a contestKey for the same office and place. ${FIGURES_NOTE}`,
     strictInput: true,
     inputShape: {
       occurrenceKey: key,
@@ -152,7 +147,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
         contestKey: optionalText(args, 'contestKey'),
       };
       const result = await getElectionResult(deps, request);
-      if (result.isErr()) return failure(kind, result.error);
+      if (result.isErr()) return mcpToolError(kind, result.error);
       return {
         ok: true,
         kind,
@@ -160,7 +155,9 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
         item: result.value,
         summary:
           result.value === null
-            ? `No figures for ${request.office} at ${request.scopeKey}.`
+            ? request.contestKey === null
+              ? `No office aggregate for ${request.office} at ${request.scopeKey}. Check list_election_contests for a contestKey and repeat the lookup for that contest.`
+              : `No figures for contest ${request.contestKey} at ${request.scopeKey}.`
             : `${request.office} at ${request.scopeKey}: ${String(result.value.tallies.length)} tally row(s), ${String(result.value.turnout.length)} turnout figure(s).`,
       };
     },
@@ -188,7 +185,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
         contestKey: optionalText(args, 'contestKey'),
       };
       const result = await listElectionResultScopes(deps, { ...request, page, pageSize });
-      if (result.isErr()) return failure(kind, result.error);
+      if (result.isErr()) return mcpToolError(kind, result.error);
       const { items, total, hasMore } = result.value;
       return {
         ok: true,
@@ -207,14 +204,14 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
     strictInput: true,
     inputShape: {
       eventKey: key,
-      filter: z.record(z.string(), z.unknown()).optional(),
+      filter: mcpFilterSchema(electionCompetitorsFilterSpec).optional(),
       ...pageInput,
     },
     async handler(args) {
       const kind = 'election_competitors';
       const filter = args['filter'] ?? {};
       if (!Value.Check(competitorsFilterSchema, filter))
-        return failure(kind, {
+        return mcpToolError(kind, {
           type: 'InvalidInput',
           message: 'Invalid election competitor filter.',
         });
@@ -226,7 +223,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
         page,
         pageSize,
       });
-      if (result.isErr()) return failure(kind, result.error);
+      if (result.isErr()) return mcpToolError(kind, result.error);
       const { items, total, hasMore } = result.value;
       return {
         ok: true,

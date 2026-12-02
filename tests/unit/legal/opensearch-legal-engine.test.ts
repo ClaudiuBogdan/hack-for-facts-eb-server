@@ -67,6 +67,16 @@ const actHit = (documentId: string, actId: number, highlight?: Record<string, un
 });
 
 describe('legal search engine — serving a page', () => {
+  it('keeps transport exception text out of the public error message', async () => {
+    const cause = new Error('internal-network-fixture');
+    const engine = engineWith(() => Promise.reject(cause));
+    const failure = (
+      await engine.searchActsBm25('example', {}, { from: 0, size: 2 })
+    )._unsafeUnwrapErr();
+    expect(failure).toMatchObject({ type: 'Upstream', cause });
+    expect(failure.message).not.toContain(cause.message);
+  });
+
   it('returns keys in engine rank order with the build stamp', async () => {
     const engine = engineWith(
       fakeTransport({

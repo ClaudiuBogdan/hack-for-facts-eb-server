@@ -72,7 +72,7 @@
 }
 
 .badge.off {
-  opacity: 0.45;
+  color: var(--w-text-muted);
   font-weight: 500;
 }
 

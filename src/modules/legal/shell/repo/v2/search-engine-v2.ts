@@ -131,13 +131,13 @@ export const makeLegalV2SearchEngine = (
   injected?: LegalEngineTransport
 ): LegalV2SearchEngine => {
   const send = injected ?? makeLegalEngineHttpsTransport(config);
-  const metaCache = new Map<string, { value: Result<string, string>; expiresAt: number }>();
+  const metaCache = new Map<string, { value: Result<string, ApiError>; expiresAt: number }>();
 
   /** `_meta.built_at` of an index carrying `contract`, or why it cannot serve. */
-  const readMeta = async (index: string, contract: string): Promise<Result<string, string>> => {
+  const readMeta = async (index: string, contract: string): Promise<Result<string, ApiError>> => {
     const cached = metaCache.get(index);
     if (cached !== undefined && cached.expiresAt > Date.now()) return cached.value;
-    let value: Result<string, string>;
+    let value: Result<string, ApiError>;
     try {
       const resp = await send('GET', `/${encodeURIComponent(index)}/_mapping`);
       const parsed = resp.status === 200 ? safeJsonParse(resp.text) : null;
@@ -145,13 +145,15 @@ export const makeLegalV2SearchEngine = (
       const entries = root === null ? [] : Object.values(root);
       const meta = rec(rec(rec(entries.length === 1 ? entries[0] : null)?.['mappings'])?.['_meta']);
       const builtAt = meta?.['built_at'];
-      if (resp.status !== 200) value = err(`mapping read http ${String(resp.status)}`);
-      else if (meta?.['index_contract'] !== contract) value = err(`index is not ${contract}`);
+      if (resp.status !== 200)
+        value = err(upstreamError(`mapping read http ${String(resp.status)}`, 'opensearch'));
+      else if (meta?.['index_contract'] !== contract)
+        value = err(upstreamError(`index is not ${contract}`, 'opensearch'));
       else if (typeof builtAt !== 'string' || builtAt === '')
-        value = err('index carries no build stamp');
+        value = err(upstreamError('index carries no build stamp', 'opensearch'));
       else value = ok(builtAt);
     } catch (error) {
-      value = err(error instanceof Error ? error.message : 'mapping read failed');
+      value = err(upstreamError('mapping read failed', 'opensearch', error));
     }
     metaCache.set(index, { value, expiresAt: Date.now() + META_TTL_MS });
     return value;
@@ -190,14 +192,11 @@ export const makeLegalV2SearchEngine = (
       }
       const meta = await readMeta(index, contract);
       if (meta.isErr()) {
-        return err(upstreamError(`legal v2 search ${leg}: ${meta.error}`, 'opensearch'));
+        return err(meta.error);
       }
       return ok({ ...hits, asOf: meta.value });
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'unknown error';
-      return err(
-        upstreamError(`legal v2 search ${leg}: transport failed: ${msg}`, 'opensearch', error)
-      );
+      return err(upstreamError(`legal v2 search ${leg}: transport failed`, 'opensearch', error));
     }
   };
 

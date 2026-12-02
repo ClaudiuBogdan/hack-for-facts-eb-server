@@ -10,6 +10,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { databaseError } from '@/modules/shared/core/errors.js';
 import { makeKernelMcpTools, type KernelMcpDeps } from '@/modules/shared/shell/mcp/tools.js';
+import { makeFlowsRepo } from '@/modules/shared/shell/repo/flows-repo.js';
+
+import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 
 import type {
   FlowSummary,
@@ -55,6 +58,7 @@ const TERRITORY: Territory = {
 const flow = (direction: 'in' | 'out', count: number): FlowSummary => ({
   direction,
   count,
+  knownAmountCount: count,
   totalAmountRon: '1000',
   minYear: 2020,
   maxYear: 2024,
@@ -75,6 +79,9 @@ const build = (opts: {
   resolve?: Parameters<typeof ok>[0] | 'err' | 'null';
   territory?: Territory | null;
   entityOrg?: Organization | null;
+  count?: number | 'err';
+  flowsRepo?: Entity360Deps['flowsRepo'];
+  presenceUnavailable?: boolean;
 }): readonly KernelMcpTool[] => {
   const resolve = vi.fn(async () => {
     if (opts.resolve === 'err') return err(databaseError('identity down'));
@@ -87,15 +94,25 @@ const build = (opts: {
   const getFlowSummary = vi.fn(async (_cui: string, dir: 'in' | 'out') =>
     ok(flow(dir, dir === 'in' ? 3 : 1))
   );
-  const countByCui = vi.fn(async () => ok(7));
+  const countByCui = vi.fn(async () =>
+    opts.count === 'err' ? err(databaseError('unavailable')) : ok(opts.count ?? 7)
+  );
   const registry = {
-    list: () => [{ source: 'budget', presenceFor: async () => ok(presence('budget')) }],
+    list: () => [
+      {
+        source: 'budget',
+        presenceFor: async () =>
+          opts.presenceUnavailable === true
+            ? err(databaseError('unavailable'))
+            : ok(presence('budget')),
+      },
+    ],
   };
 
   const identityRepo = { resolve, territoryForCui, findByCui, getIdentifiers } as never;
   const entity360Deps = {
     identityRepo,
-    flowsRepo: { getFlowSummary } as never,
+    flowsRepo: opts.flowsRepo ?? { getFlowSummary },
     searchRepo: { countByCui } as never,
     registry,
   } as unknown as Entity360Deps;
@@ -151,11 +168,123 @@ describe('get_entity_snapshot', () => {
     expect(res.summary).toContain('inbound');
   });
 
+  it('distinguishes missing source and count reads from an observed zero', async () => {
+    const snapshot = (count: number | 'err') =>
+      tool(build({ count, presenceUnavailable: true }), 'get_entity_snapshot').handler({
+        cui: '4305857',
+      });
+    const unavailable = await snapshot('err');
+    expect(unavailable.item).toMatchObject({ documentCount: null, presence: [] });
+    expect(unavailable.meta).toMatchObject({ unavailableSources: ['budget'] });
+    expect((await snapshot(0)).item).toMatchObject({ documentCount: 0 });
+  });
+
+  it('reports known subtotals and unavailable totals for each direction and flow type', async () => {
+    const captured: CapturedQuery[] = [];
+    const flowsRepo = makeFlowsRepo(
+      makeCapturingDb(captured, {
+        respond(sql) {
+          const inbound = sql.includes('"payee_cui" =');
+          if (sql.includes('group by')) {
+            return inbound
+              ? [
+                  { flow_type: 'mixed', count: '3', known_amount_count: '2', total: '10.25' },
+                  { flow_type: 'unknown', count: '2', known_amount_count: '0', total: '0' },
+                  { flow_type: 'known_zero', count: '1', known_amount_count: '1', total: '0.00' },
+                ]
+              : [{ flow_type: 'unknown', count: '2', known_amount_count: '0', total: '0' }];
+          }
+          return [
+            inbound
+              ? {
+                  count: '6',
+                  known_amount_count: '3',
+                  total: '10.25',
+                  min_year: 2024,
+                  max_year: 2025,
+                }
+              : { count: '2', known_amount_count: '0', total: '0', min_year: 2024, max_year: 2024 },
+          ];
+        },
+      })
+    );
+    const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
+    expect(captured).toHaveLength(4);
+    for (const query of captured) expect(query.sql).toContain('count(amount_ron)');
+    expect(res.item).toMatchObject({
+      flowsIn: {
+        count: 6,
+        knownAmountCount: 3,
+        knownAmountRon: '10.25',
+        totalAmountRon: null,
+        byYear: null,
+        byFlowType: [
+          { flowType: 'mixed', knownAmountCount: 2, knownAmountRon: '10.25', totalAmountRon: null },
+          { flowType: 'unknown', knownAmountCount: 0, knownAmountRon: null, totalAmountRon: null },
+          {
+            flowType: 'known_zero',
+            knownAmountCount: 1,
+            knownAmountRon: '0.00',
+            totalAmountRon: '0.00',
+          },
+        ],
+      },
+      flowsOut: { count: 2, knownAmountCount: 0, knownAmountRon: null, totalAmountRon: null },
+    });
+    expect(res.summary).toContain('known subtotal 10.25 RON for 3 of 6');
+    expect(res.summary).toContain('2 outbound flows (RON amounts unavailable)');
+  });
+
+  it('reports zero RON when the aggregate finds no flows', async () => {
+    const flowsRepo = makeFlowsRepo(
+      makeCapturingDb([], {
+        respond: (sql) =>
+          sql.includes('group by')
+            ? []
+            : [{ count: '0', known_amount_count: '0', total: '0', min_year: null, max_year: null }],
+      })
+    );
+    const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
+    expect(res.item).toMatchObject({
+      flowsIn: {
+        count: 0,
+        knownAmountCount: 0,
+        knownAmountRon: '0',
+        totalAmountRon: '0',
+        byFlowType: [],
+        byYear: null,
+      },
+    });
+    expect(res.summary).toContain('0 inbound flows (0 RON)');
+  });
+
   it('summarizes a CUI with no organization record', async () => {
     const res = await tool(build({ entityOrg: null }), 'get_entity_snapshot').handler({
       cui: '9999999',
     });
     expect(res.ok).toBe(true);
+    expect(res.item).toHaveProperty('organization', null);
     expect(res.summary).toContain('no organization record');
+  });
+
+  it('publishes only the public organization identity fields', async () => {
+    const entityOrg = {
+      ...ORG,
+      attrs: { source_name: 'private fixture value', build: { id: 17 } },
+    };
+    const res = await tool(build({ entityOrg }), 'get_entity_snapshot').handler({ cui: ORG.cui });
+
+    expect(res.item).toHaveProperty('organization', {
+      cui: ORG.cui,
+      name: ORG.name,
+      kind: ORG.kind,
+      registrationNumber: ORG.registrationNumber,
+      orgId: ORG.orgId,
+      firstSeenSource: ORG.firstSeenSource,
+      countyName: ORG.countyName,
+      localityName: ORG.localityName,
+      sirutaCode: ORG.sirutaCode,
+    });
+    expect(JSON.stringify(res)).not.toContain('private fixture value');
   });
 });
