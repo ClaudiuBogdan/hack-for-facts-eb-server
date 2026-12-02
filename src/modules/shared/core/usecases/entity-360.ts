@@ -46,7 +46,8 @@ export interface Entity360 {
   readonly territory: Territory | null;
   readonly flowsIn: FlowSummary;
   readonly flowsOut: FlowSummary;
-  readonly documentCount: number;
+  readonly documentCount: number | null;
+  readonly unavailableSources: readonly string[];
   readonly presence: readonly SourcePresence[];
 }
 
@@ -99,13 +100,14 @@ export const makeEntityCore = async (
 /** The contributor fan-out of one CUI: what the sources served, and how to confirm it. */
 export interface EntityPresenceFanOut {
   readonly presences: readonly SourcePresence[];
+  readonly unavailableSources: readonly string[];
   /** Final access decisions for served presences (only sources that define one). */
   readonly checks: readonly ServedFactsCheck[];
 }
 
 /**
  * Resolve the present source contributors for a CUI. An advisory contributor
- * error degrades its source to absent; a guard refusal (`accessRefused`) is
+ * error marks its source unavailable; a guard refusal (`accessRefused`) is
  * returned, so it reaches the owning entity instead of becoming a missing badge.
  */
 export const resolveEntityPresence = async (
@@ -119,17 +121,22 @@ export const resolveEntityPresence = async (
   }
   const presences: SourcePresence[] = [];
   const checks: ServedFactsCheck[] = [];
+  const unavailableSources: string[] = [];
   results.forEach((res, index) => {
-    if (res.isErr() || res.value === null) return;
+    const contributor = contributors[index];
+    if (res.isErr()) {
+      if (contributor !== undefined) unavailableSources.push(contributor.source);
+      return;
+    }
+    if (res.value === null) return;
     const presence = res.value;
     presences.push(presence);
-    const contributor = contributors[index];
     if (contributor?.confirmServed !== undefined) {
       const confirmServed = contributor.confirmServed.bind(contributor);
       checks.push(() => confirmServed(cui, presence));
     }
   });
-  return ok({ presences, checks });
+  return ok({ presences, unavailableSources, checks });
 };
 
 /** Run final decisions together; the first failure (a refusal or an untakeable decision) wins. */
@@ -171,10 +178,9 @@ export const makeEntity360 = async (
   if (territoryRes.isErr()) return err(territoryRes.error);
   if (flowsInRes.isErr()) return err(flowsInRes.error);
   if (flowsOutRes.isErr()) return err(flowsOutRes.error);
-  // documentCount is informational and runs a known-slow `any(cuis)` scan over
-  // 6.1M docs (no index yet) — degrade to 0 on failure/timeout rather than
-  // failing the whole snapshot.
-  const documentCount = docCountRes.isOk() ? docCountRes.value : 0;
+  // An incomplete index can still report an observed zero. A failed read cannot.
+  if (docCountRes.isErr() && isAccessRefusal(docCountRes.error)) return err(docCountRes.error);
+  const documentCount = docCountRes.isOk() ? docCountRes.value : null;
 
   // Identifiers only if we resolved an org.
   let identifiers: readonly OrgIdentifier[] = [];
@@ -184,7 +190,7 @@ export const makeEntity360 = async (
     identifiers = idRes.value;
   }
 
-  // Advisory contributor errors were dropped (entity-360 degrades gracefully).
+  // Unavailable sources are identified separately from confirmed presence.
   // The final access decision of every guarded fact served comes AFTER the
   // whole fan-out settled: a parent restricted or a source scope moved while
   // any leg was pending withholds the snapshot.
@@ -200,6 +206,7 @@ export const makeEntity360 = async (
     flowsOut: flowsOutRes.value,
     documentCount,
     presence: presenceRes.value.presences,
+    unavailableSources: presenceRes.value.unavailableSources,
   });
 };
 

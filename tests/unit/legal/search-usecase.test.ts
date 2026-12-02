@@ -168,6 +168,23 @@ describe('searchLegal — identifier router', () => {
     expect(embed).not.toHaveBeenCalled();
   });
 
+  it('labels ranked text results after an exact citation misses', async () => {
+    const deps = makeDeps({
+      searchDocs: async () => ok([{ act: asAct(card), summary: null, score: 1, provenance: null }]),
+    });
+    const result = (
+      await searchLegal(deps, {
+        q: 'legea 9/2025',
+        filter: {},
+        channel: 'docs',
+        includeHistorical: false,
+        limit: 5,
+      })
+    )._unsafeUnwrap();
+    expect(result.acts[0]?.act.displayCitation).toBe(card.displayCitation);
+    expect(result.caveats).toContainEqual(expect.stringContaining('potriviri după text'));
+  });
+
   it('a filter.q never rides the shortcut — it is a second text constraint (I-21)', async () => {
     const getActCard = vi.fn(async () => ok(card));
     const deps = makeDeps({ getActCard });

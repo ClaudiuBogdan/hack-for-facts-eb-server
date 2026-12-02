@@ -1,6 +1,8 @@
 /** Source inspection with exact pins and publication-pinned continuation. */
 import { z } from 'zod';
 
+import { mcpToolError, type KernelMcpTool } from '@/modules/shared/index.js';
+
 import { isSourceMemberId, observationViewRef } from '../../core/identity.js';
 import { readInsSourcePage } from '../../core/source-page.js';
 import {
@@ -14,7 +16,6 @@ import {
 } from '../../core/types.js';
 
 import type { InsRepo } from '../../core/ports.js';
-import type { ApiError, KernelMcpTool, McpToolOutput } from '@/modules/shared/index.js';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 const inputSchema = z
@@ -92,12 +93,6 @@ const inputSchema = z
       ),
   })
   .strict();
-const failure = (error: ApiError): McpToolOutput => ({
-  ok: false,
-  kind: 'ins_series',
-  error: error.message,
-  errorType: error.type,
-});
 
 export const makeInsSeriesTool = (deps: {
   readonly repo: InsRepo;
@@ -110,7 +105,8 @@ export const makeInsSeriesTool = (deps: {
   strictInput: true,
   async handler(args) {
     const parsed = inputSchema.safeParse(args);
-    if (!parsed.success) return failure({ type: 'InvalidInput', message: parsed.error.message });
+    if (!parsed.success)
+      return mcpToolError('ins_series', { type: 'InvalidInput', message: parsed.error.message });
     const input = parsed.data;
     const valueCodes =
       input.classificationValueCodes ?? (input.sourcePins === undefined ? ['TOTAL'] : undefined);
@@ -139,7 +135,7 @@ export const makeInsSeriesTool = (deps: {
         expectedPublication: input.expectedPublication,
       }),
     });
-    if (result.isErr()) return failure(result.error);
+    if (result.isErr()) return mcpToolError('ins_series', result.error);
     const value = result.value;
     if (value.kind === 'publicationChanged')
       return {
@@ -158,7 +154,7 @@ export const makeInsSeriesTool = (deps: {
         territoryCodes: input.territoryCodes ?? [],
         classificationValueCodes: valueCodes,
       },
-      link: deps.datasetLink(input.datasetCode.toUpperCase()),
+      ...(dataset !== null && { link: deps.datasetLink(dataset.code) }),
       items: page.nodes.map((row) => ({
         id: observationViewRef(row),
         datasetCode: row.coordinate.datasetCode,

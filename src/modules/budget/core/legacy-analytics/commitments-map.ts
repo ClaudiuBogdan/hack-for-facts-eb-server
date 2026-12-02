@@ -73,7 +73,7 @@ export async function commitmentsMapValues(
     { ...query.value, reportType: reportType ?? null },
     input.granularity,
     input.metric,
-    input.filter.exclude_transfers !== false
+    input.filter.exclude_transfers === true
   );
   if (rows.isErr()) return err(rows.error);
   return normalizeBudgetMapYears(deps, {

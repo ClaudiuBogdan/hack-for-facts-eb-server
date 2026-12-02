@@ -8,7 +8,7 @@ import {
   type CommitmentDashboardRepo,
 } from '../../core/commitment-dashboard.js';
 export const commitmentDashboardTypeDefs = /* GraphQL */ `
-  "Entity classification rows. Budget/authority are balances at the endpoint; committed/payments are movements for MONTH/QUARTER and latest YTD for YEAR. Transfers excluded. Missing factors remain null."
+  "Entity classification rows. Budget/authority are balances at the endpoint; committed/payments are movements for MONTH/QUARTER and latest YTD for YEAR. Transfers included. Missing factors remain null."
   type BudgetCommitmentDashboardRow {
     year: Int!
     period: Int!

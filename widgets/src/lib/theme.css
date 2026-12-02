@@ -82,3 +82,24 @@ body {
 a {
   color: inherit;
 }
+
+h2,
+p.notice {
+  margin: 0;
+}
+
+h2,
+td,
+.bucket-name {
+  overflow-wrap: anywhere;
+}
+
+.widget-status {
+  padding: 8px 16px;
+  color: var(--w-text-muted);
+}
+
+:where(a, summary):focus-visible {
+  outline: 2px solid var(--w-chart);
+  outline-offset: 2px;
+}

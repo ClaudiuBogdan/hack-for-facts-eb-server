@@ -264,7 +264,7 @@ export const maskCnpJson = (text: string): CnpMaskResult => {
 
 /** A number's digits as written in JSON (an integer's sign aside). */
 /** A number holding a valid run, as JavaScript writes it; a money decimal is not one. */
-const numberHoldsCnp = (value: number | bigint): boolean => {
+export const numberHoldsCnp = (value: number | bigint): boolean => {
   const written = String(value);
   return !isMoneyDecimal(written) && validRunsIn(written, 0, written.length).length > 0;
 };

@@ -289,13 +289,13 @@ describe('MCP provenance envelopes', () => {
     );
   });
 
-  it('get_legal_node falls back to the legislation home for an unknown document', async () => {
+  it('get_legal_node omits the link when the document has no known act', async () => {
     const { repo } = makeActsFake();
     const out = await toolNamed(toolsFor(repo), 'get_legal_node').handler({
       documentId: '999',
       path: '1',
     });
-    expect(out.link).toBe('https://transparenta.eu/legislation');
+    expect(out.link).toBeUndefined();
   });
 
   it('search_legal_acts links the bare search page for a query the client would drop', async () => {

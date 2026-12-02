@@ -3,7 +3,11 @@
  * Pure (no DOM), so it is unit-tested apart from the widget's bootstrap.
  */
 
-export const SITE_BASE = 'https://transparenta.eu';
+import {
+  currentSearchHitUrl,
+  landingSearchUrl,
+} from '../../../src/common/utils/landing-search-url.js';
+import { SITE_BASE, httpLink, siteOrigin } from '../lib/links.js';
 
 export interface HitLinkView {
   /** The client page the server built for this hit (registry NGOs), with the environment's base. */
@@ -12,8 +16,6 @@ export interface HitLinkView {
   readonly url?: string;
 }
 
-const isHttp = (value: string): boolean => /^https?:\/\//i.test(value);
-
 /**
  * The page a row opens. The server's `link` first — the hit's client page,
  * built with the environment's own base (registry NGOs, whose index documents
@@ -21,13 +23,23 @@ const isHttp = (value: string): boolean => /^https?:\/\//i.test(value);
  * absolute http(s) URLs, or a site-relative path for `url`; anything else
  * (other schemes, protocol-relative `//`, host-suffix fragments) is dropped.
  */
-export const hitHref = (hit: HitLinkView): string | undefined => {
-  if (hit.link !== undefined && isHttp(hit.link)) return hit.link;
-  const url = hit.url;
-  if (url === undefined || url === '') return undefined;
-  if (isHttp(url)) return url;
-  if (url.startsWith('/') && !url.startsWith('//')) return `${SITE_BASE}${url}`;
-  return undefined;
+export const hitHref = (hit: HitLinkView, site = SITE_BASE): string | undefined => {
+  const url = httpLink(hit.link) ?? httpLink(hit.url, site);
+  return url === undefined ? undefined : currentSearchHitUrl(url, site);
+};
+
+/** Saved tool results can still carry the retired search route and its old redirect parameters. */
+export const widgetSearch = (query: unknown, link: unknown): { query: string; url: string } => {
+  const saved = httpLink(link, SITE_BASE);
+  const term =
+    typeof query === 'string'
+      ? query
+      : typeof query === 'number' && Number.isSafeInteger(query)
+        ? String(query)
+        : saved === undefined
+          ? ''
+          : (new URL(saved).searchParams.get('q') ?? '');
+  return { query: term, url: landingSearchUrl(siteOrigin(saved), term) };
 };
 
 /**

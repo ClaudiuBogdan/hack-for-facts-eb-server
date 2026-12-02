@@ -1,10 +1,17 @@
+/// <reference lib="es2023.intl" />
 /**
  * Romanian display formatting for MCP App widgets.
  *
  * Mirrors the client's `src/lib/utils.ts` conventions (ro-RO Intl formatters,
  * compact "K" → "mii" fixup, 'N/A' for missing values). Display-only — amounts
- * arrive as decimal strings from the server and are never recomputed here.
+ * are passed to Intl as decimal strings to preserve precision.
  */
+
+export const isDecimalString = (value: unknown): value is `${number}` =>
+  typeof value === 'string' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(value);
+
+const usableNumber = (value: unknown): value is number | `${number}` =>
+  typeof value === 'number' ? Number.isFinite(value) : isDecimalString(value);
 
 const formatterCache = new Map<string, Intl.NumberFormat>();
 
@@ -25,30 +32,29 @@ export const formatCurrency = (
   amount: string | number | null | undefined,
   options: { compact?: boolean; currency?: string } = {}
 ): string => {
-  if (amount === null || amount === undefined || amount === '') return 'N/A';
-  const numeric = typeof amount === 'number' ? amount : Number(amount);
-  if (Number.isNaN(numeric)) return 'N/A';
+  if (!usableNumber(amount)) return 'N/A';
   const formatted = numberFormatter({
     style: 'currency',
     currency: options.currency ?? 'RON',
     minimumFractionDigits: 0,
     maximumFractionDigits: options.compact === true ? 1 : 2,
     ...(options.compact === true && { notation: 'compact' as const }),
-  }).format(numeric);
+  }).format(amount);
   return fixCompactRomanian(formatted);
 };
 
 export const formatNumber = (
   value: string | number | null | undefined,
-  options: { compact?: boolean } = {}
+  options: { compact?: boolean; significantDigits?: number } = {}
 ): string => {
-  if (value === null || value === undefined || value === '') return 'N/A';
-  const numeric = typeof value === 'number' ? value : Number(value);
-  if (Number.isNaN(numeric)) return 'N/A';
+  if (!usableNumber(value)) return 'N/A';
   const formatted = numberFormatter({
     maximumFractionDigits: options.compact === true ? 1 : 2,
+    ...(options.significantDigits !== undefined && {
+      maximumSignificantDigits: options.significantDigits,
+    }),
     ...(options.compact === true && { notation: 'compact' as const }),
-  }).format(numeric);
+  }).format(value);
   return fixCompactRomanian(formatted);
 };
 

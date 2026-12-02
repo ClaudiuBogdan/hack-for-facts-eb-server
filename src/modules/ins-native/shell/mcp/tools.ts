@@ -6,44 +6,45 @@
 
 import { z } from 'zod';
 
+import { mcpToolError, type KernelMcpTool, type McpToolOutput } from '@/modules/shared/index.js';
+
 import { makeInsSeriesTool } from './series.js';
 import { INS_TERRITORY_LEVELS, type InsTerritoryLevel } from '../../core/types.js';
 import { listDatasets, listLatestValues, listTerritories } from '../../core/usecases.js';
 
 import type { InsRepo } from '../../core/ports.js';
-import type { ApiError, KernelMcpTool, McpToolOutput } from '@/modules/shared/index.js';
 
 export interface InsMcpDeps {
   readonly repo: InsRepo;
   readonly clientBaseUrl: string;
 }
 
-const failure = (kind: string, error: ApiError): McpToolOutput => ({
-  ok: false,
-  kind,
-  error: error.message,
-  errorType: error.type,
-});
-
 const levelSchema = z.enum(INS_TERRITORY_LEVELS as [InsTerritoryLevel, ...InsTerritoryLevel[]]);
 
 export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
   const { repo, clientBaseUrl } = deps;
-  const datasetLink = (code: string): string => `${clientBaseUrl}/statistici/seturi/${code}`;
+  const datasetLink = (code: string): string =>
+    `${clientBaseUrl}/ins/seturi/${encodeURIComponent(code)}`;
   const territoryLink = (siruta: string): string =>
-    `${clientBaseUrl}/statistici/teritorii/${siruta}`;
+    `${clientBaseUrl}/ins/teritorii/${encodeURIComponent(siruta)}`;
 
   const searchDatasets: KernelMcpTool = {
     name: 'search_ins_datasets',
     description:
-      'Search the INS TEMPO statistical datasets served by the platform (1,916 matrices) by free text; returns codes, names, periodicities, observed year range and the territory grains available (LAU/county/region/national).',
+      'Search the INS TEMPO statistical datasets served by the platform by free text; returns codes, names, periodicities, observed year range and the territory grains available (LAU/county/region/national).',
     inputShape: {
       q: z
         .string()
         .optional()
         .describe('Free text (diacritic-insensitive) over the dataset name and code.'),
-      hasUatData: z.boolean().optional().describe('Only datasets with locality (UAT) rows.'),
-      hasCountyData: z.boolean().optional().describe('Only datasets with county rows.'),
+      hasUatData: z
+        .boolean()
+        .optional()
+        .describe('Filter by presence (true) or absence (false) of locality rows.'),
+      hasCountyData: z
+        .boolean()
+        .optional()
+        .describe('Filter by presence (true) or absence (false) of county rows.'),
       includeCatalogOnly: z
         .boolean()
         .optional()
@@ -56,18 +57,26 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
         repo,
         {
           ...(q !== undefined && { search: q }),
-          ...(args['hasUatData'] === true && { hasUatData: true }),
-          ...(args['hasCountyData'] === true && { hasCountyData: true }),
+          ...(typeof args['hasUatData'] === 'boolean' && { hasUatData: args['hasUatData'] }),
+          ...(typeof args['hasCountyData'] === 'boolean' && {
+            hasCountyData: args['hasCountyData'],
+          }),
           ...(args['includeCatalogOnly'] === true && { dataStatus: [] }),
         },
         typeof args['limit'] === 'number' ? args['limit'] : 20,
         0
       );
-      if (res.isErr()) return failure('ins_datasets', res.error);
+      if (res.isErr()) return mcpToolError('ins_datasets', res.error);
       return {
         ok: true,
         kind: 'ins_datasets',
-        query: { q, limit: args['limit'] },
+        query: {
+          q,
+          hasUatData: args['hasUatData'],
+          hasCountyData: args['hasCountyData'],
+          includeCatalogOnly: args['includeCatalogOnly'] === true,
+          limit: args['limit'] ?? 20,
+        },
         items: res.value.nodes.map((d) => ({
           code: d.code,
           nameRo: d.nameRo,
@@ -77,12 +86,16 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
           hasLau: d.hasLau,
           hasCounty: d.hasCounty,
           hasRegion: d.hasRegion,
+          hasNational: d.hasNational,
           dataStatus: d.dataStatus,
           contextPath: d.contextPath,
           link: datasetLink(d.code),
         })),
         meta: { totalCount: res.value.totalCount, returned: res.value.nodes.length },
-        summary: `${String(res.value.totalCount ?? res.value.nodes.length)} INS datasets match.`,
+        summary:
+          res.value.totalCount === null
+            ? `Returned ${String(res.value.nodes.length)} INS datasets; total unknown.`
+            : `${String(res.value.totalCount)} INS datasets match.`,
       };
     },
   };
@@ -110,7 +123,7 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
         typeof args['limit'] === 'number' ? args['limit'] : 10,
         0
       );
-      if (res.isErr()) return failure('ins_territories', res.error);
+      if (res.isErr()) return mcpToolError('ins_territories', res.error);
       return {
         ok: true,
         kind: 'ins_territories',
@@ -159,7 +172,7 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
         codes,
         ['TOTAL']
       );
-      if (res.isErr()) return failure('ins_snapshot', res.error);
+      if (res.isErr()) return mcpToolError('ins_snapshot', res.error);
       return {
         ok: true,
         kind: 'ins_snapshot',

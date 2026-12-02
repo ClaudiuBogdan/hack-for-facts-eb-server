@@ -58,7 +58,8 @@ describe('MCP replies are never cacheable', () => {
 
     // A valid JSON body that is not a JSON-RPC request: a top-level JSON-RPC error.
     const invalid = await post(app, { not: 'json-rpc' });
-    expect(invalid.json<{ error?: unknown }>().error).toBeDefined();
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json()).toMatchObject({ jsonrpc: '2.0', error: { code: -32600 } });
     expect(invalid.headers['cache-control']).toBe('no-store');
   });
 
@@ -70,6 +71,7 @@ describe('MCP replies are never cacheable', () => {
       payload: '{"jsonrpc":',
     });
     expect(malformed.statusCode).toBe(400);
+    expect(malformed.json()).toMatchObject({ jsonrpc: '2.0', error: { code: -32700 } });
     expect(malformed.headers['cache-control']).toBe('no-store');
     const unsupported = await app.inject({
       method: 'POST',

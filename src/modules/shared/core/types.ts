@@ -275,6 +275,7 @@ export type FlowDirection = 'in' | 'out';
 export interface FlowTypeBreakdown {
   readonly flowType: string;
   readonly count: number;
+  readonly knownAmountCount: number;
   readonly totalAmountRon: Money;
 }
 
@@ -290,6 +291,8 @@ export interface FlowYearBreakdown {
 export interface FlowSummary {
   readonly direction: FlowDirection;
   readonly count: number;
+  /** Rows included in the RON sum. Other rows have no RON amount. */
+  readonly knownAmountCount: number;
   readonly totalAmountRon: Money;
   readonly minYear: number | null;
   readonly maxYear: number | null;

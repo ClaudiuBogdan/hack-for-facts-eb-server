@@ -299,10 +299,7 @@ export const makeLegalSearchEngine = (
         asOf,
       });
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'unknown error';
-      return err(
-        upstreamError(`legal search ${leg}: transport failed: ${msg}`, 'opensearch', error)
-      );
+      return err(upstreamError(`legal search ${leg}: transport failed`, 'opensearch', error));
     }
   };
 

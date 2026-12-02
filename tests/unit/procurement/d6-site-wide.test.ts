@@ -303,6 +303,7 @@ describe('kernel flows across a publish, and outgoing counterparties', () => {
           ok({
             direction: d,
             count: 0,
+            knownAmountCount: 0,
             totalAmountRon: '0',
             minYear: null,
             maxYear: null,

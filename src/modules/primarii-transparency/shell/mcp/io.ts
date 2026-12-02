@@ -17,6 +17,12 @@
 
 import { z } from 'zod';
 
+import { mcpFilterSchema } from '@/modules/shared/index.js';
+
+import { primariiEntityFilterSpec } from '../../core/filters.js';
+
+const entityFilter = mcpFilterSchema(primariiEntityFilterSpec).optional();
+
 export const PRIMARII_MCP_KINDS = {
   resolve: 'filter_values',
   entity: 'entity_transparency',
@@ -28,7 +34,7 @@ export const resolvePrimariiFiltersInput = {
   dim: z
     .enum(['entity', 'county', 'status', 'siruta'])
     .describe(
-      'Dimension to resolve: entity (name→CUI), county (name normalize), status (Romanian label→enum), siruta (locality→SIRUTA, kernel territory hub).'
+      'Dimension to resolve: entity (name→CUI), county (name normalize), status (Romanian label→enum), siruta (identity name search returning a CUI).'
     ),
   q: z.string().describe('The free-text query (entity name, county name, or status label).'),
   limit: z.number().int().min(1).max(50).optional().describe('Max hits (default 10).'),
@@ -40,12 +46,9 @@ export const getPrimariiEntityTransparencyInput = {
 
 export const listPrimariiEntitiesInput = {
   /** The primarii_entity filter fragment (see the GraphQL PrimariiEntityFilter / spec §7). */
-  filter: z
-    .record(z.string(), z.unknown())
-    .optional()
-    .describe(
-      'A PrimariiEntity filter object: dataQualityStatus/resultStatus/entityType/county (+ exclude), missingCategory, publishesCategory(+categoryState), hasIssues, minConfidence/minEvidenceCoverage. Territory filters (region/siruta/isUat/population) are capability-gated.'
-    ),
+  filter: entityFilter.describe(
+    'A PrimariiEntity filter object: dataQualityStatus/resultStatus/entityType/county (+ exclude), missingCategory, publishesCategory(+categoryState), hasIssues, confidence.gte/evidenceCoverage.gte. Territory filters (region/siruta/isUat/population) are capability-gated.'
+  ),
   sort: z
     .enum([
       'data_quality',
@@ -58,7 +61,7 @@ export const listPrimariiEntitiesInput = {
     .optional()
     .describe('Sort key (default data_quality — best-known first).'),
   limit: z.number().int().min(1).max(100).optional().describe('Max rows (default 20).'),
-  after: z.string().optional().describe('Opaque cursor from a previous page.'),
+  after: z.string().optional().describe('Continuation from meta.nextCursor.'),
 };
 
 export const aggregatePrimariiTransparencyInput = {
@@ -72,10 +75,9 @@ export const aggregatePrimariiTransparencyInput = {
       'category_coverage',
     ])
     .describe(
-      "Rollup dimension. 'category_coverage' answers 'which UATs publish organigrame/headcount/salaries?' (routes to the per-category coverage rollup — found/not_found/unknown/blocked + coverage); the others are status counts. 'region' requires the kernel cui→territory resolver (capability-gated, attaches a coverage caveat)."
+      "Rollup dimension. 'category_coverage' counts recorded evidence states for each category (routes to the per-category coverage rollup — found/not_found/unknown/blocked + coverage); the others are status counts. 'region' requires the kernel cui→territory resolver (capability-gated, attaches a coverage caveat)."
     ),
-  filter: z
-    .record(z.string(), z.unknown())
-    .optional()
-    .describe('A PrimariiEntity filter object scoping the rollup (same shape as list).'),
+  filter: entityFilter.describe(
+    'A PrimariiEntity filter object scoping the rollup (same shape as list).'
+  ),
 };

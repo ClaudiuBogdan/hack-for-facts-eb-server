@@ -20,6 +20,12 @@
 
 import { z } from 'zod';
 
+import { mcpFilterSchema } from '@/modules/shared/index.js';
+
+import { legalActsSpec } from '../filters/legal-acts.spec.js';
+
+const actsFilter = mcpFilterSchema(legalActsSpec).optional();
+
 export const LEGAL_MCP_KINDS = {
   resolve: 'filter_resolution',
   actCard: 'legal_act_card',
@@ -51,10 +57,9 @@ export const getLegalActInput = {
 
 export const searchLegalActsInput = {
   q: z.string().describe('The natural-language or provision query.'),
-  filter: z
-    .record(z.string(), z.unknown())
-    .optional()
-    .describe('A LegalActs filter object (status/domain/category/actType/year).'),
+  filter: actsFilter.describe(
+    'Filter legal acts by field and operator, e.g. { year: { eq: 2025 }, actType: { in: ["lege"] } }.'
+  ),
   channel: z
     .enum(['auto', 'sections', 'docs'])
     .optional()
@@ -64,9 +69,9 @@ export const searchLegalActsInput = {
     .optional()
     .describe('Include abrogated/repealed acts (default false).'),
   includeSuspicious: z
-    .boolean()
+    .literal(false)
     .optional()
-    .describe('Include suspicious/stub extractions (default false; RAG-excluded).'),
+    .describe('Suspicious or stub extractions are excluded. Omit or set false.'),
   limit: z.number().int().min(1).max(50).optional().describe('Max results (default 20).'),
 };
 
@@ -113,10 +118,7 @@ export const countLegalActsInput = {
     .describe(
       'Grouping dimension. Bucket keys are RAW DB values and every key, act_type included (an open vocabulary of 256 live values), is a valid filter value.'
     ),
-  filter: z
-    .record(z.string(), z.unknown())
-    .optional()
-    .describe('A LegalActs filter object (same semantics as search/list).'),
+  filter: actsFilter.describe('A LegalActs filter object (same semantics as search/list).'),
   limit: z
     .number()
     .int()

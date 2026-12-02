@@ -10,6 +10,15 @@ import { Decimal } from 'decimal.js';
 import { z } from 'zod';
 
 import {
+  invalidInput,
+  mcpToolError,
+  serviceUnavailable,
+  type FilterInput,
+  type KernelMcpTool,
+  type McpToolOutput,
+} from '@/modules/shared/index.js';
+
+import {
   PNRR_GRAIN_NOTE,
   PNRR_RESOLVE_DIMS,
   type PnrrContractorRankBy,
@@ -41,7 +50,6 @@ import {
 } from '../../core/usecases.js';
 
 import type { PnrrRepository } from '../../core/ports.js';
-import type { FilterInput, KernelMcpTool, McpToolOutput } from '@/modules/shared/index.js';
 
 export interface PnrrMcpDeps {
   readonly repo: PnrrRepository;
@@ -58,17 +66,32 @@ const filterArg = (args: Record<string, unknown>): FilterInput => {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as FilterInput) : {};
 };
 
+// The dashboard groups project observations and has its own page numbers. Carry the shared
+// beneficiary and component filters. Never translate an observation cursor to a dashboard page.
+const projectsLink = (base: string, filter: FilterInput): string => {
+  const raw = filter['beneficiaryCui']?.['eq'];
+  const match =
+    typeof raw === 'string' || typeof raw === 'number'
+      ? /^(?:RO)?([0-9]{2,10})$/iu.exec(String(raw).trim())
+      : null;
+  const query = new URLSearchParams({ view: 'projects' });
+  if (match?.[1] !== undefined) query.set('beneficiaryCui', match[1]);
+  const components = filter['componentCode'];
+  const codes = components?.['eq'] === undefined ? components?.['in'] : [components['eq']];
+  if (
+    Array.isArray(codes) &&
+    codes.length > 0 &&
+    codes.every((code) => typeof code === 'string' && /^C(?:[1-9]|1[0-6])$/u.test(code))
+  )
+    query.set('components', JSON.stringify(codes));
+  return `${base}/pnrr?${query.toString()}`;
+};
+
 const intArg = (args: Record<string, unknown>, key: string, dflt: number): number => {
   const v = args[key];
   const n = typeof v === 'number' ? v : Number(v);
   return Number.isFinite(n) ? Math.floor(n) : dflt;
 };
-
-const errorOut = (kind: string, message: string): McpToolOutput => ({
-  ok: false,
-  kind,
-  error: message,
-});
 
 /** Stringify a number for safe template interpolation (no implicit number→string). */
 const n = (x: number): string => String(x);
@@ -97,15 +120,24 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     expected?: string
   ): Promise<{ releaseId: string } | McpToolOutput> => {
     const release = await getPnrrCurrentRelease(repo);
-    if (release.isErr()) return errorOut('pnrr_release', release.error.message);
+    if (release.isErr()) return mcpToolError('pnrr_release', release.error);
     if (release.value.state === 'abstained') {
-      return errorOut('pnrr_release', 'PNRR_UNAVAILABLE: no validated serving release');
+      return mcpToolError(
+        'pnrr_release',
+        serviceUnavailable('PNRR_UNAVAILABLE: no validated serving release')
+      );
     }
     if (expected !== undefined && expected !== '' && release.value.releaseId !== expected) {
-      return errorOut(
-        'pnrr_release',
-        `RELEASE_MISMATCH: expected ${expected}, current ${release.value.releaseId}`
-      );
+      return {
+        ...mcpToolError(
+          'pnrr_release',
+          invalidInput(
+            `RELEASE_MISMATCH: expected ${expected}, current ${release.value.releaseId}`,
+            'assertReleaseId'
+          )
+        ),
+        errorCode: 'RELEASE_MISMATCH',
+      };
     }
     return { releaseId: release.value.releaseId };
   };
@@ -128,19 +160,24 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     inputShape: {},
     async handler(): Promise<McpToolOutput> {
       const release = await getPnrrCurrentRelease(repo);
-      if (release.isErr()) return errorOut('pnrr_status', release.error.message);
+      if (release.isErr()) return mcpToolError('pnrr_status', release.error);
       const capabilities = await getPnrrCapabilities(repo);
-      if (capabilities.isErr()) return errorOut('pnrr_status', capabilities.error.message);
+      if (capabilities.isErr()) return mcpToolError('pnrr_status', capabilities.error);
       const releaseAfter = await getPnrrCurrentRelease(repo);
-      if (releaseAfter.isErr()) return errorOut('pnrr_status', releaseAfter.error.message);
+      if (releaseAfter.isErr()) return mcpToolError('pnrr_status', releaseAfter.error);
       if (
         releaseAfter.value.releaseId !== release.value.releaseId ||
         capabilities.value.some((capability) => capability.releaseId !== release.value.releaseId)
       ) {
-        return errorOut(
-          'pnrr_status',
-          'RELEASE_MISMATCH: the PNRR release changed while reading capabilities'
-        );
+        return {
+          ...mcpToolError(
+            'pnrr_status',
+            serviceUnavailable(
+              'RELEASE_MISMATCH: the PNRR release changed while reading capabilities'
+            )
+          ),
+          errorCode: 'RELEASE_MISMATCH',
+        };
       }
       return {
         ok: true,
@@ -162,7 +199,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       const release = await currentRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
       const result = await getPnrrOverview(repo, scope('program', 'amount'));
-      if (result.isErr()) return errorOut('pnrr_overview', result.error.message);
+      if (result.isErr()) return mcpToolError('pnrr_overview', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
       return {
@@ -190,15 +227,19 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       if ('ok' in release) return release;
       const key = strArg(args, 'key');
       const result = await getPnrrProject(repo, key);
-      if (result.isErr()) return errorOut('project', result.error.message);
+      if (result.isErr()) return mcpToolError('project', result.error);
       const after = await currentRelease(release.releaseId);
       if ('ok' in after) return after;
       return {
         ok: true,
         kind: 'project',
         query: { key },
-        link: `${clientBaseUrl}/pnrr/proiecte/${encodeURIComponent(key)}`,
-        ...(result.value === null ? {} : { item: result.value }),
+        ...(result.value === null
+          ? {}
+          : {
+              link: `${clientBaseUrl}/pnrr/proiecte/${encodeURIComponent(result.value.projectKey)}`,
+              item: result.value,
+            }),
         summary:
           result.value === null
             ? `No current PNRR project record for ${key}.`
@@ -215,7 +256,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       filter: z
         .record(z.string(), z.unknown())
         .optional()
-        .describe('A PnrrProjects filter object.'),
+        .describe(
+          'For example {componentCode:{eq:"C5"}}. Also supports beneficiaryCui, contractNumber, measureCode, status, countySiruta and snapshotDate.'
+        ),
       first: z.number().int().min(1).max(100).optional().describe('Page size (default 20).'),
       after: z.string().optional().describe('Opaque release-bound cursor.'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
@@ -233,7 +276,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         },
         release.releaseId
       );
-      if (result.isErr()) return errorOut('projects', result.error.message);
+      if (result.isErr()) return mcpToolError('projects', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
       return {
@@ -242,7 +285,8 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         query: { filter: filterArg(args), releaseId: release.releaseId },
         items: result.value.items,
         item: { next: result.value.next, releaseId: release.releaseId },
-        link: `${clientBaseUrl}/pnrr/proiecte`,
+        link: projectsLink(clientBaseUrl, filterArg(args)),
+        meta: { linkScope: 'dashboard_projects' },
         summary: `${n(result.value.items.length)} MIPE project observation(s); keys and cursor are bound to release ${release.releaseId}.`,
       };
     },
@@ -256,14 +300,14 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       filter: z
         .record(z.string(), z.unknown())
         .optional()
-        .describe('The same PnrrProjects filter object used by list_pnrr_projects.'),
+        .describe('Same filter as list_pnrr_projects, e.g. {componentCode:{eq:"C5"}}.'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
     },
     async handler(args): Promise<McpToolOutput> {
       const release = await currentRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
       const result = await getPnrrProjectFacets(repo, filterArg(args));
-      if (result.isErr()) return errorOut('project_facets', result.error.message);
+      if (result.isErr()) return mcpToolError('project_facets', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
       return {
@@ -271,7 +315,8 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         kind: 'project_facets',
         query: { filter: filterArg(args), releaseId: release.releaseId },
         item: result.value,
-        link: `${clientBaseUrl}/pnrr/proiecte`,
+        link: projectsLink(clientBaseUrl, filterArg(args)),
+        meta: { linkScope: 'dashboard_projects' },
         summary: `${n(result.value.totalCount)} project observation(s) in the filtered slice; facet counts use the identical server-owned filter kernel.`,
       };
     },
@@ -290,7 +335,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       if ('ok' in release) return release;
       const key = strArg(args, 'key');
       const result = await getPnrrProjectHistory(repo, key);
-      if (result.isErr()) return errorOut('project_history', result.error.message);
+      if (result.isErr()) return mcpToolError('project_history', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
       return {
@@ -298,7 +343,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         kind: 'project_history',
         query: { key, releaseId: release.releaseId },
         items: result.value,
-        link: `${clientBaseUrl}/pnrr/proiecte/${encodeURIComponent(key)}`,
+        ...(result.value.length > 0 && {
+          link: `${clientBaseUrl}/pnrr/proiecte/${encodeURIComponent(key)}`,
+        }),
         summary: `${n(result.value.length)} collision-safe source observation(s) for ${key}.`,
       };
     },
@@ -339,7 +386,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
               : source === 'catalog_resources'
                 ? await listPnrrCatalogResources(repo, page, release.releaseId)
                 : await listPnrrDocumentReferences(repo, page, release.releaseId);
-      if (result.isErr()) return errorOut('pnrr_source_records', result.error.message);
+      if (result.isErr()) return mcpToolError('pnrr_source_records', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
       return {
@@ -348,7 +395,8 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         query: { source, releaseId: release.releaseId },
         items: result.value.items,
         item: { next: result.value.next, releaseId: release.releaseId },
-        link: `${clientBaseUrl}/pnrr/surse`,
+        link: `${clientBaseUrl}/pnrr`,
+        meta: { linkScope: 'program_overview' },
         summary: `${n(result.value.items.length)} ${source} record(s); collection and cursor are bound to release ${release.releaseId}.`,
       };
     },
@@ -365,14 +413,14 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       const release = await currentRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
       const result = await listPnrrPlaces(repo, scope('place', 'amount'));
-      if (result.isErr()) return errorOut('counties', result.error.message);
+      if (result.isErr()) return mcpToolError('counties', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
       return {
         ok: true,
         kind: 'counties',
         items: result.value,
-        link: `${clientBaseUrl}/pnrr/judete`,
+        link: `${clientBaseUrl}/pnrr?view=map`,
         summary: `${n(result.value.length)} canonical counties with source-role-separated PNRR facts.`,
       };
     },
@@ -397,7 +445,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         ...scope('place', 'amount'),
         countySiruta,
       });
-      if (result.isErr()) return errorOut('county', result.error.message);
+      if (result.isErr()) return mcpToolError('county', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
       return {
@@ -405,7 +453,8 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         kind: 'county',
         query: { countySiruta },
         item: result.value,
-        link: `${clientBaseUrl}/pnrr/judete/${countySiruta}`,
+        link: `${clientBaseUrl}/pnrr?view=map`,
+        meta: { linkScope: 'county_map' },
         summary: `PNRR county ${countySiruta}: source-role-qualified facts; source locality labels are count-only and not treated as resolved UATs.`,
       };
     },
@@ -422,14 +471,14 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       const release = await currentRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
       const result = await getPnrrVerification(repo, scope('verification', 'count'));
-      if (result.isErr()) return errorOut('verification', result.error.message);
+      if (result.isErr()) return mcpToolError('verification', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
       return {
         ok: true,
         kind: 'verification',
         item: result.value,
-        link: `${clientBaseUrl}/pnrr/verificare`,
+        link: `${clientBaseUrl}/pnrr?view=anomalies`,
         summary: 'Deterministic PNRR quality signal counts; no review verdict is implied.',
       };
     },
@@ -451,10 +500,11 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       const release = await legacyRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
       const dim = strArg(args, 'dim') as PnrrResolveDim;
-      if (!PNRR_RESOLVE_DIMS.includes(dim)) return errorOut('resolve', `unknown dim '${dim}'`);
+      if (!PNRR_RESOLVE_DIMS.includes(dim))
+        return mcpToolError('resolve', invalidInput(`unknown dim '${dim}'`, 'dim'));
       const q = strArg(args, 'q');
       const res = await resolvePnrrFilters(repo, dim, q, intArg(args, 'limit', 10));
-      if (res.isErr()) return errorOut('resolve', res.error.message);
+      if (res.isErr()) return mcpToolError('resolve', res.error);
       const releaseAfter = await legacyReleaseAfter(release.releaseId);
       if (releaseAfter !== null) return releaseAfter;
       return {
@@ -470,7 +520,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
   const getEntity: KernelMcpTool = {
     name: 'get_pnrr_entity',
     description:
-      'PNRR profile for an entity by CUI: payment totals (cash), commitment totals (obligations), and procurement (acquisitions + contractor wins). Grains are reported separately and never summed.',
+      'PNRR profile for an entity by CUI: payment totals (cash), commitment totals (obligations), and procurement (acquisitions and participant relationships; winning-role policy unresolved). Grains are reported separately and never summed.',
     inputShape: {
       cui: z.string().describe('The entity CUI/CIF (digits only).'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
@@ -483,8 +533,8 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         getPnrrEntity(repo, cui),
         getPnrrEntityProfile(repo, cui),
       ]);
-      if (entityRes.isErr()) return errorOut('entity', entityRes.error.message);
-      if (profileRes.isErr()) return errorOut('entity', profileRes.error.message);
+      if (entityRes.isErr()) return mcpToolError('entity', entityRes.error);
+      if (profileRes.isErr()) return mcpToolError('entity', profileRes.error);
       const releaseAfter = await legacyReleaseAfter(release.releaseId);
       if (releaseAfter !== null) return releaseAfter;
       const entity = entityRes.value;
@@ -503,7 +553,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         `${name} (${cui}): ${n(pay.count)} payment(s)` +
         (pay.totalLei !== null ? ` = ${pay.totalLei} lei net` : '') +
         (pay.reversalLei !== null && !new Decimal(pay.reversalLei).isZero()
-          ? ` (gross ${pay.grossLei ?? '0'} − reversals ${pay.reversalLei})`
+          ? ` (gross disbursements ${pay.grossLei === null ? 'unavailable' : `${pay.grossLei} lei`}, reversals ${pay.reversalLei} lei)`
           : '') +
         (pay.totalEur !== null ? ` / ${pay.totalEur} eur` : '') +
         `; ${n(profile.commitments.count)} commitment(s)` +
@@ -515,7 +565,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         ok: true,
         kind: 'entity',
         query: { cui },
-        link: entityLink(cui),
+        link: entityLink(entity.cui),
         item: { entity, profile },
         summary,
       };
@@ -525,7 +575,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
   const rankContractors: KernelMcpTool = {
     name: 'rank_pnrr_contractors',
     description:
-      'Rank PNRR contractors by participant-row count. Procurement amounts remain unavailable until allocation is resolved. Self-award acquisitions are excluded.',
+      'Rank PNRR organizations with a CUI by participant-row count. All by options use that count, including the legacy aliases value and awards. A participant row is not necessarily a win. Amounts are unavailable; relationships with the same beneficiary and contractor CUI are excluded.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
@@ -547,7 +597,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       const by: PnrrContractorRankBy =
         byRaw === 'value' || byRaw === 'awards' ? byRaw : 'relationships';
       const res = await rankPnrrContractors(repo, filterArg(args), by, intArg(args, 'limit', 20));
-      if (res.isErr()) return errorOut('ranking', res.error.message);
+      if (res.isErr()) return mcpToolError('ranking', res.error);
       const releaseAfter = await legacyReleaseAfter(release.releaseId);
       if (releaseAfter !== null) return releaseAfter;
       const top = res.value[0];
@@ -555,7 +605,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         ok: true,
         kind: 'ranking',
         query: { by, filter: filterArg(args) },
-        link: `${clientBaseUrl}/pnrr/contractori`,
+        meta: { rankField: 'participantRelationCount' },
         items: res.value,
         summary:
           `Top ${n(res.value.length)} PNRR organizations by participant-relation count (self-relations excluded; winning-role policy and money unavailable)` +
@@ -569,12 +619,14 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
   const aggregatePayments: KernelMcpTool = {
     name: 'aggregate_pnrr_payments',
     description:
-      'Aggregate PNRR cash payments grouped by component, measure, county, or year. Needs a bounded window (paymentDate/year) or a driving predicate (beneficiaryCui/componentCode/measureFenix).',
+      'Aggregate PNRR cash payments by component, measure, county or year. Returns up to 500 groups ordered by net RON descending. A null total means no reported value in that currency. Needs a bounded window (paymentDate/year) or a driving predicate (beneficiaryCui/componentCode/measureFenix).',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
         .optional()
-        .describe('A PnrrPayments filter object.'),
+        .describe(
+          'Use e.g. {year:{eq:2024}} or {beneficiaryCui:{eq:"123456"}}. A date range uses paymentDate.between.from and .to (YYYY-MM-DD).'
+        ),
       groupBy: z.enum(['component', 'measure', 'county', 'year']).describe('Grouping dimension.'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
     },
@@ -583,7 +635,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       if ('ok' in release) return release;
       const groupBy = strArg(args, 'groupBy') as PnrrPaymentGroupBy;
       const res = await aggregatePnrrPayments(repo, filterArg(args), groupBy);
-      if (res.isErr()) return errorOut('aggregate', res.error.message);
+      if (res.isErr()) return mcpToolError('aggregate', res.error);
       const releaseAfter = await legacyReleaseAfter(release.releaseId);
       if (releaseAfter !== null) return releaseAfter;
       const top = res.value[0];
@@ -591,12 +643,13 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         ok: true,
         kind: 'aggregate',
         query: { groupBy, filter: filterArg(args) },
-        link: `${clientBaseUrl}/pnrr/plati`,
         items: res.value,
         summary:
           `PNRR payments grouped by ${groupBy}: ${n(res.value.length)} group(s)` +
           (top !== undefined
-            ? `; top ${top.label ?? top.key} = ${top.totalLei ?? '0'} lei (cash; not commitments).`
+            ? top.totalLei === null
+              ? '; net RON unavailable for all returned groups.'
+              : `; top ${top.label ?? top.key} = ${top.totalLei} lei net cash.`
             : '.'),
       };
     },

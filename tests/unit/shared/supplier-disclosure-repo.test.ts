@@ -237,6 +237,7 @@ describe('flows decorator', () => {
           ok({
             direction,
             count: 0,
+            knownAmountCount: 0,
             totalAmountRon: '0',
             minYear: null,
             maxYear: null,

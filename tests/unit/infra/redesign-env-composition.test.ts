@@ -28,6 +28,18 @@ describe('loadRedesignConfig — composition settings', () => {
     expect(c.legalSearch).toBeUndefined();
   });
 
+  it('validates the optional public domain challenge without trimming it', () => {
+    expect(loadRedesignConfig(base).openaiAppsChallenge).toBeUndefined();
+    expect(
+      loadRedesignConfig({ ...base, OPENAI_APPS_CHALLENGE: 'sample_token-42' }).openaiAppsChallenge
+    ).toBe('sample_token-42');
+    for (const value of ['', 'bad token', 'sample_token-42\n']) {
+      expect(() => loadRedesignConfig({ ...base, OPENAI_APPS_CHALLENGE: value })).toThrow(
+        /OPENAI_APPS_CHALLENGE/u
+      );
+    }
+  });
+
   it('treats an empty PROD_CLICKHOUSE_URL as off (the ConfigMap switch) and a set one as on', () => {
     expect(
       loadRedesignConfig({ ...base, PROD_CLICKHOUSE_URL: '' }).procurement.clickhouse

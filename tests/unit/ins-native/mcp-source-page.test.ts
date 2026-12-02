@@ -31,6 +31,27 @@ const toolFor = (repo = makeFakeRepo()) =>
 const request = { datasetCode: 'POPTEST', sourcePins: pins };
 
 describe('native MCP source pages', () => {
+  it('honors explicit false geographic filters and reports unknown totals independently of page length', async () => {
+    const repo = makeFakeRepo();
+    const original = repo.listDatasets;
+    repo.listDatasets = async (...args) =>
+      (await original(...args)).map((page) => ({ ...page, totalCount: null }));
+    const tools = makeInsMcpTools({ repo, clientBaseUrl: 'https://example.test' });
+    const search = tools.find((t) => t.name === 'search_ins_datasets')!;
+    const county = await search.handler({ hasUatData: false, hasCountyData: true });
+    expect(county.summary).toBe('Returned 1 INS datasets; total unknown.');
+    expect(county.items).toHaveLength(1);
+    expect(county.items?.[0]).toMatchObject({
+      code: 'CNTTEST',
+      hasLau: false,
+      hasCounty: true,
+      hasNational: true,
+      link: 'https://example.test/ins/seturi/CNTTEST',
+    });
+    const absent = await search.handler({ hasCountyData: false });
+    expect(absent.items).toEqual([]);
+  });
+
   it('returns exact source pairs, shared opaque IDs, metadata and nullable unknown counts', async () => {
     const repo = makeFakeRepo();
     const original = repo.listObservations;

@@ -125,6 +125,7 @@ const readFlows = (db: Db): FlowsRepo => ({
           .selectFrom('flows.money_flows')
           .select([
             sql<string>`count(*)`.as('count'),
+            sql<string>`count(amount_ron)`.as('known_amount_count'),
             sql<string>`coalesce(sum(amount_ron), 0)`.as('total'),
             sql<number | null>`min(flow_year)`.as('min_year'),
             sql<number | null>`max(flow_year)`.as('max_year'),
@@ -137,6 +138,7 @@ const readFlows = (db: Db): FlowsRepo => ({
           .select([
             'flow_type',
             sql<string>`count(*)`.as('count'),
+            sql<string>`count(amount_ron)`.as('known_amount_count'),
             sql<string>`coalesce(sum(amount_ron), 0)`.as('total'),
           ])
           .where(col, '=', cui)
@@ -149,6 +151,7 @@ const readFlows = (db: Db): FlowsRepo => ({
       const byFlowType: FlowTypeBreakdown[] = breakdown.map((r) => ({
         flowType: r.flow_type,
         count: Number(r.count),
+        knownAmountCount: Number(r.known_amount_count),
         totalAmountRon: r.total,
       }));
 
@@ -162,6 +165,7 @@ const readFlows = (db: Db): FlowsRepo => ({
       return ok({
         direction,
         count: Number(summary?.count ?? 0),
+        knownAmountCount: Number(summary?.known_amount_count ?? 0),
         totalAmountRon: summary?.total ?? '0',
         minYear: summary?.min_year ?? null,
         maxYear: summary?.max_year ?? null,

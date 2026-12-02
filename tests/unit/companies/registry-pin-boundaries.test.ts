@@ -147,6 +147,7 @@ const gatedFlows = (events: string[]) => {
       return ok({
         direction: 'in' as const,
         count: 2,
+        knownAmountCount: 2,
         totalAmountRon: '1500.00',
         minYear: 2024,
         maxYear: 2024,
@@ -482,7 +483,13 @@ describe('the eager snapshot rechecks after EVERY eager read (flows and diff inc
     restricted = true;
     gated.release();
     const out = await pending;
-    expect(out).toEqual({ ok: false, kind: 'company', error: REGISTRY_MOVED_MESSAGE });
+    expect(out).toEqual({
+      ok: false,
+      kind: 'company',
+      errorType: 'ServiceUnavailable',
+      errorCode: 'SERVICE_UNAVAILABLE',
+      error: REGISTRY_MOVED_MESSAGE,
+    });
   });
 
   it('an ordinary diff-read failure is advisory (null), and never hides the access recheck', async () => {
@@ -1087,6 +1094,8 @@ describe('a partial registry footprint degrades to UNAVAILABLE; a lost capabilit
       expect(out).toEqual({
         ok: false,
         kind: 'company',
+        errorType: 'ServiceUnavailable',
+        errorCode: 'SERVICE_UNAVAILABLE',
         error: namesRefusal(unavailableRegistry()).message,
       });
     }

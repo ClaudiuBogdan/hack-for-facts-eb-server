@@ -13,6 +13,14 @@
 
 import { z } from 'zod';
 
+import {
+  invalidInput,
+  mcpToolError,
+  type FilterInput,
+  type KernelMcpTool,
+  type McpToolOutput,
+} from '@/modules/shared/index.js';
+
 import { MO_LIST_CAP } from './repo.js';
 import {
   actLifecycle,
@@ -23,7 +31,6 @@ import {
 } from './usecases.js';
 
 import type { MonitorulRepo, MoAggGroupBy } from './ports.js';
-import type { FilterInput, KernelMcpTool, McpToolOutput } from '@/modules/shared/index.js';
 
 export interface MonitorulMcpDeps {
   readonly repo: MonitorulRepo;
@@ -52,11 +59,6 @@ const strArr = (args: Record<string, unknown>, key: string): string[] | undefine
   const v = args[key];
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined;
 };
-const errorOut = (kind: string, message: string): McpToolOutput => ({
-  ok: false,
-  kind,
-  error: message,
-});
 const num = (x: number): string => String(x);
 /** A list that reached its bound is a lower bound, never a count (I-19). */
 const atLeast = (x: number): string => (x >= MO_LIST_CAP ? `at least ${num(x)}` : num(x));
@@ -79,14 +81,15 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
     },
     async handler(args): Promise<McpToolOutput> {
       const dim = str(args, 'dim');
-      if (dim === undefined) return errorOut(MO_MCP_KINDS.resolve, 'dim is required');
+      if (dim === undefined)
+        return mcpToolError(MO_MCP_KINDS.resolve, invalidInput('dim is required'));
       const q = str(args, 'q') ?? '';
       const limit = intArg(args, 'limit', 10);
       const res =
         dim === 'mo_act_type'
           ? await repo.resolveActType(q, limit)
           : await repo.resolveIssuer(q, limit);
-      if (res.isErr()) return errorOut(MO_MCP_KINDS.resolve, res.error.message);
+      if (res.isErr()) return mcpToolError(MO_MCP_KINDS.resolve, res.error);
       const top = res.value[0];
       return {
         ok: true,
@@ -95,7 +98,9 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
         items: res.value,
         summary:
           `«${q}» → ${num(res.value.length)} match(es) as ${dim}` +
-          (top !== undefined ? `; top: ${top.label} (${num(top.count ?? 0)} publications).` : '.'),
+          (top !== undefined
+            ? `; top: ${top.label}${top.count === undefined ? '' : ` (${num(top.count)} publications)`}.`
+            : '.'),
       };
     },
   };
@@ -109,16 +114,17 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
     },
     async handler(args): Promise<McpToolOutput> {
       const actId = str(args, 'actId');
-      if (actId === undefined) return errorOut(MO_MCP_KINDS.publications, 'actId is required');
+      if (actId === undefined)
+        return mcpToolError(MO_MCP_KINDS.publications, invalidInput('actId is required'));
       const res = await wherePublished(repo, coverage, actId);
-      if (res.isErr()) return errorOut(MO_MCP_KINDS.publications, res.error.message);
+      if (res.isErr()) return mcpToolError(MO_MCP_KINDS.publications, res.error);
       const { publications, coverage: cov } = res.value;
       const first = publications[publications.length - 1];
       return {
         ok: true,
         kind: MO_MCP_KINDS.publications,
         query: { actId },
-        link: actGazetteLink(actId, 'act-publication-heading'),
+        ...(publications.length > 0 && { link: actGazetteLink(actId, 'act-publication-heading') }),
         items: publications,
         item: { publications, coverage: cov, confidence: 'deterministic' },
         summary:
@@ -137,9 +143,10 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
     },
     async handler(args): Promise<McpToolOutput> {
       const actId = str(args, 'actId');
-      if (actId === undefined) return errorOut(MO_MCP_KINDS.timeline, 'actId is required');
+      if (actId === undefined)
+        return mcpToolError(MO_MCP_KINDS.timeline, invalidInput('actId is required'));
       const res = await actLifecycle(repo, coverage, actId);
-      if (res.isErr()) return errorOut(MO_MCP_KINDS.timeline, res.error.message);
+      if (res.isErr()) return mcpToolError(MO_MCP_KINDS.timeline, res.error);
       const { statusEvents, inEdges, coverage: cov } = res.value;
       // §8.3: promulgare/aprobare from STATUS EVENTS; respinge/rectifica/republica from EDGES.
       const nPromulg = statusEvents.filter((e) => e.eventKind === 'promulgare').length;
@@ -151,7 +158,7 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
         ok: true,
         kind: MO_MCP_KINDS.timeline,
         query: { actId },
-        link: actGazetteLink(actId, 'act-timeline-heading'),
+        ...(statusEvents.length > 0 && { link: actGazetteLink(actId, 'act-timeline-heading') }),
         item: { statusEvents, inEdges, coverage: cov, confidence: 'deterministic' },
         summary:
           `Act ${actId}: ${num(nPromulg)} promulgation + ${num(nApprove)} approval status event(s); ` +
@@ -184,7 +191,7 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
     async handler(args): Promise<McpToolOutput> {
       const year = args['year'];
       if (typeof year !== 'number' || !Number.isFinite(year)) {
-        return errorOut(MO_MCP_KINDS.issues, 'year is required');
+        return mcpToolError(MO_MCP_KINDS.issues, invalidInput('year is required'));
       }
       const parts = strArr(args, 'partCode');
       const from = str(args, 'dateFrom');
@@ -208,12 +215,11 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
         },
         'issue_date_desc'
       );
-      if (res.isErr()) return errorOut(MO_MCP_KINDS.issues, res.error.message);
+      if (res.isErr()) return mcpToolError(MO_MCP_KINDS.issues, res.error);
       return {
         ok: true,
         kind: MO_MCP_KINDS.issues,
         query: { year: Math.floor(year), partCode: parts },
-        link: `${clientBaseUrl}/legislation/gazette?year=${String(Math.floor(year))}`,
         items: res.value.items,
         item: { items: res.value.items, total: res.value.total, coverage: res.value.coverage },
         summary: `${num(res.value.total)} gazette issue(s) in ${String(Math.floor(year))}.`,
@@ -237,7 +243,7 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
     async handler(args): Promise<McpToolOutput> {
       const year = args['year'];
       if (typeof year !== 'number' || !Number.isFinite(year)) {
-        return errorOut(MO_MCP_KINDS.aggregate, 'year is required');
+        return mcpToolError(MO_MCP_KINDS.aggregate, invalidInput('year is required'));
       }
       const issuerSlug = str(args, 'issuerSlug');
       const actType = strArr(args, 'actType');
@@ -248,14 +254,13 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
         ...(actType !== undefined && { actType }),
         groupBy,
       });
-      if (res.isErr()) return errorOut(MO_MCP_KINDS.aggregate, res.error.message);
+      if (res.isErr()) return mcpToolError(MO_MCP_KINDS.aggregate, res.error);
       const { items, denominator, coverage: cov } = res.value;
       const top = items[0];
       return {
         ok: true,
         kind: MO_MCP_KINDS.aggregate,
         query: { year: Math.floor(year), issuerSlug, groupBy },
-        link: `${clientBaseUrl}/legislation/gazette?year=${String(Math.floor(year))}`,
         items,
         item: { items, denominator, coverage: cov, confidence: 'deterministic' },
         summary:

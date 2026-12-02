@@ -117,21 +117,35 @@ describe('createMcpHttpDispatcher', () => {
     await dispatcher.close();
   });
 
-  it.each([null, 7, 'request', [], {}, { jsonrpc: '1.0', method: 'tools/list' }])(
-    'rejects malformed input without constructing a server: %j',
-    async (input) => {
-      const serverFactory = vi.fn(() => makeStubServer() as never);
-      const dispatcher = createMcpHttpDispatcher(serverFactory);
+  it('accepts a client response without allocating a server in stateless mode', async () => {
+    const serverFactory = vi.fn(() => makeStubServer() as never);
+    const dispatcher = createMcpHttpDispatcher(serverFactory);
+    expect(await dispatcher.dispatch({ jsonrpc: '2.0', id: 1, result: {} })).toBeNull();
+    expect(serverFactory).not.toHaveBeenCalled();
+    await dispatcher.close();
+  });
 
-      expect(await dispatcher.dispatch(input)).toEqual({
-        jsonrpc: '2.0',
-        id: null,
-        error: { code: -32_600, message: 'Invalid Request' },
-      });
-      expect(serverFactory).not.toHaveBeenCalled();
-      await dispatcher.close();
-    }
-  );
+  it.each([
+    null,
+    7,
+    'request',
+    [],
+    {},
+    { jsonrpc: '1.0', method: 'tools/list' },
+    { jsonrpc: '2.0', id: 0.5, method: 'ping' },
+    { jsonrpc: '2.0', id: 1, method: 'ping', params: [] },
+  ])('rejects malformed input without constructing a server: %j', async (input) => {
+    const serverFactory = vi.fn(() => makeStubServer() as never);
+    const dispatcher = createMcpHttpDispatcher(serverFactory);
+
+    expect(await dispatcher.dispatch(input)).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32_600, message: 'Invalid Request' },
+    });
+    expect(serverFactory).not.toHaveBeenCalled();
+    await dispatcher.close();
+  });
 
   it('clears the request timeout after a successful response', async () => {
     vi.useFakeTimers();

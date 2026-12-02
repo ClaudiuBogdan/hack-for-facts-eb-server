@@ -9,7 +9,6 @@ import {
   type ProdDatabase,
 } from '@/modules/shared/index.js';
 
-import { transferExclusion } from './fact-predicates.js';
 import { publicEntityIdentitySql } from './legacy-entity-predicates.js';
 import { availableYearMoneyFactors } from './money-factor.js';
 import {
@@ -82,7 +81,6 @@ export const commitmentDashboardSql = (q: CommitmentDashboardQuery) => {
     from selected s join budget.commitment_line_items f on f.reporting_year=s.year and f.report_id=s.report_id
       and f.report_type=${COMMITMENT_REPORT_TYPE_LABELS[q.reportType]}
     where f.reporting_year between ${q.yearFrom} and ${q.yearTo} and f.entity_cui=${q.cui}
-      and ${transferExclusion('f')}
     group by 1,2,3,4
   ) select c.year,c.period,coalesce(a."functionalCode",'') as "functionalCode",a."economicCode",
     c."firstReportMonth",c."lastReportMonth",

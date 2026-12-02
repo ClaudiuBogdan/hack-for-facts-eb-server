@@ -307,7 +307,7 @@ export const makeBudgetModule = (rawDeps: BudgetModuleDeps): BudgetModule => {
       makeCommitmentPeriodTool(periods),
       ...makeNationalMcpTools(national),
     ],
-    mcpResources: makeBudgetMcpResources(),
+    mcpResources: makeBudgetMcpResources(clientBaseUrl),
     contributor,
     sitemapSources: makeBudgetSitemapSources(deps.db, repo),
   };

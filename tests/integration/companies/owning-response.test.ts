@@ -316,6 +316,7 @@ const makeWorld = () => {
       return ok({
         direction: 'in' as const,
         count: 2,
+        knownAmountCount: 2,
         totalAmountRon: '1500.00',
         minYear: 2024,
         maxYear: 2024,
@@ -1014,7 +1015,13 @@ describe('MCP get_entity_snapshot: the eager fan-out never keeps an earlier org 
     await flush();
     world.holds.flows.open();
     const out = await pending;
-    expect(out).toEqual({ ok: false, kind: 'entity_snapshot', error: REGISTRY_MOVED_MESSAGE });
+    expect(out).toEqual({
+      ok: false,
+      kind: 'entity_snapshot',
+      errorType: 'ServiceUnavailable',
+      errorCode: 'SERVICE_UNAVAILABLE',
+      error: REGISTRY_MOVED_MESSAGE,
+    });
     expectNoEarlierFacts(JSON.stringify(out));
   });
 

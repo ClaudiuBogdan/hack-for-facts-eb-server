@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import {
   GRAPHQL_ERROR_CODE,
+  mcpFilterSchema,
   toTypeBox,
   type ApiError,
   type FilterInput,
@@ -32,8 +33,7 @@ const listFilterSchema = toTypeBox(publicEnterpriseListFilterSpec);
 const indicatorFilterSchema = toTypeBox(publicEnterpriseIndicatorFilterSpec);
 
 /**
- * No `link` yet: the client has no public-enterprise route. Source names and
- * statuses are as reported; organization is null when the identity is withheld.
+ * Source names and statuses are as reported; organization is null when the identity is withheld.
  */
 export const makePublicEnterpriseMcpTools = (
   deps: PublicEnterpriseDeps
@@ -44,7 +44,7 @@ export const makePublicEnterpriseMcpTools = (
       'Find Romanian public enterprises (AMEPIP / S1001 registries). q is a CUI or a name resolved through the shared identity index and intersected with the public anchors. Filters: cuis.in, families.in, currentOnly.eq (default true; false adds historical anchors), authorityCuis.in, authorityLevels.in. CUI order, pageSize up to 100.',
     inputShape: {
       q: z.string().min(1).max(100).optional(),
-      filter: z.record(z.string(), z.unknown()).optional(),
+      filter: mcpFilterSchema(publicEnterpriseListFilterSpec).optional(),
       page: z.number().int().min(1).optional(),
       pageSize: z.number().int().min(1).max(100).optional(),
     },
@@ -106,7 +106,7 @@ export const makePublicEnterpriseMcpTools = (
       'AMEPIP indicator cells of one public enterprise from the current AMEPIP snapshot, ordered by year, sheet, version, indicator. Filters: years.in, kpiCodes.in, sourceSheets.in. numericValue is exact decimal text; rawValue is the original cell. Cursor pages (first up to 100); a cursor fails after the filter or the AMEPIP snapshot changes.',
     inputShape: {
       cui: z.string().min(1).max(20),
-      filter: z.record(z.string(), z.unknown()).optional(),
+      filter: mcpFilterSchema(publicEnterpriseIndicatorFilterSpec).optional(),
       first: z.number().int().min(1).max(100).optional(),
       after: z.string().optional(),
     },

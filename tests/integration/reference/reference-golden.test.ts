@@ -392,7 +392,8 @@ d('Reference golden (live prod)', () => {
     });
     expect(m.raw).not.toContain('field_trace');
     expect(m.raw.toLowerCase()).not.toContain('"fieldtrace":{');
-    // summary carries the denominator
-    expect(String(m.out['summary'])).toContain('15,002');
+    const meta = m.out['meta'] as { totalCount: number };
+    expect(meta.totalCount).toBeGreaterThan(0);
+    expect(m.out['summary']).toContain(`${String(meta.totalCount)} public entities match`);
   });
 });

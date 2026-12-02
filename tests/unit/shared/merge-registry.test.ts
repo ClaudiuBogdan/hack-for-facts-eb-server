@@ -128,6 +128,7 @@ const org: Organization = {
 const emptySummary = (direction: 'in' | 'out'): FlowSummary => ({
   direction,
   count: 0,
+  knownAmountCount: 0,
   totalAmountRon: '0',
   minYear: null,
   maxYear: null,

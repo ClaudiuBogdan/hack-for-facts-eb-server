@@ -338,7 +338,11 @@ describe('companies analytics GraphQL and MCP surfaces', () => {
       defaults: { fiscalYear: 2024, metric: 'TURNOVER' },
     });
     const mcp = await callTool(tools, 'get_company_analysis_release', {});
-    expect(mcp).toMatchObject({ ok: true, meta: { releaseId: '7' } });
+    expect(mcp).toMatchObject({
+      ok: true,
+      meta: { releaseId: '7' },
+      link: 'https://transparenta.eu/companies/analytics?editie=7',
+    });
   });
 
   it('returns the same typed INVALID_INPUT on both surfaces', async () => {

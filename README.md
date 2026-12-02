@@ -88,6 +88,12 @@ pnpm start
 The GraphQL endpoint is available at `http://localhost:3000/api/v1/graphql` (MCP at
 `/api/v1/mcp`, health at `/api/v1/health`).
 
+## MCP and the ChatGPT plugin
+
+Connect a Streamable HTTP client to `https://api.transparenta.eu/api/v1/mcp`. The server advertises the tools available on that deployment during discovery. Start with the identifier returned by a search or domain resolver, then use a detail or aggregate tool for the requested period. Results include structured data and a text fallback. Supported hosts can also display the five entity and budget widgets.
+
+The [plugin runbook](plugins/transparenta-eu/README.md) covers packaging and publication. The [agent evaluation](docs/reviews/mcp-agent-evaluation.md) gives example calls and recovery steps. The [data cross-checks](docs/reviews/mcp-data-crosschecks.md) compare sampled answers with GraphQL and published records.
+
 ## API
 
 ### GraphQL Endpoint

@@ -4,6 +4,7 @@
  * payments" when money appears, and matrix rejections surface verbatim.
  */
 
+import { ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -42,6 +43,45 @@ describe('tool registry', () => {
   });
 });
 
+describe('procurement record browse links', () => {
+  const page = async () => ok({ items: [], next: null });
+  const tools = makeProcurementMcpTools({
+    repo: { listContracts: page, listDirectAcquisitions: page } as unknown as ProcurementRepo,
+    analysis: fakeAnalysisRepo().repo,
+    clientBaseUrl: 'https://transparenta.eu',
+  });
+  it.each([
+    ['search_procurement_contracts', 'contracte'],
+    ['search_procurement_direct_acquisitions', 'directe'],
+  ])('keeps buyer, CPV and year for %s', async (name, tip) => {
+    const out = await toolNamed(tools, name).handler({
+      authorityCui: '4305857',
+      year: 2024,
+      cpvDivision: '03',
+    });
+    const url = new URL(out.link!);
+    expect(url.pathname).toBe('/procurement/analytics');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      tip,
+      dupa: 'inregistrari',
+      perioada: '2024',
+      cumparator: '4305857',
+      cpv: '03',
+    });
+    expect(out.meta?.['linkScope']).toBe('related_published_records');
+  });
+  it.each([{ supplierCui: '1234567' }, { uniqueCode: 'DA1111' }, { valueState: 'accepted' }])(
+    'does not widen or echo an unrepresentable selection %j',
+    async (args) => {
+      const out = await toolNamed(tools, 'search_procurement_direct_acquisitions').handler({
+        year: 2024,
+        ...args,
+      });
+      expect(out.ok).toBe(true);
+      expect(out.link).toBeUndefined();
+    }
+  );
+});
 describe('aggregate_procurement', () => {
   it('is strict at both the top level and nested scope', () => {
     const tool = toolNamed(toolsWith(fakeAnalysisRepo().repo), 'aggregate_procurement');

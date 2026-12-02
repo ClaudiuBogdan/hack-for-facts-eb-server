@@ -57,6 +57,7 @@ function fixture(
   const flow = {
     direction: 'in' as const,
     count: 0,
+    knownAmountCount: 0,
     totalAmountRon: '0',
     minYear: null,
     maxYear: null,

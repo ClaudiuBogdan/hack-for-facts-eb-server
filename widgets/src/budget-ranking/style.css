@@ -25,19 +25,6 @@ table {
 
 tbody tr {
   border-top: 2px solid var(--w-border);
-  cursor: pointer;
-}
-
-tbody tr:hover,
-tbody tr:focus-visible {
-  background: var(--w-chip-bg);
-  outline: none;
-}
-
-tbody tr:hover .entity {
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-decoration-color: var(--w-accent);
 }
 
 th {
@@ -86,7 +73,6 @@ td.bar-cell {
   height: 10px;
   border-radius: 0 4px 4px 0;
   background: var(--w-chart);
-  min-width: 2px;
 }
 
 .footer {
@@ -106,4 +92,17 @@ td.bar-cell {
 .empty {
   padding: 22px 16px;
   text-align: center;
+}
+
+@media (max-width: 460px) {
+  .bar-cell {
+    display: none;
+  }
+  td,
+  th {
+    padding: 6px;
+  }
+  td.amount {
+    white-space: normal;
+  }
 }

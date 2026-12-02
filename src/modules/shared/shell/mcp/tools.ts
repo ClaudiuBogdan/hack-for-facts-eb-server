@@ -12,7 +12,16 @@
 
 import { z } from 'zod';
 
+import { currentSearchHitUrl, landingSearchUrl } from '@/common/utils/landing-search-url.js';
+
+import { mcpToolError } from './tool-error.js';
 import { ENTITY_SEARCH_WIDGET_URI, ENTITY_SNAPSHOT_WIDGET_URI } from './widgets/resources.js';
+import {
+  SEARCH_ENTITY_DOC_TYPES,
+  SEARCH_ENTITY_ROLES,
+  type FlowSummary,
+  type SearchHit,
+} from '../../core/types.js';
 import { makeEntity360, type Entity360Deps } from '../../core/usecases/entity-360.js';
 import {
   confirmGlobalSearchServed,
@@ -22,7 +31,6 @@ import {
 
 import type { KernelMcpTool, McpToolOutput } from './types.js';
 import type { IdentityRepo } from '../../core/ports.js';
-import type { SearchHit } from '../../core/types.js';
 
 export interface KernelMcpDeps {
   readonly identityRepo: IdentityRepo;
@@ -32,6 +40,35 @@ export interface KernelMcpDeps {
 }
 
 const entityLink = (base: string, cui: string): string => `${base}/entities/${cui}`;
+
+const snapshotAmounts = ({
+  count,
+  knownAmountCount,
+  totalAmountRon,
+}: Pick<FlowSummary, 'count' | 'knownAmountCount' | 'totalAmountRon'>) => ({
+  count,
+  knownAmountCount,
+  totalAmountRon: knownAmountCount === count ? totalAmountRon : null,
+  knownAmountRon: knownAmountCount > 0 || count === 0 ? totalAmountRon : null,
+});
+
+const snapshotFlows = (flow: FlowSummary) => ({
+  direction: flow.direction,
+  ...snapshotAmounts(flow),
+  minYear: flow.minYear,
+  maxYear: flow.maxYear,
+  byFlowType: flow.byFlowType.map((row) => ({ flowType: row.flowType, ...snapshotAmounts(row) })),
+  // Entity-360 does not request the additional yearly aggregate.
+  byYear: null,
+});
+
+const describeSnapshotFlows = (flow: ReturnType<typeof snapshotFlows>): string => {
+  const direction = flow.direction === 'in' ? 'inbound' : 'outbound';
+  const label = `${String(flow.count)} ${direction} ${flow.count === 1 ? 'flow' : 'flows'}`;
+  if (flow.totalAmountRon !== null) return `${label} (${flow.totalAmountRon} RON)`;
+  if (flow.knownAmountRon === null) return `${label} (RON amounts unavailable)`;
+  return `${label} (known subtotal ${flow.knownAmountRon} RON for ${String(flow.knownAmountCount)} of ${String(flow.count)}, total unavailable)`;
+};
 
 /**
  * A registry NGO's one client address, by the client's own search rule
@@ -74,14 +111,18 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
   const resolveEntity: KernelMcpTool = {
     name: 'resolve_entity',
     description:
-      'Resolve a Romanian organization name or CUI to its canonical identity (org_id, CUI, kind, county) and territory. Use this first to turn a free-text name into a CUI before querying other tools.',
+      'Look up an organization by exact Romanian tax ID (CUI/CIF, optional RO prefix). A name returns one approximate candidate. For a locality, search_entities with isUat=true and check county and kind before using its CUI. For a budget question, use resolve_budget_filter to compare candidates.',
     inputShape: {
-      query: z.string().describe('An organization name or CUI/CIF (with or without RO prefix).'),
+      query: z
+        .string()
+        .trim()
+        .min(1)
+        .describe('An organization name or CUI/CIF (with or without RO prefix).'),
     },
     async handler(args): Promise<McpToolOutput> {
       const query = strArg(args, 'query');
       const res = await deps.identityRepo.resolve(query);
-      if (res.isErr()) return { ok: false, kind: 'entity_resolution', error: res.error.message };
+      if (res.isErr()) return mcpToolError('entity_resolution', res.error);
       if (res.value === null) {
         return {
           ok: true,
@@ -93,7 +134,11 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
       const org = res.value.org;
       const territoryRes =
         org.cui !== null ? await deps.identityRepo.territoryForCui(org.cui) : null;
+      if (territoryRes?.isErr() === true) {
+        return mcpToolError('entity_resolution', territoryRes.error);
+      }
       const territory = territoryRes?.isOk() === true ? territoryRes.value : null;
+      const exact = /^(?:RO)?[0-9]+$/iu.test(query.trim());
       return {
         ok: true,
         kind: 'entity_resolution',
@@ -105,10 +150,11 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
           name: org.name,
           kind: org.kind,
           countyName: org.countyName,
+          matchType: exact ? 'exact_cui' : 'name_candidate',
           confidence: res.value.confidence,
           territory,
         },
-        summary: `${org.name} (CUI ${org.cui ?? 'n/a'}, ${org.kind}) — confidence ${res.value.confidence.toFixed(2)}.`,
+        summary: `${org.name} (CUI ${org.cui ?? 'n/a'}, ${org.kind}) — ${exact ? 'exact CUI match' : 'name candidate; verify the county and organization type'}.`,
       };
     },
   };
@@ -118,20 +164,25 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
     title: 'Profil entitate Transparenta.eu',
     ui: { resourceUri: ENTITY_SNAPSHOT_WIDGET_URI },
     description:
-      'Cross-source snapshot for an entity by CUI: identity, territory, money-flow summaries (in/out), document count, and per-source presence badges.',
+      'Cross-source snapshot for an entity by CUI with identity, territory, inbound and outbound flows, count of indexed public documents (partial coverage, null if unavailable), and confirmed source badges. Flow totals are null when any amount is missing. knownAmountRon sums recorded amounts only. The snapshot has no yearly flow breakdown.',
     inputShape: {
-      cui: z.string().describe('The entity CUI/CIF.'),
+      cui: z
+        .string()
+        .trim()
+        .regex(/^(?:RO)?[0-9]+$/iu)
+        .describe('Romanian CUI/CIF in digits, optionally prefixed with RO.'),
     },
     async handler(args): Promise<McpToolOutput> {
       const cui = strArg(args, 'cui');
       const res = await makeEntity360(deps.entity360Deps, cui);
-      if (res.isErr()) return { ok: false, kind: 'entity_snapshot', error: res.error.message };
+      if (res.isErr()) return mcpToolError('entity_snapshot', res.error);
       const e = res.value;
       const presenceLabels = e.presence.filter((p) => p.present).map((p) => p.label ?? p.source);
-      const inCount = String(e.flowsIn.count);
-      const outCount = String(e.flowsOut.count);
+      const flowsIn = snapshotFlows(e.flowsIn);
+      const flowsOut = snapshotFlows(e.flowsOut);
+      const flowSummary = `${describeSnapshotFlows(flowsIn)}, ${describeSnapshotFlows(flowsOut)}.`;
       const present =
-        presenceLabels.length > 0 ? presenceLabels.join(', ') : 'no registered sources';
+        presenceLabels.length > 0 ? presenceLabels.join(', ') : 'no source reported presence';
       return {
         ok: true,
         kind: 'entity_snapshot',
@@ -139,17 +190,34 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
         link: entityLink(deps.clientBaseUrl, e.cui),
         item: {
           cui: e.cui,
-          organization: e.organization,
+          organization:
+            e.organization === null
+              ? null
+              : {
+                  orgId: e.organization.orgId,
+                  firstSeenSource: e.organization.firstSeenSource,
+                  cui: e.organization.cui,
+                  name: e.organization.name,
+                  kind: e.organization.kind,
+                  registrationNumber: e.organization.registrationNumber,
+                  countyName: e.organization.countyName,
+                  localityName: e.organization.localityName,
+                  sirutaCode: e.organization.sirutaCode,
+                },
           territory: e.territory,
-          flowsIn: e.flowsIn,
-          flowsOut: e.flowsOut,
+          flowsIn,
+          flowsOut,
           documentCount: e.documentCount,
           presence: e.presence,
         },
+        meta: {
+          documentCountScope: 'Partial public search index',
+          unavailableSources: e.unavailableSources,
+        },
         summary:
           e.organization !== null
-            ? `${e.organization.name}: ${inCount} inbound flows (${e.flowsIn.totalAmountRon} RON), ${outCount} outbound. Present in: ${present}.`
-            : `CUI ${e.cui}: no organization record; ${inCount} inbound, ${outCount} outbound flows.`,
+            ? `${e.organization.name}: ${flowSummary} Present in: ${present}.`
+            : `CUI ${e.cui}: no organization record. ${flowSummary}`,
       };
     },
   };
@@ -163,7 +231,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
     inputShape: {
       query: z.string().describe('Free-text query (entity name, keyword, or CUI).'),
       docTypes: z
-        .array(z.string())
+        .array(z.enum(SEARCH_ENTITY_DOC_TYPES))
         .optional()
         .describe(
           'Restrict to these document types (e.g. ["company","legal_act","ins_dataset"]). INS results describe catalog matrices, not observation availability.'
@@ -175,7 +243,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
           'County name (e.g. "Cluj", "București", "Caraș-Severin"). A county is matched under its diacritic (comma-below, cedilla or plain), dash-or-space and MUNICIPIUL spellings; another value is matched as given.'
         ),
       roles: z
-        .array(z.string())
+        .array(z.enum(SEARCH_ENTITY_ROLES))
         .optional()
         .describe('Restrict to identities playing these roles (e.g. ["pnrr_entity"]).'),
       isActive: z
@@ -243,12 +311,12 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
         ...(limit !== undefined && { limit }),
         ...(offset !== undefined && { offset }),
       });
-      if (res.isErr()) return { ok: false, kind: 'entity_search', error: res.error.message };
+      if (res.isErr()) return mcpToolError('entity_search', res.error);
       // The same final decision GraphQL takes after its operation settled,
       // taken eagerly here: a refused answer is never serialized.
       const confirmed = await confirmGlobalSearchServed(deps.globalSearchDeps, res.value);
       if (confirmed.isErr()) {
-        return { ok: false, kind: 'entity_search', error: confirmed.error.message };
+        return mcpToolError('entity_search', confirmed.error);
       }
 
       const {
@@ -263,17 +331,27 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
         companyContributionReason,
         continuation,
       } = res.value;
-      // The entities doc carries a small whitelisted `attrs` sub-object (kind,
-      // status, group_name, chamber, issuer, …). `SearchHit.attrs` is the WHOLE
-      // raw hit (it also holds `visibility`), so expose ONLY the nested
-      // whitelisted object — never the raw hit — keeping `visibility` server-side.
-      // A company document's nested attrs are company-owned and were removed by
-      // the usecase; the hydrated `company` object replaces them.
-      const displayAttrs = (h: SearchHit): Record<string, unknown> | undefined => {
+      // Older index generations carry these public display labels under attrs.
+      // Project them here so an index change cannot add fields to a tool result.
+      const displayAttrs = (h: SearchHit): Record<string, string> | undefined => {
         const nested = h.attrs['attrs'];
-        return nested !== null && typeof nested === 'object' && !Array.isArray(nested)
-          ? (nested as Record<string, unknown>)
-          : undefined;
+        if (nested === null || typeof nested !== 'object' || Array.isArray(nested))
+          return undefined;
+        const labels: Record<string, string> = {};
+        for (const key of [
+          'kind',
+          'status',
+          'group_name',
+          'chamber',
+          'issuer',
+          'act_type',
+          'legal_form',
+          'source',
+        ]) {
+          const value = (nested as Record<string, unknown>)[key];
+          if (typeof value === 'string') labels[key] = value;
+        }
+        return labels;
       };
       const items = hits.map((h: SearchHit) => {
         const attrs = displayAttrs(h);
@@ -289,7 +367,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
           title: h.title,
           ...(h.subtitle !== undefined && { subtitle: h.subtitle }),
           ...(h.countyName !== undefined && { countyName: h.countyName }),
-          ...(h.url !== undefined && { url: h.url }),
+          ...(h.url !== undefined && { url: currentSearchHitUrl(h.url, deps.clientBaseUrl) }),
           ...(link !== undefined && { link }),
           ...(h.cuis !== undefined && { cuis: h.cuis }),
           ...(h.ngoRegistryNumber !== undefined && { ngoRegistryNumber: h.ngoRegistryNumber }),
@@ -328,6 +406,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
         ok: true,
         kind: 'entity_search',
         query,
+        link: landingSearchUrl(deps.clientBaseUrl, query),
         items,
         meta: {
           engine,

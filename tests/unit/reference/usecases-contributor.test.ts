@@ -22,6 +22,7 @@ import {
 } from '@/modules/reference/core/usecases.js';
 import { makeReferenceContributor, toProfileSlice } from '@/modules/reference/shell/contributor.js';
 import { makeReferenceResolvers } from '@/modules/reference/shell/graphql/resolvers.js';
+import { makeReferenceMcpTools } from '@/modules/reference/shell/mcp/tools.js';
 import {
   createContributorRegistry,
   databaseError,
@@ -123,6 +124,26 @@ const makeDeps = (over: Partial<ReferenceDeps> = {}): ReferenceDeps => ({
     listRegions: () => okR([]),
   },
   ...over,
+});
+
+it('uses the canonical CUI for the MCP profile URL and reports the repository match count', async () => {
+  const deps = makeDeps();
+  const tools = makeReferenceMcpTools({
+    ...deps,
+    publicEntities: {
+      ...deps.publicEntities,
+      findByCui: () => okR({ ...CLUJ, cui: '0004305857' }),
+    },
+    clientBaseUrl: 'https://example.test',
+  });
+  const detail = tools.find((t) => t.name === 'get_reference_public_entity')!;
+  expect((await detail.handler({ cui: 'RO4305857' })).link).toBe(
+    'https://example.test/entities/4305857'
+  );
+  const list = tools.find((t) => t.name === 'search_reference_public_entities')!;
+  const page = await list.handler({ filter: { isUat: { eq: true } } });
+  expect(page.meta).toEqual({ totalCount: 0, nextCursor: null });
+  expect(page.summary).toBe('0 public entities match; showing 0.');
 });
 
 describe('getPublicEntity enriches with the kernel Territory (single source of truth)', () => {

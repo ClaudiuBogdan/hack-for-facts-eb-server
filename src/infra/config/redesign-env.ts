@@ -50,6 +50,7 @@ const RedesignEnvSchema = Type.Object({
   ELECTIONS_ENABLED: Type.Optional(Type.String()),
   /** Paging access (owner, 1 Dec 2026): 'true' gates later pages of index lists. Off by default. */
   PAGING_AUTH_ENFORCED: Type.Optional(Type.String()),
+  OPENAI_APPS_CHALLENGE: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9_-]+$' })),
   LOG_LEVEL: Type.Optional(Type.String()),
   USER_DATA_DATABASE_URL: Type.Optional(Type.String({ minLength: 1 })),
   USER_DATA_DB_CA_FILE: Type.Optional(Type.String({ minLength: 1 })),
@@ -199,6 +200,7 @@ export interface RedesignConfig {
   readonly electionsEnabled?: boolean;
   /** PAGING_AUTH_ENFORCED: anonymous callers read only the first page of gated lists. */
   readonly pagingAuthEnforced: boolean;
+  readonly openaiAppsChallenge?: string;
   readonly legalSearch?: LegalSearchComposition;
   /** LEGAL_SOURCE: which schema serves acts, versions and text (default 'legacy'). */
   readonly legalSource?: 'legacy' | 'v2';
@@ -266,6 +268,7 @@ const STANDALONE_ONLY_KEYS = [
   'LOG_LEVEL',
   'TRUST_PROXY',
   'PROD_ALLOWED_ORIGINS',
+  'OPENAI_APPS_CHALLENGE',
   'USER_DATA_DATABASE_URL',
   'USER_DATA_DB_CA_FILE',
   'USER_DATA_DB_TLS_SERVERNAME',
@@ -716,6 +719,7 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
   return {
     ...composeEmbeddedKernel(e),
     pagingAuthEnforced: e.PAGING_AUTH_ENFORCED === 'true',
+    ...(e.OPENAI_APPS_CHALLENGE !== undefined && { openaiAppsChallenge: e.OPENAI_APPS_CHALLENGE }),
     ...(companiesAnalytics !== undefined && { companiesAnalytics }),
     ...(queueRedis !== undefined && { queueRedis }),
     ...(auth !== undefined && { auth }),

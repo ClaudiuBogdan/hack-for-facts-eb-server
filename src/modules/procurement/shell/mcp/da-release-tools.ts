@@ -150,7 +150,7 @@ export const makeDaReleaseMcpTools = (deps: DaReleaseDeps): readonly KernelMcpTo
         query,
         item: answer,
         meta: { disclosureKey: answer.disclosureKey },
-        summary: `Counted ${answer.overall.countedValue ?? '0'} ${answer.countedValueBasis} over ${answer.overall.countedCount} of ${answer.overall.purchaseCount} purchase(s)${groupBy === null ? '' : `; ${String(answer.groupCount)} ${groupBy} group(s)`}. Data as of ${answer.dataAsOf}.`,
+        summary: `${answer.overall.countedValue === null ? 'No counted value' : `Counted ${answer.overall.countedValue} ${answer.countedValueBasis}`} over ${answer.overall.countedCount} of ${answer.overall.purchaseCount} purchase(s)${groupBy === null ? '' : `; ${String(answer.groupCount)} ${groupBy} group(s)`}. Data as of ${answer.dataAsOf}.`,
       };
     },
   },

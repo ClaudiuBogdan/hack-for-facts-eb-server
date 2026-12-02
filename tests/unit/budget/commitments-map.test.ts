@@ -91,7 +91,26 @@ describe('native commitments map input', () => {
       expect.objectContaining({ reportType: expected }),
       'County',
       'CREDITE_ANGAJAMENT',
-      true
+      false
+    );
+  });
+  it.each([
+    [undefined, false],
+    [false, false],
+    [true, true],
+  ])('includes transfers unless exclude_transfers is %s (BUD-1WE7)', async (flag, expected) => {
+    const d = deps();
+    const result = await commitmentsMapValues(d, {
+      granularity: 'County',
+      metric: 'CREDITE_ANGAJAMENT',
+      filter: flag === undefined ? filter : { ...filter, exclude_transfers: flag },
+    });
+    expect(result.isOk()).toBe(true);
+    expect(d.repo.yearlyAmounts).toHaveBeenCalledWith(
+      expect.anything(),
+      'County',
+      'CREDITE_ANGAJAMENT',
+      expected
     );
   });
   it('rejects unsupported execution dimensions before reading data', async () => {

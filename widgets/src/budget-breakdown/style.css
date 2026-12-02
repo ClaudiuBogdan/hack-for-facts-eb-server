@@ -40,9 +40,7 @@ li.bucket + li.bucket {
 
 .bucket-name {
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
 }
 
 .bucket-code {
@@ -70,7 +68,6 @@ li.bucket + li.bucket {
   height: 100%;
   border-radius: 0 4px 4px 0;
   background: var(--w-chart);
-  min-width: 2px;
 }
 
 .footer {

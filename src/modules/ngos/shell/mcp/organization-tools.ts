@@ -51,7 +51,11 @@ export const makeNgoOrganizationMcpTools = (
         ok: true,
         kind: 'ngo_registry_profile',
         item: result.value,
-        link: ngoProfileLink(clientBaseUrl, first?.cui, first?.registryNumber),
+        link: ngoProfileLink(
+          clientBaseUrl,
+          first?.cui,
+          first?.registryNumber ?? result.value?.profiles[0]?.registryNumber
+        ),
       };
     },
   },

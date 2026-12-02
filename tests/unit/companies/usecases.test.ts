@@ -186,6 +186,7 @@ const stubFlows = (over: Partial<FlowsRepo> = {}): FlowsRepo => ({
     ok({
       direction: 'in' as const,
       count: 0,
+      knownAmountCount: 0,
       totalAmountRon: '0',
       minYear: null,
       maxYear: null,
@@ -233,10 +234,18 @@ describe('makeCompanyProfile', () => {
       ok({
         direction: 'in' as const,
         count: 3,
+        knownAmountCount: 3,
         totalAmountRon: '1816445170.99',
         minYear: 2019,
         maxYear: 2024,
-        byFlowType: [{ flowType: 'direct_acquisition', count: 3, totalAmountRon: '1816445170.99' }],
+        byFlowType: [
+          {
+            flowType: 'direct_acquisition',
+            count: 3,
+            knownAmountCount: 3,
+            totalAmountRon: '1816445170.99',
+          },
+        ],
         byYear: [
           { year: 2024, flowType: 'direct_acquisition', count: 2, totalAmountRon: '1000000000.00' },
           { year: 2019, flowType: 'direct_acquisition', count: 1, totalAmountRon: '816445170.99' },

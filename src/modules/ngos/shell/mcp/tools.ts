@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import {
   GRAPHQL_ERROR_CODE,
+  mcpFilterSchema,
   toTypeBox,
   type ApiError,
   type FilterInput,
@@ -10,7 +11,7 @@ import {
   type McpToolOutput,
 } from '@/modules/shared/index.js';
 
-import { ngoProfileLink } from './profile-links.js';
+import { ngoProfileLink, ngoRegistryListLink } from './profile-links.js';
 import { ngoRegistryFilterSpec } from '../../core/filters.js';
 import {
   getNgoRegistryCoverage,
@@ -54,7 +55,7 @@ export const makeNgoRegistryMcpTools = (
     description:
       'Browse RNONG registry observations, including rows without CUI. Snapshot-bound pagination. Filters: name.contains, registryNumber.eq, county.eq, category.eq, status.eq, publicUtility.eq. Source assertions are not independently verified current legal status.',
     inputShape: {
-      filter: z.record(z.string(), z.unknown()).optional(),
+      filter: mcpFilterSchema(ngoRegistryFilterSpec).optional(),
       first: z.number().int().min(1).max(100).optional(),
       after: z.string().optional(),
     },
@@ -75,8 +76,12 @@ export const makeNgoRegistryMcpTools = (
             ok: true,
             kind: 'ngo_registry_records',
             items: result.value.items,
-            meta: { snapshot: result.value.snapshot, next: result.value.next },
-            link: ngoProfileLink(clientBaseUrl, null),
+            meta: {
+              snapshot: result.value.snapshot,
+              next: result.value.next,
+              linkScope: 'registry_selection',
+            },
+            link: ngoRegistryListLink(clientBaseUrl, filter as FilterInput),
           };
     },
   },
@@ -94,11 +99,23 @@ export const makeNgoRegistryMcpTools = (
             ok: true,
             kind: 'ngo_registry_record',
             item: result.value,
-            link: ngoProfileLink(
-              clientBaseUrl,
-              result.value?.snapshot.isCurrent === true ? result.value.organizationCui : null,
-              result.value?.registryNumber
-            ),
+            link:
+              result.value?.snapshot.isCurrent === true
+                ? ngoProfileLink(
+                    clientBaseUrl,
+                    result.value.organizationCui,
+                    result.value.registryNumber
+                  )
+                : ngoRegistryListLink(
+                    clientBaseUrl,
+                    result.value === null
+                      ? {}
+                      : { registryNumber: { eq: result.value.registryNumber } }
+                  ),
+            meta: {
+              linkScope:
+                result.value?.snapshot.isCurrent === true ? 'current_profile' : 'current_registry',
+            },
           };
     },
   },

@@ -68,7 +68,8 @@ const buildTools = (
       }
     | 'err',
   companies: Parameters<typeof recordingCompanies>[0] = {},
-  naturalPersonForms: GlobalSearchDeps['naturalPersonForms'] = noNaturalPersonForms
+  naturalPersonForms: GlobalSearchDeps['naturalPersonForms'] = noNaturalPersonForms,
+  clientBaseUrl = 'https://transparenta.eu'
 ): readonly KernelMcpTool[] => {
   const searchEntities = vi.fn(async () =>
     meiliResult === 'err'
@@ -92,7 +93,7 @@ const buildTools = (
     identityRepo: { searchByName } as never,
     entity360Deps: {} as never,
     globalSearchDeps,
-    clientBaseUrl: 'https://transparenta.eu',
+    clientBaseUrl,
   };
   return makeKernelMcpTools(deps);
 };
@@ -191,6 +192,21 @@ describe('search_entities — structured envelope', () => {
     expect(res.summary).toContain('acme');
   });
 
+  it.each([
+    ['Ion Roată', 'Ion%20Roat%C4%83'],
+    ['C++ & 50% #1', 'C%2B%2B%20%26%2050%25%20%231'],
+    ['002816464', '002816464'],
+  ])('builds the landing URL for %s on the configured client origin', async (query, encoded) => {
+    const base = 'https://dev-chronos.transparenta.eu/path?redirectUrl=h';
+    const old = '/experimental/search?q=Ion+Roat%C4%83&redirectUrl=h&filter=old#fragment';
+    const tools = buildTools({ hits: [makeHit({ url: old })] }, {}, noNaturalPersonForms, base);
+    const answer = await getSearchTool(tools).handler({ query });
+    expect(answer.link).toBe(`https://dev-chronos.transparenta.eu/?q=${encoded}`);
+    expect(answer.items?.[0]).toMatchObject({
+      url: 'https://dev-chronos.transparenta.eu/?q=Ion%20Roat%C4%83',
+    });
+  });
+
   it('serves a hit of a natural-person form with its masked name and none of its index attributes', async () => {
     const document = staleCompanyHit();
     const soleTrader: SearchHit = {
@@ -277,6 +293,8 @@ describe('search_entities — structured envelope', () => {
     expect(res).toEqual({
       ok: false,
       kind: 'entity_search',
+      errorType: 'ServiceUnavailable',
+      errorCode: 'SERVICE_UNAVAILABLE',
       error: 'the access of the served identities could not be rechecked; retry',
     });
   });
@@ -536,6 +554,31 @@ describe('search_entities — privacy whitelist (no visibility / no raw attrs le
     expect(item['subtitle']).toBe('CUI 42 · Cluj');
     expect(item['countyName']).toBe('Bihor');
     expect(item['cuis']).toEqual(['42']);
+  });
+
+  it('publishes only the supported text labels from nested index attributes', async () => {
+    const labels = {
+      kind: 'comisie',
+      status: 'activ',
+      group_name: 'Grup parlamentar',
+      chamber: 'Senat',
+      issuer: 'Parlamentul',
+      act_type: 'lege',
+      legal_form: 'SRL',
+      source: 'parliament',
+    };
+    const hit = makeHit({ attrs: { attrs: { ...labels, unreviewed: 'private fixture value' } } });
+    const res = await getSearchTool(buildTools({ hits: [hit] })).handler({ query: 'acme' });
+    expect(res.items?.[0]).toHaveProperty('attrs', labels);
+    expect(JSON.stringify(res)).not.toContain('private fixture value');
+  });
+
+  it('omits attributes when known labels contain unexpected types', async () => {
+    const hit = makeHit({
+      attrs: { attrs: { kind: { label: 'nested' }, status: ['nested'], source: 7 } },
+    });
+    const res = await getSearchTool(buildTools({ hits: [hit] })).handler({ query: 'acme' });
+    expect(res.items?.[0]).not.toHaveProperty('attrs');
   });
 
   it('omits attrs entirely when the hit has no nested attrs object', async () => {

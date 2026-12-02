@@ -437,7 +437,13 @@ describe('companyResolveResult: the answer with its scope, on GraphQL and MCP al
         RESOLVE_SCOPE_NOT_APPLICABLE_MESSAGE,
       ],
     ] as const) {
-      expect(await tool.handler(args)).toEqual({ ok: false, kind: 'resolution', error: message });
+      expect(await tool.handler(args)).toEqual({
+        ok: false,
+        kind: 'resolution',
+        errorType: 'InvalidInput',
+        errorCode: 'INVALID_INPUT',
+        error: message,
+      });
     }
     expect(count(world, 'name-read') + count(world, 'regnum-read')).toBe(0);
     expect(count(world, 'county-read')).toBe(0);

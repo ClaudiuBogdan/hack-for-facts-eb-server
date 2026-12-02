@@ -14,7 +14,7 @@
 
 .header .count {
   font-size: 12px;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .notice {
@@ -36,23 +36,10 @@ ul.results {
 
 li.row {
   padding: 10px 16px;
-  cursor: pointer;
 }
 
 li.row + li.row {
   border-top: 2px solid var(--w-border);
-}
-
-li.row:hover,
-li.row:focus-visible {
-  background: var(--w-chip-bg);
-  outline: none;
-}
-
-li.row:hover .row-title {
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-decoration-color: var(--w-accent);
 }
 
 .row-top {

@@ -78,6 +78,8 @@ spec:
                   fieldPath: metadata.labels['app']
             - name: NODE_ENV
               value: production
+            - name: OPENAI_APPS_CHALLENGE
+              value: cwRh88XwM5lgEFhyKN3TxSKXqufXr8N44sRkcfqQt68
             - name: TRANSPARENTA_LOG_SERVICE
               value: hack-for-facts-eb-server
             - name: TRANSPARENTA_POD_NAME

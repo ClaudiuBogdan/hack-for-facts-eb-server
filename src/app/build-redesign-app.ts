@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import compressPlugin from '@fastify/compress';
 import corsPlugin from '@fastify/cors';
 import { makeExecutableSchema } from '@graphql-tools/schema';
+import { Type } from '@sinclair/typebox';
 import fastifyLib, { type FastifyInstance, type FastifyReply } from 'fastify';
 import mercuriusPlugin from 'mercurius';
 
@@ -34,6 +35,7 @@ import {
 import { registerFunkyReadRoutes } from './funky-read-routes.js';
 import { registerInsDatasetRequestRoutes } from './ins-dataset-request-routes.js';
 import { makeInsGraphqlLifecycle } from './ins-graphql-session.js';
+import { mcpHttpOptions } from './mcp-http.js';
 import { registerNativeMapRoutes } from './native-map-routes.js';
 import {
   guardSchemaPaging,
@@ -215,6 +217,8 @@ export interface BuildRedesignAppDeps {
    * `authProvider`; on without it the surface refuses to start. Off, nothing of it is installed.
    */
   readonly pagingAuthEnforced?: boolean;
+  /** Public proof of domain ownership, configured only on the verifying host. */
+  readonly openaiAppsChallenge?: string;
   readonly userData?: {
     readonly db: Kysely<UserDatabase>;
     readonly signingSecret: string;
@@ -369,12 +373,23 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
       'authorization',
       'x-api-key',
       'accept',
+      'mcp-protocol-version',
       'mcp-session-id',
       'last-event-id',
     ],
     exposedHeaders: ['content-type', 'mcp-session-id', 'Mcp-Session-Id'],
     credentials: true,
   });
+
+  const challenge = deps.openaiAppsChallenge;
+  if (challenge !== undefined) {
+    app.get(
+      '/.well-known/openai-apps-challenge',
+      { schema: { querystring: Type.Object({}) } },
+      (_request, reply) =>
+        reply.type('text/plain; charset=utf-8').header('cache-control', 'no-store').send(challenge)
+    );
+  }
 
   try {
     const accessMode = process.env['TRANSPARENTA_API_ACCESS_LOG'];
@@ -1114,11 +1129,7 @@ export const registerRedesignSurface = async (
   // bucket; shared egress IPs (ChatGPT) may need tuning under real traffic.
   // PROC-VDWQ: a tool result can carry a DA supplier name, so no MCP reply is ever cacheable,
   // including the ones sent before the handler runs (body parsing, a global rate limit).
-  const mcpNoStore = (_request: unknown, reply: FastifyReply, payload: unknown) => {
-    void reply.header('cache-control', 'no-store');
-    return Promise.resolve(payload);
-  };
-  app.post('/api/v1/mcp', { onSend: mcpNoStore }, async (request, reply) => {
+  app.post('/api/v1/mcp', mcpHttpOptions, async (request, reply) => {
     const limit = kernel.rateLimiter.consume(`mcp:${request.ip}`);
     if (!limit.allowed) {
       return reply
@@ -1142,6 +1153,9 @@ export const registerRedesignSurface = async (
           }
     );
     if (response === null) return reply.code(202).send();
+    if (response.id === null) {
+      return reply.code(response.error?.code === -32_600 ? 400 : 503).send(response);
+    }
     return reply.code(200).send(response);
   });
 
@@ -1149,8 +1163,8 @@ export const registerRedesignSurface = async (
   // DELETE (session teardown). A stateless JSON server answers 405, not 404.
   const methodNotAllowed = async (_request: unknown, reply: FastifyReply) =>
     reply.code(405).header('allow', 'POST').send();
-  app.get('/api/v1/mcp', { onSend: mcpNoStore }, methodNotAllowed);
-  app.delete('/api/v1/mcp', { onSend: mcpNoStore }, methodNotAllowed);
+  app.get('/api/v1/mcp', mcpHttpOptions, methodNotAllowed);
+  app.delete('/api/v1/mcp', mcpHttpOptions, methodNotAllowed);
 
   app.addHook('onClose', async () => {
     await mcpDispatcher.close();
@@ -1163,7 +1177,13 @@ export const registerRedesignSurface = async (
     const { makeAgentModule } = await import('../modules/agent/index.js');
     const agent = makeAgentModule({
       // In-process tool calls never pass the response hook: their output is CNP-masked here.
-      tools: [...kernel.mcpTools, ...moduleMcpTools].map(withCnpMaskedOutput),
+      tools: [...kernel.mcpTools, ...moduleMcpTools].map((tool) =>
+        withCnpMaskedOutput(tool, {
+          onToolError: (toolName) => {
+            app.log.error({ toolName }, 'Agent tool failed');
+          },
+        })
+      ),
       userDb: deps.agent.userDb,
       redis: deps.agent.redis,
       authProvider: deps.agent.authProvider,

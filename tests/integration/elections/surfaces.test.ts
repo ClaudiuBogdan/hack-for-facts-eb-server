@@ -221,6 +221,56 @@ describe('elections GraphQL and MCP parity', () => {
     expect(tool).toMatchObject({ ok: false, errorType: 'NotFound', errorCode: 'NOT_FOUND' });
   });
 
+  it('advertises allowed filter fields and operators on the MCP wire', async () => {
+    const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer(tools));
+    try {
+      const listed = (await dispatcher.dispatch({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/list',
+      })) as {
+        result: { tools: { name: string; inputSchema: unknown }[] };
+      };
+      expect(
+        listed.result.tools.find((tool) => tool.name === 'list_election_contests')?.inputSchema
+      ).toMatchObject({
+        properties: {
+          filter: {
+            additionalProperties: false,
+            properties: {
+              countyCodes: {
+                additionalProperties: false,
+                properties: { in: { type: 'array', items: { type: 'string' } } },
+              },
+            },
+          },
+        },
+      });
+      const invalid = await dispatcher.dispatch({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'list_election_contests',
+          arguments: { occurrenceKey: OCCURRENCE, filter: { countyCodes: { eq: 'AB' } } },
+        },
+      });
+      expect(invalid).toMatchObject({ result: { isError: true } });
+    } finally {
+      await dispatcher.close();
+    }
+  });
+
+  it('guides an absent office aggregate to the available contest at the same place', async () => {
+    const args = { occurrenceKey: OCCURRENCE, office: 'mayor', scopeKey: 'uat:1017' };
+    const aggregate = await callTool('get_election_result', args);
+    expect(aggregate['item']).toBeNull();
+    expect(aggregate['summary']).toContain('No office aggregate');
+    expect(aggregate['summary']).toContain('list_election_contests');
+    const contest = await callTool('get_election_result', { ...args, contestKey: MAYOR });
+    expect(contest['item']).toMatchObject({ contest: { contestKey: MAYOR } });
+  });
+
   it('maps validation errors to INVALID_INPUT on both surfaces', async () => {
     const res = await gql(
       `{ electionResult(occurrenceKey: "x", office: "mayor", scopeKey: "sector:1") { office } }`

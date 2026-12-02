@@ -6,6 +6,14 @@
  */
 
 import {
+  invalidInput,
+  mcpToolError,
+  type FilterInput,
+  type KernelMcpTool,
+  type McpToolOutput,
+} from '@/modules/shared/index.js';
+
+import {
   getParliamentLawLineageInput,
   getParliamentMemberActivityInput,
   getParliamentSpeechContextInput,
@@ -17,6 +25,7 @@ import {
   searchParliamentStenogramSessionsInput,
 } from './io.js';
 import {
+  MEMBER_ACTIVITY_KINDS,
   parliamentStenogramErrorCode,
   type MemberActivityKind,
   type ParliamentResolveDim,
@@ -33,8 +42,6 @@ import {
   resolveFilters,
   type ParliamentStenogramUsecaseDeps,
 } from '../../core/usecases.js';
-
-import type { FilterInput, KernelMcpTool, McpToolOutput } from '@/modules/shared/index.js';
 
 /**
  * MCP deps INCLUDE the transcript search port (`ParliamentStenogramUsecaseDeps`), so
@@ -54,12 +61,8 @@ const intArg = (args: Record<string, unknown>, key: string, dflt: number): numbe
   return Number.isFinite(n) ? Math.floor(n) : dflt;
 };
 const boolArg = (args: Record<string, unknown>, key: string): boolean => args[key] === true;
-const errorOut = (kind: string, message: string): McpToolOutput => ({
-  ok: false,
-  kind,
-  error: message,
-});
 const n = (x: number): string => String(x);
+const voteCount = (x: number | null): string => (x === null ? 'unreported' : String(x));
 
 export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly KernelMcpTool[] => {
   const { clientBaseUrl } = deps;
@@ -71,7 +74,8 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     inputShape: resolveParliamentFiltersInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = strArg(args, 'dim') as ParliamentResolveDim | undefined;
-      if (dim === undefined) return errorOut(PARLIAMENT_MCP_KINDS.resolve, 'dim is required');
+      if (dim === undefined)
+        return mcpToolError(PARLIAMENT_MCP_KINDS.resolve, invalidInput('dim is required'));
       const q = strArg(args, 'q') ?? '';
       const res = await resolveFilters(
         deps,
@@ -80,7 +84,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         strArg(args, 'legislature'),
         intArg(args, 'limit', 10)
       );
-      if (res.isErr()) return errorOut(PARLIAMENT_MCP_KINDS.resolve, res.error.message);
+      if (res.isErr()) return mcpToolError(PARLIAMENT_MCP_KINDS.resolve, res.error);
       const top = res.value[0];
       return {
         ok: true,
@@ -103,9 +107,9 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     async handler(args): Promise<McpToolOutput> {
       const actId = strArg(args, 'actId');
       if (actId === undefined)
-        return errorOut(
+        return mcpToolError(
           PARLIAMENT_MCP_KINDS.lineage,
-          'actId is required (resolve a citation via the legal tools first)'
+          invalidInput('actId is required (resolve a citation via the legal tools first)')
         );
       const roles = Array.isArray(args['roles'])
         ? (args['roles'] as unknown[]).filter((x): x is string => typeof x === 'string')
@@ -115,7 +119,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         ...(roles !== undefined && { roles }),
         includeBallots: boolArg(args, 'includeBallots'),
       });
-      if (res.isErr()) return errorOut(PARLIAMENT_MCP_KINDS.lineage, res.error.message);
+      if (res.isErr()) return mcpToolError(PARLIAMENT_MCP_KINDS.lineage, res.error);
       const lineage = res.value;
       if (lineage === null) {
         return {
@@ -133,7 +137,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
       if (finalVote !== undefined) {
         const t = finalVote.tally;
         summaryParts.push(
-          `${finalVote.role} vote ${finalVote.voteDate ?? '?'} (${finalVote.chamber}): ${n(t.pentru ?? 0)} for / ${n(t.abtinere ?? 0)} abținere / ${n(t.nuAVotat ?? 0)} absent` +
+          `${finalVote.role} vote ${finalVote.voteDate ?? '?'} (${finalVote.chamber}): ${voteCount(t.pentru)} for / ${voteCount(t.impotriva)} against / ${voteCount(t.abtinere)} abstained / ${voteCount(t.nuAVotat)} did not vote` +
             (finalVote.ballotsResolved !== null
               ? `; ${n(finalVote.ballotsResolved)} ballots person-resolved`
               : '')
@@ -143,7 +147,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         ok: true,
         kind: PARLIAMENT_MCP_KINDS.lineage,
         query: { actId },
-        link: `${clientBaseUrl}/parlament/lineage/acts/${actId}`,
+        link: `${clientBaseUrl}/legislation/acts/${actId}`,
         item: lineage,
         summary:
           (summaryParts.length > 0 ? summaryParts.join('; ') : `Lineage for act ${actId}.`) +
@@ -161,9 +165,9 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
       const mandateKey = strArg(args, 'mandateKey');
       const personId = strArg(args, 'personId');
       if (mandateKey === undefined && personId === undefined) {
-        return errorOut(
+        return mcpToolError(
           PARLIAMENT_MCP_KINDS.memberActivity,
-          'one of mandateKey or personId is required'
+          invalidInput('one of mandateKey or personId is required')
         );
       }
       const kinds = Array.isArray(args['kinds'])
@@ -178,7 +182,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         ...(kinds !== undefined && { kinds }),
         limit: intArg(args, 'limit', 20),
       });
-      if (res.isErr()) return errorOut(PARLIAMENT_MCP_KINDS.memberActivity, res.error.message);
+      if (res.isErr()) return mcpToolError(PARLIAMENT_MCP_KINDS.memberActivity, res.error);
       const bundle = res.value;
       if (bundle === null) {
         return {
@@ -190,14 +194,20 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
       }
       const name =
         bundle.member?.fullName ?? bundle.person?.canonicalName ?? mandateKey ?? personId ?? '';
-      const linkKey = mandateKey ?? bundle.member?.mandateKey ?? '';
+      const linkKey = bundle.member?.mandateKey;
+      const selectedKinds = kinds !== undefined && kinds.length > 0 ? kinds : MEMBER_ACTIVITY_KINDS;
+      const counts = selectedKinds.map(
+        (kind) => `${n(bundle[kind].length)} ${kind === 'control' ? 'control items' : kind}`
+      );
       return {
         ok: true,
         kind: PARLIAMENT_MCP_KINDS.memberActivity,
-        query: { mandateKey, personId },
-        link: `${clientBaseUrl}/parlament/membri/${linkKey}`,
+        query: { mandateKey, personId, kinds: selectedKinds, limit: intArg(args, 'limit', 20) },
+        ...(linkKey !== undefined && {
+          link: `${clientBaseUrl}/parlament/membri/${encodeURIComponent(linkKey)}`,
+        }),
         item: bundle,
-        summary: `${name}: ${n(bundle.votes.length)} votes, ${n(bundle.control.length)} control items, ${n(bundle.speeches.length)} speeches, ${n(bundle.initiatives.length)} initiatives (sampled).`,
+        summary: `${name}: ${counts.join(', ')} (sampled).`,
       };
     },
   };
@@ -220,7 +230,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         ...(to !== undefined && { to }),
         ...(group !== undefined && { group }),
       });
-      if (res.isErr()) return errorOut(PARLIAMENT_MCP_KINDS.cohesion, res.error.message);
+      if (res.isErr()) return mcpToolError(PARLIAMENT_MCP_KINDS.cohesion, res.error);
       // cohesionIndex is null for groups with no decided votes (M13) — rank those last.
       const top = [...res.value].sort(
         (a, b) => (b.cohesionIndex ?? -1) - (a.cohesionIndex ?? -1)
@@ -231,12 +241,11 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         kind: PARLIAMENT_MCP_KINDS.cohesion,
         // echo all inputs incl. `group` (was dropped) so the provenance matches the call.
         query: { billKey, chamber, from, to, ...(group !== undefined && { group }) },
-        link: `${clientBaseUrl}/parlament/coeziune`,
         items: res.value,
         summary:
           `${n(res.value.length)} group(s)` +
-          (top !== undefined
-            ? `; most cohesive ${top.groupName} (index ${topIndex !== null && topIndex !== undefined ? topIndex.toFixed(3) : 'n/a'}, ${n(top.voteCount)} votes).`
+          (top !== undefined && topIndex !== null && topIndex !== undefined
+            ? `; highest observed cohesion index ${topIndex.toFixed(3)} (${top.groupName}, ${n(top.voteCount)} votes).`
             : '.'),
       };
     },
@@ -272,7 +281,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         page: { first: limit, ...(after !== undefined && { after }) },
         q,
       });
-      if (res.isErr()) return errorOut(PARLIAMENT_MCP_KINDS.speeches, res.error.message);
+      if (res.isErr()) return mcpToolError(PARLIAMENT_MCP_KINDS.speeches, res.error);
       const page = res.value;
       const count = page.totalEstimated ? '≥10000' : n(page.total);
       const depthWords =
@@ -395,7 +404,10 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     async handler(args): Promise<McpToolOutput> {
       const sessionKey = strArg(args, 'sessionKey');
       if (sessionKey === undefined) {
-        return errorOut(PARLIAMENT_MCP_KINDS.stenogramTranscript, 'sessionKey is required');
+        return mcpToolError(
+          PARLIAMENT_MCP_KINDS.stenogramTranscript,
+          invalidInput('sessionKey is required')
+        );
       }
       const offset = Math.max(intArg(args, 'offset', 0), 0);
       // A tighter default than REST/GraphQL: an MCP result is read by a model, so the
@@ -441,7 +453,10 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     async handler(args): Promise<McpToolOutput> {
       const speechKey = strArg(args, 'speechKey');
       if (speechKey === undefined) {
-        return errorOut(PARLIAMENT_MCP_KINDS.speechContext, 'speechKey is required');
+        return mcpToolError(
+          PARLIAMENT_MCP_KINDS.speechContext,
+          invalidInput('speechKey is required')
+        );
       }
       const res = await getParliamentSpeechContext(deps, speechKey);
       if (res.isErr()) return stenogramErrorOut(PARLIAMENT_MCP_KINDS.speechContext, res.error);

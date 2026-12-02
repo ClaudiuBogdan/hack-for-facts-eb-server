@@ -197,7 +197,11 @@ export const makeAgentRoutes = (deps: AgentRoutesDeps): FastifyPluginAsync => {
 
       let modelMessages;
       try {
-        modelMessages = await convertToModelMessages(canonicalMessages);
+        // A disconnect can persist a tool call before its result arrives. Providers
+        // require a result for each replayed call, including calls from older turns.
+        modelMessages = await convertToModelMessages(canonicalMessages, {
+          ignoreIncompleteToolCalls: true,
+        });
       } catch {
         await reconcileQuota(0);
         return sendAgentError(reply, {

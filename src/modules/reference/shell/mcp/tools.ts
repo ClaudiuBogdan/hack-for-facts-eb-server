@@ -8,6 +8,20 @@
 
 import { z } from 'zod';
 
+import {
+  invalidInput,
+  mcpToolError,
+  withoutLeadingZeros,
+  mcpFilterSchema,
+  type FilterInput,
+  type KernelMcpTool,
+  type McpToolOutput,
+} from '@/modules/shared/index.js';
+
+import {
+  referencePublicEntityFilterSpec,
+  referenceTerritoryFilterSpec,
+} from '../../core/filters.js';
 import { REFERENCE_RESOLVE_DIMS, type ReferenceResolveDim } from '../../core/types.js';
 import {
   getPublicEntity,
@@ -17,8 +31,6 @@ import {
   resolveReference,
   type ReferenceDeps,
 } from '../../core/usecases.js';
-
-import type { FilterInput, KernelMcpTool, McpToolOutput } from '@/modules/shared/index.js';
 
 export interface ReferenceMcpDeps extends ReferenceDeps {
   readonly clientBaseUrl: string;
@@ -53,17 +65,10 @@ const pageArg = (
   };
 };
 
-const errorOut = (kind: string, message: string): McpToolOutput => ({
-  ok: false,
-  kind,
-  error: message,
-});
 const n = (x: number): string => String(x);
 
 export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMcpTool[] => {
   const { clientBaseUrl } = deps;
-  const entityLink = (cui: string): string => `${clientBaseUrl}/entities/${cui}`;
-  const territoryLink = (siruta: string): string => `${clientBaseUrl}/teritorii/${siruta}`;
 
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_reference_filter',
@@ -79,10 +84,10 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
     async handler(args): Promise<McpToolOutput> {
       const dim = strArg(args, 'dim') as ReferenceResolveDim;
       if (!REFERENCE_RESOLVE_DIMS.includes(dim))
-        return errorOut('resolution', `unknown dim '${dim}'`);
+        return mcpToolError('resolution', invalidInput(`unknown dim '${dim}'`));
       const q = strArg(args, 'q');
       const res = await resolveReference(deps, dim, q, intArg(args, 'limit', 10));
-      if (res.isErr()) return errorOut('resolution', res.error.message);
+      if (res.isErr()) return mcpToolError('resolution', res.error);
       const top = res.value[0];
       return {
         ok: true,
@@ -107,7 +112,7 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
       const cui = strArg(args, 'cui');
       // includeTrace:false → the detail usecase returns the card enriched with territory; field_trace stays null.
       const res = await getPublicEntity(deps, cui, false);
-      if (res.isErr()) return errorOut('public_entity', res.error.message);
+      if (res.isErr()) return mcpToolError('public_entity', res.error);
       const e = res.value;
       if (e === null)
         return {
@@ -117,11 +122,14 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
           summary: `No public entity for CUI ${cui}.`,
         };
       const county = e.territory?.countyName ?? null;
+      const canonical = withoutLeadingZeros(e.cui);
       return {
         ok: true,
         kind: 'public_entity',
         query: { cui },
-        link: entityLink(cui),
+        ...(/^[1-9]\d{0,9}$/u.test(canonical) && {
+          link: `${clientBaseUrl}/entities/${canonical}`,
+        }),
         // Strip field_trace defensively even though the card path leaves it null.
         item: { ...e, fieldTrace: undefined },
         summary:
@@ -135,16 +143,15 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
   const searchPublicEntities: KernelMcpTool = {
     name: 'search_reference_public_entities',
     description:
-      'List/filter the public-entity registry (15,002 entities). Filter by name, entityType, category, isUat, county/region, tags, parentCui, hasIssues. Returns a page + the matched total. Paginate with `after`.',
+      'List/filter the public-entity registry. Filter by name, entityType, category, isUat, countyCode/region, tags, parentCui, hasIssues. Returns a page + the matched total. Paginate with `after`.',
     inputShape: {
-      filter: z
-        .record(z.string(), z.unknown())
+      filter: mcpFilterSchema(referencePublicEntityFilterSpec)
         .optional()
         .describe(
           'A ReferencePublicEntity filter object (e.g. { region: { eq: "Nord-Vest" }, isUat: { eq: true } }).'
         ),
       limit: z.number().int().min(1).max(100).optional().describe('Page size (default 20).'),
-      after: z.string().optional().describe('Cursor from a previous page.'),
+      after: z.string().optional().describe('Continuation from meta.nextCursor.'),
       sort: z
         .enum(['name', 'cui', 'entity_type', 'updated_at'])
         .optional()
@@ -153,15 +160,15 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
     async handler(args): Promise<McpToolOutput> {
       const filter = filterArg(args);
       const res = await listPublicEntities(deps, filter, pageArg(args, 20));
-      if (res.isErr()) return errorOut('public_entity_list', res.error.message);
+      if (res.isErr()) return mcpToolError('public_entity_list', res.error);
       const page = res.value;
       return {
         ok: true,
         kind: 'public_entity_list',
         query: { filter, ...(page.next !== null && { nextCursor: page.next }) },
-        link: `${clientBaseUrl}/entitati`,
+        meta: { totalCount: page.totalCount, nextCursor: page.next },
         items: page.items,
-        summary: `${n(page.totalCount)} of 15,002 public entities match; showing ${n(page.items.length)}${page.next !== null ? ' (more available)' : ''}.`,
+        summary: `${n(page.totalCount)} public entities match; showing ${n(page.items.length)}${page.next !== null ? ' (more available)' : ''}.`,
       };
     },
   };
@@ -182,7 +189,7 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
       const id = typeof idRaw === 'number' || typeof idRaw === 'string' ? idRaw : null;
       const siruta = strArg(args, 'siruta');
       const res = await getTerritory(deps, { id, siruta: siruta === '' ? null : siruta });
-      if (res.isErr()) return errorOut('territory', res.error.message);
+      if (res.isErr()) return mcpToolError('territory', res.error);
       const t = res.value;
       if (t === null)
         return {
@@ -195,7 +202,6 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
         ok: true,
         kind: 'territory',
         query: { id, siruta },
-        ...(t.territorialSirutaCode !== null && { link: territoryLink(t.territorialSirutaCode) }),
         item: t,
         summary:
           `${t.name}${t.countyName !== null ? `, ${t.countyName}` : ''}` +
@@ -210,12 +216,11 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
     description:
       'List UATs (administrative-territorial units) with filters (county/region/name/population range). Forces isUat=true; use get_reference_territory for a single non-UAT locality. Paginate with `after`.',
     inputShape: {
-      filter: z
-        .record(z.string(), z.unknown())
+      filter: mcpFilterSchema(referenceTerritoryFilterSpec)
         .optional()
         .describe('A ReferenceTerritory filter object (e.g. { region: { eq: "Centru" } }).'),
       limit: z.number().int().min(1).max(100).optional().describe('Page size (default 20).'),
-      after: z.string().optional().describe('Cursor from a previous page.'),
+      after: z.string().optional().describe('Continuation from meta.nextCursor.'),
       sort: z
         .enum(['name', 'population', 'county_code'])
         .optional()
@@ -225,13 +230,13 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
       // Force isUat=true so the tool name matches the result (review S2).
       const filter: FilterInput = { ...filterArg(args), isUat: { eq: true } };
       const res = await listTerritories(deps, filter, pageArg(args, 20));
-      if (res.isErr()) return errorOut('territory_list', res.error.message);
+      if (res.isErr()) return mcpToolError('territory_list', res.error);
       const page = res.value;
       return {
         ok: true,
         kind: 'territory_list',
         query: { filter, ...(page.next !== null && { nextCursor: page.next }) },
-        link: `${clientBaseUrl}/teritorii`,
+        meta: { totalCount: page.totalCount, nextCursor: page.next },
         items: page.items,
         summary: `${n(page.totalCount)} UAT(s) match; showing ${n(page.items.length)}${page.next !== null ? ' (more available)' : ''}.`,
       };
@@ -258,13 +263,12 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
         q,
         intArg(args, 'limit', 10)
       );
-      if (res.isErr()) return errorOut('classification_list', res.error.message);
+      if (res.isErr()) return mcpToolError('classification_list', res.error);
       const top = res.value[0];
       return {
         ok: true,
         kind: 'classification_list',
         query: { system, q },
-        link: `${clientBaseUrl}/clasificari/caen`,
         items: res.value,
         summary:
           `CAEN matches for «${q}»: ${n(res.value.length)}` +

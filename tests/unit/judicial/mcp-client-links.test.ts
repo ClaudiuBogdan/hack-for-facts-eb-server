@@ -87,6 +87,8 @@ describe('judicial MCP client links', () => {
         0
       )
     ).toBeNull();
+    expect(judicialCaseloadLink(BASE, { yearFrom: 999, yearTo: 999 }, 1)).toBeNull();
+    expect(judicialCaseloadLink(BASE, { yearFrom: 2101, yearTo: 2101 }, 1)).toBeNull();
     // A court code the client does not accept never shapes the path (`..` would leave the courts route).
     expect(
       judicialCaseloadLink(BASE, { institutionCode: ['..'], yearFrom: 2025, yearTo: 2025 }, 3)
@@ -99,6 +101,8 @@ describe('judicial MCP client links', () => {
     );
     expect(companyLitigationLink(BASE, 'RO 14399840')).toBeNull();
     expect(companyLitigationLink(BASE, '0000')).toBeNull();
+    expect(companyLitigationLink(BASE, '0014399840')).toBe(`${BASE}/companies/14399840#litigii`);
+    expect(companyLitigationLink(BASE, '12345678901')).toBeNull();
   });
 });
 
@@ -130,6 +134,7 @@ describe('judicial MCP tool links', () => {
       cui: '14399840',
       category: ['Penal'],
     });
+    expect(out.query).toMatchObject({ cui: '14399840', category: ['Penal'] });
     expect(out).not.toHaveProperty('link');
     const byYear = await tool('get_company_litigation').handler({
       cui: '14399840',

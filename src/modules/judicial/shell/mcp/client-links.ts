@@ -23,15 +23,16 @@
  *   year) is not what the band shows, so it gets no link.
  */
 
+import { withoutLeadingZeros } from '@/modules/shared/index.js';
+
 const seg = (value: string): string => encodeURIComponent(value);
 
 /** The client's court code (`justice-paths.ts` COURT_CODE): letters, then letters and digits. */
 const COURT_CODE = /^[A-Za-z][A-Za-z0-9]{3,63}$/u;
 /** The client's case number in a path (`justice-paths.ts` CASE_NUMBER_IN_PATH, no `//`, no dot segment). */
 const CASE_NUMBER_IN_PATH = /^\d{1,7}(?:[.,]\d{0,3}\.?)?\/\d[0-9A-Za-z/*.,-]{0,90}$/u;
-/** The client's company profile CUI (`normalizeCompanyCui`): digits only, not all zeros. */
-const CUI = /^\d+$/u;
-const ALL_ZEROS = /^0+$/u;
+/** A company code as accepted by the profile route; the canonical path strips padding. */
+const CUI = /^[1-9]\d{0,9}$/u;
 
 const isCaseNumber = (number: string): boolean =>
   CASE_NUMBER_IN_PATH.test(number) &&
@@ -74,10 +75,12 @@ export const judicialCaseloadLink = (
   // The client pages describe exactly one year, and only a year with cases.
   const from = bounds.yearFrom ?? null;
   if (typeof from !== 'number' || !Number.isInteger(from) || from !== bounds.yearTo) return null;
-  if (!(caseCount > 0)) return null;
+  if (!(caseCount > 0) || from < 1000 || from > 2100) return null;
   const path = court === null ? '/justice/analytics' : `/justice/courts/${seg(court)}`;
   return `${base}${path}?an=${String(from)}`;
 };
 
-export const companyLitigationLink = (base: string, cui: string): string | null =>
-  CUI.test(cui) && !ALL_ZEROS.test(cui) ? `${base}/companies/${cui}#litigii` : null;
+export const companyLitigationLink = (base: string, cui: string): string | null => {
+  const canonical = withoutLeadingZeros(cui);
+  return CUI.test(canonical) ? `${base}/companies/${canonical}#litigii` : null;
+};

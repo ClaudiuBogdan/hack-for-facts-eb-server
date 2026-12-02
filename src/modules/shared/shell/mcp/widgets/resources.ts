@@ -23,23 +23,44 @@ export const ENTITY_SNAPSHOT_WIDGET_URI = entitySnapshotWidgetUri;
  * Widgets draw their own 2px card border (the site's visual language), so
  * hosts should not add another frame around the iframe.
  */
-const WIDGET_UI_META = { ui: { prefersBorder: false } } as const;
+export const widgetMetadata = (description: string, clientBaseUrl: string) => ({
+  ui: {
+    prefersBorder: false,
+    domain: new URL(clientBaseUrl).origin,
+    csp: { connectDomains: [], resourceDomains: [] },
+  },
+  'openai/ui': { availableDisplayModes: ['inline'] },
+  'openai/widgetDescription': description,
+});
 
-export const makeKernelMcpResources = (): readonly KernelMcpResource[] => [
+export const makeKernelMcpResources = (
+  clientBaseUrl = 'https://transparenta.eu'
+): readonly KernelMcpResource[] => [
   {
     name: 'entity-search-widget',
     uri: ENTITY_SEARCH_WIDGET_URI,
+    previousUris: [
+      'ui://transparenta/entity-search.53815a23bf40.html',
+      'ui://transparenta/entity-search.115e086e845f.html',
+    ],
     title: 'Căutare entități — Transparenta.eu',
     description: 'Interactive result list for the search_entities tool.',
-    meta: WIDGET_UI_META,
+    meta: widgetMetadata(
+      'Shows the returned search results with identifiers, source coverage and links to individual records.',
+      clientBaseUrl
+    ),
     text: entitySearchWidgetHtml,
   },
   {
     name: 'entity-snapshot-widget',
     uri: ENTITY_SNAPSHOT_WIDGET_URI,
+    previousUris: ['ui://transparenta/entity-snapshot.5fbd08633c62.html'],
     title: 'Profil entitate — Transparenta.eu',
     description: 'Entity card for the get_entity_snapshot tool.',
-    meta: WIDGET_UI_META,
+    meta: widgetMetadata(
+      'Shows the entity identity, inbound and outbound money flows, document count and reported sources.',
+      clientBaseUrl
+    ),
     text: entitySnapshotWidgetHtml,
   },
 ];

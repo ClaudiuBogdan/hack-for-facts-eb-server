@@ -102,7 +102,7 @@ export const amountRange = (
   return conds;
 };
 
-/** Transfer exclusion (fact path opt-in; the EXACT set the MVs bake in, §3.4). */
+/** Transfer exclusion (fact path opt-in; the set the MVs excluded until 2 Dec 2026, §3.4). */
 export const transferExclusion = (alias: string): RawBuilder<unknown> => {
   const econ = BUDGET_TRANSFER_EXCLUSIONS.economicPrefixes.map(
     (p) => sql`${sql.ref(`${alias}.economic_code`)} like ${`${p}%`}`

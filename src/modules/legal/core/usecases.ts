@@ -730,6 +730,9 @@ export const searchLegal = async (
         unhydratedHits: shown.length - cards.length,
       });
     }
+    caveats.push(
+      'Căutarea după citare nu a identificat niciun act eligibil în colecția disponibilă. Rezultatele de mai jos sunt potriviri după text.'
+    );
   }
 
   // 2a. legal_v2: words on the legal-v2 indexes, hydrated from legal_v2.
@@ -741,7 +744,7 @@ export const searchLegal = async (
     );
   }
   if (deps.v2Engine !== undefined && deps.v2Verifier !== undefined) {
-    return searchLegalV2Engine(
+    const result = await searchLegalV2Engine(
       {
         engine: deps.v2Engine,
         acts: deps.acts,
@@ -750,6 +753,9 @@ export const searchLegal = async (
       },
       query
     );
+    return caveats.length === 0
+      ? result
+      : result.map((page) => ({ ...page, caveats: [...caveats, ...page.caveats] }));
   }
 
   // 2. The engine path, when this deployment has an index. It either answers

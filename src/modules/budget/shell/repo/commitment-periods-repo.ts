@@ -3,7 +3,6 @@ import { err, ok } from 'neverthrow';
 
 import { databaseError, serviceUnavailable, type ProdDatabase } from '@/modules/shared/index.js';
 
-import { transferExclusion } from './fact-predicates.js';
 import { publicEntityIdentitySql } from './legacy-entity-predicates.js';
 import {
   COMMITMENT_PERIOD_METRICS,
@@ -34,8 +33,8 @@ interface PeriodRow {
   amounts: { metric: string; interval: string; ytd: string }[];
 }
 
-/** One snapshot for coverage, page and amounts. Nominal RON excluding transfers,
- * like the summary MVs. Presence includes empty sources; only financially
+/** One snapshot for coverage, page and amounts. Nominal RON including transfers,
+ * like the summary MVs since 2 Dec 2026 (BUD-1WE7). Presence includes empty sources; only financially
  * admitted endpoints have amounts (including independently admitted zero).
  */
 export const commitmentPeriodsSql = (query: CommitmentPeriodQuery) => {
@@ -43,8 +42,8 @@ export const commitmentPeriodsSql = (query: CommitmentPeriodQuery) => {
   const metricValues = COMMITMENT_PERIOD_METRICS.map(
     (metric) => sql`jsonb_build_object(
     'metric', ${metric}::text,
-    'interval', coalesce(sum(${sql.ref(`f.monthly_${metric}`)}) filter(where ${transferExclusion('f')}),0)::text,
-    'ytd', coalesce(sum(${sql.ref(`f.ytd_${metric}`)}) filter(where ${transferExclusion('f')}),0)::text)`
+    'interval', coalesce(sum(${sql.ref(`f.monthly_${metric}`)}),0)::text,
+    'ytd', coalesce(sum(${sql.ref(`f.ytd_${metric}`)}),0)::text)`
   );
   return sql<PeriodRow>`
     with periods as materialized (
