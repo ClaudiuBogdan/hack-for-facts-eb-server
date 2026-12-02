@@ -203,10 +203,12 @@ const dashboard = (frequency: 'YEAR' | 'MONTH' | 'QUARTER' = 'YEAR', mainCredito
 describe('commitment period reader on real DDL', () => {
   it('dashboard SQL preserves annual YTD, mixed endpoints, declared zero and exact cents', async () => {
     const { rows } = await dashboard();
-    expect(rows).toHaveLength(1);
+    // Transfers included (BUD-1WE7): the 51.01.01 line is its own classification row.
+    expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({
       year: 2025,
       period: 1,
+      economicCode: '10',
       firstReportMonth: 8,
       lastReportMonth: 12,
       committed: '90071992547634.91',
@@ -215,6 +217,49 @@ describe('commitment period reader on real DDL', () => {
       paidTreasury: '90071992547654.91',
       paidNonTreasury: '90071992547656.91',
     });
+    expect(rows[1]).toMatchObject({
+      year: 2025,
+      period: 1,
+      economicCode: '51.01.01',
+      committed: '999.00',
+      budget: '1005.00',
+      authority: '1004.00',
+      paidTreasury: '1009.00',
+      paidNonTreasury: '1010.00',
+    });
+  });
+  it('dashboard and periods count transfer lines (51.01, BUD-1WE7)', async () => {
+    const cents = (value: string | null | undefined) => BigInt(value!.replace('.', ''));
+    const total = (rows: readonly { committed: string | null }[]) =>
+      rows.reduce((sum, row) => sum + cents(row.committed), 0n);
+    const withTransfer = total((await dashboard()).rows);
+    const periods = (await read()).items.find((row) => row.reportId === 'gap')!.amounts[0]!;
+    await db
+      .transaction()
+      .execute(async (tx) => {
+        await sql`delete from budget.commitment_line_items where reporting_year=2025 and report_type=${rt} and report_id='gap' and line_key='transfer'`.execute(
+          tx
+        );
+        const { rows } = await commitmentDashboardSql({
+          cui: query.cui,
+          reportType: query.reportType,
+          yearFrom: 2025,
+          yearTo: 2025,
+          detailYear: 2025,
+          frequency: 'YEAR',
+          normalization: 'TOTAL',
+        }).execute(tx);
+        expect(withTransfer - total(rows)).toBe(99900n);
+        const without = (await listCommitmentPeriods(makeBudgetPeriodRepo(tx), query))
+          ._unsafeUnwrap()
+          .items.find((row) => row.reportId === 'gap')!.amounts[0]!;
+        expect(cents(periods.ytd) - cents(without.ytd)).toBe(99900n);
+        expect(cents(periods.interval) - cents(without.interval)).toBe(99900n);
+        throw new Error('fixture-rollback');
+      })
+      .catch((error: unknown) => {
+        if (!(error instanceof Error) || error.message !== 'fixture-rollback') throw error;
+      });
   });
   it('dashboard sums observed sectors and leaves absent periods as gaps', async () => {
     for (const frequency of ['MONTH', 'QUARTER'] as const) {
@@ -262,13 +307,13 @@ describe('commitment period reader on real DDL', () => {
     });
     expect(gap.amounts[0]).toEqual({
       metric: 'credite_angajament',
-      interval: '90071992547434.91',
-      ytd: '90071992547634.91',
+      interval: '90071992548433.91',
+      ytd: '90071992548633.91',
     });
     expect(gap.amounts[12]).toEqual({
       metric: 'receptii_neplatite',
-      interval: '90071992547458.91',
-      ytd: '90071992547658.91',
+      interval: '90071992548469.91',
+      ytd: '90071992548669.91',
     });
     expect(result.items[0]).toMatchObject({ reportId: 'quarter', isQuarterly: true });
   });

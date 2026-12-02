@@ -262,8 +262,8 @@ export function shouldUseMV(filter: CommitmentsFilter): boolean {
   )
     return false;
 
-  // Transfer exclusion cannot be toggled off via MVs
-  if (filter.exclude_transfers === false) return false;
+  // The summary MVs include transfers (BUD-1WE7, 2 Dec 2026); excluding them needs facts
+  if (filter.exclude_transfers === true) return false;
 
   // Per-item thresholds require raw rows
   if (filter.item_min_amount !== undefined && filter.item_min_amount !== null) return false;

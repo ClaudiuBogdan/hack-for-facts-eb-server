@@ -9,7 +9,7 @@ import {
 } from '../../core/commitment-periods.js';
 
 export const commitmentPeriodTypeDefs = /* GraphQL */ `
-  "Amounts in nominal RON, excluding transfers. Null means no admitted financial observation."
+  "Amounts in nominal RON, transfers included. Null means no admitted financial observation."
   type BudgetCommitmentPeriodAmount {
     metric: String!
     interval: Money
@@ -39,7 +39,7 @@ export const commitmentPeriodTypeDefs = /* GraphQL */ `
     items: [BudgetCommitmentPeriod!]!
   }
   extend type Query {
-    "Source report intervals in nominal RON, excluding transfers. Month bounds select report ENDPOINTS; amounts retain their complete original interval. No sum across overlapping ranges."
+    "Source report intervals in nominal RON, transfers included. Month bounds select report ENDPOINTS; amounts retain their complete original interval. No sum across overlapping ranges."
     budgetCommitmentPeriods(
       cui: CUI!
       year: Int!
