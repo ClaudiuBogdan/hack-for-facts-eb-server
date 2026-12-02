@@ -64,3 +64,9 @@ Local SDK calls exercised the recovery paths with fixtures. A missing search eng
 ## Local discovery cost
 
 With all 120 tools enabled, a warmed local Fastify benchmark measured a 214,224-byte JSON-RPC response to `tools/list`. Median request times across 16 samples were 2.15 ms for initialization, 23.29 ms for discovery and 2.78 ms for an empty search. These timings exclude network and live queries. An experimental schema cache moved median discovery to 22.27 ms and its 90th percentile from 34.89 ms to 35.36 ms. The release keeps the existing per-request isolation.
+
+## Production release check
+
+On 2 December 2026, both public MCP endpoints negotiated the candidate’s instructions, advertised 120 read-only tools and returned all five widget resources with matching content hashes and the declared network policy. The smoke check exercised the two Săcele authorities, Cluj-Napoca’s 2024 detailed budget with a year-specific entity link, a missing 2099 budget and recovery from an empty election office aggregate. All four production API replicas ran the same image. CI ran 8,599 unit tests and 1,042 integration tests successfully, with 598 tests skipped. [CI build and image scan](https://github.com/ClaudiuBogdan/hack-for-facts-eb-server/actions/runs/46970914893)
+
+In the baseline ChatGPT session, the municipality search rendered an interactive result. The budget question elicited both consolidated and individual figures. The directory review case now explicitly requests the municipality’s own detailed execution and excludes subordinate institutions. The direct-purchase case requests the published line-item count to exercise the detail lookup. A narrow-screen check used a 390 × 844 browser viewport.

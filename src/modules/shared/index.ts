@@ -286,6 +286,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
 
   const mcpConfig = {
     name: 'Transparenta.eu',
+    icons: [{ src: 'https://transparenta.eu/logo.png', mimeType: 'image/png', sizes: ['415x395'] }],
     instructions: [
       'Look up Romanian public records using the tools available in this session. Answer in the language of the question.',
       'For a locality name, search_entities with isUat=true returns candidate authorities. Check the county and ask which one the user means if several match. Use the domain resolver for budget classifications and entities. Pass returned identifiers into detail tools.',

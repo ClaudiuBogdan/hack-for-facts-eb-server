@@ -191,8 +191,9 @@ describe('one registration on a bare app', () => {
 });
 
 describe('the redesign app', () => {
-  const boot = async (): Promise<FastifyInstance> => {
+  const boot = async (openaiAppsChallenge?: string): Promise<FastifyInstance> => {
     const built = await buildRedesignApp({
+      ...(openaiAppsChallenge !== undefined && { openaiAppsChallenge }),
       logLevel: 'silent',
       modules: ['reference'],
       procurementWarmCache: false,
@@ -279,6 +280,22 @@ describe('the redesign app', () => {
     expect(preflight.statusCode).toBe(204);
     expect(preflight.headers['access-control-allow-origin']).toBe(PREFLIGHT_HEADERS.origin);
     expectSignals(preflight, 'preflight');
+  });
+
+  it('serves the configured OpenAI domain challenge as exact public plain text', async () => {
+    const challenge = 'sample_Verification-Token42';
+    const app = await boot(challenge);
+    const result = await app.inject({ method: 'GET', url: '/.well-known/openai-apps-challenge' });
+    expect(result.statusCode).toBe(200);
+    expect(result.headers['content-type']).toBe('text/plain; charset=utf-8');
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.rawPayload).toEqual(Buffer.from(challenge));
+  });
+
+  it('leaves the OpenAI domain challenge unregistered by default', async () => {
+    const app = await boot();
+    const result = await app.inject({ method: 'GET', url: '/.well-known/openai-apps-challenge' });
+    expect(result.statusCode).toBe(404);
   });
 
   it('serves the reservation file and no robots.txt', async () => {

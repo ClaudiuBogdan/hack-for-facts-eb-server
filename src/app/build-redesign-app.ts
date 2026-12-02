@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import compressPlugin from '@fastify/compress';
 import corsPlugin from '@fastify/cors';
 import { makeExecutableSchema } from '@graphql-tools/schema';
+import { Type } from '@sinclair/typebox';
 import fastifyLib, { type FastifyInstance, type FastifyReply } from 'fastify';
 import mercuriusPlugin from 'mercurius';
 
@@ -216,6 +217,8 @@ export interface BuildRedesignAppDeps {
    * `authProvider`; on without it the surface refuses to start. Off, nothing of it is installed.
    */
   readonly pagingAuthEnforced?: boolean;
+  /** Public proof of domain ownership, configured only on the verifying host. */
+  readonly openaiAppsChallenge?: string;
   readonly userData?: {
     readonly db: Kysely<UserDatabase>;
     readonly signingSecret: string;
@@ -377,6 +380,16 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
     exposedHeaders: ['content-type', 'mcp-session-id', 'Mcp-Session-Id'],
     credentials: true,
   });
+
+  const challenge = deps.openaiAppsChallenge;
+  if (challenge !== undefined) {
+    app.get(
+      '/.well-known/openai-apps-challenge',
+      { schema: { querystring: Type.Object({}) } },
+      (_request, reply) =>
+        reply.type('text/plain; charset=utf-8').header('cache-control', 'no-store').send(challenge)
+    );
+  }
 
   try {
     const accessMode = process.env['TRANSPARENTA_API_ACCESS_LOG'];

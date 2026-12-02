@@ -35,7 +35,7 @@
             },
             {
               "description": "Find the annual budget execution for a named municipality.",
-              "prompt": "Cât a cheltuit Municipiul Cluj-Napoca în execuția bugetară din 2024?",
+              "prompt": "Cât a cheltuit Municipiul Cluj-Napoca în 2024, conform execuției detaliate proprii, fără instituțiile subordonate?",
               "tools_triggered": "resolve_budget_filter, get_budget_entity_snapshot",
               "expected_behavior": "Resolve Municipiul Cluj-Napoca to CUI 4305857. Its own 2024 detailed execution reported expenses of 2,799,613,191.74 RON. Check the report scope and row count. With multiple creditor rows, use the annual expense series for the total. Quote the current release if revised."
             },
@@ -47,9 +47,9 @@
             },
             {
               "description": "Trace a direct purchase to the public procurement portal.",
-              "prompt": "Show one direct purchase finalized in 2024 by Cluj-Napoca municipality (CUI 4305857). Give the purchase reference, date, amount excluding VAT, and original source link.",
+              "prompt": "Show one direct purchase finalized in 2024 by Cluj-Napoca municipality (CUI 4305857). Open its detail record and report the purchase reference, date, amount excluding VAT, number of published line items and original source link.",
               "tools_triggered": "list_procurement_da_purchases, get_procurement_da_purchase",
-              "expected_behavior": "Select a matching record, fetch its details using its purchase ID, and return the published date, amount and original e-licitatie.ro link. One reference record is DA37257147 dated 2024-12-31 for 10,920 RON excluding VAT."
+              "expected_behavior": "Select a matching record, fetch its details using its purchase ID, and return the published date, amount, count of detail line items and original e-licitatie.ro link. One reference record is DA37257147 dated 2024-12-31 for 10,920 RON excluding VAT."
             },
             {
               "description": "Read the published result of a national election.",
@@ -75,6 +75,7 @@
         }
       },
       "publication": {
+        "countries": [],
         "release_notes": "Initial public directory package for the Transparenta.eu public-data service.",
         "translations": {
           "ro-RO": {

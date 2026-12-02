@@ -11,7 +11,7 @@ python3 scripts/package-chatgpt-plugin.py
 unzip -t dist/transparenta-eu.zip
 ```
 
-Upload `dist/transparenta-eu.zip`. It contains `plugin.json`, `mcp.json` and `assets/logo.png` at their expected paths. The 256 × 256 logo is a resized copy of the client repository’s `public/logo-high-res.png`.
+Upload `dist/transparenta-eu.zip`. It contains `plugin.json`, `mcp.json` and `assets/logo.png` at their expected paths. The plugin uses the same rounded gem as the app sidebar and mobile dock. Its 256 × 256 PNG preserves the aspect ratio of the client’s `public/logo.png` on a transparent background.
 
 ## Test and record the walkthrough
 
@@ -28,11 +28,11 @@ During a rollout, fresh tool discovery points to the current content-hashed widg
 1. Select the owning OpenAI organization and project. Choose the verified individual or business that will publish. The portal sets the public developer name from this choice. The submitter needs organization ownership or Apps Management Write access. [Open the Plugins dashboard](https://platform.openai.com/plugins).
 2. Upload the ZIP through **With MCP** and inspect **Metadata & Skills**. Confirm the English listing, category, icon and public links. The support page is the [Transparenta.eu Site Feedback forum](https://forum.transparenta.eu/c/site-feedback/2).
 3. Under **MCPs**, connect the production URL. Serve the portal’s exact plain-text verification token at the challenge URL it displays, then verify, connect and wait for the tool scan. If the challenge URL is occupied, use an eligible origin offered by the portal or contact OpenAI. Fix required findings and rescan.
-4. Open **Review details** and confirm the imported test cases, release notes and video. To edit imported cases, change `plugin.json`, rebuild and upload again. The publisher selects country availability and confirms the tool behavior, data practices and required attestations.
+4. Open **Review details** and confirm the imported test cases, release notes and video. To edit imported cases, change `plugin.json`, rebuild and upload again. The package requests availability in all supported countries. The publisher confirms the tool behavior, data practices and required attestations.
 5. Select **Submit for review** when the production tests and the publisher’s decisions are complete. After approval, **Publish plugin** makes the listing public. Later package updates use the same plugin and a new version.
 
 ### Publisher decision about age eligibility
 
 The current site terms set a minimum service age of 16. OpenAI asks that plugins be suitable for a general audience including ages 13–17. Before attesting, confirm how the terms apply to anonymous access from ChatGPT, particularly for ages 13–15. If different terms are needed for this use, publish the owner-approved terms and update the listing link before review. [Transparenta.eu terms](https://transparenta.eu/terms) · [OpenAI plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines).
 
-The package leaves the publishing identity, country availability and recording URL for the verified publisher. The live challenge and OpenAI review take place in the dashboard. [Packaging reference](https://developers.openai.com/plugins/build/plugins) · [Submission instructions](https://developers.openai.com/plugins/deploy/submission).
+The portal sets the publishing identity. Enter the reviewer-accessible recording URL in Review details if the package does not include it. The live challenge and OpenAI review take place in the dashboard. [Packaging reference](https://developers.openai.com/plugins/build/plugins) · [Submission instructions](https://developers.openai.com/plugins/deploy/submission).

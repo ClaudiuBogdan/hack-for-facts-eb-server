@@ -31,6 +31,7 @@ import {
 } from '../../core/paging-access.js';
 
 import type { KernelMcpResource, KernelMcpTool, McpToolOutput } from './types.js';
+import type { Implementation } from '@modelcontextprotocol/sdk/types.js';
 
 /**
  * The output exactly as JSON.stringify writes it (toJSON with its key, arrays, instances), so the
@@ -124,6 +125,7 @@ export const authRequiredToolOutput = (): McpToolOutput => ({
 
 export interface KernelMcpServerConfig {
   readonly name?: string;
+  readonly icons?: Implementation['icons'];
   readonly version?: string;
   readonly instructions?: string;
 }
@@ -134,9 +136,12 @@ export const createKernelMcpServer = (
   resources: readonly KernelMcpResource[] = [],
   options: KernelMcpServerOptions = {}
 ): McpServer => {
+  const name = config.name ?? 'Transparenta.eu';
   const server = new McpServer(
     {
-      name: config.name ?? 'Transparenta.eu Redesign MCP',
+      name,
+      title: name,
+      ...(config.icons !== undefined && { icons: config.icons }),
       version: config.version ?? '1.0.0',
     },
     {

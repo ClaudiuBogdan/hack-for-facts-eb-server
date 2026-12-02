@@ -93,7 +93,13 @@ describe('MCP Streamable HTTP client', { timeout: 60_000 }, () => {
         expect(transport.protocolVersion).toBeDefined();
         expect(client.getServerCapabilities()?.tools).toBeDefined();
         await client.ping();
-        expect(client.getServerVersion()?.name).toBe('Transparenta.eu');
+        expect(client.getServerVersion()).toMatchObject({
+          name: 'Transparenta.eu',
+          title: 'Transparenta.eu',
+          icons: [
+            { src: 'https://transparenta.eu/logo.png', mimeType: 'image/png', sizes: ['415x395'] },
+          ],
+        });
         expect(client.getInstructions()).toContain('search_entities');
         expect(client.getServerCapabilities()?.tools?.listChanged).toBe(false);
         expect(client.getServerCapabilities()?.resources?.listChanged).toBe(false);
