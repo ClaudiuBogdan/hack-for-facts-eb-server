@@ -102,6 +102,7 @@ describe('PNRR source-record API surfaces', () => {
     expect(graphql.edges[0]?.node).toEqual(CALL);
     expect(rest.data.items[0]).toEqual(CALL);
     expect(mcp.items?.[0]).toEqual(CALL);
+    expect(mcp.link).toBe('https://transparenta.eu/pnrr');
     expect(CALL.budgetRon).toBe('999999999999999999.000000000000000001');
   });
 

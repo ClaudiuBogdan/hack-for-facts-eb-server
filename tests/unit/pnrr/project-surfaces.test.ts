@@ -219,7 +219,30 @@ describe('PNRR project API surfaces', () => {
     expect(graphqlFacets).toEqual(FACETS);
     expect(restFacets).toEqual(FACETS);
     expect(mcp.item).toEqual(FACETS);
+    const projects = new URL(mcp.link!);
+    expect(projects.pathname).toBe('/pnrr');
+    expect(projects.searchParams.get('view')).toBe('projects');
+    expect(projects.searchParams.get('components')).toBe('["C15"]');
     expect(repo.getProjectFacets).toHaveBeenCalledWith(filter);
+  });
+
+  it('links the geographic and anomaly tools to the current dashboard views', async () => {
+    const repo = {
+      ...repoStub(),
+      listPlaces: async () => ok([]),
+      getPlaceProfile: async () => ok(null),
+      getVerification: async () => ok({}),
+    } as unknown as PnrrRepository;
+    const tools = makePnrrMcpTools({ repo, clientBaseUrl: 'https://transparenta.eu' });
+    for (const [name, view, args] of [
+      ['list_pnrr_counties', 'map', {}],
+      ['get_pnrr_county', 'map', { countySiruta: '39' }],
+      ['list_pnrr_verification_signals', 'anomalies', {}],
+    ] as const) {
+      expect((await tools.find((t) => t.name === name)!.handler(args)).link).toBe(
+        `https://transparenta.eu/pnrr?view=${view}`
+      );
+    }
   });
 
   it('rejects an invalid scoped CUI instead of silently widening the query', async () => {

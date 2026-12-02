@@ -3,7 +3,11 @@
  * Pure (no DOM), so it is unit-tested apart from the widget's bootstrap.
  */
 
-import { SITE_BASE, httpLink } from '../lib/links.js';
+import {
+  currentSearchHitUrl,
+  landingSearchUrl,
+} from '../../../src/common/utils/landing-search-url.js';
+import { SITE_BASE, httpLink, siteOrigin } from '../lib/links.js';
 
 export interface HitLinkView {
   /** The client page the server built for this hit (registry NGOs), with the environment's base. */
@@ -19,8 +23,24 @@ export interface HitLinkView {
  * absolute http(s) URLs, or a site-relative path for `url`; anything else
  * (other schemes, protocol-relative `//`, host-suffix fragments) is dropped.
  */
-export const hitHref = (hit: HitLinkView, site = SITE_BASE): string | undefined =>
-  httpLink(hit.link) ?? httpLink(hit.url, site);
+export const hitHref = (hit: HitLinkView, site = SITE_BASE): string | undefined => {
+  const url = httpLink(hit.link) ?? httpLink(hit.url, site);
+  return url === undefined ? undefined : currentSearchHitUrl(url, site);
+};
+
+/** Saved tool results can still carry the retired search route and its old redirect parameters. */
+export const widgetSearch = (query: unknown, link: unknown): { query: string; url: string } => {
+  const saved = httpLink(link, SITE_BASE);
+  const term =
+    typeof query === 'string'
+      ? query
+      : typeof query === 'number' && Number.isSafeInteger(query)
+        ? String(query)
+        : saved === undefined
+          ? ''
+          : (new URL(saved).searchParams.get('q') ?? '');
+  return { query: term, url: landingSearchUrl(siteOrigin(saved), term) };
+};
 
 /**
  * The chip a registry NGO shows: its legal registry status where it is one of

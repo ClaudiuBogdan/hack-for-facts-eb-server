@@ -13,6 +13,7 @@ import { z } from 'zod';
 import {
   invalidInput,
   mcpToolError,
+  normalizeCui,
   type FilterInput,
   type KernelMcpTool,
   type McpToolOutput,
@@ -29,6 +30,7 @@ import {
   BUDGET_GRAIN_NOTE,
   BUDGET_NORMALIZATIONS,
   EXECUTION_REPORT_TYPES,
+  EXECUTION_REPORT_TYPE_LABELS,
   type AccountCategory,
   type BudgetFrequency,
   type BudgetNormalization,
@@ -39,6 +41,7 @@ import { ZERO } from '../../core/legacy-analytics/decimal.js';
 import {
   BUDGET_RESOLVE_DIMS,
   type BudgetRankingMetric,
+  type EntityRankingQuery,
   type BudgetResolveDim,
 } from '../../core/types.js';
 import {
@@ -88,6 +91,56 @@ const CLIENT_REPORT_TYPES: Readonly<Record<ExecutionReportType | CommitmentRepor
   COMMITMENT_AGG_SECONDARY: 'COMMITMENT_SECONDARY_AGGREGATED',
 };
 
+const budgetSelectionFilter = (
+  year: number,
+  reportType: ExecutionReportType,
+  category: AccountCategory,
+  frequency: BudgetFrequency = 'YEAR',
+  month?: number,
+  quarter?: number
+) => {
+  const period =
+    frequency === 'MONTH'
+      ? `${n(year)}-${String(month).padStart(2, '0')}`
+      : frequency === 'QUARTER'
+        ? `${n(year)}-Q${String(quarter)}`
+        : n(year);
+  return {
+    report_period: { type: frequency, selection: { dates: [period] } },
+    report_type: EXECUTION_REPORT_TYPE_LABELS[reportType],
+    account_category: category === 'INCOME' ? 'vn' : 'ch',
+    currency: 'RON',
+    inflation_adjusted: false,
+    normalization: 'total',
+  };
+};
+
+// The client exposes income and expense rankings. A balance ranking has no matching page.
+const rankingLink = (base: string, q: EntityRankingQuery): string | undefined => {
+  if (q.metric === 'BALANCE') return undefined;
+  const filter = {
+    ...budgetSelectionFilter(q.year, q.reportType, q.metric, q.frequency, q.month, q.quarter),
+    normalization: q.normalization.toLowerCase(),
+    currency: q.normalization.endsWith('EURO') ? 'EUR' : 'RON',
+    entity_cuis: q.entityCuis,
+    main_creditor_cui: q.mainCreditorCui,
+    county_codes: q.countyCodes,
+    regions: q.regions,
+    is_uat: q.isUat,
+    is_territorial_executive: q.isTerritorialExecutive,
+    min_population: q.minPopulation,
+    max_population: q.maxPopulation,
+    ...(q.excludeEntityCuis !== undefined && { exclude: { entity_cuis: q.excludeEntityCuis } }),
+  };
+  const query = new URLSearchParams({
+    filter: JSON.stringify(filter),
+    sortBy: q.normalization.startsWith('PER_CAPITA') ? 'per_capita_amount' : 'total_amount',
+    sortOrder: q.ascending === true ? 'asc' : 'desc',
+    pageSize: n(q.limit),
+  });
+  return `${base}/public-institutions?${query.toString().replaceAll('+', '%20')}`;
+};
+
 /** Read a string arg, falling back to a default when absent/empty (lint-safe). */
 const strOr = (args: Record<string, unknown>, key: string, dflt: string): string => {
   const v = strArg(args, key);
@@ -111,7 +164,7 @@ const factFilter = (
 export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[] => {
   const { repo, discovery, clientBaseUrl } = deps;
   const entityLink = (cui: string): string =>
-    `${clientBaseUrl}/entities/${encodeURIComponent(cui)}`;
+    `${clientBaseUrl}/entities/${encodeURIComponent((normalizeCui(cui) ?? cui).replace(/^0+(?=\d)/u, ''))}`;
 
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_budget_filter',
@@ -289,7 +342,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
       const ascending = typeof args['ascending'] === 'boolean' ? args['ascending'] : undefined;
       const month = intArg(args, 'month', Number.NaN);
       const quarter = intArg(args, 'quarter', Number.NaN);
-      const res = await rankEntities(repo, {
+      const ranking: EntityRankingQuery = {
         year,
         reportType,
         frequency,
@@ -308,7 +361,8 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
         ...(Number.isFinite(minPopulation) && { minPopulation }),
         ...(Number.isFinite(maxPopulation) && { maxPopulation }),
         ...(ascending !== undefined && { ascending }),
-      });
+      };
+      const res = await rankEntities(repo, ranking);
       if (res.isErr()) return mcpToolError('ranking', res.error);
       const top = res.value[0];
       const rankField =
@@ -316,29 +370,12 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
           ? 'perCapita'
           : 'amount';
       const firstValue = top?.[rankField];
+      const link = rankingLink(clientBaseUrl, ranking);
       return {
         ok: true,
         kind: 'ranking',
-        query: {
-          year,
-          reportType,
-          frequency,
-          metric,
-          normalization,
-          ...(Number.isInteger(month) && { month }),
-          ...(Number.isInteger(quarter) && { quarter }),
-          ...(entityCuis !== undefined && { entityCuis }),
-          ...(mainCreditorCui !== undefined && { mainCreditorCui }),
-          ...(excludeEntityCuis !== undefined && { excludeEntityCuis }),
-          ...(countyCodes !== undefined && { countyCodes }),
-          ...(regions !== undefined && { regions }),
-          ...(isUat !== undefined && { isUat }),
-          ...(isTerritorialExecutive !== undefined && { isTerritorialExecutive }),
-          ...(Number.isFinite(minPopulation) && { minPopulation }),
-          ...(Number.isFinite(maxPopulation) && { maxPopulation }),
-          ...(ascending !== undefined && { ascending }),
-        },
-        link: `${clientBaseUrl}/entity-analytics`,
+        query: ranking,
+        ...(link !== undefined && { link }),
         items: res.value,
         meta: { rankField, unit: UNITS[normalization] },
         summary:
@@ -407,8 +444,15 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
           limit,
           ...(minAmount !== '' && { minAmount }),
         },
-        link: `${clientBaseUrl}/budget-explorer?view=treemap`,
+        link: `${clientBaseUrl}/budget-explorer?filter=${encodeURIComponent(
+          JSON.stringify({
+            ...budgetSelectionFilter(year, reportType, accountCategory),
+            ...(entityCui !== '' && { entity_cuis: [entityCui] }),
+            ...(minAmount !== '' && { aggregate_min_amount: minAmount }),
+          })
+        )}`,
         items: res.value,
+        meta: { linkScope: 'classification_explorer' },
         summary:
           `${n(res.value.length)} classification bucket(s) for ${n(year)} ${accountCategory}` +
           (entityCui !== '' ? ` (entity ${entityCui})` : '') +
@@ -469,6 +513,23 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
       if (res.isErr()) return mcpToolError('timeseries', res.error);
       const first = res.value[0];
       const last = res.value[res.value.length - 1];
+      const query = new URLSearchParams({
+        period: frequency,
+        report_type: CLIENT_REPORT_TYPES[reportType],
+        normalization: normalization.startsWith('PER_CAPITA') ? 'per_capita' : 'total',
+        currency: normalization.endsWith('EURO') ? 'EUR' : 'RON',
+        inflation_adjusted: 'false',
+        show_period_growth: 'false',
+      });
+      const creditor = normalizeCui(strArg(args, 'mainCreditorCui'));
+      if (creditor !== null) query.set('main_creditor_cui', creditor);
+      if (last !== undefined) {
+        query.set('year', n(last.period.year));
+        if (last.period.month !== null)
+          query.set('month', String(last.period.month).padStart(2, '0'));
+        if (last.period.quarter !== null) query.set('quarter', `Q${n(last.period.quarter)}`);
+      }
+
       return {
         ok: true,
         kind: 'timeseries',
@@ -482,9 +543,14 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
             mainCreditorCui: args['mainCreditorCui'],
           }),
         },
-        link: entityLink(cui),
+        ...(last !== undefined &&
+          normalization !== 'PERCENT_GDP' && { link: `${entityLink(cui)}?${query.toString()}` }),
         items: res.value,
-        meta: { unit: UNITS[normalization] },
+        meta: {
+          unit: UNITS[normalization],
+          ...(last !== undefined &&
+            normalization !== 'PERCENT_GDP' && { linkScope: 'latest_returned_period' }),
+        },
         summary:
           `${n(res.value.length)} point(s) of ${metric} (${normalization}) for ${cui}` +
           (first !== undefined && last !== undefined

@@ -11,6 +11,7 @@ import { z } from 'zod';
 import {
   invalidInput,
   mcpToolError,
+  withoutLeadingZeros,
   mcpFilterSchema,
   type FilterInput,
   type KernelMcpTool,
@@ -68,7 +69,6 @@ const n = (x: number): string => String(x);
 
 export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMcpTool[] => {
   const { clientBaseUrl } = deps;
-  const entityLink = (cui: string): string => `${clientBaseUrl}/entities/${cui}`;
 
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_reference_filter',
@@ -122,11 +122,14 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
           summary: `No public entity for CUI ${cui}.`,
         };
       const county = e.territory?.countyName ?? null;
+      const canonical = withoutLeadingZeros(e.cui);
       return {
         ok: true,
         kind: 'public_entity',
         query: { cui },
-        link: entityLink(e.cui),
+        ...(/^[1-9]\d{0,9}$/u.test(canonical) && {
+          link: `${clientBaseUrl}/entities/${canonical}`,
+        }),
         // Strip field_trace defensively even though the card path leaves it null.
         item: { ...e, fieldTrace: undefined },
         summary:

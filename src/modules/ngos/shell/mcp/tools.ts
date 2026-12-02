@@ -11,7 +11,7 @@ import {
   type McpToolOutput,
 } from '@/modules/shared/index.js';
 
-import { ngoProfileLink } from './profile-links.js';
+import { ngoProfileLink, ngoRegistryListLink } from './profile-links.js';
 import { ngoRegistryFilterSpec } from '../../core/filters.js';
 import {
   getNgoRegistryCoverage,
@@ -76,8 +76,12 @@ export const makeNgoRegistryMcpTools = (
             ok: true,
             kind: 'ngo_registry_records',
             items: result.value.items,
-            meta: { snapshot: result.value.snapshot, next: result.value.next },
-            link: ngoProfileLink(clientBaseUrl, null),
+            meta: {
+              snapshot: result.value.snapshot,
+              next: result.value.next,
+              linkScope: 'registry_selection',
+            },
+            link: ngoRegistryListLink(clientBaseUrl, filter as FilterInput),
           };
     },
   },
@@ -95,11 +99,23 @@ export const makeNgoRegistryMcpTools = (
             ok: true,
             kind: 'ngo_registry_record',
             item: result.value,
-            link: ngoProfileLink(
-              clientBaseUrl,
-              result.value?.snapshot.isCurrent === true ? result.value.organizationCui : null,
-              result.value?.registryNumber
-            ),
+            link:
+              result.value?.snapshot.isCurrent === true
+                ? ngoProfileLink(
+                    clientBaseUrl,
+                    result.value.organizationCui,
+                    result.value.registryNumber
+                  )
+                : ngoRegistryListLink(
+                    clientBaseUrl,
+                    result.value === null
+                      ? {}
+                      : { registryNumber: { eq: result.value.registryNumber } }
+                  ),
+            meta: {
+              linkScope:
+                result.value?.snapshot.isCurrent === true ? 'current_profile' : 'current_registry',
+            },
           };
     },
   },

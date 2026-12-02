@@ -3,10 +3,11 @@
  * entity palette does: type badge, title, subtitle, CUI, county, inactive chip.
  */
 
+import { widgetSearch } from './hit-link.js';
 import { renderRow, type SearchHitView } from './row.js';
 import { bootstrapWidget, type ToolEnvelope } from '../lib/bootstrap.js';
 import { esc, formatNumber } from '../lib/format.js';
-import { SITE_BASE, httpLink, siteOrigin } from '../lib/links.js';
+import { siteOrigin } from '../lib/links.js';
 
 const render = (output: ToolEnvelope): void => {
   const root = document.getElementById('root');
@@ -21,9 +22,7 @@ const render = (output: ToolEnvelope): void => {
   const meta = output.meta ?? {};
   const degraded = meta['degraded'] === true;
   const total = meta['estimatedTotalHits'];
-  const query = typeof output.query === 'string' ? output.query : '';
-  const searchUrl =
-    httpLink(output.link) ?? `${SITE_BASE}/experimental/search?q=${encodeURIComponent(query)}`;
+  const { query, url: searchUrl } = widgetSearch(output.query, output.link);
   const companyCoverage = meta['companyContribution'];
   const coverageNotice =
     companyCoverage === 'unavailable'

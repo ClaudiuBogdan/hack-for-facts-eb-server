@@ -127,7 +127,15 @@ const makeDeps = (over: Partial<ReferenceDeps> = {}): ReferenceDeps => ({
 });
 
 it('uses the canonical CUI for the MCP profile URL and reports the repository match count', async () => {
-  const tools = makeReferenceMcpTools({ ...makeDeps(), clientBaseUrl: 'https://example.test' });
+  const deps = makeDeps();
+  const tools = makeReferenceMcpTools({
+    ...deps,
+    publicEntities: {
+      ...deps.publicEntities,
+      findByCui: () => okR({ ...CLUJ, cui: '0004305857' }),
+    },
+    clientBaseUrl: 'https://example.test',
+  });
   const detail = tools.find((t) => t.name === 'get_reference_public_entity')!;
   expect((await detail.handler({ cui: 'RO4305857' })).link).toBe(
     'https://example.test/entities/4305857'

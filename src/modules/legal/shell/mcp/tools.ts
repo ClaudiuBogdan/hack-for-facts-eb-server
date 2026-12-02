@@ -302,7 +302,10 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
           ok: true,
           kind: LEGAL_MCP_KINDS.links,
           query: { ...ref, direction },
-          link: `${actLink(act.actId)}#act-references-out-heading`,
+          link:
+            out.value.items.length > 0
+              ? `${actLink(act.actId)}#act-references-out-heading`
+              : actLink(act.actId),
           items: out.value.items,
           meta: { next: out.value.next },
           summary:
@@ -355,7 +358,8 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         ok: true,
         kind: LEGAL_MCP_KINDS.links,
         query: { ...ref, direction },
-        link: `${actLink(act.actId)}#act-references-in-heading`,
+        link:
+          items.length > 0 ? `${actLink(act.actId)}#act-references-in-heading` : actLink(act.actId),
         items,
         meta: { next: incoming.value.next },
         summary:
@@ -408,7 +412,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         ok: true,
         kind: LEGAL_MCP_KINDS.timeline,
         query: ref,
-        link: `${actLink(act.actId)}#act-timeline-heading`,
+        link: events.length > 0 ? `${actLink(act.actId)}#act-timeline-heading` : actLink(act.actId),
         items: events,
         meta: { complete },
         summary:
@@ -438,9 +442,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       const actIdRes = await acts.documentActId(documentId);
       if (actIdRes.isErr()) return mcpToolError(LEGAL_MCP_KINDS.node, actIdRes.error);
       const docLink =
-        actIdRes.value === null
-          ? `${clientBaseUrl}/legislation`
-          : `${actLink(actIdRes.value)}?doc=${quoted(documentId)}&nod=${quoted(path)}`;
+        actIdRes.value === null ? null : `${actLink(actIdRes.value)}?doc=${quoted(documentId)}`;
       const provenance = provRes.value;
       const note = noteFor(provenance);
       const entry = res.value;
@@ -453,7 +455,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         ok: true,
         kind: LEGAL_MCP_KINDS.node,
         query: { documentId, path },
-        link: docLink,
+        ...(docLink !== null && {
+          link: entry === null ? docLink : `${docLink}&nod=${quoted(path)}`,
+        }),
         items,
         meta: provenanceMeta(provenance, note),
         summary:
@@ -485,7 +489,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         ok: true,
         kind: LEGAL_MCP_KINDS.counts,
         query: { groupBy: dim, filter, ...(topN !== undefined && { limit: topN }) },
-        link: `${clientBaseUrl}/legislation/acts`,
+        link: `${clientBaseUrl}/legislation/analytics`,
         items: buckets,
         meta: { bucketsTruncated, otherCount },
         summary:

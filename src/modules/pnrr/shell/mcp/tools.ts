@@ -66,6 +66,27 @@ const filterArg = (args: Record<string, unknown>): FilterInput => {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as FilterInput) : {};
 };
 
+// The dashboard groups project observations and has its own page numbers. Carry the shared
+// beneficiary and component filters. Never translate an observation cursor to a dashboard page.
+const projectsLink = (base: string, filter: FilterInput): string => {
+  const raw = filter['beneficiaryCui']?.['eq'];
+  const match =
+    typeof raw === 'string' || typeof raw === 'number'
+      ? /^(?:RO)?([0-9]{2,10})$/iu.exec(String(raw).trim())
+      : null;
+  const query = new URLSearchParams({ view: 'projects' });
+  if (match?.[1] !== undefined) query.set('beneficiaryCui', match[1]);
+  const components = filter['componentCode'];
+  const codes = components?.['eq'] === undefined ? components?.['in'] : [components['eq']];
+  if (
+    Array.isArray(codes) &&
+    codes.length > 0 &&
+    codes.every((code) => typeof code === 'string' && /^C(?:[1-9]|1[0-6])$/u.test(code))
+  )
+    query.set('components', JSON.stringify(codes));
+  return `${base}/pnrr?${query.toString()}`;
+};
+
 const intArg = (args: Record<string, unknown>, key: string, dflt: number): number => {
   const v = args[key];
   const n = typeof v === 'number' ? v : Number(v);
@@ -213,8 +234,12 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         ok: true,
         kind: 'project',
         query: { key },
-        link: `${clientBaseUrl}/pnrr/proiecte/${encodeURIComponent(key)}`,
-        ...(result.value === null ? {} : { item: result.value }),
+        ...(result.value === null
+          ? {}
+          : {
+              link: `${clientBaseUrl}/pnrr/proiecte/${encodeURIComponent(result.value.projectKey)}`,
+              item: result.value,
+            }),
         summary:
           result.value === null
             ? `No current PNRR project record for ${key}.`
@@ -260,7 +285,8 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         query: { filter: filterArg(args), releaseId: release.releaseId },
         items: result.value.items,
         item: { next: result.value.next, releaseId: release.releaseId },
-        link: `${clientBaseUrl}/pnrr/proiecte`,
+        link: projectsLink(clientBaseUrl, filterArg(args)),
+        meta: { linkScope: 'dashboard_projects' },
         summary: `${n(result.value.items.length)} MIPE project observation(s); keys and cursor are bound to release ${release.releaseId}.`,
       };
     },
@@ -289,7 +315,8 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         kind: 'project_facets',
         query: { filter: filterArg(args), releaseId: release.releaseId },
         item: result.value,
-        link: `${clientBaseUrl}/pnrr/proiecte`,
+        link: projectsLink(clientBaseUrl, filterArg(args)),
+        meta: { linkScope: 'dashboard_projects' },
         summary: `${n(result.value.totalCount)} project observation(s) in the filtered slice; facet counts use the identical server-owned filter kernel.`,
       };
     },
@@ -316,7 +343,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         kind: 'project_history',
         query: { key, releaseId: release.releaseId },
         items: result.value,
-        link: `${clientBaseUrl}/pnrr/proiecte/${encodeURIComponent(key)}`,
+        ...(result.value.length > 0 && {
+          link: `${clientBaseUrl}/pnrr/proiecte/${encodeURIComponent(key)}`,
+        }),
         summary: `${n(result.value.length)} collision-safe source observation(s) for ${key}.`,
       };
     },
@@ -366,7 +395,8 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         query: { source, releaseId: release.releaseId },
         items: result.value.items,
         item: { next: result.value.next, releaseId: release.releaseId },
-        link: `${clientBaseUrl}/pnrr/surse`,
+        link: `${clientBaseUrl}/pnrr`,
+        meta: { linkScope: 'program_overview' },
         summary: `${n(result.value.items.length)} ${source} record(s); collection and cursor are bound to release ${release.releaseId}.`,
       };
     },
@@ -390,7 +420,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         ok: true,
         kind: 'counties',
         items: result.value,
-        link: `${clientBaseUrl}/pnrr/judete`,
+        link: `${clientBaseUrl}/pnrr?view=map`,
         summary: `${n(result.value.length)} canonical counties with source-role-separated PNRR facts.`,
       };
     },
@@ -423,7 +453,8 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         kind: 'county',
         query: { countySiruta },
         item: result.value,
-        link: `${clientBaseUrl}/pnrr/judete/${countySiruta}`,
+        link: `${clientBaseUrl}/pnrr?view=map`,
+        meta: { linkScope: 'county_map' },
         summary: `PNRR county ${countySiruta}: source-role-qualified facts; source locality labels are count-only and not treated as resolved UATs.`,
       };
     },
@@ -447,7 +478,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         ok: true,
         kind: 'verification',
         item: result.value,
-        link: `${clientBaseUrl}/pnrr/verificare`,
+        link: `${clientBaseUrl}/pnrr?view=anomalies`,
         summary: 'Deterministic PNRR quality signal counts; no review verdict is implied.',
       };
     },
@@ -534,7 +565,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         ok: true,
         kind: 'entity',
         query: { cui },
-        link: entityLink(cui),
+        link: entityLink(entity.cui),
         item: { entity, profile },
         summary,
       };
@@ -575,7 +606,6 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         kind: 'ranking',
         query: { by, filter: filterArg(args) },
         meta: { rankField: 'participantRelationCount' },
-        link: `${clientBaseUrl}/pnrr/organizatii`,
         items: res.value,
         summary:
           `Top ${n(res.value.length)} PNRR organizations by participant-relation count (self-relations excluded; winning-role policy and money unavailable)` +
@@ -613,7 +643,6 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         ok: true,
         kind: 'aggregate',
         query: { groupBy, filter: filterArg(args) },
-        link: `${clientBaseUrl}/pnrr`,
         items: res.value,
         summary:
           `PNRR payments grouped by ${groupBy}: ${n(res.value.length)} group(s)` +

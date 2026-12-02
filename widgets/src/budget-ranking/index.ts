@@ -56,7 +56,7 @@ const render = (output: ToolEnvelope): void => {
   );
   const amounts = values.map(decimalAmount);
   const max = magnitudeScale(amounts);
-  const rankingUrl = httpLink(output.link) ?? `${SITE_BASE}/entity-analytics`;
+  const rankingUrl = httpLink(output.link) ?? `${SITE_BASE}/public-institutions`;
   const site = siteOrigin(rankingUrl);
   const period = [
     query.year,

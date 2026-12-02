@@ -673,7 +673,7 @@ describe('NGO organization GraphQL and MCP', () => {
   it.each([
     ['resolved', null, 'a~-b/122', 'https://transparenta.eu/ngos/registry/a~~~-b-122'],
     ['resolved', CUI, '1/A/2001', `https://transparenta.eu/ngos/${CUI}`],
-    ['ambiguous', null, '1/A/2001', 'https://transparenta.eu/ngos/registry'],
+    ['ambiguous', null, '1/A/2001', 'https://transparenta.eu/ngos/registry/1-A-2001'],
   ] as const)(
     'links registry profiles by current identity',
     async (status, cui, registryNumber, link) => {

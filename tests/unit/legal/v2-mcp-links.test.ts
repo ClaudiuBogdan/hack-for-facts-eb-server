@@ -108,6 +108,7 @@ describe('MCP incoming links on legal_v2', () => {
       v2: true,
     }).find((t) => t.name === 'get_legal_act_links');
     const out = (await tool?.handler({ actId: '7', direction: 'in' })) as unknown as {
+      link?: string;
       items: {
         sourceAct: {
           actId: string;
@@ -118,6 +119,7 @@ describe('MCP incoming links on legal_v2', () => {
         } | null;
       }[];
     };
+    expect(out.link).toBe('https://t/legislation/acts/7#act-references-in-heading');
     expect(
       out.items.map((i) => [
         i.sourceAct?.actId,

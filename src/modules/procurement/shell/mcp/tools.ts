@@ -196,6 +196,35 @@ const invalidOut = (kind: string, message: string, field?: string): McpToolOutpu
   errorOut(kind, invalidInput(message, field));
 const n = (x: number): string => String(x);
 
+// Analytics uses a separate published record population. Link only shared filters; a
+// supplier argument can be withheld, and never belongs in an outgoing address here.
+const recordsBrowseLink = (
+  base: string,
+  kind: 'contracte' | 'directe',
+  args: Record<string, unknown>
+): string | undefined => {
+  if (
+    ['supplierCui', 'uniqueCode', 'valueState', 'minValueRon'].some(
+      (key) => optStr(args, key) !== undefined
+    )
+  )
+    return undefined;
+  const query = new URLSearchParams({ tip: kind, dupa: 'inregistrari' });
+  if (typeof args['year'] === 'number') query.set('perioada', String(args['year']));
+  const buyer = optStr(args, 'authorityCui');
+  if (buyer !== undefined) {
+    const code = normalizeCui(buyer);
+    if (code === null || !/^[1-9][0-9]{0,9}$/u.test(code)) return undefined;
+    query.set('cumparator', code);
+  }
+  const division = optStr(args, 'cpvDivision');
+  if (division !== undefined) {
+    if (!/^[0-9]{2}$/u.test(division)) return undefined;
+    query.set('cpv', division);
+  }
+  return `${base}/procurement/analytics?${query.toString()}`;
+};
+
 /** The party-code argument holding a person's code (never a lookup key, never echoed), if any. */
 const personCodeField = (args: Record<string, unknown>): string | undefined =>
   ['authorityCui', 'supplierCui'].find((field) => {
@@ -315,11 +344,12 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
       const filter = buildContractFilter(args);
       const res = await searchContracts(repo, filter, { first: intArg(args, 'first', 20) });
       if (res.isErr()) return errorFrom('contract_list', res.error);
+      const link = recordsBrowseLink(clientBaseUrl, 'contracte', args);
       return {
         ok: true,
         kind: 'contract_list',
         query: filter,
-        link: `${clientBaseUrl}/procurement/analytics?tip=contracte&dupa=inregistrari`,
+        ...(link !== undefined && { link, meta: { linkScope: 'related_published_records' } }),
         items: res.value.items.map(withServedParties),
         summary: `${n(res.value.items.length)} contract(s)${res.value.next !== null ? ' (more available)' : ''}.`,
       };
@@ -350,6 +380,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
         first: intArg(args, 'first', 20),
       });
       if (res.isErr()) return errorFrom('da_list', res.error);
+      const link = recordsBrowseLink(clientBaseUrl, 'directe', args);
       return {
         ok: true,
         kind: 'da_list',
@@ -358,10 +389,11 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
           disclosure?.enforced === true
             ? Object.fromEntries(Object.entries(filter).filter(([key]) => key !== 'supplierCui'))
             : filter,
-        link: `${clientBaseUrl}/procurement/analytics?tip=directe&dupa=inregistrari`,
+        ...(link !== undefined && { link }),
         items: res.value.items.map(withServedParties),
         // D6: the key the page was served under (docs 10, monotonic keys).
         meta: {
+          ...(link !== undefined && { linkScope: 'related_published_records' }),
           disclosureKey:
             res.value.disclosureKey ?? (disclosure?.enforced === true ? 'unavailable' : 'off'),
         },

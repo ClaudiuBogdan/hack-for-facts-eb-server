@@ -5,7 +5,11 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { hitHref, ngoStatusChip } from '../../../widgets/src/entity-search/hit-link.js';
+import {
+  hitHref,
+  ngoStatusChip,
+  widgetSearch,
+} from '../../../widgets/src/entity-search/hit-link.js';
 import { renderRow } from '../../../widgets/src/entity-search/row.js';
 
 describe('entity-search widget — row link', () => {
@@ -28,6 +32,38 @@ describe('entity-search widget — row link', () => {
     expect(hitHref({ url: '/\\untrusted.example' })).toBeUndefined();
     expect(hitHref({ url: 'https://user:pass@host.example' })).toBeUndefined();
     expect(hitHref({})).toBeUndefined();
+  });
+});
+
+describe('entity-search widget — landing search', () => {
+  const site = 'https://client.example';
+  const retired = '/experimental/search?q=Ion+Roat%C4%83&redirectUrl=h&other=old#fragment';
+
+  it('restores just q on the saved deployment, using the actual query when present', () => {
+    expect(widgetSearch(undefined, site + retired)).toEqual({
+      query: 'Ion Roată',
+      url: site + '/?q=Ion%20Roat%C4%83',
+    });
+    expect(widgetSearch('C++ & 50%', site + retired)).toEqual({
+      query: 'C++ & 50%',
+      url: site + '/?q=C%2B%2B%20%26%2050%25',
+    });
+    expect(widgetSearch(2816464, undefined).url).toBe('https://transparenta.eu/?q=2816464');
+    expect(widgetSearch('002816464', site + '/?q=old&redirectUrl=h').url).toBe(
+      site + '/?q=002816464'
+    );
+  });
+
+  it('repairs site search hits and preserves public record and external source URLs', () => {
+    expect(hitHref({ url: retired }, site)).toBe(site + '/?q=Ion%20Roat%C4%83');
+    expect(hitHref({ link: 'https://transparenta.eu' + retired }, site)).toBe(
+      site + '/?q=Ion%20Roat%C4%83'
+    );
+    expect(hitHref({ url: '/?q=C%2B%2B&unused=1' }, site)).toBe(site + '/?q=C%2B%2B');
+    expect(hitHref({ url: '/entities/42?year=2023' }, site)).toBe(site + '/entities/42?year=2023');
+    expect(hitHref({ url: 'https://source.example' + retired }, site)).toBe(
+      'https://source.example' + retired
+    );
   });
 });
 

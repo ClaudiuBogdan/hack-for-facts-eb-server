@@ -74,6 +74,7 @@ describe('NGO public registry contract', () => {
       filter: { name: { contains: 'Asociația Exemplu' } },
       first: 10,
     });
+    expect(new URL(mcp!.link!).searchParams.get('q')).toBe('Asociația Exemplu');
     expect(requests).toHaveLength(2);
     expect(requests[0]).toEqual(requests[1]);
     expect(requests[0]?.filter['name']).toEqual({ contains: 'asociatia_exemplu' });
@@ -109,7 +110,7 @@ describe('NGO public registry contract', () => {
         organizationCui: '30339344',
         snapshot: { ...record.snapshot, isCurrent: false },
       },
-      'https://transparenta.eu/ngos/registry/1-A-2001',
+      'https://transparenta.eu/ngos/registry?registryNumber=1%2FA%2F2001',
     ],
     [null, 'https://transparenta.eu/ngos/registry'],
   ])('links observations to current profiles without export row IDs', async (item, link) => {

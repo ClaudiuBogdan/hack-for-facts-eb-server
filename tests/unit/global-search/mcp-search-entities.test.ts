@@ -68,7 +68,8 @@ const buildTools = (
       }
     | 'err',
   companies: Parameters<typeof recordingCompanies>[0] = {},
-  naturalPersonForms: GlobalSearchDeps['naturalPersonForms'] = noNaturalPersonForms
+  naturalPersonForms: GlobalSearchDeps['naturalPersonForms'] = noNaturalPersonForms,
+  clientBaseUrl = 'https://transparenta.eu'
 ): readonly KernelMcpTool[] => {
   const searchEntities = vi.fn(async () =>
     meiliResult === 'err'
@@ -92,7 +93,7 @@ const buildTools = (
     identityRepo: { searchByName } as never,
     entity360Deps: {} as never,
     globalSearchDeps,
-    clientBaseUrl: 'https://transparenta.eu',
+    clientBaseUrl,
   };
   return makeKernelMcpTools(deps);
 };
@@ -189,6 +190,21 @@ describe('search_entities — structured envelope', () => {
       continuation: { candidatesReturned: 1, nextOffset: null },
     });
     expect(res.summary).toContain('acme');
+  });
+
+  it.each([
+    ['Ion Roată', 'Ion%20Roat%C4%83'],
+    ['C++ & 50% #1', 'C%2B%2B%20%26%2050%25%20%231'],
+    ['002816464', '002816464'],
+  ])('builds the landing URL for %s on the configured client origin', async (query, encoded) => {
+    const base = 'https://dev-chronos.transparenta.eu/path?redirectUrl=h';
+    const old = '/experimental/search?q=Ion+Roat%C4%83&redirectUrl=h&filter=old#fragment';
+    const tools = buildTools({ hits: [makeHit({ url: old })] }, {}, noNaturalPersonForms, base);
+    const answer = await getSearchTool(tools).handler({ query });
+    expect(answer.link).toBe(`https://dev-chronos.transparenta.eu/?q=${encoded}`);
+    expect(answer.items?.[0]).toMatchObject({
+      url: 'https://dev-chronos.transparenta.eu/?q=Ion%20Roat%C4%83',
+    });
   });
 
   it('serves a hit of a natural-person form with its masked name and none of its index attributes', async () => {

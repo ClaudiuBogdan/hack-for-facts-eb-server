@@ -60,8 +60,13 @@ describe('budget MCP financial results', () => {
       value: expected,
       coverage: { buckets: amounts.length, valueScope: 'returned_buckets', limit: 2 },
       query: { minAmount: '0', limit: 2 },
-      link: 'https://transparenta.eu/budget-explorer?view=treemap',
     });
+    const url = new URL(result.link!);
+    expect(url.pathname).toBe('/budget-explorer');
+    const filter = url.searchParams.get('filter')!;
+    expect(filter).toContain('"dates":["2025"]');
+    expect(filter).toContain('"account_category":"ch"');
+    expect(filter).toContain('"aggregate_min_amount":"0"');
   });
 
   it.each([
@@ -81,8 +86,14 @@ describe('budget MCP financial results', () => {
     expect(result.summary).toContain('smallest first, 2025 Q2');
     expect(result).toMatchObject({
       meta: { rankField, unit },
-      link: 'https://transparenta.eu/entity-analytics',
     });
+    const url = new URL(result.link!);
+    expect(url.pathname).toBe('/public-institutions');
+    expect(url.searchParams.get('sortOrder')).toBe('asc');
+    expect(url.searchParams.get('filter')).toContain('"dates":["2025-Q2"]');
+    expect(url.searchParams.get('sortBy')).toBe(
+      rankField === 'perCapita' ? 'per_capita_amount' : 'total_amount'
+    );
     expect(result.summary).toContain(`Example = ${amount} ${unit}.`);
   });
 
@@ -110,6 +121,43 @@ describe('budget MCP financial results', () => {
     }
   );
 
+  it('keeps balance rankings out of the income and expense page', async () => {
+    const result = await call({ rankEntities: async () => ok([entity]) }, 'rank_budget_entities', {
+      year: 2025,
+      metric: 'BALANCE',
+    });
+    expect(result.items).toEqual([entity]);
+    expect(result.link).toBeUndefined();
+  });
+  it('opens the latest timeseries period with the report, creditor, currency and denominator', async () => {
+    const repo: Partial<BudgetRepo> = {
+      executionTimeseries: async () =>
+        ok([
+          { period: { year: 2024, quarter: null, month: 7 }, periodLabel: '2024-07', amount: '10' },
+        ]),
+    };
+    const args = {
+      cui: 'RO01234',
+      mainCreditorCui: 'RO4321',
+      frequency: 'MONTH',
+      normalization: 'PER_CAPITA_EURO',
+    };
+    const out = await call(repo, 'get_budget_timeseries', args);
+    const url = new URL(out.link!);
+    expect(url.pathname).toBe('/entities/1234');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      report_type: 'DETAILED',
+      period: 'MONTH',
+      year: '2024',
+      month: '07',
+      main_creditor_cui: '4321',
+      currency: 'EUR',
+      normalization: 'per_capita',
+    });
+    expect(
+      (await call(repo, 'get_budget_timeseries', { ...args, normalization: 'PERCENT_GDP' })).link
+    ).toBeUndefined();
+  });
   it('keeps a missing annual snapshot scoped to the request', async () => {
     const result = await call(
       { getEntitySummary: async () => ok([]), getCommitmentSummary: async () => ok([]) },

@@ -39,7 +39,10 @@ export const makeKernelMcpResources = (
   {
     name: 'entity-search-widget',
     uri: ENTITY_SEARCH_WIDGET_URI,
-    previousUris: ['ui://transparenta/entity-search.53815a23bf40.html'],
+    previousUris: [
+      'ui://transparenta/entity-search.53815a23bf40.html',
+      'ui://transparenta/entity-search.115e086e845f.html',
+    ],
     title: 'Căutare entități — Transparenta.eu',
     description: 'Interactive result list for the search_entities tool.',
     meta: widgetMetadata(

@@ -33,8 +33,7 @@ const listFilterSchema = toTypeBox(publicEnterpriseListFilterSpec);
 const indicatorFilterSchema = toTypeBox(publicEnterpriseIndicatorFilterSpec);
 
 /**
- * No `link` yet: the client has no public-enterprise route. Source names and
- * statuses are as reported; organization is null when the identity is withheld.
+ * Source names and statuses are as reported; organization is null when the identity is withheld.
  */
 export const makePublicEnterpriseMcpTools = (
   deps: PublicEnterpriseDeps

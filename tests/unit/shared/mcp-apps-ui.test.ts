@@ -124,16 +124,18 @@ describe('kernel MCP Apps surface', () => {
   });
 
   it('reads the exact widget addresses retained in earlier tool descriptors', async () => {
-    const previous = {
-      'entity-search-widget': 'ui://transparenta/entity-search.53815a23bf40.html',
-      'entity-snapshot-widget': 'ui://transparenta/entity-snapshot.5fbd08633c62.html',
-      'budget-ranking-widget': 'ui://transparenta/budget-ranking.2f622c695905.html',
-      'budget-timeseries-widget': 'ui://transparenta/budget-timeseries.47d0f23a85bb.html',
-      'budget-breakdown-widget': 'ui://transparenta/budget-breakdown.3ec08503ed43.html',
-    };
+    const previous = [
+      ['entity-search-widget', 'ui://transparenta/entity-search.53815a23bf40.html'],
+      ['entity-search-widget', 'ui://transparenta/entity-search.115e086e845f.html'],
+      ['entity-snapshot-widget', 'ui://transparenta/entity-snapshot.5fbd08633c62.html'],
+      ['budget-ranking-widget', 'ui://transparenta/budget-ranking.2f622c695905.html'],
+      ['budget-ranking-widget', 'ui://transparenta/budget-ranking.36223f112e30.html'],
+      ['budget-timeseries-widget', 'ui://transparenta/budget-timeseries.47d0f23a85bb.html'],
+      ['budget-breakdown-widget', 'ui://transparenta/budget-breakdown.3ec08503ed43.html'],
+    ] as const;
     const resources = [...makeKernelMcpResources(), ...makeBudgetMcpResources()];
     const dispatcher = makeDispatcher(resources);
-    for (const [name, oldUri] of Object.entries(previous)) {
+    for (const [name, oldUri] of previous) {
       const current = resources.find((resource) => resource.name === name);
       expect(current?.uri).not.toBe(oldUri);
       const result = await rpc(dispatcher, 'resources/read', { uri: oldUri });

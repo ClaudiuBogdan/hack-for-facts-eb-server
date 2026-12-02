@@ -13,6 +13,7 @@ import { z } from 'zod';
 
 import {
   normalizeOffset,
+  normalizeCui,
   invalidInput,
   mcpToolError,
   type FilterInput,
@@ -143,7 +144,7 @@ const registrySentence = (r: CompanyRegistryEnvelope): string =>
 export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMcpTool[] => {
   const { clientBaseUrl } = deps;
   const companyLink = (cui: string): string =>
-    `${clientBaseUrl}/companies/${encodeURIComponent(cui)}`;
+    `${clientBaseUrl}/companies/${encodeURIComponent((normalizeCui(cui) ?? cui).replace(/^0+(?=\d)/u, ''))}`;
 
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_company_filter',
@@ -316,7 +317,10 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
         ok: true,
         kind: 'financials',
         query: { cui },
-        link: companyLink(cui),
+        ...(f.latest?.source.url != null && {
+          link: f.latest.source.url,
+          meta: { linkScope: 'latest_statement_publisher' },
+        }),
         item: { ...f, qualityAssessment: res.value.qualityAssessment },
         summary:
           `${n(f.years.length)} financial year(s) for CUI ${cui}` +
@@ -406,6 +410,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
         // Structured totals so an agent can tell a capped estimate (≥10,000) from an
         // exact count without parsing the summary text (audit H6).
         meta: {
+          linkScope: 'company_hub',
           totalCount: total,
           totalEstimated,
           pageCount: rows.length,
@@ -451,6 +456,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
         items: res.value.groups,
         // Structured denominator + territory coverage (audit H6 — were summary-only).
         meta: {
+          linkScope: 'company_hub',
           denominator: res.value.denominator,
           groupCount: res.value.groups.length,
           coverage: res.value.coverage,

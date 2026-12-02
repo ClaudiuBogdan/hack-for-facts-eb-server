@@ -205,9 +205,13 @@ export const makeCompanyAnalysisMcpTools = (
       ok: true,
       kind,
       query,
-      link,
+      link: `${link}?editie=${encodeURIComponent(result.value.release.releaseId)}`,
       item: result.value,
-      meta: { releaseId: result.value.release.releaseId, ...meta(result.value) },
+      meta: {
+        linkScope: 'analysis_release',
+        releaseId: result.value.release.releaseId,
+        ...meta(result.value),
+      },
       summary: summary(result.value),
     };
   };

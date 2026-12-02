@@ -341,7 +341,7 @@ describe('companies analytics GraphQL and MCP surfaces', () => {
     expect(mcp).toMatchObject({
       ok: true,
       meta: { releaseId: '7' },
-      link: 'https://transparenta.eu/companies/analytics',
+      link: 'https://transparenta.eu/companies/analytics?editie=7',
     });
   });
 

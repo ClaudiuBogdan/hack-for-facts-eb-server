@@ -12,6 +12,8 @@
 
 import { z } from 'zod';
 
+import { currentSearchHitUrl, landingSearchUrl } from '@/common/utils/landing-search-url.js';
+
 import { mcpToolError } from './tool-error.js';
 import { ENTITY_SEARCH_WIDGET_URI, ENTITY_SNAPSHOT_WIDGET_URI } from './widgets/resources.js';
 import {
@@ -365,7 +367,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
           title: h.title,
           ...(h.subtitle !== undefined && { subtitle: h.subtitle }),
           ...(h.countyName !== undefined && { countyName: h.countyName }),
-          ...(h.url !== undefined && { url: h.url }),
+          ...(h.url !== undefined && { url: currentSearchHitUrl(h.url, deps.clientBaseUrl) }),
           ...(link !== undefined && { link }),
           ...(h.cuis !== undefined && { cuis: h.cuis }),
           ...(h.ngoRegistryNumber !== undefined && { ngoRegistryNumber: h.ngoRegistryNumber }),
@@ -404,7 +406,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
         ok: true,
         kind: 'entity_search',
         query,
-        link: `${deps.clientBaseUrl}/experimental/search?q=${encodeURIComponent(query)}`,
+        link: landingSearchUrl(deps.clientBaseUrl, query),
         items,
         meta: {
           engine,
