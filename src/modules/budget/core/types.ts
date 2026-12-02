@@ -424,6 +424,8 @@ export interface CommitmentTimeseriesQuery {
   readonly frequency: BudgetFrequency;
   readonly yearFrom?: number;
   readonly yearTo?: number;
+  /** Opt-in: read the facts without transfer lines (the summaries include them, BUD-1WE7). */
+  readonly excludeTransfers?: boolean;
 }
 
 /** Bounded top-N ranking (MV path). NO cursor — rankings are top-N by definition. */

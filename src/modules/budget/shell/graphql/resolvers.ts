@@ -315,10 +315,12 @@ export const makeBudgetResolvers = (deps: BudgetResolverDeps): Record<string, un
           frequency: BudgetFrequency;
           yearFrom?: number;
           yearTo?: number;
+          excludeTransfers?: boolean | null;
         }
       ) =>
         unwrap(
           await commitmentTimeseries(repo, {
+            ...(args.excludeTransfers === true && { excludeTransfers: true }),
             entityCui: args.cui,
             reportType: args.reportType,
             metric: args.metric,
