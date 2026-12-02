@@ -372,44 +372,78 @@ const shapeWhere = (query: CaMoneyQuery): string =>
         .map((s) => `(contract_kind = ${lit(s.contractKind)} AND value_kind = ${lit(s.valueKind)})`)
         .join(' OR ')})`;
 
-const BuyerCodeRowSchema = Type.Object({ key: Type.String() }, { additionalProperties: false });
+const BuyerCodeRowSchema = Type.Object(
+  { key: Type.String(), counted: Flag01 },
+  { additionalProperties: false }
+);
 
 /** The first year of direct purchases the buyer page reads (the comparable years since 2019). */
 const PAGE_DIRECT_FROM = '2019-01-01';
+const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u;
+
+/** The buyers the page counts, and those whose every record falls after the month it counts. */
+export interface PresentBuyers {
+  readonly keys: readonly string[];
+  readonly afterCutoff: number;
+}
 
 /**
  * The buyers whose page counts at least one record (the procurement buyer pages that are listed,
- * owner decision of 1 Dec 2026), read from one money build only, as that page counts them:
+ * owner decisions of 1 and 2 Dec 2026), read from one money build only, as that page counts them:
  *  - a direct purchase: an additive direct-acquisition fact dated from 2019, the years the page's
  *    direct-purchase series reads;
  *  - a contract award: a record of the analysis's own contract-award scope (`compileCaMoneyScope`,
  *    the WHERE and record shapes `contractRows` reads, under the build's floor) with an award
- *    day, since the page counts them by year and an undated record falls in no year.
- * A framework agreement alone is not counted: the page counts those only in its current period.
- * Codes only.
+ *    day, since the page counts them by year and an undated record falls in no year;
+ *  - in both, dated before `countedBefore`: the page counts the year in progress only through its
+ *    cutoff (`core/page-cutoff`); null, when that cutoff cannot be read, counts with no bound.
+ * A framework agreement alone is not counted. The buyers with records, all of them on or after
+ * `countedBefore`, are counted, not listed. Codes only.
  */
 export const readPresentBuyerCodes = async (
   reader: ClickhouseReader,
   build: string,
-  caFloor: string
-): Promise<Result<readonly string[], ApiError>> => {
+  caFloor: string,
+  countedBefore: string | null
+): Promise<Result<PresentBuyers, ApiError>> => {
   if (!BUILD_ID.test(build)) return err(databaseError('the active money build id is malformed'));
+  if (countedBefore !== null && !DAY.test(countedBefore)) {
+    return err(databaseError('the counted bound is malformed'));
+  }
   const awards = compileCaMoneyScope({ grain: 'contract', recordKind: 'contract_award' });
   if (awards.isErr()) return err(awards.error);
   const awardRecord = `${contractWhere(awards.value, null, caFloor)} AND ${shapeWhere(awards.value)} AND award_day IS NOT NULL`;
+  const directPurchase = `procurement_kind = 'direct_acquisition' AND additive
+                      AND award_day >= toDate(${lit(PAGE_DIRECT_FROM)})`;
+  const counted = countedBefore === null ? '1' : `award_day < toDate(${lit(countedBefore)})`;
   const rows = notServed(
     await reader.query(
-      `SELECT buyer_code AS key
+      `SELECT buyer_code AS key,
+              toString(toUInt8(countIf(${directPurchase} AND ${counted}) > 0
+                               OR countIf(${awardRecord} AND ${counted}) > 0)) AS counted
          FROM ${tableOf('money_facts', build)}
         WHERE buyer_code IS NOT NULL
         GROUP BY buyer_code
-       HAVING countIf(procurement_kind = 'direct_acquisition' AND additive
-                      AND award_day >= toDate(${lit(PAGE_DIRECT_FROM)})) > 0
+       HAVING countIf(${directPurchase}) > 0
            OR countIf(${awardRecord}) > 0`,
       BuyerCodeRowSchema
     )
   );
-  return rows.map((found) => found.map((row) => row.key));
+  if (rows.isErr()) return err(rows.error);
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  let afterCutoff = 0;
+  for (const row of rows.value) {
+    // One row per buyer (grouped): a second is a malformed answer, never a second verdict.
+    if (seen.has(row.key)) return err(databaseError('a buyer row is repeated'));
+    seen.add(row.key);
+    // Checked again here, not only by the schema: a buyer with no counted flag is never listed.
+    const flag: string = row.counted;
+    if (flag === '1') keys.push(row.key);
+    else if (flag === '0') afterCutoff += 1;
+    else return err(databaseError('a buyer row is malformed'));
+  }
+  return ok({ keys, afterCutoff });
 };
 
 /** A canonical 8-digit CPV level key from the code's first `digits` digits; null when coarser. */

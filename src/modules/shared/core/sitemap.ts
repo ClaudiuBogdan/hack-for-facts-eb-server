@@ -268,14 +268,83 @@ const BY_NAME = new Map(SITEMAP_TYPES.map((spec) => [spec.type, spec]));
 export const sitemapType = (type: string): SitemapTypeSpec | null => BY_NAME.get(type) ?? null;
 
 /**
- * A source module's candidates for one type: the keys whose detail page its own read answers.
- * Read-only; the kernel screens and guards whatever it returns. `signal` aborts when the build is
- * abandoned (its deadline, or the store closing): a source of several reads starts no further one.
+ * A source's candidates with the facts of its read, for the build's log line: only the names of
+ * `SITEMAP_SOURCE_FACTS`, each a count (whole, not negative), a month (`YYYY-MM`, `none` or
+ * null) or one of `SITEMAP_FACT_REASONS`; never a key or a name.
+ */
+export interface SitemapCandidates {
+  readonly keys: readonly unknown[];
+  readonly facts?: Readonly<Record<string, number | string | null>>;
+}
+
+/**
+ * A source module's candidates for one type: the keys whose detail page its own read answers,
+ * alone or with the facts of the read. Read-only; the kernel screens and guards whatever it
+ * returns. `signal` aborts when the build is abandoned (its deadline, or the store closing): a
+ * source of several reads starts no further one.
  */
 export interface SitemapListSource {
   readonly type: SitemapTypeName;
-  listKeys(signal: AbortSignal): Promise<Result<readonly unknown[], ApiError>>;
+  listKeys(signal: AbortSignal): Promise<Result<readonly unknown[] | SitemapCandidates, ApiError>>;
 }
+
+/**
+ * The facts a source may give, each of its kind: a count, a month (or null for none), or one of
+ * the known reasons. No other name or value reaches the log.
+ */
+export const SITEMAP_SOURCE_FACTS: Readonly<Record<string, 'count' | 'month' | 'reason'>> = {
+  pageCutoff: 'month',
+  countedThrough: 'month',
+  droppedAfterCutoff: 'count',
+  cutoffUnavailable: 'reason',
+};
+/** The reasons a fact may give (why the buyers' cutoff could not be read). */
+export const SITEMAP_FACT_REASONS: ReadonlySet<string> = new Set([
+  'series-failed',
+  'series-abstained',
+  'series-unanswered',
+  'series-malformed',
+]);
+const FACT_MONTH = /^([0-9]{4}-(0[1-9]|1[0-2])|none)$/u;
+const MALFORMED_ANSWER = 'the source answer is malformed';
+
+/**
+ * A source's answer as keys and facts. The kernel trusts no source: an answer that is neither a
+ * key list nor `{ keys, facts? }`, or a fact that is not one of `SITEMAP_SOURCE_FACTS` of its
+ * kind, is refused whole (the build fails; nothing of it is logged).
+ */
+export const candidatesOf = (
+  answer: unknown
+): Result<
+  { keys: readonly unknown[]; facts: Readonly<Record<string, number | string | null>> | null },
+  string
+> => {
+  if (Array.isArray(answer)) return ok({ keys: answer, facts: null });
+  if (typeof answer !== 'object' || answer === null) return err(MALFORMED_ANSWER);
+  const { keys, facts } = answer as { keys?: unknown; facts?: unknown };
+  if (!Array.isArray(keys)) return err(MALFORMED_ANSWER);
+  if (facts === undefined) return ok({ keys, facts: null });
+  if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) {
+    return err(MALFORMED_ANSWER);
+  }
+  const out: Record<string, number | string | null> = {};
+  for (const [name, value] of Object.entries(facts)) {
+    const fact: unknown = value;
+    const kind = Object.hasOwn(SITEMAP_SOURCE_FACTS, name) ? SITEMAP_SOURCE_FACTS[name] : undefined;
+    if (kind === 'count' && typeof fact === 'number' && Number.isSafeInteger(fact) && fact >= 0) {
+      out[name] = fact;
+    } else if (kind === 'month' && typeof fact === 'string' && FACT_MONTH.test(fact)) {
+      out[name] = fact;
+    } else if (kind === 'month' && fact === null) {
+      out[name] = null;
+    } else if (kind === 'reason' && typeof fact === 'string' && SITEMAP_FACT_REASONS.has(fact)) {
+      out[name] = fact;
+    } else {
+      return err(MALFORMED_ANSWER);
+    }
+  }
+  return ok({ keys, facts: out });
+};
 
 export interface SitemapScreenCounts {
   readonly candidates: number;

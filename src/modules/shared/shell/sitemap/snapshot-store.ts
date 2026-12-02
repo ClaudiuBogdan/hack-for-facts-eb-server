@@ -37,6 +37,7 @@ import {
   ELEVEN_DIGIT_RUN,
   SITEMAP_MAX_AGE_MS,
   SITEMAP_TYPES,
+  candidatesOf,
   checkFinalList,
   orderKeys,
   partsFor,
@@ -301,9 +302,14 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
       if (!live()) throw new BuildFailure('deadline');
       return result.value;
     };
+    let sourceFacts: Readonly<Record<string, number | string | null>> | null = null;
     try {
-      const candidates = step(await within(state.source.listKeys(abort.signal)), 'source');
-      const screened = screenKeys(spec, candidates);
+      const answer = candidatesOf(
+        step(await within(state.source.listKeys(abort.signal)), 'source')
+      );
+      if (answer.isErr()) throw new BuildFailure(answer.error);
+      sourceFacts = answer.value.facts;
+      const screened = screenKeys(spec, answer.value.keys);
       Object.assign(counts, screened.counts);
       let keys = screened.kept;
       if (spec.organizationCodes) {
@@ -392,6 +398,7 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
           replacedAgeMs: replacedAge,
           unavailableAnswers: state.unavailableAnswers,
           ...counts,
+          ...(sourceFacts !== null && { sourceFacts }),
         },
         'sitemap list published'
       );
@@ -410,6 +417,7 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
           replacedAgeMs: replacedAge,
           unavailableAnswers: state.unavailableAnswers,
           ...counts,
+          ...(sourceFacts !== null && { sourceFacts }),
         },
         'sitemap list build failed'
       );

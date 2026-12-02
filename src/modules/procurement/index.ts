@@ -8,7 +8,7 @@
 
 import './shell/db/schema.js';
 
-import { analysisBreakdown, analysisStats } from './core/analysis-usecases.js';
+import { analysisBreakdown, analysisSeries, analysisStats } from './core/analysis-usecases.js';
 import { caMoneyRecordDetails } from './core/ca-records-usecases.js';
 import { DA_LIST_MAX_WINDOW_DAYS_DEFAULT } from './core/constants.js';
 import { makeDaTotalsCache, type DaReleaseDeps } from './core/da-release-usecases.js';
@@ -51,7 +51,7 @@ import {
 } from './shell/repo/opensearch-list-repo.js';
 import { makeProcurementPresenceRepo } from './shell/repo/presence-repo.js';
 import { makeProcurementRepo } from './shell/repo/procurement-repo.js';
-import { makeProcurementSitemapSources } from './shell/repo/sitemap-keys.js';
+import { makeProcurementSitemapSources, type NationalMonths } from './shell/repo/sitemap-keys.js';
 import { makeSupplierGeographyPolicy } from './shell/repo/supplier-geography-policy.js';
 import { makeCaRecordsRestPlugin } from './shell/rest/ca-records-routes.js';
 import { makeDaReleaseRestPlugin } from './shell/rest/da-release-routes.js';
@@ -305,6 +305,21 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
   });
   const daResolvers = makeDaReleaseResolvers(daRelease);
   const caResolvers = makeCaRecordsResolvers(caRecords);
+  // The buyer page's cutoff read (national monthly record counts), answered by the same series
+  // use case and analysis deps the GraphQL resolvers answer it with (owner, 2 Dec: the sitemap's
+  // buyer list counts records through the month the page counts).
+  const nationalMonths: NationalMonths = (input) =>
+    analysisSeries(
+      {
+        analysisRepo: analysis,
+        supplierClearance,
+        ...(daSupplierNames !== undefined && { daSupplierNames }),
+        ...(deps.supplierDisclosure !== undefined && {
+          supplierDisclosure: deps.supplierDisclosure,
+        }),
+      },
+      input
+    );
   const moneyPort =
     deps.totalsV2Enabled === true && clickhouseReader !== undefined
       ? makeClickhouseMoneyRepo({ db: deps.db, reader: clickhouseReader })
@@ -374,7 +389,7 @@ export const makeProcurementModule = (deps: ProcurementModuleDeps): ProcurementM
     caRestPlugin: makeCaRecordsRestPlugin(caRecords),
     sitemapSources:
       moneyPort !== undefined && clickhouseReader !== undefined
-        ? makeProcurementSitemapSources(moneyPort, clickhouseReader)
+        ? makeProcurementSitemapSources(moneyPort, clickhouseReader, nationalMonths)
         : [],
   };
 };

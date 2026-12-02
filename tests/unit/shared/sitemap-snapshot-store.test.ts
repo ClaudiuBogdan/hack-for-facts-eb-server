@@ -452,6 +452,77 @@ describe('sitemap snapshot: the page names of the buyers', () => {
   });
 });
 
+describe('sitemap snapshot: the facts of a source read', () => {
+  const answering = (answer: unknown): SitemapListSource => ({
+    type: 'procurement-institutions',
+    listKeys: async () => ok(answer as readonly unknown[]),
+  });
+
+  it('logs a cutoff that could not be read, with its reason and no month', async () => {
+    const t = manualTime();
+    const facts = {
+      pageCutoff: 'none',
+      countedThrough: null,
+      droppedAfterCutoff: 0,
+      cutoffUnavailable: 'series-abstained',
+    };
+    const { store, lines } = storeWith([answering({ keys: ['9921004'], facts })], guards(), t);
+    store.start();
+    await t.advance(0);
+    expect(store.read('procurement-institutions')?.kind).toBe('ready');
+    expect(lines).toContainEqual(
+      expect.objectContaining({ outcome: 'published', sourceFacts: facts })
+    );
+  });
+
+  it('logs the counts and months a source gives on the build line, and lists its keys', async () => {
+    const t = manualTime();
+    const facts = { pageCutoff: '2026-10', countedThrough: '2026-10', droppedAfterCutoff: 3 };
+    const { store, lines } = storeWith(
+      [answering({ keys: ['9921012', '9921004'], facts })],
+      guards(),
+      t
+    );
+    store.start();
+    await t.advance(0);
+    const read = store.read('procurement-institutions');
+    expect(read?.kind === 'ready' ? read.snapshot.keys : null).toEqual(['9921004', '9921012']);
+    expect(lines).toContainEqual(
+      expect.objectContaining({ outcome: 'published', candidates: 2, sourceFacts: facts })
+    );
+  });
+
+  it('fails the build on facts that are not counts or months, and on an answer with no key list', async () => {
+    for (const answer of [
+      { keys: ['9921004'], facts: { pageCutoff: '9921004 TESTARE' } },
+      { keys: ['9921004'], facts: { TESTARE: 1 } },
+      { keys: ['9921004'], facts: { pageCutoff: 7 } },
+      { keys: ['9921004'], facts: { droppedAfterCutoff: '2026-10' } },
+      { keys: ['9921004'], facts: { droppedAfterCutoff: null } },
+      { keys: ['9921004'], facts: { cutoffUnavailable: 'TESTARE' } },
+      { keys: ['9921004'], facts: { cutoffUnavailable: null } },
+      { keys: ['9921004'], facts: { droppedAfterCutoff: -1 } },
+      { keys: ['9921004'], facts: { droppedAfterCutoff: 1.5 } },
+      { keys: ['9921004'], facts: { nested: { droppedAfterCutoff: 1 } } },
+      { keys: ['9921004'], facts: [1] },
+      { keys: '9921004' },
+      { facts: {} },
+      null,
+    ]) {
+      const t = manualTime();
+      const { store, lines } = storeWith([answering(answer)], guards(), t);
+      store.start();
+      await t.advance(0);
+      expect(store.read('procurement-institutions')?.kind, JSON.stringify(answer)).toBe(
+        'unavailable'
+      );
+      expect(JSON.stringify(lines)).toContain('the source answer is malformed');
+      // A malformed fact is never logged.
+      expect(JSON.stringify(lines)).not.toContain('TESTARE');
+    }
+  });
+});
+
 describe('sitemap snapshot: what can change during a build', () => {
   it('reads the directory rule again over the final list, and fails if it now refuses a code', async () => {
     const t = manualTime();

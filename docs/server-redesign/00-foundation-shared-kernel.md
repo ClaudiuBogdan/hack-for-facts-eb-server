@@ -986,10 +986,18 @@ sitemap files.
   (owner, 1 Dec 2026), read from that build only: an additive direct acquisition dated from 2019,
   or a dated record of the analysis's own contract-award scope (`compileCaMoneyScope`, the rows
   `contractRows` reads, under the build's floor); a framework agreement alone does not list a
-  buyer. The type is on while ClickHouse and totals v2 are. Election contests are on hold. Awards and companies come later,
+  buyer. Both count records only through the month the buyer page counts (owner, 2 Dec): the
+  page's cutoff, derived as the page derives it (`procurement/core/page-cutoff`, the client's
+  rule, pinned by its own cases) from the same national monthly series, read through the
+  analysis's series use case; the year in progress counts through it when it falls in that year,
+  otherwise not at all. The cutoff is a quality rule, not a guard: when it cannot be read (a
+  series that fails, abstains, answers no block or a malformed point), the list is counted without
+  it, as before, and the build line says why (`cutoffUnavailable`). The type is on while
+  ClickHouse and totals v2 are. Election contests are on hold. Awards and companies come later,
   with a shared publisher decided then.
 - **Sources:** each module supplies its candidates (`SitemapListSource`, one read-only query over
-  what its detail page reads). The kernel never trusts them:
+  what its detail page reads), alone or with the facts of its read (counts and months only). The
+  kernel never trusts them:
   - a key is never rewritten: off its type's pattern, or holding a run of 11 or more digits, it
     is dropped and counted;
   - organization codes pass the directory rule: when a code has any `core.organizations` row,
@@ -1028,4 +1036,7 @@ sitemap files.
   candidates, the drops by cause (`droppedNameMarker` for the name markers, `droppedNameless` for
   the page names), rows, and the after-check counts (keys with an 11-digit run, codes the directory
   rule refuses, codes the function gives, codes the name markers give, codes the label does not
-  name; all must be 0). No key or name is ever logged.
+  name; all must be 0), and the source's facts (`sourceFacts`; for the buyers `pageCutoff`,
+  `countedThrough`, `droppedAfterCutoff`, and `cutoffUnavailable` when the cutoff could not be
+  read), refused whole unless each is one of the kernel's known facts (`SITEMAP_SOURCE_FACTS`) of
+  its kind: a count, a month (or null), or a known reason. No key or name is ever logged.
