@@ -78,6 +78,10 @@ spec:
                   fieldPath: metadata.labels['app']
             - name: NODE_ENV
               value: production
+            # Budget totals from the reported execution summaries, as Chronos dev since 13 Nov 2026
+            # (owner, 2 Dec 2026: production must match dev).
+            - name: BUDGET_REPORTED_EXECUTION_SUMMARIES
+              value: 'true'
             - name: TRANSPARENTA_LOG_SERVICE
               value: hack-for-facts-eb-server
             - name: TRANSPARENTA_POD_NAME
