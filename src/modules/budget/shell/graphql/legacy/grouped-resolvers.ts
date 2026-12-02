@@ -1,7 +1,10 @@
-import { GraphQLError } from 'graphql';
+import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 
+import { noteBudgetAmount } from '@/common/privacy/budget-amounts.js';
+import { numberHoldsCnp } from '@/common/privacy/cnp.js';
 import {
   GRAPHQL_ERROR_CODE,
+  responsePathOf,
   type ApiError,
   type NaturalPersonFormRepo,
 } from '@/modules/shared/index.js';
@@ -42,6 +45,24 @@ export const makeBudgetGroupedResolvers = (
     ) => ReturnType<typeof groupedClassificationAnalytics>;
   }
 ): Record<string, unknown> => ({
+  AggregatedLineItem: {
+    amount: (
+      row: { amount: number },
+      _args: unknown,
+      context: { reply?: object } | undefined,
+      info: GraphQLResolveInfo
+    ) => {
+      // Only a server-computed numeric classification aggregate can vouch for its own response slot.
+      if (
+        context?.reply !== undefined &&
+        Number.isFinite(row.amount) &&
+        numberHoldsCnp(row.amount)
+      ) {
+        noteBudgetAmount(context.reply, responsePathOf(info.path), row.amount);
+      }
+      return row.amount;
+    },
+  },
   Query: {
     entityAnalytics: async (_: unknown, args: GroupedInput) => {
       // Both reads of the page (the native adapter, or the repository) end here: the one

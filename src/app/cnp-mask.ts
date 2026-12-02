@@ -19,6 +19,7 @@
  * mounts on a child scope finds the decorator and skips.
  */
 
+import { maskBudgetGraphqlResponse } from '../common/privacy/budget-amounts.js';
 import {
   CNP_MASK_VERSION,
   inputHoldsCnp,
@@ -232,7 +233,10 @@ export const maskPayload = async (
     return failClosed(request, reply, 'charset');
 
   const text = typeof body === 'string' ? body : body.toString('latin1');
-  const masked = maskText(mode, text);
+  const masked =
+    mode === 'json' && request.routeOptions.url === GRAPHQL_PATH
+      ? maskBudgetGraphqlResponse(text, reply)
+      : maskText(mode, text);
   if (masked.count === 0) return body;
   request.log.info(
     {
