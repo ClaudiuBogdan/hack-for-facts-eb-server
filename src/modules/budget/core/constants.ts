@@ -96,9 +96,9 @@ export const BUDGET_NORMALIZATIONS = [
 ] as const;
 export type BudgetNormalization = (typeof BUDGET_NORMALIZATIONS)[number];
 
-// ── transfer exclusions (plan §3.4 — the EXACT set the MVs bake in) ───────────
-// Verified against legacy commitments-repo.ts. Fact-path `excludeTransfers` MUST
-// use this verbatim so fact-path and MV-path "exclude transfers" answers match.
+// ── transfer exclusions (plan §3.4) ───────────────────────────────────────────
+// The set the summary MVs excluded until 2 Dec 2026; they now include transfers
+// (BUD-1WE7). Only the opt-in fact-path `excludeTransfers` filter applies it.
 // Economic prefixes apply to EXPENSE; functional prefixes to INCOME.
 
 export const BUDGET_TRANSFER_EXCLUSIONS = {

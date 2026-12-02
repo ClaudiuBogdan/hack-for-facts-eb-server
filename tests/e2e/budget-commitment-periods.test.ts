@@ -165,13 +165,15 @@ async function fact(
   delta: string,
   ytd: string,
   key = 'line',
-  economic = '10'
+  economic = '10',
+  functional = '65',
+  exec: Kysely<ProdDatabase> = db
 ) {
   await sql`insert into budget.commitment_line_items(report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,budget_sector_id,functional_code,economic_code,
     ${sql.join(COMMITMENT_PERIOD_METRICS.flatMap((m) => [sql.id(`monthly_${m}`), sql.id(`ytd_${m}`), sql.id(`quarterly_${m}`)]))},is_monthly,is_quarterly,is_yearly)
-    values (${id},${key},1,2025,${month},'4505359',${rt},${sector},'65',${economic},
+    values (${id},${key},1,2025,${month},'4505359',${rt},${sector},${functional},${economic},
     ${sql.join(COMMITMENT_PERIOD_METRICS.flatMap((_, i) => [sql`${delta}::numeric+${i}`, sql`${ytd}::numeric+${i}`, sql`${delta}::numeric+${i}`]))},true,false,false)`.execute(
-    db
+    exec
   );
   await sql`update budget.commitment_line_items f set
     main_creditor_cui=p.main_creditor_cui, interval_start_month=p.interval_start_month,
@@ -182,7 +184,7 @@ async function fact(
     continuity=p.continuity,quarter=case when p.is_quarterly then (p.reporting_month+2)/3 end
     from budget.scope_periods p where p.stream='angajamente' and p.reporting_year=2025
       and p.report_id=f.report_id and f.report_id=${id} and f.reporting_year=2025
-      and f.report_type=${rt}`.execute(db);
+      and f.report_type=${rt}`.execute(exec);
 }
 
 const read = async (changes: Partial<CommitmentPeriodQuery> = {}) =>
@@ -255,6 +257,50 @@ describe('commitment period reader on real DDL', () => {
           .items.find((row) => row.reportId === 'gap')!.amounts[0]!;
         expect(cents(periods.ytd) - cents(without.ytd)).toBe(99900n);
         expect(cents(periods.interval) - cents(without.interval)).toBe(99900n);
+        throw new Error('fixture-rollback');
+      })
+      .catch((error: unknown) => {
+        if (!(error instanceof Error) || error.message !== 'fixture-rollback') throw error;
+      });
+  });
+  it('dashboard and periods count a 36.02.05 functional transfer at every frequency (BUD-1WE7)', async () => {
+    const before = (await read()).items.find((row) => row.reportId === 'gap')!.amounts[0]!;
+    await db
+      .transaction()
+      .execute(async (tx) => {
+        await fact('gap', 8, 2, '500.00', '500.00', 'functional-transfer', '10', '36.02.05', tx);
+        const cases = [
+          ['YEAR', 1],
+          ['MONTH', 8],
+          ['QUARTER', 3],
+        ] as const;
+        for (const [frequency, period] of cases) {
+          const { rows } = await commitmentDashboardSql({
+            cui: query.cui,
+            reportType: query.reportType,
+            yearFrom: 2025,
+            yearTo: 2025,
+            detailYear: 2025,
+            frequency,
+            normalization: 'TOTAL',
+          }).execute(tx);
+          expect(
+            rows.find((row) => row.functionalCode === '36.02.05' && row.period === period)
+          ).toMatchObject({
+            economicCode: '10',
+            committed: '500.00',
+            budget: '506.00',
+            authority: '505.00',
+            paidTreasury: '510.00',
+            paidNonTreasury: '511.00',
+          });
+        }
+        const after = (await listCommitmentPeriods(makeBudgetPeriodRepo(tx), query))
+          ._unsafeUnwrap()
+          .items.find((row) => row.reportId === 'gap')!.amounts[0]!;
+        const cents = (value: string | null) => BigInt(value!.replace('.', ''));
+        expect(cents(after.interval) - cents(before.interval)).toBe(50000n);
+        expect(cents(after.ytd) - cents(before.ytd)).toBe(50000n);
         throw new Error('fixture-rollback');
       })
       .catch((error: unknown) => {
