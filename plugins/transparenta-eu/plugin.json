@@ -1,16 +1,16 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "transparenta-eu",
-  "version": "1.0.0",
-  "description": "Explore Romanian public data on Transparenta.eu.",
+  "version": "1.0.1",
+  "description": "Search Romania’s public records for budgets, public purchases, companies, laws and election results.",
   "homepage": "https://transparenta.eu",
   "keywords": ["Romania", "public data", "budgets", "procurement", "elections"],
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "Transparenta.eu",
-        "shortDescription": "Explore Romanian public data",
-        "longDescription": "Look up a Romanian municipality, check its reported spending, trace a direct public purchase to its source, or find published election results. Residents, journalists and researchers can ask questions in Romanian or English. Coverage and reporting periods vary by dataset.",
+        "shortDescription": "Romanian public records",
+        "longDescription": "Compare a Romanian municipality’s approved budget with its reported spending, trace a public purchase to its source, or check the vote totals in an election. Ask in Romanian or English about public institutions, companies, EU recovery projects, legislation and parliamentary activity. Results show the reporting period and link to source records when available.",
         "category": "Data & Analytics",
         "websiteURL": "https://transparenta.eu",
         "supportURL": "https://forum.transparenta.eu/c/site-feedback/2",
@@ -79,8 +79,8 @@
         "release_notes": "Initial public directory package for the Transparenta.eu public-data service.",
         "translations": {
           "ro-RO": {
-            "subtitle": "Explorează date publice",
-            "description": "Caută o localitate din România, verifică execuția bugetară, urmărește o achiziție directă până la sursă sau consultă rezultate electorale publicate. Poți pune întrebări în română sau engleză. Perioadele și acoperirea diferă în funcție de sursă."
+            "subtitle": "Explorează registrele publice",
+            "description": "Compară bugetul aprobat al unei primării cu execuția bugetară, urmărește o achiziție publică până la sursă sau verifică numărul de voturi obținute la alegeri. Poți întreba în română sau engleză despre instituții publice, firme, proiecte PNRR, legislație și activitatea parlamentară. Rezultatele indică perioada de raportare și includ linkuri către sursele disponibile."
           }
         }
       }
