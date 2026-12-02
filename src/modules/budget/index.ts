@@ -98,7 +98,6 @@ import type { Kysely } from 'kysely';
  * (N/N6/N7: no silent fallback to the legacy set-1 composition).
  */
 export interface BudgetNativeDeps {
-  readonly reportedExecutionSummaries?: boolean;
   readonly population: AnnualPopulationPort;
   readonly factors: FactorSource;
 }
@@ -183,12 +182,7 @@ const withNativeAdapters = (deps: BudgetModuleDeps, native: BudgetNativeDeps): B
   const common = { db: deps.db, population: native.population, factors: native.factors };
   return {
     ...deps,
-    repo:
-      deps.repo ??
-      makeNativeBudgetRepo({
-        ...common,
-        reportedExecutionSummaries: native.reportedExecutionSummaries ?? false,
-      }),
+    repo: deps.repo ?? makeNativeBudgetRepo(common),
     executionSeries:
       deps.executionSeries ??
       makeNativeExecutionSeries({
@@ -315,11 +309,7 @@ export const makeBudgetModule = (rawDeps: BudgetModuleDeps): BudgetModule => {
     ],
     mcpResources: makeBudgetMcpResources(),
     contributor,
-    sitemapSources: makeBudgetSitemapSources(
-      deps.db,
-      repo,
-      rawDeps.native?.reportedExecutionSummaries ?? false
-    ),
+    sitemapSources: makeBudgetSitemapSources(deps.db, repo),
   };
 };
 

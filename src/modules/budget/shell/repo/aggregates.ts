@@ -248,7 +248,7 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
           population.population
         from core.territories territory
         left join ${publishedAnnualPopulation} population on population.territory_id=territory.id and population.applied_year=${q.year}
-        inner join ${sql.table(execMvTable('YEAR', options.reportedExecutionSummaries))} mv
+        inner join ${sql.table(execMvTable('YEAR'))} mv
           on mv.entity_cui = territory.uat_code
           and mv.year = ${q.year}
           and mv.report_type = ${reportLabel}
@@ -342,7 +342,7 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
         from county_info county
         left join core.territories territory
           on territory.county_code = county.county_code and territory.privacy_class='public'
-        left join ${sql.table(execMvTable('YEAR', options.reportedExecutionSummaries))} mv
+        left join ${sql.table(execMvTable('YEAR'))} mv
           on mv.entity_cui = territory.uat_code
           and mv.year = ${q.year}
           and mv.report_type = ${reportLabel}

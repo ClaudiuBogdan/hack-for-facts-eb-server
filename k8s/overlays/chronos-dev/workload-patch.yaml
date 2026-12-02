@@ -46,8 +46,6 @@ spec:
           args:
             - dist/redesign-api.js
           env:
-            - name: BUDGET_REPORTED_EXECUTION_SUMMARIES
-              value: 'true'
             - name: PROD_CLICKHOUSE_USER
               valueFrom:
                 secretKeyRef:

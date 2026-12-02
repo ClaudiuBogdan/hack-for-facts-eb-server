@@ -16,21 +16,25 @@ describe('budget ranking repository filters', () => {
     ['YEAR', {}, 'annual'],
     ['MONTH', { month: 8 }, 'monthly'],
     ['QUARTER', { quarter: 3 }, 'quarterly'],
-  ] as const)('uses reported summaries for %s when enabled', async (frequency, period, suffix) => {
-    const captured: CapturedQuery[] = [];
-    const repo = makeBudgetRepo(makeCapturingDb(captured), { reportedExecutionSummaries: true });
-    const result = await repo.rankEntities({
-      year: 2025,
-      reportType: 'EXECUTION_DETAILED',
-      frequency,
-      ...period,
-      metric: 'EXPENSE',
-      normalization: 'TOTAL',
-      limit: 5,
-    });
-    expect(result.isOk()).toBe(true);
-    expect(captured[0]?.sql).toContain(`"budget"."mv_execution_reported_${suffix}"`);
-  });
+  ] as const)(
+    'reads the reported summaries for %s, the only path',
+    async (frequency, period, suffix) => {
+      const captured: CapturedQuery[] = [];
+      const repo = makeBudgetRepo(makeCapturingDb(captured));
+      const result = await repo.rankEntities({
+        year: 2025,
+        reportType: 'EXECUTION_DETAILED',
+        frequency,
+        ...period,
+        metric: 'EXPENSE',
+        normalization: 'TOTAL',
+        limit: 5,
+      });
+      expect(result.isOk()).toBe(true);
+      expect(captured[0]?.sql).toContain(`"budget"."mv_execution_reported_${suffix}"`);
+      expect(captured[0]?.sql).not.toContain('mv_execution_summary');
+    }
+  );
   it('uses the requested MV and parameterizes entity scope filters', async () => {
     const captured: CapturedQuery[] = [];
     const repo = makeBudgetRepo(makeCapturingDb(captured));
@@ -52,7 +56,7 @@ describe('budget ranking repository filters', () => {
     const query = captured[0];
     expect(query).toBeDefined();
     const sql = flat(query!.sql);
-    expect(sql).toContain('from "budget"."mv_execution_summary_quarterly" as "mv"');
+    expect(sql).toContain('from "budget"."mv_execution_reported_quarterly" as "mv"');
     expect(sql).toContain('"mv"."quarter" =');
     expect(sql).toContain('mv.entity_cui in');
     expect(sql).toContain('mv.main_creditor_cui =');

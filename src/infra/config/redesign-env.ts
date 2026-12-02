@@ -17,9 +17,6 @@ const RedesignEnvSchema = Type.Object({
   // Postgres is the only hard requirement — the server must boot and /health
   // must be able to report aux services down rather than crashing at boot.
   PROD_DATABASE_URL: Type.String({ minLength: 1 }),
-  BUDGET_REPORTED_EXECUTION_SUMMARIES: Type.Optional(
-    Type.Union([Type.Literal('true'), Type.Literal('false')])
-  ),
   PROD_MEILI_HOST: Type.String({ default: '' }),
   PROD_MEILI_API_KEY: Type.String({ default: '' }),
   /** Search-only Meili key (preferred over the master key for read paths). */
@@ -191,7 +188,6 @@ export interface LegalSearchComposition extends ModuleSearchConnection {
 }
 
 export interface RedesignConfig {
-  readonly reportedExecutionSummaries: boolean;
   readonly port: number;
   readonly host: string;
   readonly logLevel: string;
@@ -719,7 +715,6 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
 
   return {
     ...composeEmbeddedKernel(e),
-    reportedExecutionSummaries: e.BUDGET_REPORTED_EXECUTION_SUMMARIES === 'true',
     pagingAuthEnforced: e.PAGING_AUTH_ENFORCED === 'true',
     ...(companiesAnalytics !== undefined && { companiesAnalytics }),
     ...(queueRedis !== undefined && { queueRedis }),

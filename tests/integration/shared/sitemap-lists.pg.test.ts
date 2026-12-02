@@ -343,13 +343,58 @@ d('sitemap lists on the real schema', () => {
     store.close();
   });
 
+  it('lists a public body whose only budget row is a transfer: the reported summary counts it', async () => {
+    const body = inventedCode(992_130);
+    const client = await pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('set local session_replication_role = replica');
+      await client.query(
+        `insert into core.public_entities (cui, name) values ($1, 'FIXTURE BODY')`,
+        [body]
+      );
+      // An expense under economic code 51.01: a transfer, which the older summary leaves out.
+      await client.query(
+        `insert into budget.execution_line_items
+           (report_id, line_key, line_order, reporting_year, reporting_month, entity_cui, report_type,
+            main_creditor_cui, budget_sector_id, account_category, functional_code, economic_code,
+            ytd_amount, monthly_amount, quarterly_amount, is_monthly, is_quarterly, is_yearly, quarter,
+            previous_available_month, interval_start_month, months_covered, is_interval,
+            is_latest_ytd, is_year_end)
+         values ('sitemap-transfer', 'fixture', 1, 2024, 12, $1, 'Executie bugetara detaliata', $1,
+                 1, 'ch', '51.01.03', '51.01.01', 25, 0, null, true, false, true, null,
+                 11, 12, 1, false, true, true)`,
+        [body]
+      );
+      await client.query('commit');
+      await client.query('refresh materialized view budget.mv_execution_reported_annual');
+      await client.query('refresh materialized view budget.mv_execution_summary_annual');
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
+    const budgetRepo = {
+      asOf: async () => ok({ latestLoadedYear: 2025, latestCompleteYear: 2024, refreshedAt: null }),
+    };
+    const [entities] = makeBudgetSitemapSources(db, budgetRepo);
+    const keys = await entities?.listKeys(new AbortController().signal);
+    expect(keys?._unsafeUnwrap()).toContain(body);
+    const older = await pool.query<{ n: string }>(
+      `select count(*)::text as n from budget.mv_execution_summary_annual where entity_cui = $1`,
+      [body]
+    );
+    // The older summary has no row for it: only the reported one lists it.
+    expect(older.rows[0]?.n).toBe('0');
+  });
+
   it('runs every step-1 candidate query on the real schema', async () => {
     const budgetRepo = {
       asOf: async () => ok({ latestLoadedYear: 2025, latestCompleteYear: 2024, refreshedAt: null }),
     };
     const sources = [
-      ...makeBudgetSitemapSources(db, budgetRepo, false),
-      ...makeBudgetSitemapSources(db, budgetRepo, true),
+      ...makeBudgetSitemapSources(db, budgetRepo),
       ...makeElectionsSitemapSources(db),
       ...makeInsSitemapSources(db),
       ...makeJudicialSitemapSources(db),

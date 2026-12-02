@@ -29,7 +29,7 @@ export function registerBudgetMoneyCases(
 ): void {
   it('native ranking applies exact source FX before page selection and preserves creditor grouping', async () =>
     fixture(async (db) => {
-      await sql`refresh materialized view budget.mv_execution_summary_annual`.execute(db);
+      await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
       const repo = makeBudgetRepo(db, { moneyFactors: factors });
       const nominal = (
         await makeBudgetRepo(db).rankEntitiesPage({ ...query, normalization: 'TOTAL' })
@@ -66,7 +66,7 @@ export function registerBudgetMoneyCases(
     }));
   it('native classification bounds use converted money and both heatmaps preserve membership', async () =>
     fixture(async (db) => {
-      await sql`refresh materialized view budget.mv_execution_summary_annual`.execute(db);
+      await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
       const base = makeBudgetRepo(db),
         native = makeBudgetRepo(db, { moneyFactors: factors });
       const classification = {

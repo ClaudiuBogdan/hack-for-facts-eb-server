@@ -136,7 +136,6 @@ export interface RedesignAgentDeps {
 
 export interface BuildRedesignAppDeps {
   readonly authCookieScope?: ClerkCookieScope;
-  readonly reportedExecutionSummaries?: boolean;
   readonly queueRedis?: QueueRedisHealthConfig;
   readonly kernelConfig: KernelConfig;
   readonly logLevel?: string;
@@ -714,7 +713,6 @@ export const registerRedesignSurface = async (
       native: {
         population: insPopulation,
         factors: nativeBudgetFactors,
-        reportedExecutionSummaries: deps.reportedExecutionSummaries ?? false,
       },
       registry: kernel.contributors,
       naturalPersonForms: kernel.naturalPersonForms,

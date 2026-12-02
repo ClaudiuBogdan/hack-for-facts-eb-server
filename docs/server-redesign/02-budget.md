@@ -120,17 +120,22 @@ endpoint").
 Entity/period **summaries and rankings never scan the 126M-row facts** — they read
 the six MVs, which are pre-aggregated at `(year[,month|quarter], entity_cui,
 main_creditor_cui, report_type)` grain — **note: NO `account_category` in the MV
-grain** — with transfer exclusions baked in. The execution MVs pre-pivot income vs
-expense into the columns `total_income`/`total_expense`/`budget_balance`, so an MV
-read filters only on `(year, report_type)` (+ entity/period/geo) and selects which
-**column** to read/rank from `accountCategory` (INCOME/EXPENSE/BALANCE). The
-implementer must NOT add `WHERE account_category = …` on an MV read (the column does
+grain**. The execution MVs read are the reported ones, transfers included (see
+below), and they pre-pivot income vs expense into the columns
+`total_income`/`total_expense`/`budget_balance`, so an MV read filters only on
+`(year, report_type)` (+ entity/period/geo) and selects which **column** to
+read/rank from `accountCategory` (INCOME/EXPENSE/BALANCE). The implementer must NOT
+add `WHERE account_category = …` on an MV read (the column does
 not exist — it would error):
 
 | MV                                                 | Grain                                                                      | Driving index                                | Powers                                                       |
 | -------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------ |
-| `mv_execution_summary_{monthly,quarterly,annual}`  | entity×period×report_type; `total_income`/`total_expense`/`budget_balance` | `…_entity_period`, `…_year_balance` (annual) | entity summary, balance/income/expense rankings, time-series |
+| `mv_execution_reported_{monthly,quarterly,annual}` | entity×period×report_type; `total_income`/`total_expense`/`budget_balance` | `…_entity_period`, `…_year_balance` (annual) | entity summary, balance/income/expense rankings, time-series |
 | `mv_commitment_summary_{monthly,quarterly,annual}` | entity×period×report_type; 13 angajamente metrics                          | `…_entity_period`, `…_period_plati`          | commitment summary + rankings (by `plati_trezor`)            |
+
+The execution summaries are the reported cash execution, transfers included (owner decision
+BUD-1WE7; the only path since 2 Dec 2026). The older `mv_execution_summary_*`, which leave transfers
+out, are no longer read by the server.
 
 **Routing rule** (`shouldUseMV`, ported from legacy `commitments`): an aggregate
 request whose group-by is a subset of `{entity_cui, main_creditor_cui, year,
@@ -258,7 +263,7 @@ export interface CommitmentLineItem {
 }
 
 export interface BudgetEntitySummary {
-  // from mv_execution_summary_*
+  // from mv_execution_reported_*
   readonly entityCui: string;
   readonly mainCreditorCui: string | null;
   readonly reportType: ReportType;
@@ -466,17 +471,17 @@ adopts the **SQL VALUES-CTE** (`buildFactorValuesCTE` +
   (`populationCaseExpr`/`perCapitaExpr`) — this is the correct entity-grain design.
 - **Rankings apply the factor to MV sums, not fact rows** (BUDGET_NOTES: "per-year
   normalization factors are algebraically identical applied to MV sums"). So
-  `rankEntities` reads `mv_execution_summary_annual` (or monthly), multiplies each
+  `rankEntities` reads `mv_execution_reported_annual` (or monthly), multiplies each
   period's sum by the period factor, and orders — ~2 ms, never the 3.1 s leaf scan.
-- **Transfer exclusions** are **already baked into the MV definitions** — the API
-  must NOT re-apply them on MV reads (double-exclusion bug). On the **fact path**
-  they are an opt-in `excludeTransfers` flag (ported from `commitments`), which
-  MUST use the **exact same set the MVs bake in**, verbatim, so fact-path and
-  MV-path "exclude transfers" answers are identical: economic prefixes `'51.01%'`,
-  `'51.02%'` (expense side only); functional prefixes `'36.02.05%'`, `'37.02.03%'`,
-  `'37.02.04%'`, `'47.02.04%'` (income side). This set is a single shared constant
-  (`BUDGET_TRANSFER_EXCLUSIONS`) referenced by the fact-path builder; if it ever
-  diverges from the MV migration the perf/parity tests (§12) must fail.
+- **Transfers.** The execution summaries the server reads are the reported cash
+  execution, **transfers included** (`mv_execution_reported_*`, owner decision BUD-1WE7;
+  the only path since 2 Dec 2026), so no MV read excludes transfers. On the **fact path**
+  an opt-in `excludeTransfers` flag (ported from `commitments`) removes them: economic
+  prefixes `'51.01%'`, `'51.02%'` (expense side only); functional prefixes
+  `'36.02.05%'`, `'37.02.03%'`, `'37.02.04%'`, `'47.02.04%'` (income side), one shared
+  constant (`BUDGET_TRANSFER_EXCLUSIONS`). A fact read **without** the flag matches an
+  MV read; one with it matches the older `mv_execution_summary_*`, which the server no
+  longer reads.
 - The Bucharest `siruta='179132'` / `cui='179132'` special-case (duplicated in 4
   legacy repos) is **centralized once** in the kernel `TerritoryRepo` (per §4.2)
   and consumed here — not re-hardcoded.
@@ -511,7 +516,7 @@ Each REST handler, GraphQL resolver, and MCP handler calls the **same** usecase
 ```ts
 export const makeBudgetContributor = (repo: BudgetRepo): SourceContributor => ({
   source: 'budget',
-  // 1 index probe on mv_execution_summary_annual for the latest year
+  // 1 index probe on mv_execution_reported_annual for the latest year
   presenceFor: (cui) => repo.presenceFor(cui),
   // latest-year income/expense/balance + top functional categories (MV path)
   profileSlice: (cui) => repo.profileSlice(cui),
@@ -898,8 +903,8 @@ export const makeBudgetModule = (deps: {
   WHERE order; assert no fact query lacks year+report_type+account_category; assert
   MV routing for entity/period-only filters); `canonicalizeFilters` determinism
   (same `fhash` for reordered arrays); cursor encode/decode + `fhash` mismatch →
-  `InvalidInput`; the enum↔partition-literal map; transfer-exclusion **not**
-  re-applied on MV reads.
+  `InvalidInput`; the enum↔partition-literal map; no transfer exclusion on MV
+  reads (they include transfers).
 - **Integration** (`tests/integration/budget/`): REST + GraphQL + MCP against a
   seeded fixture schema (a few entities × 2 years × vn/ch, the 6 MVs populated);
   **tri-surface equivalence** — identical filters yield identical data across REST/

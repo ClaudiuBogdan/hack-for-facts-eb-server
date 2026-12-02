@@ -89,7 +89,6 @@ const build = async (
   const config = loadRedesignConfig(ENV);
   const built = await buildRedesignApp({
     kernelConfig: config.kernel,
-    reportedExecutionSummaries: config.reportedExecutionSummaries,
     logLevel: 'silent',
     corsAllowedOrigins: [],
     trustProxy: config.trustProxy,

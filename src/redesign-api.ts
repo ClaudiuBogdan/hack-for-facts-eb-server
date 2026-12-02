@@ -33,7 +33,6 @@ const main = async (): Promise<void> => {
   const { app, kernel } = await buildRedesignApp({
     kernelConfig: config.kernel,
     ...(config.queueRedis !== undefined && { queueRedis: config.queueRedis }),
-    reportedExecutionSummaries: config.reportedExecutionSummaries,
     ...(userDb !== undefined &&
       config.userData !== undefined && {
         userData: {

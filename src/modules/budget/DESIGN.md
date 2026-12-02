@@ -20,9 +20,11 @@ report_type, account_category)` literals FIRST so the planner prunes to ONE
    `total_income`/`total_expense`/`budget_balance`, so MV reads filter on
    `(year, report_type)` only and select the COLUMN from the metric (INCOME→
    total_income …). **No `account_category` predicate on an MV read** (the column
-   does not exist). Transfer exclusions are baked into the MVs — never re-applied
-   on MV reads; the fact path has an opt-in `excludeTransfers` using the exact
-   same code set (`BUDGET_TRANSFER_EXCLUSIONS`).
+   does not exist). The execution MVs read are the reported cash execution,
+   transfers included (`mv_execution_reported_*`, BUD-1WE7, the only path since
+   2 Dec 2026); the fact path has an opt-in `excludeTransfers` with the transfer
+   code set (`BUDGET_TRANSFER_EXCLUSIONS`), which matches the older summaries the
+   server no longer reads.
 
 ## The kernel-spec split (the prune-safety fix)
 
@@ -108,5 +110,7 @@ Credite externe / B) would silently select the wrong source once the API points 
 ## Golden anchor (tests)
 
 MUNICIPIUL CLUJ-NAPOCA, CUI `4305857` (UAT, default report type AGG_PRINCIPAL).
-2025 DETAILED MV: income `2371025424.36` / expense `1522424280.79` / balance
-`848601143.57`. Its entity-360 slice uses AGG_PRINCIPAL (expense `2259241251.68`).
+2025 DETAILED reported MV, transfers included (2 Dec 2026): income `2371025424.36` /
+expense `1557748968.88` / balance `813276455.48`. Its entity-360 slice uses AGG_PRINCIPAL
+(expense `2347672937.67`). Without transfers they were expense `1522424280.79`, balance
+`848601143.57` and AGG_PRINCIPAL expense `2259241251.68`.

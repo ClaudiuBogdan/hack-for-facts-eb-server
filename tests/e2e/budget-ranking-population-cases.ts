@@ -34,7 +34,7 @@ export function registerBudgetRankingPopulationCases(
       db
     );
     for (const grain of ['annual', 'quarterly', 'monthly'])
-      await sql`refresh materialized view ${sql.ref('budget.mv_execution_summary_' + grain)}`.execute(
+      await sql`refresh materialized view ${sql.ref('budget.mv_execution_reported_' + grain)}`.execute(
         db
       );
     const anchors = await db

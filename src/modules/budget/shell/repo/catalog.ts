@@ -53,7 +53,7 @@ import type {
 } from '../../core/types.js';
 
 export const makeCatalogReads = (ctx: BudgetRepoContext) => {
-  const { db, asOf, options } = ctx;
+  const { db, asOf } = ctx;
 
   // ───────────────────────────────────────────────────────────────────────────
   // reports (metadata; ≥1 of entity/year/report_type required)
@@ -418,7 +418,7 @@ export const makeCatalogReads = (ctx: BudgetRepoContext) => {
       const defaultReportType = ent?.default_report_type ?? null;
       // Pick the latest year with an MV row for this entity (≤ latestComplete).
       let mvQuery = db
-        .selectFrom(execMvName('YEAR', options.reportedExecutionSummaries))
+        .selectFrom(execMvName('YEAR'))
         .select([
           'mv.year',
           'mv.report_type',
@@ -482,7 +482,7 @@ export const makeCatalogReads = (ctx: BudgetRepoContext) => {
     try {
       // One index probe on the annual MV (idx_..._entity_year).
       const row = await db
-        .selectFrom(execMvName('YEAR', options.reportedExecutionSummaries))
+        .selectFrom(execMvName('YEAR'))
         .select([sql<number>`max(mv.year)`.as('latest_year'), sql<string>`count(*)`.as('cnt')])
         .where('mv.entity_cui', '=', cui)
         .executeTakeFirst();

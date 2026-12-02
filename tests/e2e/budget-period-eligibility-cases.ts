@@ -40,7 +40,7 @@ export function registerBudgetPeriodEligibilityCases(
           ) v(code,ord,month,ytd,monthly,quarterly,month_ok,quarter_ok,quarter)
           cross join budget.funding_sources f where f.source_code='A'`.execute(db);
         for (const suffix of ['annual', 'monthly', 'quarterly']) {
-          await sql`refresh materialized view ${sql.ref('budget.mv_execution_summary_' + suffix)}`.execute(
+          await sql`refresh materialized view ${sql.ref('budget.mv_execution_reported_' + suffix)}`.execute(
             db
           );
         }

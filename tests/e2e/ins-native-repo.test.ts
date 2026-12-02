@@ -129,6 +129,9 @@ const MIGRATION_SHA256: Readonly<Record<string, string>> = {
     '288d536437c40c2d90dc7b1ab5f8565f5bba81884e124b52420330f729887e5f',
   '20260917T100000__ins_published_metadata.ts':
     '2124d492e7b0cdf7b64d276a47c84ba78bb2ff65acdf253947bb134ee0054ecc',
+  // The reported execution summaries the native budget reads (BUD-1WE7, 2 Dec 2026).
+  '20261113T214000__budget_reported_execution_summaries.ts':
+    '74b5214a90a184bc2799c687ca89ce49c228c75c1f36511f5b0eeafb4edf008c',
 };
 const MIGRATIONS = Object.keys(MIGRATION_SHA256);
 

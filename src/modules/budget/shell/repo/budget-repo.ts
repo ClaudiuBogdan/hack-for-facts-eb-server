@@ -67,13 +67,13 @@ export const makeBudgetRepo = (db: Db, options: BudgetRepoOptions = {}): BudgetR
       // annual MV gives the latest loaded year; the MONTHLY MV gives the latest
       // year with 12 distinct months (the latest COMPLETE year for safe defaults).
       const row = await db
-        .selectFrom(execMvName('YEAR', options.reportedExecutionSummaries))
+        .selectFrom(execMvName('YEAR'))
         .select([sql<number | null>`max(mv.year)`.as('latest_year')])
         .executeTakeFirst();
       const completeResult = await sql<{ latest_complete: number | null }>`
         select max(year) as latest_complete from (
           select year, count(distinct month) as mc
-          from ${sql.table(execMvTable('MONTH', options.reportedExecutionSummaries))} group by year
+          from ${sql.table(execMvTable('MONTH'))} group by year
         ) y where y.mc >= 12
       `
         .execute(db)

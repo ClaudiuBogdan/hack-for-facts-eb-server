@@ -25,7 +25,7 @@ const prepare = async (db: Kysely<ProdDatabase>): Promise<number> => {
   await sql`update budget.execution_line_items set main_creditor_cui='444', economic_code=case when account_category='ch' then '20.01.30' else null end
     where entity_cui='111' and functional_code='51.01.03'`.execute(db);
   for (const frequency of ['annual', 'quarterly', 'monthly'])
-    await sql`refresh materialized view ${sql.ref('budget.mv_execution_summary_' + frequency)}`.execute(
+    await sql`refresh materialized view ${sql.ref('budget.mv_execution_reported_' + frequency)}`.execute(
       db
     );
   const anchor = await db
@@ -160,7 +160,7 @@ export function registerBudgetEvolutionCases(
       const anchor = await prepare(db);
       await sql`update budget.execution_line_items set ytd_amount=case when main_creditor_cui='111' then 100 else -100 end
       where entity_cui='111' and account_category='ch' and is_yearly`.execute(db);
-      await sql`refresh materialized view budget.mv_execution_summary_annual`.execute(db);
+      await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
       const repo = makeBudgetRepo(db, {
         populationRelation: async () =>
           ok(

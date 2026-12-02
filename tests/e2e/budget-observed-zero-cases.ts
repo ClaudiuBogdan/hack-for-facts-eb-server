@@ -56,7 +56,7 @@ export function registerBudgetObservedZeroCases(
         db
       );
       for (const suffix of ['annual', 'monthly', 'quarterly'])
-        await sql`refresh materialized view ${sql.ref('budget.mv_execution_summary_' + suffix)}`.execute(
+        await sql`refresh materialized view ${sql.ref('budget.mv_execution_reported_' + suffix)}`.execute(
           db
         );
       const filter: LegacyAnalyticsFilter = {

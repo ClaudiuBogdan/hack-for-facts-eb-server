@@ -139,6 +139,7 @@ export interface BudgetCommitmentLineItemsTable {
 }
 
 // ── execution summary MVs (entity × period × report_type; pre-pivoted vn/ch) ──
+// The reported cash execution, transfers included (BUD-1WE7; the only path since 2 Dec 2026).
 // NO account_category column — INCOME → total_income, EXPENSE → total_expense,
 // BALANCE → budget_balance (column selector, NOT a predicate; plan §0.4).
 
@@ -414,9 +415,9 @@ declare module '@/modules/shared/shell/db/types.js' {
     /* eslint-disable @typescript-eslint/naming-convention -- Kysely table keys are the schema-qualified live names (foundation §3) */
     'budget.execution_line_items': BudgetExecutionLineItemsTable;
     'budget.commitment_line_items': BudgetCommitmentLineItemsTable;
-    'budget.mv_execution_summary_annual': BudgetMvExecutionAnnualTable;
-    'budget.mv_execution_summary_monthly': BudgetMvExecutionMonthlyTable;
-    'budget.mv_execution_summary_quarterly': BudgetMvExecutionQuarterlyTable;
+    'budget.mv_execution_reported_annual': BudgetMvExecutionAnnualTable;
+    'budget.mv_execution_reported_monthly': BudgetMvExecutionMonthlyTable;
+    'budget.mv_execution_reported_quarterly': BudgetMvExecutionQuarterlyTable;
     'budget.mv_commitment_summary_annual': BudgetMvCommitmentAnnualTable;
     'budget.mv_commitment_summary_monthly': BudgetMvCommitmentMonthlyTable;
     'budget.mv_commitment_summary_quarterly': BudgetMvCommitmentQuarterlyTable;

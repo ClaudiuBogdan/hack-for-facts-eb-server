@@ -30,7 +30,7 @@ export async function seedNativeBudget(db: Kysely<ProdDatabase>): Promise<void> 
       );
     }
   }
-  await sql`refresh materialized view budget.mv_execution_summary_annual`.execute(db);
+  await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
 }
 const Exact = Decimal.clone({ precision: 80 });
 const query: TimeseriesQuery = {
@@ -450,8 +450,8 @@ export function registerNativeBudgetCases(
         monthly_amount=ytd_amount,quarterly_amount=ytd_amount where entity_cui='991' and line_key='fixture'`.execute(
         db
       );
-      await sql`refresh materialized view budget.mv_execution_summary_monthly`.execute(db);
-      await sql`refresh materialized view budget.mv_execution_summary_quarterly`.execute(db);
+      await sql`refresh materialized view budget.mv_execution_reported_monthly`.execute(db);
+      await sql`refresh materialized view budget.mv_execution_reported_quarterly`.execute(db);
       for (const frequency of ['YEAR', 'MONTH', 'QUARTER'] as const) {
         for (const normalization of ['TOTAL_EURO', 'PERCENT_GDP'] as const) {
           const q = { ...query, normalization, frequency };
@@ -492,8 +492,8 @@ export function registerNativeBudgetCases(
         monthly_amount=0,quarterly_amount=0 where entity_cui='991' and line_key='fixture'`.execute(
         db
       );
-      await sql`refresh materialized view budget.mv_execution_summary_monthly`.execute(db);
-      await sql`refresh materialized view budget.mv_execution_summary_quarterly`.execute(db);
+      await sql`refresh materialized view budget.mv_execution_reported_monthly`.execute(db);
+      await sql`refresh materialized view budget.mv_execution_reported_quarterly`.execute(db);
     }
   });
   it('native monetary series propagate admission failures and reject invalid factors', async () => {

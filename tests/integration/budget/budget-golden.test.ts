@@ -1,8 +1,11 @@
 /**
  * Budget golden + tri-surface + perf-guard tests against LIVE transparenta_prod
- * (read-only). Pinned to measured values (verified 2026-06-17):
- *   - MUNICIPIUL CLUJ-NAPOCA cui 4305857, 2025, EXECUTION_DETAILED MV:
- *       income 2371025424.36 / expense 1522424280.79 / balance 848601143.57
+ * (read-only). Pinned to measured values:
+ *   - MUNICIPIUL CLUJ-NAPOCA cui 4305857, 2025, EXECUTION_DETAILED, the reported execution
+ *     summary, transfers included (BUD-1WE7; read from the dev API on 2 Dec 2026):
+ *       income 2371025424.36 / expense 1557748968.88 / balance 813276455.48
+ *     (the transfer-excluding summary of 2026-06-17 had expense 1522424280.79, balance
+ *     848601143.57).
  *   - its default report type is AGG_PRINCIPAL (drives the entity-360 slice).
  *   - bgc_official_facts = 0 ⇒ vs-execution is empty + caveat.
  *
@@ -116,8 +119,8 @@ d('budget golden (live prod)', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.year).toBe(2025);
     expect(rows[0]?.totalIncome).toBe('2371025424.36');
-    expect(rows[0]?.totalExpense).toBe('1522424280.79');
-    expect(rows[0]?.budgetBalance).toBe('848601143.57');
+    expect(rows[0]?.totalExpense).toBe('1557748968.88');
+    expect(rows[0]?.budgetBalance).toBe('813276455.48');
   });
 
   it('tri-surface: GraphQL summary == raw MV SQL == MCP snapshot', async () => {
@@ -127,7 +130,7 @@ d('budget golden (live prod)', () => {
       budget_balance: string;
     }>(
       `select total_income::text, total_expense::text, budget_balance::text
-       from budget.mv_execution_summary_annual
+       from budget.mv_execution_reported_annual
        where entity_cui = $1 and year = 2025 and report_type = 'Executie bugetara detaliata'`,
       [CLUJ]
     );
@@ -195,7 +198,9 @@ d('budget golden (live prod)', () => {
     ).entity.budget;
     expect(b.presence).toBe(true);
     expect(b.reportType).toBe('EXECUTION_AGG_PRINCIPAL'); // the entity's default_report_type
-    expect(b.totalExpense).toBe('2259241251.68');
+    // The reported summary, transfers included (2 Dec 2026, from the dev API); without them it
+    // was 2259241251.68.
+    expect(b.totalExpense).toBe('2347672937.67');
   }, 30_000);
 
   it('commitment MONTHLY summary returns null for gap metrics (no crash — R1 fix)', async () => {

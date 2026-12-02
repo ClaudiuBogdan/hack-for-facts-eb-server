@@ -158,6 +158,10 @@ const MIGRATION_SHA256: Readonly<Record<string, string>> = {
     '3bf1dd2be4bb7da73a4f319a32c4b1bff6444c32d20910bb17eddadd423c6e2d',
   '20260909T011000__budget_source_periods.ts':
     'fb22c282eeea8e4e406176cb8e8a73d98c33f8f3cc7cbae26468d395a84c8038',
+  // The reported execution summaries, transfers included: the budget reads' only path since
+  // 2 Dec 2026 (BUD-1WE7). It reads budget.execution_line_items only.
+  '20261113T214000__budget_reported_execution_summaries.ts':
+    '74b5214a90a184bc2799c687ca89ce49c228c75c1f36511f5b0eeafb4edf008c',
 };
 const MIGRATIONS = Object.keys(MIGRATION_SHA256)
   .filter((name) => !name.includes('core_population_annual'))
@@ -1373,7 +1377,7 @@ describe('S1b administrative anchor population union', () => {
 
   it('native ranking and aggregate timeseries honor an executive-only request after is_uat flips', async () => {
     await rollbackTerritoryFixture(async (trx) => {
-      await sql`refresh materialized view budget.mv_execution_summary_annual`.execute(trx);
+      await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(trx);
       await sql`update core.public_entities set is_uat=false, entity_type='admin_county_council',
         territory_id=(select id from core.territories where territorial_siruta_code='12') where cui='111'`.execute(
         trx
