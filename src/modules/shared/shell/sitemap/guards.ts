@@ -8,6 +8,12 @@
  *    a public body.
  *  - G2: the name mask's own natural-person-form function (`NaturalPersonFormRepo`), called, never
  *    re-derived. Any code it gives is left out; its error is the build's.
+ *  - the name markers (personal-data, 1 Dec, the buyers): a code outside `core.public_entities`
+ *    with no profile in the published or a verified registry edition, which G2 cannot see, is left
+ *    out when a directory name of it carries a natural person's legal-form marker
+ *    (`hasNaturalPersonFormMarker`), or when it has no name to test (fail-closed). A profile
+ *    counts only while an edition is published, as the forms read requires. The names are read to
+ *    test them only, never kept or logged.
  *
  * Both read in batches of at most 1,000 codes, one statement each, and stop between batches once
  * the build's deadline has passed. Nothing of a code is logged here.
@@ -17,10 +23,14 @@ import { sql, type Kysely } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
 import { serviceUnavailable, type ApiError } from '../../core/errors.js';
+import {
+  hasNaturalPersonFormMarker,
+  isBlankName,
+  type SitemapTypeSpec,
+} from '../../core/sitemap.js';
 
 import type { SitemapGuards } from './snapshot-store.js';
 import type { NaturalPersonFormRepo } from '../../core/ports.js';
-import type { SitemapTypeSpec } from '../../core/sitemap.js';
 import type { ProdDatabase } from '../db/types.js';
 
 /** The most codes one statement of a guard asks about. */
@@ -28,6 +38,14 @@ export const SITEMAP_GUARD_BATCH = 1_000;
 
 const DEADLINE_MESSAGE = 'the sitemap build passed its deadline';
 const DIRECTORY_MESSAGE = 'the directory rule of the sitemap list could not be read';
+const MARKER_MESSAGE = 'the names of the sitemap list could not be read';
+
+interface MarkerRow {
+  readonly cui: unknown;
+  readonly public_entity: unknown;
+  readonly has_profile: unknown;
+  readonly names: unknown;
+}
 
 interface DirectoryRow {
   readonly cui: unknown;
@@ -96,6 +114,63 @@ export const makeSitemapGuards = (
       }
     }
     return ok(allowed);
+  },
+
+  async nameMarked(
+    codes: readonly string[],
+    live: () => boolean
+  ): Promise<Result<ReadonlySet<string>, ApiError>> {
+    const marked = new Set<string>();
+    for (const batch of batches(codes)) {
+      if (!live()) return err(serviceUnavailable(DEADLINE_MESSAGE));
+      let rows: readonly MarkerRow[];
+      try {
+        rows = (
+          await sql<MarkerRow>`
+            select k.cui,
+                   exists (select 1 from core.public_entities pe where pe.cui = k.cui)
+                     as public_entity,
+                   exists (select 1
+                             from companies_v2.onrc_current_publication c
+                             join companies_v2.onrc_editions e
+                               on e.state = 'verified' or e.edition_id = c.edition_id
+                             join companies_v2.onrc_edition_profiles pr
+                               on pr.edition_id = e.edition_id and pr.cui = k.cui
+                            where c.publication_state = 'published') as has_profile,
+                   array(select n
+                           from core.organizations o
+                           cross join lateral unnest(array[o.name, o.display_name]) as n
+                          where o.cui = k.cui and n is not null) as names
+              from unnest(${batch}::text[]) as k(cui)`.execute(db)
+        ).rows;
+      } catch {
+        return err(serviceUnavailable(MARKER_MESSAGE));
+      }
+      if (rows.length !== batch.length) return err(serviceUnavailable(MARKER_MESSAGE));
+      const asked = new Set(batch);
+      const answered = new Set<string>();
+      for (const row of rows) {
+        if (
+          typeof row.cui !== 'string' ||
+          !asked.has(row.cui) ||
+          answered.has(row.cui) ||
+          typeof row.public_entity !== 'boolean' ||
+          typeof row.has_profile !== 'boolean' ||
+          !Array.isArray(row.names) ||
+          !row.names.every((name): name is string => typeof name === 'string')
+        ) {
+          return err(serviceUnavailable(MARKER_MESSAGE));
+        }
+        answered.add(row.cui);
+        if (row.public_entity || row.has_profile) continue;
+        const names = row.names.filter((name) => !isBlankName(name));
+        // No name to test is no proof either: left out (fail-closed).
+        if (names.length === 0 || names.some((name) => hasNaturalPersonFormMarker(name))) {
+          marked.add(row.cui);
+        }
+      }
+    }
+    return ok(marked);
   },
 
   async personCodes(

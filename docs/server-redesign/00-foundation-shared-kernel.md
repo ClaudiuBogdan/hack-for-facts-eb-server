@@ -982,10 +982,11 @@ sitemap files.
     route is declared `open` in the paging registry, with `query.part`.
 - **Step-1 types:** `entities`, `procurement-institutions`, `public-enterprises`,
   `public-enterprise-authorities`, `courts`, `ins-datasets`, `ins-territories`, `elections`,
-  `election-places`. The buyers are the ones present in the active money build (owner, 1 Dec
-  2026): an additive direct acquisition, or a contract-award record not dated before the build's
-  floor (the predicate the coverage read uses), read from that build only; the type is on while
-  ClickHouse and totals v2 are. Election contests are on hold. Awards and companies come later,
+  `election-places`. The buyers are the ones whose page counts a record in the active money build
+  (owner, 1 Dec 2026), read from that build only: an additive direct acquisition dated from 2019,
+  or a dated record of the analysis's own contract-award scope (`compileCaMoneyScope`, the rows
+  `contractRows` reads, under the build's floor); a framework agreement alone does not list a
+  buyer. The type is on while ClickHouse and totals v2 are. Election contests are on hold. Awards and companies come later,
   with a shared publisher decided then.
 - **Sources:** each module supplies its candidates (`SitemapListSource`, one read-only query over
   what its detail page reads). The kernel never trusts them:
@@ -997,9 +998,16 @@ sitemap files.
     public body;
   - organization codes pass G2: the name mask's own `NaturalPersonFormRepo` (§15.8), in batches
     of 1,000; any code it gives is dropped and its error fails the build;
+  - the buyers also pass the name markers (personal-data): a code outside `core.public_entities`
+    with no profile in the published or a verified edition (counted only while an edition is
+    published), which G2 cannot see, is dropped when a directory name of it carries a natural
+    person's legal-form marker (II, PFA, IF as whole words, also dotted, spaced or split; PERSOANA
+    FIZICA AUTORIZATA, INTREPRINDERE INDIVIDUALA or FAMILIALA however divided; any case,
+    diacritics, compatibility forms, small capitals, invisible characters), or when it has no name
+    to test;
   - the final, ordered list is checked again before it is published: the pattern, the 11-digit
-    run, the order, one part, and the directory rule and the function asked again over exactly
-    that list (a code turned non-public or a person form during the build fails it).
+    run, the order, one part, and the function, the name markers and the directory rule asked again
+    over exactly that list (a code turned non-public or a person form during the build fails it).
 - **Build controls:** one build at a time per pod, across all types; a request joins a waiting
   build. A pod's first builds start at its first sitemap request, after a random stagger of up to
   90 seconds. A list lives 24 hours and is refreshed at 20 hours plus up to an hour of jitter, the
@@ -1010,6 +1018,6 @@ sitemap files.
   request, also for a list past its refresh age whose refresh failed. Once closed, nothing starts
   or publishes.
 - **G3:** every build attempt logs one line, counts only (info when published, warn when failed):
-  candidates, the drops by cause, rows, and the after-check counts (keys with an 11-digit run,
-  codes the directory rule refuses, codes the function gives; all must be 0). No key is ever
-  logged.
+  candidates, the drops by cause (`droppedNameMarker` for the name markers), rows, and the
+  after-check counts (keys with an 11-digit run, codes the directory rule refuses, codes the
+  function gives, codes the name markers give; all must be 0). No key or name is ever logged.

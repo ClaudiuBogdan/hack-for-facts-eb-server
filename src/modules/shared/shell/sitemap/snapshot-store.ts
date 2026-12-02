@@ -59,6 +59,14 @@ export interface SitemapGuards {
     codes: readonly string[],
     live: () => boolean
   ): Promise<Result<ReadonlySet<string>, ApiError>>;
+  /**
+   * The codes among `codes` outside `core.public_entities`, with no registry profile, whose
+   * directory name carries a natural person's legal-form marker (`spec.nameMarkerGuard` types).
+   */
+  nameMarked(
+    codes: readonly string[],
+    live: () => boolean
+  ): Promise<Result<ReadonlySet<string>, ApiError>>;
 }
 
 export interface SitemapTimers {
@@ -271,10 +279,12 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
       droppedLongRun: 0,
       droppedDirectory: 0,
       droppedPerson: 0,
+      droppedNameMarker: 0,
       rows: 0,
       finalLongRun: 0,
       finalDirectoryRefused: 0,
       finalPersons: 0,
+      finalNameMarked: 0,
     };
     const step = <T>(result: Result<T, ApiError>, cause: string): T => {
       if (result.isErr()) throw new BuildFailure(`${cause}: ${result.error.type}`);
@@ -300,6 +310,12 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
         keys = afterDirectory.filter((k) => !persons.has(k));
         counts.droppedPerson = afterDirectory.length - keys.length;
       }
+      if (spec.organizationCodes && spec.nameMarkerGuard) {
+        const marked = step(await within(deps.guards.nameMarked(keys, live)), 'name markers');
+        const unmarked = keys.filter((k) => !marked.has(k));
+        counts.droppedNameMarker = keys.length - unmarked.length;
+        keys = unmarked;
+      }
       const ordered = orderKeys(spec, keys);
       counts.rows = ordered.length;
       counts.finalLongRun = ordered.filter((k) => ELEVEN_DIGIT_RUN.test(k)).length;
@@ -312,6 +328,12 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
           await within(deps.guards.personCodes(ordered, live)),
           'persons after-check'
         ).size;
+        if (spec.nameMarkerGuard) {
+          counts.finalNameMarked = step(
+            await within(deps.guards.nameMarked(ordered, live)),
+            'name markers after-check'
+          ).size;
+        }
         const stillAllowed = step(
           await within(deps.guards.directoryAllowed(spec, ordered, live)),
           'directory after-check'
@@ -320,6 +342,9 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
       }
       if (counts.finalDirectoryRefused !== 0) {
         throw new BuildFailure('a code the directory rule refuses on the final list');
+      }
+      if (counts.finalNameMarked !== 0) {
+        throw new BuildFailure('a name with a natural-person legal-form marker on the final list');
       }
       const checked = checkFinalList(spec, ordered, counts.finalPersons);
       if (checked.isErr()) throw new BuildFailure(checked.error);

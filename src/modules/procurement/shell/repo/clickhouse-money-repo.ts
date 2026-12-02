@@ -33,6 +33,7 @@ import {
 import { DA_RELEASE_SCHEMA } from './da-v3-sql.js';
 import {
   CA_MONEY_COUNTED_STATUSES,
+  compileCaMoneyScope,
   type CaMoneyCoverage,
   type CaMoneyKeyClass,
   type CaMoneyKeyRow,
@@ -97,33 +98,6 @@ const notServed = <T>(result: Result<T, ApiError>): Result<T, ApiError> =>
   /\(code (60|81|497)\)/u.test(result.error.message)
     ? err(serviceUnavailable('the active money build is not available; retry later'))
     : result;
-
-const BuyerCodeRowSchema = Type.Object({ key: Type.String() }, { additionalProperties: false });
-
-/**
- * The buyers present in one money build (the procurement buyer pages that are listed, owner
- * decision of 1 Dec 2026): a buyer with an additive direct acquisition, or with a contract-award
- * record (`contractAwardRecordWhere`). Read from that build's own facts table only; codes only.
- */
-export const readPresentBuyerCodes = async (
-  reader: ClickhouseReader,
-  build: string,
-  caFloor: string
-): Promise<Result<readonly string[], ApiError>> => {
-  if (!BUILD_ID.test(build)) return err(databaseError('the active money build id is malformed'));
-  const rows = notServed(
-    await reader.query(
-      `SELECT buyer_code AS key
-         FROM ${tableOf('money_facts', build)}
-        WHERE buyer_code IS NOT NULL
-        GROUP BY buyer_code
-       HAVING countIf(procurement_kind = 'direct_acquisition' AND additive) > 0
-           OR countIf(${contractAwardRecordWhere(caFloor)}) > 0`,
-      BuyerCodeRowSchema
-    )
-  );
-  return rows.map((found) => found.map((row) => row.key));
-};
 
 const CountString = Type.String({ pattern: '^[0-9]+$' });
 const IntegerString = Type.String({ pattern: '^-?[0-9]+$' });
@@ -397,6 +371,46 @@ const shapeWhere = (query: CaMoneyQuery): string =>
     : `(${query.shapes
         .map((s) => `(contract_kind = ${lit(s.contractKind)} AND value_kind = ${lit(s.valueKind)})`)
         .join(' OR ')})`;
+
+const BuyerCodeRowSchema = Type.Object({ key: Type.String() }, { additionalProperties: false });
+
+/** The first year of direct purchases the buyer page reads (the comparable years since 2019). */
+const PAGE_DIRECT_FROM = '2019-01-01';
+
+/**
+ * The buyers whose page counts at least one record (the procurement buyer pages that are listed,
+ * owner decision of 1 Dec 2026), read from one money build only, as that page counts them:
+ *  - a direct purchase: an additive direct-acquisition fact dated from 2019, the years the page's
+ *    direct-purchase series reads;
+ *  - a contract award: a record of the analysis's own contract-award scope (`compileCaMoneyScope`,
+ *    the WHERE and record shapes `contractRows` reads, under the build's floor) with an award
+ *    day, since the page counts them by year and an undated record falls in no year.
+ * A framework agreement alone is not counted: the page counts those only in its current period.
+ * Codes only.
+ */
+export const readPresentBuyerCodes = async (
+  reader: ClickhouseReader,
+  build: string,
+  caFloor: string
+): Promise<Result<readonly string[], ApiError>> => {
+  if (!BUILD_ID.test(build)) return err(databaseError('the active money build id is malformed'));
+  const awards = compileCaMoneyScope({ grain: 'contract', recordKind: 'contract_award' });
+  if (awards.isErr()) return err(awards.error);
+  const awardRecord = `${contractWhere(awards.value, null, caFloor)} AND ${shapeWhere(awards.value)} AND award_day IS NOT NULL`;
+  const rows = notServed(
+    await reader.query(
+      `SELECT buyer_code AS key
+         FROM ${tableOf('money_facts', build)}
+        WHERE buyer_code IS NOT NULL
+        GROUP BY buyer_code
+       HAVING countIf(procurement_kind = 'direct_acquisition' AND additive
+                      AND award_day >= toDate(${lit(PAGE_DIRECT_FROM)})) > 0
+           OR countIf(${awardRecord}) > 0`,
+      BuyerCodeRowSchema
+    )
+  );
+  return rows.map((found) => found.map((row) => row.key));
+};
 
 /** A canonical 8-digit CPV level key from the code's first `digits` digits; null when coarser. */
 const cpvLevelKey = (digits: number): string =>

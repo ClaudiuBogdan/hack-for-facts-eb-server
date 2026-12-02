@@ -161,3 +161,94 @@ describe('sitemap guards: the directory rule answer', () => {
     expect([...allowed._unsafeUnwrap()]).toEqual([a]);
   });
 });
+
+/** A database whose every statement fails. */
+const failing = (): Kysely<ProdDatabase> =>
+  new Kysely<ProdDatabase>({
+    dialect: {
+      createAdapter: () => new PostgresAdapter(),
+      createDriver: () =>
+        new (class extends DummyDriver {
+          override acquireConnection() {
+            return Promise.resolve({
+              executeQuery: () => Promise.reject(new Error('permission denied')),
+              streamQuery: async function* () {
+                // never streamed
+              },
+            });
+          }
+        })(),
+      createIntrospector: (d) => new PostgresIntrospector(d),
+      createQueryCompiler: () => new PostgresQueryCompiler(),
+    },
+  });
+
+describe('sitemap guards: the name markers answer', () => {
+  const [a, b, c, d] = [
+    inventedCode(992_110),
+    inventedCode(992_111),
+    inventedCode(992_112),
+    inventedCode(992_113),
+  ];
+  const row = (cui: string, publicEntity: boolean, hasProfile: boolean, names: unknown) => ({
+    cui,
+    public_entity: publicEntity,
+    has_profile: hasProfile,
+    names,
+  });
+
+  it('gives a code outside the list with no profile and no name to test', async () => {
+    const guards = makeSitemapGuards(
+      answering([
+        row(a, false, false, []),
+        // Blank, or showing nothing: no letter and no digit once read.
+        row(b, false, false, ['  ', '', '\u200B', '-.-']),
+        row(c, true, false, []),
+        row(d, false, false, ['\u200B', 'TESTARE ALFA SA']),
+      ]),
+      NOBODY
+    );
+    const marked = await guards.nameMarked([a, b, c, d], () => true);
+    expect([...marked._unsafeUnwrap()].sort()).toEqual([a, b].sort());
+  });
+
+  it('gives only the codes outside the list, with no profile, with a marked name', async () => {
+    const guards = makeSitemapGuards(
+      answering([
+        row(a, false, false, ['TESTARE VASILE II']),
+        row(b, true, false, ['TESTARE VASILE PFA']),
+        row(c, false, true, ['TESTARE ION PFA']),
+        row(d, false, false, ['TESTARE ALFA SA', 'Testare Alfa']),
+      ]),
+      NOBODY
+    );
+    const marked = await guards.nameMarked([a, b, c, d], () => true);
+    expect([...marked._unsafeUnwrap()]).toEqual([a]);
+  });
+
+  it('refuses a failed read, a missing or doubled code, and a name that is not text', async () => {
+    const cases: readonly (readonly [string, Kysely<ProdDatabase>])[] = [
+      ['a failed read', failing()],
+      ['a missing code', answering([row(a, false, false, [])])],
+      ['a doubled code', answering([row(a, false, false, []), row(a, false, false, [])])],
+      ['a name that is not text', answering([row(a, false, false, [7]), row(b, false, false, [])])],
+      [
+        'names that are not a list',
+        answering([row(a, false, false, 'x'), row(b, false, false, [])]),
+      ],
+    ];
+    for (const [why, database] of cases) {
+      const marked = await makeSitemapGuards(database, NOBODY).nameMarked([a, b], () => true);
+      expect(marked.isErr(), why).toBe(true);
+    }
+  });
+
+  it('refuses a failed directory read too', async () => {
+    const allowed = await makeSitemapGuards(failing(), NOBODY).directoryAllowed(
+      spec('entities'),
+      [a],
+      () => true
+    );
+    expect(allowed.isErr()).toBe(true);
+  });
+});

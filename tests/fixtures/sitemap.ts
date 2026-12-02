@@ -69,10 +69,17 @@ export const fakeSitemapSource = (
   listKeys: async () => (typeof keys === 'function' ? keys() : ok(keys)),
 });
 
-/** Every code passes the directory rule; the function gives the `persons` among those asked. */
-export const fakeSitemapGuards = (persons: readonly string[] = []): SitemapGuards => ({
+/**
+ * Every code passes the directory rule; the function gives the `persons` among those asked, and
+ * the name markers the `marked` among those asked.
+ */
+export const fakeSitemapGuards = (
+  persons: readonly string[] = [],
+  marked: readonly string[] = []
+): SitemapGuards => ({
   directoryAllowed: async (_spec, codes) => ok(new Set(codes)),
   personCodes: async (codes) => ok(new Set(codes.filter((c) => persons.includes(c)))),
+  nameMarked: async (codes) => ok(new Set(codes.filter((c) => marked.includes(c)))),
 });
 
 /**

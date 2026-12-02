@@ -53,6 +53,12 @@ describe('sitemap: the step-1 types', () => {
     ]);
   });
 
+  it('reads the name markers on the buyers only', () => {
+    expect(SITEMAP_TYPES.filter((t) => t.nameMarkerGuard).map((t) => t.type)).toEqual([
+      'procurement-institutions',
+    ]);
+  });
+
   it('lets a public-entity membership stand in for a missing directory row on the public-body types only', () => {
     expect(SITEMAP_TYPES.filter((t) => t.publicEntityStandsIn).map((t) => t.type)).toEqual([
       'entities',

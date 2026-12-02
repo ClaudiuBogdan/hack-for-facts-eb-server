@@ -50,6 +50,12 @@ export interface SitemapTypeSpec {
    * it (privacy review, 1 Dec). A directory row, when there is one, always decides.
    */
   readonly publicEntityStandsIn: boolean;
+  /**
+   * A code outside `core.public_entities` and with no registry profile is left out when its
+   * directory name carries a natural person's legal-form marker (`hasNaturalPersonFormMarker`):
+   * the natural-person-form function cannot see such a code (personal-data, 1 Dec, the buyers).
+   */
+  readonly nameMarkerGuard: boolean;
 }
 
 const NUMERIC_CODE = /^[1-9][0-9]{0,9}$/u;
@@ -63,6 +69,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     order: 'numeric',
     organizationCodes: true,
     publicEntityStandsIn: true,
+    nameMarkerGuard: false,
   },
   {
     type: 'procurement-institutions',
@@ -70,6 +77,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     order: 'numeric',
     organizationCodes: true,
     publicEntityStandsIn: true,
+    nameMarkerGuard: true,
   },
   {
     type: 'public-enterprises',
@@ -77,6 +85,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     order: 'numeric',
     organizationCodes: true,
     publicEntityStandsIn: false,
+    nameMarkerGuard: false,
   },
   {
     type: 'public-enterprise-authorities',
@@ -84,6 +93,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     order: 'numeric',
     organizationCodes: true,
     publicEntityStandsIn: false,
+    nameMarkerGuard: false,
   },
   {
     type: 'courts',
@@ -91,6 +101,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     order: 'text',
     organizationCodes: false,
     publicEntityStandsIn: false,
+    nameMarkerGuard: false,
   },
   {
     type: 'ins-datasets',
@@ -98,6 +109,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     order: 'text',
     organizationCodes: false,
     publicEntityStandsIn: false,
+    nameMarkerGuard: false,
   },
   {
     type: 'ins-territories',
@@ -105,6 +117,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     order: 'numeric',
     organizationCodes: false,
     publicEntityStandsIn: false,
+    nameMarkerGuard: false,
   },
   {
     type: 'elections',
@@ -112,6 +125,7 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     order: 'text',
     organizationCodes: false,
     publicEntityStandsIn: false,
+    nameMarkerGuard: false,
   },
   {
     type: 'election-places',
@@ -119,10 +133,112 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     order: 'numeric',
     organizationCodes: false,
     publicEntityStandsIn: false,
+    nameMarkerGuard: false,
   },
 ];
 
 export type SitemapTypeName = (typeof SITEMAP_TYPES)[number]['type'];
+
+/**
+ * The Latin small capitals NFKD leaves as they are, read as their letters (an `ᴘꜰᴀ` is a PFA).
+ */
+const SMALL_CAPITALS: Readonly<Record<string, string>> = {
+  '\u1D00': 'a',
+  '\u0299': 'b',
+  '\u1D04': 'c',
+  '\u1D05': 'd',
+  '\u1D07': 'e',
+  '\uA730': 'f',
+  '\u0262': 'g',
+  '\u029C': 'h',
+  '\u026A': 'i',
+  '\u1D0A': 'j',
+  '\u1D0B': 'k',
+  '\u029F': 'l',
+  '\u1D0D': 'm',
+  '\u0274': 'n',
+  '\u1D0F': 'o',
+  '\u1D18': 'p',
+  '\uA7AF': 'q',
+  '\u0280': 'r',
+  '\uA731': 's',
+  '\u1D1B': 't',
+  '\u1D1C': 'u',
+  '\u1D20': 'v',
+  '\u1D21': 'w',
+  '\u028F': 'y',
+  '\u1D22': 'z',
+  '\u0131': 'i',
+};
+const SMALL_CAPITAL = new RegExp(`[${Object.keys(SMALL_CAPITALS).join('')}]`, 'gu');
+
+/** Letters that show nothing (the Hangul fillers), read as separators. */
+const INVISIBLE_LETTERS = /[\u115F\u1160\u3164\uFFA0]/gu;
+
+/**
+ * The words of a name: NFKD (compatibility forms such as full-width letters fold too), every
+ * combining mark dropped, every invisible character (a format character such as a soft hyphen or
+ * a zero-width space, a Hangul filler) and every modifier letter (an apostrophe-like letter) read
+ * as a separator, small capitals and the dotless i read as their letters, lower case, then split
+ * on everything that is not a letter or a digit.
+ */
+const wordsOf = (name: string): string[] =>
+  name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[\p{Cf}\p{Lm}]/gu, ' ')
+    .replace(INVISIBLE_LETTERS, ' ')
+    .replace(SMALL_CAPITAL, (letter) => SMALL_CAPITALS[letter] ?? letter)
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== '');
+
+/** The short markers, as they read once their letters are joined (II, PFA, IF). */
+const SHORT_MARKERS: ReadonlySet<string> = new Set(['ii', 'pfa', 'if']);
+/** The longest word that can be a short marker or a piece of one. */
+const SHORT_WORD = 3;
+
+/**
+ * The markers of several words, as their letters read joined: a phrase is found whatever divides
+ * its words or splits one of them (a line-break hyphen, a missing space).
+ */
+const PHRASE_MARKERS: readonly string[] = [
+  'persoanafizicaautorizata',
+  'intreprindereindividuala',
+  'intreprinderefamiliala',
+];
+
+/**
+ * A short marker written in pieces: within each run of consecutive short words, any consecutive
+ * words that join into II, PFA or IF (`I.I.`, `P.F.A.`, `P.FA.`, `PF A`, `I F`). A whole word is
+ * itself such a run of one.
+ */
+const hasShortMarker = (words: readonly string[]): boolean => {
+  for (let i = 0; i < words.length; i += 1) {
+    let joined = '';
+    for (let j = i; j < words.length && (words[j] ?? '').length <= SHORT_WORD; j += 1) {
+      joined += words[j] ?? '';
+      if (SHORT_MARKERS.has(joined)) return true;
+      if (joined.length > SHORT_WORD) break;
+    }
+  }
+  return false;
+};
+
+/**
+ * The name carries the legal form of a natural person's business: II, PFA or IF as whole words
+ * (also dotted, spaced or split, e.g. `P.F.A.`, `P.FA.`, `I I`), or the words PERSOANA FIZICA
+ * AUTORIZATA, INTREPRINDERE INDIVIDUALA or INTREPRINDERE FAMILIALA however divided, in any case
+ * and with any diacritics, compatibility forms, small capitals or invisible characters.
+ */
+export const hasNaturalPersonFormMarker = (name: string): boolean => {
+  const words = wordsOf(name);
+  const joined = words.join('');
+  return hasShortMarker(words) || PHRASE_MARKERS.some((marker) => joined.includes(marker));
+};
+
+/** The name holds no letter and no digit once read as above: nothing to test. */
+export const isBlankName = (name: string): boolean => wordsOf(name).length === 0;
 
 const BY_NAME = new Map(SITEMAP_TYPES.map((spec) => [spec.type, spec]));
 

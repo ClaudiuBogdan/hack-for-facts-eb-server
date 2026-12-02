@@ -97,6 +97,7 @@ const guards = (
   opts: {
     allowed?: (spec: SitemapTypeSpec) => ReadonlySet<string> | null;
     persons?: (codes: readonly string[]) => Result<ReadonlySet<string>, ApiError>;
+    marked?: (codes: readonly string[]) => Result<ReadonlySet<string>, ApiError>;
     onCall?: () => void;
   } = {}
 ): SitemapGuards & { personCalls: string[][] } => {
@@ -112,6 +113,10 @@ const guards = (
       opts.onCall?.();
       personCalls.push([...codes]);
       return opts.persons?.(codes) ?? ok(new Set<string>());
+    },
+    nameMarked: async (codes) => {
+      opts.onCall?.();
+      return opts.marked?.(codes) ?? ok(new Set<string>());
     },
   };
 };
@@ -278,6 +283,80 @@ describe('sitemap snapshot: a build', () => {
     await t.advance(0);
     expect(store.read('courts')?.kind).toBe('unavailable');
     expect(JSON.stringify(lines)).toContain('deadline');
+  });
+});
+
+describe('sitemap snapshot: the name markers of the buyers', () => {
+  it('drops the buyers the name markers give, counts them, and checks the final list again', async () => {
+    const t = manualTime();
+    let call = 0;
+    const g = guards({
+      marked: (codes) => {
+        call += 1;
+        return ok(new Set(codes.filter((c) => c === '9921012')));
+      },
+    });
+    const { store, lines } = storeWith(
+      [source('procurement-institutions', ['9921004', '9921012'])],
+      g,
+      t
+    );
+    store.start();
+    await t.advance(0);
+    const read = store.read('procurement-institutions');
+    expect(read?.kind === 'ready' ? read.snapshot.keys : null).toEqual(['9921004']);
+    expect(call).toBe(2);
+    expect(lines).toContainEqual(
+      expect.objectContaining({ outcome: 'published', droppedNameMarker: 1, finalNameMarked: 0 })
+    );
+  });
+
+  it('fails when the after-check finds a marked name on the final list', async () => {
+    const t = manualTime();
+    let call = 0;
+    const g = guards({
+      marked: (codes) => {
+        call += 1;
+        // A name changes between the first read and the after-check (the middle code of three).
+        return ok(new Set(call === 1 ? [] : codes.filter((c) => c === '9921005')));
+      },
+    });
+    const { store, lines } = storeWith(
+      [source('procurement-institutions', ['9921004', '9921005', '9921012'])],
+      g,
+      t
+    );
+    store.start();
+    await t.advance(0);
+    expect(store.read('procurement-institutions')?.kind).toBe('unavailable');
+    expect(JSON.stringify(lines)).toContain(
+      'a name with a natural-person legal-form marker on the final list'
+    );
+  });
+
+  it('fails when the names cannot be read', async () => {
+    const t = manualTime();
+    const g = guards({ marked: () => err(serviceUnavailable('the names could not be read')) });
+    const { store } = storeWith([source('procurement-institutions', ['9921004'])], g, t);
+    store.start();
+    await t.advance(0);
+    expect(store.read('procurement-institutions')?.kind).toBe('unavailable');
+  });
+
+  it('never reads the names for a type without the guard', async () => {
+    const t = manualTime();
+    let calls = 0;
+    const g = guards({
+      marked: () => {
+        calls += 1;
+        return ok(new Set<string>());
+      },
+    });
+    const { store } = storeWith([source('entities', ['9921004'])], g, t);
+    store.start();
+    await t.advance(0);
+    expect(store.read('entities')?.kind).toBe('ready');
+    expect(calls).toBe(0);
   });
 });
 

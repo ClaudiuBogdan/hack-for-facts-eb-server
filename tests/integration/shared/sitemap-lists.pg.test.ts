@@ -48,6 +48,18 @@ const CODE = {
   moderate: '9921021', // a personal_moderate organization
 } as const;
 const ALL = Object.values(CODE);
+
+/** Buyers for the name markers: none in the public-entities list unless said. */
+const MARKED = {
+  noProfile: inventedCode(992_103), // 'TESTARE VASILE II', no registry profile
+  withProfile: inventedCode(992_104), // 'TESTARE ION PFA', with a profile in the published edition
+  publicBody: inventedCode(992_105), // a marker in its name, but in the public-entities list
+  plain: inventedCode(992_106), // no marker, no profile
+  displayOnly: inventedCode(992_107), // the marker only in its display name
+  sealedProfile: inventedCode(992_108), // 'TESTARE ANA PFA', a profile in the sealed edition only
+  blankName: inventedCode(992_109), // a blank name, no profile
+  buildingProfile: inventedCode(992_114), // 'TESTARE DAN PFA', a profile in an edition being built only
+} as const;
 const COURT = 'TRIBFICTIV';
 
 const sha = (c: string): string => c.repeat(64);
@@ -85,13 +97,42 @@ const seed = async (): Promise<void> => {
   try {
     await q('begin');
     await q('set local session_replication_role = replica');
-    const organization = (cui: string, kind: string, privacy: string) =>
+    const organization = (
+      cui: string,
+      kind: string,
+      privacy: string,
+      name = 'FIXTURE NAME',
+      displayName: string | null = null
+    ) =>
       q(
         `insert into core.organizations
-           (cui, kind, name, normalized_name, first_seen_source, privacy_class, attrs)
-         values ($1, $2, 'FIXTURE NAME', 'fixture name', 'test', $3, '{}'::jsonb)`,
-        [cui, kind, privacy]
+           (cui, kind, name, display_name, normalized_name, first_seen_source, privacy_class,
+            attrs)
+         values ($1, $2, $4, $5, 'fixture name', 'test', $3, '{}'::jsonb)`,
+        [cui, kind, privacy, name, displayName]
       );
+    await organization(MARKED.noProfile, 'company', 'public', 'TESTARE VASILE II');
+    await organization(MARKED.withProfile, 'company', 'public', 'TESTARE ION PFA');
+    await organization(
+      MARKED.publicBody,
+      'public_entity',
+      'public',
+      'TESTARE ÎNTREPRINDERE INDIVIDUALĂ'
+    );
+    await organization(MARKED.plain, 'company', 'public', 'TESTARE ALFA SA');
+    await organization(
+      MARKED.displayOnly,
+      'company',
+      'public',
+      'TESTARE BETA',
+      'Testare Beta I.I.'
+    );
+    await organization(MARKED.sealedProfile, 'company', 'public', 'TESTARE ANA PFA');
+    await organization(MARKED.blankName, 'company', 'public', ' ');
+    await organization(MARKED.buildingProfile, 'company', 'public', 'TESTARE DAN PFA');
+    await q(`insert into core.public_entities (cui, name) values ($1, 'FIXTURE BODY')`, [
+      MARKED.publicBody,
+    ]);
     await organization(CODE.publicBody, 'public_entity', 'public');
     await organization(CODE.restrictedBody, 'public_entity', 'restricted');
     await organization(CODE.soleTraderBody, 'public_entity', 'public');
@@ -106,7 +147,11 @@ const seed = async (): Promise<void> => {
       await q(`insert into core.public_entities (cui, name) values ($1, 'FIXTURE BODY')`, [cui]);
     }
 
-    const edition = async (contentKey: string, snapshot: string): Promise<string> => {
+    const edition = async (
+      contentKey: string,
+      snapshot: string,
+      state: 'verified' | 'building' = 'verified'
+    ): Promise<string> => {
       const inserted = await q(
         `insert into companies_v2.onrc_editions
            (content_key, source_snapshot_id, source_published_at, manifest,
@@ -115,9 +160,9 @@ const seed = async (): Promise<void> => {
             state, seal)
          values ($1, $2, '2026-06-01'::date, $3::jsonb, 'onrc-interpretation-v1',
                  'onrc-privacy-v1', 'onrc-dimension-v1', 'public-legal-person-v1', $4, $5,
-                 'verified', '{"fixture":true}'::jsonb)
+                 $6, case when $6 = 'verified' then '{"fixture":true}'::jsonb end)
          returning edition_id::text as id`,
-        [contentKey, snapshot, MANIFEST, sha('d'), sha('e')]
+        [contentKey, snapshot, MANIFEST, sha('d'), sha('e'), state]
       );
       return String(inserted[0]?.['id']);
     };
@@ -143,9 +188,14 @@ const seed = async (): Promise<void> => {
       );
     const published = await edition(sha('a'), 'test-sitemap-published');
     const sealed = await edition(sha('c'), 'test-sitemap-sealed');
+    const building = await edition(sha('f'), 'test-sitemap-building', 'building');
     await profile(published, CODE.publishedPerson, 'PF', 'excluded');
     await profile(published, CODE.soleTraderBody, 'SRL', 'eligible');
     await profile(sealed, CODE.soleTraderBody, 'PFA', 'excluded');
+    await profile(published, MARKED.withProfile, 'SRL', 'eligible');
+    await profile(sealed, MARKED.sealedProfile, 'SRL', 'eligible');
+    // An edition still being built says nothing: this code is read as having no profile.
+    await profile(building, MARKED.buildingProfile, 'SRL', 'eligible');
 
     await q(`update companies_analytics.privacy_state set epoch = epoch + 1 where singleton`);
     const event = await q(
@@ -231,6 +281,15 @@ d('sitemap lists on the real schema', () => {
     );
   });
 
+  it('gives the buyers outside the list with no profile whose name carries a legal-form marker', async () => {
+    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db));
+    // A profile in a sealed edition exempts a code as one in the published edition does.
+    const marked = await guards.nameMarked(Object.values(MARKED), always);
+    expect([...marked._unsafeUnwrap()].sort()).toEqual(
+      [MARKED.noProfile, MARKED.displayOnly, MARKED.blankName, MARKED.buildingProfile].sort()
+    );
+  });
+
   it('builds and publishes only the public bodies that pass every guard, in order', async () => {
     const time = manualTime();
     const store = makeSitemapStore({
@@ -271,5 +330,45 @@ d('sitemap lists on the real schema', () => {
     }
     const courts = await makeJudicialSitemapSources(db)[0]?.listKeys(new AbortController().signal);
     expect(courts?._unsafeUnwrap()).toContain(COURT);
+  });
+
+  // Last: it withdraws the publication for the rest of the file.
+  it('counts no profile while no edition is published, so the name markers read every buyer', async () => {
+    const withdraw = async (statement: string) => {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('set local session_replication_role = replica');
+        await client.query(statement);
+        await client.query('commit');
+      } finally {
+        client.release();
+      }
+    };
+    const expected = [
+      MARKED.noProfile,
+      MARKED.withProfile,
+      MARKED.displayOnly,
+      MARKED.sealedProfile,
+      MARKED.blankName,
+      MARKED.buildingProfile,
+    ].sort();
+    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db));
+    // The published edition closed to the public: the publication reads as unavailable.
+    await withdraw(
+      `update companies_v2.onrc_editions e
+          set public_access_enabled = false, access_withdrawal_reason = 'sitemap lists',
+              access_withdrawn_at = now()
+         from companies_v2.onrc_publication p
+        where p.singleton and e.edition_id = p.active_edition_id`
+    );
+    const unavailable = await guards.nameMarked(Object.values(MARKED), always);
+    expect([...unavailable._unsafeUnwrap()].sort()).toEqual(expected);
+    // No edition published at all.
+    await withdraw(
+      `update companies_v2.onrc_publication set active_edition_id = null where singleton`
+    );
+    const unpublished = await guards.nameMarked(Object.values(MARKED), always);
+    expect([...unpublished._unsafeUnwrap()].sort()).toEqual(expected);
   });
 });
