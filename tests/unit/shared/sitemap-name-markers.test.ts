@@ -63,6 +63,16 @@ describe('the natural-person legal-form marker of a name', () => {
     'TESTARE INTREPRINDEREA DE TRANSPORT SA',
     'PERSOANA JURIDICA TESTARE',
     'COMPANIA DE APA TESTARE',
+    // II as the tail of a word after a letter with a diacritic: the letter folds into the word,
+    // never a word break (in both the comma and the cedilla forms, and in other cases).
+    'TESTARE FICTIVAȘII',
+    'TESTARE FICTIVAŞII',
+    'TESTARE FICTIVAȚII',
+    'TESTARE FICTIVAŢII',
+    'TESTARE FICTIVĂII',
+    'testare fictivașii',
+    'TESTARE FICTIVAȘIF',
+    'TESTARE FICTIVAȘPFA',
     '',
   ])('finds none in %s', (name) => {
     expect(hasNaturalPersonFormMarker(name)).toBe(false);
