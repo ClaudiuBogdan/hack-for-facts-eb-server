@@ -196,15 +196,24 @@ kubectl top pods -n hack-for-facts-<env>
 - [ArgoCD Documentation](https://argo-cd.readthedocs.io/)
 - [CloudNativePG Documentation](https://cloudnative-pg.io/docs/)
 
-## Chronos migration deployment boundary (2026-09-05)
+## Chronos release
 
-User-approved migration work publishes server/client `dev` and updates only
-`overlays/chronos-dev`. **Amendment 2026-09-09 (slice 1):** the base is no longer
-frozen — `base/configmap.yaml` lost `REDESIGN_SURFACE_ENABLED` and the base image built
-from `dev` now serves no legacy `/graphql`. Phoenix dev's Argo app must therefore be
-pinned to the `phoenix-last-full` tag (X/F3 handover) so it STOPS following `dev`; the
-pin is the freeze. The Chronos Argo applications live outside this repository. Production promotion from this dev branch is
-suspended for the migration: do not merge these delivery changes to `main` or
-trigger production promotion until a separate production plan is approved.
-The client's existing production job still reads the pre-slice-1 shared-base image;
-it must not be redirected to the Chronos development pin.
+Dev CI pushes the image to Griffin Harbor and commits its source SHA and registry digest in
+[`components/chronos-image/pin.yaml`](components/chronos-image/pin.yaml). Both Chronos overlays consume this pin.
+Render them with `kubectl kustomize k8s/overlays/chronos-dev` and
+`kubectl kustomize k8s/overlays/chronos-prod`.
+
+After the production Argo application is activated, release with a direct fast-forward:
+`git push origin <verified-dev-pin-commit>:refs/heads/main`. Select the pin commit written by the successful dev build. Sync that commit to dev,
+verify the running image against its digest, and run the smoke checks before promotion. Argo watches the production overlay on main. Keep the
+registry digest available for rollback. For paired releases, verify the API before promoting
+the client. Roll back the client first when it depends on the newer API.
+
+The production overlay manages the existing app Deployment. Runtime configuration, secret values
+and cluster resources are provisioned separately. Confirm the legacy production Argo application
+is frozen or retired before the first main promotion.
+
+The production private ConfigMap supplies the endpoint suffixes `USER_DATA_DATABASE_URL_ENDPOINT`
+and `PROCUREMENT_DATABASE_URL_ENDPOINT` (everything following the credentials and @), plus
+`CONFIG_BULLMQ_REDIS_URL` and the four existing sender/reply address variables prefixed with `CONFIG_`. These keys must be present
+before the first sync. Kubernetes expands the database credentials and endpoint in the pod environment.

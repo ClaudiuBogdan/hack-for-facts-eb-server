@@ -20,8 +20,5 @@ patches:
 - path: configmap-patch.yaml
 - path: workload-patch.yaml
 
-# Chronos image pin is independent of the shared Phoenix base.
-images:
-- name: harbor.devostack.com/hack-for-facts/hack-for-facts-eb-server
-  newName: harbor.musclecode.io/transparenta-eu-services/hack-for-facts-eb-server
-  newTag: 4de5bc6b0ccef5290755b19fed382e2ec2a50626
+components:
+- ../../components/chronos-image

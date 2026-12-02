@@ -1,0 +1,366 @@
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  minReadySeconds: 10
+  progressDeadlineSeconds: 600
+  replicas: 4
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: hack-for-facts-eb-server
+      app.kubernetes.io/environment: production
+      app.kubernetes.io/name: hack-for-facts-eb-server
+      app.kubernetes.io/part-of: transparenta-eu
+  strategy:
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        image-sha: from-chronos-image-component
+      labels:
+        app: hack-for-facts-eb-server
+        app.kubernetes.io/environment: production
+        app.kubernetes.io/name: hack-for-facts-eb-server
+        app.kubernetes.io/part-of: transparenta-eu
+        transparenta.eu/log-export: enabled
+        transparenta.eu/private-precutover: enabled
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - chronos
+                      - zeus-chronos-01
+      automountServiceAccountToken: false
+      containers:
+        - args:
+            - dist/redesign-api.js
+          command:
+            - /nodejs/bin/node
+            - /etc/transparenta-log-export/app-log-export.mjs
+          env:
+            - name: K8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.name
+            - name: K8S_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.namespace
+            - name: K8S_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: spec.nodeName
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: spec.nodeName
+            - name: APP_VERSION
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.annotations['image-sha']
+            - name: K8S_DEPLOYMENT_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.labels['app']
+            - name: NODE_ENV
+              value: production
+            - name: TRANSPARENTA_LOG_SERVICE
+              value: hack-for-facts-eb-server
+            - name: TRANSPARENTA_POD_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.name
+            - name: TRANSPARENTA_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: spec.nodeName
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  key: username
+                  name: transparenta-prod-api-general-credentials
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: password
+                  name: transparenta-prod-api-general-credentials
+            - name: PROD_CLICKHOUSE_USER
+              valueFrom:
+                secretKeyRef:
+                  key: username
+                  name: transparenta-clickhouse-procurement-api-reader
+            - name: PROD_CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: password
+                  name: transparenta-clickhouse-procurement-api-reader
+            - name: USER_DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  key: username
+                  name: transparenta-eu-prod-user-db-runtime
+            - name: USER_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: password
+                  name: transparenta-eu-prod-user-db-runtime
+            - name: USER_DATA_DATABASE_URL_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: hack-for-facts-eb-server-private-config
+                  key: USER_DATA_DATABASE_URL_ENDPOINT
+            - name: USER_DATA_DATABASE_URL
+              value: postgresql://$(USER_DB_USERNAME):$(USER_DB_PASSWORD)@$(USER_DATA_DATABASE_URL_ENDPOINT)
+            - name: CLERK_WEBHOOK_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: CLERK_WEBHOOK_SIGNING_SECRET
+                  name: transparenta-eu-prod-clerk-webhook
+            - name: PROCUREMENT_DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  key: username
+                  name: transparenta-prod-api-public-credentials
+            - name: PROCUREMENT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: password
+                  name: transparenta-prod-api-public-credentials
+            - name: PROCUREMENT_DATABASE_URL_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: hack-for-facts-eb-server-private-config
+                  key: PROCUREMENT_DATABASE_URL_ENDPOINT
+            - name: PROCUREMENT_DATABASE_URL
+              value: postgresql://$(PROCUREMENT_DB_USERNAME):$(PROCUREMENT_DB_PASSWORD)@$(PROCUREMENT_DATABASE_URL_ENDPOINT)
+            - name: BULLMQ_REDIS_URL
+              value: ""
+              valueFrom:
+                configMapKeyRef:
+                  name: hack-for-facts-eb-server-private-config
+                  key: CONFIG_BULLMQ_REDIS_URL
+            - name: BULLMQ_REDIS_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  key: BULLMQ_REDIS_USERNAME
+                  name: transparenta-eu-prod-bullmq-api-readiness
+            - name: BULLMQ_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: BULLMQ_REDIS_PASSWORD
+                  name: transparenta-eu-prod-bullmq-api-readiness
+            - name: PROD_MEILI_SEARCH_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: apiKey
+                  name: transparenta-eu-prod-meili-api-read
+            - name: PROD_OPENSEARCH_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  key: username
+                  name: transparenta-eu-prod-opensearch-api-read
+            - name: PROD_OPENSEARCH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: password
+                  name: transparenta-eu-prod-opensearch-api-read
+            - name: UNSUBSCRIBE_HMAC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: UNSUBSCRIBE_HMAC_SECRET
+                  name: transparenta-eu-prod-unsubscribe-signing
+            - name: COMPANIES_ANALYTICS_CLICKHOUSE_URL
+              valueFrom:
+                configMapKeyRef:
+                  key: PROD_CLICKHOUSE_URL
+                  name: hack-for-facts-eb-server-private-config
+            - name: COMPANIES_ANALYTICS_CLICKHOUSE_DATABASE
+              value: companies_analytics
+            - name: COMPANIES_ANALYTICS_CLICKHOUSE_USER
+              valueFrom:
+                secretKeyRef:
+                  key: username
+                  name: transparenta-eu-prod-companies-clickhouse-reader
+            - name: COMPANIES_ANALYTICS_CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: password
+                  name: transparenta-eu-prod-companies-clickhouse-reader
+            - name: CLERK_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: CLERK_SECRET_KEY
+                  name: transparenta-eu-prod-website-mail-support
+            - name: RESEND_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: RESEND_WEBHOOK_SECRET
+                  name: transparenta-eu-prod-website-mail-support
+            - name: API_BASE_URL
+              value: https://api.transparenta.eu
+            - name: NOTIFICATION_DELIVERY_ENABLED
+              value: "false"
+            - name: RESEND_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: RESEND_API_KEY
+                  name: transparenta-eu-prod-website-resend-api-key
+            - name: EMAIL_FROM_ADDRESS
+              value: ""
+              valueFrom:
+                configMapKeyRef:
+                  name: hack-for-facts-eb-server-private-config
+                  key: CONFIG_EMAIL_FROM_ADDRESS
+            - name: FUNKY_EMAIL_FROM_ADDRESS
+              value: ""
+              valueFrom:
+                configMapKeyRef:
+                  name: hack-for-facts-eb-server-private-config
+                  key: CONFIG_FUNKY_EMAIL_FROM_ADDRESS
+            - name: FUNKY_EMAIL_REPLY_TO_ADDRESS
+              value: ""
+              valueFrom:
+                configMapKeyRef:
+                  name: hack-for-facts-eb-server-private-config
+                  key: CONFIG_FUNKY_EMAIL_REPLY_TO_ADDRESS
+            - name: FUNKY_EMAIL_FROM_ADDRESS_CC
+              value: ""
+              valueFrom:
+                configMapKeyRef:
+                  name: hack-for-facts-eb-server-private-config
+                  key: CONFIG_FUNKY_EMAIL_FROM_ADDRESS_CC
+            - name: TRANSPARENTA_API_ACCESS_LOG
+              value: production
+          envFrom:
+            - configMapRef:
+                name: hack-for-facts-eb-server-private-config
+          image: hack-for-facts-eb-server
+          imagePullPolicy: IfNotPresent
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /nodejs/bin/node
+                  - -e
+                  - setTimeout(() => {}, 20000)
+          livenessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /api/v1/live
+              port: 3000
+              scheme: HTTP
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            successThreshold: 1
+            timeoutSeconds: 3
+          name: hack-for-facts-eb-server
+          ports:
+            - containerPort: 3000
+              protocol: TCP
+          readinessProbe:
+            failureThreshold: 1
+            httpGet:
+              path: /api/v1/ready
+              port: 3000
+              scheme: HTTP
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            successThreshold: 1
+            timeoutSeconds: 5
+          resources:
+            limits:
+              cpu: "3"
+              memory: 4Gi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsGroup: 1001
+            runAsNonRoot: true
+            runAsUser: 1001
+          startupProbe:
+            failureThreshold: 24
+            httpGet:
+              path: /api/v1/live
+              port: 3000
+              scheme: HTTP
+            periodSeconds: 5
+            successThreshold: 1
+            timeoutSeconds: 3
+          volumeMounts:
+            - mountPath: /etc/transparenta-log-export
+              name: transparenta-log-export
+              readOnly: true
+            - mountPath: /var/run/secrets/chronos-app-ca
+              name: dependency-cas
+              readOnly: true
+      imagePullSecrets:
+        - name: transparenta-eu-prod-registry-pull
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: hack-for-facts-eb-server
+      terminationGracePeriodSeconds: 120
+      tolerations:
+        - effect: NoSchedule
+          key: dedicated
+          operator: Equal
+          value: compute
+      topologySpreadConstraints:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/environment: production
+              app.kubernetes.io/name: hack-for-facts-eb-server
+          maxSkew: 1
+          minDomains: 2
+          nodeAffinityPolicy: Honor
+          nodeTaintsPolicy: Honor
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+      volumes:
+        - configMap:
+            defaultMode: 420
+            name: transparenta-app-log-export-v5
+          name: transparenta-log-export
+        - name: dependency-cas
+          projected:
+            defaultMode: 420
+            sources:
+              - configMap:
+                  items:
+                    - key: node-trust-bundle.crt
+                      path: node-trust-bundle.crt
+                    - key: user-db-ca.crt
+                      path: user-db.crt
+                    - key: bullmq-ca.crt
+                      path: bullmq.crt
+                    - key: opensearch-ca.crt
+                      path: opensearch.crt
+                  name: transparenta-eu-prod-api-node-trust-d64b7df818
+metadata:
+  name: hack-for-facts-eb-server
+  labels:
+    app.kubernetes.io/environment: production
+    app.kubernetes.io/name: hack-for-facts-eb-server
+    app.kubernetes.io/part-of: transparenta-eu
