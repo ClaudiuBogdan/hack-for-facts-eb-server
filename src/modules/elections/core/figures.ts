@@ -142,6 +142,19 @@ const sameCoverage = (
   left.includesDiaspora === right.includesDiaspora &&
   missingScopes(left) === missingScopes(right);
 
+/** Sum of the reported votes/none rows at one place, when they cover the same electorate. */
+export const reportedVoteTotal = (votes: readonly ElectionTally[]): string | null => {
+  const first = votes[0];
+  if (first === undefined) return null;
+  let total = 0n;
+  for (const vote of votes) {
+    if (vote.countedPopulation !== first.countedPopulation || !sameCoverage(vote, first))
+      return null;
+    total += BigInt(vote.value);
+  }
+  return total.toString();
+};
+
 /** numerator × 100 / denominator, rounded half-up to two decimals; null for a zero denominator. */
 export const percentOf = (numerator: string, denominator: string): string | null => {
   const n = BigInt(numerator);

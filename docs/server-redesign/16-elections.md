@@ -161,10 +161,24 @@ column. Other UATs retain their figures.
   on an incomplete vote roster. A lead in votes supplies no allocation evidence.
 - `leader`, `runnerUp` and `awarded` are zero-based indices into `competitors`. Its public
   fields are `kind`, `actorKey` and the display `label`, including independent ballot names.
-  `actorVotes` contains an aligned votes vector per distinct requested actor, in first-requested order.
+  `actorVotes` contains aligned `votes` and `share` vectors per distinct requested actor, in
+  first-requested order.
+- `actorVotes.share` and `optionVotes.share` carry the percentage from the corresponding detail
+  tally. A share requires an all-voter tally and a positive valid-vote count from the same
+  contest at the same scope, with matching geographic completeness, missing places and diaspora
+  inclusion. An unqualified share is null even when the table supplies both counts.
+- `reportedVotes` sums every reported `votes/none` tally for the place, including actors outside
+  the request and competitors without an actor key. It is null for an empty return or when the
+  vote rows differ in counted population or geographic coverage. The sum can be available
+  even when the valid-vote denominator is missing.
+- For a `referendum:*` office, `optionVotes` lists the question's two ballot options in printed
+  order (Da, Nu). Tallies are matched by the reviewed keys `option:yes` and `option:no` across
+  variations in the stored labels. Each option has a `label` and aligned `votes` and `share`
+  vectors, including nulls for missing returns. Other offices return an empty list. REST
+  returns the full table and GraphQL returns the selected columns and subfields.
 - `qualityDefaults` gives the most frequent quality among rows with unambiguous or absent contests
-  for each figure column, including
-  `actorVotes:<actorKey>`. Apply each `qualityExceptions` entry at its zero-based `placeIndex`
+  for the turnout, race and award columns and for each `actorVotes:<actorKey>` count.
+  Apply each `qualityExceptions` entry at its zero-based `placeIndex`
   for `quality.column`. Derived columns carry the least certain status, partial completeness
   if any input is partial, unknown finality for mixed inputs, and the union of public issues.
   `coverageState` is the published state when the relevant coverage cells agree. A place-specific

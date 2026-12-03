@@ -269,6 +269,12 @@ export const electionsTypeDefs =
   type ElectionActorVoteColumn {
     actorKey: String!
     votes: [BigInt]!
+    share: [String]!
+  }
+  type ElectionOptionVoteColumn {
+    label: String!
+    votes: [BigInt]!
+    share: [String]!
   }
   type ElectionColumnQuality {
     coverageState: ElectionCoverageState
@@ -310,6 +316,8 @@ export const electionsTypeDefs =
     awarded: [Int]!
     competitors: [ElectionMapCompetitor!]!
     actorVotes: [ElectionActorVoteColumn!]!
+    optionVotes: [ElectionOptionVoteColumn!]!
+    reportedVotes: [BigInt]!
     qualityDefaults: [ElectionColumnQuality!]!
     qualityExceptions: [ElectionPlaceQuality!]!
   }

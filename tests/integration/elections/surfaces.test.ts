@@ -34,6 +34,7 @@ import {
   OCCURRENCE,
   PRIOR_COUNCIL,
   PRIOR_COUNCIL_OCCURRENCE,
+  REFERENDUM_2019,
   makeFakeElectionsRepo,
 } from '../../fixtures/elections/results.js';
 
@@ -377,6 +378,35 @@ describe('elections GraphQL contract', () => {
 });
 
 describe('public UAT table and tallies selections', () => {
+  it('serves 2019 question one in ballot order with independently selectable vote columns', async () => {
+    const result = await gql(
+      `query($q:ID!, $m:ID!) {
+      referendum: electionUatTable(occurrenceKey:$q,office:"referendum:q1") {
+        siruta optionVotes {label votes share}
+      }
+      mayor: electionUatTable(occurrenceKey:$m,office:"mayor",countyCode:"AB",actorKeys:["partidul-a"]) {
+        reportedVotes actorVotes {share} optionVotes {label}
+      }
+    }`,
+      { q: REFERENDUM_2019, m: OCCURRENCE }
+    );
+    expect(result.body.errors, result.raw).toBeUndefined();
+    expect(result.body.data).toEqual({
+      referendum: {
+        siruta: ['1017', '1026'],
+        optionVotes: [
+          { label: 'Da', votes: ['2', '0'], share: ['10.00', null] },
+          { label: 'Nu', votes: ['18', null], share: ['90.00', null] },
+        ],
+      },
+      mayor: {
+        reportedVotes: ['950', null],
+        actorVotes: [{ share: ['63.16', null] }],
+        optionVotes: [],
+      },
+    });
+  });
+
   it('serves the unpaged analysis anonymously while scopes page two requires identity', async () => {
     const read = await gql(
       `query($o:ID!) { electionUatTable(occurrenceKey:$o,office:"mayor",countyCode:"AB") {

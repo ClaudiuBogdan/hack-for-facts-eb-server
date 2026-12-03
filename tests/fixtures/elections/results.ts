@@ -120,6 +120,12 @@ const contest = (
 });
 
 const MAYOR_FIGURES = figures(ALBA_IULIA, '600', '350', '950');
+export const REFERENDUM_2019 = 'ro:referendum:2019:2019-05-26';
+const q1Option = (key: string, label: string, value: string) =>
+  votes(
+    { competitorKey: key, kind: 'ballot_option', actorKey: null, label, reportedLabels: [label] },
+    value
+  );
 const COUNCIL_FIGURES = figures(ALBA, '2000', '1000', '3000');
 const councilChild = figures(ALBA_IULIA, '1200', '600', '1800');
 const COUNCIL_CHILDREN = [councilChild, figures(ALBAC, '800', '400', null)];
@@ -294,6 +300,33 @@ export const makeFakeElectionsRepo = (): FakeElectionsRepo => {
     },
     uatTable: (request) => {
       calls.push('uatTable');
+      if (request.occurrenceKey === REFERENDUM_2019 && request.office === 'referendum:q1')
+        return Promise.resolve(
+          ok({
+            publicationId: '4',
+            coverage: [],
+            unmatchedPlaceKeys: [],
+            rows: [
+              {
+                place: ALBA_IULIA,
+                jurisdictionKey: 'national',
+                annulled: false,
+                tallies: [
+                  q1Option('option:no', 'Răspuns negativ', '18'),
+                  q1Option('option:yes', 'Răspuns afirmativ', '2'),
+                ],
+                turnout: [turnout('valid', '20')],
+              },
+              {
+                place: ALBAC,
+                jurisdictionKey: 'national',
+                annulled: false,
+                tallies: [q1Option('option:yes', 'Pentru', '0')],
+                turnout: [],
+              },
+            ],
+          })
+        );
       if (request.occurrenceKey !== OCCURRENCE) return Promise.resolve(ok(null));
       if (request.office !== 'mayor')
         return Promise.resolve(err(invalidInput('Unknown office.', 'office')));

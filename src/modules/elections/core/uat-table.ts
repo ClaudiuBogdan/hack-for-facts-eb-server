@@ -2,12 +2,13 @@ import { err, ok, type Result } from 'neverthrow';
 
 import { databaseError, type ApiError } from '@/modules/shared/index.js';
 
-import { toCoverageCell, toScopeFigures } from './figures.js';
+import { reportedVoteTotal, toCoverageCell, toScopeFigures } from './figures.js';
 
 import type {
   ElectionCompetitor,
   ElectionCoverageCell,
   ElectionColumnQuality,
+  ElectionTally,
   ElectionTurnoutFigure,
   ElectionUatTable,
   ElectionUatCells,
@@ -28,6 +29,11 @@ const RACE_COLUMNS = [
   'competitorCount',
 ] as const;
 const COUNT_COLUMNS = ['registered', 'voted', 'valid'] as const;
+// All published referendum questions use these two reviewed choices, in ballot order.
+const REFERENDUM_OPTIONS = [
+  { key: 'option:yes', label: 'Da' },
+  { key: 'option:no', label: 'Nu' },
+] as const;
 
 type Quality = Omit<ElectionColumnQuality, 'column'>;
 type Evidence = Pick<
@@ -37,7 +43,7 @@ type Evidence = Pick<
 
 interface ProjectedRow extends ElectionUatCells {
   readonly ambiguousContest: boolean;
-  readonly actorVotes: ReadonlyMap<string, string | null>;
+  readonly votesByKey: ReadonlyMap<string, ElectionTally>;
   readonly qualities: Readonly<Record<string, Quality>>;
 }
 
@@ -99,7 +105,7 @@ const projectRow = (
   const { place, turnout, tallies, participation, race } = mapped.value;
   if (place.sirutaCode === null || place.name === null)
     return err(databaseError('Invalid UAT roster row.'));
-  const votes = tallies.filter((t) => t.measure === 'votes');
+  const votes = tallies.filter((t) => t.measure === 'votes' && t.allocationPhase === 'none');
   const mandates = tallies.filter((t) => t.measure === 'mandates' && t.allocationPhase === 'final');
   const positive = mandates.filter((t) => t.value !== '0');
   const award = positive.length === 1 ? positive[0] : undefined;
@@ -134,13 +140,18 @@ const projectRow = (
     'turnout:valid'
   );
   qualities['awarded'] = quality(mandates, 'mandates');
-  const actorVotes = new Map<string, string | null>();
+  const votesByKey = new Map<string, ElectionTally>();
   for (const actorKey of actorKeys) {
     const rows = votes.filter((t) => t.competitor.actorKey === actorKey);
     // Election-local lists have no reviewed actor link. Ambiguous links cannot stand for a single tally.
     if (rows.length > 1) return err(databaseError('Ambiguous UAT actor vote.'));
-    actorVotes.set(actorKey, rows[0]?.value ?? null);
+    if (rows[0] !== undefined) votesByKey.set(actorKey, rows[0]);
     qualities['actorVotes:' + actorKey] = quality(rows, 'votes');
+  }
+  if (request.office.startsWith('referendum:')) {
+    for (const vote of votes)
+      if (vote.competitor.kind === 'ballot_option')
+        votesByKey.set(vote.competitor.competitorKey, vote);
   }
   return ok({
     ambiguousContest: row.ambiguousContest === true,
@@ -150,6 +161,7 @@ const projectRow = (
     registered: count('registered'),
     voted: count('voted'),
     valid: count('valid'),
+    reportedVotes: reportedVoteTotal(votes),
     participationPercent: participation?.percent ?? null,
     leader: race === null ? null : competitorIndex(race.leader.competitor),
     runnerUp: race?.runnerUp == null ? null : competitorIndex(race.runnerUp.competitor),
@@ -169,7 +181,7 @@ const projectRow = (
       award.status !== 'SUSPECT'
         ? competitorIndex(award.competitor)
         : null,
-    actorVotes,
+    votesByKey,
     qualities,
   });
 };
@@ -236,6 +248,10 @@ export const buildUatTable = (
     rows.push(result.value);
   }
   const column = <K extends keyof ElectionUatCells>(key: K) => rows.map((row) => row[key]);
+  const voteColumn = (key: string) => ({
+    votes: rows.map((row) => row.votesByKey.get(key)?.value ?? null),
+    share: rows.map((row) => row.votesByKey.get(key)?.share?.percent ?? null),
+  });
   return ok({
     publicationId: record.publicationId,
     occurrenceKey: request.occurrenceKey,
@@ -248,6 +264,7 @@ export const buildUatTable = (
     registered: column('registered'),
     voted: column('voted'),
     valid: column('valid'),
+    reportedVotes: column('reportedVotes'),
     participationPercent: column('participationPercent'),
     leader: column('leader'),
     runnerUp: column('runnerUp'),
@@ -259,10 +276,10 @@ export const buildUatTable = (
     competitorCount: column('competitorCount'),
     awarded: column('awarded'),
     competitors,
-    actorVotes: actorKeys.map((actorKey) => ({
-      actorKey,
-      votes: rows.map((row) => row.actorVotes.get(actorKey) ?? null),
-    })),
+    actorVotes: actorKeys.map((actorKey) => ({ actorKey, ...voteColumn(actorKey) })),
+    optionVotes: request.office.startsWith('referendum:')
+      ? REFERENDUM_OPTIONS.map(({ key, label }) => ({ label, ...voteColumn(key) }))
+      : [],
     ...compressQuality(
       [
         ...COUNT_COLUMNS,
