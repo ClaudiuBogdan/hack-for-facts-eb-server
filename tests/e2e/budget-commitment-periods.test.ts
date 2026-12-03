@@ -19,6 +19,7 @@ import {
 } from '@/modules/budget/core/commitment-periods.js';
 import { commitmentDashboardSql } from '@/modules/budget/shell/repo/commitment-dashboard-repo.js';
 import { makeBudgetPeriodRepo } from '@/modules/budget/shell/repo/commitment-periods-repo.js';
+import { makeEntityAnalyticsReads } from '@/modules/budget/shell/repo/entity-analytics.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
@@ -306,6 +307,33 @@ describe('commitment period reader on real DDL', () => {
       .catch((error: unknown) => {
         if (!(error instanceof Error) || error.message !== 'fixture-rollback') throw error;
       });
+  });
+  it('commitment timeseries excludeTransfers reads the facts without transfer lines (BUD-1WE7)', async () => {
+    const reads = makeEntityAnalyticsReads({ db, options: {}, fundingMap: {}, asOf: {} } as never);
+    const series = async (frequency: 'MONTH' | 'QUARTER') =>
+      (
+        await reads.commitmentTimeseries({
+          entityCui: query.cui,
+          reportType: query.reportType,
+          metric: 'plati_trezor',
+          frequency,
+          yearFrom: 2025,
+          yearTo: 2025,
+          excludeTransfers: true,
+        })
+      )._unsafeUnwrap();
+    // plati_trezor is metric index 10: 25+10 and 90071992547409.91+10; the 51.01.01 line (999+10) is left out.
+    expect((await series('MONTH')).find((p) => p.period.month === 8)?.amount).toBe(
+      '90071992547454.91'
+    );
+    expect((await series('QUARTER')).find((p) => p.period.quarter === 3)?.amount).toBe(
+      '90071992547454.91'
+    );
+    // Negative control: the same facts with the transfer line counted.
+    const { rows } = await sql<{ amount: string }>`select sum(monthly_plati_trezor)::text amount
+      from budget.commitment_line_items where reporting_year=2025 and reporting_month=8
+        and entity_cui=${query.cui} and is_monthly`.execute(db);
+    expect(rows[0]!.amount).toBe('90071992548463.91');
   });
   it('dashboard sums observed sectors and leaves absent periods as gaps', async () => {
     for (const frequency of ['MONTH', 'QUARTER'] as const) {
