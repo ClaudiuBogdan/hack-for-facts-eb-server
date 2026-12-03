@@ -105,6 +105,7 @@ import {
   type RateLimiter,
   type SitemapListSource,
   createRateLimiter,
+  makeRedisSitemapShare,
   makeSitemapGuards,
   makeSitemapStore,
   registerSitemapRoutes,
@@ -882,11 +883,16 @@ export const registerRedesignSurface = async (
   }
 
   if (enabledModules.includes('companies')) {
+    // The queue's existing Redis, when configured, carries the companies sitemap list between
+    // pods (root, 3 Dec 2026): no new infrastructure; without it each pod builds in turn.
+    const companiesShare =
+      deps.queueRedis === undefined ? null : makeRedisSitemapShare(deps.queueRedis);
     const companies = makeCompaniesModule({
       db: kernel.db,
       registry: kernel.contributors,
       flowsRepo: kernel.flowsRepo,
       naturalPersonForms: kernel.naturalPersonForms,
+      supplierDisclosure: kernel.supplierDisclosure,
       meili: kernel.clients.meiliClient,
       // Same resolution as the kernel's global search (global-search.ts):
       // first configured index, `entities` by default.
@@ -895,12 +901,16 @@ export const registerRedesignSurface = async (
       ...(deps.companiesAnalytics !== undefined && {
         analytics: { clickhouse: deps.companiesAnalytics.clickhouse, logger: app.log },
       }),
+      sitemapShare: companiesShare,
     });
     // In-flight analytics reads are aborted when the owning scope closes.
     app.addHook('onClose', (_instance, done) => {
       companies.close();
+      companiesShare?.close();
       done();
     });
+    // The companies list (about 1.8M codes): one pod builds, the other reads its share.
+    sitemapSources.push(...companies.sitemapSources);
     kernel.contributors.register(companies.contributor);
     // The global search's company contribution (fresh scope, parent access and
     // company values of every candidate page; both search surfaces read it).

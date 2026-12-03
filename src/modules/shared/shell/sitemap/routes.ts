@@ -4,8 +4,10 @@
  *   GET /api/v1/sitemap               → { types: [{ type, parts, total }] }
  *   GET /api/v1/sitemap/:type?part=n  → { type, part, parts, total, keys }
  *
- * - The index answers 200 only when every enabled type has a fresh list; otherwise 503 with
- *   `Retry-After`, never a partial index. A ready type's list serves on its own.
+ * - The index answers 200 only when every type it waits for has a fresh list; otherwise 503 with
+ *   `Retry-After`. A type it does not wait for (the companies, a long build) is left out until
+ *   its list is fresh, and that index is cached five minutes at most. A ready type's list serves
+ *   on its own; a type not yet built answers 503 no-store, never an empty part.
  * - 404 for an unknown type, a malformed part, or a part outside a known range; 503 when the
  *   type's list is missing or expired (its range is unknown); 429 from the routes' own per-IP
  *   bucket (`sitemap:<ip>`, 60 a minute), taken before any build is scheduled.
@@ -72,6 +74,9 @@ const noStoreUnlessOk: onSendHookHandler = (_request, reply, payload, done) => {
 const bucketKey = (ip: string): string =>
   ELEVEN_DIGIT_RUN.test(ip) || ip.length > 64 ? 'sitemap:unreadable' : `sitemap:${ip}`;
 
+/** The longest public lifetime of an index that still leaves a type out, in seconds. */
+const INCOMPLETE_INDEX_SECONDS = 300;
+
 export const registerSitemapRoutes = (app: FastifyInstance, deps: SitemapRoutesDeps): void => {
   const now = deps.now ?? (() => Date.now());
 
@@ -107,7 +112,10 @@ export const registerSitemapRoutes = (app: FastifyInstance, deps: SitemapRoutesD
           index.retryAfterSeconds
         );
       }
-      const maxAge = maxAgeSeconds(index.expiresAt, now());
+      // An index still missing a type it does not wait for is kept briefly, so the type appears
+      // soon after its list is built.
+      const listed = maxAgeSeconds(index.expiresAt, now());
+      const maxAge = index.complete ? listed : Math.min(listed, INCOMPLETE_INDEX_SECONDS);
       // Expired since it was read: as unavailable, never a 200 that may not be kept.
       if (maxAge === 0) {
         return fail(request, reply, 503, 'ServiceUnavailable', UNAVAILABLE_MESSAGE, 1);

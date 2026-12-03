@@ -564,6 +564,13 @@ export {
   type SitemapStoreOptions,
 } from './shell/sitemap/snapshot-store.js';
 export { makeSqlSitemapSource } from './shell/sitemap/source.js';
+export {
+  decodeSharedList,
+  encodeSharedList,
+  makeRedisSitemapShare,
+  type SharedListRefusal,
+  type SitemapShare,
+} from './shell/sitemap/share.js';
 export { registerSitemapRoutes, SITEMAP_RATE_LIMIT } from './shell/sitemap/routes.js';
 
 /**

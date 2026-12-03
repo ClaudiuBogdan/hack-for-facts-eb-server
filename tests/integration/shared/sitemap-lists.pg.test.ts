@@ -15,25 +15,33 @@
  */
 
 import { Kysely, PostgresDialect } from 'kysely';
-import { ok } from 'neverthrow';
+import { err, ok } from 'neverthrow';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { makeBudgetSitemapSources } from '@/modules/budget/shell/repo/sitemap-keys.js';
+import { reportedValue } from '@/modules/companies/core/usecases.js';
+import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
+import { makeCompaniesSitemapSources } from '@/modules/companies/shell/repo/sitemap-keys.js';
 import { makeElectionsSitemapSources } from '@/modules/elections/shell/repo/sitemap-keys.js';
 import { makeInsSitemapSources } from '@/modules/ins-native/shell/repo/sitemap-keys.js';
 import { makeJudicialSitemapSources } from '@/modules/judicial/shell/repo/sitemap-keys.js';
 import { makePublicEnterpriseSitemapSources } from '@/modules/public-enterprises/shell/repo/sitemap-keys.js';
+import { serviceUnavailable } from '@/modules/shared/core/errors.js';
 import { maskedIdentityRepo } from '@/modules/shared/core/name-masked-repos.js';
 import { sitemapType, type SitemapTypeSpec } from '@/modules/shared/core/sitemap.js';
+import { FiscalCodeSet } from '@/modules/shared/core/types.js';
+import { makeFlowsRepo } from '@/modules/shared/shell/repo/flows-repo.js';
 import { makeIdentityRepo } from '@/modules/shared/shell/repo/identity-repo.js';
 import { makeNaturalPersonFormRepo } from '@/modules/shared/shell/repo/natural-person-form-repo.js';
+import { withSupplierDisclosure } from '@/modules/shared/shell/repo/supplier-disclosure-repo.js';
 import { makeSitemapGuards } from '@/modules/shared/shell/sitemap/guards.js';
+import { encodeSharedList, type SitemapShare } from '@/modules/shared/shell/sitemap/share.js';
 import { makeSitemapStore } from '@/modules/shared/shell/sitemap/snapshot-store.js';
 
 import { fakeSitemapSource, inventedCode, manualTime } from '../../fixtures/sitemap.js';
 
-import type { ProdDatabase } from '@/modules/shared/index.js';
+import type { ProdDatabase, SupplierDisclosurePort } from '@/modules/shared/index.js';
 
 const URL = process.env['SITEMAP_TEST_DATABASE_URL'] ?? '';
 const d = URL.length > 0 ? describe : describe.skip;
@@ -68,6 +76,78 @@ const NAMELESS = {
   named: inventedCode(992_127), // 'TESTARE GAMA SA'
 } as const;
 const COURT = 'TRIBFICTIV';
+
+/** Companies for the companies list: each a legal person of the published edition unless said. */
+const COMPANY = {
+  typed: inventedCode(993_101), // a typed year with turnover reported
+  employeesOnly: inventedCode(993_102), // a typed year with employees reported, no turnover
+  held: inventedCode(993_103), // a typed year of a statement profile the policy does not admit
+  money: inventedCode(993_104), // a valued receipt, no year
+  moneyZero: inventedCode(993_105), // receipts that sum to zero
+  commitment: inventedCode(993_106), // a PNRR commitment only: not money received
+  excluded: inventedCode(993_107), // a sole trader of the edition, with a reported year
+  noOrg: inventedCode(993_108), // no directory row: the page does not open
+  marked: inventedCode(993_109), // 'TESTARE ION AF', a reported year
+  coreName: inventedCode(993_110), // no registry name: named by the directory
+  nameless: inventedCode(993_111), // no registry name and a blank directory name
+  sealedSoleTrader: inventedCode(993_112), // a reported year; a sole-trader profile when sealed (G2)
+  invisibleCode: inventedCode(993_113), // no registry name; the directory names it by its code only
+} as const;
+/** The statement profile the fixture's admission policy admits, and one it does not. */
+const ADMITTED = 'a1'.repeat(32);
+const NOT_ADMITTED = 'b2'.repeat(32);
+const METRICS = [
+  'turnover',
+  'net_profit',
+  'net_loss',
+  'employees',
+  'total_revenue',
+  'total_expenses',
+  'gross_profit',
+  'gross_loss',
+  'receivables',
+  'current_assets',
+  'fixed_assets',
+  'cash_and_bank',
+  'prepaid_expenses',
+  'deferred_income',
+  'subscribed_capital',
+  'inventories',
+  'debts',
+  'provisions',
+  'total_equity',
+  'patrimony_regie',
+  'net_result',
+] as const;
+/** A v1 admission policy admitting one statement profile, every metric, 2019 to 2025. */
+const POLICY = JSON.stringify({
+  admittedProfiles: [
+    { metricRuleVersion: 'fixture-rules', sourceSystem: 'anaf', statementProfileHash: ADMITTED },
+  ],
+  metrics: Object.fromEntries(
+    METRICS.map((metric) => [
+      metric,
+      {
+        holdMetricIssues: [],
+        holdProfiles: [],
+        holdQualityFlags: [],
+        years: [2019, 2020, 2021, 2022, 2023, 2024, 2025],
+      },
+    ])
+  ),
+  observationHolds: [],
+  policyVersion: 'sitemap-pg-test',
+  qualification: { approvedBy: 'fixture', approvedOn: '2026-10-02', evidence: 'fixture' },
+  requiredYears: [2023],
+});
+/** The page can read both IFRS views (the module's own probe answers a series). */
+const IFRS_READABLE = async () => ok(true);
+/** D6 off: a supplier's direct-acquisition money shows on its page. */
+const D6_OFF: SupplierDisclosurePort = {
+  enforced: false,
+  publicSupplierCodes: async () => ok(new FiscalCodeSet()),
+  privacyAsOf: async () => ok(null),
+};
 
 const sha = (c: string): string => c.repeat(64);
 const resource = (name: string) => ({
@@ -228,6 +308,116 @@ const seed = async (): Promise<void> => {
         where singleton`,
       [published, event[0]?.['id']]
     );
+    // ── the companies ──
+    const companyProfile = (cui: string, name: string | null, eligible = true) =>
+      q(
+        `insert into companies_v2.onrc_edition_profiles
+           (edition_id, cui, identity_observations, identifier_count, unresolved_identifier_count,
+            unidentified_observations, name, name_basis, legal_form, legal_form_basis,
+            recorded_date, recorded_date_basis, county_code, county_basis, uat_siruta_code,
+            uat_basis, status_code, status_basis, caen_coverage, status_coverage,
+            legal_person_eligibility, eligibility_reason, eligibility_policy_version,
+            privacy_class)
+         values ($1::bigint, $2, 1, 1, 0, 0, $3, $4, $5, 'single_observation', null, 'missing',
+                 null, 'missing', null, 'missing', null, 'missing', 'complete', 'complete', $6, $7,
+                 'public-legal-person-v1', 'public')`,
+        [
+          published,
+          cui,
+          name,
+          name === null ? 'missing' : 'single_observation',
+          eligible ? 'SRL' : 'PFA',
+          eligible ? 'eligible' : 'excluded',
+          eligible ? null : 'natural_person_form',
+        ]
+      );
+    const year = (
+      cui: string,
+      turnover: string | null,
+      employees: string | null,
+      profile = ADMITTED
+    ) =>
+      q(
+        `insert into companies_v2.financials
+           (cui, year, source_system, statement_profile_hash, metric_rule_version,
+            source_snapshot_id, raw_row_sha256, turnover, employees, privacy_class, source_url)
+         values ($1, 2023, 'anaf', $2, 'fixture-rules', 'fixture-snapshot', $3, $4, $5, 'public',
+                 'https://example.invalid/anaf/fixture')`,
+        [cui, profile, sha('9'), turnover, employees]
+      );
+    let flow = 0;
+    const receipt = (cui: string, type: string, amount: string) =>
+      q(
+        `insert into flows.money_flows (flow_type, source_id, source_ref, payee_cui, amount_ron)
+         values ($1, 'fixture', $2, $3, $4::numeric)`,
+        [type, `ref-${String((flow += 1))}`, cui, amount]
+      );
+    for (const [cui, name] of [
+      [COMPANY.typed, 'TESTARE ALFA SRL'],
+      [COMPANY.employeesOnly, 'TESTARE BETA SRL'],
+      [COMPANY.held, 'TESTARE GAMA SRL'],
+      [COMPANY.money, 'TESTARE DELTA SRL'],
+      [COMPANY.moneyZero, 'TESTARE EPSILON SRL'],
+      [COMPANY.commitment, 'TESTARE ZETA SRL'],
+      [COMPANY.noOrg, 'TESTARE ETA SRL'],
+      [COMPANY.marked, 'TESTARE ION AF'],
+      [COMPANY.coreName, null],
+      [COMPANY.nameless, null],
+      [COMPANY.sealedSoleTrader, 'TESTARE IOTA SRL'],
+      [COMPANY.invisibleCode, null],
+    ] as const) {
+      await companyProfile(cui, name);
+    }
+    await companyProfile(COMPANY.excluded, 'TESTARE ION PFA', false);
+    for (const cui of Object.values(COMPANY)) {
+      if (cui === COMPANY.noOrg) continue;
+      const coreName =
+        cui === COMPANY.coreName
+          ? 'TESTARE THETA SRL'
+          : cui === COMPANY.nameless
+            ? ' '
+            : cui === COMPANY.invisibleCode
+              ? `\u200b${cui}`
+              : 'FIXTURE CO';
+      await organization(cui, 'company', 'public', coreName);
+    }
+    for (const cui of [
+      COMPANY.typed,
+      COMPANY.excluded,
+      COMPANY.noOrg,
+      COMPANY.marked,
+      COMPANY.coreName,
+      COMPANY.nameless,
+      COMPANY.sealedSoleTrader,
+      COMPANY.invisibleCode,
+    ]) {
+      await year(cui, '1000', null);
+    }
+    // A sole-trader profile in the sealed edition: the natural-person forms (G2) give the code.
+    await profile(sealed, COMPANY.sealedSoleTrader, 'PFA', 'excluded');
+    // Direct-acquisition money beside a reported year: D6 never takes the year away.
+    await receipt(COMPANY.typed, 'direct_acquisition', '20');
+    await year(COMPANY.employeesOnly, null, '5');
+    await year(COMPANY.held, '1000', '5', NOT_ADMITTED);
+    await receipt(COMPANY.money, 'direct_acquisition', '50');
+    await receipt(COMPANY.moneyZero, 'procurement_contract', '50');
+    await receipt(COMPANY.moneyZero, 'procurement_contract', '-50');
+    await receipt(COMPANY.commitment, 'pnrr_commitment', '100');
+    // The active analytics release, whose admission policy qualifies the typed years.
+    const release = await q(
+      `insert into companies_analytics.releases
+         (attempt_key, schema_version, population_policy_version, prepare_run_id,
+          admission_policy, admission_policy_sha256)
+       values (gen_random_uuid(), 'fixture', 'fixture', 1, $1::jsonb, $2)
+       returning release_id::text as id`,
+      [POLICY, sha('7')]
+    );
+    await q(
+      `insert into companies_analytics.publications (release_id, load_run_id, reason)
+       values ($1::bigint, 1, 'fixture')`,
+      [release[0]?.['id']]
+    );
+
     await q(
       `insert into justice.courts (institution_code, ordinal, court_level)
        values ($1, 1, 'tribunal')`,
@@ -279,7 +469,20 @@ d('sitemap lists on the real schema', () => {
   });
 
   it('asks the name mask function: a form in the published or in a sealed edition, across batches', async () => {
-    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db), identityOf(db));
+    // The function's reads are counted, so a guard that asked once for every code would fail.
+    let sent = 0;
+    const counted = new Kysely<ProdDatabase>({
+      dialect: new PostgresDialect({ pool }),
+      log: () => {
+        sent += 1;
+      },
+    });
+    const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(counted), identityOf(db), {
+      batch: 1_000,
+    });
+    await guards.personCodes([inventedCode(9_939_999)], always);
+    const perBatch = sent;
+    expect(perBatch).toBeGreaterThan(0);
     // 2,500 codes, the two persons on either side of the first batch boundary.
     const filler = Array.from({ length: 2_498 }, (_, i) => inventedCode(9_940_000 + i));
     const codes = [
@@ -292,6 +495,8 @@ d('sitemap lists on the real schema', () => {
     expect([...persons._unsafeUnwrap()].sort()).toEqual(
       [CODE.soleTraderBody, CODE.publishedPerson].sort()
     );
+    // Three batches of at most 1,000 codes.
+    expect(sent - perBatch).toBe(3 * perBatch);
   });
 
   it('gives the buyers outside the list with no profile whose name carries a legal-form marker', async () => {
@@ -389,6 +594,668 @@ d('sitemap lists on the real schema', () => {
     expect(older.rows[0]?.n).toBe('0');
   });
 
+  describe('the companies', () => {
+    /** What the source lists; the kernel's G2 then drops the sealed sole trader. */
+    const LISTED = [
+      COMPANY.typed,
+      COMPANY.employeesOnly,
+      COMPANY.money,
+      COMPANY.coreName,
+      COMPANY.sealedSoleTrader,
+    ].sort();
+    const GUARDED = LISTED.filter((cui) => cui !== COMPANY.sealedSoleTrader);
+
+    /** An in-memory share, as the queue's Redis would hold it. */
+    const memoryShare = () => {
+      const blobs = new Map<string, Buffer>();
+      const lives: number[] = [];
+      return {
+        blobs,
+        lives,
+        share: {
+          read: async (key: string) => ok(blobs.get(key) ?? null),
+          write: async (key: string, blob: Buffer, ttlSeconds: number) => {
+            blobs.set(key, blob);
+            lives.push(ttlSeconds);
+            return ok(undefined);
+          },
+          close: () => undefined,
+        },
+      };
+    };
+    const listOf = async (share: SitemapShare | null) => {
+      const [source] = makeCompaniesSitemapSources({
+        db,
+        share,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: IFRS_READABLE,
+      });
+      if (source === undefined) throw new Error('no source');
+      return source.listKeys(new AbortController().signal);
+    };
+
+    it('lists the open legal persons with substance, by the name their page shows', async () => {
+      const answer = (await listOf(null))._unsafeUnwrap() as {
+        keys: readonly string[];
+        facts: Record<string, unknown>;
+      };
+      expect([...answer.keys].sort()).toEqual(LISTED);
+      // Eight have substance and open; the marked name and the two pages named by the code alone
+      // (a blank directory name, and the code behind an invisible character) are left out.
+      expect(answer.facts).toEqual({
+        withSubstance: 8,
+        droppedShownNameMarker: 1,
+        droppedNameless: 2,
+        droppedWithheldMoney: 0,
+        listPath: 'built',
+        shareRead: 'share-off',
+        share: 'share-off',
+      });
+    });
+
+    /** A client of the same pool that records every statement it sends. */
+    const recording = (onStatement: (statement: string) => void = () => undefined) => {
+      const statements: string[] = [];
+      const recorded = new Kysely<ProdDatabase>({
+        dialect: new PostgresDialect({ pool }),
+        log: (event) => {
+          const statement = event.query.sql.trim().replace(/\s+/gu, ' ');
+          statements.push(statement);
+          onStatement(statement);
+        },
+      });
+      return { recorded, statements };
+    };
+    const fromBegin = (statements: readonly string[]) =>
+      statements.slice(
+        statements.findIndex((statement) => /^(begin|start transaction)/iu.test(statement))
+      );
+
+    it('reads in one read-only transaction, planned whole, under the lock, through a cursor', async () => {
+      const { recorded, statements } = recording();
+      const [source] = makeCompaniesSitemapSources({
+        db: recorded,
+        share: null,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: IFRS_READABLE,
+      });
+      expect((await source?.listKeys(new AbortController().signal))?.isOk()).toBe(true);
+      const sent = fromBegin(statements);
+      const expected = [
+        /^(begin|start transaction)/iu,
+        /^set transaction read only$/u,
+        /^set local statement_timeout = '600s'$/u,
+        /^set local cursor_tuple_fraction = 1$/u,
+        /^select pg_try_advisory_xact_lock\(hashtext\('transparenta\.sitemap\.companies'\)\) as locked$/u,
+        /^declare sitemap_companies no scroll cursor for with typed as/u,
+        /^fetch forward 20000 from sitemap_companies$/u,
+      ];
+      expected.forEach((pattern, index) => {
+        expect(sent[index], String(pattern)).toMatch(pattern);
+      });
+      expect(sent.at(-1)).toMatch(/^commit/iu);
+    });
+
+    it('declares no cursor when abandoned while reading the share under the lock', async () => {
+      const abort = new AbortController();
+      let reads = 0;
+      const abandoning: SitemapShare = {
+        read: async () => {
+          reads += 1;
+          if (reads === 2) abort.abort();
+          return ok(null);
+        },
+        write: async () => ok(undefined),
+        close: () => undefined,
+      };
+      const { recorded, statements } = recording();
+      const [source] = makeCompaniesSitemapSources({
+        db: recorded,
+        share: abandoning,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: IFRS_READABLE,
+      });
+      expect((await source?.listKeys(abort.signal))?._unsafeUnwrapErr().message).toContain(
+        'abandoned'
+      );
+      expect(reads).toBe(2);
+      expect(statements.some((statement) => statement.startsWith('declare '))).toBe(false);
+    });
+
+    it('shares nothing when abandoned on the last, empty fetch', async () => {
+      const abort = new AbortController();
+      let fetches = 0;
+      let writes = 0;
+      const { recorded } = recording((statement) => {
+        if (statement.startsWith('fetch ')) {
+          fetches += 1;
+          if (fetches === 2) abort.abort();
+        }
+      });
+      const counting: SitemapShare = {
+        read: async () => ok(null),
+        write: async () => {
+          writes += 1;
+          return ok(undefined);
+        },
+        close: () => undefined,
+      };
+      const [source] = makeCompaniesSitemapSources({
+        db: recorded,
+        share: counting,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: IFRS_READABLE,
+      });
+      expect((await source?.listKeys(abort.signal))?._unsafeUnwrapErr().message).toContain(
+        'abandoned'
+      );
+      expect([fetches, writes]).toEqual([2, 0]);
+    });
+
+    it('fails as abandoned when abandoned while the scope is checked last, after the share', async () => {
+      const abort = new AbortController();
+      let captures = 0;
+      let writes = 0;
+      // The scope is captured at the start, and again last inside the transaction, after the share
+      // is written: the attempt still fails, and returns no list.
+      const { recorded } = recording((statement) => {
+        if (statement.startsWith('select c.publication_state')) {
+          captures += 1;
+          if (captures === 2) abort.abort();
+        }
+      });
+      const counting: SitemapShare = {
+        read: async () => ok(null),
+        write: async () => {
+          writes += 1;
+          return ok(undefined);
+        },
+        close: () => undefined,
+      };
+      const [source] = makeCompaniesSitemapSources({
+        db: recorded,
+        share: counting,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: IFRS_READABLE,
+      });
+      expect((await source?.listKeys(abort.signal))?._unsafeUnwrapErr().message).toContain(
+        'abandoned'
+      );
+      expect([captures, writes]).toEqual([2, 1]);
+    });
+
+    it('leaves the IFRS-file leg out while the page cannot read it, and fails on a failed probe', async () => {
+      const { recorded, statements } = recording();
+      const unreadable = makeCompaniesSitemapSources({
+        db: recorded,
+        share: null,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: async () => ok(false),
+      })[0];
+      expect((await unreadable?.listKeys(new AbortController().signal))?.isOk()).toBe(true);
+      const declared = statements.find((statement) => statement.startsWith('declare '));
+      expect(declared).toContain('from companies_v2.ifrs_form_financials v where false and');
+      const failing = makeCompaniesSitemapSources({
+        db,
+        share: null,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: async () => err(serviceUnavailable('the IFRS views could not be probed')),
+      })[0];
+      expect(
+        (await failing?.listKeys(new AbortController().signal))?._unsafeUnwrapErr().message
+      ).toBe('the IFRS views could not be probed');
+    });
+
+    it('starts no transaction when abandoned while the IFRS views are probed', async () => {
+      const { recorded, statements } = recording();
+      const abort = new AbortController();
+      const [source] = makeCompaniesSitemapSources({
+        db: recorded,
+        share: null,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: async () => {
+          abort.abort();
+          return ok(true);
+        },
+      });
+      expect((await source?.listKeys(abort.signal))?._unsafeUnwrapErr().message).toContain(
+        'abandoned'
+      );
+      expect(statements.some((statement) => /^(begin|start transaction)/iu.test(statement))).toBe(
+        false
+      );
+    });
+
+    it('stops between fetches once its build is abandoned, and rolls back', async () => {
+      const abort = new AbortController();
+      const { recorded, statements } = recording((statement) => {
+        if (statement.startsWith('fetch ')) abort.abort();
+      });
+      const [source] = makeCompaniesSitemapSources({
+        db: recorded,
+        share: null,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: IFRS_READABLE,
+      });
+      const answer = await source?.listKeys(abort.signal);
+      expect(answer?._unsafeUnwrapErr().message).toContain('abandoned');
+      const sent = fromBegin(statements);
+      expect(sent.filter((statement) => statement.startsWith('fetch ')).length).toBe(1);
+      expect(sent.at(-1)).toMatch(/^rollback/iu);
+    });
+
+    it('reads the share again once it holds the lock, and then builds nothing', async () => {
+      let reads = 0;
+      let writes = 0;
+      const lateShare: SitemapShare = {
+        // The other pod's list lands while this one waits for the lock.
+        read: async (key) => {
+          reads += 1;
+          return ok(reads === 1 ? null : await encodeSharedList(key, LISTED));
+        },
+        write: async () => {
+          writes += 1;
+          return ok(undefined);
+        },
+        close: () => undefined,
+      };
+      const { recorded, statements } = recording();
+      const [source] = makeCompaniesSitemapSources({
+        db: recorded,
+        share: lateShare,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: IFRS_READABLE,
+      });
+      const answer = (await source?.listKeys(new AbortController().signal))?._unsafeUnwrap() as {
+        keys: readonly string[];
+        facts: Record<string, unknown>;
+      };
+      expect(answer.keys).toEqual(LISTED);
+      expect(answer.facts).toEqual({ listPath: 'shared', share: 'share-read' });
+      expect([reads, writes]).toEqual([2, 0]);
+      expect(statements.some((statement) => statement.includes('pg_try_advisory_xact_lock'))).toBe(
+        true
+      );
+      expect(statements.some((statement) => statement.startsWith('declare '))).toBe(false);
+    });
+
+    it('agrees with the page own reads, code by code: a reported year and a valued receipt', async () => {
+      const repo = makeCompaniesRepo(db, makeNaturalPersonFormRepo(db));
+      const flows = makeFlowsRepo(db);
+      const answer = (await listOf(null))._unsafeUnwrap() as { keys: readonly string[] };
+      for (const cui of [
+        COMPANY.typed,
+        COMPANY.employeesOnly,
+        COMPANY.held,
+        COMPANY.money,
+        COMPANY.moneyZero,
+        COMPANY.commitment,
+      ]) {
+        const years = (await repo.getFinancials(cui))._unsafeUnwrap();
+        const yearShows = years.some((y) =>
+          (['turnover', 'employees', 'net_result'] as const).some(
+            (m) => reportedValue(y, m) !== null
+          )
+        );
+        const summary = (await flows.getFlowSummary(cui, 'in', false))._unsafeUnwrap();
+        const receipts = [
+          'direct_acquisition',
+          'procurement_contract',
+          'pnrr_payment',
+          'pnrr_subcontract',
+          'budget_execution',
+        ];
+        const moneyShows = summary.byFlowType.some(
+          (b) =>
+            receipts.includes(b.flowType) &&
+            b.totalAmountRon !== null &&
+            !(Number(b.totalAmountRon) === 0 && b.count > 0)
+        );
+        expect(answer.keys.includes(cui), cui).toBe(yearShows || moneyShows);
+      }
+    });
+
+    it('shares its list: the next build reads it, and a list of another scope is refused', async () => {
+      const memory = memoryShare();
+      const first = (await listOf(memory.share))._unsafeUnwrap() as {
+        facts: Record<string, unknown>;
+      };
+      expect(first.facts).toMatchObject({
+        listPath: 'built',
+        shareRead: 'share-missing',
+        share: 'share-written',
+      });
+      expect(memory.blobs.size).toBe(1);
+      // Two hours: shorter than the refresh age, so a refresh never takes an old list as new.
+      expect(memory.lives).toEqual([7_200]);
+      const second = (await listOf(memory.share))._unsafeUnwrap() as {
+        keys: readonly string[];
+        facts: Record<string, unknown>;
+      };
+      expect([...second.keys].sort()).toEqual(LISTED);
+      expect(second.facts).toEqual({ listPath: 'shared', share: 'share-read' });
+      // A blob under this key that another scope wrote is refused, and the list is built again.
+      const [key] = [...memory.blobs.keys()];
+      memory.blobs.set(
+        String(key),
+        await encodeSharedList('sitemap:companies:onrc:published:0:0:0', ['9921004'])
+      );
+      const third = (await listOf(memory.share))._unsafeUnwrap() as {
+        facts: Record<string, unknown>;
+      };
+      expect(third.facts).toMatchObject({
+        listPath: 'built',
+        shareRead: 'share-other-scope',
+        share: 'share-written',
+      });
+      // A damaged blob is refused too, and built again: never an empty list.
+      memory.blobs.set(String(key), Buffer.from('not a list'));
+      const fourth = (await listOf(memory.share))._unsafeUnwrap() as {
+        keys: readonly string[];
+        facts: Record<string, unknown>;
+      };
+      expect([...fourth.keys].sort()).toEqual(LISTED);
+      expect(fourth.facts).toMatchObject({ listPath: 'built', shareRead: 'share-corrupt' });
+    });
+
+    it('builds when the share cannot be read, and says so; a failed write is no failure', async () => {
+      const unreachable = {
+        read: async () => err(serviceUnavailable('down')),
+        write: async () => err(serviceUnavailable('down')),
+        close: () => undefined,
+      };
+      const answer = (await listOf(unreachable))._unsafeUnwrap() as {
+        keys: readonly string[];
+        facts: Record<string, unknown>;
+      };
+      expect([...answer.keys].sort()).toEqual(LISTED);
+      expect(answer.facts).toMatchObject({
+        listPath: 'built',
+        shareRead: 'share-unreachable',
+        share: 'share-write-failed',
+      });
+    });
+
+    it('starts no transaction once its build is abandoned, before or during the share read', async () => {
+      const { recorded, statements } = recording();
+      const before = new AbortController();
+      before.abort();
+      const [source] = makeCompaniesSitemapSources({
+        db: recorded,
+        share: null,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: IFRS_READABLE,
+      });
+      expect((await source?.listKeys(before.signal))?._unsafeUnwrapErr().message).toContain(
+        'abandoned'
+      );
+      // Abandoned while the share is being read: the build stops before its transaction.
+      const during = new AbortController();
+      const abandoning: SitemapShare = {
+        read: async () => {
+          during.abort();
+          return ok(null);
+        },
+        write: async () => ok(undefined),
+        close: () => undefined,
+      };
+      const [late] = makeCompaniesSitemapSources({
+        db: recorded,
+        share: abandoning,
+        supplierDisclosure: D6_OFF,
+        ifrsReadable: IFRS_READABLE,
+      });
+      expect((await late?.listKeys(during.signal))?._unsafeUnwrapErr().message).toContain(
+        'abandoned'
+      );
+      expect(statements.some((statement) => /^(begin|start transaction)/iu.test(statement))).toBe(
+        false
+      );
+    });
+
+    it('builds only one at a time: while another holds the lock, it fails and reads nothing', async () => {
+      const holder = await pool.connect();
+      try {
+        await holder.query(`select pg_advisory_lock(hashtext('transparenta.sitemap.companies'))`);
+        const busy = await listOf(null);
+        expect(busy._unsafeUnwrapErr().message).toContain('another pod is building');
+      } finally {
+        await holder.query(`select pg_advisory_unlock(hashtext('transparenta.sitemap.companies'))`);
+        holder.release();
+      }
+    });
+
+    /**
+     * A D6 port, enforced: each answer is its own publication (`<publication>-<n>`), the last one
+     * repeating. `onRead` marks each read among the statements.
+     */
+    const d6 = (
+      answers: readonly (readonly string[] | 'error')[],
+      onRead: () => void = () => undefined,
+      publication = 'p'
+    ) => {
+      const asked: unknown[] = [];
+      let call = 0;
+      const port: SupplierDisclosurePort = {
+        enforced: true,
+        publicSupplierCodes: async (options) => {
+          asked.push(options);
+          onRead();
+          const index = Math.min(call, answers.length - 1);
+          call += 1;
+          const answer = answers[index];
+          return answer === 'error' || answer === undefined
+            ? err(serviceUnavailable('the public suppliers could not be read'))
+            : ok(new FiscalCodeSet(answer, `${publication}-${String(index)}`));
+        },
+        privacyAsOf: async () => ok(null),
+      };
+      return { asked, port };
+    };
+    const sourceUnder = (port: SupplierDisclosurePort, over: Kysely<ProdDatabase> = db) =>
+      makeCompaniesSitemapSources({
+        db: over,
+        share: null,
+        supplierDisclosure: port,
+        ifrsReadable: IFRS_READABLE,
+      })[0];
+    const listUnder = async (port: SupplierDisclosurePort) =>
+      sourceUnder(port)?.listKeys(new AbortController().signal);
+
+    it('withholds a supplier on direct-acquisition money alone, as its page does under D6', async () => {
+      const answer = (await listUnder(d6([[]]).port))?._unsafeUnwrap() as {
+        keys: readonly string[];
+        facts: Record<string, unknown>;
+      };
+      expect([...answer.keys].sort()).toEqual(LISTED.filter((cui) => cui !== COMPANY.money));
+      expect(answer.facts).toMatchObject({ droppedWithheldMoney: 1 });
+      // The page agrees: under the same D6 its money shows nothing, and its year still shows.
+      const flows = withSupplierDisclosure(makeFlowsRepo(db), d6([[]]).port);
+      const valued = async (cui: string) =>
+        (await flows.getFlowSummary(cui, 'in', false))
+          ._unsafeUnwrap()
+          .byFlowType.some((b) => b.totalAmountRon !== null && Number(b.totalAmountRon) !== 0);
+      expect(await valued(COMPANY.money)).toBe(false);
+      expect(await valued(COMPANY.typed)).toBe(false);
+      expect(answer.keys).toContain(COMPANY.typed);
+    });
+
+    it('lists a public supplier, reading D6 before the cursor and again after the last fetch', async () => {
+      const { recorded, statements } = recording();
+      const kept = d6([[COMPANY.money]], () => statements.push('d6'));
+      const listed = (
+        await sourceUnder(kept.port, recorded)?.listKeys(new AbortController().signal)
+      )?._unsafeUnwrap() as { keys: readonly string[] };
+      expect([...listed.keys].sort()).toEqual(LISTED);
+      // Each read at least as new as anything read before it.
+      expect(kept.asked).toEqual([{ fresh: true }, { fresh: true }]);
+      const declared = statements.findIndex((statement) => statement.startsWith('declare '));
+      const lastFetch = statements.reduce(
+        (last, statement, index) => (statement.startsWith('fetch ') ? index : last),
+        -1
+      );
+      expect(declared).toBeGreaterThan(-1);
+      expect(statements.indexOf('d6')).toBeLessThan(declared);
+      expect(statements.lastIndexOf('d6')).toBeGreaterThan(lastFetch);
+    });
+
+    it('fails the attempt when D6 publishes during the read, or cannot be read', async () => {
+      // Public at the start, withheld by a new publication at the end: never listed as public.
+      const moved = await listUnder(d6([[COMPANY.money], []]).port);
+      expect(moved?._unsafeUnwrapErr().message).toContain(
+        'changed while the sitemap list was read'
+      );
+      // A read that fails is that failure, never a scope change: G3 tells the two apart.
+      for (const answers of [['error'], [[COMPANY.money], 'error']] as const) {
+        const failed = await listUnder(d6(answers).port);
+        expect(failed?._unsafeUnwrapErr().message).toBe('the public suppliers could not be read');
+      }
+    });
+
+    it('never reads the list of another D6 publication: the share is keyed by it', async () => {
+      const memory = memoryShare();
+      const listWith = async (publication: string) =>
+        (
+          await makeCompaniesSitemapSources({
+            db,
+            share: memory.share,
+            supplierDisclosure: d6([[COMPANY.money]], undefined, publication).port,
+            ifrsReadable: IFRS_READABLE,
+          })[0]?.listKeys(new AbortController().signal)
+        )?._unsafeUnwrap() as { facts: Record<string, unknown> };
+      expect((await listWith('a')).facts).toMatchObject({ share: 'share-written' });
+      expect((await listWith('a')).facts).toMatchObject({ listPath: 'shared' });
+      expect((await listWith('b')).facts).toMatchObject({
+        listPath: 'built',
+        shareRead: 'share-missing',
+      });
+    });
+
+    /** Moves the publication epoch, as a publication event would, bypassing its guard trigger. */
+    const moveEpoch = async (by: number) => {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('set local session_replication_role = replica');
+        await client.query(
+          `update companies_v2.onrc_publication set epoch = epoch + ${String(by)} where singleton`
+        );
+        await client.query('commit');
+      } finally {
+        client.release();
+      }
+    };
+
+    it('refuses a shared list once the registry has moved while it was read', async () => {
+      const moving: SitemapShare = {
+        read: async (key) => {
+          await moveEpoch(1);
+          return ok(await encodeSharedList(key, LISTED));
+        },
+        write: async () => ok(undefined),
+        close: () => undefined,
+      };
+      try {
+        const answer = await makeCompaniesSitemapSources({
+          db,
+          share: moving,
+          supplierDisclosure: D6_OFF,
+          ifrsReadable: IFRS_READABLE,
+        })[0]?.listKeys(new AbortController().signal);
+        expect(answer?._unsafeUnwrapErr().message).toContain(
+          'changed while the sitemap list was read'
+        );
+      } finally {
+        await moveEpoch(-1);
+      }
+    });
+
+    it('never reads the list of an earlier scope: a new scope finds no share and builds', async () => {
+      const memory = memoryShare();
+      const listWith = async () =>
+        (
+          await makeCompaniesSitemapSources({
+            db,
+            share: memory.share,
+            supplierDisclosure: D6_OFF,
+            ifrsReadable: IFRS_READABLE,
+          })[0]?.listKeys(new AbortController().signal)
+        )?._unsafeUnwrap() as { facts: Record<string, unknown> };
+      expect((await listWith()).facts).toMatchObject({ listPath: 'built', share: 'share-written' });
+      await moveEpoch(1);
+      try {
+        expect((await listWith()).facts).toMatchObject({
+          listPath: 'built',
+          shareRead: 'share-missing',
+          share: 'share-written',
+        });
+        expect(memory.blobs.size).toBe(2);
+      } finally {
+        await moveEpoch(-1);
+      }
+    });
+
+    it('refuses a built list once the registry has moved during the build', async () => {
+      let reads = 0;
+      let writes = 0;
+      const moving: SitemapShare = {
+        // The second read is the one under the lock: the registry moves just before the cursor.
+        read: async () => {
+          reads += 1;
+          if (reads === 2) await moveEpoch(1);
+          return ok(null);
+        },
+        write: async () => {
+          writes += 1;
+          return ok(undefined);
+        },
+        close: () => undefined,
+      };
+      try {
+        const answer = await makeCompaniesSitemapSources({
+          db,
+          share: moving,
+          supplierDisclosure: D6_OFF,
+          ifrsReadable: IFRS_READABLE,
+        })[0]?.listKeys(new AbortController().signal);
+        expect(answer?._unsafeUnwrapErr().message).toContain(
+          'changed while the sitemap list was read'
+        );
+        // Written before the last check, under the scope it was built for: a reader of the new
+        // scope looks under another key (the earlier-scope case above).
+        expect([reads, writes]).toEqual([2, 1]);
+      } finally {
+        await moveEpoch(-1);
+      }
+    });
+
+    it('passes the kernel guards: the directory rule and the natural-person forms', async () => {
+      const time = manualTime();
+      const store = makeSitemapStore({
+        sources: makeCompaniesSitemapSources({
+          db,
+          share: null,
+          supplierDisclosure: D6_OFF,
+          ifrsReadable: IFRS_READABLE,
+        }),
+        guards: makeSitemapGuards(db, makeNaturalPersonFormRepo(db), identityOf(db)),
+        logger: { info: () => undefined, warn: () => undefined },
+        now: time.now,
+        timers: time.timers,
+        options: { startStaggerMaxMs: 0 },
+      });
+      store.start();
+      await time.advance(0);
+      await store.settled();
+      const read = store.read('companies');
+      // The source lists the sealed sole trader; G2 drops it, as on a pod that read the share.
+      expect(read?.kind === 'ready' ? read.snapshot.keys : null).toEqual(
+        [...GUARDED].sort((a, b) => Number(a) - Number(b))
+      );
+      store.close();
+    });
+  });
+
   it('runs every step-1 candidate query on the real schema', async () => {
     const budgetRepo = {
       asOf: async () => ok({ latestLoadedYear: 2025, latestCompleteYear: 2024, refreshedAt: null }),
@@ -440,11 +1307,39 @@ d('sitemap lists on the real schema', () => {
     );
     const unavailable = await guards.nameMarked(Object.values(MARKED), always);
     expect([...unavailable._unsafeUnwrap()].sort()).toEqual(expected);
+    // No company page opens while access is withdrawn, so no company is listed.
+    const closedShare: SitemapShare = {
+      read: async () => {
+        throw new Error('read');
+      },
+      write: async () => {
+        throw new Error('write');
+      },
+      close: () => undefined,
+    };
+    const listCompanies = async () =>
+      (
+        await makeCompaniesSitemapSources({
+          db,
+          share: closedShare,
+          supplierDisclosure: D6_OFF,
+          ifrsReadable: IFRS_READABLE,
+        })[0]?.listKeys(new AbortController().signal)
+      )?._unsafeUnwrap();
+    expect(await listCompanies()).toEqual({
+      keys: [],
+      facts: { withSubstance: 0, listPath: 'built', share: 'share-off' },
+    });
     // No edition published at all.
     await withdraw(
       `update companies_v2.onrc_publication set active_edition_id = null where singleton`
     );
     const unpublished = await guards.nameMarked(Object.values(MARKED), always);
     expect([...unpublished._unsafeUnwrap()].sort()).toEqual(expected);
+    // Nor with no edition published (and no share is read or written either way).
+    expect(await listCompanies()).toEqual({
+      keys: [],
+      facts: { withSubstance: 0, listPath: 'built', share: 'share-off' },
+    });
   });
 });

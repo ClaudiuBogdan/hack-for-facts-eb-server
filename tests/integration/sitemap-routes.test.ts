@@ -8,7 +8,7 @@
  * is invented.
  */
 import fastifyLib, { type FastifyInstance } from 'fastify';
-import { err } from 'neverthrow';
+import { err, ok } from 'neverthrow';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { buildApp } from '@/app/build-app.js';
@@ -150,6 +150,41 @@ describe('sitemap routes: answers', () => {
       total: 2,
       keys: ['CA12', 'TRIB'],
     });
+  });
+
+  it('answers the index without the companies while they build, briefly cached, and their parts 503', async () => {
+    let answer: (() => void) | undefined;
+    const reply = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const companies = fakeSitemapSource('companies', async () => {
+      await reply;
+      return ok(['9921012', '9921004']);
+    });
+    const { app, time } = await bare([COURTS, companies]);
+    // The first request starts the builds.
+    expect((await get(app, '/api/v1/sitemap')).statusCode).toBe(503);
+    await time.advance(0);
+    const index = await get(app, '/api/v1/sitemap');
+    expect(index.statusCode).toBe(200);
+    expect(index.json()).toEqual({ types: [{ type: 'courts', parts: 1, total: 2 }] });
+    // Incomplete: cached for five minutes at most, so the companies appear soon after.
+    expect(index.headers['cache-control']).toBe('public, max-age=300');
+    const part = await get(app, '/api/v1/sitemap/companies?part=1');
+    expect(part.statusCode).toBe(503);
+    expect(part.headers['cache-control']).toBe('no-store');
+    expect(Number(part.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+
+    answer?.();
+    await time.advance(0);
+    const complete = await get(app, '/api/v1/sitemap');
+    expect(complete.json()).toEqual({
+      types: [
+        { type: 'courts', parts: 1, total: 2 },
+        { type: 'companies', parts: 1, total: 2 },
+      ],
+    });
+    expect(complete.headers['cache-control']).toBe('public, max-age=3600');
   });
 
   it('answers 404 no-store, echoing nothing, for an unknown type, a bad part or a part out of range', async () => {

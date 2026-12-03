@@ -21,6 +21,8 @@ import {
   sitemapType,
 } from '@/modules/shared/core/sitemap.js';
 
+import { inventedCode } from '../../fixtures/sitemap.js';
+
 const spec = (type: string) => {
   const found = sitemapType(type);
   if (found === null) throw new Error(`no type ${type}`);
@@ -28,7 +30,7 @@ const spec = (type: string) => {
 };
 
 describe('sitemap: the step-1 types', () => {
-  it('lists the nine step-1 types in a fixed order, and contests are not one of them', () => {
+  it('lists the step-1 types and then the companies, in a fixed order; contests are not one', () => {
     expect(SITEMAP_TYPES.map((t) => t.type)).toEqual([
       'entities',
       'procurement-institutions',
@@ -39,9 +41,30 @@ describe('sitemap: the step-1 types', () => {
       'ins-territories',
       'elections',
       'election-places',
+      'companies',
     ]);
     expect(sitemapType('election-contests')).toBeNull();
-    expect(sitemapType('companies')).toBeNull();
+  });
+
+  it('builds the companies with their own deadline and parts, and the index does not wait for them', () => {
+    // Owner, 3 Dec 2026 (relayed by root): about 1.6M legal persons, one whole-edition statement.
+    const companies = spec('companies');
+    expect(companies).toMatchObject({
+      organizationCodes: true,
+      publicEntityStandsIn: false,
+      nameMarkerGuard: false,
+      pageNameGuard: false,
+      maxParts: 64,
+      buildDeadlineMs: 900_000,
+      indexWaits: false,
+    });
+    for (const other of SITEMAP_TYPES.filter((t) => t.type !== 'companies')) {
+      expect(other, other.type).toMatchObject({
+        maxParts: 1,
+        buildDeadlineMs: null,
+        indexWaits: true,
+      });
+    }
   });
 
   it('marks the four organization-code types, and only them', () => {
@@ -50,6 +73,7 @@ describe('sitemap: the step-1 types', () => {
       'procurement-institutions',
       'public-enterprises',
       'public-enterprise-authorities',
+      'companies',
     ]);
   });
 
@@ -226,11 +250,16 @@ describe('sitemap: the after-check of a final list', () => {
     }
   });
 
-  it('fails on more keys than step 1 allows in one type', () => {
-    // SIRUTA codes, not company codes: the bound is the same for every type.
+  it('fails on more keys than the type allows: one part for step 1, 64 for the companies', () => {
+    // SIRUTA codes, not company codes: one part for every step-1 type.
     const keys = Array.from({ length: 50_001 }, (_, i) => String(i + 1));
     expect(checkFinalList(spec('ins-territories'), keys, 0).isErr()).toBe(true);
     expect(checkFinalList(spec('ins-territories'), keys.slice(0, 50_000), 0).isOk()).toBe(true);
+    // Invented company codes (an invalid check digit), in order.
+    const companies = Array.from({ length: 50_001 }, (_, i) => inventedCode(9_900_000 + i));
+    expect(checkFinalList(spec('companies'), companies, 0).isOk()).toBe(true);
+    const tooMany = { ...spec('companies'), maxParts: 1 };
+    expect(checkFinalList(tooMany, companies, 0).isErr()).toBe(true);
   });
 
   it('names no key in its failure', () => {

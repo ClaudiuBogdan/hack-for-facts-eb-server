@@ -972,7 +972,9 @@ sitemap files.
 
 - **Routes (anonymous, GET only):**
   - `GET /api/v1/sitemap` returns `{ types: [{ type, parts, total }] }`. It answers 200 only when
-    every enabled type has a fresh list; otherwise 503 with `Retry-After`, never a partial index.
+    every step-1 type has a fresh list; otherwise 503 with `Retry-After`. The companies are left
+    out of the index until their list is fresh (root, 3 Dec 2026), and such an index is cached
+    five minutes at most; their parts answer 503 `no-store` until then, never an empty part.
   - `GET /api/v1/sitemap/{type}?part=n` returns `{ type, part, parts, total, keys }`, at most
     50,000 keys a part, in a stable order. A ready type serves on its own.
   - 404 for an unknown or disabled type, a malformed part or a part out of range; 503 while a
@@ -993,8 +995,43 @@ sitemap files.
   otherwise not at all. The cutoff is a quality rule, not a guard: when it cannot be read (a
   series that fails, abstains, answers no block or a malformed point), the list is counted without
   it, as before, and the build line says why (`cutoffUnavailable`). The type is on while
-  ClickHouse and totals v2 are. Election contests are on hold. Awards and companies come later,
-  with a shared publisher decided then.
+  ClickHouse and totals v2 are. Election contests are on hold. Awards come later.
+- **Companies** (owner, 3 Dec 2026, relayed by root; personal-data's GO with its conditions):
+  every legal person whose profile opens and shows substance, about 1.8M codes, up to 64 parts.
+  - **One whole-edition statement** (`companies/shell/repo/sitemap-keys.ts`), each leg the page's
+    own read:
+    - the registry scope published (`captureRegistryScope`); the pinned edition's profile
+      `eligible`; a public `core.organizations` row of kind `company`;
+    - a typed year the page's mapper reads as assessed (`mapQualification`: the evaluator it
+      knows, all 21 statuses known, the net result's status and value agreeing), with turnover or
+      employees reported and present, or the net result reported;
+    - an IFRS-file year with no typed statement, of a form the mapper knows, and a numeric value,
+      while the page's own probe reads both IFRS views (`getIfrsFormSeries` not null);
+    - a receipt flow with a non-zero sum. While D6 is enforced, direct-acquisition money counts
+      only for a public supplier (`withSupplierDisclosure`'s rule, `droppedWithheldMoney`). D6 is
+      read through the kernel's port before the cursor and again after it, and its publication is
+      part of the list's scope; a port error fails the build.
+
+    It is streamed through a cursor in a read-only transaction, planned for its whole result
+    (`cursor_tuple_fraction = 1`) under a 600-second statement timeout; a real-schema test checks
+    it code by code against the companies module's own reads, with D6 off and on.
+
+  - **The shown name:** the page's name (`profileFromRow` then `displayName`) that carries a
+    legal-form marker, or that shows only the code (also behind invisible characters), drops the
+    code (`droppedShownNameMarker`, `droppedNameless`). The kernel's name-marker and page-name
+    guards do not run for this type.
+  - **Cost:** about 2 minutes and 46 GB of reads (prod, 3 Dec). One pod builds at a time (a
+    transaction advisory lock; the other pod's attempt fails as `ServiceUnavailable` and retries;
+    a failed statement is `Database`), and the builder shares its list, while it holds the lock,
+    through the queue's existing Redis (`sitemap:companies:<registry scope key>:<D6 publication>`,
+    codes only, at most 64 parts, gzipped with a count and digest, two hours: a reader takes a
+    shared list as new, so a longer life would let a refresh serve an old list). The other pod
+    reads the share instead of building; a missing, unreachable, damaged or other-scope share
+    means it builds. A list read or built is used only while the registry scope and D6's
+    publication are still the ones the build captured (checked last); otherwise the attempt fails
+    and retries. The kernel's guards run on every pod either way. A withdrawn or unpublished
+    registry lists no company. The share is wired on the redesign entrypoint (`redesign-api`)
+    only.
 - **Sources:** each module supplies its candidates (`SitemapListSource`, one read-only query over
   what its detail page reads), alone or with the facts of its read (counts and months only). The
   kernel never trusts them:
@@ -1005,28 +1042,32 @@ sitemap files.
     lets membership in `core.public_entities` stand in; `privacy_class` is never the test of a
     public body;
   - organization codes pass G2: the name mask's own `NaturalPersonFormRepo` (§15.8), in batches
-    of 1,000; any code it gives is dropped and its error fails the build;
+    of 50,000 (about 1.5 s each on prod); any code it gives is dropped and its error fails the
+    build;
   - the buyers also pass the name markers (personal-data): a code outside `core.public_entities`
     with no profile in the published or a verified edition (counted only while an edition is
     published), which G2 cannot see, is dropped when a directory name of it carries a natural
-    person's legal-form marker (II, PFA, IF as whole words, also dotted, spaced or split; PERSOANA
-    FIZICA AUTORIZATA, INTREPRINDERE INDIVIDUALA or FAMILIALA however divided; any case,
+    person's legal-form marker (II, PFA, IF, AF, PF as whole words, also dotted, spaced or split;
+    PERSOANA FIZICA, INTREPRINDERE INDIVIDUALA or FAMILIALA, ASOCIATIE FAMILIALA however
+    divided; any case,
     diacritics, compatibility forms, small capitals, invisible characters), or when it has no name
     to test;
   - the buyers also pass the page names (owner, 2 Dec): a code is kept only when the organization
     label names it. The guard calls the kernel's own label use case (`makeOrganizationLabels`,
     behind `organizationLabels`) over the identity read the resolvers use, in batches of its bound
     (250), so it reads the name the buyer page shows. A placeholder (the code itself, also with
-    invisible characters), a blank name or no directory row drops the code. A change to that read reaches the list with no change
-    to the guard;
+    invisible characters), a blank name or no directory row drops the code. A change to that read
+    reaches the list with no change to the guard;
   - the final, ordered list is checked again before it is published: the pattern, the 11-digit
-    run, the order, one part, and the function, the name markers, the page names and the directory
+    run, the order, the type's parts, and the function, the name markers, the page names and the
+    directory
     rule asked again over exactly that list (a code turned non-public or a person form during the
     build fails it).
 - **Build controls:** one build at a time per pod, across all types; a request joins a waiting
   build. A pod's first builds start at its first sitemap request, after a random stagger of up to
   90 seconds. A list lives 24 hours and is refreshed at 20 hours plus up to an hour of jitter, the
-  old list serving until the new one is published. Each build has a 120-second deadline, which
+  old list serving until the new one is published. Each build has a 120-second deadline (the
+  companies: 15 minutes), which
   every read of it races (a stalled read fails the build and frees the queue); the deadline, or the
   store closing, aborts the build, so a source of several reads starts no further one. A failed
   build is retried 3 times (about 1, 5 and 15 minutes), then at most once per 15 minutes on
@@ -1038,5 +1079,8 @@ sitemap files.
   rule refuses, codes the function gives, codes the name markers give, codes the label does not
   name; all must be 0), and the source's facts (`sourceFacts`; for the buyers `pageCutoff`,
   `countedThrough`, `droppedAfterCutoff`, and `cutoffUnavailable` when the cutoff could not be
-  read), refused whole unless each is one of the kernel's known facts (`SITEMAP_SOURCE_FACTS`) of
-  its kind: a count, a month (or null), or a known reason. No key or name is ever logged.
+  read; for the companies `withSubstance`, `droppedShownNameMarker`, `droppedNameless`,
+  `droppedWithheldMoney`, `listPath`
+  built or shared, `shareRead` (why a pod that built did not use the share) and `share`), refused
+  whole unless each is one of the kernel's known facts (`SITEMAP_SOURCE_FACTS`) of its kind: a
+  count, a month (or null), or a known reason. No key or name is ever logged.

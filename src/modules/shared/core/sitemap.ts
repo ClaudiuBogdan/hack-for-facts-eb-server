@@ -62,12 +62,24 @@ export interface SitemapTypeSpec {
    * the buyers).
    */
   readonly pageNameGuard: boolean;
+  /** The most parts of 50,000 keys the type's list may fill (one for step 1). */
+  readonly maxParts: number;
+  /** The type's own whole-build deadline; null for the store's default (120 s). */
+  readonly buildDeadlineMs: number | null;
+  /**
+   * Whether the index waits for the type: true answers no index until its list is fresh; false
+   * leaves it out of the index until it is (the companies, a long build: root, 3 Dec 2026).
+   */
+  readonly indexWaits: boolean;
 }
 
 const NUMERIC_CODE = /^[1-9][0-9]{0,9}$/u;
 const NUMERIC_CODE_TWO_DIGITS = /^[1-9][0-9]{1,9}$/u;
 
-/** The step-1 types, in the index's fixed order. Election contests are on hold, not listed. */
+/**
+ * The step-1 types and then the companies, in the index's fixed order. Election contests are on
+ * hold, not listed.
+ */
 export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
   {
     type: 'entities',
@@ -77,6 +89,9 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     publicEntityStandsIn: true,
     nameMarkerGuard: false,
     pageNameGuard: false,
+    maxParts: 1,
+    buildDeadlineMs: null,
+    indexWaits: true,
   },
   {
     type: 'procurement-institutions',
@@ -86,6 +101,9 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     publicEntityStandsIn: true,
     nameMarkerGuard: true,
     pageNameGuard: true,
+    maxParts: 1,
+    buildDeadlineMs: null,
+    indexWaits: true,
   },
   {
     type: 'public-enterprises',
@@ -95,6 +113,9 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
     pageNameGuard: false,
+    maxParts: 1,
+    buildDeadlineMs: null,
+    indexWaits: true,
   },
   {
     type: 'public-enterprise-authorities',
@@ -104,6 +125,9 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
     pageNameGuard: false,
+    maxParts: 1,
+    buildDeadlineMs: null,
+    indexWaits: true,
   },
   {
     type: 'courts',
@@ -113,6 +137,9 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
     pageNameGuard: false,
+    maxParts: 1,
+    buildDeadlineMs: null,
+    indexWaits: true,
   },
   {
     type: 'ins-datasets',
@@ -122,6 +149,9 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
     pageNameGuard: false,
+    maxParts: 1,
+    buildDeadlineMs: null,
+    indexWaits: true,
   },
   {
     type: 'ins-territories',
@@ -131,6 +161,9 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
     pageNameGuard: false,
+    maxParts: 1,
+    buildDeadlineMs: null,
+    indexWaits: true,
   },
   {
     type: 'elections',
@@ -140,6 +173,9 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
     pageNameGuard: false,
+    maxParts: 1,
+    buildDeadlineMs: null,
+    indexWaits: true,
   },
   {
     type: 'election-places',
@@ -149,6 +185,25 @@ export const SITEMAP_TYPES: readonly SitemapTypeSpec[] = [
     publicEntityStandsIn: false,
     nameMarkerGuard: false,
     pageNameGuard: false,
+    maxParts: 1,
+    buildDeadlineMs: null,
+    indexWaits: true,
+  },
+  {
+    // The private companies (owner, 3 Dec 2026, relayed by root): every legal person whose
+    // profile opens and shows a filed financial year or public money, about 1.6M codes in one
+    // whole-edition statement. Its source drops a shown name with a legal-form marker; the
+    // kernel applies the directory rule and the natural-person forms on top.
+    type: 'companies',
+    pattern: NUMERIC_CODE,
+    order: 'numeric',
+    organizationCodes: true,
+    publicEntityStandsIn: false,
+    nameMarkerGuard: false,
+    pageNameGuard: false,
+    maxParts: 64,
+    buildDeadlineMs: 900_000,
+    indexWaits: false,
   },
 ];
 
@@ -208,8 +263,11 @@ const wordsOf = (name: string): string[] =>
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word !== '');
 
-/** The short markers, as they read once their letters are joined (II, PFA, IF). */
-const SHORT_MARKERS: ReadonlySet<string> = new Set(['ii', 'pfa', 'if']);
+/**
+ * The short markers, as they read once their letters are joined: II, PFA, IF, and AF (asociație
+ * familială) and PF (persoană fizică), added for the companies list (personal-data, 3 Dec 2026).
+ */
+const SHORT_MARKERS: ReadonlySet<string> = new Set(['ii', 'pfa', 'if', 'af', 'pf']);
 /** The longest word that can be a short marker or a piece of one. */
 const SHORT_WORD = 3;
 
@@ -218,15 +276,16 @@ const SHORT_WORD = 3;
  * its words or splits one of them (a line-break hyphen, a missing space).
  */
 const PHRASE_MARKERS: readonly string[] = [
-  'persoanafizicaautorizata',
+  'persoanafizica',
   'intreprindereindividuala',
   'intreprinderefamiliala',
+  'asociatiefamiliala',
 ];
 
 /**
  * A short marker written in pieces: within each run of consecutive short words, any consecutive
- * words that join into II, PFA or IF (`I.I.`, `P.F.A.`, `P.FA.`, `PF A`, `I F`). A whole word is
- * itself such a run of one.
+ * words that join into II, PFA, IF, AF or PF (`I.I.`, `P.F.A.`, `P.FA.`, `PF A`, `I F`, `A&F`).
+ * A whole word is itself such a run of one.
  */
 const hasShortMarker = (words: readonly string[]): boolean => {
   for (let i = 0; i < words.length; i += 1) {
@@ -297,13 +356,35 @@ export const SITEMAP_SOURCE_FACTS: Readonly<Record<string, 'count' | 'month' | '
   countedThrough: 'month',
   droppedAfterCutoff: 'count',
   cutoffUnavailable: 'reason',
+  // The companies' source: the open profiles with substance, and what it leaves out by the name
+  // the page shows.
+  withSubstance: 'count',
+  droppedShownNameMarker: 'count',
+  droppedNameless: 'count',
+  // Direct-acquisition money only, of a supplier D6 withholds: the page shows no money.
+  droppedWithheldMoney: 'count',
+  // Which path gave the list (built here, or read from the other pod's share), why a pod that
+  // built did not use the share, and what became of the share.
+  listPath: 'reason',
+  shareRead: 'reason',
+  share: 'reason',
 };
-/** The reasons a fact may give (why the buyers' cutoff could not be read). */
+/** The reasons a fact may give: why the buyers' cutoff could not be read; the companies' list path. */
 export const SITEMAP_FACT_REASONS: ReadonlySet<string> = new Set([
   'series-failed',
   'series-abstained',
   'series-unanswered',
   'series-malformed',
+  'built',
+  'shared',
+  'share-off',
+  'share-read',
+  'share-written',
+  'share-write-failed',
+  'share-missing',
+  'share-unreachable',
+  'share-corrupt',
+  'share-other-scope',
 ]);
 const FACT_MONTH = /^([0-9]{4}-(0[1-9]|1[0-2])|none)$/u;
 const MALFORMED_ANSWER = 'the source answer is malformed';
@@ -430,7 +511,7 @@ export const maxAgeSeconds = (expiresAtMs: number, nowMs: number): number => {
 
 /**
  * The after-check of a final list before it is published: every key of the type's pattern with
- * no 11-digit run, strictly in the type's order (so each once), within one part for step 1, and
+ * no 11-digit run, strictly in the type's order (so each once), within the type's parts, and
  * no key the natural-person-form function gives (`personCodes`, counted by the caller over the
  * final list). The failure names a cause, never a key.
  */
@@ -439,7 +520,7 @@ export const checkFinalList = (
   keys: readonly string[],
   personCodes: number
 ): Result<void, string> => {
-  if (keys.length > SITEMAP_PART_SIZE) return err('more keys than one part holds');
+  if (keys.length > SITEMAP_PART_SIZE * spec.maxParts) return err('more keys than the type holds');
   if (personCodes !== 0) return err('a natural-person form on the final list');
   const compare = spec.order === 'numeric' ? byValue : byCodeUnit;
   for (let i = 0; i < keys.length; i += 1) {

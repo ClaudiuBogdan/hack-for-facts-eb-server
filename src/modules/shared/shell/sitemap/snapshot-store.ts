@@ -145,6 +145,8 @@ export type SitemapIndexRead =
       readonly kind: 'ready';
       readonly entries: readonly SitemapIndexEntry[];
       readonly expiresAt: number;
+      /** False while a type the index does not wait for (`indexWaits`) is left out. */
+      readonly complete: boolean;
     }
   | { readonly kind: 'unavailable'; readonly retryAfterSeconds: number };
 
@@ -153,7 +155,10 @@ export interface SitemapStore {
   start(): void;
   /** A type's list; null for a type with no source (not enabled). May schedule missing work. */
   read(type: string): SitemapRead | null;
-  /** Every enabled type, only when every one is fresh. May schedule missing work. */
+  /**
+   * Every fresh enabled type; none while a type the index waits for is not fresh. A type it does
+   * not wait for is left out until fresh (`complete: false`). May schedule missing work.
+   */
   index(): SitemapIndexRead;
   /** Resolves when the queue is empty (tests). */
   settled(): Promise<void>;
@@ -254,7 +259,7 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
   const build = async (state: TypeState): Promise<void> => {
     const { spec } = state;
     const startedAt = now();
-    const deadline = startedAt + options.deadlineMs;
+    const deadline = startedAt + (spec.buildDeadlineMs ?? options.deadlineMs);
     // The build's own abort: its deadline or the store closing stops a source between its reads.
     const abort = new AbortController();
     building = abort;
@@ -509,10 +514,16 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
       const entries: SitemapIndexEntry[] = [];
       let expiresAt = Number.POSITIVE_INFINITY;
       let wait = 0;
+      let complete = true;
       for (const state of states.values()) {
         const snapshot = fresh(state);
         if (snapshot === null) {
+          // Asked for (scheduled) either way; only a type the index waits for holds it back.
           const answer = unavailable(state);
+          if (!state.spec.indexWaits) {
+            complete = false;
+            continue;
+          }
           if (answer.kind === 'unavailable') wait = Math.max(wait, answer.retryAfterSeconds);
           continue;
         }
@@ -528,8 +539,14 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
         return { kind: 'unavailable', retryAfterSeconds: Math.max(wait, BUILD_RETRY_SECONDS) };
       }
       // No enabled type: an empty index, true for this deployment, cached for an hour at most.
-      if (states.size === 0) return { kind: 'ready', entries, expiresAt: now() + 3_600_000 };
-      return { kind: 'ready', entries, expiresAt };
+      if (states.size === 0) {
+        return { kind: 'ready', entries, expiresAt: now() + 3_600_000, complete };
+      }
+      // Every enabled type left out (none the index waits for): as no index yet.
+      if (entries.length === 0) {
+        return { kind: 'unavailable', retryAfterSeconds: BUILD_RETRY_SECONDS };
+      }
+      return { kind: 'ready', entries, expiresAt, complete };
     },
     async settled() {
       for (;;) {

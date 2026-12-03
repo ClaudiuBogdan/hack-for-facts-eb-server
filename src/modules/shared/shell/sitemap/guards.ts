@@ -20,8 +20,9 @@
  *    name the buyer page shows: a placeholder (the code itself, also with invisible characters), a
  *    blank name or no row leaves the code out. A change to that read reaches the list with no change here.
  *
- * The directory rule and the name markers read in batches of at most 1,000 codes, one statement
- * each, and the page names in batches of the label read's own bound (250); every guard stops
+ * The directory rule, the name markers and the natural-person forms read in batches of at most
+ * 50,000 codes (`SITEMAP_GUARD_BATCH`), one statement each, and the page names in batches of the
+ * label read's own bound (250); every guard stops
  * between batches once the build's deadline has passed. Nothing of a code is logged here.
  */
 
@@ -44,8 +45,12 @@ import type { SitemapGuards } from './snapshot-store.js';
 import type { IdentityRepo, NaturalPersonFormRepo } from '../../core/ports.js';
 import type { ProdDatabase } from '../db/types.js';
 
-/** The most codes one statement of a guard asks about. */
-export const SITEMAP_GUARD_BATCH = 1_000;
+/**
+ * The most codes one statement of a guard asks about: 50,000, a whole part. On prod the directory
+ * rule and the natural-person forms over 50,000 company codes take about 1.5 to 1.9 s each (root,
+ * 3 Dec 2026), so the companies' 1.6M codes need about 32 statements a guard, not 1,600.
+ */
+export const SITEMAP_GUARD_BATCH = 50_000;
 
 const DEADLINE_MESSAGE = 'the sitemap build passed its deadline';
 const DIRECTORY_MESSAGE = 'the directory rule of the sitemap list could not be read';
@@ -78,67 +83,70 @@ const batches = (codes: readonly string[], size = SITEMAP_GUARD_BATCH): string[]
 export const makeSitemapGuards = (
   db: Kysely<ProdDatabase>,
   naturalPersonForms: NaturalPersonFormRepo,
-  identity: Pick<IdentityRepo, 'findManyByCui'>
-): SitemapGuards => ({
-  async directoryAllowed(
-    spec: SitemapTypeSpec,
-    codes: readonly string[],
-    live: () => boolean
-  ): Promise<Result<ReadonlySet<string>, ApiError>> {
-    const allowed = new Set<string>();
-    for (const batch of batches(codes)) {
-      if (!live()) return err(serviceUnavailable(DEADLINE_MESSAGE));
-      const standsIn = spec.publicEntityStandsIn
-        ? sql<boolean>`exists (select 1 from core.public_entities pe where pe.cui = k.cui)`
-        : sql<boolean>`false`;
-      let rows: readonly DirectoryRow[];
-      try {
-        rows = (
-          await sql<DirectoryRow>`
+  identity: Pick<IdentityRepo, 'findManyByCui'>,
+  options: { readonly batch?: number } = {}
+): SitemapGuards => {
+  const batch = options.batch ?? SITEMAP_GUARD_BATCH;
+  return {
+    async directoryAllowed(
+      spec: SitemapTypeSpec,
+      codes: readonly string[],
+      live: () => boolean
+    ): Promise<Result<ReadonlySet<string>, ApiError>> {
+      const allowed = new Set<string>();
+      for (const part of batches(codes, batch)) {
+        if (!live()) return err(serviceUnavailable(DEADLINE_MESSAGE));
+        const standsIn = spec.publicEntityStandsIn
+          ? sql<boolean>`exists (select 1 from core.public_entities pe where pe.cui = k.cui)`
+          : sql<boolean>`false`;
+        let rows: readonly DirectoryRow[];
+        try {
+          rows = (
+            await sql<DirectoryRow>`
             select k.cui,
                    exists (select 1 from core.organizations o where o.cui = k.cui) as has_row,
                    not exists (select 1 from core.organizations o
                                 where o.cui = k.cui
                                   and o.privacy_class is distinct from 'public') as all_public,
                    ${standsIn} as public_entity
-              from unnest(${batch}::text[]) as k(cui)`.execute(db)
-        ).rows;
-      } catch {
-        return err(serviceUnavailable(DIRECTORY_MESSAGE));
-      }
-      if (rows.length !== batch.length) return err(serviceUnavailable(DIRECTORY_MESSAGE));
-      const asked = new Set(batch);
-      const answered = new Set<string>();
-      for (const row of rows) {
-        if (
-          typeof row.cui !== 'string' ||
-          !asked.has(row.cui) ||
-          answered.has(row.cui) ||
-          typeof row.has_row !== 'boolean' ||
-          typeof row.all_public !== 'boolean' ||
-          typeof row.public_entity !== 'boolean'
-        ) {
+              from unnest(${part}::text[]) as k(cui)`.execute(db)
+          ).rows;
+        } catch {
           return err(serviceUnavailable(DIRECTORY_MESSAGE));
         }
-        answered.add(row.cui);
-        // A row, when there is one, decides; only a public-body type lets the list stand in.
-        if (row.has_row ? row.all_public : row.public_entity) allowed.add(row.cui);
+        if (rows.length !== part.length) return err(serviceUnavailable(DIRECTORY_MESSAGE));
+        const asked = new Set(part);
+        const answered = new Set<string>();
+        for (const row of rows) {
+          if (
+            typeof row.cui !== 'string' ||
+            !asked.has(row.cui) ||
+            answered.has(row.cui) ||
+            typeof row.has_row !== 'boolean' ||
+            typeof row.all_public !== 'boolean' ||
+            typeof row.public_entity !== 'boolean'
+          ) {
+            return err(serviceUnavailable(DIRECTORY_MESSAGE));
+          }
+          answered.add(row.cui);
+          // A row, when there is one, decides; only a public-body type lets the list stand in.
+          if (row.has_row ? row.all_public : row.public_entity) allowed.add(row.cui);
+        }
       }
-    }
-    return ok(allowed);
-  },
+      return ok(allowed);
+    },
 
-  async nameMarked(
-    codes: readonly string[],
-    live: () => boolean
-  ): Promise<Result<ReadonlySet<string>, ApiError>> {
-    const marked = new Set<string>();
-    for (const batch of batches(codes)) {
-      if (!live()) return err(serviceUnavailable(DEADLINE_MESSAGE));
-      let rows: readonly MarkerRow[];
-      try {
-        rows = (
-          await sql<MarkerRow>`
+    async nameMarked(
+      codes: readonly string[],
+      live: () => boolean
+    ): Promise<Result<ReadonlySet<string>, ApiError>> {
+      const marked = new Set<string>();
+      for (const part of batches(codes, batch)) {
+        if (!live()) return err(serviceUnavailable(DEADLINE_MESSAGE));
+        let rows: readonly MarkerRow[];
+        try {
+          rows = (
+            await sql<MarkerRow>`
             select k.cui,
                    exists (select 1 from core.public_entities pe where pe.cui = k.cui)
                      as public_entity,
@@ -153,69 +161,70 @@ export const makeSitemapGuards = (
                            from core.organizations o
                            cross join lateral unnest(array[o.name, o.display_name]) as n
                           where o.cui = k.cui and n is not null) as names
-              from unnest(${batch}::text[]) as k(cui)`.execute(db)
-        ).rows;
-      } catch {
-        return err(serviceUnavailable(MARKER_MESSAGE));
-      }
-      if (rows.length !== batch.length) return err(serviceUnavailable(MARKER_MESSAGE));
-      const asked = new Set(batch);
-      const answered = new Set<string>();
-      for (const row of rows) {
-        if (
-          typeof row.cui !== 'string' ||
-          !asked.has(row.cui) ||
-          answered.has(row.cui) ||
-          typeof row.public_entity !== 'boolean' ||
-          typeof row.has_profile !== 'boolean' ||
-          !Array.isArray(row.names) ||
-          !row.names.every((name): name is string => typeof name === 'string')
-        ) {
+              from unnest(${part}::text[]) as k(cui)`.execute(db)
+          ).rows;
+        } catch {
           return err(serviceUnavailable(MARKER_MESSAGE));
         }
-        answered.add(row.cui);
-        if (row.public_entity || row.has_profile) continue;
-        const names = row.names.filter((name) => !isBlankName(name));
-        // No name to test is no proof either: left out (fail-closed).
-        if (names.length === 0 || names.some((name) => hasNaturalPersonFormMarker(name))) {
-          marked.add(row.cui);
+        if (rows.length !== part.length) return err(serviceUnavailable(MARKER_MESSAGE));
+        const asked = new Set(part);
+        const answered = new Set<string>();
+        for (const row of rows) {
+          if (
+            typeof row.cui !== 'string' ||
+            !asked.has(row.cui) ||
+            answered.has(row.cui) ||
+            typeof row.public_entity !== 'boolean' ||
+            typeof row.has_profile !== 'boolean' ||
+            !Array.isArray(row.names) ||
+            !row.names.every((name): name is string => typeof name === 'string')
+          ) {
+            return err(serviceUnavailable(MARKER_MESSAGE));
+          }
+          answered.add(row.cui);
+          if (row.public_entity || row.has_profile) continue;
+          const names = row.names.filter((name) => !isBlankName(name));
+          // No name to test is no proof either: left out (fail-closed).
+          if (names.length === 0 || names.some((name) => hasNaturalPersonFormMarker(name))) {
+            marked.add(row.cui);
+          }
         }
       }
-    }
-    return ok(marked);
-  },
+      return ok(marked);
+    },
 
-  async unnamed(
-    codes: readonly string[],
-    live: () => boolean
-  ): Promise<Result<ReadonlySet<string>, ApiError>> {
-    const unnamed = new Set<string>();
-    for (const batch of batches(codes, MAX_ORGANIZATION_LABELS)) {
-      if (!live()) return err(serviceUnavailable(DEADLINE_MESSAGE));
-      const labels = await makeOrganizationLabels({ identityRepo: identity }, batch);
-      if (labels.isErr()) return err(labels.error);
-      // The answer is in the order asked, one label per code.
-      batch.forEach((code, index) => {
-        const label = labels.value[index];
-        const name = label?.status === 'named' ? label.canonicalName : null;
-        // No name, a blank one, or one that shows only the code names no page.
-        if (name === null || isBlankName(name) || isOnlyTheCode(name, code)) unnamed.add(code);
-      });
-    }
-    return ok(unnamed);
-  },
+    async unnamed(
+      codes: readonly string[],
+      live: () => boolean
+    ): Promise<Result<ReadonlySet<string>, ApiError>> {
+      const unnamed = new Set<string>();
+      for (const part of batches(codes, MAX_ORGANIZATION_LABELS)) {
+        if (!live()) return err(serviceUnavailable(DEADLINE_MESSAGE));
+        const labels = await makeOrganizationLabels({ identityRepo: identity }, part);
+        if (labels.isErr()) return err(labels.error);
+        // The answer is in the order asked, one label per code.
+        part.forEach((code, index) => {
+          const label = labels.value[index];
+          const name = label?.status === 'named' ? label.canonicalName : null;
+          // No name, a blank one, or one that shows only the code names no page.
+          if (name === null || isBlankName(name) || isOnlyTheCode(name, code)) unnamed.add(code);
+        });
+      }
+      return ok(unnamed);
+    },
 
-  async personCodes(
-    codes: readonly string[],
-    live: () => boolean
-  ): Promise<Result<ReadonlySet<string>, ApiError>> {
-    const persons = new Set<string>();
-    for (const batch of batches(codes)) {
-      if (!live()) return err(serviceUnavailable(DEADLINE_MESSAGE));
-      const found = await naturalPersonForms.naturalPersonCodes(batch);
-      if (found.isErr()) return err(found.error);
-      for (const code of found.value) persons.add(code);
-    }
-    return ok(persons);
-  },
-});
+    async personCodes(
+      codes: readonly string[],
+      live: () => boolean
+    ): Promise<Result<ReadonlySet<string>, ApiError>> {
+      const persons = new Set<string>();
+      for (const part of batches(codes, batch)) {
+        if (!live()) return err(serviceUnavailable(DEADLINE_MESSAGE));
+        const found = await naturalPersonForms.naturalPersonCodes(part);
+        if (found.isErr()) return err(found.error);
+        for (const code of found.value) persons.add(code);
+      }
+      return ok(persons);
+    },
+  };
+};

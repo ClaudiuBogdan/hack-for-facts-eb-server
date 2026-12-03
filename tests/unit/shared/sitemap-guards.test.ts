@@ -59,11 +59,26 @@ describe('sitemap guards: the natural-person-form function', () => {
       },
     };
     const all = codes(2_500);
-    const found = await makeSitemapGuards(db, forms, UNUSED_IDENTITY).personCodes(all, () => true);
-    expect(SITEMAP_GUARD_BATCH).toBe(1_000);
+    const found = await makeSitemapGuards(db, forms, UNUSED_IDENTITY, { batch: 1_000 }).personCodes(
+      all,
+      () => true
+    );
     expect(asked.map((batch) => batch.length)).toEqual([1_000, 1_000, 500]);
     expect(asked.flat()).toEqual(all);
     expect([...found._unsafeUnwrap()].sort()).toEqual([...picked].sort());
+  });
+
+  it('asks 50,000 codes a statement by default: a whole part', async () => {
+    const asked: number[] = [];
+    const forms: NaturalPersonFormRepo = {
+      naturalPersonCodes: async (cuis) => {
+        asked.push([...cuis].length);
+        return ok(new Set<string>());
+      },
+    };
+    expect(SITEMAP_GUARD_BATCH).toBe(50_000);
+    await makeSitemapGuards(db, forms, UNUSED_IDENTITY).personCodes(codes(50_001), () => true);
+    expect(asked).toEqual([50_000, 1]);
   });
 
   it('returns its error, and asks no further batch', async () => {
@@ -100,7 +115,8 @@ describe('sitemap guards: the natural-person-form function', () => {
           return answer;
         },
       },
-      UNUSED_IDENTITY
+      UNUSED_IDENTITY,
+      { batch: 1_000 }
     );
     const found = await guards.personCodes(codes(2_500), () => live);
     expect(found.isErr()).toBe(true);

@@ -32,6 +32,7 @@ import { makeCompanyAnalysisMcpTools } from './shell/mcp/analytics-tools.js';
 import { makeCompaniesMcpTools } from './shell/mcp/tools.js';
 import { makeCompaniesRepo } from './shell/repo/companies-repo.js';
 import { makeCompanySearchReader } from './shell/repo/search-contribution-sql.js';
+import { makeCompaniesSitemapSources } from './shell/repo/sitemap-keys.js';
 import { makeDatabaseSearchAccessCache } from './shell/search-access-cache.js';
 
 import type { CompanyAnalysisContext } from './core/analytics-usecases.js';
@@ -46,7 +47,10 @@ import type {
   MeiliClient,
   ProdDatabase,
   SearchCompanyContributionPort,
+  SitemapListSource,
+  SitemapShare,
   SourceContributor,
+  SupplierDisclosurePort,
 } from '@/modules/shared/index.js';
 import type { Kysely } from 'kysely';
 
@@ -65,6 +69,11 @@ export interface CompaniesModuleDeps {
    * name asks it for the codes it serves, beside the profile of the pinned edition.
    */
   readonly naturalPersonForms: NaturalPersonFormRepo;
+  /**
+   * Site-wide D6 (the kernel's port): the sitemap list counts a supplier's direct-acquisition
+   * money only where the page shows it.
+   */
+  readonly supplierDisclosure: SupplierDisclosurePort;
   /** Kernel Meili client for name resolution (null → pg fallback only). */
   readonly meili: MeiliClient | null;
   /** Palette index for name resolution (kernel `PROD_MEILI_INDEXES[0]`). */
@@ -77,6 +86,11 @@ export interface CompaniesModuleDeps {
    * SERVICE_UNAVAILABLE ("not configured"), never an empty success.
    */
   readonly analytics?: CompaniesAnalyticsDeps;
+  /**
+   * The share of the companies sitemap list between pods (the queue's Redis); absent, each pod
+   * builds its own, one at a time.
+   */
+  readonly sitemapShare?: SitemapShare | null;
 }
 
 export interface CompaniesModule {
@@ -91,6 +105,8 @@ export interface CompaniesModule {
    * kernel by the composition (`kernel.registerCompanySearch`).
    */
   readonly searchContribution: SearchCompanyContributionPort;
+  /** The candidates of the `companies` child sitemap (kernel `/api/v1/sitemap`). */
+  readonly sitemapSources: readonly SitemapListSource[];
   /** Abort in-flight analytics reads (owning app shutdown). */
   close(): void;
 }
@@ -156,6 +172,15 @@ export const makeCompaniesModule = (deps: CompaniesModuleDeps): CompaniesModule 
       ...makeCompanyAnalysisMcpTools({ analytics, clientBaseUrl }),
     ],
     contributor,
+    sitemapSources: makeCompaniesSitemapSources({
+      db: deps.db,
+      share: deps.sitemapShare ?? null,
+      supplierDisclosure: deps.supplierDisclosure,
+      // The page's own probe: the series is null while the runtime cannot read both IFRS views.
+      // '0' is the repo's probe code, which no company holds.
+      ifrsReadable: async () =>
+        (await repo.getIfrsFormSeries('0')).map((series) => series !== null),
+    }),
     searchContribution: {
       ...makeCompanySearchContribution(
         repo,

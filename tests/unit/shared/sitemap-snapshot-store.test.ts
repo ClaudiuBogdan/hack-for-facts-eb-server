@@ -452,6 +452,91 @@ describe('sitemap snapshot: the page names of the buyers', () => {
   });
 });
 
+describe('sitemap snapshot: the companies, built at their own pace', () => {
+  /** A source that answers when the test says, with keys of its type. */
+  const pending = (type: SitemapTypeName, keys: readonly string[]) => {
+    let answer: (() => void) | undefined;
+    const reply = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    return {
+      source: source(type, async () => {
+        await reply;
+        return ok(keys);
+      }),
+      answer: () => answer?.(),
+    };
+  };
+
+  it('gives the companies their own build deadline, and every other type the default', async () => {
+    const t = manualTime();
+    const entities = pending('entities', ['9921004']);
+    const companies = pending('companies', ['9921012']);
+    const { store } = storeWith([entities.source, companies.source], guards(), t);
+    store.start();
+    await t.advance(0);
+    // Past the default 120 s: the entities build fails; the companies build still runs.
+    await t.advance(200_000);
+    entities.answer();
+    await t.advance(0);
+    expect(store.read('entities')?.kind).toBe('unavailable');
+    // One build at a time: the companies start once the entities fail.
+    companies.answer();
+    await t.advance(0);
+    const read = store.read('companies');
+    expect(read?.kind === 'ready' ? read.snapshot.keys : null).toEqual(['9921012']);
+  });
+
+  it('fails a companies build only past its own deadline of 15 minutes', async () => {
+    const t = manualTime();
+    const companies = pending('companies', ['9921012']);
+    const { store, lines } = storeWith([companies.source], guards(), t);
+    store.start();
+    await t.advance(0);
+    await t.advance(900_001);
+    companies.answer();
+    await t.advance(0);
+    expect(store.read('companies')?.kind).toBe('unavailable');
+    // The source's read raced the 15-minute deadline and lost.
+    expect(lines).toContainEqual(
+      expect.objectContaining({ type: 'companies', outcome: 'failed', durationMs: 900_000 })
+    );
+  });
+
+  it('answers the index with the ready types while the companies build, then adds them', async () => {
+    const t = manualTime();
+    const companies = pending('companies', ['9921012']);
+    const { store } = storeWith([source('entities', ['9921004']), companies.source], guards(), t);
+    store.start();
+    await t.advance(0);
+    const before = store.index();
+    expect(before).toMatchObject({
+      kind: 'ready',
+      complete: false,
+      entries: [{ type: 'entities', parts: 1, total: 1 }],
+    });
+    companies.answer();
+    await t.advance(0);
+    expect(store.index()).toMatchObject({
+      kind: 'ready',
+      complete: true,
+      entries: [
+        { type: 'entities', parts: 1, total: 1 },
+        { type: 'companies', parts: 1, total: 1 },
+      ],
+    });
+  });
+
+  it('still answers no index while a step-1 type is missing, whatever the companies', async () => {
+    const t = manualTime();
+    const entities = pending('entities', ['9921004']);
+    const { store } = storeWith([entities.source, source('companies', ['9921012'])], guards(), t);
+    store.start();
+    await t.advance(0);
+    expect(store.index().kind).toBe('unavailable');
+  });
+});
+
 describe('sitemap snapshot: the facts of a source read', () => {
   const answering = (answer: unknown): SitemapListSource => ({
     type: 'procurement-institutions',

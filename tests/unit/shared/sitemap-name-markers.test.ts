@@ -50,6 +50,18 @@ describe('the natural-person legal-form marker of a name', () => {
     'TESTARE ÎNTREPRINDEREINDIVIDUALĂ',
     'TESTARE \u1D18\uA730\u1D00',
     'TESTARE \u026A\u026A',
+    // AF (asociație familială) and PF (persoană fizică), as II, PFA and IF are read (personal-data,
+    // 3 Dec 2026): whole, dotted, spaced or joined by any non-letter.
+    'TESTARE ION AF',
+    'TESTARE ION A.F.',
+    'TESTARE ION A F',
+    'TESTARE A&F',
+    'TESTARE ION PF',
+    'testare ion p.f.',
+    'TESTARE ION \uFF30\uFF26',
+    'TESTARE ASOCIATIE FAMILIALA',
+    'TESTARE ASOCIAȚIE FAMILIALĂ',
+    'TESTARE PERSOANĂ FIZICĂ',
   ])('finds a marker in %s', (name) => {
     expect(hasNaturalPersonFormMarker(name)).toBe(true);
   });
@@ -58,6 +70,10 @@ describe('the natural-person legal-form marker of a name', () => {
     'PRIMARIA COMUNEI TESTARE',
     'SCOALA GIMNAZIALA NR. III TESTARE',
     'PFAFF TESTARE SRL',
+    'TESTARE AFIS SRL',
+    'TESTARE PFC SRL',
+    'SAFTESTARE SRL',
+    'TESTARE PERSOANA JURIDICA FAMILIARA',
     'TESTARE IIF SA',
     'SPITALUL CLINIC JUDETEAN TESTARE',
     'TESTARE INTREPRINDEREA DE TRANSPORT SA',

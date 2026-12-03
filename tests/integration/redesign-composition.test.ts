@@ -150,6 +150,21 @@ describe('redesign app composition: modules and the roots they mount', () => {
     expect(without.statusCode).toBe(404);
   }, 120_000);
 
+  // The companies list is the companies module's: a part of it waits for its build (503) with the
+  // module, and is no type at all (404) without it.
+  it('lists the companies sitemap with the companies module, and not without it', async () => {
+    const part = async (modules: Modules) => {
+      const built = await boot(modules);
+      apps.push(built.app);
+      await built.app.ready();
+      return built.app.inject({ method: 'GET', url: '/api/v1/sitemap/companies?part=1' });
+    };
+    const withModule = await part(['companies']);
+    expect(withModule.statusCode, withModule.body).toBe(503);
+    expect(withModule.headers['cache-control']).toBe('no-store');
+    expect((await part(['pnrr'])).statusCode).toBe(404);
+  }, 120_000);
+
   it.each([
     {
       modules: ['budget'] as const,

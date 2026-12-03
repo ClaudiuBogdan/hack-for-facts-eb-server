@@ -30,6 +30,7 @@ import { makeCompaniesModule } from '@/modules/companies/index.js';
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 import { makeCompanySearchReader } from '@/modules/companies/shell/repo/search-contribution-sql.js';
 import { serviceUnavailable, upstreamError, type ApiError } from '@/modules/shared/core/errors.js';
+import { FiscalCodeSet } from '@/modules/shared/core/types.js';
 import {
   createContributorRegistry,
   type MeiliClient,
@@ -383,6 +384,11 @@ describe('companies — the module hands the forms read it was given to both of 
       registry: createContributorRegistry(),
       flowsRepo: stubFlows(),
       naturalPersonForms: forms,
+      supplierDisclosure: {
+        enforced: false,
+        publicSupplierCodes: async () => ok(new FiscalCodeSet()),
+        privacyAsOf: async () => ok(null),
+      },
       meili: null,
     });
     try {
