@@ -371,6 +371,7 @@ export type {
 } from './core/legacy-analytics/map-types.js';
 
 export { budgetMapValues, type BudgetMapDeps } from './core/legacy-analytics/map-usecase.js';
+export { withExecutionTransferFlag } from './core/legacy-analytics/transfer-flag.js';
 export type {
   BudgetMapPopulation,
   BudgetMapPopulationSource,

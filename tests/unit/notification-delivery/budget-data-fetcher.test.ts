@@ -71,6 +71,8 @@ const makeFetcher = (input: {
     budgetBalance: Decimal;
   };
   aggregatedRows?: ClassificationPeriodData[];
+  /** Rows for the filter the repository receives (default: aggregatedRows). */
+  rowsFor?: (filter: { exclude?: { economic_prefixes?: string[] } }) => ClassificationPeriodData[];
   normalizationFactors?: NormalizationFactors;
 }): {
   fetcher: DataFetcher;
@@ -90,11 +92,11 @@ const makeFetcher = (input: {
       }
     )
   );
-  const getClassificationPeriodData = vi.fn(async () =>
-    ok({
-      rows: input.aggregatedRows ?? [],
-      distinctClassificationCount: input.aggregatedRows?.length ?? 0,
-    })
+  const getClassificationPeriodData = vi.fn(
+    async (filter: { exclude?: { economic_prefixes?: string[] } } = {}) => {
+      const rows = input.rowsFor?.(filter) ?? input.aggregatedRows ?? [];
+      return ok({ rows, distinctClassificationCount: rows.length });
+    }
   );
 
   const fetcher = makeBudgetDataFetcher({
@@ -175,6 +177,39 @@ describe('toDeliveryError', () => {
 });
 
 describe('makeBudgetDataFetcher', () => {
+  it('applies the exclude-transfers option of a saved alert only when it is on (BUD-1WE7)', async () => {
+    const transfer = { ...makeClassificationRow('65.02', '100'), economic_code: '51.01.01' };
+    const ordinary = makeClassificationRow('65.02', '25');
+    const run = async (overrides: Record<string, unknown>) => {
+      // The repository honours the exclusion it receives, like the SQL path.
+      const { fetcher, getClassificationPeriodData } = makeFetcher({
+        totalsByPeriod: {},
+        rowsFor: (filter) => {
+          const excluded = filter.exclude?.economic_prefixes ?? [];
+          return [transfer, ordinary].filter(
+            (row) => !excluded.some((prefix) => row.economic_code.startsWith(prefix))
+          );
+        },
+      });
+      const result = await fetcher.fetchAlertData(makeAnalyticsAlertConfig(overrides), '2026-07');
+      return { value: result._unsafeUnwrap()?.actualValue.toString(), getClassificationPeriodData };
+    };
+
+    const included = await run({});
+    expect(included.value).toBe('125');
+    expect(included.getClassificationPeriodData).toHaveBeenCalledWith(
+      expect.not.objectContaining({ exclude_transfers: expect.anything() })
+    );
+
+    const excluded = await run({ exclude_transfers: true });
+    expect(excluded.value).toBe('25');
+    // A camelCase config (older clients) means the same.
+    expect((await run({ excludeTransfers: true })).value).toBe('25');
+    expect(excluded.getClassificationPeriodData).toHaveBeenCalledWith(
+      expect.objectContaining({ exclude: { economic_prefixes: ['51.01', '51.02'] } })
+    );
+  });
+
   it('uses the calculation currency for empty-condition analytics alerts', async () => {
     const { fetcher, getClassificationPeriodData } = makeFetcher({
       totalsByPeriod: {},
