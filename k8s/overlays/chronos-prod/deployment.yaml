@@ -13,8 +13,8 @@ spec:
       app.kubernetes.io/part-of: transparenta-eu
   strategy:
     rollingUpdate:
-      maxSurge: 0
-      maxUnavailable: 1
+      maxSurge: 1
+      maxUnavailable: 0
     type: RollingUpdate
   template:
     metadata:
@@ -301,10 +301,12 @@ spec:
             runAsGroup: 1001
             runAsNonRoot: true
             runAsUser: 1001
+          # Fetching the index warms every enabled sitemap on this pod.
+          # The normal readiness check takes over after the full index is available.
           startupProbe:
-            failureThreshold: 24
+            failureThreshold: 120
             httpGet:
-              path: /api/v1/live
+              path: /api/v1/sitemap
               port: 3000
               scheme: HTTP
             periodSeconds: 5
