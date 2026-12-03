@@ -300,7 +300,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       filter: z
         .record(z.string(), z.unknown())
         .optional()
-        .describe('Same filter as list_pnrr_projects, e.g. {componentCode:{eq:"C5"}}.'),
+        .describe('The PNRR project-list filter shape, e.g. {componentCode:{eq:"C5"}}.'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
     },
     async handler(args): Promise<McpToolOutput> {
@@ -487,7 +487,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
   const resolveFilters: KernelMcpTool = {
     name: 'resolve_pnrr_filters',
     description:
-      'Resolve a free-text PNRR query to a filter value: entity/contractor name → CUI, label → component code, name → measure fenix reference, county name → SIRUTA. Use before querying other PNRR tools.',
+      'Resolve a free-text PNRR query to a filter value: entity/contractor name → CUI, label → component code, name → measure fenix reference, county name → SIRUTA.',
     inputShape: {
       dim: z
         .enum(['entity', 'component', 'measure', 'county', 'contractor'])
@@ -625,7 +625,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         .record(z.string(), z.unknown())
         .optional()
         .describe(
-          'Use e.g. {year:{eq:2024}} or {beneficiaryCui:{eq:"123456"}}. A date range uses paymentDate.between.from and .to (YYYY-MM-DD).'
+          'E.g. {year:{eq:2024}} or {beneficiaryCui:{eq:"123456"}}. A date range uses paymentDate.between.from and .to (YYYY-MM-DD).'
         ),
       groupBy: z.enum(['component', 'measure', 'county', 'year']).describe('Grouping dimension.'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),

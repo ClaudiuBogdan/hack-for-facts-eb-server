@@ -70,7 +70,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const resolveTool: KernelMcpTool = {
     name: 'resolve_parliament_filters',
     description:
-      'Resolve a free-text parliament query to a filter value: group name → group, person name → person_id, county → constituency, ministry → recipient, or a label → enum (control_type/outcome/chamber). Use BEFORE the other parliament tools (Entity Resolution Gate).',
+      'Resolve a free-text parliament query to a filter value: group name → group, person name → person_id, county → constituency, ministry → recipient, or a label → enum (control_type/outcome/chamber).',
     inputShape: resolveParliamentFiltersInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = strArg(args, 'dim') as ParliamentResolveDim | undefined;
@@ -102,7 +102,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const lineageTool: KernelMcpTool = {
     name: 'get_parliament_law_lineage',
     description:
-      'The marquee query: given a legal act_id, return the bills that became it and the final adoption/rejection votes (with tally + person-resolution). Resolve a citation → act_id FIRST via the legal resolve_legal_filters tool (dim=act).',
+      'For a numeric legal act_id (not a citation): the bills that became it and the final adoption/rejection votes (with tally + person-resolution).',
     inputShape: getParliamentLawLineageInput,
     async handler(args): Promise<McpToolOutput> {
       const actId = strArg(args, 'actId');
@@ -215,7 +215,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const cohesionTool: KernelMcpTool = {
     name: 'rank_parliament_vote_cohesion',
     description:
-      'Party cohesion over a bounded vote set: pass a billKey, OR a chamber + from + to date window (hard cap 500 votes). Returns per-group for/against/abstain/absent percentages and a Rice cohesion index.',
+      'Party cohesion over a bounded vote set: a billKey, OR a chamber + from + to date window (hard cap 500 votes). Returns per-group for/against/abstain/absent percentages and a Rice cohesion index.',
     inputShape: rankParliamentVoteCohesionInput,
     async handler(args): Promise<McpToolOutput> {
       const billKey = strArg(args, 'billKey');
@@ -254,7 +254,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const speechesTool: KernelMcpTool = {
     name: 'search_parliament_speeches',
     description:
-      'Global parliamentary speeches (stenograme): filter by speaker mandateKey, chamber and/or a spoken-at date window, with optional free-text q over title + summary (+ the verbatim transcript when mandate-bound or the window is at most 92 days). BOUNDEDNESS: pass a mandateKey OR both from and to (at most 366 days apart) — an unbounded call is refused. Resolve a person → mandateKey first via resolve_parliament_filters / get_parliament_member_activity.',
+      'Global parliamentary speeches (stenograme): filter by speaker mandateKey, chamber and/or a spoken-at date window, with optional free-text q over title + summary (+ the verbatim transcript when mandate-bound or the window is at most 92 days). BOUNDEDNESS: a mandateKey OR both from and to (at most 366 days apart) is required — an unbounded call is refused. mandateKey is a mandate key, not a person name.',
     inputShape: searchParliamentSpeechesInput,
     async handler(args): Promise<McpToolOutput> {
       const q = strArg(args, 'q');
@@ -342,7 +342,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const stenogramSessionsTool: KernelMcpTool = {
     name: 'search_parliament_stenogram_sessions',
     description:
-      'Canonical parliamentary transcripts (stenograme) at the SITTING grain: filter by chamber, date window or year, availability, and/or a speaker mandateKey, with optional free-text q across the WHOLE transcript history. Needs no date bound (one row per captured sitting, indexed by date). Returns each sitting with its official source URL, source precision, and block/speech/speaker counts — then read one with get_parliament_stenogram_session. If q cannot be answered over the full history the call FAILS with SEARCH_UNAVAILABLE rather than silently matching titles only.',
+      'Canonical parliamentary transcripts (stenograme) at the SITTING grain: filter by chamber, date window or year, availability, and/or a speaker mandateKey, with optional free-text q across the WHOLE transcript history. Needs no date bound (one row per captured sitting, indexed by date). Returns each sitting with its official source URL, source precision, and block/speech/speaker counts, plus its session key. If q cannot be answered over the full history the call FAILS with SEARCH_UNAVAILABLE rather than silently matching titles only.',
     inputShape: searchParliamentStenogramSessionsInput,
     async handler(args): Promise<McpToolOutput> {
       const q = strArg(args, 'q');
@@ -399,7 +399,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const stenogramTranscriptTool: KernelMcpTool = {
     name: 'get_parliament_stenogram_session',
     description:
-      "Read one sitting's canonical transcript: the ordered reading blocks in OFFICIAL printed order, each with its kind (SPEECH / AGENDA_HEADING / VOTE_RESULT / CONTEXT), the speaker name AS PRINTED, the roster-validated mandateKey when the source printed a member id (null for guests/ministers — never guessed from a name), the agenda reference in scope, and per-block source precision. Large sittings are paged with offset/limit (read meta.totalSegments). Fails with TRANSCRIPT_UNAVAILABLE when the sitting is real but yields no reading (a SOURCE_ONLY capture), and NOT_FOUND when there is no such sitting.",
+      "One sitting's canonical transcript: the ordered reading blocks in OFFICIAL printed order, each with its kind (SPEECH / AGENDA_HEADING / VOTE_RESULT / CONTEXT), the speaker name AS PRINTED, the roster-validated mandateKey when the source printed a member id (null for guests/ministers — never guessed from a name), the agenda reference in scope, and per-block source precision. Large sittings are paged with offset/limit (meta.totalSegments gives the total). Fails with TRANSCRIPT_UNAVAILABLE when the sitting is real but yields no reading (a SOURCE_ONLY capture), and NOT_FOUND when there is no such sitting.",
     inputShape: getParliamentStenogramSessionInput,
     async handler(args): Promise<McpToolOutput> {
       const sessionKey = strArg(args, 'sessionKey');

@@ -18,7 +18,7 @@ const querySchema = z.object({
 export const makeCommitmentPeriodTool = (repo: BudgetPeriodRepo): KernelMcpTool => ({
   name: 'get_budget_commitment_periods',
   description:
-    'Read exact source intervals and published-sector terminal coverage for one entity/year/report type. Nominal RON, transfers included. Month bounds select report endpoints, never clip amounts. Do not sum overlapping intervals or interpret source-empty as zero. metadataAvailable only indicates published metadata exists; whole-year correctness is gated by the publisher.',
+    'Exact source intervals and published-sector terminal coverage for one entity/year/report type. Nominal RON, transfers included. Month bounds select report endpoints, never clip amounts. Overlapping intervals are not additive, and source-empty is not zero. metadataAvailable only indicates published metadata exists; whole-year correctness is gated by the publisher.',
   inputShape: querySchema.shape,
   async handler(args) {
     const parsed = querySchema.safeParse(args);

@@ -73,7 +73,7 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
   const resolveMoFilter: KernelMcpTool = {
     name: 'resolve_mo_filter',
     description:
-      'Resolve a free-text Monitorul Oficial dimension to a filter value: mo_issuer (issuer name → issuer_slug) or mo_act_type (label → act_type). Use before the other MO tools.',
+      'Resolve a free-text Monitorul Oficial dimension to a filter value: mo_issuer (issuer name → issuer_slug) or mo_act_type (label → act_type).',
     inputShape: {
       dim: z.enum(['mo_issuer', 'mo_act_type']).describe('Dimension to resolve.'),
       q: z.string().describe('The free-text query (issuer name or act-type label).'),
@@ -108,7 +108,7 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
   const findActPublications: KernelMcpTool = {
     name: 'find_act_publications',
     description:
-      'MO-4: where/when a legal act was published in Monitorul Oficial. Resolve the act name → actId via the legal discovery tool first. Returns publication events + coverage.',
+      'MO-4: where/when a legal act was published in Monitorul Oficial, by numeric actId (not by act name). Returns publication events + coverage.',
     inputShape: {
       actId: z.string().describe('The numeric legal.acts id (bigint as string).'),
     },

@@ -103,10 +103,11 @@ describe('columnar UAT figures', () => {
         { kind: 'party', actorKey: 'a', label: 'a' },
       ],
       actorVotes: [
-        { actorKey: 'a', votes: ['0', null] },
+        { actorKey: 'a', votes: ['0', null], share: ['0.00', null] },
         { actorKey: 'b', votes: [null, null] },
         { actorKey: 'c', votes: [null, null] },
       ],
+      optionVotes: [],
     });
     expect(JSON.stringify(table)).not.toMatch(/private-|reportedLabel|competitorKey|raw-label/);
     const column = 'registered';
@@ -125,6 +126,60 @@ describe('columnar UAT figures', () => {
       finality: null,
       issues: [],
     });
+  });
+
+  it('serves the detail share only where the actor and valid votes cover the same voters', async () => {
+    const votes = [tally('a', '30'), tally(null, '20')];
+    const valid = { ...first, measure: 'valid', value: '55' };
+    const places = [
+      { ...row('1001', votes), turnout: [valid] },
+      { ...row('1002', votes), turnout: [{ ...valid, geographicCompleteness: 'partial' }] },
+    ];
+    const shares = [];
+    for (const place of places) {
+      const detail = await getElectionResult(
+        {
+          repo: {
+            ...makeFakeElectionsRepo(),
+            result: () =>
+              Promise.resolve(
+                ok({
+                  ...request,
+                  ...place,
+                  eventKey: 'ro:local:2016',
+                  contest: null,
+                  coverage: [],
+                })
+              ),
+          },
+        },
+        { ...request, scopeKey: place.place.placeKey, contestKey: null }
+      );
+      shares.push(
+        detail._unsafeUnwrap()?.tallies.find((t) => t.competitor.actorKey === 'a')?.share
+      );
+    }
+    expect(shares).toEqual([expect.objectContaining({ percent: '54.55' }), null]);
+    const table = (await read(places))._unsafeUnwrap();
+    expect(table.actorVotes[0]?.share).toEqual(shares.map((share) => share?.percent ?? null));
+    expect(table.reportedVotes).toEqual(['50', '50']);
+  });
+
+  it('sums only comparable votes/none, preserving missing, zero, and exact linked-only totals', async () => {
+    const linked = { ...second, countedPopulation: 'linked_only' };
+    const table = (
+      await read([
+        row('1001', [first, linked]),
+        row('1002', [award]),
+        row('1003', [linked, award]),
+        row('1004', [
+          linked,
+          { ...first, countedPopulation: 'linked_only', value: '9007199254740993' },
+        ]),
+        row('1005', [first, { ...second, includesDiaspora: true }]),
+      ])
+    )._unsafeUnwrap();
+    expect(table.reportedVotes).toEqual([null, null, '0', '9007199254740993', null]);
   });
 
   it('serves tied display slots and the detail margin with and without valid votes', async () => {

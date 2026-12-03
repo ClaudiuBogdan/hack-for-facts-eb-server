@@ -50,7 +50,7 @@ const inputSchema = z
       .max(MAX_SLOTS)
       .optional()
       .describe(
-        'Exact dataset-scoped dimension/member pairs. Exclusive with either legacy classification list. Pin every geographic axis when canonical geography is omitted.'
+        'Exact dataset-scoped dimension/member pairs. Exclusive with either legacy classification list. Without canonical geography, every geographic axis needs a pin.'
       ),
     classificationValueCodes: z
       .array(z.string())
@@ -89,7 +89,7 @@ const inputSchema = z
       .strict()
       .optional()
       .describe(
-        'Copy meta.publication from page one. Required for offset > 0; a changed publication requires restarting from zero.'
+        'The meta.publication value of page one. Required for offset > 0; a changed publication requires restarting from zero.'
       ),
   })
   .strict();
@@ -100,7 +100,7 @@ export const makeInsSeriesTool = (deps: {
 }): KernelMcpTool => ({
   name: 'get_ins_series',
   description:
-    'Inspect original INS observations, newest first. Exact sourcePins preserve dimension/member pairing; canonical territory filters intersect source geography. Legacy inputs default other classifications to TOTAL. Alternatives, nulls and geographic qualifications remain separate rows, not one derived series. Repeat the same filters and meta.publication with nextOffset to continue. Unknown datasets retain empty results with a null descriptor; not-loaded datasets retain metadata without publication tokens.',
+    'Original INS observations, newest first. Exact sourcePins preserve dimension/member pairing; canonical territory filters intersect source geography. Legacy inputs default other classifications to TOTAL. Alternatives, nulls and geographic qualifications remain separate rows, not one derived series. A continuation page takes the same filters and meta.publication with nextOffset. Unknown datasets retain empty results with a null descriptor; not-loaded datasets retain metadata without publication tokens.',
   inputShape: inputSchema.shape,
   strictInput: true,
   async handler(args) {

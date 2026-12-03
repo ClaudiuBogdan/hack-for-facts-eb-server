@@ -26,6 +26,7 @@ import {
   EVENT,
   MAYOR,
   OCCURRENCE,
+  REFERENDUM_2019,
   makeFakeElectionsRepo,
 } from '../../fixtures/elections/results.js';
 
@@ -353,15 +354,28 @@ describe('elections REST mounts with the module', () => {
 
 describe('UAT table REST mirror', () => {
   const url = '/uat-table?occurrenceKey=' + q(OCCURRENCE) + '&office=mayor';
+  it('serves both 2019 question one options by ballot key with exact public fields', async () => {
+    const res = await get(
+      '/uat-table?occurrenceKey=' + q(REFERENDUM_2019) + '&office=referendum:q1'
+    );
+    expect(res.status, res.raw).toBe(200);
+    expect(res.body.data).toHaveProperty('siruta', ['1017', '1026']);
+    expect(res.body.data).toHaveProperty('optionVotes', [
+      { label: 'Da', votes: ['2', '0'], share: ['10.00', null] },
+      { label: 'Nu', votes: ['18', null], share: ['90.00', null] },
+    ]);
+  });
   it('reads the county and repeated actors and excludes internal competitor fields', async () => {
     const res = await get(url + '&countyCode=AB&actorKeys=partidul-a&actorKeys=missing');
     expect(res.status, res.raw).toBe(200);
     expect(res.body.data).toMatchObject({
       requestedCountyCode: 'AB',
       siruta: ['1017', '1026'],
+      reportedVotes: ['950', null],
+      optionVotes: [],
       actorVotes: [
-        { actorKey: 'partidul-a', votes: ['600', null] },
-        { actorKey: 'missing', votes: [null, null] },
+        { actorKey: 'partidul-a', votes: ['600', null], share: ['63.16', null] },
+        { actorKey: 'missing', votes: [null, null], share: [null, null] },
       ],
     });
     expect(res.raw).not.toMatch(/competitorKey|reportedLabel/);

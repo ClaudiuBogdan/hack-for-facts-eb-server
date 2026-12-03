@@ -27,7 +27,7 @@ const schema = z.object({
 export const makeCommitmentDashboardTool = (repo: CommitmentDashboardRepo): KernelMcpTool => ({
   name: 'get_budget_commitment_dashboard',
   description:
-    'Entity commitment dashboard, transfers included. Budget and authority are endpoint balances; commitments and payments are period movements (YEAR is latest YTD). Only detailYear includes classification breakdowns. Missing values stay null; firstReportMonth/lastReportMonth disclose differing sector endpoints. Never sum budget balances across periods.',
+    'Entity commitment dashboard, transfers included. Budget and authority are endpoint balances; commitments and payments are period movements (YEAR is latest YTD). Only detailYear includes classification breakdowns. Missing values stay null; firstReportMonth/lastReportMonth disclose differing sector endpoints. Budget balances are not additive across periods.',
   inputShape: schema.shape,
   async handler(args) {
     const parsed = schema.safeParse(args);

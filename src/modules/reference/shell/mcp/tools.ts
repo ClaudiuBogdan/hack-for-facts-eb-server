@@ -73,7 +73,7 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_reference_filter',
     description:
-      'Resolve a free-text query to a filter value before querying other tools: public_entity (institution name → CUI), territory (locality/UAT name → SIRUTA), classification (CAEN label/code → code), organization (company name/CUI → CUI).',
+      'Resolve a free-text query to a filter value: public_entity (institution name → CUI), territory (locality/UAT name → SIRUTA), classification (CAEN label/code → code), organization (company name/CUI → CUI).',
     inputShape: {
       dim: z
         .enum(['public_entity', 'territory', 'classification', 'organization'])
@@ -143,7 +143,7 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
   const searchPublicEntities: KernelMcpTool = {
     name: 'search_reference_public_entities',
     description:
-      'List/filter the public-entity registry. Filter by name, entityType, category, isUat, countyCode/region, tags, parentCui, hasIssues. Returns a page + the matched total. Paginate with `after`.',
+      'List/filter the public-entity registry. Filter by name, entityType, category, isUat, countyCode/region, tags, parentCui, hasIssues. Returns a page + the matched total; `after` continues the page sequence.',
     inputShape: {
       filter: mcpFilterSchema(referencePublicEntityFilterSpec)
         .optional()
@@ -214,7 +214,7 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
   const listUats: KernelMcpTool = {
     name: 'list_reference_uats',
     description:
-      'List UATs (administrative-territorial units) with filters (county/region/name/population range). Forces isUat=true; use get_reference_territory for a single non-UAT locality. Paginate with `after`.',
+      'List UATs (administrative-territorial units) with filters (county/region/name/population range). Forces isUat=true, so non-UAT localities are not listed; `after` continues the page sequence.',
     inputShape: {
       filter: mcpFilterSchema(referenceTerritoryFilterSpec)
         .optional()

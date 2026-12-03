@@ -54,11 +54,7 @@ export const resolveParliamentFiltersInput = {
  * importing legal (forbidden, §2).
  */
 export const getParliamentLawLineageInput = {
-  actId: z
-    .string()
-    .describe(
-      'Numeric legal act_id. Resolve a citation (e.g. "legea 423/2023") to an act_id FIRST via the legal resolve_legal_filters tool (dim=act).'
-    ),
+  actId: z.string().describe('Numeric legal act_id (not a citation such as "legea 423/2023").'),
   roles: z
     .array(z.string())
     .optional()
@@ -118,7 +114,7 @@ export const searchParliamentSpeechesInput = {
     .string()
     .optional()
     .describe(
-      'Opaque pagination cursor from a previous call (meta.nextCursor). MUST be replayed with the SAME q/mandateKey/chamber/from/to — a changed query invalidates the cursor.'
+      'Opaque pagination cursor from a previous call (meta.nextCursor). Valid only with the SAME q/mandateKey/chamber/from/to — a changed query invalidates the cursor.'
     ),
 };
 
@@ -154,14 +150,14 @@ export const searchParliamentStenogramSessionsInput = {
     .string()
     .optional()
     .describe(
-      'Only sittings where this speaker mandate key holds at least one public contribution. Resolve a person → mandateKey first via resolve_parliament_filters.'
+      'Only sittings where this speaker mandate key holds at least one public contribution (a mandate key, not a person name).'
     ),
   limit: z.number().int().min(1).max(100).optional().describe('Max sittings (default 20).'),
   after: z
     .string()
     .optional()
     .describe(
-      'Opaque pagination cursor from a previous call (meta.nextCursor). MUST be replayed with the SAME arguments — a changed filter or q invalidates it.'
+      'Opaque pagination cursor from a previous call (meta.nextCursor). Valid only with the SAME arguments — a changed filter or q invalidates it.'
     ),
 };
 
@@ -170,7 +166,7 @@ export const getParliamentStenogramSessionInput = {
   sessionKey: z
     .string()
     .describe(
-      "The sitting's session key (e.g. 'cdep:9043'), from search_parliament_stenogram_sessions or a speech's sessionKey."
+      "The sitting's session key (e.g. 'cdep:9043'), as carried by sitting search results and by a speech's sessionKey."
     ),
   offset: z
     .number()
@@ -184,7 +180,9 @@ export const getParliamentStenogramSessionInput = {
     .min(1)
     .max(500)
     .optional()
-    .describe('Reading blocks to return (default 100, max 500). Read meta.totalSegments to page.'),
+    .describe(
+      'Reading blocks to return (default 100, max 500). meta.totalSegments gives the total for paging.'
+    ),
 };
 
 /**

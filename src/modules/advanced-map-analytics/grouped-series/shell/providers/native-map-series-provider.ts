@@ -8,6 +8,7 @@ import {
   budgetMapValues,
   type BudgetMapDeps,
   type BudgetMapResult,
+  withExecutionTransferFlag,
 } from '@/modules/budget/index.js';
 
 import { extractNativeInsSeries } from './native-ins-series.js';
@@ -77,7 +78,8 @@ export function makeNativeMapSeriesProvider(
                 : await budgetMapValues(deps.budget, {
                     granularity: request.granularity,
                     filter: {
-                      ...series.filter,
+                      // A saved or live map's "exclude transfers" option (BUD-1WE7).
+                      ...withExecutionTransferFlag(series.filter),
                       ...(reportType === undefined
                         ? {}
                         : {
@@ -110,7 +112,9 @@ export function makeNativeMapSeriesProvider(
               const grouped = await budgetMapGroupValues(deps.budget, {
                 source: result.value,
                 filter: {
-                  ...series.filter,
+                  ...(series.type === 'line-items-aggregated-yearly'
+                    ? withExecutionTransferFlag(series.filter)
+                    : series.filter),
                   account_category:
                     series.type === 'line-items-aggregated-yearly'
                       ? series.filter.account_category

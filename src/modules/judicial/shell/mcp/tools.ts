@@ -198,7 +198,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
   const resolveFilters: KernelMcpTool = {
     name: 'resolve_judicial_filters',
     description:
-      'Resolve a free-text judicial query to a filter value: court name → institution_code, level label → courtLevel, category label → code. companyName resolves nothing at present: no party name is published (JUST-9Q9C), so it returns zero rows for every query. Use before querying other judicial tools.',
+      'Resolve a free-text judicial query to a filter value: court name → institution_code, level label → courtLevel, category label → code. companyName resolves nothing at present: no party name is published (JUST-9Q9C), so it returns zero rows for every query.',
     inputShape: resolveJudicialFiltersInput,
     async handler(args): Promise<McpToolOutput> {
       // The usecase validates dim / q / limit before any repo access.
@@ -505,7 +505,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
   const listCompanyCasesTool: KernelMcpTool = {
     name: 'list_company_litigation_cases',
     description:
-      'Cases linked to a company CUI through PUBLISHED company-litigation links only (results depend on stored published links), cursor-paged by case id. Optional courtLevel/category/yearFrom/yearTo narrowing as get_company_litigation; first 1 to 50 (default 20); after = meta.cursor.next.',
+      'Cases linked to a company CUI through PUBLISHED company-litigation links only (results depend on stored published links), cursor-paged by case id. Optional courtLevel/category/yearFrom/yearTo narrowing, the same as the company litigation summary; first 1 to 50 (default 20); after = meta.cursor.next.',
     inputShape: listCompanyLitigationCasesInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -690,7 +690,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
   const resolveDecisionFiltersTool: KernelMcpTool = {
     name: 'resolve_judicial_decision_filters',
     description:
-      'Resolve a decision filter value: issuingBody (stored bodies by key/label), sourceSystem (distinct stored values), subjectKind (the five kinds), validationStatus (the four recorded status labels, not approvals). Use before list_judicial_decisions / list_judicial_decision_subject_links.',
+      'Resolve a decision filter value: issuingBody (stored bodies by key/label), sourceSystem (distinct stored values), subjectKind (the five kinds), validationStatus (the four recorded status labels, not approvals).',
     inputShape: resolveJudicialDecisionFiltersInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {

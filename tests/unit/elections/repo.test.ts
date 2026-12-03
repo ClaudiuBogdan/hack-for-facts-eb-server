@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { getElectionUatTable } from '@/modules/elections/core/usecases.js';
+import { getElectionResult, getElectionUatTable } from '@/modules/elections/core/usecases.js';
 import { makeElectionsRepo } from '@/modules/elections/shell/repo/elections-repo.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
@@ -539,18 +539,59 @@ describe('UAT table scope targets', () => {
     ]);
   });
 
-  it('binds distinct contest keys for shared constituencies and discards cross-contest figures', async () => {
+  it('binds distinct Chamber contests and matches detail shares despite competing turnout at the same UAT', async () => {
+    const request = { occurrenceKey: 'ro:parliamentary:2024:2024-12-01', office: 'chamber' };
+    const contests = ['AB', 'CJ'].map((county) => ({
+      contest_key: county,
+      jurisdiction_key: 'county:' + county,
+      occurrence_key: request.occurrenceKey,
+      event_key: 'ro:parliamentary:2024',
+      office: request.office,
+      status: 'held',
+      replaced_by: null,
+    }));
+    const figure = {
+      scope_key: 'uat:1017',
+      contest_key: 'AB',
+      construction: 'published',
+      source_level: 'published_total',
+      finality: 'final',
+      geographic_completeness: 'complete',
+      includes_diaspora: null,
+      status: 'VERIFIED',
+      issues: [],
+    };
+    const partyVote = (key: string, value: string) => ({
+      ...figure,
+      competitor_key: key,
+      competitor_kind: 'party',
+      actor_key: key,
+      display_label: key,
+      reported_labels: [key],
+      reported_label: key,
+      measure: 'votes',
+      allocation_phase: 'none',
+      counted_population: 'all',
+      value,
+    });
+    const votes = [
+      { ...partyVote('party-a', '9'), contest_key: 'CJ', competitor_kind: null },
+      partyVote('party-a', '30'),
+      { ...partyVote('party-b', '20'), geographic_completeness: 'partial' },
+    ];
+    const valid = { ...figure, measure: 'valid', value: '55' };
+    const turnout = [
+      { ...valid, contest_key: 'CJ', geographic_completeness: 'partial', value: '80' },
+      valid,
+    ];
     const captured: CapturedQuery[] = [];
     const db = makeCapturingDb(captured, {
-      respond: (query) => {
+      respond: (query, parameters) => {
         if (query.includes('active_serving_occurrences'))
-          return [{ publication_id: '7', status: 'held' }];
-        if (query.includes('from elections.serving_contests'))
-          return ['AB', 'CJ'].map((county) => ({
-            contest_key: county,
-            jurisdiction_key: 'county:' + county,
-            status: 'held',
-          }));
+          return [{ publication_id: '7', status: 'held', event_key: 'ro:parliamentary:2024' }];
+        if (query.includes('from elections.serving_contests')) return contests;
+        if (query.includes('from elections.active_serving_contests'))
+          return contests.filter((c) => parameters.includes(c.contest_key));
         if (query.includes('with figure_scopes')) return [];
         if (query.includes('select distinct on (r.siruta_code)'))
           return [
@@ -558,29 +599,47 @@ describe('UAT table scope targets', () => {
             { siruta_code: '1026', name: 'Place B', county_code: 'AB' },
             { siruta_code: '54975', name: 'Place C', county_code: 'CJ' },
           ];
-        if (query.includes('from elections.result_tallies'))
-          return [{ scope_key: 'uat:1017', contest_key: 'CJ', competitor_kind: null }];
-        if (query.includes('from elections.turnout_figures'))
-          return ['AB', 'CJ'].map((contestKey) => ({
-            scope_key: 'uat:1017',
-            contest_key: contestKey,
-            measure: 'valid',
-            value: '14',
-          }));
-        return [];
+        if (
+          query.includes('from elections.result_tallies') ||
+          query.includes('from elections.turnout_figures')
+        ) {
+          const rows = query.includes('from elections.result_tallies') ? votes : turnout;
+          if (query.includes('contest_key = any(')) return rows;
+          expect(query).toMatch(/"[tf]"\."contest_key" = \$\d+/u);
+          expect(parameters).toContainEqual(['uat:1017']);
+          return rows.filter((row) => parameters.includes(row.contest_key));
+        }
+        return respond(query);
       },
     });
-    const read = await makeElectionsRepo(db, true).uatTable({
-      occurrenceKey: OCCURRENCE,
-      office: 'chamber',
-    });
+    const repo = makeElectionsRepo(db, true);
+    const table = (
+      await getElectionUatTable({ repo }, { ...request, actorKeys: ['party-a', 'party-b'] })
+    )._unsafeUnwrap();
     const facts = captured.filter((q) => q.sql.includes('value::text as value'));
     for (const q of facts) expect(q.parameters.filter(Array.isArray)).toEqual([['AB', 'CJ']]);
-    expect(read._unsafeUnwrap()?.rows[0]).toMatchObject({
-      tallies: [],
-      turnout: [{ measure: 'valid', value: '14' }],
-    });
     expect(facts).toHaveLength(2);
+    const detail = (
+      await getElectionResult({ repo }, { ...request, contestKey: 'AB', scopeKey: 'uat:1017' })
+    )._unsafeUnwrap();
+    const tallies = detail?.tallies;
+    expect(tallies).toMatchObject([
+      {
+        competitor: { actorKey: 'party-a' },
+        value: '30',
+        share: { denominator: '55', percent: '54.55' },
+      },
+      { competitor: { actorKey: 'party-b' }, value: '20', share: null },
+    ]);
+    expect(table.siruta).toEqual(['1017', '1026', '54975']);
+    expect(table.valid).toEqual(['55', null, null]);
+    expect(table.actorVotes).toEqual(
+      tallies?.map((tally) => ({
+        actorKey: tally.competitor.actorKey,
+        votes: [tally.value, null, null],
+        share: [tally.share?.percent ?? null, null, null],
+      }))
+    );
   });
 
   it.each([undefined, 'AB'])(

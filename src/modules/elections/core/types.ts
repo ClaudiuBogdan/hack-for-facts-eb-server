@@ -479,6 +479,7 @@ export interface ElectionUatCells {
   registered: string | null;
   voted: string | null;
   valid: string | null;
+  reportedVotes: string | null;
   participationPercent: string | null;
   leader: number | null;
   runnerUp: number | null;
@@ -501,6 +502,10 @@ export interface ElectionColumnQuality {
 }
 
 export type ElectionUatCompetitor = Pick<ElectionCompetitor, 'kind' | 'actorKey' | 'label'>;
+interface ElectionVoteColumn {
+  readonly votes: readonly (string | null)[];
+  readonly share: readonly (string | null)[];
+}
 export type ElectionUatTable = {
   readonly [K in keyof ElectionUatCells]: readonly ElectionUatCells[K][];
 } & {
@@ -510,7 +515,8 @@ export type ElectionUatTable = {
   readonly requestedCountyCode: string | null;
   readonly unmatched: { readonly count: number; readonly placeKeys: readonly string[] };
   readonly competitors: readonly ElectionUatCompetitor[];
-  readonly actorVotes: readonly { actorKey: string; votes: readonly (string | null)[] }[];
+  readonly actorVotes: readonly (ElectionVoteColumn & { readonly actorKey: string })[];
+  readonly optionVotes: readonly (ElectionVoteColumn & { readonly label: string })[];
   readonly qualityDefaults: readonly ElectionColumnQuality[];
   readonly qualityExceptions: readonly { placeIndex: number; quality: ElectionColumnQuality }[];
 };
