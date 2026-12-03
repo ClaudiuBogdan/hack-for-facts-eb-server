@@ -28,6 +28,7 @@ import {
   type BudgetRepoContext,
 } from './budget-repo-shared.js';
 import { executionObservedSummary } from './execution-observed-summary.js';
+import { transferExclusion } from './fact-predicates.js';
 import { execReportType } from './mappers.js';
 import { seriesMoneyFactor } from './money-factor.js';
 import {
@@ -437,12 +438,41 @@ export const makeEntityAnalyticsReads = (ctx: BudgetRepoContext) => {
     }
   };
 
+  /** The summary views' period roles over the facts, without transfer lines (opt-in). */
+  const commitmentFactTimeseries = async (
+    q: CommitmentTimeseriesQuery,
+    cui: string,
+    reportLabel: string
+  ): Promise<Result<readonly BudgetSeriesPoint[], ApiError>> => {
+    const [role, period, column] =
+      q.frequency === 'MONTH'
+        ? [sql`f.is_monthly`, sql`f.reporting_month`, `monthly_${q.metric}`]
+        : q.frequency === 'QUARTER'
+          ? [sql`f.is_quarterly`, sql`f.quarter`, `quarterly_${q.metric}`]
+          : [sql`f.is_yearly`, sql`null::int`, q.metric];
+    try {
+      const { rows } = await sql<{ year: number; period: number | null; amount: string }>`
+        select f.reporting_year as year, ${period} as period,
+          sum(coalesce(${sql.ref(`f.${column}`)},0))::text as amount
+        from budget.commitment_line_items f
+        where ${role} and f.entity_cui = ${cui} and f.report_type = ${reportLabel}
+          ${q.yearFrom === undefined ? sql`` : sql`and f.reporting_year >= ${q.yearFrom}`}
+          ${q.yearTo === undefined ? sql`` : sql`and f.reporting_year <= ${q.yearTo}`}
+          and ${transferExclusion('f')}
+        group by 1, 2 order by 1, 2`.execute(db);
+      return ok(rows.map((r) => seriesPoint(r.year, r.period, q.frequency, r.amount)));
+    } catch (error) {
+      return err(databaseError('commitmentTimeseries failed', error));
+    }
+  };
+
   const commitmentTimeseries = async (
     q: CommitmentTimeseriesQuery
   ): Promise<Result<readonly BudgetSeriesPoint[], ApiError>> => {
     const cui = normalizeCui(q.entityCui);
     if (cui === null) return err(invalidInput('invalid CUI format', 'entityCui'));
     const reportLabel = COMMITMENT_REPORT_TYPE_LABELS[q.reportType];
+    if (q.excludeTransfers === true) return commitmentFactTimeseries(q, cui, reportLabel);
     try {
       const conds: RawBuilder<unknown>[] = [
         sql`mv.entity_cui = ${cui}`,

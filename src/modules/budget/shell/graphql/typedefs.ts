@@ -499,7 +499,7 @@ const objectsAndQuery = /* GraphQL */ `
       isUat: Boolean
       isTerritorialExecutive: Boolean
     ): [BudgetSeriesPoint!]!
-    "Commitment time series (MV path)."
+    "Commitment time series (MV path, transfers included). excludeTransfers reads the facts without transfer lines."
     budgetCommitmentTimeseries(
       cui: CUI!
       reportType: BudgetCommitmentReportType!
@@ -507,6 +507,7 @@ const objectsAndQuery = /* GraphQL */ `
       frequency: BudgetFrequency!
       yearFrom: Int
       yearTo: Int
+      excludeTransfers: Boolean = false
     ): [BudgetSeriesPoint!]!
     "Bounded top-N entity ranking (MV path + normalization factor)."
     budgetEntityRanking(
