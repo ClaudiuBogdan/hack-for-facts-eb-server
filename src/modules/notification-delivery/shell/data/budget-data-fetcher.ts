@@ -8,6 +8,7 @@ import {
   getAggregatedLineItems,
   type AggregatedLineItemsRepository,
 } from '@/modules/aggregated-line-items/index.js';
+import { withExecutionTransferFlag } from '@/modules/budget/index.js';
 
 import { resolveChapterName } from './functional-chapter-map.js';
 import {
@@ -710,7 +711,8 @@ export const makeBudgetDataFetcher = (config: BudgetDataFetcherConfig): DataFetc
       const config = configValue as unknown as NotificationConfig;
 
       if (isAnalyticsAlertConfig(config)) {
-        const normalizedFilter = normalizeFilterObject(config.filter);
+        // The client's "exclude transfers" option becomes the transfer prefixes (BUD-1WE7).
+        const normalizedFilter = withExecutionTransferFlag(normalizeFilterObject(config.filter));
         const accountCategory = resolveAccountCategory(normalizedFilter['account_category']);
         const currency = resolveCurrency(
           normalizedFilter['currency'],

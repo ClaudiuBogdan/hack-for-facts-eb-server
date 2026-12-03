@@ -131,6 +131,30 @@ describe('native map provider composition', () => {
       unavailableTerritories: [{ code: 'CJ', missingYears: [2025] }],
     });
   });
+  it('applies a saved or live execution exclude-transfers option only when it is on (BUD-1WE7)', async () => {
+    const seen: unknown[] = [];
+    const d = deps();
+    d.budget.repo.yearlyAmounts = async (query) => {
+      seen.push(query);
+      return ok([]);
+    };
+    const [budget] = request.series;
+    if (budget?.type !== 'line-items-aggregated-yearly') throw new Error('wrong fixture');
+    const withFlag = (flag?: boolean): GroupedSeriesDataRequest => ({
+      ...request,
+      series: [
+        {
+          ...budget,
+          filter: { ...budget.filter, ...(flag === undefined ? {} : { exclude_transfers: flag }) },
+        },
+      ],
+    });
+    await makeNativeMapSeriesProvider(d).fetchGroupedSeriesVectors(withFlag());
+    await makeNativeMapSeriesProvider(d).fetchGroupedSeriesVectors(withFlag(true));
+    const [plain, excluded] = seen as { exclude?: { economicPrefixes?: string[] } }[];
+    expect(plain?.exclude?.economicPrefixes ?? []).not.toContain('51.01');
+    expect(excluded?.exclude?.economicPrefixes).toEqual(expect.arrayContaining(['51.01', '51.02']));
+  });
   it('propagates source failure instead of falling back to legacy data', async () => {
     const d = deps();
     d.budget.repo.yearlyAmounts = async () =>
