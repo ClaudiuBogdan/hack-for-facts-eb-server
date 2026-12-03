@@ -223,7 +223,12 @@ export const PNRR_DASHBOARD_OBSERVATION_FIELDS = [
 export type PnrrDashboardObservationField = (typeof PNRR_DASHBOARD_OBSERVATION_FIELDS)[number];
 
 /** One compact dashboard observation: the same values and formats as in `PnrrProject`. */
-export type PnrrDashboardObservation = Pick<PnrrProject, PnrrDashboardObservationField>;
+export type PnrrDashboardObservation = Pick<PnrrProject, PnrrDashboardObservationField> & {
+  /** An existing observation ID used to keep uncoded masked labels distinct within this release. */
+  readonly beneficiaryGroupKey?: string;
+  /** When aliases of the unmasked label shared the dashboard's normalized grouping. */
+  readonly beneficiaryNormalizedGroupKey?: string;
+};
 
 /**
  * The dashboard server's fixed input for one active scoped MIPE release: the

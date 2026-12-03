@@ -12,6 +12,7 @@
  */
 
 import {
+  maskPersonName,
   withMaskedNamePairs,
   withMaskedNames,
   type ApiError,
@@ -19,8 +20,15 @@ import {
   type NaturalPersonFormRepo,
 } from '@/modules/shared/index.js';
 
+import {
+  hasPnrrNaturalPersonMarker,
+  hasPnrrOrganizationMarker,
+  isPnrrNaturalPersonType,
+  maskRepeatedBeneficiaryName,
+} from './beneficiary-name.js';
+
 import type { PnrrRepository } from './ports.js';
-import type { PnrrResolveHit } from './types.js';
+import type { PnrrDashboardObservation, PnrrProject, PnrrResolveHit } from './types.js';
 import type { Result } from 'neverthrow';
 
 /** Every party name of the PNRR answers, with the field that holds its code. */
@@ -35,6 +43,57 @@ export const PNRR_NAME_PAIRS: readonly NamePair[] = [
 const namesAParty = (hit: PnrrResolveHit): boolean =>
   hit.dim === 'entity' || hit.dim === 'contractor';
 
+/**
+ * The web model previously grouped uncoded beneficiaries by the original label.
+ * Use a representative public observation ID for each changed label so two
+ * names with the same mask retain their separate groups and totals.
+ */
+function preserveBeneficiaryGroups(
+  source: readonly PnrrDashboardObservation[],
+  served: readonly PnrrDashboardObservation[]
+): readonly PnrrDashboardObservation[] {
+  const keys = new Map<string, string>();
+  const normalizedKeys = new Map<string, string>();
+  const normalizedName = (name: string) =>
+    name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/gu, '')
+      .replace(/\s+/gu, ' ')
+      .trim()
+      .toUpperCase();
+  for (const [index, raw] of source.entries()) {
+    if (
+      raw.beneficiaryCui !== null ||
+      raw.beneficiaryName === null ||
+      raw.beneficiaryName === served[index]?.beneficiaryName
+    ) {
+      continue;
+    }
+    const normalized = normalizedName(raw.beneficiaryName);
+    const current = keys.get(raw.beneficiaryName);
+    if (current === undefined || raw.sourceObservationId < current) {
+      keys.set(raw.beneficiaryName, raw.sourceObservationId);
+    }
+    const currentNormalized = normalizedKeys.get(normalized);
+    if (currentNormalized === undefined || raw.sourceObservationId < currentNormalized) {
+      normalizedKeys.set(normalized, raw.sourceObservationId);
+    }
+  }
+  if (keys.size === 0) return served;
+  return served.map((row, index) => {
+    const raw = source[index];
+    if (raw?.beneficiaryCui !== null || raw.beneficiaryName === null) return row;
+    const key = keys.get(raw.beneficiaryName);
+    const normalizedKey = normalizedKeys.get(normalizedName(raw.beneficiaryName));
+    if (normalizedKey === undefined) return row;
+    return {
+      ...row,
+      ...(key === undefined ? {} : { beneficiaryGroupKey: key }),
+      ...(normalizedKey === key ? {} : { beneficiaryNormalizedGroupKey: normalizedKey }),
+    };
+  });
+}
+
 export const maskedPnrrRepo = (
   repo: PnrrRepository,
   forms: NaturalPersonFormRepo
@@ -42,6 +101,37 @@ export const maskedPnrrRepo = (
   const served = async <T>(read: Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> => {
     const result = await read;
     return result.isErr() ? result : withMaskedNamePairs(forms, result.value, PNRR_NAME_PAIRS);
+  };
+  type ProjectName = Pick<
+    PnrrProject,
+    'beneficiaryCui' | 'beneficiaryName' | 'beneficiaryType' | 'contractTitle'
+  >;
+  const maskProject = <T extends ProjectName>(row: T): T => {
+    const name = row.beneficiaryName;
+    if (typeof name !== 'string') return row;
+    return {
+      ...row,
+      beneficiaryName: maskPersonName(name),
+      contractTitle: maskRepeatedBeneficiaryName(row.contractTitle, name, maskPersonName),
+      beneficiaryType: maskRepeatedBeneficiaryName(row.beneficiaryType, name, maskPersonName),
+    };
+  };
+  const maskProjects = async <T extends ProjectName>(rows: readonly T[]) => {
+    const declared = rows.map((row) =>
+      typeof row.beneficiaryName === 'string' &&
+      (isPnrrNaturalPersonType(row.beneficiaryType) ||
+        ((row.beneficiaryType === null || row.beneficiaryType === '') &&
+          hasPnrrNaturalPersonMarker(row.beneficiaryName))) &&
+      !hasPnrrOrganizationMarker(row.beneficiaryName)
+        ? maskProject(row)
+        : row
+    );
+    return withMaskedNames(
+      forms,
+      declared,
+      (row) => (typeof row.beneficiaryName === 'string' ? [row.beneficiaryCui] : []),
+      (row, isPerson) => (isPerson(row.beneficiaryCui) ? maskProject(row) : row)
+    );
   };
   return {
     listEntities: (f, page) => served(repo.listEntities(f, page)),
@@ -60,14 +150,40 @@ export const maskedPnrrRepo = (
     listCatalogResources: (page, releaseId) => served(repo.listCatalogResources(page, releaseId)),
     listDocumentReferences: (page, releaseId) =>
       served(repo.listDocumentReferences(page, releaseId)),
-    listProjects: (f, page, releaseId) => served(repo.listProjects(f, page, releaseId)),
-    getProject: (key) => served(repo.getProject(key)),
-    getProjectHistory: (key) => served(repo.getProjectHistory(key)),
+    listProjects: async (f, page, releaseId) => {
+      const result = await repo.listProjects(f, page, releaseId);
+      if (result.isErr()) return result;
+      const data = result.value;
+      const masked = await maskProjects(data.items);
+      return masked.map((items) => ({ ...data, items }));
+    },
+    getProject: async (key) => {
+      const result = await repo.getProject(key);
+      if (result.isErr() || result.value === null) return result;
+      const masked = await maskProjects([result.value]);
+      return masked.map(([row]) => row ?? null);
+    },
+    getProjectHistory: async (key) => {
+      const result = await repo.getProjectHistory(key);
+      return result.isErr() ? result : maskProjects(result.value);
+    },
     getProjectFacets: (f) => served(repo.getProjectFacets(f)),
     getCurrentRelease: () => served(repo.getCurrentRelease()),
     getCapabilities: () => served(repo.getCapabilities()),
     getOverview: (scope) => served(repo.getOverview(scope)),
-    getDashboardSnapshot: (assertReleaseId) => served(repo.getDashboardSnapshot(assertReleaseId)),
+    getDashboardSnapshot: async (assertReleaseId) => {
+      const result = await repo.getDashboardSnapshot(assertReleaseId);
+      if (result.isErr() || result.value.kind !== 'snapshot') return result;
+      const { snapshot } = result.value;
+      const masked = await maskProjects(snapshot.observations);
+      return masked.map((observations) => ({
+        kind: 'snapshot' as const,
+        snapshot: {
+          ...snapshot,
+          observations: preserveBeneficiaryGroups(snapshot.observations, observations),
+        },
+      }));
+    },
     getPlaceProfile: (countySiruta, scope) => served(repo.getPlaceProfile(countySiruta, scope)),
     listPlaces: (scope) => served(repo.listPlaces(scope)),
     getVerification: (scope) => served(repo.getVerification(scope)),

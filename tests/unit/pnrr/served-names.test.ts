@@ -82,6 +82,126 @@ describe('the PNRR repository every surface gets', () => {
     expect(f.asked).toEqual([[PERSON, COMPANY]]);
   });
 
+  it('keeps facts and masks a person declared by MIPE even without a fiscal code', async () => {
+    const person = {
+      projectKey: 'person-project',
+      sourceObservationId: 'obs-person',
+      beneficiaryCui: null,
+      beneficiaryName: 'Șerban Fictiv',
+      beneficiaryType: 'Persoană fizică',
+      contractTitle: 'Împădurire pentru FICTIV, în cererea lui Serban',
+      totalValueRon: '10400.25',
+      localityName: 'Localitate',
+    };
+    const company = {
+      ...person,
+      projectKey: 'company-project',
+      beneficiaryCui: COMPANY,
+      beneficiaryName: COMPANY_NAME,
+      // MIPE can mislabel an explicitly identified legal body as PF.
+      beneficiaryType: 'PF',
+      contractTitle: 'Lucrări pentru ALFA TEST SRL',
+    };
+    const maskedPerson = {
+      ...person,
+      beneficiaryName: 'Șe***n Fi***v',
+      contractTitle: 'Împădurire pentru FI***V, în cererea lui Se***n',
+    };
+    const f = forms();
+    const repo = maskedPnrrRepo(
+      answering({
+        listProjects: async () => ok(page([person, company])),
+        getProject: async () => ok(person),
+        getProjectHistory: async () => ok([person]),
+        getDashboardSnapshot: async () =>
+          ok({ kind: 'snapshot', snapshot: { observations: [person, company] } }),
+      }),
+      f.repo
+    );
+    expect((await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(
+      page([maskedPerson, company])
+    );
+    expect((await repo.getProject('person-project'))._unsafeUnwrap()).toEqual(maskedPerson);
+    expect((await repo.getProjectHistory('person-project'))._unsafeUnwrap()).toEqual([
+      maskedPerson,
+    ]);
+    expect((await repo.getDashboardSnapshot())._unsafeUnwrap()).toEqual({
+      kind: 'snapshot',
+      snapshot: {
+        observations: [{ ...maskedPerson, beneficiaryGroupKey: 'obs-person' }, company],
+      },
+    });
+    expect(f.asked).toEqual([[COMPANY], [COMPANY]]);
+  });
+
+  it('preserves groups when different no-code names have the same masked label', async () => {
+    const source = ['Fictiv Exemplu', 'Fictuv Exemplu', 'Fictiv Exemplu'].map((name, i) => ({
+      sourceObservationId: `obs-${String(i)}`,
+      beneficiaryCui: null,
+      beneficiaryName: name,
+      beneficiaryType: 'PF',
+    }));
+    const repo = maskedPnrrRepo(
+      answering({
+        getDashboardSnapshot: async () =>
+          ok({ kind: 'snapshot', snapshot: { observations: source } }),
+      }),
+      forms().repo
+    );
+    const result = (await repo.getDashboardSnapshot())._unsafeUnwrap();
+    expect(result.kind).toBe('snapshot');
+    if (result.kind !== 'snapshot') return;
+    expect(result.snapshot.observations.map((row) => row.beneficiaryName)).toEqual([
+      'Fi***v Ex****u',
+      'Fi***v Ex****u',
+      'Fi***v Ex****u',
+    ]);
+    expect(result.snapshot.observations.map((row) => row.beneficiaryGroupKey)).toEqual([
+      'obs-0',
+      'obs-1',
+      'obs-0',
+    ]);
+  });
+
+  it('masks an adjacent pair from a longer beneficiary name in the title', async () => {
+    const repo = maskedPnrrRepo(
+      answering({
+        getProject: async () =>
+          ok({
+            beneficiaryCui: null,
+            beneficiaryName: 'Fictiv Exemplu Altcineva',
+            beneficiaryType: 'PF',
+            contractTitle: 'Lucrări pentru Exemplu Fictiv',
+          }),
+      }),
+      forms().repo
+    );
+    expect((await repo.getProject('project'))._unsafeUnwrap()?.contractTitle).toBe(
+      'Lucrări pentru Ex****u Fi***v'
+    );
+  });
+
+  it('masks a single registered beneficiary in the display name and its repeated title text', async () => {
+    const repo = maskedPnrrRepo(
+      answering({
+        getProject: async () =>
+          ok({
+            beneficiaryCui: PERSON,
+            beneficiaryName: NAME,
+            beneficiaryType: null,
+            contractTitle: 'Lucrări cu FICTIV TESTESCU, în zona centrală',
+          }),
+      }),
+      forms().repo
+    );
+    expect((await repo.getProject('project'))._unsafeUnwrap()).toEqual({
+      beneficiaryCui: PERSON,
+      beneficiaryName: MASKED,
+      beneficiaryType: null,
+      contractTitle: 'Lucrări cu FI***V TE*****U, în zona centrală',
+    });
+  });
+
   it('one record and its history', async () => {
     const project = { projectKey: 'p1', beneficiaryCui: PERSON, beneficiaryName: NAME };
     const repo = maskedPnrrRepo(
