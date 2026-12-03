@@ -346,7 +346,7 @@ const fieldOf = (coordinate: string) => {
 
 let app: FastifyInstance;
 let types: Map<string, SchemaType>;
-let tools: { name: string; inputSchema: Record<string, unknown> }[];
+let tools: { name: string; title?: string; inputSchema: Record<string, unknown> }[];
 
 const gql = async (query: string) =>
   (
@@ -685,6 +685,19 @@ describe('the gated set is the owner-approved one', () => {
         .map((surface) => `${surface.transport} ${surface.name}`)
         .sort()
     ).toEqual([...OWNER_GATED].sort());
+  });
+});
+
+// ── Every MCP tool has a display title ───────────────────────────────────────
+
+// This app composes every module with every flag on, so it lists the whole production tool set.
+describe('every MCP tool lists a display title', () => {
+  it('tools/list: a non-blank title on every tool', () => {
+    expect(tools.length).toBeGreaterThan(100);
+    const untitled = tools
+      .filter((tool) => typeof tool.title !== 'string' || tool.title.trim() === '')
+      .map((tool) => tool.name);
+    expect(untitled).toEqual([]);
   });
 });
 

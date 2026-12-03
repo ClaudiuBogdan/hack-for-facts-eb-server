@@ -23,6 +23,7 @@ import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mc
 import { inputHoldsCnp, maskCnpDeep } from '@/common/privacy/cnp.js';
 
 import { kernelToolInputSchema } from './input-schema.js';
+import { toolTitle } from './tool-title.js';
 import { GRAPHQL_ERROR_CODE } from '../../core/errors.js';
 import {
   AUTH_REQUIRED_CODE,
@@ -153,7 +154,8 @@ export const createKernelMcpServer = (
   for (const definition of tools) {
     const tool = withCnpMaskedOutput(definition, options);
     const base = {
-      ...(tool.title !== undefined && { title: tool.title }),
+      // Every tool carries a display title: the curated one, else one derived from its name.
+      title: toolTitle(tool),
       description: tool.description,
       inputSchema: kernelToolInputSchema(tool),
       // Unannotated tools are assumed destructive/open-world by hosts (ChatGPT
