@@ -346,7 +346,12 @@ const fieldOf = (coordinate: string) => {
 
 let app: FastifyInstance;
 let types: Map<string, SchemaType>;
-let tools: { name: string; title?: string; inputSchema: Record<string, unknown> }[];
+let tools: {
+  name: string;
+  title?: string;
+  annotations?: { title?: string; readOnlyHint?: boolean };
+  inputSchema: Record<string, unknown>;
+}[];
 
 const gql = async (query: string) =>
   (
@@ -692,12 +697,20 @@ describe('the gated set is the owner-approved one', () => {
 
 // This app composes every module with every flag on, so it lists the whole production tool set.
 describe('every MCP tool lists a display title', () => {
-  it('tools/list: a non-blank title on every tool', () => {
+  it('tools/list: a non-blank title on every tool, repeated as annotations.title', () => {
     expect(tools.length).toBeGreaterThan(100);
     const untitled = tools
       .filter((tool) => typeof tool.title !== 'string' || tool.title.trim() === '')
       .map((tool) => tool.name);
     expect(untitled).toEqual([]);
+    const mismatched = tools
+      .filter((tool) => tool.annotations?.title !== tool.title)
+      .map((tool) => tool.name);
+    expect(mismatched).toEqual([]);
+    const notReadOnly = tools
+      .filter((tool) => tool.annotations?.readOnlyHint !== true)
+      .map((tool) => tool.name);
+    expect(notReadOnly).toEqual([]);
   });
 });
 
