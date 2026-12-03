@@ -203,6 +203,8 @@ describe('makeBudgetDataFetcher', () => {
 
     const excluded = await run({ exclude_transfers: true });
     expect(excluded.value).toBe('25');
+    // A camelCase config (older clients) means the same.
+    expect((await run({ excludeTransfers: true })).value).toBe('25');
     expect(excluded.getClassificationPeriodData).toHaveBeenCalledWith(
       expect.objectContaining({ exclude: { economic_prefixes: ['51.01', '51.02'] } })
     );

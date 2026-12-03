@@ -159,6 +159,7 @@ const normalizeFilterObject = (value: Record<string, unknown>): Record<string, u
     itemMaxAmount: 'item_max_amount',
     isUat: 'is_uat',
     reportPeriod: 'report_period',
+    excludeTransfers: 'exclude_transfers',
   };
 
   for (const [key, rawValue] of Object.entries(value)) {
