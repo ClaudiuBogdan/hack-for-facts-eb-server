@@ -71,10 +71,7 @@ export const COMPANY_ANALYSIS_SCOPE_ZOD_SHAPE = {
     .number()
     .optional()
     .describe('Defaults to the release default year (2024 when offered).'),
-  cuis: z
-    .array(z.string())
-    .optional()
-    .describe('Selected CUIs (resolve names with resolve_company_filter first).'),
+  cuis: z.array(z.string()).optional().describe('Selected CUIs (CUIs, not company names).'),
   county: keyFilter
     .optional()
     .describe(
@@ -87,7 +84,7 @@ export const COMPANY_ANALYSIS_SCOPE_ZOD_SHAPE = {
   observedStatus: keyFilter
     .optional()
     .describe(
-      'Complete status CONSENSUS bucket (status code or "(<basis>)"); not "currently active" and not an observation filter (use onrc.status).'
+      'Complete status CONSENSUS bucket (status code or "(<basis>)"); not "currently active" and not an observation filter (onrc.status is the observation filter).'
     ),
   onrc: onrcFilter
     .optional()
@@ -99,7 +96,7 @@ export const COMPANY_ANALYSIS_SCOPE_ZOD_SHAPE = {
   mainCaen: z
     .array(z.object({ code: z.string(), revision: z.string().optional() }).strict())
     .optional()
-    .describe('Omit revision for codes whose revision ANAF did not publish.'),
+    .describe('revision is absent for codes whose revision ANAF did not publish.'),
   mainCaenBasis: z.array(z.enum(COMPANY_ANALYSIS_CAEN_BASES)).optional(),
   filing: z.enum(COMPANY_ANALYSIS_FILING).optional(),
   financialRanges: z
@@ -151,7 +148,7 @@ const release = z
   .union([z.string(), z.number()])
   .optional()
   .describe(
-    'Pin a release id an earlier answer carried; an unavailable pin is refused, never switched.'
+    'A release id an earlier answer carried, to pin; an unavailable pin is refused, never switched.'
   );
 
 /**
@@ -219,7 +216,7 @@ export const makeCompanyAnalysisMcpTools = (
   const releaseTool: KernelMcpTool = {
     name: 'get_company_analysis_release',
     description:
-      'Companies analytics capabilities: the active (or pinned) release id, the ONRC edition its company dimensions were exported from (release.source: edition, publication epoch, snapshot, source date, versions), available fiscal years with per-metric coverage (reported/missing/held counts), the metric-specific years on offer, dimensions, defaults (FY2024 when offered), limits and the input as-of line. Schemas companies-analytics-ch-v2 and -ch-v3 are served; only a release whose dimensions list ACTIVITY (v3) answers the ACTIVITY dimension and the activity/activityBasis filters (otherwise errorCode RELEASE_CAPABILITY_UNAVAILABLE). The MAIN_ACTIVITY dimension and the mainActivity/mainActivityStatus filters (the ANAF-assumed main activity) need a release listing MAIN_ACTIVITY (-ch-v4, staged: none is served yet); elsewhere RELEASE_CAPABILITY_UNAVAILABLE with capability MAIN_ACTIVITY, and never substitute ACTIVITY or MAIN_CAEN for it. Call first and pin release in every aggregate_companies call.',
+      'Companies analytics capabilities: the active (or pinned) release id, the ONRC edition its company dimensions were exported from (release.source: edition, publication epoch, snapshot, source date, versions), available fiscal years with per-metric coverage (reported/missing/held counts), the metric-specific years on offer, dimensions, defaults (FY2024 when offered), limits and the input as-of line. Schemas companies-analytics-ch-v2 and -ch-v3 are served; only a release whose dimensions list ACTIVITY (v3) answers the ACTIVITY dimension and the activity/activityBasis filters (otherwise errorCode RELEASE_CAPABILITY_UNAVAILABLE). The MAIN_ACTIVITY dimension and the mainActivity/mainActivityStatus filters (the ANAF-assumed main activity) need a release listing MAIN_ACTIVITY (-ch-v4, staged: none is served yet); elsewhere RELEASE_CAPABILITY_UNAVAILABLE with capability MAIN_ACTIVITY; ACTIVITY and MAIN_CAEN are different facts, not substitutes for it.',
     strictInput: true,
     inputShape: { release },
     async handler(args): Promise<McpToolOutput> {
@@ -237,7 +234,7 @@ export const makeCompanyAnalysisMcpTools = (
   const aggregateTool: KernelMcpTool = {
     name: 'aggregate_companies',
     description:
-      'Exact companies analytics over ONE scope (OR within a field, AND across fields) on a pinned release: shape=stats (population, filers, metric sums/contributors/coverage), breakdown (top groups + other + unknown = stats; COUNTY/UAT/OBSERVED_STATUS groups are the edition consensus value or an explicit basis group such as "(multiple_values)", each company once), series (annual points, cohortMode EACH_YEAR or REFERENCE_YEAR, gaps named), records (matching companies ranked by a metric, NULLS LAST, cursor pages; onrcRecordedDate is the date ONRC recorded, never a founding date). Money is exact RON decimal strings; EMPLOYEES are summed reported average headcounts (not people); balances/headcounts are never added across years. Company keys are release-snapshot attributes of one pinned ONRC edition, not fiscal-year history; MAIN_CAEN/mainCaen (legacy names) is the ANAF fiscal CAEN code: a source observation, never a principal or main activity, and ANAF publishes no revision. ACTIVITY (releases listing it) is a DERIVED activity selection per company, never a principal or main activity: groups onrc:<revision>:<code> (the only classified ONRC observation, or one of several picked because the usable ANAF code has the same digits; activity.basis is null when both mix, activityQuality.numericMatchSelected counts the latter) and anaf:<code> (ANAF publishes no revision: catalog candidates only); breakdown.unclassified holds onrc_multiple_classes, anaf_fiscal_uncatalogued and no_qualified_selection, never ranked as sectors (groups + other + unknown + unclassified = totals); state activityQuality dates (anafObservedFrom/To) and release.source.sourcePublishedAt with it. CAEN descriptionStatus distinguishes EXACT, CONSENSUS, CONFLICT and MISSING; descriptions are catalog candidates, never inferred source revisions. CONFLICT retains a NULL scalar label and every revision-qualified alternative.',
+      'Exact companies analytics over ONE scope (OR within a field, AND across fields) on a pinned release: shape=stats (population, filers, metric sums/contributors/coverage), breakdown (top groups + other + unknown = stats; COUNTY/UAT/OBSERVED_STATUS groups are the edition consensus value or an explicit basis group such as "(multiple_values)", each company once), series (annual points, cohortMode EACH_YEAR or REFERENCE_YEAR, gaps named), records (matching companies ranked by a metric, NULLS LAST, cursor pages; onrcRecordedDate is the date ONRC recorded, never a founding date). Money is exact RON decimal strings; EMPLOYEES are summed reported average headcounts (not people); balances/headcounts are never added across years. Company keys are release-snapshot attributes of one pinned ONRC edition, not fiscal-year history; MAIN_CAEN/mainCaen (legacy names) is the ANAF fiscal CAEN code: a source observation, never a principal or main activity, and ANAF publishes no revision. ACTIVITY (releases listing it) is a DERIVED activity selection per company, never a principal or main activity: groups onrc:<revision>:<code> (the only classified ONRC observation, or one of several picked because the usable ANAF code has the same digits; activity.basis is null when both mix, activityQuality.numericMatchSelected counts the latter) and anaf:<code> (ANAF publishes no revision: catalog candidates only); breakdown.unclassified holds onrc_multiple_classes, anaf_fiscal_uncatalogued and no_qualified_selection, never ranked as sectors (groups + other + unknown + unclassified = totals); activityQuality dates (anafObservedFrom/To) and release.source.sourcePublishedAt date it. CAEN descriptionStatus distinguishes EXACT, CONSENSUS, CONFLICT and MISSING; descriptions are catalog candidates, never inferred source revisions. CONFLICT retains a NULL scalar label and every revision-qualified alternative.',
     strictInput: true,
     inputShape: {
       shape: z.enum(['stats', 'breakdown', 'series', 'records']),

@@ -153,14 +153,17 @@ export const createKernelMcpServer = (
 
   for (const definition of tools) {
     const tool = withCnpMaskedOutput(definition, options);
+    // Every tool carries a display title: the curated one, else one derived from its name.
+    const title = toolTitle(tool);
     const base = {
-      // Every tool carries a display title: the curated one, else one derived from its name.
-      title: toolTitle(tool),
+      title,
       description: tool.description,
       inputSchema: kernelToolInputSchema(tool),
       // Unannotated tools are assumed destructive/open-world by hosts (ChatGPT
       // brands them WRITE/DESTRUCTIVE and prompts accordingly) — false here.
-      annotations: READ_ONLY_ANNOTATIONS,
+      // Directory scanners read the display name from `annotations.title`, so the
+      // same title is sent there as well as at the top level.
+      annotations: { ...READ_ONLY_ANNOTATIONS, title },
     };
     const handler = async (args: Record<string, unknown>) => toolResponse(await tool.handler(args));
     if (tool.ui !== undefined) {

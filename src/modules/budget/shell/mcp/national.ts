@@ -84,7 +84,7 @@ const listOf = <S extends z.ZodType>(item: S, max: number) =>
   z.union([z.array(item).min(1).max(max), item]);
 
 const list = <S extends z.ZodType>(item: S, max: number, what: string) =>
-  listOf(item, max).describe(`${what} (1–${String(max)}; omit for the default scope).`);
+  listOf(item, max).describe(`${what} (1–${String(max)}; absent = the default scope).`);
 
 const year = z.number().int().min(MIN_YEAR).max(MAX_YEAR);
 
@@ -274,7 +274,7 @@ const first = optional(z.number().int().min(1).max(MAX_PAGE_SIZE)).describe(
   `Page size 1–${String(MAX_PAGE_SIZE)}, default ${String(DEFAULT_PAGE_SIZE)}.`
 );
 const after = optional(z.string()).describe(
-  'endCursor of the previous page; resend the identical input.'
+  'endCursor of the previous page; valid only with the identical input.'
 );
 
 const pick = (args: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> =>
@@ -305,12 +305,12 @@ const respond = <T>(
     : { ok: true, kind, query, item: result.value, meta: meta(result.value) };
 
 const COMMON =
-  'Exact decimal strings (never floats); null is no value, "0" is a printed zero. Never sum rows, funds, credit types, authorities, YTD periods or law with execution. Law document URLs are null until a reviewed source link exists (SOURCE LINK PENDING).';
+  'Exact decimal strings (never floats); null is no value, "0" is a printed zero. Rows, funds, credit types, authorities and YTD periods are not additive, and law values are not additive with execution values. Law document URLs are null until a reviewed source link exists (SOURCE LINK PENDING).';
 
 export const makeNationalMcpTools = (deps: NationalUsecaseDeps): readonly KernelMcpTool[] => [
   {
     name: 'get_budget_national_catalog',
-    description: `National budget discovery: loaded law editions (budget year + publication) with their slots and forms, the five named law totals, execution coverage/missing months and the reviewed national series items, plus the approved and execution lane snapshots. Call first. ${COMMON}`,
+    description: `National budget discovery: loaded law editions (budget year + publication) with their slots and forms, the five named law totals, execution coverage/missing months and the reviewed national series items, plus the approved and execution lane snapshots. ${COMMON}`,
     strictInput: true,
     inputShape: {},
     async handler(): Promise<McpToolOutput> {

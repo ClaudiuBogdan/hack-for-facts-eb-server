@@ -70,7 +70,7 @@ export const makePrimariiMcpTools = (deps: PrimariiMcpDeps): readonly KernelMcpT
   const resolveFiltersTool: KernelMcpTool = {
     name: 'resolve_primarii_filters',
     description:
-      'Resolve a free-text query to a filter value before querying other primarii tools: entity (institution name → CUI), county (county name normalize), status (Romanian label → enum), siruta (identity name search returning a CUI). Use first.',
+      'Resolve a free-text city hall transparency query to a filter value: entity (institution name → CUI), county (county name normalize), status (Romanian label → enum), siruta (identity name search returning a CUI).',
     inputShape: resolvePrimariiFiltersInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = strArg(args, 'dim');

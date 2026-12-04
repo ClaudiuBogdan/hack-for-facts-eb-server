@@ -169,7 +169,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_budget_filter',
     description:
-      'Resolve a free-text budget query to a filter value: entity name → CUI, locality/county → SIRUTA, functional/economic label or code → classification code. MANDATORY first step before any name-based budget question (Entity Resolution Gate).',
+      'Resolve a free-text budget query to a filter value: entity name → CUI, locality/county → SIRUTA, functional/economic label or code → classification code.',
     inputShape: {
       dim: z
         .enum(['entity', 'territory', 'functional', 'economic'])
@@ -203,7 +203,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
   const entitySnapshot: KernelMcpTool = {
     name: 'get_budget_entity_snapshot',
     description:
-      'Annual budget snapshot by CUI (default: latest complete year). Execution and commitment rows are separate. Each item shows one source row with its main creditor and report type. When a section has multiple rows, the displayed row is a sample and cannot stand for the entity total. For combined execution across creditors, use get_budget_timeseries. Each source read returns at most 500 rows.',
+      'Annual budget snapshot by CUI (default: latest complete year). Execution and commitment rows are separate. Each item shows one source row with its main creditor and report type. When a section has multiple rows, the displayed row is a sample and cannot stand for the entity total. Combined execution across creditors is not part of this snapshot. Each source read returns at most 500 rows.',
     inputShape: {
       cui: z.string().describe('The entity CUI/CIF (digits only).'),
       year: z.number().int().optional().describe('Reporting year (default: latest complete year).'),
@@ -284,7 +284,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     title: 'Clasament bugetar Transparenta.eu',
     ui: { resourceUri: BUDGET_RANKING_WIDGET_URI },
     description:
-      'Rank entities by execution income, expense or balance for one period. Use month for MONTH or quarter for QUARTER. The ranking uses perCapita for per-resident modes and amount otherwise. meta.rankField and meta.unit identify the field and its unit. Ascending returns the smallest values first.',
+      'Rank entities by execution income, expense or balance for one period. month applies to MONTH and quarter to QUARTER. The ranking uses perCapita for per-resident modes and amount otherwise. meta.rankField and meta.unit identify the field and its unit. Ascending returns the smallest values first.',
     inputShape: {
       year: z.number().int().describe('Reporting year.'),
       reportType: z.enum(EXECUTION_REPORT_TYPES).optional().describe('Default EXECUTION_DETAILED.'),

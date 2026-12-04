@@ -25,7 +25,7 @@ const contestsFilterSchema = toTypeBox(electionContestsFilterSpec);
 const competitorsFilterSchema = toTypeBox(electionCompetitorsFilterSpec);
 
 const FIGURES_NOTE =
-  'Values are integers as strings; 0 means the source printed 0 and a missing figure has no row. Each figure carries status (VERIFIED equals a separately published figure; UNCHECKED has no counterpart; SUSPECT is a known defect), completeness and issues: report them. A race leader is not a winner and votes are not mandates; mandate phases (man_1, man_2, final) are never summed.';
+  'Values are integers as strings; 0 means the source printed 0 and a missing figure has no row. Each figure carries status (VERIFIED equals a separately published figure; UNCHECKED has no counterpart; SUSPECT is a known defect), completeness and issues. A race leader is not a winner and votes are not mandates; mandate phases (man_1, man_2, final) are never summed.';
 
 const key = z.string().min(1).max(512);
 const pageInput = {
@@ -49,7 +49,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
   {
     name: 'list_election_events',
     description:
-      'Romanian election events with published, audited figures (e.g. ro:local:2024, ro:parliamentary:2020), each with its occurrences (ballot days: round, kind, status) and the offices and contest counts of each. Start here to find occurrenceKey values. eventKey order, pageSize up to 100.',
+      'Romanian election events with published, audited figures (e.g. ro:local:2024, ro:parliamentary:2020), each with its occurrences (ballot days: round, kind, status) and the offices and contest counts of each. Each occurrence carries its occurrenceKey. eventKey order, pageSize up to 100.',
     strictInput: true,
     inputShape: pageInput,
     async handler(args) {
@@ -130,7 +130,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
   },
   {
     name: 'get_election_result',
-    description: `Every figure of one place for an office on an occurrence: votes and mandates per competitor with shares of valid votes, turnout, participation and coverage. With contestKey, the contest's figures at scopeKey (its jurisdiction or a breakdown place); without, the office aggregate (e.g. county:CJ or national). If the office aggregate is absent, list_election_contests can still supply a contestKey for the same office and place. ${FIGURES_NOTE}`,
+    description: `Every figure of one place for an office on an occurrence: votes and mandates per competitor with shares of valid votes, turnout, participation and coverage. With contestKey, the contest's figures at scopeKey (its jurisdiction or a breakdown place); without, the office aggregate (e.g. county:CJ or national). An absent office aggregate does not rule out contest figures for the same office and place under a contestKey. ${FIGURES_NOTE}`,
     strictInput: true,
     inputShape: {
       occurrenceKey: key,

@@ -71,7 +71,7 @@ export const searchLegalActsInput = {
   includeSuspicious: z
     .literal(false)
     .optional()
-    .describe('Suspicious or stub extractions are excluded. Omit or set false.'),
+    .describe('Suspicious or stub extractions are excluded; the only accepted value is false.'),
   limit: z.number().int().min(1).max(50).optional().describe('Max results (default 20).'),
 };
 
@@ -139,18 +139,18 @@ export const getLegalRecentChangesInput = {
     .string()
     .optional()
     .describe(
-      'Inclusive upper bound on effective_date (YYYY-MM-DD). Pass today to exclude future-dated (not-yet-in-force) events, which otherwise LEAD the feed.'
+      'Inclusive upper bound on effective_date (YYYY-MM-DD). The current date excludes future-dated (not-yet-in-force) events, which otherwise LEAD the feed.'
     ),
   kinds: z
     .array(z.string())
     .optional()
     .describe(
-      'Filter by event kind(s): abrogare-totala/modificare/... Omit for all kinds; an explicit empty or blank-only list is rejected.'
+      'Filter by event kind(s): abrogare-totala/modificare/... Absent = all kinds; an explicit empty or blank-only list is rejected.'
     ),
   eventSource: z
     .enum(['portal', 'monitorul-oficial'])
     .optional()
-    .describe('Scope to one recording pipeline; omit for both.'),
+    .describe('One recording pipeline; absent = both.'),
   undatedOnly: z
     .boolean()
     .optional()

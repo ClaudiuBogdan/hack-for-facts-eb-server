@@ -292,7 +292,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_procurement_filter',
     description:
-      'Resolve a free-text procurement query to a filter value: CPV label → 2-digit CPV division (the reliable hierarchy). For authority/supplier names use the kernel entity resolver, for region/county the territory resolver — this tool owns CPV. MANDATORY first step before any CPV-based question.',
+      'Resolve a free-text procurement query to a filter value: CPV label → 2-digit CPV division (the reliable hierarchy). CPV only: authority/supplier names and region/county are not resolved here.',
     strictInput: true,
     inputShape: {
       dim: z.enum(['cpvDivision', 'cpv']).describe('Which procurement-owned dimension to resolve.'),
@@ -436,7 +436,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
   const aggregateProcurement: KernelMcpTool = {
     name: 'aggregate_procurement',
     description:
-      'Aggregate procurement analytics over ONE scope: stats, series, breakdown, supplier concentration, or the records a stats block counts (shape=records, scope.grain direct_acquisition or contract). Read each monetary measure on its named basis (awarded, counted, estimated, ceiling or modification-adjusted); these are not payments; unsupported combinations are rejected by the pinned matrix. Every answer carries answerability, reason, buildId, and canonicalScope; pass build to pin follow-up calls to the same analysis build.',
+      'Aggregate procurement analytics over ONE scope: stats, series, breakdown, supplier concentration, or the records a stats block counts (shape=records, scope.grain direct_acquisition or contract). Each monetary measure is on its named basis (awarded, counted, estimated, ceiling or modification-adjusted); these are not payments; unsupported combinations are rejected by the pinned matrix. Every answer carries answerability, reason, buildId, and canonicalScope; build pins a call to that analysis build.',
     strictInput: true,
     inputShape: {
       scope: z.object(ANALYSIS_SCOPE_ZOD_SHAPE).strict().optional(),
@@ -445,7 +445,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
         .string()
         .optional()
         .describe(
-          'Pin to an analysis build (a buildId an earlier answer carried); refused when it is no longer the active build.'
+          'An analysis build to pin (a buildId an earlier answer carried); refused when it is no longer the active build.'
         ),
       sort: z
         .enum(['date_desc', 'date_asc', 'value_desc', 'value_asc'])

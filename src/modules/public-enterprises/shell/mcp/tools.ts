@@ -80,7 +80,7 @@ export const makePublicEnterpriseMcpTools = (
   {
     name: 'get_public_enterprise_profile',
     description:
-      'One public enterprise by CUI: current membership, current registry observations and control edges as reported by AMEPIP / S1001 / JSON-APT, and source-lane availability. Null when the CUI is not a public anchor. Indicators: list_public_enterprise_indicators. Financials: the companies tools.',
+      'One public enterprise by CUI: current membership, current registry observations and control edges as reported by AMEPIP / S1001 / JSON-APT, and source-lane availability. Null when the CUI is not a public anchor. Indicator cells and company financial statements are not part of this profile.',
     inputShape: { cui: z.string().min(1).max(20) },
     async handler(args) {
       const kind = 'public_enterprise_profile';

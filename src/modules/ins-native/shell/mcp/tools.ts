@@ -103,7 +103,7 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
   const resolveTerritory: KernelMcpTool = {
     name: 'resolve_ins_territory',
     description:
-      'Resolve a locality / county / region name to INS territory codes (LAU code = SIRUTA, county letter, NUTS code, RO) usable in get_ins_series and get_ins_territory_snapshot.',
+      'Resolve a locality / county / region name to INS territory codes (LAU code = SIRUTA, county letter, NUTS code, RO), the territory codes INS series and territory snapshots accept.',
     inputShape: {
       q: z.string().describe('Territory name (diacritic-insensitive substring).'),
       levels: z
@@ -147,7 +147,7 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
   const snapshot: KernelMcpTool = {
     name: 'get_ins_territory_snapshot',
     description:
-      'Latest default-series value of several INS datasets for one territory (SIRUTA for a locality, county letter with level NUTS3, RO for national). Datasets without a complete default pin answer NO_DATA. Multiple eligible geographic source tuples answer AMBIGUOUS_GEOGRAPHY with two geographicWitnesses, not an exhaustive candidate list. Use get_ins_series to inspect a bounded period or explicitly pin every geographic source dimension.',
+      'Latest default-series value of several INS datasets for one territory (SIRUTA for a locality, county letter with level NUTS3, RO for national). Datasets without a complete default pin answer NO_DATA. Multiple eligible geographic source tuples answer AMBIGUOUS_GEOGRAPHY with two geographicWitnesses, not an exhaustive candidate list. Only the latest default-series value is served here: no bounded periods and no explicit geographic source pins.',
     inputShape: {
       datasetCodes: z.array(z.string()).min(1).max(100),
       sirutaCode: z.string().optional(),

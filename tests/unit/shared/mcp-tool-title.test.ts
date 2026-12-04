@@ -1,7 +1,8 @@
 /**
  * MCP tool display titles: every tool registered through the kernel server lists a title in
  * `tools/list` — its curated one when declared, else a default derived from its stable name —
- * while the name, annotations and widget metadata are unchanged.
+ * at the top level and as `annotations.title`, while the name, read-only hints and widget
+ * metadata are unchanged.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -53,7 +54,7 @@ describe('defaultToolTitle', () => {
 });
 
 describe('kernel MCP tools/list titles', () => {
-  it('lists a title on every tool without changing names, annotations or widget metadata', async () => {
+  it('lists the title at the top level and in annotations, keeping names, hints and widget metadata', async () => {
     const tools = [
       tool('search_entities', {
         title: 'Căutare entități',
@@ -74,7 +75,9 @@ describe('kernel MCP tools/list titles', () => {
         'List Procurement Direct Acquisition Purchases',
       ]);
       for (const listedTool of listed) {
+        // The same display title rides in annotations.title (directory scanners read it there).
         expect(listedTool['annotations']).toEqual({
+          title: listedTool['title'],
           readOnlyHint: true,
           destructiveHint: false,
           openWorldHint: false,

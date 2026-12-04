@@ -111,7 +111,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
   const resolveEntity: KernelMcpTool = {
     name: 'resolve_entity',
     description:
-      'Look up an organization by exact Romanian tax ID (CUI/CIF, optional RO prefix). A name returns one approximate candidate. For a locality, search_entities with isUat=true and check county and kind before using its CUI. For a budget question, use resolve_budget_filter to compare candidates.',
+      'Look up an organization by exact Romanian tax ID (CUI/CIF, optional RO prefix). A name returns one approximate candidate, not a disambiguated match; localities that share a name are not distinguished here.',
     inputShape: {
       query: z
         .string()
@@ -227,7 +227,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
     title: 'Căutare entități Transparenta.eu',
     ui: { resourceUri: ENTITY_SEARCH_WIDGET_URI },
     description:
-      'Free-text global search across every quick-searchable identity (companies, public institutions, NGOs, public enterprises, PNRR entities, MPs, bills, committees, legal acts, Monitorul Oficial acts, INS TEMPO matrix catalogs). Returns the merged, relevance-ranked list with a type badge per hit, optionally narrowed by docTypes / roles / county / isActive. One document per identity: use docTypes for what a thing IS and roles for what it PLAYS (a municipality that is also a PNRR beneficiary is one hit carrying both). Use this to FIND entities when you only have a name or keyword; then use resolve_entity / get_entity_snapshot for a specific CUI.',
+      'Free-text global search across every quick-searchable identity (companies, public institutions, NGOs, public enterprises, PNRR entities, MPs, bills, committees, legal acts, Monitorul Oficial acts, INS TEMPO matrix catalogs). Returns the merged, relevance-ranked list with a type badge per hit, optionally narrowed by docTypes / roles / county / isActive. One document per identity: docTypes is what a thing IS and roles is what it PLAYS (a municipality that is also a PNRR beneficiary is one hit carrying both). Matches a name, keyword or CUI; each hit carries its identifiers.',
     inputShape: {
       query: z.string().describe('Free-text query (entity name, keyword, or CUI).'),
       docTypes: z
@@ -250,7 +250,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
         .boolean()
         .optional()
         .describe(
-          "Generic identity activity (any source); not the company directory same-identifier ONRC status criterion, and not an NGO's legal registry status: read ngoRegistryStatus on NGO hits for that (a struck-off NGO can still be generically active)."
+          "Generic identity activity (any source); not the company directory same-identifier ONRC status criterion, and not an NGO's legal registry status, which ngoRegistryStatus carries on NGO hits (a struck-off NGO can still be generically active)."
         ),
       isUat: z
         .boolean()
@@ -274,7 +274,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
         .max(1000)
         .optional()
         .describe(
-          'Candidate offset (0–1000). To read the next page pass meta.continuation.nextOffset; a page can show no hits and still have a next candidate page.'
+          'Candidate offset (0–1000). meta.continuation.nextOffset is the next page offset; a page can show no hits and still have a next candidate page.'
         ),
     },
     async handler(args): Promise<McpToolOutput> {

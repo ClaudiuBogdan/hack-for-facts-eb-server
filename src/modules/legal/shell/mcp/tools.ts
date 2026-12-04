@@ -140,7 +140,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
   const resolveFilters: KernelMcpTool = {
     name: 'resolve_legal_filters',
     description:
-      'Resolve a free-text legal query to a filter value: citation → actId, issuer/domain/category/act_type/status name → value. Use before querying other legal tools.',
+      'Resolve a free-text legal query to a filter value: citation → actId, issuer/domain/category/act_type/status name → value.',
     inputShape: resolveLegalFiltersInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = str(args, 'dim') as LegalResolveDim | undefined;
@@ -425,7 +425,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
   const getLegalNode: KernelMcpTool = {
     name: 'get_legal_node',
     description:
-      'Locate a node within an act document by its stable (documentId, path) key: returns label, kind, numbering (with honesty status), char range into the rendered clean text, and a reader deep link. Resolves ANY addressable node, not only articles and headings — since TLDF v1.1 that includes presentation nodes (tabel/rand/celula/imagine/lista), which carry a null depth because they have no grammar rank.',
+      'Locate a node within an act document by its stable (documentId, path) key: returns label, kind, numbering (with honesty status), char range into the rendered clean text, and a reader deep link. Resolves ANY addressable node, not only articles and headings — since TLDF v1.1 that includes presentation nodes (tabel/rand/celula/imagine/lista), which carry a null depth because they have no grammar rank. API documentation is listed at https://transparenta.eu/.well-known/api-catalog.',
     inputShape: getLegalNodeInput,
     async handler(args): Promise<McpToolOutput> {
       const documentId = str(args, 'documentId');
@@ -472,7 +472,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
   const countLegalActsTool: KernelMcpTool = {
     name: 'count_legal_acts',
     description:
-      'Grouped act counts by domain / act_type / status / issuer / year, with the same optional filter as search_legal_acts — one call for a whole facet grid. Bucket keys are RAW DB values ("fiscal-si-bugetar", "in-vigoare", "2015"); every key round-trips into the filter — domain/status are closed vocabularies and act_type (an OPEN vocabulary of 256 live values) is an open string filter. label is a display form when one exists. Partition contract: status/act_type partition the corpus; issuer/year omit acts without a value; domain OVERLAPS — a multi-tag on the canonical summary, an act counts once per domain it carries, so domain buckets sum above the act total. limit caps the served buckets (default 20); a cut list is flagged via meta.bucketsTruncated + meta.otherCount, never silently short.',
+      'Grouped act counts by domain / act_type / status / issuer / year, with the same optional LegalActs filter as legal-act search — one call for a whole facet grid. Bucket keys are RAW DB values ("fiscal-si-bugetar", "in-vigoare", "2015"); every key round-trips into the filter — domain/status are closed vocabularies and act_type (an OPEN vocabulary of 256 live values) is an open string filter. label is a display form when one exists. Partition contract: status/act_type partition the corpus; issuer/year omit acts without a value; domain OVERLAPS — a multi-tag on the canonical summary, an act counts once per domain it carries, so domain buckets sum above the act total. limit caps the served buckets (default 20); a cut list is flagged via meta.bucketsTruncated + meta.otherCount, never silently short.',
     inputShape: countLegalActsInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = str(args, 'groupBy') as LegalCountDimension | undefined;
@@ -505,7 +505,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
   const getLegalRecentChanges: KernelMcpTool = {
     name: 'get_legal_recent_changes',
     description:
-      'The global date-ordered status-event feed ("Modificări"): each entry is one act_status_events row (kind, effective date, source portal|monitorul-oficial, evidence, acting act) plus the affected act identity. Ordered by EFFECTIVE date, so the unfiltered feed LEADS with future-dated, not-yet-in-force events — pass until = today for "what already changed". since/until are inclusive YYYY-MM-DD bounds; 25.2% of events have NO effective_date and are reachable only via undatedOnly, never via a window. Keyset-paged via meta.next with the SAME filters.',
+      'The global date-ordered status-event feed ("Modificări"): each entry is one act_status_events row (kind, effective date, source portal|monitorul-oficial, evidence, acting act) plus the affected act identity. Ordered by EFFECTIVE date, so the unfiltered feed LEADS with future-dated, not-yet-in-force events; until = today limits it to "what already changed". since/until are inclusive YYYY-MM-DD bounds; 25.2% of events have NO effective_date and are reachable only via undatedOnly, never via a window. Keyset-paged via meta.next with the SAME filters.',
     inputShape: getLegalRecentChangesInput,
     async handler(args): Promise<McpToolOutput> {
       const since = str(args, 'since');

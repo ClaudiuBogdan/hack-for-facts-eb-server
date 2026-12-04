@@ -84,10 +84,20 @@ describe('kernel MCP Apps surface', () => {
     expect(searchMeta?.['ui/resourceUri']).toBe(ENTITY_SEARCH_WIDGET_URI);
     expect(searchMeta?.['openai/outputTemplate']).toBe(ENTITY_SEARCH_WIDGET_URI);
     // The server is read-only by contract — UI tools must say so to hosts.
-    expect(search?.['annotations']).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    expect(search?.['annotations']).toMatchObject({
+      title: 'Căutare entități',
+      readOnlyHint: true,
+      destructiveHint: false,
+    });
 
     const resolve = tools.find((t) => t['name'] === 'resolve_entity');
     expect(resolve?.['_meta']).toBeUndefined();
+    expect(resolve?.['title']).toBe('Resolve Entity');
+    expect(resolve?.['annotations']).toMatchObject({
+      title: 'Resolve Entity',
+      readOnlyHint: true,
+      destructiveHint: false,
+    });
   });
 
   it('serves all five self-contained widgets with the configured client origin and no network permissions', async () => {
