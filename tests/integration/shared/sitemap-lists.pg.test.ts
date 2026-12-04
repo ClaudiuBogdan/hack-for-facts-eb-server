@@ -20,6 +20,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { makeBudgetSitemapSources } from '@/modules/budget/shell/repo/sitemap-keys.js';
+import { REGISTRY_UNAVAILABLE_REASON } from '@/modules/companies/core/registry.js';
 import { reportedValue } from '@/modules/companies/core/usecases.js';
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 import { makeCompaniesSitemapSources } from '@/modules/companies/shell/repo/sitemap-keys.js';
@@ -483,20 +484,25 @@ d('sitemap lists on the real schema', () => {
     await guards.personCodes([inventedCode(9_939_999)], always);
     const perBatch = sent;
     expect(perBatch).toBeGreaterThan(0);
-    // 2,500 codes, the two persons on either side of the first batch boundary.
-    const filler = Array.from({ length: 2_498 }, (_, i) => inventedCode(9_940_000 + i));
+    // The two persons on either side of the first batch boundary.
+    const filler = Array.from({ length: 1_999 }, (_, i) => inventedCode(9_940_000 + i));
     const codes = [
       ...filler.slice(0, 999),
       CODE.soleTraderBody,
       CODE.publishedPerson,
       ...filler.slice(999),
     ];
-    const persons = await guards.personCodes(codes, always);
-    expect([...persons._unsafeUnwrap()].sort()).toEqual(
-      [CODE.soleTraderBody, CODE.publishedPerson].sort()
-    );
-    // Three batches of at most 1,000 codes.
-    expect(sent - perBatch).toBe(3 * perBatch);
+    const batchesOf = async (some: readonly string[]) => {
+      const from = sent;
+      const persons = await guards.personCodes(some, always);
+      expect([...persons._unsafeUnwrap()].sort()).toEqual(
+        [CODE.soleTraderBody, CODE.publishedPerson].sort()
+      );
+      return (sent - from) / perBatch;
+    };
+    // Batches of exactly 1,000 codes: 2,000 codes in two, one more in a third.
+    expect(await batchesOf(codes.slice(0, 2_000))).toBe(2);
+    expect(await batchesOf(codes)).toBe(3);
   });
 
   it('gives the buyers outside the list with no profile whose name carries a legal-form marker', async () => {
@@ -784,17 +790,68 @@ d('sitemap lists on the real schema', () => {
       expect([captures, writes]).toEqual([2, 1]);
     });
 
-    it('leaves the IFRS-file leg out while the page cannot read it, and fails on a failed probe', async () => {
-      const { recorded, statements } = recording();
-      const unreadable = makeCompaniesSitemapSources({
+    it('checks no scope when abandoned while its share is written', async () => {
+      const abort = new AbortController();
+      let captures = 0;
+      let d6Reads = 0;
+      const { recorded } = recording((statement) => {
+        if (statement.startsWith('select c.publication_state')) captures += 1;
+      });
+      const abandoning: SitemapShare = {
+        read: async () => ok(null),
+        write: async () => {
+          abort.abort();
+          return ok(undefined);
+        },
+        close: () => undefined,
+      };
+      const [source] = makeCompaniesSitemapSources({
         db: recorded,
-        share: null,
-        supplierDisclosure: D6_OFF,
-        ifrsReadable: async () => ok(false),
-      })[0];
-      expect((await unreadable?.listKeys(new AbortController().signal))?.isOk()).toBe(true);
+        share: abandoning,
+        supplierDisclosure: {
+          enforced: true,
+          publicSupplierCodes: async () => {
+            d6Reads += 1;
+            return ok(new FiscalCodeSet([COMPANY.money], 'p'));
+          },
+          privacyAsOf: async () => ok(null),
+        },
+        ifrsReadable: IFRS_READABLE,
+      });
+      expect((await source?.listKeys(abort.signal))?._unsafeUnwrapErr().message).toContain(
+        'abandoned'
+      );
+      // The capture and the D6 read at the start only: the cursor and the lock go at once.
+      expect([captures, d6Reads]).toEqual([1, 1]);
+    });
+
+    it('leaves the IFRS-file leg out while the page cannot read it, and fails on a failed probe', async () => {
+      // The view gone, as a missing migration or a revoked grant leaves it: the page's probe
+      // answers no series, and the list still holds every company its other legs hold up.
+      const { recorded, statements } = recording();
+      await pool.query(
+        'alter view companies_v2.ifrs_form_financials rename to ifrs_form_financials_hidden'
+      );
+      try {
+        const unreadable = makeCompaniesSitemapSources({
+          db: recorded,
+          share: null,
+          supplierDisclosure: D6_OFF,
+          ifrsReadable: async () => ok(false),
+        })[0];
+        const listed = (
+          await unreadable?.listKeys(new AbortController().signal)
+        )?._unsafeUnwrap() as {
+          keys: readonly string[];
+        };
+        expect([...listed.keys].sort()).toEqual(LISTED);
+      } finally {
+        await pool.query(
+          'alter view companies_v2.ifrs_form_financials_hidden rename to ifrs_form_financials'
+        );
+      }
       const declared = statements.find((statement) => statement.startsWith('declare '));
-      expect(declared).toContain('from companies_v2.ifrs_form_financials v where false and');
+      expect(declared).not.toContain('ifrs_form_financials');
       const failing = makeCompaniesSitemapSources({
         db,
         share: null,
@@ -1131,6 +1188,26 @@ d('sitemap lists on the real schema', () => {
       });
     });
 
+    it('refuses a shared list once D6 publishes while it was read', async () => {
+      const memory = memoryShare();
+      const listWith = async (answers: readonly (readonly string[])[]) =>
+        makeCompaniesSitemapSources({
+          db,
+          share: memory.share,
+          supplierDisclosure: d6(answers).port,
+          ifrsReadable: IFRS_READABLE,
+        })[0]?.listKeys(new AbortController().signal);
+      // Shared under the publication that makes the supplier public.
+      const built = (await listWith([[COMPANY.money]]))?._unsafeUnwrap() as {
+        keys: readonly string[];
+      };
+      expect(built.keys).toContain(COMPANY.money);
+      // Found under that publication, then a new one withholds the supplier: never served.
+      const read = await listWith([[COMPANY.money], []]);
+      expect(read?._unsafeUnwrapErr().message).toContain('changed while the sitemap list was read');
+      expect(memory.blobs.size).toBe(1);
+    });
+
     /** Moves the publication epoch, as a publication event would, bypassing its guard trigger. */
     const moveEpoch = async (by: number) => {
       const client = await pool.connect();
@@ -1167,6 +1244,33 @@ d('sitemap lists on the real schema', () => {
         );
       } finally {
         await moveEpoch(-1);
+      }
+    });
+
+    it('fails a shared list with the reason the registry cannot be read, not as a change', async () => {
+      // The access epoch's table gone while the share is read: the registry reads as unavailable.
+      const hiding: SitemapShare = {
+        read: async (key) => {
+          await pool.query(
+            'alter table companies_analytics.privacy_state rename to privacy_state_hidden'
+          );
+          return ok(await encodeSharedList(key, LISTED));
+        },
+        write: async () => ok(undefined),
+        close: () => undefined,
+      };
+      try {
+        const answer = await makeCompaniesSitemapSources({
+          db,
+          share: hiding,
+          supplierDisclosure: D6_OFF,
+          ifrsReadable: IFRS_READABLE,
+        })[0]?.listKeys(new AbortController().signal);
+        expect(answer?._unsafeUnwrapErr().message).toBe(REGISTRY_UNAVAILABLE_REASON);
+      } finally {
+        await pool.query(
+          'alter table if exists companies_analytics.privacy_state_hidden rename to privacy_state'
+        );
       }
     });
 

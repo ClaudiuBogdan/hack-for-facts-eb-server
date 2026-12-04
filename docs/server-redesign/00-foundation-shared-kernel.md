@@ -1006,7 +1006,9 @@ sitemap files.
       knows, all 21 statuses known, the net result's status and value agreeing), with turnover or
       employees reported and present, or the net result reported;
     - an IFRS-file year with no typed statement, of a form the mapper knows, and a numeric value,
-      while the page's own probe reads both IFRS views (`getIfrsFormSeries` not null);
+      while the page's own probe reads both IFRS views (`getIfrsFormSeries` not null); otherwise
+      the statement names no IFRS view (PostgreSQL checks every relation a statement names, also
+      under `where false`), so the other legs still list;
     - a receipt flow with a non-zero sum. While D6 is enforced, direct-acquisition money counts
       only for a public supplier (`withSupplierDisclosure`'s rule, `droppedWithheldMoney`). D6 is
       read through the kernel's port before the cursor and again after it, and its publication is
@@ -1029,7 +1031,8 @@ sitemap files.
     reads the share instead of building; a missing, unreachable, damaged or other-scope share
     means it builds. A list read or built is used only while the registry scope and D6's
     publication are still the ones the build captured (checked last); otherwise the attempt fails
-    and retries. The kernel's guards run on every pod either way. A withdrawn or unpublished
+    and retries, and a registry or D6 that cannot be read fails it with that reason. The kernel's
+    guards run on every pod either way. A withdrawn or unpublished
     registry lists no company. The share is wired on the redesign entrypoint (`redesign-api`)
     only.
 - **Sources:** each module supplies its candidates (`SitemapListSource`, one read-only query over

@@ -32,8 +32,8 @@
  * and retries), and the builder shares its list through the queue's Redis, keyed by the registry
  * scope and written while the lock is held: the other pod reads it instead of building, and the
  * kernel guards it there again. The list's scope is the registry scope and D6's publication: the
- * share is keyed by both, and a list read from it, or built, is used only while both are still
- * the ones captured at the start.
+ * share is keyed by both, and a list read from it, or built, is used only if both, read again
+ * last, are still the ones captured at the start.
  */
 
 import { sql, type Kysely } from 'kysely';
@@ -149,11 +149,32 @@ const statusesKnown = sql.join(
   sql` and `
 );
 
+/** The IFRS-file years no typed statement covers (the client's `yearRowsOf`). */
+const ifrsLeg = sql`
+    select distinct v.cui
+      from companies_v2.ifrs_form_financials v
+     where v.privacy_class = 'public'
+       and v.reporting_form in (${sql.join(COMPANY_REPORTING_FORMS.map((form) => sql.lit(form)))})
+       and (v.turnover is not null or v.net_result is not null or v.employees is not null)
+       and exists (select 1 from companies_v2.financial_indicators i
+                    where i.cui = v.cui and i.year = v.year and i.source_system = v.source_system
+                      and i.source_snapshot_id = v.source_snapshot_id
+                      and i.statement_profile_hash = v.statement_profile_hash
+                      and i.privacy_class = 'public')
+       and not exists (select 1 from companies_v2.financials fy
+                        where fy.cui = v.cui and fy.year = v.year and fy.privacy_class = 'public')`;
+/**
+ * No IFRS-file year. PostgreSQL checks every relation a statement names, also under `where
+ * false`: a statement that named the IFRS views would fail while the page cannot read them.
+ */
+const noIfrsLeg = sql`select p0.cui from companies_v2.onrc_published_profiles p0 where false`;
+
 /**
  * The whole-edition statement: the open, eligible profiles with substance, their names, and
  * what holds each up. Its values are literals (a cursor's statement takes no parameters): the
  * edition id is checked digits, the rest are this module's constants. The IFRS-file leg is read
- * only while the page's own probe can read both IFRS views. Exported for its test.
+ * only while the page's own probe can read both IFRS views; otherwise the statement names
+ * neither. Exported for its test.
  */
 export const companiesStatement = (editionId: string, options: { readonly ifrs: boolean }) => sql`
   with typed as (
@@ -171,19 +192,7 @@ export const companiesStatement = (editionId: string, options: { readonly ifrs: 
          or (q.employees_status = 'reported' and fin.employees is not null)
          or q.net_result_status = 'reported')
   ), ifrs as (
-    select distinct v.cui
-      from companies_v2.ifrs_form_financials v
-     where ${options.ifrs ? sql`true` : sql`false`}
-       and v.privacy_class = 'public'
-       and v.reporting_form in (${sql.join(COMPANY_REPORTING_FORMS.map((form) => sql.lit(form)))})
-       and (v.turnover is not null or v.net_result is not null or v.employees is not null)
-       and exists (select 1 from companies_v2.financial_indicators i
-                    where i.cui = v.cui and i.year = v.year and i.source_system = v.source_system
-                      and i.source_snapshot_id = v.source_snapshot_id
-                      and i.statement_profile_hash = v.statement_profile_hash
-                      and i.privacy_class = 'public')
-       and not exists (select 1 from companies_v2.financials fy
-                        where fy.cui = v.cui and fy.year = v.year and fy.privacy_class = 'public')
+    ${options.ifrs ? ifrsLeg : noIfrsLeg}
   ), money as (
     select m.cui,
            bool_or(m.flow_type <> ${sql.lit(DIRECT_ACQUISITION)}) as other,
@@ -286,6 +295,9 @@ export const makeCompaniesSitemapSources = (
       const sameScope = async (db: Kysely<ProdDatabase>): Promise<Result<boolean, ApiError>> => {
         const now = await captureRegistryScope(db);
         if (now.isErr()) return err(now.error);
+        // Unreadable is a failed read, as at the start: its reason, never a scope change.
+        if (now.value.state === 'unavailable')
+          return err(serviceUnavailable(now.value.reason ?? ''));
         if (!isPublished(now.value) || registryScopeKey(now.value) !== registryKey)
           return ok(false);
         const d6 = await readDisclosure();
@@ -389,9 +401,11 @@ export const makeCompaniesSitemapSources = (
             if (isAbandoned()) throw new AbandonedError();
             const written = await deps.share.write(key, blob, SHARE_TTL_SECONDS);
             share = written.isOk() ? 'share-written' : 'share-write-failed';
+            if (isAbandoned()) throw new AbandonedError();
           }
           // Last, as the page checks again after its read: the registry and D6 are still this
-          // list's. A list written under a moved scope is never read: its readers check it too.
+          // list's. A list shared here and refused for a move can still be taken by a reader whose
+          // own last check ran before that move: it is the list of the scope that reader saw.
           const same = await sameScope(trx);
           if (same.isErr()) throw new ScopeReadError(same.error);
           if (!same.value) throw new ScopeChangedError();

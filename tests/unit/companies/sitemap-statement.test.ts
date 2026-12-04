@@ -58,8 +58,19 @@ describe('the companies sitemap statement', () => {
   it('reads an IFRS-file year of a form the mapper knows, and only while the page can read it', () => {
     const forms = COMPANY_REPORTING_FORMS.map((form) => `'${form}'`).join(', ');
     expect(text).toContain(`v.reporting_form in (${forms})`);
-    expect(text).toContain('from companies_v2.ifrs_form_financials v where true and');
-    expect(textOf(false)).toContain('from companies_v2.ifrs_form_financials v where false and');
-    expect(textOf(false).replace(' where false and', ' where true and')).toBe(text);
+    expect(text).toContain(
+      `ifrs as ( select distinct v.cui from companies_v2.ifrs_form_financials v where v.privacy_class = 'public' and`
+    );
+    // PostgreSQL checks every relation a statement names, also under `where false`: while the page
+    // cannot read the IFRS views, the statement names none of them, nor their witness.
+    const off = textOf(false);
+    expect(off).not.toContain('ifrs_form_financials');
+    expect(off).not.toContain('financial_indicators');
+    const leg = /ifrs as \(.*?\), money as \(/u;
+    expect(off).toMatch(
+      /ifrs as \( select p0\.cui from companies_v2\.onrc_published_profiles p0 where false \), money as \(/u
+    );
+    // The rest is the same statement.
+    expect(off.replace(leg, '')).toBe(text.replace(leg, ''));
   });
 });
