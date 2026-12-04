@@ -133,7 +133,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   key: CLERK_WEBHOOK_SIGNING_SECRET
-                  name: transparenta-eu-prod-clerk-webhook
+                  name: transparenta-eu-prod-clerk-keys
             - name: PROCUREMENT_DB_USERNAME
               valueFrom:
                 secretKeyRef:
@@ -161,12 +161,12 @@ spec:
               valueFrom:
                 secretKeyRef:
                   key: BULLMQ_REDIS_USERNAME
-                  name: transparenta-eu-prod-bullmq-api-readiness
+                  name: transparenta-eu-prod-bullmq-api-notifications
             - name: BULLMQ_REDIS_PASSWORD
               valueFrom:
                 secretKeyRef:
                   key: BULLMQ_REDIS_PASSWORD
-                  name: transparenta-eu-prod-bullmq-api-readiness
+                  name: transparenta-eu-prod-bullmq-api-notifications
             - name: PROD_MEILI_SEARCH_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -208,16 +208,16 @@ spec:
               valueFrom:
                 secretKeyRef:
                   key: CLERK_SECRET_KEY
-                  name: transparenta-eu-prod-website-mail-support
+                  name: transparenta-eu-prod-clerk-keys
             - name: RESEND_WEBHOOK_SECRET
               valueFrom:
                 secretKeyRef:
                   key: RESEND_WEBHOOK_SECRET
-                  name: transparenta-eu-prod-website-mail-support
+                  name: transparenta-eu-prod-website-resend-api-key
             - name: API_BASE_URL
               value: https://api.transparenta.eu
             - name: NOTIFICATION_DELIVERY_ENABLED
-              value: "false"
+              value: "true"
             - name: RESEND_API_KEY
               valueFrom:
                 secretKeyRef:
