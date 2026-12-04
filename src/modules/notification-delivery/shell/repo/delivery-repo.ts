@@ -504,15 +504,12 @@ export const makeDeliveryRepo = (config: DeliveryRepoConfig): DeliveryRepository
 
       const userIdHash = hashUserId(userId);
       try {
+        // The audit writer keys deletion markers by this hash. The production
+        // runtime is granted SELECT on this column only.
         const row = await db
           .selectFrom('userdataanonymizationaudit')
-          .select('id')
-          .where((eb) =>
-            eb.or([
-              eb('user_id_hash', '=', userIdHash),
-              eb('anonymized_user_id', '=', `${ANONYMIZED_USER_ID_PREFIX}${userIdHash}`),
-            ])
-          )
+          .select('user_id_hash')
+          .where('user_id_hash', '=', userIdHash)
           .executeTakeFirst();
 
         return ok(row !== undefined);
