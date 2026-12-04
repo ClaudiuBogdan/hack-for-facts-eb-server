@@ -21,3 +21,12 @@ CVE-2026-14456 exp:2026-09-30
 # Re-check the base digest before expiry and bump it (as in 29e1c25c) once it carries
 # deb13u1.
 CVE-2026-124851 exp:2026-12-09
+
+# OpenSSL denial of service (libssl3t64 3.5.7-1~deb13u3; fixed in 3.5.10-1~deb13u1),
+# flagged by the image scan on 2026-12-04. The newest gcr.io/distroless/nodejs24-debian13
+# (sha256:8beef589… checked 2026-12-04) still carries 3.5.9-1~deb13u1. Node links its
+# own OpenSSL statically, so the shared lib is not on the request path; prod's current
+# image carries the same library. Owner approved a time-boxed acceptance (4 Dec).
+# Bump the distroless digest once it ships 3.5.10 and drop these lines.
+CVE-2026-107494 exp:2026-12-11
+CVE-2026-124709 exp:2026-12-11
