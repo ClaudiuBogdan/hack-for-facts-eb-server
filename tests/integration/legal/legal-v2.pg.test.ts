@@ -885,6 +885,15 @@ run('legal_v2 on real DDL', () => {
       expect(servedSubject('OPEN', after?.get('f101') ?? null)).toBe('privind registrul public');
       expect(servedSubject('OPEN', after?.get('f106') ?? null)).toBe('privind Codul de test');
       expect([...(after?.keys() ?? [])].sort()).toEqual(['f101', 'f106']);
+      // a structured body that is not JSON gives no subject, never a failed batch
+      await sql`update legal_v2.unit_render set body = 'not json' where unit_id = 2 and chunk_seq = 0`.execute(
+        trx
+      );
+      const broken = (
+        await makeLegalRenderRepoV2(trx).subtitlesForDocuments?.(['f101', 'f106'])
+      )?._unsafeUnwrap();
+      expect(servedSubject('OPEN', broken?.get('f101') ?? null)).toBeNull();
+      expect(servedSubject('OPEN', broken?.get('f106') ?? null)).toBe('privind Codul de test');
       // a text-only first component serves no subject
       await sql`update legal_v2.text_units set render_state = 'text_only' where unit_id = 2`.execute(
         trx

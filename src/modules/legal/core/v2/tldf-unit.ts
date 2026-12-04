@@ -498,6 +498,15 @@ const parseStoredChunk = (text: string, seq: string) => {
   );
 };
 
+/**
+ * A stored chunk's leading top-level blocks (read in SQL as `$.blocks[0 to N]`, for the masthead), each
+ * checked against the stored contract; anything else gives none.
+ */
+export const storedLeadingBlocks = (value: unknown): readonly StoredBlockT[] =>
+  Array.isArray(value) && value.every((b) => Value.Check(StoredBlock, b))
+    ? (value as StoredBlockT[])
+    : [];
+
 /** The same validated structured blocks used for outline paths and TLDF rendering. */
 export const storedOutlineBlocks = (text: string): readonly StoredBlockT[] =>
   parseStoredChunk(text, 'body')

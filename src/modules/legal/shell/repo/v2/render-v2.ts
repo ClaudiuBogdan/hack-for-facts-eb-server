@@ -16,7 +16,7 @@ import {
   V2_HEAD_SUBSTITUTIONS,
   V2_RENDER_SOURCE,
   convertFormChunk,
-  storedOutlineBlocks,
+  storedLeadingBlocks,
   v2PhysicalChunkCount,
   type V2RenderComponent,
 } from '../../../core/v2/tldf-unit.js';
@@ -134,6 +134,10 @@ const mapInfo = (row: HeadRow): LegalRenderInfo => {
   };
 };
 
+/** Top-level blocks read for the masthead: titlu_act, subtitlu_act, emitent, publicare, with room. */
+const MASTHEAD_BLOCKS = 8;
+const MASTHEAD_PATH = `$.blocks[0 to ${String(MASTHEAD_BLOCKS - 1)}]`;
+
 export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
   const renderInfoForDocuments = async (
     documentIds: readonly string[],
@@ -163,7 +167,9 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
   /**
    * The masthead subtitle of each served form: the first stored chunk of its first public
    * component (the header of a pair), behind the same head gate as the render routes. One
-   * statement per batch; the chunk body is read only for a structured unit.
+   * statement per batch. Only the chunk's first MASTHEAD_BLOCKS top-level blocks leave the
+   * database (a first chunk averaged 65 KB on 2026-12-04), and only for a structured unit; a
+   * body that is not JSON gives none (null), never a failed batch.
    */
   const subtitlesForDocuments = async (
     documentIds: readonly string[]
@@ -176,7 +182,7 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
     if (formIds.size === 0) return ok(new Map());
     try {
       const scope = sql`f.form_id = any(${[...formIds.keys()]}::bigint[])`;
-      const result = await sql<{ form_id: string; body: string | null }>`
+      const result = await sql<{ form_id: string; lead: unknown }>`
         with head as (${renderHeadSql(db, scope, false)}),
         first_unit as (
           select distinct on (head.form_id) head.form_id, u.unit_id, u.render_state
@@ -189,16 +195,18 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
         )
         select fu.form_id,
                case when fu.render_state = 'structured' then (
-                 select ur.body from legal_v2.unit_render ur
+                 select case when pg_input_is_valid(ur.body, 'jsonb')
+                             then jsonb_path_query_array(ur.body::jsonb, ${MASTHEAD_PATH}::jsonpath) end
+                   from legal_v2.unit_render ur
                   where ur.unit_id = fu.unit_id and ur.privacy_class = 'public'
-                  order by ur.chunk_seq limit 1) end as body
+                  order by ur.chunk_seq limit 1) end as lead
           from first_unit fu
       `.execute(db);
       const map = new Map<string, SubjectBlock | null>();
       for (const row of result.rows) {
         const key = formIds.get(row.form_id);
         if (key === undefined) continue;
-        map.set(key, row.body === null ? null : mastheadSubtitle(storedOutlineBlocks(row.body)));
+        map.set(key, mastheadSubtitle(storedLeadingBlocks(row.lead)));
       }
       return ok(map);
     } catch (error) {
