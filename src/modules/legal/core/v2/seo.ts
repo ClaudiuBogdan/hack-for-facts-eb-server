@@ -38,21 +38,69 @@ export const INDEXING_OPEN_GROUPS: ReadonlySet<string> = new Set([
   'reports-notices',
 ]);
 
-/** The category rule alone: a firm placement in an allowlisted group; no placement fails it. */
-export const categoryOpen = (felul: LegalActFelul | null | undefined): boolean =>
-  felul != null && !felul.weak && INDEXING_OPEN_GROUPS.has(felul.group);
+/**
+ * Why an act is OPEN or CLOSED (owner, 2026-12-04, root's question tool: "Yes, build it"). The client noindexes
+ * only PERSON_MARKER acts ("Only person-marked (0.2%)") and fails closed on anything it does not know.
+ */
+export type LegalActIndexingReason =
+  | 'OPEN'
+  | 'PERSON_MARKER'
+  | 'INDIVIDUAL'
+  | 'COURT'
+  | 'WEAK'
+  | 'UNPLACED'
+  | 'OTHER_GROUP'
+  | 'NOT_PLACED'
+  | 'LEGACY_SOURCE';
+
+export interface LegalActIndexingDecision {
+  readonly indexing: LegalActIndexing;
+  readonly reason: LegalActIndexingReason;
+}
 
 /**
- * OPEN only when the category rule passes and no masthead subtitle of the act's served forms
- * (`mastheads`, null where a form has none) holds a person marker.
+ * The category's reason to close, or null when the category rule passes (a firm placement in an
+ * allowlisted group). A weak placement reads WEAK whatever its group.
  */
+export const categoryReason = (
+  felul: LegalActFelul | null | undefined
+): LegalActIndexingReason | null => {
+  if (felul == null) return 'NOT_PLACED';
+  if (felul.weak) return 'WEAK';
+  if (INDEXING_OPEN_GROUPS.has(felul.group)) return null;
+  if (felul.group === 'individual') return 'INDIVIDUAL';
+  if (felul.group === 'court') return 'COURT';
+  if (felul.group === 'unplaced') return 'UNPLACED';
+  return 'OTHER_GROUP';
+};
+
+/** The category rule alone: a firm placement in an allowlisted group; no placement fails it. */
+export const categoryOpen = (felul: LegalActFelul | null | undefined): boolean =>
+  categoryReason(felul) === null;
+
+/**
+ * The one indexing decision: the category first, then the act's masthead subtitles (`mastheads`,
+ * every served form's, null where a form has none). OPEN only when the category passes and no
+ * subtitle holds a person marker. The masthead is never consulted for a category-closed act, so
+ * such an act keeps its category reason.
+ */
+export const decideIndexing = (
+  felul: LegalActFelul | null | undefined,
+  mastheads: readonly (SubjectBlock | null)[] = []
+): LegalActIndexingDecision => {
+  const category = categoryReason(felul);
+  if (category !== null) return { indexing: 'CLOSED', reason: category };
+  if (mastheads.some((b) => b !== null && holdsPersonMarker(foldText(b, ' ')))) {
+    return { indexing: 'CLOSED', reason: 'PERSON_MARKER' };
+  }
+  return { indexing: 'OPEN', reason: 'OPEN' };
+};
+
+/** `decideIndexing`'s OPEN or CLOSED. */
 export const actIndexing = (
   felul: LegalActFelul | null | undefined,
   mastheads: readonly (SubjectBlock | null)[] = []
-): LegalActIndexing =>
-  categoryOpen(felul) && !mastheads.some((b) => b !== null && holdsPersonMarker(foldText(b, ' ')))
-    ? 'OPEN'
-    : 'CLOSED';
+): LegalActIndexing => decideIndexing(felul, mastheads).indexing;
 
 // ── subject ──────────────────────────────────────────────────────────────────────
 

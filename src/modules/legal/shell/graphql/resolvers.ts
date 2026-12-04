@@ -48,11 +48,11 @@ import {
 import { bridgedOrNull } from '../../core/v2/bridge.js';
 import { noticesShown } from '../../core/v2/notices.js';
 import {
-  actIndexing,
   categoryOpen,
+  decideIndexing,
   servedSubject,
   type LegalActFelul,
-  type LegalActIndexing,
+  type LegalActIndexingDecision,
   type SubjectBlock,
 } from '../../core/v2/seo.js';
 import { legalActsSpec } from '../filters/legal-acts.spec.js';
@@ -337,27 +337,33 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
     null
   );
   /**
-   * The act's indexing and its forms' mastheads, from one placement and one masthead read (decision
-   * 2026-12-04). The mastheads are read only when the category rule passes; a failed read throws
-   * (null with an errors entry, read as CLOSED).
+   * The act's indexing decision (OPEN or CLOSED and why) and its forms' mastheads, from one placement
+   * and one masthead read (decision 2026-12-04). The mastheads are read only when the category rule
+   * passes; a failed read throws (null with an errors entry, read as CLOSED).
    */
   const seoOf = async (
     actId: string,
     felul: LegalActFelul | null
   ): Promise<{
-    indexing: LegalActIndexing;
+    decision: LegalActIndexingDecision;
     mastheads: ReadonlyMap<string, SubjectBlock | null>;
   }> => {
-    if (!categoryOpen(felul)) return { indexing: 'CLOSED', mastheads: new Map() };
+    if (!categoryOpen(felul)) return { decision: decideIndexing(felul), mastheads: new Map() };
     const mastheads = (await mastheadLoader.load(actId)) ?? new Map<string, SubjectBlock | null>();
-    return { indexing: actIndexing(felul, [...mastheads.values()]), mastheads };
+    return { decision: decideIndexing(felul, [...mastheads.values()]), mastheads };
   };
-  const indexingReads = new WeakMap<object, Promise<LegalActIndexing>>();
-  const indexingOf = (parent: LegalAct): Promise<LegalActIndexing> => {
-    let pending = indexingReads.get(parent);
+  // One decision per LegalAct object: indexing and indexingReason of a node never disagree.
+  const decisionReads = new WeakMap<object, Promise<LegalActIndexingDecision>>();
+  const decisionOf = (parent: LegalAct): Promise<LegalActIndexingDecision> => {
+    let pending = decisionReads.get(parent);
     if (pending === undefined) {
-      pending = felulOf(parent).then(async (felul) => (await seoOf(parent.actId, felul)).indexing);
-      indexingReads.set(parent, pending);
+      pending = isV2(parent)
+        ? felulOf(parent).then(async (felul) => (await seoOf(parent.actId, felul)).decision)
+        : Promise.resolve<LegalActIndexingDecision>({
+            indexing: 'CLOSED',
+            reason: 'LEGACY_SOURCE',
+          });
+      decisionReads.set(parent, pending);
     }
     return pending;
   };
@@ -615,7 +621,8 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       },
       // Decision 2026-12-04: a read failure throws (null + an errors entry, read as CLOSED).
       felul: (parent: LegalAct) => felulOf(parent),
-      indexing: (parent: LegalAct) => indexingOf(parent),
+      indexing: async (parent: LegalAct) => (await decisionOf(parent)).indexing,
+      indexingReason: async (parent: LegalAct) => (await decisionOf(parent)).reason,
       versionCount: (parent: LegalAct) => resolveVersionCount(parent, acts),
       // The act-card path already carries the count; every other path reads it
       // off the batched provenance loader rather than one count per act.
@@ -788,12 +795,12 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       // CLOSED act. The legacy source has neither read, so it is always null.
       subject: async (parent: LegalDocument) => {
         if (acts.felulForActs === undefined || render.mastheadsForActs === undefined) return null;
-        const { indexing, mastheads } = await seoOf(
+        const { decision, mastheads } = await seoOf(
           parent.actId,
           await felulLoader.load(parent.actId)
         );
-        if (indexing !== 'OPEN') return null;
-        return servedSubject(indexing, mastheads.get(parent.documentId) ?? null);
+        if (decision.indexing !== 'OPEN') return null;
+        return servedSubject(decision.indexing, mastheads.get(parent.documentId) ?? null);
       },
     },
 

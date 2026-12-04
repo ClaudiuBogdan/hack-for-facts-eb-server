@@ -8,6 +8,7 @@ import { GIVEN_NAME_TOKENS, NAME_TOKENS } from '@/modules/legal/core/v2/seo-name
 import {
   INDEXING_OPEN_GROUPS,
   actIndexing,
+  decideIndexing,
   decideSubject,
   holdsGivenNamePair,
   holdsPersonMarker,
@@ -68,6 +69,37 @@ describe('actIndexing (decision 2026-12-04: fails closed, allowlisted groups onl
       'reports-notices',
       'rule-making',
     ]);
+  });
+});
+
+describe('decideIndexing reasons (owner, 2026-12-04: "Yes, build it")', () => {
+  it('gives each closed act its reason, from the same decision as the flag', () => {
+    const cases: [LegalActFelul | null, (SubjectBlock | null)[], string, string][] = [
+      [felul('rule-making'), [sub('privind ceva')], 'OPEN', 'OPEN'],
+      [felul('procedure'), [], 'OPEN', 'OPEN'],
+      [felul('rule-making'), [null, sub('privind numirea unui membru')], 'CLOSED', 'PERSON_MARKER'],
+      [felul('individual'), [sub('privind numirea unui membru')], 'CLOSED', 'INDIVIDUAL'],
+      [felul('court'), [], 'CLOSED', 'COURT'],
+      [felul('individual', true), [], 'CLOSED', 'WEAK'],
+      [felul('rule-making', true), [], 'CLOSED', 'WEAK'],
+      [felul('unplaced'), [], 'CLOSED', 'UNPLACED'],
+      [felul('a-group-a-later-layer-adds'), [], 'CLOSED', 'OTHER_GROUP'],
+      [null, [], 'CLOSED', 'NOT_PLACED'],
+    ];
+    for (const [f, heads, indexing, reason] of cases) {
+      expect(decideIndexing(f, heads), `${f?.group ?? 'none'} ${reason}`).toEqual({
+        indexing,
+        reason,
+      });
+      expect(actIndexing(f, heads)).toBe(indexing);
+    }
+  });
+
+  it('a given-name pair never changes the reason', () => {
+    expect(decideIndexing(felul('rule-making'), [sub('pentru Ion Popescu')])).toEqual({
+      indexing: 'OPEN',
+      reason: 'OPEN',
+    });
   });
 });
 
@@ -395,6 +427,33 @@ describe('GraphQL felul, indexing and subject (decision 2026-12-04)', () => {
       expect(await resolvers.LegalDocument['subject']?.(doc(id))).toBeNull();
     }
     expect(reads.mastheads).toEqual(['1']);
+  });
+
+  it('serves indexingReason from the same decision as indexing', async () => {
+    const { reads, resolvers } = setup();
+    const node = act('5');
+    const [i, r] = await Promise.all([
+      resolvers.LegalAct['indexing']?.(node),
+      resolvers.LegalAct['indexingReason']?.(node),
+    ]);
+    expect([i, r]).toEqual(['CLOSED', 'PERSON_MARKER']);
+    expect(reads).toMatchObject({ felul: 1, mastheads: ['5'] });
+    expect(await resolvers.LegalAct['indexingReason']?.(act('1'))).toBe('OPEN');
+    expect(await resolvers.LegalAct['indexingReason']?.(act('2'))).toBe('INDIVIDUAL');
+    expect(await resolvers.LegalAct['indexingReason']?.(act('3'))).toBe('WEAK');
+    expect(await resolvers.LegalAct['indexingReason']?.(act('4'))).toBe('NOT_PLACED');
+    expect(await resolvers.LegalAct['indexingReason']?.(act('1', false))).toBe('LEGACY_SOURCE');
+    // the masthead is never read for a category-closed act
+    expect(reads.mastheads).toEqual(['5', '1']);
+  });
+
+  it('throws the reason on a failed read too (null with an errors entry), never OPEN', async () => {
+    await expect(
+      setup({ failFelul: true }).resolvers.LegalAct['indexingReason']?.(act('1'))
+    ).rejects.toThrow();
+    await expect(
+      setup({ failMastheads: true }).resolvers.LegalAct['indexingReason']?.(act('1'))
+    ).rejects.toThrow();
   });
 
   it('closes an act whose masthead holds a person marker on any served form (owner, 2026-12-04)', async () => {

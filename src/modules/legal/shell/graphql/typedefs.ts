@@ -124,6 +124,8 @@ const objectsAndQuery = /* GraphQL */ `
     felul: LegalActFelul
     "Whether the act page may be indexed (owner, 2026-12-04). Fails closed: OPEN only for a firm (not weak) placement in rule-making, budget-property-organisation, procedure or reports-notices in the current insights layer; CLOSED for every other group (individual and court included), a weak or missing placement, the legacy source, and an act whose masthead subtitle holds a person marker on any of its served forms. OPEN means only that these rules passed: it does not check the act's text for masked CNPs. Null only when the placement could not be read (an errors entry says why): read null as CLOSED."
     indexing: LegalActIndexing
+    "Why indexing is OPEN or CLOSED, decided with it (owner, 2026-12-04): OPEN for an OPEN act; PERSON_MARKER when a served form's masthead subtitle holds a person marker (the acts the client noindexes); else the category's reason: INDIVIDUAL, COURT, WEAK (any group placed on a weak basis), UNPLACED, OTHER_GROUP (a group not allowlisted), NOT_PLACED (not in the current insights layer), LEGACY_SOURCE. The masthead is read only for a category-open act, so a category-closed act keeps its category reason. Null only when a read failed (an errors entry says why): fail closed. Treat a value you do not know as closed."
+    indexingReason: LegalActIndexingReason
     "Exact number of the act's document expressions (act_documents rows)."
     versionCount: Int!
     "Incoming modifica/completeaza references on the act, of any date — the §5.2-C honesty badge. References, not distinct amending acts or legal changes, and not dated against any one expression. It also counts the judicial court references the timeline omits (I-28)."
@@ -247,6 +249,19 @@ const objectsAndQuery = /* GraphQL */ `
   enum LegalActIndexing {
     OPEN
     CLOSED
+  }
+
+  "Why an act is OPEN or CLOSED for indexing (decision 2026-12-04). See LegalAct.indexingReason."
+  enum LegalActIndexingReason {
+    OPEN
+    PERSON_MARKER
+    INDIVIDUAL
+    COURT
+    WEAK
+    UNPLACED
+    OTHER_GROUP
+    NOT_PLACED
+    LEGACY_SOURCE
   }
 
   "Version provenance for a served text (§5.2-C). The corpus is published-form text only: version_kind is original|corp|stub-header|republicare and consolidare rows do not exist yet, so latestConsolidation* reads null/false until the consolidation-timeline lane loads them."
