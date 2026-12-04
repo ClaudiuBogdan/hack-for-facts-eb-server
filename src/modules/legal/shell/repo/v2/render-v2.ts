@@ -165,24 +165,20 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
   };
 
   /**
-   * The masthead subtitle of each served form: the first stored chunk of its first public
-   * component (the header of a pair), behind the same head gate as the render routes. One
-   * statement per batch. Only the chunk's first MASTHEAD_BLOCKS top-level blocks leave the
-   * database (a first chunk averaged 65 KB on 2026-12-04), and only for a structured unit; a
+   * The masthead subtitles of every served form of each act: the first stored chunk of each
+   * form's first public component (the header of a pair), behind the same head gate as the render
+   * routes. One statement per batch. Only the chunk's first MASTHEAD_BLOCKS top-level blocks leave
+   * the database (a first chunk averaged 65 KB on 2026-12-04), and only for a structured unit; a
    * body that is not JSON gives none (null), never a failed batch.
    */
-  const subtitlesForDocuments = async (
-    documentIds: readonly string[]
-  ): Promise<Result<ReadonlyMap<string, SubjectBlock | null>, ApiError>> => {
-    const formIds = new Map<string, string>();
-    for (const id of documentIds) {
-      const ref = parseDocumentRef(id);
-      if (ref.kind === 'form') formIds.set(ref.formId, id);
-    }
-    if (formIds.size === 0) return ok(new Map());
+  const mastheadsForActs = async (
+    actIds: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, ReadonlyMap<string, SubjectBlock | null>>, ApiError>> => {
+    const ids = [...new Set(actIds.filter((id) => /^[0-9]{1,18}$/u.test(id)))];
+    if (ids.length === 0) return ok(new Map());
     try {
-      const scope = sql`f.form_id = any(${[...formIds.keys()]}::bigint[])`;
-      const result = await sql<{ form_id: string; lead: unknown }>`
+      const scope = sql`f.act_id = any(${ids}::bigint[])`;
+      const result = await sql<{ act_id: string; form_id: string; lead: unknown }>`
         with head as (${renderHeadSql(db, scope, false)}),
         first_unit as (
           select distinct on (head.form_id) head.form_id, u.unit_id, u.render_state
@@ -193,7 +189,7 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
            where head.status = 'served'
            order by head.form_id, c.ordinal
         )
-        select fu.form_id,
+        select f.act_id::text as act_id, fu.form_id,
                case when fu.render_state = 'structured' then (
                  select case when pg_input_is_valid(ur.body, 'jsonb')
                              then jsonb_path_query_array(ur.body::jsonb, ${MASTHEAD_PATH}::jsonpath) end
@@ -201,22 +197,23 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
                   where ur.unit_id = fu.unit_id and ur.privacy_class = 'public'
                   order by ur.chunk_seq limit 1) end as lead
           from first_unit fu
+          join legal_v2.forms f on f.form_id = fu.form_id::bigint
       `.execute(db);
-      const map = new Map<string, SubjectBlock | null>();
+      const map = new Map<string, Map<string, SubjectBlock | null>>();
       for (const row of result.rows) {
-        const key = formIds.get(row.form_id);
-        if (key === undefined) continue;
-        map.set(key, mastheadSubtitle(storedLeadingBlocks(row.lead)));
+        const forms = map.get(row.act_id) ?? new Map<string, SubjectBlock | null>();
+        forms.set(formDocumentId(row.form_id), mastheadSubtitle(storedLeadingBlocks(row.lead)));
+        map.set(row.act_id, forms);
       }
       return ok(map);
     } catch (error) {
-      return err(databaseError('legal_v2 subtitle read failed', error));
+      return err(databaseError('legal_v2 masthead read failed', error));
     }
   };
 
   return {
     renderInfoForDocuments,
-    subtitlesForDocuments,
+    mastheadsForActs,
     renderInfo: async (id) => (await renderInfoForDocuments([id])).map((m) => m.get(id) ?? null),
     renderRow: () =>
       Promise.resolve(

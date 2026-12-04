@@ -6,14 +6,19 @@
  * INDEXING fails closed. OPEN only for a firm placement (not weak) in an allowlisted group, so a
  * group a later insights layer adds stays CLOSED until someone decides otherwise. Individual acts,
  * court decisions, unplaced or weak placements, acts missing from the current layer and the legacy
- * source are CLOSED. OPEN means the category rule passed, nothing more: it does not look for
- * masked CNPs in the act's text (not approved, 2026-12-04).
+ * source are CLOSED. An act whose masthead subtitle holds a person marker, on ANY of its served
+ * forms, is CLOSED too (owner, root's question tool 2026-12-04: "Close those acts"). OPEN means
+ * these rules passed, nothing more: it does not look for masked CNPs in the act's text (not
+ * approved, 2026-12-04), and a given-name pair nulls the subject only.
  *
  * SUBJECT (personal-data's ruling, confirmed by the owner 2026-12-04): served only where indexing
  * is OPEN, CNPs masked with the legal fold rule, and null even then when 11 or more digits in a
- * row remain or the line holds a person marker. `servedSubject` is the one function that decides
- * it; any surface that carries the subject calls it.
+ * row remain, the line holds a person marker, or a given name sits next to another name word
+ * (owner, root's question tool 2026-12-04: "Add the guard"; personal-data's rule, no context
+ * exception). `servedSubject` is the one function that decides it; any surface that carries the
+ * subject calls it.
  */
+import { GIVEN_NAME_TOKENS, NAME_TOKENS } from './seo-names.js';
 import { maskCnpAcrossRuns } from '../mask-runs.js';
 
 export interface LegalActFelul {
@@ -33,9 +38,21 @@ export const INDEXING_OPEN_GROUPS: ReadonlySet<string> = new Set([
   'reports-notices',
 ]);
 
-/** OPEN only for a firm placement in an allowlisted group; no placement is CLOSED. */
-export const actIndexing = (felul: LegalActFelul | null | undefined): LegalActIndexing =>
-  felul != null && !felul.weak && INDEXING_OPEN_GROUPS.has(felul.group) ? 'OPEN' : 'CLOSED';
+/** The category rule alone: a firm placement in an allowlisted group; no placement fails it. */
+export const categoryOpen = (felul: LegalActFelul | null | undefined): boolean =>
+  felul != null && !felul.weak && INDEXING_OPEN_GROUPS.has(felul.group);
+
+/**
+ * OPEN only when the category rule passes and no masthead subtitle of the act's served forms
+ * (`mastheads`, null where a form has none) holds a person marker.
+ */
+export const actIndexing = (
+  felul: LegalActFelul | null | undefined,
+  mastheads: readonly (SubjectBlock | null)[] = []
+): LegalActIndexing =>
+  categoryOpen(felul) && !mastheads.some((b) => b !== null && holdsPersonMarker(foldText(b, ' ')))
+    ? 'OPEN'
+    : 'CLOSED';
 
 // ── subject ──────────────────────────────────────────────────────────────────────
 
@@ -91,7 +108,10 @@ const foldText = (block: SubjectBlock, joiner: string): string => {
   return text;
 };
 
-/** Personal-data's markers, diacritics folded. A space stands for any run of whitespace. */
+/**
+ * Personal-data's markers, diacritics folded, exact forms (their inflections listed, never open
+ * prefixes). A space stands for any run of whitespace.
+ */
 const PERSON_MARKERS = [
   'domnul',
   'domnului',
@@ -104,14 +124,23 @@ const PERSON_MARKERS = [
   'd-lui',
   'd-nei',
   'numirea',
-  'eliberarea din functie',
+  'numirii',
+  ...['eliberarea', 'eliberarii'].flatMap((w) =>
+    ['functie', 'functia', 'functiile'].map((f) => `${w} din ${f}`)
+  ),
   'revocarea',
+  'revocarii',
   'decorarea',
+  'decorarii',
   'conferirea',
+  'conferirii',
   'gratierea',
+  'gratierii',
   'acordarea cetateniei',
+  'acordarii cetateniei',
   'retragerea cetateniei',
-] as const;
+  'retragerii cetateniei',
+];
 
 // '-' needs no escape outside a class (and the u flag refuses `\-` there).
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -132,6 +161,25 @@ export const foldDiacritics = (text: string): string =>
 export const holdsPersonMarker = (text: string): boolean =>
   PERSON_MARKER_RE.test(foldDiacritics(text));
 
+const GIVEN_NAMES: ReadonlySet<string> = new Set(GIVEN_NAME_TOKENS);
+const ANY_NAMES: ReadonlySet<string> = new Set([...GIVEN_NAME_TOKENS, ...NAME_TOKENS]);
+
+/**
+ * A given name immediately next to (either side) another name word, on the folded line split on
+ * every run of non-letters (digits, punctuation, hyphens and spaces all separate). Case does not
+ * matter, and no place or institution word exempts a pair: it fails closed.
+ */
+export const holdsGivenNamePair = (text: string): boolean => {
+  const tokens = foldDiacritics(text)
+    .split(/[^\p{L}]+/u)
+    .filter((t) => t !== '');
+  return tokens.some(
+    (t, i) =>
+      GIVEN_NAMES.has(t) &&
+      (ANY_NAMES.has(tokens[i - 1] ?? '') || ANY_NAMES.has(tokens[i + 1] ?? ''))
+  );
+};
+
 /** Digits left after masking that could still be an identifier. */
 const LONG_DIGIT_RUN_RE = /\p{Nd}{11,}/u;
 
@@ -139,14 +187,15 @@ export type SubjectOutcome =
   | { readonly subject: string }
   | {
       readonly subject: null;
-      readonly reason: 'not_open' | 'no_subtitle' | 'empty' | 'long_digit_run' | 'person_marker';
+      readonly reason:
+        'not_open' | 'no_subtitle' | 'empty' | 'long_digit_run' | 'person_marker' | 'given_name';
     };
 
 /**
  * The one decision on the subject line (personal-data's ruling): null unless the act's indexing
  * is OPEN; else the subtitle's text with CNPs masked by the legal fold rule and whitespace
- * collapsed, null when 11+ digits in a row remain or it holds a person marker. `reason` is for
- * counts only and never served.
+ * collapsed, null when 11+ digits in a row remain, it holds a person marker, or a given name
+ * sits next to another name word. `reason` is for counts only and never served.
  */
 export const decideSubject = (
   indexing: LegalActIndexing | null,
@@ -163,6 +212,7 @@ export const decideSubject = (
     return { subject: null, reason: 'long_digit_run' };
   }
   if (holdsPersonMarker(text)) return { subject: null, reason: 'person_marker' };
+  if (holdsGivenNamePair(text)) return { subject: null, reason: 'given_name' };
   return { subject: text };
 };
 

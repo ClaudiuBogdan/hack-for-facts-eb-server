@@ -1,11 +1,15 @@
+import { createHash } from 'node:crypto';
+
 import { err, ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import { CNP_PLACEHOLDER } from '@/common/privacy/cnp.js';
+import { GIVEN_NAME_TOKENS, NAME_TOKENS } from '@/modules/legal/core/v2/seo-names.js';
 import {
   INDEXING_OPEN_GROUPS,
   actIndexing,
   decideSubject,
+  holdsGivenNamePair,
   holdsPersonMarker,
   mastheadSubtitle,
   servedSubject,
@@ -203,14 +207,109 @@ describe('holdsPersonMarker (delimited, diacritics folded)', () => {
   });
 });
 
+describe('marker inflections (personal-data, exact forms)', () => {
+  it('finds the inflected forms and the function variants', () => {
+    for (const line of [
+      'privind numirii unui prefect',
+      'privind eliberarea din funcția de prefect',
+      'privind eliberarea din funcțiile publice',
+      'privind eliberarii din functie',
+      'privind revocarii mandatului',
+      'privind decorarii',
+      'privind conferirii',
+      'privind grațierii',
+      'privind acordării cetățeniei',
+      'privind retragerii cetăţeniei',
+    ]) {
+      expect(holdsPersonMarker(line), line).toBe(true);
+    }
+  });
+
+  it('takes exact forms only, never open prefixes', () => {
+    for (const line of [
+      'privind numirile',
+      'privind eliberarea din functiune',
+      'privind revocari',
+    ]) {
+      expect(holdsPersonMarker(line), line).toBe(false);
+    }
+  });
+});
+
+describe('actIndexing with the act\'s mastheads (owner, 2026-12-04: "Close those acts")', () => {
+  it("closes a category-open act when ANY served form's subtitle holds a person marker", () => {
+    const firm = felul('rule-making');
+    expect(actIndexing(firm, [sub('privind ceva'), null])).toBe('OPEN');
+    expect(actIndexing(firm, [sub('privind ceva'), sub('privind numirea unui membru')])).toBe(
+      'CLOSED'
+    );
+    expect(actIndexing(firm, [])).toBe('OPEN');
+  });
+
+  it('never opens a category-closed act, and a given-name pair does not close indexing', () => {
+    expect(actIndexing(felul('individual'), [sub('privind ceva')])).toBe('CLOSED');
+    expect(actIndexing(felul('rule-making'), [sub('Liceul Mihai Viteazul')])).toBe('OPEN');
+  });
+});
+
+describe('holdsGivenNamePair (personal-data, no context exception)', () => {
+  it("pins both lists to personal-data's hashes", () => {
+    const sha = (words: readonly string[]): string =>
+      createHash('sha256')
+        .update(`${words.join('\n')}\n`)
+        .digest('hex');
+    expect(GIVEN_NAME_TOKENS).toHaveLength(223);
+    expect(NAME_TOKENS).toHaveLength(1285);
+    expect(sha(GIVEN_NAME_TOKENS)).toBe(
+      '2aa0e5d1a7e66c997a932ce34410103301c3f44f25582b8e01bd39b2c39bef7a'
+    );
+    expect(sha(NAME_TOKENS)).toBe(
+      '5fe0029834755151ccabb06091540b8bad5a5245916ca176106b6132336f3dac'
+    );
+  });
+
+  it('nulls a given name next to another name word, either side, any separator or case', () => {
+    for (const line of [
+      'privind ION POPESCU',
+      'privind Popescu Ion',
+      'privind ion-popescu',
+      'privind Ion, Popescu',
+      'privind Maria 12 Ionescu',
+      'privind strada Ion Popescu',
+      'privind Ştefania Grigore',
+    ]) {
+      expect(holdsGivenNamePair(line), line).toBe(true);
+    }
+    expect(decideSubject('OPEN', sub('privind decorarea lui Ion Popescu'))).toMatchObject({
+      reason: 'person_marker',
+    });
+    expect(decideSubject('OPEN', sub('pentru Ion Popescu'))).toEqual({
+      subject: null,
+      reason: 'given_name',
+    });
+  });
+
+  it('keeps a lone name word or a given name beside non-name words', () => {
+    for (const line of [
+      'privind Codul fiscal',
+      'privind strada Popescu',
+      'privind premiul Ion pentru cultura',
+      'privind Mihai',
+    ]) {
+      expect(holdsGivenNamePair(line), line).toBe(false);
+    }
+  });
+});
+
 describe('GraphQL felul, indexing and subject (decision 2026-12-04)', () => {
   const placements = new Map<string, LegalActFelul>([
     ['1', felul('rule-making')],
     ['2', felul('individual')],
     ['3', felul('rule-making', true)],
+    ['5', felul('rule-making')],
   ]);
-  const setup = (opts: { failFelul?: boolean } = {}) => {
-    const reads = { felul: 0, subtitles: [] as string[] };
+  const setup = (opts: { failFelul?: boolean; failMastheads?: boolean } = {}) => {
+    const reads = { felul: 0, mastheads: [] as string[] };
     const acts = {
       felulForActs: (ids: readonly string[]) => {
         reads.felul += 1;
@@ -220,11 +319,23 @@ describe('GraphQL felul, indexing and subject (decision 2026-12-04)', () => {
         );
       },
     } as unknown as LegalActsRepo;
+    // Act 5 is a firm rule-making act with a person marker on its second served form.
     const render = {
-      subtitlesForDocuments: (ids: readonly string[]) => {
-        reads.subtitles.push(...ids);
+      mastheadsForActs: (ids: readonly string[]) => {
+        reads.mastheads.push(...ids);
+        if (opts.failMastheads === true) return Promise.resolve(err(databaseError('down')));
         return Promise.resolve(
-          ok(new Map(ids.map((id) => [id, sub(`privind actul ${id}`)] as const)))
+          ok(
+            new Map(
+              ids.map((id) => [
+                id,
+                new Map([
+                  [`f${id}0`, sub(`privind actul ${id}`)],
+                  [`f${id}1`, id === '5' ? sub('privind numirii unui membru') : null],
+                ]),
+              ])
+            )
+          )
         );
       },
     } as unknown as LegalRenderRepo;
@@ -272,15 +383,37 @@ describe('GraphQL felul, indexing and subject (decision 2026-12-04)', () => {
     const { resolvers } = setup({ failFelul: true });
     await expect(resolvers.LegalAct['indexing']?.(act('1'))).rejects.toThrow();
     await expect(resolvers.LegalDocument['subject']?.(doc('1'))).rejects.toThrow();
+    const masthead = setup({ failMastheads: true });
+    await expect(masthead.resolvers.LegalAct['indexing']?.(act('1'))).rejects.toThrow();
+    await expect(masthead.resolvers.LegalDocument['subject']?.(doc('1'))).rejects.toThrow();
   });
 
-  it('serves the subject only for an OPEN act and reads no text for a CLOSED one', async () => {
+  it('serves the subject only for an OPEN act and reads no masthead for a CLOSED one', async () => {
     const { reads, resolvers } = setup();
-    expect(await resolvers.LegalDocument['subject']?.(doc('1'))).toBe('privind actul f10');
+    expect(await resolvers.LegalDocument['subject']?.(doc('1'))).toBe('privind actul 1');
     for (const id of ['2', '3', '4']) {
       expect(await resolvers.LegalDocument['subject']?.(doc(id))).toBeNull();
     }
-    expect(reads.subtitles).toEqual(['f10']);
+    expect(reads.mastheads).toEqual(['1']);
+  });
+
+  it('closes an act whose masthead holds a person marker on any served form (owner, 2026-12-04)', async () => {
+    const { reads, resolvers } = setup();
+    expect(await resolvers.LegalAct['indexing']?.(act('5'))).toBe('CLOSED');
+    expect(await resolvers.LegalAct['felul']?.(act('5'))).toEqual(felul('rule-making'));
+    // the form with a clean subtitle serves nothing either: the act is CLOSED
+    expect(await resolvers.LegalDocument['subject']?.(doc('5'))).toBeNull();
+    expect(reads.mastheads).toEqual(['5', '5']);
+  });
+
+  it('reads one masthead batch for every form of an act on one tick', async () => {
+    const { reads, resolvers } = setup();
+    const forms = ['f10', 'f11'].map((documentId) => ({ documentId, actId: '1' }) as LegalDocument);
+    const subject = resolvers.LegalDocument['subject'];
+    if (subject === undefined) throw new Error('no subject resolver');
+    const subjects = await Promise.all(forms.map((d) => subject(d)));
+    expect(subjects).toEqual(['privind actul 1', null]);
+    expect(reads.mastheads).toEqual(['1']);
   });
 
   it('is null on the legacy source, which has neither read', async () => {

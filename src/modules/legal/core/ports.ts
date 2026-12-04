@@ -319,14 +319,15 @@ export interface LegalRenderRepo {
     chunkIndex: number
   ): Promise<Result<LegalRenderRow | null, ApiError>>;
   /**
-   * legal_v2 source only: the masthead subtitle block of each SERVED form's first component
-   * (the header of a pair), from its first stored chunk, behind the render's own gate. A served
-   * form whose first component is text-only, or whose masthead has no subtitle, maps to null;
-   * a form that is not served is absent. Raw text: `core/v2/seo.ts` decides what is served.
+   * legal_v2 source only: for each act, the masthead subtitle block of every SERVED form, keyed
+   * by document id (`f<form_id>`): the form's first component (the header of a pair), first
+   * stored chunk, behind the render's own gate. A served form whose first component is
+   * text-only, or whose masthead has no subtitle, maps to null; a form that is not served is
+   * absent, and an act with no served form is absent. Raw text: `core/v2/seo.ts` decides.
    */
-  subtitlesForDocuments?(
-    documentIds: readonly string[]
-  ): Promise<Result<ReadonlyMap<string, SubjectBlock | null>, ApiError>>;
+  mastheadsForActs?(
+    actIds: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, ReadonlyMap<string, SubjectBlock | null>>, ApiError>>;
 }
 
 /**

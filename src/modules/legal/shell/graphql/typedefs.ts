@@ -122,7 +122,7 @@ const objectsAndQuery = /* GraphQL */ `
     notices: [LegalActNotice!]!
     "legal_v2 only: the act's Felul placement in the current published insights layer. Null on the legacy source and for an act that layer does not place."
     felul: LegalActFelul
-    "Whether the act page may be indexed (owner, 2026-12-04). Fails closed: OPEN only for a firm (not weak) placement in rule-making, budget-property-organisation, procedure or reports-notices in the current insights layer; CLOSED for every other group (individual and court included), a weak or missing placement, and the legacy source. OPEN means only that this category rule passed: it does not check the act's text for masked CNPs. Null only when the placement could not be read (an errors entry says why): read null as CLOSED."
+    "Whether the act page may be indexed (owner, 2026-12-04). Fails closed: OPEN only for a firm (not weak) placement in rule-making, budget-property-organisation, procedure or reports-notices in the current insights layer; CLOSED for every other group (individual and court included), a weak or missing placement, the legacy source, and an act whose masthead subtitle holds a person marker on any of its served forms. OPEN means only that these rules passed: it does not check the act's text for masked CNPs. Null only when the placement could not be read (an errors entry says why): read null as CLOSED."
     indexing: LegalActIndexing
     "Exact number of the act's document expressions (act_documents rows)."
     versionCount: Int!
@@ -214,7 +214,7 @@ const objectsAndQuery = /* GraphQL */ `
     sourceUrl: String
     "Render availability (null = never compiled). The artifact BODY travels only over the cacheable REST route GET /api/v1/legal/documents/{documentId}/render."
     render: LegalRenderInfo
-    "legal_v2 only: the masthead subtitle of this form's served text as written (often the 'privind ...' line; for some acts a bracketed reference), CNPs masked, whitespace collapsed. Null unless the act's indexing is OPEN (decision 2026-12-04, personal-data's ruling), and on an OPEN act null when 11 or more digits in a row remain or the line holds a person marker. Also null when the form serves no text, its first component is text-only, or its masthead has no subtitle."
+    "legal_v2 only: the masthead subtitle of this form's served text as written (often the 'privind ...' line; for some acts a bracketed reference), CNPs masked, whitespace collapsed. Null unless the act's indexing is OPEN (decision 2026-12-04, personal-data's ruling), and on an OPEN act null when 11 or more digits in a row remain, the line holds a person marker, or a given name sits next to another name word. Also null when the form serves no text, its first component is text-only, or its masthead has no subtitle."
     subject: String
   }
 

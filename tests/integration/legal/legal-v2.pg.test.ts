@@ -41,7 +41,7 @@ import { legalGenerationToken } from '@/modules/legal/core/generation-token.js';
 import { provenFold } from '@/modules/legal/core/tldf/fold.js';
 import { reassembleTldf } from '@/modules/legal/core/tldf/reassemble.js';
 import { computeDefaultForm } from '@/modules/legal/core/v2/forms.js';
-import { servedSubject } from '@/modules/legal/core/v2/seo.js';
+import { actIndexing, servedSubject } from '@/modules/legal/core/v2/seo.js';
 import { monitorulTypeDefs } from '@/modules/legal/mo/graphql.js';
 import { makeLegalResolvers } from '@/modules/legal/shell/graphql/resolvers.js';
 import { legalTypeDefs } from '@/modules/legal/shell/graphql/typedefs.js';
@@ -860,17 +860,19 @@ run('legal_v2 on real DDL', () => {
         ],
         marks: [],
       });
-    const ids = ['f101', 'f106', 'f103', 'f105', 'f999', 'd1'];
+    const read = async (trx: Kysely<ProdDatabase>, actIds: string[]) =>
+      (await makeLegalRenderRepoV2(trx).mastheadsForActs?.(actIds))?._unsafeUnwrap();
     const trx = await db.startTransaction().execute();
     try {
-      const before = (
-        await makeLegalRenderRepoV2(trx).subtitlesForDocuments?.(ids)
-      )?._unsafeUnwrap();
-      // served forms only; neither fixture body opens with a masthead
-      expect([...(before?.entries() ?? [])]).toEqual([
-        ['f101', null],
-        ['f106', null],
-      ]);
+      const before = await read(trx, ['7', '9', '999', 'x']);
+      // served forms of public acts only: act 9 is restricted; neither fixture body opens with a masthead
+      expect([...(before?.keys() ?? [])]).toEqual(['7']);
+      const forms7 = before?.get('7');
+      expect(forms7?.get('f101')).toBeNull();
+      expect(forms7?.get('f106')).toBeNull();
+      expect(forms7?.has('f103')).toBe(false);
+      expect(forms7?.has('f105')).toBe(false);
+      expect([...(forms7?.values() ?? [])].every((b) => b === null)).toBe(true);
       await sql`set local session_replication_role = replica`.execute(trx);
       await sql`update legal_v2.unit_render set body = ${masthead('privind registrul public')}
                  where unit_id = 2 and chunk_seq = 0`.execute(trx);
@@ -879,29 +881,29 @@ run('legal_v2 on real DDL', () => {
                  where unit_id = 6 and chunk_seq = 0`.execute(trx);
       await sql`update legal_v2.unit_render set body = ${masthead('(Legea nr. 1/2000)')}
                  where unit_id = 7 and chunk_seq = 0`.execute(trx);
-      const after = (
-        await makeLegalRenderRepoV2(trx).subtitlesForDocuments?.(ids)
-      )?._unsafeUnwrap();
+      const after = (await read(trx, ['7']))?.get('7');
       expect(servedSubject('OPEN', after?.get('f101') ?? null)).toBe('privind registrul public');
       expect(servedSubject('OPEN', after?.get('f106') ?? null)).toBe('privind Codul de test');
-      expect([...(after?.keys() ?? [])].sort()).toEqual(['f101', 'f106']);
-      // a structured body that is not JSON gives no subject, never a failed batch
+      expect([...(after?.keys() ?? [])].sort()).toEqual([...(forms7?.keys() ?? [])].sort());
+      // a person marker on ANY served form closes the act (owner, 2026-12-04)
+      const firm = { group: 'rule-making', kind: 'new_rules', weak: false };
+      expect(actIndexing(firm, [...(after?.values() ?? [])])).toBe('OPEN');
+      await sql`update legal_v2.unit_render set body = ${masthead('privind numirea unui membru')}
+                 where unit_id = 6 and chunk_seq = 0`.execute(trx);
+      const marked = (await read(trx, ['7']))?.get('7');
+      expect(actIndexing(firm, [...(marked?.values() ?? [])])).toBe('CLOSED');
+      // a structured body that is not JSON gives no subtitle, never a failed batch
       await sql`update legal_v2.unit_render set body = 'not json' where unit_id = 2 and chunk_seq = 0`.execute(
         trx
       );
-      const broken = (
-        await makeLegalRenderRepoV2(trx).subtitlesForDocuments?.(['f101', 'f106'])
-      )?._unsafeUnwrap();
-      expect(servedSubject('OPEN', broken?.get('f101') ?? null)).toBeNull();
-      expect(servedSubject('OPEN', broken?.get('f106') ?? null)).toBe('privind Codul de test');
-      // a text-only first component serves no subject
+      const broken = (await read(trx, ['7']))?.get('7');
+      expect(broken?.get('f101')).toBeNull();
+      expect(servedSubject('OPEN', broken?.get('f106') ?? null)).toBeNull();
+      // a text-only first component serves no subtitle
       await sql`update legal_v2.text_units set render_state = 'text_only' where unit_id = 2`.execute(
         trx
       );
-      const textOnly = (
-        await makeLegalRenderRepoV2(trx).subtitlesForDocuments?.(['f101'])
-      )?._unsafeUnwrap();
-      expect([...(textOnly?.entries() ?? [])]).toEqual([['f101', null]]);
+      expect((await read(trx, ['7']))?.get('7')?.get('f101')).toBeNull();
     } finally {
       await trx.rollback().execute();
     }

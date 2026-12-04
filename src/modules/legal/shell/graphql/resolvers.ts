@@ -49,8 +49,10 @@ import { bridgedOrNull } from '../../core/v2/bridge.js';
 import { noticesShown } from '../../core/v2/notices.js';
 import {
   actIndexing,
+  categoryOpen,
   servedSubject,
   type LegalActFelul,
+  type LegalActIndexing,
   type SubjectBlock,
 } from '../../core/v2/seo.js';
 import { legalActsSpec } from '../filters/legal-acts.spec.js';
@@ -324,13 +326,41 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
     return pending;
   };
 
-  // legal_v2: masthead subtitles of served forms, batched by document id.
-  const subtitleLoader = makeBatchLoader<SubjectBlock | null>(async (ids) => {
-    if (render.subtitlesForDocuments === undefined) return new Map();
-    const res = await render.subtitlesForDocuments(ids);
-    if (res.isErr()) throw toGraphqlError(res.error);
-    return res.value;
-  }, null);
+  // legal_v2: every served form's masthead subtitle, batched by act id (absent = no served form).
+  const mastheadLoader = makeBatchLoader<ReadonlyMap<string, SubjectBlock | null> | null>(
+    async (actIds) => {
+      if (render.mastheadsForActs === undefined) return new Map();
+      const res = await render.mastheadsForActs(actIds);
+      if (res.isErr()) throw toGraphqlError(res.error);
+      return res.value;
+    },
+    null
+  );
+  /**
+   * The act's indexing and its forms' mastheads, from one placement and one masthead read (decision
+   * 2026-12-04). The mastheads are read only when the category rule passes; a failed read throws
+   * (null with an errors entry, read as CLOSED).
+   */
+  const seoOf = async (
+    actId: string,
+    felul: LegalActFelul | null
+  ): Promise<{
+    indexing: LegalActIndexing;
+    mastheads: ReadonlyMap<string, SubjectBlock | null>;
+  }> => {
+    if (!categoryOpen(felul)) return { indexing: 'CLOSED', mastheads: new Map() };
+    const mastheads = (await mastheadLoader.load(actId)) ?? new Map<string, SubjectBlock | null>();
+    return { indexing: actIndexing(felul, [...mastheads.values()]), mastheads };
+  };
+  const indexingReads = new WeakMap<object, Promise<LegalActIndexing>>();
+  const indexingOf = (parent: LegalAct): Promise<LegalActIndexing> => {
+    let pending = indexingReads.get(parent);
+    if (pending === undefined) {
+      pending = felulOf(parent).then(async (felul) => (await seoOf(parent.actId, felul)).indexing);
+      indexingReads.set(parent, pending);
+    }
+    return pending;
+  };
 
   /** An act with no provenance row (dangling id) still answers honestly. */
   const provenanceOrUnknown = (prov: LegalVersionProvenance | null): LegalVersionProvenance =>
@@ -585,7 +615,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       },
       // Decision 2026-12-04: a read failure throws (null + an errors entry, read as CLOSED).
       felul: (parent: LegalAct) => felulOf(parent),
-      indexing: async (parent: LegalAct) => actIndexing(await felulOf(parent)),
+      indexing: (parent: LegalAct) => indexingOf(parent),
       versionCount: (parent: LegalAct) => resolveVersionCount(parent, acts),
       // The act-card path already carries the count; every other path reads it
       // off the batched provenance loader rather than one count per act.
@@ -757,12 +787,13 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       // personal-data's ruling (owner, 2026-12-04): servedSubject decides; nothing is read for a
       // CLOSED act. The legacy source has neither read, so it is always null.
       subject: async (parent: LegalDocument) => {
-        if (acts.felulForActs === undefined || render.subtitlesForDocuments === undefined) {
-          return null;
-        }
-        const indexing = actIndexing(await felulLoader.load(parent.actId));
+        if (acts.felulForActs === undefined || render.mastheadsForActs === undefined) return null;
+        const { indexing, mastheads } = await seoOf(
+          parent.actId,
+          await felulLoader.load(parent.actId)
+        );
         if (indexing !== 'OPEN') return null;
-        return servedSubject(indexing, await subtitleLoader.load(parent.documentId));
+        return servedSubject(indexing, mastheads.get(parent.documentId) ?? null);
       },
     },
 
