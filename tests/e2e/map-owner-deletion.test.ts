@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 
 import fastifyLib from 'fastify';
 import { Kysely, PostgresDialect, sql } from 'kysely';
-import { ok } from 'neverthrow';
+import { err, ok } from 'neverthrow';
 import pg from 'pg';
 import pinoLogger from 'pino';
 import { Webhook } from 'svix';
@@ -24,9 +24,15 @@ import {
   makeChronosDevTestSender,
   registerChronosDevNotificationDelivery,
 } from '@/app/chronos-dev-notification-delivery.js';
+import { makeChronosSignupWelcomeHandler } from '@/app/chronos-signup-welcome.js';
 import { registerUserStoreRoutes } from '@/app/user-store-routes.js';
 import { FUNKY_OUTBOX_WELCOME_TYPE } from '@/common/campaign-keys.js';
 import { sanitizeResendTagValue } from '@/common/resend-tag-encoding.js';
+import {
+  CHRONOS_SIGNUP_WELCOME_SOURCE,
+  TRANSACTIONAL_WELCOME_TYPE,
+  transactionalWelcomeKey,
+} from '@/common/transactional-welcome.js';
 import { acquireUserDataOwnerLock } from '@/infra/database/user/advisory-locks.js';
 import { assertUserDataOwnerCanWrite } from '@/infra/database/user/owner-write-guard.js';
 import { makeAdvancedMapAnalyticsRepo } from '@/modules/advanced-map-analytics/index.js';
@@ -37,7 +43,7 @@ import {
   buildAnonymizedUserId,
   makeUserDataAnonymizer,
 } from '@/modules/clerk-webhooks/shell/anonymization/user-data-anonymizer.js';
-import { makeDeliveryRepo } from '@/modules/notification-delivery/index.js';
+import { createQueueError, makeDeliveryRepo } from '@/modules/notification-delivery/index.js';
 import { makeNotificationsRepo } from '@/modules/notifications/index.js';
 import { makeUserDataMutationRepo } from '@/modules/user-data/index.js';
 
@@ -110,6 +116,189 @@ afterAll(async () => {
     () => admin?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`),
     () => admin?.end()
   );
+});
+
+it('queues one signed signup welcome and retries it after the outbox commit', async ({ skip }) => {
+  if (!ready) {
+    skip();
+    return;
+  }
+  const owner = `user_${randomUUID().replaceAll('-', '')}`;
+  const legacyOwner = `user_${randomUUID().replaceAll('-', '')}`;
+  const repo = makeDeliveryRepo({ db, logger });
+  const welcome = async () =>
+    (await repo.findByDeliveryKey(transactionalWelcomeKey(owner)))._unsafeUnwrap();
+  const signingSecret = `whsec_${Buffer.from('signup-fixture-signing-key').toString('base64')}`;
+  const signer = new Webhook(signingSecret);
+  const resendSecret = `whsec_${Buffer.from('signup-fixture-resend-key').toString('base64')}`;
+  const resendSigner = new Webhook(resendSecret);
+  const environment = 'api-transparenta-eu';
+  const composeIds: string[] = [];
+  const onUserCreated = makeChronosSignupWelcomeHandler({
+    db,
+    logger,
+    composeJobScheduler: {
+      async enqueue(job) {
+        expect(job.kind).toBe('outbox');
+        if (job.kind !== 'outbox') throw new Error('Expected an outbox compose job');
+        expect((await welcome())?.id).toBe(job.outboxId);
+        composeIds.push(job.outboxId);
+        return composeIds.length === 1
+          ? err(createQueueError('Temporary queue outage', true))
+          : ok(undefined);
+      },
+    },
+  });
+  const app = fastifyLib();
+  await app.register(makeClerkUserDeletionRoutes({ db, signingSecret, logger, onUserCreated }));
+  await registerChronosDevNotificationDelivery(app, db, {
+    signingSecret: resendSecret,
+    environment,
+  });
+  const now = new Date();
+  const eventId = randomUUID();
+  const signup = (userId = owner, valid = true, type = 'user.created') => {
+    const payload = JSON.stringify({
+      object: 'event',
+      type,
+      instance_id: 'clerk-fixture',
+      timestamp: now.getTime(),
+      data: { id: userId, email_addresses: [{ email_address: 'payload-address@example.test' }] },
+    });
+    return app.inject({
+      method: 'POST',
+      url: '/api/v1/webhooks/clerk',
+      payload,
+      headers: {
+        'content-type': 'application/json',
+        'svix-id': eventId,
+        'svix-timestamp': String(Math.floor(now.getTime() / 1000)),
+        'svix-signature': signer.sign(valid ? eventId : randomUUID(), now, payload),
+      },
+    });
+  };
+  try {
+    expect((await signup(owner, false)).statusCode).toBe(401);
+    expect((await signup(owner, true, 'user.updated')).statusCode).toBe(200);
+    expect(await welcome()).toBeNull();
+    expect((await signup()).statusCode).toBe(500);
+    const outbox = await welcome();
+    if (outbox === null) throw new Error('Missing signup welcome');
+    expect(outbox).toMatchObject({
+      status: 'pending',
+      toEmail: null,
+      notificationType: TRANSACTIONAL_WELCOME_TYPE,
+      metadata: {
+        source: CHRONOS_SIGNUP_WELCOME_SOURCE,
+        sourceEventId: eventId,
+        registeredAt: now.toISOString(),
+      },
+    });
+    expect((await signup()).statusCode).toBe(200);
+    expect(composeIds).toEqual([outbox.id, outbox.id]);
+
+    const legacy = (
+      await repo.create({
+        userId: legacyOwner,
+        notificationType: TRANSACTIONAL_WELCOME_TYPE,
+        referenceId: null,
+        scopeKey: 'welcome',
+        deliveryKey: transactionalWelcomeKey(legacyOwner),
+        metadata: { source: 'clerk_webhook.user_created', registeredAt: now.toISOString() },
+      })
+    )._unsafeUnwrap();
+    expect((await signup(legacyOwner)).statusCode).toBe(200);
+    expect(composeIds).toHaveLength(2);
+    const earlier = new Date(now.getTime() - 3_600_000).toISOString();
+    await sql`UPDATE notificationsoutbox SET created_at = ${earlier}::timestamptz
+      WHERE id IN (${outbox.id}::uuid, ${legacy.id}::uuid)`.execute(db);
+    const recovery = makeDeliveryRepo({ db, logger, recoverNativeWelcomesOnly: true });
+    const orphans = (await recovery.findPendingComposeOrphans(10))._unsafeUnwrap();
+    expect(
+      orphans.filter((row) => [outbox.id, legacy.id].includes(row.id)).map((row) => row.id)
+    ).toEqual([outbox.id]);
+
+    await db
+      .updateTable('notificationsoutbox')
+      .set({ status: 'sending', attempt_count: 1 })
+      .where('id', '=', outbox.id)
+      .execute();
+    const recipient = 'verified-signup@example.test';
+    const emailId = randomUUID();
+    let sends = 0;
+    const sender = makeChronosDevTestSender(
+      db,
+      undefined,
+      {
+        apiKey: 'fixture',
+        from: 'welcome@example.test',
+        logger,
+        verifiedEmail: { getEmail: async () => ok(recipient) },
+      },
+      async (_url, request) => {
+        expect(new Headers(request?.headers).get('idempotency-key')).toBe(outbox.id);
+        sends++;
+        return Response.json({ id: emailId });
+      }
+    );
+    const params = {
+      to: recipient,
+      userId: owner,
+      notificationType: TRANSACTIONAL_WELCOME_TYPE,
+      referenceId: null,
+      subject: 'Welcome',
+      html: '<p>Welcome</p>',
+      text: 'Welcome',
+      tags: [],
+      idempotencyKey: outbox.id,
+      unsubscribeUrl: 'https://example.test/',
+      templateName: null,
+      templateVersion: null,
+      metadata: {},
+    };
+    expect((await sender.send(params))._unsafeUnwrap()).toEqual({ emailId });
+    expect((await sender.send(params))._unsafeUnwrap()).toEqual({ emailId });
+    expect(sends).toBe(1);
+
+    const receiptId = randomUUID();
+    const receipt = JSON.stringify({
+      type: 'email.delivered',
+      created_at: now.toISOString(),
+      data: {
+        email_id: emailId,
+        from: 'welcome@example.test',
+        to: [recipient],
+        subject: 'Welcome',
+        created_at: now.toISOString(),
+        tags: {
+          delivery_id: outbox.id,
+          env: environment,
+          notification_type: TRANSACTIONAL_WELCOME_TYPE,
+        },
+      },
+    });
+    const acknowledged = await app.inject({
+      method: 'POST',
+      url: '/api/v1/webhooks/resend',
+      payload: receipt,
+      headers: {
+        'content-type': 'application/json',
+        'svix-id': receiptId,
+        'svix-timestamp': String(Math.floor(now.getTime() / 1000)),
+        'svix-signature': resendSigner.sign(receiptId, now, receipt),
+      },
+    });
+    expect(acknowledged.statusCode).toBe(200);
+    expect(acknowledged.json()).toMatchObject({ status: 'processed' });
+    expect(await welcome()).toMatchObject({ status: 'delivered', resendEmailId: emailId });
+    expect((await signup()).statusCode).toBe(200);
+    expect(composeIds).toHaveLength(2);
+    expect((await signup(owner, true, 'user.deleted')).statusCode).toBe(200);
+    expect((await signup()).statusCode).toBe(200);
+    expect(composeIds).toHaveLength(2);
+  } finally {
+    await app.close();
+  }
 });
 
 it('accepts only the signed Chronos test receipt, without recreating deleted data', async ({
@@ -492,7 +681,7 @@ it('commits and replays an audited Funky welcome once and reconciles the signed 
       .set({ status: 'sending' })
       .where('id', '=', unrelated.id)
       .execute();
-    const recovery = makeDeliveryRepo({ db, logger, recoverNativeCampaignWelcomesOnly: true });
+    const recovery = makeDeliveryRepo({ db, logger, recoverNativeWelcomesOnly: true });
     expect((await recovery.findStuckSending(10))._unsafeUnwrap().map((row) => row.id)).toEqual([
       outbox.id,
     ]);

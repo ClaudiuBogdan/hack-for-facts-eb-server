@@ -241,6 +241,7 @@ export {
 export { recoverStuckSending } from './core/usecases/recover-stuck-sending.js';
 export {
   enqueueTransactionalWelcomeNotification,
+  ensureTransactionalWelcomeOutbox,
   type EnqueueTransactionalWelcomeNotificationDeps,
   type EnqueueTransactionalWelcomeNotificationResult,
   type UserRegisteredEvent,

@@ -13,11 +13,17 @@ import {
   type ChronosDevCampaignConfig,
   type ChronosDevCampaignWelcome,
 } from './chronos-dev-campaign-welcome.js';
+import { makeChronosSignupWelcomeHandler } from './chronos-signup-welcome.js';
 import {
   FUNKY_OUTBOX_WELCOME_TYPE,
   NATIVE_CAMPAIGN_WELCOME_MARKER,
 } from '../common/campaign-keys.js';
 import { sanitizeResendTagValue } from '../common/resend-tag-encoding.js';
+import {
+  CHRONOS_SIGNUP_WELCOME_SOURCE,
+  TRANSACTIONAL_WELCOME_TYPE,
+  transactionalWelcomeKey,
+} from '../common/transactional-welcome.js';
 import {
   assertUserDataOwnerCanWrite,
   UserDataOwnerDeletedError,
@@ -52,6 +58,7 @@ import {
 import type { UserDbClient } from '../infra/database/client.js';
 import type { UserDatabase } from '../infra/database/user/types.js';
 import type { QueueRedisHealthConfig } from '../infra/queue/redis-health.js';
+import type { ClerkWebhookEventVerifiedHandler } from '../modules/clerk-webhooks/index.js';
 import type { FastifyInstance } from 'fastify';
 import type { Transaction } from 'kysely';
 import type { Logger } from 'pino';
@@ -59,28 +66,35 @@ import type { Logger } from 'pino';
 const devClientBaseUrl = 'https://dev-chronos.transparenta.eu';
 const devApiBaseUrl = 'https://dev-chronos-api.transparenta.eu';
 const testOwner = 'chronos-dev-notification-delivery-test';
-const notificationType = 'transactional_welcome';
-const deliveryKey = `${notificationType}:${testOwner}`;
 const devEnvironment = 'chronos_dev';
 const providerId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SendResponseSchema = Type.Object({ id: Type.String({ pattern: providerId.source }) });
 
 interface DeliveryTarget {
   readonly ownerId: string;
-  readonly type: typeof notificationType | typeof FUNKY_OUTBOX_WELCOME_TYPE;
+  readonly type: typeof TRANSACTIONAL_WELCOME_TYPE | typeof FUNKY_OUTBOX_WELCOME_TYPE;
   readonly key: string;
 }
 
-const transactionalTarget: DeliveryTarget = {
-  ownerId: testOwner,
-  type: notificationType,
-  key: deliveryKey,
-};
+const signupTarget = (ownerId: string): DeliveryTarget => ({
+  ownerId,
+  type: TRANSACTIONAL_WELCOME_TYPE,
+  key: transactionalWelcomeKey(ownerId),
+});
+const transactionalTarget = signupTarget(testOwner);
 const campaignTarget = (ownerId: string): DeliveryTarget => ({
   ownerId,
   type: FUNKY_OUTBOX_WELCOME_TYPE,
   key: campaignWelcomeKey(ownerId),
 });
+
+const hasNativeWelcomeMetadata = (
+  type: DeliveryTarget['type'],
+  metadata: Record<string, unknown>
+): boolean =>
+  type === FUNKY_OUTBOX_WELCOME_TYPE
+    ? metadata[NATIVE_CAMPAIGN_WELCOME_MARKER] === true
+    : metadata['source'] === CHRONOS_SIGNUP_WELCOME_SOURCE;
 
 interface SendConfig {
   readonly apiKey: string;
@@ -227,14 +241,12 @@ export function makeChronosDevDeliveryReceiptHandler(
     if (
       event.type !== 'email.delivered' ||
       getTag(event, 'env') !== environment ||
-      (!campaign && tag !== notificationType) ||
+      (!campaign && tag !== TRANSACTIONAL_WELCOME_TYPE) ||
       outboxId === undefined ||
       !providerId.test(outboxId) ||
       !providerId.test(event.data.email_id) ||
       event.data.to.length !== 1 ||
       eventRecipient === undefined ||
-      (!campaign &&
-        (environment !== devEnvironment || eventRecipient.toLowerCase() !== recipient)) ||
       (event.data.cc?.length ?? 0) !== 0 ||
       (event.data.bcc?.length ?? 0) !== 0
     )
@@ -244,27 +256,23 @@ export function makeChronosDevDeliveryReceiptHandler(
     if (!Number.isFinite(sentAt.getTime())) throw new Error('Invalid Resend message timestamp');
 
     try {
-      let target = transactionalTarget;
-      let marker: string | undefined;
-      if (campaign) {
-        const candidate = await db
-          .selectFrom('notificationsoutbox')
-          .select(['user_id', 'metadata'])
-          .where('id', '=', outboxId)
-          .where('notification_type', '=', FUNKY_OUTBOX_WELCOME_TYPE)
-          .executeTakeFirst();
-        if (candidate === undefined) return 'ignored' as const;
-        if (candidate.metadata[NATIVE_CAMPAIGN_WELCOME_MARKER] === true)
-          marker = NATIVE_CAMPAIGN_WELCOME_MARKER;
-        else if (
-          environment === devEnvironment &&
-          candidate.metadata[chronosDevCampaignMarker] === true &&
-          eventRecipient.toLowerCase() === recipient
-        )
-          marker = chronosDevCampaignMarker;
-        else return 'ignored' as const;
-        target = campaignTarget(candidate.user_id);
-      }
+      const type = campaign ? FUNKY_OUTBOX_WELCOME_TYPE : TRANSACTIONAL_WELCOME_TYPE;
+      const candidate = await db
+        .selectFrom('notificationsoutbox')
+        .select(['user_id', 'metadata'])
+        .where('id', '=', outboxId)
+        .where('notification_type', '=', type)
+        .executeTakeFirst();
+      if (candidate === undefined) return 'ignored' as const;
+      const native = hasNativeWelcomeMetadata(type, candidate.metadata);
+      const rehearsal =
+        environment === devEnvironment &&
+        eventRecipient.toLowerCase() === recipient &&
+        (campaign
+          ? candidate.metadata[chronosDevCampaignMarker] === true
+          : candidate.user_id === testOwner);
+      if (!native && !rehearsal) return 'ignored' as const;
+      const target = campaign ? campaignTarget(candidate.user_id) : signupTarget(candidate.user_id);
       return await db
         .transaction()
         .setIsolationLevel('read committed')
@@ -283,15 +291,15 @@ export function makeChronosDevDeliveryReceiptHandler(
           if (
             row === undefined ||
             row.to_email?.toLowerCase() !== eventRecipient.toLowerCase() ||
-            (marker !== undefined && row.metadata[marker] !== true) ||
+            (native && !hasNativeWelcomeMetadata(type, row.metadata)) ||
+            (!native && campaign && row.metadata[chronosDevCampaignMarker] !== true) ||
             (row.resend_email_id !== null && row.resend_email_id !== event.data.email_id)
           ) {
             return 'ignored' as const;
           }
           if (row.status === 'delivered') return 'processed' as const;
           // A native retry can exhaust its budget after Resend accepted an earlier attempt.
-          const failedNativeWelcome =
-            marker === NATIVE_CAMPAIGN_WELCOME_MARKER && row.status === 'failed_permanent';
+          const failedNativeWelcome = native && row.status === 'failed_permanent';
           if (
             !failedNativeWelcome &&
             !['sending', 'sent', 'failed_transient', 'webhook_timeout'].includes(row.status)
@@ -332,7 +340,7 @@ export function makeChronosDevTestSender(
 ): EmailSenderPort {
   const verifiedEmail = config.verifiedEmail;
   if (pinnedOutboxId === undefined && verifiedEmail === undefined) {
-    throw new Error('Native campaign sender requires a verified primary email lookup');
+    throw new Error('Native welcome sender requires a verified primary email lookup');
   }
   return {
     async send(params) {
@@ -340,7 +348,11 @@ export function makeChronosDevTestSender(
       if (params.userId === undefined || (native && !/^user_[A-Za-z0-9]+$/.test(params.userId))) {
         return err(createValidationError('Missing valid notification owner'));
       }
-      const target = native ? campaignTarget(params.userId) : pinnedTarget;
+      const target = native
+        ? params.notificationType === TRANSACTIONAL_WELCOME_TYPE
+          ? signupTarget(params.userId)
+          : campaignTarget(params.userId)
+        : pinnedTarget;
       const outboxId = pinnedOutboxId ?? params.idempotencyKey;
       const to = params.to;
       if (
@@ -372,7 +384,8 @@ export function makeChronosDevTestSender(
             .setIsolationLevel('read committed')
             .execute(async (transaction) => {
               const row = await lockDelivery(transaction);
-              if (row?.metadata[NATIVE_CAMPAIGN_WELCOME_MARKER] !== true) return 'rejected';
+              if (row === undefined || !hasNativeWelcomeMetadata(target.type, row.metadata))
+                return 'rejected';
               if (row.to_email !== null) {
                 if (row.to_email !== to) return 'rejected';
                 if (row.resend_email_id !== null) return 'accepted';
@@ -425,12 +438,14 @@ export function makeChronosDevTestSender(
           .execute(async (transaction) => {
             const row = await lockDelivery(transaction);
             if (
-              target.type === FUNKY_OUTBOX_WELCOME_TYPE &&
-              row?.metadata[native ? NATIVE_CAMPAIGN_WELCOME_MARKER : chronosDevCampaignMarker] !==
-                true
+              (native &&
+                (row === undefined || !hasNativeWelcomeMetadata(target.type, row.metadata))) ||
+              (!native &&
+                target.type === FUNKY_OUTBOX_WELCOME_TYPE &&
+                row?.metadata[chronosDevCampaignMarker] !== true)
             ) {
               return err(
-                createValidationError('Campaign delivery is outside the active notification scope')
+                createValidationError('Welcome delivery is outside the active notification scope')
               );
             }
             if (row?.to_email !== to) {
@@ -543,14 +558,19 @@ export function makeChronosDevTestSender(
   };
 }
 
+interface ChronosDevNotificationDelivery {
+  readonly campaignWelcome: ChronosDevCampaignWelcome;
+  readonly onUserCreated?: ClerkWebhookEventVerifiedHandler;
+}
+
 export async function registerChronosDevNotificationDelivery(
   app: FastifyInstance,
   db: UserDbClient,
   config: ChronosDevEmailConfig,
   entityRepo?: Parameters<typeof makeChronosDevCampaignWelcomeCapture>[0]['entityRepo']
-): Promise<ChronosDevCampaignWelcome | undefined> {
+): Promise<ChronosDevNotificationDelivery | undefined> {
   const logger = app.log as Logger;
-  let campaign: ChronosDevCampaignWelcome | undefined;
+  let delivery: ChronosDevNotificationDelivery | undefined;
   await app.register(async (scope) => {
     const onVerifiedEvent = makeChronosDevDeliveryReceiptHandler(db, logger, config.environment);
     const webhookVerifier = makeWebhookVerifier({ webhookSecret: config.signingSecret, logger });
@@ -598,18 +618,25 @@ export async function registerChronosDevNotificationDelivery(
     if (rehearsal === undefined) {
       const runtime = await startScopedDelivery(db, logger, send, environment);
       scope.addHook('onClose', () => runtime.stop());
-      campaign = {
-        capture: (transaction, userId, events) =>
-          makeChronosDevCampaignWelcomeCapture({
-            ownerId: userId,
-            entityRepo,
-            logger,
-            sendToVerifiedPrimary: true,
-          }).capture(transaction, userId, events),
-        async dispatch(job) {
-          const queued = await runtime.composeJobScheduler.enqueue(job);
-          if (queued.isErr()) throw new Error('Unable to enqueue campaign welcome');
+      delivery = {
+        campaignWelcome: {
+          capture: (transaction, userId, events) =>
+            makeChronosDevCampaignWelcomeCapture({
+              ownerId: userId,
+              entityRepo,
+              logger,
+              sendToVerifiedPrimary: true,
+            }).capture(transaction, userId, events),
+          async dispatch(job) {
+            const queued = await runtime.composeJobScheduler.enqueue(job);
+            if (queued.isErr()) throw new Error('Unable to enqueue campaign welcome');
+          },
         },
+        onUserCreated: makeChronosSignupWelcomeHandler({
+          db,
+          logger,
+          composeJobScheduler: runtime.composeJobScheduler,
+        }),
       };
       return;
     }
@@ -642,14 +669,14 @@ export async function registerChronosDevNotificationDelivery(
       entityRepo,
       logger,
     });
-    campaign = { capture: (...args) => capture.capture(...args), dispatch };
+    delivery = { campaignWelcome: { capture: (...args) => capture.capture(...args), dispatch } };
     if (rehearsal.replay !== undefined) {
       const job = await capture.replay(db, rehearsal.replay);
       if (job === undefined) logger.info('Saved campaign event has no eligible pending welcome');
       else await dispatch(job);
     }
   });
-  return campaign;
+  return delivery;
 }
 
 async function startScopedDelivery(
@@ -664,17 +691,21 @@ async function startScopedDelivery(
   const deliveryRepo = makeDeliveryRepo({
     db,
     logger,
-    ...(!rehearsal && { recoverNativeCampaignWelcomesOnly: true }),
+    ...(!rehearsal && { recoverNativeWelcomesOnly: true }),
   });
   const allowOutbox = async (id: string): Promise<boolean> => {
     const result = await deliveryRepo.findById(id);
-    if (result.isErr()) throw new Error('Unable to check campaign delivery scope');
+    if (result.isErr()) throw new Error('Unable to check welcome delivery scope');
     const delivery = result.value;
+    if (delivery === null) return false;
+    const target =
+      delivery.notificationType === TRANSACTIONAL_WELCOME_TYPE
+        ? signupTarget(delivery.userId)
+        : campaignTarget(delivery.userId);
     return (
-      delivery !== null &&
-      delivery.notificationType === FUNKY_OUTBOX_WELCOME_TYPE &&
-      delivery.metadata[NATIVE_CAMPAIGN_WELCOME_MARKER] === true &&
-      delivery.deliveryKey === campaignWelcomeKey(delivery.userId)
+      delivery.notificationType === target.type &&
+      delivery.deliveryKey === target.key &&
+      hasNativeWelcomeMetadata(target.type, delivery.metadata)
     );
   };
   const userEmailFetcher = rehearsal

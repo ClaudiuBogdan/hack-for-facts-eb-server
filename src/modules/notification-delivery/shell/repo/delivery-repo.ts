@@ -13,6 +13,10 @@ import {
   FUNKY_OUTBOX_WELCOME_TYPE,
   NATIVE_CAMPAIGN_WELCOME_MARKER,
 } from '@/common/campaign-keys.js';
+import {
+  CHRONOS_SIGNUP_WELCOME_SOURCE,
+  TRANSACTIONAL_WELCOME_TYPE,
+} from '@/common/transactional-welcome.js';
 import { parseDbTimestamp } from '@/common/utils/parse-db-timestamp.js';
 
 import {
@@ -46,7 +50,7 @@ import type { Logger } from 'pino';
 export interface DeliveryRepoConfig {
   db: UserDbClient;
   logger: Logger;
-  recoverNativeCampaignWelcomesOnly?: true;
+  recoverNativeWelcomesOnly?: true;
 }
 
 const COMPOSE_CLAIM_METADATA_KEY = '__composeClaimId';
@@ -102,10 +106,20 @@ export const makeDeliveryRepo = (config: DeliveryRepoConfig): DeliveryRepository
     db
       .selectFrom('notificationsoutbox')
       .selectAll()
-      .$if(config.recoverNativeCampaignWelcomesOnly === true, (query) =>
+      .$if(config.recoverNativeWelcomesOnly === true, (query) =>
         query
-          .where('notification_type', '=', FUNKY_OUTBOX_WELCOME_TYPE)
-          .where(sql<boolean>`metadata ->> ${NATIVE_CAMPAIGN_WELCOME_MARKER} = 'true'`)
+          .where((expression) =>
+            expression.or([
+              expression.and([
+                expression('notification_type', '=', FUNKY_OUTBOX_WELCOME_TYPE),
+                sql<boolean>`metadata ->> ${NATIVE_CAMPAIGN_WELCOME_MARKER} = 'true'`,
+              ]),
+              expression.and([
+                expression('notification_type', '=', TRANSACTIONAL_WELCOME_TYPE),
+                sql<boolean>`metadata ->> 'source' = ${CHRONOS_SIGNUP_WELCOME_SOURCE}`,
+              ]),
+            ])
+          )
           // Accepted native messages await their signed receipt without another send attempt.
           .where('resend_email_id', 'is', null)
       );

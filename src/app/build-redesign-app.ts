@@ -402,7 +402,7 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
     if (deps.userData !== undefined) {
       const campaignEntityRepo =
         deps.userData.email?.send === undefined ? undefined : makePublicEntityRepo(kernel.db);
-      const campaignWelcome =
+      const delivery =
         deps.userData.email === undefined
           ? undefined
           : await registerChronosDevNotificationDelivery(
@@ -413,6 +413,15 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
                 ? undefined
                 : { getById: (cui) => campaignEntityRepo.findByCui(cui, false) }
             );
+      await app.register(
+        makeClerkUserDeletionRoutes({
+          db: deps.userData.db,
+          signingSecret: deps.userData.signingSecret,
+          logger: app.log as Logger,
+          ...(delivery?.onUserCreated !== undefined && { onUserCreated: delivery.onUserCreated }),
+        })
+      );
+      const campaignWelcome = delivery?.campaignWelcome;
       await registerFunkyReadRoutes(app, deps.userData.db, kernel.db, deps.authProvider);
       await registerUserStoreRoutes(app, {
         db: deps.userData.db,
@@ -551,13 +560,6 @@ export const registerRedesignSurface = async (
       throw new Error('User data requires configured authentication');
     // Verify required tombstone storage before registering the deletion receiver.
     await userDb.selectFrom('userdataanonymizationaudit').select('user_id_hash').limit(0).execute();
-    await app.register(
-      makeClerkUserDeletionRoutes({
-        db: userDb,
-        signingSecret: deps.userData.signingSecret,
-        logger: app.log as Logger,
-      })
-    );
   }
   const procurementDbHealth =
     deps.kernelConfig.procurementDatabaseUrl === undefined

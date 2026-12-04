@@ -76,25 +76,30 @@ export const makeClerkUserDeletionRoutes = (deps: {
   readonly db: UserDbClient;
   readonly signingSecret: string;
   readonly logger: Logger;
+  readonly onUserCreated?: ClerkWebhookEventVerifiedHandler;
 }): FastifyPluginAsync => {
   const registry = makeCategoryRegistry(ALL_USER_DATA_CATEGORIES);
   if (registry.isErr()) throw new Error('Invalid user-data category registry');
+  const onUserDeleted = makeClerkUserDeletedAnonymizationHandler({
+    userDataAnonymizer: makeUserDataAnonymizer({
+      db: deps.db,
+      logger: deps.logger,
+      userDataStoreEraser: makeUserDataStoreEraser({
+        registry: registry.value,
+        erasurePort: makeUserDataErasureRepo({ db: deps.db }),
+      }),
+    }),
+    logger: deps.logger,
+  });
   return makeClerkWebhookRoutes({
     webhookVerifier: makeClerkWebhookVerifier({
       signingSecret: deps.signingSecret,
       logger: deps.logger,
     }),
     logger: deps.logger,
-    onEventVerified: makeClerkUserDeletedAnonymizationHandler({
-      userDataAnonymizer: makeUserDataAnonymizer({
-        db: deps.db,
-        logger: deps.logger,
-        userDataStoreEraser: makeUserDataStoreEraser({
-          registry: registry.value,
-          erasurePort: makeUserDataErasureRepo({ db: deps.db }),
-        }),
-      }),
-      logger: deps.logger,
-    }),
+    onEventVerified: async (input) => {
+      if (input.event.type === 'user.created') await deps.onUserCreated?.(input);
+      else await onUserDeleted(input);
+    },
   });
 };

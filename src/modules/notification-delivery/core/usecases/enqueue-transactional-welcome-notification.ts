@@ -1,5 +1,9 @@
 import { err, ok, type Result } from 'neverthrow';
 
+import {
+  TRANSACTIONAL_WELCOME_TYPE,
+  transactionalWelcomeKey,
+} from '@/common/transactional-welcome.js';
 import { isNonEmptyString } from '@/common/utils/is-non-empty-string.js';
 
 import { createValidationError, type DeliveryError } from '../errors.js';
@@ -27,18 +31,13 @@ export interface EnqueueTransactionalWelcomeNotificationResult {
 }
 
 const TRANSACTIONAL_WELCOME_SCOPE_KEY = 'welcome';
-const TRANSACTIONAL_WELCOME_SOURCE = 'transactional_welcome';
 
 const isValidEmailAddress = (email: string): boolean => {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email);
 };
 
-const buildTransactionalWelcomeDeliveryKey = (userId: string): string => {
-  return `${TRANSACTIONAL_WELCOME_SOURCE}:${userId}`;
-};
-
 const shouldRequeuePendingWelcomeOutbox = (outbox: DeliveryRecord): boolean => {
-  return outbox.notificationType === 'transactional_welcome' && outbox.status === 'pending';
+  return outbox.notificationType === TRANSACTIONAL_WELCOME_TYPE && outbox.status === 'pending';
 };
 
 const enqueueOutboxComposeJob = async (
@@ -68,31 +67,10 @@ const normalizeOptionalEmail = (
   return ok(normalizedEmail);
 };
 
-const returnExistingOutbox = async (
-  deps: EnqueueTransactionalWelcomeNotificationDeps,
-  input: UserRegisteredEvent,
-  outbox: DeliveryRecord
-): Promise<Result<EnqueueTransactionalWelcomeNotificationResult, DeliveryError>> => {
-  if (shouldRequeuePendingWelcomeOutbox(outbox)) {
-    const enqueueResult = await enqueueOutboxComposeJob(
-      deps.composeJobScheduler,
-      input.runId,
-      outbox.id
-    );
-
-    if (enqueueResult.isErr()) {
-      return err(enqueueResult.error);
-    }
-  }
-
-  return ok({
-    outbox,
-    created: false,
-  });
-};
-
-export const enqueueTransactionalWelcomeNotification = async (
-  deps: EnqueueTransactionalWelcomeNotificationDeps,
+// Keep persistence separate so callers can commit their owner-guarded transaction
+// before a worker can observe the compose job.
+export const ensureTransactionalWelcomeOutbox = async (
+  deliveryRepo: Pick<DeliveryRepository, 'findByDeliveryKey' | 'create'>,
   input: UserRegisteredEvent
 ): Promise<Result<EnqueueTransactionalWelcomeNotificationResult, DeliveryError>> => {
   const userId = input.userId.trim();
@@ -125,19 +103,19 @@ export const enqueueTransactionalWelcomeNotification = async (
     return err(normalizedEmailResult.error);
   }
 
-  const deliveryKey = buildTransactionalWelcomeDeliveryKey(userId);
-  const existingResult = await deps.deliveryRepo.findByDeliveryKey(deliveryKey);
+  const deliveryKey = transactionalWelcomeKey(userId);
+  const existingResult = await deliveryRepo.findByDeliveryKey(deliveryKey);
   if (existingResult.isErr()) {
     return err(existingResult.error);
   }
 
   if (existingResult.value !== null) {
-    return returnExistingOutbox(deps, input, existingResult.value);
+    return ok({ outbox: existingResult.value, created: false });
   }
 
-  const createResult = await deps.deliveryRepo.create({
+  const createResult = await deliveryRepo.create({
     userId,
-    notificationType: 'transactional_welcome',
+    notificationType: TRANSACTIONAL_WELCOME_TYPE,
     referenceId: null,
     scopeKey: TRANSACTIONAL_WELCOME_SCOPE_KEY,
     deliveryKey,
@@ -151,32 +129,34 @@ export const enqueueTransactionalWelcomeNotification = async (
 
   if (createResult.isErr()) {
     if (createResult.error.type === 'DuplicateDelivery') {
-      const duplicateResult = await deps.deliveryRepo.findByDeliveryKey(deliveryKey);
+      const duplicateResult = await deliveryRepo.findByDeliveryKey(deliveryKey);
       if (duplicateResult.isErr()) {
         return err(duplicateResult.error);
       }
 
       if (duplicateResult.value !== null) {
-        return returnExistingOutbox(deps, input, duplicateResult.value);
+        return ok({ outbox: duplicateResult.value, created: false });
       }
     }
 
     return err(createResult.error);
   }
 
-  const outbox = createResult.value;
-  const enqueueResult = await enqueueOutboxComposeJob(
-    deps.composeJobScheduler,
-    input.runId,
-    outbox.id
-  );
+  return ok({ outbox: createResult.value, created: true });
+};
 
-  if (enqueueResult.isErr()) {
-    return err(enqueueResult.error);
+export const enqueueTransactionalWelcomeNotification = async (
+  deps: EnqueueTransactionalWelcomeNotificationDeps,
+  input: UserRegisteredEvent
+): Promise<Result<EnqueueTransactionalWelcomeNotificationResult, DeliveryError>> => {
+  const result = await ensureTransactionalWelcomeOutbox(deps.deliveryRepo, input);
+  if (result.isErr()) return result;
+
+  const { outbox, created } = result.value;
+  if (created || shouldRequeuePendingWelcomeOutbox(outbox)) {
+    const queued = await enqueueOutboxComposeJob(deps.composeJobScheduler, input.runId, outbox.id);
+    if (queued.isErr()) return err(queued.error);
   }
 
-  return ok({
-    outbox,
-    created: true,
-  });
+  return result;
 };
