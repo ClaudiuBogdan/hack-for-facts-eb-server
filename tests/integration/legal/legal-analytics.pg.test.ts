@@ -35,8 +35,10 @@ import {
   getLegalAnalytics,
   type LegalAnalyticsDeps,
 } from '@/modules/legal/core/analytics/usecases.js';
+import { actIndexing } from '@/modules/legal/core/v2/seo.js';
 import { makeLegalAnalyticsDeps } from '@/modules/legal/index.js';
 import { analyticsSnapshot } from '@/modules/legal/shell/repo/analytics-repo.js';
+import { makeLegalActsRepoV2 } from '@/modules/legal/shell/repo/v2/acts-repo-v2.js';
 
 import type {
   LegalAnalyticsActs,
@@ -461,6 +463,23 @@ run('legal analytics on the real DDL', () => {
     } finally {
       await loose.destroy();
     }
+  });
+
+  it("reads each act's placement from the published layer with its own weak bases (decision 2026-12-04)", async () => {
+    const acts = makeLegalActsRepoV2({ db, legacy: {} as never });
+    const read = await acts.felulForActs?.(['1', '2', '3', '4', '6', '7', 'x']);
+    if (read === undefined || read.isErr()) throw new Error('felulForActs failed');
+    const placed = Object.fromEntries(read.value);
+    expect(placed).toEqual({
+      '1': { group: 'rule-making', kind: 'new_rules', weak: false },
+      '2': { group: 'rule-making', kind: 'amendment', weak: false },
+      '3': { group: 'rule-making', kind: 'new_rules', weak: true },
+      '4': { group: 'court', kind: 'court', weak: false },
+      '6': { group: 'unplaced', kind: 'unplaced', weak: false },
+    });
+    // OPEN only for the firm rule-making acts; the weak, court, unplaced and unknown ones are CLOSED.
+    const indexing = ['1', '2', '3', '4', '6', '7'].map((id) => actIndexing(read.value.get(id)));
+    expect(indexing).toEqual(['OPEN', 'OPEN', 'CLOSED', 'CLOSED', 'CLOSED', 'CLOSED']);
   });
 
   it('stops naming an act restricted after a warm read, without a new layer', async () => {

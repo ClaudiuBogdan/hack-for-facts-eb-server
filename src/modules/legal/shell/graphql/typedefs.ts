@@ -120,6 +120,10 @@ const objectsAndQuery = /* GraphQL */ `
     citationKeys: [LegalCitationKey!]!
     "legal_v2 only: the warnings the act page shows, each with its official Portal link (owner, 2026-11-29: public with warnings). Only what the other fields cannot express: newer_version_not_served (only when newerNotAvailable is 0), text_may_differ, annex_not_served. Empty when none, and on the legacy source."
     notices: [LegalActNotice!]!
+    "legal_v2 only: the act's Felul placement in the current published insights layer. Null on the legacy source and for an act that layer does not place."
+    felul: LegalActFelul
+    "Whether the act page may be indexed (owner, 2026-12-04). Fails closed: OPEN only for a firm (not weak) placement in rule-making, budget-property-organisation, procedure or reports-notices in the current insights layer; CLOSED for every other group (individual and court included), a weak or missing placement, and the legacy source. OPEN means only that this category rule passed: it does not check the act's text for masked CNPs. Null only when the placement could not be read (an errors entry says why): read null as CLOSED."
+    indexing: LegalActIndexing
     "Exact number of the act's document expressions (act_documents rows)."
     versionCount: Int!
     "Incoming modifica/completeaza references on the act, of any date — the §5.2-C honesty badge. References, not distinct amending acts or legal changes, and not dated against any one expression. It also counts the judicial court references the timeline omits (I-28)."
@@ -210,6 +214,8 @@ const objectsAndQuery = /* GraphQL */ `
     sourceUrl: String
     "Render availability (null = never compiled). The artifact BODY travels only over the cacheable REST route GET /api/v1/legal/documents/{documentId}/render."
     render: LegalRenderInfo
+    "legal_v2 only: the masthead subtitle of this form's served text as written (often the 'privind ...' line; for some acts a bracketed reference), CNPs masked, whitespace collapsed. Null unless the act's indexing is OPEN (decision 2026-12-04, personal-data's ruling), and on an OPEN act null when 11 or more digits in a row remain or the line holds a person marker. Also null when the form serves no text, its first component is text-only, or its masthead has no subtitle."
+    subject: String
   }
 
   "TLDF render availability. On legal_v2, only a public whole unit or a dated consolidation with a public, slot-bound header and body can be served. Availability includes not_loaded, composition_not_served, label_missing, and source_not_bound."
@@ -227,6 +233,20 @@ const objectsAndQuery = /* GraphQL */ `
     compiledAt: String!
     "Physical chunk count; null when a generation exists but render rows are missing (inconsistent — the REST route answers 409)."
     chunkCount: Int
+  }
+
+  "legal_v2: an act's Felul placement (legal_v2_analytics.insight_act, current published layer)."
+  type LegalActFelul {
+    group: String!
+    kind: String!
+    "The placement rests on one of the layer's own weak bases: read it as uncertain (never OPEN)."
+    weak: Boolean!
+  }
+
+  "Whether an act page may be indexed (decision 2026-12-04). See LegalAct.indexing."
+  enum LegalActIndexing {
+    OPEN
+    CLOSED
   }
 
   "Version provenance for a served text (§5.2-C). The corpus is published-form text only: version_kind is original|corp|stub-header|republicare and consolidare rows do not exist yet, so latestConsolidation* reads null/false until the consolidation-timeline lane loads them."

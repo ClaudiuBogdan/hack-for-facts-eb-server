@@ -57,6 +57,7 @@ import {
   type V2DefaultForm,
 } from '../../../core/v2/forms.js';
 import { noticesStillNewer } from '../../../core/v2/notices.js';
+import { type LegalActFelul } from '../../../core/v2/seo.js';
 import { legalActsSpec } from '../../filters/legal-acts.spec.js';
 import { validateActsCursorKeys } from '../acts-repo.js';
 import { clampLimit, kernelConditions, keysetCursor, type SortCast } from '../filter-helpers.js';
@@ -679,6 +680,48 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     return ok(map);
   };
 
+  /**
+   * Felul placements from the current PUBLISHED insights layer, pointer, layer and rows in one
+   * statement, so the weak bases and the rows always come from the same layer. A layer whose
+   * weak-basis list is not an array marks every placement weak (CLOSED): never OPEN on a
+   * malformed layer. No published layer, or an act it does not place, leaves the act absent.
+   */
+  const felulForActs = async (
+    actIds: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, LegalActFelul>, ApiError>> => {
+    const ids = [...new Set(actIds.filter((id) => ID_RE.test(id)))];
+    if (ids.length === 0) return ok(new Map());
+    try {
+      const result = await sql<{
+        act_id: string;
+        felul_group: string;
+        felul_kind: string;
+        weak: boolean;
+      }>`
+        select a.act_id::text as act_id, a.felul_group, a.felul_kind,
+               case when jsonb_typeof(l.method -> 'values' -> 'weak_bases') = 'array'
+                    then a.felul_basis = any(array(
+                           select jsonb_array_elements_text(l.method -> 'values' -> 'weak_bases')))
+                    else true end as weak
+          from legal_v2_analytics.current_insights_layer p
+          join legal_v2_analytics.insights_layer l
+            on l.layer_id = p.layer_id and l.published_at is not null
+          join legal_v2_analytics.insight_act a on a.layer_id = l.layer_id
+         where p.singleton and a.act_id = any(${ids}::bigint[])
+      `.execute(db);
+      return ok(
+        new Map(
+          result.rows.map((r) => [
+            r.act_id,
+            { group: r.felul_group, kind: r.felul_kind, weak: r.weak },
+          ])
+        )
+      );
+    } catch (error) {
+      return err(databaseError('legal_v2 felul read failed', error));
+    }
+  };
+
   const getSummary = async (
     documentId: string
   ): Promise<Result<LegalActSummary | null, ApiError>> => {
@@ -959,5 +1002,6 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     defaultSelectionsForActs,
     defaultFormsForActs,
     resolveDocumentForAct,
+    felulForActs,
   };
 };

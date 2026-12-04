@@ -11,10 +11,12 @@ import { databaseError, type ApiError, type ProdDatabase } from '@/modules/share
 import { documentFormPickSql, formReadableSql } from './v2-reads.js';
 import { COMPONENT_BOUNDARY } from '../../../core/v2/composition.js';
 import { formDocumentId, parseDocumentRef, versionKindOf } from '../../../core/v2/forms.js';
+import { mastheadSubtitle, type SubjectBlock } from '../../../core/v2/seo.js';
 import {
   V2_HEAD_SUBSTITUTIONS,
   V2_RENDER_SOURCE,
   convertFormChunk,
+  storedOutlineBlocks,
   v2PhysicalChunkCount,
   type V2RenderComponent,
 } from '../../../core/v2/tldf-unit.js';
@@ -158,8 +160,55 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
     }
   };
 
+  /**
+   * The masthead subtitle of each served form: the first stored chunk of its first public
+   * component (the header of a pair), behind the same head gate as the render routes. One
+   * statement per batch; the chunk body is read only for a structured unit.
+   */
+  const subtitlesForDocuments = async (
+    documentIds: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, SubjectBlock | null>, ApiError>> => {
+    const formIds = new Map<string, string>();
+    for (const id of documentIds) {
+      const ref = parseDocumentRef(id);
+      if (ref.kind === 'form') formIds.set(ref.formId, id);
+    }
+    if (formIds.size === 0) return ok(new Map());
+    try {
+      const scope = sql`f.form_id = any(${[...formIds.keys()]}::bigint[])`;
+      const result = await sql<{ form_id: string; body: string | null }>`
+        with head as (${renderHeadSql(db, scope, false)}),
+        first_unit as (
+          select distinct on (head.form_id) head.form_id, u.unit_id, u.render_state
+            from head
+            join legal_v2.form_components c
+              on c.form_id = head.form_id::bigint and c.privacy_class = 'public'
+            join legal_v2.text_units u on u.unit_id = c.unit_id and u.privacy_class = 'public'
+           where head.status = 'served'
+           order by head.form_id, c.ordinal
+        )
+        select fu.form_id,
+               case when fu.render_state = 'structured' then (
+                 select ur.body from legal_v2.unit_render ur
+                  where ur.unit_id = fu.unit_id and ur.privacy_class = 'public'
+                  order by ur.chunk_seq limit 1) end as body
+          from first_unit fu
+      `.execute(db);
+      const map = new Map<string, SubjectBlock | null>();
+      for (const row of result.rows) {
+        const key = formIds.get(row.form_id);
+        if (key === undefined) continue;
+        map.set(key, row.body === null ? null : mastheadSubtitle(storedOutlineBlocks(row.body)));
+      }
+      return ok(map);
+    } catch (error) {
+      return err(databaseError('legal_v2 subtitle read failed', error));
+    }
+  };
+
   return {
     renderInfoForDocuments,
+    subtitlesForDocuments,
     renderInfo: async (id) => (await renderInfoForDocuments([id])).map((m) => m.get(id) ?? null),
     renderRow: () =>
       Promise.resolve(

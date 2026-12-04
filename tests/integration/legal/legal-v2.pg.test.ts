@@ -41,6 +41,7 @@ import { legalGenerationToken } from '@/modules/legal/core/generation-token.js';
 import { provenFold } from '@/modules/legal/core/tldf/fold.js';
 import { reassembleTldf } from '@/modules/legal/core/tldf/reassemble.js';
 import { computeDefaultForm } from '@/modules/legal/core/v2/forms.js';
+import { servedSubject } from '@/modules/legal/core/v2/seo.js';
 import { monitorulTypeDefs } from '@/modules/legal/mo/graphql.js';
 import { makeLegalResolvers } from '@/modules/legal/shell/graphql/resolvers.js';
 import { legalTypeDefs } from '@/modules/legal/shell/graphql/typedefs.js';
@@ -824,6 +825,77 @@ run('legal_v2 on real DDL', () => {
     expect(first?.servedForm.documentId).toBe('f101');
     expect((await verifier.confirmPath!('7', first!))._unsafeUnwrap()).not.toBeNull();
     expect(asked).toEqual(['f101']);
+  });
+
+  it("reads the first component's masthead subtitle behind the render gate (decision 2026-12-04)", async () => {
+    const masthead = (subtitle: string): string =>
+      JSON.stringify({
+        format: 'tldf-unit',
+        format_version: '1',
+        offset_unit: 'utf16_code_unit',
+        contains_non_bmp: false,
+        shape: 'paragraph_stream',
+        blocks: [
+          {
+            id: 'r0',
+            kind: 'titlu_act',
+            type: 'DEN',
+            span: [0, 4],
+            content: [{ text: 'LEGE', span: [0, 4] }],
+          },
+          {
+            id: 'r1',
+            kind: 'subtitlu_act',
+            type: 'HDR',
+            span: [4, 5 + subtitle.length],
+            content: [{ text: subtitle, span: [5, 5 + subtitle.length], sep: '\n' }],
+          },
+          {
+            id: 'r2',
+            kind: 'paragraf',
+            type: 'PAR',
+            span: [5 + subtitle.length, 9 + subtitle.length],
+            content: [{ text: 'Text', span: [5 + subtitle.length, 9 + subtitle.length] }],
+          },
+        ],
+        marks: [],
+      });
+    const ids = ['f101', 'f106', 'f103', 'f105', 'f999', 'd1'];
+    const trx = await db.startTransaction().execute();
+    try {
+      const before = (
+        await makeLegalRenderRepoV2(trx).subtitlesForDocuments?.(ids)
+      )?._unsafeUnwrap();
+      // served forms only; neither fixture body opens with a masthead
+      expect([...(before?.entries() ?? [])]).toEqual([
+        ['f101', null],
+        ['f106', null],
+      ]);
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`update legal_v2.unit_render set body = ${masthead('privind registrul public')}
+                 where unit_id = 2 and chunk_seq = 0`.execute(trx);
+      // the pair: the header (ordinal 0) gives the subject, never the body's own masthead
+      await sql`update legal_v2.unit_render set body = ${masthead('privind Codul de test')}
+                 where unit_id = 6 and chunk_seq = 0`.execute(trx);
+      await sql`update legal_v2.unit_render set body = ${masthead('(Legea nr. 1/2000)')}
+                 where unit_id = 7 and chunk_seq = 0`.execute(trx);
+      const after = (
+        await makeLegalRenderRepoV2(trx).subtitlesForDocuments?.(ids)
+      )?._unsafeUnwrap();
+      expect(servedSubject('OPEN', after?.get('f101') ?? null)).toBe('privind registrul public');
+      expect(servedSubject('OPEN', after?.get('f106') ?? null)).toBe('privind Codul de test');
+      expect([...(after?.keys() ?? [])].sort()).toEqual(['f101', 'f106']);
+      // a text-only first component serves no subject
+      await sql`update legal_v2.text_units set render_state = 'text_only' where unit_id = 2`.execute(
+        trx
+      );
+      const textOnly = (
+        await makeLegalRenderRepoV2(trx).subtitlesForDocuments?.(['f101'])
+      )?._unsafeUnwrap();
+      expect([...(textOnly?.entries() ?? [])]).toEqual([['f101', null]]);
+    } finally {
+      await trx.rollback().execute();
+    }
   });
 
   it('keeps a whole consolidation with the literal label and no date readable', async () => {

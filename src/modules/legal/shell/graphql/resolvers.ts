@@ -47,6 +47,12 @@ import {
 } from '../../core/usecases.js';
 import { bridgedOrNull } from '../../core/v2/bridge.js';
 import { noticesShown } from '../../core/v2/notices.js';
+import {
+  actIndexing,
+  servedSubject,
+  type LegalActFelul,
+  type SubjectBlock,
+} from '../../core/v2/seo.js';
 import { legalActsSpec } from '../filters/legal-acts.spec.js';
 import {
   LINKS_SORT,
@@ -296,6 +302,32 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
   // includeTextHash=false: the text hash is internal (see core/generation-token.ts).
   const renderStatusLoader = makeBatchLoader<LegalRenderInfo | null>(async (ids) => {
     const res = await render.renderInfoForDocuments(ids, false);
+    if (res.isErr()) throw toGraphqlError(res.error);
+    return res.value;
+  }, null);
+
+  // legal_v2: Felul placements, batched by act id (one statement per tick; absent = not placed).
+  const felulLoader = makeBatchLoader<LegalActFelul | null>(async (actIds) => {
+    if (acts.felulForActs === undefined) return new Map();
+    const res = await acts.felulForActs(actIds);
+    if (res.isErr()) throw toGraphqlError(res.error);
+    return res.value;
+  }, null);
+  // One placement read per LegalAct object: felul and indexing of a node never disagree.
+  const felulReads = new WeakMap<object, Promise<LegalActFelul | null>>();
+  const felulOf = (parent: LegalAct): Promise<LegalActFelul | null> => {
+    let pending = felulReads.get(parent);
+    if (pending === undefined) {
+      pending = isV2(parent) ? felulLoader.load(parent.actId) : Promise.resolve(null);
+      felulReads.set(parent, pending);
+    }
+    return pending;
+  };
+
+  // legal_v2: masthead subtitles of served forms, batched by document id.
+  const subtitleLoader = makeBatchLoader<SubjectBlock | null>(async (ids) => {
+    if (render.subtitlesForDocuments === undefined) return new Map();
+    const res = await render.subtitlesForDocuments(ids);
     if (res.isErr()) throw toGraphqlError(res.error);
     return res.value;
   }, null);
@@ -551,6 +583,9 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
           'canonical' in parent ? (parent as LegalActCard) : unwrap(await cardOf(parent));
         return noticesShown(card?.notices, (await v2DefaultOf(parent)).newerNotAvailable);
       },
+      // Decision 2026-12-04: a read failure throws (null + an errors entry, read as CLOSED).
+      felul: (parent: LegalAct) => felulOf(parent),
+      indexing: async (parent: LegalAct) => actIndexing(await felulOf(parent)),
       versionCount: (parent: LegalAct) => resolveVersionCount(parent, acts),
       // The act-card path already carries the count; every other path reads it
       // off the batched provenance loader rather than one count per act.
@@ -719,6 +754,16 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       // No public field needs the text hash (generationToken is derived from no text), so a
       // pair's whole text is never folded for this card.
       render: async (parent: LegalDocument) => renderStatusLoader.load(parent.documentId),
+      // personal-data's ruling (owner, 2026-12-04): servedSubject decides; nothing is read for a
+      // CLOSED act. The legacy source has neither read, so it is always null.
+      subject: async (parent: LegalDocument) => {
+        if (acts.felulForActs === undefined || render.subtitlesForDocuments === undefined) {
+          return null;
+        }
+        const indexing = actIndexing(await felulLoader.load(parent.actId));
+        if (indexing !== 'OPEN') return null;
+        return servedSubject(indexing, await subtitleLoader.load(parent.documentId));
+      },
     },
 
     LegalRenderInfo: {

@@ -39,6 +39,7 @@ import type {
   LegalVersionProvenance,
 } from './types.js';
 import type { V2DefaultForm } from './v2/forms.js';
+import type { LegalActFelul, SubjectBlock } from './v2/seo.js';
 import type { ApiError, CursorPage, FilterInput, IsoDate } from '@/modules/shared/index.js';
 import type { Result } from 'neverthrow';
 
@@ -199,6 +200,14 @@ export interface LegalActsRepo extends LegalRepoBase {
     actId: string,
     documentId: string
   ): Promise<Result<string | null, ApiError>>;
+  /**
+   * legal_v2 source only: each act's Felul placement in the current published insights layer,
+   * read with that layer's own weak bases in one statement. Acts the layer does not place are
+   * absent (decision 2026-12-04: they are CLOSED).
+   */
+  felulForActs?(
+    actIds: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, LegalActFelul>, ApiError>>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -309,6 +318,15 @@ export interface LegalRenderRepo {
     runId: string,
     chunkIndex: number
   ): Promise<Result<LegalRenderRow | null, ApiError>>;
+  /**
+   * legal_v2 source only: the masthead subtitle block of each SERVED form's first component
+   * (the header of a pair), from its first stored chunk, behind the render's own gate. A served
+   * form whose first component is text-only, or whose masthead has no subtitle, maps to null;
+   * a form that is not served is absent. Raw text: `core/v2/seo.ts` decides what is served.
+   */
+  subtitlesForDocuments?(
+    documentIds: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, SubjectBlock | null>, ApiError>>;
 }
 
 /**
