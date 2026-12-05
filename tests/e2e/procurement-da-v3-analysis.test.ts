@@ -1165,9 +1165,10 @@ describe('rollups answer exactly as the live rows', () => {
   it('pages one supplier by date per party id exactly as the single ORDER BY, across sources and shared ids', async () => {
     // PROC-Z6GX (owner, 5 Dec 2026): a supplier-only scope in date order reads each of the
     // code's party ids through the supplier-day index (limit + offset rows each), then sorts and
-    // pages. The rows and their order must not change. 2000002 keeps one id (rc2) in both sources;
-    // 2000004's id (rc4) is another company's (2000005) in the archive source, with newer rows,
-    // which the scope must never list. Every ninth new row has no day.
+    // pages. The rows, their order and each page must not change. 2000002 keeps one id (rc2) in
+    // both sources and has a second id (rc2b) whose days interleave with rc2's; 2000004's id (rc4)
+    // is another company's (2000005) in the archive source, with newer rows, which the scope must
+    // never list. Every ninth new row has no day.
     if (db === undefined || container === undefined) throw new Error('no database');
     const ARCHIVE = 'elicitatie_istoric_api_pub';
     const statements: { sql: string; parameters: readonly unknown[] }[] = [];
@@ -1182,6 +1183,7 @@ describe('rollups answer exactly as the live rows', () => {
     });
     const parties = [
       [ARCHIVE, 'rc2', '2000002'],
+      [SOURCE, 'rc2b', '2000002'],
       [SOURCE, 'rc4', '2000004'],
       [ARCHIVE, 'rc4', '2000005'],
     ] as const;
@@ -1205,6 +1207,7 @@ describe('rollups answer exactly as the live rows', () => {
                case when g % 9 = 0 then null else r.first_day + ((g * r.step) % r.span) end,
                true, g, false, '44110000-4', 'rb1', r.id
         from (values (${ARCHIVE}, 'rc2', 'a', date '2023-01-01', 11, 1095, 30),
+                     (${SOURCE}, 'rc2b', 'd', date '2023-01-01', 13, 1095, 25),
                      (${SOURCE}, 'rc4', 'b', date '2023-01-01', 7, 400, 20),
                      (${ARCHIVE}, 'rc4', 'c', date '2025-01-01', 5, 300, 40))
              as r(source, id, tag, first_day, step, span, n),
@@ -1228,16 +1231,18 @@ describe('rollups answer exactly as the live rows', () => {
           ).rows.map((row) => row.id);
           expect(expected.length).toBeGreaterThanOrEqual(20);
           for (const limit of [1, 3, 7]) {
-            const got: string[] = [];
+            const pages: string[][] = [];
+            const want: string[][] = [];
             for (let offset = 0; offset < expected.length + limit; offset += limit) {
               const page = await source.recordsFor(DA, { ...DA, supplierCui: code }, gen, {
                 sort,
                 offset,
                 limit,
               });
-              got.push(...page._unsafeUnwrap().rows.map((row) => row.id));
+              pages.push(page._unsafeUnwrap().rows.map((row) => row.id));
+              want.push(expected.slice(offset, offset + limit));
             }
-            expect({ code, sort, limit, got }).toEqual({ code, sort, limit, got: expected });
+            expect({ code, sort, limit, pages }).toEqual({ code, sort, limit, pages: want });
           }
         }
       }
@@ -1285,27 +1290,34 @@ describe('rollups answer exactly as the live rows', () => {
           ...pageStatement.parameters,
         ])
       );
-      const scans: { node: string; index: string; condition: string }[] = [];
-      const walk = (node: Readonly<Record<string, unknown>>): void => {
+      // Each scan of the purchases, with the node types above it (nearest first): its party's
+      // Limit must come before any full Sort, or the scan would read all of the party's rows.
+      const scans: { node: string; index: string; condition: string; limited: boolean }[] = [];
+      const walk = (node: Readonly<Record<string, unknown>>, above: readonly string[]): void => {
         if (node['Relation Name'] === 'da_purchases') {
           const index = node['Index Name'];
           const condition = node['Index Cond'];
+          const limit = above.indexOf('Limit');
+          const sort = above.indexOf('Sort');
           scans.push({
             node: String(node['Node Type']),
             index: typeof index === 'string' ? index : '',
             condition: typeof condition === 'string' ? condition : '',
+            limited: limit >= 0 && (sort < 0 || limit < sort),
           });
         }
         const children = node['Plans'];
         if (Array.isArray(children))
-          for (const child of children as Readonly<Record<string, unknown>>[]) walk(child);
+          for (const child of children as Readonly<Record<string, unknown>>[])
+            walk(child, [String(node['Node Type']), ...above]);
       };
       const document = plan.rows[0]?.['QUERY PLAN'] as { Plan: Record<string, unknown> }[];
-      walk(document[0]?.Plan ?? {});
+      walk(document[0]?.Plan ?? {}, []);
       expect(scans).toEqual([
         {
           node: 'Index Scan',
           index: 'da_purchases_supplier_day_idx',
+          limited: true,
           // Keyed on one party id of the code (the planner may flatten `ids` into the view's alias).
           condition: expect.stringMatching(
             /\(supplier_party_id = \w+\.portal_party_id\)/u
@@ -1317,9 +1329,8 @@ describe('rollups answer exactly as the live rows', () => {
       await sql`drop index if exists procurement_v3.da_purchases_supplier_day_idx`.execute(db);
       await sql`delete from procurement_v3.da_purchases where purchase_id like 'pz6-%'`.execute(db);
       await sql`delete from procurement_v3.da_parties where party_kind = 'supplier'
-        and (source_name, portal_party_id) in ((${ARCHIVE}, 'rc2'), (${SOURCE}, 'rc4'), (${ARCHIVE}, 'rc4'))`.execute(
-        db
-      );
+        and (source_name, portal_party_id) in ((${ARCHIVE}, 'rc2'), (${SOURCE}, 'rc2b'), (${SOURCE}, 'rc4'),
+          (${ARCHIVE}, 'rc4'))`.execute(db);
       await sql`delete from procurement_v3.supplier_names_public
         where fiscal_code_clean in ('2000004', '2000005')`.execute(db);
       await sql`delete from procurement_v3.supplier_privacy
