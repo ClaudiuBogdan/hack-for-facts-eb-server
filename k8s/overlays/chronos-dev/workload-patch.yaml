@@ -46,6 +46,8 @@ spec:
           args:
             - dist/redesign-api.js
           env:
+            - name: CLERK_DEV_PREVIEW_HOSTS
+              value: zeus-agents-01.basa-discus.ts.net,chronos-agents-01.basa-discus.ts.net
             - name: PROD_CLICKHOUSE_USER
               valueFrom:
                 secretKeyRef:

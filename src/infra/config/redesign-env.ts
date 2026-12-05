@@ -10,6 +10,7 @@ import { Type, type Static } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 
 import { parseTrustProxy, type TrustProxySetting } from './trust-proxy.js';
+import { isTrustedHttpsOrigin } from '../../common/utils/trusted-https-origin.js';
 
 import type { QueueRedisHealthConfig } from '../queue/redis-health.js';
 
@@ -61,6 +62,7 @@ const RedesignEnvSchema = Type.Object({
   CLERK_ISSUER: Type.Optional(Type.String({ minLength: 1 })),
   CLERK_PUBLISHABLE_KEY: Type.Optional(Type.String({ minLength: 1 })),
   CLERK_AUTHORIZED_PARTIES: Type.Optional(Type.String({ minLength: 1 })),
+  CLERK_DEV_PREVIEW_HOSTS: Type.Optional(Type.String({ minLength: 1 })),
   UNSUBSCRIBE_HMAC_SECRET: Type.Optional(Type.String({ minLength: 32 })),
   BULLMQ_REDIS_URL: Type.Optional(Type.String({ minLength: 1 })),
   BULLMQ_REDIS_USERNAME: Type.Optional(Type.String({ minLength: 1 })),
@@ -213,6 +215,7 @@ export interface RedesignConfig {
     readonly jwtKey: string;
     readonly issuer: string;
     readonly authorizedParties: readonly string[];
+    readonly devPreviewHosts?: readonly string[];
     readonly publishableKey?: string;
   };
   readonly userData?: {
@@ -278,6 +281,7 @@ const STANDALONE_ONLY_KEYS = [
   'CLERK_ISSUER',
   'CLERK_PUBLISHABLE_KEY',
   'CLERK_AUTHORIZED_PARTIES',
+  'CLERK_DEV_PREVIEW_HOSTS',
   'UNSUBSCRIBE_HMAC_SECRET',
   'BULLMQ_REDIS_URL',
   'BULLMQ_REDIS_USERNAME',
@@ -648,8 +652,10 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
   const authConfigured =
     e.CLERK_JWT_KEY !== undefined ||
     e.CLERK_ISSUER !== undefined ||
-    e.CLERK_AUTHORIZED_PARTIES !== undefined;
+    e.CLERK_AUTHORIZED_PARTIES !== undefined ||
+    e.CLERK_DEV_PREVIEW_HOSTS !== undefined;
   const authorizedParties = splitCsv(e.CLERK_AUTHORIZED_PARTIES);
+  const devPreviewHosts = splitCsv(e.CLERK_DEV_PREVIEW_HOSTS);
   const isOrigin = (value: string): boolean => {
     try {
       const url = new URL(value);
@@ -672,10 +678,25 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
       throw new Error(
         'Clerk issuer and authorized parties must be explicit HTTPS or loopback origins'
       );
+    if (e.CLERK_DEV_PREVIEW_HOSTS !== undefined) {
+      const devIssuer = new URL(issuer);
+      if (devIssuer.protocol !== 'https:' || !devIssuer.hostname.endsWith('.clerk.accounts.dev')) {
+        throw new Error('Clerk preview hosts require a development Clerk issuer');
+      }
+      if (
+        devPreviewHosts.length === 0 ||
+        devPreviewHosts.some(
+          (host) => host.includes('*') || !isTrustedHttpsOrigin('https://' + host, [host])
+        )
+      ) {
+        throw new Error('Clerk preview hosts must be explicit hostnames without ports or paths');
+      }
+    }
     auth = {
       jwtKey,
       issuer,
       authorizedParties,
+      ...(devPreviewHosts.length > 0 && { devPreviewHosts }),
       ...(e.CLERK_PUBLISHABLE_KEY === undefined ? {} : { publishableKey: e.CLERK_PUBLISHABLE_KEY }),
     };
   }

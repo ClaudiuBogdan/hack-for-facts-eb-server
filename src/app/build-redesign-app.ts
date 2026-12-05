@@ -54,6 +54,7 @@ import { PAGED_SURFACES } from './paging-registry.js';
 import { publicHealthReport, publicServiceStatus } from './public-health.js';
 import { registerUsageSignals, usageSignalFrameworkErrors } from './usage-signals.js';
 import { registerUserStoreRoutes } from './user-store-routes.js';
+import { isTrustedHttpsOrigin } from '../common/utils/trusted-https-origin.js';
 import { fastifyTrustProxy, type TrustProxySetting } from '../infra/config/trust-proxy.js';
 import {
   makeGraphQLErrorFormatter,
@@ -160,6 +161,8 @@ export interface BuildRedesignAppDeps {
    * `Origin` header (server-to-server, SSR loaders, curl) are always allowed.
    */
   readonly corsAllowedOrigins?: readonly string[];
+  /** Hosts from the configured Clerk development instance. */
+  readonly clerkDevPreviewHosts?: readonly string[];
   /**
    * Source modules to wire into the kernel. The shared defaults (standalone and
    * embedded alike) include native INS. Pass `[]` to boot the bare kernel.
@@ -367,7 +370,10 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
         cb(null, true);
         return;
       }
-      cb(null, allowedOrigins.has(origin));
+      cb(
+        null,
+        allowedOrigins.has(origin) || isTrustedHttpsOrigin(origin, deps.clerkDevPreviewHosts)
+      );
     },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: [

@@ -45,6 +45,28 @@ describe('native Clerk configuration', () => {
       'http://localhost:60509',
     ]);
   });
+  it('accepts explicit preview hostnames only for a Clerk development issuer', () => {
+    const previews = { CLERK_DEV_PREVIEW_HOSTS: 'zeus.preview.test,chronos.preview.test' };
+    expect(loadRedesignConfig({ ...base, ...auth, ...previews }).auth?.devPreviewHosts).toEqual([
+      'zeus.preview.test',
+      'chronos.preview.test',
+    ]);
+    expect(() =>
+      loadRedesignConfig({
+        ...base,
+        ...auth,
+        ...previews,
+        CLERK_ISSUER: 'https://clerk.example.test',
+      })
+    ).toThrow(/require a development Clerk issuer/);
+
+    for (const host of ['*.preview.test', 'zeus.preview.test:3005', 'zeus.preview.test/path']) {
+      expect(() => loadRedesignConfig({ ...base, ...auth, CLERK_DEV_PREVIEW_HOSTS: host })).toThrow(
+        /explicit hostnames/
+      );
+    }
+  });
+
   it('rejects wildcard, credentialed, insecure remote and path-based clients', () => {
     for (const value of [
       '*',

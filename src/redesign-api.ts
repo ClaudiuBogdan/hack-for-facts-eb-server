@@ -51,6 +51,9 @@ const main = async (): Promise<void> => {
     ...(authCookieScope !== undefined && { authCookieScope }),
     logLevel: config.logLevel,
     corsAllowedOrigins: config.corsAllowedOrigins,
+    ...(config.auth?.devPreviewHosts !== undefined && {
+      clerkDevPreviewHosts: config.auth.devPreviewHosts,
+    }),
     trustProxy: config.trustProxy,
     procurement: config.procurement,
     ngoRegistryEnabled: config.ngoRegistryEnabled ?? false,

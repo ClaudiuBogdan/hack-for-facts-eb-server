@@ -25,6 +25,7 @@ import type { FastifyInstance } from 'fastify';
 
 const ISSUER = 'https://example.clerk.accounts.dev';
 const CLIENT = 'https://dev.example.test';
+const DEV_PREVIEW_HOSTS = ['zeus.preview.test', 'chronos.preview.test'];
 
 /** A probe root that reflects the auth context a resolver sees. */
 const probeSlice = {
@@ -80,6 +81,7 @@ describe('redesign app: request-level authentication', () => {
       jwtKey: await exportSPKI(publicKey),
       issuer: ISSUER,
       authorizedParties: [CLIENT],
+      devPreviewHosts: DEV_PREVIEW_HOSTS,
     });
     app = (
       await buildRedesignApp({
@@ -87,6 +89,7 @@ describe('redesign app: request-level authentication', () => {
         modules: [],
         kernelConfig,
         authProvider,
+        clerkDevPreviewHosts: DEV_PREVIEW_HOSTS,
         graphqlSlices: [probeSlice],
         graphqlResolvers: probeResolvers,
       })
@@ -126,6 +129,31 @@ describe('redesign app: request-level authentication', () => {
       `user:user_2abc:${new Date(IN_ONE_HOUR * 1000).toISOString()}`
     );
   });
+
+  it.each([
+    ['https://zeus.preview.test:3005', true],
+    ['https://chronos.preview.test:43421', true],
+    ['http://zeus.preview.test:3005', false],
+    ['https://zeus.preview.test.other.test:3005', false],
+  ])(
+    'checks the same preview origin for CORS and signed bearer auth (%s)',
+    async (origin, allowed) => {
+      const preflight = await app.inject({
+        method: 'OPTIONS',
+        url: '/api/v1/graphql',
+        headers: {
+          origin,
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'authorization,content-type',
+        },
+      });
+      expect(preflight.headers['access-control-allow-origin']).toBe(allowed ? origin : undefined);
+      const token = await sign({ azp: origin });
+      expect(await probe(app, { origin, authorization: 'Bearer ' + token })).toBe(
+        allowed ? 'user:user_2abc:' + new Date(IN_ONE_HOUR * 1000).toISOString() : 'anonymous:true'
+      );
+    }
+  );
 
   it('passes a verified session cookie to GraphQL resolvers', async () => {
     const cookie = `__session=${await sign({})}`;
