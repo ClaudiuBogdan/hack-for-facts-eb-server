@@ -625,6 +625,15 @@ const windowOn = (day: Sql, scope: AnalysisScope): { dated: Sql; bounded: boolea
     : { dated: sql`true`, bounded: false };
 };
 
+/** A scope of one supplier code and no other filter (`grain` only picks the source; PROC-Z6GX). */
+const isSupplierOnly = (
+  scope: AnalysisScope
+): scope is AnalysisScope & { readonly supplierCui: string } =>
+  scope.supplierCui !== undefined &&
+  Object.entries(scope).every(
+    ([field, value]) => value === undefined || field === 'supplierCui' || field === 'grain'
+  );
+
 /**
  * Compile a scope over the facts that answer it: the smallest covering rollup,
  * or the live rows (`live` forces them: records list purchases).
@@ -1685,20 +1694,51 @@ export const makeDaV3AnalysisSource = (
         // party ids), so the page is chosen from da_purchases alone and only its rows probe their
         // parties: probing first would run a lateral probe per candidate row before the sort
         // (prod, 22 Nov: a supplier with 514k purchases timed out at 15 s).
-        const rowsFrom = (extra: Sql, order: Sql, limit: number, offset: number): Sql =>
+        const columns = sql`p.purchase_id, p.source_name, p.buyer_party_id, p.supplier_party_id,
+                 p.finalization_day, p.counted, p.counted_value, p.outcome,
+                 p.category_code, p.category_as_written`;
+        // PROC-Z6GX (owner, 5 Dec): one supplier code and nothing else, in date order, is read per
+        // supplier party id through da_purchases_supplier_day_idx, at most limit + offset rows
+        // each, and only those are sorted and paged. As one join the plan fetched every purchase
+        // of the supplier to keep one (prod, 5 Dec: 12 GiB read per 10 min, up to 14.9 s). By id,
+        // not by (source, id): a supplier mostly keeps one id across both sources and the index
+        // has no source; `where` still keeps only the code's own (source, id) pairs. Only for a code
+        // the scope reads at all (PROC-DG0B): otherwise the page stays as it was, matching nothing.
+        const code = isSupplierOnly(scope) ? withoutLeadingZeros(scope.supplierCui) : null;
+        const supplierCode = ctx.privacy && ctx.clearedSupplier === code ? code : null;
+        const rowsFrom = (
+          extra: Sql,
+          order: Sql,
+          limit: number,
+          offset: number,
+          perParty: boolean
+        ): Sql =>
           geoScoped
             ? sql`${from}
         where ${where} and ${extra}`
-            : sql`from (
-          select p.purchase_id, p.source_name, p.buyer_party_id, p.supplier_party_id,
-                 p.finalization_day, p.counted, p.counted_value, p.outcome,
-                 p.category_code, p.category_as_written
+            : perParty && supplierCode !== null
+              ? sql`from (
+          select ${columns}
+          from (select distinct pp.portal_party_id from ${PARTIES} pp
+                where pp.party_kind = 'supplier' and pp.fiscal_code_status = 'valid'
+                  and pp.fiscal_code_clean = ${supplierCode}${disclosedPartySql(ctx.disclosedColumn)}) ids
+          cross join lateral (
+            select ${columns}
+            from ${PURCHASES} p
+            where p.supplier_party_id = ids.portal_party_id and ${where} and ${extra}
+            order by ${order}
+            limit ${limit + offset}) p
+          order by ${order}
+          limit ${limit} offset ${offset}) p
+        ${purchaseParties(true, undefined, ctx.disclosedColumn)}`
+              : sql`from (
+          select ${columns}
           from ${PURCHASES} p
           where ${where} and ${extra}
           order by ${order}
           limit ${limit} offset ${offset}) p
         ${purchaseParties(true, undefined, ctx.disclosedColumn)}`;
-        const pageOf = (extra: Sql, order: Sql, limit: number, offset: number) =>
+        const pageOf = (extra: Sql, order: Sql, limit: number, offset: number, perParty = false) =>
           sql<RecordRow>`
         select p.purchase_id as id,
                p.finalization_day::text as date,
@@ -1712,7 +1752,7 @@ export const makeDaV3AnalysisSource = (
                p.outcome as status,
                case when p.category_code ~ '^[0-9]{8}' then left(p.category_code, 8) end as cpv_code,
                p.category_as_written as cpv_label
-        ${rowsFrom(extra, order, limit, offset)}
+        ${rowsFrom(extra, order, limit, offset, perParty)}
         order by ${order}
         ${geoScoped ? sql`limit ${limit} offset ${offset}` : sql``}`.execute(ctx.trx);
         // Every order runs in two phases, the same order as `key desc|asc nulls last,
@@ -1733,7 +1773,8 @@ export const makeDaV3AnalysisSource = (
           : desc
             ? sql`p.counted_value desc, p.purchase_id desc`
             : sql`p.counted_value asc, p.purchase_id asc`;
-        const first = (await pageOf(keyed, keyedOrder, page.limit, page.offset)).rows;
+        // Only phase 1 in date order goes per party (PROC-Z6GX): the supplier-day index serves it.
+        const first = (await pageOf(keyed, keyedOrder, page.limit, page.offset, byDate)).rows;
         let rows: RecordRow[] = first;
         if (first.length < page.limit) {
           // The keyed rows before this page: offset + what it read, unless it read none, then

@@ -20,7 +20,7 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Decimal } from 'decimal.js';
 import fastifyLib from 'fastify';
-import { Kysely, PostgresDialect, sql } from 'kysely';
+import { CompiledQuery, Kysely, PostgresDialect, sql } from 'kysely';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 
@@ -1159,6 +1159,172 @@ describe('rollups answer exactly as the live rows', () => {
       for (const statement of aggregates) expect(statement).not.toMatch(lower);
     } finally {
       await logged.destroy();
+    }
+  });
+
+  it('pages one supplier by date per party id exactly as the single ORDER BY, across sources and shared ids', async () => {
+    // PROC-Z6GX (owner, 5 Dec 2026): a supplier-only scope in date order reads each of the
+    // code's party ids through the supplier-day index (limit + offset rows each), then sorts and
+    // pages. The rows and their order must not change. 2000002 keeps one id (rc2) in both sources;
+    // 2000004's id (rc4) is another company's (2000005) in the archive source, with newer rows,
+    // which the scope must never list. Every ninth new row has no day.
+    if (db === undefined || container === undefined) throw new Error('no database');
+    const ARCHIVE = 'elicitatie_istoric_api_pub';
+    const statements: { sql: string; parameters: readonly unknown[] }[] = [];
+    const logged = new Kysely<ProdDatabase>({
+      dialect: new PostgresDialect({
+        pool: new pg.Pool({ connectionString: container.getConnectionUri(), max: 1 }),
+      }),
+      log: (event) => {
+        if (event.query.sql.includes('p.purchase_id as id'))
+          statements.push({ sql: event.query.sql, parameters: event.query.parameters });
+      },
+    });
+    const parties = [
+      [ARCHIVE, 'rc2', '2000002'],
+      [SOURCE, 'rc4', '2000004'],
+      [ARCHIVE, 'rc4', '2000005'],
+    ] as const;
+    try {
+      for (const [source, id, code] of parties)
+        await sql`insert into procurement_v3.da_parties
+          (source_name, party_kind, portal_party_id, fiscal_code_clean, fiscal_code_status, name_as_written)
+          values (${source}, 'supplier', ${id}, ${code}, 'valid', 'C')`.execute(db);
+      for (const code of ['2000004', '2000005']) {
+        await sql`insert into procurement_v3.supplier_privacy (fiscal_code_clean, public, supplier_kind)
+          values (${code}, true, 'company')`.execute(db);
+        await sql`insert into procurement_v3.supplier_names_public
+          (fiscal_code_clean, naming, display_name, code_shown)
+          values (${code}, 'withheld', null, true)`.execute(db);
+      }
+      // rc2's archive rows share days with its current-source rows (ties go by purchase id).
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
+           category_code, buyer_party_id, supplier_party_id)
+        select 'pz6-' || r.tag || '-' || g, r.source, 'accepted',
+               case when g % 9 = 0 then null else r.first_day + ((g * r.step) % r.span) end,
+               true, g, false, '44110000-4', 'rb1', r.id
+        from (values (${ARCHIVE}, 'rc2', 'a', date '2023-01-01', 11, 1095, 30),
+                     (${SOURCE}, 'rc4', 'b', date '2023-01-01', 7, 400, 20),
+                     (${ARCHIVE}, 'rc4', 'c', date '2025-01-01', 5, 300, 40))
+             as r(source, id, tag, first_day, step, span, n),
+             generate_series(1, r.n) g`.execute(db);
+
+      const source = makeDaV3AnalysisSource(logged, noNaturalPersonForms);
+      const gen = (await source.generation())._unsafeUnwrap();
+      if (gen === null) throw new Error('no generation');
+      for (const code of ['2000002', '2000004']) {
+        for (const [sort, direction] of [
+          ['date_desc', 'desc'],
+          ['date_asc', 'asc'],
+        ] as const) {
+          const expected = (
+            await sql<{ id: string }>`select p.purchase_id as id from procurement_v3.da_purchases p
+              where (p.source_name, p.supplier_party_id) in (select d.source_name, d.portal_party_id
+                from procurement_v3.da_parties d
+                where d.party_kind = 'supplier' and d.fiscal_code_clean = ${code})
+              order by p.finalization_day ${sql.raw(direction)} nulls last,
+                       p.purchase_id ${sql.raw(direction)}`.execute(db)
+          ).rows.map((row) => row.id);
+          expect(expected.length).toBeGreaterThanOrEqual(20);
+          for (const limit of [1, 3, 7]) {
+            const got: string[] = [];
+            for (let offset = 0; offset < expected.length + limit; offset += limit) {
+              const page = await source.recordsFor(DA, { ...DA, supplierCui: code }, gen, {
+                sort,
+                offset,
+                limit,
+              });
+              got.push(...page._unsafeUnwrap().rows.map((row) => row.id));
+            }
+            expect({ code, sort, limit, got }).toEqual({ code, sort, limit, got: expected });
+          }
+        }
+      }
+      // Only phase 1 of a supplier-only date page goes per party: never the undated phase, a
+      // value order, or a scope with anything beside the supplier.
+      const perParty = statements.filter((s) => s.sql.includes('cross join lateral'));
+      expect(perParty.length).toBeGreaterThan(0);
+      for (const s of statements.filter((s) => s.sql.includes('not (p.finalization_day')))
+        expect(s.sql).not.toContain('cross join lateral');
+      statements.length = 0;
+      await source.recordsFor(DA, { ...DA, supplierCui: '2000002' }, gen, {
+        sort: 'value_desc',
+        offset: 0,
+        limit: 7,
+      });
+      await source.recordsFor(DA, { ...DA, supplierCui: '2000002', year: 2024 }, gen, {
+        sort: 'date_desc',
+        offset: 0,
+        limit: 7,
+      });
+      expect(statements.length).toBeGreaterThan(1);
+      for (const s of statements) expect(s.sql).not.toContain('cross join lateral');
+
+      // The plan of a per-party page, with the production index and enough rows to choose it:
+      // the supplier-day index keyed on each party id, never a scan of all purchases.
+      await sql`create index da_purchases_supplier_day_idx
+        on procurement_v3.da_purchases (supplier_party_id, finalization_day)`.execute(db);
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
+           category_code, buyer_party_id, supplier_party_id)
+        select 'pz6-f-' || g, ${SOURCE}, 'accepted', date '2020-01-01' + g % 2000, true, g, false,
+               '44110000-4', 'rb1', 'filler' || g % 2000
+        from generate_series(1, 40000) g`.execute(db);
+      await sql`analyze procurement_v3.da_purchases`.execute(db);
+      statements.length = 0;
+      await source.recordsFor(DA, { ...DA, supplierCui: '2000002' }, gen, {
+        sort: 'date_desc',
+        offset: 0,
+        limit: 1,
+      });
+      const pageStatement = statements.find((s) => s.sql.includes('cross join lateral'));
+      if (pageStatement === undefined) throw new Error('no per-party statement');
+      const plan = await logged.executeQuery<Record<string, unknown>>(
+        CompiledQuery.raw(`explain (format json) ${pageStatement.sql}`, [
+          ...pageStatement.parameters,
+        ])
+      );
+      const scans: { node: string; index: string; condition: string }[] = [];
+      const walk = (node: Readonly<Record<string, unknown>>): void => {
+        if (node['Relation Name'] === 'da_purchases') {
+          const index = node['Index Name'];
+          const condition = node['Index Cond'];
+          scans.push({
+            node: String(node['Node Type']),
+            index: typeof index === 'string' ? index : '',
+            condition: typeof condition === 'string' ? condition : '',
+          });
+        }
+        const children = node['Plans'];
+        if (Array.isArray(children))
+          for (const child of children as Readonly<Record<string, unknown>>[]) walk(child);
+      };
+      const document = plan.rows[0]?.['QUERY PLAN'] as { Plan: Record<string, unknown> }[];
+      walk(document[0]?.Plan ?? {});
+      expect(scans).toEqual([
+        {
+          node: 'Index Scan',
+          index: 'da_purchases_supplier_day_idx',
+          // Keyed on one party id of the code (the planner may flatten `ids` into the view's alias).
+          condition: expect.stringMatching(
+            /\(supplier_party_id = \w+\.portal_party_id\)/u
+          ) as unknown,
+        },
+      ]);
+    } finally {
+      await logged.destroy();
+      await sql`drop index if exists procurement_v3.da_purchases_supplier_day_idx`.execute(db);
+      await sql`delete from procurement_v3.da_purchases where purchase_id like 'pz6-%'`.execute(db);
+      await sql`delete from procurement_v3.da_parties where party_kind = 'supplier'
+        and (source_name, portal_party_id) in ((${ARCHIVE}, 'rc2'), (${SOURCE}, 'rc4'), (${ARCHIVE}, 'rc4'))`.execute(
+        db
+      );
+      await sql`delete from procurement_v3.supplier_names_public
+        where fiscal_code_clean in ('2000004', '2000005')`.execute(db);
+      await sql`delete from procurement_v3.supplier_privacy
+        where fiscal_code_clean in ('2000004', '2000005')`.execute(db);
+      await sql`analyze procurement_v3.da_purchases`.execute(db);
     }
   });
 
