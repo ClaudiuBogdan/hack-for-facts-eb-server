@@ -119,6 +119,7 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   {
     transport: 'graphql',
     name: 'ParliamentVote.ballots',
+    // The GraphQL guard exempts a direct vote lookup. Ballots nested in a browse result stay gated.
     access: 'gated',
     args: [
       { kind: 'size', path: 'first' },
@@ -564,11 +565,13 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   {
     transport: 'graphql',
     name: 'Query.legalDocumentOutline',
-    access: 'gated',
+    access: 'open',
     args: [
       { kind: 'size', path: 'first', defaultSize: 200 },
       { kind: 'cursor', path: 'after' },
     ],
+    reason:
+      "One document's own table of contents, read in full beside its text (at most 500 a page); act lists, search and recent changes stay gated.",
   },
   {
     transport: 'graphql',

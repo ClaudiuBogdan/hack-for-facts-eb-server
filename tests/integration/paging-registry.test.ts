@@ -566,8 +566,8 @@ describe('the registry is consistent', () => {
 /**
  * The owner's gated lists (1 Dec 2026): legislation, procurement, companies, institutions and
  * entities, NGOs, public enterprises, justice, PNRR, parliament and elections, with the same-data
- * paths, ballots, outline and transcript slices root confirmed after review. Changing what is
- * gated changes this list, deliberately.
+ * paths, ballots nested in lists, and transcript slices. Single-record outlines are public.
+ * The ballot field has an exception only for a direct vote lookup.
  */
 const OWNER_GATED: readonly string[] = [
   'graphql MoIssue.contents',
@@ -591,7 +591,6 @@ const OWNER_GATED: readonly string[] = [
   'graphql Query.judicialDecisions',
   'graphql Query.legalActs',
   'graphql Query.legalAnalytics',
-  'graphql Query.legalDocumentOutline',
   'graphql Query.legalRecentChanges',
   'graphql Query.legalSearch',
   'graphql Query.moIssues',
@@ -690,6 +689,33 @@ describe('the gated set is the owner-approved one', () => {
         .map((surface) => `${surface.transport} ${surface.name}`)
         .sort()
     ).toEqual([...OWNER_GATED].sort());
+  });
+
+  it('pins the direct vote root and the access rules for documents and browse lists', async () => {
+    const schema = (app as unknown as { graphql: { schema: GraphQLSchema } }).graphql.schema;
+    const directVoteRoots = Object.values(schema.getQueryType()?.getFields() ?? {})
+      .filter(({ type }) => String(type).replace(/!$/u, '') === 'ParliamentVote')
+      .map(({ name }) => name);
+    expect(directVoteRoots).toEqual(['parliamentVote']);
+    const guarded = guardedFieldsOf(schema);
+    expect(guarded.has('Query.legalDocumentOutline')).toBe(false);
+    for (const list of [
+      'Query.parliamentVotes',
+      'ParliamentMember.votes',
+      'ParliamentVote.ballots',
+      'Query.legalActs',
+      'Query.legalSearch',
+      'Query.legalRecentChanges',
+      'Query.electionResultScopes',
+    ]) {
+      expect(guarded.has(list), list).toBe(true);
+    }
+    // Past the gate: no database here, so the read fails some other way, never AUTH_REQUIRED.
+    const outline = await gql('{ legalDocumentOutline(documentId: "1", after: "next") { next } }');
+    expect(outline.errors?.map((error) => error.extensions?.code)).not.toContain('AUTH_REQUIRED');
+    const votes = await gql('{ parliamentVotes(after: "next") { __typename } }');
+    expect(votes.data).toBeNull();
+    expect(votes.errors?.[0]?.extensions?.code).toBe('AUTH_REQUIRED');
   });
 });
 

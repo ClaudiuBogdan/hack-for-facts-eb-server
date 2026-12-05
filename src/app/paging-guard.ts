@@ -22,7 +22,13 @@
  *    production access log reads the request's record (`pagingAccessOf`) once it has answered.
  */
 
-import { defaultFieldResolver, GraphQLError, isObjectType, type GraphQLSchema } from 'graphql';
+import {
+  defaultFieldResolver,
+  GraphQLError,
+  isObjectType,
+  OperationTypeNode,
+  type GraphQLSchema,
+} from 'graphql';
 
 import {
   authenticate,
@@ -216,6 +222,17 @@ export const guardSchemaPaging = (
       if (surface?.access !== 'gated') continue;
       const inner = field.resolve ?? defaultFieldResolver;
       field.resolve = (source, args: Record<string, unknown>, context: unknown, info) => {
+        const parentPath = info.path.prev;
+        // A direct ParliamentVote is a single public record. The composed schema test pins
+        // its sole root field. Path depth leaves nested ballots gated, even with aliases.
+        if (
+          coordinate === 'ParliamentVote.ballots' &&
+          info.operation.operation === OperationTypeNode.QUERY &&
+          parentPath !== undefined &&
+          parentPath.prev === undefined
+        ) {
+          return inner(source, args, context, info);
+        }
         const request = requestOfContext(context);
         const identity = request === undefined ? 'anonymous' : pagingIdentityOf(request);
         const decision = decidePaging(surface, identity, args);
