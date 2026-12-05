@@ -17,7 +17,7 @@
 // eslint-disable-next-line import-x/no-unresolved -- SDK wildcard subpath exports
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 
-import type { PagingIdentity } from '../../core/paging-access.js';
+import type { PagedSurface, PagingDecision, PagingIdentity } from '../../core/paging-access.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 
@@ -33,6 +33,12 @@ export interface McpDispatchContext {
   readonly pagingIdentity?: PagingIdentity;
   /** Called when the paging gate refuses a tool call of this request. */
   readonly onDenied?: () => void;
+  /** Observes the same paging decision that will be applied to this tool call. */
+  readonly onPagingDecision?: (
+    surface: PagedSurface,
+    args: Readonly<Record<string, unknown>>,
+    decision: PagingDecision
+  ) => void;
 }
 
 /** Factory for a freshly-built MCP server (kernel + module tools registered), per request. */

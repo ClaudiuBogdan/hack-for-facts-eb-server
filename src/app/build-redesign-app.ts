@@ -45,6 +45,7 @@ import {
   pagingIdentityOf,
   pagingRegistryOf,
   type PagingRegistry,
+  recordPagingDecision,
   registerPagingIdentity,
   registerPagingRoutes,
   withPagingDenialFormatter,
@@ -1161,6 +1162,10 @@ export const registerRedesignSurface = async (
             pagingIdentity: pagingIdentityOf(request),
             onDenied: () => {
               markPagingDenied(request);
+            },
+            // The access log's paging fields: the decision the gate applies, on the validated args.
+            onPagingDecision: (surface, args, decision) => {
+              recordPagingDecision(request, surface, args, decision);
             },
           }
     );

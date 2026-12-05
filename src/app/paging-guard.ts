@@ -18,6 +18,8 @@
  *    refused, is `Cache-Control: private, no-store` with no validators; any other cacheable
  *    response varies on `Authorization`. Set as the last send hook of every route, after the
  *    route's own cache headers.
+ *  - Access log: each transport records the decision it applies (`recordPagingDecision`), and the
+ *    production access log reads the request's record (`pagingAccessOf`) once it has answered.
  */
 
 import { defaultFieldResolver, GraphQLError, isObjectType, type GraphQLSchema } from 'graphql';
@@ -33,10 +35,14 @@ import {
   AUTH_REQUIRED_CODE,
   AUTH_REQUIRED_MESSAGE,
   decidePaging,
+  isGatedCall,
+  pagingLogArguments,
   type McpDispatchContext,
   type McpToolGate,
   type PagedSurface,
+  type PagingDecision,
   type PagingIdentity,
+  type PagingLogArguments,
   type PagingTransport,
 } from '../modules/shared/index.js';
 
@@ -74,13 +80,40 @@ export const makePagingRegistry = (surfaces: readonly PagedSurface[]): PagingReg
 
 // ── Per-request state ────────────────────────────────────────────────────────
 
-interface PagingState {
+/**
+ * One gated read of a request as the access log records it: the registered surface (a schema
+ * coordinate, a static route or a tool name, never the request's own text), its decision
+ * (`clamp`: allowed with a trimmed size) and its paging controls.
+ */
+export interface PagingAttempt extends PagingLogArguments {
+  readonly surface: string;
+  readonly transport: PagingTransport;
+  readonly decision: 'allow' | 'deny' | 'clamp';
+  /** deny 3, a later page 2, clamp 1, allow 0: the highest one represents the request. */
+  readonly rank: number;
+}
+
+/** What the guard knows of one request; read by the access log once it has answered. */
+export interface PagingAccess {
   readonly identity: PagingIdentity;
+  /**
+   * The account the Clerk verifier accepted for this request's own session token; set only with
+   * `identity: 'user'`. Never logged: the access log sends it only on its private channel.
+   */
+  readonly verifiedUserId?: string;
   /** The request carried session credentials (valid or not). */
   readonly credentialsSent: boolean;
   /** A gate refused part of this request. */
-  denied: boolean;
+  readonly denied: boolean;
+  /** Gated reads decided for this request, every field and call of it. */
+  readonly attemptCount: number;
+  /** Of them, refused. */
+  readonly deniedCount: number;
+  /** The most significant of them: a refusal, else a later page, else a trimmed size. */
+  readonly representative?: PagingAttempt;
 }
+
+type PagingState = { -readonly [K in keyof PagingAccess]: PagingAccess[K] };
 
 const states = new WeakMap<object, PagingState>();
 
@@ -92,6 +125,41 @@ export const recordedPagingIdentity = (request: FastifyRequest): PagingIdentity 
 export const pagingIdentityOf = (request: FastifyRequest): PagingIdentity =>
   states.get(request)?.identity ?? 'anonymous';
 
+/** The guard's record of this request, or undefined when the guard is not on. */
+export const pagingAccessOf = (request: FastifyRequest): PagingAccess | undefined =>
+  states.get(request);
+
+/**
+ * Counts one decision of a gated call for the access log and keeps it when it outranks the
+ * request's representative. Open surfaces and ungated variants are not counted.
+ */
+export const recordPagingDecision = (
+  request: FastifyRequest | undefined,
+  surface: PagedSurface,
+  args: Readonly<Record<string, unknown>>,
+  decision: PagingDecision
+): void => {
+  const state = request === undefined ? undefined : states.get(request);
+  if (state === undefined || !isGatedCall(surface, args)) return;
+  state.attemptCount++;
+  if (decision.kind === 'deny') state.deniedCount++;
+
+  const controls = pagingLogArguments(surface, args, decision);
+  const outcome = decision.kind === 'deny' ? 'deny' : decision.args === args ? 'allow' : 'clamp';
+  const laterPage =
+    (controls.page ?? 1) > 1 || (controls.offset ?? 0) > 0 || controls.cursorPresent === true;
+  const rank = outcome === 'deny' ? 3 : laterPage ? 2 : outcome === 'clamp' ? 1 : 0;
+  if (state.representative === undefined || rank > state.representative.rank) {
+    state.representative = {
+      surface: surface.name,
+      transport: surface.transport,
+      decision: outcome,
+      rank,
+      ...controls,
+    };
+  }
+};
+
 /** Records that a gate refused part of this request (its answer is then private, no-store). */
 export const markPagingDenied = (request: FastifyRequest | undefined): void => {
   const state = request === undefined ? undefined : states.get(request);
@@ -102,12 +170,14 @@ export const markPagingDenied = (request: FastifyRequest | undefined): void => {
 const resolveIdentity = async (
   request: FastifyRequest,
   authProvider: AuthProvider
-): Promise<PagingIdentity> => {
+): Promise<Pick<PagingState, 'identity' | 'verifiedUserId'>> => {
   const token = httpSessionExtractor.extractToken(request);
-  if (token === null) return 'anonymous';
+  if (token === null) return { identity: 'anonymous' };
   try {
     const result = await authenticate({ authProvider }, { token });
-    if (result.isOk() && isAuthenticated(result.value)) return 'user';
+    if (result.isOk() && isAuthenticated(result.value)) {
+      return { identity: 'user', verifiedUserId: result.value.userId };
+    }
     request.log.info(
       { pagingAuth: result.isErr() ? result.error.type : 'anonymous' },
       'paging access: token not accepted, anonymous'
@@ -115,7 +185,7 @@ const resolveIdentity = async (
   } catch {
     request.log.warn({ pagingAuth: 'verifier_error' }, 'paging access: verifier failed, anonymous');
   }
-  return 'anonymous';
+  return { identity: 'anonymous' };
 };
 
 // ── GraphQL ──────────────────────────────────────────────────────────────────
@@ -149,6 +219,7 @@ export const guardSchemaPaging = (
         const request = requestOfContext(context);
         const identity = request === undefined ? 'anonymous' : pagingIdentityOf(request);
         const decision = decidePaging(surface, identity, args);
+        recordPagingDecision(request, surface, args, decision);
         if (decision.kind === 'deny') {
           markPagingDenied(request);
           if (typeof context === 'object' && context !== null) {
@@ -209,6 +280,7 @@ export const mcpGateFor =
     const surface = registry.find('mcp', toolName);
     if (surface === undefined) return { kind: 'allow', args };
     const decision = decidePaging(surface, context?.pagingIdentity ?? 'anonymous', args);
+    context?.onPagingDecision?.(surface, args, decision);
     if (decision.kind === 'deny') context?.onDenied?.();
     return decision;
   };
@@ -273,7 +345,9 @@ const restGate =
       typeof request.params === 'object' && request.params !== null
         ? (request.params as Record<string, unknown>)
         : {};
-    const decision = decidePaging(surface, pagingIdentityOf(request), { query, params });
+    const args = { query, params };
+    const decision = decidePaging(surface, pagingIdentityOf(request), args);
+    recordPagingDecision(request, surface, args, decision);
     if (decision.kind === 'deny') {
       markPagingDenied(request);
       // Returning the reply ends the request here: the handler never runs. Its own serializer, so
@@ -397,9 +471,11 @@ export const registerPagingIdentity = (
       delete request.headers['if-modified-since'];
     }
     states.set(request, {
-      identity: await resolveIdentity(request, authProvider),
+      ...(await resolveIdentity(request, authProvider)),
       credentialsSent,
       denied: false,
+      attemptCount: 0,
+      deniedCount: 0,
     });
   });
 };

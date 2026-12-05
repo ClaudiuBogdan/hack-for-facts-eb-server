@@ -199,6 +199,15 @@ admin alert to the configured admin/campaign sender address. The alert includes
 the Svix ID, user ID hash, anonymized user ID, and mutation summary. It must not
 include the raw Clerk user ID.
 
+## SigNoz paging diagnostics
+
+The production API sends the verified Clerk account ID through the private
+SigNoz export channel. Access logs written to the container stream carry
+the ID-free request record.
+
+On 5 December 2026 the owner chose the existing 15-day SigNoz TTL for
+these short-lived records. The storage expiry process removes them.
+
 ## Static Misuse Guard
 
 The anonymizer factory is deliberately not exported from

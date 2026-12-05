@@ -2,6 +2,13 @@ import { randomUUID } from 'node:crypto';
 
 import { defaultFieldResolver, getOperationAST, type GraphQLSchema } from 'graphql';
 
+import {
+  accessIdentityChannelRequested,
+  openAccessIdentityChannel,
+  type AccessIdentityChannel,
+} from './access-identity-channel.js';
+import { pagingAccessOf } from './paging-guard.js';
+
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { MercuriusContext } from 'mercurius';
 
@@ -64,9 +71,20 @@ const roots = new Set([
   'procurementProcedure',
   'procurementProcedures',
   'procurementBreakdown',
+  'procurementRecords',
   'procurementSeries',
   'procurementStats',
+  'procurementSupplierRecords',
 ]);
+
+/**
+ * A Clerk account ID as the verifier returns it. Anything else is never sent, even when verified.
+ * The launcher and the collector check the same pattern.
+ */
+const VERIFIED_USER_ID = /^user_[A-Za-z0-9]{1,64}$/u;
+
+/** The bound of the logged gated-read counts (the launcher and the collector check it too). */
+const PAGING_COUNT_MAX = 100_000;
 
 interface GraphqlAccess {
   operation: 'query' | 'mutation' | 'subscription' | 'unknown';
@@ -93,13 +111,69 @@ function bodySize(header: unknown): number | undefined {
     : undefined;
 }
 
+/**
+ * The paging fields of a production row (the paging guard's record of the request): the most
+ * significant gated read and the counts of all of them. Nothing when no gated read was decided.
+ */
+function pagingFields(request: FastifyRequest): Record<string, string | number | boolean> {
+  const access = pagingAccessOf(request);
+  const attempt = access?.representative;
+  if (access === undefined || attempt === undefined || access.attemptCount < 1) return {};
+  return {
+    'paging.surface': attempt.surface,
+    'paging.transport': attempt.transport,
+    'paging.decision': attempt.decision,
+    'paging.attempts': Math.min(access.attemptCount, PAGING_COUNT_MAX),
+    'paging.denied': Math.min(access.deniedCount, PAGING_COUNT_MAX),
+    ...(attempt.page !== undefined && { 'paging.page': attempt.page }),
+    ...(attempt.offset !== undefined && { 'paging.offset': attempt.offset }),
+    ...(attempt.pageSize !== undefined && { 'paging.page_size': attempt.pageSize }),
+    ...(attempt.effectivePageSize !== undefined && {
+      'paging.effective_page_size': attempt.effectivePageSize,
+    }),
+    ...(attempt.cursorPresent !== undefined && { 'paging.cursor_present': attempt.cursorPresent }),
+  };
+}
+
+/** The account the paging hook verified for this request's own session, when it is one. */
+function verifiedUserIdOf(request: FastifyRequest): string | undefined {
+  const access = pagingAccessOf(request);
+  const userId = access?.identity === 'user' ? access.verifiedUserId : undefined;
+  return typeof userId === 'string' && VERIFIED_USER_ID.test(userId) ? userId : undefined;
+}
+
+export interface AccessLogOptions {
+  /**
+   * Production only: where rows of verified sessions go with their account ID. Defaults to the
+   * launcher's private pipe when it set the flag; without a channel no row carries an ID.
+   */
+  readonly identityChannel?: AccessIdentityChannel;
+}
+
 /** Register the HTTP hooks before routes, then GraphQL hooks after the result finalizer. */
 export function registerAccessLog(
   app: FastifyInstance,
-  mode: AccessLogMode
+  mode: AccessLogMode,
+  options: AccessLogOptions = {}
 ): (schema: GraphQLSchema) => void {
   const synthetic = mode === 'synthetic';
   const requests = new WeakMap<FastifyRequest, { id: string; graphql?: GraphqlAccess }>();
+  let identityChannel: AccessIdentityChannel | undefined;
+  if (!synthetic) {
+    identityChannel =
+      options.identityChannel ??
+      openAccessIdentityChannel(() => {
+        app.log.warn({ accessIdentityChannel: 'failed' }, 'Access identity channel closed');
+      });
+    if (options.identityChannel === undefined && accessIdentityChannelRequested()) {
+      // One ID-free startup line: an unavailable pipe means rows of verified sessions carry no ID.
+      if (identityChannel === undefined) {
+        app.log.warn({ accessIdentityChannel: 'unavailable' }, 'Access identity channel');
+      } else {
+        app.log.info({ accessIdentityChannel: 'open' }, 'Access identity channel');
+      }
+    }
+  }
 
   app.addHook('onRequest', (request, reply, done) => {
     const route = request.routeOptions.url;
@@ -134,29 +208,38 @@ export function registerAccessLog(
       const fields = [...(graphql?.fields ?? [])].filter((name) => name !== 'other').sort();
       const names = fields.slice(0, 7);
       if (graphql?.fields.has('other') === true || fields.length > 7) names.push('other');
-      app.log.info(
-        {
-          event: synthetic ? 'transparenta.http.access.synthetic' : 'transparenta.http.access',
-          access: {
-            'request.id': access.id,
-            'access.source': 'api',
-            ...(synthetic && { 'client.address': '192.0.2.10' }),
-            'server.address': hosts.has(host) ? host : 'other',
-            'http.request.method': methods.has(request.method) ? request.method : '_OTHER',
-            'http.route': routeGroup(request.routeOptions.url),
-            'http.response.status_code': reply.statusCode,
-            'http.server.duration_ms': Math.min(Math.round(reply.elapsedTime), 1_200_000),
-            'http.transport.outcome': 'completed',
-            ...(size !== undefined && { 'http.response.body.size': size }),
-            ...(graphql !== undefined && {
-              'graphql.operation.type': graphql.operation,
-              'graphql.outcome': graphql.outcome,
-              'graphql.root_fields': names.join(','),
-            }),
-          },
+      const record = {
+        event: synthetic ? 'transparenta.http.access.synthetic' : 'transparenta.http.access',
+        access: {
+          'request.id': access.id,
+          'access.source': 'api',
+          ...(synthetic && { 'client.address': '192.0.2.10' }),
+          'server.address': hosts.has(host) ? host : 'other',
+          'http.request.method': methods.has(request.method) ? request.method : '_OTHER',
+          'http.route': routeGroup(request.routeOptions.url),
+          'http.response.status_code': reply.statusCode,
+          'http.server.duration_ms': Math.min(Math.round(reply.elapsedTime), 1_200_000),
+          'http.transport.outcome': 'completed',
+          ...(size !== undefined && { 'http.response.body.size': size }),
+          ...(graphql !== undefined && {
+            'graphql.operation.type': graphql.operation,
+            'graphql.outcome': graphql.outcome,
+            'graphql.root_fields': names.join(','),
+          }),
+          ...(!synthetic && pagingFields(request)),
         },
-        'HTTP access'
-      );
+      };
+      // A verified session's row goes to the private channel with its account ID, or, when the
+      // channel can't take it, to the ordinary log without one. Never both.
+      const userId =
+        synthetic || identityChannel === undefined ? undefined : verifiedUserIdOf(request);
+      const sentPrivately =
+        userId !== undefined &&
+        identityChannel?.write({
+          event: record.event,
+          access: { ...record.access, 'auth.state': 'verified', 'enduser.id': userId },
+        }) === true;
+      if (!sentPrivately) app.log.info(record, 'HTTP access');
     }
     done();
   });

@@ -73,6 +73,22 @@ export type PagingDecision =
   | { readonly kind: 'allow'; readonly args: Readonly<Record<string, unknown>> }
   | { readonly kind: 'deny' };
 
+/**
+ * The paging controls of one call as the access log records them: requested page, offset and
+ * size, the size the read used when the rule trimmed it, and whether a continuation token was
+ * sent. Never the token itself, nor any other argument.
+ */
+export interface PagingLogArguments {
+  page?: number;
+  offset?: number;
+  pageSize?: number;
+  effectivePageSize?: number;
+  cursorPresent?: boolean;
+}
+
+/** The bound of a logged page, offset or size: a 32-bit integer, a larger one is clamped. */
+export const PAGING_LOG_NUMBER_MAX = 2_147_483_647;
+
 const valueAt = (args: Readonly<Record<string, unknown>>, path: string): unknown => {
   let current: unknown = args;
   for (const key of path.split('.')) {
@@ -110,6 +126,52 @@ const numeric = (value: unknown): number | null => {
 };
 
 const isAbsent = (value: unknown): boolean => value === undefined || value === null;
+
+const logNumber = (value: unknown): number | undefined => {
+  const parsed = numeric(value);
+  if (parsed === null || !Number.isInteger(parsed)) return undefined;
+  return Math.min(Math.max(parsed, -PAGING_LOG_NUMBER_MAX - 1), PAGING_LOG_NUMBER_MAX);
+};
+
+/**
+ * The declared paging controls of one call, read from the arguments the decision was made on
+ * (coerced GraphQL and MCP arguments, decoded REST query and path values). The cursor value is
+ * never returned, only whether one was sent.
+ */
+export const pagingLogArguments = (
+  surface: PagedSurface,
+  args: Readonly<Record<string, unknown>>,
+  decision: PagingDecision
+): PagingLogArguments => {
+  const details: PagingLogArguments = {};
+  for (const arg of surface.args) {
+    const value = valueAt(args, arg.path);
+    if (arg.kind === 'cursor') {
+      details.cursorPresent =
+        (details.cursorPresent ?? false) || (!isAbsent(value) && value !== '');
+      continue;
+    }
+    const requested = logNumber(value);
+    if (arg.kind === 'page' && requested !== undefined) {
+      details.page = Math.max(details.page ?? requested, requested);
+    }
+    if (arg.kind === 'offset' && requested !== undefined) {
+      details.offset = Math.max(details.offset ?? requested, requested);
+    }
+    if (arg.kind === 'size') {
+      if (requested !== undefined) {
+        details.pageSize = Math.max(details.pageSize ?? requested, requested);
+      }
+      if (decision.kind === 'allow' && decision.args !== args) {
+        const effective = logNumber(valueAt(decision.args, arg.path));
+        if (effective !== undefined) {
+          details.effectivePageSize = Math.max(details.effectivePageSize ?? effective, effective);
+        }
+      }
+    }
+  }
+  return details;
+};
 
 /**
  * Whether a paging argument leaves the request on its first page. A readable value the surface
