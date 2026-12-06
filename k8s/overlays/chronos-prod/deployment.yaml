@@ -249,6 +249,23 @@ spec:
                   key: CONFIG_FUNKY_EMAIL_FROM_ADDRESS_CC
             - name: TRANSPARENTA_API_ACCESS_LOG
               value: production
+            - name: RATE_OBSERVATION_MODE
+              value: observe
+            - name: RATE_REDIS_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: transparenta-eu-prod-redis-cache-api-observer
+                  key: RATE_REDIS_USERNAME
+            - name: RATE_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: transparenta-eu-prod-redis-cache-api-observer
+                  key: RATE_REDIS_PASSWORD
+            - name: RATE_OBSERVATION_HMAC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: transparenta-eu-prod-redis-cache-api-observer
+                  key: RATE_OBSERVATION_HMAC_KEY
           envFrom:
             - configMapRef:
                 name: hack-for-facts-eb-server-private-config
@@ -345,12 +362,17 @@ spec:
       volumes:
         - configMap:
             defaultMode: 420
-            name: transparenta-app-log-export-v6
+            name: transparenta-app-log-export-v8
           name: transparenta-log-export
         - name: dependency-cas
           projected:
             defaultMode: 420
             sources:
+              - secret:
+                  name: transparenta-eu-prod-redis-cache-tls
+                  items:
+                    - key: ca.crt
+                      path: cache.crt
               - configMap:
                   items:
                     - key: node-trust-bundle.crt

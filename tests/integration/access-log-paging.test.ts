@@ -30,6 +30,7 @@ import {
   withPagingDenialFormatter,
 } from '@/app/paging-guard.js';
 import { PAGED_SURFACES } from '@/app/paging-registry.js';
+import { makeObserver, type Observe } from '@/app/rate-observation.js';
 import { makeGraphQLErrorFormatter } from '@/infra/graphql/security.js';
 import { createTestToken, makeInMemoryAuthProvider } from '@/modules/auth/index.js';
 import { createMcpHttpDispatcher } from '@/modules/shared/shell/mcp/http-dispatch.js';
@@ -87,7 +88,7 @@ afterEach(async () => {
 });
 
 const build = async (
-  options: { mode?: AccessLogMode; channel?: 'open' | 'refusing' | 'none' } = {}
+  options: { mode?: AccessLogMode; channel?: 'open' | 'refusing' | 'none'; observe?: Observe } = {}
 ): Promise<Harness> => {
   const lines: string[] = [];
   const stream = new Writable({
@@ -115,11 +116,10 @@ const build = async (
   apps.push(app);
   // As `buildRedesignApp` composes: route hooks, the access log, then the identity hook.
   registerPagingRoutes(app, registry);
-  const registerGraphqlAccessLog = registerAccessLog(
-    app,
-    options.mode ?? 'production',
-    channel === undefined ? {} : { identityChannel: channel }
-  );
+  const registerGraphqlAccessLog = registerAccessLog(app, options.mode ?? 'production', {
+    ...(channel === undefined ? {} : { identityChannel: channel }),
+    ...(options.observe === undefined ? {} : { observe: options.observe }),
+  });
   registerPagingIdentity(app, provider);
   app.get(
     '/api/v1/procurement/da/purchases',
@@ -237,6 +237,117 @@ const pagingOf = (row: AccessRow | undefined): Record<string, unknown> =>
   );
 
 const IDENTITY_KEYS = ['auth.state', 'enduser.id'];
+
+describe('shared rate observation', () => {
+  const ip = '192.0.2.21';
+  const forwarded = { 'cf-connecting-ip': ip };
+  const fixture = () => {
+    const counts = new Map<string, number>();
+    const observe = makeObserver((key, cost) => {
+      const value = (counts.get(key) ?? 0) + cost;
+      counts.set(key, value);
+      return Promise.resolve([value, cost]);
+    }, 'synthetic observer fixture');
+    return { counts, observe };
+  };
+
+  it('shares a budget across replicas and origins, counts aliases and never blocks', async () => {
+    const { counts, observe } = fixture();
+    const first = await build({ observe });
+    const second = await build({ observe });
+    const query = '{ a: procurementStats b: procurementStats }';
+    for (let i = 0; i < 16; i++) {
+      const response = await gql(i % 2 === 0 ? first : second, query, {
+        host:
+          i % 2 === 0
+            ? 'api.transparenta.eu'
+            : 'hack-for-facts-eb-server.transparenta-eu-prod.svc.cluster.local',
+        'cf-connecting-ip': i % 2 === 0 ? ip : '::ffff:192.0.2.21',
+        'x-forwarded-for': '192.0.2.' + String(i),
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json<{ data: unknown }>().data).toEqual({ a: 'stats', b: 'stats' });
+    }
+    await vi.waitFor(() => {
+      expect(second.stdoutRows()).toHaveLength(8);
+    });
+    expect(second.stdoutRows().at(-1)?.access).toMatchObject({
+      'rate.cost': 2,
+      'rate.group': 'heavy',
+      'rate.ip_count': 32,
+      'rate.outcome': 'would_limit',
+    });
+    expect(counts.size).toBe(1);
+    expect([...counts.keys()][0]).toMatch(/^rl:prod:heavy:ip:[0-9a-f]{64}$/u);
+    expect(first.lines.join('')).not.toContain(ip);
+  });
+
+  it('keeps verified account counters apart from IP counters and preserves the paging gate', async () => {
+    const { counts, observe } = fixture();
+    const h = await build({ observe });
+    const query = '{ procurementRecords(page: 3) { page } }';
+    expect((await gql(h, query, forwarded)).body).toContain('AUTH_REQUIRED');
+    const response = await gql(h, query, { ...forwarded, ...bearer(TOKEN) });
+    expect(response.json<{ data: unknown }>().data).toEqual({ procurementRecords: { page: 3 } });
+    await vi.waitFor(() => {
+      expect(h.privateRows).toHaveLength(1);
+    });
+    expect(h.privateRows[0]?.access).toMatchObject({
+      'rate.ip_count': 2,
+      'rate.account_count': 1,
+      'auth.state': 'verified',
+    });
+    expect(h.stdoutRows()[0]?.access['rate.account_count']).toBeUndefined();
+    expect(counts.size).toBe(2);
+    expect([...counts.keys()].join('')).not.toContain(ACCOUNT_ID);
+    expect(h.lines.join('')).not.toContain(ACCOUNT_ID);
+  });
+
+  it('shares the same ordinary read counter across REST and MCP and isolates other visitors', async () => {
+    const { counts, observe } = fixture();
+    const h = await build({ observe });
+    await h.app.inject({
+      method: 'GET',
+      url: '/api/v1/procurement/da/purchases?page=1&pageSize=1',
+      headers: forwarded,
+    });
+    await callTool(h, { page: 1, pageSize: 1 }, forwarded);
+    await callTool(h, { page: 1, pageSize: 1 }, { 'cf-connecting-ip': '2001:0db8::1' });
+    await callTool(h, { page: 1, pageSize: 1 }, { 'cf-connecting-ip': '2001:db8::1' });
+    await vi.waitFor(() => {
+      expect(h.stdoutRows()).toHaveLength(4);
+    });
+    expect([...counts.values()]).toEqual([2, 2]);
+    expect(h.stdoutRows().every((row) => row.access['rate.group'] === 'read')).toBe(true);
+  });
+
+  it('reports bad attribution and Redis failures while returning the original response', async () => {
+    const observe = makeObserver(
+      () => Promise.reject(new Error('private driver details')),
+      'fixture'
+    );
+    const h = await build({ observe });
+    for (const headers of [
+      { 'x-forwarded-for': ip },
+      { 'cf-connecting-ip': ip + ', ' + ip },
+      { 'cf-connecting-ip': 'fe80::1%eth0' },
+      forwarded,
+    ]) {
+      const response = await gql(h, '{ procurementStats }', headers);
+      expect(response.statusCode).toBe(200);
+    }
+    await vi.waitFor(() => {
+      expect(h.stdoutRows()).toHaveLength(4);
+    });
+    expect(h.stdoutRows().map((row) => row.access['rate.outcome'])).toEqual([
+      'unattributed',
+      'unattributed',
+      'unattributed',
+      'unavailable',
+    ]);
+    expect(h.lines.join('')).not.toContain('private driver details');
+  });
+});
 
 describe('paging fields on the production access row', () => {
   it('an anonymous refused later page: one ID-free row with its paging controls', async () => {

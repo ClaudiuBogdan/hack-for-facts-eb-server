@@ -8,6 +8,7 @@ import {
   type AccessIdentityChannel,
 } from './access-identity-channel.js';
 import { pagingAccessOf } from './paging-guard.js';
+import { createProductionObserver, expensiveField, type Observe } from './rate-observation.js';
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { MercuriusContext } from 'mercurius';
@@ -87,6 +88,7 @@ const VERIFIED_USER_ID = /^user_[A-Za-z0-9]{1,64}$/u;
 const PAGING_COUNT_MAX = 100_000;
 
 interface GraphqlAccess {
+  heavyFields: number;
   operation: 'query' | 'mutation' | 'subscription' | 'unknown';
   outcome: 'success' | 'error' | 'rejected';
   fields: Set<string>;
@@ -148,6 +150,7 @@ export interface AccessLogOptions {
    * launcher's private pipe when it set the flag; without a channel no row carries an ID.
    */
   readonly identityChannel?: AccessIdentityChannel;
+  readonly observe?: Observe;
 }
 
 /** Register the HTTP hooks before routes, then GraphQL hooks after the result finalizer. */
@@ -157,6 +160,9 @@ export function registerAccessLog(
   options: AccessLogOptions = {}
 ): (schema: GraphQLSchema) => void {
   const synthetic = mode === 'synthetic';
+  const observe = synthetic
+    ? undefined
+    : (options.observe ?? createProductionObserver(app, process.env));
   const requests = new WeakMap<FastifyRequest, { id: string; graphql?: GraphqlAccess }>();
   let identityChannel: AccessIdentityChannel | undefined;
   if (!synthetic) {
@@ -187,7 +193,12 @@ export function registerAccessLog(
       requests.set(request, {
         id,
         ...(route === graphqlPath && {
-          graphql: { operation: 'unknown', outcome: 'rejected', fields: new Set<string>() },
+          graphql: {
+            operation: 'unknown',
+            outcome: 'rejected',
+            fields: new Set<string>(),
+            heavyFields: 0,
+          },
         }),
       });
       if (synthetic && route === graphqlPath && request.method === 'POST')
@@ -196,7 +207,7 @@ export function registerAccessLog(
     done();
   });
 
-  app.addHook('onResponse', (request, reply, done) => {
+  app.addHook('onResponse', async (request, reply) => {
     const access = requests.get(request);
     if (access !== undefined) {
       const host = request.headers.host?.split(':', 1)[0]?.toLowerCase() ?? '';
@@ -208,6 +219,11 @@ export function registerAccessLog(
       const fields = [...(graphql?.fields ?? [])].filter((name) => name !== 'other').sort();
       const names = fields.slice(0, 7);
       if (graphql?.fields.has('other') === true || fields.length > 7) names.push('other');
+      const userId = synthetic ? undefined : verifiedUserIdOf(request);
+      // Only observe after the response is on the wire. The user's request never waits for Redis.
+      const duration = Math.min(Math.round(reply.elapsedTime), 1_200_000);
+      const rate =
+        observe === undefined ? {} : await observe(request, graphql?.heavyFields ?? 0, userId);
       const record = {
         event: synthetic ? 'transparenta.http.access.synthetic' : 'transparenta.http.access',
         access: {
@@ -218,7 +234,8 @@ export function registerAccessLog(
           'http.request.method': methods.has(request.method) ? request.method : '_OTHER',
           'http.route': routeGroup(request.routeOptions.url),
           'http.response.status_code': reply.statusCode,
-          'http.server.duration_ms': Math.min(Math.round(reply.elapsedTime), 1_200_000),
+          'http.server.duration_ms': duration,
+          ...rate,
           'http.transport.outcome': 'completed',
           ...(size !== undefined && { 'http.response.body.size': size }),
           ...(graphql !== undefined && {
@@ -231,8 +248,6 @@ export function registerAccessLog(
       };
       // A verified session's row goes to the private channel with its account ID, or, when the
       // channel can't take it, to the ordinary log without one. Never both.
-      const userId =
-        synthetic || identityChannel === undefined ? undefined : verifiedUserIdOf(request);
       const sentPrivately =
         userId !== undefined &&
         identityChannel?.write({
@@ -241,7 +256,6 @@ export function registerAccessLog(
         }) === true;
       if (!sentPrivately) app.log.info(record, 'HTTP access');
     }
-    done();
   });
 
   return (schema) => {
@@ -266,8 +280,12 @@ export function registerAccessLog(
         const resolve = field.resolve ?? defaultFieldResolver;
         const name = roots.has(field.name) ? field.name : 'other';
         field.resolve = function (this: unknown, source, args, context: AccessContext, info) {
-          if (context.reply !== undefined)
-            requests.get(context.reply.request)?.graphql?.fields.add(name);
+          const entry =
+            context.reply === undefined ? undefined : requests.get(context.reply.request)?.graphql;
+          if (entry !== undefined) {
+            entry.fields.add(name);
+            if (observe !== undefined && expensiveField(field.name, args)) entry.heavyFields++;
+          }
           return resolve.call(this, source, args, context, info);
         };
       }
