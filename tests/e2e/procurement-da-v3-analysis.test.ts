@@ -1546,6 +1546,130 @@ describe('rollups answer exactly as the live rows', () => {
     }
   });
 
+  it('reads value-bounded stats as a dated and an undated part, as one statement does, the dated one index-only', async () => {
+    // PROC-5AZG (owner, 6 Dec 2026): value bounds within a window, and no other filter, read the
+    // dated and the undated rows apart. The answer must be the one-statement answer, for ranges
+    // with undated rows, with none and with no row at all.
+    if (db === undefined || container === undefined) throw new Error('no database');
+    const statements: { sql: string; parameters: readonly unknown[] }[] = [];
+    const logged = new Kysely<ProdDatabase>({
+      dialect: new PostgresDialect({
+        pool: new pg.Pool({ connectionString: container.getConnectionUri(), max: 1 }),
+      }),
+      log: (event) => {
+        if (event.query.sql.includes('d.n::text as rows'))
+          statements.push({ sql: event.query.sql, parameters: event.query.parameters });
+      },
+    });
+    try {
+      const source = makeDaV3AnalysisSource(logged, noNaturalPersonForms);
+      const gen = (await source.generation())._unsafeUnwrap();
+      if (gen === null) throw new Error('no generation');
+      const cases = [
+        [{ valueMin: 100, valueMax: 500, year: 2024 }, '2024-01-01', '2025-01-01'],
+        [{ valueMin: 300.25, year: 2025 }, '2025-01-01', '2026-01-01'],
+        [{ valueMax: 250, from: '2023-03', to: '2025-06' }, '2023-03-01', '2025-07-01'],
+        [{ valueMin: 999999, year: 2024 }, '2024-01-01', '2025-01-01'],
+      ] as const;
+      let undatedSeen = false;
+      for (const [bounds, from, to] of cases) {
+        const min = 'valueMin' in bounds ? String(bounds.valueMin) : null;
+        const max = 'valueMax' in bounds ? String(bounds.valueMax) : null;
+        // The one-statement answer (statsSelect over `dated or undated`).
+        const one = (
+          await sql<Record<string, string | null>>`
+            with s as (select p.finalization_day as day, p.counted, p.counted_value,
+                              p.finalization_day >= ${from}::date and p.finalization_day < ${to}::date as dated
+                       from procurement_v3.da_purchases p
+                       where p.counted
+                         and (${min}::numeric is null or p.counted_value >= ${min}::numeric)
+                         and (${max}::numeric is null or p.counted_value <= ${max}::numeric)
+                         and ((p.finalization_day >= ${from}::date and p.finalization_day < ${to}::date)
+                           or p.finalization_day is null))
+            select count(*) filter (where dated)::text as rows,
+                   count(*) filter (where dated and counted)::text as with_value,
+                   case when count(*) filter (where dated and counted) = 0 then null
+                        else (sum(counted_value) filter (where dated and counted))::text end as awarded,
+                   to_char(min(day) filter (where dated), 'YYYY-MM') as min_month,
+                   to_char(max(day) filter (where dated), 'YYYY-MM') as max_month,
+                   count(*) filter (where day is null)::text as undated_count,
+                   case when count(*) filter (where day is null and counted) = 0 then null
+                        else (sum(counted_value) filter (where day is null and counted))::text end as undated_value
+            from s`.execute(db)
+        ).rows[0];
+        const before = statements.length;
+        const stats = (await source.statsFor(DA, { ...DA, ...bounds }, gen))._unsafeUnwrap();
+        expect(statements.length, JSON.stringify(bounds)).toBe(before + 1);
+        expect(
+          {
+            rows: stats.rows,
+            with_value: stats.withValue,
+            awarded: stats.valueAwardedSum,
+            min_month: stats.minMonth,
+            max_month: stats.maxMonth,
+            undated_count: stats.undatedCount,
+            undated_value: stats.undatedValueRon,
+          },
+          JSON.stringify(bounds)
+        ).toEqual(one);
+        if (stats.undatedCount !== '0' && stats.rows !== '0') undatedSeen = true;
+        // A breakdown's totals over the same scope are the same answer.
+        const breakdown = (
+          await source.breakdownFor(DA, { ...DA, ...bounds }, gen, 'cpvDivision', 3, 'value')
+        )._unsafeUnwrap();
+        expect(breakdown.totals, JSON.stringify(bounds)).toEqual(stats);
+      }
+      expect(undatedSeen).toBe(true);
+
+      // The plan, with the production index and enough rows, once vacuumed: the dated part (and
+      // the undated one) read the index alone.
+      await sql`create index da_purchases_finalization_counted_value_idx
+        on procurement_v3.da_purchases (finalization_day, counted_value desc) where counted`.execute(
+        db
+      );
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
+           category_code, buyer_party_id, supplier_party_id)
+        select 'p5v-f-' || g, ${SOURCE}, 'accepted', date '2020-01-01' + g % 2500, g % 16 <> 0,
+               case when g % 16 <> 0 then (g * 37) % 100000 + 0.5 end, false, '45200000-9', 'rb1', 'rc2'
+        from generate_series(1, 40000) g`.execute(db);
+      await sql`vacuum analyze procurement_v3.da_purchases`.execute(db);
+      statements.length = 0;
+      await source.statsFor(DA, { ...DA, valueMin: 10000, valueMax: 50000, year: 2024 }, gen);
+      const statement = statements[0];
+      if (statement === undefined) throw new Error('no split statement');
+      const plan = await db.executeQuery<Record<string, unknown>>(
+        CompiledQuery.raw(`explain (format json) ${statement.sql}`, [...statement.parameters])
+      );
+      const scans: { node: string; index: string }[] = [];
+      const walk = (node: Readonly<Record<string, unknown>>): void => {
+        if (node['Relation Name'] === 'da_purchases') {
+          const index = node['Index Name'];
+          scans.push({
+            node: String(node['Node Type']),
+            index: typeof index === 'string' ? index : '',
+          });
+        }
+        const children = node['Plans'];
+        if (Array.isArray(children))
+          for (const child of children as Readonly<Record<string, unknown>>[]) walk(child);
+      };
+      const document = plan.rows[0]?.['QUERY PLAN'] as { Plan: Record<string, unknown> }[];
+      walk(document[0]?.Plan ?? {});
+      expect(scans).toEqual([
+        { node: 'Index Only Scan', index: 'da_purchases_finalization_counted_value_idx' },
+        { node: 'Index Only Scan', index: 'da_purchases_finalization_counted_value_idx' },
+      ]);
+    } finally {
+      await logged.destroy();
+      await sql`drop index if exists procurement_v3.da_purchases_finalization_counted_value_idx`.execute(
+        db
+      );
+      await sql`delete from procurement_v3.da_purchases where purchase_id like 'p5v-%'`.execute(db);
+      await sql`analyze procurement_v3.da_purchases`.execute(db);
+    }
+  });
+
   it('skips a supplier rollup still on the earlier shape and answers the same', async () => {
     if (db === undefined || container === undefined) throw new Error('no database');
     const scope = { ...DA, supplierCui: COMPANY.fiscalCode ?? '', from: '2023-01' };

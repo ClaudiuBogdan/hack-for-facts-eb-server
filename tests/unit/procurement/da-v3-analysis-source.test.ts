@@ -676,6 +676,65 @@ describe('party joins', () => {
     }
   });
 
+  it('reads value-bounded stats in a window as dated and undated parts (PROC-5AZG)', async () => {
+    const VALUE: AnalysisScope = {
+      grain: 'direct_acquisition',
+      valueMin: 10000,
+      valueMax: 100000,
+      year: 2025,
+    };
+    const split = (text: string) => text.includes('d.n::text as rows');
+    const MONTHS: AnalysisScope = {
+      grain: 'direct_acquisition',
+      valueMin: 5,
+      from: '2024-03',
+      to: '2025-06',
+    };
+    const reads: readonly [
+      string,
+      (s: Parameters<Parameters<typeof run>[0]>[0]) => Promise<unknown>,
+    ][] = [
+      ['stats', (s) => s.statsFor(ROUTE, VALUE, GEN)],
+      ['stats, a minimum and a month range', (s) => s.statsFor(ROUTE, MONTHS, GEN)],
+      [
+        'cpv breakdown totals',
+        (s) => s.breakdownFor(ROUTE, VALUE, GEN, 'cpvDivision', 10, 'value'),
+      ],
+    ];
+    for (const [label, read] of reads) {
+      const { data, result } = await run(read);
+      expect((result as { isOk: () => boolean }).isOk(), label).toBe(true);
+      const stats = data.filter((text) => text.includes('as undated_value'));
+      expect(stats, label).toHaveLength(1);
+      const text = stats[0] ?? '';
+      expect(split(text), label).toBe(true);
+      // The dated part reads only indexed columns, with no OR and no per-aggregate filter.
+      expect(text, label).not.toContain(' or p.finalization_day is null');
+      expect(text, label).not.toContain('filter (');
+      expect(text, label).not.toMatch(
+        /\bcategory_code\b|\bbuyer_party_id\b|\bsupplier_party_id\b/u
+      );
+      expect(text, label).toMatch(
+        /where p\.counted and p\.counted_value (>=|<=) \$\d+::numeric[\s\S]* and \(p\.finalization_day is not null and p\.finalization_day >= [\s\S]*\) d,/u
+      );
+      expect(text, label).toMatch(/ and p\.finalization_day is null\) u$/u);
+    }
+    // Anything beside the bounds and a window, or no window at all, keeps the one statement.
+    const kept: readonly AnalysisScope[] = [
+      { ...VALUE, cpvDivision: '45' },
+      { ...VALUE, authorityCui: '4305857' },
+      { ...VALUE, buyerCounty: 'CJ' },
+      { grain: 'direct_acquisition', valueMin: 10000 },
+      { grain: 'direct_acquisition', year: 2025 },
+    ];
+    for (const scope of kept) {
+      const { data } = await run((s) => s.statsFor(ROUTE, scope, GEN));
+      const stats = data.filter((text) => text.includes('as undated_value'));
+      expect(stats, JSON.stringify(scope)).toHaveLength(1);
+      expect(split(stats[0] ?? ''), JSON.stringify(scope)).toBe(false);
+    }
+  });
+
   it('chooses a records page from da_purchases alone, then probes only its rows', async () => {
     const { data } = await run((s) =>
       s.recordsFor(ROUTE, { grain: 'direct_acquisition', supplierCui: '14399840' }, GEN, {

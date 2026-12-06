@@ -593,6 +593,8 @@ interface Compiled {
   readonly facts: Facts;
   /** Rows of the scope: dims AND (dated window OR undated). */
   readonly where: Sql;
+  /** The dims alone (true when there are none). */
+  readonly dims: Sql;
   /** Rows that feed the dated (period) aggregates. */
   readonly dated: Sql;
   readonly bounded: boolean;
@@ -733,10 +735,19 @@ const compile = (
     if (scope.valueMax !== undefined)
       conds.push(sql`p.counted_value <= ${String(scope.valueMax)}::numeric`);
   }
+  const dims = conds.length > 0 ? sql.join([...conds], sql` and `) : sql`true`;
   const { dated, bounded } = windowOn(f.day, scope);
   conds.push(sql`(${dated} or ${f.day} is null)`);
-  return ok({ facts: f, where: sql.join(conds, sql` and `), dated, bounded });
+  return ok({ facts: f, where: sql.join(conds, sql` and `), dims, dated, bounded });
 };
+
+/** A scope of value bounds and at most a window (`grain` only picks the source; PROC-5AZG). */
+const isValueWindowOnly = (scope: AnalysisScope): boolean =>
+  (scope.valueMin !== undefined || scope.valueMax !== undefined) &&
+  Object.entries(scope).every(
+    ([field, value]) =>
+      value === undefined || ['valueMin', 'valueMax', 'year', 'from', 'to', 'grain'].includes(field)
+  );
 
 /** The view joined to the whole release's per-supplier sums: one hash join over the view. */
 const WHOLE_RELEASE_JOIN = sql`left join ${PRIVACY_TABLE} sv on sv.supplier_id = r.supplier_ref`;
@@ -891,7 +902,36 @@ const toStats = (row: StatsRow | undefined): AnalysisStatsRead => ({
   valueWithheldAssociationSum: null,
 });
 
-const readStats = async (ctx: Ctx, c: Compiled): Promise<AnalysisStatsRead> => {
+/**
+ * PROC-5AZG (owner, 6 Dec 2026): the stats of value bounds within a window, and no other filter,
+ * read the dated and the undated rows apart. Read together (`dated or undated`), the plan ORed two
+ * index scans and fetched every row in range from the heap (prod, 1-5 Dec: 1.6 GiB per call). Apart,
+ * the dated part needs only `da_purchases_finalization_counted_value_idx` (finalization_day,
+ * counted_value where counted), an index-only scan while the table's pages are all-visible. Every
+ * row is counted with a value (the bounds require both), so the counts need no filter and read no
+ * other column; the answer is the one `statsSelect` gives.
+ */
+const readValueStats = async (ctx: Ctx, c: Compiled): Promise<AnalysisStatsRead> => {
+  const f = c.facts;
+  const result = await sql<StatsRow>`
+    select d.n::text as rows, d.n::text as with_value,
+           case when d.n = 0 then null else d.v::text end as awarded,
+           to_char(d.lo, 'YYYY-MM') as min_month, to_char(d.hi, 'YYYY-MM') as max_month,
+           u.n::text as undated_count, case when u.n = 0 then null else u.v::text end as undated_value
+    from (select count(*) as n, sum(p.counted_value) as v, min(${f.day}) as lo, max(${f.day}) as hi
+          ${f.from} where ${c.dims} and ${c.dated}) d,
+         (select count(*) as n, sum(p.counted_value) as v
+          ${f.from} where ${c.dims} and ${f.day} is null) u`.execute(ctx.trx);
+  return toStats(result.rows[0]);
+};
+
+const readStats = async (
+  ctx: Ctx,
+  c: Compiled,
+  scope: AnalysisScope
+): Promise<AnalysisStatsRead> => {
+  if (c.bounded && c.facts.rollup === null && isValueWindowOnly(scope))
+    return readValueStats(ctx, c);
   const result = await sql<StatsRow>`
     select ${statsSelect(c)} ${c.facts.from} where ${c.where}`.execute(ctx.trx);
   return toStats(result.rows[0]);
@@ -1329,7 +1369,7 @@ export const makeDaV3AnalysisSource = (
         async (ctx) => {
           const c = compile(ctx, scope);
           if (c.isErr()) return err(c.error);
-          return ok(await readStats(ctx, c.value));
+          return ok(await readStats(ctx, c.value, scope));
         },
         seen,
         scope.supplierCui
@@ -1546,7 +1586,7 @@ export const makeDaV3AnalysisSource = (
           // The scope's totals never name a supplier: compiled without the supplier join.
           const whole = compile(ctx, scope, dimension, false, false, false);
           if (whole.isErr()) return err(whole.error);
-          const totals = await readStats(ctx, whole.value);
+          const totals = await readStats(ctx, whole.value, scope);
           const { dated, where } = c;
           // The unknown bucket (no supplier: supplier_ref NULL, the key's first case) is read from
           // the scope's own rows, so a rollup never joins the view for it.
@@ -1633,7 +1673,7 @@ export const makeDaV3AnalysisSource = (
           // The scope's totals never name a supplier: compiled without the supplier join.
           const whole = compile(ctx, scope, 'supplier', false, false, false);
           if (whole.isErr()) return err(whole.error);
-          const totals = await readStats(ctx, whole.value);
+          const totals = await readStats(ctx, whole.value, scope);
           const { dated, where } = c;
           const measure = basis === 'value' ? sql`coalesce(${f.money(dated)}, 0)` : f.rows(dated);
           // Exact: no rounding before core computes shares and HHI.
