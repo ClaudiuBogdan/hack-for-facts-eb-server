@@ -1,6 +1,6 @@
 /**
  * The native money factors (`makeNativeBudgetFactors`, codebase plan §WP3,
- * T-13): the kernel build reads factor set 2 ONLY, admits it only under its
+ * T-13): the kernel build reads factor set 3 ONLY, admits it only under its
  * recorded manifest digest, and never asks the reader for a current pointer
  * (the port offered here throws on `current`). The mismatch and missing-kind
  * refusals are re-pinned through this wrapper; the finer set-source semantics
@@ -49,17 +49,17 @@ const reader = (load: FactorSetReaderPort['load']) => {
 };
 
 describe('makeNativeBudgetFactors', () => {
-  it('pins set 2 under its recorded digest', () => {
-    expect(NATIVE_FACTOR_SET_ID).toBe('2');
+  it('pins set 3 under its recorded digest', () => {
+    expect(NATIVE_FACTOR_SET_ID).toBe('3');
     expect(NATIVE_FACTOR_SET_DIGEST).toBe(
-      '5f2948ec1c350530b43d38b76dbad34bdf3251c9d451d255a41ca015067c3195'
+      '98ac85a9e72828fbe76e20dd1717aa8470721a39db19f4b0bafba007606ab1b2'
     );
   });
 
-  it('requests exactly set 2 and serves its yearly series as exact decimals', async () => {
+  it('requests exactly set 3 and serves its yearly series as exact decimals', async () => {
     const { requested, port } = reader(() => Promise.resolve(ok(table())));
     const yearly = (await makeNativeBudgetFactors(port).yearly('cpi_index'))._unsafeUnwrap();
-    expect(requested).toEqual(['2']);
+    expect(requested).toEqual(['3']);
     expect([...(yearly ?? [])].map(([year, value]) => [year, value.toString()])).toEqual([
       [2022, '122.5'],
       [2023, '123.5'],
@@ -76,23 +76,23 @@ describe('makeNativeBudgetFactors', () => {
       const { port } = reader(() => Promise.resolve(ok(table(over))));
       expect((await makeNativeBudgetFactors(port).yearly('cpi_index'))._unsafeUnwrapErr()).toEqual({
         type: 'ServiceUnavailable',
-        message: 'Factor set 2 does not match its configured manifest',
+        message: 'Factor set 3 does not match its configured manifest',
       });
     }
   });
 
   it('propagates a reader failure and refuses a set without the requested yearly kind', async () => {
     const failing = reader(() =>
-      Promise.resolve(err({ type: 'ServiceUnavailable', message: 'set 2 is not promoted' }))
+      Promise.resolve(err({ type: 'ServiceUnavailable', message: 'set 3 is not promoted' }))
     );
     expect(
       (await makeNativeBudgetFactors(failing.port).yearly('cpi_index'))._unsafeUnwrapErr()
-    ).toEqual({ type: 'ServiceUnavailable', message: 'set 2 is not promoted' });
+    ).toEqual({ type: 'ServiceUnavailable', message: 'set 3 is not promoted' });
 
     const { port } = reader(() => Promise.resolve(ok(table())));
     expect((await makeNativeBudgetFactors(port).yearly('ron_per_eur'))._unsafeUnwrapErr()).toEqual({
       type: 'ServiceUnavailable',
-      message: 'Factor set 2 has no yearly ron_per_eur series',
+      message: 'Factor set 3 has no yearly ron_per_eur series',
     });
   });
 });

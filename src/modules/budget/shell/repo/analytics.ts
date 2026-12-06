@@ -23,12 +23,14 @@
  * choice as `cpi-level.ts`). Deleted with the legacy entrypoint (review N/N1,
  * DP-11).
  *
- * The table is a COPY of factor set 2 (`core.normalization_factors`, digest
- * `NATIVE_FACTOR_SET_DIGEST`, promoted 2026-09-08, run 23230), as decimal
+ * The table is a COPY of factor set 3 (`core.normalization_factors`, digest
+ * `NATIVE_FACTOR_SET_DIGEST`, promoted 2026-12-06, run 52563; set 2 plus a
+ * PROVISIONAL 2026 ron_per_eur, scrapper REF-T0BX), as decimal
  * strings — no float arithmetic anywhere on this path. Every value and year is
  * pinned against the fixture read from that set
- * (`tests/unit/budget/embedded-factor-table.test.ts`); the former 2026 estimates
- * are gone (owner rule: embedded estimates must not outlive the promoted set),
+ * (`tests/unit/budget/embedded-factor-table.test.ts`); the former embedded 2026
+ * estimates are gone (owner rule: embedded estimates must not outlive the
+ * promoted set), and 2026 EUR is now the promoted set's own value,
  * so a year past the table carries the last promoted year forward, exactly as
  * any other year past the table did. `TOTAL` is the identity (multiplier=1) —
  * the common path — and never touches the factor table.
@@ -41,7 +43,7 @@ import { HUNDRED, legacyDecimal } from '../../core/legacy-analytics/decimal.js';
 import type { BudgetNormalization } from '../../core/constants.js';
 
 /**
- * Average RON→EUR rate per year (divide RON by this for EUR) — factor set 2
+ * Average RON→EUR rate per year (divide RON by this for EUR) — factor set 3
  * `ron_per_eur`, every year the set carries.
  * Deprecated (prose, not tool-visible, like `cpi-level.ts`): compatibility path
  * only, see the header.
@@ -68,11 +70,12 @@ export const FX_RON_PER_EUR: Readonly<Record<number, string>> = {
   2023: '4.9465',
   2024: '4.9746',
   2025: '5.0415',
+  2026: '5.2079',
 };
 
 /**
  * Nominal GDP (RON) per year, for percent-of-GDP (amount * 100 / gdp) — factor
- * set 2 `gdp_ron`, every year the set carries.
+ * set 3 `gdp_ron`, every year the set carries.
  * Deprecated (prose, not tool-visible, like `cpi-level.ts`): compatibility path
  * only, see the header.
  */
