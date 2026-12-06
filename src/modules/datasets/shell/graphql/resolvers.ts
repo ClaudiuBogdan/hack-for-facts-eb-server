@@ -13,8 +13,18 @@ export interface MakeDatasetsListResolversDeps {
   readonly datasetRepo: DatasetRepo;
 }
 
+interface DatasetFilterArg {
+  readonly search?: string | null;
+  readonly ids?: readonly string[] | null;
+}
+
+const withoutNullMembers = (filter: DatasetFilterArg): DatasetFilter => ({
+  ...(filter.search != null ? { search: filter.search } : {}),
+  ...(filter.ids != null ? { ids: [...filter.ids] } : {}),
+});
+
 interface DatasetsQueryArgs {
-  readonly filter?: DatasetFilter | null;
+  readonly filter?: DatasetFilterArg | null;
   readonly limit?: number | null;
   readonly offset?: number | null;
   readonly lang?: string | null;
@@ -27,7 +37,8 @@ export const makeDatasetsListResolvers = (deps: MakeDatasetsListResolversDeps) =
       const result = await listDatasets(
         { datasetRepo: deps.datasetRepo },
         {
-          ...(args.filter != null ? { filter: args.filter } : {}),
+          // The SDL lets each filter member be null; the use case reads an absent member as „no filter", so null is omitted.
+          ...(args.filter != null ? { filter: withoutNullMembers(args.filter) } : {}),
           limit: Math.min(Math.max(1, args.limit ?? DEFAULT_LIMIT), MAX_LIMIT),
           offset: Math.max(0, args.offset ?? 0),
           ...(args.lang != null && args.lang !== '' ? { lang: args.lang } : {}),

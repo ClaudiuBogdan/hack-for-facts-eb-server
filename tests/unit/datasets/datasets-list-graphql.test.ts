@@ -113,4 +113,15 @@ describe('datasets (static chart datasets list)', () => {
     const data = await run<ListAnswer>(BY_IDS, { ids: ['ro.economics.gdp.yearly'], lang: 'RO' });
     expect(data.datasets.nodes.map((node) => node.id)).toEqual(['ro.economics.gdp.yearly']);
   });
+
+  it('reads a null filter member as no filter, never an internal error', async () => {
+    const all = await run<ListAnswer>(LIST, { search: '', limit: 100, offset: 0 });
+    for (const filter of ['{ ids: null }', '{ search: null }']) {
+      const data = await run<ListAnswer>(
+        `query { datasets(filter: ${filter}, limit: 100) { nodes { id name xAxis { unit } } pageInfo { totalCount hasNextPage } } }`,
+        {}
+      );
+      expect(data.datasets.pageInfo.totalCount).toBe(all.datasets.pageInfo.totalCount);
+    }
+  });
 });

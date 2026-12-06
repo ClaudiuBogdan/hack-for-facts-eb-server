@@ -448,6 +448,17 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'graphql',
+    name: 'Query.datasets',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'limit' },
+      { kind: 'offset', path: 'offset' },
+    ],
+    reason:
+      "Static chart datasets (bundled YAML): the chart editor's static series picker, not an index list.",
+  },
+  {
+    transport: 'graphql',
     name: 'Query.insDatasets',
     access: 'open',
     args: [
