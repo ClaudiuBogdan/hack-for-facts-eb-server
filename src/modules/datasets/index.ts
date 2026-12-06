@@ -9,7 +9,9 @@ export { getStaticChartAnalytics } from './core/usecases/get-static-chart-analyt
 export { localizeDataset, toDatasetSummary } from './core/usecases/localize-dataset.js';
 export { mapAxisType, mapFrequencyToGranularity } from './core/usecases/map-axis-type.js';
 
-// GraphQL
+// GraphQL (the list beside the kernel's `staticChartAnalytics`)
+export { DATASETS_LIST_TYPEDEFS } from './shell/graphql/schema.js';
+export { makeDatasetsListResolvers } from './shell/graphql/resolvers.js';
 
 // Types
 export type {

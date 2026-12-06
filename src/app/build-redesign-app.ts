@@ -79,7 +79,12 @@ import {
 } from '../modules/budget/index.js';
 import { makeClerkUserDeletionRoutes } from '../modules/clerk-webhooks/index.js';
 import { makeCompaniesModule } from '../modules/companies/index.js';
-import { createDatasetRepo, getStaticChartAnalytics } from '../modules/datasets/index.js';
+import {
+  createDatasetRepo,
+  DATASETS_LIST_TYPEDEFS,
+  getStaticChartAnalytics,
+  makeDatasetsListResolvers,
+} from '../modules/datasets/index.js';
 import { makeElectionsModule } from '../modules/elections/index.js';
 import { makeDbHealthChecker } from '../modules/health/index.js';
 import { makeInsNativeModule, type InsReadSession } from '../modules/ins-native/index.js';
@@ -748,13 +753,15 @@ export const registerRedesignSurface = async (
     kernel.contributors.register(budget.contributor);
     sitemapSources.push(...budget.sitemapSources);
     moduleSlices.push(budget.graphqlSlice);
-    // Saved chart datasets are bundled with the API image.
+    // Saved chart datasets are bundled with the API image: their series (`staticChartAnalytics`) and the list the
+    // chart editor's „Serie statică" searches and labels by (`datasets`, restored 6 Dec 2026 after d10d6e39).
     const datasetRepo = createDatasetRepo({ rootDir: './datasets/yaml' });
     moduleSlices.push({
       source: 'static-chart-datasets',
-      typeDefs:
-        'extend type Query { staticChartAnalytics(seriesIds: [ID!]!, lang: String): [AnalyticsSeries!]! }',
+      typeDefs: `extend type Query { staticChartAnalytics(seriesIds: [ID!]!, lang: String): [AnalyticsSeries!]! }
+${DATASETS_LIST_TYPEDEFS}`,
     });
+    moduleResolvers.push(makeDatasetsListResolvers({ datasetRepo }));
     moduleResolvers.push({
       Query: {
         staticChartAnalytics: async (
