@@ -17,8 +17,11 @@ import {
   NATIVE_FACTOR_SET_ID,
 } from '@/modules/budget/shell/native/factors.js';
 
+import setThree from '../normalization/fixtures/factor-set-3.json' with { type: 'json' };
+
 import type {
   FactorSetReaderPort,
+  FactorSetRow,
   FactorSetTable,
 } from '@/modules/budget/core/legacy-analytics/factor-set-port.js';
 
@@ -94,5 +97,22 @@ describe('makeNativeBudgetFactors', () => {
       type: 'ServiceUnavailable',
       message: 'Factor set 3 has no yearly ron_per_eur series',
     });
+  });
+
+  it('serves the promoted set-3 2026 EUR and USD rates from the read fixture', async () => {
+    const fixtureTable: FactorSetTable = {
+      factorSetId: setThree.factorSetId,
+      manifestDigest: setThree.digest,
+      // The read fixture, value text as PostgreSQL returned it (kinds and YEAR frequency).
+      rows: setThree.rows as readonly FactorSetRow[],
+    };
+    const { port } = reader(() => Promise.resolve(ok(fixtureTable)));
+    const factors = makeNativeBudgetFactors(port);
+    const eur = (await factors.yearly('ron_per_eur'))._unsafeUnwrap();
+    const usd = (await factors.yearly('ron_per_usd'))._unsafeUnwrap();
+    expect(eur?.get(2026)?.toString()).toBe('5.2079');
+    expect(usd?.get(2026)?.toString()).toBe('4.5207');
+    expect(usd?.get(2025)?.toString()).toBe('4.4705');
+    expect(usd?.has(2027)).toBe(false);
   });
 });
