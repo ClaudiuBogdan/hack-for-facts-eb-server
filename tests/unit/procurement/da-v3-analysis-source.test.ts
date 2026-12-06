@@ -733,6 +733,16 @@ describe('party joins', () => {
       expect(stats, JSON.stringify(scope)).toHaveLength(1);
       expect(split(stats[0] ?? ''), JSON.stringify(scope)).toBe(false);
     }
+    // Totals that join a party or the buyer's place need the heap: one statement, as before.
+    for (const dimension of ['authority', 'buyerCounty', 'buyerRegion', 'buyerSiruta'] as const) {
+      const { data, result } = await run((s) =>
+        s.breakdownFor(ROUTE, VALUE, GEN, dimension, 10, 'value')
+      );
+      expect((result as { isOk: () => boolean }).isOk(), dimension).toBe(true);
+      const stats = data.filter((text) => text.includes('as undated_value'));
+      expect(stats, dimension).toHaveLength(1);
+      expect(split(stats[0] ?? ''), dimension).toBe(false);
+    }
   });
 
   it('chooses a records page from da_purchases alone, then probes only its rows', async () => {

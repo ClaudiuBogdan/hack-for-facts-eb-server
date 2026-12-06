@@ -595,6 +595,8 @@ interface Compiled {
   readonly where: Sql;
   /** The dims alone (true when there are none). */
   readonly dims: Sql;
+  /** The live rows join a party or the buyer's place: `from` is more than the purchases. */
+  readonly joined: boolean;
   /** Rows that feed the dated (period) aggregates. */
   readonly dated: Sql;
   readonly bounded: boolean;
@@ -738,7 +740,8 @@ const compile = (
   const dims = conds.length > 0 ? sql.join([...conds], sql` and `) : sql`true`;
   const { dated, bounded } = windowOn(f.day, scope);
   conds.push(sql`(${dated} or ${f.day} is null)`);
-  return ok({ facts: f, where: sql.join(conds, sql` and `), dims, dated, bounded });
+  const joined = rollup === null && (joins.buyer || joins.supplier || geo);
+  return ok({ facts: f, where: sql.join(conds, sql` and `), dims, joined, dated, bounded });
 };
 
 /** A scope of value bounds and at most a window (`grain` only picks the source; PROC-5AZG). */
@@ -909,7 +912,9 @@ const toStats = (row: StatsRow | undefined): AnalysisStatsRead => ({
  * the dated part needs only `da_purchases_finalization_counted_value_idx` (finalization_day,
  * counted_value where counted), an index-only scan while the table's pages are all-visible. Every
  * row is counted with a value (the bounds require both), so the counts need no filter and read no
- * other column; the answer is the one `statsSelect` gives.
+ * other column; the answer is the one `statsSelect` gives. Only for the purchases alone: totals
+ * that join a party or the buyer's place (a breakdown by authority or geography) need the heap,
+ * and would build the join twice.
  */
 const readValueStats = async (ctx: Ctx, c: Compiled): Promise<AnalysisStatsRead> => {
   const f = c.facts;
@@ -930,7 +935,7 @@ const readStats = async (
   c: Compiled,
   scope: AnalysisScope
 ): Promise<AnalysisStatsRead> => {
-  if (c.bounded && c.facts.rollup === null && isValueWindowOnly(scope))
+  if (c.bounded && c.facts.rollup === null && !c.joined && isValueWindowOnly(scope))
     return readValueStats(ctx, c);
   const result = await sql<StatsRow>`
     select ${statsSelect(c)} ${c.facts.from} where ${c.where}`.execute(ctx.trx);
