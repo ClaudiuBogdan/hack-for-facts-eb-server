@@ -23,7 +23,7 @@ overrides:
   postcss: 8.5.12
   'undici@7': 7.30.2
   'body-parser@2': 2.4.0
-  'cross-spawn@7': 7.1.0
+  'cross-spawn@7': 7.1.1
   'systeminformation@5': 5.33.16
   uuid: 14.0.0
   # GHSA-37g9-w4hg-h9qr / CVE-2026-140009 (high, Trivy 2026-12-02): ws <8.23.0 pong memory DoS.
