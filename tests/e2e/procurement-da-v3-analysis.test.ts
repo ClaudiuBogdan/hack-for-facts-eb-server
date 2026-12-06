@@ -1379,7 +1379,7 @@ describe('rollups answer exactly as the live rows', () => {
         select 'p5a-' || r.tag || '-' || g, r.source, 'accepted',
                case when g % 9 = 0 then null else date '2024-07-01' + (g * 17) % 400 end,
                g % 5 <> 0, case when g % 5 <> 0 then g * 10 + 0.5 end, false,
-               (array['45200000-9', '45100000-8', '44110000-4'])[1 + g % 3], r.buyer,
+               (array['45200000-9', '45100000-8', '44110000-4'])[1 + (g / 2) % 3], r.buyer,
                r.suppliers[1 + g % array_length(r.suppliers, 1)]
         from (values (${SOURCE}, 'rb6', 'a', 60, array['rc2', ${COMPANY.portalPartyId}, null]),
                      (${ARCHIVE}, 'rb6x', 'b', 30, array['rc2']),
@@ -1404,11 +1404,13 @@ describe('rollups answer exactly as the live rows', () => {
             awarded: string | null;
             undated: string;
             rc2: string;
+            unknown: string;
           }>`select count(*) filter (where p.finalization_day is not null)::text as rows,
                   count(*) filter (where p.finalization_day is not null and p.counted)::text as with_value,
                   (sum(p.counted_value) filter (where p.finalization_day is not null and p.counted))::text as awarded,
                   count(*) filter (where p.finalization_day is null)::text as undated,
-                  count(*) filter (where p.finalization_day is not null and p.supplier_party_id = 'rc2')::text as rc2
+                  count(*) filter (where p.finalization_day is not null and p.supplier_party_id = 'rc2')::text as rc2,
+                  count(*) filter (where p.finalization_day is not null and p.supplier_party_id is null)::text as unknown
            from procurement_v3.da_purchases p
            where (p.source_name, p.buyer_party_id) in (select d.source_name, d.portal_party_id
                from procurement_v3.da_parties d
@@ -1424,6 +1426,7 @@ describe('rollups answer exactly as the live rows', () => {
       if (want === undefined) throw new Error('no oracle row');
       expect(Number(want.rows)).toBeGreaterThan(10);
       expect(Number(want.undated)).toBeGreaterThan(0);
+      expect(Number(want.unknown)).toBeGreaterThan(0);
       const breakdown = (
         await source.breakdownFor(DA, scopeOf('1000006'), gen, 'supplier', 100, 'count')
       )._unsafeUnwrap();
@@ -1439,6 +1442,10 @@ describe('rollups answer exactly as the live rows', () => {
       expect(breakdown.buckets.find((bucket) => bucket.key === '2000002')?.recordCount).toBe(
         want.rc2
       );
+      // The unknown bucket (no supplier) is read on its own: compared directly.
+      expect(breakdown.buckets.find((bucket) => bucket.kind === 'unknown')?.recordCount).toBe(
+        want.unknown
+      );
       expect(
         breakdown.buckets.reduce((sum, bucket) => sum + BigInt(bucket.recordCount), 0n).toString()
       ).toBe(want.rows);
@@ -1449,6 +1456,7 @@ describe('rollups answer exactly as the live rows', () => {
       expect(concentration.supplierCount).toBe(
         breakdown.buckets.filter((bucket) => bucket.kind === 'top').length
       );
+      expect(concentration.unknownSupplierMeasure).toBe(want.unknown);
       // The other buyer: its own supplier only, all of its rows.
       const other = await oracle('1000007');
       const otherBreakdown = (
@@ -1519,12 +1527,23 @@ describe('rollups answer exactly as the live rows', () => {
       };
       const document = plan.rows[0]?.['QUERY PLAN'] as { Plan: Record<string, unknown> }[];
       walk(document[0]?.Plan ?? {});
+      // Each source's ids keyed on the buyer index; the day index may serve only the undated rows
+      // (as on prod, where it answers `finalization_day IS NULL`).
       const keyed = scans.filter((scan) => scan.index !== '');
-      expect(keyed).toHaveLength(2);
-      for (const scan of keyed) {
-        expect(scan.index).toBe('da_purchases_buyer_day_idx');
-        expect(scan.condition).toMatch(/buyer_party_id = ANY/u);
-      }
+      for (const scan of keyed)
+        if (scan.index === 'da_purchases_buyer_day_idx')
+          expect(scan.condition).toMatch(/buyer_party_id = ANY/u);
+        else
+          expect(scan).toMatchObject({
+            index: 'da_purchases_finalization_day_idx',
+            condition: '(finalization_day IS NULL)',
+          });
+      const byBuyer = keyed.filter((scan) => scan.index === 'da_purchases_buyer_day_idx');
+      for (const ids of ["'{rb6}'", "'{rb6x}'"])
+        expect(
+          byBuyer.some((scan) => scan.condition.includes(ids)),
+          ids
+        ).toBe(true);
       expect(scans.some((scan) => scan.node === 'Seq Scan')).toBe(false);
     } finally {
       await logged.destroy();
