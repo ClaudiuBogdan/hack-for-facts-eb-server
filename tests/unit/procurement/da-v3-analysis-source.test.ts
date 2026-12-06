@@ -44,12 +44,16 @@ const run = async (
     records?: readonly Record<string, unknown>[];
     /** The after-read probe (build, privacy and column in one statement) fails. */
     probeFails?: boolean;
+    /** PROC-5AZG: the buyer code's public party keys, as the key lookup reads them. */
+    buyerKeys?: readonly { source_name: string; portal_party_id: string }[];
   } = {}
 ) => {
   const captured: CapturedQuery[] = [];
   const isolation: unknown[] = [];
   const db = makeCapturingDb(captured, {
     respond: (text) => {
+      if (text.trimStart().startsWith('select pp.source_name, pp.portal_party_id'))
+        return options.buyerKeys ?? [];
       if (
         options.probeFails === true &&
         text.includes('as build_id') &&
@@ -567,6 +571,108 @@ describe('party joins', () => {
         );
         expect(joined, label).toBeGreaterThan(off);
       }
+    }
+  });
+
+  it('binds the buyer ids of a live supplier breakdown or concentration, read before the hash join (PROC-5AZG)', async () => {
+    const OFF = 'set local enable_nestloop = off';
+    const LOOKUP = 'select pp.source_name, pp.portal_party_id';
+    const SUBQUERY = '(p.source_name, p.buyer_party_id) in (select';
+    // A buyer with ids in both sources; the code is asked with a leading zero.
+    const SCOPE: AnalysisScope = {
+      grain: 'direct_acquisition',
+      authorityCui: '04305857',
+      cpvDivision: '45',
+      year: 2025,
+    };
+    const buyerKeys = [
+      { source_name: 'elicitatie_api_pub', portal_party_id: 'b1' },
+      { source_name: 'elicitatie_api_pub', portal_party_id: 'b2' },
+      { source_name: 'elicitatie_istoric_api_pub', portal_party_id: 'a1' },
+    ];
+    const reads: readonly [
+      string,
+      (s: Parameters<Parameters<typeof run>[0]>[0]) => Promise<unknown>,
+    ][] = [
+      ['by supplier', (s) => s.breakdownFor(ROUTE, SCOPE, GEN, 'supplier', 10, 'value')],
+      ['concentration', (s) => s.concentrationFor(ROUTE, SCOPE, GEN, 'value')],
+    ];
+    for (const [label, read] of reads) {
+      const { captured, result } = await run(read, { buyerKeys });
+      expect((result as { isOk: () => boolean }).isOk(), label).toBe(true);
+      const lookups = captured.filter((query) => query.sql.trimStart().startsWith(LOOKUP));
+      expect(lookups, label).toHaveLength(1);
+      expect(lookups[0]?.sql, label).toContain(`from "procurement_v3"."da_parties_public" pp`);
+      expect(lookups[0]?.sql, label).toContain(
+        "pp.party_kind = 'buyer' and pp.fiscal_code_status = 'valid'"
+      );
+      expect(lookups[0]?.parameters, label).toEqual(['4305857']);
+      // Read before nested loops go off, so the lookup keeps the planner's choice.
+      const texts = captured.map((query) => query.sql);
+      expect(texts.indexOf(lookups[0]?.sql ?? ''), label).toBeLessThan(
+        texts.findIndex((text) => text.includes(OFF))
+      );
+      // Every purchase read binds the ids per source; none reads the buyer's subquery.
+      const purchases = captured.filter((query) =>
+        query.sql.includes('"procurement_v3"."da_purchases" p')
+      );
+      expect(purchases.length, label).toBeGreaterThanOrEqual(label === 'by supplier' ? 3 : 2);
+      for (const query of purchases) {
+        expect(query.sql, label).not.toContain(SUBQUERY);
+        expect(query.sql, label).toMatch(
+          /\(\(p\.source_name = \$\d+ and p\.buyer_party_id = any\(\$\d+::text\[\]\)\) or \(p\.source_name = \$\d+ and p\.buyer_party_id = any\(\$\d+::text\[\]\)\)\)/u
+        );
+        expect(query.parameters, label).toEqual(
+          expect.arrayContaining([
+            'elicitatie_api_pub',
+            ['b1', 'b2'],
+            'elicitatie_istoric_api_pub',
+            ['a1'],
+          ])
+        );
+      }
+    }
+    // A code with no public party key matches nothing.
+    const none = await run((s) => s.breakdownFor(ROUTE, SCOPE, GEN, 'supplier', 10, 'value'));
+    const purchases = none.data.filter((text) =>
+      text.includes('"procurement_v3"."da_purchases" p')
+    );
+    expect(purchases.length).toBeGreaterThanOrEqual(3);
+    for (const text of purchases) {
+      expect(text).toMatch(/where false and /u);
+      expect(text).not.toContain('p.buyer_party_id');
+    }
+    // A read a rollup answers reads no keys, and every other read keeps the subquery.
+    const others: readonly [
+      string,
+      (s: Parameters<Parameters<typeof run>[0]>[0]) => Promise<unknown>,
+      readonly string[],
+    ][] = [
+      [
+        'rolled up',
+        (s) => s.breakdownFor(ROUTE, AUTHORITY, GEN, 'supplier', 10, 'value'),
+        ['da_rollup_authority_supplier_month'],
+      ],
+      ['stats', (s) => s.statsFor(ROUTE, SCOPE, GEN), []],
+      ['by cpv group', (s) => s.breakdownFor(ROUTE, SCOPE, GEN, 'cpvGroup', 10, 'value'), []],
+      ['distinct suppliers', (s) => s.distinctSeriesFor(ROUTE, SCOPE, GEN, 'supplier', 'year'), []],
+      [
+        'records',
+        (s) => s.recordsFor(ROUTE, SCOPE, GEN, { sort: 'date_desc', offset: 0, limit: 25 }),
+        [],
+      ],
+    ];
+    for (const [label, read, rollups] of others) {
+      const { captured, result } = await run(read, { buyerKeys, rollups });
+      expect((result as { isOk: () => boolean }).isOk(), label).toBe(true);
+      expect(
+        captured.some((query) => query.sql.trimStart().startsWith(LOOKUP)),
+        label
+      ).toBe(false);
+      expect(
+        captured.some((query) => query.sql.includes('p.buyer_party_id = any(')),
+        label
+      ).toBe(false);
     }
   });
 

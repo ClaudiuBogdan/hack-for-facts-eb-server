@@ -188,6 +188,18 @@ interface Ctx {
    * code up matches nothing (fail closed).
    */
   readonly clearedSupplier?: string;
+  /**
+   * PROC-5AZG: the read's buyer code (leading zeros dropped) and its public party keys, read in
+   * this snapshot by `withBuyerKeys`. A live buyer scope of that code binds these ids instead of
+   * the party-id subquery.
+   */
+  readonly buyerKeys?: { readonly code: string; readonly keys: readonly PartyKey[] };
+}
+
+/** One public party row's key: what a party scope's subquery reads, as a row. */
+interface PartyKey {
+  readonly source_name: string;
+  readonly portal_party_id: string;
 }
 
 /** Which rollups exist and are readable: absent ones are read live, so nothing depends on them. */
@@ -379,6 +391,21 @@ const partyIds = (kind: 'buyer' | 'supplier', column: Sql, code: string, gate: S
   sql`(p.source_name, ${column}) in (select pp.source_name, pp.portal_party_id from ${PARTIES} pp
       where pp.party_kind = ${kind} and pp.fiscal_code_status = 'valid' and pp.fiscal_code_clean = ${code}${gate})`;
 
+/** A buyer's party keys as a condition on the purchases: per source, its ids bound as one array. */
+const buyerIdsCondition = (keys: readonly PartyKey[]): Sql => {
+  const sources = [...new Set(keys.map((key) => key.source_name))];
+  if (sources.length === 0) return sql`false`;
+  return sql`(${sql.join(
+    sources.map(
+      (source) =>
+        sql`(p.source_name = ${source} and p.buyer_party_id = any(${keys
+          .filter((key) => key.source_name === source)
+          .map((key) => key.portal_party_id)}::text[]))`
+    ),
+    sql` or `
+  )})`;
+};
+
 /**
  * The live rows. `pointReads` (a records page: a few rows by an index order) probes each row's
  * parties through fenced lateral subqueries; aggregates join the view plainly (see
@@ -401,7 +428,10 @@ const liveFacts = (ctx: Ctx, geo: boolean, pointReads: boolean, joins: PartyJoin
     counted: (pred) => sql`count(*) filter (where ${pred} and p.counted)`,
     money: (pred) => sql`sum(p.counted_value) filter (where ${pred} and p.counted)`,
     authority: sql`case when b.fiscal_code_status = 'valid' then b.fiscal_code_clean end`,
-    authorityScope: (code) => partyIds('buyer', sql`p.buyer_party_id`, code),
+    authorityScope: (code) =>
+      ctx.buyerKeys?.code === code
+        ? buyerIdsCondition(ctx.buyerKeys.keys)
+        : partyIds('buyer', sql`p.buyer_party_id`, code),
     // A withheld supplier has no public row: "no supplier" is the purchase's own null id.
     supplierKey: sql`case when p.supplier_party_id is null then null
         when ${named} then s.fiscal_code_clean
@@ -751,6 +781,26 @@ interface SupplierRows {
  */
 const hashSupplierJoin = async (ctx: Ctx, c: Compiled): Promise<void> => {
   if (c.facts.rollup === null) await sql`set local enable_nestloop = off`.execute(ctx.trx);
+};
+
+/**
+ * PROC-5AZG (owner, 6 Dec 2026): a live read keyed by supplier with a buyer code (a supplier
+ * breakdown or concentration) binds the buyer's party ids, read first, like the records list
+ * (PROC-NPT7). Without nested loops (`hashSupplierJoin`) the party-id subquery could not drive
+ * `da_purchases_buyer_day_idx`, and the plan read every purchase of the window (prod, 5 Dec: 6-8 GiB
+ * per statement; the largest buyer's 2025 cost 2.17M, against 17k with the ids bound). The keys
+ * come from the same view, with the same condition, in the same snapshot as the subquery, so the
+ * rows are the same; a code with no key matches nothing. Call it before `hashSupplierJoin`, so the
+ * lookup keeps the planner's choice. A read a rollup answers needs no ids and reads none.
+ */
+const withBuyerKeys = async (ctx: Ctx, scope: AnalysisScope, dimension: string): Promise<Ctx> => {
+  if (scope.authorityCui === undefined || chooseRollup(ctx, scope, dimension) !== null) return ctx;
+  const code = withoutLeadingZeros(scope.authorityCui);
+  const keys = await sql<PartyKey>`
+    select pp.source_name, pp.portal_party_id from ${PARTIES} pp
+    where pp.party_kind = 'buyer' and pp.fiscal_code_status = 'valid' and pp.fiscal_code_clean = ${code}
+    order by 1, 2`.execute(ctx.trx);
+  return { ...ctx, buyerKeys: { code, keys: keys.rows } };
 };
 
 const supplierRows = (
@@ -1479,7 +1529,8 @@ export const makeDaV3AnalysisSource = (
         db,
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
-        async (ctx) => {
+        async (snap) => {
+          const ctx = dimension === 'supplier' ? await withBuyerKeys(snap, scope, dimension) : snap;
           const compiled = compile(ctx, scope, dimension);
           if (compiled.isErr()) return err(compiled.error);
           const scoped = compiled.value;
@@ -1569,7 +1620,8 @@ export const makeDaV3AnalysisSource = (
         db,
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
-        async (ctx) => {
+        async (snap) => {
+          const ctx = await withBuyerKeys(snap, scope, 'supplier');
           const compiled = compile(ctx, scope, 'supplier');
           if (compiled.isErr()) return err(compiled.error);
           const scoped = compiled.value;

@@ -1339,6 +1339,213 @@ describe('rollups answer exactly as the live rows', () => {
     }
   });
 
+  it('breaks a buyer down by supplier through its bound party ids, across sources and a shared id', async () => {
+    // PROC-5AZG (owner, 6 Dec 2026): a live supplier breakdown or concentration with a buyer code
+    // binds the code's party ids, read first, per source. 1000006 has an id in each source (rb6,
+    // rb6x); the archive's rb6 is another buyer's (1000007), with its own supplier (2000009), which
+    // 1000006's answers must never count. No authority x CPV x supplier rollup exists: live reads.
+    if (db === undefined || container === undefined) throw new Error('no database');
+    const ARCHIVE = 'elicitatie_istoric_api_pub';
+    const statements: { sql: string; parameters: readonly unknown[] }[] = [];
+    const logged = new Kysely<ProdDatabase>({
+      dialect: new PostgresDialect({
+        pool: new pg.Pool({ connectionString: container.getConnectionUri(), max: 1 }),
+      }),
+      log: (event) => {
+        statements.push({ sql: event.query.sql, parameters: event.query.parameters });
+      },
+    });
+    const parties = [
+      [SOURCE, 'buyer', 'rb6', '1000006'],
+      [ARCHIVE, 'buyer', 'rb6x', '1000006'],
+      [ARCHIVE, 'buyer', 'rb6', '1000007'],
+      [ARCHIVE, 'supplier', 'rc2', '2000002'],
+      [ARCHIVE, 'supplier', 'rc9', '2000009'],
+    ] as const;
+    try {
+      for (const [source, kind, id, code] of parties)
+        await sql`insert into procurement_v3.da_parties
+          (source_name, party_kind, portal_party_id, fiscal_code_clean, fiscal_code_status, name_as_written)
+          values (${source}, ${kind}, ${id}, ${code}, 'valid', 'P')`.execute(db);
+      await sql`insert into procurement_v3.supplier_privacy (fiscal_code_clean, public, supplier_kind)
+        values ('2000009', true, 'company')`.execute(db);
+      await sql`insert into procurement_v3.supplier_names_public
+        (fiscal_code_clean, naming, display_name, code_shown) values ('2000009', 'withheld', null, true)`.execute(
+        db
+      );
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
+           category_code, buyer_party_id, supplier_party_id)
+        select 'p5a-' || r.tag || '-' || g, r.source, 'accepted',
+               case when g % 9 = 0 then null else date '2024-07-01' + (g * 17) % 400 end,
+               g % 5 <> 0, case when g % 5 <> 0 then g * 10 + 0.5 end, false,
+               (array['45200000-9', '45100000-8', '44110000-4'])[1 + g % 3], r.buyer,
+               r.suppliers[1 + g % array_length(r.suppliers, 1)]
+        from (values (${SOURCE}, 'rb6', 'a', 60, array['rc2', ${COMPANY.portalPartyId}, null]),
+                     (${ARCHIVE}, 'rb6x', 'b', 30, array['rc2']),
+                     (${ARCHIVE}, 'rb6', 'c', 30, array['rc9'])) as r(source, buyer, tag, n, suppliers),
+             generate_series(1, r.n) g`.execute(db);
+
+      const source = makeDaV3AnalysisSource(logged, noNaturalPersonForms);
+      const gen = (await source.generation())._unsafeUnwrap();
+      if (gen === null) throw new Error('no generation');
+      const scopeOf = (code: string) => ({
+        ...DA,
+        authorityCui: code,
+        cpvDivision: '45',
+        year: 2025,
+      });
+      /** The scope's purchases as the party subquery selects them (dated 2025, or undated). */
+      const oracle = async (code: string) =>
+        (
+          await sql<{
+            rows: string;
+            with_value: string;
+            awarded: string | null;
+            undated: string;
+            rc2: string;
+          }>`select count(*) filter (where p.finalization_day is not null)::text as rows,
+                  count(*) filter (where p.finalization_day is not null and p.counted)::text as with_value,
+                  (sum(p.counted_value) filter (where p.finalization_day is not null and p.counted))::text as awarded,
+                  count(*) filter (where p.finalization_day is null)::text as undated,
+                  count(*) filter (where p.finalization_day is not null and p.supplier_party_id = 'rc2')::text as rc2
+           from procurement_v3.da_purchases p
+           where (p.source_name, p.buyer_party_id) in (select d.source_name, d.portal_party_id
+               from procurement_v3.da_parties d
+               where d.party_kind = 'buyer' and d.fiscal_code_status = 'valid' and d.fiscal_code_clean = ${code})
+             and left(p.category_code, 2) = '45'
+             and (p.finalization_day is null
+               or (p.finalization_day >= date '2025-01-01' and p.finalization_day < date '2026-01-01'))`.execute(
+            logged
+          )
+        ).rows[0];
+
+      const want = await oracle('1000006');
+      if (want === undefined) throw new Error('no oracle row');
+      expect(Number(want.rows)).toBeGreaterThan(10);
+      expect(Number(want.undated)).toBeGreaterThan(0);
+      const breakdown = (
+        await source.breakdownFor(DA, scopeOf('1000006'), gen, 'supplier', 100, 'count')
+      )._unsafeUnwrap();
+      expect(breakdown.totals).toMatchObject({
+        rows: want.rows,
+        withValue: want.with_value,
+        valueAwardedSum: want.awarded,
+        undatedCount: want.undated,
+      });
+      // Every bucket together is the scope; the other buyer's supplier is never one of them.
+      const keys = breakdown.buckets.flatMap((bucket) => (bucket.key === null ? [] : [bucket.key]));
+      expect(keys).not.toContain('2000009');
+      expect(breakdown.buckets.find((bucket) => bucket.key === '2000002')?.recordCount).toBe(
+        want.rc2
+      );
+      expect(
+        breakdown.buckets.reduce((sum, bucket) => sum + BigInt(bucket.recordCount), 0n).toString()
+      ).toBe(want.rows);
+      const concentration = (
+        await source.concentrationFor(DA, scopeOf('1000006'), gen, 'count')
+      )._unsafeUnwrap();
+      expect(concentration.totals).toEqual(breakdown.totals);
+      expect(concentration.supplierCount).toBe(
+        breakdown.buckets.filter((bucket) => bucket.kind === 'top').length
+      );
+      // The other buyer: its own supplier only, all of its rows.
+      const other = await oracle('1000007');
+      const otherBreakdown = (
+        await source.breakdownFor(DA, scopeOf('1000007'), gen, 'supplier', 100, 'count')
+      )._unsafeUnwrap();
+      expect(otherBreakdown.buckets.filter((bucket) => bucket.kind === 'top')).toEqual([
+        expect.objectContaining({ key: '2000009', recordCount: other?.rows }) as unknown,
+      ]);
+      // A code with no public party matches nothing.
+      const none = (
+        await source.breakdownFor(DA, scopeOf('1000999'), gen, 'supplier', 100, 'count')
+      )._unsafeUnwrap();
+      expect(none.totals.rows).toBe('0');
+      expect(none.buckets.filter((bucket) => bucket.kind === 'top')).toEqual([]);
+
+      // The statements: one key lookup, then only bound ids on the purchases.
+      statements.length = 0;
+      await source.breakdownFor(DA, scopeOf('1000006'), gen, 'supplier', 100, 'value');
+      const lookup = statements.filter((s) =>
+        s.sql.trimStart().startsWith('select pp.source_name, pp.portal_party_id')
+      );
+      expect(lookup.map((s) => s.parameters)).toEqual([['1000006']]);
+      const reads = statements.filter((s) => s.sql.includes('"procurement_v3"."da_purchases" p'));
+      expect(reads).toHaveLength(3);
+      for (const s of reads) {
+        expect(s.sql).not.toContain('(p.source_name, p.buyer_party_id) in (select');
+        expect(s.parameters).toEqual(expect.arrayContaining([SOURCE, ['rb6'], ARCHIVE, ['rb6x']]));
+      }
+
+      // The totals' plan without nested loops (as the read runs), with the production index and
+      // enough rows: both sources' ids keyed on da_purchases_buyer_day_idx, no scan of a window.
+      await sql`create index da_purchases_buyer_day_idx
+        on procurement_v3.da_purchases (buyer_party_id, finalization_day)`.execute(db);
+      await sql`create index da_purchases_finalization_day_idx
+        on procurement_v3.da_purchases (finalization_day)`.execute(db);
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
+           category_code, buyer_party_id, supplier_party_id)
+        select 'p5a-f-' || g, ${SOURCE}, 'accepted', date '2024-01-01' + g % 700, true, g, false,
+               '45200000-9', 'filler' || g % 500, 'rc2'
+        from generate_series(1, 40000) g`.execute(db);
+      await sql`analyze procurement_v3.da_purchases`.execute(db);
+      const totals = reads.find((s) => s.sql.includes('as undated_value'));
+      if (totals === undefined) throw new Error('no totals statement');
+      const plan = await db.transaction().execute(async (trx) => {
+        await sql`set local enable_nestloop = off`.execute(trx);
+        return trx.executeQuery<Record<string, unknown>>(
+          CompiledQuery.raw(`explain (format json) ${totals.sql}`, [...totals.parameters])
+        );
+      });
+      const scans: { node: string; index: string; condition: string }[] = [];
+      const walk = (node: Readonly<Record<string, unknown>>): void => {
+        const index = node['Index Name'];
+        if (
+          node['Relation Name'] === 'da_purchases' ||
+          (typeof index === 'string' && index.startsWith('da_purchases_'))
+        ) {
+          const condition = node['Index Cond'];
+          scans.push({
+            node: String(node['Node Type']),
+            index: typeof index === 'string' ? index : '',
+            condition: typeof condition === 'string' ? condition : '',
+          });
+        }
+        const children = node['Plans'];
+        if (Array.isArray(children))
+          for (const child of children as Readonly<Record<string, unknown>>[]) walk(child);
+      };
+      const document = plan.rows[0]?.['QUERY PLAN'] as { Plan: Record<string, unknown> }[];
+      walk(document[0]?.Plan ?? {});
+      const keyed = scans.filter((scan) => scan.index !== '');
+      expect(keyed).toHaveLength(2);
+      for (const scan of keyed) {
+        expect(scan.index).toBe('da_purchases_buyer_day_idx');
+        expect(scan.condition).toMatch(/buyer_party_id = ANY/u);
+      }
+      expect(scans.some((scan) => scan.node === 'Seq Scan')).toBe(false);
+    } finally {
+      await logged.destroy();
+      await sql`drop index if exists procurement_v3.da_purchases_buyer_day_idx`.execute(db);
+      await sql`drop index if exists procurement_v3.da_purchases_finalization_day_idx`.execute(db);
+      await sql`delete from procurement_v3.da_purchases where purchase_id like 'p5a-%'`.execute(db);
+      for (const [source, kind, id] of parties)
+        await sql`delete from procurement_v3.da_parties
+          where source_name = ${source} and party_kind = ${kind} and portal_party_id = ${id}`.execute(
+          db
+        );
+      await sql`delete from procurement_v3.supplier_names_public where fiscal_code_clean = '2000009'`.execute(
+        db
+      );
+      await sql`delete from procurement_v3.supplier_privacy where fiscal_code_clean = '2000009'`.execute(
+        db
+      );
+      await sql`analyze procurement_v3.da_purchases`.execute(db);
+    }
+  });
+
   it('skips a supplier rollup still on the earlier shape and answers the same', async () => {
     if (db === undefined || container === undefined) throw new Error('no database');
     const scope = { ...DA, supplierCui: COMPANY.fiscalCode ?? '', from: '2023-01' };
