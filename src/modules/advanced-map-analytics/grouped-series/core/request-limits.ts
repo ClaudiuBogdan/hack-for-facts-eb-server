@@ -64,7 +64,8 @@ export function validateFinancialMapWork(
     if (work > MAX_GROUP_MEMBER_YEARS)
       return err(
         createInvalidInputError(
-          'Map groups exceed the request budget of 1048576 member-years; reduce groups, members or periods'
+          'Map groups exceed the request budget of 1048576 member-years; reduce groups, members or periods',
+          'work_budget'
         )
       );
   }

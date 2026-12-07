@@ -61,7 +61,10 @@ export function makeNativeMapSeriesProvider(
           )
         )
           return err(
-            createInvalidInputError('Group members must belong to the selected map boundaries')
+            createInvalidInputError(
+              'Group members must belong to the selected map boundaries',
+              'unknown_member'
+            )
           );
         const groupValues: FinancialMapGroupValue[] = [];
         const vectors: MapSeriesVector[] = [];

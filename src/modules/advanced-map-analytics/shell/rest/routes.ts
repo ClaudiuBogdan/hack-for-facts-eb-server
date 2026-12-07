@@ -30,7 +30,10 @@ import {
   type SnapshotParams,
   type UpdateMapBody,
 } from './schemas.js';
-import { deriveSnapshotFinancialGroups } from './snapshot-financial-groups.js';
+import {
+  allSnapshotFinancialGroups,
+  deriveSnapshotFinancialGroups,
+} from './snapshot-financial-groups.js';
 import {
   createInvalidInputError,
   createProviderError,
@@ -72,8 +75,9 @@ import type {
   AdvancedMapAnalyticsSnapshotSummary,
 } from '../../core/types.js';
 import type { GroupedSeriesProvider } from '../../grouped-series/core/ports.js';
+import type { FinancialMapGroupRequest } from '../../grouped-series/core/types.js';
 import type { AdvancedMapAnalyticsIdGenerator } from '../utils/id-generator.js';
-import type { FastifyPluginAsync, FastifyReply } from 'fastify';
+import type { FastifyBaseLogger, FastifyPluginAsync, FastifyReply } from 'fastify';
 
 interface AdvancedMapPublicWritePermissionChecker {
   canWrite(userId: string): Promise<boolean>;
@@ -300,9 +304,22 @@ function isRemoteGroupedSeriesCandidate(series: unknown): boolean {
   return typeof type === 'string' && REMOTE_GROUPED_SERIES_TYPES.has(type);
 }
 
+/** Why a bundle left out the optional active-set groups. */
+type OptionalGroupsFallbackReason = 'schema' | 'budget' | 'membership' | 'provider';
+
+/**
+ * The body to bundle. When it carries optional active-set groups, `requiredBody` is the one to run instead if
+ * they fail in the provider; when they were left out before any query, `fallbackReason` says why.
+ */
+interface GroupedSeriesBodies {
+  body: GroupedSeriesDataBodyInput;
+  requiredBody?: GroupedSeriesDataBodyInput;
+  fallbackReason?: Exclude<OptionalGroupsFallbackReason, 'provider'>;
+}
+
 function buildGroupedSeriesDataBody(
   state: Record<string, unknown>
-): { body: GroupedSeriesDataBodyInput } | { error: GroupedSeriesError } {
+): GroupedSeriesBodies | { error: GroupedSeriesError } {
   const granularity = state['mapViewType'] ?? 'UAT';
   if (granularity !== 'UAT' && granularity !== 'County')
     return { error: createGroupedSeriesInvalidInputError('Stored map boundary type is invalid') };
@@ -343,28 +360,76 @@ function buildGroupedSeriesDataBody(
 
   const groups = deriveSnapshotFinancialGroups(state);
   if (groups.isErr()) return { error: groups.error };
-
-  const candidateBody: unknown = {
-    groups: groups.value,
+  const bodyWith = (requests: FinancialMapGroupRequest[]): unknown => ({
+    groups: requests,
     granularity,
     series: remoteSeries,
     payload: GROUPED_SERIES_EMPTY_PAYLOAD,
-  };
+  });
 
+  // The grouped-value groups are required: their errors fail the save or the read, as before.
+  const required = checkGroupedSeriesBody(bodyWith(groups.value.required));
+  if ('error' in required) return { error: required.error };
+  if (groups.value.optional.length === 0) return { body: required.body };
+  const combined = checkGroupedSeriesBody(bodyWith(allSnapshotFinancialGroups(groups.value)));
+  if (!('error' in combined)) return { body: combined.body, requiredBody: required.body };
+  // Any other rejection is not a fallback: it fails as it would have.
+  if (combined.reason === undefined) return { error: combined.error };
+  return { body: required.body, fallbackReason: combined.reason };
+}
+
+/**
+ * Checks a stored body as the grouped-series endpoint would. A rejection carries the fallback reason the
+ * validation itself reports: the body schema, the work budget, or a group's members.
+ */
+function checkGroupedSeriesBody(
+  candidateBody: unknown
+):
+  | { body: GroupedSeriesDataBodyInput }
+  | { error: GroupedSeriesError; reason?: Exclude<OptionalGroupsFallbackReason, 'provider'> } {
   if (!Value.Check(GroupedSeriesDataBodyInputSchema, candidateBody)) {
     return {
       error: createGroupedSeriesInvalidInputError(
         'Stored map snapshot contains invalid grouped-series configuration'
       ),
+      reason: 'schema',
     };
   }
 
   const typedBody = Value.Cast(GroupedSeriesDataBodyInputSchema, candidateBody);
-  const validation = validateGroupedSeriesRequest(mapGroupedSeriesBodyToRequest(typedBody));
-  if (validation.isErr()) return { error: validation.error };
-  return {
-    body: typedBody,
-  };
+  const request = mapGroupedSeriesBodyToRequest(typedBody);
+  const validation = validateGroupedSeriesRequest(request);
+  if (validation.isErr()) {
+    const reason =
+      validation.error.type === 'InvalidInputError' ? validation.error.reason : undefined;
+    return {
+      error: validation.error,
+      ...(reason === 'work_budget' ? { reason: 'budget' as const } : {}),
+      ...(reason === 'group_members' || reason === 'unknown_member'
+        ? { reason: 'membership' as const }
+        : {}),
+    };
+  }
+  return { body: typedBody };
+}
+
+/** The provider failures a bundle survives by dropping its optional groups; any other error fails as before. */
+function providerFallbackReason(
+  error: GroupedSeriesError
+): OptionalGroupsFallbackReason | undefined {
+  if (error.type === 'ProviderError') return 'provider';
+  return error.type === 'InvalidInputError' && error.reason === 'unknown_member'
+    ? 'membership'
+    : undefined;
+}
+
+/** One warning per fallback, with no member codes. */
+function warnOptionalGroupsFallback(
+  log: FastifyBaseLogger,
+  mapId: string,
+  reason: OptionalGroupsFallbackReason
+): void {
+  log.warn({ mapId, reason }, 'Bundled map data left out the optional active-set groups');
 }
 
 function readTrimmedString(record: Record<string, unknown>, key: string): string | undefined {
@@ -597,6 +662,7 @@ function toEmptyGroupedSeriesData(
 async function resolveBundledGroupedSeriesData(
   deps: MakeAdvancedMapAnalyticsRoutesDeps,
   snapshot: AdvancedMapAnalyticsSnapshotDocument | null,
+  onFallback: (reason: OptionalGroupsFallbackReason) => void,
   requestUserId?: string
 ): Promise<{ data: GroupedSeriesData } | { error: GroupedSeriesError }> {
   const now = deps.now ?? (() => new Date());
@@ -632,18 +698,37 @@ async function resolveBundledGroupedSeriesData(
     };
   }
 
-  const groupedSeriesResult = await getGroupedSeriesData(
-    {
-      provider: deps.groupedSeriesProvider,
-      ...(deps.now !== undefined ? { now: deps.now } : {}),
-    },
-    {
-      request: {
-        ...mapGroupedSeriesBodyToRequest(bodyResult.body),
-        ...(requestUserId !== undefined ? { requestUserId } : {}),
+  const { requiredBody } = bodyResult;
+  const run = (body: GroupedSeriesDataBodyInput, required?: GroupedSeriesDataBodyInput) =>
+    getGroupedSeriesData(
+      {
+        provider: deps.groupedSeriesProvider,
+        ...(deps.now !== undefined ? { now: deps.now } : {}),
       },
+      {
+        request: {
+          ...mapGroupedSeriesBodyToRequest(body),
+          ...(requestUserId !== undefined ? { requestUserId } : {}),
+        },
+        // An output complete for the required groups is kept, with no second call.
+        ...(required === undefined
+          ? {}
+          : { requiredGroups: mapGroupedSeriesBodyToRequest(required).groups ?? [] }),
+      }
+    );
+
+  if (bodyResult.fallbackReason !== undefined) onFallback(bodyResult.fallbackReason);
+  let groupedSeriesResult = await run(bodyResult.body, requiredBody);
+  if (groupedSeriesResult.isOk() && groupedSeriesResult.value.optionalGroupsDropped === true)
+    onFallback('provider');
+  // At most one fallback: the required groups run alone once, only when no usable output exists.
+  if (groupedSeriesResult.isErr() && requiredBody !== undefined) {
+    const reason = providerFallbackReason(groupedSeriesResult.error);
+    if (reason !== undefined) {
+      onFallback(reason);
+      groupedSeriesResult = await run(requiredBody);
     }
-  );
+  }
 
   if (groupedSeriesResult.isErr()) {
     return {
@@ -851,6 +936,9 @@ export const makeAdvancedMapAnalyticsRoutes = (
         const groupedSeriesDataResult = await resolveBundledGroupedSeriesData(
           deps,
           result.value.lastSnapshot,
+          (reason) => {
+            warnOptionalGroupsFallback(request.log, result.value.mapId, reason);
+          },
           request.auth.userId
         );
 
@@ -966,6 +1054,12 @@ export const makeAdvancedMapAnalyticsRoutes = (
               message: groupedSeriesBodyResult.error.message,
             });
           }
+          if (groupedSeriesBodyResult.fallbackReason !== undefined)
+            warnOptionalGroupsFallback(
+              request.log,
+              request.params.mapId,
+              groupedSeriesBodyResult.fallbackReason
+            );
 
           const groupedSeriesValidationResult = validateGroupedSeriesRequest(
             mapGroupedSeriesBodyToRequest(groupedSeriesBodyResult.body)
@@ -1184,6 +1278,12 @@ export const makeAdvancedMapAnalyticsRoutes = (
             message: groupedSeriesBodyResult.error.message,
           });
         }
+        if (groupedSeriesBodyResult.fallbackReason !== undefined)
+          warnOptionalGroupsFallback(
+            request.log,
+            request.params.mapId,
+            groupedSeriesBodyResult.fallbackReason
+          );
 
         const groupedSeriesValidationResult = validateGroupedSeriesRequest(
           mapGroupedSeriesBodyToRequest(groupedSeriesBodyResult.body)
@@ -1346,7 +1446,10 @@ export const makeAdvancedMapAnalyticsRoutes = (
 
         const groupedSeriesDataResult = await resolveBundledGroupedSeriesData(
           deps,
-          result.value.snapshot
+          result.value.snapshot,
+          (reason) => {
+            warnOptionalGroupsFallback(request.log, result.value.mapId, reason);
+          }
         );
 
         if ('error' in groupedSeriesDataResult) {

@@ -16,8 +16,10 @@ import { validateFinancialMapWork } from '../request-limits.js';
 import {
   GROUPED_SERIES_RESERVED_ID_PREFIXES,
   GROUPED_SERIES_UNSAFE_CSV_ID_PREFIXES,
+  type FinancialMapGroupRequest,
   type GroupedSeriesDataRequest,
   type GroupedSeriesMatrixData,
+  type GroupedSeriesProviderOutput,
   type GroupedSeriesMatrixRow,
   type MapRequestSeries,
   type MapSeriesVector,
@@ -32,6 +34,12 @@ export interface GetGroupedSeriesDataDeps {
 
 export interface GetGroupedSeriesDataInput {
   request: GroupedSeriesDataRequest;
+  /**
+   * The groups the caller cannot do without, a subset of `request.groups`. When the provider's output fails the
+   * checks for every group but passes them for these and the series, the result keeps these groups, drops the
+   * others and says so, instead of failing.
+   */
+  requiredGroups?: readonly FinancialMapGroupRequest[];
 }
 
 function findDuplicateSeriesId(series: MapRequestSeries[]): string | undefined {
@@ -160,6 +168,8 @@ function normalizeVector(vector: MapSeriesVector): Result<NormalizedVector, Grou
   return ok({ ...vector, seriesId: vector.seriesId.trim(), valuesBySirutaCode });
 }
 
+const INVALID_GROUP_MESSAGE = 'Map groups require unique members and an existing financial source';
+
 /** Shared pre-provider validation for live requests and saved snapshot replay. */
 export function validateGroupedSeriesRequest(
   request: GroupedSeriesDataRequest
@@ -183,17 +193,15 @@ export function validateGroupedSeriesRequest(
       groupKeys.has(key) ||
       group.groupWorkspaceId.trim() === '' ||
       group.groupId.trim() === '' ||
-      (source?.type !== 'line-items-aggregated-yearly' &&
-        source?.type !== 'commitments-analytics') ||
+      (source?.type !== 'line-items-aggregated-yearly' && source?.type !== 'commitments-analytics')
+    )
+      return err(createInvalidInputError(INVALID_GROUP_MESSAGE));
+    if (
       group.memberTerritoryCodes.length === 0 ||
       group.memberTerritoryCodes.length > 4096 ||
       new Set(group.memberTerritoryCodes).size !== group.memberTerritoryCodes.length
     )
-      return err(
-        createInvalidInputError(
-          'Map groups require unique members and an existing financial source'
-        )
-      );
+      return err(createInvalidInputError(INVALID_GROUP_MESSAGE, 'group_members'));
     groupKeys.add(key);
   }
 
@@ -212,11 +220,6 @@ export async function getGroupedSeriesData(
 
   const validation = validateGroupedSeriesRequest(request);
   if (validation.isErr()) return err(validation.error);
-  const groupKeys = new Set(
-    (request.groups ?? []).map((group) =>
-      JSON.stringify([group.groupWorkspaceId, group.groupId, group.sourceSeriesId])
-    )
-  );
 
   let providerResult: Awaited<ReturnType<GroupedSeriesProvider['fetchGroupedSeriesVectors']>>;
   try {
@@ -229,12 +232,41 @@ export async function getGroupedSeriesData(
     return err(providerResult.error);
   }
 
-  const receivedGroups = providerResult.value.groupValues ?? [];
-  const receivedKeys = new Set(
-    receivedGroups.map((group) =>
-      JSON.stringify([group.groupWorkspaceId, group.groupId, group.sourceSeriesId])
-    )
+  const now = deps.now ?? (() => new Date());
+  const full = toMatrixData(request, request.groups, providerResult.value, now);
+  if (full.isOk() || input.requiredGroups === undefined) return full;
+  // Keep a usable output: the required groups and the series may be complete even when another group is not.
+  const requiredKeys = new Set(input.requiredGroups.map(groupKey));
+  const required = toMatrixData(
+    request,
+    input.requiredGroups,
+    {
+      ...providerResult.value,
+      groupValues: (providerResult.value.groupValues ?? []).filter((group) =>
+        requiredKeys.has(groupKey(group))
+      ),
+    },
+    now
   );
+  return required.isOk() ? ok({ ...required.value, optionalGroupsDropped: true }) : full;
+}
+
+const groupKey = (group: {
+  groupWorkspaceId: string;
+  groupId: string;
+  sourceSeriesId: string;
+}): string => JSON.stringify([group.groupWorkspaceId, group.groupId, group.sourceSeriesId]);
+
+/** Checks a provider output against the requested series and the given groups, and builds the matrix. */
+function toMatrixData(
+  request: GroupedSeriesDataRequest,
+  groups: readonly FinancialMapGroupRequest[] | undefined,
+  output: GroupedSeriesProviderOutput,
+  now: () => Date
+): Result<GroupedSeriesMatrixData, GroupedSeriesError> {
+  const groupKeys = new Set((groups ?? []).map(groupKey));
+  const receivedGroups = output.groupValues ?? [];
+  const receivedKeys = new Set(receivedGroups.map(groupKey));
   if (
     receivedGroups.length !== groupKeys.size ||
     receivedKeys.size !== groupKeys.size ||
@@ -243,7 +275,7 @@ export async function getGroupedSeriesData(
     return err(createProviderError('Map provider omitted or duplicated requested group values'));
 
   for (const group of receivedGroups) {
-    const expected = request.groups?.find(
+    const expected = groups?.find(
       (value) =>
         value.groupWorkspaceId === group.groupWorkspaceId &&
         value.groupId === group.groupId &&
@@ -265,10 +297,10 @@ export async function getGroupedSeriesData(
 
   const seriesOrder = request.series.map((series) => series.id.trim());
   const vectorBySeriesId = new Map<string, NormalizedVector>();
-  const sirutaUniverse = normalizeSirutaUniverse(providerResult.value.sirutaUniverse);
+  const sirutaUniverse = normalizeSirutaUniverse(output.sirutaUniverse);
   const requestedSeriesIds = new Set(seriesOrder);
 
-  for (const vector of providerResult.value.vectors) {
+  for (const vector of output.vectors) {
     const seriesId = vector.seriesId.trim();
     if (!requestedSeriesIds.has(seriesId) || vectorBySeriesId.has(seriesId)) {
       return err(
@@ -305,14 +337,14 @@ export async function getGroupedSeriesData(
 
   return ok({
     manifest: {
-      generated_at: (deps.now ?? (() => new Date()))().toISOString(),
+      generated_at: now().toISOString(),
       format: 'wide_matrix_v1',
       granularity: request.granularity,
       series: manifestSeries,
     },
     seriesOrder,
     rows,
-    warnings: providerResult.value.warnings,
-    ...(request.groups === undefined ? {} : { groupValues: receivedGroups }),
+    warnings: output.warnings,
+    ...(groups === undefined ? {} : { groupValues: receivedGroups }),
   });
 }

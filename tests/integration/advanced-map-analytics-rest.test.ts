@@ -3,6 +3,11 @@ import { err, ok } from 'neverthrow';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createNotFoundError } from '@/modules/advanced-map-analytics/core/errors.js';
+import {
+  createInvalidInputError as createGroupedSeriesInvalidInputError,
+  createNotFoundError as createGroupedSeriesNotFoundError,
+  createProviderError as createGroupedSeriesProviderError,
+} from '@/modules/advanced-map-analytics/grouped-series/core/errors.js';
 import { makeAdvancedMapAnalyticsRoutes } from '@/modules/advanced-map-analytics/shell/rest/routes.js';
 import { createTestAuthProvider, makeAuthMiddleware } from '@/modules/auth/index.js';
 
@@ -253,11 +258,14 @@ interface CreateTestAppOptions {
   datasetRepo?: AdvancedMapDatasetRepository;
   canWritePublic?: boolean;
   groupedSeriesProvider?: GroupedSeriesProvider;
+  logStream?: { write: (line: string) => void };
 }
 
 const createTestApp = async (options: CreateTestAppOptions = {}) => {
   const testAuth = createTestAuthProvider();
-  const app = fastifyLib({ logger: false });
+  const app = fastifyLib({
+    logger: options.logStream === undefined ? false : { level: 'warn', stream: options.logStream },
+  });
   const publicWritePermissionChecker = {
     canWrite: vi.fn(async () => options.canWritePublic ?? true),
   };
@@ -2549,5 +2557,366 @@ describe('Advanced Map Analytics REST API', () => {
       };
     }>();
     expect(ownerMapBody.data.viewCount).toBe(0);
+  });
+});
+
+type GroupedSeriesRequest = Parameters<GroupedSeriesProvider['fetchGroupedSeriesVectors']>[0];
+
+/** Boundaries 1001 and 1002, a group value for every group, and the failure each test asks for. */
+type GroupAwareFailure =
+  | 'optional'
+  | 'always'
+  | 'optional-not-found'
+  | 'renamed-membership'
+  | 'untyped-membership'
+  | 'omit-optional-then-timeout'
+  | 'omit-required-once';
+
+/** Boundaries 1001 and 1002, a group value for every group, and the failure each test asks for. */
+function makeGroupAwareProvider(fail?: GroupAwareFailure) {
+  const calls: GroupedSeriesRequest[] = [];
+  const base = makeGroupedSeriesProvider();
+  const provider: GroupedSeriesProvider = {
+    fetchGroupedSeriesVectors: async (request) => {
+      calls.push(request);
+      const groups = request.groups ?? [];
+      const hasActiveSet = groups.some((group) => group.groupWorkspaceId === 'active');
+      if (fail === 'always' || (fail === 'optional' && hasActiveSet))
+        return err(createGroupedSeriesProviderError('Map data timed out'));
+      if (fail === 'optional-not-found' && hasActiveSet)
+        return err(createGroupedSeriesNotFoundError('Map data source not found'));
+      // A later call without the active set times out: the first call's output must be enough.
+      if (fail === 'omit-optional-then-timeout' && !hasActiveSet) throw new Error('timeout');
+      if (
+        groups.some((group) =>
+          group.memberTerritoryCodes.some((code) => code !== '1001' && code !== '1002')
+        )
+      )
+        return err(
+          fail === 'untyped-membership'
+            ? createGroupedSeriesInvalidInputError(
+                'Group members must belong to the selected map boundaries'
+              )
+            : createGroupedSeriesInvalidInputError(
+                fail === 'renamed-membership'
+                  ? 'Unknown boundary member'
+                  : 'Group members must belong to the selected map boundaries',
+                'unknown_member'
+              )
+        );
+      const omitted = (group: { groupWorkspaceId: string }) =>
+        (fail === 'omit-optional-then-timeout' && group.groupWorkspaceId === 'active') ||
+        (fail === 'omit-required-once' && hasActiveSet && group.groupWorkspaceId === 'w');
+      const result = await base.fetchGroupedSeriesVectors(request);
+      return result.map((data) => ({
+        ...data,
+        groupValues: groups
+          .filter((group) => !omitted(group))
+          .map((group) => ({
+            ...group,
+            value: '1.5',
+            unit: 'RON/capita',
+            missingYears: [],
+          })),
+      }));
+    },
+  };
+  return { provider, calls };
+}
+
+describe('Advanced Map Analytics REST API: optional active-set groups', () => {
+  const filter = {
+    normalization: 'per_capita',
+    account_category: 'ch',
+    report_type: 'Executie bugetara agregata la nivel de ordonator principal',
+    report_period: { type: 'YEAR', selection: { dates: ['2025'] } },
+  };
+  const requiredGroup = {
+    groupWorkspaceId: 'w',
+    groupId: 'g',
+    sourceSeriesId: 'money',
+    memberTerritoryCodes: ['1001'],
+    value: '1.5',
+    unit: 'RON/capita',
+    missingYears: [],
+  };
+  /** A grouped-value series on w (required) and the active set for the same per-inhabitant source. */
+  const stateWith = (
+    activeGroups: unknown[],
+    options: { period?: unknown; groupedMembers?: unknown[]; sourceId?: string } = {}
+  ) => ({
+    series: [
+      {
+        id: options.sourceId ?? 'money',
+        type: 'line-items-aggregated-yearly',
+        enabled: true,
+        filter: {
+          ...filter,
+          ...(options.period === undefined ? {} : { report_period: options.period }),
+        },
+      },
+      {
+        id: 'grouped',
+        type: 'map-grouped-value-series',
+        sourceSeriesId: options.sourceId ?? 'money',
+        groupWorkspaceId: 'w',
+      },
+    ],
+    groupWorkspaces: [
+      {
+        id: 'w',
+        key: 'custom',
+        groups: [{ id: 'g', memberSirutaCodes: options.groupedMembers ?? ['1001'] }],
+      },
+      { id: 'active', key: 'custom', groups: activeGroups },
+    ],
+    activeGroupWorkspaceId: 'active',
+  });
+
+  async function runMap(
+    state: unknown,
+    provider: GroupedSeriesProvider
+  ): Promise<{
+    mapId: string;
+    statuses: { save: number; publish: number; owner: number; public: number };
+    owner: { data?: { groupedSeriesData?: { groupValues?: unknown[] } } };
+    publicRead: { data?: { groupedSeriesData?: { groupValues?: unknown[] } } };
+    /** Warn-level log lines, as pino writes them. */
+    warnings: string[];
+    logText: string;
+  }> {
+    const lines: string[] = [];
+    const setup = await createTestApp({
+      groupedSeriesProvider: provider,
+      logStream: { write: (line) => lines.push(line) },
+    });
+    try {
+      const headers = { authorization: `Bearer ${setup.testAuth.tokens.user1}` };
+      const created = await setup.app.inject({
+        method: 'POST',
+        url: '/api/v1/advanced-map-analytics/maps',
+        headers,
+        payload: { title: 'Active set', visibility: 'private' },
+      });
+      const mapId = created.json().data.mapId as string;
+      const save = await setup.app.inject({
+        method: 'POST',
+        url: `/api/v1/advanced-map-analytics/maps/${mapId}/snapshots`,
+        headers,
+        payload: { title: 'Active set', state },
+      });
+      const publish = await setup.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/advanced-map-analytics/maps/${mapId}`,
+        headers,
+        payload: { visibility: 'public' },
+      });
+      const owner = await setup.app.inject({
+        method: 'GET',
+        url: `/api/v1/advanced-map-analytics/maps/${mapId}`,
+        headers,
+      });
+      const publicRead = await setup.app.inject({
+        method: 'GET',
+        url: '/api/v1/advanced-map-analytics/public/public_1',
+      });
+      return {
+        mapId,
+        statuses: {
+          save: save.statusCode,
+          publish: publish.statusCode,
+          owner: owner.statusCode,
+          public: publicRead.statusCode,
+        },
+        owner: owner.json(),
+        publicRead: publicRead.json(),
+        warnings: lines.filter((line) => line.includes('"level":40')),
+        logText: lines.join(''),
+      };
+    } finally {
+      await setup.app.close();
+    }
+  }
+
+  const fallbackWarnings = (warnings: string[]) =>
+    warnings.map((line) => ({
+      mapId: /"mapId":"([^"]*)"/u.exec(line)?.[1],
+      reason: /"reason":"([^"]*)"/u.exec(line)?.[1],
+    }));
+
+  it('bundles the active set with the required groups when every request succeeds', async () => {
+    const { provider, calls } = makeGroupAwareProvider();
+    const run = await runMap(stateWith([{ id: 'a1', memberSirutaCodes: ['1002'] }]), provider);
+    expect(run.statuses).toEqual({ save: 201, publish: 200, owner: 200, public: 200 });
+    const expected = [
+      {
+        ...requiredGroup,
+        groupWorkspaceId: 'active',
+        groupId: 'a1',
+        memberTerritoryCodes: ['1002'],
+      },
+      requiredGroup,
+    ];
+    expect(run.owner.data?.groupedSeriesData?.groupValues).toEqual(expected);
+    expect(run.publicRead.data?.groupedSeriesData?.groupValues).toEqual(expected);
+    expect(calls).toHaveLength(2);
+    expect(run.warnings).toEqual([]);
+  });
+
+  it('reads a stale active-set member with the required bundle and one warning per read', async () => {
+    const { provider, calls } = makeGroupAwareProvider();
+    const run = await runMap(stateWith([{ id: 'a1', memberSirutaCodes: ['1003'] }]), provider);
+    expect(run.statuses).toEqual({ save: 201, publish: 200, owner: 200, public: 200 });
+    expect(run.owner.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    expect(run.publicRead.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    // Each read: the combined request, then the required groups once.
+    expect(calls.map((call) => call.groups?.length)).toEqual([2, 1, 2, 1]);
+    expect(fallbackWarnings(run.warnings)).toEqual([
+      { mapId: run.mapId, reason: 'membership' },
+      { mapId: run.mapId, reason: 'membership' },
+    ]);
+    expect(run.logText).not.toContain('1003');
+  });
+
+  it('saves, publishes and reads an over-budget active set with the required groups only', async () => {
+    const { provider, calls } = makeGroupAwareProvider();
+    const members = (offset: number) =>
+      Array.from({ length: 600 }, (_, index) => String(offset + index));
+    const run = await runMap(
+      stateWith(
+        [
+          { id: 'a1', memberSirutaCodes: members(10000) },
+          { id: 'a2', memberSirutaCodes: members(20000) },
+        ],
+        { period: { type: 'YEAR', selection: { interval: { start: '1000', end: '1999' } } } }
+      ),
+      provider
+    );
+    expect(run.statuses).toEqual({ save: 201, publish: 200, owner: 200, public: 200 });
+    expect(run.owner.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    expect(run.publicRead.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    // The budget fails before any query, so each read queries the required groups once.
+    expect(calls.map((call) => call.groups?.length)).toEqual([1, 1]);
+    expect(fallbackWarnings(run.warnings)).toEqual(
+      Array.from({ length: 4 }, () => ({ mapId: run.mapId, reason: 'budget' }))
+    );
+    expect(run.logText).not.toContain('10000');
+  });
+
+  it('saves, publishes and reads an active group id over 200 characters with the required groups', async () => {
+    const { provider, calls } = makeGroupAwareProvider();
+    const run = await runMap(
+      stateWith([{ id: 'a'.repeat(201), memberSirutaCodes: ['1002'] }]),
+      provider
+    );
+    expect(run.statuses).toEqual({ save: 201, publish: 200, owner: 200, public: 200 });
+    expect(run.owner.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    expect(run.publicRead.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    expect(calls.map((call) => call.groups?.length)).toEqual([1, 1]);
+    expect(fallbackWarnings(run.warnings)).toEqual(
+      Array.from({ length: 4 }, () => ({ mapId: run.mapId, reason: 'schema' }))
+    );
+  });
+
+  it('reads with the required bundle when the provider fails on the optional part', async () => {
+    const { provider, calls } = makeGroupAwareProvider('optional');
+    const run = await runMap(stateWith([{ id: 'a1', memberSirutaCodes: ['1002'] }]), provider);
+    expect(run.statuses).toEqual({ save: 201, publish: 200, owner: 200, public: 200 });
+    expect(run.owner.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    expect(run.publicRead.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    expect(calls.map((call) => call.groups?.length)).toEqual([2, 1, 2, 1]);
+    expect(fallbackWarnings(run.warnings)).toEqual([
+      { mapId: run.mapId, reason: 'provider' },
+      { mapId: run.mapId, reason: 'provider' },
+    ]);
+  });
+
+  it('falls back at most once: a provider that keeps failing returns its error after two calls', async () => {
+    const { provider, calls } = makeGroupAwareProvider('always');
+    const run = await runMap(stateWith([{ id: 'a1', memberSirutaCodes: ['1002'] }]), provider);
+    expect(run.statuses.owner).toBe(500);
+    expect(run.statuses.public).toBe(500);
+    expect(calls.map((call) => call.groups?.length)).toEqual([2, 1, 2, 1]);
+  });
+
+  it('fails as today, without a fallback, on an error outside the four reasons', async () => {
+    const { provider, calls } = makeGroupAwareProvider('optional-not-found');
+    const run = await runMap(stateWith([{ id: 'a1', memberSirutaCodes: ['1002'] }]), provider);
+    expect(run.statuses.owner).toBe(404);
+    expect(run.statuses.public).toBe(404);
+    expect(calls.map((call) => call.groups?.length)).toEqual([2, 2]);
+    expect(run.warnings).toEqual([]);
+  });
+
+  it('still rejects a broken grouped-value set with 400, whatever the active set', async () => {
+    const { provider, calls } = makeGroupAwareProvider();
+    const run = await runMap(
+      stateWith([{ id: 'a1', memberSirutaCodes: ['1002'] }], { groupedMembers: [123] }),
+      provider
+    );
+    expect(run.statuses.save).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('still rejects a stale grouped-value member on read', async () => {
+    const { provider } = makeGroupAwareProvider();
+    const run = await runMap(
+      stateWith([{ id: 'a1', memberSirutaCodes: ['1002'] }], { groupedMembers: ['1003'] }),
+      provider
+    );
+    expect(run.statuses).toEqual({ save: 201, publish: 200, owner: 400, public: 400 });
+  });
+
+  it('falls back on a typed membership error whatever its message', async () => {
+    const { provider, calls } = makeGroupAwareProvider('renamed-membership');
+    const run = await runMap(stateWith([{ id: 'a1', memberSirutaCodes: ['1003'] }]), provider);
+    expect(run.statuses).toEqual({ save: 201, publish: 200, owner: 200, public: 200 });
+    expect(run.owner.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    expect(calls.map((call) => call.groups?.length)).toEqual([2, 1, 2, 1]);
+    expect(fallbackWarnings(run.warnings)).toEqual([
+      { mapId: run.mapId, reason: 'membership' },
+      { mapId: run.mapId, reason: 'membership' },
+    ]);
+  });
+
+  it('does not fall back on a membership message without the typed reason', async () => {
+    const { provider, calls } = makeGroupAwareProvider('untyped-membership');
+    const run = await runMap(stateWith([{ id: 'a1', memberSirutaCodes: ['1003'] }]), provider);
+    expect(run.statuses.owner).toBe(400);
+    expect(run.statuses.public).toBe(400);
+    expect(calls.map((call) => call.groups?.length)).toEqual([2, 2]);
+    expect(run.warnings).toEqual([]);
+  });
+
+  it('keeps the required groups from a partial provider output: one call, and a later timeout cannot fail the read', async () => {
+    const { provider, calls } = makeGroupAwareProvider('omit-optional-then-timeout');
+    const run = await runMap(stateWith([{ id: 'a1', memberSirutaCodes: ['1002'] }]), provider);
+    expect(run.statuses).toEqual({ save: 201, publish: 200, owner: 200, public: 200 });
+    expect(run.owner.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    expect(run.publicRead.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    expect(calls.map((call) => call.groups?.length)).toEqual([2, 2]);
+    expect(fallbackWarnings(run.warnings)).toEqual([
+      { mapId: run.mapId, reason: 'provider' },
+      { mapId: run.mapId, reason: 'provider' },
+    ]);
+  });
+
+  it('fetches the required groups once more when the output lacks one of them', async () => {
+    const { provider, calls } = makeGroupAwareProvider('omit-required-once');
+    const run = await runMap(stateWith([{ id: 'a1', memberSirutaCodes: ['1002'] }]), provider);
+    expect(run.statuses).toEqual({ save: 201, publish: 200, owner: 200, public: 200 });
+    expect(run.owner.data?.groupedSeriesData?.groupValues).toEqual([requiredGroup]);
+    expect(calls.map((call) => call.groups?.length)).toEqual([2, 1, 2, 1]);
+    expect(fallbackWarnings(run.warnings)).toEqual([
+      { mapId: run.mapId, reason: 'provider' },
+      { mapId: run.mapId, reason: 'provider' },
+    ]);
+  });
+
+  it('still rejects a blank grouped-value source id with 400, as before S1', async () => {
+    const { provider, calls } = makeGroupAwareProvider();
+    const run = await runMap(stateWith([], { sourceId: ' ' }), provider);
+    expect(run.statuses.save).toBe(400);
+    expect(calls).toHaveLength(0);
   });
 });

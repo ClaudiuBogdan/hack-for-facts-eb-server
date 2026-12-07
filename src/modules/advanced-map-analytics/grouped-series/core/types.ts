@@ -178,4 +178,6 @@ export interface GroupedSeriesMatrixData {
   rows: GroupedSeriesMatrixRow[];
   warnings: GroupedSeriesWarning[];
   groupValues?: readonly FinancialMapGroupValue[];
+  /** Set when the provider's output was complete for the required groups only, and the others were dropped. */
+  optionalGroupsDropped?: true;
 }
