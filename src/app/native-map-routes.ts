@@ -32,7 +32,7 @@ import {
 
 import type { UserDbClient } from '../infra/database/client.js';
 import type { InsReadSession } from '../modules/ins-native/index.js';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyError, FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import type { Logger } from 'pino';
 
@@ -57,6 +57,12 @@ export interface NativeMapRoutesDeps {
   readonly clerkSecretKey?: string;
   readonly budget: BudgetMapDeps;
   readonly createInsReadSession: () => InsReadSession;
+  /**
+   * Answer Fastify's own 400s in the map error envelope (`answerMapRequestErrors`).
+   * The standalone server sets it; an embedder whose root error handler already
+   * answers them (api.js) leaves it off, so its answers stay its own.
+   */
+  readonly installErrorHandler?: boolean;
 }
 
 const PUBLIC_MAP_READ_PREFIXES = [
@@ -106,6 +112,35 @@ export const mapRateLimitKey = (
   isPublicNativeMapRead(method, url)
     ? { bucket: 'public-read', key: `maps:public:${ip}` }
     : { bucket: 'default', key: `maps:${ip}` };
+
+/**
+ * Fastify's own 400s in the map scope: a failed request schema, or a body that
+ * is not the JSON its content type claims. Most map routes declare
+ * `{ ok: false, error, message }` for 400, which Fastify's default error body
+ * cannot satisfy, so the standalone server answered them with a serialization
+ * 500. These are the bodies the embedding legacy server's root handler
+ * (build-app.ts) gives in production (a declared 400 schema drops `retryable`);
+ * every other error falls through to the parent handler unchanged.
+ */
+const answerMapRequestErrors = (scope: FastifyInstance): void => {
+  scope.setErrorHandler((error: FastifyError, _request, reply) => {
+    if (error.validation !== undefined)
+      return reply.status(400).send({
+        ok: false,
+        error: 'ValidationError',
+        message: 'Request validation failed',
+        retryable: false,
+      });
+    if (error.statusCode === 400)
+      return reply.status(400).send({
+        ok: false,
+        error: 'ValidationError',
+        message: 'Invalid request',
+        retryable: false,
+      });
+    throw error;
+  });
+};
 
 export async function registerNativeMapRoutes(
   app: FastifyInstance,
@@ -162,6 +197,7 @@ export async function registerNativeMapRoutes(
     ...(await territoryLookup('County')()),
   ];
   await app.register(async (scope) => {
+    if (deps.installErrorHandler === true) answerMapRequestErrors(scope);
     scope.addHook('onRequest', async (request, reply) => {
       const { bucket, key } = mapRateLimitKey(request.method, request.url, request.ip);
       const limiter = bucket === 'public-read' ? publicReadRateLimiter : ownerRateLimiter;
