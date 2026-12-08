@@ -813,6 +813,8 @@ ${DATASETS_LIST_TYPEDEFS}`,
       ...(deps.authProvider === undefined ? {} : { authProvider: deps.authProvider }),
       ...(mapStore.clerkSecretKey === undefined ? {} : { clerkSecretKey: mapStore.clerkSecretKey }),
       createInsReadSession: createInsSession,
+      // No root error handler on the standalone server; api.js has its own.
+      installErrorHandler: deps.embeddedUserStore === undefined,
       budget: {
         repo: makeBudgetMapRepo(kernel.db),
         factors: nativeBudgetFactors,

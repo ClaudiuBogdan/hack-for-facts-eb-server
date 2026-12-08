@@ -194,7 +194,7 @@ input CommitmentsFilterInput {
 
   # Exclusions
   exclude: CommitmentsExcludeInput
-  exclude_transfers: Boolean = true # See constraints below
+  exclude_transfers: Boolean = false # See constraints below
 }
 ```
 
