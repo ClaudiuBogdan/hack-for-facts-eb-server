@@ -1,1 +1,10 @@
 # Time-boxed acceptances only — every entry needs a reason and an expiry.
+
+# glibc: the OUTPUT_CHARSET environment variable is not sanitized (libc6 2.41-12+deb13u5).
+# Debian shipped the fix (2.41-12+deb13u6) but gcr.io/distroless/nodejs24-debian13:nonroot has
+# not rebuilt on it yet: the newest digest is still sha256:205ca5a5… with libc6 2.41-12+deb13u5
+# (checked 2026-12-09 on chronos-agents-01; Trivy 0.69.1 in server CI run 48283565333).
+# The variable is read from the process environment, which only our own deployment sets.
+# Owner accepted a 7-day exception on 2026-12-09; root re-checks the distroless digest daily and
+# removes this entry with the base bump as soon as a fixed build exists.
+CVE-2026-136270 exp:2026-12-16
