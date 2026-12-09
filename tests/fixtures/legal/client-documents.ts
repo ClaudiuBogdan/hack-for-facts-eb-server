@@ -317,7 +317,8 @@ export const FRONT_DOOR_QUERY = /* GraphQL */ `
 
 /**
  * legal-hub-codes-api.live.ts at client b714d4a6b (`HUB_CODES_QUERY`, built from HUB_CODES): the request body the
- * browser sent on dev at 2026-12-09 16:27Z, verbatim (16 aliased `legalAct` reads). A server rename here would
+ * browser sent on dev at 2026-12-09 16:27Z (16 aliased `legalAct` reads): the same document once parsed, its
+ * whitespace laid out by Prettier like the other queries here. A server rename here would
  * silently empty the hub's codes band (owner, 9 Dec 2026: test it).
  */
 export const HUB_CODES_QUERY = /* GraphQL */ `
