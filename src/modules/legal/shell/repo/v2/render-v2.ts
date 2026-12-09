@@ -142,10 +142,25 @@ const MASTHEAD_BLOCKS = 8;
  * run whose kinds are masthead kinds, ending before the first that is not (at most MASTHEAD_BLOCKS).
  * Only these leave the database. The first 8 blocks used to: on some acts they hold most of the text
  * (39 MB per read for act 41752, LEG-1FP4). `mastheadSubtitle` stops at the first non-masthead kind,
- * so it finds the same subtitle in this run. A body that is not jsonb fails the statement. The
- * `offset 0` keeps the cast a single evaluation rather than one per reference.
+ * so it reads the same subtitle in this run.
+ *
+ * One difference (LEG-1FP4): `storedLeadingBlocks` now checks only this run
+ * against the stored-block contract. Before, a contract-breaking block after the masthead (within
+ * the first 8) emptied the whole read, so a subtitle there went unseen. Now it is read. That can
+ * only close an act (a marked subtitle) or serve a subject the guards pass. Production had 0 such
+ * forms on 2026-12-09.
+ *
+ * A body whose top level is not an object, or whose `blocks` is not an array, breaks the tldf-unit
+ * shape. It keeps the old lax read of the first 8, so such a body can never lose a subtitle the old
+ * read found. A body that is not jsonb fails the statement. The `offset 0` keeps the cast a single
+ * evaluation rather than one per reference.
  */
-const leadOnce = sql`(select case when lead.n = 0 then '[]'::jsonb
+const leadOnce = sql`(select case
+                             when jsonb_typeof(doc.j) <> 'object'
+                               or jsonb_typeof(doc.j -> 'blocks') is distinct from 'array'
+                               then jsonb_path_query_array(
+                                 doc.j, ${`$.blocks[0 to ${String(MASTHEAD_BLOCKS - 1)}]`}::jsonpath)
+                             when lead.n = 0 then '[]'::jsonb
                              else jsonb_path_query_array(
                                doc.j, ('$.blocks[0 to ' || (lead.n - 1)::text || ']')::jsonpath) end
                         from (select ur.body::jsonb as j offset 0) doc

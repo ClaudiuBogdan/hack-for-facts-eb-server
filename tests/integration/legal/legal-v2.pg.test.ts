@@ -907,6 +907,46 @@ run('legal_v2 on real DDL', () => {
       expect(servedSubject('OPEN', lenient?.get('f101') ?? null)).toBe('privind registrul public');
       expect(lenient?.get('f106')).not.toBeNull();
       expect(actIndexing(firm, [...(lenient?.values() ?? [])])).toBe('CLOSED');
+      // a masthead block that breaks the contract still gives no subtitle, as before
+      const badSubtitle = masthead('privind registrul public').replace(
+        '"type":"HDR"',
+        `"type":"${'X'.repeat(17)}"`
+      );
+      expect(badSubtitle).toContain('X'.repeat(17));
+      await sql`update legal_v2.unit_render set body = ${badSubtitle} where unit_id = 2 and chunk_seq = 0`.execute(
+        trx
+      );
+      expect((await read(trx, ['7']))?.get('7')?.get('f101')).toBeNull();
+      // a body off the tldf-unit shape keeps the old lax read of the first 8 blocks, so it never loses a
+      // subtitle the old read found: a top-level array, and `blocks` as a single object
+      const wrapped = `[${masthead('privind registrul public')}]`;
+      await sql`update legal_v2.unit_render set body = ${wrapped} where unit_id = 2 and chunk_seq = 0`.execute(
+        trx
+      );
+      const asArray = (await read(trx, ['7']))?.get('7');
+      expect(servedSubject('OPEN', asArray?.get('f101') ?? null)).toBe('privind registrul public');
+      const marker = 'privind numirea unui membru';
+      const single = JSON.stringify({
+        format: 'tldf-unit',
+        format_version: '1',
+        offset_unit: 'utf16_code_unit',
+        contains_non_bmp: false,
+        shape: 'paragraph_stream',
+        blocks: {
+          id: 'r1',
+          kind: 'subtitlu_act',
+          type: 'HDR',
+          span: [0, marker.length],
+          content: [{ text: marker, span: [0, marker.length] }],
+        },
+        marks: [],
+      });
+      await sql`update legal_v2.unit_render set body = ${single} where unit_id = 2 and chunk_seq = 0`.execute(
+        trx
+      );
+      const asObject = (await read(trx, ['7']))?.get('7');
+      expect(asObject?.get('f101')).not.toBeNull();
+      expect(actIndexing(firm, [asObject?.get('f101') ?? null])).toBe('CLOSED');
       // a structured body that is not JSON gives no subtitle, never a failed batch
       await sql`update legal_v2.unit_render set body = 'not json' where unit_id = 2 and chunk_seq = 0`.execute(
         trx

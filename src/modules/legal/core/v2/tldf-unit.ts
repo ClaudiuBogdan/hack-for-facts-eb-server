@@ -499,8 +499,8 @@ const parseStoredChunk = (text: string, seq: string) => {
 };
 
 /**
- * A stored chunk's leading top-level blocks (read in SQL as `$.blocks[0 to N]`, for the masthead), each
- * checked against the stored contract; anything else gives none.
+ * A stored chunk's leading masthead blocks (read in SQL by the masthead read, `leadOnce` in
+ * shell/repo/v2/render-v2.ts), each checked against the stored contract; anything else gives none.
  */
 export const storedLeadingBlocks = (value: unknown): readonly StoredBlockT[] =>
   Array.isArray(value) && value.every((b) => Value.Check(StoredBlock, b))
