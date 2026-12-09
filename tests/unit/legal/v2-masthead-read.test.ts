@@ -61,7 +61,10 @@ describe('legal_v2 masthead read on the pool (LEG-1FP4)', () => {
     const { db, sql } = failingPool([null]);
     expect((await read(db))?.isOk()).toBe(true);
     expect(sql).toHaveLength(1);
-    expect(sql[0]).toContain('jsonb_path_query_array(ur.body::jsonb');
+    expect(sql[0]).toContain('ur.body::jsonb as j offset 0');
+    // only the leading masthead blocks leave the database, never a fixed first 8
+    expect(sql[0]).toContain("jsonb_extract_path_text(doc.j, 'blocks', i::text, 'kind')");
+    expect(sql[0]).not.toContain('[0 to 7]');
     expect(sql[0]).not.toContain('pg_input_is_valid');
   });
 

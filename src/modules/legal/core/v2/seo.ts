@@ -117,8 +117,11 @@ export interface SubjectBlock {
   readonly children?: readonly SubjectBlock[];
 }
 
-/** The masthead's kinds, in the order the Portal writes them above the act's text. */
-const MASTHEAD_KINDS: ReadonlySet<string> = new Set([
+/**
+ * The masthead's kinds, in the order the Portal writes them above the act's text. The masthead read
+ * sends only the leading blocks of these kinds (shell/repo/v2/render-v2.ts).
+ */
+export const MASTHEAD_KINDS: ReadonlySet<string> = new Set([
   'titlu_act',
   'subtitlu_act',
   'emitent',

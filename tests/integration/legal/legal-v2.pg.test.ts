@@ -892,6 +892,21 @@ run('legal_v2 on real DDL', () => {
                  where unit_id = 6 and chunk_seq = 0`.execute(trx);
       const marked = (await read(trx, ['7']))?.get('7');
       expect(actIndexing(firm, [...(marked?.values() ?? [])])).toBe('CLOSED');
+      // only the leading masthead blocks are read (LEG-1FP4): a block after them that the stored-block
+      // contract refuses no longer hides the subtitle, and a marked subtitle there still closes the act
+      const afterMasthead = (subtitle: string): string => {
+        const body = masthead(subtitle);
+        expect(body).toContain('"kind":"paragraf"');
+        return body.replace('"kind":"paragraf"', '"kind":"not_a_tldf_kind"');
+      };
+      await sql`update legal_v2.unit_render set body = ${afterMasthead('privind registrul public')}
+                 where unit_id = 2 and chunk_seq = 0`.execute(trx);
+      await sql`update legal_v2.unit_render set body = ${afterMasthead('privind numirea unui membru')}
+                 where unit_id = 6 and chunk_seq = 0`.execute(trx);
+      const lenient = (await read(trx, ['7']))?.get('7');
+      expect(servedSubject('OPEN', lenient?.get('f101') ?? null)).toBe('privind registrul public');
+      expect(lenient?.get('f106')).not.toBeNull();
+      expect(actIndexing(firm, [...(lenient?.values() ?? [])])).toBe('CLOSED');
       // a structured body that is not JSON gives no subtitle, never a failed batch
       await sql`update legal_v2.unit_render set body = 'not json' where unit_id = 2 and chunk_seq = 0`.execute(
         trx

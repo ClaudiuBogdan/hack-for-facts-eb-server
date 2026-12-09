@@ -465,6 +465,40 @@ describe('GraphQL felul, indexing and subject (decision 2026-12-04)', () => {
     expect(reads.mastheads).toEqual(['5', '5']);
   });
 
+  it('reads the mastheads once per request across indexing, its reason and the subject (LEG-1FP4)', async () => {
+    const { reads, resolvers } = setup();
+    type Field = (parent: unknown, args: unknown, request: unknown) => Promise<unknown>;
+    const indexing = resolvers.LegalAct['indexing'] as unknown as Field;
+    const reason = resolvers.LegalAct['indexingReason'] as unknown as Field;
+    const subject = resolvers.LegalDocument['subject'] as unknown as Field;
+    const request = {};
+    // the subject resolves after the act's decision, a few ticks later, as in an access query
+    expect(await indexing(act('1'), {}, request)).toBe('OPEN');
+    expect(await reason(act('1'), {}, request)).toBe('OPEN');
+    expect(await subject(doc('1'), {}, request)).toBe('privind actul 1');
+    expect(reads.mastheads).toEqual(['1']);
+    // the decision is the one the unshared read gives: a marked form still closes the act
+    expect(await indexing(act('5'), {}, request)).toBe('CLOSED');
+    expect(await subject(doc('5'), {}, request)).toBeNull();
+    expect(reads.mastheads).toEqual(['1', '5']);
+    // another request reads again
+    expect(await subject(doc('1'), {}, {})).toBe('privind actul 1');
+    expect(reads.mastheads).toEqual(['1', '5', '1']);
+  });
+
+  it('fails every field of a request the same way when its one masthead read fails', async () => {
+    const { reads, resolvers } = setup({ failMastheads: true });
+    type Field = (parent: unknown, args: unknown, request: unknown) => Promise<unknown>;
+    const request = {};
+    await expect(
+      (resolvers.LegalAct['indexing'] as unknown as Field)(act('1'), {}, request)
+    ).rejects.toThrow();
+    await expect(
+      (resolvers.LegalDocument['subject'] as unknown as Field)(doc('1'), {}, request)
+    ).rejects.toThrow();
+    expect(reads.mastheads).toEqual(['1']);
+  });
+
   it('reads one masthead batch for every form of an act on one tick', async () => {
     const { reads, resolvers } = setup();
     const forms = ['f10', 'f11'].map((documentId) => ({ documentId, actId: '1' }) as LegalDocument);

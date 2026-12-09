@@ -337,28 +337,59 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
     null
   );
   /**
+   * One masthead read per act per request (LEG-1FP4). indexing and indexingReason resolve on the act,
+   * canonical.subject on its document a few ticks later, and the batch loader keeps nothing between
+   * ticks: without this, an access query read every served form's masthead twice. Keyed by the
+   * request's GraphQL context; a caller without one (a direct resolver call) reads as before. A
+   * failed read is kept too, so every field of that request fails the same way (read as CLOSED).
+   */
+  const mastheadReads = new WeakMap<
+    object,
+    Map<string, Promise<ReadonlyMap<string, SubjectBlock | null> | null>>
+  >();
+  const mastheadsOf = (
+    actId: string,
+    request: unknown
+  ): Promise<ReadonlyMap<string, SubjectBlock | null> | null> => {
+    if (typeof request !== 'object' || request === null) return mastheadLoader.load(actId);
+    let reads = mastheadReads.get(request);
+    if (reads === undefined) {
+      reads = new Map();
+      mastheadReads.set(request, reads);
+    }
+    let read = reads.get(actId);
+    if (read === undefined) {
+      read = mastheadLoader.load(actId);
+      reads.set(actId, read);
+    }
+    return read;
+  };
+  /**
    * The act's indexing decision (OPEN or CLOSED and why) and its forms' mastheads, from one placement
    * and one masthead read (decision 2026-12-04). The mastheads are read only when the category rule
    * passes; a failed read throws (null with an errors entry, read as CLOSED).
    */
   const seoOf = async (
     actId: string,
-    felul: LegalActFelul | null
+    felul: LegalActFelul | null,
+    request: unknown
   ): Promise<{
     decision: LegalActIndexingDecision;
     mastheads: ReadonlyMap<string, SubjectBlock | null>;
   }> => {
     if (!categoryOpen(felul)) return { decision: decideIndexing(felul), mastheads: new Map() };
-    const mastheads = (await mastheadLoader.load(actId)) ?? new Map<string, SubjectBlock | null>();
+    const mastheads = (await mastheadsOf(actId, request)) ?? new Map<string, SubjectBlock | null>();
     return { decision: decideIndexing(felul, [...mastheads.values()]), mastheads };
   };
   // One decision per LegalAct object: indexing and indexingReason of a node never disagree.
   const decisionReads = new WeakMap<object, Promise<LegalActIndexingDecision>>();
-  const decisionOf = (parent: LegalAct): Promise<LegalActIndexingDecision> => {
+  const decisionOf = (parent: LegalAct, request: unknown): Promise<LegalActIndexingDecision> => {
     let pending = decisionReads.get(parent);
     if (pending === undefined) {
       pending = isV2(parent)
-        ? felulOf(parent).then(async (felul) => (await seoOf(parent.actId, felul)).decision)
+        ? felulOf(parent).then(
+            async (felul) => (await seoOf(parent.actId, felul, request)).decision
+          )
         : Promise.resolve<LegalActIndexingDecision>({
             indexing: 'CLOSED',
             reason: 'LEGACY_SOURCE',
@@ -621,8 +652,10 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       },
       // Decision 2026-12-04: a read failure throws (null + an errors entry, read as CLOSED).
       felul: (parent: LegalAct) => felulOf(parent),
-      indexing: async (parent: LegalAct) => (await decisionOf(parent)).indexing,
-      indexingReason: async (parent: LegalAct) => (await decisionOf(parent)).reason,
+      indexing: async (parent: LegalAct, _args: unknown, request: unknown) =>
+        (await decisionOf(parent, request)).indexing,
+      indexingReason: async (parent: LegalAct, _args: unknown, request: unknown) =>
+        (await decisionOf(parent, request)).reason,
       versionCount: (parent: LegalAct) => resolveVersionCount(parent, acts),
       // The act-card path already carries the count; every other path reads it
       // off the batched provenance loader rather than one count per act.
@@ -793,11 +826,12 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       render: async (parent: LegalDocument) => renderStatusLoader.load(parent.documentId),
       // personal-data's ruling (owner, 2026-12-04): servedSubject decides; nothing is read for a
       // CLOSED act. The legacy source has neither read, so it is always null.
-      subject: async (parent: LegalDocument) => {
+      subject: async (parent: LegalDocument, _args: unknown, request: unknown) => {
         if (acts.felulForActs === undefined || render.mastheadsForActs === undefined) return null;
         const { decision, mastheads } = await seoOf(
           parent.actId,
-          await felulLoader.load(parent.actId)
+          await felulLoader.load(parent.actId),
+          request
         );
         if (decision.indexing !== 'OPEN') return null;
         return servedSubject(decision.indexing, mastheads.get(parent.documentId) ?? null);

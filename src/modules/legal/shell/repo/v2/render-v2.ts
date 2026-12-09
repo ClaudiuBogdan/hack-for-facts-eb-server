@@ -11,7 +11,7 @@ import { databaseError, type ApiError, type ProdDatabase } from '@/modules/share
 import { documentFormPickSql, formReadableSql } from './v2-reads.js';
 import { COMPONENT_BOUNDARY } from '../../../core/v2/composition.js';
 import { formDocumentId, parseDocumentRef, versionKindOf } from '../../../core/v2/forms.js';
-import { mastheadSubtitle, type SubjectBlock } from '../../../core/v2/seo.js';
+import { MASTHEAD_KINDS, mastheadSubtitle, type SubjectBlock } from '../../../core/v2/seo.js';
 import {
   V2_HEAD_SUBSTITUTIONS,
   V2_RENDER_SOURCE,
@@ -134,15 +134,29 @@ const mapInfo = (row: HeadRow): LegalRenderInfo => {
   };
 };
 
-/** Top-level blocks read for the masthead: titlu_act, subtitlu_act, emitent, publicare, with room. */
+/** At most this many top-level blocks are read for the masthead: titlu_act, subtitlu_act, emitent, publicare, with room. */
 const MASTHEAD_BLOCKS = 8;
-const MASTHEAD_PATH = `$.blocks[0 to ${String(MASTHEAD_BLOCKS - 1)}]`;
 
-/** The masthead blocks of the first chunk `ur`, parsed once: a body that is not jsonb fails the statement. */
-const leadOnce = sql`jsonb_path_query_array(ur.body::jsonb, ${MASTHEAD_PATH}::jsonpath)`;
+/**
+ * The leading masthead blocks of the first chunk `ur`, parsed once: from the first top-level block, the
+ * run whose kinds are masthead kinds, ending before the first that is not (at most MASTHEAD_BLOCKS).
+ * Only these leave the database. The first 8 blocks used to: on some acts they hold most of the text
+ * (39 MB per read for act 41752, LEG-1FP4). `mastheadSubtitle` stops at the first non-masthead kind,
+ * so it finds the same subtitle in this run. A body that is not jsonb fails the statement. The
+ * `offset 0` keeps the cast a single evaluation rather than one per reference.
+ */
+const leadOnce = sql`(select case when lead.n = 0 then '[]'::jsonb
+                             else jsonb_path_query_array(
+                               doc.j, ('$.blocks[0 to ' || (lead.n - 1)::text || ']')::jsonpath) end
+                        from (select ur.body::jsonb as j offset 0) doc
+                        cross join lateral (
+                          select coalesce(min(i), ${sql.lit(MASTHEAD_BLOCKS)}) as n
+                            from generate_series(0, ${sql.lit(MASTHEAD_BLOCKS - 1)}) i
+                           where not coalesce(
+                             jsonb_extract_path_text(doc.j, 'blocks', i::text, 'kind')
+                               = any(${[...MASTHEAD_KINDS]}::text[]), false)) lead)`;
 /** The same blocks behind a validity check that parses the body a second time: none (null) for a bad body. */
-const leadChecked = sql`case when pg_input_is_valid(ur.body, 'jsonb')
-                             then jsonb_path_query_array(ur.body::jsonb, ${MASTHEAD_PATH}::jsonpath) end`;
+const leadChecked = sql`case when pg_input_is_valid(ur.body, 'jsonb') then ${leadOnce} end`;
 
 /**
  * The soft errors of jsonb input, which `pg_input_is_valid` turns into false but a bare cast raises.
@@ -225,8 +239,8 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
   /**
    * The masthead subtitles of every served form of each act: the first stored chunk of each
    * form's first public component (the header of a pair), behind the same head gate as the render
-   * routes. One statement per batch. Only the chunk's first MASTHEAD_BLOCKS top-level blocks leave
-   * the database, and only for a structured unit; a body that is not JSON gives none (null), never a
+   * routes. One statement per batch. Only the chunk's leading masthead blocks leave the database
+   * (`leadOnce`), and only for a structured unit; a body that is not JSON gives none (null), never a
    * failed batch. A first chunk averaged 65 KB on 2026-12-04, but the largest acts nest their text
    * under a few top-level blocks: Legea 263/2010 (act 28856) has 74 forms with first chunks of about
    * 875 KB, 65 MB of JSON per read. So each body is parsed once (`onceThenChecked`), not checked and
@@ -254,9 +268,9 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
         select f.act_id::text as act_id, fu.form_id,
                case when fu.render_state = 'structured' then (
                  select ${lead}
-                   from legal_v2.unit_render ur
-                  where ur.unit_id = fu.unit_id and ur.privacy_class = 'public'
-                  order by ur.chunk_seq limit 1) end as lead
+                   from (select ur.body from legal_v2.unit_render ur
+                          where ur.unit_id = fu.unit_id and ur.privacy_class = 'public'
+                          order by ur.chunk_seq limit 1) ur) end as lead
           from first_unit fu
           join legal_v2.forms f on f.form_id = fu.form_id::bigint
       `.execute(db)
