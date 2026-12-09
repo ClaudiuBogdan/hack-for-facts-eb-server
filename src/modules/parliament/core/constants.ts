@@ -66,3 +66,16 @@ export const committeeDocumentOrd = (docDate: string | null): string =>
 
 /** A cursor's ordinal key is well-formed iff it is exactly the 8 digits above. */
 export const isCommitteeDocumentOrd = (value: string): boolean => /^[0-9]{8}$/u.test(value);
+
+/**
+ * Defensive ceiling for `parliamentSeats` — NOT a page size. A legislature holds
+ * 464-473 seats across both chambers; the ceiling only stops a data fault (a
+ * legislature key matching far more rows) from becoming an unbounded read.
+ */
+export const PARLIAMENT_SEATS_CEILING = 1_000;
+
+/** `parliamentAgenda(itemsFirst)` bound: an order of business runs to a few hundred points. */
+export const AGENDA_ITEMS_FIRST_MAX = 500;
+
+/** `sitting_agenda_items.item_kind` (CHECK on the data side). */
+export const AGENDA_ITEM_KINDS: readonly string[] = ['administrative', 'debate', 'unknown'];

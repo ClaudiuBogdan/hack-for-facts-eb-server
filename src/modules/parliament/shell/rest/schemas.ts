@@ -59,6 +59,11 @@ const StenogramSessionSchema = Type.Object({
   captureDigest: Type.Union([Type.String(), Type.Null()]),
   canonicalDigest: Type.String(),
   sourceUpdatedAt: Type.Union([Type.String(), Type.Null()]),
+  // Duplicate captures of one real-world sitting (a joint sitting both houses
+  // publish); null / null / [] for a sitting with one capture.
+  duplicateGroupKey: Type.Union([Type.String(), Type.Null()]),
+  isPreferredCapture: Type.Union([Type.Boolean(), Type.Null()]),
+  alternateCaptureKeys: Type.Array(Type.String()),
 });
 
 /** A sitting as a NAVIGATION TARGET: enough to label it and to open its source. */

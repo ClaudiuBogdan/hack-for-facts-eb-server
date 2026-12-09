@@ -152,6 +152,12 @@ export const searchParliamentStenogramSessionsInput = {
     .describe(
       'Only sittings where this speaker mandate key holds at least one public contribution (a mandate key, not a person name).'
     ),
+  includeAlternateCaptures: z
+    .boolean()
+    .optional()
+    .describe(
+      'true lists EVERY capture of a joint sitting. By default a sitting both houses published lists once, as its preferred capture (see isPreferredCapture / alternateCaptureKeys on each item); with a mandateKey, a second capture still lists when only it holds that speaker.'
+    ),
   limit: z.number().int().min(1).max(100).optional().describe('Max sittings (default 20).'),
   after: z
     .string()

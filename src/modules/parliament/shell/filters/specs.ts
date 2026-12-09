@@ -34,11 +34,13 @@
  */
 
 import {
+  buildNextCursor,
   canonicalizeFilters,
   filterHash,
   type CollectionFilterSpec,
   type FilterInput,
 } from '@/modules/shared/index.js';
+import { foldDiacritics } from '@/modules/shared/shell/repo/fold.js';
 
 import {
   STENOGRAM_AVAILABILITIES,
@@ -97,35 +99,19 @@ export const CONTROL_RESPONSE_EVIDENCE_STATES = [
 export const BILL_TYPES = ['government', 'parliamentary'] as const;
 
 /**
- * Bill STATUS buckets, derived from `attrs.status_text` (re-verified vs prod
- * 2026-07-22 — partitions all 22,896 canonical views, 0 unclassified, 0
- * cross-bucket overlap):
- *   - promulgated → became law, TWO equivalent phrasings             (11,557):
- *       · status_text ILIKE 'lege %' or = 'lege' (also carry final_law_number;
- *         cross-checks 1:1, 0 mismatches), AND
- *       · status_text ILIKE 'a devenit lege%' (final_law_number NOT backfilled,
- *         so status_text is the ONLY became-law signal). Missing this union
- *         silently drops those laws into in_progress (Codex/GLM critique).
- *   - rejected    → status_text ILIKE 'respins%'            (6,424) — case-folded,
- *     so 'Respins de ambele Camere' is covered too; incl. respinsa /
- *     respins(a)definitiv.
- *   - withdrawn   → 'retras%' (withdrawn by initiator) or 'restituit%'
- *     (returned to initiator)                                 (558).
- *   - lapsed      → 'clasat%' (filed/closed, incl. art.63(5) end-of-legislature
- *     lapse) or 'procedura legislativa încetat%' (procedure terminated; all 191
- *     live rows carry the î diacritic — verified)           (1,162).
- *   - in_progress → everything else                          (3,195) — la
- *     comisii, trimis la cameră, pe ordinea de zi, raport, etc.
+ * Bill STAGE buckets (the `status` filter, `ParliamentBill.status` and
+ * `parliamentBillStatusCounts`), read from the data side's versioned lifecycle
+ * projection `parliament.bill_lifecycle_current.lifecycle_status` (public rows):
+ *   - promulgated → became law (the projection's `enacted`);
+ *   - rejected, withdrawn, lapsed, in_progress → the projection's own values;
+ *   - unknown     → the projection holds no public row for the bill yet, so a
+ *     bill the projection has not reached is still in exactly one bucket.
  *
- * HISTORY: v1 (2026-06-17, 9,958 pre-B1 bills) deliberately deferred the
- * withdrawn/lapsed buckets when the tail was 61 rows (0.6%). After the Senate
- * register expansion the same tail grew to 1,720 canonical bills = 34.9% of the
- * old in_progress bucket — the 2026-07-18 research measured it and the split
- * shipped 2026-07-22 (parliament.bill-lifecycle.v2, user decision, fix-in-place:
- * `in_progress` NARROWED from 4,915 to 3,195). The five buckets stay an
- * exhaustive, disjoint partition: in_progress = NOT(any other bucket).
- * Verified vs prod: NO 'Promulgat…' / 'Legea …' (no-space) phrasings exist, so
- * the promulgated union above is exhaustive for became-law.
+ * HISTORY: until 2026-12 the server derived the five buckets itself from
+ * `attrs.status_text` prefixes (v2, 2026-07-22). The data side's projection
+ * (READINESS T2, built 2026-07-30) classifies the same text with method and
+ * version kept, and it is the stage the owner chose to serve (2026-12-09). On
+ * 2026-12-09 the two agreed on every canonical bill but 2.
  */
 export const BILL_STATUSES = [
   'promulgated',
@@ -133,6 +119,7 @@ export const BILL_STATUSES = [
   'withdrawn',
   'lapsed',
   'in_progress',
+  'unknown',
 ] as const;
 
 /**
@@ -687,7 +674,7 @@ export const billsFilterSpec: CollectionFilterSpec = {
       array: true,
       virtual: true,
       description:
-        'Lifecycle bucket from status_text (v2, 5 disjoint buckets): promulgated = "Lege …"/"A devenit lege…" (became law); rejected = "respins…"; withdrawn = "retras…"/"restituit…"; lapsed = "clasat…"/"procedura legislativa încetată"; in_progress = none of the above. Repo-intercepted. Residual (no index).',
+        'Stage from the data-side lifecycle projection (bill_lifecycle_current): promulgated (became law), rejected, withdrawn, lapsed, in_progress, and unknown (no projection row yet). The same value ParliamentBill.status serves and parliamentBillStatusCounts groups by. Repo-intercepted.',
     },
     {
       name: 'lastEventDate',
@@ -865,6 +852,15 @@ export const stenogramSessionsFilterSpec: CollectionFilterSpec = {
       description:
         'Sittings in which the given speaker mandate key(s) hold at least one PUBLIC contribution. Repo-intercepted into an EXISTS over stenogram_segments (segment_kind=SPEECH). Blocks whose speaker could not be roster-resolved carry a null mandate_key and never match.',
     },
+    {
+      name: 'includeAlternateCaptures',
+      type: 'bool',
+      ops: ['eq'],
+      column: { alias: 'ss', column: 'is_preferred_capture' },
+      virtual: true,
+      description:
+        'eq:true lists EVERY capture of a joint sitting. By default a sitting held twice or three times (both houses publish a joint sitting) lists once, as its preferred capture (isPreferredCapture); under a mandateKey filter a non-preferred capture still lists when it holds a listed speaker its preferred capture does not. Repo-intercepted.',
+    },
   ],
   sort: { default: 'sessionDate', allowed: ['sessionDate'] },
 };
@@ -881,6 +877,70 @@ export const stenogramSessionsFhash = (filter: FilterInput, q: string | undefine
   filterHash(
     `parliamentStenogramSessions:${canonicalizeFilters(stenogramSessionsFilterSpec, filter)}:${q ?? ''}`
   );
+
+// ── committees list: scope + the ONE cursor rule (repo `next` and resolver edges) ──
+
+export const COMMITTEE_SORTS = ['NAME', 'LEGISLATURE_DESC'] as const;
+export type CommitteeSort = (typeof COMMITTEE_SORTS)[number];
+
+/** Hard bound on `parliamentCommittees(first)`; the table holds about 700 rows. */
+export const COMMITTEES_FIRST_MAX = 1_000;
+
+export interface CommitteeListScope {
+  readonly chamber?: string | undefined;
+  readonly legislature?: string | undefined;
+  /** Already normalized by `normalizeCommitteeQ` (folded, single-spaced). */
+  readonly q?: string | undefined;
+  readonly sort: CommitteeSort;
+}
+
+/** The name search as the repo matches it: diacritic-folded, lower-case, single-spaced; blank → undefined. */
+export const normalizeCommitteeQ = (q: string | null | undefined): string | undefined => {
+  if (q === null || q === undefined) return undefined;
+  const folded = foldDiacritics(q)
+    .split(/\s+/u)
+    .filter((w) => w !== '')
+    .join(' ');
+  return folded === '' ? undefined : folded;
+};
+
+/**
+ * Cursor identity. The no-`q`, NAME form is byte-identical to the pre-2026-12
+ * hash, so a cursor minted before the search/sort arguments existed still resumes.
+ */
+export const committeesFhash = (scope: CommitteeListScope): string =>
+  filterHash(
+    `committees:${scope.chamber ?? ''}:${scope.legislature ?? ''}` +
+      (scope.q === undefined ? '' : `:q=${scope.q}`) +
+      (scope.sort === 'NAME' ? '' : `:sort=${scope.sort}`)
+  );
+
+/** The cursor sort id each order is minted and decoded under. */
+export const committeeCursorSort = (sort: CommitteeSort): string =>
+  sort === 'NAME' ? 'committeeName' : 'committeeLegislatureDesc';
+
+/**
+ * The resumption cursor after `node`, for BOTH the repo's `next` and every edge,
+ * so a replayed edge cursor always decodes. NAME keys (name, key); LEGISLATURE_DESC
+ * keys (legislature or '', name, key).
+ */
+export const committeeCursor = (
+  scope: CommitteeListScope,
+  node: {
+    readonly name: string;
+    readonly committeeKey: string;
+    readonly legislature: string | null;
+  }
+): string =>
+  buildNextCursor({
+    sort: committeeCursorSort(scope.sort),
+    dir: 'asc',
+    fhash: committeesFhash(scope),
+    lastKeys:
+      scope.sort === 'NAME'
+        ? [node.name, node.committeeKey]
+        : [node.legislature ?? '', node.name, node.committeeKey],
+  });
 
 export const PARLIAMENT_FILTER_SPECS = {
   parliamentVotes: votesFilterSpec,

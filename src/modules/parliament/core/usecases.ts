@@ -25,6 +25,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { DOSSIER_CHILD_READ_CONCURRENCY, makeConcurrencyGate } from './concurrency.js';
+import { AGENDA_ITEM_KINDS, AGENDA_ITEMS_FIRST_MAX } from './constants.js';
 import {
   COHESION_VOTE_CAP,
   PARLIAMENT_RESOLVE_DIMS,
@@ -37,6 +38,10 @@ import {
   type ParliamentActivityCounts,
   type ParliamentBallot,
   type ParliamentBill,
+  type ParliamentAgendaDetail,
+  type ParliamentBillStatusCounts,
+  type ParliamentConstituency,
+  type ParliamentSeat,
   type ParliamentBillActivity,
   type ParliamentBillDossier,
   type ParliamentCommittee,
@@ -244,6 +249,86 @@ export const listGroups = (
     return deps.repo.listGroupCounts(leg, chamber, current);
   })();
 
+/** members are never `comun`; anything else is refused rather than read as "no rows". */
+const SEAT_CHAMBERS: readonly string[] = ['camera_deputatilor', 'senat'];
+
+const seatScope = async (
+  deps: ParliamentUsecaseDeps,
+  legislature: string | undefined,
+  chamber: string | undefined
+): Promise<Result<{ legislature: string | null; chamber: string | undefined }, ApiError>> => {
+  if (chamber !== undefined && !SEAT_CHAMBERS.includes(chamber)) {
+    return err(invalidInput('chamber must be camera_deputatilor or senat', 'chamber'));
+  }
+  if (legislature !== undefined) return ok({ legislature, chamber });
+  const latest = await deps.repo.latestLegislature();
+  if (latest.isErr()) return err(latest.error);
+  return ok({ legislature: latest.value, chamber });
+};
+
+/**
+ * Every current public seat of a legislature (default: the latest), lean and
+ * UNPAGED — the owner's explicit exception (2026-12-09) to the first-page /
+ * 100-row rule, so a seat map is one read.
+ */
+export const listSeats = async (
+  deps: ParliamentUsecaseDeps,
+  legislature: string | undefined,
+  chamber: string | undefined
+): Promise<Result<readonly ParliamentSeat[], ApiError>> => {
+  const scope = await seatScope(deps, legislature, chamber);
+  if (scope.isErr()) return err(scope.error);
+  if (scope.value.legislature === null) return ok([]);
+  return deps.repo.listSeats(scope.value.legislature, scope.value.chamber);
+};
+
+/** The constituencies of a legislature (default: the latest) with seats and mandates. */
+export const listConstituencies = async (
+  deps: ParliamentUsecaseDeps,
+  legislature: string | undefined,
+  chamber: string | undefined
+): Promise<Result<readonly ParliamentConstituency[], ApiError>> => {
+  const scope = await seatScope(deps, legislature, chamber);
+  if (scope.isErr()) return err(scope.error);
+  if (scope.value.legislature === null) return ok([]);
+  return deps.repo.listConstituencies(scope.value.legislature, scope.value.chamber);
+};
+
+/**
+ * One agenda, optionally with only its first `itemsFirst` points (1–500, printed
+ * order) and/or one `itemKind`. Out-of-range values are refused, not clamped, so
+ * a caller never mistakes a clamped page for the whole order of business.
+ */
+export const getAgenda = (
+  deps: ParliamentUsecaseDeps,
+  agendaKey: string,
+  itemsFirst: number | undefined,
+  itemKind: string | undefined
+): Promise<Result<ParliamentAgendaDetail | null, ApiError>> => {
+  if (
+    itemsFirst !== undefined &&
+    (!Number.isInteger(itemsFirst) || itemsFirst < 1 || itemsFirst > AGENDA_ITEMS_FIRST_MAX)
+  ) {
+    return Promise.resolve(
+      err(
+        invalidInput(
+          `itemsFirst must be an integer from 1 to ${String(AGENDA_ITEMS_FIRST_MAX)}`,
+          'itemsFirst'
+        )
+      )
+    );
+  }
+  if (itemKind !== undefined && !AGENDA_ITEM_KINDS.includes(itemKind)) {
+    return Promise.resolve(
+      err(invalidInput(`itemKind must be one of ${AGENDA_ITEM_KINDS.join(', ')}`, 'itemKind'))
+    );
+  }
+  return deps.repo.getAgenda(agendaKey, {
+    ...(itemsFirst !== undefined && { first: itemsFirst }),
+    ...(itemKind !== undefined && { kind: itemKind }),
+  });
+};
+
 // ── bills ────────────────────────────────────────────────────────────────────
 
 export interface BillsInput {
@@ -261,6 +346,12 @@ export const listBills = (
     input.sort,
     normalizeOffset(input.page.page, input.page.pageSize)
   );
+
+/** Exact stage counts for the bills list (the stage tiles); `status` in the filter is ignored. */
+export const billStatusCounts = (
+  deps: ParliamentUsecaseDeps,
+  filter: FilterInput
+): Promise<Result<ParliamentBillStatusCounts, ApiError>> => deps.repo.billStatusCounts(filter);
 
 /**
  * The six dossier child families — read + merge law per family, defined ONCE
@@ -1663,9 +1754,10 @@ export const listCommittees = (
   deps: ParliamentUsecaseDeps,
   chamber: string | undefined,
   legislature: string | undefined,
-  page: CursorPageRequest
+  page: CursorPageRequest,
+  opts: { readonly q?: string | undefined; readonly sort?: 'NAME' | 'LEGISLATURE_DESC' } = {}
 ): Promise<Result<CursorPage<ParliamentCommittee>, ApiError>> =>
-  deps.repo.listCommittees(chamber, legislature, page);
+  deps.repo.listCommittees(chamber, legislature, page, opts);
 
 /**
  * The committee detail ROOT — the committee row, and nothing else.

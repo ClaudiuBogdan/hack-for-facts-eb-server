@@ -103,7 +103,8 @@ const canonicalTranscriptPayload = (transcript: ParliamentStenogramTranscript): 
     r: { sessionKey: string; sessionDate: string | null; title: string | null } | null
   ) => (r === null ? null : [r.sessionKey, r.sessionDate, r.title]);
   return JSON.stringify([
-    'parliament.stenogram.transcript.v2',
+    // v3 (2026-12): the session carries its duplicate-capture fields.
+    'parliament.stenogram.transcript.v3',
     transcript.totalSegments,
     s.canonicalDigest,
     s.captureDigest,
@@ -126,6 +127,9 @@ const canonicalTranscriptPayload = (transcript: ParliamentStenogramTranscript): 
       s.speechCount,
       s.speakerCount,
       s.sourceUpdatedAt,
+      s.duplicateGroupKey,
+      s.isPreferredCapture,
+      s.alternateCaptureKeys,
     ],
     transcript.segments.map((g) => [
       g.segmentKey,

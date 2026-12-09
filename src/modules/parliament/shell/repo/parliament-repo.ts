@@ -73,6 +73,7 @@ import {
   COMMITTEE_DOCUMENT_PAGE_LIMIT,
   isCommitteeDocumentOrd,
   PARLIAMENT_BALLOT_PAGE_LIMIT,
+  PARLIAMENT_SEATS_CEILING,
 } from '../../core/constants.js';
 import {
   COHESION_VOTE_CAP,
@@ -81,6 +82,9 @@ import {
   type ParliamentAiControlItemMetadata,
   type ParliamentBallot,
   type ParliamentBill,
+  type ParliamentBillStatusCounts,
+  type ParliamentConstituency,
+  type ParliamentSeat,
   type ParliamentBillActivity,
   type ParliamentBillActLink,
   type ParliamentBillVoteLink,
@@ -112,6 +116,13 @@ import {
 import {
   BILL_STATUSES,
   BILL_TYPES,
+  COMMITTEES_FIRST_MAX,
+  committeeCursor,
+  committeeCursorSort,
+  committeesFhash,
+  normalizeCommitteeQ,
+  type CommitteeListScope,
+  type CommitteeSort,
   VOTE_CHOICES,
   VOTE_KINDS,
   VOTE_KIND_TITLE_RULES,
@@ -555,6 +566,63 @@ const observedChoicesOf = (value: unknown): readonly string[] =>
     ? value.filter((choice): choice is string => typeof choice === 'string')
     : [];
 
+/**
+ * A bill's stage, as the API serves it: the data side's versioned lifecycle
+ * projection (`parliament.bill_lifecycle_current`, one row per bill, raw status
+ * retained there; public rows only), with the projection's `enacted` served as
+ * `promulgated` (the filter's long-standing value). `unknown` where the
+ * projection holds no public row for the bill, so a bill the projection has not
+ * reached yet is still in exactly one bucket. The row (`status`), the `status`
+ * filter and `parliamentBillStatusCounts` all read THIS expression, so a row,
+ * its filter and its tile cannot disagree.
+ */
+const billStatusExpression = sql<string>`coalesce((
+    select case l.lifecycle_status
+             when 'enacted' then 'promulgated'
+             when 'rejected' then 'rejected'
+             when 'withdrawn' then 'withdrawn'
+             when 'lapsed' then 'lapsed'
+             when 'in_progress' then 'in_progress'
+           end
+      from parliament.bill_lifecycle_current l
+     where l.bill_key = b.bill_key and l.privacy_class = 'public'), 'unknown')`;
+
+/** The API's stage value → the projection's `lifecycle_status` (only `promulgated` is renamed). */
+const LIFECYCLE_STATUS_OF: Readonly<Record<string, string>> = {
+  promulgated: 'enacted',
+  rejected: 'rejected',
+  withdrawn: 'withdrawn',
+  lapsed: 'lapsed',
+  in_progress: 'in_progress',
+};
+
+/**
+ * The `status` filter as SEMI-JOINS that mean exactly `billStatusExpression IN
+ * (values)`: a known stage = a public projection row with that status; `unknown`
+ * = no public projection row with a known status. Written this way so the planner
+ * can join the projection instead of running a subquery per bill (measured
+ * 2026-12-09: the expression form took the promulgated page from ~55 to ~130 ms).
+ */
+const billStatusFilter = (values: readonly string[]): RawBuilder<unknown> => {
+  const known = values.flatMap((v) => {
+    const projected = LIFECYCLE_STATUS_OF[v];
+    return projected === undefined ? [] : [projected];
+  });
+  const lifecycleRow = (statuses: readonly string[]): RawBuilder<unknown> =>
+    sql`exists (select 1 from parliament.bill_lifecycle_current l
+      where l.bill_key = b.bill_key and l.privacy_class = 'public'
+        and l.lifecycle_status in (${sql.join(
+          statuses.map((x) => sql`${x}`),
+          sql`, `
+        )}))`;
+  const parts: RawBuilder<unknown>[] = [];
+  if (known.length > 0) parts.push(lifecycleRow(known));
+  if (values.includes('unknown')) {
+    parts.push(sql`not ${lifecycleRow(Object.values(LIFECYCLE_STATUS_OF))}`);
+  }
+  return parts.length === 0 ? sql`false` : sql`(${sql.join(parts, sql` or `)})`;
+};
+
 const BILL_SELECT = [
   'b.bill_key',
   'b.plx_number',
@@ -618,6 +686,12 @@ const BILL_SELECT = [
   attrText('b.attrs', 'initiator_classification', 'value').as('initiator_type'),
   attrText('b.attrs', 'initiator_classification', 'confidence').as('initiator_type_confidence'),
   attrText('b.attrs', 'initiator_classification', 'method').as('initiator_type_method'),
+  // The data side's typed projections (one row per bill, PK lookups).
+  billStatusExpression.as('status'),
+  sql<string | null>`(select k.initiative_kind from parliament.bill_initiative_kind k
+    where k.bill_key = b.bill_key and k.privacy_class = 'public')`.as('initiative_kind'),
+  sql<string | null>`(select k.classification_method from parliament.bill_initiative_kind k
+    where k.bill_key = b.bill_key and k.privacy_class = 'public')`.as('initiative_kind_method'),
   sql<string | null>`b.source_updated_at::text`.as('source_updated_at'),
   sql<string | null>`b.updated_at::text`.as('updated_at'),
 ] as const;
@@ -1148,6 +1222,92 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
+  // members.privacy_class (not null, check public|restricted on the data side):
+  // the two open roster reads below serve PUBLIC rows only and fail closed.
+  const MEMBER_PUBLIC = sql<SqlBool>`m.privacy_class = 'public'`;
+
+  const listSeats = async (
+    legislature: string,
+    chamber: string | undefined
+  ): Promise<Result<readonly ParliamentSeat[], ApiError>> => {
+    try {
+      let qb = db
+        .selectFrom('parliament.members as m')
+        .select([
+          'm.mandate_key',
+          'm.chamber',
+          'm.legislature',
+          'm.full_name',
+          'm.group_id',
+          'm.group_name',
+          'm.constituency_name',
+        ])
+        .where('m.legislature', '=', legislature)
+        .where('m.is_current', '=', true)
+        .where(MEMBER_PUBLIC);
+      if (chamber !== undefined) qb = qb.where('m.chamber', '=', chamber);
+      const rows = await qb
+        .orderBy('m.chamber', 'asc')
+        .orderBy(sql`m.group_id asc nulls last`)
+        .orderBy(sql`m.full_name asc nulls last`)
+        .orderBy('m.mandate_key', 'asc')
+        .limit(PARLIAMENT_SEATS_CEILING)
+        .execute();
+      return ok(
+        rows.map((r) => ({
+          mandateKey: r.mandate_key,
+          chamber: r.chamber,
+          legislature: r.legislature,
+          fullName: r.full_name,
+          groupId: r.group_id,
+          groupName: r.group_name,
+          constituencyName: r.constituency_name,
+        }))
+      );
+    } catch (e) {
+      return err(databaseError('listSeats failed', e));
+    }
+  };
+
+  const listConstituencies = async (
+    legislature: string,
+    chamber: string | undefined
+  ): Promise<Result<readonly ParliamentConstituency[], ApiError>> => {
+    try {
+      let qb = db
+        .selectFrom('parliament.members as m')
+        .select([
+          'm.constituency_name',
+          'm.chamber',
+          sql<string>`count(*) filter (where m.is_current)`.as('seats'),
+          sql<string>`count(*)`.as('mandates'),
+        ])
+        .where('m.legislature', '=', legislature)
+        .where('m.constituency_name', 'is not', null)
+        .where(MEMBER_PUBLIC);
+      if (chamber !== undefined) qb = qb.where('m.chamber', '=', chamber);
+      const rows = await qb
+        .groupBy(['m.constituency_name', 'm.chamber'])
+        .orderBy('m.constituency_name', 'asc')
+        .orderBy('m.chamber', 'asc')
+        .execute();
+      return ok(
+        rows
+          .filter(
+            (r): r is typeof r & { constituency_name: string } => r.constituency_name !== null
+          )
+          .map((r) => ({
+            name: r.constituency_name,
+            chamber: r.chamber,
+            seats: Number(r.seats),
+            mandates: Number(r.mandates),
+          }))
+      );
+    } catch (e) {
+      return err(databaseError('listConstituencies failed', e));
+    }
+  };
+
   const listGroupCounts = async (
     legislature: string,
     chamber?: string,
@@ -1550,38 +1710,17 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       conds.push(sql`(${sql.join(billTypeVals.value.values.map(pred), sql` or `)})`);
     }
 
-    // status (virtual enum): lifecycle bucket on status_text (v2, 5 disjoint
-    // buckets — see BILL_STATUSES in specs.ts for the measured partition).
-    // promulgated = became law, in TWO equivalent source phrasings — 'Lege
-    // <nr>/…' (these also carry final_law_number) AND 'A devenit Legea <nr>/…'
-    // (final_law_number NOT backfilled, so status_text is the ONLY became-law
-    // signal). The bucket MUST union both or it silently drops promulgated
-    // bills into in_progress — caught by the Codex/GLM dual-model critique.
-    // withdrawn/lapsed are terminal buckets split out of in_progress 2026-07-22
-    // (they had grown to 34.9% of it after the Senate register expansion).
-    // in_progress = NOT(any other bucket) so the partition stays exhaustive.
+    // status (virtual enum): the bill's stage from the data side's lifecycle
+    // projection — `billStatusFilter` is the semi-join form of the SAME
+    // `billStatusExpression` the row serves and the stage counts group by.
+    // `unknown` = no public projection row (a bill the projection has not
+    // reached yet), so no bill falls out of every bucket.
     const statusVals = enumSelection(fieldFilter(filter, 'status'), BILL_STATUSES);
     if (statusVals.isErr()) return err(statusVals.error);
     if (statusVals.value.matchNothing)
       conds.push(sql`false`); // explicit in:[] → match nothing (#60h)
     else if (statusVals.value.values.length > 0) {
-      // Same one-definition rule as billType above: `attrText` is what BILL_SELECT
-      // serves `statusText` with, so bucket and card can never read different text.
-      const st = sql`lower(coalesce(${attrText('b.attrs', 'status_text')}, ''))`;
-      const promulgated = sql`(${st} like 'lege %' or ${st} = 'lege' or ${st} like 'a devenit lege%')`;
-      const rejected = sql`${st} like 'respins%'`;
-      const withdrawn = sql`(${st} like 'retras%' or ${st} like 'restituit%')`;
-      const lapsed = sql`(${st} like 'clasat%' or ${st} like 'procedura legislativa încetat%')`;
-      const pred = (v: string): RawBuilder<unknown> => {
-        if (v === 'promulgated') return promulgated;
-        if (v === 'rejected') return rejected;
-        if (v === 'withdrawn') return sql`(${withdrawn} and not (${promulgated} or ${rejected}))`;
-        if (v === 'lapsed')
-          return sql`(${lapsed} and not (${promulgated} or ${rejected} or ${withdrawn}))`;
-        // in_progress
-        return sql`not (${promulgated} or ${rejected} or ${withdrawn} or ${lapsed})`;
-      };
-      conds.push(sql`(${sql.join(statusVals.value.values.map(pred), sql` or `)})`);
+      conds.push(billStatusFilter(statusVals.value.values));
     }
 
     // q (virtual): title / plx-number / senate-number ILIKE (diacritic-folded title).
@@ -1589,13 +1728,19 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     if (q !== undefined && q.trim() !== '') {
       const folded = '%' + escapeLike(foldDiacritics(q)) + '%';
       const raw = '%' + escapeLike(q) + '%';
-      const reference = /^(?:(pl[- ]?x|l)\s*)?(\d+)\s*\/\s*(\d{4})$/iu.exec(q.trim());
+      // A register reference as people type it: "PL-x 785/2026", "PLx 785/2026",
+      // "L 609/2026", a bare "785/2026", and "PL 785/2026" / "PL-785/2026" — the
+      // form the news and the old Camera register print. Bare and "PL" match
+      // either register (the number alone does not say which); "PL-x"/"PLx" is the
+      // Camera's and "L" the Senate's.
+      const reference = /^(?:(pl[- ]?x|pl|l)[\s-]*)?(\d+)\s*\/\s*(\d{4})$/iu.exec(q.trim());
       if (reference?.[2] !== undefined && reference[3] !== undefined) {
-        const [, family, number, year] = reference;
+        const [, rawFamily, number, year] = reference;
+        const family = rawFamily?.toLowerCase();
         const plx = sql`(b.plx_number = ${number} and b.plx_year = ${Number(year)})`;
         const senate = sql`(upper(b.senate_number) in (${number}, ${'L' + number}) and b.senate_year = ${Number(year)})`;
-        if (family === undefined) conds.push(sql`(${plx} or ${senate})`);
-        else conds.push(family.toLowerCase() === 'l' ? senate : plx);
+        if (family === undefined || family === 'pl') conds.push(sql`(${plx} or ${senate})`);
+        else conds.push(family === 'l' ? senate : plx);
       } else {
         conds.push(
           sql`(lower(translate(coalesce(b.title, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${folded} escape '\\'
@@ -1668,6 +1813,61 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       });
     } catch (e) {
       return err(databaseError('listBills failed', e));
+    }
+  };
+
+  /**
+   * Stage counts for the bills list: ONE statement grouping the list's own
+   * conditions (canonical bills only) by `billStatusExpression` — the value each
+   * row serves. Any `status` in the filter is dropped on purpose: the counts are
+   * the size of every stage under the OTHER filters (the stage tiles). Exact, no
+   * LIST_TOTAL_CAP: the table is ~42k rows and a grouped scan is one pass.
+   */
+  const billStatusCounts = async (
+    filter: FilterInput
+  ): Promise<Result<ParliamentBillStatusCounts, ApiError>> => {
+    const sansStatus: FilterInput = Object.fromEntries(
+      Object.entries(filter).filter(([field]) => field !== 'status')
+    );
+    const condsRes = buildBillConditions(sansStatus);
+    if (condsRes.isErr()) return err(condsRes.error);
+    const where = composeWhere([...condsRes.value, sql<boolean>`b.is_canonical`]);
+    try {
+      const rows = await db
+        .selectFrom('parliament.bills as b')
+        .select([billStatusExpression.as('status'), sql<string>`count(*)`.as('cnt')])
+        .where(where)
+        .groupBy(sql`1`)
+        .execute();
+      const counts = {
+        inProgress: 0,
+        promulgated: 0,
+        rejected: 0,
+        withdrawn: 0,
+        lapsed: 0,
+        unknown: 0,
+      };
+      for (const r of rows) {
+        const n = Number(r.cnt);
+        if (r.status === 'in_progress') counts.inProgress = n;
+        else if (r.status === 'promulgated') counts.promulgated = n;
+        else if (r.status === 'rejected') counts.rejected = n;
+        else if (r.status === 'withdrawn') counts.withdrawn = n;
+        else if (r.status === 'lapsed') counts.lapsed = n;
+        // Any other value (an unbuilt row, or a projection value this server does
+        // not know yet) is counted as unknown, never dropped.
+        else counts.unknown += n;
+      }
+      const total =
+        counts.inProgress +
+        counts.promulgated +
+        counts.rejected +
+        counts.withdrawn +
+        counts.lapsed +
+        counts.unknown;
+      return ok({ total, ...counts });
+    } catch (e) {
+      return err(databaseError('billStatusCounts failed', e));
     }
   };
 
@@ -1942,7 +2142,10 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
-  const getAgenda = async (agendaKey: string) => {
+  const getAgenda = async (
+    agendaKey: string,
+    itemScope: { readonly first?: number; readonly kind?: string } = {}
+  ) => {
     try {
       const row = await db
         .selectFrom('parliament.sitting_agendas as a')
@@ -1961,7 +2164,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .executeTakeFirst();
       if (row === undefined) return ok(null);
 
-      const items = await db
+      let itemsQ = db
         .selectFrom('parliament.sitting_agenda_items as i')
         .select([
           'i.agenda_item_key',
@@ -1998,7 +2201,12 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .where('i.is_current', '=', true)
         .where(sql<SqlBool>`i.privacy_class = 'public'`)
         .orderBy('i.row_index', 'asc')
-        .execute();
+        // row_index is unique per agenda among current points; the key makes a
+        // limited page deterministic even if that ever stops holding.
+        .orderBy('i.agenda_item_key', 'asc');
+      if (itemScope.kind !== undefined) itemsQ = itemsQ.where('i.item_kind', '=', itemScope.kind);
+      if (itemScope.first !== undefined) itemsQ = itemsQ.limit(itemScope.first);
+      const items = await itemsQ.execute();
 
       return ok({ ...mapAgenda(row), items: items.map(mapAgendaItem) });
     } catch (e) {
@@ -4182,22 +4390,54 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   const listCommittees = async (
     chamber: string | undefined,
     legislature: string | undefined,
-    page: CursorPageRequest
+    page: CursorPageRequest,
+    opts: { readonly q?: string | undefined; readonly sort?: CommitteeSort } = {}
   ): Promise<Result<CursorPage<ParliamentCommittee>, ApiError>> => {
-    const limit = Math.min(Math.max(page.first, 1), 100);
-    const fhash = filterHash(`committees:${chamber ?? ''}:${legislature ?? ''}`);
-    const conds: RawBuilder<unknown>[] = [];
+    const limit = Math.min(Math.max(page.first, 1), COMMITTEES_FIRST_MAX);
+    const scope: CommitteeListScope = {
+      chamber,
+      legislature,
+      q: normalizeCommitteeQ(opts.q),
+      sort: opts.sort ?? 'NAME',
+    };
+    const byLegislature = scope.sort === 'LEGISLATURE_DESC';
+    // A NULL legislature sorts LAST under LEGISLATURE_DESC: '' is below every key.
+    const legCol = sql<string>`coalesce(co.legislature, '')`;
+    // Default-deny, like every other committee-facing read: every row is public
+    // today, so this changes nothing visible and fails closed if that changes.
+    const conds: RawBuilder<unknown>[] = [sql`co.privacy_class = 'public'`];
     if (chamber !== undefined) conds.push(sql`co.chamber = ${rawCommitteeChamber(chamber)}`);
     if (legislature !== undefined) conds.push(sql`co.legislature = ${legislature}`);
+    if (scope.q !== undefined) {
+      // Every word must appear in the folded name (AND), as the members `q`.
+      const name = sql`lower(translate(co.name, ${FOLD_FROM}, ${FOLD_TO}))`;
+      for (const word of scope.q.split(' ')) {
+        conds.push(sql`${name} like ${'%' + escapeLike(word) + '%'} escape '\\'`);
+      }
+    }
     if (page.after !== undefined) {
-      // Cursors minted under the old `committeeKey` sort fail this check and
-      // surface as "restart pagination" — the intended graceful break, not a bug.
-      const dec = decodeCursor(page.after, { sort: 'committeeName', dir: 'asc', fhash });
+      // Cursors minted under another sort/scope fail this check and surface as
+      // "restart pagination" — the intended graceful break, not a bug.
+      const dec = decodeCursor(page.after, {
+        sort: committeeCursorSort(scope.sort),
+        dir: 'asc',
+        fhash: committeesFhash(scope),
+      });
       if (dec.isErr()) return err(dec.error);
-      const keys = requireCursorKeys(dec.value.keys, 2);
-      if (keys.isErr()) return err(keys.error);
-      const [name = '', key = ''] = keys.value;
-      conds.push(sql`(co.name, co.committee_key) > (${name}, ${key})`);
+      if (byLegislature) {
+        const keys = requireCursorKeys(dec.value.keys, 3);
+        if (keys.isErr()) return err(keys.error);
+        const [leg = '', name = '', key = ''] = keys.value;
+        // legislature DESC, then (name, key) ASC — a mixed-direction keyset.
+        conds.push(
+          sql`(${legCol} < ${leg} or (${legCol} = ${leg} and (co.name, co.committee_key) > (${name}, ${key})))`
+        );
+      } else {
+        const keys = requireCursorKeys(dec.value.keys, 2);
+        if (keys.isErr()) return err(keys.error);
+        const [name = '', key = ''] = keys.value;
+        conds.push(sql`(co.name, co.committee_key) > (${name}, ${key})`);
+      }
     }
     try {
       // Ordered by NAME, not by `committee_key`. The key is an opaque per-chamber
@@ -4216,10 +4456,14 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       // with `localeCompare(…, 'ro')`). `committee_key` is the tiebreak, so
       // duplicate names page deterministically — cdep carries more of that load
       // than the Senate did (59 duplicate names, max repeat 16, vs 38 and 9).
-      const rows = await db
+      // LEGISLATURE_DESC puts the newest legislature first, then the same
+      // (name, key) order inside each legislature.
+      let qb = db
         .selectFrom('parliament.committees as co')
         .select(COMMITTEE_SELECT)
-        .where(composeWhere(conds))
+        .where(composeWhere(conds));
+      if (byLegislature) qb = qb.orderBy(legCol, 'desc');
+      const rows = await qb
         .orderBy('co.name', 'asc')
         .orderBy('co.committee_key', 'asc')
         .limit(limit + 1)
@@ -4227,16 +4471,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       const hasMore = rows.length > limit;
       const sliced = hasMore ? rows.slice(0, limit) : rows;
       const items = sliced.map((r) => mapCommittee(r as CommitteeRow));
-      const last = sliced[sliced.length - 1] as CommitteeRow | undefined;
-      const next =
-        hasMore && last !== undefined
-          ? buildNextCursor({
-              sort: 'committeeName',
-              dir: 'asc',
-              fhash,
-              lastKeys: [last.name, last.committee_key],
-            })
-          : null;
+      const last = items[items.length - 1];
+      const next = hasMore && last !== undefined ? committeeCursor(scope, last) : null;
       return ok({ items, next });
     } catch (e) {
       return err(databaseError('listCommittees failed', e));
@@ -4618,6 +4854,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     listMembers,
     findMember,
     listGroupCounts,
+    listSeats,
+    listConstituencies,
     listGroupMembers,
     findGroup,
     findPerson,
@@ -4629,6 +4867,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     resolveConstituencies,
     resolveRecipients,
     listBills,
+    billStatusCounts,
     findBill,
     getBillDossierViewKeys,
     getBillEvents,

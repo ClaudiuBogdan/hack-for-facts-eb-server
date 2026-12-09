@@ -474,6 +474,12 @@ export interface StenogramSessionsTable {
   // them so a client can detect a re-parse.
   capture_digest: string | null;
   canonical_digest: string;
+  // Duplicate captures of ONE real-world sitting (a joint sitting both houses
+  // publish): `joint:<iso date>`, NULL for a sitting with one capture. Exactly one
+  // capture per group is preferred (partial unique index on the data side); the
+  // others stay fully published and openable.
+  duplicate_group_key: string | null;
+  is_preferred_capture: boolean | null;
   attrs: Jsonb;
   privacy_class: string; // 'public' | 'restricted' (CHECK, default 'public')
   source_updated_at: Tstz | null;
