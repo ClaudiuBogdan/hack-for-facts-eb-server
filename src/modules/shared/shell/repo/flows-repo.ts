@@ -29,6 +29,7 @@ import {
   type FlowSummary,
   type FlowTypeBreakdown,
   type FlowYearBreakdown,
+  type IncomingMoney,
   type MoneyFlow,
   type NetworkEdge,
   type NetworkNode,
@@ -65,6 +66,10 @@ export const withPartyCodeRefusal = (flows: FlowsRepo): FlowsRepo => ({
     isWithheldOrganizationIdentifier(cui)
       ? err(withheldIdentifier())
       : flows.getTopCounterparties(cui, direction, limit, options),
+  getIncomingMoney: async (cui, limit, options) =>
+    isWithheldOrganizationIdentifier(cui)
+      ? err(withheldIdentifier())
+      : flows.getIncomingMoney(cui, limit, options),
   listFlows: async (cui, options) =>
     isWithheldOrganizationIdentifier(cui)
       ? err(withheldIdentifier())
@@ -89,6 +94,58 @@ const flowFhash = (cui: string, o: FlowListOptions): string =>
       yt: o.yearTo ?? null,
     })
   );
+
+/**
+ * M2: the flows-side counterparty name is whatever the source contract spelled
+ * (diacritics dropped, `RO`+CUI prefixes, old abbreviations). The canonical
+ * `core.organizations.name` replaces it when the counterparty CUI is a known org
+ * (any kind — many payers are public entities); the flows-side name stays the
+ * fallback. Public rows only, as every identity read of the kernel. Bounded by the
+ * ≤100 top-N, so it is one small extra lookup.
+ */
+const canonicalNames = async (
+  db: Db,
+  cuis: readonly string[]
+): Promise<ReadonlyMap<string, string>> => {
+  const names = new Map<string, string>();
+  if (cuis.length === 0) return names;
+  const orgs = await db
+    .selectFrom('core.organizations')
+    .select(['cui', 'name'])
+    .where('cui', 'in', [...cuis])
+    .where(organizationRowIsPublic('privacy_class'))
+    .execute();
+  // 23,093 `kind='unknown'` rows are minted placeholders whose name IS the
+  // CUI (measured 2026-08-25) — overlaying one DEGRADES a real flows-side
+  // name into a bare number. Same predicate as the kernel labels path.
+  // A placeholder counterparty whose flows-side name is ALSO null serves
+  // name:null (cui rides in its own field) — honest "name unknown", never
+  // the CUI masquerading as a name.
+  for (const o of orgs)
+    if (o.cui !== null && !isPlaceholderName(o.name, o.cui)) names.set(o.cui, o.name);
+  return names;
+};
+
+/** One row of the incoming-money totals statement; `part` says which answer it belongs to. */
+interface IncomingMoneyRow {
+  /** 1 summary, 2 per flow type, 3 per (year, flow type). */
+  readonly part: number;
+  readonly flow_year: number | null;
+  readonly flow_type: string | null;
+  readonly count: string;
+  readonly known: string | null;
+  readonly total: string;
+  readonly min_year: number | null;
+  readonly max_year: number | null;
+}
+
+/** One top payer of the incoming-money payers statement (it keeps only payers with a code). */
+interface IncomingPayerRow {
+  readonly cui: string;
+  readonly name: string | null;
+  readonly total: string;
+  readonly count: string;
+}
 
 const readFlows = (db: Db): FlowsRepo => ({
   async getFlowSummary(
@@ -206,30 +263,10 @@ const readFlows = (db: Db): FlowsRepo => ({
         .limit(cappedLimit)
         .execute();
 
-      // M2: the flows-side counterparty name is whatever the source contract spelled
-      // (diacritics dropped, `RO`+CUI prefixes, old abbreviations). Overlay the
-      // canonical `core.organizations.name` when the counterparty CUI is a known org
-      // (any kind — many payers are public entities), keeping the flows-side name as
-      // a fallback. Public rows only, as every identity read of the kernel. Bounded
-      // by the ≤100 top-N, so it's one small extra lookup.
-      const cpCuis = rows.map((r) => r.cp_cui).filter((c): c is string => c !== null);
-      const canonicalName = new Map<string, string>();
-      if (cpCuis.length > 0) {
-        const orgs = await db
-          .selectFrom('core.organizations')
-          .select(['cui', 'name'])
-          .where('cui', 'in', cpCuis)
-          .where(organizationRowIsPublic('privacy_class'))
-          .execute();
-        // 23,093 `kind='unknown'` rows are minted placeholders whose name IS the
-        // CUI (measured 2026-08-25) — overlaying one DEGRADES a real flows-side
-        // name into a bare number. Same predicate as the kernel labels path.
-        // A placeholder counterparty whose flows-side name is ALSO null serves
-        // name:null (cui rides in its own field) — honest "name unknown", never
-        // the CUI masquerading as a name.
-        for (const o of orgs)
-          if (o.cui !== null && !isPlaceholderName(o.name, o.cui)) canonicalName.set(o.cui, o.name);
-      }
+      const canonicalName = await canonicalNames(
+        db,
+        rows.map((r) => r.cp_cui).filter((c): c is string => c !== null)
+      );
 
       return ok(
         rows.map((r) => ({
@@ -241,6 +278,104 @@ const readFlows = (db: Db): FlowsRepo => ({
       );
     } catch (error) {
       return err(databaseError('getTopCounterparties failed', error));
+    }
+  },
+
+  /**
+   * Company.publicMoney: two statements, one after the other on ONE held pool connection,
+   * and the canonical-name lookup after them on the same connection:
+   *  1. the payee's flows grouped by (flow_year, flow_type), as getFlowSummary's per-year
+   *     read does; the summary and the per-type rows are rolled up from those groups in the
+   *     same statement (numeric partial sums add exactly, counts add, min/max of the group
+   *     years are those of the rows);
+   *  2. getTopCounterparties' read for direction 'in', with payer code as tiebreak.
+   * Each is a plain aggregate the planner can run with parallel workers, and each keeps the
+   * pool's statement timeout to itself, as the pair's statements did. Two snapshots, as the
+   * pair had.
+   */
+  async getIncomingMoney(
+    cui: string,
+    limit: number,
+    options: FlowReadOptions = {}
+  ): Promise<Result<IncomingMoney, ApiError>> {
+    const excluded = [...(options.excludeFlowTypes ?? [])];
+    const cappedLimit = Math.min(Math.max(limit, 1), 100);
+    const payeeFlows =
+      excluded.length > 0
+        ? sql`payee_cui = ${cui} and flow_type not in (${sql.join(excluded)})`
+        : sql`payee_cui = ${cui}`;
+    try {
+      return await db.connection().execute(async (conn) => {
+        const { rows } = await sql<IncomingMoneyRow>`
+          with a as (
+            select flow_year, flow_type, count(*) as n, count(amount_ron) as known,
+                   sum(amount_ron) as total
+              from flows.money_flows
+             where ${payeeFlows}
+             group by flow_year, flow_type
+          )
+          select * from (
+            select 1 as part, null::int as flow_year, null::text as flow_type,
+                   coalesce(sum(n), 0)::bigint as count, coalesce(sum(known), 0)::bigint as known,
+                   coalesce(sum(total), 0) as total, sum(total) as sort_total,
+                   min(flow_year) as min_year, max(flow_year) as max_year
+              from a
+            union all
+            select 2, null, flow_type, sum(n)::bigint, sum(known)::bigint,
+                   coalesce(sum(total), 0), sum(total), null, null
+              from a group by flow_type
+            union all
+            select 3, flow_year, flow_type, n, null, coalesce(total, 0), total, null, null
+              from a
+          ) r
+          order by part, flow_year desc nulls last, sort_total desc nulls last, flow_type
+        `.execute(conn);
+        const { rows: payers } = await sql<IncomingPayerRow>`
+          select payer_cui as cui, max(payer_name) as name,
+                 coalesce(sum(amount_ron), 0) as total, count(*) as count
+            from flows.money_flows
+           where ${payeeFlows} and payer_cui is not null and ${servedCode('payer_cui')}
+           group by payer_cui
+           order by sum(amount_ron) desc nulls last, payer_cui limit ${cappedLimit}
+        `.execute(conn);
+        const canonicalName = await canonicalNames(
+          conn,
+          payers.map((r) => r.cui)
+        );
+
+        const part = (n: number) => rows.filter((r) => r.part === n);
+        const summary = part(1)[0];
+        return ok({
+          summary: {
+            direction: 'in',
+            count: Number(summary?.count ?? 0),
+            knownAmountCount: Number(summary?.known ?? 0),
+            totalAmountRon: summary?.total ?? '0',
+            minYear: summary?.min_year ?? null,
+            maxYear: summary?.max_year ?? null,
+            byFlowType: part(2).map((r): FlowTypeBreakdown => ({
+              flowType: r.flow_type ?? '',
+              count: Number(r.count),
+              knownAmountCount: Number(r.known ?? 0),
+              totalAmountRon: r.total,
+            })),
+            byYear: part(3).map((r): FlowYearBreakdown => ({
+              year: r.flow_year,
+              flowType: r.flow_type ?? '',
+              count: Number(r.count),
+              totalAmountRon: r.total,
+            })),
+          },
+          topPayers: payers.map((r) => ({
+            cui: r.cui,
+            name: canonicalName.get(r.cui) ?? r.name,
+            totalAmountRon: r.total,
+            flowCount: Number(r.count),
+          })),
+        });
+      });
+    } catch (error) {
+      return err(databaseError('getIncomingMoney failed', error));
     }
   },
 

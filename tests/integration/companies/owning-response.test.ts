@@ -307,22 +307,31 @@ const makeWorld = () => {
       return ok(counts);
     }),
   });
+  const flowSummary = {
+    direction: 'in' as const,
+    count: 2,
+    knownAmountCount: 2,
+    totalAmountRon: '1500.00',
+    minYear: 2024,
+    maxYear: 2024,
+    byFlowType: [],
+    byYear: [],
+  };
   const flows: FlowsRepo = {
     ...stubFlows(),
+    // The entity snapshot reads the flow summary; Company.publicMoney reads the payee's
+    // money in one read. Both are "the flows read" these tests hold and watch.
     getFlowSummary: vi.fn(async () => {
       events.push('flows-read');
       await pass(holds.flows);
       events.push('flows-done');
-      return ok({
-        direction: 'in' as const,
-        count: 2,
-        knownAmountCount: 2,
-        totalAmountRon: '1500.00',
-        minYear: 2024,
-        maxYear: 2024,
-        byFlowType: [],
-        byYear: [],
-      });
+      return ok(flowSummary);
+    }),
+    getIncomingMoney: vi.fn(async () => {
+      events.push('flows-read');
+      await pass(holds.flows);
+      events.push('flows-done');
+      return ok({ summary: flowSummary, topPayers: [] });
     }),
   };
   return { state, holds, failures, events, hooks, repo, flows };

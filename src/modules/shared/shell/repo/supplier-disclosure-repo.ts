@@ -226,6 +226,12 @@ export const withSupplierDisclosure = (
         : direction === 'out'
           ? flows.getTopCounterparties(cui, direction, limit, withDa(options))
           : incoming(cui, options, (o) => flows.getTopCounterparties(cui, direction, limit, o)),
+    // A payee's incoming money (Company.publicMoney): gated as the incoming summary and
+    // counterparties are, by one check before and one after its single read.
+    getIncomingMoney: (cui, limit, options) =>
+      !disclosure.enforced
+        ? flows.getIncomingMoney(cui, limit, options)
+        : incoming(cui, options, (o) => flows.getIncomingMoney(cui, limit, o)),
     // Per-flow lists and the network name every counterparty: while D6 is enforced
     // they carry no direct-acquisition flow at all (no caller today; gated so a
     // future caller cannot bypass D6).

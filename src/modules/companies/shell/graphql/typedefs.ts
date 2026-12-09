@@ -651,8 +651,9 @@ const objectsAndQuery = /* GraphQL */ `
     flowCount: Int!
     "Per-(year, flowType) breakdown; year is populated (flow_year)."
     byYear: [CompanyPublicMoneyYear!]!
-    "Per-flowType rollup (year-agnostic)."
+    "Per-flowType rollup (year-agnostic), largest total first."
     byFlowType: [CompanyPublicMoneyFlowType!]!
+    "Up to 50 payers by total, largest first; payers with equal totals (or none known) in payer-code text order."
     topPayers: [CompanyPublicMoneyPayer!]!
   }
   type CompanyPublicMoneyYear {

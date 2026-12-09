@@ -20,6 +20,7 @@ import type {
   FlowAggregateGroup,
   FlowDirection,
   FlowSummary,
+  IncomingMoney,
   MoneyFlow,
   OrgIdentifier,
   OrgNameMatch,
@@ -153,6 +154,20 @@ export interface FlowsRepo {
     limit: number,
     options?: FlowReadOptions
   ): Promise<Result<readonly Counterparty[], ApiError>>;
+  /**
+   * A payee's incoming money (Company.publicMoney), read one statement after the other
+   * on ONE held pool connection: the same figures as `getFlowSummary(cui, 'in', true)`
+   * and `getTopCounterparties(cui, 'in', limit)` with the same options. Two orders the
+   * pair left open are fixed: payers with equal sums are taken in payer-code text order
+   * (so which of them fill the last places is fixed), and the per-type rows come largest
+   * total first. The pair ran four statements over the same flows at once, each on its
+   * own pool connection, for seconds on a high-degree payee.
+   */
+  getIncomingMoney(
+    cui: Cui,
+    limit: number,
+    options?: FlowReadOptions
+  ): Promise<Result<IncomingMoney, ApiError>>;
   listFlows(cui: Cui, options: FlowListOptions): Promise<Result<CursorPage<MoneyFlow>, ApiError>>;
   getCounterpartyNetwork(
     rootCui: Cui,

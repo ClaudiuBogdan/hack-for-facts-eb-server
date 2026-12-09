@@ -29,6 +29,7 @@ import {
   type CompanyUsecaseDeps,
 } from '@/modules/companies/core/usecases.js';
 import { makeCompaniesContributor } from '@/modules/companies/shell/contributor.js';
+import { databaseError } from '@/modules/shared/core/errors.js';
 
 import {
   POLICY_SHA,
@@ -195,6 +196,21 @@ const stubFlows = (over: Partial<FlowsRepo> = {}): FlowsRepo => ({
     })
   ),
   getTopCounterparties: vi.fn(async () => ok([])),
+  getIncomingMoney: vi.fn(async () =>
+    ok({
+      summary: {
+        direction: 'in' as const,
+        count: 0,
+        knownAmountCount: 0,
+        totalAmountRon: '0',
+        minYear: null,
+        maxYear: null,
+        byFlowType: [],
+        byYear: [],
+      },
+      topPayers: [],
+    })
+  ),
   listFlows: vi.fn(async () => ok({ items: [], next: null })),
   getCounterpartyNetwork: vi.fn(async () => ok({ rootCui: '', depth: 0, nodes: [], edges: [] })),
   aggregateFlows: vi.fn(async () => ok([])),
@@ -229,30 +245,45 @@ describe('makeCompanyProfile', () => {
     expect(getProfileData).not.toHaveBeenCalled();
   });
 
-  it('injects public money from the kernel FlowsRepo direction=in (payee), not the repo', async () => {
-    const getFlowSummary = vi.fn(async () =>
+  it('injects public money from the kernel FlowsRepo as payee, not the repo', async () => {
+    const getIncomingMoney = vi.fn(async () =>
       ok({
-        direction: 'in' as const,
-        count: 3,
-        knownAmountCount: 3,
-        totalAmountRon: '1816445170.99',
-        minYear: 2019,
-        maxYear: 2024,
-        byFlowType: [
-          {
-            flowType: 'direct_acquisition',
-            count: 3,
-            knownAmountCount: 3,
-            totalAmountRon: '1816445170.99',
-          },
-        ],
-        byYear: [
-          { year: 2024, flowType: 'direct_acquisition', count: 2, totalAmountRon: '1000000000.00' },
-          { year: 2019, flowType: 'direct_acquisition', count: 1, totalAmountRon: '816445170.99' },
+        summary: {
+          direction: 'in' as const,
+          count: 3,
+          knownAmountCount: 3,
+          totalAmountRon: '1816445170.99',
+          minYear: 2019,
+          maxYear: 2024,
+          byFlowType: [
+            {
+              flowType: 'direct_acquisition',
+              count: 3,
+              knownAmountCount: 3,
+              totalAmountRon: '1816445170.99',
+            },
+          ],
+          byYear: [
+            {
+              year: 2024,
+              flowType: 'direct_acquisition',
+              count: 2,
+              totalAmountRon: '1000000000.00',
+            },
+            {
+              year: 2019,
+              flowType: 'direct_acquisition',
+              count: 1,
+              totalAmountRon: '816445170.99',
+            },
+          ],
+        },
+        topPayers: [
+          { cui: '9930002', name: 'PAYER TEST', totalAmountRon: '1816445170.99', flowCount: 3 },
         ],
       })
     );
-    const d = deps({ flows: { getFlowSummary } });
+    const d = deps({ flows: { getIncomingMoney } });
     const res = await makeCompanyProfile(d, '2816464');
     expect(res.isOk()).toBe(true);
     const pm = (
@@ -263,6 +294,7 @@ describe('makeCompanyProfile', () => {
             flowCount: number;
             byYear: { year: number | null }[];
             byFlowType: { flowType: string }[];
+            topPayers: { cui: string; name: string | null; totalRon: string; count: number }[];
           } | null;
         };
       }
@@ -272,7 +304,34 @@ describe('makeCompanyProfile', () => {
     // H4: byYear carries a populated year (was always null); byFlowType is the rollup.
     expect(pm?.byYear[0]?.year).toBe(2024);
     expect(pm?.byFlowType[0]?.flowType).toBe('direct_acquisition');
-    expect(getFlowSummary).toHaveBeenCalledWith('2816464', 'in', true); // opts into the byYear breakdown
+    expect(pm?.topPayers).toEqual([
+      { cui: '9930002', name: 'PAYER TEST', totalRon: '1816445170.99', count: 3 },
+    ]);
+    expect(getIncomingMoney).toHaveBeenCalledWith('2816464', 50);
+  });
+
+  it('reads public money in one kernel read, never the summary and counterparty pair', async () => {
+    // The pair ran 4 statements over the same flows at once, on 4 pool connections.
+    const getFlowSummary = vi.fn();
+    const getTopCounterparties = vi.fn();
+    const d = deps({
+      flows: {
+        getFlowSummary: getFlowSummary as never,
+        getTopCounterparties: getTopCounterparties as never,
+      },
+    });
+    expect((await makeCompanyPublicMoney(d, '2816464')).isOk()).toBe(true);
+    expect((await makeCompanyProfile(d, '2816464')).isOk()).toBe(true);
+    expect(getFlowSummary).not.toHaveBeenCalled();
+    expect(getTopCounterparties).not.toHaveBeenCalled();
+    expect(d.flowsRepo.getIncomingMoney).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes the read error of public money through', async () => {
+    const getIncomingMoney = vi.fn(async () => err(databaseError('getIncomingMoney failed')));
+    const res = await makeCompanyPublicMoney(deps({ flows: { getIncomingMoney } }), '2816464');
+    expect(res.isErr()).toBe(true);
+    expect((res as { error: ApiError }).error.message).toBe('getIncomingMoney failed');
   });
 
   it('returns null public money when the company is not a flows payee', async () => {
@@ -1642,6 +1701,7 @@ describe('withheld identifiers (>10 digits, CNP-shaped — P0 containment 2026-0
     const getProfileData = vi.fn();
     const getFinancials = vi.fn();
     const getFlowSummary = vi.fn();
+    const getIncomingMoney = vi.fn();
     const getLongFormOnlyStatements = vi.fn();
     const getIfrsFormSeries = vi.fn();
     const d = deps({
@@ -1651,7 +1711,10 @@ describe('withheld identifiers (>10 digits, CNP-shaped — P0 containment 2026-0
         getLongFormOnlyStatements: getLongFormOnlyStatements as never,
         getIfrsFormSeries: getIfrsFormSeries as never,
       },
-      flows: { getFlowSummary: getFlowSummary as never },
+      flows: {
+        getFlowSummary: getFlowSummary as never,
+        getIncomingMoney: getIncomingMoney as never,
+      },
     });
     const results = [
       await makeCompanyProfile(d, WITHHELD_13),
@@ -1673,6 +1736,7 @@ describe('withheld identifiers (>10 digits, CNP-shaped — P0 containment 2026-0
     expect(getLongFormOnlyStatements).not.toHaveBeenCalled();
     expect(getIfrsFormSeries).not.toHaveBeenCalled();
     expect(getFlowSummary).not.toHaveBeenCalled();
+    expect(getIncomingMoney).not.toHaveBeenCalled();
   });
 
   it('rejects withheld values in filter.cui eq AND exclude.cui (a probe would confirm existence)', async () => {

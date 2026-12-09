@@ -316,6 +316,24 @@ describe('kernel flows across a publish, and outgoing counterparties', () => {
         seen.push(o?.excludeFlowTypes);
         return Promise.resolve(ok([]));
       },
+      getIncomingMoney: (_c: string, _l: number, o?: FlowReadOptions) => {
+        seen.push(o?.excludeFlowTypes);
+        return Promise.resolve(
+          ok({
+            summary: {
+              direction: 'in' as const,
+              count: 0,
+              knownAmountCount: 0,
+              totalAmountRon: '0',
+              minYear: null,
+              maxYear: null,
+              byFlowType: [],
+              byYear: [],
+            },
+            topPayers: [],
+          })
+        );
+      },
     } as unknown as FlowsRepo;
     return { flows, seen };
   };
@@ -327,6 +345,21 @@ describe('kernel flows across a publish, and outgoing counterparties', () => {
       'in'
     );
     expect(seen).toEqual([undefined, ['direct_acquisition']]);
+  });
+
+  it("re-reads a payee's money without DA money when the code was withheld mid-request", async () => {
+    const { flows, seen } = recording();
+    await withSupplierDisclosure(flows, port([[SOLE_TRADER], []])).getIncomingMoney(
+      SOLE_TRADER,
+      50
+    );
+    expect(seen).toEqual([undefined, ['direct_acquisition']]);
+  });
+
+  it("keeps a payee's DA money while its code stays public across the read", async () => {
+    const { flows, seen } = recording();
+    await withSupplierDisclosure(flows, port([[COMPANY], [COMPANY]])).getIncomingMoney(COMPANY, 50);
+    expect(seen).toEqual([undefined]);
   });
 
   it('leaves DA money out of outgoing counterparties while D6 is enforced', async () => {

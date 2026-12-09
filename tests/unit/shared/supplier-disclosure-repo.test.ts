@@ -255,6 +255,24 @@ describe('flows decorator', () => {
         calls.push({ method: `top:${direction}`, options });
         return Promise.resolve(ok([]));
       },
+      getIncomingMoney: (_c: string, _l: number, options?: FlowReadOptions) => {
+        calls.push({ method: 'incoming', options });
+        return Promise.resolve(
+          ok({
+            summary: {
+              direction: 'in',
+              count: 0,
+              knownAmountCount: 0,
+              totalAmountRon: '0',
+              minYear: null,
+              maxYear: null,
+              byFlowType: [],
+              byYear: [],
+            },
+            topPayers: [],
+          })
+        );
+      },
     } as unknown as FlowsRepo;
     return { calls, flows };
   };
@@ -273,6 +291,27 @@ describe('flows decorator', () => {
       ['direct_acquisition'],
       ['direct_acquisition'],
     ]);
+  });
+
+  it("withholds a non-public code's direct-acquisition money from its payee money read", async () => {
+    const { calls, flows } = recordingFlows();
+    await withSupplierDisclosure(flows, disclosure(true, ['14399840'])).getIncomingMoney(
+      '30254716',
+      50
+    );
+    expect(calls).toEqual([
+      { method: 'incoming', options: { excludeFlowTypes: ['direct_acquisition'] } },
+    ]);
+  });
+
+  it('reads a public code, or any code with the rule disabled, unchanged', async () => {
+    const { calls, flows } = recordingFlows();
+    await withSupplierDisclosure(flows, disclosure(true, ['14399840'])).getIncomingMoney(
+      '14399840',
+      50
+    );
+    await withSupplierDisclosure(flows, disclosure(false, [])).getIncomingMoney('30254716', 50);
+    expect(calls.map((c) => c.options?.excludeFlowTypes)).toEqual([undefined, undefined]);
   });
 
   it('leaves public codes, outgoing flows and the disabled rule unchanged', async () => {

@@ -1,0 +1,323 @@
+/**
+ * E2E — Company.publicMoney's single read and the budget asOf complete year, against a
+ * REAL Postgres carrying the serving DB's REAL DDL (`tests/fixtures/flows/public-money-ddl.sql`
+ * and `tests/fixtures/budget/reported-execution-mvs-ddl.sql`, dumped from the data repo's
+ * own migrations), with synthetic rows built to discriminate.
+ *
+ * `FlowsRepo.getIncomingMoney` (two statements, one after the other on one held
+ * connection) replaced the pair `getFlowSummary(cui, 'in', true)` +
+ * `getTopCounterparties(cui, 'in', 50)` (four statements at once on four pool connections).
+ * Proven here on the actual DDL, with and without the D6 flow-type exclusion: the new read
+ * answers the pair's figures exactly (strings compared as served), including null amounts,
+ * null years, codes it does not serve, canonical names and an empty payee. Two orders the
+ * pair left open are fixed on purpose: payers with equal sums at the cut are taken in
+ * payer-code text order, and the per-type rows come largest total first.
+ *
+ * Budget asOf: the latest complete year by index lookups equals the old grouping of the
+ * whole monthly summary, also when the newest year is incomplete and when a middle month
+ * is missing.
+ *
+ * Docker-guarded: skips when no container runtime is reachable (fails under
+ * TEST_E2E_REQUIRED=1, as the other disposable-Postgres suites).
+ */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
+import { Kysely, PostgresDialect, sql } from 'kysely';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
+
+import { makeBudgetRepo } from '@/modules/budget/shell/repo/budget-repo.js';
+import { makeFlowsRepo } from '@/modules/shared/shell/repo/flows-repo.js';
+
+import { startDisposablePostgres, teardownDisposablePostgres } from './disposable-postgres.js';
+
+import type { FlowReadOptions, FlowsRepo } from '@/modules/shared/core/ports.js';
+import type { Counterparty, FlowSummary } from '@/modules/shared/core/types.js';
+import type { ProdDatabase } from '@/modules/shared/shell/db/types.js';
+import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+
+const FLOWS_DDL = readFileSync(
+  path.resolve(__dirname, '../fixtures/flows/public-money-ddl.sql'),
+  'utf8'
+);
+const BUDGET_DDL = readFileSync(
+  path.resolve(__dirname, '../fixtures/budget/reported-execution-mvs-ddl.sql'),
+  'utf8'
+);
+
+// ── fixture (synthetic codes) ─────────────────────────────────────────────────
+
+/** Many payers: 47 with distinct sums, 6 tied around the 50th place, 4 with no known amount. */
+const BIG = '9940001';
+/** No flows at all. */
+const EMPTY = '9940002';
+/** Fewer than 50 payers: no cut, so the lists must be identical. */
+const SMALL = '9940003';
+/** Synthetic: 13 digits with month 99 (never served). */
+const LONG = '9999999999999';
+/** Exactly 10 characters (served). */
+const TEN = '9940000010';
+
+const payer = (i: number) => String(9950000 + i);
+/** The tied payers: equal sums, placed so the tie straddles the 50th place. */
+const TIED = [48, 49, 50, 51, 52, 53].map(payer);
+
+const SEED = `
+-- BIG: 47 payers with distinct contract sums (payer i: two flows, i*1000 + 1 and 0.50),
+-- flow years 2019-2024 and one year-less row each third payer.
+insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, payer_name, payee_cui,
+                               payee_name, amount_ron, flow_year)
+select 'procurement_contract', 'test', 'c' || i || '-' || k, (9950000 + i)::text,
+       case when k = 1 then 'PLATITOR ' || i else 'PLATITOR ' || i || ' (B)' end,
+       '${BIG}', 'BENEFICIAR', case when k = 1 then i * 1000 + 1 else 0.50 end,
+       case when k = 2 and i % 3 = 0 then null else 2019 + (i % 6) end
+  from generate_series(1, 47) i, generate_series(1, 2) k;
+-- six tied payers (the same sum, 500.00), so the cut at 50 falls inside the tie
+insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, payer_name, payee_cui,
+                               payee_name, amount_ron, flow_year)
+select 'procurement_contract', 'test', 't' || i, (9950000 + i)::text, 'EGAL ' || i, '${BIG}',
+       'BENEFICIAR', 500.00, 2023
+  from generate_series(48, 53) i;
+-- four payers with no known amount (null sums sort last)
+insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, payer_name, payee_cui,
+                               payee_name, amount_ron, flow_year)
+select 'pnrr_payment', 'test', 'n' || i, (9950000 + i)::text, 'NECUNOSCUT ' || i, '${BIG}',
+       'BENEFICIAR', null, null
+  from generate_series(54, 57) i;
+-- direct acquisitions (excluded under D6 for a withheld supplier), from a few payers
+insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, payer_name, payee_cui,
+                               payee_name, amount_ron, flow_year)
+select 'direct_acquisition', 'test', 'd' || g, (9950000 + (g % 5) + 1)::text, 'PLATITOR DA',
+       '${BIG}', 'BENEFICIAR', case when g % 4 = 0 then null else g * 3.25 end, 2020 + (g % 5)
+  from generate_series(1, 40) g;
+-- parties the top list never shows (no code, a 13-digit code) and a 10-character one it does
+insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, payer_name, payee_cui,
+                               payee_name, amount_ron, flow_year) values
+  ('procurement_contract', 'test', 'x1', null, 'FARA COD', '${BIG}', 'BENEFICIAR', 9999999.99, 2024),
+  ('procurement_contract', 'test', 'x2', '${LONG}', 'COD LUNG', '${BIG}', 'BENEFICIAR', 8888888.88, 2024),
+  ('procurement_contract', 'test', 'x3', '${TEN}', 'ZECE', '${BIG}', 'BENEFICIAR', 7777777.77, 2022);
+-- SMALL: three payers, one of them also with direct acquisitions
+insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, payer_name, payee_cui,
+                               payee_name, amount_ron, flow_year) values
+  ('procurement_contract', 'test', 's1', '${payer(1)}', 'PLATITOR 1', '${SMALL}', 'MIC', 120.00, 2024),
+  ('procurement_contract', 'test', 's2', '${payer(2)}', 'PLATITOR 2', '${SMALL}', 'MIC', 80.25, 2023),
+  ('direct_acquisition', 'test', 's3', '${payer(2)}', 'PLATITOR 2', '${SMALL}', 'MIC', 10.00, 2023),
+  ('pnrr_commitment', 'test', 's4', '${payer(3)}', 'PLATITOR 3', '${SMALL}', 'MIC', null, null);
+-- canonical names: a public row replaces the flows-side name, a restricted row never does,
+-- and a minted placeholder (name = own code) never does
+insert into core.organizations (cui, name, kind, privacy_class, first_seen_source) values
+  ('${payer(47)}', 'PRIMARIA CANONICA', 'public_entity', 'public', 'test'),
+  ('${payer(46)}', 'NUME RESTRANS', 'company', 'restricted', 'test'),
+  ('${payer(45)}', '${payer(45)}', 'unknown', 'public', 'test'),
+  ('${payer(1)}', 'PRIMARIA UNU', 'public_entity', 'public', 'test');
+`;
+
+/** Months per year in the monthly summary: 2026 is incomplete, 2024 misses May; 2027 is annual only. */
+const BUDGET_SEED = `
+insert into budget.execution_line_items (reporting_year, reporting_month, entity_cui,
+  main_creditor_cui, report_type, account_category, ytd_amount, monthly_amount, is_monthly, is_yearly)
+select y, m, '99600' || e, null, 'r', case when e % 2 = 0 then 'vn' else 'ch' end, 10, 1, true, m = 12
+  from generate_series(2022, 2026) y, generate_series(1, 12) m, generate_series(1, 3) e
+ where not (y = 2026 and m > 10) and not (y = 2024 and m = 5);
+insert into budget.execution_line_items (reporting_year, reporting_month, entity_cui,
+  main_creditor_cui, report_type, account_category, ytd_amount, monthly_amount, is_monthly, is_yearly)
+values (2026, 10, '9960001', null, 'r', 'vn', 10, 0, false, true),
+-- a loaded 2027 in the annual summary only, so the latest complete year (2025) is not the
+-- fallback (latest loaded minus one, 2026)
+       (2027, 1, '9960001', null, 'r', 'vn', 10, 0, false, true);
+refresh materialized view budget.mv_execution_reported_monthly;
+refresh materialized view budget.mv_execution_reported_annual;
+`;
+
+let container: StartedPostgreSqlContainer | undefined;
+let db: Kysely<ProdDatabase> | undefined;
+let flows: FlowsRepo | undefined;
+
+const it = (name: string, test: () => unknown): void => {
+  vitestIt(name, async ({ skip }) => {
+    if (flows === undefined) {
+      if (process.env['TEST_E2E_REQUIRED'] === '1') throw new Error('container runtime required');
+      skip();
+    }
+    await test();
+  });
+};
+
+beforeAll(async () => {
+  container = await startDisposablePostgres('public_money');
+  if (container === undefined) return;
+  const client = new pg.Client({ connectionString: container.getConnectionUri() });
+  await client.connect();
+  try {
+    await client.query('create schema core; create schema flows; create schema budget;');
+    await client.query(FLOWS_DDL);
+    await client.query(BUDGET_DDL);
+    await client.query(SEED);
+    await client.query(BUDGET_SEED);
+    await client.query('analyze;');
+  } finally {
+    await client.end();
+  }
+  db = new Kysely<ProdDatabase>({
+    dialect: new PostgresDialect({
+      pool: new pg.Pool({ connectionString: container.getConnectionUri(), max: 4 }),
+    }),
+  });
+  flows = makeFlowsRepo(db);
+}, 120_000);
+
+afterAll(async () => {
+  await teardownDisposablePostgres(container, () => db?.destroy());
+});
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+const repo = (): FlowsRepo => {
+  if (flows === undefined) throw new Error('no database');
+  return flows;
+};
+
+/** The pair the single read replaced, exactly as Company.publicMoney called it. */
+const pair = async (cui: string, options?: FlowReadOptions) => {
+  const [summary, payers] = await Promise.all([
+    repo().getFlowSummary(cui, 'in', true, options),
+    repo().getTopCounterparties(cui, 'in', 50, options),
+  ]);
+  return { summary: summary._unsafeUnwrap(), topPayers: payers._unsafeUnwrap() };
+};
+
+const single = async (cui: string, options?: FlowReadOptions) =>
+  (await repo().getIncomingMoney(cui, 50, options))._unsafeUnwrap();
+
+/** The pair's per-type rows had no order; compare them by type. */
+const byType = (summary: FlowSummary) =>
+  [...summary.byFlowType].sort((a, b) => a.flowType.localeCompare(b.flowType));
+
+const scalars = (summary: FlowSummary) => ({
+  direction: summary.direction,
+  count: summary.count,
+  knownAmountCount: summary.knownAmountCount,
+  totalAmountRon: summary.totalAmountRon,
+  minYear: summary.minYear,
+  maxYear: summary.maxYear,
+});
+
+const OPTIONS: readonly [string, FlowReadOptions | undefined][] = [
+  ['every flow type', undefined],
+  ['the D6 exclusion', { excludeFlowTypes: ['direct_acquisition'] }],
+];
+
+// ── publicMoney ───────────────────────────────────────────────────────────────
+
+describe('getIncomingMoney on real DDL: the pair figures, on one connection', () => {
+  for (const [label, options] of OPTIONS) {
+    it(`summary, per type and per year equal the pair (${label})`, async () => {
+      const before = await pair(BIG, options);
+      const after = await single(BIG, options);
+      expect(scalars(after.summary)).toEqual(scalars(before.summary));
+      expect(byType(after.summary)).toEqual(byType(before.summary));
+      // The pair ordered the per-year rows (year desc, then sum desc); the fixture has no
+      // equal sums within a year, so the order must match too.
+      expect(after.summary.byYear).toEqual(before.summary.byYear);
+      expect(after.summary.knownAmountCount).toBeLessThan(after.summary.count);
+      // The per-type rows come largest total first; a type with no known amount (a null
+      // sum, served as '0') comes last. The pair had no order here.
+      expect(after.summary.byFlowType.map((row) => row.flowType)).toEqual(
+        options === undefined
+          ? ['procurement_contract', 'direct_acquisition', 'pnrr_payment']
+          : ['procurement_contract', 'pnrr_payment']
+      );
+      expect(after.summary.byYear.some((row) => row.year === null)).toBe(true);
+    });
+
+    it(`top payers equal the pair above the tie, and take the tied places by code (${label})`, async () => {
+      const before = (await pair(BIG, options)).topPayers;
+      const after = (await single(BIG, options)).topPayers;
+      expect(after).toHaveLength(50);
+      expect(before).toHaveLength(50);
+      const untied = (list: readonly Counterparty[]) =>
+        list.filter((party) => !TIED.includes(party.cui));
+      expect(untied(after)).toEqual(untied(before));
+      // The tied payers fill the last places; the new read takes the lowest codes.
+      const tiedAfter = after.filter((party) => TIED.includes(party.cui));
+      const tiedBefore = before.filter((party) => TIED.includes(party.cui));
+      expect(tiedAfter.map((party) => party.cui)).toEqual(
+        [...TIED].sort().slice(0, tiedAfter.length)
+      );
+      expect(tiedAfter.length).toBe(tiedBefore.length);
+      expect(new Set(tiedAfter.map((p) => p.totalAmountRon))).toEqual(new Set(['500.00']));
+    });
+  }
+
+  it('leaves out a party without a code or with a 13-digit code, keeps a 10-character one', async () => {
+    const after = (await single(BIG)).topPayers.map((party) => party.cui);
+    expect(after).not.toContain(LONG);
+    expect(after).toContain(TEN);
+    expect(after.every((cui) => cui !== null)).toBe(true);
+  });
+
+  it('names a payer canonically from a public row only, never from a placeholder', async () => {
+    const after = (await single(BIG)).topPayers;
+    const name = (cui: string) => after.find((party) => party.cui === cui)?.name;
+    expect(name(payer(47))).toBe('PRIMARIA CANONICA');
+    expect(name(payer(46))).toBe('PLATITOR 46 (B)');
+    expect(name(payer(45))).toBe('PLATITOR 45 (B)');
+  });
+
+  for (const [label, options] of OPTIONS) {
+    it(`a payee with fewer payers than the cut answers exactly as the pair (${label})`, async () => {
+      const before = await pair(SMALL, options);
+      const after = await single(SMALL, options);
+      expect(scalars(after.summary)).toEqual(scalars(before.summary));
+      expect(byType(after.summary)).toEqual(byType(before.summary));
+      expect(after.summary.byYear).toEqual(before.summary.byYear);
+      expect(after.topPayers).toEqual(before.topPayers);
+      expect(after.topPayers[0]?.name).toBe('PRIMARIA UNU');
+    });
+  }
+
+  it('a payee without flows answers as the pair: zeros, no breakdown, no payer', async () => {
+    const before = await pair(EMPTY);
+    const after = await single(EMPTY);
+    expect(after).toEqual(before);
+    expect(after.summary.count).toBe(0);
+    expect(after.summary.totalAmountRon).toBe('0');
+  });
+});
+
+// ── budget asOf ───────────────────────────────────────────────────────────────
+
+/** The complete-year statement asOf used before (it grouped the whole monthly summary). */
+const oldCompleteYear = async (): Promise<number | null> => {
+  if (db === undefined) throw new Error('no database');
+  const { rows } = await sql<{ latest_complete: number | null }>`
+    select max(year) as latest_complete from (
+      select year, count(distinct month) as mc
+      from budget.mv_execution_reported_monthly group by year
+    ) y where y.mc >= 12
+  `.execute(db);
+  return rows[0]?.latest_complete ?? null;
+};
+
+describe('budget asOf on the real reported-execution summaries', () => {
+  it('finds the same latest complete year as the old grouping, past an incomplete newest year', async () => {
+    if (db === undefined) throw new Error('no database');
+    const asOf = (await makeBudgetRepo(db).asOf())._unsafeUnwrap();
+    expect(await oldCompleteYear()).toBe(2025);
+    expect(asOf.latestCompleteYear).toBe(2025);
+    expect(asOf.latestLoadedYear).toBe(2027);
+  });
+
+  it('skips a year with a missing month, as the old grouping did', async () => {
+    if (db === undefined) throw new Error('no database');
+    await sql`delete from budget.execution_line_items where reporting_year = 2025 and reporting_month = 7`.execute(
+      db
+    );
+    await sql`refresh materialized view budget.mv_execution_reported_monthly`.execute(db);
+    const asOf = (await makeBudgetRepo(db).asOf())._unsafeUnwrap();
+    // 2026 incomplete, 2025 now misses July, 2024 misses May: 2023 (not the fallback, 2026).
+    expect(await oldCompleteYear()).toBe(2023);
+    expect(asOf.latestCompleteYear).toBe(2023);
+  });
+});

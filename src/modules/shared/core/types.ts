@@ -309,6 +309,15 @@ export interface Counterparty {
   readonly flowCount: number;
 }
 
+/**
+ * A payee's incoming money, read on one pool connection (Company.publicMoney): the summary
+ * with its per-(year, flow_type) breakdown, and the top payers by sum.
+ */
+export interface IncomingMoney {
+  readonly summary: FlowSummary;
+  readonly topPayers: readonly Counterparty[];
+}
+
 export interface FlowAggregateGroup {
   readonly key: string;
   readonly count: number;

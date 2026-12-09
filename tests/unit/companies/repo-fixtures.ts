@@ -76,6 +76,21 @@ export const stubFlows = (): FlowsRepo => ({
     })
   ),
   getTopCounterparties: vi.fn(async () => ok([])),
+  getIncomingMoney: vi.fn(async () =>
+    ok({
+      summary: {
+        direction: 'in' as const,
+        count: 0,
+        knownAmountCount: 0,
+        totalAmountRon: '0',
+        minYear: null,
+        maxYear: null,
+        byFlowType: [],
+        byYear: [],
+      },
+      topPayers: [],
+    })
+  ),
   listFlows: vi.fn(async () => ok({ items: [], next: null })),
   getCounterpartyNetwork: vi.fn(async () => ok({ rootCui: '', depth: 0, nodes: [], edges: [] })),
   aggregateFlows: vi.fn(async () => ok([])),

@@ -78,6 +78,7 @@ const identity = (over: Partial<IdentityRepo>): IdentityRepo => ({
 const flowsRepo = (over: Partial<FlowsRepo>): FlowsRepo => ({
   getFlowSummary: unused,
   getTopCounterparties: unused,
+  getIncomingMoney: unused,
   listFlows: unused,
   getCounterpartyNetwork: unused,
   aggregateFlows: unused,
@@ -297,6 +298,75 @@ describe('the flows repository every caller gets', () => {
     const served = (await repo.getTopCounterparties(ROOT, 'out', 10))._unsafeUnwrap();
     expect(served.map((party) => party.name)).toEqual([PERSON_MASKED, 'ALFA TEST SRL', null]);
     expect(f.asked).toEqual([[PERSON, COMPANY, ROOT]]);
+  });
+
+  it("masks a payee's top payers by their own codes and keeps the summary", async () => {
+    const f = forms();
+    const summary = {
+      direction: 'in' as const,
+      count: 3,
+      knownAmountCount: 3,
+      totalAmountRon: '16.00',
+      minYear: 2024,
+      maxYear: 2025,
+      byFlowType: [
+        {
+          flowType: 'direct_acquisition',
+          count: 3,
+          knownAmountCount: 3,
+          totalAmountRon: '16.00',
+        },
+      ],
+      byYear: [
+        { year: 2025, flowType: 'direct_acquisition', count: 2, totalAmountRon: '15.00' },
+        { year: 2024, flowType: 'direct_acquisition', count: 1, totalAmountRon: '1.00' },
+      ],
+    };
+    const repo = maskedFlowsRepo(
+      flowsRepo({
+        getIncomingMoney: async () =>
+          ok({
+            summary,
+            topPayers: [
+              { cui: PERSON, name: PERSON_NAME, totalAmountRon: '10.00', flowCount: 1 },
+              { cui: COMPANY, name: 'ALFA TEST SRL', totalAmountRon: '5.00', flowCount: 1 },
+              { cui: ROOT, name: null, totalAmountRon: '1.00', flowCount: 1 },
+            ],
+          }),
+      }),
+      f.repo
+    );
+    const served = (await repo.getIncomingMoney(ROOT, 50))._unsafeUnwrap();
+    expect(served.summary).toEqual(summary);
+    expect(served.topPayers.map((party) => party.name)).toEqual([
+      PERSON_MASKED,
+      'ALFA TEST SRL',
+      null,
+    ]);
+    expect(f.asked).toEqual([[PERSON, COMPANY, ROOT]]);
+  });
+
+  it('serves no payee money when the person forms cannot be read', async () => {
+    const repo = maskedFlowsRepo(
+      flowsRepo({
+        getIncomingMoney: async () =>
+          ok({
+            summary: {
+              direction: 'in' as const,
+              count: 1,
+              knownAmountCount: 1,
+              totalAmountRon: '10.00',
+              minYear: 2025,
+              maxYear: 2025,
+              byFlowType: [],
+              byYear: [],
+            },
+            topPayers: [{ cui: PERSON, name: PERSON_NAME, totalAmountRon: '10.00', flowCount: 1 }],
+          }),
+      }),
+      forms('fails').repo
+    );
+    expect((await repo.getIncomingMoney(ROOT, 50)).isErr()).toBe(true);
   });
 
   it('masks the payer and the payee of a flow, each by its own code, and keeps the page', async () => {

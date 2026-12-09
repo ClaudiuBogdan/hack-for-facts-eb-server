@@ -158,6 +158,7 @@ const makeDeps = (presences: (SourcePresence | null)[]): Entity360Deps => {
     flowsRepo: {
       getFlowSummary: (_cui, direction) => Promise.resolve(ok(emptySummary(direction))),
       getTopCounterparties: () => Promise.resolve(ok([])),
+      getIncomingMoney: () => Promise.resolve(ok({ summary: emptySummary('in'), topPayers: [] })),
       listFlows: () => Promise.resolve(ok({ items: [], next: null })),
       getCounterpartyNetwork: () =>
         Promise.resolve(ok({ rootCui: '', depth: 1, nodes: [], edges: [] })),

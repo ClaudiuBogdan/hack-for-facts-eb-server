@@ -128,7 +128,7 @@ const latch = (): { promise: Promise<void>; release: () => void } => {
 };
 
 /**
- * Flows whose FIRST summary read stays pending until `release()`: the window
+ * Flows whose FIRST public-money read stays pending until `release()`: the window
  * in which the test restricts the parent or withdraws the publication.
  */
 const gatedFlows = (events: string[]) => {
@@ -137,7 +137,7 @@ const gatedFlows = (events: string[]) => {
   let calls = 0;
   const flows: FlowsRepo = {
     ...stubFlows(),
-    getFlowSummary: vi.fn(async () => {
+    getIncomingMoney: vi.fn(async () => {
       calls += 1;
       if (calls === 1) {
         entered.release();
@@ -145,14 +145,17 @@ const gatedFlows = (events: string[]) => {
       }
       events.push('flows-read');
       return ok({
-        direction: 'in' as const,
-        count: 2,
-        knownAmountCount: 2,
-        totalAmountRon: '1500.00',
-        minYear: 2024,
-        maxYear: 2024,
-        byFlowType: [],
-        byYear: [],
+        summary: {
+          direction: 'in' as const,
+          count: 2,
+          knownAmountCount: 2,
+          totalAmountRon: '1500.00',
+          minYear: 2024,
+          maxYear: 2024,
+          byFlowType: [],
+          byYear: [],
+        },
+        topPayers: [],
       });
     }),
   };

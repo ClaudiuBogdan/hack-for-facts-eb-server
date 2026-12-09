@@ -589,23 +589,26 @@ describe('long-format-only statements and public-flow wording on the transports'
     const repo = repoWith(async () => ok(EVIDENCE));
     const flows = {
       ...stubFlows(),
-      getFlowSummary: vi.fn(async () =>
+      getIncomingMoney: vi.fn(async () =>
         ok({
-          direction: 'in' as const,
-          count: 5103,
-          knownAmountCount: 5103,
-          totalAmountRon: '2551589338.63',
-          minYear: 2007,
-          maxYear: 2026,
-          byFlowType: [
-            {
-              flowType: 'pnrr_commitment',
-              count: 3,
-              knownAmountCount: 3,
-              totalAmountRon: '822525171.83',
-            },
-          ],
-          byYear: [],
+          summary: {
+            direction: 'in' as const,
+            count: 5103,
+            knownAmountCount: 5103,
+            totalAmountRon: '2551589338.63',
+            minYear: 2007,
+            maxYear: 2026,
+            byFlowType: [
+              {
+                flowType: 'pnrr_commitment',
+                count: 3,
+                knownAmountCount: 3,
+                totalAmountRon: '822525171.83',
+              },
+            ],
+            byYear: [],
+          },
+          topPayers: [],
         })
       ),
     };

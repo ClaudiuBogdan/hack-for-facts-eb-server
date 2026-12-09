@@ -6,8 +6,8 @@
  * `makeCompanyProfile` is the single source of truth for the full assembly: it
  * decides presence first via the cheap `core.organizations` (cui) seek (so an
  * unknown CUI 404s without paying the 8-table fan-out), then injects the
- * public-money slice from the kernel `FlowsRepo.getFlowSummary(cui,'in')` +
- * `getTopCounterparties(cui,'in',…)` — NEVER from this module's repo (§4.3/§14.6).
+ * public-money slice from the kernel `FlowsRepo.getIncomingMoney(cui,…)` (the payee's
+ * flows) — NEVER from this module's repo (§4.3/§14.6).
  *
  * Contributor parity (§14.7): the GraphQL `Entity.company` resolver and the
  * entity-360 both resolve through the contributor's `profileSlice`, which runs
@@ -292,8 +292,8 @@ export const dropWithheldCuiInclusion = (
 /**
  * Build the public-money (payee) slice from the kernel FlowsRepo (grain-gated).
  * Exported as a usecase so the GraphQL `Company.publicMoney` field resolves it
- * LAZILY (only when the client selects it) — it is ~1.2s on a high-degree payee
- * (DEDEMAN: 219k flows), so the common profile path must not pay for it.
+ * LAZILY (only when the client selects it) — it takes seconds on a high-degree payee,
+ * so the common profile path must not pay for it.
  */
 export const makeCompanyPublicMoney = async (
   deps: Pick<CompanyUsecaseDeps, 'flowsRepo'>,
@@ -411,13 +411,12 @@ const buildPublicMoney = async (
   flowsRepo: FlowsRepo,
   cui: string
 ): Promise<Result<CompanyPublicMoney | null, ApiError>> => {
-  const [summaryRes, payersRes] = await Promise.all([
-    flowsRepo.getFlowSummary(cui, 'in', true), // include the per-year breakdown (Company.byYear)
-    flowsRepo.getTopCounterparties(cui, 'in', TOP_PAYERS_CAP),
-  ]);
-  if (summaryRes.isErr()) return err(summaryRes.error);
-  if (payersRes.isErr()) return err(payersRes.error);
-  const summary: FlowSummary = summaryRes.value;
+  // One kernel read on one pool connection, its statements one after the other. The
+  // summary + counterparty pair it replaces ran four statements over the same flows at
+  // once, each on its own pool connection.
+  const read = await flowsRepo.getIncomingMoney(cui, TOP_PAYERS_CAP);
+  if (read.isErr()) return err(read.error);
+  const summary: FlowSummary = read.value.summary;
   if (summary.count === 0) return ok(null);
 
   // byYear is now a real per-(year, flowType) breakdown (audit H4 — `year` was
@@ -434,7 +433,7 @@ const buildPublicMoney = async (
     totalRon: b.totalAmountRon,
     count: b.count,
   }));
-  const topPayers = payersRes.value.map((c: Counterparty) => ({
+  const topPayers = read.value.topPayers.map((c: Counterparty) => ({
     cui: c.cui,
     name: c.name,
     totalRon: c.totalAmountRon,
