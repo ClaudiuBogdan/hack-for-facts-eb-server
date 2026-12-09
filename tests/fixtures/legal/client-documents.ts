@@ -8,7 +8,10 @@
  * update the copy here in the same review.
  */
 
-/** legal-act-api.live.ts at client 5b7130246 (FORM_FIELDS expanded; selects `latestDocumentId`). */
+/**
+ * legal-act-api.live.ts at client 0e2be51e4, release/legal-act-notices-20261209 (FORM_FIELDS expanded;
+ * selects `latestDocumentId` and `notices`). Only the `notices` selection differs from 5b7130246.
+ */
 export const ACT_DETAIL_QUERY = /* GraphQL */ `
   query LegalActDetail(
     $actId: BigInt
@@ -38,6 +41,15 @@ export const ACT_DETAIL_QUERY = /* GraphQL */ `
       defaultOrderReviewed
       latestAvailableDocumentId
       latestDocumentId
+      notices {
+        kind
+        portalUrl
+        pageId
+        documentId
+        newestListedDate
+        newestListedLabel
+        newerVersions
+      }
       canonical {
         documentId
         versionKind
