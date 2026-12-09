@@ -911,6 +911,19 @@ run('legal_v2 on real DDL', () => {
       expect(nul?.get('f101')).toBeNull();
       expect(nul?.get('f106')).not.toBeNull();
       expect(actIndexing(firm, [...(nul?.values() ?? [])])).toBe('CLOSED');
+      // and so is a number beyond numeric's range (SQLSTATE 22003)
+      const huge = masthead('privind registrul public').replace(
+        '"span":[0,4]',
+        '"span":[0,1e200000]'
+      );
+      expect(huge).toContain('1e200000');
+      await sql`update legal_v2.unit_render set body = ${huge} where unit_id = 2 and chunk_seq = 0`.execute(
+        trx
+      );
+      const overflow = (await read(trx, ['7']))?.get('7');
+      expect(overflow?.get('f101')).toBeNull();
+      expect(overflow?.get('f106')).not.toBeNull();
+      expect(actIndexing(firm, [...(overflow?.values() ?? [])])).toBe('CLOSED');
       // a text-only first component serves no subtitle
       await sql`update legal_v2.text_units set render_state = 'text_only' where unit_id = 2`.execute(
         trx

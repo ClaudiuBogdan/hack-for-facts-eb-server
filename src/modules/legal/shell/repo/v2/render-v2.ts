@@ -145,11 +145,13 @@ const leadChecked = sql`case when pg_input_is_valid(ur.body, 'jsonb')
                              then jsonb_path_query_array(ur.body::jsonb, ${MASTHEAD_PATH}::jsonpath) end`;
 
 /**
- * The SQLSTATEs a body's jsonb cast raises, read on PostgreSQL 18.6 (2026-12-09): 22P02 for bad
- * syntax or a lone surrogate escape, 22P05 for a \u0000 escape. Both are soft errors, which
- * `pg_input_is_valid` turns into false.
+ * The soft errors of jsonb input, which `pg_input_is_valid` turns into false but a bare cast raises.
+ * Read on PostgreSQL 18.6 (2026-12-09): 22P02 for bad syntax or a lone surrogate escape, 22P05 for a
+ * \u0000 escape, 22003 for a number beyond numeric's range (1e200000). 54000 is jsonb's string-length
+ * check (a string over about 256 MB), not reproduced. A code from elsewhere in the statement only
+ * costs a reread that fails the same way.
  */
-const JSON_INPUT_ERRORS: ReadonlySet<string> = new Set(['22P02', '22P05']);
+const JSON_INPUT_ERRORS: ReadonlySet<string> = new Set(['22P02', '22P05', '22003', '54000']);
 const isJsonInputError = (error: unknown): boolean =>
   typeof error === 'object' &&
   error !== null &&
@@ -162,7 +164,8 @@ const isJsonInputError = (error: unknown): boolean =>
  * checked lead, so a malformed body still gives none (null) and the result is always one statement's
  * complete rows. On the pool a failed statement leaves nothing behind. In a transaction it is rolled
  * back to a savepoint first (one read at a time per transaction: savepoints of parallel reads would
- * undo each other). Any other failure is thrown as it was.
+ * undo each other). Any other failure is thrown as it was, and so is the read's own error when the
+ * savepoint cannot be recovered.
  */
 const onceThenChecked = async <T>(
   db: Db,
@@ -182,8 +185,12 @@ const onceThenChecked = async <T>(
     await sql`release savepoint legal_masthead_read`.execute(db);
     return rows;
   } catch (error) {
-    await sql`rollback to savepoint legal_masthead_read`.execute(db);
-    await sql`release savepoint legal_masthead_read`.execute(db);
+    try {
+      await sql`rollback to savepoint legal_masthead_read`.execute(db);
+      await sql`release savepoint legal_masthead_read`.execute(db);
+    } catch {
+      throw error;
+    }
     if (!isJsonInputError(error)) throw error;
     return read(leadChecked);
   }
