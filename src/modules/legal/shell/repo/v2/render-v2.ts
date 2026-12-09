@@ -138,6 +138,57 @@ const mapInfo = (row: HeadRow): LegalRenderInfo => {
 const MASTHEAD_BLOCKS = 8;
 const MASTHEAD_PATH = `$.blocks[0 to ${String(MASTHEAD_BLOCKS - 1)}]`;
 
+/** The masthead blocks of the first chunk `ur`, parsed once: a body that is not jsonb fails the statement. */
+const leadOnce = sql`jsonb_path_query_array(ur.body::jsonb, ${MASTHEAD_PATH}::jsonpath)`;
+/** The same blocks behind a validity check that parses the body a second time: none (null) for a bad body. */
+const leadChecked = sql`case when pg_input_is_valid(ur.body, 'jsonb')
+                             then jsonb_path_query_array(ur.body::jsonb, ${MASTHEAD_PATH}::jsonpath) end`;
+
+/**
+ * The SQLSTATEs a body's jsonb cast raises, read on PostgreSQL 18.6 (2026-12-09): 22P02 for bad
+ * syntax or a lone surrogate escape, 22P05 for a \u0000 escape. Both are soft errors, which
+ * `pg_input_is_valid` turns into false.
+ */
+const JSON_INPUT_ERRORS: ReadonlySet<string> = new Set(['22P02', '22P05']);
+const isJsonInputError = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  'code' in error &&
+  typeof error.code === 'string' &&
+  JSON_INPUT_ERRORS.has(error.code);
+
+/**
+ * Runs `read` with the one-parse lead; only when a body's cast fails, reruns the whole batch with the
+ * checked lead, so a malformed body still gives none (null) and the result is always one statement's
+ * complete rows. On the pool a failed statement leaves nothing behind. In a transaction it is rolled
+ * back to a savepoint first (one read at a time per transaction: savepoints of parallel reads would
+ * undo each other). Any other failure is thrown as it was.
+ */
+const onceThenChecked = async <T>(
+  db: Db,
+  read: (lead: RawBuilder<unknown>) => Promise<T>
+): Promise<T> => {
+  if (!db.isTransaction) {
+    try {
+      return await read(leadOnce);
+    } catch (error) {
+      if (!isJsonInputError(error)) throw error;
+      return read(leadChecked);
+    }
+  }
+  await sql`savepoint legal_masthead_read`.execute(db);
+  try {
+    const rows = await read(leadOnce);
+    await sql`release savepoint legal_masthead_read`.execute(db);
+    return rows;
+  } catch (error) {
+    await sql`rollback to savepoint legal_masthead_read`.execute(db);
+    await sql`release savepoint legal_masthead_read`.execute(db);
+    if (!isJsonInputError(error)) throw error;
+    return read(leadChecked);
+  }
+};
+
 export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
   const renderInfoForDocuments = async (
     documentIds: readonly string[],
@@ -168,8 +219,11 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
    * The masthead subtitles of every served form of each act: the first stored chunk of each
    * form's first public component (the header of a pair), behind the same head gate as the render
    * routes. One statement per batch. Only the chunk's first MASTHEAD_BLOCKS top-level blocks leave
-   * the database (a first chunk averaged 65 KB on 2026-12-04), and only for a structured unit; a
-   * body that is not JSON gives none (null), never a failed batch.
+   * the database, and only for a structured unit; a body that is not JSON gives none (null), never a
+   * failed batch. A first chunk averaged 65 KB on 2026-12-04, but the largest acts nest their text
+   * under a few top-level blocks: Legea 263/2010 (act 28856) has 74 forms with first chunks of about
+   * 875 KB, 65 MB of JSON per read. So each body is parsed once (`onceThenChecked`), not checked and
+   * then cast: 1.6 s down to 0.6 s on production for that act (LEG-1FP4).
    */
   const mastheadsForActs = async (
     actIds: readonly string[]
@@ -178,7 +232,8 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
     if (ids.length === 0) return ok(new Map());
     try {
       const scope = sql`f.act_id = any(${ids}::bigint[])`;
-      const result = await sql<{ act_id: string; form_id: string; lead: unknown }>`
+      const result = await onceThenChecked(db, (lead) =>
+        sql<{ act_id: string; form_id: string; lead: unknown }>`
         with head as (${renderHeadSql(db, scope, false)}),
         first_unit as (
           select distinct on (head.form_id) head.form_id, u.unit_id, u.render_state
@@ -191,14 +246,14 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
         )
         select f.act_id::text as act_id, fu.form_id,
                case when fu.render_state = 'structured' then (
-                 select case when pg_input_is_valid(ur.body, 'jsonb')
-                             then jsonb_path_query_array(ur.body::jsonb, ${MASTHEAD_PATH}::jsonpath) end
+                 select ${lead}
                    from legal_v2.unit_render ur
                   where ur.unit_id = fu.unit_id and ur.privacy_class = 'public'
                   order by ur.chunk_seq limit 1) end as lead
           from first_unit fu
           join legal_v2.forms f on f.form_id = fu.form_id::bigint
-      `.execute(db);
+      `.execute(db)
+      );
       const map = new Map<string, Map<string, SubjectBlock | null>>();
       for (const row of result.rows) {
         const forms = map.get(row.act_id) ?? new Map<string, SubjectBlock | null>();

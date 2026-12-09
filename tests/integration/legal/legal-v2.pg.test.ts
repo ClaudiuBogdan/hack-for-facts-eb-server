@@ -899,6 +899,18 @@ run('legal_v2 on real DDL', () => {
       const broken = (await read(trx, ['7']))?.get('7');
       expect(broken?.get('f101')).toBeNull();
       expect(servedSubject('OPEN', broken?.get('f106') ?? null)).toBeNull();
+      // the batch is reread whole (LEG-1FP4): the other form's marked masthead still closes the act
+      expect(broken?.get('f106')).not.toBeNull();
+      expect([...(broken?.keys() ?? [])].sort()).toEqual([...(forms7?.keys() ?? [])].sort());
+      expect(actIndexing(firm, [...(broken?.values() ?? [])])).toBe('CLOSED');
+      // valid JSON that jsonb refuses (a \u0000 escape, SQLSTATE 22P05) is read the same way, and the
+      // transaction stays usable after the savepoint
+      await sql`update legal_v2.unit_render set body = ${masthead('privind registrul\u0000 public')}
+                 where unit_id = 2 and chunk_seq = 0`.execute(trx);
+      const nul = (await read(trx, ['7']))?.get('7');
+      expect(nul?.get('f101')).toBeNull();
+      expect(nul?.get('f106')).not.toBeNull();
+      expect(actIndexing(firm, [...(nul?.values() ?? [])])).toBe('CLOSED');
       // a text-only first component serves no subtitle
       await sql`update legal_v2.text_units set render_state = 'text_only' where unit_id = 2`.execute(
         trx
