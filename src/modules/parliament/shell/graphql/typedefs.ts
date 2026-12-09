@@ -1393,9 +1393,9 @@ const objectsAndQuery = /* GraphQL */ `
     "Roster for a group. groupId accepts EITHER a per-chamber group_id slug (from the chamber-scoped parliamentGroups list) OR a party-level group_name (from the whole-parliament list, whose groupId is the chamber-agnostic party name) — both resolve, case-insensitively. Each member carries its own chamber, so the client buckets a party-level roster by chamber. current:true (SC-1) = currently-seated roster only. No row cap — the full cross-chamber roster is returned."
     parliamentGroupMembers(groupId: ID!, legislature: String, current: Boolean): [ParliamentMember!]
     "Every CURRENT seat of a legislature (default = latest; chamber = camera_deputatilor | senat, omit for both), in ONE read, ordered chamber, group, name. UNPAGED ON PURPOSE: an explicit exception (owner decision 2026-12-09) to the first-page / 100-row rule of the member lists, so a seat map (hemicycle) needs one request. Deliberately LEAN — the public mandate facts only (no birth date, no mandate-end fields, no person); read parliamentMember for the rest. Public rows only. A defensive ceiling of 1,000 rows guards against a data fault; it is not a page."
-    parliamentSeats(legislature: String, chamber: String): [ParliamentSeat!]!
+    parliamentSeats(legislature: String, chamber: String): [ParliamentSeat!]
     "The constituencies of a legislature (default = latest; optional chamber), each with its current seats and all its mandates (ended ones included), name ascending. Public rows only. Names are the source's own constituency names (counties, Bucharest, Diaspora) — a representation role, never a residence."
-    parliamentConstituencies(legislature: String, chamber: String): [ParliamentConstituency!]!
+    parliamentConstituencies(legislature: String, chamber: String): [ParliamentConstituency!]
     parliamentBills(
       filter: ParliamentBillsFilter
       sort: ParliamentBillSort
@@ -1403,7 +1403,7 @@ const objectsAndQuery = /* GraphQL */ `
       pageSize: Int
     ): ParliamentBillPage
     "Exact bill counts per stage (ParliamentBill.status) under the SAME filter as parliamentBills, canonical bills only — one grouped statement, no 10,000 cap. A status inside filter is IGNORED on purpose: the counts size every stage under the other filters (stage tiles). total is the sum of the six."
-    parliamentBillStatusCounts(filter: ParliamentBillsFilter): ParliamentBillStatusCounts!
+    parliamentBillStatusCounts(filter: ParliamentBillsFilter): ParliamentBillStatusCounts
     parliamentBill(billKey: ID!): ParliamentBill
     "Published orders of business, newest approved first; an agenda with no approved date sorts into its own bucket at the end rather than pretending to be the oldest. CDep only — the Senate plenary agenda is not extracted."
     parliamentAgendas(

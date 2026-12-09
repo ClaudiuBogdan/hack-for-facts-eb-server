@@ -1315,6 +1315,7 @@ const resolveReadableSession = async (
     sessionKey: session.sessionKey,
     sessionDate: session.sessionDate,
     chamber: session.chamber,
+    duplicateGroupKey: session.duplicateGroupKey,
   });
   if (navRes.isErr()) return err(navRes.error);
   const navigation = navRes.value;

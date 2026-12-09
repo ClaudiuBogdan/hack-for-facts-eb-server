@@ -1099,6 +1099,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       const row = await db
         .selectFrom('parliament.members')
         .select(sql<string | null>`max(legislature)`.as('leg'))
+        // A legislature only restricted rows hold is not "the latest".
+        .where(sql<SqlBool>`privacy_class = 'public'`)
         .executeTakeFirst();
       return ok(row?.leg ?? null);
     } catch (e) {
@@ -1625,7 +1627,9 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     if (filter['finalized'] !== undefined) physical['finalized'] = filter['finalized'];
     const built = toConditionBuilders(billsFilterSpec, physical as FilterInput);
     if (built.isErr()) return err(built.error);
-    const conds: RawBuilder<unknown>[] = [...built.value];
+    // Default-deny: the bill list, its total, the stage counts and the activity
+    // calendar all build on these conditions, so all serve public bills only.
+    const conds: RawBuilder<unknown>[] = [...built.value, sql`b.privacy_class = 'public'`];
 
     // year (virtual): plx_year OR senate_year (Codex SHOULD-FIX — `coalesce` drops
     // a Senate-only year when plx_year is also present-but-different). Each op is
@@ -1826,6 +1830,10 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   const billStatusCounts = async (
     filter: FilterInput
   ): Promise<Result<ParliamentBillStatusCounts, ApiError>> => {
+    // Validate the WHOLE filter first, so an invalid status is refused here
+    // exactly as parliamentBills refuses it, before it is dropped for the tiles.
+    const validated = buildBillConditions(filter);
+    if (validated.isErr()) return err(validated.error);
     const sansStatus: FilterInput = Object.fromEntries(
       Object.entries(filter).filter(([field]) => field !== 'status')
     );
@@ -2048,9 +2056,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     // is the one a list features. The order of business for 27-31 July 2026
     // names six bills and links three.
     sql<number>`(select count(distinct i.bill_label)::int from parliament.sitting_agenda_items i
-      where i.agenda_key = a.agenda_key and i.is_current and i.bill_label is not null)`.as(
-      'named_bill_count'
-    ),
+      where i.agenda_key = a.agenda_key and i.is_current and i.bill_label is not null
+        and i.privacy_class = 'public')`.as('named_bill_count'),
   ];
 
   const agendaWhere = (filter: ParliamentAgendaFilter | null | undefined): RawBuilder<SqlBool> => {
@@ -2787,7 +2794,9 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     // It keeps two predicates only: canonical-only (the default-visibility
     // rule, not a caller choice) and the SERVABLE year range — the picker must
     // never advertise a year the usecase's 1990–2100 guard would then reject.
+    // Public bills only, like every bill-list read.
     const yearsWhere = composeWhere([
+      sql`b.privacy_class = 'public'`,
       sql<boolean>`b.is_canonical`,
       wellFormed,
       sql`${lastEvent} >= '1990-01-01'`,

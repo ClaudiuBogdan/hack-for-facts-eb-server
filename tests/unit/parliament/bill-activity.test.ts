@@ -134,7 +134,7 @@ describe('billActivity — repo SQL contract', () => {
   it('days: canonical-only, well-formed ISO guard, year-bounded, grouped by last_event_date', async () => {
     const { days } = await run({});
     const sqlText = flat(days.sql);
-    expect(sqlText).toContain('where b.is_canonical');
+    expect(sqlText).toContain("where b.privacy_class = 'public' and b.is_canonical");
     expect(sqlText).toContain("(b.attrs->>'last_event_date') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'");
     expect(sqlText).toContain("group by (b.attrs->>'last_event_date')");
     expect(days.parameters).toEqual(['2026-01-01', '2026-12-31']);
@@ -145,7 +145,7 @@ describe('billActivity — repo SQL contract', () => {
     // years query: the year picker would otherwise empty while typing.
     const { days, years } = await run({ q: { contains: 'pensii' } });
     expect(days.parameters.length).toBeGreaterThan(2);
-    expect(flat(years.sql)).toContain('where b.is_canonical');
+    expect(flat(years.sql)).toContain("where b.privacy_class = 'public' and b.is_canonical");
     expect(years.parameters).toEqual([]);
     expect(flat(years.sql)).toContain('distinct');
   });

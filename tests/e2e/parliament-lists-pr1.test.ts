@@ -81,7 +81,13 @@ const SEED = `
     ('t:bill:2', null,  null, 'L12', 2026, 'Synthetic two',   true,  null,       null),
     ('t:bill:3', '13',  2026, null,  null, 'Synthetic three', true,  null,       null),
     ('t:bill:4', '14',  2026, null,  null, 'Synthetic four',  true,  null,       null),
-    ('t:bill:5', '15',  2026, null,  null, 'Synthetic twin',  false, 't:bill:1', 900001);
+    ('t:bill:5', '15',  2026, null,  null, 'Synthetic twin',  false, 't:bill:1', 900001),
+    ('t:bill:6', null,  null, null,  null, 'Synthetic six',   true,  null,       null),
+    ('t:bill:7', null,  null, null,  null, 'Synthetic seven', true,  null,       null),
+    ('t:bill:8', null,  null, null,  null, 'Synthetic eight', true,  null,       null);
+  -- a RESTRICTED bill carrying a matching number and an enacted stage: never served or counted
+  insert into parliament.bills (bill_key, plx_number, plx_year, title, is_canonical, privacy_class)
+  values ('t:bill:9', '12', 2026, 'Synthetic hidden', true, 'restricted');
   insert into parliament.bill_lifecycle_current
     (bill_key, lifecycle_phase, lifecycle_status, classification_method, classification_version, review_required, source_url, privacy_class)
   values
@@ -89,7 +95,11 @@ const SEED = `
     ('t:bill:2', 'terminal', 'rejected', 'synthetic', 'v1', false, 'https://example.invalid/2', 'public'),
     -- t:bill:3 has NO lifecycle row (a bill the projection has not reached)
     ('t:bill:4', 'active', 'in_progress', 'synthetic', 'v1', false, 'https://example.invalid/4', 'restricted'),
-    ('t:bill:5', 'terminal', 'enacted',  'synthetic', 'v1', false, 'https://example.invalid/5', 'public');
+    ('t:bill:5', 'terminal', 'enacted',  'synthetic', 'v1', false, 'https://example.invalid/5', 'public'),
+    ('t:bill:6', 'terminal', 'withdrawn', 'synthetic', 'v1', false, 'https://example.invalid/6', 'public'),
+    ('t:bill:7', 'terminal', 'lapsed', 'synthetic', 'v1', false, 'https://example.invalid/7', 'public'),
+    ('t:bill:8', 'active', 'in_progress', 'synthetic', 'v1', false, 'https://example.invalid/8', 'public'),
+    ('t:bill:9', 'terminal', 'enacted',  'synthetic', 'v1', false, 'https://example.invalid/9', 'public');
   insert into parliament.bill_initiative_kind
     (bill_key, initiative_kind, classification_method, classification_version, review_required, source_url, privacy_class)
   values
@@ -107,7 +117,10 @@ const SEED = `
     ('t:s:j2',     'comun', '2025-03-01', 'session_date',    'senat_stenogram', 'COMPLETE', 'https://example.invalid/j2', 'lossy_root', 2, 2, 2, 'd2', 'public', 'joint:2025-03-01', false),
     ('t:s:j3',     'comun', '2025-03-01', 'session_date',    'senat_stenogram', 'COMPLETE', 'https://example.invalid/j3', 'lossy_root', 1, 1, 1, 'd3', 'restricted', 'joint:2025-03-01', false),
     ('t:s:after',  'comun', '2025-04-01', 'stenogram_title', 'cdep_stenogram',  'COMPLETE', 'https://example.invalid/s4', 'exact', 1, 1, 1, 'd4', 'public', null, null),
-    ('t:s:senat',  'senat', '2025-03-02', 'session_date',    'senat_stenogram', 'COMPLETE', 'https://example.invalid/s5', 'lossy_root', 1, 1, 1, 'd5', 'public', null, null);
+    ('t:s:senat',  'senat', '2025-03-02', 'session_date',    'senat_stenogram', 'COMPLETE', 'https://example.invalid/s5', 'lossy_root', 1, 1, 1, 'd5', 'public', null, null),
+    -- a sitting whose PREFERRED capture is restricted: its public twin must stand in
+    ('t:s:k1',     'senat', '2025-05-01', 'session_date',    'senat_stenogram', 'COMPLETE', 'https://example.invalid/k1', 'lossy_root', 1, 1, 1, 'd6', 'restricted', 'joint:2025-05-01', true),
+    ('t:s:k2',     'senat', '2025-05-01', 'session_date',    'senat_stenogram', 'COMPLETE', 'https://example.invalid/k2', 'lossy_root', 1, 1, 1, 'd7', 'public', 'joint:2025-05-01', false);
   insert into parliament.stenogram_segments
     (segment_key, session_key, position, segment_kind, text, text_chars, mandate_key, speech_key, source_url, source_url_kind,
      speaker_resolution, speaker_method, speaker_confidence)
@@ -121,7 +134,14 @@ const SEED = `
     ('t:s:j3#00000', 't:s:j3', 0, 'SPEECH', 'x', 1, 't:2024:3', 't:sp:4', 'https://example.invalid/j3', 'lossy_root', 'resolved', 'synthetic', 'exact'),
     ('t:s:before#00000', 't:s:before', 0, 'SPEECH', 'x', 1, 't:2024:1', 't:sp:5', 'https://example.invalid/s0', 'exact', 'resolved', 'synthetic', 'exact'),
     ('t:s:after#00000',  't:s:after',  0, 'SPEECH', 'x', 1, 't:2024:1', 't:sp:6', 'https://example.invalid/s4', 'exact', 'resolved', 'synthetic', 'exact'),
-    ('t:s:senat#00000',  't:s:senat',  0, 'SPEECH', 'x', 1, 't:2024:3', 't:sp:7', 'https://example.invalid/s5', 'lossy_root', 'resolved', 'synthetic', 'exact');
+    ('t:s:senat#00000',  't:s:senat',  0, 'SPEECH', 'x', 1, 't:2024:3', 't:sp:7', 'https://example.invalid/s5', 'lossy_root', 'resolved', 'synthetic', 'exact'),
+    -- t:2024:5 is in the preferred capture only as a RESTRICTED block, and public in the twin
+    ('t:s:j2#00002', 't:s:j2', 2, 'SPEECH', 'x', 1, 't:2024:5', 't:sp:9', 'https://example.invalid/j2', 'lossy_root', 'resolved', 'synthetic', 'exact');
+  insert into parliament.stenogram_segments
+    (segment_key, session_key, position, segment_kind, text, text_chars, mandate_key, speech_key, source_url, source_url_kind,
+     speaker_resolution, speaker_method, speaker_confidence, privacy_class)
+  values
+    ('t:s:j1#00001', 't:s:j1', 1, 'SPEECH', 'x', 1, 't:2024:5', 't:sp:8', 'https://example.invalid/j1', 'exact', 'resolved', 'synthetic', 'exact', 'restricted');
 
   -- committees
   insert into parliament.committees (committee_key, chamber, native_id, legislature, committee_type, name, source_url, privacy_class)
@@ -140,11 +160,14 @@ const SEED = `
     (agenda_item_key, agenda_key, row_index, item_kind, resolution_status, privacy_class, is_current)
   values
     ('t:ai:1', 't:agenda:1', 1, 'administrative', 'not_applicable', 'public', true),
+    ('t:ai:7', 't:agenda:1', 7, 'debate',         'not_applicable', 'restricted', true),
     ('t:ai:2', 't:agenda:1', 2, 'debate',         'not_applicable', 'public', true),
     ('t:ai:3', 't:agenda:1', 3, 'debate',         'not_applicable', 'public', true),
     ('t:ai:4', 't:agenda:1', 4, 'administrative', 'not_applicable', 'public', true),
     ('t:ai:5', 't:agenda:1', 5, 'debate',         'not_applicable', 'public', false),
     ('t:ai:6', 't:agenda:1', 6, 'debate',         'not_applicable', 'restricted', true);
+  update parliament.sitting_agenda_items set bill_label = 'PL-x 2/2025' where agenda_item_key = 't:ai:1';
+  update parliament.sitting_agenda_items set bill_label = 'PL-x 3/2025' where agenda_item_key = 't:ai:7';
 `;
 
 beforeAll(async () => {
@@ -199,7 +222,19 @@ describe('bill stage on real DDL', () => {
       await repo!.listBills({}, 'updated_desc', { page: 1, pageSize: 50 })
     )._unsafeUnwrap();
     const byKey = Object.fromEntries(page.rows.map((b) => [b.billKey, b]));
-    expect(Object.keys(byKey).sort()).toEqual(['t:bill:1', 't:bill:2', 't:bill:3', 't:bill:4']);
+    // t:bill:9 is restricted: never served.
+    expect(Object.keys(byKey).sort()).toEqual([
+      't:bill:1',
+      't:bill:2',
+      't:bill:3',
+      't:bill:4',
+      't:bill:6',
+      't:bill:7',
+      't:bill:8',
+    ]);
+    expect(byKey['t:bill:6']!.status).toBe('withdrawn');
+    expect(byKey['t:bill:7']!.status).toBe('lapsed');
+    expect(byKey['t:bill:8']!.status).toBe('in_progress');
     expect(byKey['t:bill:1']!.status).toBe('promulgated');
     expect(byKey['t:bill:2']!.status).toBe('rejected');
     expect(byKey['t:bill:3']!.status).toBe('unknown'); // no projection row
@@ -207,6 +242,7 @@ describe('bill stage on real DDL', () => {
     expect(byKey['t:bill:1']!.initiativeKind).toBe('government');
     expect(byKey['t:bill:1']!.initiativeKindMethod).toBe('synthetic_rule');
     expect(byKey['t:bill:2']!.initiativeKind).toBeNull(); // restricted projection row
+    expect(byKey['t:bill:2']!.initiativeKindMethod).toBeNull();
   });
 
   it('row, filter and counts agree on every stage; the counts sum to the list', async () => {
@@ -222,13 +258,15 @@ describe('bill stage on real DDL', () => {
       expect(page.total, stage).toBe(counts[COUNT_FIELD[stage]]);
       for (const row of page.rows) expect(row.status).toBe(stage);
     }
+    // Every stage holds exactly one public bill but unknown (two); the
+    // restricted t:bill:9 (enacted) is in none of them.
     expect(counts).toEqual({
-      total: 4,
-      inProgress: 0,
+      total: 7,
+      inProgress: 1,
       promulgated: 1,
       rejected: 1,
-      withdrawn: 0,
-      lapsed: 0,
+      withdrawn: 1,
+      lapsed: 1,
       unknown: 2,
     });
   });
@@ -325,17 +363,75 @@ describe('joint sittings on real DDL', () => {
       })
     )._unsafeUnwrap();
     expect(fromAfter.previous?.sessionKey).toBe('t:s:j1');
-    // The twin itself stays openable and navigable.
+    // From the second capture, prev/next moves to the NEIGHBOURING sittings,
+    // never to the preferred capture of the same sitting.
     const fromTwin = (
       await steno().adjacentSessions({
         sessionKey: 't:s:j2',
         sessionDate: '2025-03-01',
         chamber: 'comun',
+        duplicateGroupKey: 'joint:2025-03-01',
       })
     )._unsafeUnwrap();
-    expect([fromTwin.previous?.sessionKey, fromTwin.next?.sessionKey]).not.toContain('t:s:j2');
+    expect(fromTwin.previous?.sessionKey).toBe('t:s:before');
+    expect(fromTwin.next?.sessionKey).toBe('t:s:after');
     const twin = (await steno().findStenogramSession('t:s:j2'))._unsafeUnwrap();
     expect(twin?.isPreferredCapture).toBe(false);
+  });
+
+  it('another filter only the second capture meets never makes the sitting vanish', async () => {
+    const bySource = await list({
+      chamber: { eq: 'comun' },
+      sourceSystem: { eq: 'senat_stenogram' },
+    });
+    expect(bySource.items.map((s) => s.sessionKey)).toEqual(['t:s:j2']);
+    expect(bySource.total).toBe(1);
+    // speaker + source: the speaker is in both captures, only j2 meets the source
+    const speakerAndSource = await list({
+      mandateKey: { eq: 't:2024:1' },
+      sourceSystem: { eq: 'senat_stenogram' },
+    });
+    expect(speakerAndSource.items.map((s) => s.sessionKey)).toEqual(['t:s:j2']);
+  });
+
+  it('a search hit only in the second capture lists it', async () => {
+    const page = (
+      await steno().listStenogramSessions({ first: 50 }, {}, 'x', ['t:s:j2'])
+    )._unsafeUnwrap();
+    expect(page.items.map((s) => s.sessionKey)).toEqual(['t:s:j2']);
+    const both = (
+      await steno().listStenogramSessions({ first: 50 }, {}, 'x', ['t:s:j1', 't:s:j2'])
+    )._unsafeUnwrap();
+    expect(both.items.map((s) => s.sessionKey)).toEqual(['t:s:j1']);
+  });
+
+  it('a sitting whose preferred capture is restricted is served through its public twin', async () => {
+    const page = await list({ chamber: { eq: 'senat' } });
+    expect(page.items.map((s) => s.sessionKey)).toEqual(['t:s:k2', 't:s:senat']);
+    const fromSenat = (
+      await steno().adjacentSessions({
+        sessionKey: 't:s:senat',
+        sessionDate: '2025-03-02',
+        chamber: 'senat',
+      })
+    )._unsafeUnwrap();
+    expect(fromSenat.next?.sessionKey).toBe('t:s:k2');
+  });
+
+  it('with several speakers, a capture holding one its preferred holds only privately still lists', async () => {
+    // t:2024:5 is in j1 only as a RESTRICTED block and public in j2; j1 passes the
+    // filter through t:2024:1, so j2 lists only because the preferred capture's
+    // restricted block does not count as holding t:2024:5.
+    const page = await list({
+      chamber: { eq: 'comun' },
+      mandateKey: { in: ['t:2024:1', 't:2024:5'] },
+    });
+    expect(page.items.map((s) => s.sessionKey)).toEqual([
+      't:s:after',
+      't:s:j2',
+      't:s:j1',
+      't:s:before',
+    ]);
   });
 });
 
@@ -395,6 +491,8 @@ describe('agenda points on real DDL', () => {
     const first2 = (await getAgenda(deps(), 't:agenda:1', 2, undefined))._unsafeUnwrap()!;
     expect(first2.items.map((i) => i.agendaItemKey)).toEqual(['t:ai:1', 't:ai:2']);
     expect(first2.itemCount).toBe(4);
+    // labels of current PUBLIC points only (t:ai:7 is restricted)
+    expect(first2.namedBillCount).toBe(1);
     const debate = (await getAgenda(deps(), 't:agenda:1', undefined, 'debate'))._unsafeUnwrap()!;
     expect(debate.items.map((i) => i.agendaItemKey)).toEqual(['t:ai:2', 't:ai:3']);
     const all = (await getAgenda(deps(), 't:agenda:1', undefined, undefined))._unsafeUnwrap()!;

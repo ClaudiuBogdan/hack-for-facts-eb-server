@@ -65,6 +65,7 @@ describe('bill stage — row, filter and counts read ONE expression', () => {
     expect(rows).toContain("when 'enacted' then 'promulgated'");
     expect(rows).toContain('\'unknown\') as "status"');
     // initiative kind: the public projection row only
+    expect(rows).toContain("b.privacy_class = 'public'");
     expect(rows).toContain('from parliament.bill_initiative_kind k');
     expect(rows).toContain("k.privacy_class = 'public'");
   });
@@ -119,6 +120,7 @@ describe('bill stage — row, filter and counts read ONE expression', () => {
     expect(captured).toHaveLength(1);
     const text = flat(captured[0]!.sql);
     expect(text).toContain('group by 1');
+    expect(text).toContain("b.privacy_class = 'public'");
     expect(text).toContain('b.is_canonical');
     expect(captured[0]!.parameters).not.toContain('rejected');
     expect(res._unsafeUnwrap()).toEqual({
@@ -130,6 +132,15 @@ describe('bill stage — row, filter and counts read ONE expression', () => {
       lapsed: 0,
       unknown: 3,
     });
+  });
+});
+
+describe('bill stage counts — input', () => {
+  it('refuses an invalid status the way the list does, without touching the database', async () => {
+    const captured: CapturedQuery[] = [];
+    const res = await repoOver(captured).billStatusCounts({ status: { eq: 'passed' } });
+    expect(res._unsafeUnwrapErr().type).toBe('InvalidInput');
+    expect(captured).toHaveLength(0);
   });
 });
 
@@ -279,22 +290,45 @@ describe('stenogram sittings — one copy per joint sitting', () => {
     for (const q of reads(captured)) expect(flat(q.sql)).not.toContain(PREFERRED);
   });
 
-  it('under a speaker filter keeps a twin that alone holds that speaker', async () => {
+  it('lists a second capture when no public preferred capture passes the SAME filters', async () => {
+    // A source/availability/search/speaker filter only the other capture meets,
+    // or a restricted or missing preferred capture, must never make the sitting
+    // vanish: the preferred capture is re-tested under the caller's filters.
+    const captured: CapturedQuery[] = [];
+    await stenoRepo(captured).listStenogramSessions(
+      { first: 20 },
+      { sourceSystem: { eq: 'senat_stenogram' }, availability: { eq: 'COMPLETE' } },
+      undefined,
+      ['t:s:a', 't:s:b']
+    );
+    for (const q of reads(captured)) {
+      const text = flat(q.sql);
+      expect(text).toContain(
+        `(${PREFERRED} or not exists ( select 1 from parliament.stenogram_sessions p`
+      );
+      expect(text).toContain('"p"."source_system" = $');
+      expect(text).toContain('"p"."availability" = $');
+      expect(text).toContain("p.privacy_class = 'public'");
+      expect(text).toContain('p.session_key in ($');
+    }
+  });
+
+  it('under a speaker filter also keeps a capture holding a listed speaker its preferred lacks', async () => {
     // Measured 2026-12-09 (read-only): 254 (sitting, speaker) pairs in 126 joint
     // sittings exist ONLY in the non-preferred capture — the two houses identify
     // speakers independently. Hiding the twin there would hide those speeches.
     const captured: CapturedQuery[] = [];
     await stenoRepo(captured).listStenogramSessions(
       { first: 20 },
-      { mandateKey: { eq: 't:2024:1' } },
+      { mandateKey: { in: ['t:2024:1', 't:2024:2'] } },
       undefined,
       undefined
     );
     for (const q of reads(captured)) {
       const text = flat(q.sql);
-      expect(text).toContain(`(${PREFERRED} or exists (`);
-      expect(text).toContain('p.duplicate_group_key = ss.duplicate_group_key');
-      expect(text).toContain("p.privacy_class = 'public'");
+      expect(text).toContain('ps.mandate_key = sg.mandate_key');
+      expect(text).toContain("ps.privacy_class = 'public'");
+      expect(text).toContain('where sg.session_key = p.session_key'); // the speaker filter, re-tested on p
     }
   });
 
@@ -316,6 +350,22 @@ describe('stenogram sittings — one copy per joint sitting', () => {
     const r = reads(captured);
     expect(r.length).toBeGreaterThan(0);
     for (const q of r) expect(flat(q.sql)).toContain(PREFERRED);
+  });
+
+  it('prev/next from a capture never steps onto another capture of the same sitting', async () => {
+    const captured: CapturedQuery[] = [];
+    await stenoRepo(captured).adjacentSessions({
+      sessionKey: 't:s:j2',
+      sessionDate: '2025-03-01',
+      chamber: 'comun',
+      duplicateGroupKey: 'joint:2025-03-01',
+    });
+    const r = reads(captured);
+    expect(r).toHaveLength(2);
+    for (const q of r) {
+      expect(flat(q.sql)).toContain('ss.duplicate_group_key is distinct from $');
+      expect(q.parameters).toContain('joint:2025-03-01');
+    }
   });
 });
 

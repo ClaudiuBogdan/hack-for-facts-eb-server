@@ -657,6 +657,8 @@ export interface ParliamentStenogramRepo {
     readonly sessionKey: string;
     readonly sessionDate: string | null;
     readonly chamber: string;
+    /** The anchor's sitting group: its other captures are never its neighbours. */
+    readonly duplicateGroupKey?: string | null;
   }): Promise<Result<ParliamentSittingNavigation, ParliamentStenogramError>>;
   /**
    * The canonical block a speech_key belongs to (partial unique index on speech_key).
