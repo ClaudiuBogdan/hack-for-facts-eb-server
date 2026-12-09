@@ -315,6 +315,225 @@ export const FRONT_DOOR_QUERY = /* GraphQL */ `
   }
 `;
 
+/**
+ * legal-hub-codes-api.live.ts at client b714d4a6b (`HUB_CODES_QUERY`, built from HUB_CODES): the request body the
+ * browser sent on dev at 2026-12-09 16:27Z, verbatim (16 aliased `legalAct` reads). A server rename here would
+ * silently empty the hub's codes band (owner, 9 Dec 2026: test it).
+ */
+export const HUB_CODES_QUERY = /* GraphQL */ `
+  query LegislationHubCodes(
+    $a0: BigInt
+    $a1: BigInt
+    $a2: BigInt
+    $a3: BigInt
+    $a4: BigInt
+    $a5: BigInt
+    $a6: BigInt
+    $a7: BigInt
+    $a8: BigInt
+    $a9: BigInt
+    $a10: BigInt
+    $a11: BigInt
+    $a12: BigInt
+    $a13: BigInt
+    $a14: BigInt
+    $a15: BigInt
+  ) {
+    a0: legalAct(actId: $a0) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a1: legalAct(actId: $a1) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a2: legalAct(actId: $a2) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a3: legalAct(actId: $a3) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a4: legalAct(actId: $a4) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a5: legalAct(actId: $a5) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a6: legalAct(actId: $a6) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a7: legalAct(actId: $a7) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a8: legalAct(actId: $a8) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a9: legalAct(actId: $a9) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a10: legalAct(actId: $a10) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a11: legalAct(actId: $a11) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a12: legalAct(actId: $a12) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a13: legalAct(actId: $a13) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a14: legalAct(actId: $a14) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+    a15: legalAct(actId: $a15) {
+      canonicalDocumentId
+      newerNotAvailable
+      canonical {
+        versionDate
+      }
+      notices {
+        kind
+        newestListedDate
+        newerVersions
+      }
+    }
+  }
+`;
+
 /** legal-search-api.live.ts */
 export const FINDER_SEARCH_QUERY = /* GraphQL */ `
   query LegislationFinderSearch($q: String!, $includeHistorical: Boolean!, $limit: Int!) {
@@ -614,6 +833,30 @@ export const LEGAL_CLIENT_CASES: readonly LegalClientCase[] = [
     name: 'front door (legal-api.live.ts)',
     query: FRONT_DOOR_QUERY,
     variables: { moYear: 2026 },
+  },
+  {
+    // The browser's variables, with the fixture's acts 7 and 8 in place of the first two codes; the other ids are
+    // absent here and answer null.
+    name: 'hub codes (legal-hub-codes-api.live.ts)',
+    query: HUB_CODES_QUERY,
+    variables: {
+      a0: '7',
+      a1: '8',
+      a2: '6753',
+      a3: '66150',
+      a4: '32323',
+      a5: '99147',
+      a6: '25405',
+      a7: '25374',
+      a8: '65111',
+      a9: '207202',
+      a10: '157642',
+      a11: '56661',
+      a12: '179881',
+      a13: '140146',
+      a14: '140148',
+      a15: '195373',
+    },
   },
   {
     name: 'finder search (legal-search-api.live.ts)',
