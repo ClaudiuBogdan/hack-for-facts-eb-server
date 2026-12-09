@@ -78,6 +78,10 @@ import {
   getPersonCareer,
   normalizeSpeechQ,
   getVoteBallots,
+  billStatusCounts,
+  getAgenda,
+  listConstituencies,
+  listSeats,
   listBills,
   makeBillChildReadScope,
   type BillChildReadScope,
@@ -100,6 +104,11 @@ import {
   memberVotesFhash,
   parliamentSpeechesFhash,
   stenogramSessionsFhash,
+  COMMITTEES_FIRST_MAX,
+  committeeCursor,
+  normalizeCommitteeQ,
+  type CommitteeListScope,
+  type CommitteeSort,
   votesFilterSpec,
 } from '../filters/specs.js';
 
@@ -276,28 +285,15 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
 
   const committeeConnection = (
     page: CursorPage<ParliamentCommittee>,
-    chamber: string | undefined,
-    legislature: string | undefined
-  ) => {
-    // Same fhash the repo encoded `next` with (committees:<chamber>:<legislature>).
-    const fhash = filterHash(`committees:${chamber ?? ''}:${legislature ?? ''}`);
-    return {
-      edges: page.items.map((node) => ({
-        node,
-        // Must match the repo's keyset EXACTLY — sort id and both keys. An edge
-        // cursor is a resumption point a caller may replay instead of
-        // `pageInfo.endCursor`; minting it in a shape `listCommittees` no longer
-        // decodes turns every such replay into InvalidInput.
-        cursor: buildNextCursor({
-          sort: 'committeeName',
-          dir: 'asc',
-          fhash,
-          lastKeys: [node.name, node.committeeKey],
-        }),
-      })),
-      pageInfo: { hasNextPage: page.next !== null, endCursor: page.next },
-    };
-  };
+    scope: CommitteeListScope
+  ) => ({
+    // Every edge cursor is minted by the SAME rule the repo mints `next` with
+    // (`committeeCursor`): an edge cursor is a resumption point a caller may
+    // replay instead of `pageInfo.endCursor`, and a shape `listCommittees` does
+    // not decode would turn every such replay into InvalidInput.
+    edges: page.items.map((node) => ({ node, cursor: committeeCursor(scope, node) })),
+    pageInfo: { hasNextPage: page.next !== null, endCursor: page.next },
+  });
 
   const committeeDocumentConnection = (page: CommitteeDocumentPage) => ({
     // Every cursor is the repo's, minted from the ordinal the DATABASE computed.
@@ -439,6 +435,17 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
         args: { legislature?: string; chamber?: string; current?: boolean }
       ) => unwrap(await listGroups(deps, args.legislature, args.chamber, args.current)),
 
+      parliamentSeats: async (_r: unknown, args: { legislature?: string; chamber?: string }) =>
+        unwrap(await listSeats(deps, args.legislature ?? undefined, args.chamber ?? undefined)),
+
+      parliamentConstituencies: async (
+        _r: unknown,
+        args: { legislature?: string; chamber?: string }
+      ) =>
+        unwrap(
+          await listConstituencies(deps, args.legislature ?? undefined, args.chamber ?? undefined)
+        ),
+
       parliamentGroupMembers: async (
         _r: unknown,
         args: { groupId: string; legislature?: string; current?: boolean }
@@ -460,6 +467,9 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
         );
         return { bills: res.rows, total: res.total, totalEstimated: res.estimated };
       },
+
+      parliamentBillStatusCounts: async (_r: unknown, args: { filter?: FilterInput }) =>
+        unwrap(await billStatusCounts(deps, sansNull(args.filter))),
 
       parliamentBill: async (_r: unknown, args: { billKey: string }) => {
         const dossier = unwrap(await getBillDossier(deps, args.billKey));
@@ -500,8 +510,18 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
         return { nodes: connection.nodes, total: connection.total };
       },
 
-      parliamentAgenda: async (_r: unknown, args: { agendaKey: string }) => {
-        const detail = unwrap(await deps.repo.getAgenda(args.agendaKey));
+      parliamentAgenda: async (
+        _r: unknown,
+        args: { agendaKey: string; itemsFirst?: number | null; itemKind?: string | null }
+      ) => {
+        const detail = unwrap(
+          await getAgenda(
+            deps,
+            args.agendaKey,
+            args.itemsFirst ?? undefined,
+            args.itemKind ?? undefined
+          )
+        );
         if (detail === null) return null;
         // The SDL splits the agenda from its points so a client can select the
         // header without paying for 200 items.
@@ -731,14 +751,32 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
 
       parliamentCommittees: async (
         _r: unknown,
-        args: { chamber?: string; legislature?: string; first?: number; after?: string }
+        args: {
+          chamber?: string;
+          legislature?: string;
+          q?: string | null;
+          sort?: CommitteeSort | null;
+          first?: number;
+          after?: string;
+        }
       ) => {
         const page = {
-          first: clampFirst(args.first, 100),
+          first: clampFirst(args.first, COMMITTEES_FIRST_MAX),
           ...(args.after != null && { after: args.after }),
         };
-        const res = unwrap(await listCommittees(deps, args.chamber, args.legislature, page));
-        return committeeConnection(res, args.chamber, args.legislature);
+        const scope: CommitteeListScope = {
+          chamber: args.chamber,
+          legislature: args.legislature,
+          q: normalizeCommitteeQ(args.q),
+          sort: args.sort ?? 'NAME',
+        };
+        const res = unwrap(
+          await listCommittees(deps, args.chamber, args.legislature, page, {
+            q: scope.q,
+            sort: scope.sort,
+          })
+        );
+        return committeeConnection(res, scope);
       },
 
       parliamentCommittee: async (_r: unknown, args: { committeeKey: string }) => {

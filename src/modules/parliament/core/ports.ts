@@ -14,6 +14,9 @@ import type {
   ParliamentAiControlItemMetadata,
   ParliamentBallot,
   ParliamentBill,
+  ParliamentBillStatusCounts,
+  ParliamentConstituency,
+  ParliamentSeat,
   ParliamentBillActivity,
   ParliamentBillActLink,
   ParliamentAgendaConnection,
@@ -116,6 +119,20 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
     chamber?: string,
     current?: boolean
   ): Promise<Result<readonly ParliamentGroup[], ApiError>>;
+  /**
+   * Every CURRENT public seat of a legislature (optionally one chamber), lean, in
+   * ONE statement — unpaged by design (owner exception, see ParliamentSeat), with
+   * a defensive ceiling of PARLIAMENT_SEATS_CEILING rows.
+   */
+  listSeats(
+    legislature: string,
+    chamber: string | undefined
+  ): Promise<Result<readonly ParliamentSeat[], ApiError>>;
+  /** The constituencies of a legislature with current seats and all mandates (public rows). */
+  listConstituencies(
+    legislature: string,
+    chamber: string | undefined
+  ): Promise<Result<readonly ParliamentConstituency[], ApiError>>;
   listGroupMembers(
     groupId: string,
     legislature?: string,
@@ -162,6 +179,8 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
     sort: string,
     page: OffsetParams
   ): Promise<Result<OffsetResult<ParliamentBill>, ApiError>>;
+  /** Exact stage counts under the list's filters minus `status` (one grouped statement). */
+  billStatusCounts(filter: FilterInput): Promise<Result<ParliamentBillStatusCounts, ApiError>>;
   findBill(billKey: string): Promise<Result<ParliamentBill | null, ApiError>>; // bills_pkey
   /**
    * Dossier view set: [billKey] plus its resolved-pair dup-group sibling (the
@@ -196,7 +215,15 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
     offset: number,
     limit: number
   ): Promise<Result<ParliamentAgendaConnection, ApiError>>;
-  getAgenda(agendaKey: string): Promise<Result<ParliamentAgendaDetail | null, ApiError>>;
+  /**
+   * One agenda with its CURRENT public points in printed order. `itemsFirst` limits
+   * the points in SQL; `itemKind` keeps one kind. The agenda's own counts stay the
+   * full counts either way.
+   */
+  getAgenda(
+    agendaKey: string,
+    items?: { readonly first?: number; readonly kind?: string }
+  ): Promise<Result<ParliamentAgendaDetail | null, ApiError>>;
   /** A bill's appearances on an order of business. SCHEDULING only. */
   getBillScheduling(
     billKey: string
@@ -510,11 +537,16 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
   ): Promise<Result<ParliamentAiControlItemMetadata | null, ApiError>>;
 
   // ── committees (B2) ────────────────────────────────────────────────────────────
+  /**
+   * Keyset (name, committee_key) — or (legislature desc, name, key) under
+   * LEGISLATURE_DESC. `q` = diacritic-folded name words, all required.
+   */
   listCommittees(
     chamber: string | undefined,
     legislature: string | undefined,
-    page: CursorPageRequest
-  ): Promise<Result<CursorPage<ParliamentCommittee>, ApiError>>; // keyset (name, committee_key)
+    page: CursorPageRequest,
+    opts?: { readonly q?: string | undefined; readonly sort?: 'NAME' | 'LEGISLATURE_DESC' }
+  ): Promise<Result<CursorPage<ParliamentCommittee>, ApiError>>;
   findCommittee(committeeKey: string): Promise<Result<ParliamentCommittee | null, ApiError>>; // committees_pkey
   /** Committee roster: cdep via mandate_key, senate via the current-roster attr join; senate_profile excluded. */
   listCommitteeRoster(
@@ -625,6 +657,8 @@ export interface ParliamentStenogramRepo {
     readonly sessionKey: string;
     readonly sessionDate: string | null;
     readonly chamber: string;
+    /** The anchor's sitting group: its other captures are never its neighbours. */
+    readonly duplicateGroupKey?: string | null;
   }): Promise<Result<ParliamentSittingNavigation, ParliamentStenogramError>>;
   /**
    * The canonical block a speech_key belongs to (partial unique index on speech_key).

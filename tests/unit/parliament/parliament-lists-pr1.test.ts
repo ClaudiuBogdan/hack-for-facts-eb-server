@@ -1,0 +1,568 @@
+/**
+ * Parliament list pages, server PR 1 (2026-12-09): the compiled SQL and the
+ * use-case rules of the eight approved items, pinned without a database (the
+ * capturing driver records every statement and answers with canned rows).
+ * Execution against real DDL is the Testcontainers suite
+ * `tests/e2e/parliament-lists-pr1.test.ts`.
+ */
+import { describe, expect, it } from 'vitest';
+
+import {
+  getAgenda,
+  listConstituencies,
+  listSeats,
+  type ParliamentUsecaseDeps,
+} from '@/modules/parliament/core/usecases.js';
+import {
+  committeeCursor,
+  committeesFhash,
+  normalizeCommitteeQ,
+} from '@/modules/parliament/shell/filters/specs.js';
+import { makeParliamentResolvers } from '@/modules/parliament/shell/graphql/resolvers.js';
+import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
+import { makeParliamentStenogramRepo } from '@/modules/parliament/shell/repo/stenogram-repo.js';
+import { decodeCursor, filterHash } from '@/modules/shared/index.js';
+
+import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
+
+const flat = (s: string): string => s.replace(/\s+/gu, ' ').trim();
+const count = (haystack: string, needle: string): number => haystack.split(needle).length - 1;
+
+type Respond = (sql: string, parameters: readonly unknown[]) => readonly unknown[];
+
+const repoOver = (captured: CapturedQuery[], respond: Respond = () => []) =>
+  makeParliamentRepo(makeCapturingDb(captured, { respond }));
+
+const depsOver = (
+  captured: CapturedQuery[],
+  respond: Respond = () => []
+): ParliamentUsecaseDeps => ({
+  repo: repoOver(captured, respond),
+  meili: null,
+});
+
+const resolversOver = (captured: CapturedQuery[], respond: Respond = () => []) =>
+  makeParliamentResolvers({
+    repo: repoOver(captured, respond),
+    meili: null,
+    legalActLoader: undefined,
+    searchEngineUp: false,
+    isApiKeyAuthorized: (): boolean => false,
+    transcriptSearch: null,
+  }) as Record<string, Record<string, (p: unknown, a: unknown) => Promise<unknown>>>;
+
+// ── 1 + 2: bill stage from the lifecycle projection, and its counts ───────────
+
+const LIFECYCLE = 'from parliament.bill_lifecycle_current l';
+
+describe('bill stage — row, filter and counts read ONE expression', () => {
+  it('serves status from the public lifecycle row, enacted shown as promulgated, unknown when absent', async () => {
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listBills({}, 'updated_desc', { page: 1, pageSize: 20 });
+    const rows = flat(captured[0]!.sql);
+    expect(rows).toContain(LIFECYCLE);
+    expect(rows).toContain("l.privacy_class = 'public'");
+    expect(rows).toContain("when 'enacted' then 'promulgated'");
+    expect(rows).toContain('\'unknown\') as "status"');
+    // initiative kind: the public projection row only
+    expect(rows).toContain("b.privacy_class = 'public'");
+    expect(rows).toContain('from parliament.bill_initiative_kind k');
+    expect(rows).toContain("k.privacy_class = 'public'");
+  });
+
+  it('filters on the public projection row, as semi-joins (no status_text rule left)', async () => {
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listBills(
+      { status: { in: ['promulgated', 'rejected'] } },
+      'updated_desc',
+      { page: 1, pageSize: 20 }
+    );
+    for (const q of captured) {
+      const text = flat(q.sql);
+      expect(text).not.toContain("like 'lege %'");
+      expect(text).not.toContain("like 'respins%'");
+      expect(text).toContain(
+        "exists (select 1 from parliament.bill_lifecycle_current l where l.bill_key = b.bill_key and l.privacy_class = 'public' and l.lifecycle_status in ($"
+      );
+      // promulgated is the projection's enacted
+      expect(q.parameters).toEqual(expect.arrayContaining(['enacted', 'rejected']));
+      expect(q.parameters).not.toContain('promulgated');
+    }
+  });
+
+  it('unknown = no public projection row with a known status, so no bill is dropped', async () => {
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listBills({ status: { eq: 'unknown' } }, 'updated_desc', {
+      page: 1,
+      pageSize: 20,
+    });
+    const where = flat(captured[1]!.sql);
+    expect(where).toContain('not exists (select 1 from parliament.bill_lifecycle_current l');
+    expect(captured[1]!.parameters).toEqual(
+      expect.arrayContaining(['enacted', 'rejected', 'withdrawn', 'lapsed', 'in_progress'])
+    );
+  });
+
+  it('counts in ONE grouped statement, canonical only, ignoring a status in the filter', async () => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(captured, () => [
+      { status: 'in_progress', cnt: '5' },
+      { status: 'promulgated', cnt: '7' },
+      { status: 'rejected', cnt: '3' },
+      { status: 'unknown', cnt: '2' },
+      // A value this server does not know yet is counted as unknown, not lost.
+      { status: 'suspended', cnt: '1' },
+    ]);
+    const res = await repo.billStatusCounts({
+      status: { eq: 'rejected' },
+      billType: { eq: 'government' },
+    });
+    expect(captured).toHaveLength(1);
+    const text = flat(captured[0]!.sql);
+    expect(text).toContain('group by 1');
+    expect(text).toContain("b.privacy_class = 'public'");
+    expect(text).toContain('b.is_canonical');
+    expect(captured[0]!.parameters).not.toContain('rejected');
+    expect(res._unsafeUnwrap()).toEqual({
+      total: 18,
+      inProgress: 5,
+      promulgated: 7,
+      rejected: 3,
+      withdrawn: 0,
+      lapsed: 0,
+      unknown: 3,
+    });
+  });
+});
+
+describe('bill stage counts — input', () => {
+  it('refuses an invalid status the way the list does, without touching the database', async () => {
+    const captured: CapturedQuery[] = [];
+    const res = await repoOver(captured).billStatusCounts({ status: { eq: 'passed' } });
+    expect(res._unsafeUnwrapErr().type).toBe('InvalidInput');
+    expect(captured).toHaveLength(0);
+  });
+});
+
+// ── 7: bill-number prefix forms ───────────────────────────────────────────────
+
+describe('bill q — register references as people type them', () => {
+  const refPredicates = async (q: string): Promise<string> => {
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listBills({ q: { contains: q } }, 'updated_desc', {
+      page: 1,
+      pageSize: 20,
+    });
+    return flat(captured[1]!.sql);
+  };
+
+  it.each(['PL 785/2026', 'PL-785/2026', 'PL785/2026', '785/2026'])(
+    '%s matches either register (the number alone does not say which)',
+    async (q) => {
+      const where = await refPredicates(q);
+      expect(where).toContain('b.plx_number =');
+      expect(where).toContain('upper(b.senate_number) in');
+    }
+  );
+
+  it.each(['PL-x 785/2026', 'PLx 785/2026', 'pl x 785/2026'])(
+    '%s is the Camera register only',
+    async (q) => {
+      const where = await refPredicates(q);
+      expect(where).toContain('b.plx_number =');
+      expect(where).not.toContain('upper(b.senate_number) in');
+    }
+  );
+
+  it('L 609/2026 is the Senate register only', async () => {
+    const where = await refPredicates('L 609/2026');
+    expect(where).toContain('upper(b.senate_number) in');
+    expect(where).not.toContain('b.plx_number =');
+  });
+});
+
+// ── 3 + 4: seats and constituencies ───────────────────────────────────────────
+
+const LEAN_SEAT_KEYS = [
+  'chamber',
+  'constituencyName',
+  'fullName',
+  'groupId',
+  'groupName',
+  'legislature',
+  'mandateKey',
+];
+
+const seatRow = (i: number) => ({
+  mandate_key: `t:2024:${String(i)}`,
+  chamber: i < 330 ? 'camera_deputatilor' : 'senat',
+  legislature: '2024',
+  full_name: `Synthetic Member ${String(i)}`,
+  group_id: 'g-synthetic',
+  group_name: 'Synthetic group',
+  constituency_name: 'Synthetic constituency',
+});
+
+const withLatest =
+  (rows: readonly unknown[]): Respond =>
+  (sql) =>
+    sql.includes('max(legislature)') ? [{ leg: '2024' }] : rows;
+
+describe('parliamentSeats — the owner-approved exception to the 100-row page', () => {
+  it('returns EVERY current seat in one read (464 > 100), lean and public-only', async () => {
+    const captured: CapturedQuery[] = [];
+    const seats = Array.from({ length: 464 }, (_, i) => seatRow(i));
+    const res = await listSeats(depsOver(captured, withLatest(seats)), undefined, undefined);
+
+    const served = res._unsafeUnwrap();
+    expect(served).toHaveLength(464);
+    expect(Object.keys(served[0]!).sort()).toEqual(LEAN_SEAT_KEYS);
+
+    const read = captured.find((q) => q.sql.includes('"m"."mandate_key"'))!;
+    const text = flat(read.sql);
+    expect(text).toContain('"m"."is_current" = $');
+    expect(text).toContain("m.privacy_class = 'public'");
+    expect(text).not.toContain('birth');
+    expect(text).not.toContain('end_date');
+    expect(text).toContain('limit $');
+    // 1,000 is a defensive ceiling, not a page: the whole roster fits under it.
+    expect(read.parameters).toContain(1000);
+    expect(read.parameters).toContain('2024'); // defaulted to the latest legislature
+  });
+
+  it('refuses a chamber members never have, without touching the database', async () => {
+    const captured: CapturedQuery[] = [];
+    const res = await listSeats(depsOver(captured), '2024', 'comun');
+    expect(res._unsafeUnwrapErr().type).toBe('InvalidInput');
+    expect(captured).toHaveLength(0);
+  });
+});
+
+describe('parliamentConstituencies', () => {
+  it('groups public members by constituency with current seats and all mandates', async () => {
+    const captured: CapturedQuery[] = [];
+    const res = await listConstituencies(
+      depsOver(
+        captured,
+        withLatest([
+          { constituency_name: 'Synthetic A', chamber: 'senat', seats: '2', mandates: '3' },
+        ])
+      ),
+      undefined,
+      'senat'
+    );
+    expect(res._unsafeUnwrap()).toEqual([
+      { name: 'Synthetic A', chamber: 'senat', seats: 2, mandates: 3 },
+    ]);
+    const text = flat(captured.find((q) => q.sql.includes('group by'))!.sql);
+    expect(text).toContain('count(*) filter (where m.is_current)');
+    expect(text).toContain("m.privacy_class = 'public'");
+    expect(text).toContain('group by "m"."constituency_name", "m"."chamber"');
+  });
+});
+
+// ── 5: one copy per joint sitting ─────────────────────────────────────────────
+
+const PREFERRED = 'coalesce(ss.is_preferred_capture, true)';
+
+describe('stenogram sittings — one copy per joint sitting', () => {
+  const stenoRepo = (captured: CapturedQuery[]) =>
+    makeParliamentStenogramRepo(makeCapturingDb(captured));
+  const reads = (captured: readonly CapturedQuery[]) =>
+    captured.filter((q) => !/\blimit 0\b/u.test(q.sql));
+
+  it('lists the preferred capture by default, in the rows AND the total', async () => {
+    const captured: CapturedQuery[] = [];
+    await stenoRepo(captured).listStenogramSessions({ first: 20 }, {}, undefined, undefined);
+    const r = reads(captured);
+    expect(r.length).toBeGreaterThanOrEqual(2);
+    for (const q of r) expect(flat(q.sql)).toContain(PREFERRED);
+  });
+
+  it('includeAlternateCaptures lists every capture', async () => {
+    const captured: CapturedQuery[] = [];
+    await stenoRepo(captured).listStenogramSessions(
+      { first: 20 },
+      { includeAlternateCaptures: { eq: true } },
+      undefined,
+      undefined
+    );
+    for (const q of reads(captured)) expect(flat(q.sql)).not.toContain(PREFERRED);
+  });
+
+  it('lists a second capture when no public preferred capture passes the SAME filters', async () => {
+    // A source/availability/search/speaker filter only the other capture meets,
+    // or a restricted or missing preferred capture, must never make the sitting
+    // vanish: the preferred capture is re-tested under the caller's filters.
+    const captured: CapturedQuery[] = [];
+    await stenoRepo(captured).listStenogramSessions(
+      { first: 20 },
+      { sourceSystem: { eq: 'senat_stenogram' }, availability: { eq: 'COMPLETE' } },
+      undefined,
+      ['t:s:a', 't:s:b']
+    );
+    for (const q of reads(captured)) {
+      const text = flat(q.sql);
+      expect(text).toContain(
+        `(${PREFERRED} or not exists ( select 1 from parliament.stenogram_sessions p`
+      );
+      expect(text).toContain('"p"."source_system" = $');
+      expect(text).toContain('"p"."availability" = $');
+      expect(text).toContain("p.privacy_class = 'public'");
+      expect(text).toContain('p.session_key in ($');
+    }
+  });
+
+  it('under a speaker filter also keeps a capture holding a listed speaker its preferred lacks', async () => {
+    // Measured 2026-12-09 (read-only): 254 (sitting, speaker) pairs in 126 joint
+    // sittings exist ONLY in the non-preferred capture — the two houses identify
+    // speakers independently. Hiding the twin there would hide those speeches.
+    const captured: CapturedQuery[] = [];
+    await stenoRepo(captured).listStenogramSessions(
+      { first: 20 },
+      { mandateKey: { in: ['t:2024:1', 't:2024:2'] } },
+      undefined,
+      undefined
+    );
+    for (const q of reads(captured)) {
+      const text = flat(q.sql);
+      expect(text).toContain('ps.mandate_key = sg.mandate_key');
+      expect(text).toContain("ps.privacy_class = 'public'");
+      expect(text).toContain('where sg.session_key = p.session_key'); // the speaker filter, re-tested on p
+    }
+  });
+
+  it('serves the alternate capture keys from public rows only', async () => {
+    const captured: CapturedQuery[] = [];
+    await stenoRepo(captured).listStenogramSessions({ first: 20 }, {}, undefined, undefined);
+    const page = flat(reads(captured)[0]!.sql);
+    expect(page).toContain('o.duplicate_group_key = ss.duplicate_group_key');
+    expect(page).toContain("o.privacy_class = 'public'");
+  });
+
+  it('prev/next never steps onto a second copy of the same sitting', async () => {
+    const captured: CapturedQuery[] = [];
+    await stenoRepo(captured).adjacentSessions({
+      sessionKey: 'cdep:9043',
+      sessionDate: '2003-09-29',
+      chamber: 'camera_deputatilor',
+    });
+    const r = reads(captured);
+    expect(r.length).toBeGreaterThan(0);
+    for (const q of r) expect(flat(q.sql)).toContain(PREFERRED);
+  });
+
+  it('prev/next from a capture never steps onto another capture of the same sitting', async () => {
+    const captured: CapturedQuery[] = [];
+    await stenoRepo(captured).adjacentSessions({
+      sessionKey: 't:s:j2',
+      sessionDate: '2025-03-01',
+      chamber: 'comun',
+      duplicateGroupKey: 'joint:2025-03-01',
+    });
+    const r = reads(captured);
+    expect(r).toHaveLength(2);
+    for (const q of r) {
+      expect(flat(q.sql)).toContain('ss.duplicate_group_key is distinct from $');
+      expect(q.parameters).toContain('joint:2025-03-01');
+    }
+  });
+});
+
+// ── 8: agenda item limit ──────────────────────────────────────────────────────
+
+const agendaRow = {
+  agenda_key: 'cdep_agenda_ordinezi:oid:1',
+  chamber: 'camera_deputatilor',
+  title: null,
+  approved_date: null,
+  approved_date_text: null,
+  pdf_url: null,
+  sittings: [],
+  item_count: 86,
+  bill_count: 0,
+  named_bill_count: 0,
+};
+
+describe('parliamentAgenda — item limit and kind', () => {
+  // The header statement reads `sitting_agendas as a` (its counts subqueries also
+  // mention the items table); the points statement reads `sitting_agenda_items as i`.
+  const respond: Respond = (sql) =>
+    sql.includes('"parliament"."sitting_agendas" as "a"') ? [agendaRow] : [];
+
+  it('limits and filters the points in SQL; the agenda counts stay full', async () => {
+    const captured: CapturedQuery[] = [];
+    const res = await getAgenda(depsOver(captured, respond), agendaRow.agenda_key, 5, 'debate');
+    const detail = res._unsafeUnwrap();
+    expect(detail?.itemCount).toBe(86);
+    const items = captured.find((q) => q.sql.includes('"sitting_agenda_items" as "i"'))!;
+    const text = flat(items.sql);
+    expect(text).toContain('"i"."item_kind" = $');
+    expect(text).toContain('order by "i"."row_index" asc, "i"."agenda_item_key" asc limit $');
+    expect(items.parameters).toEqual(expect.arrayContaining(['debate', 5]));
+  });
+
+  it('reads every point when no limit is given', async () => {
+    const captured: CapturedQuery[] = [];
+    await getAgenda(depsOver(captured, respond), agendaRow.agenda_key, undefined, undefined);
+    const items = captured.find((q) => q.sql.includes('"sitting_agenda_items" as "i"'))!;
+    expect(flat(items.sql)).not.toMatch(/ limit \$/u);
+  });
+
+  it.each([0, 501, 2.5])('refuses itemsFirst=%s instead of clamping it', async (n) => {
+    const captured: CapturedQuery[] = [];
+    const res = await getAgenda(depsOver(captured), agendaRow.agenda_key, n, undefined);
+    expect(res._unsafeUnwrapErr().type).toBe('InvalidInput');
+    expect(captured).toHaveLength(0);
+  });
+
+  it('refuses an unknown itemKind', async () => {
+    const captured: CapturedQuery[] = [];
+    const res = await getAgenda(depsOver(captured), agendaRow.agenda_key, undefined, 'vote');
+    expect(res._unsafeUnwrapErr().type).toBe('InvalidInput');
+    expect(captured).toHaveLength(0);
+  });
+});
+
+// ── 9: committees q, sort, page size ──────────────────────────────────────────
+
+const committeeRow = (key: string, name: string, legislature: string | null) => ({
+  committee_key: key,
+  chamber: 'cdep',
+  name,
+  legislature,
+  committee_type: 'permanent',
+  source_url: 'https://example.invalid/committee',
+});
+
+describe('parliamentCommittees — q, sort and page size', () => {
+  it('gates on public rows', async () => {
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listCommittees(undefined, undefined, { first: 10 });
+    expect(flat(captured[0]!.sql)).toContain("co.privacy_class = 'public'");
+  });
+
+  it('matches every folded name word', async () => {
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listCommittees(
+      undefined,
+      undefined,
+      { first: 10 },
+      {
+        q: '  Comisia   pentru Învățământ ',
+      }
+    );
+    const text = flat(captured[0]!.sql);
+    expect(count(text, 'lower(translate(co.name,')).toBe(3);
+    expect(captured[0]!.parameters).toEqual(
+      expect.arrayContaining(['%comisia%', '%pentru%', '%invatamant%'])
+    );
+  });
+
+  it('keeps the pre-existing cursor identity when no q or sort is given', () => {
+    expect(committeesFhash({ sort: 'NAME' })).toBe(filterHash('committees::'));
+    expect(committeesFhash({ chamber: 'senat', sort: 'NAME' })).toBe(
+      filterHash('committees:senat:')
+    );
+    expect(normalizeCommitteeQ('   ')).toBeUndefined();
+  });
+
+  it('LEGISLATURE_DESC orders newest first and pages on a 3-key mixed-direction keyset', async () => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(captured, () => [
+      committeeRow('cdep:a', 'Comisia A', '2024'),
+      committeeRow('cdep:b', 'Comisia B', '2020'),
+    ]);
+    const first = await repo.listCommittees(
+      undefined,
+      undefined,
+      { first: 1 },
+      {
+        sort: 'LEGISLATURE_DESC',
+      }
+    );
+    expect(flat(captured[0]!.sql)).toContain(
+      `order by coalesce(co.legislature, '') desc, "co"."name" asc, "co"."committee_key" asc`
+    );
+    const next = first._unsafeUnwrap().next!;
+    const dec = decodeCursor(next, {
+      sort: 'committeeLegislatureDesc',
+      dir: 'asc',
+      fhash: committeesFhash({ sort: 'LEGISLATURE_DESC' }),
+    });
+    expect(dec._unsafeUnwrap().keys).toEqual(['2024', 'Comisia A', 'cdep:a']);
+
+    captured.length = 0;
+    const second = await repo.listCommittees(
+      undefined,
+      undefined,
+      { first: 1, after: next },
+      {
+        sort: 'LEGISLATURE_DESC',
+      }
+    );
+    expect(second.isOk()).toBe(true);
+    expect(flat(captured[0]!.sql)).toContain(
+      `(coalesce(co.legislature, '') < $1 or (coalesce(co.legislature, '') = $2 and (co.name, co.committee_key) > ($3, $4)))`
+    );
+  });
+
+  it('refuses a cursor replayed under another sort or q', async () => {
+    const captured: CapturedQuery[] = [];
+    const nameCursor = committeeCursor(
+      { sort: 'NAME' },
+      { name: 'Comisia A', committeeKey: 'cdep:a', legislature: '2024' }
+    );
+    const repo = repoOver(captured);
+    const otherSort = await repo.listCommittees(
+      undefined,
+      undefined,
+      { first: 1, after: nameCursor },
+      {
+        sort: 'LEGISLATURE_DESC',
+      }
+    );
+    expect(otherSort._unsafeUnwrapErr().type).toBe('InvalidInput');
+    const otherQ = await repo.listCommittees(
+      undefined,
+      undefined,
+      { first: 1, after: nameCursor },
+      {
+        q: 'buget',
+      }
+    );
+    expect(otherQ._unsafeUnwrapErr().type).toBe('InvalidInput');
+    expect(captured).toHaveLength(0);
+  });
+
+  it('GraphQL: first up to 1000, and every edge cursor replays under q + sort', async () => {
+    const captured: CapturedQuery[] = [];
+    const rows = [
+      committeeRow('cdep:a', 'Comisia A', '2024'),
+      committeeRow('cdep:b', 'Comisia B', '2024'),
+    ];
+    const resolvers = resolversOver(captured, () => rows);
+    const args = { q: 'comisia', sort: 'LEGISLATURE_DESC' };
+
+    await resolvers['Query']!['parliamentCommittees']!(null, { ...args, first: 5000 });
+    expect(captured[0]!.parameters.at(-1)).toBe(1001); // limit + 1 under the 1,000 bound
+
+    captured.length = 0;
+    const conn = (await resolvers['Query']!['parliamentCommittees']!(null, {
+      ...args,
+      first: 1,
+    })) as { edges: readonly { cursor: string }[] };
+    const edgeCursor = conn.edges[0]!.cursor;
+
+    captured.length = 0;
+    await resolvers['Query']!['parliamentCommittees']!(null, {
+      ...args,
+      first: 1,
+      after: edgeCursor,
+    });
+    expect(captured).toHaveLength(1);
+    expect(captured[0]!.parameters).toEqual(
+      expect.arrayContaining(['2024', 'Comisia A', 'cdep:a'])
+    );
+  });
+});

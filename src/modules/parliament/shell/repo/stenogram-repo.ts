@@ -50,6 +50,7 @@ import {
   toConditionBuilders,
   type CursorPage,
   type CursorPageRequest,
+  type CollectionFilterSpec,
   type FilterInput,
 } from '@/modules/shared/index.js';
 
@@ -84,6 +85,49 @@ const composeWhere = (conds: readonly RawBuilder<unknown>[]): RawBuilder<SqlBool
 
 /** Contract 2: strict per-table public gates. Never `coalesce(..., 'public')`. */
 const SESSION_PUBLIC = sql`ss.privacy_class = 'public'`;
+/**
+ * One capture per real-world sitting: a joint sitting both houses publish is held
+ * twice or three times (`duplicate_group_key`), and the data side marks which
+ * capture to lead with (`is_preferred_capture`, decided on speaker evidence). A
+ * sitting with one capture has both NULL and always passes.
+ */
+const SESSION_PREFERRED = sql`coalesce(ss.is_preferred_capture, true)`;
+/**
+ * The sitting a capture belongs to has no PUBLIC preferred capture (restricted,
+ * or none marked): then its other captures stand in, so the sitting never
+ * vanishes. Used by prev/next; the list uses the filter-aware form.
+ */
+const NO_PUBLIC_PREFERRED = sql`not exists (
+  select 1 from parliament.stenogram_sessions p
+  where p.duplicate_group_key = ss.duplicate_group_key
+    and p.is_preferred_capture
+    and p.privacy_class = 'public')`;
+
+/** Fixed column fragments per capture alias (no raw identifiers in repositories). */
+const CAPTURE_COLUMNS = {
+  ss: {
+    sessionKey: sql`ss.session_key`,
+    sessionDate: sql`ss.session_date`,
+    isPublic: SESSION_PUBLIC,
+  },
+  p: {
+    sessionKey: sql`p.session_key`,
+    sessionDate: sql`p.session_date`,
+    isPublic: sql`p.privacy_class = 'public'`,
+  },
+} as const;
+
+/** The sessions spec with its columns re-aliased (`p` = a sitting's preferred capture). */
+const sessionsSpecFor = (alias: 'ss' | 'p'): CollectionFilterSpec =>
+  alias === 'ss'
+    ? stenogramSessionsFilterSpec
+    : {
+        ...stenogramSessionsFilterSpec,
+        fields: stenogramSessionsFilterSpec.fields.map((f) => ({
+          ...f,
+          column: { ...f.column, alias },
+        })),
+      };
 const SEGMENT_PUBLIC = sql`sg.privacy_class = 'public'`;
 const REDIRECT_PUBLIC = sql`sr.privacy_class = 'public'`;
 /**
@@ -123,6 +167,16 @@ const SESSION_SELECT = [
   'ss.capture_digest',
   'ss.canonical_digest',
   sql<string | null>`ss.source_updated_at::text`.as('source_updated_at'),
+  'ss.duplicate_group_key',
+  'ss.is_preferred_capture',
+  // The OTHER public captures of the same real-world sitting (empty for a sitting
+  // with one capture); rides the partial duplicate-group index.
+  sql<string[]>`case when ss.duplicate_group_key is null then '{}'::text[] else coalesce((
+    select array_agg(o.session_key order by o.session_key)
+      from parliament.stenogram_sessions o
+     where o.duplicate_group_key = ss.duplicate_group_key
+       and o.session_key <> ss.session_key
+       and o.privacy_class = 'public'), '{}'::text[]) end`.as('alternate_capture_keys'),
 ] as const;
 
 /** The navigation-target projection — a label plus a destination, nothing more. */
@@ -204,6 +258,13 @@ const virtualYears = (filter: FilterInput, name: string): readonly number[] => {
   return [...new Set(years)];
 };
 
+/** True when a virtual boolean field is `{ eq: true }`. */
+const virtualTrue = (filter: FilterInput, name: string): boolean => {
+  const ff: unknown = filter[name];
+  if (ff === null || typeof ff !== 'object' || Array.isArray(ff)) return false;
+  return (ff as { eq?: unknown }).eq === true;
+};
+
 /**
  * True when a filter FIELD carries at least one operand — i.e. the caller asked for
  * something on this field. Used to tell "no `year` filter" (widen) apart from "a
@@ -276,16 +337,21 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
     );
 
   /**
-   * Physical spec conditions + the strict session privacy gate + the two
-   * repo-intercepted virtual fields. `year` compiles to a date range per year
+   * The caller's filters on ONE capture row under `alias`: physical spec
+   * conditions + the strict session privacy gate + the repo-intercepted virtual
+   * fields + the resolved search key set. `year` compiles to a date range per year
    * (OR-ed) so the `session_date desc` index still drives the scan — wrapping the
    * indexed column in `extract(year …)` would forfeit it. `mandateKey` compiles to
    * an EXISTS over PUBLIC SPEECH blocks: a speaker is a property of the reading, not
-   * of the session row.
+   * of the session row. Built per alias so the duplicate-capture rule below can ask
+   * "does the preferred capture pass the SAME filters?".
    */
-  const buildSessionConditions = (
-    filter: FilterInput
+  const captureFilterConds = (
+    filter: FilterInput,
+    sessionKeys: readonly string[] | undefined,
+    alias: 'ss' | 'p'
   ): Result<RawBuilder<unknown>[], ParliamentStenogramError> => {
+    const c = CAPTURE_COLUMNS[alias];
     const physical: Record<string, unknown> = {};
     for (const key of ['chamber', 'sessionDate', 'availability', 'sourceSystem'] as const) {
       // Read as unknown: FilterInput omits null, but a GraphQL-nullable field CAN
@@ -293,15 +359,15 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
       const v: unknown = filter[key];
       if (v !== undefined && v !== null) physical[key] = v;
     }
-    const built = toConditionBuilders(stenogramSessionsFilterSpec, physical as FilterInput);
+    const built = toConditionBuilders(sessionsSpecFor(alias), physical as FilterInput);
     if (built.isErr()) return err(built.error);
-    const conds: RawBuilder<unknown>[] = [...built.value, SESSION_PUBLIC];
+    const conds: RawBuilder<unknown>[] = [...built.value, c.isPublic];
 
     const years = virtualYears(filter, 'year');
     if (years.length > 0) {
       const ranges = years.map(
         (y) =>
-          sql`(ss.session_date >= ${`${String(y)}-01-01`} and ss.session_date <= ${`${String(y)}-12-31`})`
+          sql`(${c.sessionDate} >= ${`${String(y)}-01-01`} and ${c.sessionDate} <= ${`${String(y)}-12-31`})`
       );
       conds.push(sql`(${sql.join(ranges, sql` or `)})`);
     } else if (fieldHasOperand(filter, 'year')) {
@@ -316,7 +382,7 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
       conds.push(
         sql`exists (
           select 1 from parliament.stenogram_segments sg
-          where sg.session_key = ss.session_key
+          where sg.session_key = ${c.sessionKey}
             and sg.segment_kind = 'SPEECH'
             and sg.mandate_key in (${sql.join(
               mandateKeys.map((k) => sql`${k}`),
@@ -326,7 +392,82 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
         )`
       );
     }
+
+    // The search projection has already resolved `q` to a bounded key set (the
+    // caller short-circuits an EMPTY set before building any SQL).
+    if (sessionKeys !== undefined && sessionKeys.length > 0) {
+      conds.push(
+        sql`${c.sessionKey} in (${sql.join(
+          sessionKeys.map((k) => sql`${k}`),
+          sql`, `
+        )})`
+      );
+    }
     return ok(conds);
+  };
+
+  /**
+   * The list conditions: the caller's filters on the row, plus — unless the
+   * caller asks for every capture — ONE COPY PER SITTING. A joint sitting both
+   * houses publish is held two or three times (`duplicate_group_key`), with one
+   * capture marked preferred. A capture lists when:
+   *   - it has no duplicates, or it is the preferred capture; or
+   *   - NO public preferred capture of its sitting passes the same filters
+   *     (a source/availability/search/speaker filter only the other capture
+   *     meets, a restricted or missing preferred capture) — so a filter can never
+   *     make the sitting vanish; or
+   *   - under a speaker filter, it holds a listed speaker that the public
+   *     preferred capture does not: the two houses transcribe and identify
+   *     speakers independently, and on 2026-12-09 254 (sitting, speaker) pairs in
+   *     126 joint sittings existed only in a non-preferred capture.
+   * The last two can list two non-preferred captures of one three-capture sitting;
+   * that is the price of never hiding a contribution.
+   */
+  const buildSessionConditions = (
+    filter: FilterInput,
+    sessionKeys: readonly string[] | undefined
+  ): Result<RawBuilder<unknown>[], ParliamentStenogramError> => {
+    const rowConds = captureFilterConds(filter, sessionKeys, 'ss');
+    if (rowConds.isErr()) return err(rowConds.error);
+    if (virtualTrue(filter, 'includeAlternateCaptures')) return ok(rowConds.value);
+
+    const preferredConds = captureFilterConds(filter, sessionKeys, 'p');
+    if (preferredConds.isErr()) return err(preferredConds.error);
+    const branches: RawBuilder<unknown>[] = [
+      SESSION_PREFERRED,
+      sql`not exists (
+        select 1 from parliament.stenogram_sessions p
+        where p.duplicate_group_key = ss.duplicate_group_key
+          and p.is_preferred_capture
+          and ${composeWhere(preferredConds.value)}
+      )`,
+    ];
+    const mandateKeys = virtualStrings(filter, 'mandateKey');
+    if (mandateKeys.length > 0) {
+      branches.push(
+        sql`exists (
+          select 1 from parliament.stenogram_segments sg
+          where sg.session_key = ss.session_key
+            and sg.segment_kind = 'SPEECH'
+            and sg.mandate_key in (${sql.join(
+              mandateKeys.map((k) => sql`${k}`),
+              sql`, `
+            )})
+            and ${SEGMENT_PUBLIC}
+            and not exists (
+              select 1 from parliament.stenogram_sessions p
+              join parliament.stenogram_segments ps on ps.session_key = p.session_key
+              where p.duplicate_group_key = ss.duplicate_group_key
+                and p.is_preferred_capture
+                and p.privacy_class = 'public'
+                and ps.segment_kind = 'SPEECH'
+                and ps.mandate_key = sg.mandate_key
+                and ps.privacy_class = 'public'
+            )
+        )`
+      );
+    }
+    return ok([...rowConds.value, sql`(${sql.join(branches, sql` or `)})`]);
   };
 
   const listStenogramSessions = async (
@@ -343,24 +484,15 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
     if (!(await stenogramProjectionAvailable())) return err(unavailable(null));
     const limit = Math.min(Math.max(page.first, 1), 100);
     const fhash = stenogramSessionsFhash(filter, q);
-    const condsRes = buildSessionConditions(filter);
-    if (condsRes.isErr()) return err(condsRes.error);
-    const baseConds = condsRes.value;
-
     // The search projection has already resolved `q` to a bounded key set; an EMPTY
     // set means "searched, nothing matched" and must yield an empty page — never an
     // unfiltered one.
-    if (sessionKeys !== undefined) {
-      if (sessionKeys.length === 0) {
-        return ok({ items: [], next: null, total: 0, totalEstimated: false });
-      }
-      baseConds.push(
-        sql`ss.session_key in (${sql.join(
-          sessionKeys.map((k) => sql`${k}`),
-          sql`, `
-        )})`
-      );
+    if (sessionKeys?.length === 0) {
+      return ok({ items: [], next: null, total: 0, totalEstimated: false });
     }
+    const condsRes = buildSessionConditions(filter, sessionKeys);
+    if (condsRes.isErr()) return err(condsRes.error);
+    const baseConds = condsRes.value;
 
     const dateKey = sql`coalesce(ss.session_date::text, '')`;
     const pageConds = [...baseConds];
@@ -546,6 +678,7 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
     readonly sessionKey: string;
     readonly sessionDate: string | null;
     readonly chamber: string;
+    readonly duplicateGroupKey?: string | null;
   }): Promise<Result<ParliamentSittingNavigation, ParliamentStenogramError>> => {
     if (!(await stenogramProjectionAvailable())) return err(unavailable(anchor.sessionKey));
     // The SAME coalesced keyset the list orders by, so stepping with prev/next and
@@ -553,7 +686,18 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
     // (see ParliamentSittingNavigation) and public-only.
     const anchorDate = anchor.sessionDate ?? '';
     const key = sql`coalesce(ss.session_date::text, '')`;
-    const base = [sql`ss.chamber = ${anchor.chamber}`, SESSION_PUBLIC];
+    // One step per SITTING: a joint sitting held twice is reached through its
+    // preferred capture (or, when it has no public preferred capture, through the
+    // others), and the anchor's own sitting is never a neighbour — so prev/next
+    // from a second capture moves to a different sitting, never to its twin.
+    const base = [
+      sql`ss.chamber = ${anchor.chamber}`,
+      SESSION_PUBLIC,
+      sql`(${SESSION_PREFERRED} or ${NO_PUBLIC_PREFERRED})`,
+      ...(anchor.duplicateGroupKey === undefined || anchor.duplicateGroupKey === null
+        ? []
+        : [sql`ss.duplicate_group_key is distinct from ${anchor.duplicateGroupKey}`]),
+    ];
     try {
       const [prevRow, nextRow] = await Promise.all([
         db

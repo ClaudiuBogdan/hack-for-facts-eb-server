@@ -352,6 +352,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
       const availability = strArg(args, 'availability');
       const mandateKey = strArg(args, 'mandateKey');
       const after = strArg(args, 'after');
+      const includeAlternateCaptures = args['includeAlternateCaptures'] === true;
       const yearRaw = args['year'];
       const year = typeof yearRaw === 'number' && Number.isInteger(yearRaw) ? yearRaw : undefined;
       const limit = Math.min(Math.max(intArg(args, 'limit', 20), 1), 100);
@@ -361,6 +362,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         ...(availability !== undefined && { availability: { eq: availability } }),
         ...(mandateKey !== undefined && { mandateKey: { eq: mandateKey } }),
         ...(year !== undefined && { year: { eq: year } }),
+        ...(includeAlternateCaptures && { includeAlternateCaptures: { eq: true } }),
         ...((from !== undefined || to !== undefined) && {
           sessionDate: {
             ...(from !== undefined && { gte: from }),
@@ -379,7 +381,17 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
       return {
         ok: true,
         kind: PARLIAMENT_MCP_KINDS.stenogramSessions,
-        query: { q, chamber, from, to, year, availability, mandateKey, limit },
+        query: {
+          q,
+          chamber,
+          from,
+          to,
+          year,
+          availability,
+          mandateKey,
+          includeAlternateCaptures,
+          limit,
+        },
         link: `${clientBaseUrl}/parlament/stenograme`,
         items: page.items,
         meta: {

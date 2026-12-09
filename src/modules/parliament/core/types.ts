@@ -81,6 +81,31 @@ export interface ParliamentMember {
   readonly mandateEndReason: string | null;
 }
 
+/**
+ * One CURRENT seat (`members.is_current`), lean on purpose: the public mandate
+ * facts a seat map needs and nothing else (no birth date, no end fields, no
+ * person). Served whole and unpaged by `parliamentSeats` (owner decision
+ * 2026-12-09: the open whole-roster read is an explicit exception to the
+ * first-page / 100-row rule).
+ */
+export interface ParliamentSeat {
+  readonly mandateKey: string;
+  readonly chamber: string | null;
+  readonly legislature: string | null;
+  readonly fullName: string | null;
+  readonly groupId: string | null;
+  readonly groupName: string | null;
+  readonly constituencyName: string | null;
+}
+
+/** A constituency of a legislature: current seats and all mandates in one chamber. */
+export interface ParliamentConstituency {
+  readonly name: string;
+  readonly chamber: string | null;
+  readonly seats: number;
+  readonly mandates: number;
+}
+
 export interface ParliamentGroup {
   readonly groupId: string; // slug(name)-<chamber>
   readonly chamber: string;
@@ -220,8 +245,27 @@ export interface ParliamentBill {
   readonly initiatorType: string | null;
   readonly initiatorTypeConfidence: string | null;
   readonly initiatorTypeMethod: string | null;
+  // Stage from the data side's lifecycle projection (bill_lifecycle_current):
+  // in_progress | promulgated | rejected | withdrawn | lapsed | unknown (no row yet).
+  // The same value the `status` filter matches and the stage counts group by.
+  readonly status: string;
+  // DERIVED by the data side's initiative projection (bill_initiative_kind):
+  // government | parliamentary | unknown, and the rule that produced it.
+  readonly initiativeKind: string | null;
+  readonly initiativeKindMethod: string | null;
   readonly sourceUpdatedAt: string | null; // timestamptz ISO
   readonly updatedAt: string | null;
+}
+
+/** Exact bill counts per stage (see `ParliamentBill.status`); `total` is their sum. */
+export interface ParliamentBillStatusCounts {
+  readonly total: number;
+  readonly inProgress: number;
+  readonly promulgated: number;
+  readonly rejected: number;
+  readonly withdrawn: number;
+  readonly lapsed: number;
+  readonly unknown: number;
 }
 
 /**
@@ -1111,6 +1155,11 @@ export interface ParliamentStenogramSession {
   readonly captureDigest: string | null;
   readonly canonicalDigest: string;
   readonly sourceUpdatedAt: string | null;
+  // Duplicate captures of one real-world sitting (a joint sitting both houses
+  // publish). null / null / [] for a sitting with one capture.
+  readonly duplicateGroupKey: string | null;
+  readonly isPreferredCapture: boolean | null;
+  readonly alternateCaptureKeys: readonly string[];
 }
 
 /**

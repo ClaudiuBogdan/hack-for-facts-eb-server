@@ -88,6 +88,9 @@ export const stenogramSession = (
   captureDigest: 'capture-digest-9043',
   canonicalDigest: 'canonical-digest-9043',
   sourceUpdatedAt: '2026-07-20T04:31:00.000Z',
+  duplicateGroupKey: null,
+  isPreferredCapture: null,
+  alternateCaptureKeys: [],
   ...over,
 });
 

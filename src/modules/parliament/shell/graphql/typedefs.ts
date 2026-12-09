@@ -644,6 +644,12 @@ const objectsAndQuery = /* GraphQL */ `
     initiatorTypeConfidence: String
     "WHICH rule produced initiatorType — 'initiators:guvern' (9,919) or 'initiators:members' (9,365). The honesty field: it names the evidence, so a reader can tell why we say what we say. Open vocabulary."
     initiatorTypeMethod: String
+    "The bill's stage, from the data side's versioned lifecycle projection (parliament.bill_lifecycle_current): in_progress | promulgated (became law) | rejected | withdrawn | lapsed, or unknown when the projection has no row for the bill yet. The SAME value the status filter matches and parliamentBillStatusCounts groups by, so a row, its filter and its count always agree. statusText stays the source's own words."
+    status: String!
+    "DERIVED BY THE DATA SIDE, NOT PRINTED BY THE CHAMBER: the initiative kind from the versioned projection parliament.bill_initiative_kind — government | parliamentary | unknown (no classifiable source signal). Unlike initiatorType it covers new bills. Present it as our classification, with initiativeKindMethod as the evidence."
+    initiativeKind: String
+    "WHICH rule produced initiativeKind (e.g. cdep_tip_initiativa_prefix, initiators:guvern, no_classifiable_source_signal)."
+    initiativeKindMethod: String
     "When WE last recorded a change to this bill's source rows — max(updated_at) over the raw project/status/event/registration tables, already selected by the repo but never exposed until 2026-08-05. NOT the date the chamber changed the bill, and NOT a per-bill freshness signal: 34,224 of 41,990 rows share the single 2026-06-28 backfill stamp (a 2010 Senate bill included), and only the small daily tail (107/530/462 rows on 07-24/08-01/08-03) reflects an observed change. Label it as OUR capture time or do not show it."
     sourceUpdatedAt: String
     "Dossier completeness (2026-07-22; root-independent since 2026-08-05): every bill_key whose children are merged into events/documents/initiators/relatedVotes/actLinks/voteLinks — the requested view plus its resolved-pair navetă twin. [billKey] alone when the bill has no accepted twin (incl. ambiguous dup-review groups, which are never blended). Resolves on EVERY parent path (dossier root, list rows, voteLinks.bill), matching the child fields, which are always the dossier union."
@@ -760,6 +766,12 @@ const objectsAndQuery = /* GraphQL */ `
     "Integrity anchor of the SOURCE BYTES the reading was derived from. null for a SOURCE_ONLY sitting (there is no usable capture)."
     captureDigest: String
     sourceUpdatedAt: String
+    "Shared by every capture of ONE real-world sitting (a joint sitting both houses publish: 'joint:<date>'); null for a sitting with a single capture."
+    duplicateGroupKey: String
+    "Within a duplicate group, true for the ONE capture to lead with (decided by the data side on speaker evidence), false for the others; null for a single-capture sitting. parliamentStenogramSessions lists preferred captures only unless includeAlternateCaptures is set; every capture stays openable by key."
+    isPreferredCapture: Boolean
+    "The session keys of the other public captures of the same sitting (empty for a single capture)."
+    alternateCaptureKeys: [ID!]!
   }
 
   "A sitting as a NAVIGATION TARGET: enough to label it and to open its official source, without pretending to be a fetched sitting."
@@ -1095,10 +1107,45 @@ const objectsAndQuery = /* GraphQL */ `
   }
 
   # ── pages / connections ──────────────────────────────────────────────────────
+  "One current seat — lean on purpose (see parliamentSeats)."
+  type ParliamentSeat {
+    mandateKey: ID!
+    chamber: String
+    legislature: String
+    fullName: String
+    "The per-chamber group slug (e.g. psd-camera_deputatilor), the value the members group filter also accepts."
+    groupId: String
+    groupName: String
+    constituencyName: String
+  }
+  type ParliamentConstituency {
+    name: String!
+    chamber: String
+    "Current seats (is_current)."
+    seats: Int!
+    "Every mandate of the legislature in this constituency, ended ones included."
+    mandates: Int!
+  }
+  enum ParliamentCommitteeSort {
+    NAME
+    LEGISLATURE_DESC
+  }
   type ParliamentMemberPage {
     members: [ParliamentMember!]!
     total: Int!
     totalEstimated: Boolean!
+  }
+  "Exact bill counts per stage; see ParliamentBill.status."
+  type ParliamentBillStatusCounts {
+    total: Int!
+    inProgress: Int!
+    "Became law (the projection's enacted)."
+    promulgated: Int!
+    rejected: Int!
+    withdrawn: Int!
+    lapsed: Int!
+    "Bills the lifecycle projection has no row for yet."
+    unknown: Int!
   }
   type ParliamentBillPage {
     bills: [ParliamentBill!]!
@@ -1345,12 +1392,18 @@ const objectsAndQuery = /* GraphQL */ `
     parliamentGroups(legislature: String, chamber: String, current: Boolean): [ParliamentGroup!]
     "Roster for a group. groupId accepts EITHER a per-chamber group_id slug (from the chamber-scoped parliamentGroups list) OR a party-level group_name (from the whole-parliament list, whose groupId is the chamber-agnostic party name) — both resolve, case-insensitively. Each member carries its own chamber, so the client buckets a party-level roster by chamber. current:true (SC-1) = currently-seated roster only. No row cap — the full cross-chamber roster is returned."
     parliamentGroupMembers(groupId: ID!, legislature: String, current: Boolean): [ParliamentMember!]
+    "Every CURRENT seat of a legislature (default = latest; chamber = camera_deputatilor | senat, omit for both), in ONE read, ordered chamber, group, name. UNPAGED ON PURPOSE: an explicit exception (owner decision 2026-12-09) to the first-page / 100-row rule of the member lists, so a seat map (hemicycle) needs one request. Deliberately LEAN — the public mandate facts only (no birth date, no mandate-end fields, no person); read parliamentMember for the rest. Public rows only. A defensive ceiling of 1,000 rows guards against a data fault; it is not a page."
+    parliamentSeats(legislature: String, chamber: String): [ParliamentSeat!]
+    "The constituencies of a legislature (default = latest; optional chamber), each with its current seats and all its mandates (ended ones included), name ascending. Public rows only. Names are the source's own constituency names (counties, Bucharest, Diaspora) — a representation role, never a residence."
+    parliamentConstituencies(legislature: String, chamber: String): [ParliamentConstituency!]
     parliamentBills(
       filter: ParliamentBillsFilter
       sort: ParliamentBillSort
       page: Int
       pageSize: Int
     ): ParliamentBillPage
+    "Exact bill counts per stage (ParliamentBill.status) under the SAME filter as parliamentBills, canonical bills only — one grouped statement, no 10,000 cap. A status inside filter is IGNORED on purpose: the counts size every stage under the other filters (stage tiles). total is the sum of the six."
+    parliamentBillStatusCounts(filter: ParliamentBillsFilter): ParliamentBillStatusCounts
     parliamentBill(billKey: ID!): ParliamentBill
     "Published orders of business, newest approved first; an agenda with no approved date sorts into its own bucket at the end rather than pretending to be the oldest. CDep only — the Senate plenary agenda is not extracted."
     parliamentAgendas(
@@ -1358,8 +1411,8 @@ const objectsAndQuery = /* GraphQL */ `
       offset: Int = 0
       limit: Int = 20
     ): ParliamentAgendaPage
-    "One order of business with its ordered CURRENT points. Returns null when the key is unknown or the agenda is not public."
-    parliamentAgenda(agendaKey: ID!): ParliamentAgendaDetail
+    "One order of business with its CURRENT points in printed order. Returns null when the key is unknown or the agenda is not public. itemsFirst (1-500) returns only the first N points (read in SQL, so a 200-point agenda costs N); itemKind keeps one kind (administrative | debate | unknown). agenda.itemCount and the other agenda counts stay the FULL counts, so a client can show 'N of M'. Out-of-range values are refused, never clamped."
+    parliamentAgenda(agendaKey: ID!, itemsFirst: Int, itemKind: String): ParliamentAgendaDetail
     "Every order of business a bill was PLACED ON, oldest sitting first. Scheduling evidence only — never proof of debate or of a vote."
     parliamentBillScheduling(billKey: ID!): [ParliamentBillScheduling!]!
     "Votes (cursor; sort voteDate, dir DESC by default). vote_records are NEVER listed flat here. connection.total counts the whole filtered slice (capped at 10,000, totalEstimated flags the cap) so a list can size its filter without paging it. filter.kind splits the corpus into legislative (the bill_key COLUMN) vs amendment/procedural/chamber_decision/attendance (TITLE heuristics) vs unclassified (14.4%, a served bucket rather than a silent hole) — read the field description before presenting a bucket as fact. filter.groupVote drills into a group's ballot split: WITH a choice it is the votes whose PLURALITY stance for that group was that choice, WITHOUT one it is every vote the group balloted in at all (the wider set — a tied vote has no plurality but is still participation). Either way it REQUIRES a chamber, voteDate or billKey bound (else INVALID_INPUT in errors[], this field null), and its count does NOT equal a parliamentVoteCohesion percentage of the same window, because cohesion measures ballot slots and this measures votes."
@@ -1444,10 +1497,12 @@ const objectsAndQuery = /* GraphQL */ `
     ): ParliamentPersonCandidatePage
     "Loader/data freshness: the newest vote date + the last load timestamp (B4)."
     parliamentDataFreshness: ParliamentDataFreshness
-    "Committees (cursor; optional chamber = camera_deputatilor|senat, legislature). Ordered by name ascending under a deterministic collation, with committee key as the tiebreak. Apply linguistic (Romanian) ordering client-side."
+    "Committees (cursor; optional chamber = camera_deputatilor|senat, legislature). q = name words, diacritic-insensitive, every word required. sort NAME (default): name ascending under a deterministic collation, committee key as the tiebreak; LEGISLATURE_DESC: newest legislature first, then the same name order. first up to 1000 (the whole list fits one page). The cursor is bound to chamber, legislature, q and sort. Apply linguistic (Romanian) ordering client-side."
     parliamentCommittees(
       chamber: String
       legislature: String
+      q: String
+      sort: ParliamentCommitteeSort
       first: Int
       after: String
     ): ParliamentCommitteeConnection

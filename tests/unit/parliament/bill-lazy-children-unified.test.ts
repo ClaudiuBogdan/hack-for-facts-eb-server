@@ -234,6 +234,9 @@ const BILL: ParliamentBill = {
   initiatorType: null,
   initiatorTypeConfidence: null,
   initiatorTypeMethod: null,
+  status: 'in_progress',
+  initiativeKind: null,
+  initiativeKindMethod: null,
   sourceUpdatedAt: null,
   updatedAt: null,
 };

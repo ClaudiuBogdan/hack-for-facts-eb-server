@@ -162,6 +162,10 @@ export interface BillRow {
   initiator_type: string | null;
   initiator_type_confidence: string | null;
   initiator_type_method: string | null;
+  /** Stage from the lifecycle projection, already in the API's vocabulary (never null; `unknown` when unbuilt). */
+  status: string;
+  initiative_kind: string | null;
+  initiative_kind_method: string | null;
   source_updated_at: string | null;
   updated_at: string | null;
 }
@@ -198,6 +202,9 @@ export const mapBill = (r: BillRow): ParliamentBill => ({
   initiatorType: r.initiator_type,
   initiatorTypeConfidence: r.initiator_type_confidence,
   initiatorTypeMethod: r.initiator_type_method,
+  status: r.status,
+  initiativeKind: r.initiative_kind,
+  initiativeKindMethod: r.initiative_kind_method,
   sourceUpdatedAt: r.source_updated_at,
   updatedAt: r.updated_at,
 });
@@ -576,6 +583,9 @@ export interface StenogramSessionRow {
   capture_digest: string | null;
   canonical_digest: string;
   source_updated_at: string | null; // ::text
+  duplicate_group_key: string | null;
+  is_preferred_capture: boolean | null;
+  alternate_capture_keys: string[] | null;
 }
 
 /** The navigation-target row (a sitting as a previous/next link). */
@@ -627,6 +637,9 @@ export const mapStenogramSession = (r: StenogramSessionRow): ParliamentStenogram
   captureDigest: r.capture_digest,
   canonicalDigest: r.canonical_digest,
   sourceUpdatedAt: r.source_updated_at,
+  duplicateGroupKey: r.duplicate_group_key,
+  isPreferredCapture: r.is_preferred_capture,
+  alternateCaptureKeys: r.alternate_capture_keys ?? [],
 });
 
 export interface StenogramSegmentRow {
