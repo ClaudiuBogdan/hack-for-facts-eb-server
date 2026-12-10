@@ -9,6 +9,11 @@ import {
 } from './access-identity-channel.js';
 import { pagingAccessOf } from './paging-guard.js';
 import { createProductionObserver, expensiveField, type Observe } from './rate-observation.js';
+import {
+  formattedGraphQLErrorsOf,
+  graphqlErrorCategories,
+  type GraphQLErrorCategory,
+} from '../infra/graphql/security.js';
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { MercuriusContext } from 'mercurius';
@@ -66,6 +71,8 @@ const roots = new Set([
   'pnrrOverview',
   'pnrrProjects',
   'procurementContract',
+  'procurementContractAwardWinnerSummary',
+  'procurementContractAwardsByWinner',
   'procurementContracts',
   'procurementDirectAcquisition',
   'procurementDirectAcquisitions',
@@ -87,11 +94,52 @@ const VERIFIED_USER_ID = /^user_[A-Za-z0-9]{1,64}$/u;
 /** The bound of the logged gated-read counts (the launcher and the collector check it too). */
 const PAGING_COUNT_MAX = 100_000;
 
+/**
+ * The values of `graphql.error.code` (the collector checks the same list). Several distinct values
+ * in one response are MULTIPLE; anything else is OTHER.
+ */
+const ERROR_CODES: ReadonlySet<string> = new Set([
+  'AUTH_REQUIRED',
+  'UNAUTHENTICATED',
+  'FORBIDDEN',
+  'BAD_USER_INPUT',
+  'INVALID_INPUT',
+  'NOT_FOUND',
+  'RATE_LIMITED',
+  'QUOTA_EXCEEDED',
+  'SERVICE_UNAVAILABLE',
+  'INTERNAL_SERVER_ERROR',
+  'GRAPHQL_PARSE_FAILED',
+  'GRAPHQL_VALIDATION_FAILED',
+  'TIMEOUT',
+  'BAD_GATEWAY',
+  'GATEWAY_TIMEOUT',
+]);
+
+/** One error's value: its refusal stage, else its category when the vocabulary has it, else OTHER. */
+function errorCodeOf({ category, stage }: GraphQLErrorCategory): string {
+  if (stage === 'parse') return 'GRAPHQL_PARSE_FAILED';
+  if (stage === 'validation') return 'GRAPHQL_VALIDATION_FAILED';
+  return ERROR_CODES.has(category) ? category : 'OTHER';
+}
+
+/** A response's `graphql.error.code`: nothing without errors, MULTIPLE for distinct values. */
+function graphqlErrorCode(errors: readonly GraphQLErrorCategory[]): string | undefined {
+  const codes = new Set(errors.map(errorCodeOf));
+  if (codes.size > 1) return 'MULTIPLE';
+  return codes.values().next().value;
+}
+
 interface GraphqlAccess {
   heavyFields: number;
   operation: 'query' | 'mutation' | 'subscription' | 'unknown';
   outcome: 'success' | 'error' | 'rejected';
   fields: Set<string>;
+  /**
+   * The categories of the final result's errors, once Mercurius resolved the operation; undefined
+   * for a request it refused before execution (then the formatter's categories are read).
+   */
+  errors?: readonly GraphQLErrorCategory[];
 }
 
 function operationName(input: unknown): string | undefined {
@@ -224,6 +272,11 @@ export function registerAccessLog(
       const duration = Math.min(Math.round(reply.elapsedTime), 1_200_000);
       const rate =
         observe === undefined ? {} : await observe(request, graphql?.heavyFields ?? 0, userId);
+      // Production rows only: the collector strips it from synthetic rows by design.
+      const errorCode =
+        synthetic || graphql === undefined
+          ? undefined
+          : graphqlErrorCode(graphql.errors ?? formattedGraphQLErrorsOf(reply) ?? []);
       const record = {
         event: synthetic ? 'transparenta.http.access.synthetic' : 'transparenta.http.access',
         access: {
@@ -242,6 +295,7 @@ export function registerAccessLog(
             'graphql.operation.type': graphql.operation,
             'graphql.outcome': graphql.outcome,
             'graphql.root_fields': names.join(','),
+            ...(errorCode !== undefined && { 'graphql.error.code': errorCode }),
           }),
           ...(!synthetic && pagingFields(request)),
         },
@@ -298,6 +352,9 @@ export function registerAccessLog(
         if (access !== undefined && access.operation !== 'unknown') {
           access.outcome = (execution.errors?.length ?? 0) > 0 ? 'error' : 'success';
         }
+        // The final result: formatted, then finalized by the owning-result hook registered before
+        // this one. Its errors carry their codes only (`graphqlErrorCategories` never throws).
+        if (access !== undefined) access.errors = graphqlErrorCategories(execution.errors);
       }
     );
   };

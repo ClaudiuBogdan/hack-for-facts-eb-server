@@ -8,6 +8,7 @@ import { Writable } from 'node:stream';
 
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import fastifyLib, { type FastifyInstance } from 'fastify';
+import { GraphQLError } from 'graphql';
 import mercuriusPlugin from 'mercurius';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -141,6 +142,7 @@ const build = async (
           procurementRecords(page: Int, pageSize: Int): RecordsPage
           procurementSupplierRecords(first: Int, after: String): [String!]!
           procurementStats: String
+          procurementBreakdown: String
         }`,
       resolvers: {
         Query: {
@@ -150,6 +152,9 @@ const build = async (
           }),
           procurementSupplierRecords: () => ['s'],
           procurementStats: () => 'stats',
+          procurementBreakdown: (): never => {
+            throw new GraphQLError('Not found.', { extensions: { code: 'NOT_FOUND' } });
+          },
         },
       },
     }),
@@ -376,6 +381,30 @@ describe('paging fields on the production access row', () => {
     });
     for (const key of IDENTITY_KEYS) expect(rows[0]?.access).not.toHaveProperty(key);
     expect(harness.privateRows).toEqual([]);
+  });
+
+  it('a refused later page beside a failing sibling: the code of the answer, AUTH_REQUIRED', async () => {
+    const harness = await build();
+    // The formatter is handed both errors; the refusal's answer keeps only AUTH_REQUIRED, and the
+    // access record reads that final answer, not MULTIPLE.
+    const res = await gql(
+      harness,
+      '{ procurementRecords(page: 2, pageSize: 1) { page } procurementBreakdown }'
+    );
+    expect(
+      res
+        .json<{ errors: { extensions: { code: string } }[] }>()
+        .errors.map((error) => error.extensions.code)
+    ).toEqual(['AUTH_REQUIRED']);
+    const rows = harness.stdoutRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.access).toMatchObject({
+      'graphql.outcome': 'error',
+      'graphql.error.code': 'AUTH_REQUIRED',
+    });
+    // Each alone: the sibling's own code.
+    await gql(harness, '{ procurementBreakdown }');
+    expect(harness.stdoutRows()[1]?.access['graphql.error.code']).toBe('NOT_FOUND');
   });
 
   it('an authenticated later page: one row on the private channel with the verified account', async () => {
