@@ -23,17 +23,8 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 
 import { registerAccessLog } from '@/app/access-log.js';
-import {
-  guardSchemaPaging,
-  makePagingRegistry,
-  registerPagingIdentity,
-  registerPagingRoutes,
-  withPagingDenialFormatter,
-} from '@/app/paging-guard.js';
-import { PAGED_SURFACES } from '@/app/paging-registry.js';
 import { makeGraphQLPlugin } from '@/infra/graphql/index.js';
 import { makeGraphQLErrorFormatter } from '@/infra/graphql/security.js';
-import { makeInMemoryAuthProvider } from '@/modules/auth/index.js';
 import {
   caBuyerSummary,
   caMoneyRecordDetails,
@@ -1905,7 +1896,7 @@ describe('GraphQL', () => {
 });
 
 describe('the production access record (graphql-access-code-20261210)', () => {
-  it('names the winner root, its paging decision and NOT_FOUND on one row', async () => {
+  it('names the winner root and NOT_FOUND on one row', async () => {
     const { typeDefs } = mergeGraphqlSlices(baseTypeDefs, [
       { source: 'procurement', typeDefs: caRecordsTypeDefs },
     ]);
@@ -1916,28 +1907,23 @@ describe('the production access record (graphql-access-code-20261210)', () => {
         callback();
       },
     });
-    const registry = makePagingRegistry(
-      PAGED_SURFACES.filter((surface) => surface.name === 'Query.procurementContractAwardsByWinner')
-    );
-    // As `buildRedesignApp` composes: paging routes, the access log, the identity hook, Mercurius
-    // over the guarded schema, then the access log's GraphQL hooks.
+    // Like `buildRedesignApp`, minus paging: the access log, Mercurius with the production
+    // formatter, then the access log's GraphQL hooks. The paging guard is left out: this config
+    // loads `graphql` twice (vitest.config.ts pins one instance), so its type checks fail on the
+    // schema @graphql-tools builds (the CJS copy Mercurius uses);
+    // tests/integration/access-log-paging.test.ts covers paging fields beside the code.
     const app = fastifyLib({ logger: { level: 'info', stream }, disableRequestLogging: true });
-    registerPagingRoutes(app, registry);
     const registerGraphqlAccessLog = registerAccessLog(app, 'production', {
       observe: () => Promise.resolve({}),
     });
-    registerPagingIdentity(app, makeInMemoryAuthProvider({ validTokens: new Map() }));
-    const schema = guardSchemaPaging(
-      makeExecutableSchema({
-        typeDefs,
-        resolvers: { ...scalarResolvers, ...makeCaRecordsResolvers(deps) },
-      }),
-      registry
-    );
+    const schema = makeExecutableSchema({
+      typeDefs,
+      resolvers: { ...scalarResolvers, ...makeCaRecordsResolvers(deps) },
+    });
     await app.register(mercuriusPlugin, {
       schema,
       path: '/api/v1/graphql',
-      errorFormatter: withPagingDenialFormatter(makeGraphQLErrorFormatter(true)),
+      errorFormatter: makeGraphQLErrorFormatter(true),
     });
     registerGraphqlAccessLog(schema);
     await app.ready();
@@ -1972,9 +1958,6 @@ describe('the production access record (graphql-access-code-20261210)', () => {
         'graphql.outcome': 'error',
         'graphql.root_fields': 'procurementContractAwardsByWinner',
         'graphql.error.code': 'NOT_FOUND',
-        'paging.surface': 'Query.procurementContractAwardsByWinner',
-        'paging.decision': 'allow',
-        'paging.page': 1,
       });
       expect(rows[1]).toMatchObject({
         'graphql.outcome': 'success',
