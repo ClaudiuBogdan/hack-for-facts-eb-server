@@ -182,7 +182,14 @@ describe('the module with legacy off', () => {
               { build_id: '1763435400123456', as_of: '2026-11-18T03:10:00.000000Z', privacy: true },
             ];
           // The approved grants make the pinned buyer geography table-readable.
-          if (text.includes('from unnest')) return [{ name: 'da_buyer_geography' }];
+          if (text.includes('as readable_rollups'))
+            return [
+              {
+                disclosed_column: 'absent',
+                disclosure_readable: true,
+                readable_rollups: ['da_buyer_geography'],
+              },
+            ];
           if (text.includes('has_table_privilege')) return [{ present: true }];
           return [];
         },
@@ -235,8 +242,14 @@ describe('the module with legacy off', () => {
                 disclosed_column: 'absent',
               },
             ];
-          if (text.includes('as disclosed_column')) return [{ disclosed_column: 'absent' }];
-          if (text.includes('from unnest')) return [{ name: 'da_buyer_geography' }];
+          if (text.includes('as readable_rollups'))
+            return [
+              {
+                disclosed_column: 'absent',
+                disclosure_readable: true,
+                readable_rollups: ['da_buyer_geography'],
+              },
+            ];
           if (text.includes('has_table_privilege')) return [{ present: true }];
           return [];
         },
@@ -276,7 +289,14 @@ describe('the module with legacy off', () => {
             return [
               { build_id: '1763435400123456', as_of: '2026-11-18T03:10:00.000000Z', privacy: true },
             ];
-          if (text.includes('from unnest')) return [{ name: 'da_buyer_geography' }];
+          if (text.includes('as readable_rollups'))
+            return [
+              {
+                disclosed_column: 'absent',
+                disclosure_readable: true,
+                readable_rollups: ['da_buyer_geography'],
+              },
+            ];
           if (text.includes('has_table_privilege')) return [{ present: true }];
           return [];
         },
