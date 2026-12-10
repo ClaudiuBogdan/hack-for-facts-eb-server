@@ -475,6 +475,38 @@ describe('with supplier_disclosure and the public party views', () => {
     expect(zeros.blocks[0]?.recordCount).toBe('7');
   });
 
+  it('agrees on supplier totals, series and rankings for the same public territory', async () => {
+    // The fixture has one public territory in CJ. The county uses the old subquery.
+    const window = { ...DA, from: '2021-01', to: '2026-11' };
+    for (const code of [COMPANY.fiscalCode, SOLE_TRADER.fiscalCode]) {
+      const base = { ...window, supplierCui: code ?? '' };
+      const read = async (filter: { buyerSiruta: string } | { buyerCounty: string }) => {
+        const scope = { ...base, ...filter };
+        const stats = (await analysisStats(deps, { scope }))._unsafeUnwrap().blocks[0];
+        const series = (
+          await analysisSeries(deps, { scope, measure: 'recordCount', bucket: 'year' })
+        )._unsafeUnwrap()[0];
+        const values = (
+          await analysisSeries(deps, { scope, measure: 'valueAwardedSum', bucket: 'year' })
+        )._unsafeUnwrap()[0];
+        const ranking = (
+          await analysisBreakdown(deps, { scope, dimension: 'cpvDivision', topN: 10 })
+        )._unsafeUnwrap()[0];
+        return {
+          count: stats?.recordCount,
+          counts: series?.points,
+          values: values?.points,
+          buckets: ranking?.buckets,
+        };
+      };
+      const actual = await read({ buyerSiruta: '54975' });
+      expect(actual).toEqual(await read({ buyerCounty: 'CJ' }));
+      if (code === COMPANY.fiscalCode) expect(Number(actual.count)).toBeGreaterThan(0);
+      else expect(actual.count).toBe('0');
+      noLeak(actual);
+    }
+  });
+
   it('refuses a read against a moved publication', async () => {
     if (db === undefined) throw new Error('no database');
     const source = makeDaV3AnalysisSource(db, noNaturalPersonForms);
@@ -1216,6 +1248,20 @@ describe('rollups answer exactly as the live rows', () => {
       const source = makeDaV3AnalysisSource(logged, noNaturalPersonForms);
       const gen = (await source.generation())._unsafeUnwrap();
       if (gen === null) throw new Error('no generation');
+      // Both sources use buyer rb1 in territory 777. The same supplier ID (rc4) means
+      // different companies in those sources. A cross-source match would count all 60.
+      await sql`insert into procurement_v3.da_parties values
+        (${ARCHIVE}, 'buyer', 'rb1', '1000001', 'valid', 'B')`.execute(db);
+      for (const [supplierCui, count, sum] of [
+        ['2000004', '20', '210.00'],
+        ['2000005', '40', '820.00'],
+      ] as const) {
+        const stats = (
+          await source.statsFor(DA, { ...DA, buyerSiruta: '777', supplierCui }, gen)
+        )._unsafeUnwrap();
+        expect(stats.rows).toBe(count);
+        expect(stats.valueAwardedSum).toBe(sum);
+      }
       for (const code of ['2000002', '2000004']) {
         for (const [sort, direction] of [
           ['date_desc', 'desc'],
@@ -1328,6 +1374,8 @@ describe('rollups answer exactly as the live rows', () => {
       await logged.destroy();
       await sql`drop index if exists procurement_v3.da_purchases_supplier_day_idx`.execute(db);
       await sql`delete from procurement_v3.da_purchases where purchase_id like 'pz6-%'`.execute(db);
+      await sql`delete from procurement_v3.da_parties where
+        source_name=${ARCHIVE} and party_kind='buyer' and portal_party_id='rb1'`.execute(db);
       await sql`delete from procurement_v3.da_parties where party_kind = 'supplier'
         and (source_name, portal_party_id) in ((${ARCHIVE}, 'rc2'), (${SOURCE}, 'rc2b'), (${SOURCE}, 'rc4'),
           (${ARCHIVE}, 'rc4'))`.execute(db);
@@ -2168,6 +2216,11 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
     // A supplier scope, rollup and live, on stats, records and a buyer breakdown.
     const scoped = async (code: string) => {
       const deps = fresh();
+      const inTerritory = (
+        await analysisStats(deps, {
+          scope: { ...DA, supplierCui: code, buyerSiruta: '54975' },
+        })
+      )._unsafeUnwrap().blocks[0];
       const records = (
         await analysisRecords(deps, {
           scope: { ...DA, supplierCui: code },
@@ -2178,6 +2231,7 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
       return {
         count: (await analysisStats(deps, { scope: { ...DA, supplierCui: code } }))._unsafeUnwrap()
           .blocks[0]?.recordCount,
+        territory: { count: inTerritory?.recordCount, value: inTerritory?.valueAwardedSum },
         liveCount: (
           await analysisStats(deps, { scope: { ...LIVE, supplierCui: code } })
         )._unsafeUnwrap().blocks[0]?.recordCount,
@@ -2253,6 +2307,9 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
         expect(Number(before.company.liveCount)).toBeGreaterThan(0);
         expect(before.soleTrader.count).toBe('0');
         expect(before.unverified.count).toBe('0');
+        expect(Number(before.company.territory.count)).toBeGreaterThan(0);
+        for (const blocked of [before.soleTrader, before.unverified])
+          expect(blocked.territory).toEqual({ count: '0', value: null });
         for (const side of [before.aggregates.rollup, before.aggregates.live])
           expect(side.buckets).toHaveProperty('ok');
 

@@ -45,6 +45,7 @@ const run = async (
     /** The after-read probe (build, privacy and column in one statement) fails. */
     probeFails?: boolean;
     /** PROC-5AZG: the buyer code's public party keys, as the key lookup reads them. */
+    supplierKeys?: readonly { source_name: string; portal_party_id: string }[];
     buyerKeys?: readonly { source_name: string; portal_party_id: string }[];
   } = {}
 ) => {
@@ -53,7 +54,11 @@ const run = async (
   const db = makeCapturingDb(captured, {
     respond: (text) => {
       if (text.trimStart().startsWith('select pp.source_name, pp.portal_party_id'))
-        return options.buyerKeys ?? [];
+        return (
+          (text.includes("pp.party_kind = 'supplier'")
+            ? options.supplierKeys
+            : options.buyerKeys) ?? []
+        );
       if (
         options.probeFails === true &&
         text.includes('as build_id') &&
@@ -70,11 +75,16 @@ const run = async (
           },
         ];
       if (text.includes('as disclosed_column'))
-        return [{ disclosed_column: columnState(options.disclosedColumn) }];
+        return [
+          {
+            disclosed_column: columnState(options.disclosedColumn),
+            disclosure_readable: options.privacy ?? true,
+            readable_rollups: options.rollups ?? [],
+          },
+        ];
       if (text.includes('as names_readable'))
         return [{ names_readable: options.view !== undefined }];
       if (text.includes('supplier_names_public')) return options.view ?? [];
-      if (text.includes('from unnest')) return (options.rollups ?? []).map((name) => ({ name }));
       if (text.includes('has_table_privilege')) return [{ present: options.privacy ?? true }];
       if (text.includes('party_public_names')) return options.names ?? [];
       // The page's keyed phase answers the records; the rest phase none.
@@ -129,6 +139,11 @@ describe('snapshots', () => {
     expect(captured[0]?.sql).toBe('set transaction read only');
     expect(captured[2]?.sql).toBe('set local jit = off');
     expect(captured[3]?.sql).toContain('as build_id');
+    const catalog = captured.filter((q) => q.sql.includes('as readable_rollups'));
+    expect(catalog).toHaveLength(1);
+    expect(catalog[0]?.sql).toContain('as disclosure_readable');
+    expect(catalog[0]?.sql).toContain('as disclosed_column');
+    expect(captured[4]).toBe(catalog[0]);
   });
 
   it('refuses a read when the publication moved since the request resolved it', async () => {
@@ -168,7 +183,7 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
           !text.includes('as build_id') &&
           !text.includes('as as_of')
         )
-          return [{ disclosed_column: 'absent' }];
+          return [{ disclosed_column: 'absent', disclosure_readable: true, readable_rollups: [] }];
         if (text.includes('as build_id') && text.includes('has_table_privilege'))
           return namesRead
             ? [{ build_id: after.build, privacy: after.privacy, disclosed_column: 'absent' }]
@@ -969,7 +984,7 @@ describe('the publication-keyed cache', () => {
           !text.includes('as build_id') &&
           !text.includes('as as_of')
         )
-          return [{ disclosed_column: 'absent' }];
+          return [{ disclosed_column: 'absent', disclosure_readable: true, readable_rollups: [] }];
         if (text.includes('as build_id'))
           return [
             { build_id: state.build, as_of: null, privacy: true, disclosed_column: 'absent' },
@@ -1015,7 +1030,7 @@ describe('the publication-keyed cache', () => {
           !text.includes('as build_id') &&
           !text.includes('as as_of')
         )
-          return [{ disclosed_column: 'absent' }];
+          return [{ disclosed_column: 'absent', disclosure_readable: true, readable_rollups: [] }];
         if (text.includes('as build_id'))
           return [{ build_id: build, as_of: null, privacy: true, disclosed_column: 'absent' }];
         if (text.includes('has_table_privilege')) return [{ present: true }];
@@ -1054,7 +1069,9 @@ describe('the publication-keyed cache', () => {
             !text.includes('as build_id') &&
             !text.includes('as as_of')
           )
-            return [{ disclosed_column: 'absent' }];
+            return [
+              { disclosed_column: 'absent', disclosure_readable: readable, readable_rollups: [] },
+            ];
           if (text.includes('as build_id'))
             return [
               { build_id: BUILD, as_of: null, privacy: readable, disclosed_column: 'absent' },
@@ -1086,7 +1103,9 @@ describe('the publication-keyed cache', () => {
           !text.includes('as build_id') &&
           !text.includes('as as_of')
         )
-          return [{ disclosed_column: 'absent' }];
+          return [
+            { disclosed_column: 'absent', disclosure_readable: readable, readable_rollups: [] },
+          ];
         if (text.includes('as build_id'))
           return [{ build_id: BUILD, as_of: null, privacy: readable, disclosed_column: 'absent' }];
         if (text.includes('has_table_privilege')) return [{ present: readable }];
@@ -1302,7 +1321,10 @@ describe('naming step 2b: the D6 column in the cache key and the after-read chec
       respond: (text) => {
         if (text.includes('as build_id'))
           return [{ build_id: BUILD, as_of: null, privacy: true, disclosed_column: state.column }];
-        if (text.includes('as disclosed_column')) return [{ disclosed_column: state.column }];
+        if (text.includes('as disclosed_column'))
+          return [
+            { disclosed_column: state.column, disclosure_readable: true, readable_rollups: [] },
+          ];
         if (text.includes('has_table_privilege')) return [{ present: true }];
         if (text.includes('as rows')) {
           state.rowsReads += 1;
@@ -1346,6 +1368,76 @@ describe('naming step 2b: the D6 column in the cache key and the after-read chec
       state.flipAfterRows = 'readable';
       const overtaken = await read(source);
       expect(overtaken.isErr() && overtaken.error.message).toContain('republished');
+    }
+  });
+});
+
+describe('supplier and buyer territory on live purchases', () => {
+  const scope: AnalysisScope = {
+    grain: 'direct_acquisition',
+    supplierCui: '0014399840',
+    buyerSiruta: '54975',
+    from: '2025-06',
+    to: '2026-11',
+  };
+  const keys = [
+    { source_name: 'current', portal_party_id: 'p1' },
+    { source_name: 'current', portal_party_id: 'p2' },
+    { source_name: 'archive', portal_party_id: 'p1' },
+  ];
+  type Source = ReturnType<typeof makeDaV3AnalysisSource>;
+  const reads: [string, (s: Source) => Promise<unknown>][] = [
+    ['stats', (s) => s.statsFor(ROUTE, scope, GEN)],
+    ['counts', (s) => s.seriesFor(ROUTE, scope, GEN, 'recordCount')],
+    ['amounts', (s) => s.seriesFor(ROUTE, scope, GEN, 'valueAwardedSum')],
+    ['breakdown', (s) => s.breakdownFor(ROUTE, scope, GEN, 'cpvDivision', 10, 'value')],
+    ['distincts', (s) => s.distinctSeriesFor(ROUTE, scope, GEN, 'authority', 'year')],
+    ['concentration', (s) => s.concentrationFor(ROUTE, scope, GEN, 'value')],
+  ];
+  it.each(reads)(
+    '%s binds only cleared source and ID pairs once in the snapshot',
+    async (_label, read) => {
+      const { captured, isolation, result } = await run(read, {
+        view: CLEARED_VIEW,
+        supplierKeys: keys,
+        disclosedColumn: true,
+      });
+      expect((result as { isOk: () => boolean }).isOk()).toBe(true);
+      expect(isolation).toEqual(['repeatable read']);
+      const lookup = captured.filter((q) => q.sql.includes("pp.party_kind = 'supplier'"));
+      expect(lookup).toHaveLength(1);
+      expect(lookup[0]?.parameters).toEqual(['14399840']);
+      expect(lookup[0]?.sql).toContain("pp.fiscal_code_status = 'valid'");
+      expect(lookup[0]?.sql).toContain('pp.supplier_disclosed is true');
+      const clearance = captured.findIndex((q) => q.sql.includes('v.code_shown'));
+      expect(clearance).toBeGreaterThan(0);
+      expect(captured.indexOf(lookup[0]!)).toBeGreaterThan(clearance);
+      const purchases = captured.filter((q) => q.sql.includes('"da_purchases" p'));
+      expect(purchases.length).toBeGreaterThan(0);
+      for (const stmt of purchases) {
+        expect(stmt.sql.match(/p\.supplier_party_id = any\(/gu)).toHaveLength(2);
+        expect(stmt.sql).not.toContain('p.supplier_party_id) in (select');
+        expect(stmt.parameters).toEqual(
+          expect.arrayContaining(['current', ['p1', 'p2'], 'archive', ['p1']])
+        );
+        expect(stmt.parameters[stmt.parameters.indexOf('current') + 1]).toEqual(['p1', 'p2']);
+        expect(stmt.parameters[stmt.parameters.indexOf('archive') + 1]).toEqual(['p1']);
+      }
+    }
+  );
+
+  it('fails closed without public keys or a readable gate', async () => {
+    for (const options of [
+      { view: CLEARED_VIEW, supplierKeys: [] },
+      { view: [], supplierKeys: keys },
+      { view: CLEARED_VIEW, supplierKeys: keys, privacy: false },
+      { view: CLEARED_VIEW, supplierKeys: keys, disclosedColumn: 'denied' as const },
+    ]) {
+      const { captured } = await run((s) => s.statsFor(ROUTE, scope, GEN), options);
+      const facts = captured.find((q) => q.sql.includes('"da_purchases" p'));
+      expect(facts?.sql).toMatch(/(?:where|and) false\b/u);
+      if (options.supplierKeys.length !== 0)
+        expect(captured.some((q) => q.sql.includes("pp.party_kind = 'supplier'"))).toBe(false);
     }
   });
 });
@@ -1469,7 +1561,7 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
           !text.includes('as build_id') &&
           !text.includes('as as_of')
         )
-          return [{ disclosed_column: 'absent' }];
+          return [{ disclosed_column: 'absent', disclosure_readable: true, readable_rollups: [] }];
         if (text.includes('as build_id') && text.includes('has_table_privilege'))
           return [{ build_id: BUILD, privacy: true, disclosed_column: 'absent' }];
         if (text.includes('as build_id')) return [{ build_id: BUILD }];

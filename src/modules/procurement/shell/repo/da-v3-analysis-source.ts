@@ -59,9 +59,8 @@ import {
   DISCLOSED_COLUMN_STATE_SQL,
   disclosedColumnOf,
   namedSupplierSql,
-  probeSupplierDisclosedColumn,
   type DisclosedColumn,
-  probeSupplierDisclosure,
+  SUPPLIER_DISCLOSURE_READABLE_SQL,
   purchaseParties,
   undisclosedSupplierSql,
   SUPPLIER_DISCLOSURE,
@@ -188,6 +187,8 @@ interface Ctx {
    * code up matches nothing (fail closed).
    */
   readonly clearedSupplier?: string;
+  /** Public keys read for the cleared supplier in this snapshot. An empty set matches nothing. */
+  readonly supplierKeys?: readonly PartyKey[];
   /**
    * PROC-5AZG: the read's buyer code (leading zeros dropped) and its public party keys, read in
    * this snapshot by `withBuyerKeys`. A live buyer scope of that code binds these ids instead of
@@ -208,7 +209,7 @@ interface PartyKey {
  * schema: it must carry `supplier_ref` and supplier_disclosure its `supplier_id`.
  * A table still on an earlier shape is skipped, so those reads stay live.
  */
-const probeRollups = async (trx: Db): Promise<ReadonlySet<string>> => {
+const probeSnapshotAccess = async (trx: Db) => {
   const names = [...DA_V3_ROLLUPS.map((r) => r.table), 'da_rollup_distinct', BUYER_GEOGRAPHY];
   const supplierKeyed = DA_V3_ROLLUPS.filter((r) => r.keys.includes('supplier')).map(
     (r) => r.table
@@ -217,15 +218,28 @@ const probeRollups = async (trx: Db): Promise<ReadonlySet<string>> => {
   const hasColumn = (table: Sql, column: string) => sql`exists (
       select 1 from pg_attribute a
       where a.attrelid = ${table} and a.attname = ${column} and a.attnum > 0 and not a.attisdropped)`;
-  const result = await sql<{ name: string }>`
-    select n as name from unnest(${names}::text[]) n
+  // All three catalog checks share this snapshot. Never retain their answers across reads.
+  const result = await sql<{
+    disclosed_column: string;
+    disclosure_readable: boolean;
+    readable_rollups: string[];
+  }>`
+    select ${DISCLOSED_COLUMN_STATE_SQL} as disclosed_column,
+      ${SUPPLIER_DISCLOSURE_READABLE_SQL} as disclosure_readable,
+      array(select n from unnest(${names}::text[]) n
     where coalesce(has_table_privilege(to_regclass(${schema} || n), 'SELECT'), false)
       and (not (n = any(${supplierKeyed}::text[]))
            or (${hasColumn(sql`to_regclass(${schema} || n)`, 'supplier_ref')}
-               and ${hasColumn(sql`to_regclass(${SUPPLIER_DISCLOSURE_NAME})`, 'supplier_id')}))`.execute(
+               and ${hasColumn(sql`to_regclass(${SUPPLIER_DISCLOSURE_NAME})`, 'supplier_id')}))) as readable_rollups`.execute(
     trx
   );
-  return new Set(result.rows.map((row) => row.name));
+  const row = result.rows[0];
+  const column = disclosedColumnOf(row?.disclosed_column);
+  return {
+    column,
+    privacy: column !== 'denied' && row?.disclosure_readable === true,
+    rollups: new Set(row?.readable_rollups),
+  };
 };
 
 /** `data_as_of` in epoch microseconds: digits, so a client can pin it as a build. */
@@ -265,14 +279,11 @@ const snapshot = async <T>(
             select ${BUILD_ID_SQL} as build_id from ${RELEASE}`.execute(trx);
           if (current.rows[0]?.build_id !== expectBuild) return err(REPUBLISHED());
         }
-        const column = await probeSupplierDisclosedColumn(trx);
-        // An unreadable gate column withholds every supplier (never the row-presence rule).
-        const privacy = column !== 'denied' && (await probeSupplierDisclosure(trx));
+        const { column, privacy, rollups } = await probeSnapshotAccess(trx);
         if (seen !== undefined) {
           seen.privacy = privacy;
           seen.column = column;
         }
-        const rollups = await probeRollups(trx);
         // The same snapshot as the read, so the view and the facts are of one publication.
         const code = supplierCode === undefined ? undefined : withoutLeadingZeros(supplierCode);
         const cleared =
@@ -391,14 +402,14 @@ const partyIds = (kind: 'buyer' | 'supplier', column: Sql, code: string, gate: S
   sql`(p.source_name, ${column}) in (select pp.source_name, pp.portal_party_id from ${PARTIES} pp
       where pp.party_kind = ${kind} and pp.fiscal_code_status = 'valid' and pp.fiscal_code_clean = ${code}${gate})`;
 
-/** A buyer's party keys as a condition on the purchases: per source, its ids bound as one array. */
-const buyerIdsCondition = (keys: readonly PartyKey[]): Sql => {
+/** Match each ID only within its own source. Both columns come from fixed SQL fragments. */
+const partyIdsCondition = (keys: readonly PartyKey[], column: Sql): Sql => {
   const sources = [...new Set(keys.map((key) => key.source_name))];
   if (sources.length === 0) return sql`false`;
   return sql`(${sql.join(
     sources.map(
       (source) =>
-        sql`(p.source_name = ${source} and p.buyer_party_id = any(${keys
+        sql`(p.source_name = ${source} and ${column} = any(${keys
           .filter((key) => key.source_name === source)
           .map((key) => key.portal_party_id)}::text[]))`
     ),
@@ -430,7 +441,7 @@ const liveFacts = (ctx: Ctx, geo: boolean, pointReads: boolean, joins: PartyJoin
     authority: sql`case when b.fiscal_code_status = 'valid' then b.fiscal_code_clean end`,
     authorityScope: (code) =>
       ctx.buyerKeys?.code === code
-        ? buyerIdsCondition(ctx.buyerKeys.keys)
+        ? partyIdsCondition(ctx.buyerKeys.keys, sql`p.buyer_party_id`)
         : partyIds('buyer', sql`p.buyer_party_id`, code),
     // A withheld supplier has no public row: "no supplier" is the purchase's own null id.
     supplierKey: sql`case when p.supplier_party_id is null then null
@@ -446,12 +457,14 @@ const liveFacts = (ctx: Ctx, geo: boolean, pointReads: boolean, joins: PartyJoin
     // PROC-DG0B: and only for the code the names view cleared in this snapshot.
     supplierScope: (code) =>
       ctx.privacy && ctx.clearedSupplier === code
-        ? partyIds(
-            'supplier',
-            sql`p.supplier_party_id`,
-            code,
-            disclosedPartySql(ctx.disclosedColumn)
-          )
+        ? ctx.supplierKeys === undefined
+          ? partyIds(
+              'supplier',
+              sql`p.supplier_party_id`,
+              code,
+              disclosedPartySql(ctx.disclosedColumn)
+            )
+          : partyIdsCondition(ctx.supplierKeys, sql`p.supplier_party_id`)
         : sql`false`,
     cpv: sql`p.category_code`,
     county: sql`t.county_code`,
@@ -817,6 +830,28 @@ const withBuyerKeys = async (ctx: Ctx, scope: AnalysisScope, dimension: string):
   return { ...ctx, buyerKeys: { code, keys: keys.rows } };
 };
 
+/**
+ * A buyer territory forces live facts. With both filters, the party subquery hides the
+ * supplier's size from the planner and can turn one dated lookup into a scan of all years.
+ * Bind only the keys the existing gate permits, after name clearance and before any
+ * aggregate in this repeatable-read transaction. Other scopes retain their current plans.
+ */
+const withTerritorySupplierKeys = async (ctx: Ctx, scope: AnalysisScope): Promise<Ctx> => {
+  if (
+    scope.buyerSiruta === undefined ||
+    scope.supplierCui === undefined ||
+    !ctx.privacy ||
+    ctx.clearedSupplier !== withoutLeadingZeros(scope.supplierCui)
+  )
+    return ctx;
+  const keys = await sql<PartyKey>`
+    select pp.source_name, pp.portal_party_id from ${PARTIES} pp
+    where pp.party_kind = 'supplier' and pp.fiscal_code_status = 'valid'
+      and pp.fiscal_code_clean = ${ctx.clearedSupplier}${disclosedPartySql(ctx.disclosedColumn)}
+    order by 1, 2`.execute(ctx.trx);
+  return { ...ctx, supplierKeys: keys.rows };
+};
+
 const supplierRows = (
   ctx: Ctx,
   scope: AnalysisScope,
@@ -1138,10 +1173,7 @@ export const makeDaV3AnalysisSource = (
         disclosed_column: string | null;
       }>`
         select ${BUILD_ID_SQL} as build_id,
-               coalesce(
-                 has_table_privilege(to_regclass(${SUPPLIER_DISCLOSURE_NAME}), 'SELECT'),
-                 false
-               ) as privacy,
+               ${SUPPLIER_DISCLOSURE_READABLE_SQL} as privacy,
                ${DISCLOSED_COLUMN_STATE_SQL} as disclosed_column
         from ${RELEASE}`.execute(db);
       const row = probe.rows[0];
@@ -1371,7 +1403,8 @@ export const makeDaV3AnalysisSource = (
         db,
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
-        async (ctx) => {
+        async (snap) => {
+          const ctx = await withTerritorySupplierKeys(snap, scope);
           const c = compile(ctx, scope);
           if (c.isErr()) return err(c.error);
           return ok(await readStats(ctx, c.value, scope));
@@ -1387,7 +1420,8 @@ export const makeDaV3AnalysisSource = (
         db,
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
-        async (ctx) => {
+        async (snap) => {
+          const ctx = await withTerritorySupplierKeys(snap, scope);
           const c = compile(ctx, scope);
           if (c.isErr()) return err(c.error);
           const f = c.value.facts;
@@ -1501,7 +1535,8 @@ export const makeDaV3AnalysisSource = (
         db,
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
-        async (ctx) => {
+        async (snap) => {
+          const ctx = await withTerritorySupplierKeys(snap, scope);
           const dimension = key === 'supplier' ? 'supplier' : 'authority';
           if (
             windowOnly(scope) &&
@@ -1575,7 +1610,11 @@ export const makeDaV3AnalysisSource = (
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
         async (snap) => {
-          const ctx = dimension === 'supplier' ? await withBuyerKeys(snap, scope, dimension) : snap;
+          const scopedKeys = await withTerritorySupplierKeys(snap, scope);
+          const ctx =
+            dimension === 'supplier'
+              ? await withBuyerKeys(scopedKeys, scope, dimension)
+              : scopedKeys;
           const compiled = compile(ctx, scope, dimension);
           if (compiled.isErr()) return err(compiled.error);
           const scoped = compiled.value;
@@ -1666,7 +1705,11 @@ export const makeDaV3AnalysisSource = (
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
         async (snap) => {
-          const ctx = await withBuyerKeys(snap, scope, 'supplier');
+          const ctx = await withBuyerKeys(
+            await withTerritorySupplierKeys(snap, scope),
+            scope,
+            'supplier'
+          );
           const compiled = compile(ctx, scope, 'supplier');
           if (compiled.isErr()) return err(compiled.error);
           const scoped = compiled.value;

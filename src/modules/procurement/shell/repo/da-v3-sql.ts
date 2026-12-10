@@ -161,12 +161,12 @@ export const probeSupplierDisclosedColumn = async (
  * Whether `supplier_disclosure` exists AND this login may read it (a revoked
  * grant leaves the catalog entry in place). Not readable: every supplier is withheld.
  */
+export const SUPPLIER_DISCLOSURE_READABLE_SQL = sql`coalesce(
+  has_table_privilege(to_regclass(${SUPPLIER_DISCLOSURE_NAME}), 'SELECT'), false)`;
+
 export const probeSupplierDisclosure = async (trx: Kysely<ProdDatabase>): Promise<boolean> => {
   const result = await sql<{ present: boolean }>`
-    select coalesce(
-      has_table_privilege(to_regclass(${SUPPLIER_DISCLOSURE_NAME}), 'SELECT'),
-      false
-    ) as present`.execute(trx);
+    select ${SUPPLIER_DISCLOSURE_READABLE_SQL} as present`.execute(trx);
   return result.rows[0]?.present === true;
 };
 
