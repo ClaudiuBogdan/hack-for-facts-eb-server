@@ -35,9 +35,10 @@ describe('graphqlErrorCategories', () => {
       graphqlErrorCategories([
         wrapper('MER_ERR_GQL_VALIDATION', [syntaxError()]),
         wrapper('MER_ERR_GQL_VALIDATION', validationErrors),
-        // A variable or body refusal in the same wrapper: no source location, still validation.
+        // A variable refusal, and a body the route schema refuses (Fastify's own validation
+        // error), in the same wrapper: no source location, still validation.
         wrapper('MER_ERR_GQL_VALIDATION', [new GraphQLError('Variable "$m" was not provided.')]),
-        wrapper('MER_ERR_GQL_VALIDATION', [new Error('body must have required property query')]),
+        wrapper('MER_ERR_GQL_VALIDATION', [new Error('body/variables must be object,null')]),
       ])
     ).toEqual([
       { category: 'GraphQLError', stage: 'parse' },

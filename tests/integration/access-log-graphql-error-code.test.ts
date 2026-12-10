@@ -8,10 +8,11 @@
  * Not seen by either: an answer a hook sends itself before Mercurius's handler (the CNP mask's
  * refusal of a GraphQL body), and a response replaced after GraphQL answered.
  */
-import { GraphQLError } from 'graphql';
+import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { buildRedesignApp } from '@/app/build-redesign-app.js';
+import { owningResultGuardOf, responsePathOf, serviceUnavailable } from '@/modules/shared/index.js';
 
 import type { FastifyInstance, InjectOptions } from 'fastify';
 
@@ -51,6 +52,7 @@ const SLICE = {
     accessCodeOdd: String
     accessCodeCrash(marker: String): String
     accessCodeTyped(type: String!): String
+    accessCodeWithheld: String
     procurementContractAwardsByWinner(winnerFiscalCode: String, page: Int): String
     procurementContractAwardWinnerSummary(winnerFiscalCode: String): String
   }`,
@@ -77,6 +79,20 @@ const RESOLVERS = {
     },
     procurementContractAwardsByWinner: (): never => {
       throw coded('NOT_FOUND', 'Not found.');
+    },
+    // Resolves, then the owning-result finalizer withholds it after the formatter ran (the
+    // execution itself has no error, so the formatter never sees one).
+    accessCodeWithheld: (
+      _root: unknown,
+      _args: unknown,
+      context: unknown,
+      info: GraphQLResolveInfo
+    ) => {
+      owningResultGuardOf(context)?.refuse(
+        responsePathOf(info.path),
+        serviceUnavailable(`withheld ${MARKER}`)
+      );
+      return 'served';
     },
     procurementContractAwardWinnerSummary: () => 'summary',
   },
@@ -280,16 +296,42 @@ describe('graphql.error.code on the production access record', () => {
     ]);
   });
 
-  it('reads an unknown operation as validation with variables, and as OTHER without them', async () => {
-    // Mercurius checks the operation with the variables; without them, graphql-js answers it
-    // from execution, as a result with an uncoded error.
-    const document = 'query A { accessCodeOk } query B { accessCodeOk }';
+  it('reads an error the owning-result finalizer adds after the formatter', async () => {
+    const [access] = await records([post('{ accessCodeWithheld }')]);
+    expect(access).toMatchObject({
+      'graphql.outcome': 'error',
+      'graphql.error.code': 'SERVICE_UNAVAILABLE',
+    });
+    expect(JSON.stringify(access).toLowerCase()).not.toContain(MARKER.toLowerCase());
+  });
+
+  it('names a body the route schema refuses as validation', async () => {
+    expect(await codes([post('{ accessCodeOk }', { variables: 'x' })])).toEqual([
+      'GRAPHQL_VALIDATION_FAILED',
+    ]);
+  });
+
+  it('reads the operation and variable checks as validation with variables, as OTHER without', async () => {
+    // Mercurius runs those checks only when the body has `variables`; without it, graphql-js
+    // answers them from execution, as a result whose error has no code. A body without a query
+    // is answered as an unknown persisted query (a Mercurius code outside the list).
+    const twoOperations = 'query A { accessCodeOk } query B { accessCodeOk }';
+    const required = 'query Q($m: String!) { accessCodeOk(marker: $m) }';
     expect(
       await codes([
-        post(document, { operationName: 'C', variables: {} }),
-        post(document, { operationName: 'C' }),
+        post(twoOperations, { operationName: 'C', variables: {} }),
+        post(twoOperations, { operationName: 'C' }),
+        post(required, { variables: {} }),
+        post(required),
+        { method: 'POST', url: '/api/v1/graphql', payload: { variables: {} } },
       ])
-    ).toEqual(['GRAPHQL_VALIDATION_FAILED', 'OTHER']);
+    ).toEqual([
+      'GRAPHQL_VALIDATION_FAILED',
+      'OTHER',
+      'GRAPHQL_VALIDATION_FAILED',
+      'OTHER',
+      'OTHER',
+    ]);
   });
 
   it('is OTHER for a body the GraphQL route cannot read', async () => {
