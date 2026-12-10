@@ -362,7 +362,7 @@ spec:
       volumes:
         - configMap:
             defaultMode: 420
-            name: transparenta-app-log-export-v9
+            name: transparenta-app-log-export-v10
           name: transparenta-log-export
         - name: dependency-cas
           projected:

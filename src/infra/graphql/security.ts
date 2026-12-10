@@ -293,14 +293,20 @@ const loggedError = (error: unknown): LoggedGraphQLError => {
   }
 };
 
-/** What is logged of GraphQL errors (`LoggedGraphQLError`); never throws on an unusual error value. */
-export const loggedGraphQLErrors = (errors: readonly unknown[] | undefined): LoggedGraphQLError[] =>
-  (errors ?? []).flatMap((error) => {
+/** One error of a request, and the code of the Mercurius wrapper it came out of (else null). */
+interface ExpandedError {
+  readonly error: unknown;
+  readonly wrapper: string | null;
+}
+
+const expandedErrors = (errors: readonly unknown[] | undefined): ExpandedError[] =>
+  (errors ?? []).flatMap((error): ExpandedError[] => {
     // Mercurius wraps a request's errors in one error of its own (MER_ERR_GQL_VALIDATION and the
     // other MER_ERR_ codes it attaches `errors` to). Only those are expanded: read index by index
     // into a fresh array (no species constructor, own `map` or iterator is called), capped, and
     // each entry projected into a fresh record by `loggedError`.
     let nested: unknown[] | undefined;
+    let wrapper: string | null = null;
     try {
       const original = field(error, 'originalError');
       const code = field(original, 'code');
@@ -319,12 +325,81 @@ export const loggedGraphQLErrors = (errors: readonly unknown[] | undefined): Log
         const copy: unknown[] = [];
         for (let index = 0; index < count; index += 1) copy.push(errors[index]);
         nested = copy;
+        wrapper = code;
       }
     } catch {
       nested = undefined;
     }
-    return nested === undefined ? [loggedError(error)] : nested.map(loggedError);
+    return nested === undefined
+      ? [{ error, wrapper: null }]
+      : nested.map((entry) => ({ error: entry, wrapper }));
   });
+
+/** What is logged of GraphQL errors (`LoggedGraphQLError`); never throws on an unusual error value. */
+export const loggedGraphQLErrors = (errors: readonly unknown[] | undefined): LoggedGraphQLError[] =>
+  expandedErrors(errors).map(({ error }) => loggedError(error));
+
+/**
+ * One GraphQL error as the access record reads it: its logged category (`LoggedGraphQLError`), and
+ * the stage when Mercurius refused the request before running it.
+ */
+export interface GraphQLErrorCategory {
+  readonly category: string;
+  /** `parse` or `validation` for a request Mercurius refused (MER_ERR_GQL_VALIDATION); else null. */
+  readonly stage: 'parse' | 'validation' | null;
+}
+
+/** Mercurius's code for a request it refused while parsing or validating it. */
+const VALIDATION_WRAPPER = 'MER_ERR_GQL_VALIDATION';
+
+/**
+ * The stage of a refused request's error, from structure only (a message quotes caller text). In
+ * Mercurius's validation wrapper, an entry that is a graphql-js syntax error is the parse stage:
+ * only `parse` builds a GraphQLError from a source position with no AST node, while validation
+ * rules name their nodes and a variable, operation or body refusal has no location. Every other
+ * entry of that wrapper, and an error Mercurius marked with its code but no list (a GET request's
+ * variables that are not JSON), is the validation stage.
+ */
+const stageOf = (error: unknown, wrapper: string | null): GraphQLErrorCategory['stage'] => {
+  if (wrapper !== null) {
+    if (wrapper !== VALIDATION_WRAPPER) return null;
+    try {
+      return field(error, 'nodes') === undefined && Array.isArray(field(error, 'locations'))
+        ? 'parse'
+        : 'validation';
+    } catch {
+      return 'validation';
+    }
+  }
+  try {
+    return field(field(error, 'originalError'), 'code') === VALIDATION_WRAPPER
+      ? 'validation'
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+/** The access record's reading of GraphQL errors (`GraphQLErrorCategory`); never throws. */
+export const graphqlErrorCategories = (
+  errors: readonly unknown[] | undefined
+): GraphQLErrorCategory[] =>
+  expandedErrors(errors).map(({ error, wrapper }) => ({
+    category: loggedError(error).category,
+    stage: stageOf(error, wrapper),
+  }));
+
+/** The categories of the errors the shared formatter last answered for a reply. */
+const FORMATTED = new WeakMap<object, readonly GraphQLErrorCategory[]>();
+
+/**
+ * The categories of the errors the shared formatter last answered for this reply, or undefined
+ * when it never ran for it. This is the access record's only view of a request Mercurius refused
+ * before execution: its route error handler calls the formatter, and no `onResolution` hook runs.
+ */
+export const formattedGraphQLErrorsOf = (
+  reply: object
+): readonly GraphQLErrorCategory[] | undefined => FORMATTED.get(reply);
 
 /** Nested errors logged per wrapped request error: a validation failure lists a handful. */
 const MAX_NESTED_ERRORS = 50;
@@ -345,12 +420,27 @@ const SILENT_LOG = {
   child: () => SILENT_LOG,
 };
 
+type ErrorFormatter = NonNullable<MercuriusOptions['errorFormatter']>;
+
 /**
  * Shared error formatting for every public GraphQL surface: errors are logged as fixed categories
- * (`loggedGraphQLErrors`), and in production the response is redacted too.
+ * (`loggedGraphQLErrors`), and in production the response is redacted too. Once a response is
+ * formatted, its errors' categories are kept for the reply (`formattedGraphQLErrorsOf`).
  */
-export const makeGraphQLErrorFormatter =
-  (isProduction: boolean): NonNullable<MercuriusOptions['errorFormatter']> =>
+export const makeGraphQLErrorFormatter = (isProduction: boolean): ErrorFormatter => {
+  const format = formatErrors(isProduction);
+  return (execution, context) => {
+    const formatted = format(execution, context);
+    const reply: unknown = (context as { reply?: unknown } | undefined)?.reply;
+    if (typeof reply === 'object' && reply !== null) {
+      FORMATTED.set(reply, graphqlErrorCategories(execution.errors));
+    }
+    return formatted;
+  };
+};
+
+const formatErrors =
+  (isProduction: boolean): ErrorFormatter =>
   (execution, context) => {
     const log =
       (context.reply as { log?: typeof context.app.log } | undefined)?.log ?? context.app.log;

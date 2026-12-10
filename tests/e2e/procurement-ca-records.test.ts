@@ -12,13 +12,19 @@
  * refusals (no grant, outside the window, absent).
  */
 
+import { Writable } from 'node:stream';
+
+import { makeExecutableSchema } from '@graphql-tools/schema';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import fastifyLib from 'fastify';
 import { CompiledQuery, Kysely, PostgresDialect, sql, type RawBuilder } from 'kysely';
+import mercuriusPlugin from 'mercurius';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 
+import { registerAccessLog } from '@/app/access-log.js';
 import { makeGraphQLPlugin } from '@/infra/graphql/index.js';
+import { makeGraphQLErrorFormatter } from '@/infra/graphql/security.js';
 import {
   caBuyerSummary,
   caMoneyRecordDetails,
@@ -1883,6 +1889,84 @@ describe('GraphQL', () => {
           lots: [],
         },
       });
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('the production access record (graphql-access-code-20261210)', () => {
+  it('names the winner root and NOT_FOUND on one row', async () => {
+    const { typeDefs } = mergeGraphqlSlices(baseTypeDefs, [
+      { source: 'procurement', typeDefs: caRecordsTypeDefs },
+    ]);
+    const lines: string[] = [];
+    const stream = new Writable({
+      write(chunk: Buffer, _encoding, callback) {
+        lines.push(chunk.toString('utf8'));
+        callback();
+      },
+    });
+    // Like `buildRedesignApp`, minus paging: the access log, Mercurius with the production
+    // formatter, then the access log's GraphQL hooks. The paging guard is left out: this config
+    // loads `graphql` twice (vitest.config.ts pins one instance), so its type checks fail on the
+    // schema @graphql-tools builds (the CJS copy Mercurius uses);
+    // tests/integration/access-log-paging.test.ts covers paging fields beside the code.
+    const app = fastifyLib({ logger: { level: 'info', stream }, disableRequestLogging: true });
+    const registerGraphqlAccessLog = registerAccessLog(app, 'production', {
+      observe: () => Promise.resolve({}),
+    });
+    const schema = makeExecutableSchema({
+      typeDefs,
+      resolvers: { ...scalarResolvers, ...makeCaRecordsResolvers(deps) },
+    });
+    await app.register(mercuriusPlugin, {
+      schema,
+      path: '/api/v1/graphql',
+      errorFormatter: makeGraphQLErrorFormatter(true),
+    });
+    registerGraphqlAccessLog(schema);
+    await app.ready();
+    try {
+      const gql = (query: string) =>
+        app.inject({
+          method: 'POST',
+          url: '/api/v1/graphql',
+          headers: { 'content-type': 'application/json', host: 'api.transparenta.eu' },
+          payload: JSON.stringify({ query }),
+        });
+      // A code outside the D6 gate, page 1: the usecase's NotFound over the real views.
+      const offGate = await gql(
+        `{ procurementContractAwardsByWinner(winnerFiscalCode: "${MASKED_WINNER}", page: 1) { total } }`
+      );
+      expect(
+        offGate.json<{ errors?: { extensions?: unknown }[] }>().errors?.[0]?.extensions
+      ).toMatchObject({ code: 'NOT_FOUND' });
+      // A code in the gate: a success, with no code on its row.
+      const inGate = await gql(
+        `{ procurementContractAwardsByWinner(winnerFiscalCode: "${GATE_MASKED_WINNER}", pageSize: 1) { total } }`
+      );
+      expect(inGate.json<{ errors?: unknown }>().errors).toBeUndefined();
+      const rows = lines
+        .filter((line) => line.includes('"msg":"HTTP access"'))
+        // eslint-disable-next-line no-restricted-syntax -- the test reads the log lines its own app wrote
+        .map((line) => (JSON.parse(line) as { access: Record<string, unknown> }).access);
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({
+        'http.route': '/api/v1/graphql',
+        'http.response.status_code': 200,
+        'graphql.outcome': 'error',
+        'graphql.root_fields': 'procurementContractAwardsByWinner',
+        'graphql.error.code': 'NOT_FOUND',
+      });
+      expect(rows[1]).toMatchObject({
+        'graphql.outcome': 'success',
+        'graphql.root_fields': 'procurementContractAwardsByWinner',
+      });
+      expect(rows[1]).not.toHaveProperty(['graphql.error.code']);
+      // No winner code or other caller value on either row.
+      for (const code of [MASKED_WINNER, GATE_MASKED_WINNER])
+        expect(JSON.stringify(rows)).not.toContain(code);
     } finally {
       await app.close();
     }
