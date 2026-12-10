@@ -80,6 +80,8 @@ spec:
               value: production
             - name: OPENAI_APPS_CHALLENGE
               value: cwRh88XwM5lgEFhyKN3TxSKXqufXr8N44sRkcfqQt68
+            - name: TRANSPARENTA_DB_POOL_METRICS
+              value: "1"
             - name: TRANSPARENTA_LOG_SERVICE
               value: hack-for-facts-eb-server
             - name: TRANSPARENTA_POD_NAME
@@ -353,6 +355,9 @@ spec:
             matchLabels:
               app.kubernetes.io/environment: production
               app.kubernetes.io/name: hack-for-facts-eb-server
+          # Count each ReplicaSet separately so draining pods cannot skew the next revision.
+          matchLabelKeys:
+            - pod-template-hash
           maxSkew: 1
           minDomains: 2
           nodeAffinityPolicy: Honor
@@ -362,7 +367,7 @@ spec:
       volumes:
         - configMap:
             defaultMode: 420
-            name: transparenta-app-log-export-v10
+            name: transparenta-app-log-export-v11
           name: transparenta-log-export
         - name: dependency-cas
           projected:
