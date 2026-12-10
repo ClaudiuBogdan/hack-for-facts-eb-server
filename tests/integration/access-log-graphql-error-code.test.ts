@@ -50,7 +50,7 @@ const SLICE = {
     accessCodeRefused: String
     accessCodeOdd: String
     accessCodeCrash(marker: String): String
-    accessCodeTyped: String
+    accessCodeTyped(type: String!): String
     procurementContractAwardsByWinner(winnerFiscalCode: String, page: Int): String
     procurementContractAwardWinnerSummary(winnerFiscalCode: String): String
   }`,
@@ -71,9 +71,9 @@ const RESOLVERS = {
     accessCodeCrash: (_root: unknown, args: { marker?: string | null }): never => {
       throw new Error(`crash ${args.marker ?? ''}`);
     },
-    // A kernel ApiError type name used as a code.
-    accessCodeTyped: (): never => {
-      throw coded('NotFound');
+    // A kernel ApiError type name used as a code (as the population roots do).
+    accessCodeTyped: (_root: unknown, args: { type: string }): never => {
+      throw coded(args.type);
     },
     procurementContractAwardsByWinner: (): never => {
       throw coded('NOT_FOUND', 'Not found.');
@@ -200,13 +200,40 @@ describe('graphql.error.code on the production access record', () => {
   it('is OTHER for anything outside the vocabulary', async () => {
     expect(
       await codes([
-        // A code the API does not emit, an uncoded throw, a kernel type name, and two of them.
+        // A code the API does not emit, an uncoded throw, and both.
         post('{ accessCodeOdd }'),
         post('{ accessCodeCrash }'),
-        post('{ accessCodeTyped }'),
         post('{ accessCodeOdd accessCodeCrash }'),
       ])
-    ).toEqual(['OTHER', 'OTHER', 'OTHER', 'OTHER']);
+    ).toEqual(['OTHER', 'OTHER', 'OTHER']);
+  });
+
+  it('reads a kernel error type as the kernel’s code only where that is unambiguous', async () => {
+    const typed = (type: string) => post(`{ accessCodeTyped(type: "${type}") }`);
+    expect(
+      await codes([
+        typed('NotFound'),
+        typed('InvalidInput'),
+        typed('Database'),
+        typed('Upstream'),
+        typed('ServiceUnavailable'),
+        // The kernel answers a Timeout as GATEWAY_TIMEOUT, INS as TIMEOUT: left OTHER.
+        typed('Timeout'),
+        // A type name the kernel does not have.
+        typed('Forbidden'),
+        // A mapped type beside its own code is one value, not MULTIPLE.
+        post('{ a: accessCodeTyped(type: "NotFound") b: accessCodeMissing }'),
+      ])
+    ).toEqual([
+      'NOT_FOUND',
+      'INVALID_INPUT',
+      'INTERNAL_SERVER_ERROR',
+      'BAD_GATEWAY',
+      'SERVICE_UNAVAILABLE',
+      'OTHER',
+      'OTHER',
+      'NOT_FOUND',
+    ]);
   });
 
   it('names parse and validation refusals, fresh and from the refusal cache', async () => {

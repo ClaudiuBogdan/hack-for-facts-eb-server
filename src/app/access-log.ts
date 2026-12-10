@@ -14,6 +14,7 @@ import {
   graphqlErrorCategories,
   type GraphQLErrorCategory,
 } from '../infra/graphql/security.js';
+import { GRAPHQL_ERROR_CODE } from '../modules/shared/index.js';
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { MercuriusContext } from 'mercurius';
@@ -116,11 +117,27 @@ const ERROR_CODES: ReadonlySet<string> = new Set([
   'GATEWAY_TIMEOUT',
 ]);
 
-/** One error's value: its refusal stage, else its category when the vocabulary has it, else OTHER. */
+/**
+ * Kernel error types some resolvers put in `extensions.code` (the population roots), read as the
+ * kernel's own code for them (GRAPHQL_ERROR_CODE) where that is unambiguous and in the vocabulary.
+ * `Timeout` is not: the kernel answers it as GATEWAY_TIMEOUT and the INS roots as TIMEOUT.
+ */
+const AMBIGUOUS_TYPES: ReadonlySet<string> = new Set(['Timeout']);
+const TYPE_CODES: ReadonlyMap<string, string> = new Map(
+  Object.entries(GRAPHQL_ERROR_CODE).filter(
+    ([type, code]) => !AMBIGUOUS_TYPES.has(type) && ERROR_CODES.has(code)
+  )
+);
+
+/**
+ * One error's value: its refusal stage, else its category when the vocabulary has it (or the
+ * kernel's code of a kernel error type), else OTHER.
+ */
 function errorCodeOf({ category, stage }: GraphQLErrorCategory): string {
   if (stage === 'parse') return 'GRAPHQL_PARSE_FAILED';
   if (stage === 'validation') return 'GRAPHQL_VALIDATION_FAILED';
-  return ERROR_CODES.has(category) ? category : 'OTHER';
+  if (ERROR_CODES.has(category)) return category;
+  return TYPE_CODES.get(category) ?? 'OTHER';
 }
 
 /** A response's `graphql.error.code`: nothing without errors, MULTIPLE for distinct values. */
