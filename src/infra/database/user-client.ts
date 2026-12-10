@@ -2,9 +2,11 @@ import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 
 import { Kysely, PostgresDialect } from 'kysely';
-import pg from 'pg';
+
+import { makeDatabasePool } from './pool-metrics.js';
 
 import type { UserDatabase } from './user/types.js';
+import type pg from 'pg';
 
 interface UserDataClientConfig {
   readonly url: string;
@@ -33,7 +35,7 @@ export const makeUserDataPool = (
     isIP(target.hostname.replace(/^\[|\]$/gu, '')) === 0
   )
     throw new Error('User-data TLS name must match the database host or use an IP tunnel');
-  const pool = new pg.Pool({
+  const pool = makeDatabasePool('user', {
     connectionString: config.url,
     max: 3,
     connectionTimeoutMillis: 5000,

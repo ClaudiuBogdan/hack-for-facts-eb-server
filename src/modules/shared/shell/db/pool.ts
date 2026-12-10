@@ -23,9 +23,11 @@
 import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
 
+import { makeDatabasePool } from '../../../../infra/database/pool-metrics.js';
+
 import type { ProdDatabase } from './types.js';
 
-const { Pool, types } = pg;
+const { types } = pg;
 
 /**
  * OIDs returned as the raw wire string instead of a coerced JS value. `types`
@@ -159,13 +161,16 @@ export const turnJitOff = async (client: SessionClient): Promise<void> => {
  */
 const JIT_OFF_ON_CONNECT = turnJitOff as NonNullable<pg.PoolConfig['onConnect']>;
 
-export const createProdDb = (config: ProdDbConfig): ProdDb => {
+export const createProdDb = (
+  config: ProdDbConfig,
+  name: 'general' | 'procurement' = 'general'
+): ProdDb => {
   const max = config.max ?? 15;
   // pg-pool does not preconnect `min` clients; after real traffic it retains
   // this bounded floor instead of paying a new TLS tunnel handshake after idle.
   const min = Math.min(config.min ?? 4, max);
   const ssl = sslOptionFor(config);
-  const pool = new Pool({
+  const pool = makeDatabasePool(name, {
     connectionString: stripSslmode(config.connectionString),
     max,
     min,
@@ -220,10 +225,13 @@ export const procurementDbFor = (
   if (config.connectionString === undefined) {
     return { db: kernelDb, close: () => Promise.resolve() };
   }
-  const { db } = createProdDb({
-    connectionString: config.connectionString,
-    max: PROCUREMENT_POOL_MAX,
-    ...(config.ssl !== undefined && { ssl: config.ssl }),
-  });
+  const { db } = createProdDb(
+    {
+      connectionString: config.connectionString,
+      max: PROCUREMENT_POOL_MAX,
+      ...(config.ssl !== undefined && { ssl: config.ssl }),
+    },
+    'procurement'
+  );
   return { db, close: () => db.destroy() };
 };
