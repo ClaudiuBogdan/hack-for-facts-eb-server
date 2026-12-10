@@ -174,6 +174,23 @@ describe('graphql.error.code on the production access record', () => {
   const codes = async (requests: readonly InjectOptions[]) =>
     (await records(requests)).map((access) => access['graphql.error.code']);
 
+  it('keeps only valid private SSR parents and generates independent request IDs', async () => {
+    const id = 'efc51b98-de03-4c45-84d8-6ab1d99320a4';
+    const host = 'hack-for-facts-eb-server.transparenta-eu-prod.svc.cluster.local';
+    const send = (target: string, value: string) => ({
+      ...post('{ accessCodeOk }'),
+      headers: { host: target, 'x-transparenta-ssr-id': value },
+    });
+    const rows = await records([
+      send(host, id),
+      send('api.transparenta.eu', id),
+      send(host, MARKER),
+      send(host, id + ',' + id),
+    ]);
+    expect(rows.map((row) => row['ssr.request_id'])).toEqual([id, undefined, undefined, undefined]);
+    expect(rows[0]?.['request.id']).not.toBe(id);
+  });
+
   it('is absent on success', async () => {
     const [access] = await records([post('{ accessCodeOk }')]);
     expect(access).toMatchObject({ 'graphql.outcome': 'success' });

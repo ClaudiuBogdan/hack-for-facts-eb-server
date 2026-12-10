@@ -174,6 +174,7 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
         const composition = unwrap(
           await makeCompanyComposition(deps, args.cui, {
             publicMoney: selected.has('publicMoney'),
+            omitTopPayers: !selectedSubfieldNames(info, 'publicMoney').has('topPayers'),
             financialQualityAssessment: selected.has('financialQualityAssessment'),
             registrationDiff: selected.has('registrationDiff'),
             activitySelection: selected.has('activitySelection'),

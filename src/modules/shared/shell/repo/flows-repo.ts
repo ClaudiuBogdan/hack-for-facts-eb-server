@@ -330,14 +330,19 @@ const readFlows = (db: Db): FlowsRepo => ({
           ) r
           order by part, flow_year desc nulls last, sort_total desc nulls last, flow_type
         `.execute(conn);
-        const { rows: payers } = await sql<IncomingPayerRow>`
+        const payers =
+          options.omitTopPayers === true
+            ? []
+            : (
+                await sql<IncomingPayerRow>`
           select payer_cui as cui, max(payer_name) as name,
                  coalesce(sum(amount_ron), 0) as total, count(*) as count
             from flows.money_flows
            where ${payeeFlows} and payer_cui is not null and ${servedCode('payer_cui')}
            group by payer_cui
            order by sum(amount_ron) desc nulls last, payer_cui limit ${cappedLimit}
-        `.execute(conn);
+        `.execute(conn)
+              ).rows;
         const canonicalName = await canonicalNames(
           conn,
           payers.map((r) => r.cui)

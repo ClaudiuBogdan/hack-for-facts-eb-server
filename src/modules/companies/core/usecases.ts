@@ -409,12 +409,15 @@ export const makeCompanyRegistrationDiff = async (
 
 const buildPublicMoney = async (
   flowsRepo: FlowsRepo,
-  cui: string
+  cui: string,
+  omitTopPayers = false
 ): Promise<Result<CompanyPublicMoney | null, ApiError>> => {
   // One kernel read on one pool connection, its statements one after the other. The
   // summary + counterparty pair it replaces ran four statements over the same flows at
   // once, each on its own pool connection.
-  const read = await flowsRepo.getIncomingMoney(cui, TOP_PAYERS_CAP);
+  const read = omitTopPayers
+    ? await flowsRepo.getIncomingMoney(cui, TOP_PAYERS_CAP, { omitTopPayers: true })
+    : await flowsRepo.getIncomingMoney(cui, TOP_PAYERS_CAP);
   if (read.isErr()) return err(read.error);
   const summary: FlowSummary = read.value.summary;
   if (summary.count === 0) return ok(null);
@@ -477,6 +480,7 @@ export const makeCompanyProfileData = async (
 /** The Company parts a response may compose beyond the profile data. */
 export interface CompanyCompositionParts {
   readonly publicMoney?: boolean;
+  readonly omitTopPayers?: boolean;
   readonly financialQualityAssessment?: boolean;
   readonly registrationDiff?: boolean;
   readonly activitySelection?: boolean;
@@ -626,7 +630,9 @@ export const makeCompanyComposition = async (
     const profile = dataRes.value;
     if (profile === null) return ok(null);
     const [publicMoney, financialQualityAssessment, diffData, activity, main] = await Promise.all([
-      parts.publicMoney === true ? buildPublicMoney(deps.flowsRepo, cui) : undefined,
+      parts.publicMoney === true
+        ? buildPublicMoney(deps.flowsRepo, cui, parts.omitTopPayers)
+        : undefined,
       parts.financialQualityAssessment === true
         ? deps.repo.getFinancialQualityAssessment(cui)
         : undefined,

@@ -103,6 +103,8 @@ export interface FlowListOptions {
 
 /** Read options shared by the flow summaries. */
 export interface FlowReadOptions {
+  /** Incoming money only. Skip payer ranking and names when the consumer selects totals alone. */
+  readonly omitTopPayers?: boolean;
   /** Flow types left out of every count, sum and breakdown (e.g. a withheld supplier's direct acquisitions). */
   readonly excludeFlowTypes?: readonly string[];
 }

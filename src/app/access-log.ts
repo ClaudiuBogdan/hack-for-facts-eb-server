@@ -63,6 +63,8 @@ const roots = new Set([
   'entityAnalytics',
   'budgetAggregateByClassification',
   'budgetAggregateTimeseries',
+  'company',
+  'companyFinancials',
   'companyAnalysisRecords',
   'companyAnalysisStats',
   'insDataset',
@@ -294,10 +296,21 @@ export function registerAccessLog(
         synthetic || graphql === undefined
           ? undefined
           : graphqlErrorCode(graphql.errors ?? formattedGraphQLErrorsOf(reply) ?? []);
+      // Correlation only. Never use a header as request identity or for access decisions.
+      const parent = request.headers['x-transparenta-ssr-id'];
+      const correlated =
+        !synthetic &&
+        graphql !== undefined &&
+        request.method === 'POST' &&
+        host === 'hack-for-facts-eb-server.transparenta-eu-prod.svc.cluster.local' &&
+        typeof parent === 'string' &&
+        parent.length === 36 &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(parent);
       const record = {
         event: synthetic ? 'transparenta.http.access.synthetic' : 'transparenta.http.access',
         access: {
           'request.id': access.id,
+          ...(correlated && { 'ssr.request_id': parent }),
           'access.source': 'api',
           ...(synthetic && { 'client.address': '192.0.2.10' }),
           'server.address': hosts.has(host) ? host : 'other',

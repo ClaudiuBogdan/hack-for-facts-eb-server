@@ -527,6 +527,25 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
     expectNoEarlierFacts(text);
   });
 
+  it.each([true, false])(
+    'honors top payer selection through aliases and fragments (%s)',
+    async (show) => {
+      const world = makeWorld();
+      const app = await buildApp(world);
+      const { body } = await gql(
+        app,
+        `query Q($show: Boolean!) {
+      company(cui: "${CUI}") { m: publicMoney { totalRon } ...More }
+    } fragment More on Company { m: publicMoney { p: topPayers @include(if: $show) { cui } } }`,
+        { show }
+      );
+      expect(body.errors).toBeUndefined();
+      expect(world.flows.getIncomingMoney).toHaveBeenCalledTimes(1);
+      const args = vi.mocked(world.flows.getIncomingMoney).mock.calls[0];
+      expect(args?.[2]?.omitTopPayers === true).toBe(!show);
+    }
+  );
+
   it('two Company roots are each refused on their own path', async () => {
     const world = makeWorld();
     world.state.churn = true;

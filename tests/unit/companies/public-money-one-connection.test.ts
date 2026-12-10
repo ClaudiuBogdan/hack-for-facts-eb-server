@@ -176,7 +176,7 @@ const meteredDb = (
 const silent = { warn: () => undefined };
 
 /** The Company composition with only its public-money part, as the GraphQL root runs it. */
-const compose = async (db: Kysely<ProdDatabase>) => {
+const compose = async (db: Kysely<ProdDatabase>, omitTopPayers = false) => {
   const flowsRepo = maskedFlowsRepo(
     makeDisclosedReadRepos(db, true, silent, db).flowsRepo,
     makeNaturalPersonFormRepo(db)
@@ -186,7 +186,10 @@ const compose = async (db: Kysely<ProdDatabase>) => {
     getProfileData: async () => ok({ cui: PAYEE } as unknown as CompanyProfileData),
   });
   return (
-    await makeCompanyComposition({ repo, flowsRepo, meili: null }, PAYEE, { publicMoney: true })
+    await makeCompanyComposition({ repo, flowsRepo, meili: null }, PAYEE, {
+      publicMoney: true,
+      omitTopPayers,
+    })
   )._unsafeUnwrap();
 };
 
@@ -198,6 +201,16 @@ const REPUBLISHED = '2026-12-09T03:30:00.000000Z';
 const DA_EXCLUSION = /flow_type"? not in/u;
 
 describe('Company.publicMoney on the kernel pool', () => {
+  it('reads only the totals for SSR and preserves the disclosure exclusion', async () => {
+    const meter = newMeter();
+    const result = await compose(meteredDb(meter, [{ asOf: PUBLISHED, codes: [] }]), true);
+    expect(result?.publicMoney?._unsafeUnwrap()?.topPayers).toEqual([]);
+    expect(meter.flowStatements).toHaveLength(1);
+    expect(meter.flowStatements[0]).toContain(TOTALS);
+    expect(meter.flowStatements[0]).toMatch(DA_EXCLUSION);
+    expect(meter.statements.some((text) => text.includes('organizations'))).toBe(false);
+  });
+
   it('reads a public supplier on one connection at a time, with its DA money', async () => {
     const meter = newMeter();
     const money = await publicMoney(meteredDb(meter, [{ asOf: PUBLISHED, codes: [PAYEE] }]));
