@@ -114,20 +114,43 @@ export const AUTHORITY_NAMES: readonly (readonly [string, string])[] = [
   ['999', 'Titular Venituri'],
 ];
 
-export const inventorySlotRows = (): Record<string, unknown>[] =>
-  [...FORMS, UNRECOGNISED].flatMap((form) =>
-    SLOT_FIELDS(form.year).map(([field, measure, measureYear]) => ({
-      budget_year: form.year,
-      publication: publication(form.year),
-      fund: form.fund,
-      form: form.form,
-      interpretation_id: form.interpretation,
-      field,
-      measure,
-      measure_year: measureYear,
-      line_count: Math.floor(form.lines / 4),
-    }))
-  );
+/**
+ * Slot rows whose counts add up to each group's form-row line count (the
+ * remainder on the approved slot), as the real table's two statements do: the
+ * approved lane token is read from these rows and checked against the form
+ * rows. An extra form row gets one approved slot row of its full count;
+ * `omit` leaves a group's slot rows out (a deliberate drift).
+ */
+export const inventorySlotRows = (
+  extraFormRows: readonly Record<string, unknown>[] = [],
+  omit: readonly string[] = []
+): Record<string, unknown>[] =>
+  [
+    ...[...FORMS, UNRECOGNISED].flatMap((form) =>
+      SLOT_FIELDS(form.year).map(([field, measure, measureYear], index) => ({
+        budget_year: form.year,
+        publication: publication(form.year),
+        fund: form.fund,
+        form: form.form,
+        interpretation_id: form.interpretation,
+        field,
+        measure,
+        measure_year: measureYear,
+        line_count: Math.floor(form.lines / 4) + (index === 0 ? form.lines % 4 : 0),
+      }))
+    ),
+    ...extraFormRows.map((row) => ({
+      budget_year: row['budget_year'],
+      publication: row['publication'],
+      fund: row['fund'],
+      form: row['form'],
+      interpretation_id: row['interpretation_id'],
+      field: `PROGRAM_${String(row['budget_year'])}`,
+      measure: 'approved',
+      measure_year: row['budget_year'],
+      line_count: row['line_count'],
+    })),
+  ].filter((row) => !omit.includes(String(row.interpretation_id)));
 
 export const inventoryFormRows = (
   extra: readonly Record<string, unknown>[] = []
@@ -1362,6 +1385,8 @@ const occurrenceOrder = (a: Record<string, unknown>, b: Record<string, unknown>)
 export interface SourceWorldOptions {
   /** Extra inventory form rows (e.g. a conflicting second interpretation). */
   readonly extraFormRows?: readonly Record<string, unknown>[];
+  /** Interpretations whose slot rows are left out (the two token derivations disagree). */
+  readonly omitSlotRowsOf?: readonly string[];
   /** Replace the current leaves (e.g. to move the execution lane). */
   readonly leaves?: () => readonly SelectionFixture[];
 }
@@ -1374,7 +1399,7 @@ export const makeSourceWorld = (options: SourceWorldOptions = {}) => {
       case 'inherited_transaction_timeout':
         return [{ setting: '0', unit: 'ms' }];
       case 'approved_inventory_slots':
-        return inventorySlotRows();
+        return inventorySlotRows(options.extraFormRows, options.omitSlotRowsOf);
       case 'approved_inventory_forms':
         return inventoryFormRows(options.extraFormRows);
       case 'approved_descriptor_candidates': {
