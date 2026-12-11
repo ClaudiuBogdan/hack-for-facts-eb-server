@@ -17,6 +17,68 @@ import type { DeliveryRepository } from '@/modules/notification-delivery/core/po
 import type { ComposeJobPayload } from '@/modules/notification-delivery/core/types.js';
 
 describe('materializeAnafForexebugDigests', () => {
+  it('only queues complete native entity bundles for current owners', async () => {
+    const periodKey = '2026-03';
+    const notifications = ['legacy', 'deleted', 'active', 'active'].map((userId, index) =>
+      createTestNotification({
+        id: 'report-' + String(index),
+        userId,
+        entityCui: String(100 + index),
+        notificationType: 'newsletter_entity_monthly',
+      })
+    );
+    notifications.push(
+      createTestNotification({
+        id: 'alert',
+        userId: 'active',
+        notificationType: 'alert_series_static',
+      })
+    );
+    const repo = makeFakeDeliveryRepo({
+      deliveries: [
+        createTestDeliveryRecord({
+          id: 'old',
+          userId: 'legacy',
+          notificationType: 'anaf_forexebug_digest',
+          referenceId: null,
+          scopeKey: buildAnafForexebugDigestScopeKey(periodKey),
+          deliveryKey: 'digest:anaf_forexebug:legacy:2026-03',
+          status: 'pending',
+          metadata: { digestType: 'anaf_forexebug_digest' },
+        }),
+      ],
+    });
+    const jobs: ComposeJobPayload[] = [];
+    const run = (limit: number) =>
+      materializeAnafForexebugDigests(
+        {
+          nativeEntityOnly: true,
+          notificationsRepo: makeFakeExtendedNotificationsRepo({ notifications }),
+          deliveryRepo: {
+            findByDeliveryKey: repo.findByDeliveryKey,
+            create: async (input) => (input.userId === 'deleted' ? ok(null) : repo.create(input)),
+          },
+          composeJobScheduler: {
+            enqueue: async (job) => {
+              jobs.push(job);
+              return ok(undefined);
+            },
+          },
+        },
+        { runId: 'native', periodKey, limit }
+      );
+    expect((await run(3))._unsafeUnwrap().composeJobsEnqueued).toBe(0);
+    expect((await run(4))._unsafeUnwrap().composeJobsEnqueued).toBe(1);
+    const row = (
+      await repo.findByDeliveryKey('digest:anaf_forexebug:active:2026-03')
+    )._unsafeUnwrap();
+    expect(row?.metadata).toMatchObject({
+      nativeDigestPeriod: periodKey,
+      sourceNotificationIds: ['report-2', 'report-3'],
+    });
+    expect(jobs).toEqual([{ runId: 'native', kind: 'outbox', outboxId: row?.id }]);
+  });
+
   it('creates one ANAF / Forexebug digest outbox row per user and enqueues compose once', async () => {
     const deliveryRepo = makeFakeDeliveryRepo();
     const notificationsRepo = makeFakeExtendedNotificationsRepo({

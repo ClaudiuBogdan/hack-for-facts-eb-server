@@ -344,6 +344,7 @@ export {
   BUDGET_DOC_TYPES,
   COMMITMENT_REPORT_TYPES,
   EXECUTION_REPORT_TYPES,
+  EXECUTION_REPORT_TYPE_FROM_LABEL,
 } from './core/constants.js';
 export { BUDGET_FILTER_SPECS } from './core/filters.js';
 export { makeBudgetContributor, toProfileSlice } from './shell/contributor.js';

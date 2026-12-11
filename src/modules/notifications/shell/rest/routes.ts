@@ -460,53 +460,52 @@ export const makeNotificationRoutes = (deps: MakeNotificationRoutesDeps): Fastif
     // Content negotiation:
     // - GET with Accept: text/html → HTML success page (browser click from email)
     // - GET with Accept: application/json → JSON response
-    // - POST → JSON response (Gmail one-click unsubscribe per RFC 8058)
+    // - POST → Empty 200 response (RFC 8058 one-click unsubscribe)
     //
-    // Errors always return success to prevent token enumeration.
+    // The signed URL identifies the opt-out. Consume the mail client's small
+    // form here without enabling form uploads on any other notification route.
     // ─────────────────────────────────────────────────────────────────────────
-    fastify.route<{ Params: UnsubscribeTokenParams }>({
-      method: ['GET', 'POST'],
-      url: '/api/v1/notifications/unsubscribe/:token',
-      schema: {
-        params: UnsubscribeTokenParamsSchema,
-      },
-      handler: async (request, reply) => {
-        const { token } = request.params;
-        const isOneClickPost = request.method === 'POST';
-        const acceptsJson =
-          isOneClickPost || request.headers.accept?.includes('application/json') === true;
+    await fastify.register(async (unsubscribeScope) => {
+      unsubscribeScope.addContentTypeParser(
+        ['application/x-www-form-urlencoded', 'multipart/form-data'],
+        { parseAs: 'buffer', bodyLimit: 4096 },
+        (_request, _body, done) => {
+          done(null, undefined);
+        }
+      );
 
-        const result = await unsubscribeViaToken({ notificationsRepo, tokenSigner }, { token });
+      unsubscribeScope.route<{ Params: UnsubscribeTokenParams }>({
+        method: ['GET', 'POST'],
+        url: '/api/v1/notifications/unsubscribe/:token',
+        schema: {
+          params: UnsubscribeTokenParamsSchema,
+        },
+        handler: async (request, reply) => {
+          const { token } = request.params;
+          const isOneClickPost = request.method === 'POST';
 
-        // For errors, still show success to prevent token enumeration
-        if (result.isErr()) {
-          const status = getHttpStatusForError(result.error);
-          request.log.warn(
-            { error: result.error.type, status },
-            'Unsubscribe failed, but showing success response for security'
-          );
+          const result = await unsubscribeViaToken({ notificationsRepo, tokenSigner }, { token });
+
+          // For errors, still show success to prevent token enumeration
+          if (result.isErr()) {
+            const status = getHttpStatusForError(result.error);
+            request.log.warn(
+              { error: result.error.type, status },
+              'Unsubscribe failed, but showing success response for security'
+            );
+          }
 
           if (isOneClickPost) {
             return reply.status(200).send();
           }
 
-          if (acceptsJson) {
+          if (request.headers.accept?.includes('application/json') === true) {
             return reply.status(200).send({ ok: true, unsubscribed: true });
           }
 
           return reply.type('text/html').send(renderUnsubscribeSuccessPage());
-        }
-
-        if (isOneClickPost) {
-          return reply.status(200).send();
-        }
-
-        if (acceptsJson) {
-          return reply.status(200).send({ ok: true, unsubscribed: true });
-        }
-
-        return reply.type('text/html').send(renderUnsubscribeSuccessPage());
-      },
+        },
+      });
     });
   };
 };

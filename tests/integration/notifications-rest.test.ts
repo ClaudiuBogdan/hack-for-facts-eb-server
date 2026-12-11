@@ -916,6 +916,45 @@ describe('Notifications REST API', () => {
   });
 
   describe('POST /api/v1/notifications/unsubscribe/:token (no auth)', () => {
+    it('rejects oversized forms before applying a valid token', async () => {
+      const notificationsRepo = makeFakeNotificationsRepo();
+      if (app != null) await app.close();
+      app = await createTestApp({ notificationsRepo });
+      const user = testAuth.userIds.user1;
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/notifications/unsubscribe/' + defaultTokenSigner.sign(user),
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        payload: 'List-Unsubscribe=One-Click&' + 'x'.repeat(4096),
+      });
+      expect(response.statusCode).toBe(413);
+      expect((await notificationsRepo.findByUserId(user, false))._unsafeUnwrap()).toHaveLength(0);
+    });
+
+    it.each(['urlencoded', 'multipart'])('saves the opt-out for a %s mail client', async (kind) => {
+      const notificationsRepo = makeFakeNotificationsRepo();
+      if (app != null) await app.close();
+      app = await createTestApp({ notificationsRepo });
+      const form = kind === 'multipart' ? new FormData() : new URLSearchParams();
+      form.set('List-Unsubscribe', 'One-Click');
+      const body = new Response(form);
+      const headers = { 'content-type': body.headers.get('content-type') ?? '' };
+      const payload = Buffer.from(await body.arrayBuffer());
+      const user = testAuth.userIds.user1;
+      const preference = () =>
+        notificationsRepo.findByUserTypeAndEntity(user, 'global_unsubscribe', null);
+      const post = (url: string) => app.inject({ method: 'POST', url, headers, payload });
+
+      expect((await post('/api/v1/notifications')).statusCode).toBe(415);
+      const path = '/api/v1/notifications/unsubscribe/';
+      expect((await post(path + 'invalid-rehearsal-token')).statusCode).toBe(200);
+      expect((await preference())._unsafeUnwrap()).toBeNull();
+      const result = await post(path + defaultTokenSigner.sign(user));
+      expect(result.statusCode).toBe(200);
+      expect(result.body).toBe('');
+      expect((await preference())._unsafeUnwrap()?.isActive).toBe(false);
+    });
+
     it('unsubscribes via valid HMAC token without authentication', async () => {
       const signedToken = defaultTokenSigner.sign(testAuth.userIds.user1);
 

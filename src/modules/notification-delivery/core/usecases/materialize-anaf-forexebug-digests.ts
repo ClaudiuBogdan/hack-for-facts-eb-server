@@ -6,12 +6,14 @@ import { isNonEmptyString } from '@/common/utils/is-non-empty-string.js';
 import { createValidationError, type DeliveryError } from '../errors.js';
 import {
   buildAnafForexebugDigestScopeKey,
+  parseAnafForexebugDigestScopeKey,
   type AnafForexebugDigestMetadata,
   type DeliveryRecord,
 } from '../types.js';
 
 import type {
   ComposeJobScheduler,
+  CreateDeliveryInput,
   DeliveryRepository,
   ExtendedNotificationsRepository,
 } from '../ports.js';
@@ -26,9 +28,13 @@ const MONTHLY_SOURCE_TYPES = [
 ] as const;
 
 export interface MaterializeAnafForexebugDigestsDeps {
-  notificationsRepo: ExtendedNotificationsRepository;
-  deliveryRepo: DeliveryRepository;
+  notificationsRepo: Pick<ExtendedNotificationsRepository, 'findEligibleForDelivery'>;
+  deliveryRepo: Pick<DeliveryRepository, 'findByDeliveryKey'> & {
+    /** A deleted owner can disappear between audience selection and insertion. */
+    create(input: CreateDeliveryInput): Promise<Result<DeliveryRecord | null, DeliveryError>>;
+  };
   composeJobScheduler: ComposeJobScheduler;
+  nativeEntityOnly?: true;
 }
 
 export interface MaterializeAnafForexebugDigestsInput {
@@ -71,7 +77,7 @@ const shouldRequeueBundleCompose = (outbox: DeliveryRecord): boolean => {
 };
 
 const maybeRequeueExistingBundleCompose = async (
-  deps: Pick<MaterializeAnafForexebugDigestsDeps, 'composeJobScheduler'>,
+  deps: MaterializeAnafForexebugDigestsDeps,
   input: {
     runId: string;
     outbox: DeliveryRecord;
@@ -79,6 +85,16 @@ const maybeRequeueExistingBundleCompose = async (
 ): Promise<Result<boolean, DeliveryError>> => {
   if (!shouldRequeueBundleCompose(input.outbox)) {
     return ok(false);
+  }
+  if (deps.nativeEntityOnly === true) {
+    const nativePeriod = input.outbox.metadata['nativeDigestPeriod'];
+    if (
+      typeof nativePeriod !== 'string' ||
+      parseAnafForexebugDigestScopeKey(nativePeriod) !== nativePeriod ||
+      input.outbox.scopeKey !== buildAnafForexebugDigestScopeKey(nativePeriod)
+    ) {
+      return ok(false);
+    }
   }
 
   const enqueueResult = await deps.composeJobScheduler.enqueue({
@@ -94,7 +110,7 @@ const maybeRequeueExistingBundleCompose = async (
 };
 
 const collectEligibleNotifications = async (
-  notificationsRepo: ExtendedNotificationsRepository,
+  deps: MaterializeAnafForexebugDigestsDeps,
   periodKey: string,
   limit: number | undefined,
   userIds?: string[]
@@ -104,8 +120,12 @@ const collectEligibleNotifications = async (
     userIds !== undefined ? new Set(userIds.map((userId) => userId.trim()).filter(Boolean)) : null;
   const repoLimit = userIdSet === null ? limit : undefined;
 
-  for (const notificationType of MONTHLY_SOURCE_TYPES) {
-    const result = await notificationsRepo.findEligibleForDelivery(
+  const sources =
+    deps.nativeEntityOnly === true
+      ? (['newsletter_entity_monthly'] as const)
+      : MONTHLY_SOURCE_TYPES;
+  for (const notificationType of sources) {
+    const result = await deps.notificationsRepo.findEligibleForDelivery(
       notificationType,
       periodKey,
       repoLimit,
@@ -196,8 +216,8 @@ export const materializeAnafForexebugDigests = async (
     return err(createValidationError('runId is required'));
   }
 
-  if (!isNonEmptyString(input.periodKey)) {
-    return err(createValidationError('periodKey is required'));
+  if (parseAnafForexebugDigestScopeKey(input.periodKey) !== input.periodKey) {
+    return err(createValidationError('A YYYY-MM periodKey is required'));
   }
 
   if (input.userIds?.some((userId) => !isNonEmptyString(userId)) === true) {
@@ -205,9 +225,9 @@ export const materializeAnafForexebugDigests = async (
   }
 
   const eligibleResult = await collectEligibleNotifications(
-    deps.notificationsRepo,
+    deps,
     input.periodKey,
-    input.limit,
+    deps.nativeEntityOnly === true ? undefined : input.limit,
     input.userIds
   );
 
@@ -215,7 +235,20 @@ export const materializeAnafForexebugDigests = async (
     return err(eligibleResult.error);
   }
 
-  const groups = groupNotificationsByUser(eligibleResult.value);
+  let groups = groupNotificationsByUser(eligibleResult.value);
+  // Never freeze a partial per-user bundle under the unique monthly key.
+  if (deps.nativeEntityOnly === true && input.limit !== undefined) {
+    let remaining = input.limit;
+    groups = groups.filter(({ metadata }) => {
+      if (metadata.itemCount > remaining) return false;
+      remaining -= metadata.itemCount;
+      return true;
+    });
+  }
+  const eligibleNotificationCount = groups.reduce(
+    (count, group) => count + group.metadata.itemCount,
+    0
+  );
 
   if (input.dryRun === true) {
     return ok({
@@ -223,7 +256,7 @@ export const materializeAnafForexebugDigests = async (
       digestType: 'anaf_forexebug_digest',
       periodKey: input.periodKey,
       dryRun: true,
-      eligibleNotificationCount: eligibleResult.value.length,
+      eligibleNotificationCount,
       digestCount: groups.length,
       composeJobsEnqueued: 0,
       outboxIds: [],
@@ -265,6 +298,7 @@ export const materializeAnafForexebugDigests = async (
       deliveryKey,
       metadata: {
         runId: input.runId,
+        ...(deps.nativeEntityOnly === true && { nativeDigestPeriod: input.periodKey }),
         digestType: group.metadata.digestType,
         periodLabel: formatPeriodLabel(input.periodKey, 'monthly'),
         sourceNotificationIds: group.metadata.sourceNotificationIds,
@@ -301,6 +335,7 @@ export const materializeAnafForexebugDigests = async (
       return err(createResult.error);
     }
 
+    if (createResult.value === null) continue;
     const enqueueResult = await deps.composeJobScheduler.enqueue({
       runId: input.runId,
       kind: 'outbox',
@@ -320,8 +355,8 @@ export const materializeAnafForexebugDigests = async (
     digestType: 'anaf_forexebug_digest',
     periodKey: input.periodKey,
     dryRun: false,
-    eligibleNotificationCount: eligibleResult.value.length,
-    digestCount: groups.length,
+    eligibleNotificationCount,
+    digestCount: outboxIds.length,
     composeJobsEnqueued,
     outboxIds,
   });

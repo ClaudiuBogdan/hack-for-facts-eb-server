@@ -18,7 +18,7 @@ import {
   FUNKY_OUTBOX_WELCOME_TYPE,
   NATIVE_CAMPAIGN_WELCOME_MARKER,
 } from '../common/campaign-keys.js';
-import { sanitizeResendTagValue } from '../common/resend-tag-encoding.js';
+import { hashResendTagValue, sanitizeResendTagValue } from '../common/resend-tag-encoding.js';
 import {
   CHRONOS_SIGNUP_WELCOME_SOURCE,
   TRANSACTIONAL_WELCOME_TYPE,
@@ -37,6 +37,11 @@ import {
   makeSentThreadCandidateLookup,
 } from '../modules/institution-correspondence/index.js';
 import {
+  buildAnafForexebugDigestScopeKey,
+  createDatabaseError,
+  makeAnafForexebugDigestTriggerRoutes,
+  parseAnafForexebugDigestScopeKey,
+  type DataFetcher,
   createEmailSendError,
   createValidationError,
   isRetryableError,
@@ -67,12 +72,25 @@ const devClientBaseUrl = 'https://dev-chronos.transparenta.eu';
 const devApiBaseUrl = 'https://dev-chronos-api.transparenta.eu';
 const testOwner = 'chronos-dev-notification-delivery-test';
 const devEnvironment = 'chronos_dev';
+const digestType = 'anaf_forexebug_digest';
+const digestSources = Type.Object({
+  sourceNotificationIds: Type.Array(Type.String(), { minItems: 1 }),
+  sourceNotificationVersions: Type.Record(
+    Type.String(),
+    Type.Object({
+      notificationType: Type.Literal('newsletter_entity_monthly'),
+      hash: Type.String(),
+    })
+  ),
+});
 const providerId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SendResponseSchema = Type.Object({ id: Type.String({ pattern: providerId.source }) });
 
 interface DeliveryTarget {
   readonly ownerId: string;
-  readonly type: typeof TRANSACTIONAL_WELCOME_TYPE | typeof FUNKY_OUTBOX_WELCOME_TYPE;
+  readonly type:
+    typeof TRANSACTIONAL_WELCOME_TYPE | typeof FUNKY_OUTBOX_WELCOME_TYPE | typeof digestType;
+  readonly scopeKey?: string;
   readonly key: string;
 }
 
@@ -88,17 +106,53 @@ const campaignTarget = (ownerId: string): DeliveryTarget => ({
   key: campaignWelcomeKey(ownerId),
 });
 
-const hasNativeWelcomeMetadata = (
-  type: DeliveryTarget['type'],
-  metadata: Record<string, unknown>
-): boolean =>
-  type === FUNKY_OUTBOX_WELCOME_TYPE
-    ? metadata[NATIVE_CAMPAIGN_WELCOME_MARKER] === true
-    : metadata['source'] === CHRONOS_SIGNUP_WELCOME_SOURCE;
+// Only this trigger stamps nativeDigestPeriod. A legacy digest must never be
+// picked up by the native queue, even when it shares the user database.
+function nativeTarget(
+  ownerId: string,
+  type: string | undefined,
+  metadata: Record<string, unknown> | undefined
+): DeliveryTarget | undefined {
+  if (type === TRANSACTIONAL_WELCOME_TYPE) return signupTarget(ownerId);
+  if (type === FUNKY_OUTBOX_WELCOME_TYPE) return campaignTarget(ownerId);
+  const month = metadata?.['nativeDigestPeriod'];
+  if (
+    type !== digestType ||
+    typeof month !== 'string' ||
+    parseAnafForexebugDigestScopeKey(month) !== month ||
+    !/^user_[A-Za-z0-9]+$/u.test(ownerId)
+  )
+    return undefined;
+  return {
+    ownerId,
+    type,
+    scopeKey: buildAnafForexebugDigestScopeKey(month),
+    key: 'digest:anaf_forexebug:' + ownerId + ':' + month,
+  };
+}
+
+function matchesNative(
+  target: DeliveryTarget,
+  metadata: Record<string, unknown>,
+  scope: string,
+  referenceId: string | null
+): boolean {
+  if (target.type === TRANSACTIONAL_WELCOME_TYPE)
+    return metadata['source'] === CHRONOS_SIGNUP_WELCOME_SOURCE;
+  if (target.type === FUNKY_OUTBOX_WELCOME_TYPE)
+    return metadata[NATIVE_CAMPAIGN_WELCOME_MARKER] === true;
+  return (
+    referenceId === null &&
+    scope === target.scopeKey &&
+    metadata['digestType'] === digestType &&
+    metadata['nativeDigestPeriod'] === parseAnafForexebugDigestScopeKey(scope)
+  );
+}
 
 interface SendConfig {
   readonly apiKey: string;
   readonly from: string;
+  readonly digest?: { readonly triggerApiKey: string; readonly from: string };
   readonly unsubscribeSecret: string;
   readonly redis: QueueRedisHealthConfig;
   readonly campaign?: ChronosDevCampaignConfig;
@@ -201,6 +255,16 @@ export function loadChronosDevEmailConfig(
   const campaign = loadChronosDevCampaignConfig(env);
   if (campaign !== undefined && apiBaseUrl !== devApiBaseUrl)
     throw new Error('Campaign replay is limited to Chronos dev');
+  const triggerApiKey = env['NOTIFICATION_TRIGGER_API_KEY']?.trim();
+  const digestFrom = env['EMAIL_FROM_ADDRESS']?.trim() ?? '';
+  const digestEnabled =
+    campaign === undefined &&
+    apiBaseUrl !== devApiBaseUrl &&
+    triggerApiKey !== undefined &&
+    triggerApiKey !== '';
+  if (digestEnabled && (triggerApiKey.length < 32 || digestFrom === '')) {
+    throw new Error('Monthly digests require a 32-character trigger key and EMAIL_FROM_ADDRESS');
+  }
   const clerkSecretKey = env['CLERK_SECRET_KEY']?.trim();
   if (
     campaign === undefined &&
@@ -213,6 +277,7 @@ export function loadChronosDevEmailConfig(
     send: {
       apiKey,
       from,
+      ...(digestEnabled && { digest: { triggerApiKey, from: digestFrom } }),
       unsubscribeSecret,
       redis,
       clientBaseUrl,
@@ -241,7 +306,7 @@ export function makeChronosDevDeliveryReceiptHandler(
     if (
       event.type !== 'email.delivered' ||
       getTag(event, 'env') !== environment ||
-      (!campaign && tag !== TRANSACTIONAL_WELCOME_TYPE) ||
+      (!campaign && tag !== TRANSACTIONAL_WELCOME_TYPE && tag !== digestType) ||
       outboxId === undefined ||
       !providerId.test(outboxId) ||
       !providerId.test(event.data.email_id) ||
@@ -256,23 +321,36 @@ export function makeChronosDevDeliveryReceiptHandler(
     if (!Number.isFinite(sentAt.getTime())) throw new Error('Invalid Resend message timestamp');
 
     try {
-      const type = campaign ? FUNKY_OUTBOX_WELCOME_TYPE : TRANSACTIONAL_WELCOME_TYPE;
+      const type = campaign ? FUNKY_OUTBOX_WELCOME_TYPE : tag;
       const candidate = await db
         .selectFrom('notificationsoutbox')
-        .select(['user_id', 'metadata'])
+        .select(['user_id', 'metadata', 'scope_key', 'reference_id'])
         .where('id', '=', outboxId)
         .where('notification_type', '=', type)
         .executeTakeFirst();
       if (candidate === undefined) return 'ignored' as const;
-      const native = hasNativeWelcomeMetadata(type, candidate.metadata);
+      const target = nativeTarget(candidate.user_id, type, candidate.metadata);
+      if (target === undefined) return 'ignored' as const;
+      if (
+        type === digestType &&
+        (getTag(event, 'notification_id') !== undefined ||
+          getTag(event, 'scope_key') !== hashResendTagValue(candidate.scope_key))
+      )
+        return 'ignored' as const;
+      const native = matchesNative(
+        target,
+        candidate.metadata,
+        candidate.scope_key,
+        candidate.reference_id
+      );
       const rehearsal =
+        type !== digestType &&
         environment === devEnvironment &&
         eventRecipient.toLowerCase() === recipient &&
         (campaign
           ? candidate.metadata[chronosDevCampaignMarker] === true
           : candidate.user_id === testOwner);
       if (!native && !rehearsal) return 'ignored' as const;
-      const target = campaign ? campaignTarget(candidate.user_id) : signupTarget(candidate.user_id);
       return await db
         .transaction()
         .setIsolationLevel('read committed')
@@ -280,7 +358,15 @@ export function makeChronosDevDeliveryReceiptHandler(
           await assertUserDataOwnerCanWrite(transaction, target.ownerId);
           const row = await transaction
             .selectFrom('notificationsoutbox')
-            .select(['status', 'resend_email_id', 'sent_at', 'metadata', 'to_email'])
+            .select([
+              'status',
+              'resend_email_id',
+              'sent_at',
+              'metadata',
+              'to_email',
+              'scope_key',
+              'reference_id',
+            ])
             .where('id', '=', outboxId)
             .where('delivery_key', '=', target.key)
             .where('user_id', '=', target.ownerId)
@@ -291,7 +377,7 @@ export function makeChronosDevDeliveryReceiptHandler(
           if (
             row === undefined ||
             row.to_email?.toLowerCase() !== eventRecipient.toLowerCase() ||
-            (native && !hasNativeWelcomeMetadata(type, row.metadata)) ||
+            (native && !matchesNative(target, row.metadata, row.scope_key, row.reference_id)) ||
             (!native && campaign && row.metadata[chronosDevCampaignMarker] !== true) ||
             (row.resend_email_id !== null && row.resend_email_id !== event.data.email_id)
           ) {
@@ -299,9 +385,9 @@ export function makeChronosDevDeliveryReceiptHandler(
           }
           if (row.status === 'delivered') return 'processed' as const;
           // A native retry can exhaust its budget after Resend accepted an earlier attempt.
-          const failedNativeWelcome = native && row.status === 'failed_permanent';
+          const failedNativeDelivery = native && row.status === 'failed_permanent';
           if (
-            !failedNativeWelcome &&
+            !failedNativeDelivery &&
             !['sending', 'sent', 'failed_transient', 'webhook_timeout'].includes(row.status)
           ) {
             return 'ignored' as const;
@@ -332,6 +418,7 @@ export function makeChronosDevTestSender(
   db: UserDbClient,
   pinnedOutboxId: string | undefined,
   config: Pick<SendConfig, 'apiKey' | 'from'> & {
+    digestFrom?: string;
     logger: Logger;
     verifiedEmail?: Pick<UserEmailFetcher, 'getEmail'>;
   },
@@ -349,13 +436,14 @@ export function makeChronosDevTestSender(
         return err(createValidationError('Missing valid notification owner'));
       }
       const target = native
-        ? params.notificationType === TRANSACTIONAL_WELCOME_TYPE
-          ? signupTarget(params.userId)
-          : campaignTarget(params.userId)
+        ? nativeTarget(params.userId, params.notificationType, params.metadata)
         : pinnedTarget;
       const outboxId = pinnedOutboxId ?? params.idempotencyKey;
       const to = params.to;
       if (
+        target === undefined ||
+        (target.type === digestType &&
+          (!native || config.digestFrom === undefined || params.referenceId !== null)) ||
         !providerId.test(outboxId) ||
         !/^[^\s@]+@[^\s@]+$/.test(to) ||
         (!native && to !== recipient) ||
@@ -369,7 +457,14 @@ export function makeChronosDevTestSender(
         await assertUserDataOwnerCanWrite(transaction, target.ownerId);
         return transaction
           .selectFrom('notificationsoutbox')
-          .select(['resend_email_id', 'status', 'metadata', 'reference_id', 'to_email'])
+          .select([
+            'resend_email_id',
+            'status',
+            'metadata',
+            'reference_id',
+            'to_email',
+            'scope_key',
+          ])
           .where('id', '=', outboxId)
           .where('user_id', '=', target.ownerId)
           .where('delivery_key', '=', target.key)
@@ -384,7 +479,10 @@ export function makeChronosDevTestSender(
             .setIsolationLevel('read committed')
             .execute(async (transaction) => {
               const row = await lockDelivery(transaction);
-              if (row === undefined || !hasNativeWelcomeMetadata(target.type, row.metadata))
+              if (
+                row === undefined ||
+                !matchesNative(target, row.metadata, row.scope_key, row.reference_id)
+              )
                 return 'rejected';
               if (row.to_email !== null) {
                 if (row.to_email !== to) return 'rejected';
@@ -439,13 +537,14 @@ export function makeChronosDevTestSender(
             const row = await lockDelivery(transaction);
             if (
               (native &&
-                (row === undefined || !hasNativeWelcomeMetadata(target.type, row.metadata))) ||
+                (row === undefined ||
+                  !matchesNative(target, row.metadata, row.scope_key, row.reference_id))) ||
               (!native &&
                 target.type === FUNKY_OUTBOX_WELCOME_TYPE &&
                 row?.metadata[chronosDevCampaignMarker] !== true)
             ) {
               return err(
-                createValidationError('Welcome delivery is outside the active notification scope')
+                createValidationError('Delivery is outside the active notification scope')
               );
             }
             if (row?.to_email !== to) {
@@ -455,6 +554,36 @@ export function makeChronosDevTestSender(
             if (row.status !== 'sending')
               return err(createValidationError('Test delivery is no longer sendable'));
 
+            if (target.type === digestType) {
+              // Clerk lookup happens after the worker's eligibility check. Recheck
+              // under the same owner lock used by opt-out, edits and deletion.
+              if (!Value.Check(digestSources, row.metadata)) {
+                return err(createValidationError('Invalid monthly subscription snapshot'));
+              }
+              const { sourceNotificationIds: ids, sourceNotificationVersions: versions } =
+                row.metadata;
+              const unsubscribed = await makeExtendedNotificationsRepo({
+                db: transaction,
+                logger: config.logger,
+              }).isUserGloballyUnsubscribed(target.ownerId);
+              if (unsubscribed.isErr()) return err(unsubscribed.error);
+              const current = await transaction
+                .selectFrom('notifications')
+                .select(['id', 'hash'])
+                .where('user_id', '=', target.ownerId)
+                .where('is_active', '=', true)
+                .where('notification_type', '=', 'newsletter_entity_monthly')
+                .where('id', 'in', ids)
+                .execute();
+              if (
+                unsubscribed.value ||
+                current.length !== ids.length ||
+                current.some((source) => versions[source.id]?.hash !== source.hash)
+              ) {
+                // Retry from the worker so it can suppress or recompose the bundle.
+                return err(createEmailSendError('Monthly subscriptions changed before send', true));
+              }
+            }
             if (target.type === FUNKY_OUTBOX_WELCOME_TYPE) {
               const cui = row.metadata['entityCui'];
               if (typeof cui !== 'string')
@@ -509,7 +638,7 @@ export function makeChronosDevTestSender(
                 'Idempotency-Key': outboxId,
               },
               body: JSON.stringify({
-                from: config.from,
+                from: target.type === digestType ? config.digestFrom : config.from,
                 to: [to],
                 subject: params.subject,
                 html: params.html,
@@ -567,7 +696,9 @@ export async function registerChronosDevNotificationDelivery(
   app: FastifyInstance,
   db: UserDbClient,
   config: ChronosDevEmailConfig,
-  entityRepo?: Parameters<typeof makeChronosDevCampaignWelcomeCapture>[0]['entityRepo']
+  entityRepo?: Parameters<typeof makeChronosDevCampaignWelcomeCapture>[0]['entityRepo'] & {
+    fetchNewsletterData?: DataFetcher['fetchNewsletterData'];
+  }
 ): Promise<ChronosDevNotificationDelivery | undefined> {
   const logger = app.log as Logger;
   let delivery: ChronosDevNotificationDelivery | undefined;
@@ -616,8 +747,47 @@ export async function registerChronosDevNotificationDelivery(
     const environment = config.environment ?? devEnvironment;
     const rehearsal = send.campaign;
     if (rehearsal === undefined) {
-      const runtime = await startScopedDelivery(db, logger, send, environment);
+      if (send.digest !== undefined && entityRepo.fetchNewsletterData === undefined)
+        throw new Error('Missing monthly budget reader');
+      const runtime = await startScopedDelivery(
+        db,
+        logger,
+        send,
+        environment,
+        entityRepo.fetchNewsletterData
+      );
       scope.addHook('onClose', () => runtime.stop());
+      if (send.digest !== undefined) {
+        const outbox = makeDeliveryRepo({ db, logger });
+        await scope.register(
+          makeAnafForexebugDigestTriggerRoutes({
+            nativeEntityOnly: true,
+            notificationsRepo: makeExtendedNotificationsRepo({ db, logger }),
+            deliveryRepo: {
+              findByDeliveryKey: (key) => outbox.findByDeliveryKey(key),
+              async create(input) {
+                if (!/^user_[A-Za-z0-9]+$/u.test(input.userId)) return ok(null);
+                try {
+                  return await db
+                    .transaction()
+                    .setIsolationLevel('read committed')
+                    .execute(async (transaction) => {
+                      await assertUserDataOwnerCanWrite(transaction, input.userId);
+                      return makeDeliveryRepo({ db: transaction, logger }).create(input);
+                    });
+                } catch (error) {
+                  if (error instanceof UserDataOwnerDeletedError) return ok(null);
+                  return err(createDatabaseError('Unable to create monthly digest'));
+                }
+              },
+            },
+            composeJobScheduler: runtime.composeJobScheduler,
+            triggerApiKey: send.digest.triggerApiKey,
+            logger,
+          }),
+          { prefix: '/api/v1/admin/notifications' }
+        );
+      }
       delivery = {
         campaignWelcome: {
           capture: (transaction, userId, events) =>
@@ -652,12 +822,18 @@ export async function registerChronosDevNotificationDelivery(
       }
       running ??= {
         outboxId: job.outboxId,
-        runtime: startScopedDelivery(db, logger, send, environment, target, job.outboxId).catch(
-          (error: unknown) => {
-            running = undefined;
-            throw error;
-          }
-        ),
+        runtime: startScopedDelivery(
+          db,
+          logger,
+          send,
+          environment,
+          undefined,
+          target,
+          job.outboxId
+        ).catch((error: unknown) => {
+          running = undefined;
+          throw error;
+        }),
       };
       const runtime = await running.runtime;
       const queued = await runtime.composeJobScheduler.enqueue(job);
@@ -684,6 +860,7 @@ async function startScopedDelivery(
   logger: Logger,
   send: SendConfig,
   environment: string,
+  fetchNewsletterData?: DataFetcher['fetchNewsletterData'],
   target?: DeliveryTarget,
   outboxId?: string
 ) {
@@ -692,20 +869,18 @@ async function startScopedDelivery(
     db,
     logger,
     ...(!rehearsal && { recoverNativeWelcomesOnly: true }),
+    ...(send.digest !== undefined && { recoverNativeAnafForexebugDigests: true }),
   });
   const allowOutbox = async (id: string): Promise<boolean> => {
     const result = await deliveryRepo.findById(id);
-    if (result.isErr()) throw new Error('Unable to check welcome delivery scope');
+    if (result.isErr()) throw new Error('Unable to check notification delivery scope');
     const delivery = result.value;
     if (delivery === null) return false;
-    const target =
-      delivery.notificationType === TRANSACTIONAL_WELCOME_TYPE
-        ? signupTarget(delivery.userId)
-        : campaignTarget(delivery.userId);
+    if (delivery.notificationType === digestType && send.digest === undefined) return false;
+    const target = nativeTarget(delivery.userId, delivery.notificationType, delivery.metadata);
     return (
-      delivery.notificationType === target.type &&
-      delivery.deliveryKey === target.key &&
-      hasNativeWelcomeMetadata(target.type, delivery.metadata)
+      target?.key === delivery.deliveryKey &&
+      matchesNative(target, delivery.metadata, delivery.scopeKey, delivery.referenceId)
     );
   };
   const userEmailFetcher = rehearsal
@@ -742,7 +917,13 @@ async function startScopedDelivery(
       emailSender: makeChronosDevTestSender(
         db,
         outboxId,
-        { ...send, logger, ...(!rehearsal && { verifiedEmail: userEmailFetcher }) },
+        {
+          apiKey: send.apiKey,
+          from: send.from,
+          logger,
+          ...(send.digest !== undefined && { digestFrom: send.digest.from }),
+          ...(!rehearsal && { verifiedEmail: userEmailFetcher }),
+        },
         fetch,
         target
       ),
@@ -750,8 +931,9 @@ async function startScopedDelivery(
       tokenSigner: makeUnsubscribeTokenSigner(send.unsubscribeSecret),
       userEmailFetcher,
       dataFetcher: {
-        fetchNewsletterData: () =>
-          Promise.resolve(err(createValidationError('Newsletter delivery is unavailable'))),
+        fetchNewsletterData:
+          fetchNewsletterData ??
+          (() => Promise.resolve(err(createValidationError('Newsletter delivery is unavailable')))),
         fetchAlertData: () =>
           Promise.resolve(err(createValidationError('Alert delivery is unavailable'))),
       },

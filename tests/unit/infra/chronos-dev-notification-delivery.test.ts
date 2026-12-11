@@ -89,6 +89,13 @@ describe('Chronos dev mail configuration', () => {
       environment: 'api-transparenta-eu',
       send: { apiBaseUrl: env.API_BASE_URL, from: env.FUNKY_EMAIL_FROM_ADDRESS },
     });
+    const config = (settings: NodeJS.ProcessEnv) =>
+      loadChronosDevEmailConfig({ ...env, ...settings }, 'https://transparenta.eu', redis);
+    const trigger = { NOTIFICATION_TRIGGER_API_KEY: 'k'.repeat(32) };
+    expect(config({})?.send?.digest).toBeUndefined();
+    expect(config({ ...trigger, NOTIFICATION_DELIVERY_ENABLED: 'false' })?.send).toBeUndefined();
+    expect(config(trigger)?.send?.digest?.from).toBe(env.EMAIL_FROM_ADDRESS);
+    expect(() => config({ NOTIFICATION_TRIGGER_API_KEY: 'short' })).toThrow(/trigger key/);
     expect(() =>
       loadChronosDevEmailConfig(
         { ...env, CLERK_SECRET_KEY: undefined },

@@ -36,6 +36,7 @@ import { registerFunkyReadRoutes } from './funky-read-routes.js';
 import { registerInsDatasetRequestRoutes } from './ins-dataset-request-routes.js';
 import { makeInsGraphqlLifecycle } from './ins-graphql-session.js';
 import { mcpHttpOptions } from './mcp-http.js';
+import { makeMonthlyNewsletterReader } from './monthly-newsletter.js';
 import { registerNativeMapRoutes } from './native-map-routes.js';
 import {
   guardSchemaPaging,
@@ -69,6 +70,7 @@ import {
 } from '../modules/auth/index.js';
 import {
   makeBudgetModule,
+  makeBudgetRepo,
   makeBudgetMapRepo,
   makeNativeBudgetFactors,
   makeNativeMapPopulation,
@@ -423,7 +425,15 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
               deps.userData.email,
               campaignEntityRepo === undefined
                 ? undefined
-                : { getById: (cui) => campaignEntityRepo.findByCui(cui, false) }
+                : {
+                    getById: (cui) => campaignEntityRepo.findByCui(cui, false),
+                    ...(deps.userData.email.send?.digest !== undefined && {
+                      fetchNewsletterData: makeMonthlyNewsletterReader(
+                        makeBudgetRepo(kernel.db),
+                        campaignEntityRepo
+                      ),
+                    }),
+                  }
             );
       await app.register(
         makeClerkUserDeletionRoutes({

@@ -22,6 +22,37 @@ describe('makeAnafForexebugDigestTriggerRoutes', () => {
     }
   });
 
+  it('rejects invalid months before planning or creating a digest', async () => {
+    app = fastifyLib({ logger: false });
+    const notificationsRepo = makeFakeExtendedNotificationsRepo();
+    const deliveryRepo = makeFakeDeliveryRepo();
+    const findEligibleForDelivery = vi.fn(notificationsRepo.findEligibleForDelivery);
+    const create = vi.fn(deliveryRepo.create);
+    const enqueue = vi.fn(async () => ok(undefined));
+    const triggerApiKey = 'a'.repeat(32);
+    await app.register(
+      makeAnafForexebugDigestTriggerRoutes({
+        notificationsRepo: { ...notificationsRepo, findEligibleForDelivery },
+        deliveryRepo: { ...deliveryRepo, create },
+        composeJobScheduler: { enqueue },
+        triggerApiKey,
+        logger: testLogger,
+      })
+    );
+    for (const dryRun of [true, false]) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/trigger-digests/anaf-forexebug',
+        headers: { 'x-notification-api-key': triggerApiKey },
+        payload: { periodKey: '2026-13', dryRun },
+      });
+      expect(response.statusCode).toBe(400);
+    }
+    expect(findEligibleForDelivery).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
   it('returns 401 for malformed unicode keys with the same string length', async () => {
     app = fastifyLib({ logger: false });
     await app.register(

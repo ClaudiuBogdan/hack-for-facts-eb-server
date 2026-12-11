@@ -51,6 +51,7 @@ export interface DeliveryRepoConfig {
   db: UserDbClient;
   logger: Logger;
   recoverNativeWelcomesOnly?: true;
+  recoverNativeAnafForexebugDigests?: true;
 }
 
 const COMPOSE_CLAIM_METADATA_KEY = '__composeClaimId';
@@ -118,6 +119,15 @@ export const makeDeliveryRepo = (config: DeliveryRepoConfig): DeliveryRepository
                 expression('notification_type', '=', TRANSACTIONAL_WELCOME_TYPE),
                 sql<boolean>`metadata ->> 'source' = ${CHRONOS_SIGNUP_WELCOME_SOURCE}`,
               ]),
+              ...(config.recoverNativeAnafForexebugDigests === true
+                ? [
+                    expression.and([
+                      expression('notification_type', '=', 'anaf_forexebug_digest'),
+                      expression('reference_id', 'is', null),
+                      sql<boolean>`metadata ->> 'nativeDigestPeriod' IS NOT NULL`,
+                    ]),
+                  ]
+                : []),
             ])
           )
           // Accepted native messages await their signed receipt without another send attempt.
