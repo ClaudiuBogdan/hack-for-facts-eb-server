@@ -767,6 +767,12 @@ describe('rollups answer exactly as the live rows', () => {
     { buyerSiruta: '888' },
     { buyerSiruta: '777', authorityCui: '1000002' },
     { buyerSiruta: '0999' },
+    // A locality with its own county, and with a region it is not in (no rows).
+    { buyerSiruta: '777', buyerCounty: 'AB' },
+    { buyerSiruta: '777', buyerRegion: 'Vest' },
+    // Localities ranked under a buyer, alone and with a county.
+    { authorityCui: '1000001' },
+    { buyerCounty: 'AB', authorityCui: '1000002' },
   ];
   const localityBattery = async (d: AnalysisDeps): Promise<unknown[]> => {
     const out: unknown[] = [];
@@ -781,13 +787,18 @@ describe('rollups answer exactly as the live rows', () => {
       }
       out.push(await analysisStats(d, { scope }));
       out.push(await analysisSeries(d, { scope, measure: 'valueAwardedSum', bucket: 'month' }));
-      if (!('authorityCui' in extra))
+      if (!('authorityCui' in extra)) {
         out.push(
           await analysisBreakdown(d, { scope, dimension: 'authority', topN: 3, rankBy: 'value' })
         );
-      out.push(
-        await analysisBreakdown(d, { scope, dimension: 'buyerCounty', topN: 3, rankBy: 'value' })
-      );
+        for (const bucket of ['month', 'quarter', 'year'] as const)
+          out.push(await analysisSeries(d, { scope, measure: 'distinctAuthorities', bucket }));
+      }
+      // A county scope fixes the county: that breakdown is refused by design, so it is not asked.
+      if (!('buyerCounty' in extra))
+        out.push(
+          await analysisBreakdown(d, { scope, dimension: 'buyerCounty', topN: 3, rankBy: 'value' })
+        );
       out.push(await analysisRecords(d, { scope, sort: 'value_desc', pageSize: 5 }));
     }
     return out;
@@ -965,6 +976,15 @@ describe('rollups answer exactly as the live rows', () => {
       });
       for (let index = 0; index < live.length; index += 1)
         expect({ index, answer: moved[index] }).toEqual({ index, answer: live[index] });
+      // The locality reads keep the published place too (the rollup's join reads the pinned table).
+      const movedLocality = await localityBattery({
+        ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
+      });
+      for (let index = 0; index < liveLocality.length; index += 1)
+        expect({ index, answer: movedLocality[index] }).toEqual({
+          index,
+          answer: liveLocality[index],
+        });
       await sql`update core.territories set county_code = 'AB' where territorial_siruta_code = '777'`.execute(
         db
       );

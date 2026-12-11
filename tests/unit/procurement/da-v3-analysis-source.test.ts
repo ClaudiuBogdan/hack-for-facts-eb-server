@@ -554,7 +554,7 @@ describe('the buyer locality, through the authority rollup and the pinned geogra
       const withGeo = await run(read, { rollups: ALL });
       const without = await run(read, { rollups: ROLLUPS });
       expect(withGeo.sql, label).not.toContain(JOIN);
-      expect(tablesOf(withGeo.data), label).toEqual(tablesOf(without.data));
+      expect(withGeo.sql, label).toBe(without.sql);
       expect(tablesOf(withGeo.data), label).not.toContain('da_purchases');
     }
   });

@@ -413,8 +413,8 @@ interface Facts {
   readonly cpv: Sql;
   readonly county: Sql;
   readonly region: Sql;
-  /** The buyer's locality (SIRUTA): live or `LOCALITY_ROLLUP` only (null on the other rollups). */
-  readonly siruta: Sql;
+  /** The buyer's locality (SIRUTA): live or `LOCALITY_ROLLUP` only; null on the other rollups. */
+  readonly siruta: Sql | null;
 }
 
 /**
@@ -511,7 +511,7 @@ const rollupFacts = (ctx: Ctx, table: string, keys: readonly RollupKey[], geo = 
         region: sql`g.region`,
         siruta: sql`g.territorial_siruta_code`,
       }
-    : { county: sql`r.county_code`, region: sql`r.region`, siruta: sql`null::text` };
+    : { county: sql`r.county_code`, region: sql`r.region`, siruta: null };
   return {
     rollup: table,
     from: geo
@@ -570,7 +570,7 @@ const dimensionKey = (f: Facts, dimension: string): Result<Sql, ApiError> => {
     case 'buyerCounty':
       return ok(f.county);
     case 'buyerSiruta':
-      return ok(f.siruta);
+      return f.siruta === null ? err(databaseError('buyerSiruta has no rollup')) : ok(f.siruta);
     default:
       return err(
         invalidInput(
@@ -584,7 +584,7 @@ const dimensionKey = (f: Facts, dimension: string): Result<Sql, ApiError> => {
 const GEO_DIMENSIONS = new Set(['buyerRegion', 'buyerCounty', 'buyerSiruta']);
 
 /** The rollup key a breakdown or distinct dimension needs (undefined: none can answer it). */
-const DIMENSION_KEY: Readonly<Record<string, RollupKey | null>> = {
+const DIMENSION_KEY: Readonly<Record<string, RollupKey>> = {
   authority: 'authority',
   supplier: 'supplier',
   cpvDivision: 'cpv',
@@ -624,7 +624,7 @@ const chooseRollup = (
   if (scope.buyerRegion !== undefined || scope.buyerCounty !== undefined) needs.add('county');
   if (dimension !== undefined) {
     const key = DIMENSION_KEY[dimension];
-    if (key === undefined || key === null) return null;
+    if (key === undefined) return null;
     needs.add(key);
   }
   if (needs.has('siruta'))
@@ -774,6 +774,7 @@ const compile = (
   if (scope.buyerRegion !== undefined) conds.push(sql`${f.region} = ${scope.buyerRegion}`);
   if (scope.buyerCounty !== undefined) conds.push(sql`${f.county} = ${scope.buyerCounty}`);
   if (scope.buyerSiruta !== undefined) {
+    if (f.siruta === null) return err(databaseError('a buyerSiruta scope has no rollup'));
     // SIRUTA codes are digits; anything else can never match.
     conds.push(
       /^\d{1,7}$/u.test(scope.buyerSiruta)
@@ -870,7 +871,7 @@ const withBuyerKeys = async (ctx: Ctx, scope: AnalysisScope, dimension: string):
 };
 
 /**
- * A buyer territory forces live facts. With both filters, the party subquery hides the
+ * A buyer territory with a supplier forces live facts. With both filters, the party subquery hides the
  * supplier's size from the planner and can turn one dated lookup into a scan of all years.
  * Bind only the keys the existing gate permits, after name clearance and before any
  * aggregate in this repeatable-read transaction. Other scopes retain their current plans.
