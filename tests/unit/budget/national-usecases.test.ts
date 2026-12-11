@@ -82,6 +82,9 @@ const harness = (cached: boolean | NationalResponseCacheOptions = true) => {
     /** Batched national-series view statements run so far. */
     seriesViewReads: () =>
       captured.filter((query) => query.sql.includes('execution_national_budget_series_v2')).length,
+    /** Statements run so far with this `budget.national:<tag>`. */
+    statements: (tag: string) =>
+      captured.filter((query) => query.sql.includes(`budget.national:${tag} `)).length,
     move: (options: SourceWorldOptions) => {
       world = makeSourceWorld(options);
     },
@@ -297,6 +300,96 @@ describe('national usecases: one transaction per root and bounded-stale cache', 
     await budgetApprovedTotals(h.deps, { input: totalsInput });
     await budgetApprovedTotals(h.deps, { input: totalsInput });
     expect(h.transactions()).toBe(2);
+  });
+});
+
+describe('the response cached for the live snapshot (national-budget-cache-20261211)', () => {
+  const monthly = {
+    input: {
+      itemIds: ['mfin.bgc.revenue.total'],
+      basis: 'PERIOD_DIFFERENCE',
+      period: { type: 'MONTH', selection: { dates: ['2025-12'] } },
+    },
+  };
+
+  it('answers a pinned request from the entry of its snapshot after the live check', async () => {
+    const h = harness();
+    const totals = (await budgetApprovedTotals(h.deps, { input: totalsInput }))._unsafeUnwrap();
+    expect([
+      h.statements('approved_inventory_forms'),
+      h.statements('approved_descriptor_candidates'),
+    ]).toEqual([1, 1]);
+    const pinnedTotals = (
+      await budgetApprovedTotals(h.deps, { input: totalsInput, expectedSnapshot: totals.snapshot })
+    )._unsafeUnwrap();
+    expect(pinnedTotals).toEqual(totals);
+    expect(h.transactions()).toBe(2);
+    expect(h.statements('approved_inventory_slots')).toBe(2);
+    expect([
+      h.statements('approved_inventory_forms'),
+      h.statements('approved_descriptor_candidates'),
+    ]).toEqual([1, 1]);
+
+    const series = (await budgetNationalExecutionSeries(h.deps, monthly))._unsafeUnwrap();
+    const pinnedSeries = (
+      await budgetNationalExecutionSeries(h.deps, { ...monthly, expectedSnapshot: series.snapshot })
+    )._unsafeUnwrap();
+    expect(pinnedSeries).toEqual(series);
+    expect([h.transactions(), h.seriesViewReads()]).toEqual([4, 1]);
+    expect(h.sets).toHaveLength(2);
+  });
+
+  it('answers the catalog after the probe window from the lane tokens only', async () => {
+    vi.useFakeTimers({ now: new Date('2026-10-03T10:00:00Z') });
+    const h = harness();
+    const first = (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
+    vi.advanceTimersByTime(31_000);
+    const again = (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
+    expect(again).toEqual(first);
+    expect(h.transactions()).toBe(2);
+    expect(h.statements('approved_inventory_slots')).toBe(2);
+    expect(h.statements('execution_current_leaves')).toBe(2);
+    expect(h.statements('approved_inventory_forms')).toBe(1);
+    expect(h.statements('execution_catalog_items')).toBe(1);
+    expect(h.sets).toHaveLength(1);
+    // The probes were renewed by that read: the next one is a plain probe hit.
+    await budgetNationalCatalog(h.deps);
+    expect(h.transactions()).toBe(2);
+  });
+
+  it('still fails a mismatching pinned request, never answering it from the older entry', async () => {
+    const h = harness();
+    const page = (
+      await budgetApprovedRecords(h.deps, {
+        input: { source: { edition: { editionId: E2025, form: 'STATE_BUDGET_AUTHORITY_DETAIL' } } },
+        first: 2,
+      })
+    )._unsafeUnwrap();
+    h.move(NEW_LOAD);
+    const mismatch = await budgetApprovedRecords(h.deps, {
+      input: { source: { edition: { editionId: E2025, form: 'STATE_BUDGET_AUTHORITY_DETAIL' } } },
+      first: 2,
+      expectedSnapshot: page.snapshot,
+    });
+    expect(mismatch._unsafeUnwrapErr()).toMatchObject({
+      type: 'InvalidInput',
+      field: 'expectedSnapshot',
+      reason: 'SNAPSHOT_CHANGED',
+    });
+    expect(h.statements('approved_inventory_forms')).toBe(1);
+  });
+
+  it('fails closed when the slots and forms statements give different tokens', async () => {
+    const h = harness();
+    h.move({ omitSlotRowsOf: ['budget-law-approved:fixture-unrecognised'] });
+    const catalog = await budgetNationalCatalog(h.deps);
+    expect(catalog._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+    const totals = await budgetApprovedTotals(h.deps, { input: totalsInput });
+    expect(totals._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+    expect(h.sets).toEqual([]);
+    h.move({});
+    (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
+    expect(h.transactions()).toBe(3);
   });
 });
 

@@ -3,8 +3,10 @@
  *
  * Three statements, all fully qualified and parameterised:
  *
- * - inventory: two grouped scans (slots; forms with interpretations, sources
- *   and authorities) — the lane token, catalog and planning inputs;
+ * - inventory: two grouped scans — slots first, which alone give the lane
+ *   token (their line counts summed per group), then, only when the root needs
+ *   them, forms with interpretations, sources and authorities (≈ 0.9 s of the
+ *   two on prod, 11 Dec 2026) — the catalog and planning inputs;
  * - descriptor candidates: ONE statement for every requested group (rules come
  *   from the core descriptor registry); candidate records are chosen first,
  *   then joined back by primary key so ALL their stored slots are returned;
@@ -54,6 +56,7 @@ import type {
 } from '../../core/national/models.js';
 import type {
   ApprovedInventory,
+  ApprovedLaneState,
   ApprovedRecordsPageRequest,
   NationalApprovedReader,
 } from '../../core/national/ports.js';
@@ -213,6 +216,35 @@ const recognised = (fund: string, form: string): ApprovedForm | null => {
 const servedEdition = (budgetYear: number, publication: string): EditionRef | null => {
   const edition = editionOf(budgetYear, publication);
   return editionIdValue(edition.id, 'edition').isOk() ? edition : null;
+};
+
+/**
+ * The lane token's rows from the slots statement alone: its counts summed per
+ * `(budget year, publication, fund, form, interpretation)` group. Every stored
+ * line has exactly one (NOT NULL) field, measure and measure year, so these
+ * are the forms statement's groups and line counts. Every row counts, before
+ * the recognised-form and served-edition filter, and fund stays a key: two
+ * groups differing only by fund are two rows, as in `buildInventory`.
+ */
+export const inventoryTokenRows = (slotRows: readonly SlotRow[]): ApprovedInventoryKey[] => {
+  const groups = new Map<string, ApprovedInventoryKey>();
+  for (const row of slotRows) {
+    const key = JSON.stringify([
+      row.budget_year,
+      row.publication,
+      row.fund,
+      row.form,
+      row.interpretation_id,
+    ]);
+    const group = groups.get(key);
+    groups.set(key, {
+      editionId: `${String(row.budget_year)}:${row.publication}`,
+      form: row.form,
+      interpretationId: row.interpretation_id,
+      lineCount: (group?.lineCount ?? 0) + row.line_count,
+    });
+  }
+  return [...groups.values()];
 };
 
 export const buildInventory = (
@@ -553,11 +585,17 @@ export const recordsPageSql = (request: ApprovedRecordsPageRequest) => {
 };
 
 export const makeNationalApprovedReader = (run: NationalRun): NationalApprovedReader => ({
-  inventory: () =>
-    guardedRead('approved inventory', async () => {
+  laneState: () =>
+    guardedRead('approved inventory slots', async (): Promise<ApprovedLaneState> => {
       const slots = await run(inventorySlotsSql);
-      const forms = await run(inventoryFormsSql);
-      return buildInventory(slots.rows, forms.rows);
+      return {
+        snapshotRows: inventoryTokenRows(slots.rows),
+        inventory: () =>
+          guardedRead('approved inventory', async () => {
+            const forms = await run(inventoryFormsSql);
+            return buildInventory(slots.rows, forms.rows);
+          }),
+      };
     }),
 
   descriptorCandidates: (groups) =>

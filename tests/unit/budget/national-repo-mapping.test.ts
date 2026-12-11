@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
+import {
+  approvedLaneToken,
+  type ApprovedInventoryKey,
+} from '@/modules/budget/core/national/snapshot.js';
 import { toWireDecimal } from '@/modules/budget/core/national/values.js';
 import {
   buildInventory,
+  inventoryTokenRows,
   recordsFromLines,
 } from '@/modules/budget/shell/repo/national-approved-repo.js';
 import {
@@ -39,6 +44,58 @@ describe('law row mapping', () => {
     ]);
     // Every inventory row still feeds the lane token.
     expect(inventory.snapshotRows).toHaveLength(forms.length + odd.length);
+  });
+
+  it('reads the lane token rows from the slots alone: every group, fund kept, counts summed', () => {
+    const slots = rows('approved_inventory_slots');
+    const forms = rows('approved_inventory_forms');
+    // Two groups that differ only by fund, one of them outside the vocabulary.
+    const split = (fund: string, lines: number) => ({
+      budget_year: 2024,
+      publication: 'law_2024_as_sent_to_monitorul_oficial',
+      fund,
+      form: 'unemployment_insurance_synthesis',
+      interpretation_id: 'budget-law-approved:fund-split',
+      lines,
+    });
+    const groups = [split('unemployment_insurance', 7), split('state_social_insurance', 5)];
+    const splitSlots = groups.flatMap(({ lines, ...group }) => [
+      {
+        ...group,
+        field: 'PROGRAM_2024',
+        measure: 'approved',
+        measure_year: 2024,
+        line_count: lines - 2,
+      },
+      { ...group, field: 'ESTIMARI2025', measure: 'forecast', measure_year: 2025, line_count: 2 },
+    ]);
+    const splitForms = groups.map(({ lines, ...group }) => ({
+      ...group,
+      line_count: lines,
+      record_count: lines,
+      credit_types: [],
+      sources: [],
+      authorities: [],
+    }));
+    const tokenRows = inventoryTokenRows([...slots, ...splitSlots] as unknown as Arg<
+      typeof inventoryTokenRows
+    >[0]);
+    const inventory = buildInventory(
+      [...slots, ...splitSlots] as unknown as Arg<typeof buildInventory>[0],
+      [...forms, ...splitForms] as unknown as Arg<typeof buildInventory>[1]
+    );
+    const sorted = (keys: readonly ApprovedInventoryKey[]) =>
+      [...keys].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+    expect(sorted(tokenRows)).toEqual(sorted(inventory.snapshotRows));
+    expect(approvedLaneToken(tokenRows)._unsafeUnwrap()).toBe(
+      approvedLaneToken(inventory.snapshotRows)._unsafeUnwrap()
+    );
+    expect(tokenRows.filter((row) => row.form === 'local_budget_synthesis')).toHaveLength(1);
+    expect(
+      tokenRows
+        .filter((row) => row.interpretationId === 'budget-law-approved:fund-split')
+        .map((row) => row.lineCount)
+    ).toEqual([7, 5]);
   });
 
   it('flags a form with two interpretations as conflicting', () => {

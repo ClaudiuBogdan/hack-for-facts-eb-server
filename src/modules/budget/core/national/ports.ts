@@ -57,8 +57,25 @@ export interface ApprovedRecordsPageRequest {
   readonly limit: number;
 }
 
-export interface NationalApprovedReader {
+/**
+ * The law lane as far as its token: read first, so a root can check its
+ * precondition and find a cached response before the costly inventory.
+ */
+export interface ApprovedLaneState {
+  /**
+   * Rows of the lane token: every loaded `(budget year, publication, fund,
+   * form, interpretation)` group, recognised or not, with its line count.
+   */
+  readonly snapshotRows: readonly ApprovedInventoryKey[];
+  /**
+   * The full inventory, read in the same transaction. Its `snapshotRows` come
+   * from another statement over the same rows and must give the same token.
+   */
   inventory(): Read<ApprovedInventory>;
+}
+
+export interface NationalApprovedReader {
+  laneState(): Read<ApprovedLaneState>;
   /**
    * Candidate records of every group in ONE bounded statement, each with ALL
    * stored slots (never filtered to a target year first), keyed by

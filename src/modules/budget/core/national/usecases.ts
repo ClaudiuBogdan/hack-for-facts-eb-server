@@ -7,6 +7,12 @@
  * lane token read in that same transaction. A bounded-stale cache may answer a
  * plain request from the last snapshot observed within the probe TTL; explicit
  * preconditions and cursor continuations always bypass it.
+ *
+ * Inside the transaction each root reads its lane token(s) first and checks its
+ * precondition; the response cached for exactly that live snapshot then
+ * answers it (pinned or not), before any costlier read. The approved token
+ * comes from the cheap slots statement; the inventory's forms statement runs
+ * only when the root computes (national-budget-cache-20261211).
  */
 
 import { err, ok, type Result } from 'neverthrow';
@@ -106,6 +112,7 @@ import {
   DEFAULT_READ_DEADLINE_MS,
   NATIONAL_SERIES_READ_DEADLINE_MS,
   type ApprovedInventory,
+  type ApprovedLaneState,
   type NationalReadPort,
   type NationalReadTx,
   type NationalResponseCache,
@@ -181,7 +188,8 @@ const withCache = async <T>(
   const stamp = cache?.begin();
   const snapshotCache = { hit: false };
   const result = await compute((snapshots) => {
-    if (cache === undefined || base === null) return undefined;
+    // A continuation page is never stored, so it is never looked up.
+    if (cache === undefined || base === null || plan.continuation === true) return undefined;
     const hit = cache.get(`${base}|${snapshots.join('|')}`);
     snapshotCache.hit = hit !== undefined;
     return hit as T | undefined;
@@ -203,22 +211,45 @@ const withCache = async <T>(
 
 // ── shared reads ─────────────────────────────────────────────────────────────
 
+interface ApprovedSnapshot {
+  readonly state: ApprovedLaneState;
+  readonly snapshot: string;
+}
+
+/** The approved lane token (slots statement only), checked against `expected`. */
+const readApprovedSnapshot = async (
+  tx: NationalReadTx,
+  expected: string | null
+): Outcome<ApprovedSnapshot> => {
+  const state = await tx.approved.laneState();
+  if (state.isErr()) return err(state.error);
+  const snapshot = approvedLaneToken(state.value.snapshotRows);
+  if (snapshot.isErr()) return err(snapshot.error);
+  const precondition = checkExpectedSnapshot(expected, snapshot.value);
+  if (precondition.isErr()) return err(precondition.error);
+  return ok({ state: state.value, snapshot: snapshot.value });
+};
+
 interface ApprovedLane {
   readonly inventory: ApprovedInventory;
   readonly snapshot: string;
 }
 
-const readApprovedLane = async (
-  tx: NationalReadTx,
-  expected: string | null
-): Outcome<ApprovedLane> => {
-  const inventory = await tx.approved.inventory();
+/**
+ * The full inventory of a checked snapshot. Its token, from the forms
+ * statement over the same rows in the same transaction, must equal the one the
+ * precondition and the cache lookup used; anything else is a defect and fails
+ * closed rather than answer under a token it was not computed for.
+ */
+const completeApprovedLane = async (lane: ApprovedSnapshot): Outcome<ApprovedLane> => {
+  const inventory = await lane.state.inventory();
   if (inventory.isErr()) return err(inventory.error);
-  const snapshot = approvedLaneToken(inventory.value.snapshotRows);
-  if (snapshot.isErr()) return err(snapshot.error);
-  const precondition = checkExpectedSnapshot(expected, snapshot.value);
-  if (precondition.isErr()) return err(precondition.error);
-  return ok({ inventory: inventory.value, snapshot: snapshot.value });
+  const token = approvedLaneToken(inventory.value.snapshotRows);
+  if (token.isErr()) return err(token.error);
+  if (token.value !== lane.snapshot) {
+    return err(serviceUnavailable('approved lane token derivations disagree'));
+  }
+  return ok({ inventory: inventory.value, snapshot: lane.snapshot });
 };
 
 interface ExecutionLane {
@@ -293,13 +324,17 @@ export const budgetNationalCatalog = (deps: NationalUsecaseDeps): Outcome<Nation
       bypass: false,
       snapshots: (value) => [value.snapshots.approved, value.snapshots.execution],
     },
-    () =>
+    (readCached) =>
       deps.port.read(
         async (tx) => {
-          const approved = await readApprovedLane(tx, null);
-          if (approved.isErr()) return err(approved.error);
+          const snapshot = await readApprovedSnapshot(tx, null);
+          if (snapshot.isErr()) return err(snapshot.error);
           const execution = await readExecutionLane(tx, null);
           if (execution.isErr()) return err(execution.error);
+          const cached = readCached([snapshot.value.snapshot, execution.value.snapshot]);
+          if (cached !== undefined) return ok(cached);
+          const approved = await completeApprovedLane(snapshot.value);
+          if (approved.isErr()) return err(approved.error);
           const coverage = coverageOf(execution.value.leaves);
           if (coverage.isErr()) return err(coverage.error);
           const items = await tx.execution.catalogItems();
@@ -386,10 +421,14 @@ export const budgetApprovedTotals = async (
       bypass: expected.value !== null,
       snapshots: (value) => [value.snapshot],
     },
-    () =>
+    (readCached) =>
       deps.port.read(
         async (tx) => {
-          const lane = await readApprovedLane(tx, expected.value);
+          const snapshot = await readApprovedSnapshot(tx, expected.value);
+          if (snapshot.isErr()) return err(snapshot.error);
+          const cached = readCached([snapshot.value.snapshot]);
+          if (cached !== undefined) return ok(cached);
+          const lane = await completeApprovedLane(snapshot.value);
           if (lane.isErr()) return err(lane.error);
           const plan = planTotals(query.value, lane.value.inventory.editions);
           if (plan.isErr()) return err(plan.error);
@@ -452,10 +491,14 @@ export const budgetApprovedSeries = async (
       bypass: expected.value !== null,
       snapshots: (value) => [value.snapshot],
     },
-    () =>
+    (readCached) =>
       deps.port.read(
         async (tx) => {
-          const lane = await readApprovedLane(tx, expected.value);
+          const snapshot = await readApprovedSnapshot(tx, expected.value);
+          if (snapshot.isErr()) return err(snapshot.error);
+          const cached = readCached([snapshot.value.snapshot]);
+          if (cached !== undefined) return ok(cached);
+          const lane = await completeApprovedLane(snapshot.value);
           if (lane.isErr()) return err(lane.error);
           const editions = lane.value.inventory.editions;
           const plans = planApprovedSeries(q, editions);
@@ -538,10 +581,14 @@ export const budgetApprovedRecords = async (
       continuation: after !== null,
       snapshots: (value) => [value.snapshot],
     },
-    () =>
+    (readCached) =>
       deps.port.read(
         async (tx) => {
-          const lane = await readApprovedLane(tx, expected);
+          const snapshot = await readApprovedSnapshot(tx, expected);
+          if (snapshot.isErr()) return err(snapshot.error);
+          const cached = readCached([snapshot.value.snapshot]);
+          if (cached !== undefined) return ok(cached);
+          const lane = await completeApprovedLane(snapshot.value);
           if (lane.isErr()) return err(lane.error);
           const resolved = resolveRecordSource(query.value.source, lane.value.inventory.editions);
           if (resolved === null) {
@@ -616,11 +663,13 @@ export const budgetExecutionReleases = async (
       bypass: expected.value !== null,
       snapshots: (value) => [value.snapshot],
     },
-    () =>
+    (readCached) =>
       deps.port.read(
         async (tx) => {
           const lane = await readExecutionLane(tx, expected.value);
           if (lane.isErr()) return err(lane.error);
+          const cached = readCached([lane.value.snapshot]);
+          if (cached !== undefined) return ok(cached);
           const coverage = coverageOf(lane.value.leaves);
           if (coverage.isErr()) return err(coverage.error);
           const labels = query.value.months.labels;
@@ -694,11 +743,13 @@ export const budgetExecutionObservations = async (
       continuation: after !== null,
       snapshots: (value) => [value.snapshot],
     },
-    () =>
+    (readCached) =>
       deps.port.read(
         async (tx) => {
           const lane = await readExecutionLane(tx, expected);
           if (lane.isErr()) return err(lane.error);
+          const cached = readCached([lane.value.snapshot]);
+          if (cached !== undefined) return ok(cached);
           let selections: readonly ResolvedSelection[];
           if (q.source.kind === 'MONTHS') {
             const ends = new Set(q.source.months.labels.map(monthEnd));
@@ -813,10 +864,8 @@ export const budgetNationalExecutionSeries = async (
           const lane = await readExecutionLane(tx, expected.value);
           if (lane.isErr()) return err(lane.error);
           // The transaction has checked the live snapshot and the caller's precondition.
-          if (fullYear) {
-            const cached = readCached([lane.value.snapshot]);
-            if (cached !== undefined) return ok(cached);
-          }
+          const cached = readCached([lane.value.snapshot]);
+          if (cached !== undefined) return ok(cached);
           const coverage = coverageOf(lane.value.leaves);
           if (coverage.isErr()) return err(coverage.error);
           const items = await tx.execution.catalogItems();
