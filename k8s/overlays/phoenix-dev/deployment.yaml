@@ -1,0 +1,18 @@
+# The platform supplies Phoenix runtime configuration through Argo CD.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hack-for-facts-eb-server
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: hack-for-facts-eb-server
+  template:
+    metadata:
+      labels:
+        app: hack-for-facts-eb-server
+    spec:
+      containers:
+        - name: hack-for-facts-eb-server
+          image: release-pin-required
