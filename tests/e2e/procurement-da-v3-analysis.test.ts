@@ -750,11 +750,57 @@ describe('rollups answer exactly as the live rows', () => {
     return out;
   };
 
+  /**
+   * The buyer's locality (owner, 11 Dec 2026): answered from da_rollup_authority_month joined to the
+   * pinned geography. Localities ranked under scopes that leave the locality free, and a locality's
+   * own figures, series, buyer and county rankings and records total. Buyers 1000001 (public
+   * entity) and 1000002 (registered office) sit in 777 (AB, Centru); 1000005 in 888, which has no
+   * county; 1000003 has no place and 1000004 no valid code. '0999' matches nothing.
+   */
+  const LOCALITY_SCOPES: readonly Record<string, unknown>[] = [
+    {},
+    { year: 2025 },
+    { buyerCounty: 'AB' },
+    { buyerRegion: 'Centru', from: '2024-03', to: '2025-06' },
+    { buyerSiruta: '777' },
+    { buyerSiruta: '777', year: 2024 },
+    { buyerSiruta: '888' },
+    { buyerSiruta: '777', authorityCui: '1000002' },
+    { buyerSiruta: '0999' },
+  ];
+  const localityBattery = async (d: AnalysisDeps): Promise<unknown[]> => {
+    const out: unknown[] = [];
+    for (const extra of LOCALITY_SCOPES) {
+      const scope = { ...DA, ...extra };
+      if (!('buyerSiruta' in extra)) {
+        for (const rankBy of ['value', 'count'] as const)
+          out.push(
+            await analysisBreakdown(d, { scope, dimension: 'buyerSiruta', topN: 3, rankBy })
+          );
+        continue;
+      }
+      out.push(await analysisStats(d, { scope }));
+      out.push(await analysisSeries(d, { scope, measure: 'valueAwardedSum', bucket: 'month' }));
+      if (!('authorityCui' in extra))
+        out.push(
+          await analysisBreakdown(d, { scope, dimension: 'authority', topN: 3, rankBy: 'value' })
+        );
+      out.push(
+        await analysisBreakdown(d, { scope, dimension: 'buyerCounty', topN: 3, rankBy: 'value' })
+      );
+      out.push(await analysisRecords(d, { scope, sort: 'value_desc', pageSize: 5 }));
+    }
+    return out;
+  };
+
   it('every stats, series, distinct, breakdown, concentration and records answer is identical', async () => {
     if (db === undefined || container === undefined) throw new Error('no database');
     await sql`update procurement_v3.da_release set data_as_of = ${AS_OF_2}`.execute(db);
     await seed(db);
     const live = await battery({
+      ...daDeps(makeDaV3AnalysisSource(db, noNaturalPersonForms)),
+    });
+    const liveLocality = await localityBattery({
       ...daDeps(makeDaV3AnalysisSource(db, noNaturalPersonForms)),
     });
     await buildRollups(db);
@@ -836,6 +882,37 @@ describe('rollups answer exactly as the live rows', () => {
             text.includes('left(r.cpv8, 2) =')
         )
       ).toBe(true);
+      // The buyer's locality: every answer equals the live one, none fails, and the aggregates
+      // read the buyer rollup joined to the pinned geography, never the purchases (only the
+      // records page lists purchases).
+      statements.length = 0;
+      const rolledLocality = await localityBattery({
+        ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
+      });
+      expect(failures(liveLocality)).toEqual([]);
+      expect(rolledLocality.length).toBe(liveLocality.length);
+      for (let index = 0; index < liveLocality.length; index += 1)
+        expect({ index, answer: rolledLocality[index] }).toEqual({
+          index,
+          answer: liveLocality[index],
+        });
+      const joined = statements.filter((text) =>
+        text.includes(
+          'left join "procurement_v3"."da_buyer_geography" g on g.authority_cui = r.authority_cui'
+        )
+      );
+      expect(joined.some((text) => text.includes('g.territorial_siruta_code as key'))).toBe(true);
+      expect(joined.some((text) => text.includes('g.territorial_siruta_code = $'))).toBe(true);
+      // Besides the records page's rows, only the publication's quality measurement (meta, read once
+      // per publication) may read the purchases.
+      expect(
+        statements.filter(
+          (text) =>
+            text.includes('"procurement_v3"."da_purchases"') &&
+            !text.includes('as supplier_display_kind') &&
+            !text.includes('as with_geo')
+        )
+      ).toEqual([]);
       // PROC-YP8P: whole-release distinct suppliers by quarter come from the quarter rows (a
       // marked quarter row shows through), and a publication without them counts as before.
       const quarterly = async (window: Record<string, unknown> = {}) =>

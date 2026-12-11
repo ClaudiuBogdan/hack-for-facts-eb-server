@@ -329,8 +329,15 @@ const GEO_JOIN = sql`
   left join core.territories t
     on t.territorial_siruta_code = ${BUYER_SIRUTA} and t.privacy_class = 'public'`;
 
-/** The key columns a rollup carries (beyond month). */
-type RollupKey = 'authority' | 'supplier' | 'cpv' | 'county';
+/** The key columns a rollup carries (beyond month); `siruta` only through `LOCALITY_ROLLUP`. */
+type RollupKey = 'authority' | 'supplier' | 'cpv' | 'county' | 'siruta';
+
+/** A chosen rollup; `geo` reads the buyer's place from the pinned geography (`LOCALITY_ROLLUP`). */
+interface ChosenRollup {
+  readonly table: string;
+  readonly keys: readonly RollupKey[];
+  readonly geo?: true;
+}
 
 /**
  * The publish-time rollups (procurement_v3, built by the data platform in the
@@ -356,6 +363,20 @@ export const DA_V3_ROLLUPS: readonly {
   { table: 'da_rollup_authority_supplier_month', keys: ['authority', 'supplier', 'county'] },
 ];
 const DISTINCT_ROLLUP = 'da_rollup_distinct';
+
+/**
+ * The buyer's locality (SIRUTA) as a rollup key, derived at read time (owner, 11 Dec 2026): the
+ * buyer rollup joined to the pinned geography on the buyer code. The data platform builds the
+ * county rollups the same way (county follows authority_cui through da_buyer_geography, in the
+ * same publish), so a locality answer equals the live scan and its localities sum to the county
+ * figures (prod, 11 Dec: all 4,602 county rows equal; GR and AR top 25 equal to live). Used only
+ * by a read that needs the locality, so every other read keeps its rollup.
+ */
+const LOCALITY_ROLLUP: ChosenRollup = {
+  table: 'da_rollup_authority_month',
+  keys: ['authority', 'county', 'siruta'],
+  geo: true,
+};
 
 /**
  * One way of reading the facts. The live form counts purchase rows; a rollup
@@ -392,6 +413,8 @@ interface Facts {
   readonly cpv: Sql;
   readonly county: Sql;
   readonly region: Sql;
+  /** The buyer's locality (SIRUTA): live or `LOCALITY_ROLLUP` only (null on the other rollups). */
+  readonly siruta: Sql;
 }
 
 /**
@@ -469,18 +492,33 @@ const liveFacts = (ctx: Ctx, geo: boolean, pointReads: boolean, joins: PartyJoin
     cpv: sql`p.category_code`,
     county: sql`t.county_code`,
     region: sql`t.region`,
+    siruta: sql`t.territorial_siruta_code`,
   };
 };
 
 /**
  * A rollup's rows, never joined to a party: every scope predicate reads the rollup's own columns
  * (a supplier scope by its supplier_ref), and the supplier key exists only on `supplierRows`.
+ * `geo` (`LOCALITY_ROLLUP`) joins the pinned geography on the rollup's buyer code and reads the
+ * buyer's place from it; a buyer without a place (or a purchase without a valid buyer code) has
+ * none, as live.
  */
-const rollupFacts = (ctx: Ctx, table: string, keys: readonly RollupKey[]): Facts => {
+const rollupFacts = (ctx: Ctx, table: string, keys: readonly RollupKey[], geo = false): Facts => {
   const withSupplier = keys.includes('supplier') && ctx.privacy;
+  const place = geo
+    ? {
+        county: sql`g.county_code`,
+        region: sql`g.region`,
+        siruta: sql`g.territorial_siruta_code`,
+      }
+    : { county: sql`r.county_code`, region: sql`r.region`, siruta: sql`null::text` };
   return {
     rollup: table,
-    from: sql`
+    from: geo
+      ? sql`
+  from ${daV3Table(table)} r
+  left join ${daV3Table(BUYER_GEOGRAPHY)} g on g.authority_cui = r.authority_cui`
+      : sql`
   from ${daV3Table(table)} r`,
     day: sql`r.month`,
     base: sql`r.purchases > 0`,
@@ -501,8 +539,7 @@ const rollupFacts = (ctx: Ctx, table: string, keys: readonly RollupKey[]): Facts
             where sp.fiscal_code_clean = ${code})`
         : sql`false`,
     cpv: sql`r.cpv8`,
-    county: sql`r.county_code`,
-    region: sql`r.region`,
+    ...place,
   };
 };
 
@@ -533,9 +570,7 @@ const dimensionKey = (f: Facts, dimension: string): Result<Sql, ApiError> => {
     case 'buyerCounty':
       return ok(f.county);
     case 'buyerSiruta':
-      return f.rollup === null
-        ? ok(sql`t.territorial_siruta_code`)
-        : err(databaseError('buyerSiruta has no rollup'));
+      return ok(f.siruta);
     default:
       return err(
         invalidInput(
@@ -559,25 +594,23 @@ const DIMENSION_KEY: Readonly<Record<string, RollupKey | null>> = {
   cpvCode: 'cpv',
   buyerRegion: 'county',
   buyerCounty: 'county',
-  buyerSiruta: null,
+  buyerSiruta: 'siruta',
 };
 
 /**
  * The smallest rollup in this snapshot that covers the scope and the dimension,
- * or null (read live): SIRUTA scopes and value bounds have no rollup.
+ * or null (read live): value bounds have no rollup. A read that needs the locality uses
+ * `LOCALITY_ROLLUP` when the buyer rollup and the pinned geography are both readable and it
+ * needs nothing beyond a buyer code, a county or region, and the locality; otherwise it is live.
  */
 const chooseRollup = (
   ctx: Ctx,
   scope: AnalysisScope,
   dimension: string | undefined
-): { readonly table: string; readonly keys: readonly RollupKey[] } | null => {
-  if (
-    scope.buyerSiruta !== undefined ||
-    scope.valueMin !== undefined ||
-    scope.valueMax !== undefined
-  )
-    return null;
+): ChosenRollup | null => {
+  if (scope.valueMin !== undefined || scope.valueMax !== undefined) return null;
   const needs = new Set<RollupKey>();
+  if (scope.buyerSiruta !== undefined) needs.add('siruta');
   if (scope.authorityCui !== undefined) needs.add('authority');
   if (scope.supplierCui !== undefined) needs.add('supplier');
   if (
@@ -594,6 +627,12 @@ const chooseRollup = (
     if (key === undefined || key === null) return null;
     needs.add(key);
   }
+  if (needs.has('siruta'))
+    return ctx.rollups.has(LOCALITY_ROLLUP.table) &&
+      ctx.rollups.has(BUYER_GEOGRAPHY) &&
+      [...needs].every((key) => LOCALITY_ROLLUP.keys.includes(key))
+      ? LOCALITY_ROLLUP
+      : null;
   return (
     DA_V3_ROLLUPS.find(
       (rollup) =>
@@ -712,7 +751,7 @@ const compile = (
   const f =
     rollup === null
       ? liveFacts(ctx, geo, pointReads, joins)
-      : rollupFacts(ctx, rollup.table, rollup.keys);
+      : rollupFacts(ctx, rollup.table, rollup.keys, rollup.geo === true);
   const conds: Sql[] = f.base === null ? [] : [f.base];
   // Codes compare in the platform's form (no leading zeros); a legacy code still matches.
   if (scope.authorityCui !== undefined)
@@ -738,7 +777,7 @@ const compile = (
     // SIRUTA codes are digits; anything else can never match.
     conds.push(
       /^\d{1,7}$/u.test(scope.buyerSiruta)
-        ? sql`t.territorial_siruta_code = ${String(Number(scope.buyerSiruta))}`
+        ? sql`${f.siruta} = ${String(Number(scope.buyerSiruta))}`
         : sql`false`
     );
   }

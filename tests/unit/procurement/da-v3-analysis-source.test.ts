@@ -457,6 +457,140 @@ describe('the authority x CPV rollup', () => {
   });
 });
 
+describe('the buyer locality, through the authority rollup and the pinned geography', () => {
+  const ROLLUPS = [
+    'da_rollup_county_month',
+    'da_rollup_cpv_month',
+    'da_rollup_authority_month',
+    'da_rollup_county_cpv_month',
+    'da_rollup_authority_cpv_month',
+    'da_rollup_supplier_month',
+    'da_rollup_supplier_cpv_month',
+    'da_rollup_authority_supplier_month',
+  ];
+  const ALL = [...ROLLUPS, 'da_buyer_geography'];
+  const COUNTY_YEAR: AnalysisScope = {
+    grain: 'direct_acquisition',
+    buyerCounty: 'CJ',
+    year: 2025,
+  };
+  const LOCALITY: AnalysisScope = { grain: 'direct_acquisition', buyerSiruta: '54975', year: 2025 };
+  const GEO_ROLLUP = ['da_buyer_geography', 'da_rollup_authority_month'];
+  const JOIN =
+    'left join "procurement_v3"."da_buyer_geography" g on g.authority_cui = r.authority_cui';
+  type Source = ReturnType<typeof makeDaV3AnalysisSource>;
+  const tablesOf = (data: readonly string[]) =>
+    [
+      ...new Set(
+        data.flatMap((text) =>
+          [...text.matchAll(/"procurement_v3"\."(da_[a-z_]+)"/gu)].map((m) => m[1])
+        )
+      ),
+    ].sort();
+
+  it("ranks a county's localities from the buyer rollup and the pinned geography, never the purchases", async () => {
+    const { data } = await run(
+      (s) => s.breakdownFor(ROUTE, COUNTY_YEAR, GEN, 'buyerSiruta', 25, 'value'),
+      { rollups: ALL }
+    );
+    expect(tablesOf(data)).toEqual(GEO_ROLLUP);
+    // The scope totals, the unknown bucket and the top localities: one rollup, one join each.
+    expect(data).toHaveLength(3);
+    for (const text of data) {
+      expect(text).toContain(JOIN);
+      expect(text).toContain('g.county_code = $');
+    }
+    expect(data.some((text) => text.includes('g.territorial_siruta_code as key'))).toBe(true);
+    expect(data.some((text) => text.includes('(g.territorial_siruta_code) is null'))).toBe(true);
+  });
+
+  it("answers a locality's figures, series and buyer ranking from the same rollup", async () => {
+    const reads: ((s: Source) => Promise<unknown>)[] = [
+      (s) => s.statsFor(ROUTE, LOCALITY, GEN),
+      (s) => s.seriesFor(ROUTE, LOCALITY, GEN, 'recordCount'),
+      (s) => s.breakdownFor(ROUTE, LOCALITY, GEN, 'authority', 25, 'value'),
+    ];
+    for (const read of reads) {
+      const { data } = await run(read, { rollups: ALL });
+      expect(tablesOf(data)).toEqual(GEO_ROLLUP);
+      for (const text of data) expect(text).toContain('g.territorial_siruta_code = $');
+    }
+  });
+
+  it('reads a locality live without the pinned geography or the buyer rollup', async () => {
+    for (const rollups of [ROLLUPS, ALL.filter((name) => name !== 'da_rollup_authority_month')]) {
+      const ranked = await run(
+        (s) => s.breakdownFor(ROUTE, COUNTY_YEAR, GEN, 'buyerSiruta', 25, 'value'),
+        { rollups }
+      );
+      expect(tablesOf(ranked.data)).toContain('da_purchases');
+      expect(ranked.sql).not.toContain(JOIN);
+      const figures = await run((s) => s.statsFor(ROUTE, LOCALITY, GEN), { rollups });
+      expect(tablesOf(figures.data)).toContain('da_purchases');
+    }
+  });
+
+  it('keeps every read that needs no locality on the tables it reads today', async () => {
+    const YEAR_ONLY: AnalysisScope = { grain: 'direct_acquisition', year: 2025 };
+    const reads: [string, (s: Source) => Promise<unknown>][] = [
+      ['county figures', (s) => s.statsFor(ROUTE, COUNTY_YEAR, GEN)],
+      ['buyer figures', (s) => s.statsFor(ROUTE, { ...AUTHORITY, year: 2025 }, GEN)],
+      ['counties ranked', (s) => s.breakdownFor(ROUTE, YEAR_ONLY, GEN, 'buyerCounty', 25, 'value')],
+      [
+        'regions ranked',
+        (s) => s.breakdownFor(ROUTE, COUNTY_YEAR, GEN, 'buyerRegion', 25, 'value'),
+      ],
+      [
+        "a county's buyers",
+        (s) => s.breakdownFor(ROUTE, COUNTY_YEAR, GEN, 'authority', 25, 'value'),
+      ],
+      [
+        "a county's CPV",
+        (s) => s.breakdownFor(ROUTE, COUNTY_YEAR, GEN, 'cpvDivision', 25, 'value'),
+      ],
+      ["a county's series", (s) => s.seriesFor(ROUTE, COUNTY_YEAR, GEN, 'recordCount')],
+    ];
+    for (const [label, read] of reads) {
+      const withGeo = await run(read, { rollups: ALL });
+      const without = await run(read, { rollups: ROLLUPS });
+      expect(withGeo.sql, label).not.toContain(JOIN);
+      expect(tablesOf(withGeo.data), label).toEqual(tablesOf(without.data));
+      expect(tablesOf(withGeo.data), label).not.toContain('da_purchases');
+    }
+  });
+
+  it('reads a locality crossed with a CPV or a supplier live', async () => {
+    const byCpv = await run(
+      (s) =>
+        s.breakdownFor(
+          ROUTE,
+          { ...COUNTY_YEAR, cpvDivision: '45' },
+          GEN,
+          'buyerSiruta',
+          25,
+          'value'
+        ),
+      { rollups: ALL }
+    );
+    expect(tablesOf(byCpv.data)).toContain('da_purchases');
+    const bySupplier = await run(
+      (s) => s.breakdownFor(ROUTE, LOCALITY, GEN, 'supplier', 25, 'value'),
+      { rollups: ALL }
+    );
+    expect(tablesOf(bySupplier.data)).toContain('da_purchases');
+  });
+
+  it('matches no row for a locality code that is not digits', async () => {
+    const { data } = await run(
+      (s) => s.statsFor(ROUTE, { ...LOCALITY, buyerSiruta: '5497a' }, GEN),
+      { rollups: ALL }
+    );
+    expect(tablesOf(data)).toEqual(GEO_ROLLUP);
+    expect(data.join('\n')).not.toContain('g.territorial_siruta_code = $');
+    expect(data.join('\n')).toContain(' and false');
+  });
+});
+
 describe('party joins', () => {
   it('probes parties per row on a records page and joins them plainly for aggregates', async () => {
     const records = await run((s) =>
