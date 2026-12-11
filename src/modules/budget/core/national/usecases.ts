@@ -4,15 +4,19 @@
  * Each root validates its raw arguments, then computes its complete public
  * payload eagerly inside ONE read-only repeatable-read transaction. Lane
  * preconditions (`expectedSnapshot`, cursor bindings) are checked against the
- * lane token read in that same transaction. A bounded-stale cache may answer a
- * plain request from the last snapshot observed within the probe TTL; explicit
- * preconditions and cursor continuations always bypass it.
+ * lane token read in that same transaction. A bounded-stale probe may answer a
+ * plain request from the last snapshot observed within the probe TTL, without
+ * a transaction; explicit preconditions and cursor continuations always bypass
+ * the probe.
  *
  * Inside the transaction each root reads its lane token(s) first and checks its
  * precondition; the response cached for exactly that live snapshot then
  * answers it (pinned or not), before any costlier read. The approved token
  * comes from the cheap slots statement; the inventory's forms statement runs
- * only when the root computes (national-budget-cache-20261211).
+ * only when the root computes (national-budget-cache-20261211). A cached
+ * response is therefore replayed for its whole TTL while the lane token stays
+ * the same: the lanes are written once per interpretation / selection, and
+ * the item catalog view changes only by a data migration (roll the pods).
  */
 
 import { err, ok, type Result } from 'neverthrow';
@@ -188,7 +192,7 @@ const withCache = async <T>(
   const stamp = cache?.begin();
   const snapshotCache = { hit: false };
   const result = await compute((snapshots) => {
-    // A continuation page is never stored, so it is never looked up.
+    // Defensive: a continuation page is never stored, so skip the lookup.
     if (cache === undefined || base === null || plan.continuation === true) return undefined;
     const hit = cache.get(`${base}|${snapshots.join('|')}`);
     snapshotCache.hit = hit !== undefined;
@@ -216,7 +220,11 @@ interface ApprovedSnapshot {
   readonly snapshot: string;
 }
 
-/** The approved lane token (slots statement only), checked against `expected`. */
+/**
+ * The approved lane token (slots statement only), checked against `expected`.
+ * A mismatch reports this token as current; it equals the forms statement's
+ * token unless the derivations drift, which `completeApprovedLane` refuses.
+ */
 const readApprovedSnapshot = async (
   tx: NationalReadTx,
   expected: string | null

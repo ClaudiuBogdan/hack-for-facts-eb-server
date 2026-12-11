@@ -586,7 +586,7 @@ export const recordsPageSql = (request: ApprovedRecordsPageRequest) => {
 
 export const makeNationalApprovedReader = (run: NationalRun): NationalApprovedReader => ({
   laneState: () =>
-    guardedRead('approved inventory slots', async (): Promise<ApprovedLaneState> => {
+    guardedRead('approved inventory', async (): Promise<ApprovedLaneState> => {
       const slots = await run(inventorySlotsSql);
       return {
         snapshotRows: inventoryTokenRows(slots.rows),

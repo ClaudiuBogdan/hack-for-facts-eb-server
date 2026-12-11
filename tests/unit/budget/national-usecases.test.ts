@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   budgetApprovedRecords,
+  budgetApprovedSeries,
   budgetApprovedTotals,
+  budgetExecutionObservations,
+  budgetExecutionReleases,
   budgetNationalCatalog,
   budgetNationalExecutionSeries,
   type NationalUsecaseDeps,
@@ -339,6 +342,59 @@ describe('the response cached for the live snapshot (national-budget-cache-20261
     expect(h.sets).toHaveLength(2);
   });
 
+  it('answers pinned approved series, releases and observations from their entries too', async () => {
+    const h = harness();
+    const series = {
+      input: {
+        axis: { ownYearApprovals: {} },
+        fund: 'STATE_BUDGET',
+        total: 'EXPENDITURE_5001_STATE_BUDGET',
+        creditType: 'BUDGET_CREDITS',
+        period: { type: 'YEAR', selection: { dates: ['2025'] } },
+      },
+    };
+    const releases = { input: { months: { type: 'MONTH', selection: { dates: ['2025-06'] } } } };
+    const observations = {
+      input: {
+        source: { months: { type: 'MONTH', selection: { dates: ['2025-06', '2025-12'] } } },
+        inputs: ['BGC'],
+        itemIds: ['mfin.bgc.revenue.total'],
+      },
+      first: 10,
+    };
+    const a = (await budgetApprovedSeries(h.deps, series))._unsafeUnwrap();
+    const r = (await budgetExecutionReleases(h.deps, releases))._unsafeUnwrap();
+    const o = (await budgetExecutionObservations(h.deps, observations))._unsafeUnwrap();
+    const computed = [
+      h.statements('approved_descriptor_candidates'),
+      h.statements('execution_release_chains'),
+      h.statements('execution_observations_page'),
+    ];
+    expect(computed).toEqual([1, 1, 1]);
+    expect(
+      (
+        await budgetApprovedSeries(h.deps, { ...series, expectedSnapshot: a.snapshot })
+      )._unsafeUnwrap()
+    ).toEqual(a);
+    expect(
+      (
+        await budgetExecutionReleases(h.deps, { ...releases, expectedSnapshot: r.snapshot })
+      )._unsafeUnwrap()
+    ).toEqual(r);
+    expect(
+      (
+        await budgetExecutionObservations(h.deps, { ...observations, expectedSnapshot: o.snapshot })
+      )._unsafeUnwrap()
+    ).toEqual(o);
+    expect(h.transactions()).toBe(6);
+    expect([
+      h.statements('approved_descriptor_candidates'),
+      h.statements('execution_release_chains'),
+      h.statements('execution_observations_page'),
+    ]).toEqual(computed);
+    expect(h.statements('approved_inventory_forms')).toBe(1);
+  });
+
   it('answers the catalog after the probe window from the lane tokens only', async () => {
     vi.useFakeTimers({ now: new Date('2026-10-03T10:00:00Z') });
     const h = harness();
@@ -371,10 +427,16 @@ describe('the response cached for the live snapshot (national-budget-cache-20261
       first: 2,
       expectedSnapshot: page.snapshot,
     });
+    const moved = harness(false);
+    moved.move(NEW_LOAD);
+    const current = (await budgetApprovedTotals(moved.deps, { input: totalsInput }))._unsafeUnwrap()
+      .snapshot;
+    expect(current).not.toBe(page.snapshot);
     expect(mismatch._unsafeUnwrapErr()).toMatchObject({
       type: 'InvalidInput',
       field: 'expectedSnapshot',
       reason: 'SNAPSHOT_CHANGED',
+      currentSnapshot: current,
     });
     expect(h.statements('approved_inventory_forms')).toBe(1);
   });

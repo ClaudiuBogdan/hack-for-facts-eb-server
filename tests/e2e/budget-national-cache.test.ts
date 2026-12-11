@@ -286,6 +286,7 @@ describe('the response cache, keyed by the live snapshot', () => {
       type: 'InvalidInput',
       field: 'expectedSnapshot',
       reason: 'SNAPSHOT_CHANGED',
+      currentSnapshot: TODAY.republished.approved,
     });
 
     h.advance(10_000);
@@ -320,7 +321,8 @@ describe('the response cache, keyed by the live snapshot', () => {
 
   it('fails closed when the two token derivations disagree, and caches nothing', async () => {
     const h = await reseed();
-    // One slot group lost: the slots token no longer matches the forms token.
+    // One slot row lost (one field of one group): that group's slot sum, and so
+    // the slots token, no longer match the forms statement.
     slotDrift = (rows) => rows.slice(1);
     const catalog = await budgetNationalCatalog(h.deps);
     expect(catalog._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
