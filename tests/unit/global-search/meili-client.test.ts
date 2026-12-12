@@ -8,6 +8,7 @@
  * hit mapping (subtitle→snippet, _rankingScore→score, doc_type from the doc,
  * `attrs` = the WHOLE raw hit, tolerant of missing fields — including the
  * retired per-source doc shape, pinned through the live method).
+ * The fixture must be generated under C collation (prod's).
  */
 
 import { createHash } from 'node:crypto';
@@ -466,7 +467,7 @@ describe('readGenerationControl', () => {
   const read = async () => client.readGenerationControl?.('entities');
 
   it('uses only the fixed internal request and returns the complete writer control', async () => {
-    expect(header.sha256).toBe('001e53a78e01523773cba76ced340da4eb7150e2fcbc30d6fcae3b9ded18ac7b');
+    expect(header.sha256).toBe('f8911e807abd2b48fd4869b1946f4d43cbe860086fcd1ba4dee7163ce13d7f5b');
     expect(createHash('sha256').update(JSON.stringify(payload)).digest('hex')).toBe(header.sha256);
     fetchSpy.mockResolvedValue(jsonResponse({ hits: [control] }));
     const configured = makeMeiliClient({ host: HOST, apiKey: KEY, policy: 'prefix-all' });

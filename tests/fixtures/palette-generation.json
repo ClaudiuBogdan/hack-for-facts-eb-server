@@ -1,7 +1,8 @@
 {
   "header": {
     "sourceCommit": "e1f1801b4090e16190ea4ac8d6b678c4cc6d3f9c",
-    "sha256": "001e53a78e01523773cba76ced340da4eb7150e2fcbc30d6fcae3b9ded18ac7b"
+    "generationNote": "The fixture must be generated under C collation (prod's).",
+    "sha256": "f8911e807abd2b48fd4869b1946f4d43cbe860086fcd1ba4dee7163ce13d7f5b"
   },
   "control": {
     "id": "palette_generation_control",
@@ -245,7 +246,7 @@
       "rank_boost": 7,
       "county_name": null,
       "entity_tags": [],
-      "identifiers": ["lege 1/2026", "Legea 1/2026", "Legea nr. 1/2026"],
+      "identifiers": ["Legea 1/2026", "Legea nr. 1/2026", "lege 1/2026"],
       "privacy_class": "public",
       "identifier_exact": "lege 1/2026",
       "name_prefixes": ["leg", "lege"]
@@ -264,7 +265,7 @@
       "rank_boost": 7,
       "county_name": null,
       "entity_tags": [],
-      "identifiers": ["lege 2/2026", "Legea 2/2026", "Legea nr. 2/2026"],
+      "identifiers": ["Legea 2/2026", "Legea nr. 2/2026", "lege 2/2026"],
       "privacy_class": "public",
       "identifier_exact": "lege 2/2026",
       "name_prefixes": ["leg", "lege"]
