@@ -173,7 +173,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   key: apiKey
-                  name: transparenta-eu-prod-meili-api-read
+                  name: prod-meili-entities-search
             - name: PROD_OPENSEARCH_USERNAME
               valueFrom:
                 secretKeyRef:
