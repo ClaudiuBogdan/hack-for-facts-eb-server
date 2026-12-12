@@ -180,13 +180,13 @@ export const baseTypeDefs = /* GraphQL */ `
     entityTags: [String!]
     "Deprecated compatibility field for pre-palette clients; always null."
     year: Int @deprecated(reason: "Ambiguous across entity types; use source-specific filters")
-    "The identity's company contribution, read fresh from the database for this request; null when none is served (see GlobalSearchResult.companyContribution)."
+    "Company values from the witnessed index generation, or null when withheld or absent. See GlobalSearchResult.companyContribution for freshness."
     company: SearchHitCompany
   }
 
-  "A search hit's company contribution, hydrated under the request's company scope (never the index's copy)."
+  "A search hit's company contribution as of the indexed registry edition."
   type SearchHitCompany {
-    "IN_EDITION: the pinned ONRC edition has a qualified profile; NOT_IN_EDITION: a public company without one (never 'not registered')."
+    "IN_EDITION means the indexed ONRC edition has a qualified profile. NOT_IN_EDITION means it lacks one."
     registryState: SearchCompanyRegistryState!
     name: String!
     "onrc_edition (the edition's qualified name) or core_organization (the directory name)."
@@ -196,7 +196,7 @@ export const baseTypeDefs = /* GraphQL */ `
     countyName: String
     "True: a public original 1048 observation; false: none, with complete status coverage; null: unknown."
     active: Boolean
-    "Public resolved identifier keys and EUIDs of the pinned edition."
+    "Public resolved identifier keys and EUIDs of the indexed edition."
     identifiers: [String!]!
   }
 
@@ -206,11 +206,10 @@ export const baseTypeDefs = /* GraphQL */ `
   }
 
   """
-  CURRENT: the candidates come from an index generation built for the request's
-  published company scope and every company value was read under it. PARTIAL:
-  company values are current, but the candidates come from a generation built
-  for another scope (recall, rank, facets and estimates are stale).
-  UNAVAILABLE: no company value is served (company-only hits are withheld).
+  CURRENT means the index generation matches the published registry scope.
+  PARTIAL serves a generation built for another scope. Company values, matches,
+  ranking, facets and estimates may be stale.
+  UNAVAILABLE withholds company values and company-only hits.
   """
   enum SearchCompanyContribution {
     CURRENT

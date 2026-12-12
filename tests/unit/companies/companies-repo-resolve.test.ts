@@ -4,10 +4,8 @@
  *
  * The query goes to the CONFIGURED palette index with the privacy-pinned,
  * role-filtered array filter, and the CUI comes from `hit.docKey` (palette
- * docs carry no `attrs.cui`). The engine's candidates — and its zero — are
- * accepted only when the palette generation is witnessed (its control read
- * before and after the fetch, equal) and was built for exactly the pinned
- * PUBLISHED scope; otherwise the existing bounded fallback answers as
+ * docs carry no `attrs.cui`). A witnessed generation supplies candidates even
+ * when its scope differs from the published scope. Stale results are marked
  * `degraded`. A scripted Kysely driver answers by statement and executes
  * nothing; every expected value is a literal.
  */
@@ -26,7 +24,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 import { upstreamError } from '@/modules/shared/core/errors.js';
 
-import { MOVED_SCOPE, PUBLISHED_SCOPE, UNAVAILABLE_SCOPE } from './registry-fixtures.js';
+import {
+  MOVED_SCOPE,
+  PUBLISHED_SCOPE,
+  UNAVAILABLE_SCOPE,
+  UNPUBLISHED_SCOPE,
+  WITHDRAWN_SCOPE,
+} from './registry-fixtures.js';
 import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 import { nonPublicAttrs, strayControl } from '../global-search/search-fixtures.js';
 
@@ -245,35 +249,42 @@ describe('resolveByName when the generation is not witnessed current', () => {
     }
   );
 
-  it('a published A → B move with identical values: the generation for A is stale', async () => {
-    const meili = meiliWith([indexHit()], [CONTROL_7]);
-    const { db } = scriptedDb();
-    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
-    // MOVED_SCOPE: edition 7, publication epoch 4 (everything else equal).
-    const res = await repo.resolveByName('dedeman', 8, meili.client, MOVED_SCOPE);
-    expect(res._unsafeUnwrap().degraded).toBe(true);
-  });
-
-  it('a stale zero is never a healthy zero', async () => {
-    const meili = meiliWith([], [null]);
-    const { db } = scriptedDb({ fallback: [] });
-    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
-    expect(
-      (await repo.resolveByName('zzz', 8, meili.client, PUBLISHED_SCOPE))._unsafeUnwrap()
-    ).toEqual({ hits: [], degraded: true });
-  });
-
-  it('a pin with no published edition is refused before anything is asked (a label needs the edition)', async () => {
+  it('keeps witnessed candidates on a scope change and flags them as degraded', async () => {
     const meili = meiliWith([indexHit()], [CONTROL_7]);
     const { db, statements } = scriptedDb();
     const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
-    const res = await repo.resolveByName('dedeman', 8, meili.client, UNAVAILABLE_SCOPE);
-    expect(res.isErr() && res.error.type).toBe('ServiceUnavailable');
-    expect(res.isErr() && res.error.message).toContain('company names cannot be evaluated');
-    expect(statements).toEqual([]);
-    expect(meili.searchEntities).not.toHaveBeenCalled();
-    expect(meili.readGenerationControl).not.toHaveBeenCalled();
+    // MOVED_SCOPE: edition 7, publication epoch 4 (everything else equal).
+    const res = await repo.resolveByName('dedeman', 8, meili.client, MOVED_SCOPE);
+    expect(res._unsafeUnwrap()).toEqual({
+      hits: [NAME_HIT('DEDEMAN S.R.L.', 'onrc_edition', 0.66)],
+      degraded: true,
+    });
+    expect(statements.some((s) => s.includes(' ilike '))).toBe(false);
   });
+
+  it('a stale zero is never a healthy zero', async () => {
+    const meili = meiliWith([], [CONTROL_7]);
+    const { db } = scriptedDb({ fallback: [] });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
+    expect((await repo.resolveByName('zzz', 8, meili.client, MOVED_SCOPE))._unsafeUnwrap()).toEqual(
+      { hits: [], degraded: true }
+    );
+  });
+
+  it.each([UNPUBLISHED_SCOPE, WITHDRAWN_SCOPE, UNAVAILABLE_SCOPE])(
+    'refuses name resolution before search or fallback when the registry is $state',
+    async (scope) => {
+      const meili = meiliWith([indexHit()], [CONTROL_7]);
+      const { db, statements } = scriptedDb();
+      const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
+      const res = await repo.resolveByName('dedeman', 8, meili.client, scope);
+      expect(res.isErr() && res.error.type).toBe('ServiceUnavailable');
+      expect(res.isErr() && res.error.message).toContain('company names cannot be evaluated');
+      expect(statements).toEqual([]);
+      expect(meili.searchEntities).not.toHaveBeenCalled();
+      expect(meili.readGenerationControl).not.toHaveBeenCalled();
+    }
+  );
 
   it('an engine failure is degraded and reads the control once (nothing to witness)', async () => {
     const meili = meiliWith('down', [CONTROL_7]);

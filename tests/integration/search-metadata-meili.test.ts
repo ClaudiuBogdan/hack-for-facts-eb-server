@@ -156,7 +156,7 @@ describe.skipIf(host === undefined || host === '')(
           is_uat: true,
           entity_tags: ['kind::uat'],
         },
-        // A qualified company (public company parent, ONRC shape): served with fresh values.
+        // A public company with indexed values.
         {
           ...base,
           id: 'company',
@@ -304,7 +304,7 @@ describe.skipIf(host === undefined || host === '')(
       // the engine also returned are withheld.
       expect(result.hits.map((hit) => hit.id).sort()).toEqual(['city', 'company', 'school']);
     });
-    it('serves the indexed company only under a matching witnessed scope', async () => {
+    it('serves the same public company and flags a stale generation after a scope change', async () => {
       const result = await search({ q: 'sibiu', docTypes: ['company'] });
       expect(result).toMatchObject({
         companyContribution: 'current',
@@ -332,10 +332,17 @@ describe.skipIf(host === undefined || host === '')(
           },
         ],
       ]);
-      const moved = recordingCompanies({ scopes: [{ scopeKey: SCOPE_B, published: true }] });
+      const moved = recordingCompanies({
+        scopes: [{ scopeKey: SCOPE_B, published: true }],
+        parents: companies.state.parents,
+      });
       const stale = await search({ q: 'sibiu', docTypes: ['company'] }, 'baseline', moved.port);
-      expect(stale.companyContributionReason).toBe('generation_scope_stale');
-      expect(stale.hits).toEqual([]);
+      expect(stale).toMatchObject({
+        companyContribution: 'partial',
+        companyContributionReason: 'generation_scope_stale',
+        companyScope: SCOPE_B,
+      });
+      expect(stale.hits).toEqual(result.hits);
       // The internal control is never a hit or a facet.
       expect(result.facets.map((facet) => facet.value)).not.toContain('palette_generation_control');
     });

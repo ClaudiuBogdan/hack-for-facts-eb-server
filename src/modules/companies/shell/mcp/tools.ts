@@ -149,7 +149,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_company_filter',
     description:
-      "Resolve a free-text company query to a filter value: company name → CUI (Meili candidates rehydrated from the public company spine; label = the pinned ONRC edition's qualified name or the directory name, see labelSource; refused while no edition is published), registration number → CUI list (exact match of the pinned edition's normalized identifier key: whitespace removed, upper-cased; no old/new format inference; refused while no edition is published), CAEN label/code → catalog code with its revision and the exact onrcCaen key '<revision>:<code>' (value = bare code for the broad caenCode filter), county name → canonical county. meta carries degraded (name: search engine unavailable, a fallback answered; not the same as zero hits), ambiguous, and for name/regnum the registry scope the hits were read under (meta.registry, meta.registryScope; also for zero hits). CAEN and county are catalog reads: meta.registry and meta.registryScope are null. registryScope (name/regnum only) binds the answer to a scope from an earlier answer: another or malformed scope is refused, never re-pinned.",
+      "Resolve a free-text company query to a filter value: company name → CUI (Meili candidates rehydrated from the public company spine; label = the pinned ONRC edition's qualified name or the directory name, see labelSource; refused while no edition is published), registration number → CUI list (exact match of the pinned edition's normalized identifier key: whitespace removed, upper-cased; no old/new format inference; refused while no edition is published), CAEN label/code → catalog code with its revision and the exact onrcCaen key '<revision>:<code>' (value = bare code for the broad caenCode filter), county name → canonical county. meta carries degraded (name search used a stale index or could not verify a current index), ambiguous, and for name/regnum the registry scope the hits were read under (meta.registry, meta.registryScope; also for zero hits). CAEN and county are catalog reads: meta.registry and meta.registryScope are null. registryScope (name/regnum only) binds the answer to a scope from an earlier answer: another or malformed scope is refused, never re-pinned.",
     inputShape: {
       dim: z.enum(['name', 'regnum', 'caen', 'county']).describe('Which dimension to resolve.'),
       q: z
@@ -205,7 +205,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
           registryScope: result.scopeKey,
         },
         summary: r.degraded
-          ? `${summary} (name search degraded — search index unavailable or not current for this registry scope; a bounded fallback answered, so this is not evidence that no such company exists)`
+          ? `${summary} (name search degraded — search index unavailable or not current for this registry scope, so this is not evidence that no such company exists)`
           : summary,
       };
     },

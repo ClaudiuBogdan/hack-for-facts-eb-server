@@ -265,7 +265,7 @@ describe('search_entities — structured envelope', () => {
     });
   });
 
-  it('serves a hit of a natural-person form with its masked name and none of its index attributes', async () => {
+  it('keeps names masked and strips index attributes even on a stale generation', async () => {
     const document = staleCompanyHit();
     const soleTrader: SearchHit = {
       ...document,
@@ -283,12 +283,16 @@ describe('search_entities — structured envelope', () => {
     });
     const tools = buildTools(
       { hits: [soleTrader, familyEnterprise, makeHit()] },
-      {},
+      { scopes: [{ scopeKey: SCOPE_B, published: true }] },
       { naturalPersonCodes: async () => ok(new Set(['123', '77'])) }
     );
     const res = await getSearchTool(tools).handler({ query: 'testescu' });
 
     expect(res.ok).toBe(true);
+    expect(res.meta).toMatchObject({
+      companyContribution: 'partial',
+      companyContributionReason: 'generation_scope_stale',
+    });
     const items = res.items as { docKey?: string; title: string; attrs?: unknown }[];
     const masked = items.find((item) => item.docKey === '123');
     expect(masked?.title).toBe('TE*****U FI***V PFA');
@@ -363,11 +367,11 @@ describe('search_entities — structured envelope', () => {
     expect(res.items).toEqual([]);
     expect(res.meta).toMatchObject({
       companyScope: SCOPE_B,
-      companyContribution: 'unavailable',
+      companyContribution: 'partial',
       companyContributionReason: 'generation_scope_stale',
     });
     expect(res.summary).not.toContain('No entities matched');
-    expect(res.summary).toContain('UNAVAILABLE (generation_scope_stale)');
+    expect(res.summary).toContain('PARTIAL (generation_scope_stale)');
     expect(res.summary).toContain('NOT evidence that no such company exists');
   });
 
@@ -560,11 +564,11 @@ describe('search_entities — an empty page states only what that page shows', (
     });
     const res = await tool.handler({ query: 'acme', limit: 1, offset: 1 });
     expect(res.meta).toMatchObject({
-      companyContribution: 'unavailable',
+      companyContribution: 'partial',
       companyContributionReason: 'generation_scope_stale',
     });
     expect(res.summary).toBe(
-      `${NO_FURTHER_LATER_PAGE('acme')} The company part of this search is UNAVAILABLE (generation_scope_stale): company results may be missing, so this is NOT evidence that no such company exists.`
+      `${NO_FURTHER_LATER_PAGE('acme')} The company part of this search is PARTIAL (generation_scope_stale): company results may be missing, so this is NOT evidence that no such company exists.`
     );
     expect(res.summary).not.toContain('No entities matched');
   });

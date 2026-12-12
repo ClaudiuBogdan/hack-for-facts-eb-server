@@ -1561,16 +1561,9 @@ export const makeCompaniesRepo = (
     // presents as `organization` — the role filter still finds it, and the
     // kind='company' validation below keeps the §link-not-merge contract.
     // The filter builder always pins privacy_class = "public".
-    // `degraded` reports that the engine's company contribution could not be
-    // used, not an empty answer (M42): the engine was unavailable, OR the
-    // palette generation was not witnessed current for THIS pinned scope (its
-    // control read before and after the fetch missing, unreadable, of another
-    // version, malformed, changed between the reads, or built for another
-    // scope). Then neither its candidates nor its zero are accepted and the
-    // existing bounded fallback answers. A witnessed engine with no
-    // company-role hit falls through to that fallback as a plain (healthy)
-    // fallback, never reported as degraded.
-    let engineNotCurrent = meili === null;
+    // A witnessed generation can supply candidates across a scope change.
+    // Flag stale matches even though the labels come from the pinned scope.
+    let engineNotCurrent = true;
     if (meili !== null) {
       const before = await readGenerationControl(meili, meiliEntitiesIndex);
       const m = await meili.searchEntities(q, meiliEntitiesIndex, {
@@ -1581,12 +1574,8 @@ export const makeCompaniesRepo = (
       const witness = m.isOk()
         ? witnessGeneration(before, await readGenerationControl(meili, meiliEntitiesIndex))
         : null;
-      const current =
-        witness?.witnessed === true &&
-        isPublished(scope) &&
-        witness.control.registryScopeKey === registryScopeKey(scope);
-      if (!current) engineNotCurrent = true;
-      if (m.isOk() && current) {
+      if (m.isOk() && witness?.witnessed === true && isPublished(scope)) {
+        engineNotCurrent = witness.control.registryScopeKey !== registryScopeKey(scope);
         // Collect candidate CUIs (ordered by Meili score), then VALIDATE them
         // against core.organizations(kind='company').
         // Search-index titles are never kept: labels come from the spine/edition.
@@ -1627,7 +1616,7 @@ export const makeCompaniesRepo = (
             });
             const hits = await labelHits(candidates.slice(0, capped), scope);
             if (hits.isErr()) return err(hits.error);
-            if (hits.value.length > 0) return ok({ hits: hits.value, degraded: false });
+            if (hits.value.length > 0) return ok({ hits: hits.value, degraded: engineNotCurrent });
           } catch (error) {
             return err(databaseError('resolveByName validation failed', error));
           }
@@ -1635,7 +1624,7 @@ export const makeCompaniesRepo = (
         // A witnessed engine with no company-role hit for this query → pg fallback.
       }
     }
-    // pg fallback (degraded when the engine's contribution was not usable): capped,
+    // pg fallback when no usable candidates remain: capped,
     // kind='company'-scoped, TS diacritic fold. No unaccent,
     // no trigram-index reliance (§15.7). The LIMIT caps the matches returned,
     // not the rows visited: a scan can still cover the whole table, within the

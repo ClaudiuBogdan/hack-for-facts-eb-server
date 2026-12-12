@@ -409,20 +409,13 @@ export interface SearchHit {
   readonly entityTags?: readonly string[];
   /** Year (facet/sort). */
   readonly year?: number;
-  /**
-   * The identity's company contribution, hydrated fresh from the database for
-   * this request (never the index's copy); null when none is served.
-   */
+  /** Company values from the witnessed index generation, or null when withheld or absent. */
   readonly company?: SearchHitCompany | null;
 }
 
-/**
- * The company contribution of a search hit (scrapper `palette-company-v1`
- * fields), read fresh under the request's company scope. Index values are
- * candidates only; these are the served values.
- */
+/** The company contribution of a search hit (scrapper `palette-company-v1` fields). */
 export interface SearchHitCompany {
-  /** `in_edition` when the pinned edition has a qualified profile, else `not_in_edition`. */
+  /** `in_edition` when the indexed edition has a qualified profile, else `not_in_edition`. */
   readonly registryState: 'in_edition' | 'not_in_edition';
   readonly name: string;
   readonly nameSource: 'onrc_edition' | 'core_organization';
@@ -440,12 +433,9 @@ export interface SearchHitCompany {
 }
 
 /**
- * Whether the company part of a search answer is current: `current` (the
- * index generation was built for the request's published company scope and
- * every company value was hydrated under it), `partial` (fresh values under a
- * published scope, but candidates from a generation built for another scope:
- * recall, rank, facets and estimates are stale) or `unavailable` (no company
- * value is served).
+ * A `current` generation matches the published registry scope. A `partial`
+ * answer serves a different scope's generation, so matches and company values
+ * may be stale. An `unavailable` answer serves no company values.
  */
 export type SearchCompanyContribution = 'current' | 'partial' | 'unavailable';
 

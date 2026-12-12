@@ -1333,7 +1333,7 @@ export const makeCompanyList = async (
         .filter((c): c is string => c !== null && !isWithheldCompanyIdentifier(c));
       if (resolved.value.degraded)
         caveats.push(
-          'name search degraded (search index unavailable or not current for this registry scope; a bounded fallback answered)'
+          'name search degraded (search index unavailable or not current for this registry scope)'
         );
       const existing =
         (filter['cui'] as { in?: readonly string[]; eq?: string } | undefined) ?? undefined;
@@ -1612,11 +1612,7 @@ export const toCompanyResolveHits = (res: CompanyResolveResponse): CompanyResolv
  */
 export interface CompanyResolveResult {
   readonly hits: readonly CompanyResolveHitOut[];
-  /**
-   * NAME: the search engine was unavailable or its generation was not
-   * witnessed current for the pinned scope (a bounded fallback answered);
-   * never "zero hits".
-   */
+  /** For NAME, the index was stale, unwitnessed or unavailable. */
   readonly degraded: boolean;
   readonly ambiguous: boolean;
   readonly registry: CompanyRegistryEnvelope | null;

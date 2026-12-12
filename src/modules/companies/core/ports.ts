@@ -186,10 +186,9 @@ export interface CompaniesRepository extends CompanyRegistryScopePort {
    * PRIMARY = kernel Meili (company/organizations index). Postgres has no trigram
    * index on the name → an `ILIKE '%q%'` is a 3.99M-row seq scan, FORBIDDEN as the
    * default. The pg fallback (kind='company'-scoped, TS diacritic fold,
-   * hard-capped) answers when Meili gave no usable company candidate; it sets
-   * `degraded` when Meili was unavailable OR its palette generation was not
-   * witnessed current for `scope` (generation-control read before and after
-   * the fetch, built for this published scope). Candidates are rehydrated
+   * hard-capped) answers when Meili gave no usable company candidate.
+   * A witnessed generation for another scope still supplies candidates.
+   * `degraded` flags a stale, unwitnessed or unavailable index. Candidates are rehydrated
    * from the public spine (and the pinned edition's qualified name); search
    * text is never presence evidence.
    */

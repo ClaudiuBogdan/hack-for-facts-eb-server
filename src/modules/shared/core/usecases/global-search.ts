@@ -25,8 +25,8 @@
  * after the candidate cache, so a cached page is masked by the forms as they
  * are now. When that read fails, every CUI identity is withheld, as for a
  * missing check.
- * Missing/expired access or an unwitnessed generation withholds CUI identities;
- * a source-scope change withholds company-owned values until a new generation.
+ * Missing or expired access and unwitnessed generations withhold CUI identities.
+ * A different published scope makes the indexed company values stale but usable.
  * Candidate caching, source-role separation, and honest outage behavior remain.
  *
  * THE DEGRADE PATH, AND WHY IT SHRANK (SEARCH_LAYER_REVIEW_2026-08-25.md D5).
@@ -365,11 +365,7 @@ const refreshIdentity = (
     ? (hit.identifiers ?? [cui]).filter((v) => !(indexCompany.identifiers ?? []).includes(v))
     : [cui];
   const identifiers = dedupe([...independentIds, ...(values?.identifiers ?? [])]);
-  // Generic county of a company parent: the ONRC company county; when that is
-  // known to be absent (values read, county null), the identity's own public
-  // institution role may supply its current territory county (fresh database
-  // evidence only, never the index's or a stale core county). For another
-  // identity only an index company contribution made it company-derived.
+  // When the company has no county, its public institution role can supply one.
   const institutionCounty =
     parent.kind === 'company' ? (parent.independentCountyName ?? null) : null;
   const countyName = companyParent
@@ -474,7 +470,7 @@ const serveCandidate = (hit: SearchHit, context: ServingContext): SearchHit | nu
   if (parent === undefined || parent.kind === 'private') return null;
   const values =
     parent.kind === 'company' && context.state !== 'unavailable' ? parent.values : null;
-  // A company document is all company-owned: nothing current to show → withheld.
+  // A company document needs a usable company contribution.
   if (hit.docType === 'company' && values === null) return null;
   const served = refreshIdentity(hit, key.cui, parent, values, context.separable);
   return context.personForms.has(key.cui) ? personFormIdentity(served, key.cui) : served;
@@ -757,11 +753,7 @@ export const makeGlobalSearch = async (
   const access = deps.companySearch?.readAccessSnapshot?.() ?? null;
   const parents = new Map<string, SearchCuiParent>();
   let malformed = false;
-  const current =
-    access !== null &&
-    access.published &&
-    witness.witnessed &&
-    witness.control.registryScopeKey === access.scopeKey;
+  const canServeCompany = access !== null && access.published && witness.witnessed;
   for (const hit of candidates) {
     const key = identityKeyOf(hit);
     if (key.kind !== 'cui') continue;
@@ -780,9 +772,9 @@ export const makeGlobalSearch = async (
         ? { kind: 'none' }
         : {
             kind: 'company',
-            values: current ? projected : null,
+            values: canServeCompany ? projected : null,
             independentCountyName:
-              current &&
+              canServeCompany &&
               projected.countyCode === null &&
               !access.privateInstitutionCuis.has(key.cui)
                 ? (hit.countyName ?? null)
@@ -795,22 +787,18 @@ export const makeGlobalSearch = async (
   // codes as they are now. Unreadable: no identity can be served with a name.
   const forms = await deps.naturalPersonForms.naturalPersonCodes(servedIdentityCuis(candidates));
   const formsUnreadable = forms.isErr();
+  let reason: SearchCompanyContributionReason | null = null;
+  if (access === null || malformed || formsUnreadable) reason = 'company_check_unavailable';
+  else if (!witness.witnessed) reason = witness.reason;
+  else if (!access.published) reason = 'registry_not_published';
+  else if (witness.control.registryScopeKey !== access.scopeKey) reason = 'generation_scope_stale';
   const context: ServingContext = {
-    state: current && !malformed && !formsUnreadable ? 'current' : 'unavailable',
+    state:
+      reason === null ? 'current' : reason === 'generation_scope_stale' ? 'partial' : 'unavailable',
     parents: access !== null && witness.witnessed && !formsUnreadable ? parents : null,
     separable: witness.witnessed,
     personForms: forms.isOk() ? forms.value : new Set<string>(),
   };
-  const reason: SearchCompanyContributionReason | null =
-    current && !malformed && !formsUnreadable
-      ? null
-      : access === null || malformed || formsUnreadable
-        ? 'company_check_unavailable'
-        : !witness.witnessed
-          ? witness.reason
-          : !access.published
-            ? 'registry_not_published'
-            : 'generation_scope_stale';
 
   const hits = candidates.flatMap((hit) => serveCandidate(hit, context) ?? []);
   const facets = toFacets(answer.facetDistribution);

@@ -6,9 +6,8 @@
  *  - the generation control is parsed strictly (18 keys, versions, bigints,
  *    civil date) and read before AND after the candidate fetch;
  *  - only engine candidates are cached, keyed by generation + scope;
- *  - every request hydrates fresh (cache hits and empty pages included);
- *  - company-owned values come only from that hydration, other roles' values
- *    stay when separable, a known private parent vetoes any candidate;
+ *  - each request checks the live access snapshot, including on cache hits;
+ *  - company values come from the index, subject to the live vetoes;
  *  - the state is current / partial / unavailable, never a healthy stale zero;
  *  - continuation follows the candidates, not the visible hits.
  */
@@ -30,6 +29,7 @@ import {
   ACME_NOW,
   CONTROL_A,
   CONTROL_B,
+  SCOPE_A,
   SCOPE_B,
   UNREADABLE,
   billHit,
@@ -198,40 +198,81 @@ describe('Meili-only company serving', () => {
     expect(companies.hydrations).toEqual([]);
   });
 
-  it('withholds company values when the background scope changes, retaining separable other roles', async () => {
+  it('serves and logs stale company values under the live published scope', async () => {
     const { deps } = setup(
       { page: page(ALL_HITS()) },
       { scopes: [{ scopeKey: SCOPE_B, published: true }] }
     );
+    const logs: unknown[] = [];
+    const logger = { info: (entry: unknown) => logs.push(entry) };
+    const result = (await makeGlobalSearch({ ...deps, logger }, { q: 'acme' }))._unsafeUnwrap();
+    const stale = {
+      companyContribution: 'partial',
+      companyContributionReason: 'generation_scope_stale',
+    };
+    expect(result).toMatchObject({
+      ...stale,
+      degraded: false,
+      companyScope: SCOPE_B,
+      generation: { registryScopeKey: SCOPE_A },
+    });
+    expect(logs[0]).toMatchObject(stale);
+    expect(result.hits[0]).toMatchObject({ docType: 'company', company: { name: 'ACME OLD SRL' } });
+    expect(result.hits.find((hit) => hit.docType === 'organization')?.company?.name).toBe(
+      'RATB OLD'
+    );
+    expect(result.hits.find((hit) => hit.docType === 'ngo')?.title).toBe('ASOCIATIA PRIETENII');
+    expect((await confirmGlobalSearchServed(deps, result)).isOk()).toBe(true);
+  });
+
+  it('applies the private company and institution vetoes across editions', async () => {
+    const mixed = mixedInstitutionHit();
+    const { deps, companies } = setup({
+      page: page([
+        staleCompanyHit(),
+        { ...mixed, attrs: { ...mixed.attrs, company_county_code: null } },
+      ]),
+    });
+    const companySearch = {
+      ...companies.port,
+      readAccessSnapshot: () => ({
+        scopeKey: 'onrc:published:43:4:17',
+        published: true,
+        privateCuis: new Set(['123']),
+        privateInstitutionCuis: new Set(['456']),
+      }),
+    };
+    const result = (
+      await makeGlobalSearch({ ...deps, companySearch }, { q: 'acme' })
+    )._unsafeUnwrap();
+    expect(result.companyContribution).toBe('partial');
+    expect(result.hits).toMatchObject([{ docKey: '456', company: { name: 'RATB OLD' } }]);
+    expect(result.hits[0]).not.toHaveProperty('countyName');
+  });
+
+  it('withholds company values when the registry is unpublished', async () => {
+    const { deps } = setup(
+      { page: page([staleCompanyHit(), mixedInstitutionHit()]) },
+      { scopes: [{ scopeKey: 'onrc:withdrawn:42:4:17', published: false }] }
+    );
     const result = (await makeGlobalSearch(deps, { q: 'acme' }))._unsafeUnwrap();
     expect(result).toMatchObject({
       companyContribution: 'unavailable',
-      companyContributionReason: 'generation_scope_stale',
+      companyContributionReason: 'registry_not_published',
+      hits: [{ docType: 'organization', company: null }],
     });
-    expect(result.hits.some((hit) => hit.docType === 'company')).toBe(false);
-    expect(result.hits.find((hit) => hit.docType === 'organization')?.company).toBeNull();
-    expect(result.hits.find((hit) => hit.docType === 'ngo')?.title).toBe('ASOCIATIA PRIETENII');
   });
 
-  it.each([null])(
-    'withholds CUI identities without a current access snapshot (%s)',
-    async (snapshot) => {
-      const { deps } = setup({
-        page: page([staleCompanyHit(), ngoHit(), billHit(), registryNgoHit()]),
-      });
-      const result = (
-        await makeGlobalSearch(
-          {
-            ...deps,
-            companySearch: { ...deps.companySearch!, readAccessSnapshot: () => snapshot },
-          },
-          { q: 'acme' }
-        )
-      )._unsafeUnwrap();
-      expect(result.hits.map((hit) => hit.docType)).toEqual(['bill', 'ngo']);
-      expect(result.companyContribution).toBe('unavailable');
-    }
-  );
+  it('withholds CUI identities without a current access snapshot', async () => {
+    const { deps } = setup(
+      { page: page([staleCompanyHit(), ngoHit(), billHit(), registryNgoHit()]) },
+      { failHydrate: true }
+    );
+    const result = (await makeGlobalSearch(deps, { q: 'acme' }))._unsafeUnwrap();
+    expect(result.hits.map((hit) => hit.docType)).toEqual(['bill', 'ngo']);
+    expect(result.companyContribution).toBe('unavailable');
+    expect(result.companyContributionReason).toBe('company_check_unavailable');
+  });
 
   it.each([null, UNREADABLE, { ...CONTROL_A, projection_version: 'unsupported' }] as const)(
     'withholds all CUI identities without a witnessed generation',

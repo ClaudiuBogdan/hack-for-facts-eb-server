@@ -1102,7 +1102,7 @@ const objectsAndQuery = /* GraphQL */ `
   type CompanyResolveResult {
     "The same hits companyResolve returns."
     hits: [CompanyResolveHit!]!
-    "NAME: the search engine was unavailable, or its index generation was not witnessed current for this registry scope, and a capped fallback answered. Never a synonym for zero hits; false for REGNUM/CAEN/COUNTY."
+    "For NAME, the index was stale, unwitnessed or unavailable. Stale candidates still receive current labels. False for REGNUM/CAEN/COUNTY."
     degraded: Boolean!
     "More than one hit."
     ambiguous: Boolean!
