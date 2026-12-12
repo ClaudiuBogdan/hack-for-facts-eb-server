@@ -107,6 +107,44 @@ const mapHit = (h: Record<string, unknown>, indexUid: string): SearchHit => {
   };
 };
 
+const PUBLIC_CLAUSE = 'privacy_class = "public"';
+
+// Meili ANDs top-level array entries. Rebuild the array from flat string
+// clauses so an OR expression can never replace the independent public term.
+const publicSearch = (
+  config: MeiliClientConfig,
+  index: string,
+  body: Readonly<Record<string, unknown>>,
+  timeoutMs: number
+): Promise<Response> => {
+  const supplied = body['filter'] ?? [];
+  if (!Array.isArray(supplied)) throw new Error('Expected an array of search clauses');
+  const filter = [PUBLIC_CLAUSE];
+  for (const clause of supplied) {
+    if (typeof clause !== 'string') throw new Error('Expected a flat search filter');
+    if (clause !== PUBLIC_CLAUSE) filter.push(clause);
+  }
+  return fetch(`${config.host}/indexes/${encodeURIComponent(index)}/search`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${config.apiKey}`,
+    },
+    body: JSON.stringify({ ...body, filter }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+};
+
+// The only authenticated request outside publicSearch. The marker has no
+// caller-supplied query options. Retrieve every displayed key for strict validation.
+const CONTROL_REQUEST = JSON.stringify({
+  q: '',
+  filter: 'doc_type = "palette_generation_control" AND privacy_class = "internal"',
+  limit: 2,
+  attributesToRetrieve: ['*'],
+});
+
 export const makeMeiliClient = (config: MeiliClientConfig): MeiliClient => {
   // `multiSearch`/`searchIndividually` (and the `timeoutMs` config) were
   // removed 2026-08-26 with the port entry — zero production callers after
@@ -125,29 +163,20 @@ export const makeMeiliClient = (config: MeiliClientConfig): MeiliClient => {
       }
     ): Promise<Result<EntitiesSearchResult, ApiError>> {
       try {
-        // `filter` is the Meili ARRAY form from `buildEntitiesFilter` (an array
-        // of allowlisted, JSON-quoted expression strings AND-ed together) — pass
-        // it straight through. `showRankingScore` is required or `_rankingScore`
-        // (→ `score`) is never returned. Highlighting is intentionally NOT
-        // requested: nothing consumes `_formatted` yet (the client highlights
-        // locally); add `attributesToHighlight` + map it when a consumer needs it.
-        const resp = await fetch(`${config.host}/indexes/${index}/search`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${config.apiKey}`,
-          },
-          body: JSON.stringify({
+        const resp = await publicSearch(
+          config,
+          index,
+          {
             q,
             ...searchRequestPolicy(q, opts.policy),
             limit: opts.limit,
-            ...(opts.offset !== undefined && { offset: opts.offset }),
-            ...(opts.filter !== undefined && { filter: opts.filter }),
-            ...(opts.facets !== undefined && { facets: opts.facets }),
+            offset: opts.offset,
+            filter: opts.filter,
+            facets: opts.facets,
             showRankingScore: true,
-          }),
-          signal: AbortSignal.timeout(ENTITIES_SEARCH_TIMEOUT_MS),
-        });
+          },
+          ENTITIES_SEARCH_TIMEOUT_MS
+        );
 
         // Surface a non-OK response (INCLUDING `index_not_found`) as an error so
         // the usecase degrades to Postgres — never an `ok` with empty hits (that
@@ -165,7 +194,9 @@ export const makeMeiliClient = (config: MeiliClientConfig): MeiliClient => {
           estimatedTotalHits?: number;
         };
         return ok({
-          hits: data.hits.map((h) => mapHit(h, index)),
+          hits: data.hits
+            .filter((hit) => hit['privacy_class'] === 'public')
+            .map((hit) => mapHit(hit, index)),
           facetDistribution: data.facetDistribution ?? {},
           estimatedTotalHits: data.estimatedTotalHits ?? data.hits.length,
         });
@@ -178,8 +209,6 @@ export const makeMeiliClient = (config: MeiliClientConfig): MeiliClient => {
     },
 
     async readGenerationControl(index: string): Promise<Result<unknown, ApiError>> {
-      // This internal request takes no public search options or policy. Retrieve
-      // every displayed key so the strict validator can reject extra fields.
       try {
         const resp = await fetch(`${config.host}/indexes/${encodeURIComponent(index)}/search`, {
           method: 'POST',
@@ -188,12 +217,7 @@ export const makeMeiliClient = (config: MeiliClientConfig): MeiliClient => {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${config.apiKey}`,
           },
-          body: JSON.stringify({
-            q: '',
-            filter: 'doc_type = "palette_generation_control" AND privacy_class = "internal"',
-            limit: 2,
-            attributesToRetrieve: ['*'],
-          }),
+          body: CONTROL_REQUEST,
           signal: AbortSignal.timeout(ENTITIES_SEARCH_TIMEOUT_MS),
         });
         if (!resp.ok) {
@@ -230,20 +254,16 @@ export const makeMeiliClient = (config: MeiliClientConfig): MeiliClient => {
         if (!resp.ok)
           return err(upstreamError(`meili health ${String(resp.status)}`, 'meilisearch'));
         for (const index of config.indexes ?? []) {
-          const probe = await fetch(`${config.host}/indexes/${index}/search`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${config.apiKey}`,
-            },
-            body: JSON.stringify({
+          const probe = await publicSearch(
+            config,
+            index,
+            {
               q: 'municipiul',
               ...searchRequestPolicy('municipiul', config.policy),
-              filter: ['privacy_class = "public"'],
               limit: 0,
-            }),
-            signal: AbortSignal.timeout(3000),
-          });
+            },
+            3000
+          );
           if (!probe.ok)
             return err(
               upstreamError(

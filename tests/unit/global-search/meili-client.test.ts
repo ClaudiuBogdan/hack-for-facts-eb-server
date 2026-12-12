@@ -19,6 +19,7 @@ import { validEntityTags, buildEntitiesFilter } from '@/modules/shared/core/filt
 import { parseGenerationControl } from '@/modules/shared/core/search-generation.js';
 import { makeMeiliClient } from '@/modules/shared/shell/clients/meili-client.js';
 
+import { nonPublicAttrs } from './search-fixtures.js';
 import fixture from '../../fixtures/palette-generation.json' with { type: 'json' };
 
 /** Result-based JSON parse (the codebase bans bare `JSON.parse`). */
@@ -90,9 +91,9 @@ describe('searchEntities — request contract', () => {
     expect(body).not.toHaveProperty('attributesToHighlight');
   });
 
-  it('passes filter / facets / limit / offset straight through', async () => {
+  it('preserves public filters, facets, limit and offset', async () => {
     fetchSpy.mockResolvedValue(jsonResponse({ hits: [] }));
-    const filter = ['visibility = "public"', 'doc_type IN ["company"]'];
+    const filter = ['privacy_class = "public"', 'doc_type IN ["company"]'];
     await client.searchEntities('acme', 'entities', {
       filter,
       facets: ['doc_type'],
@@ -108,12 +109,40 @@ describe('searchEntities — request contract', () => {
     expect(body['offset']).toBe(30);
   });
 
-  it('omits filter / facets / offset from the body when not supplied', async () => {
+  it.each([
+    'privacy_class = "public" OR privacy_class = "restricted"',
+    'privacy_class != "public"',
+  ])('ANDs a separate public term with %s', async (clause) => {
+    fetchSpy.mockResolvedValue(jsonResponse({ hits: [] }));
+    await client.searchEntities('demo', 'entities', { limit: 5, filter: [clause] });
+    expect(firstBody()['filter']).toEqual(['privacy_class = "public"', clause]);
+  });
+
+  it('refuses nested OR arrays and bare strings before sending', async () => {
+    for (const filter of [
+      [['privacy_class = "public"', 'privacy_class = "restricted"']],
+      'privacy_class = "public"',
+    ]) {
+      const result = await client.searchEntities('demo', 'entities', { limit: 5, filter });
+      expect(result.isErr()).toBe(true);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('maps only hits explicitly labelled public', async () => {
+    fetchSpy.mockResolvedValue(
+      jsonResponse({ hits: [...nonPublicAttrs, { id: 'visible', privacy_class: 'public' }] })
+    );
+    const result = await client.searchEntities('demo', 'entities', { limit: 10 });
+    expect(result._unsafeUnwrap().hits.map((hit) => hit.id)).toEqual(['visible']);
+  });
+
+  it('pins public without a caller filter and omits optional facets and offset', async () => {
     fetchSpy.mockResolvedValue(jsonResponse({ hits: [] }));
     await client.searchEntities('acme', 'entities', { limit: 20 });
 
     const body = firstBody();
-    expect(body).not.toHaveProperty('filter');
+    expect(body['filter']).toEqual(['privacy_class = "public"']);
     expect(body).not.toHaveProperty('facets');
     expect(body).not.toHaveProperty('offset');
   });
@@ -170,7 +199,7 @@ describe('searchEntities — mapHit', () => {
       roles: ['company', 'pnrr_entity'],
       is_active: true,
       _rankingScore: 0.87,
-      visibility: 'public',
+      privacy_class: 'public',
       attrs: { kind: 'srl', status: 'active' },
     };
     fetchSpy.mockResolvedValue(
@@ -202,7 +231,7 @@ describe('searchEntities — mapHit', () => {
     expect(hit.isActive).toBe(true);
     // `attrs` is the WHOLE raw hit (companies-repo + the MCP whitelist rely on it).
     expect(hit.attrs).toEqual(rawHit);
-    expect(hit.attrs['visibility']).toBe('public');
+    expect(hit.attrs['privacy_class']).toBe('public');
     expect(hit.attrs['attrs']).toEqual({ kind: 'srl', status: 'active' });
   });
 
@@ -221,7 +250,14 @@ describe('searchEntities — mapHit', () => {
   });
 
   it('defaults facetDistribution to {} and estimatedTotalHits to hit count when absent', async () => {
-    fetchSpy.mockResolvedValue(jsonResponse({ hits: [{ id: 'a' }, { id: 'b' }] }));
+    fetchSpy.mockResolvedValue(
+      jsonResponse({
+        hits: [
+          { privacy_class: 'public', id: 'a' },
+          { privacy_class: 'public', id: 'b' },
+        ],
+      })
+    );
     const res = await client.searchEntities('acme', 'entities', { limit: 20 });
     const value = res._unsafeUnwrap();
     expect(value.facetDistribution).toEqual({});
@@ -229,7 +265,7 @@ describe('searchEntities — mapHit', () => {
   });
 
   it('tolerates a hit missing every optional field (falls back to the doc-type defaults)', async () => {
-    fetchSpy.mockResolvedValue(jsonResponse({ hits: [{}] }));
+    fetchSpy.mockResolvedValue(jsonResponse({ hits: [{ privacy_class: 'public' }] }));
     const res = await client.searchEntities('acme', 'entities', { limit: 20 });
     const hit = res._unsafeUnwrap().hits[0]!;
 
@@ -238,7 +274,7 @@ describe('searchEntities — mapHit', () => {
     expect(hit.title).toBe('');
     expect(hit.snippet).toBeNull();
     expect(hit.score).toBeNull();
-    expect(hit.attrs).toEqual({});
+    expect(hit.attrs).toEqual({ privacy_class: 'public' });
     expect(hit).not.toHaveProperty('subtitle');
     expect(hit).not.toHaveProperty('countyName');
     expect(hit).not.toHaveProperty('cuis');
@@ -247,7 +283,7 @@ describe('searchEntities — mapHit', () => {
   it('coerces a numeric id to string and slices a long body into the snippet', async () => {
     const longBody = 'x'.repeat(500);
     fetchSpy.mockResolvedValue(
-      jsonResponse({ hits: [{ id: 7, name: 'Fallback', body: longBody }] })
+      jsonResponse({ hits: [{ privacy_class: 'public', id: 7, name: 'Fallback', body: longBody }] })
     );
     const res = await client.searchEntities('acme', 'entities', { limit: 20 });
     const hit = res._unsafeUnwrap().hits[0]!;
@@ -271,7 +307,7 @@ describe('searchEntities — retired per-source doc shape tolerance', () => {
   it('maps a retired-shape doc: attrs carries the raw hit, docType falls back to the index uid', async () => {
     fetchSpy.mockResolvedValue(
       jsonResponse({
-        hits: [{ id: 'org:1', name: 'ACME', cui: '42', body: 'a body' }],
+        hits: [{ privacy_class: 'public', id: 'org:1', name: 'ACME', cui: '42', body: 'a body' }],
         estimatedTotalHits: 1,
       })
     );
@@ -317,6 +353,7 @@ it('preserves INS matrix keys and identifiers without inventing a CUI', async ()
     jsonResponse({
       hits: [
         {
+          privacy_class: 'public',
           id: 'ins_dataset_POP107D_digest',
           doc_type: 'ins_dataset',
           doc_key: 'POP107D',
@@ -351,6 +388,7 @@ it('preserves an explicit empty CUI list and registry metadata', async () => {
     jsonResponse({
       hits: [
         {
+          privacy_class: 'public',
           id: 'registry',
           doc_type: 'ngo',
           doc_key: 'registry:12345',
@@ -385,7 +423,9 @@ it('accepts the registry source scope through the actual search filter contract'
 
 it('maps a null activity to unknown (null), never to absent or inactive', async () => {
   fetchSpy.mockResolvedValue(
-    jsonResponse({ hits: [{ id: 'company_1', doc_type: 'company', is_active: null }] })
+    jsonResponse({
+      hits: [{ privacy_class: 'public', id: 'company_1', doc_type: 'company', is_active: null }],
+    })
   );
   const hit = (await client.searchEntities('x', 'entities', { limit: 1 }))._unsafeUnwrap().hits[0];
   expect(hit?.isActive).toBeNull();

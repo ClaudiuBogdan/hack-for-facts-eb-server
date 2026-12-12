@@ -1,12 +1,133 @@
-import { describe, expect, it } from 'vitest';
+import {
+  DummyDriver,
+  Kysely,
+  PostgresAdapter,
+  PostgresIntrospector,
+  PostgresQueryCompiler,
+} from 'kysely';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 import { buildEntitiesFilter } from '@/modules/shared/core/filters/meili-array.js';
 import { projectedCompanyValues } from '@/modules/shared/core/projected-company-values.js';
 import { readGenerationControl } from '@/modules/shared/core/search-generation.js';
 import { SEARCH_ENTITY_DOC_TYPES } from '@/modules/shared/core/types.js';
 import { makeMeiliClient } from '@/modules/shared/shell/clients/meili-client.js';
+import {
+  makeKernelResolvers,
+  type KernelResolverDeps,
+} from '@/modules/shared/shell/graphql/resolvers.js';
+import { makeKernelMcpTools } from '@/modules/shared/shell/mcp/tools.js';
+import { createCache } from '@/modules/shared/shell/middleware/cache.js';
+import { createRateLimiter } from '@/modules/shared/shell/middleware/rate-limiter.js';
 
+import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
 import fixture from '../fixtures/palette-generation.json' with { type: 'json' };
+import { PUBLISHED_SCOPE } from '../unit/companies/registry-fixtures.js';
+import { recordingCompanies } from '../unit/global-search/search-fixtures.js';
+
+import type { MeiliClient, ProdDatabase } from '@/modules/shared/index.js';
+
+// Use the real resolvers and HTTP client. Only the database is a stand-in:
+// the empty driver lets us observe the bounded company fallback without I/O.
+const exerciseReaders = async (client: MeiliClient, q: string) => {
+  const globalSearchDeps = {
+    meiliClient: client,
+    meiliIndexes: ['entities'],
+    companySearch: recordingCompanies({}).port,
+    naturalPersonForms: noNaturalPersonForms,
+  };
+  const resolvers = makeKernelResolvers({
+    globalSearchDeps,
+    cache: createCache({ ttlMs: 60000, maxEntries: 20 }),
+    rateLimiter: createRateLimiter({ maxTokens: 100, windowMs: 60000 }),
+  } as unknown as KernelResolverDeps) as {
+    Query: {
+      searchEntities: (root: unknown, args: { q: string }, context: unknown) => Promise<unknown>;
+    };
+  };
+  const graphql = await resolvers.Query.searchEntities(null, { q }, {});
+  const tool = makeKernelMcpTools({
+    globalSearchDeps,
+    identityRepo: {} as never,
+    entity360Deps: {} as never,
+    clientBaseUrl: 'https://example.test',
+  }).find((t) => t.name === 'search_entities');
+  if (tool === undefined) throw new Error('Missing search tool');
+  const mcp = await tool.handler({ query: q });
+  const statements: string[] = [];
+  const db = new Kysely<ProdDatabase>({
+    dialect: {
+      createAdapter: () => new PostgresAdapter(),
+      createDriver: () => new DummyDriver(),
+      createIntrospector: (d) => new PostgresIntrospector(d),
+      createQueryCompiler: () => new PostgresQueryCompiler(),
+    },
+    log: (event) => {
+      if (event.level === 'query') statements.push(event.query.sql);
+    },
+  });
+  const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
+  const companies = await repo.resolveByName(q, 8, client, {
+    ...PUBLISHED_SCOPE,
+    editionId: '42',
+    accessEpoch: '17',
+  });
+  await db.destroy();
+  expect(statements.some((sql) => sql.includes(' ilike '))).toBe(true);
+  const health = await client.healthCheck();
+  return { graphql, mcp, companies: companies._unsafeUnwrap(), healthy: health.isOk() };
+};
+
+describe('outbound Meili privacy', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  it.each(['success', 'search error', 'marker error'])(
+    'pins every reader and policy probe on %s',
+    async (scenario) => {
+      const requests: { url: string; body: Record<string, unknown> }[] = [];
+      const origin = 'http://meili.test';
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (url === origin + '/health') return Response.json({ status: 'available' });
+        const body = (await new Request(url, init).json()) as Record<string, unknown>;
+        requests.push({ url, body });
+        if (body['q'] === '')
+          return Response.json(
+            { hits: [fixture.control] },
+            { status: scenario === 'marker error' ? 403 : 200 }
+          );
+        return Response.json({ hits: [] }, { status: scenario === 'search error' ? 503 : 200 });
+      });
+      const result = await exerciseReaders(
+        makeMeiliClient({ host: origin, apiKey: 'test', indexes: ['entities'] }),
+        'demo'
+      );
+      const queries: string[] = [];
+      let markers = 0;
+      for (const { url, body } of requests) {
+        expect(url).toBe(origin + '/indexes/entities/search');
+        if (body['q'] === '') {
+          expect(body).toStrictEqual({
+            q: '',
+            filter: 'doc_type = "palette_generation_control" AND privacy_class = "internal"',
+            limit: 2,
+            attributesToRetrieve: ['*'],
+          });
+          markers++;
+        } else {
+          expect(Array.isArray(body['filter'])).toBe(true);
+          expect(body['filter']).toContain('privacy_class = "public"');
+          queries.push(String(body['q']));
+        }
+      }
+      expect(queries).toEqual(['demo', 'demo', 'demo', 'municipiul']);
+      expect(markers).toBe(scenario === 'search error' ? 3 : 6);
+      expect(result.healthy).toBe(scenario !== 'search error');
+      expect(result.companies).toEqual({ hits: [], degraded: scenario !== 'success' });
+    }
+  );
+});
 
 // Run only on a fresh, disposable loopback instance. Refuse an existing index.
 // The harness owns the instance and destroys it (including its keys) on exit.
@@ -53,7 +174,7 @@ describe.skipIf(host === undefined || host === '')(
       expect(created['indexes']).toEqual(scope.indexes);
       const apiKey = created['key'];
       if (typeof apiKey !== 'string') throw new Error('Missing test credential');
-      const client = makeMeiliClient({ host, apiKey });
+      const client = makeMeiliClient({ host, apiKey, indexes: ['entities'] });
       // Projection of the same synthetic rows with the October writer
       // (8eb6ef9cdb8c101bfe228da3e1e6d656a21c4a7f) yielded identical
       // settings and documents. Only the generated index name differs.
@@ -73,6 +194,32 @@ describe.skipIf(host === undefined || host === '')(
           state: 'valid',
           control: { generationId: control.generation_id },
         });
+        // The same key can see restricted acts when used without the guard.
+        const raw = await fetch(host + '/indexes/entities/search', {
+          method: 'POST',
+          redirect: 'error',
+          headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ q: 'Demo MO', limit: 50 }),
+        });
+        expect(raw.ok).toBe(true);
+        expect(await raw.json()).toMatchObject({
+          hits: expect.arrayContaining([
+            expect.objectContaining({
+              doc_type: 'mo_act',
+              privacy_class: 'restricted',
+              title: 'Demo MO 2',
+            }),
+          ]),
+        });
+        const readers = await exerciseReaders(client, 'Demo MO');
+        expect(readers.healthy).toBe(true);
+        expect(readers.companies).toEqual({ hits: [], degraded: false });
+        for (const output of [readers.graphql, readers.mcp]) {
+          expect(JSON.stringify(output)).toContain('Demo MO 1');
+          expect(JSON.stringify(output)).not.toMatch(
+            /Demo MO 2|mo_act_test_2|palette_generation_control/u
+          );
+        }
         const page = (
           await client.searchEntities('', 'entities', {
             filter: buildEntitiesFilter({ docTypes: SEARCH_ENTITY_DOC_TYPES }),
@@ -80,6 +227,7 @@ describe.skipIf(host === undefined || host === '')(
             limit: 50,
           })
         )._unsafeUnwrap();
+        expect(page.facetDistribution['doc_type']?.['mo_act']).toBe(1);
         expect(page.hits.map((hit) => hit.id).sort()).toEqual(
           fixture.documents
             .filter((doc) => doc.privacy_class === 'public')

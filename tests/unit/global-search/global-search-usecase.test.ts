@@ -42,7 +42,7 @@ const makeHit = (over: Partial<SearchHit> = {}): SearchHit => ({
   snippet: null,
   score: 0.9,
   source: 'meili',
-  attrs: {},
+  attrs: { privacy_class: 'public' },
   ...over,
 });
 

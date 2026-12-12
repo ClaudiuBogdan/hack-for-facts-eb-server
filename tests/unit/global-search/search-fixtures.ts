@@ -395,3 +395,11 @@ export const strayControl: SearchHit = {
   score: null,
   source: 'meili',
 };
+
+// Exercise the adapter and the downstream checks independently.
+export const nonPublicAttrs = [
+  {},
+  ...[null, '', 'PUBLIC', 'restricted', 'internal', ['public']].map((label) => ({
+    privacy_class: label,
+  })),
+];

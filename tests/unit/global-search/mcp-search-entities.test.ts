@@ -32,6 +32,7 @@ import {
   SCOPE_B,
   recordingCompanies,
   staleCompanyHit,
+  nonPublicAttrs,
   strayControl,
 } from './search-fixtures.js';
 import { renderRow, type SearchHitView } from '../../../widgets/src/entity-search/row.js';
@@ -50,7 +51,7 @@ const makeHit = (over: Partial<SearchHit> = {}): SearchHit => ({
   score: 0.9,
   source: 'meili',
   // Raw hit attrs — carries `visibility` plus the nested whitelisted `attrs`.
-  attrs: { visibility: 'public', attrs: { kind: 'primarie', status: 'active' } },
+  attrs: { privacy_class: 'public', attrs: { kind: 'primarie', status: 'active' } },
   docId: 'organization:42',
   docKey: '42',
   subtitle: 'CUI 42 · Cluj',
@@ -167,10 +168,16 @@ describe('kernel MCP — tool registration', () => {
 });
 
 describe('search_entities — structured envelope', () => {
-  it('excludes the control from SDK text, structured data, facets and widget rows', async () => {
+  it('excludes the control and non-public hits from SDK text, structured data, facets and widget rows', async () => {
     const server = createKernelMcpServer(
       buildTools({
-        hits: [strayControl, makeHit()],
+        hits: [
+          strayControl,
+          ...nonPublicAttrs.map((attrs, i) =>
+            makeHit({ attrs, id: 'hidden-' + String(i), title: 'HIDDEN_SENTINEL' })
+          ),
+          makeHit(),
+        ],
         facetDistribution: { doc_type: { palette_generation_control: 1, organization: 1 } },
       })
     );
@@ -191,7 +198,7 @@ describe('search_entities — structured envelope', () => {
       const html = rows.map((row) => renderRow(row)).join('');
       expect(html).toContain('PRIMARIA ACME');
       expect(JSON.stringify([result, html])).not.toMatch(
-        /palette_generation_control|company_value_digest|CONTROL_SENTINEL/u
+        /palette_generation_control|company_value_digest|CONTROL_SENTINEL|HIDDEN_SENTINEL/u
       );
     } finally {
       await client.close();
@@ -260,7 +267,7 @@ describe('search_entities — structured envelope', () => {
       cuis: ['77'],
       title: 'TESTESCU FICTIV II',
       subtitle: 'Testescu Fictiv · Cluj',
-      attrs: { visibility: 'public', attrs: { kind: 'ii', contact: 'TESTESCU FICTIV' } },
+      attrs: { privacy_class: 'public', attrs: { kind: 'ii', contact: 'CONTACT_SENTINEL' } },
     });
     const tools = buildTools(
       { hits: [soleTrader, familyEnterprise, makeHit()] },
@@ -280,7 +287,7 @@ describe('search_entities — structured envelope', () => {
     expect(other?.title).toBe('TE*****U FI***V II');
     expect(other).not.toHaveProperty('attrs');
     expect(other).not.toHaveProperty('subtitle');
-    expect(JSON.stringify(res)).not.toMatch(/TESTESCU|FICTIV|ACME OLD/u);
+    expect(JSON.stringify(res)).not.toMatch(/TESTESCU|FICTIV|ACME OLD|CONTACT_SENTINEL/u);
     // A hit of another form on the same page is served as before.
     expect(items.some((item) => item.title === 'PRIMARIA ACME')).toBe(true);
   });
@@ -606,7 +613,9 @@ describe('search_entities — privacy whitelist (no visibility / no raw attrs le
       legal_form: 'SRL',
       source: 'parliament',
     };
-    const hit = makeHit({ attrs: { attrs: { ...labels, unreviewed: 'private fixture value' } } });
+    const hit = makeHit({
+      attrs: { privacy_class: 'public', attrs: { ...labels, unreviewed: 'private fixture value' } },
+    });
     const res = await getSearchTool(buildTools({ hits: [hit] })).handler({ query: 'acme' });
     expect(res.items?.[0]).toHaveProperty('attrs', labels);
     expect(JSON.stringify(res)).not.toContain('private fixture value');
@@ -614,14 +623,17 @@ describe('search_entities — privacy whitelist (no visibility / no raw attrs le
 
   it('omits attributes when known labels contain unexpected types', async () => {
     const hit = makeHit({
-      attrs: { attrs: { kind: { label: 'nested' }, status: ['nested'], source: 7 } },
+      attrs: {
+        privacy_class: 'public',
+        attrs: { kind: { label: 'nested' }, status: ['nested'], source: 7 },
+      },
     });
     const res = await getSearchTool(buildTools({ hits: [hit] })).handler({ query: 'acme' });
     expect(res.items?.[0]).not.toHaveProperty('attrs');
   });
 
   it('omits attrs entirely when the hit has no nested attrs object', async () => {
-    const tools = buildTools({ hits: [makeHit({ attrs: { visibility: 'public' } })] });
+    const tools = buildTools({ hits: [makeHit({ attrs: { privacy_class: 'public' } })] });
     const res = await getSearchTool(tools).handler({ query: 'acme' });
 
     const item = res.items![0] as Record<string, unknown>;
@@ -630,7 +642,9 @@ describe('search_entities — privacy whitelist (no visibility / no raw attrs le
   });
 
   it('omits attrs when the nested attrs object is empty', async () => {
-    const tools = buildTools({ hits: [makeHit({ attrs: { visibility: 'public', attrs: {} } })] });
+    const tools = buildTools({
+      hits: [makeHit({ attrs: { privacy_class: 'public', attrs: {} } })],
+    });
     const res = await getSearchTool(tools).handler({ query: 'acme' });
     const item = res.items![0] as Record<string, unknown>;
     expect(item).not.toHaveProperty('attrs');
@@ -648,7 +662,7 @@ describe('search_entities — NGO client links', () => {
       cuis: ['3151288'],
       ngoRegistryNumber: '4712/A/2002',
       ngoRegistryStatus: 'Inregistrat',
-      attrs: { visibility: 'public' },
+      attrs: { privacy_class: 'public' },
       ...over,
     });
 

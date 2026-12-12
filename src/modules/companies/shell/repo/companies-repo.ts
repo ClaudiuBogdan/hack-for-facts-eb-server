@@ -1593,6 +1593,7 @@ export const makeCompaniesRepo = (
         const ordered: { cui: string; score: number | null }[] = [];
         const seen = new Set<string>();
         for (const hit of m.value.hits) {
+          if (hit.attrs['privacy_class'] !== 'public') continue;
           // Palette docs key CUI identities by doc_key (= the CUI); `cuis` is
           // the mapper-derived all-numeric identifier subset. No `attrs.cui`
           // exists on palette docs — that was the retired per-source shape.

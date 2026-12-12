@@ -235,7 +235,7 @@ const isPublicCandidate = (hit: SearchHit): boolean =>
   hit.id !== PALETTE_GENERATION_CONTROL_ID &&
   hit.docType !== PALETTE_GENERATION_CONTROL_ID &&
   hit.docKey !== PALETTE_GENERATION_CONTROL_ID &&
-  (hit.attrs['privacy_class'] === undefined || hit.attrs['privacy_class'] === 'public');
+  hit.attrs['privacy_class'] === 'public';
 
 /**
  * What a candidate's key says about the core parent it could name:

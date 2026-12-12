@@ -44,6 +44,7 @@ import {
   ngoHit,
   recordingCompanies,
   staleCompanyHit,
+  nonPublicAttrs,
   strayControl,
 } from '../unit/global-search/search-fixtures.js';
 
@@ -73,7 +74,7 @@ const makeHit = (over: Partial<SearchHit> = {}): SearchHit => ({
   snippet: null,
   score: 0.9,
   source: 'meili',
-  attrs: { visibility: 'public' },
+  attrs: { privacy_class: 'public' },
   ...over,
 });
 
@@ -174,13 +175,21 @@ const ctx = (ip = '1.2.3.4'): unknown => ({ reply: { request: { ip } } });
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('searchEntities resolver — happy path', () => {
-  it('keeps the internal control out of cold and cached searchEntities results', async () => {
-    const { deps } = makeDeps({ hits: [strayControl, makeHit()] });
+  it('keeps the control and non-public hits out of cold and cached searchEntities results', async () => {
+    const { deps } = makeDeps({
+      hits: [
+        strayControl,
+        ...nonPublicAttrs.map((attrs, i) =>
+          makeHit({ attrs, id: 'hidden-' + String(i), title: 'HIDDEN_SENTINEL' })
+        ),
+        makeHit(),
+      ],
+    });
     for (const q of ['demo', 'demo']) {
       const result = await resolver(deps)(null, { q }, ctx());
       expect(result.hits.map((hit) => hit.id)).toEqual(['bill:1']);
       expect(JSON.stringify(result)).not.toMatch(
-        /palette_generation_control|company_value_digest|CONTROL_SENTINEL/u
+        /palette_generation_control|company_value_digest|CONTROL_SENTINEL|HIDDEN_SENTINEL/u
       );
     }
   });
