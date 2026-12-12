@@ -408,6 +408,7 @@ describe('readGenerationControl', () => {
       `${HOST}/indexes/entities/search`,
       expect.objectContaining({
         method: 'POST',
+        redirect: 'manual',
         headers: { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' },
         signal: expect.any(AbortSignal),
       })
@@ -443,7 +444,7 @@ describe('readGenerationControl', () => {
     expect((await read())?._unsafeUnwrapErr().type).toBe('Upstream');
   });
 
-  it.each([401, 403, 404, 503])('surfaces HTTP %i without the body', async (status) => {
+  it.each([302, 401, 403, 404, 503])('surfaces HTTP %i without the body', async (status) => {
     fetchSpy.mockResolvedValue(
       jsonResponse({ code: 'index_not_found', message: 'private detail' }, false, status)
     );

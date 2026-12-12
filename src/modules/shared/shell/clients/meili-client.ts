@@ -183,6 +183,7 @@ export const makeMeiliClient = (config: MeiliClientConfig): MeiliClient => {
       try {
         const resp = await fetch(`${config.host}/indexes/${encodeURIComponent(index)}/search`, {
           method: 'POST',
+          redirect: 'manual',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${config.apiKey}`,
