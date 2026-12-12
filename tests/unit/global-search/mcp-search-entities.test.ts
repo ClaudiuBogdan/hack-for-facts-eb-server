@@ -9,11 +9,16 @@
  * `resolve_entity` + `get_entity_snapshot` unchanged.
  */
 
+// eslint-disable-next-line import-x/no-unresolved -- SDK wildcard subpath exports
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+// eslint-disable-next-line import-x/no-unresolved -- SDK wildcard subpath exports
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ok, err } from 'neverthrow';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ngoProfileLink } from '@/modules/ngos/shell/mcp/profile-links.js';
 import { serviceUnavailable, upstreamError } from '@/modules/shared/core/errors.js';
+import { createKernelMcpServer } from '@/modules/shared/shell/mcp/server.js';
 import {
   makeKernelMcpTools,
   ngoSearchLink,
@@ -27,7 +32,9 @@ import {
   SCOPE_B,
   recordingCompanies,
   staleCompanyHit,
+  strayControl,
 } from './search-fixtures.js';
+import { renderRow, type SearchHitView } from '../../../widgets/src/entity-search/row.js';
 import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { SearchHit } from '@/modules/shared/core/types.js';
@@ -160,6 +167,38 @@ describe('kernel MCP — tool registration', () => {
 });
 
 describe('search_entities — structured envelope', () => {
+  it('excludes the control from SDK text, structured data, facets and widget rows', async () => {
+    const server = createKernelMcpServer(
+      buildTools({
+        hits: [strayControl, makeHit()],
+        facetDistribution: { doc_type: { palette_generation_control: 1, organization: 1 } },
+      })
+    );
+    const client = new Client({ name: 'search-test', version: '1' });
+    const [left, right] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(left);
+      await client.connect(right);
+      const result = await client.callTool({
+        name: 'search_entities',
+        arguments: { query: 'demo' },
+      });
+      expect(result.content).toEqual([
+        { type: 'text', text: JSON.stringify(result.structuredContent) },
+      ]);
+      const rows = (result.structuredContent as { items: SearchHitView[] }).items;
+      expect(rows).toHaveLength(1);
+      const html = rows.map((row) => renderRow(row)).join('');
+      expect(html).toContain('PRIMARIA ACME');
+      expect(JSON.stringify([result, html])).not.toMatch(
+        /palette_generation_control|company_value_digest|CONTROL_SENTINEL/u
+      );
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it('returns ok/kind/query/items/meta/summary', async () => {
     const tools = buildTools({
       hits: [makeHit()],

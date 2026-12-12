@@ -44,6 +44,7 @@ import {
   ngoHit,
   recordingCompanies,
   staleCompanyHit,
+  strayControl,
 } from '../unit/global-search/search-fixtures.js';
 
 import type {
@@ -173,6 +174,17 @@ const ctx = (ip = '1.2.3.4'): unknown => ({ reply: { request: { ip } } });
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('searchEntities resolver — happy path', () => {
+  it('keeps the internal control out of cold and cached searchEntities results', async () => {
+    const { deps } = makeDeps({ hits: [strayControl, makeHit()] });
+    for (const q of ['demo', 'demo']) {
+      const result = await resolver(deps)(null, { q }, ctx());
+      expect(result.hits.map((hit) => hit.id)).toEqual(['bill:1']);
+      expect(JSON.stringify(result)).not.toMatch(
+        /palette_generation_control|company_value_digest|CONTROL_SENTINEL/u
+      );
+    }
+  });
+
   it('returns the global-search result', async () => {
     const { deps } = makeDeps({ hits: [makeHit({ id: 'company:9' })] });
     const result = await resolver(deps)(null, { q: 'acme' }, ctx());

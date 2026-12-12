@@ -289,9 +289,9 @@ export interface MeiliClient {
     }
   ): Promise<Result<EntitiesSearchResult, ApiError>>;
   /**
-   * Exact-ID read of the index's reserved generation-control document
+   * Fixed internal search for the index's reserved generation-control document
    * (`palette_generation_control`): the raw document, or null when the index
-   * has none. Never a search and never mapped to a hit. Optional: a client
+   * has none. Never mapped to a public hit. Optional: a client
    * without it serves no witness (the company contribution is unavailable).
    */
   readGenerationControl?(index: string): Promise<Result<unknown, ApiError>>;

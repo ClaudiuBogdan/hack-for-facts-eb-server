@@ -3,7 +3,7 @@
  * `search-generation-control-contract.md`, frozen data-24, r2 data-25).
  *
  * The `entities` palette index carries exactly one reserved control document
- * per generation, read by exact ID only (never a search, never a hit). It
+ * per generation, read by a fixed internal search (never a public hit). It
  * names the generation and the ONRC registry scope its company contribution
  * was built for. This module parses it STRICTLY: exactly the 18 contract
  * keys, the accepted versions, canonical bigint strings, an exact civil date.
@@ -153,7 +153,7 @@ export const parseGenerationControl = (raw: unknown): GenerationControlReading =
 };
 
 /**
- * Read and parse the control of `index` through the client's exact-ID read.
+ * Read and parse the control of `index` through the client's internal search.
  * A client without that read, or a failed read, is never a witness.
  */
 export const readGenerationControl = async (

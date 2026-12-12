@@ -28,6 +28,7 @@ import { upstreamError } from '@/modules/shared/core/errors.js';
 
 import { MOVED_SCOPE, PUBLISHED_SCOPE, UNAVAILABLE_SCOPE } from './registry-fixtures.js';
 import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
+import { strayControl } from '../global-search/search-fixtures.js';
 
 import type { MeiliClient, ProdDatabase, SearchHit } from '@/modules/shared/index.js';
 
@@ -154,6 +155,15 @@ const NAME_HIT = (label: string, labelSource: string, confidence: number) => ({
 });
 
 describe('resolveByName over a witnessed palette generation', () => {
+  it('never uses the control as a name candidate or label', async () => {
+    const meili = meiliWith([strayControl], [CONTROL_7]);
+    const { db, parameters } = scriptedDb({ fallback: [] });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
+    const result = await repo.resolveByName('demo', 8, meili.client, PUBLISHED_SCOPE);
+    expect(result._unsafeUnwrap()).toEqual({ hits: [], degraded: false });
+    expect(JSON.stringify(parameters)).not.toContain(strayControl.id);
+  });
+
   it('accepts the engine candidates for the pinned published scope, labelled from the edition', async () => {
     const meili = meiliWith([indexHit()], [CONTROL_7]);
     const { db, statements } = scriptedDb();

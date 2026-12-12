@@ -11,6 +11,8 @@ import { vi } from 'vitest';
 
 import { databaseError, upstreamError, type ApiError } from '@/modules/shared/core/errors.js';
 
+import fixture from '../../fixtures/palette-generation.json' with { type: 'json' };
+
 import type {
   EntitiesSearchResult,
   MeiliClient,
@@ -381,3 +383,15 @@ export const registryNgoHit = (): SearchHit => ({
   ngoRegistryNumber: '12345',
   attrs: { privacy_class: 'public' },
 });
+
+// Simulate a misbehaving engine returning the internal document on the public page.
+export const strayControl: SearchHit = {
+  id: fixture.control.id,
+  docKey: fixture.control.doc_key,
+  docType: fixture.control.doc_type,
+  title: 'CONTROL_SENTINEL',
+  attrs: fixture.control,
+  snippet: null,
+  score: null,
+  source: 'meili',
+};

@@ -4,9 +4,7 @@ import { makeGlobalSearch } from '@/modules/shared/core/usecases/global-search.j
 import { makeMeiliClient } from '@/modules/shared/shell/clients/meili-client.js';
 
 import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
-import { CONTROL_A, recordingCompanies } from '../unit/global-search/search-fixtures.js';
-
-import type { SearchHitCompany } from '@/modules/shared/core/types.js';
+import { CONTROL_A, SCOPE_B, recordingCompanies } from '../unit/global-search/search-fixtures.js';
 
 // Explicit disposable-service URL only; no application credentials or live index.
 const host = process.env['TEST_MEILI_URL'];
@@ -46,20 +44,8 @@ const COMPANY_FIELDS = [
   'company_identifiers',
 ];
 
-/** The current (database) values of the qualified company 2816464; the index copy is stale. */
-const MUN_NOW: SearchHitCompany = {
-  registryState: 'in_edition',
-  name: 'MUN CONSULTING S.R.L.',
-  nameSource: 'onrc_edition',
-  legalForm: 'SRL',
-  countyCode: 'SB',
-  countyName: 'Sibiu',
-  active: true,
-  identifiers: ['J32/100/2010'],
-};
-
-/** A stale index copy of a company contribution (never served as such). */
-const staleCompany = (name: string) => ({
+/** Global search serves witnessed index values under a separate access snapshot. */
+const indexedCompany = (name: string) => ({
   company_registry_state: 'in_edition',
   company_name: name,
   company_name_source: 'onrc_edition',
@@ -88,7 +74,7 @@ describe.skipIf(host === undefined || host === '')(
           'name_prefixes',
         ],
         // Palette contract §6.8: the company fields and the control keys are displayed
-        // (the generation control is read back by exact ID).
+        // (the internal search needs all displayed control fields).
         displayedAttributes: [
           'id',
           'title',
@@ -174,7 +160,7 @@ describe.skipIf(host === undefined || host === '')(
           roles: ['company'],
           is_uat: null,
           entity_tags: [],
-          ...staleCompany('MUN CONSULTING SRL SIBIU'),
+          ...indexedCompany('MUN CONSULTING SRL SIBIU'),
         },
         // The index says public, but the current core organization is private: withheld.
         {
@@ -186,7 +172,7 @@ describe.skipIf(host === undefined || host === '')(
           roles: ['company'],
           is_uat: null,
           entity_tags: [],
-          ...staleCompany('SIBIU PRIVATE SRL'),
+          ...indexedCompany('SIBIU PRIVATE SRL'),
         },
         // A company document without a CUI identity cannot be hydrated: withheld.
         {
@@ -197,7 +183,7 @@ describe.skipIf(host === undefined || host === '')(
           roles: ['company'],
           is_uat: null,
           entity_tags: [],
-          ...staleCompany('SIBIU KEYLESS SRL'),
+          ...indexedCompany('SIBIU KEYLESS SRL'),
         },
       ]);
       // Separate completed tasks reproduce the Meili 1.41–1.42 dictionary bug:
@@ -223,13 +209,13 @@ describe.skipIf(host === undefined || host === '')(
     /** The company port answers the fixture's scope A: 2816464 a company, 2816465 private. */
     const companies = recordingCompanies({
       parents: {
-        '2816464': { kind: 'company', values: MUN_NOW },
         '2816465': { kind: 'private' },
       },
     });
     const search = async (
       filters: Parameters<typeof makeGlobalSearch>[1],
-      policy: 'baseline' | 'prefix-all' = 'baseline'
+      policy: 'baseline' | 'prefix-all' = 'baseline',
+      companySearch = companies.port
     ) =>
       (
         await makeGlobalSearch(
@@ -241,7 +227,7 @@ describe.skipIf(host === undefined || host === '')(
             meiliIndexes: [index],
             naturalPersonForms: noNaturalPersonForms,
             searchPolicy: policy,
-            companySearch: companies.port,
+            companySearch,
           },
           filters
         )
@@ -312,7 +298,7 @@ describe.skipIf(host === undefined || host === '')(
       // the engine also returned are withheld.
       expect(result.hits.map((hit) => hit.id).sort()).toEqual(['city', 'company', 'school']);
     });
-    it('serves the qualified company from the database, never the index copy, under a witnessed generation', async () => {
+    it('serves the indexed company only under a matching witnessed scope', async () => {
       const result = await search({ q: 'sibiu', docTypes: ['company'] });
       expect(result).toMatchObject({
         companyContribution: 'current',
@@ -322,14 +308,28 @@ describe.skipIf(host === undefined || host === '')(
           registryScopeKey: 'onrc:published:42:3:17',
         },
       });
-      // Positive: the qualified company, refreshed from its current values.
+      // No database hydration. The private parent and keyless company are withheld.
+      expect(companies.hydrations).toEqual([]);
       expect(result.hits.map((hit) => [hit.id, hit.title, hit.company])).toEqual([
-        ['company', 'MUN CONSULTING S.R.L.', MUN_NOW],
+        [
+          'company',
+          'MUN CONSULTING SRL SIBIU',
+          {
+            registryState: 'in_edition',
+            name: 'MUN CONSULTING SRL SIBIU',
+            nameSource: 'onrc_edition',
+            legalForm: 'SRL',
+            countyCode: 'SB',
+            countyName: null,
+            active: false,
+            identifiers: ['J32/1/1999'],
+          },
+        ],
       ]);
-      // Negatives: the private parent and the keyless company are withheld.
-      expect(JSON.stringify(result.hits)).not.toMatch(
-        /SIBIU PRIVATE SRL|SIBIU KEYLESS SRL|J32\/1\/1999/u
-      );
+      const moved = recordingCompanies({ scopes: [{ scopeKey: SCOPE_B, published: true }] });
+      const stale = await search({ q: 'sibiu', docTypes: ['company'] }, 'baseline', moved.port);
+      expect(stale.companyContributionReason).toBe('generation_scope_stale');
+      expect(stale.hits).toEqual([]);
       // The internal control is never a hit or a facet.
       expect(result.facets.map((facet) => facet.value)).not.toContain('palette_generation_control');
     });

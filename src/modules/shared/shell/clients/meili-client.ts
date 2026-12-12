@@ -178,38 +178,48 @@ export const makeMeiliClient = (config: MeiliClientConfig): MeiliClient => {
     },
 
     async readGenerationControl(index: string): Promise<Result<unknown, ApiError>> {
-      // Exact ID only: the reserved control is never searched for, and its
-      // raw content is parsed strictly by the kernel core. Errors are
-      // code-only (status), never the response body.
+      // This internal request takes no public search options or policy. Retrieve
+      // every displayed key so the strict validator can reject extra fields.
       try {
-        const resp = await fetch(
-          `${config.host}/indexes/${encodeURIComponent(index)}/documents/${PALETTE_GENERATION_CONTROL_ID}`,
-          {
-            method: 'GET',
-            headers: { Authorization: `Bearer ${config.apiKey}` },
-            signal: AbortSignal.timeout(ENTITIES_SEARCH_TIMEOUT_MS),
-          }
-        );
-        if (resp.status === 404) {
-          const body: unknown = await resp.json().catch(() => null);
-          const code =
-            typeof body === 'object' && body !== null ? (body as { code?: unknown }).code : null;
-          // Only a missing DOCUMENT is "no control"; a missing index is an error.
-          return code === 'document_not_found'
-            ? ok(null)
-            : err(upstreamError('meilisearch generation control 404', 'meilisearch'));
-        }
+        const resp = await fetch(`${config.host}/indexes/${encodeURIComponent(index)}/search`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${config.apiKey}`,
+          },
+          body: JSON.stringify({
+            q: '',
+            filter: 'doc_type = "palette_generation_control" AND privacy_class = "internal"',
+            limit: 2,
+            attributesToRetrieve: ['*'],
+          }),
+          signal: AbortSignal.timeout(ENTITIES_SEARCH_TIMEOUT_MS),
+        });
         if (!resp.ok) {
           return err(
             upstreamError(`meilisearch generation control ${String(resp.status)}`, 'meilisearch')
           );
         }
         const body: unknown = await resp.json();
-        return ok(body);
-      } catch (error) {
-        return err(
-          upstreamError('meilisearch generation control request failed', 'meilisearch', error)
-        );
+        const hits = typeof body === 'object' && body !== null && 'hits' in body ? body.hits : null;
+        if (Array.isArray(hits)) {
+          if (hits.length === 0) return ok(null);
+          const hit: unknown = hits[0];
+          if (
+            hits.length === 1 &&
+            typeof hit === 'object' &&
+            hit !== null &&
+            'id' in hit &&
+            hit.id === PALETTE_GENERATION_CONTROL_ID &&
+            'doc_key' in hit &&
+            hit.doc_key === PALETTE_GENERATION_CONTROL_ID
+          )
+            return ok(hit);
+        }
+        return err(upstreamError('meilisearch generation control invalid response', 'meilisearch'));
+      } catch {
+        // A JSON parse error may include a fragment of the response.
+        return err(upstreamError('meilisearch generation control request failed', 'meilisearch'));
       }
     },
 

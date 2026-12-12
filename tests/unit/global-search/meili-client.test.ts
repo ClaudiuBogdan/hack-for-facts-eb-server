@@ -10,11 +10,16 @@
  * retired per-source doc shape, pinned through the live method).
  */
 
+import { createHash } from 'node:crypto';
+
 import { fromThrowable } from 'neverthrow';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { validEntityTags, buildEntitiesFilter } from '@/modules/shared/core/filters/meili-array.js';
+import { parseGenerationControl } from '@/modules/shared/core/search-generation.js';
 import { makeMeiliClient } from '@/modules/shared/shell/clients/meili-client.js';
+
+import fixture from '../../fixtures/palette-generation.json' with { type: 'json' };
 
 /** Result-based JSON parse (the codebase bans bare `JSON.parse`). */
 const safeJsonParse = fromThrowable(JSON.parse);
@@ -386,41 +391,98 @@ it('maps a null activity to unknown (null), never to absent or inactive', async 
   expect(hit?.isActive).toBeNull();
 });
 
-describe('readGenerationControl — the exact-ID control read', () => {
-  it('GETs the reserved document by its fixed id with the bearer key (never a search)', async () => {
-    fetchSpy.mockResolvedValue(jsonResponse({ id: 'palette_generation_control' }));
-    const res = await client.readGenerationControl?.('entities');
-    expect(res?._unsafeUnwrap()).toEqual({ id: 'palette_generation_control' });
-    const url = fetchSpy.mock.calls[0]?.[0] as string;
-    const init = fetchSpy.mock.calls[0]?.[1] as RequestInit;
-    expect(url).toBe(`${HOST}/indexes/entities/documents/palette_generation_control`);
-    expect(init.method).toBe('GET');
-    expect(init.body).toBeUndefined();
-    expect((init.headers as Record<string, string>)['Authorization']).toBe(`Bearer ${KEY}`);
+describe('readGenerationControl', () => {
+  const { header, ...payload } = fixture;
+  const { control } = payload;
+  const read = async () => client.readGenerationControl?.('entities');
+
+  it('uses only the fixed internal request and returns the complete writer control', async () => {
+    expect(createHash('sha256').update(JSON.stringify(payload)).digest('hex')).toBe(header.sha256);
+    fetchSpy.mockResolvedValue(jsonResponse({ hits: [control] }));
+    const configured = makeMeiliClient({ host: HOST, apiKey: KEY, policy: 'prefix-all' });
+    const raw = (await configured.readGenerationControl?.('entities'))?._unsafeUnwrap();
+    expect(raw).toBe(control);
+    expect(parseGenerationControl(raw).state).toBe('valid');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      `${HOST}/indexes/entities/search`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' },
+        signal: expect.any(AbortSignal),
+      })
+    );
+    expect(firstBody()).toStrictEqual({
+      q: '',
+      filter: 'doc_type = "palette_generation_control" AND privacy_class = "internal"',
+      limit: 2,
+      attributesToRetrieve: ['*'],
+    });
   });
 
-  it('reads a missing DOCUMENT as no control (ok null)', async () => {
+  it('preserves extra fields for the strict validator to reject', async () => {
+    fetchSpy.mockResolvedValue(jsonResponse({ hits: [{ ...control, title: 'unexpected' }] }));
+    expect(parseGenerationControl((await read())?._unsafeUnwrap()).state).toBe('malformed');
+  });
+
+  it('returns no control only for an empty hits array', async () => {
+    fetchSpy.mockResolvedValue(jsonResponse({ hits: [] }));
+    expect((await read())?._unsafeUnwrap()).toBeNull();
+  });
+
+  it.each([
+    { hits: [control, control] },
+    { hits: [{ ...control, id: 'wrong' }] },
+    { hits: [{ ...control, doc_key: 'wrong' }] },
+    { hits: [null] },
+    { hits: 'invalid' },
+    {},
+    null,
+  ])('rejects malformed or ambiguous results (case %#)', async (body) => {
+    fetchSpy.mockResolvedValue(jsonResponse(body));
+    expect((await read())?._unsafeUnwrapErr().type).toBe('Upstream');
+  });
+
+  it.each([401, 403, 404, 503])('surfaces HTTP %i without the body', async (status) => {
     fetchSpy.mockResolvedValue(
-      jsonResponse({ code: 'document_not_found', message: 'Document not found' }, false, 404)
+      jsonResponse({ code: 'index_not_found', message: 'private detail' }, false, status)
     );
-    expect((await client.readGenerationControl?.('entities'))?._unsafeUnwrap()).toBeNull();
+    const error = (await read())?._unsafeUnwrapErr();
+    expect(error?.message).toBe(`meilisearch generation control ${String(status)}`);
+    expect(JSON.stringify(error)).not.toContain('private detail');
   });
 
-  it('a missing INDEX or any other failure is an error, with a code-only message', async () => {
-    fetchSpy.mockResolvedValueOnce(
-      jsonResponse({ code: 'index_not_found', message: 'secret detail' }, false, 404)
-    );
-    fetchSpy.mockResolvedValueOnce(errorResponse(500, 'internal secret body'));
-    fetchSpy.mockRejectedValueOnce(new Error('ECONNREFUSED 10.0.0.1:7700'));
-    const notFound = (await client.readGenerationControl?.('entities'))?._unsafeUnwrapErr();
-    const failed = (await client.readGenerationControl?.('entities'))?._unsafeUnwrapErr();
-    const network = (await client.readGenerationControl?.('entities'))?._unsafeUnwrapErr();
-    expect(notFound?.message).toBe('meilisearch generation control 404');
-    expect(failed?.message).toBe('meilisearch generation control 500');
-    expect(network?.message).toBe('meilisearch generation control request failed');
-    for (const e of [notFound, failed, network]) {
-      expect(e?.type).toBe('Upstream');
-      expect(e?.message).not.toMatch(/secret|ECONNREFUSED|10\.0\.0\.1/u);
+  it('does not expose malformed JSON or network errors', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(new Response('private detail'))
+      .mockRejectedValueOnce(new Error('private detail'));
+    for (const result of [await read(), await read()]) {
+      const error = result?._unsafeUnwrapErr();
+      expect(error?.message).toBe('meilisearch generation control request failed');
+      expect(JSON.stringify(error)).not.toContain('private detail');
+    }
+  });
+
+  it('aborts the marker request at the same one-second deadline', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      vi.stubGlobal(
+        'fetch',
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener(
+              'abort',
+              () => {
+                reject(new Error('timeout'));
+              },
+              { once: true }
+            );
+          })
+      );
+      expect((await read())?._unsafeUnwrapErr().type).toBe('Upstream');
+      expect(timeout).toHaveBeenCalledWith(1000);
+    } finally {
+      timeout.mockRestore();
     }
   });
 });
