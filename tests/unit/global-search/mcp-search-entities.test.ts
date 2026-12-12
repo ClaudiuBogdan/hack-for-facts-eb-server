@@ -178,7 +178,10 @@ describe('search_entities — structured envelope', () => {
           ),
           makeHit(),
         ],
-        facetDistribution: { doc_type: { palette_generation_control: 1, organization: 1 } },
+        facetDistribution: {
+          doc_type: { palette_generation_control: 1, organization: 1, mo_act: 98765 },
+        },
+        estimatedTotalHits: 98765,
       })
     );
     const client = new Client({ name: 'search-test', version: '1' });
@@ -194,11 +197,20 @@ describe('search_entities — structured envelope', () => {
         { type: 'text', text: JSON.stringify(result.structuredContent) },
       ]);
       const rows = (result.structuredContent as { items: SearchHitView[] }).items;
-      expect(rows).toHaveLength(1);
+      expect(result.structuredContent).toMatchObject({
+        items: [],
+        meta: {
+          degraded: true,
+          facets: [],
+          estimatedTotalHits: 0,
+          generation: null,
+          continuation: { candidatesReturned: 0, nextOffset: null },
+        },
+      });
       const html = rows.map((row) => renderRow(row)).join('');
-      expect(html).toContain('PRIMARIA ACME');
+      expect(html).toBe('');
       expect(JSON.stringify([result, html])).not.toMatch(
-        /palette_generation_control|company_value_digest|CONTROL_SENTINEL|HIDDEN_SENTINEL/u
+        /palette_generation_control|company_value_digest|CONTROL_SENTINEL|HIDDEN_SENTINEL|98765/u
       );
     } finally {
       await client.close();

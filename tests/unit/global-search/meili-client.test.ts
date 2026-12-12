@@ -129,12 +129,19 @@ describe('searchEntities — request contract', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('maps only hits explicitly labelled public', async () => {
-    fetchSpy.mockResolvedValue(
-      jsonResponse({ hits: [...nonPublicAttrs, { id: 'visible', privacy_class: 'public' }] })
-    );
-    const result = await client.searchEntities('demo', 'entities', { limit: 10 });
-    expect(result._unsafeUnwrap().hits.map((hit) => hit.id)).toEqual(['visible']);
+  it('rejects the entire page when any hit is malformed or lacks the public label', async () => {
+    for (const hit of [...nonPublicAttrs, null, [], 'invalid', 1]) {
+      fetchSpy.mockResolvedValue(
+        jsonResponse({
+          hits: [{ id: 'visible', privacy_class: 'public' }, hit],
+          facetDistribution: { doc_type: { mo_act: 98765 } },
+          estimatedTotalHits: 98765,
+        })
+      );
+      const result = await client.searchEntities('demo', 'entities', { limit: 2 });
+      expect(result._unsafeUnwrapErr().message).toBe('meilisearch entities invalid response');
+      expect(JSON.stringify(result)).not.toContain('98765');
+    }
   });
 
   it('pins public without a caller filter and omits optional facets and offset', async () => {
@@ -153,6 +160,28 @@ describe('searchEntities — request contract', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('searchEntities — degrade signal', () => {
+  it('reports HTTP status without reading an error body', async () => {
+    const response = new Response('BODY_SENTINEL', { status: 403 });
+    fetchSpy.mockResolvedValue(response);
+    const result = await client.searchEntities('demo', 'entities', { limit: 5 });
+    expect(result._unsafeUnwrapErr().message).toBe('meilisearch entities 403');
+    expect(response.bodyUsed).toBe(false);
+  });
+
+  it('keeps parse and network messages and causes out of search errors', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(new Response('BODY_SENTINEL'))
+      .mockRejectedValueOnce(new Error('BODY_SENTINEL'));
+    for (let i = 0; i < 2; i++) {
+      const error = (
+        await client.searchEntities('demo', 'entities', { limit: 5 })
+      )._unsafeUnwrapErr();
+      expect(error.message).toBe('meilisearch entities request failed');
+      expect(error).toHaveProperty('cause', undefined);
+      expect(JSON.stringify(error)).not.toContain('BODY_SENTINEL');
+    }
+  });
+
   it('surfaces a 503 as an Upstream err (not an empty ok)', async () => {
     fetchSpy.mockResolvedValue(errorResponse(503, 'service unavailable'));
     const res = await client.searchEntities('acme', 'entities', { limit: 20 });
@@ -437,6 +466,7 @@ describe('readGenerationControl', () => {
   const read = async () => client.readGenerationControl?.('entities');
 
   it('uses only the fixed internal request and returns the complete writer control', async () => {
+    expect(header.sha256).toBe('001e53a78e01523773cba76ced340da4eb7150e2fcbc30d6fcae3b9ded18ac7b');
     expect(createHash('sha256').update(JSON.stringify(payload)).digest('hex')).toBe(header.sha256);
     fetchSpy.mockResolvedValue(jsonResponse({ hits: [control] }));
     const configured = makeMeiliClient({ host: HOST, apiKey: KEY, policy: 'prefix-all' });

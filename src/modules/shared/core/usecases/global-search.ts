@@ -231,11 +231,11 @@ const toFacets = (
   );
 
 /** The internal control is never a candidate, whatever the engine returned. */
-const isPublicCandidate = (hit: SearchHit): boolean =>
+const isPublicCandidate = (hit: Partial<SearchHit> | null): boolean =>
+  hit?.attrs?.['privacy_class'] === 'public' &&
   hit.id !== PALETTE_GENERATION_CONTROL_ID &&
   hit.docType !== PALETTE_GENERATION_CONTROL_ID &&
-  hit.docKey !== PALETTE_GENERATION_CONTROL_ID &&
-  hit.attrs['privacy_class'] === 'public';
+  hit.docKey !== PALETTE_GENERATION_CONTROL_ID;
 
 /**
  * What a candidate's key says about the core parent it could name:
@@ -734,10 +734,15 @@ export const makeGlobalSearch = async (
             candidateKey(before.control.generationId, before.control.registryScopeKey),
             fetchNow,
             // Only a witnessed engine answer is a cacheable candidate fact.
-            (f) => f.result.isOk() && witnessGeneration(before, f.after).witnessed
+            (f) =>
+              f.result.isOk() &&
+              f.result.value.hits.every(isPublicCandidate) &&
+              witnessGeneration(before, f.after).witnessed
           )
         : await fetchNow();
-    if (fetched.result.isErr()) return degradedAnswer();
+    // Also reject an unsafe cached page before using its facets, totals or continuation.
+    if (fetched.result.isErr() || !fetched.result.value.hits.every(isPublicCandidate))
+      return degradedAnswer();
     answer = fetched.result.value;
     // A cached entry's stored after-read only proved it valid when it was
     // stored; a warm hit takes its own after-read now (the cold path already did).
@@ -747,7 +752,7 @@ export const makeGlobalSearch = async (
   }
   if (answer === undefined) return degradedAnswer();
 
-  const candidates = answer.hits.filter(isPublicCandidate);
+  const candidates = answer.hits;
   // Data is served from Meili; access policy is refreshed independently in the background.
   const access = deps.companySearch?.readAccessSnapshot?.() ?? null;
   const parents = new Map<string, SearchCuiParent>();

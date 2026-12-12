@@ -175,24 +175,46 @@ const ctx = (ip = '1.2.3.4'): unknown => ({ reply: { request: { ip } } });
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('searchEntities resolver — happy path', () => {
-  it('keeps the control and non-public hits out of cold and cached searchEntities results', async () => {
-    const { deps } = makeDeps({
-      hits: [
+  it.each(['cold', 'cached'])(
+    'degrades a %s unsafe page without counts or continuation',
+    async (path) => {
+      for (const unsafe of [
         strayControl,
-        ...nonPublicAttrs.map((attrs, i) =>
-          makeHit({ attrs, id: 'hidden-' + String(i), title: 'HIDDEN_SENTINEL' })
-        ),
-        makeHit(),
-      ],
-    });
-    for (const q of ['demo', 'demo']) {
-      const result = await resolver(deps)(null, { q }, ctx());
-      expect(result.hits.map((hit) => hit.id)).toEqual(['bill:1']);
-      expect(JSON.stringify(result)).not.toMatch(
-        /palette_generation_control|company_value_digest|CONTROL_SENTINEL|HIDDEN_SENTINEL/u
-      );
+        ...nonPublicAttrs.map((attrs) => makeHit({ attrs, id: 'hidden' })),
+      ]) {
+        const hits = [makeHit()];
+        const page = {
+          hits,
+          facetDistribution: { doc_type: { mo_act: 98765 } },
+          estimatedTotalHits: 98765,
+        };
+        const searchSpy = vi.fn(async () => ok(page));
+        const { deps } = makeDeps({ searchSpy });
+        const run = () => resolver(deps)(null, { q: 'demo', limit: 2 }, ctx());
+        if (path === 'cached') {
+          expect((await run()).degraded).toBe(false);
+        }
+        // Corrupt the candidate array held by the recording cache after admission.
+        hits.push(unsafe);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const result = await run();
+          expect(result).toMatchObject({
+            degraded: true,
+            hits: [],
+            facets: [],
+            estimatedTotalHits: 0,
+            generation: null,
+            continuation: { candidatesReturned: 0, nextOffset: null },
+          });
+          expect(JSON.stringify(result)).not.toMatch(
+            /palette_generation_control|CONTROL_SENTINEL|98765/u
+          );
+        }
+        // Bad cold responses are never cached. Warm reads exercised the cached object.
+        expect(searchSpy).toHaveBeenCalledTimes(path === 'cached' ? 1 : 2);
+      }
     }
-  });
+  );
 
   it('returns the global-search result', async () => {
     const { deps } = makeDeps({ hits: [makeHit({ id: 'company:9' })] });

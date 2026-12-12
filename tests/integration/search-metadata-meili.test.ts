@@ -7,14 +7,19 @@ import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
 import { CONTROL_A, SCOPE_B, recordingCompanies } from '../unit/global-search/search-fixtures.js';
 
 // Explicit disposable-service URL only; no application credentials or live index.
-const host = process.env['TEST_MEILI_URL'];
+const host = process.env['TEST_PALETTE_MEILI_URL'];
+const master = process.env['TEST_PALETTE_MEILI_MASTER'] ?? '';
 const index = `search_metadata_fixture_${String(process.pid)}`;
 async function mutation(path: string, method: string, body?: unknown): Promise<void> {
-  const response = await fetch(`${host ?? ''}${path}`, {
+  if (host === undefined || !/^http:\/\/127\.0\.0\.1:[0-9]+$/u.test(host) || master === '') {
+    throw new Error('Expected a disposable loopback Meilisearch and test master');
+  }
+  const response = await fetch(`${host}${path}`, {
     method,
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: 'Bearer search-disposable-test-master-key',
+      Authorization: `Bearer ${master}`,
     },
     ...(body !== undefined && { body: JSON.stringify(body) }),
   });
@@ -22,8 +27,9 @@ async function mutation(path: string, method: string, body?: unknown): Promise<v
   const task = (await response.json()) as { taskUid: number };
   for (let attempt = 0; attempt < 100; attempt++) {
     const state = (await (
-      await fetch(`${host ?? ''}/tasks/${String(task.taskUid)}`, {
-        headers: { Authorization: 'Bearer search-disposable-test-master-key' },
+      await fetch(`${host}/tasks/${String(task.taskUid)}`, {
+        redirect: 'error',
+        headers: { Authorization: `Bearer ${master}` },
       })
     ).json()) as { status: string };
     if (state.status === 'succeeded') return;
@@ -222,7 +228,7 @@ describe.skipIf(host === undefined || host === '')(
           {
             meiliClient: makeMeiliClient({
               host: host ?? '',
-              apiKey: 'search-disposable-test-master-key',
+              apiKey: master,
             }),
             meiliIndexes: [index],
             naturalPersonForms: noNaturalPersonForms,
@@ -251,7 +257,7 @@ describe.skipIf(host === undefined || host === '')(
     it('probes policy compatibility with the actual search-only request shape', async () => {
       const client = makeMeiliClient({
         host: host ?? '',
-        apiKey: 'search-disposable-test-master-key',
+        apiKey: master,
         indexes: [index],
         policy: 'prefix-all',
       });
@@ -263,7 +269,7 @@ describe.skipIf(host === undefined || host === '')(
       ).toEqual(['boundary']);
       const missing = makeMeiliClient({
         host: host ?? '',
-        apiKey: 'search-disposable-test-master-key',
+        apiKey: master,
         indexes: [index + '_legacy'],
         policy: 'prefix-all',
       });

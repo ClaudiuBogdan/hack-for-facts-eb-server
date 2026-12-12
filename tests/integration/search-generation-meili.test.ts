@@ -34,7 +34,9 @@ const exerciseReaders = async (client: MeiliClient, q: string) => {
   const globalSearchDeps = {
     meiliClient: client,
     meiliIndexes: ['entities'],
-    companySearch: recordingCompanies({}).port,
+    companySearch: recordingCompanies({
+      scopes: [{ scopeKey: fixture.control.registry_scope_key, published: true }],
+    }).port,
     naturalPersonForms: noNaturalPersonForms,
   };
   const resolvers = makeKernelResolvers({
@@ -70,8 +72,9 @@ const exerciseReaders = async (client: MeiliClient, q: string) => {
   const repo = makeCompaniesRepo(db, noNaturalPersonForms, { meiliEntitiesIndex: 'entities' });
   const companies = await repo.resolveByName(q, 8, client, {
     ...PUBLISHED_SCOPE,
-    editionId: '42',
-    accessEpoch: '17',
+    editionId: fixture.control.onrc_edition_id,
+    publicationEpoch: fixture.control.onrc_publication_epoch,
+    accessEpoch: fixture.control.company_access_epoch,
   });
   await db.destroy();
   expect(statements.some((sql) => sql.includes(' ilike '))).toBe(true);
@@ -83,7 +86,7 @@ describe('outbound Meili privacy', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
-  it.each(['success', 'search error', 'marker error'])(
+  it.each(['success', 'search error', 'marker error', 'unsafe page'])(
     'pins every reader and policy probe on %s',
     async (scenario) => {
       const requests: { url: string; body: Record<string, unknown> }[] = [];
@@ -97,6 +100,15 @@ describe('outbound Meili privacy', () => {
             { hits: [fixture.control] },
             { status: scenario === 'marker error' ? 403 : 200 }
           );
+        if (scenario === 'unsafe page' && body['limit'] !== 0)
+          return Response.json({
+            hits: [
+              { id: 'safe', privacy_class: 'public' },
+              { id: 'hidden', privacy_class: 'restricted' },
+            ],
+            facetDistribution: { doc_type: { mo_act: 98765 } },
+            estimatedTotalHits: 98765,
+          });
         return Response.json({ hits: [] }, { status: scenario === 'search error' ? 503 : 200 });
       });
       const result = await exerciseReaders(
@@ -122,7 +134,18 @@ describe('outbound Meili privacy', () => {
         }
       }
       expect(queries).toEqual(['demo', 'demo', 'demo', 'municipiul']);
-      expect(markers).toBe(scenario === 'search error' ? 3 : 6);
+      expect(markers).toBe(scenario === 'search error' || scenario === 'unsafe page' ? 3 : 6);
+      if (scenario === 'unsafe page') {
+        const safe = {
+          degraded: true,
+          facets: [],
+          estimatedTotalHits: 0,
+          continuation: { candidatesReturned: 0, nextOffset: null },
+        };
+        expect(result.graphql).toMatchObject({ hits: [], ...safe });
+        expect(result.mcp).toMatchObject({ items: [], meta: safe });
+        expect(JSON.stringify(result)).not.toContain('98765');
+      }
       expect(result.healthy).toBe(scenario !== 'search error');
       expect(result.companies).toEqual({ hits: [], degraded: scenario !== 'success' });
     }
@@ -243,14 +266,32 @@ describe.skipIf(host === undefined || host === '')(
         });
         expect(page.hits.find((hit) => hit.docKey === '46')).toMatchObject({
           cuis: ['46'],
-          ngoIdentityMethod: 'document_registration_bridge',
+          ngoIdentityMethod: 'registry_cui',
           ngoRegistryNumber: '101/A/2026',
+        });
+        expect(page.hits.find((hit) => hit.docKey === '53')).toMatchObject({
+          docType: 'ngo',
+          roles: ['company', 'ngo'],
+          cuis: ['53'],
+          ngoRegistryNumber: '103/A/2026',
+        });
+        expect(page.hits.find((hit) => hit.docKey === 'observation:demo-4')).toMatchObject({
+          docType: 'ngo',
+          cuis: [],
+        });
+        expect(page.hits.some((hit) => hit.docKey === '54')).toBe(false);
+        // The mapper preserves the identity key but admits only 2–10 digits in cuis.
+        expect(page.hits.find((hit) => hit.docKey === '7')).toMatchObject({
+          docType: 'organization',
+          cuis: [],
+          attrs: { cuis: ['7'] },
         });
         const companies = page.hits.filter((hit) => hit.roles?.includes('company') === true);
         expect(companies).toHaveLength(control.company_count);
         for (const hit of companies) {
           expect(projectedCompanyValues(hit)).toMatchObject({
-            registryState: hit.docKey === '42' ? 'in_edition' : 'not_in_edition',
+            registryState:
+              hit.docKey === '42' || hit.docKey === '53' ? 'in_edition' : 'not_in_edition',
           });
         }
         expect(page.hits.find((hit) => hit.docKey === '42')).toMatchObject({

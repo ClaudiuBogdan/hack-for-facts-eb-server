@@ -107,6 +107,13 @@ const mapHit = (h: Record<string, unknown>, indexUid: string): SearchHit => {
   };
 };
 
+const isPublicHit = (hit: unknown): hit is Record<string, unknown> =>
+  typeof hit === 'object' &&
+  hit !== null &&
+  !Array.isArray(hit) &&
+  'privacy_class' in hit &&
+  hit.privacy_class === 'public';
+
 const PUBLIC_CLAUSE = 'privacy_class = "public"';
 
 // Meili ANDs top-level array entries. Rebuild the array from flat string
@@ -182,29 +189,26 @@ export const makeMeiliClient = (config: MeiliClientConfig): MeiliClient => {
         // the usecase degrades to Postgres — never an `ok` with empty hits (that
         // is the silent-no-fallback bug the legacy multiSearch had).
         if (!resp.ok) {
-          const text = await resp.text().catch(() => '');
-          return err(
-            upstreamError(`meilisearch entities ${String(resp.status)}: ${text}`, 'meilisearch')
-          );
+          return err(upstreamError(`meilisearch entities ${String(resp.status)}`, 'meilisearch'));
         }
 
         const data = (await resp.json()) as {
-          hits: Record<string, unknown>[];
+          hits: unknown;
           facetDistribution?: Record<string, Record<string, number>>;
           estimatedTotalHits?: number;
         };
+        // A single bad hit invalidates the engine's counts and pagination too.
+        if (!Array.isArray(data.hits) || !data.hits.every(isPublicHit)) {
+          return err(upstreamError('meilisearch entities invalid response', 'meilisearch'));
+        }
         return ok({
-          hits: data.hits
-            .filter((hit) => hit['privacy_class'] === 'public')
-            .map((hit) => mapHit(hit, index)),
+          hits: data.hits.map((hit) => mapHit(hit, index)),
           facetDistribution: data.facetDistribution ?? {},
           estimatedTotalHits: data.estimatedTotalHits ?? data.hits.length,
         });
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : 'unknown error';
-        return err(
-          upstreamError(`meilisearch entities request failed: ${msg}`, 'meilisearch', error)
-        );
+      } catch {
+        // Never attach parse errors or their causes: both can contain response data.
+        return err(upstreamError('meilisearch entities request failed', 'meilisearch'));
       }
     },
 
