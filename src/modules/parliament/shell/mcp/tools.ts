@@ -339,10 +339,14 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     ...(error.type === 'SearchUnavailable' && { meta: { docType: error.docType } }),
   });
 
+  const versionDescription =
+    " canonicalDigest and captureDigest are opaque version tokens for the stored sitting. They change whenever the loader rewrites the sitting's stored row, sometimes with no visible change. Neither hashes the text. captureDigest is null without a capture.";
+
   const stenogramSessionsTool: KernelMcpTool = {
     name: 'search_parliament_stenogram_sessions',
     description:
-      'Canonical parliamentary transcripts (stenograme) at the SITTING grain: filter by chamber, date window or year, availability, and/or a speaker mandateKey, with optional free-text q across the WHOLE transcript history. Needs no date bound (one row per captured sitting, indexed by date). Returns each sitting with its official source URL, source precision, and block/speech/speaker counts, plus its session key. If q cannot be answered over the full history the call FAILS with SEARCH_UNAVAILABLE rather than silently matching titles only.',
+      'Canonical parliamentary transcripts (stenograme) at the SITTING grain: filter by chamber, date window or year, availability, and/or a speaker mandateKey, with optional free-text q across the WHOLE transcript history. Needs no date bound (one row per captured sitting, indexed by date). Returns each sitting with its official source URL, source precision, and block/speech/speaker counts, plus its session key. If q cannot be answered over the full history the call FAILS with SEARCH_UNAVAILABLE rather than silently matching titles only.' +
+      versionDescription,
     inputShape: searchParliamentStenogramSessionsInput,
     async handler(args): Promise<McpToolOutput> {
       const q = strArg(args, 'q');
@@ -411,7 +415,8 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const stenogramTranscriptTool: KernelMcpTool = {
     name: 'get_parliament_stenogram_session',
     description:
-      "One sitting's canonical transcript: the ordered reading blocks in OFFICIAL printed order, each with its kind (SPEECH / AGENDA_HEADING / VOTE_RESULT / CONTEXT), the speaker name AS PRINTED, the roster-validated mandateKey when the source printed a member id (null for guests/ministers — never guessed from a name), the agenda reference in scope, and per-block source precision. Large sittings are paged with offset/limit (meta.totalSegments gives the total). Fails with TRANSCRIPT_UNAVAILABLE when the sitting is real but yields no reading (a SOURCE_ONLY capture), and NOT_FOUND when there is no such sitting.",
+      "One sitting's canonical transcript: the ordered reading blocks in OFFICIAL printed order, each with its kind (SPEECH / AGENDA_HEADING / VOTE_RESULT / CONTEXT), the speaker name AS PRINTED, the roster-validated mandateKey when the source printed a member id (null for guests/ministers — never guessed from a name), the agenda reference in scope, and per-block source precision. Large sittings are paged with offset/limit (meta.totalSegments gives the total). Fails with TRANSCRIPT_UNAVAILABLE when the sitting is real but yields no reading (a SOURCE_ONLY capture), and NOT_FOUND when there is no such sitting." +
+      versionDescription,
     inputShape: getParliamentStenogramSessionInput,
     async handler(args): Promise<McpToolOutput> {
       const sessionKey = strArg(args, 'sessionKey');
@@ -460,7 +465,8 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const speechContextTool: KernelMcpTool = {
     name: 'get_parliament_speech_context',
     description:
-      "Place one contribution in its sitting: the canonical reading block, the sitting it belongs to, and the previous/next CONTRIBUTION (the neighbouring speeches, not the adjacent narration). Accepts a canonical 'canon:' key OR a LEGACY 'cdep:'/'senat:' key — a legacy key is resolved through the speech redirects, so an old link still lands on the canonical reading; when only the sitting could be proven, the block is null and the redirect says 'session_only'. Returns no item (never an error) for a key the canonical lane has not mapped.",
+      "Place one contribution in its sitting: the canonical reading block, the sitting it belongs to, and the previous/next CONTRIBUTION (the neighbouring speeches, not the adjacent narration). Accepts a canonical 'canon:' key OR a LEGACY 'cdep:'/'senat:' key — a legacy key is resolved through the speech redirects, so an old link still lands on the canonical reading; when only the sitting could be proven, the block is null and the redirect says 'session_only'. Returns no item (never an error) for a key the canonical lane has not mapped." +
+      versionDescription,
     inputShape: getParliamentSpeechContextInput,
     async handler(args): Promise<McpToolOutput> {
       const speechKey = strArg(args, 'speechKey');

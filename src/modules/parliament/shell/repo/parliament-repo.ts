@@ -225,6 +225,20 @@ const escapeLike = (s: string): string => s.replace(/[\\%_]/gu, (m) => `\\${m}`)
 /** Negative-TTL for the speech_texts usability probe (see `speechTextsExists`). */
 const SPEECH_TEXTS_NEG_TTL_MS = 60_000;
 
+const CNP_CANDIDATE_PATTERN = '(?<![0-9])[0-9]{13}(?![0-9])';
+
+/**
+ * Blank every maximal run of exactly 13 ASCII digits, even inside hex tokens.
+ * The searched text then does not depend on the hidden digits, so prefixes,
+ * suffixes and context queries cannot reveal them through hits or counts.
+ * Only digits become '#'. A literal needle containing neither matches exactly
+ * the same substrings on the raw column, so keep that fast path.
+ */
+export const speechSearchText = (column: RawBuilder<unknown>, q: string): RawBuilder<unknown> =>
+  /[0-9#]/u.test(q)
+    ? sql`regexp_replace(${column}, ${sql.lit(CNP_CANDIDATE_PATTERN)}, '#############', 'g')`
+    : column;
+
 /**
  * Member-speech full-text `q` predicate: a literal (diacritic-sensitive) ILIKE
  * substring over `s.title` OR `s.summary`, plus — only when `speech_texts` exists —
@@ -237,9 +251,9 @@ const SPEECH_TEXTS_NEG_TTL_MS = 60_000;
 export const speechSearchPredicate = (q: string, hasTexts: boolean): RawBuilder<unknown> => {
   const needle = '%' + escapeLike(q) + '%';
   const textsBranch = hasTexts
-    ? sql` or exists (select 1 from parliament.speech_texts t where t.speech_key = s.speech_key and t.privacy_class = 'public' and t.full_text ilike ${needle} escape '\\')`
+    ? sql` or exists (select 1 from parliament.speech_texts t where t.speech_key = s.speech_key and t.privacy_class = 'public' and ${speechSearchText(sql`t.full_text`, q)} ilike ${needle} escape '\\')`
     : sql``;
-  return sql`(s.title ilike ${needle} escape '\\' or s.summary ilike ${needle} escape '\\'${textsBranch})`;
+  return sql`(${speechSearchText(sql`s.title`, q)} ilike ${needle} escape '\\' or ${speechSearchText(sql`s.summary`, q)} ilike ${needle} escape '\\'${textsBranch})`;
 };
 
 /**

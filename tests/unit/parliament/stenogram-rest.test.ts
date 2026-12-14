@@ -9,13 +9,21 @@
  * typed error taxonomy with its actionable session payload.
  */
 
+import { createHash } from 'node:crypto';
+
 import fastifyLib, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
+import { registerCnpMask } from '@/app/cnp-mask.js';
+import { CNP_MASK_VERSION, CNP_PLACEHOLDER } from '@/common/privacy/cnp.js';
 import { STENOGRAM_TRANSCRIPT_CHUNK } from '@/modules/parliament/core/usecases.js';
+import {
+  mapStenogramSession,
+  type StenogramSessionRow,
+} from '@/modules/parliament/shell/repo/mappers.js';
 import { makeParliamentRoutes } from '@/modules/parliament/shell/rest/routes.js';
 
+import { syntheticCnp } from '../../fixtures/parliament/synthetic-cnp.js';
 import {
   makeFakeParliamentRepo,
   stenogramReading,
@@ -36,7 +44,12 @@ interface SessionRefBody {
 interface TranscriptBody {
   readonly ok: true;
   readonly data: {
-    readonly session: { readonly sessionKey: string; readonly availability: string };
+    readonly session: {
+      readonly sessionKey: string;
+      readonly availability: string;
+      readonly canonicalDigest: string;
+      readonly captureDigest: string | null;
+    };
     readonly segments: readonly { readonly position: number; readonly kind: string }[];
     readonly navigation: {
       readonly previous: SessionRefBody | null;
@@ -87,6 +100,7 @@ let app: FastifyInstance | undefined;
 
 const buildApp = async (data: FakeStenogramData, ttl?: number): Promise<FastifyInstance> => {
   const instance = fastifyLib({ logger: false });
+  registerCnpMask(instance);
   await instance.register(
     makeParliamentRoutes({
       repo: makeFakeParliamentRepo(data),
@@ -131,9 +145,9 @@ describe('GET /stenograms/:sessionKey/transcript — one response is the WHOLE s
     expect(body.data.session.sessionKey).toBe('cdep:9043');
     expect(body.data.segments.map((s) => s.position)).toEqual([0, 1, 2]);
     expect(body.meta).toMatchObject({ totalSegments: 3, complete: true });
-    // §10 freshness watermark + the loader's integrity anchor.
+    // Freshness watermark and the same opaque version as the session.
     expect(body.meta.asOf).toBe('2026-07-20T04:31:00.000Z');
-    expect(body.meta.canonicalDigest).toBe('canonical-digest-9043');
+    expect(body.meta.canonicalDigest).toBe(body.data.session.canonicalDigest);
   });
 
   it('exposes CHAMBER-SCOPED previous/next sittings, skipping the joint sitting between them', async () => {
@@ -192,17 +206,92 @@ describe('GET /stenograms/:sessionKey/transcript — one response is the WHOLE s
   });
 });
 
-describe('ETag after the CNP mask (owner decision of 30 Nov 2026)', () => {
-  // Synthetic: made-up digits with a computed checksum, no real person's.
-  const CNP_A = '1800101401237';
-  const CNP_B = '2901230470013';
-  const withCode = (code: string): FakeStenogramData => ({
-    ...COMPLETE,
-    segments: stenogramReading(3).map((segment, i) => ({
-      segment: i === 1 ? { ...segment, text: `Petentul, CNP ${code}, a depus.` } : segment,
-    })),
+const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
+
+const sittingWithCode = (code: string) => {
+  const text = `Petentul, CNP ${code}, a depus.`;
+  const segments = stenogramReading(3).map((block, i) => ({
+    ...block,
+    speakerName: null,
+    ...(i === 0 && { text, textChars: text.length }),
+  }));
+  const reading = segments
+    .map((block) => [block.position, block.kind, block.speakerName ?? '', block.text].join('|'))
+    .join('\n');
+  const row: StenogramSessionRow = {
+    session_key: stenogramSession().sessionKey,
+    chamber: 'camera_deputatilor',
+    session_date: '2026-01-01',
+    session_date_source: 'session_date',
+    title: null,
+    source_system: 'cdep_stenogram',
+    availability: 'COMPLETE',
+    source_url: 'https://example.invalid/',
+    source_url_kind: 'exact',
+    sitting_key: null,
+    presiding_text: null,
+    start_time_text: null,
+    end_time_text: null,
+    segment_count: segments.length,
+    speech_count: 2,
+    speaker_count: 0,
+    capture_digest: sha256(`<p>${text}</p>`),
+    canonical_digest: sha256(reading),
+    updated_at: '2026-01-02T12:00:00.123456Z',
+    loaded_at: '2026-01-01T12:00:00.000000Z',
+    source_updated_at: null,
+    duplicate_group_key: null,
+    is_preferred_capture: null,
+    alternate_capture_keys: [],
+  };
+  const data: FakeStenogramData = {
+    sessions: [{ session: mapStenogramSession(row) }],
+    segments: segments.map((segment) => ({ segment })),
+  };
+  return { row, reading, data };
+};
+
+describe('mapStenogramSession — opaque sitting versions', () => {
+  it('uses the key and row timestamp independently of the unmasked reading and source bytes', () => {
+    const { row, reading } = sittingWithCode(syntheticCnp());
+    const session = mapStenogramSession(row);
+    expect(session.canonicalDigest === row.canonical_digest).toBe(false);
+    expect(session.canonicalDigest === sha256(reading)).toBe(false);
+    expect(session.captureDigest === row.capture_digest).toBe(false);
+    const version = [row.session_key, row.updated_at].join('\0');
+    expect(session.canonicalDigest).toBe(
+      sha256('parliament.stenogram.session.version.v1\0' + version)
+    );
+    expect(session.captureDigest).toBe(
+      sha256('parliament.stenogram.capture.version.v1\0' + version)
+    );
+
+    const same = sittingWithCode(syntheticCnp('002')).row;
+    expect(mapStenogramSession({ ...same, loaded_at: null })).toEqual(session);
+    const changed = mapStenogramSession({ ...row, updated_at: '2026-01-02T12:00:00.123457Z' });
+    expect(changed.canonicalDigest).not.toBe(session.canonicalDigest);
+    expect(changed.captureDigest).not.toBe(session.captureDigest);
   });
 
+  it('falls back to loaded_at then empty text, preserving capture nullability', () => {
+    const { row } = sittingWithCode(syntheticCnp());
+    const fallback = mapStenogramSession({ ...row, updated_at: null });
+    expect(fallback).toEqual(mapStenogramSession({ ...row, updated_at: row.loaded_at }));
+    expect(fallback.captureDigest).not.toBeNull();
+    const absent = mapStenogramSession({
+      ...row,
+      updated_at: null,
+      loaded_at: null,
+      capture_digest: null,
+    });
+    expect(absent.captureDigest).toBeNull();
+    expect(absent.canonicalDigest).toBe(
+      sha256('parliament.stenogram.session.version.v1\0' + row.session_key + '\0')
+    );
+  });
+});
+
+describe('ETag after the CNP mask (owner decision of 30 Nov 2026)', () => {
   it('carries the mask version, and a pre-mask tag gets a 200, the current one a 304', async () => {
     // COMPLETE holds no CNP, so its masked payload is its source payload: the tag the code issued
     // before the mask (sha256 of the canonical payload, no suffix) is this tag without its suffix.
@@ -219,13 +308,23 @@ describe('ETag after the CNP mask (owner decision of 30 Nov 2026)', () => {
     expect(etagOf(fresh)).toBe(etag);
   });
 
-  it('is computed over the masked text: two transcripts differing only in a CNP share it', async () => {
-    const a = await buildApp(withCode(CNP_A));
-    const tagA = etagOf(await get(a, TRANSCRIPT_URL));
+  it('serves identical masked bytes and ETags when only the CNP and stored hashes differ', async () => {
+    const first = sittingWithCode(syntheticCnp());
+    const second = sittingWithCode(syntheticCnp('002'));
+    expect(first.row.canonical_digest !== second.row.canonical_digest).toBe(true);
+    expect(first.row.capture_digest !== second.row.capture_digest).toBe(true);
+    const a = await buildApp(first.data);
+    const before = await get(a, TRANSCRIPT_URL);
     await a.close();
     app = undefined;
-    const b = await buildApp(withCode(CNP_B));
-    expect(etagOf(await get(b, TRANSCRIPT_URL))).toBe(tagA);
+    const b = await buildApp(second.data);
+    const after = await get(b, TRANSCRIPT_URL);
+    expect(before.statusCode).toBe(200);
+    expect(after.statusCode).toBe(200);
+    expect(before.body.includes(CNP_PLACEHOLDER)).toBe(true);
+    expect(before.rawPayload.equals(after.rawPayload)).toBe(true);
+    expect(etagOf(before)).toMatch(/^"[A-Za-z0-9_-]+"$/u);
+    expect(etagOf(after)).toBe(etagOf(before));
   });
 });
 

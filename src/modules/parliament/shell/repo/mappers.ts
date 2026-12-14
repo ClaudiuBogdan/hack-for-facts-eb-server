@@ -6,6 +6,8 @@
  * privacy gate (see "THE `attrs` RULE" in `core/types.ts`).
  */
 
+import { createHash } from 'node:crypto';
+
 import {
   AI_DISCLAIMER,
   AI_TRUST_CLASS,
@@ -582,6 +584,8 @@ export interface StenogramSessionRow {
   speaker_count: number;
   capture_digest: string | null;
   canonical_digest: string;
+  updated_at: string | null; // ::text
+  loaded_at: string | null; // ::text
   source_updated_at: string | null; // ::text
   duplicate_group_key: string | null;
   is_preferred_capture: boolean | null;
@@ -611,6 +615,19 @@ export const mapStenogramSessionRef = (
   sourceUrlKind: r.source_url_kind,
 });
 
+// Content-free version of the stored sitting. The loader sets updated_at when it rewrites the
+// row, including when a stored digest changes; it also rewrites grouped joint sittings on each
+// run, so their token can change without a change in what is served. updated_at and loaded_at
+// arrive as fixed-format UTC text (stenogram-repo SESSION_SELECT), so session settings can't
+// rotate the token. Hashing either stored digest would still let a caller test guesses of
+// masked digits offline.
+const stenogramVersion = (row: StenogramSessionRow, kind: 'session' | 'capture'): string =>
+  createHash('sha256')
+    .update(
+      `parliament.stenogram.${kind}.version.v1\0${row.session_key}\0${row.updated_at ?? row.loaded_at ?? ''}`
+    )
+    .digest('hex');
+
 /**
  * Row → session view model. NOTHING is defaulted: `availability`,
  * `session_date_source`, `source_url_kind` and `chamber` are DB CHECK domains, so
@@ -634,8 +651,8 @@ export const mapStenogramSession = (r: StenogramSessionRow): ParliamentStenogram
   segmentCount: r.segment_count,
   speechCount: r.speech_count,
   speakerCount: r.speaker_count,
-  captureDigest: r.capture_digest,
-  canonicalDigest: r.canonical_digest,
+  captureDigest: r.capture_digest === null ? null : stenogramVersion(r, 'capture'),
+  canonicalDigest: stenogramVersion(r, 'session'),
   sourceUpdatedAt: r.source_updated_at,
   duplicateGroupKey: r.duplicate_group_key,
   isPreferredCapture: r.is_preferred_capture,

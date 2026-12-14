@@ -39,6 +39,9 @@ export type TranscriptParams = Static<typeof TranscriptParamsSchema>;
 export const TranscriptQuerySchema = Type.Object({}, { additionalProperties: false });
 export type TranscriptQuery = Static<typeof TranscriptQuerySchema>;
 
+const VERSION_DESCRIPTION =
+  "Opaque version token for the stored sitting. It changes whenever the loader rewrites the sitting's stored row (sometimes with no visible change) and is not a hash of the text.";
+
 const StenogramSessionSchema = Type.Object({
   sessionKey: Type.String(),
   chamber: Type.String(),
@@ -56,8 +59,10 @@ const StenogramSessionSchema = Type.Object({
   segmentCount: Type.Integer(),
   speechCount: Type.Integer(),
   speakerCount: Type.Integer(),
-  captureDigest: Type.Union([Type.String(), Type.Null()]),
-  canonicalDigest: Type.String(),
+  captureDigest: Type.Union([Type.String(), Type.Null()], {
+    description: `${VERSION_DESCRIPTION} Null without a capture.`,
+  }),
+  canonicalDigest: Type.String({ description: VERSION_DESCRIPTION }),
   sourceUpdatedAt: Type.Union([Type.String(), Type.Null()]),
   // Duplicate captures of one real-world sitting (a joint sitting both houses
   // publish); null / null / [] for a sitting with one capture.
@@ -121,8 +126,7 @@ export const TranscriptResponseSchema = Type.Object({
     complete: Type.Literal(true),
     /** Freshness watermark of the underlying capture (§10 `meta.asOf`). */
     asOf: Type.Union([Type.String(), Type.Null()]),
-    /** Integrity anchor of the ORDERED reading, straight from the loader. */
-    canonicalDigest: Type.String(),
+    canonicalDigest: Type.String({ description: VERSION_DESCRIPTION }),
   }),
 });
 

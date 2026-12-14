@@ -64,3 +64,26 @@ describe('speechSearchPredicate — speech_texts branch shape', () => {
     expect(parameters.filter((p) => p === '%lege%')).toHaveLength(3);
   });
 });
+
+describe('speechSearchPredicate — CNP candidates', () => {
+  const raw = "(s.title ilike $1 escape '\\' or s.summary ilike $2 escape '\\'";
+  const full =
+    " or exists (select 1 from parliament.speech_texts t where t.speech_key = s.speech_key and t.privacy_class = 'public' and t.full_text ilike $3 escape '\\')";
+
+  it('keeps the original SQL byte for byte for literal searches without ASCII digits or #', () => {
+    expect(compile('lege', false).sql).toBe(raw + ')');
+    expect(compile('lege', true).sql).toBe(raw + full + ')');
+  });
+
+  it.each(['a0', '#'])('blanks all searched columns and keeps escaping for %s', (q) => {
+    const blank = (column: string) =>
+      'regexp_replace(' + column + ", '(?<![0-9])[0-9]{13}(?![0-9])', '#############', 'g')";
+    const masked = raw
+      .replace('s.title', blank('s.title'))
+      .replace('s.summary', blank('s.summary'));
+    expect(compile(q, false).sql).toBe(masked + ')');
+    const { sql, parameters } = compile(q + '%_\\', true);
+    expect(sql).toBe(masked + full.replace('t.full_text', blank('t.full_text')) + ')');
+    expect(parameters).toEqual(Array(3).fill('%' + q + '\\%\\_\\\\%'));
+  });
+});

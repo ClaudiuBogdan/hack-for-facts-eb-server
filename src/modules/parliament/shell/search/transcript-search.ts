@@ -56,6 +56,7 @@ import {
   PARLIAMENT_TRANSCRIPT_SEARCH_DOC_TYPE,
   type ParliamentStenogramError,
 } from '../../core/types.js';
+import { speechSearchText } from '../repo/parliament-repo.js';
 
 import type { ParliamentTranscriptSearchPort } from '../../core/ports.js';
 
@@ -166,8 +167,8 @@ export const makeParliamentTranscriptSearch = (db: Db): ParliamentTranscriptSear
         .where(sql<boolean>`nullif(attrs->>'session_key', '') is not null`)
         .where((eb) =>
           eb.or([
-            sql<boolean>`title ilike ${needle} escape '\\'`,
-            sql<boolean>`body ilike ${needle} escape '\\'`,
+            sql<boolean>`${speechSearchText(sql`title`, trimmed)} ilike ${needle} escape '\\'`,
+            sql<boolean>`${speechSearchText(sql`body`, trimmed)} ilike ${needle} escape '\\'`,
           ])
         )
         // GROUP BEFORE CAP (see the header): the cap counts sittings, so a 2,000-block

@@ -470,8 +470,8 @@ export interface StenogramSessionsTable {
   // `canonical_digest` fixes the ORDERED READING itself and is NOT NULL. The loader
   // gate recomputes the canonical digest from `stenogram_segments` and BLOCKS on a
   // mismatch, so "this row describes exactly these blocks, in this order" is
-  // provable by query. Read-only here: the server verifies nothing, it just carries
-  // them so a client can detect a re-parse.
+  // provable by query. These hashes stay private. Clients receive
+  // opaque version tokens derived from the sitting key and row timestamp.
   capture_digest: string | null;
   canonical_digest: string;
   // Duplicate captures of ONE real-world sitting (a joint sitting both houses

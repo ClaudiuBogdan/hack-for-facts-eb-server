@@ -1148,10 +1148,8 @@ export interface ParliamentStenogramSession {
   readonly segmentCount: number;
   readonly speechCount: number;
   readonly speakerCount: number;
-  // Integrity anchors carried straight through from the loader (§DIGESTS).
-  // `canonicalDigest` fixes the ORDERED reading, so a client can tell a re-parse
-  // from a no-op refresh without diffing the blocks; `captureDigest` fixes the
-  // source bytes and is null for a SOURCE_ONLY sitting (there is no capture).
+  // Opaque version tokens for the stored sitting. Both change whenever the loader
+  // rewrites the row. Neither hashes the text. captureDigest is null without a capture.
   readonly captureDigest: string | null;
   readonly canonicalDigest: string;
   readonly sourceUpdatedAt: string | null;

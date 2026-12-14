@@ -166,6 +166,12 @@ const SESSION_SELECT = [
   'ss.speaker_count',
   'ss.capture_digest',
   'ss.canonical_digest',
+  sql<string | null>`to_char(ss.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
+    'updated_at'
+  ),
+  sql<string | null>`to_char(ss.loaded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
+    'loaded_at'
+  ),
   sql<string | null>`ss.source_updated_at::text`.as('source_updated_at'),
   'ss.duplicate_group_key',
   'ss.is_preferred_capture',

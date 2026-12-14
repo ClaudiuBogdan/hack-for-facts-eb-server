@@ -420,3 +420,34 @@ ALTER TABLE ONLY parliament.stenogram_segments
 
 ALTER TABLE ONLY parliament.stenogram_sessions
     ADD CONSTRAINT stenogram_sessions_sitting_key_fkey FOREIGN KEY (sitting_key) REFERENCES parliament.sittings(sitting_key);
+
+-- Minimal test-only projections for speech searches, separate from the dump above.
+CREATE TABLE parliament.speeches (
+    speech_key text PRIMARY KEY,
+    mandate_key text,
+    speaker_name text,
+    chamber text,
+    spoken_at date,
+    title text,
+    summary text,
+    source_url text,
+    source_url_kind text,
+    privacy_class text NOT NULL,
+    quarantined boolean NOT NULL DEFAULT false,
+    person_id bigint,
+    is_canonical boolean NOT NULL DEFAULT true,
+    stenogram_session_key text,
+    stenogram_segment_key text
+);
+
+CREATE TABLE parliament.speech_texts (
+    speech_key text PRIMARY KEY REFERENCES parliament.speeches,
+    full_text text,
+    privacy_class text NOT NULL
+);
+
+CREATE TABLE parliament.speech_redirects (
+    legacy_speech_key text PRIMARY KEY,
+    session_key text,
+    privacy_class text NOT NULL
+);

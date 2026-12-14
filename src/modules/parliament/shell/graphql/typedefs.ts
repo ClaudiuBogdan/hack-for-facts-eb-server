@@ -761,9 +761,9 @@ const objectsAndQuery = /* GraphQL */ `
     segmentCount: Int!
     speechCount: Int!
     speakerCount: Int!
-    "Integrity anchor of the ORDERED reading, recomputed and gate-blocked by the loader. Changes when a re-parse changes the reading — use it to tell a real change from a no-op refresh without diffing blocks."
+    "Opaque version token for the stored sitting. It changes whenever the loader rewrites the sitting's stored row (sometimes with no visible change) and is not a hash of the text."
     canonicalDigest: String!
-    "Integrity anchor of the SOURCE BYTES the reading was derived from. null for a SOURCE_ONLY sitting (there is no usable capture)."
+    "Opaque version token for the stored sitting. It changes whenever the loader rewrites the sitting's stored row (sometimes with no visible change) and is not a hash of the text. Null without a capture."
     captureDigest: String
     sourceUpdatedAt: String
     "Shared by every capture of ONE real-world sitting (a joint sitting both houses publish: 'joint:<date>'); null for a sitting with a single capture."

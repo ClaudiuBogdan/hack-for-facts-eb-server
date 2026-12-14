@@ -147,9 +147,19 @@ describe('transcript search — grouping and ranking happen in SQL, before the c
   });
 
   it('matches title + body and ESCAPES LIKE wildcards in the user token', async () => {
+    const plain = await runSearch('buget');
+    expect(plain.sql).toContain('title ilike');
+    expect(plain.sql).toContain('body ilike');
     const { sql, captured } = await runSearch('100%_buget');
-    expect(sql).toContain('title ilike');
-    expect(sql).toContain('body ilike');
+    const hash = await runSearch('#');
+    for (const column of ['title', 'body']) {
+      const blanked =
+        'regexp_replace(' +
+        column +
+        ", '(?<![0-9])[0-9]{13}(?![0-9])', '#############', 'g') ilike";
+      expect(sql).toContain(blanked);
+      expect(hash.sql).toContain(blanked);
+    }
     expect(sql).toContain("escape '\\'");
     // A `%` or `_` typed by a user must not widen the search.
     expect(captured.at(-1)?.parameters).toContain('%100\\%\\_buget%');

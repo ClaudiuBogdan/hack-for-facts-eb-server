@@ -33,6 +33,7 @@ import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-r
 import { makeParliamentStenogramRepo } from '@/modules/parliament/shell/repo/stenogram-repo.js';
 
 import { startDisposablePostgres, teardownDisposablePostgres } from './disposable-postgres.js';
+import { syntheticCnp } from '../fixtures/parliament/synthetic-cnp.js';
 
 import type { ParliamentRepo } from '@/modules/parliament/core/ports.js';
 import type { FilterInput } from '@/modules/shared/index.js';
@@ -179,6 +180,20 @@ beforeAll(async () => {
     await client.query('create schema parliament;');
     await client.query(DDL);
     await client.query(SEED);
+    const code = syntheticCnp();
+    await client.query(
+      `insert into parliament.speeches
+        (speech_key, mandate_key, chamber, spoken_at, title, summary, privacy_class)
+       values
+        ('fixture-private-digits', 't:2024:1', 'senat', '2026-01-02', $1, $2, 'public'),
+        ('fixture-year', 't:2024:1', 'senat', '2026-01-03', 'Buget 2026', null, 'public')`,
+      [`Titlu ${code}`, `Rezumat ${code}`]
+    );
+    await client.query(
+      `insert into parliament.speech_texts (speech_key, full_text, privacy_class)
+       values ('fixture-private-digits', $1, 'public')`,
+      [`Discurs ${code} final`]
+    );
   } finally {
     await client.end();
   }
@@ -192,6 +207,43 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await teardownDisposablePostgres(container, () => db?.destroy());
+});
+
+describe('speech search privacy on Postgres', () => {
+  it('hides CNP digits in global and member results, totals, days and years', async () => {
+    const code = syntheticCnp();
+    const mandate = 't:2024:1';
+    const filter = { mandateKey: { eq: mandate } };
+    const check = async (q: string, expectedDate: string | null) => {
+      const expected = expectedDate === null ? [] : [expectedDate];
+      const global = (await repo!.listSpeeches({ first: 10 }, filter, q, true))._unsafeUnwrap();
+      expect(global.searchDepth).toBe('FULL_TEXT');
+      const member = (
+        await repo!.listMemberSpeechesCursor(mandate, { first: 10 }, {}, q)
+      )._unsafeUnwrap();
+      for (const page of [global, member]) {
+        expect(page.items.map((item) => item.spokenAt)).toEqual(expected);
+        expect(page.total).toBe(expected.length);
+      }
+      const activity = (await repo!.speechActivity(2026, filter, q, true))._unsafeUnwrap();
+      const memberActivity = (
+        await repo!.memberSpeechActivity(mandate, 2026, {}, q)
+      )._unsafeUnwrap();
+      for (const result of [activity, memberActivity]) {
+        expect(result.days.map((day) => day.date)).toEqual(expected);
+        expect(result.days.map((day) => day.total)).toEqual(expected.map(() => 1));
+        expect(result.availableYears).toEqual(expectedDate === null ? [] : [2026]);
+      }
+    };
+    await check(code.slice(0, 12), null);
+    await check(code.slice(1), null);
+    for (const context of ['Titlu', 'Rezumat', 'Discurs']) {
+      await check(`${context} ${code.slice(0, 2)}`, null);
+      await check(context, '2026-01-02');
+    }
+    await check(code, null);
+    await check('2026', '2026-01-03');
+  });
 });
 
 // ── stage ─────────────────────────────────────────────────────────────────────

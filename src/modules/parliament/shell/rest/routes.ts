@@ -89,13 +89,9 @@ const DEFAULT_TRANSCRIPT_TTL_SECONDS = 3_600;
  * (never `JSON.stringify` over an object whose key order depends on how it was built).
  * Kept next to the hash so the two can never drift apart.
  *
- * No slice is folded in any more — this endpoint has one representation per sitting
- * (the complete transcript), so the tag is a function of the sitting's served content
- * alone. `canonicalDigest` rides along as a cheap, loader-provided integrity anchor:
- * a re-parse changes it even in the rare case where the privacy-filtered projection
- * of the blocks happens to be unchanged. `navigation` is included because it is part
- * of the served representation — a new neighbouring sitting changes what a client
- * renders.
+ * Include the sitting's opaque version tokens and navigation alongside the
+ * reading. A row change or a new neighbour can change the served representation
+ * even if all the public blocks stay the same.
  */
 const canonicalTranscriptPayload = (transcript: ParliamentStenogramTranscript): string => {
   const s = transcript.session;
@@ -103,8 +99,8 @@ const canonicalTranscriptPayload = (transcript: ParliamentStenogramTranscript): 
     r: { sessionKey: string; sessionDate: string | null; title: string | null } | null
   ) => (r === null ? null : [r.sessionKey, r.sessionDate, r.title]);
   return JSON.stringify([
-    // v3 (2026-12): the session carries its duplicate-capture fields.
-    'parliament.stenogram.transcript.v3',
+    // v4 retires validators that included the stored content digests.
+    'parliament.stenogram.transcript.v4',
     transcript.totalSegments,
     s.canonicalDigest,
     s.captureDigest,
