@@ -6,11 +6,12 @@
  * scope keeps verification.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   MAP_OWNER_RATE_LIMIT,
   PUBLIC_MAP_READ_RATE_LIMIT,
+  createMapResultCache,
   isPublicNativeMapRead,
   mapRateLimitKey,
 } from '@/app/native-map-routes.js';
@@ -79,5 +80,22 @@ describe('map rate buckets', () => {
     // app allowed 300/min (RATE_LIMIT_MAX) for the same map routes.
     expect(MAP_OWNER_RATE_LIMIT).toEqual({ maxTokens: 300, windowMs: 60_000 });
     expect(PUBLIC_MAP_READ_RATE_LIMIT.maxTokens).toBeLessThan(MAP_OWNER_RATE_LIMIT.maxTokens);
+  });
+});
+
+describe('map result cache', () => {
+  it('keeps results for one hour without extending expiry on reads', () => {
+    const hour = 60 * 60 * 1000;
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const cache = createMapResultCache();
+      cache.set('map', 'result');
+      vi.setSystemTime(hour - 1);
+      expect(cache.get('map')).toBe('result');
+      vi.setSystemTime(hour);
+      expect(cache.get('map')).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

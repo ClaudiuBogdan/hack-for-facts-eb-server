@@ -95,9 +95,12 @@ export function isPublicNativeMapRead(method: string, url: string): boolean {
 export const MAP_OWNER_RATE_LIMIT: RateLimiterConfig = { maxTokens: 300, windowMs: 60_000 };
 /** Public map reads get their own bucket: a viewer burst must not exhaust the write bucket, and vice versa. */
 export const PUBLIC_MAP_READ_RATE_LIMIT: RateLimiterConfig = { maxTokens: 120, windowMs: 60_000 };
-/** How long a public map view's grouped-series answer is served from memory. */
-export const PUBLIC_MAP_RESULT_TTL_MS = 5 * 60_000;
+/** Map calculations may lag new data loads by up to one hour. Visibility is checked on every read. */
+export const PUBLIC_MAP_RESULT_TTL_MS = 60 * 60_000;
 const PUBLIC_MAP_RESULT_MAX_ENTRIES = 200;
+
+export const createMapResultCache = () =>
+  createCache({ ttlMs: PUBLIC_MAP_RESULT_TTL_MS, maxEntries: PUBLIC_MAP_RESULT_MAX_ENTRIES });
 
 /**
  * Which bucket a map request draws from: anonymous public reads share one
@@ -179,10 +182,7 @@ export async function registerNativeMapRoutes(
         ),
       createInsReadSession: deps.createInsReadSession,
     }),
-    cache: createCache({
-      ttlMs: PUBLIC_MAP_RESULT_TTL_MS,
-      maxEntries: PUBLIC_MAP_RESULT_MAX_ENTRIES,
-    }),
+    cache: createMapResultCache(),
     keyBuilder: createKeyBuilder(),
   });
   const publicReadRateLimiter =
