@@ -87,3 +87,17 @@ describe('companies analytics reader configuration', () => {
     );
   });
 });
+
+describe('company analytics capacity', () => {
+  it('passes the configured process budget to the dedicated reader', () => {
+    const env = { ...base, ...reader, COMPANIES_ANALYTICS_CLICKHOUSE_MAX_CONCURRENT: '1' };
+    expect(loadRedesignConfig(env).companiesAnalytics?.clickhouse.maxConcurrent).toBe(1);
+    expect(loadEmbeddedKernelConfig(env)).not.toHaveProperty('companiesAnalytics');
+  });
+
+  it.each(['', '0', '-1', '1.5', '4', '2x'])('refuses invalid limit %s', (value) => {
+    expect(
+      failure({ ...base, ...reader, COMPANIES_ANALYTICS_CLICKHOUSE_MAX_CONCURRENT: value })
+    ).toContain('COMPANIES_ANALYTICS_CLICKHOUSE_MAX_CONCURRENT');
+  });
+});

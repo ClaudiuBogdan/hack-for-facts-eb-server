@@ -73,6 +73,9 @@ const roots = new Set([
   'pnrrEntity',
   'pnrrOverview',
   'pnrrProjects',
+  'pnrrCurrentRelease',
+  'pnrrProjectFacets',
+  'procurementDaRelease',
   'procurementContract',
   'procurementContractAwardWinnerSummary',
   'procurementContractAwardsByWinner',
@@ -117,6 +120,7 @@ const ERROR_CODES: ReadonlySet<string> = new Set([
   'TIMEOUT',
   'BAD_GATEWAY',
   'GATEWAY_TIMEOUT',
+  'RELEASE_MISMATCH',
 ]);
 
 /**

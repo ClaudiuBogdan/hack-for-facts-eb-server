@@ -189,6 +189,9 @@ spec:
                 secretKeyRef:
                   key: UNSUBSCRIBE_HMAC_SECRET
                   name: transparenta-eu-prod-unsubscribe-signing
+            # Four replicas and one surge pod share six companies_reader slots.
+            - name: COMPANIES_ANALYTICS_CLICKHOUSE_MAX_CONCURRENT
+              value: "1"
             - name: COMPANIES_ANALYTICS_CLICKHOUSE_URL
               valueFrom:
                 configMapKeyRef:
@@ -367,7 +370,7 @@ spec:
       volumes:
         - configMap:
             defaultMode: 420
-            name: transparenta-app-log-export-v12
+            name: transparenta-app-log-export-v13
           name: transparenta-log-export
         - name: dependency-cas
           projected:

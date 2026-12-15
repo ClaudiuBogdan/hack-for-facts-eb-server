@@ -36,6 +36,7 @@ const VOCABULARY = [
   'TIMEOUT',
   'BAD_GATEWAY',
   'GATEWAY_TIMEOUT',
+  'RELEASE_MISMATCH',
   'OTHER',
   'MULTIPLE',
 ];
@@ -46,6 +47,9 @@ const coded = (code: string, message = 'refused') =>
 const SLICE = {
   source: 'access-code-test',
   typeDefs: `extend type Query {
+    procurementDaRelease: String
+    pnrrProjectFacets: String
+    pnrrCurrentRelease: String
     accessCodeOk(marker: String): String
     accessCodeMissing(marker: String): String
     accessCodeRefused: String
@@ -60,6 +64,11 @@ const SLICE = {
 
 const RESOLVERS = {
   Query: {
+    procurementDaRelease: () => 'ok',
+    pnrrCurrentRelease: () => 'ok',
+    pnrrProjectFacets: (): never => {
+      throw coded('RELEASE_MISMATCH');
+    },
     accessCodeOk: (_root: unknown, args: { marker?: string | null }) => args.marker ?? 'ok',
     accessCodeMissing: (_root: unknown, args: { marker?: string | null }): never => {
       throw coded('NOT_FOUND', `No record for ${args.marker ?? 'it'}`);
@@ -204,6 +213,16 @@ describe('graphql.error.code on the production access record', () => {
       'graphql.outcome': 'error',
       'graphql.root_fields': 'other',
       'graphql.error.code': 'NOT_FOUND',
+    });
+  });
+
+  it('keeps normalized release fields and codes without caller aliases', async () => {
+    const [access] = await records([
+      post('{ ZQMARKER: procurementDaRelease pnrrCurrentRelease pnrrProjectFacets }'),
+    ]);
+    expect(access).toMatchObject({
+      'graphql.root_fields': 'pnrrCurrentRelease,pnrrProjectFacets,procurementDaRelease',
+      'graphql.error.code': 'RELEASE_MISMATCH',
     });
   });
 
@@ -400,7 +419,7 @@ describe('graphql.error.code on the production access record', () => {
       post('{ accessCodeNowhere }'),
     ]);
     for (const access of rows) expect(VOCABULARY).toContain(access['graphql.error.code']);
-    expect(VOCABULARY).toHaveLength(17);
+    expect(VOCABULARY).toHaveLength(18);
   });
 });
 

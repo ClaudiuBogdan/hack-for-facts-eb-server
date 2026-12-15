@@ -244,3 +244,28 @@ describe('companies analytics ClickHouse reader', () => {
     expect(after._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
   });
 });
+
+it('bounds four production readers plus one surge reader and drains their queues', async () => {
+  const readers = Array.from({ length: 5 }, () =>
+    makeClickhouseReader({ ...CONFIG, maxConcurrent: 1 })
+  );
+  let active = 0;
+  let peak = 0;
+  vi.stubGlobal('fetch', async () => {
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active--;
+    return compact([{ companies: '1' }]);
+  });
+  const results = await Promise.all(
+    readers.flatMap((reader) =>
+      Array.from({ length: 4 }, (_, n) =>
+        reader.query('SELECT ' + String(n), makeQueryParams(), ROW)
+      )
+    )
+  );
+  expect(results.every((result) => result.isOk())).toBe(true);
+  expect(peak).toBe(5);
+  for (const reader of readers) reader.close();
+});

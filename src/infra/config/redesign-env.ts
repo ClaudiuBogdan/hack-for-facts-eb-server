@@ -94,6 +94,7 @@ const RedesignEnvSchema = Type.Object({
   PROCUREMENT_SEARCH_OPENSEARCH_PASSWORD: Type.Optional(Type.String()),
   PROCUREMENT_SEARCH_OPENSEARCH_TLS_SERVERNAME: Type.Optional(Type.String()),
   // ── companies analytics (own reader; never procurement's connection) ────
+  COMPANIES_ANALYTICS_CLICKHOUSE_MAX_CONCURRENT: Type.Optional(Type.String({ pattern: '^[1-3]$' })),
   COMPANIES_ANALYTICS_CLICKHOUSE_URL: Type.Optional(Type.String()),
   COMPANIES_ANALYTICS_CLICKHOUSE_DATABASE: Type.Optional(Type.String()),
   COMPANIES_ANALYTICS_CLICKHOUSE_USER: Type.Optional(Type.String()),
@@ -179,6 +180,7 @@ export interface CompaniesAnalyticsComposition {
   readonly clickhouse: {
     readonly url: string;
     readonly database: typeof COMPANIES_ANALYTICS_DATABASE;
+    readonly maxConcurrent?: number;
     readonly user: string;
     readonly password: string;
   };
@@ -287,6 +289,7 @@ const STANDALONE_ONLY_KEYS = [
   'BULLMQ_REDIS_USERNAME',
   'BULLMQ_REDIS_PASSWORD',
   'BULLMQ_REDIS_CA_FILE',
+  'COMPANIES_ANALYTICS_CLICKHOUSE_MAX_CONCURRENT',
   'COMPANIES_ANALYTICS_CLICKHOUSE_URL',
   'COMPANIES_ANALYTICS_CLICKHOUSE_DATABASE',
   'COMPANIES_ANALYTICS_CLICKHOUSE_USER',
@@ -642,7 +645,15 @@ const composeCompaniesAnalytics = (e: RedesignEnv): CompaniesAnalyticsCompositio
       'COMPANIES_ANALYTICS_CLICKHOUSE_URL must be a bare http(s) origin without credentials, path or query'
     );
   return {
-    clickhouse: { url: parsed.origin, database: COMPANIES_ANALYTICS_DATABASE, user, password },
+    clickhouse: {
+      url: parsed.origin,
+      database: COMPANIES_ANALYTICS_DATABASE,
+      user,
+      password,
+      ...(e.COMPANIES_ANALYTICS_CLICKHOUSE_MAX_CONCURRENT !== undefined && {
+        maxConcurrent: Number(e.COMPANIES_ANALYTICS_CLICKHOUSE_MAX_CONCURRENT),
+      }),
+    },
   };
 };
 

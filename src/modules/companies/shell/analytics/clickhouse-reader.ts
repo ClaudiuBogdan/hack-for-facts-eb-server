@@ -8,8 +8,7 @@
  *
  *  - every value is a typed query parameter (`{p0:String}` + `param_p0`);
  *    the SQL text holds only whitelisted identifiers and code constants;
- *  - at most 3 requests in flight per process (2 replicas share the user's
- *    server-wide limit of 6), a bounded wait queue, and a hard 12 s abort
+ *  - a deployment-configured per-process concurrency budget, a bounded wait queue, and a hard 12 s abort
  *    (the server stops at 10 s); `close()` aborts everything;
  *  - redirects are refused (credentials travel in headers and must never
  *    follow a redirect); credentials, URLs, SQL and raw transport/server error
@@ -41,6 +40,7 @@ export interface CompaniesClickhouseConfig {
   readonly database: string;
   readonly user: string;
   readonly password: string;
+  readonly maxConcurrent?: number;
 }
 
 export type ClickhouseParamType = 'String' | 'UInt16' | 'Int64' | 'Decimal(18,2)' | 'Array(String)';
@@ -82,10 +82,8 @@ export interface ClickhouseReader {
   close(): void;
 }
 
-/**
- * Per process. `companies_reader` allows 6 concurrent queries server-wide and
- * Chronos runs 2 API replicas: 2 × 3 never exceeds the server limit.
- */
+// Default for local use. Chronos production reserves one slot per replica,
+// including the extra rollout pod, below the six-query ClickHouse budget.
 export const CLICKHOUSE_MAX_CONCURRENT = 3;
 /** Waiters beyond the in-flight slots; more are refused at once as "busy". */
 export const CLICKHOUSE_MAX_QUEUED = 24;
@@ -153,6 +151,7 @@ export const makeClickhouseReader = (
   logger?: Logger
 ): ClickhouseReader => {
   const closing = new AbortController();
+  const maxConcurrent = config.maxConcurrent ?? CLICKHOUSE_MAX_CONCURRENT;
   let active = 0;
   /** Waiters for a slot; `settle(true)` hands over the releasing request's slot. */
   const queue: { settle: (granted: boolean) => void }[] = [];
@@ -161,7 +160,7 @@ export const makeClickhouseReader = (
 
   const acquire = (): Promise<boolean> => {
     if (closing.signal.aborted) return Promise.resolve(false);
-    if (active < CLICKHOUSE_MAX_CONCURRENT) {
+    if (active < maxConcurrent) {
       active++;
       return Promise.resolve(true);
     }
