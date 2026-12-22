@@ -1,0 +1,259 @@
+import { DATASETS, DATASET_IDS, type Dataset, type DatasetId } from './tool-catalog.js';
+
+export const PACK_SIZE = 5;
+
+export interface Selection {
+  readonly initial: readonly string[];
+  /** A request can open exactly one of these sets on a later step. */
+  readonly expansions: ReadonlyMap<string, readonly string[]>;
+}
+
+const ignored = new Set(
+  'the for and have has are over which what was who how can show our this all these where in din pentru sau unei unui cum cat care este fost ale sunt mai anul dupa fara despre cel'.split(
+    ' '
+  )
+);
+const words = (value: string): Set<string> =>
+  new Set(
+    (
+      value
+        .normalize('NFD')
+        .replace(/\p{M}/gu, '')
+        .toLowerCase()
+        .match(/[a-z]{3,}/g) ?? []
+    ).filter((term) => !ignored.has(term))
+  );
+
+const core = [
+  'search_entities',
+  'search_reference_public_entities',
+  'get_entity_snapshot',
+  'resolve_budget_filter',
+  'get_budget_entity_snapshot',
+];
+
+// Resolve the requested operation inside its domain. Never rank with the answer key,
+// user identifiers, retrieved documents, arguments or untrusted tool output.
+const cues: Readonly<Record<string, string>> = {
+  search_entities:
+    'ambiguous disambiguate candidates names which locality town hall primarie primarii municipiu localitati',
+  get_entity_snapshot:
+    'inbound outbound indexed documents money funds bani fonduri fluxuri intrari iesiri documente indexate',
+  resolve_entity: 'exact lookup CIF fiscal',
+  resolve_reference_filter:
+    'council authorities municipality identity consiliului consiliu judetean municipiului autoritatea',
+  search_reference_public_entities: 'authority council municipiu municipiului institutie',
+  get_reference_territory: 'siruta administrative teritoriu administrativ comuna',
+  list_reference_uats: 'list comune toate localities localitati',
+  resolve_reference_classification: 'caen classification clasificare',
+  resolve_budget_filter: 'municipiu municipiul primariei town detailed detaliata',
+  get_budget_entity_snapshot: 'spent spending cheltuit snapshot expenditure detaliata venituri',
+  get_budget_timeseries:
+    'trend trends annual yearly creditors comparison over time series monthly quarterly quarter trimestru trimestrial lunar evoluat ordonatori ordonatorii anual anuale evolutia compara',
+  aggregate_budget_by_classification:
+    'defalca functionale clasificatii breakdown functional classifications',
+  rank_budget_entities: 'rank ranking top clasament primele primelor',
+  get_ngo_registry_coverage: 'coverage completeness import complet importate observatii',
+  get_ngo_registry_profile:
+    'ambiguous profiles registry number profiluri numar numarul inregistrare',
+  get_ngo_profile_overview: 'fiscal ANAF inactivity inactivitate',
+  get_ngo_organization_profile: 'admission admis eligibil',
+  get_election_result: 'turnout valid votes procent voturi prezenta mandate',
+  list_election_result_scopes: 'diaspora places scopes',
+  list_election_competitors: 'candidates parties candidati competitori',
+  get_pnrr_status: 'availability status release versiune versiunea sursei starea',
+  aggregate_pnrr_payments: 'payments cash disbursements componente platite platile plati',
+  rank_pnrr_contractors: 'contractors participanti clasament',
+  get_pnrr_project_history: 'history istoric',
+  get_pnrr_project_facets: 'facets counts repartitie distributie',
+  list_pnrr_verification_signals: 'signals quality semnale calitate',
+  get_pnrr_county: 'county judet judetul',
+  get_primarii_entity_transparency: 'published organigrama publicat dovezi evidence',
+  aggregate_primarii_transparency: 'comparison aggregate rata proportie',
+  get_ins_series: 'residence population populatia domiciliu',
+  get_ins_territory_snapshot: 'summary profil snapshot',
+  get_budget_approved_series: 'evolution trend evolutie',
+  list_budget_approved_records: 'rows records randuri pozitii',
+  get_budget_national_execution_series: 'cumulat deficit lunar monthly',
+  aggregate_procurement_da_totals:
+    'amount counted total totals VAT basis purchases value inclus totalul tva valoare calcul',
+  get_procurement_da_purchase:
+    'record detail details code purchase achizitie detalii detaliile codul',
+  list_procurement_da_purchases: 'listing items list lista achizitie exemplu example',
+  get_procurement_contract_award_summary: 'buyer total count cate cumparatorul',
+  get_procurement_contract_award_winner_summary: 'supplier winner furnizor castigator',
+  list_procurement_contract_awards_by_winner: 'won lista castigate',
+  get_company_registry: 'publication withdrawn registru retrasa',
+  get_company_main_activity_history: 'history main activity istoric principala',
+  company_county_profile: 'county judet judete',
+  get_legal_act: 'act statute law id lege legea legii actului',
+  get_legal_act_links: 'amendment amend cites modificat legaturi',
+  get_legal_node: 'article text articol articolul art textul',
+  get_legal_act_timeline: 'timeline cronologie',
+  get_legal_recent_changes: 'recent changes modificari recente',
+  count_legal_acts: 'counts cate grouped grupate',
+  query_legal_analytics: 'analytics analiza',
+  get_parliament_law_lineage: 'vote votes adoption tally voturi votului votul adoptare',
+  get_parliament_member_activity: 'activity member activitate deputat',
+  rank_parliament_vote_cohesion: 'cohesion coeziune',
+  get_parliament_speech_context: 'context intervention interventie',
+  search_parliament_speeches: 'speech speeches discurs discursuri',
+  get_court_caseload: 'caseload count opened categorii deschise volum cate',
+  get_case_lineage: 'history lineage traseu',
+  get_case_legal_references: 'citations referinte',
+  list_cases_citing_act: 'citing invoca',
+  get_company_litigation: 'company firma litigii',
+  get_judicial_court: 'children subordonate',
+  get_judicial_decision_by_source: 'source sursa',
+  list_judicial_decision_subject_links: 'topics subjects subiecte',
+  list_judicial_issuing_bodies: 'issuers emitenti',
+};
+
+const toolWords = new Map(Object.entries(cues).map(([name, value]) => [name, words(value)]));
+const hasAny = (query: Set<string>, terms: string) => terms.split(' ').some((t) => query.has(t));
+
+/** Immutable per configured registry. Only names are indexed. */
+export function buildToolIndex(names: readonly string[]) {
+  const available = new Set(names);
+  const packs = new Map<string, string[]>();
+  const entries = DATASET_IDS.flatMap((id) => {
+    const dataset: Dataset = DATASETS[id];
+    const owned = Object.values(dataset.packs)
+      .flat()
+      .filter((name) => available.has(name));
+    if (owned.length === 0) return [];
+    for (const [pack, members] of Object.entries(dataset.packs)) {
+      const permitted = members.filter((name) => available.has(name));
+      if (permitted.length > 0) packs.set(pack, permitted);
+    }
+    const terms = words([dataset.en, dataset.ro, dataset.terms].join(' '));
+    const companions = dataset.companions.filter((name) => available.has(name));
+    return [{ id, terms, owned, companions }];
+  });
+  const weights = new Map<string, number>();
+  for (const { terms } of entries)
+    for (const term of terms) weights.set(term, (weights.get(term) ?? 0) + 1);
+  const datasets = entries.map(({ id }) => ({ id, en: DATASETS[id].en, ro: DATASETS[id].ro }));
+  const select = (
+    text: string,
+    explicit?: DatasetId,
+    previous: readonly string[] = []
+  ): Selection => {
+    const query = words(text);
+    const vote = hasAny(
+      query,
+      'vote votes voting tally parliamentary parlamentar voturi votul votului parlamentului'
+    );
+    const law = hasAny(query, 'law statute act lege legii legea articol art article legislation');
+    const ranked = entries
+      .filter((d) => explicit === undefined || d.id === explicit)
+      .map((d) => {
+        let score = 0;
+        for (const term of d.terms)
+          if (query.has(term)) score += Math.max(1, 6 - (weights.get(term) ?? 0));
+        if (vote && law && (d.id === 'acts' || d.id === 'parliament')) score += 15;
+        if (
+          d.id === 'identity' &&
+          hasAny(query, 'localities council consiliului consiliu judetean')
+        )
+          score += 8;
+        if (
+          d.id === 'execution' &&
+          hasAny(
+            query,
+            'cheltuielile cheltuielilor cheltuieli cheltuit spend spent expenditure spending expenses'
+          )
+        )
+          score += 10;
+        return { ...d, score };
+      })
+      .filter((d) => explicit !== undefined || d.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 2);
+    const candidates = new Set<string>();
+    const allowed =
+      explicit === undefined
+        ? available
+        : new Set(ranked.flatMap((d) => [...d.owned, ...d.companions]));
+    const add = (name: string) => {
+      if (allowed.has(name)) candidates.add(name);
+    };
+    const relevance = (name: string) => {
+      let hits = 0;
+      for (const term of toolWords.get(name) ?? []) if (query.has(term)) hits++;
+      return hits;
+    };
+    const byIntent = ranked.map((d) =>
+      [...d.owned, ...d.companions].sort((a, b) => relevance(b) - relevance(a))
+    );
+    // Keep an entry point for each distinct intent. Fill the rest from the
+    // strongest matches and their prerequisites before using the fallback.
+    for (const names of byIntent) if (names[0] !== undefined) add(names[0]);
+    if (explicit === undefined && (ranked[0]?.score ?? 0) < 6) previous.slice(0, 2).forEach(add);
+    if (
+      ranked.some((d) => d.id === 'identity') &&
+      hasAny(query, 'council consiliului consiliu judetean municipality municipiului')
+    ) {
+      add('resolve_reference_filter');
+      add('search_reference_public_entities');
+    }
+    for (const dataset of ranked) {
+      switch (dataset.id) {
+        case 'commitments':
+          add('get_budget_commitment_dashboard');
+          break;
+        case 'national-execution':
+          add('get_budget_national_catalog');
+          break;
+        case 'transcripts':
+          add('search_parliament_stenogram_sessions');
+          add('get_parliament_stenogram_session');
+          break;
+        case 'execution':
+          if (
+            hasAny(
+              query,
+              'municipality municipal city municipiului municipiul town authority autoritatea creditors ordonatori'
+            )
+          )
+            add('search_reference_public_entities');
+          add('resolve_budget_filter');
+          break;
+        case 'pnrr-money':
+          add('get_pnrr_status');
+          break;
+        case 'elections':
+          add('list_election_events');
+          add('list_election_contests');
+          break;
+        case 'ins':
+          add('search_ins_datasets');
+          add('resolve_ins_territory');
+          break;
+        case 'acts':
+          add('get_legal_act');
+          add('search_legal_acts');
+          break;
+        case 'direct':
+          add('aggregate_procurement_da_totals');
+          break;
+        default:
+          break;
+      }
+    }
+    byIntent
+      .flat()
+      .sort((a, b) => relevance(b) - relevance(a))
+      .forEach(add);
+    if (explicit === undefined) core.forEach(add);
+    const initial = Array.from(candidates).slice(0, PACK_SIZE);
+    const expansions = new Map<string, string[]>();
+    for (const [id, members] of packs) {
+      const remaining = members.filter((n) => allowed.has(n) && !initial.includes(n));
+      if (remaining.length > 0) expansions.set(id, remaining);
+    }
+    return { initial, expansions };
+  };
+  return { datasets, select };
+}
+export type ToolIndex = ReturnType<typeof buildToolIndex>;

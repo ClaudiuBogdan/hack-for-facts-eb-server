@@ -164,7 +164,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
     title: 'Profil entitate Transparenta.eu',
     ui: { resourceUri: ENTITY_SNAPSHOT_WIDGET_URI },
     description:
-      'Cross-source snapshot for an entity by CUI with identity, territory, inbound and outbound flows, count of indexed public documents (partial coverage, null if unavailable), and confirmed source badges. Flow totals are null when any amount is missing. knownAmountRon sums recorded amounts only. The snapshot has no yearly flow breakdown.',
+      'Cross-source entity profile by CUI with territory, confirmed source badges, inbound and outbound flows (fluxuri de bani) without a yearly split. Missing amounts make flow totals null. knownAmountRon then sums recorded amounts only. Counts of indexed public documents are partial or null.',
     inputShape: {
       cui: z
         .string()
@@ -227,7 +227,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
     title: 'Căutare entități Transparenta.eu',
     ui: { resourceUri: ENTITY_SEARCH_WIDGET_URI },
     description:
-      'Free-text global search across every quick-searchable identity (companies, public institutions, NGOs, public enterprises, PNRR entities, MPs, bills, committees, legal acts, Monitorul Oficial acts, INS TEMPO matrix catalogs). Returns the merged, relevance-ranked list with a type badge per hit, optionally narrowed by docTypes / roles / county / isActive. One document per identity: docTypes is what a thing IS and roles is what it PLAYS (a municipality that is also a PNRR beneficiary is one hit carrying both). Matches a name, keyword or CUI; each hit carries its identifiers.',
+      'Search across sources by name, CUI or keyword. Find public institutions, companies, NGOs, public enterprises, PNRR entities, MPs, bills, committees, legislation, Monitorul Oficial and INS TEMPO catalogs. One hit per identity with IDs, docTypes and roles. For a town hall (primărie), check county and locality. isUat=true excludes county councils. Degraded search or withheld results cannot prove absence.',
     inputShape: {
       query: z.string().describe('Free-text query (entity name, keyword, or CUI).'),
       docTypes: z

@@ -8,6 +8,8 @@
 
 import { Type, type Static } from '@sinclair/typebox';
 
+import { DATASET_IDS } from './tool-catalog.js';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Conversations
 // ─────────────────────────────────────────────────────────────────────────────
@@ -66,6 +68,7 @@ const UserTextPartSchema = Type.Object(
 
 export const ChatRequestSchema = Type.Object(
   {
+    dataset: Type.Optional(Type.Union(DATASET_IDS.map((id) => Type.Literal(id)))),
     /** Conversation id — the `useChat` chat id. Created on first turn. */
     id: Type.String({ minLength: 1, maxLength: 64 }),
     messages: Type.Array(

@@ -169,7 +169,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_budget_filter',
     description:
-      'Resolve a free-text budget query to a filter value: entity name → CUI, locality/county → SIRUTA, functional/economic label or code → classification code.',
+      'Find a budget filter by name or code (clasificație bugetară). Use entity for an institution CUI and check subordinate matches. Use territory for locality or county SIRUTA. Use functional for spending by purpose, economic for spending by type.',
     inputShape: {
       dim: z
         .enum(['entity', 'territory', 'functional', 'economic'])
@@ -203,7 +203,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
   const entitySnapshot: KernelMcpTool = {
     name: 'get_budget_entity_snapshot',
     description:
-      'Annual budget snapshot by CUI (default: latest complete year). Execution and commitment rows are separate. Each item shows one source row with its main creditor and report type. When a section has multiple rows, the displayed row is a sample and cannot stand for the entity total. Combined execution across creditors is not part of this snapshot. Each source read returns at most 500 rows. For own execution use EXECUTION_DETAILED. For the principal creditor including funded institutions use EXECUTION_AGG_PRINCIPAL. Cite the returned link unchanged with the report scope. meta.executionSource points to the publisher’s reports portal.',
+      'Annual budget snapshot by CUI (execuție, venituri și cheltuieli). Defaults to the latest complete year and EXECUTION_DETAILED for own execution. EXECUTION_AGG_PRINCIPAL includes funded institutions. Execution and commitments are separate, up to 500 rows per source. With multiple rows, the displayed row is a sample and cannot establish the entity total. Use get_budget_timeseries for combined execution. Cite the unchanged link, report scope and publisher’s portal in meta.executionSource.',
     inputShape: {
       cui: z.string().describe('The entity CUI/CIF (digits only).'),
       year: z.number().int().optional().describe('Reporting year (default: latest complete year).'),
@@ -489,7 +489,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     title: 'Evoluție bugetară Transparenta.eu',
     ui: { resourceUri: BUDGET_TIMESERIES_WIDGET_URI },
     description:
-      'Execution income, expense or balance for one entity by month, quarter or year. Values are nominal RON, EUR, RON or EUR per resident, or a percentage of GDP according to normalization.',
+      'Execution income, expenses or balance for one entity by month, quarter or year (serie lunară, trimestrială sau anuală). Defaults to yearly expenses and EXECUTION_DETAILED. Omit mainCreditorCui to include all main creditors. Check normalization for nominal RON, EUR, per resident or percentage of GDP.',
     inputShape: {
       cui: z.string().describe('Entity CUI.'),
       mainCreditorCui: z

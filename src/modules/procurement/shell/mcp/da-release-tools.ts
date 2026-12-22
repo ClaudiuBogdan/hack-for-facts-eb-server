@@ -133,7 +133,7 @@ export const makeDaReleaseMcpTools = (deps: DaReleaseDeps): readonly KernelMcpTo
   },
   {
     name: 'aggregate_procurement_da_totals',
-    description: `Totals of direct acquisitions (release 1) for a filtered scope: the sum of counted values (lei excluding VAT), the counted and symbolic-price counts, and all purchases in scope; optionally grouped by buyer, supplier, cpvDivision, month or year (of finalization). Totals cover direct acquisitions only and are never added to other procurement families. Every withheld (natural_person) supplier is one group with no name. ${VALUE_NOTE}`,
+    description: `Total direct purchases (achiziții directe, release 1). Sum counted values in lei excluding VAT and report counted, symbolic-price and all purchase counts. Omit the counted filter to include uncounted purchases in the denominator. Group by buyer, supplier, cpvDivision, finalization month or year. Never add to other procurement families. Withheld suppliers form one unnamed group. ${VALUE_NOTE}`,
     strictInput: true,
     inputShape: { ...filterShape, groupBy: z.enum(DA_TOTALS_GROUPS).optional(), ...pageShape },
     async handler(args) {

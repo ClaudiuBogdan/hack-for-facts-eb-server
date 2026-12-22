@@ -113,6 +113,7 @@ export const makeTestConfig = (overrides: Partial<AppConfig> = {}): AppConfig =>
       cacheTtlSeconds: 86400,
     },
     agent: {
+      adaptiveTools: false,
       enabled: false,
       anthropicApiKey: undefined,
       openaiApiKey: undefined,

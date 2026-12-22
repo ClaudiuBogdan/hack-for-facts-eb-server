@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 
 import { makeInMemoryQuotaStore, type ConversationRepo } from '@/modules/agent/index.js';
 import { makeAgentRoutes } from '@/modules/agent/shell/rest/routes.js';
+import { makeToolRouter } from '@/modules/agent/shell/tools/tool-turn.js';
 import { createTestAuthProvider } from '@/modules/auth/index.js';
 
 import type { LanguageModel, UIMessage } from 'ai';
@@ -85,18 +86,52 @@ it('continues a chat after a tool call was interrupted, keeping completed result
         quota: makeInMemoryQuotaStore(),
         quotaConfig: { unlimitedUserIds: [], dailyTokenBudget: 1_000 },
         modelRouter: { resolve: () => ok(model), configuredProviders: ['test'] },
-        toolSet: {},
+        toolRouter: makeToolRouter(
+          [
+            {
+              name: 'search_entities',
+              description: 'test',
+              inputShape: {},
+              handler: async () => ({ ok: true, kind: 'test' }),
+            },
+          ],
+          true
+        ),
         systemPrompt: 'Use the tools.',
         authProvider: provider,
       }),
       { prefix: '/api/v1/agent' }
     );
+    const endpoint = '/api/v1/agent/datasets';
+    expect((await app.inject({ method: 'GET', url: endpoint })).statusCode).toBe(401);
+    const menu = await app.inject({
+      method: 'GET',
+      url: endpoint,
+      headers: { authorization: `Bearer ${tokens.user1}` },
+    });
+    expect(menu.json()).toEqual({
+      datasets: [{ id: 'identity', ro: 'Entități și fluxuri', en: 'Entities and flows' }],
+    });
+    expect(menu.headers['cache-control']).toContain('no-store');
+    const invalid = await app.inject({
+      method: 'POST',
+      url: '/api/v1/agent/chat',
+      headers: { authorization: `Bearer ${tokens.user1}` },
+      payload: {
+        id: conversation.id,
+        dataset: 'companies',
+        messages: [{ role: 'user', id: 'unregistered', parts: [{ type: 'text', text: 'Hi' }] }],
+      },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(providerPrompt).toBe('');
     const reply = await app.inject({
       method: 'POST',
       url: '/api/v1/agent/chat',
       headers: { authorization: `Bearer ${tokens.user1}` },
       payload: {
         id: conversation.id,
+        dataset: 'identity',
         messages: [
           { role: 'user', id: 'next', parts: [{ type: 'text', text: 'Please continue.' }] },
         ],

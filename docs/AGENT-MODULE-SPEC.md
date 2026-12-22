@@ -111,14 +111,14 @@ preHandler (`authenticate` → reject anonymous with 401). Nothing on
 
 All JSON unless noted. All require `Authorization: Bearer <clerk JWT>`.
 
-| Method   | Path                              | Purpose                                                                                                                                                                                                                                              |
-| -------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST`   | `/api/v1/agent/chat`              | Chat turn. Body: `{ id: conversationId, messages: [newUserMessage] }`; the single message is text-only. The server loads canonical history. Streams **UI message chunks** (SSE, `text/event-stream`) and creates the conversation row on first turn. |
-| `GET`    | `/api/v1/agent/conversations`     | List the caller's conversations (id, title, updatedAt), newest first, limit 50.                                                                                                                                                                      |
-| `GET`    | `/api/v1/agent/conversations/:id` | Full conversation (stored `UIMessage[]`) — used to hydrate `useChat` when reopening a thread. 404 if not owned.                                                                                                                                      |
-| `DELETE` | `/api/v1/agent/conversations/:id` | Delete a conversation + messages. 404 if not owned.                                                                                                                                                                                                  |
-| `GET`    | `/api/v1/agent/quota`             | Remaining daily token budget (drives the client's quota banner).                                                                                                                                                                                     |
-| `GET`    | `/api/v1/agent/chat/:id/stream`   | **v1.1** — resume an in-flight stream (see §6). 204 when none active.                                                                                                                                                                                |
+| Method   | Path                              | Purpose                                                                                                                                                                                                                                                        |
+| -------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST`   | `/api/v1/agent/chat`              | Chat turn. Body: `{ id: conversationId, messages: [newUserMessage], dataset? }`; the single message is text-only. The server loads canonical history. Streams **UI message chunks** (SSE, `text/event-stream`) and creates the conversation row on first turn. |
+| `GET`    | `/api/v1/agent/conversations`     | List the caller's conversations (id, title, updatedAt), newest first, limit 50.                                                                                                                                                                                |
+| `GET`    | `/api/v1/agent/conversations/:id` | Full conversation (stored `UIMessage[]`) — used to hydrate `useChat` when reopening a thread. 404 if not owned.                                                                                                                                                |
+| `DELETE` | `/api/v1/agent/conversations/:id` | Delete a conversation + messages. 404 if not owned.                                                                                                                                                                                                            |
+| `GET`    | `/api/v1/agent/quota`             | Remaining daily token budget (drives the client's quota banner).                                                                                                                                                                                               |
+| `GET`    | `/api/v1/agent/chat/:id/stream`   | **v1.1** — resume an in-flight stream (see §6). 204 when none active.                                                                                                                                                                                          |
 
 Error envelope: `{ error: { code, message } }` with codes
 `UNAUTHENTICATED` (401), `QUOTA_EXCEEDED` (429), `CONVERSATION_NOT_FOUND` (404),
@@ -163,10 +163,12 @@ The `McpToolOutput` envelope is already agent-friendly: `summary` for the model,
 guarantee no raw PII. Tool outputs stream to the client as typed
 `tool-<name>` parts — the client renders `link`/`kind` directly.
 
-Tool-count note: all modules together contribute dozens of tools. v1 passes them
-all; if tool-choice quality degrades, add `experimental_activeTools` narrowing by
-conversation topic (the router prompt classifies once per turn) — decision
-deferred until observed.
+[Tool selection and evaluation](reviews/mcp-tool-selection.md) describes the
+optional `AGENT_ADAPTIVE_TOOLS` flag, disabled by default. An authenticated
+`GET /api/v1/agent/datasets` lists choices for the optional `dataset` field.
+An explicit choice overrides ranking for one turn, even with automatic selection
+off. In selected turns the SDK receives up to five data tools initially and one
+optional typed expansion. HTTP MCP keeps its complete configured list.
 
 ### 2.5 Model routing
 
