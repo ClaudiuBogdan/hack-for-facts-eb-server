@@ -519,7 +519,7 @@ spoken_at desc)` with a `top-N` sort tail — **no new index** (worst-mandate
 | ----------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `listMembers`           | `(input: MembersFilter) → Page<MemberView>`        | default legislature = latest                                                                                 |
 | `getMember`             | `(mandateKey) → MemberDetailView`                  | mandate + person + group intervals + activity counts                                                         |
-| `getPerson`             | `(personId) → PersonCareerView`                    | cross-mandate: all mandates, chambers, group history, career totals                                          |
+| `getPersonCareerTotals` | `(personId) → CareerTotals`                        | summed over all mandates; read only when a request names them                                                |
 | `listGroups`            | `(legislature, chamber?) → GroupView[]`            | counts aggregated; Neafiliaţi bucket                                                                         |
 | `listBills`             | `(input: BillsFilter) → Page<BillView>`            | default sort `updated_desc`                                                                                  |
 | `getBill`               | `(billKey) → BillDossierView`                      | events + documents + initiators + related votes + **act links + vote links** (improvement: lineage attached) |

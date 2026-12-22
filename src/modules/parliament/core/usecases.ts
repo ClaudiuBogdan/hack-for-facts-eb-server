@@ -58,7 +58,7 @@ import {
   type ParliamentMemberVoteActivity,
   type ParliamentPerson,
   type ParliamentPersonCandidate,
-  type ParliamentPersonCareer,
+  type ParliamentCareerTotals,
   type ParliamentResolveDim,
   type ParliamentResolveHit,
   type ParliamentSittingNavigation,
@@ -191,23 +191,17 @@ export const getMemberActivityCounts = (
 ): Promise<Result<ParliamentActivityCounts, ApiError>> =>
   deps.repo.memberActivityCounts(mandateKey);
 
-export const getPersonCareer = async (
+/**
+ * A person's career totals: the bounded per-mandate counts, summed (one round trip per mandate;
+ * a person holds at most a handful). Read only when a request names them: each read walks every
+ * ballot of the career, which takes seconds when the pages are not in memory.
+ */
+export const getPersonCareerTotals = async (
   deps: ParliamentUsecaseDeps,
   personId: string
-): Promise<Result<ParliamentPersonCareer | null, ApiError>> => {
-  const p = await deps.repo.findPerson(personId);
-  if (p.isErr()) return err(p.error);
-  if (p.value === null) return ok(null);
-
-  const [mandates, intervals] = await Promise.all([
-    deps.repo.listPersonMandates(personId),
-    deps.repo.listGroupIntervalsForPerson(personId),
-  ]);
+): Promise<Result<ParliamentCareerTotals, ApiError>> => {
+  const mandates = await deps.repo.listPersonMandates(personId);
   if (mandates.isErr()) return err(mandates.error);
-  if (intervals.isErr()) return err(intervals.error);
-
-  // Career totals: sum the bounded per-mandate counts (one round trip per mandate;
-  // a person holds at most a handful).
   let votes = 0;
   let initiatives = 0;
   let speeches = 0;
@@ -218,12 +212,7 @@ export const getPersonCareer = async (
     initiatives += counts.value.initiatives;
     speeches += counts.value.speeches;
   }
-  return ok({
-    person: p.value,
-    mandates: mandates.value,
-    groupIntervals: intervals.value,
-    careerTotals: { mandates: mandates.value.length, votes, initiatives, speeches },
-  });
+  return ok({ mandates: mandates.value.length, votes, initiatives, speeches });
 };
 
 export const listGroups = (
