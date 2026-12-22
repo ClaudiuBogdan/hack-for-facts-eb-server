@@ -47,12 +47,16 @@ const query = async (cui: string) => {
   return response.json<unknown>();
 };
 
-const build = async (anafSecondary: AnafSecondaryReader, checked: string[] = []) => {
+const build = async (
+  anafSecondary: AnafSecondaryReader,
+  checked: string[] = [],
+  privateCuis: string[] = []
+) => {
   const resolvers = makeCompaniesResolvers({
     repo: stubRepo({
       confirmRegistryScope: async (_scope, codes) => {
         checked.push(...codes);
-        return ok({ current: null, privateCuis: [] });
+        return ok({ current: null, privateCuis });
       },
     }),
     flowsRepo: stubFlows(),
@@ -165,6 +169,29 @@ describe('ANAF secondary links GraphQL', () => {
     });
     expect(reads).toBe(2);
     expect(new Set(checked)).toEqual(new Set(['91500000', '91500018', '91500026']));
+  });
+
+  it('withholds an unchanged answer when an endpoint is private at delivery', async () => {
+    const edition = { effectiveDate: '2025-01-01', taxpayerClass: 'MEDIUM' } as const;
+    const pdf = {
+      sourceUrl: 'https://static.anaf.ro/list.pdf',
+      fileSha256: 'a'.repeat(64),
+      page: 1,
+      fileOrdinal: 5,
+    };
+    await build(
+      async () =>
+        ok({
+          ...empty,
+          asSecondary: [{ parentCui: '91500026', branchCui: '91500000', edition, pdf }],
+        }),
+      [],
+      ['91500026']
+    );
+    expect(await query('91500000')).toMatchObject({
+      data: { sibling: 'Query', links: null },
+      errors: [{ path: ['links'], extensions: { code: 'SERVICE_UNAVAILABLE' } }],
+    });
   });
 
   it('refuses a count-only alias if an off-page withdrawal changes the total', async () => {

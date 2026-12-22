@@ -61,18 +61,15 @@ export type AnafSecondaryReader = (
   request: AnafSecondaryRequest
 ) => Promise<Result<AnafSecondaryRows, ApiError>>;
 
-const checkedCui = (raw: string): string | null => {
+/**
+ * The spellings the company page accepts. No check digit here: company(cui)
+ * serves codes that fail it, and a code no list prints is a normal empty answer.
+ */
+const fiscalCode = (raw: string): string | null => {
   const compact = raw.replace(/ /gu, '');
-  if (!/^(?:RO)?[0-9]{2,10}$/iu.test(compact)) return null;
-  const cui = withoutLeadingZeros(compact.replace(/^RO/iu, ''));
-  if (cui.length < 2) return null;
-  // Right-align the digits preceding the control digit with the fiscal-code weights.
-  const digits = cui.slice(0, -1).padStart(9, '0');
-  const sum = [7, 5, 3, 2, 1, 7, 5, 3, 2].reduce(
-    (total, weight, i) => total + weight * Number(digits[i]),
-    0
-  );
-  return ((sum * 10) % 11) % 10 === Number(cui.at(-1)) ? cui : null;
+  return /^(?:RO)?[0-9]{1,10}$/iu.test(compact)
+    ? withoutLeadingZeros(compact.replace(/^RO/iu, ''))
+    : null;
 };
 
 /** The catalogue is ordered newest first, before either CUI role is considered. */
@@ -89,8 +86,7 @@ const cursorScope = (request: AnafSecondaryRequest, editions: readonly AnafEditi
   fhash: filterHash(JSON.stringify([request.cui, request.effectiveDate, editions])),
 });
 
-export const invalidAnafCursor = () =>
-  invalidInput('Invalid ANAF cursor. Restart pagination.', 'after');
+const invalidAnafCursor = () => invalidInput('Invalid ANAF cursor. Restart pagination.', 'after');
 
 export interface AnafKey extends AnafEdition {
   readonly branchCui: string;
@@ -120,7 +116,7 @@ export const anafPageKey = (
     edition === undefined ||
     keys.length !== 3 ||
     branchCui === undefined ||
-    checkedCui(branchCui) !== branchCui ||
+    fiscalCode(branchCui) !== branchCui ||
     buildNextCursor({ ...scope, lastKeys: keys }) !== request.after
   ) {
     return err(invalidAnafCursor());
@@ -132,7 +128,7 @@ export const lookupAnafSecondaryLinks = async (
   read: AnafSecondaryReader,
   args: AnafSecondaryArgs
 ) => {
-  const cui = checkedCui(args.cui);
+  const cui = fiscalCode(args.cui);
   if (cui === null) return err(invalidInput('Expected a valid fiscal code', 'cui'));
   const effectiveDate = args.effectiveDate ?? null;
   if (effectiveDate !== null && !isCivilDate(effectiveDate))

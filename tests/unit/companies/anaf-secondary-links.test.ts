@@ -44,13 +44,38 @@ describe('ANAF secondary links', () => {
     expect(selectAnafEditions(editions, '2025-05-01')).toEqual([]);
   });
 
-  it.each(['', '0', '00', '91500001', '00091500000', 'x91500000', '91-500000', '91500000Y'])(
-    'rejects malformed or unchecked fiscal code %s before reading',
+  it.each(['', 'RO', '00091500000', 'x91500000', '91-500000', '91500000Y'])(
+    'rejects malformed fiscal code %s before reading',
     async (value) => {
       const result = await lookupAnafSecondaryLinks(read, { cui: value });
       expect(result._unsafeUnwrapErr()).toMatchObject({ type: 'InvalidInput', field: 'cui' });
     }
   );
+
+  it.each([
+    ['7', '7'],
+    ['91500001', '91500001'],
+    ['RO 0091500001', '91500001'],
+  ])('answers a code no list can print, %s, as unknown', async (value, normalized) => {
+    const result = await lookupAnafSecondaryLinks(
+      async (request) => {
+        expect(request.cui).toBe(normalized);
+        return ok({
+          availableEditions: editions,
+          selectedEditions: [large, medium],
+          asSecondary: [],
+          centralPage: [],
+          visibleObservationCount: 0,
+        });
+      },
+      { cui: value }
+    );
+    expect(result._unsafeUnwrap()).toMatchObject({
+      selectedEditions: [large, medium],
+      asSecondary: [],
+      asCentral: { visibleObservationCount: 0, edges: [] },
+    });
+  });
 
   it.each([
     { first: 0 },

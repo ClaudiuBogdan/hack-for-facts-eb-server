@@ -38,6 +38,7 @@ beforeAll(async () => {
     create table companies_v2.onrc_editions (edition_id bigint primary key, public_access_enabled boolean);
     create table companies_v2.onrc_edition_profiles (
       edition_id bigint references companies_v2.onrc_editions, cui text, legal_form text, eligibility_reason text,
+      legal_person_eligibility text default 'eligible', privacy_class text default 'public',
       primary key(edition_id, cui)
     );
     create table companies_v2.anaf_secondary_links (
@@ -58,6 +59,12 @@ beforeAll(async () => {
       (2,'91500085','SRL',null), (2,'91500123','SRL',null),
       (1,'91500131','II',null), (1,'91500140','AF',null), (1,'91500158','IF',null),
       (1,'91500166',null,'natural_person_form');
+    insert into companies_v2.onrc_edition_profiles values
+      (1,'91500263',null,'legal_form_multiple_values','unresolved','public'), (3,'91500263','SRL',null,'eligible','public'),
+      (1,'91500271',null,'legal_form_unresolved','unresolved','public'),
+      (3,'91500280','SRL',null,'eligible','restricted'),
+      (1,'91500298',null,'legal_form_multiple_values','unresolved','public');
+    insert into core.organizations values ('91500298','company','public');
     insert into companies_v2.anaf_secondary_links(effective_date,branch_cui,parent_cui,taxpayer_class) values
       ('2025-07-01','91500018','91500000','large'),
       ('2025-07-01','91500034','91500000','large'),
@@ -71,12 +78,13 @@ beforeAll(async () => {
       values ('2025-07-01','91500190','91500000','large','restricted');
     insert into companies_v2.anaf_secondary_links(effective_date,branch_cui,parent_cui,taxpayer_class)
       select '2025-07-01', code, '91500000', 'large' from unnest(array[
-        '91500050','91500107','91500115','91500123','91500131','91500140','91500158','91500166'
+        '91500050','91500107','91500115','91500123','91500131','91500140','91500158','91500166',
+        '91500263','91500271','91500280'
       ]) code;
     insert into companies_v2.anaf_secondary_links(effective_date,branch_cui,parent_cui,taxpayer_class)
       select '2025-07-01', child, central, 'large' from (values
         ('91500204','91500069'), ('91500212','91500077'), ('91500220','91500085'),
-        ('91500239','91500034'), ('91500247','91500255')
+        ('91500239','91500034'), ('91500247','91500255'), ('91500301','91500298')
       ) as pairs(child, central);
   `.execute(db);
 });
@@ -167,15 +175,21 @@ describe('ANAF links on PostgreSQL', () => {
       '91500220',
       '91500239',
       '91500247',
+      '91500263',
+      '91500271',
+      '91500280',
+      '91500301',
     ]) {
       expect((await lookup(code)).asSecondary, code).toEqual([]);
     }
-    for (const code of ['91500069', '91500077', '91500085', '91500034', '91500255']) {
+    for (const code of ['91500069', '91500077', '91500085', '91500034', '91500255', '91500298']) {
       expect((await lookup(code)).asCentral.visibleObservationCount, code).toBe(0);
     }
   });
 
-  it('rejects mismatched and no longer visible cursor keys', async ({ skip }) => {
+  it('rejects a cursor from another lookup and pages on from a row hidden meanwhile', async ({
+    skip,
+  }) => {
     if (!dockerAvailable) skip();
     const after = (await lookup(parent, { first: 1 })).asCentral.pageInfo.endCursor;
     for (const args of [
@@ -192,9 +206,13 @@ describe('ANAF links on PostgreSQL', () => {
       db
     );
     try {
-      expect(
-        (await lookupAnafSecondaryLinks(read, { cui: parent, after }))._unsafeUnwrapErr().type
-      ).toBe('InvalidInput');
+      const next = await lookup(parent, { after });
+      expect(next.asCentral.visibleObservationCount).toBe(3);
+      expect(next.asCentral.edges.map((e) => e.node.branchCui)).toEqual([
+        '91500034',
+        '91500042',
+        '91500093',
+      ]);
     } finally {
       await sql`delete from companies_v2.onrc_edition_profiles where cui = ${branch}`.execute(db);
     }

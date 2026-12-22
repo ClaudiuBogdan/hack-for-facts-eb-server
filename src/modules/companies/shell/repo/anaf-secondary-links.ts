@@ -13,7 +13,6 @@ import {
 import { isCapabilityError } from './registry-sql.js';
 import {
   anafPageKey,
-  invalidAnafCursor,
   selectAnafEditions,
   type AnafEdition,
   type AnafKey,
@@ -41,7 +40,6 @@ const LinkSchema = Type.Composite([
 ]);
 const PageSchema = Type.Object({
   count: Type.Integer({ minimum: 0 }),
-  cursor_valid: Type.Boolean(),
   secondary: Type.Array(LinkSchema),
   central: Type.Array(LinkSchema),
 });
@@ -79,13 +77,6 @@ const observations = (
       : sql`
     ("effectiveDate" < ${key.effectiveDate} or
      ("effectiveDate" = ${key.effectiveDate} and ("taxpayerClass", branch_cui) > (${key.taxpayerClass}, ${key.branchCui})))`;
-  const valid =
-    key === null
-      ? sql`true`
-      : sql`exists (
-    select 1 from visible where parent_cui = ${cui}
-      and ("effectiveDate", "taxpayerClass", branch_cui) = (${key.effectiveDate}, ${key.taxpayerClass}, ${key.branchCui})
-  )`;
   const order = sql`"effectiveDate" desc, "taxpayerClass", branch_cui`;
 
   return sql`
@@ -112,13 +103,15 @@ const observations = (
           join companies_v2.onrc_edition_profiles p on p.edition_id = e.edition_id
           where p.cui in (l.parent_cui, l.branch_cui)
             and (e.public_access_enabled is not true
+              or p.privacy_class is distinct from 'public'
+              -- Conflicting or unreadable forms carry no form value; one may be a person's.
+              or p.legal_person_eligibility = 'unresolved'
               or p.eligibility_reason = 'natural_person_form'
               or p.legal_form = any(${NATURAL_PERSON_LEGAL_FORMS}::text[]))
           offset 0
         )
     )
     select (select count(*)::int from visible where parent_cui = ${cui}) as count,
-           ${valid} as cursor_valid,
            array(select to_jsonb(v) from visible v where branch_cui = ${cui}
                  order by ${order}) as secondary,
            array(select to_jsonb(v) from visible v where parent_cui = ${cui} and ${after}
@@ -152,7 +145,6 @@ export const makeAnafSecondaryReader =
           const page = result.rows[0];
           if (!Value.Check(PageSchema, page))
             return err(databaseError('Invalid ANAF observations'));
-          if (!page.cursor_valid) return err(invalidAnafCursor());
           return ok({
             availableEditions: rows,
             selectedEditions,
