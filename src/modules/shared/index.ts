@@ -497,6 +497,7 @@ export {
   type PaletteGenerationControl,
 } from './core/search-generation.js';
 export { makeAsk, type AskDeps, type AskInput, type AskResult } from './core/usecases/ask.js';
+export { registerPreparedStatement } from './shell/db/prepared-statements.js';
 export type { ProdDatabase } from './shell/db/types.js';
 export { mergeGraphqlSlices, KERNEL_BASE_TYPES, type GraphqlSlice } from './shell/graphql/merge.js';
 export {

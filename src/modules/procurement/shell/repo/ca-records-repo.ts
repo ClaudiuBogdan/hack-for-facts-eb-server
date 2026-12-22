@@ -37,6 +37,7 @@ import {
   SUPPLIER_DISCLOSURE,
   SUPPLIER_DISCLOSURE_NAME,
   SUPPLIER_NAMES_NAME,
+  supplierNamesSql,
 } from './da-v3-sql.js';
 import {
   caRecordIdOf,
@@ -70,7 +71,6 @@ const DESCRIPTIONS_NAME = `${DA_RELEASE_SCHEMA}.ca_record_descriptions_public`;
 const KEYS = daV3Table('ca_record_keys_public');
 const RELEASE = daV3Table('da_release');
 const PUBLIC_NAMES = daV3Table('party_public_names');
-const SUPPLIER_NAMES = daV3Table('supplier_names_public');
 const NAME_CHUNK = 500;
 
 /** The four views the API reads; all four must be readable or nothing is served. */
@@ -426,19 +426,6 @@ export const keySetCountsSql = (keys: CaKeySet, window: CaWindow) =>
 /** Whether D6 discloses a code: a by-code read of `supplier_disclosure`. */
 export const disclosedCodeSql = (code: string): RawBuilder<{ disclosed: boolean }> => sql`
   select exists (select 1 from ${SUPPLIER_DISCLOSURE} d where d.fiscal_code_clean = ${code}) as disclosed`;
-
-/** A code's row of the names view, by code. */
-export const supplierNamesSql = (
-  codes: readonly string[]
-): RawBuilder<{
-  code: string;
-  naming: string | null;
-  display_name: string | null;
-  code_shown: boolean | null;
-}> => sql`
-  select v.fiscal_code_clean as code, v.naming, v.display_name, v.code_shown
-  from ${SUPPLIER_NAMES} v
-  where v.fiscal_code_clean = any(${codes}::text[])`;
 
 /**
  * Every key a winner code wins, with each winner row's D6 flag (one scan of the winners view:

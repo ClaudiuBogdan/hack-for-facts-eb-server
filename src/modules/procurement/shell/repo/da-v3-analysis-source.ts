@@ -42,6 +42,7 @@ import {
   databaseError,
   invalidInput,
   isWithheldOrganizationIdentifier,
+  registerPreparedStatement,
   serviceUnavailable,
   timeoutError,
   withoutLeadingZeros,
@@ -207,7 +208,7 @@ interface PartyKey {
  * schema: it must carry `supplier_ref` and supplier_disclosure its `supplier_id`.
  * A table still on an earlier shape is skipped, so those reads stay live.
  */
-const probeSnapshotAccess = async (trx: Db) => {
+const snapshotAccessSql = () => {
   const names = [...DA_V3_ROLLUPS.map((r) => r.table), 'da_rollup_distinct', BUYER_GEOGRAPHY];
   const supplierKeyed = DA_V3_ROLLUPS.filter((r) => r.keys.includes('supplier')).map(
     (r) => r.table
@@ -217,7 +218,7 @@ const probeSnapshotAccess = async (trx: Db) => {
       select 1 from pg_attribute a
       where a.attrelid = ${table} and a.attname = ${column} and a.attnum > 0 and not a.attisdropped)`;
   // All three catalog checks share this snapshot. Never retain their answers across reads.
-  const result = await sql<{
+  return sql<{
     disclosed_column: string;
     disclosure_readable: boolean;
     readable_rollups: string[];
@@ -228,9 +229,11 @@ const probeSnapshotAccess = async (trx: Db) => {
     where coalesce(has_table_privilege(to_regclass(${schema} || n), 'SELECT'), false)
       and (not (n = any(${supplierKeyed}::text[]))
            or (${hasColumn(sql`to_regclass(${schema} || n)`, 'supplier_ref')}
-               and ${hasColumn(sql`to_regclass(${SUPPLIER_DISCLOSURE_NAME})`, 'supplier_id')}))) as readable_rollups`.execute(
-    trx
-  );
+               and ${hasColumn(sql`to_regclass(${SUPPLIER_DISCLOSURE_NAME})`, 'supplier_id')}))) as readable_rollups`;
+};
+
+const probeSnapshotAccess = async (trx: Db) => {
+  const result = await SNAPSHOT_ACCESS_SQL.execute(trx);
   const row = result.rows[0];
   const column = disclosedColumnOf(row?.disclosed_column);
   return {
@@ -361,6 +364,9 @@ export const DA_V3_ROLLUPS: readonly {
   { table: 'da_rollup_authority_supplier_month', keys: ['authority', 'supplier', 'county'] },
 ];
 const DISTINCT_ROLLUP = 'da_rollup_distinct';
+
+const SNAPSHOT_ACCESS_SQL = snapshotAccessSql();
+registerPreparedStatement('da_snapshot_access', SNAPSHOT_ACCESS_SQL);
 
 /**
  * The buyer's locality (SIRUTA) as a rollup key, derived at read time (owner, 11 Dec 2026): the

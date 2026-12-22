@@ -20,14 +20,14 @@
 
 import { sql, type Kysely, type RawBuilder } from 'kysely';
 
+import { registerPreparedStatement, type ProdDatabase } from '@/modules/shared/index.js';
+
 import {
   clearsSupplierCode,
   namingFromView,
   type SupplierNaming,
   type SupplierNamesViewRow,
 } from '../../core/supplier-naming.js';
-
-import type { ProdDatabase } from '@/modules/shared/index.js';
 
 /** The serving schema. */
 export const DA_RELEASE_SCHEMA = 'procurement_v3';
@@ -177,6 +177,37 @@ const NAME_LOOKUP_CHUNK = 500;
 const SUPPLIER_NAMES = daV3Table('supplier_names_public');
 export const SUPPLIER_NAMES_NAME = `${DA_RELEASE_SCHEMA}.supplier_names_public`;
 
+const supplierCodePredicate = (codes: readonly string[]) =>
+  codes.length === 1
+    ? sql`v.fiscal_code_clean = ${codes[0]}::text`
+    : sql`v.fiscal_code_clean = any(${codes}::text[])`;
+
+export const supplierCodesSql = (codes: readonly string[]) => sql<{
+  code: string;
+  code_shown: boolean | null;
+}>`
+  select v.fiscal_code_clean as code, v.code_shown
+  from ${SUPPLIER_NAMES} v
+  where ${supplierCodePredicate(codes)}`;
+
+/** A code's row of the names view, by code. */
+export const supplierNamesSql = (
+  codes: readonly string[]
+): RawBuilder<{
+  code: string;
+  naming: string | null;
+  display_name: string | null;
+  code_shown: boolean | null;
+}> => sql`
+  select v.fiscal_code_clean as code, v.naming, v.display_name, v.code_shown
+  from ${SUPPLIER_NAMES} v
+  where ${supplierCodePredicate(codes)}`;
+
+registerPreparedStatement('supplier_code', supplierCodesSql(['']));
+registerPreparedStatement('supplier_codes', supplierCodesSql([]));
+registerPreparedStatement('supplier_name', supplierNamesSql(['']));
+registerPreparedStatement('supplier_names', supplierNamesSql([]));
+
 /** Whether this login may read the names view: table-level SELECT, as for supplier_disclosure. */
 const probeSupplierNames = async (trx: Kysely<ProdDatabase>): Promise<boolean> => {
   const result = await sql<{ names_readable: boolean }>`
@@ -189,7 +220,7 @@ const probeSupplierNames = async (trx: Kysely<ProdDatabase>): Promise<boolean> =
 
 /**
  * How each of these DISCLOSED supplier codes is named, by code only (never a join
- * or a scan: each view is fenced by `fiscal_code_clean = any($1)`). Every code
+ * or a scan: each read is restricted to the requested codes). Every code
  * gets an entry. With `supplier_names_public` readable (probed in this
  * transaction, never cached): its naming, a code with no row being hidden (PROC-DG0B).
  * Without it every code is hidden: withheld, never named from the registry (PROC-DG0B, root 28
@@ -237,10 +268,7 @@ export const clearedSupplierCodes = async (
     const shown = new Map<string, boolean>();
     for (let start = 0; start < unique.length; start += NAME_LOOKUP_CHUNK) {
       const chunk = unique.slice(start, start + NAME_LOOKUP_CHUNK);
-      const result = await sql<{ code: string; code_shown: boolean | null }>`
-        select v.fiscal_code_clean as code, v.code_shown
-        from ${SUPPLIER_NAMES} v
-        where v.fiscal_code_clean = any(${chunk}::text[])`.execute(trx);
+      const result = await supplierCodesSql(chunk).execute(trx);
       // A missing row never clears a code. For duplicates, every row must show it.
       for (const row of result.rows) {
         const cleared = clearsSupplierCode(
@@ -291,30 +319,20 @@ const readSupplierNames = async (
   }
   for (let start = 0; start < unique.length; start += NAME_LOOKUP_CHUNK) {
     const chunk = unique.slice(start, start + NAME_LOOKUP_CHUNK);
-    {
-      const result = await sql<{
-        code: string;
-        naming: string | null;
-        display_name: string | null;
-        code_shown: boolean | null;
-      }>`
-        select v.fiscal_code_clean as code, v.naming, v.display_name, v.code_shown
-        from ${SUPPLIER_NAMES} v
-        where v.fiscal_code_clean = any(${chunk}::text[])`.execute(trx);
-      const rows = new Map<string, SupplierNamesViewRow>();
-      // One row per code in the view; should two ever come back, the stricter (any not
-      // showing its code, else any not named) wins.
-      for (const row of result.rows) {
-        const next: SupplierNamesViewRow = {
-          naming: row.naming,
-          displayName: row.display_name,
-          codeShown: row.code_shown,
-        };
-        const prior = rows.get(row.code);
-        rows.set(row.code, prior === undefined ? next : stricterRow(prior, next));
-      }
-      for (const code of chunk) names.set(code, namingFromView(rows.get(code)));
+    const result = await supplierNamesSql(chunk).execute(trx);
+    const rows = new Map<string, SupplierNamesViewRow>();
+    // One row per code in the view; should two ever come back, the stricter (any not
+    // showing its code, else any not named) wins.
+    for (const row of result.rows) {
+      const next: SupplierNamesViewRow = {
+        naming: row.naming,
+        displayName: row.display_name,
+        codeShown: row.code_shown,
+      };
+      const prior = rows.get(row.code);
+      rows.set(row.code, prior === undefined ? next : stricterRow(prior, next));
     }
+    for (const code of chunk) names.set(code, namingFromView(rows.get(code)));
   }
   return names;
 };

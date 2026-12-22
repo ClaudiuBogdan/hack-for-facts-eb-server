@@ -1665,9 +1665,7 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
       (s) => s.statsFor(ROUTE, { ...SCOPED, supplierCui: '0014399840' }, GEN),
       { view: CLEARED_VIEW }
     );
-    expect(captured.find((q) => q.sql.includes('v.code_shown'))?.parameters).toEqual([
-      ['14399840'],
-    ]);
+    expect(captured.find((q) => q.sql.includes('v.code_shown'))?.parameters).toEqual(['14399840']);
     expect(sql).toContain('pp.party_kind');
   });
 

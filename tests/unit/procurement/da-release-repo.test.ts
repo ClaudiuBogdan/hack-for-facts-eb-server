@@ -710,8 +710,8 @@ describe('results and faults', () => {
     expect(named.result.isOk()).toBe(true);
     expect(served).toEqual(['FIRMA VIEW SRL']);
     const lookup = named.captured.find((query) => query.sql.includes('v.code_shown'));
-    expect(lookup?.sql).toContain('where v.fiscal_code_clean = any($1::text[])');
-    expect(lookup?.parameters).toEqual([['14399840']]);
+    expect(lookup?.sql).toContain('where v.fiscal_code_clean = $1::text');
+    expect(lookup?.parameters).toEqual(['14399840']);
     // Never the registry (PROC-DG0B: no fallback that could bypass code_shown).
     expect(named.sql).not.toContain('party_public_names');
 

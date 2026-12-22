@@ -23,6 +23,7 @@
 import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
 
+import { withPreparedStatements } from './prepared-statements.js';
 import { makeDatabasePool } from '../../../../infra/database/pool-metrics.js';
 
 import type { ProdDatabase } from './types.js';
@@ -203,7 +204,7 @@ export const createProdDb = (
   });
 
   const db = new Kysely<ProdDatabase>({
-    dialect: new PostgresDialect({ pool }),
+    dialect: new PostgresDialect({ pool: withPreparedStatements(pool) }),
   });
 
   return { db, pool };
