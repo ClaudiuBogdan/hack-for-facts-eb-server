@@ -26,6 +26,7 @@ import {
 
 import { DOSSIER_CHILD_READ_CONCURRENCY, makeConcurrencyGate } from './concurrency.js';
 import { AGENDA_ITEM_KINDS, AGENDA_ITEMS_FIRST_MAX } from './constants.js';
+import { countedChambers, speechActivityFromCounts } from './speech-day-counts.js';
 import { normalizeSpeechQ, SPEECHES_MANDATE_KEYS_MAX, utcEpochDay } from './speech-input.js';
 import { searchParliamentSittings, type SittingPage } from './speech-search.js';
 import { stenogramSessionsFhash } from './stenogram-filters.js';
@@ -1017,6 +1018,12 @@ export const getParliamentSpeechActivity = (
     }
     const guarded = speechesFilterGuard(filter);
     if (guarded.isErr()) return err(guarded.error);
+    // Without a search word or a speaker the kept counts answer, when this process has them.
+    const chambers = q === undefined ? countedChambers(filter) : undefined;
+    if (chambers !== undefined && deps.speechDayCounts !== undefined) {
+      const counts = await deps.speechDayCounts.get();
+      if (counts !== null) return ok(speechActivityFromCounts(year, chambers, counts));
+    }
     // Full-text depth: EXACTLY ONE mandateKey ONLY — the year argument is a
     // 365/366-day window, wider than the 92-day full-text cap, so an unparented
     // activity q stays at TITLE_SUMMARY depth.
