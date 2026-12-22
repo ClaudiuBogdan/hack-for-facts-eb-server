@@ -56,8 +56,12 @@ const JOINING_WORDS: ReadonlySet<string> = new Set([
 /** How a doctor is addressed: the name of a practice's owner follows it. */
 const ADDRESS_WORDS: ReadonlySet<string> = new Set(['DR', 'DOCTOR']);
 
+/** The abbreviations of a practice (`CMI`, `PFI`) written with spaces: three letters that name no one. */
+const SPACED_ABBREVIATION = /\b(?:C\.?\s+M|P\.?\s+F)\.?\s+I\b/gu;
+
 /** A name without the phrase of its form, which can stand against a word of the name. */
-const withoutForm = (name: string): string => fold(name).trim().replace(PERSON_FORM_MARKER, '');
+const withoutForm = (name: string): string =>
+  fold(name).trim().replace(SPACED_ABBREVIATION, ' ').replace(PERSON_FORM_MARKER, '');
 
 /**
  * MIPE sometimes puts the same beneficiary's name in the project title or in

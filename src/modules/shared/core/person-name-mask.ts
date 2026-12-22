@@ -126,7 +126,8 @@ const LEGAL_FORM =
  */
 const PRACTICE_WORDS: ReadonlySet<string> = new Set([
   ...['CABINET', 'CABINETUL', 'BIROU', 'BIROUL', 'INDIVIDUAL', 'CMI', 'PFI'],
-  ...['MEDICAL', 'MEDICINA', 'FAMILIEI', 'GENERALA', 'MUNCII', 'SPECIALIST', 'PSIHIATRIE'],
+  ...['MEDICAL', 'MEDICALA', 'MEDICINA', 'FAMILIEI', 'GENERALA', 'INTERNA', 'MUNCII', 'SANATATE'],
+  ...['SPECIALIST', 'SPECIALITATE', 'SPECIALITATEA', 'PSIHIATRIE'],
   ...['STOMATOLOGIC', 'STOMATOLOGICA', 'STOMATOLOGIE', 'DENTAR', 'DENTARA'],
   ...['PSIHOLOG', 'PSIHOLOGIC', 'PSIHOLOGIE', 'LOGOPED', 'KINETOTERAPIE', 'RADIOLOGIE'],
   ...['VETERINAR', 'VETERINARA', 'ASISTENTA', 'SOCIALA'],
@@ -134,12 +135,28 @@ const PRACTICE_WORDS: ReadonlySet<string> = new Set([
   ...['ARHITECTURA', 'CADASTRU', 'EXPERTIZA', 'EVALUATOR', 'EVALUARE'],
   ...['CONTABIL', 'CONTABILA', 'CONTABILITATE'],
 ]);
+/** A trade by its ending, from eight letters on: also one no list has, or a misspelled one. */
+const TRADE = /^(?=[A-Z]{8})[A-Z]*(?:LOGIE|IATRIE|TERAPIE|GRAFIE|PATIE)$/u;
 /** Such words that can be a surname too: they say it only beside another word of a practice. */
 const PRACTICE_WORDS_OR_SURNAMES: ReadonlySet<string> = new Set([
-  ...['NOTAR', 'PUBLIC', 'EXECUTOR', 'AVOCAT', 'FAMILIE', 'EXPERT', 'MEDIC'],
+  ...[
+    'NOTAR',
+    'PUBLIC',
+    'EXECUTOR',
+    'AVOCAT',
+    'FAMILIE',
+    'EXPERT',
+    'MEDIC',
+    'MEDICA',
+    'DOCTOR',
+    'PRIMAR',
+  ],
 ]);
 const withoutDots = (listed: string): string => listed.replace(/\./gu, '');
-const saysPractice = (listed: string): boolean => PRACTICE_WORDS.has(withoutDots(listed));
+const saysPractice = (listed: string): boolean => {
+  const word = withoutDots(listed);
+  return PRACTICE_WORDS.has(word) || TRADE.test(word);
+};
 const saysPracticeOrSurname = (listed: string): boolean =>
   PRACTICE_WORDS_OR_SURNAMES.has(withoutDots(listed));
 /** The short words between them. */
@@ -168,8 +185,13 @@ const plainOf = (name: string): string =>
     .replace(WHITE_SPACE, ' ')
     .replace(/^ +| +$/gu, '');
 
+/** The abbreviations of a practice (`CMI`, `PFI`) written with spaces. */
+const SPACED_ABBREVIATION =
+  /(?<![\p{Alphabetic}0-9])(?:(C)\.? (M)|(P)\.? (F))\.? (I)(?![\p{Alphabetic}0-9])/giu;
+
 const wordsOf = (name: string): NameWords => {
   const cores = plainOf(name)
+    .replace(SPACED_ABBREVIATION, '$1$2$3$4$5')
     .split(' ')
     .map((word) => listedAs(coreOf(word)));
   const sure = cores.filter((core) => saysPractice(core)).length;
@@ -244,7 +266,7 @@ export const isKeptPersonWord = (word: string, name: string): boolean => {
  *    legal-form word (intreprindere(a), individuala, familiala, PFA, II, IF,
  *    persoana, fizica, autorizata, SRL, SNC, SCS, SCA; any case, with or
  *    without Romanian diacritics or dots) or a word that says what an
- *    individual practice is (`PRACTICE_WORDS`; one that can be a surname only
+ *    individual practice is (`PRACTICE_WORDS`, `TRADE`; one that can be a surname only
  *    beside another of them); a core of 3 shows its first and last
  *    letter with a `*` between them; any other core shows its first 2
  *    characters, one `*` per hidden character, and its last character;
