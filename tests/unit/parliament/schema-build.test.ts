@@ -112,6 +112,13 @@ describe('parliament SDL — builds with the new B1–B4 surface', () => {
       'ParliamentStenogramSegment',
       'ParliamentStenogramTranscript',
       'ParliamentStenogramSessionConnection',
+      'ParliamentSpeechSearchConnection',
+      'ParliamentSpeechSearchEdge',
+      'ParliamentSpeechSearchHit',
+      'ParliamentSpeechSearchFilter',
+      'ParliamentSpeechMatch',
+      'ParliamentSpeechExcerpt',
+      'ParliamentTextSpan',
       'ParliamentStenogramSessionEdge',
       'ParliamentSpeechContext',
       'ParliamentSpeechRedirect',
@@ -127,6 +134,7 @@ describe('parliament SDL — builds with the new B1–B4 surface', () => {
     const q = schema.getQueryType()?.getFields() ?? {};
     for (const root of [
       'parliamentStenogramSessions',
+      'parliamentSpeechSearch',
       'parliamentStenogramSession',
       'parliamentSpeechContext',
     ]) {
@@ -137,7 +145,13 @@ describe('parliament SDL — builds with the new B1–B4 surface', () => {
       expect(q[root], root).toBeDefined();
     }
 
-    // The sessions search takes a full-history `q` alongside the filter + cursor args.
+    const ranked = q['parliamentSpeechSearch'];
+    expect(ranked?.args.map((arg) => [arg.name, String(arg.type)])).toEqual([
+      ['q', 'String!'],
+      ['filter', 'ParliamentSpeechSearchFilter'],
+      ['first', 'Int'],
+      ['after', 'String'],
+    ]);
     const sessions = q['parliamentStenogramSessions'];
     const sessionArgs =
       sessions !== undefined && 'args' in sessions ? sessions.args.map((a) => a.name) : [];

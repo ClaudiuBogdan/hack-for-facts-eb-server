@@ -60,11 +60,45 @@ const expectStrictPublicGate = (query: Captured, aliases: readonly string[]): vo
 };
 
 describe('stenogram repo — every read is gated to privacy_class = public', () => {
+  it('reads the ranked keys together with the sitting and all privacy and filter conditions', async () => {
+    const captured: Captured[] = [];
+    const repo = makeParliamentStenogramRepo(makeCapturingDb(captured));
+    const rows = await repo.readSpeechSearchRows(['first', 'second'], {
+      chamber: { in: ['comun'] },
+      mandateKey: { in: ['speaker'] },
+      sessionDate: { gte: '2025-03-02' },
+      year: { in: [2025, 2026] },
+    });
+    expect(rows._unsafeUnwrap()).toEqual([]);
+    const reads = readsOf(captured);
+    expect(reads).toHaveLength(1);
+    const query = reads[0]!;
+    expectStrictPublicGate(query, ['ss', 'sg', 'cs']);
+    expect(query.sql).toContain('cs.quarantined = false');
+    expect(query.sql).toContain('"sg"."segment_kind" =');
+    expect(query.sql).toContain('"ss"."availability" !=');
+    expect(query.sql).toContain('"ss"."session_date" is not null');
+    expect(query.parameters).toEqual(expect.arrayContaining(['SPEECH', 'SOURCE_ONLY']));
+    expect(query.sql).toContain('"sg"."speech_key" in');
+    expect(query.sql).toContain('"sg"."mandate_key" in');
+    expect(query.parameters).toEqual(
+      expect.arrayContaining([
+        'first',
+        'second',
+        'comun',
+        'speaker',
+        '2025-03-02',
+        '2025-01-01',
+        '2026-12-31',
+      ])
+    );
+  });
+
   it('gates the sessions list (page AND capped-count) on the session class', async () => {
     const captured: Captured[] = [];
     const repo = makeParliamentStenogramRepo(makeCapturingDb(captured));
 
-    const r = await repo.listStenogramSessions({ first: 20 }, {}, undefined, undefined);
+    const r = await repo.listStenogramSessions({ first: 20 }, {});
     expect(r.isOk()).toBe(true);
     const reads = readsOf(captured);
     expect(reads.length).toBeGreaterThanOrEqual(2); // page + capped count
@@ -255,7 +289,7 @@ describe('stenogram repo — ordering is the OFFICIAL printed order', () => {
     const captured: Captured[] = [];
     const repo = makeParliamentStenogramRepo(makeCapturingDb(captured));
 
-    await repo.listStenogramSessions({ first: 20 }, {}, undefined, undefined);
+    await repo.listStenogramSessions({ first: 20 }, {});
     const page = readsOf(captured)[0];
     // The NULL date is coalesced to '' in the ORDER BY, so a dateless capture sorts
     // LAST on a desc scan and pagination cannot skip or duplicate at that boundary.
@@ -267,17 +301,12 @@ describe('stenogram repo — ordering is the OFFICIAL printed order', () => {
     const repo = makeParliamentStenogramRepo(makeCapturingDb(captured));
 
     // Mint a real cursor from a first page so the shapes cannot drift.
-    const first = await repo.listStenogramSessions({ first: 1 }, {}, undefined, undefined);
+    const first = await repo.listStenogramSessions({ first: 1 }, {});
     expect(first.isOk()).toBe(true);
     const before = captured.length;
     // The capturing driver returns no rows, so `next` is null; build the tuple check
     // from a cursor the repo itself would accept instead.
-    const replay = await repo.listStenogramSessions(
-      { first: 1, after: 'not-a-cursor' },
-      {},
-      undefined,
-      undefined
-    );
+    const replay = await repo.listStenogramSessions({ first: 1, after: 'not-a-cursor' }, {});
     // A malformed cursor is refused with a clean InvalidInput, never used in SQL.
     expect(replay.isErr()).toBe(true);
     expect(replay._unsafeUnwrapErr().type).toBe('InvalidInput');
@@ -332,36 +361,12 @@ describe('stenogram repo — the availability probe gates every statement', () =
   });
 });
 
-describe('stenogram repo — a searched list narrows to the resolved key set', () => {
-  it('adds a session_key IN (…) predicate for the search hits', async () => {
-    const captured: Captured[] = [];
-    const repo = makeParliamentStenogramRepo(makeCapturingDb(captured));
-
-    await repo.listStenogramSessions({ first: 20 }, {}, 'buget', ['cdep:9043', 'cdep:9100']);
-    const page = readsOf(captured)[0];
-    expect(page?.sql).toContain('ss.session_key in');
-    expect(page?.parameters).toContain('cdep:9043');
-    expect(page?.parameters).toContain('cdep:9100');
-  });
-
-  it('short-circuits an EMPTY hit set without touching the database', async () => {
-    const captured: Captured[] = [];
-    const repo = makeParliamentStenogramRepo(makeCapturingDb(captured));
-
-    const r = await repo.listStenogramSessions({ first: 20 }, {}, 'nimic', []);
-    expect(r._unsafeUnwrap().items).toEqual([]);
-    expect(r._unsafeUnwrap().total).toBe(0);
-    // "Searched, nothing matched" must never compile to an UNFILTERED query.
-    expect(readsOf(captured)).toHaveLength(0);
-  });
-});
-
 describe('stenogram repo — the virtual filter fields compile to real predicates', () => {
   it('turns `year` into an indexed session_date range, not extract(year …)', async () => {
     const captured: Captured[] = [];
     const repo = makeParliamentStenogramRepo(makeCapturingDb(captured));
 
-    await repo.listStenogramSessions({ first: 20 }, { year: { eq: 2003 } }, undefined, undefined);
+    await repo.listStenogramSessions({ first: 20 }, { year: { eq: 2003 } });
     const page = readsOf(captured)[0];
     expect(page?.sql).toContain('ss.session_date >=');
     expect(page?.sql).toContain('ss.session_date <=');
@@ -375,12 +380,7 @@ describe('stenogram repo — the virtual filter fields compile to real predicate
     const captured: Captured[] = [];
     const repo = makeParliamentStenogramRepo(makeCapturingDb(captured));
 
-    await repo.listStenogramSessions(
-      { first: 20 },
-      { mandateKey: { eq: '2:2000:42' } },
-      undefined,
-      undefined
-    );
+    await repo.listStenogramSessions({ first: 20 }, { mandateKey: { eq: '2:2000:42' } });
     const page = readsOf(captured)[0];
     expect(page?.sql).toContain('exists');
     expect(page?.sql).toContain('parliament.stenogram_segments');
@@ -393,12 +393,7 @@ describe('stenogram repo — the virtual filter fields compile to real predicate
     const captured: Captured[] = [];
     const repo = makeParliamentStenogramRepo(makeCapturingDb(captured));
 
-    const r = await repo.listStenogramSessions(
-      { first: 20 },
-      { year: { eq: 12 } },
-      undefined,
-      undefined
-    );
+    const r = await repo.listStenogramSessions({ first: 20 }, { year: { eq: 12 } });
     expect(r.isErr()).toBe(true);
     expect(r._unsafeUnwrapErr().type).toBe('InvalidInput');
     expect(readsOf(captured)).toHaveLength(0);

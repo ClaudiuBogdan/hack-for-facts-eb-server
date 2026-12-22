@@ -903,6 +903,9 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
             ...(deps.redesignComposition.legalSearch !== undefined && {
               legalSearch: deps.redesignComposition.legalSearch,
             }),
+            ...(deps.redesignComposition.parliamentSearch !== undefined && {
+              parliamentSearch: deps.redesignComposition.parliamentSearch,
+            }),
             ...(deps.redesignComposition.legalSource !== undefined && {
               legalSource: deps.redesignComposition.legalSource,
             }),

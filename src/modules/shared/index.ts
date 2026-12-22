@@ -454,6 +454,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
 };
 
 // Re-export the kernel public types modules depend on.
+export { makeOpenSearchClient };
 export * from './core/errors.js';
 export * from './core/types.js';
 export * from './core/pagination.js';

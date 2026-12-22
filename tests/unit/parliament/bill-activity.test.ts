@@ -267,7 +267,6 @@ describe('parliamentBillActivity — the runtime resolver, end to end', () => {
     legalActLoader: undefined,
     searchEngineUp: false,
     isApiKeyAuthorized: (): boolean => false,
-    transcriptSearch: null,
   });
   type RootResolver = (parent: unknown, args: unknown, context?: unknown) => Promise<unknown>;
   const queryFields = (repo: ParliamentRepo): Record<string, RootResolver> =>

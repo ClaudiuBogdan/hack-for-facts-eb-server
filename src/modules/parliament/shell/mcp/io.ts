@@ -82,19 +82,26 @@ export const getParliamentMemberActivityInput = {
  * Same boundedness contract as the GraphQL `parliamentSpeeches` root (tri-surface
  * equivalence): the tool calls the SAME `listParliamentSpeeches` usecase, so an
  * unbounded call returns an in-band `{ok:false, error}` — never a silent default.
+ * `sort: best_match` calls the ranked usecase instead: `q` is required, no bound is.
  */
 export const searchParliamentSpeechesInput = {
+  sort: z
+    .enum(['recent', 'best_match'])
+    .optional()
+    .describe(
+      'recent (default) = newest first, exact-text q, needs a mandateKey or a date window. best_match = the 200 speeches of the whole history that match the words of q best, each with an excerpt; needs q and no bound.'
+    ),
   q: z
     .string()
     .optional()
     .describe(
-      'Free-text substring (case-insensitive, diacritic-sensitive) over speech title + summary; with a mandateKey (or a window of at most 92 days) it also searches the verbatim transcript. Does NOT bound the scan by itself.'
+      'Free-text substring (case-insensitive, diacritic-sensitive) over speech title + summary; with a mandateKey (or a window of at most 92 days) it also searches the verbatim transcript. Does NOT bound the scan by itself. With sort best_match it is REQUIRED, at most 300 characters: matched by word stem, any word counts, with or without diacritics.'
     ),
   mandateKey: z
     .string()
     .optional()
     .describe(
-      'Speaker mandate key (e.g. 2:2020:12). BOUNDS the query — required unless BOTH from and to are given.'
+      'Speaker mandate key (e.g. 2:2020:12). BOUNDS the query — required unless BOTH from and to are given (optional with sort best_match).'
     ),
   chamber: z
     .enum(['camera_deputatilor', 'senat', 'comun'])
@@ -106,7 +113,7 @@ export const searchParliamentSpeechesInput = {
     .string()
     .optional()
     .describe(
-      'Window start date (YYYY-MM-DD). Without a mandateKey the tool REQUIRES both from and to, at most 366 days apart (at most 92 days for transcript-deep q search).'
+      'Window start date (YYYY-MM-DD). Without a mandateKey the tool REQUIRES both from and to, at most 366 days apart (at most 92 days for transcript-deep q search). Optional, and of any length, with sort best_match.'
     ),
   to: z.string().optional().describe('Window end date (YYYY-MM-DD), inclusive. See from.'),
   limit: z.number().int().min(1).max(100).optional().describe('Max speeches (default 20).'),
@@ -114,24 +121,21 @@ export const searchParliamentSpeechesInput = {
     .string()
     .optional()
     .describe(
-      'Opaque pagination cursor from a previous call (meta.nextCursor). Valid only with the SAME q/mandateKey/chamber/from/to — a changed query invalidates the cursor.'
+      'Opaque pagination cursor from a previous call (meta.nextCursor). Valid only with the SAME sort/q/mandateKey/chamber/from/to — a changed query invalidates the cursor.'
     ),
 };
 
 /**
- * Canonical stenogram SEARCH (sittings). Unlike `search_parliament_speeches` this
- * needs no boundedness argument — `stenogram_sessions` is one row per captured
- * sitting with an indexed date. `q` is a FULL-HISTORY search over the canonical
- * transcript projection; when the projection is unavailable the tool returns an
- * in-band `{ok:false, error:'SEARCH_UNAVAILABLE'}` rather than quietly matching
- * titles only, so an agent can never mistake a narrow answer for a complete one.
+ * Canonical stenogram sittings. Unlike `search_parliament_speeches` this needs no boundedness
+ * argument — `stenogram_sessions` is one row per captured sitting with an indexed date. A `q` is
+ * refused in-band with SEARCH_UNAVAILABLE, never answered by a title-only match.
  */
 export const searchParliamentStenogramSessionsInput = {
   q: z
     .string()
     .optional()
     .describe(
-      'Free-text search across the WHOLE canonical transcript history (every public reading block). Refused with SEARCH_UNAVAILABLE when the transcript search projection is not available — there is deliberately no title-only fallback.'
+      'Not available yet: any text returns SEARCH_UNAVAILABLE. To search what was said, use search_parliament_speeches with sort best_match.'
     ),
   chamber: z
     .enum(['camera_deputatilor', 'senat', 'comun'])

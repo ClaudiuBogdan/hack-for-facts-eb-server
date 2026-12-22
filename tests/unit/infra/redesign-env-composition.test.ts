@@ -188,3 +188,44 @@ describe('loadEmbeddedKernelConfig — the legacy composer ignores standalone-on
     expect(() => loadEmbeddedKernelConfig({})).toThrow(/PROD_DATABASE_URL/u);
   });
 });
+
+describe('parliament speech search composition', () => {
+  for (const load of [loadEmbeddedKernelConfig, loadRedesignConfig]) {
+    it('requires an index, inherits the kernel connection and allows overrides', () => {
+      expect(load(base).parliamentSearch).toBeUndefined();
+      const index = 'parliament-speeches-20261222-2';
+      const env = { ...base, PARLIAMENT_SEARCH_OPENSEARCH_INDEX: index };
+      expect(load(env).parliamentSearch).toEqual({
+        index,
+        url: base.PROD_OPENSEARCH_URL,
+        username: base.PROD_OPENSEARCH_USERNAME,
+        password: base.PROD_OPENSEARCH_PASSWORD,
+        caFile: base.PROD_OPENSEARCH_CA_FILE,
+        tlsServername: base.PROD_OPENSEARCH_TLS_SERVERNAME,
+      });
+      expect(
+        load({
+          ...env,
+          PARLIAMENT_SEARCH_OPENSEARCH_URL: 'https://example.invalid',
+          PARLIAMENT_SEARCH_STALE_HOURS: '24',
+        }).parliamentSearch
+      ).toMatchObject({ index, url: 'https://example.invalid', staleHours: 24 });
+      for (const name of [
+        'other',
+        'parliament-speeches-2026122',
+        'parliament-speeches-20261222-b',
+        index + '-3',
+        index + '/*',
+      ]) {
+        expect(() => load({ ...base, PARLIAMENT_SEARCH_OPENSEARCH_INDEX: name })).toThrow(
+          /PARLIAMENT_SEARCH_OPENSEARCH_INDEX/u
+        );
+      }
+      for (const age of ['0', '-1', '1.5', '2h']) {
+        expect(() => load({ ...env, PARLIAMENT_SEARCH_STALE_HOURS: age })).toThrow(
+          /PARLIAMENT_SEARCH_STALE_HOURS/u
+        );
+      }
+    });
+  }
+});

@@ -735,6 +735,15 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'graphql',
+    name: 'Query.parliamentSpeechSearch',
+    access: 'gated',
+    args: [
+      { kind: 'size', path: 'first' },
+      { kind: 'cursor', path: 'after' },
+    ],
+  },
+  {
+    transport: 'graphql',
     name: 'Query.parliamentStenogramSession',
     access: 'gated',
     args: [
@@ -2021,6 +2030,7 @@ export const SAME_DATA_GROUPS: readonly (readonly string[])[] = [
   ],
   [
     'graphql Query.parliamentSpeeches',
+    'graphql Query.parliamentSpeechSearch',
     'mcp search_parliament_speeches',
     'graphql ParliamentMember.speeches',
     'graphql ParliamentMember.speechesConnection',

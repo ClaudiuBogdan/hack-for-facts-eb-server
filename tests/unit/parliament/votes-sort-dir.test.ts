@@ -159,7 +159,6 @@ describe('parliamentVotes(dir:) — the resolver threads it through', () => {
       legalActLoader: undefined,
       searchEngineUp: false,
       isApiKeyAuthorized: (): boolean => false,
-      transcriptSearch: null,
     }) as Record<string, Record<string, (p: unknown, a: unknown) => Promise<unknown>>>;
     const conn = (await resolvers['Query']?.['parliamentVotes']?.(null, {
       filter: { chamber: { eq: 'senat' } },

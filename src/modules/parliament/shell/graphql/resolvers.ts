@@ -30,6 +30,7 @@ import {
   COMMITTEE_DOCUMENT_PAGE_LIMIT,
   PARLIAMENT_BALLOT_PAGE_LIMIT,
 } from '../../core/constants.js';
+import { searchParliamentSpeeches } from '../../core/speech-search.js';
 import {
   parliamentStenogramErrorCode,
   type ParliamentAgendaFilter,
@@ -95,7 +96,6 @@ import {
   rankVoteCohesion,
   resolveFilters,
   type ParliamentStenogramUsecaseDeps,
-  type ParliamentUsecaseDeps,
 } from '../../core/usecases.js';
 import { assertedBillKeyForVote } from '../../core/vote-resolution.js';
 import {
@@ -112,15 +112,11 @@ import {
   votesFilterSpec,
 } from '../filters/specs.js';
 
-import type { CommitteeDocumentPage, ParliamentTranscriptSearchPort } from '../../core/ports.js';
+import type { CommitteeDocumentPage } from '../../core/ports.js';
+import type { SpeechSearchInput } from '../../core/speech-search-query.js';
 import type { Result } from 'neverthrow';
 
-export interface ParliamentResolverDeps extends ParliamentUsecaseDeps {
-  /**
-   * The canonical full-history transcript search projection. Nullable: `null` makes
-   * a stenogram `q` return SEARCH_UNAVAILABLE rather than a title-only answer.
-   */
-  readonly transcriptSearch: ParliamentTranscriptSearchPort | null;
+export interface ParliamentResolverDeps extends ParliamentStenogramUsecaseDeps {
   /** Kernel cross-link loader (registered by the legal module). May be undefined if legal is disabled. */
   readonly legalActLoader: LegalActByIdLoader | undefined;
   /** True when an aux search engine is available (relaxes the votes q-only bound). */
@@ -230,13 +226,6 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
     }
     return scope;
   };
-  /** The stenogram usecases take the search port alongside the repo. */
-  const stenogramDeps: ParliamentStenogramUsecaseDeps = {
-    repo: deps.repo,
-    meili: deps.meili,
-    transcriptSearch: deps.transcriptSearch,
-  };
-
   const voteConnection = (
     page: CursorPage<ParliamentVote> & { total: number; totalEstimated: boolean },
     sort: string,
@@ -647,23 +636,38 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
       parliamentSpeech: async (_r: unknown, args: { speechKey: string }) =>
         unwrap(await getParliamentSpeech(deps, args.speechKey)),
 
+      parliamentSpeechSearch: async (
+        _r: unknown,
+        args: { q: string; filter?: SpeechSearchInput; first?: number; after?: string }
+      ) =>
+        unwrapStenogram(
+          await searchParliamentSpeeches(deps, {
+            q: args.q,
+            filter: args.filter ?? {},
+            page: {
+              first: clampFirst(args.first, 100),
+              ...(args.after != null && { after: args.after }),
+            },
+          })
+        ),
+
       parliamentStenogramSessions: async (
         _r: unknown,
         args: { filter?: Record<string, unknown>; q?: string; first?: number; after?: string }
       ) => {
         const filter = sansNull(args.filter as FilterInput | undefined);
-        // Normalize q ONCE and thread the SAME value into the usecase (→ repo fhash)
-        // and the connection builder, so a per-edge cursor matches the repo's `next`.
-        const q = normalizeSpeechQ(args.q);
         const page = {
           first: clampFirst(args.first, 100),
           ...(args.after != null && { after: args.after }),
         };
-        const res = await listParliamentStenogramSessions(stenogramDeps, { filter, page, q });
+        const res = await listParliamentStenogramSessions(deps, { filter, page, q: args.q });
         const value = unwrapStenogram(res);
-        const fhash = stenogramSessionsFhash(filter, q);
+        const fhash = stenogramSessionsFhash(filter);
         return {
+          asOf: null,
+          stale: null,
           edges: value.items.map((node) => ({
+            bestSpeech: null,
             node,
             cursor: buildNextCursor({
               sort: 'sessionDate',
@@ -683,14 +687,14 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
         args: { sessionKey: string; offset?: number; limit?: number }
       ) =>
         unwrapStenogram(
-          await getParliamentStenogramSession(stenogramDeps, args.sessionKey, {
+          await getParliamentStenogramSession(deps, args.sessionKey, {
             ...(args.offset !== undefined && { offset: args.offset }),
             ...(args.limit !== undefined && { limit: args.limit }),
           })
         ),
 
       parliamentSpeechContext: async (_r: unknown, args: { speechKey: string }) =>
-        unwrapStenogram(await getParliamentSpeechContext(stenogramDeps, args.speechKey)),
+        unwrapStenogram(await getParliamentSpeechContext(deps, args.speechKey)),
 
       parliamentActLineage: async (
         _r: unknown,
@@ -943,7 +947,7 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
       // turn has no canonical context" — swallowing it here would turn an outage into
       // a silent, plausible-looking null on every speech in the response.
       context: async (parent: { speechKey: string }) => {
-        const res = await getParliamentSpeechContext(stenogramDeps, parent.speechKey);
+        const res = await getParliamentSpeechContext(deps, parent.speechKey);
         if (res.isOk()) return res.value;
         const error = res.error;
         if (error.type === 'TranscriptUnavailable' && error.reason === 'projection_unavailable') {

@@ -374,6 +374,12 @@ export interface OpenSearchAggBucket {
 }
 
 export interface OpenSearchClient {
+  requestJson(
+    method: 'GET' | 'POST',
+    path: string,
+    body: unknown,
+    deadlineMs: number
+  ): Promise<Result<{ status: number; body: unknown }, ApiError>>;
   healthCheck(): Promise<Result<{ status: string }, ApiError>>;
   termsAggregation(
     index: string,

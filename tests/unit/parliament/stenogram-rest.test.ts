@@ -105,7 +105,6 @@ const buildApp = async (data: FakeStenogramData, ttl?: number): Promise<FastifyI
     makeParliamentRoutes({
       repo: makeFakeParliamentRepo(data),
       meili: null,
-      transcriptSearch: null,
       ...(ttl !== undefined && { transcriptCacheTtlSeconds: ttl }),
     }),
     { prefix: '/api/v1/parliament' }

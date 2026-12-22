@@ -441,7 +441,6 @@ describe('getLineageForAct — marquee assembly + ballots gate', () => {
     const tool = makeParliamentMcpTools({
       ...deps(repo),
       clientBaseUrl: 'https://example.test',
-      transcriptSearch: null,
     }).find((entry) => entry.name === 'get_parliament_law_lineage')!;
     const result = await tool.handler({ actId: '10' });
     expect(result.summary).toContain(

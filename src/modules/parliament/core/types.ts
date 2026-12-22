@@ -1102,26 +1102,6 @@ export const STENOGRAM_MAPPING_KINDS = ['session_only', 'exact_segment'] as cons
 export type ParliamentStenogramMappingKind = (typeof STENOGRAM_MAPPING_KINDS)[number];
 
 /**
- * The `search.documents.doc_type` of the canonical full-history transcript
- * projection — the ONE place this constant lives, so binding it to the data
- * layer's exact value is a single edit (foundation §9: the projection is a
- * REBUILDABLE search projection derived exclusively from PUBLIC canonical reading
- * blocks, never a second source of truth).
- *
- * PENDING BINDING (2026-07-26): the scrapper reserved
- * `20260726T14xxxx` for "canonical stenogram sessions, ordered transcript
- * segments, legacy speech redirects, and search projection" and the projection
- * itself has NOT landed — only the migration + the pure parser/types have. This
- * value is the doc_type the data layer already reserves for speech-grade search
- * (`PARLIAMENT_CONTRACT.md` §7 lists `parliament_speech_segment` as the deferred
- * speech doc type, gated by `PARLIAMENT_SPEECH_SEARCH_MODE`; the scrapper's
- * `speech-search.test.ts` pins the same string). RE-CONFIRM it against the data
- * agent's projection before validation — a mismatch must be a one-line change
- * here, never a second constant somewhere else.
- */
-export const PARLIAMENT_TRANSCRIPT_SEARCH_DOC_TYPE = 'parliament_speech_segment';
-
-/**
  * A canonical stenogram session — one stored capture of one sitting, and the
  * parent of the ordered reading. `sittingKey` is the OPTIONAL link to the
  * agenda-owned sitting spine (`parliament.sittings`): an unlinked session is
@@ -1330,12 +1310,8 @@ export interface ParliamentTranscriptUnavailableError {
 }
 
 /**
- * The canonical FULL-HISTORY transcript search projection is not available, so a
- * `q` over the whole transcript history cannot be answered. This is an EXPLICIT
- * refusal by design (foundation privacy/honesty rule): the surface must NEVER
- * silently degrade to a title-only match or a bounded legacy ILIKE, because both
- * answer a narrower question than the caller asked while looking like a full
- * answer. `docType` names the projection so an operator can see what is missing.
+ * The ranked speech index cannot answer. An explicit refusal by design: no surface may fall back to
+ * a title-only or window-bounded match, which answers a narrower question while looking complete.
  */
 export interface ParliamentSearchUnavailableError {
   readonly type: 'SearchUnavailable';
@@ -1361,9 +1337,12 @@ export const transcriptUnavailable = (
 });
 
 export const searchUnavailable = (
-  message: string,
-  docType: string = PARLIAMENT_TRANSCRIPT_SEARCH_DOC_TYPE
-): ParliamentSearchUnavailableError => ({ type: 'SearchUnavailable', message, docType });
+  cause: 'not configured' | 'index refused' | 'engine failed' | 'sittings not searchable yet'
+): ParliamentSearchUnavailableError => ({
+  type: 'SearchUnavailable',
+  message: `parliamentary speech search is unavailable: ${cause}`,
+  docType: 'parliament-speeches',
+});
 
 /**
  * Stable wire code per error type, IDENTICAL on REST (`error`), GraphQL

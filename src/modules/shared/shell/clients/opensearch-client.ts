@@ -4,7 +4,7 @@
  * Authenticated HTTP(S) health + terms aggregation for relevance/full-text rollups.
  */
 
-import { request as httpRequest } from 'node:http';
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest, type RequestOptions } from 'node:https';
 
 import { ok, err, fromThrowable, type Result } from 'neverthrow';
@@ -29,7 +29,15 @@ const safeJsonParse = fromThrowable(JSON.parse as (text: string) => unknown);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
-export const makeOpenSearchClient = (config: OpenSearchClientConfig): OpenSearchClient => {
+type Transport = (
+  options: RequestOptions,
+  receive: (res: IncomingMessage) => void
+) => ClientRequest;
+
+export const makeOpenSearchClient = (
+  config: OpenSearchClientConfig,
+  send?: Transport
+): OpenSearchClient => {
   const timeoutMs = config.timeoutMs ?? 10_000;
   const base = config.url === '' ? undefined : new URL(config.url);
   if (base !== undefined && base.protocol !== 'http:' && base.protocol !== 'https:') {
@@ -53,7 +61,8 @@ export const makeOpenSearchClient = (config: OpenSearchClientConfig): OpenSearch
     method: 'GET' | 'POST',
     path: string,
     body?: unknown,
-    timeout = timeoutMs
+    timeout = timeoutMs,
+    deadlineMs?: number
   ): Promise<{ status: number; text: string }> =>
     new Promise((resolve, reject) => {
       if (base === undefined) {
@@ -79,15 +88,28 @@ export const makeOpenSearchClient = (config: OpenSearchClientConfig): OpenSearch
         ...(config.caCert !== undefined && { ca: config.caCert }),
         ...(config.tlsServername !== undefined && { servername: config.tlsServername }),
       };
-      const transport = base.protocol === 'https:' ? httpsRequest : httpRequest;
+      const transport = send ?? (base.protocol === 'https:' ? httpsRequest : httpRequest);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const fail = (error: Error) => {
+        clearTimeout(timer);
+        reject(error);
+      };
       const req = transport(options, (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('error', fail);
         res.on('end', () => {
+          clearTimeout(timer);
           resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') });
         });
       });
-      req.on('error', reject);
+      req.on('error', fail);
+      if (deadlineMs !== undefined) {
+        timer = setTimeout(() => {
+          req.destroy();
+          reject(new Error('OpenSearch deadline'));
+        }, deadlineMs);
+      }
       req.on('timeout', () => {
         req.destroy(new Error(`timed out after ${String(timeout)}ms`));
       });
@@ -95,6 +117,20 @@ export const makeOpenSearchClient = (config: OpenSearchClientConfig): OpenSearch
     });
 
   return {
+    async requestJson(method, path, body, deadlineMs) {
+      const operation = method === 'GET' ? 'opensearch GET' : 'opensearch POST';
+      try {
+        const response = await request(method, path, body, deadlineMs, deadlineMs);
+        const failure = upstreamError(`${operation} ${String(response.status)}`, 'opensearch');
+        if (response.status !== 200) return err(failure);
+        const parsed = safeJsonParse(response.text);
+        if (parsed.isErr()) return err(failure);
+        return ok({ status: response.status, body: parsed.value });
+      } catch {
+        return err(upstreamError(operation, 'opensearch'));
+      }
+    },
+
     async healthCheck(): Promise<Result<{ status: string }, ApiError>> {
       try {
         const resp = await request('GET', '/_cluster/health', undefined, 3000);

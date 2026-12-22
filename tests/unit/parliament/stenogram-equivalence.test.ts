@@ -1,7 +1,7 @@
 /**
  * TRI-SURFACE EQUIVALENCE for the canonical stenogram surface (§14.7).
  *
- * The same fake repo + the same fake search projection are driven through all three
+ * The same fake repo is driven through all three
  * shells — GraphQL resolvers, MCP tools, REST route — and the answers are compared
  * field by field. This is the test that would catch a surface quietly growing its own
  * privacy rule, its own error vocabulary, or its own ordering: the assertion is not
@@ -22,7 +22,6 @@ import { makeParliamentRoutes } from '@/modules/parliament/shell/rest/routes.js'
 
 import {
   makeFakeParliamentRepo,
-  makeFakeTranscriptSearch,
   stenogramReading,
   stenogramSession,
   type FakeStenogramData,
@@ -62,21 +61,9 @@ const DATA: FakeStenogramData = {
 
 type Resolver = (parent: unknown, args: unknown) => Promise<unknown>;
 
-const surfaces = (
-  data: FakeStenogramData,
-  searchAvailable: boolean,
-  hitSessionKeys?: readonly string[]
-) => {
+const surfaces = (data: FakeStenogramData) => {
   const repo: ParliamentRepo = makeFakeParliamentRepo(data);
-  const transcriptSearch = makeFakeTranscriptSearch({
-    available: searchAvailable,
-    // The port returns SITTINGS (already grouped + ranked), so a test fixture speaks
-    // that shape too.
-    ...(hitSessionKeys !== undefined && {
-      hits: hitSessionKeys.map((sessionKey) => ({ sessionKey, matchedBlocks: 1 })),
-    }),
-  });
-  const base = { repo, meili: null, transcriptSearch };
+  const base = { repo, meili: null };
   const resolvers = makeParliamentResolvers({
     ...base,
     legalActLoader: undefined,
@@ -100,7 +87,6 @@ const restApp = async (data: FakeStenogramData): Promise<FastifyInstance> => {
     makeParliamentRoutes({
       repo: makeFakeParliamentRepo(data),
       meili: null,
-      transcriptSearch: null,
     }),
     { prefix: '/api/v1/parliament' }
   );
@@ -138,7 +124,7 @@ interface GqlTranscript {
 
 describe('the transcript READ is the same answer on GraphQL, MCP and REST', () => {
   it('returns identical session + ordered blocks on all three surfaces', async () => {
-    const { query, tool } = surfaces(DATA, true);
+    const { query, tool } = surfaces(DATA);
 
     const gql = (await query['parliamentStenogramSession']?.(null, {
       sessionKey: 'cdep:9043',
@@ -192,7 +178,7 @@ describe('the transcript READ is the same answer on GraphQL, MCP and REST', () =
         },
       ],
     };
-    const { query, tool } = surfaces(sourceOnly, true);
+    const { query, tool } = surfaces(sourceOnly);
 
     // The sitting metadata every surface must carry so a client can still offer the
     // official-transcript action instead of showing a dead end.
@@ -249,7 +235,7 @@ describe('the transcript READ is the same answer on GraphQL, MCP and REST', () =
         stenogramReading(3, sessionKey).map((segment) => ({ segment }))
       ),
     };
-    const { query, tool } = surfaces(withNeighbours, true);
+    const { query, tool } = surfaces(withNeighbours);
 
     const gql = (await query['parliamentStenogramSession']?.(null, {
       sessionKey: 'cdep:9043',
@@ -288,7 +274,7 @@ describe('the transcript READ is the same answer on GraphQL, MCP and REST', () =
       sessions: [{ session: stenogramSession({ segmentCount: large }) }],
       segments: stenogramReading(large).map((segment) => ({ segment })),
     };
-    const { query } = surfaces(data, true);
+    const { query } = surfaces(data);
 
     // GraphQL: an explicit slice, with the FULL count reported so a caller knows.
     const sliced = (await query['parliamentStenogramSession']?.(null, {
@@ -316,7 +302,7 @@ describe('the transcript READ is the same answer on GraphQL, MCP and REST', () =
   });
 
   it('reports an unknown sitting as NOT_FOUND on all three surfaces', async () => {
-    const { query, tool } = surfaces(DATA, true);
+    const { query, tool } = surfaces(DATA);
 
     let gqlCode: unknown;
     try {
@@ -342,7 +328,7 @@ describe('the transcript READ is the same answer on GraphQL, MCP and REST', () =
 
 describe('the legacy-key REDIRECT resolves the same way on GraphQL and MCP', () => {
   it('lands on the same canonical block and reports the same mapping', async () => {
-    const { query, tool } = surfaces(DATA, true);
+    const { query, tool } = surfaces(DATA);
 
     const gql = (await query['parliamentSpeechContext']?.(null, { speechKey: LEGACY_KEY })) as {
       speechKey: string;
@@ -376,7 +362,7 @@ describe('the legacy-key REDIRECT resolves the same way on GraphQL and MCP', () 
   });
 
   it('reports an unmapped legacy key as "no context" on both surfaces, never as an error', async () => {
-    const { query, tool } = surfaces({ sessions: [{ session: stenogramSession() }] }, true);
+    const { query, tool } = surfaces({ sessions: [{ session: stenogramSession() }] });
 
     await expect(
       query['parliamentSpeechContext']?.(null, { speechKey: LEGACY_KEY })
@@ -393,7 +379,6 @@ describe('the legacy-key REDIRECT resolves the same way on GraphQL and MCP', () 
     const resolvers = makeParliamentResolvers({
       repo,
       meili: null,
-      transcriptSearch: null,
       legalActLoader: undefined,
       searchEngineUp: false,
       isApiKeyAuthorized: (): boolean => false,
@@ -411,7 +396,7 @@ describe('the legacy-key REDIRECT resolves the same way on GraphQL and MCP', () 
 
 describe('the sessions SEARCH agrees across surfaces, and cursors are stable', () => {
   it('refuses a full-history q identically when the projection is unavailable', async () => {
-    const { query, tool } = surfaces(DATA, false);
+    const { query, tool } = surfaces(DATA);
 
     let gqlExtensions: unknown;
     try {
@@ -421,7 +406,7 @@ describe('the sessions SEARCH agrees across surfaces, and cursors are stable', (
     }
     expect(gqlExtensions).toMatchObject({
       code: 'SEARCH_UNAVAILABLE',
-      docType: 'parliament_speech_segment',
+      docType: 'parliament-speeches',
     });
 
     const mcp = await tool('search_parliament_stenogram_sessions').handler({ q: 'buget' });
@@ -431,32 +416,25 @@ describe('the sessions SEARCH agrees across surfaces, and cursors are stable', (
     expect(mcp.items).toBeUndefined();
   });
 
-  it('returns the same narrowed sittings on GraphQL and MCP when the projection answers', async () => {
-    const { query, tool } = surfaces(DATA, true, ['cdep:9043']);
-
-    const gql = (await query['parliamentStenogramSessions']?.(null, {
-      q: 'buget',
-      first: 10,
-    })) as { edges: readonly { node: { sessionKey: string }; cursor: string }[]; total: number };
-    const mcp = (await tool('search_parliament_stenogram_sessions').handler({
-      q: 'buget',
-    })) as McpToolOutput<{ sessionKey: string }> & { meta?: { total: number } };
-
-    expect(gql.edges.map((e) => e.node.sessionKey)).toEqual(['cdep:9043']);
-    expect(mcp.items?.map((s) => s.sessionKey)).toEqual(['cdep:9043']);
-    expect(mcp.meta?.total).toBe(gql.total);
+  it('leaves ranked sitting fields null', async () => {
+    const { query } = surfaces(DATA);
+    expect(await query['parliamentStenogramSessions']?.(null, { first: 1 })).toMatchObject({
+      asOf: null,
+      stale: null,
+      edges: [{ bestSpeech: null }],
+    });
   });
 
   it('mints per-edge cursors under the SAME fhash the repo pages with', async () => {
-    const { query } = surfaces(DATA, true);
+    const { query } = surfaces(DATA);
 
     const page = (await query['parliamentStenogramSessions']?.(null, { first: 10 })) as {
       edges: readonly { node: { sessionKey: string }; cursor: string }[];
     };
 
-    // The resolver must derive its per-edge fhash from (filter, q) exactly as the
+    // The resolver must derive its per-edge fhash from the filter exactly as the
     // repo does — otherwise paging on an edge cursor is rejected as a filter mismatch.
-    const expected = stenogramSessionsFhash({}, undefined);
+    const expected = stenogramSessionsFhash({});
     for (const edge of page.edges) {
       const decoded = decodeCursorEnvelope(edge.cursor);
       expect(decoded.fhash).toBe(expected);
@@ -468,33 +446,26 @@ describe('the sessions SEARCH agrees across surfaces, and cursors are stable', (
     }
   });
 
-  it('derives a DIFFERENT fhash for a different q, so a cursor cannot replay across searches', () => {
-    const plain = stenogramSessionsFhash({}, undefined);
-    const searched = stenogramSessionsFhash({}, 'buget');
-    const other = stenogramSessionsFhash({}, 'sanatate');
-    const filtered = stenogramSessionsFhash({ chamber: { eq: 'senat' } }, undefined);
-
-    expect(new Set([plain, searched, other, filtered]).size).toBe(4);
-    // …and it is STABLE for the same inputs (the cache key / cursor identity).
-    expect(stenogramSessionsFhash({}, 'buget')).toBe(searched);
+  it('keeps the seed that cursors already in use were minted with', () => {
+    expect(stenogramSessionsFhash({})).toBe('18gfz15s5hue');
   });
 
   it('is stable under filter key ORDER (the canonicalizer, not object insertion order)', () => {
-    const a = stenogramSessionsFhash(
-      { chamber: { eq: 'senat' }, availability: { eq: 'COMPLETE' } },
-      'buget'
-    );
-    const b = stenogramSessionsFhash(
-      { availability: { eq: 'COMPLETE' }, chamber: { eq: 'senat' } },
-      'buget'
-    );
+    const a = stenogramSessionsFhash({
+      chamber: { eq: 'senat' },
+      availability: { eq: 'COMPLETE' },
+    });
+    const b = stenogramSessionsFhash({
+      availability: { eq: 'COMPLETE' },
+      chamber: { eq: 'senat' },
+    });
     expect(a).toBe(b);
   });
 });
 
 describe('MCP exposes the canonical stenogram tools alongside the legacy speech tool', () => {
   it('registers the search + two read tools without removing search_parliament_speeches', () => {
-    const { tool } = surfaces(DATA, true);
+    const { tool } = surfaces(DATA);
     // The legacy tool keeps working (old contract preserved) …
     expect(tool('search_parliament_speeches').name).toBe('search_parliament_speeches');
     // … and the canonical surface is additive.
@@ -504,7 +475,7 @@ describe('MCP exposes the canonical stenogram tools alongside the legacy speech 
   });
 
   it('refuses a read with no sessionKey instead of scanning', async () => {
-    const { tool } = surfaces(DATA, true);
+    const { tool } = surfaces(DATA);
     const res = await tool('get_parliament_stenogram_session').handler({});
     expect(res.ok).toBe(false);
     expect(res.error).toContain('sessionKey is required');

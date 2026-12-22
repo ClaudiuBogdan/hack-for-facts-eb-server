@@ -362,9 +362,7 @@ describe('seats and constituencies on real DDL', () => {
 describe('joint sittings on real DDL', () => {
   const steno = () => makeParliamentStenogramRepo(db!);
   const list = async (filter: FilterInput) =>
-    (
-      await steno().listStenogramSessions({ first: 50 }, filter, undefined, undefined)
-    )._unsafeUnwrap();
+    (await steno().listStenogramSessions({ first: 50 }, filter))._unsafeUnwrap();
 
   it('lists one copy per sitting by default, rows and total', async () => {
     const page = await list({ chamber: { eq: 'comun' } });
@@ -444,17 +442,6 @@ describe('joint sittings on real DDL', () => {
       sourceSystem: { eq: 'senat_stenogram' },
     });
     expect(speakerAndSource.items.map((s) => s.sessionKey)).toEqual(['t:s:j2']);
-  });
-
-  it('a search hit only in the second capture lists it', async () => {
-    const page = (
-      await steno().listStenogramSessions({ first: 50 }, {}, 'x', ['t:s:j2'])
-    )._unsafeUnwrap();
-    expect(page.items.map((s) => s.sessionKey)).toEqual(['t:s:j2']);
-    const both = (
-      await steno().listStenogramSessions({ first: 50 }, {}, 'x', ['t:s:j1', 't:s:j2'])
-    )._unsafeUnwrap();
-    expect(both.items.map((s) => s.sessionKey)).toEqual(['t:s:j1']);
   });
 
   it('a sitting whose preferred capture is restricted is served through its public twin', async () => {

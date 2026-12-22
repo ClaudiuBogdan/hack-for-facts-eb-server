@@ -1055,6 +1055,14 @@ lane writes `search.documents`, the server only reads/queries):
   name dimensions when up.
 - **OpenSearch** — relevance/full-text over the four doc types + terms
   aggregations (by chamber, year, control_type).
+- **Ranked speech search** (`parliamentSpeechSearch`; `search_parliament_speeches` with
+  `sort: best_match`) — a separate OpenSearch index, one document per public speech, built by
+  the scrapper (its `speech-search-index.md` is the contract). The index only orders keys:
+  every row is read again from `parliament.stenogram_*` and `parliament.speeches` through
+  their privacy rules and the same filters, and dropped when its text has changed since. No
+  fallback: without the index, or when the engine fails, the answer is `SEARCH_UNAVAILABLE`.
+  Settings: `PARLIAMENT_SEARCH_OPENSEARCH_INDEX` (unset = off), `PARLIAMENT_SEARCH_STALE_HOURS`.
+  A `q` on `parliamentStenogramSessions` is refused until its ranked form is built.
 - **Postgres fallback** — `search.documents` ILIKE/trigram + the in-schema
   ILIKE on `bills`/`votes`/`members` when both engines are down (the old
   surface's only mode). Bounded as in §7 (`q`-only requires a bound on the

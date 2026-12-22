@@ -22,28 +22,18 @@ import {
 
 import {
   makeFakeParliamentRepo,
-  makeFakeTranscriptSearch,
   stenogramReading,
   stenogramSegment,
   stenogramSession,
   type FakeStenogramData,
 } from '../../fixtures/parliament-stenogram.js';
 
-import type { ParliamentTranscriptSearchPort } from '@/modules/parliament/core/ports.js';
-
 /** The regression key from the contract: it MUST resolve, and MUST never crash. */
 const LEGACY_KEY = 'cdep:cdep_stenogram:9043:9:718';
 
-/** A search hit as the port emits it: a SITTING plus its per-sitting block count. */
-const hit = (sessionKey: string, matchedBlocks: number) => ({ sessionKey, matchedBlocks });
-
-const deps = (
-  data: FakeStenogramData = {},
-  transcriptSearch: ParliamentTranscriptSearchPort | null = null
-): ParliamentStenogramUsecaseDeps => ({
+const deps = (data: FakeStenogramData = {}): ParliamentStenogramUsecaseDeps => ({
   repo: makeFakeParliamentRepo(data),
   meili: null,
-  transcriptSearch,
 });
 
 const COMPLETE_SESSION: FakeStenogramData = {
@@ -596,7 +586,7 @@ describe('getParliamentSpeechContext — canonical keys, legacy redirects, sitti
   });
 });
 
-describe('listParliamentStenogramSessions — full-history q is answered or REFUSED, never narrowed', () => {
+describe('listParliamentStenogramSessions — sitting list', () => {
   const twoSessions: FakeStenogramData = {
     sessions: [
       { session: stenogramSession({ sessionKey: 'cdep:9043', sessionDate: '2003-09-29' }) },
@@ -629,126 +619,24 @@ describe('listParliamentStenogramSessions — full-history q is answered or REFU
     expect(r._unsafeUnwrap().items.map((s) => s.sessionKey)).toEqual(['cdep:9043']);
   });
 
-  it('SEARCH_UNAVAILABLE when NO search port is wired — and the list is not silently returned', async () => {
-    const r = await listParliamentStenogramSessions(deps(twoSessions, null), {
+  it.each([undefined, null, '', ' '])('lists the sittings without a term (%j)', async (q) => {
+    const r = await listParliamentStenogramSessions(deps(twoSessions), {
       filter: {},
       page: { first: 10 },
-      q: 'buget',
+      q,
     });
-    expect(r.isErr()).toBe(true);
-    const error = r._unsafeUnwrapErr();
-    expect(error.type).toBe('SearchUnavailable');
-    if (error.type === 'SearchUnavailable') {
-      // The refusal names the projection, and says there is no fallback.
-      expect(error.message).toContain('no title-only fallback');
-    }
+    expect(r._unsafeUnwrap().items).toHaveLength(2);
   });
 
-  it('SEARCH_UNAVAILABLE naming the DOC TYPE when the projection was never built', async () => {
-    const r = await listParliamentStenogramSessions(
-      deps(twoSessions, makeFakeTranscriptSearch({ available: false, reason: 'doc_type_unbuilt' })),
-      { filter: {}, page: { first: 10 }, q: 'buget' }
-    );
-    expect(r.isErr()).toBe(true);
-    const error = r._unsafeUnwrapErr();
-    expect(error.type).toBe('SearchUnavailable');
-    if (error.type === 'SearchUnavailable') {
-      expect(error.docType).toBe('parliament_speech_segment');
-      expect(error.message).toContain('projection not built');
-      expect(error.message).toContain('no title-only fallback');
-    }
-  });
-
-  it('SEARCH_UNAVAILABLE naming the RELATION when search.documents is unreadable', async () => {
-    const r = await listParliamentStenogramSessions(
-      deps(
-        twoSessions,
-        makeFakeTranscriptSearch({ available: false, reason: 'relation_unavailable' })
-      ),
-      { filter: {}, page: { first: 10 }, q: 'buget' }
-    );
-    const error = r._unsafeUnwrapErr();
-    expect(error.type).toBe('SearchUnavailable');
-    // An operator must be able to tell "the index was never built" from "I cannot read
-    // the index table" — they are different incidents.
-    if (error.type === 'SearchUnavailable') {
-      expect(error.message).toContain('search.documents is not readable');
-    }
-  });
-
-  it('propagates a search FAILURE — never reports it as "no sitting matched"', async () => {
-    const r = await listParliamentStenogramSessions(
-      deps(
-        twoSessions,
-        makeFakeTranscriptSearch({
-          available: true,
-          failWith: { type: 'Database', message: 'search.documents read failed' },
-        })
-      ),
-      { filter: {}, page: { first: 10 }, q: 'buget' }
-    );
-    expect(r.isErr()).toBe(true);
-    expect(r._unsafeUnwrapErr().type).toBe('Database');
-  });
-
-  it('never calls the projection when there is no q (an unsearched list must not depend on it)', async () => {
-    const asked: string[] = [];
-    const r = await listParliamentStenogramSessions(
-      deps(
-        twoSessions,
-        makeFakeTranscriptSearch({ available: false, onSearch: (q) => asked.push(q) })
-      ),
-      { filter: {}, page: { first: 10 } }
-    );
-    expect(r.isOk()).toBe(true);
-    expect(asked).toEqual([]);
-  });
-
-  it('narrows to the resolved session keys — and an EMPTY hit set yields an EMPTY page', async () => {
-    const narrowed = await listParliamentStenogramSessions(
-      deps(
-        twoSessions,
-        makeFakeTranscriptSearch({ available: true, hits: [hit('cdep:9043', 12)] })
-      ),
-      { filter: {}, page: { first: 10 }, q: 'buget' }
-    );
-    expect(narrowed._unsafeUnwrap().items.map((s) => s.sessionKey)).toEqual(['cdep:9043']);
-
-    const empty = await listParliamentStenogramSessions(
-      deps(twoSessions, makeFakeTranscriptSearch({ available: true, hits: [] })),
-      { filter: {}, page: { first: 10 }, q: 'nimic' }
-    );
-    // "Searched, nothing matched" — NOT an unfiltered list.
-    expect(empty._unsafeUnwrap().items).toEqual([]);
-    expect(empty._unsafeUnwrap().total).toBe(0);
-  });
-
-  it('flags the total as ESTIMATED when the projection truncated its hit set', async () => {
-    const r = await listParliamentStenogramSessions(
-      deps(
-        twoSessions,
-        makeFakeTranscriptSearch({
-          available: true,
-          hits: [hit('cdep:9043', 40), hit('cdep:9100', 3)],
-          truncated: true,
-        })
-      ),
-      { filter: {}, page: { first: 10 }, q: 'buget' }
-    );
-    expect(r._unsafeUnwrap().totalEstimated).toBe(true);
-  });
-
-  it('rejects an over-long q at the boundary rather than passing it to the projection', async () => {
-    const asked: string[] = [];
-    const r = await listParliamentStenogramSessions(
-      deps(
-        twoSessions,
-        makeFakeTranscriptSearch({ available: true, onSearch: (q) => asked.push(q) })
-      ),
-      { filter: {}, page: { first: 10 }, q: 'x'.repeat(500) }
-    );
-    expect(r.isErr()).toBe(true);
-    expect(r._unsafeUnwrapErr().type).toBe('InvalidInput');
-    expect(asked).toEqual([]);
+  it.each(['buget', 'x'.repeat(500)])('refuses a term', async (q) => {
+    const r = await listParliamentStenogramSessions(deps(twoSessions), {
+      filter: {},
+      page: { first: 10 },
+      q,
+    });
+    expect(r._unsafeUnwrapErr()).toMatchObject({
+      type: 'SearchUnavailable',
+      docType: 'parliament-speeches',
+    });
   });
 });

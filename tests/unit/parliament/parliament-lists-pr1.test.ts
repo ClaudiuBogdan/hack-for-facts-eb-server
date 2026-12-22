@@ -48,7 +48,6 @@ const resolversOver = (captured: CapturedQuery[], respond: Respond = () => []) =
     legalActLoader: undefined,
     searchEngineUp: false,
     isApiKeyAuthorized: (): boolean => false,
-    transcriptSearch: null,
   }) as Record<string, Record<string, (p: unknown, a: unknown) => Promise<unknown>>>;
 
 // ── 1 + 2: bill stage from the lifecycle projection, and its counts ───────────
@@ -273,7 +272,7 @@ describe('stenogram sittings — one copy per joint sitting', () => {
 
   it('lists the preferred capture by default, in the rows AND the total', async () => {
     const captured: CapturedQuery[] = [];
-    await stenoRepo(captured).listStenogramSessions({ first: 20 }, {}, undefined, undefined);
+    await stenoRepo(captured).listStenogramSessions({ first: 20 }, {});
     const r = reads(captured);
     expect(r.length).toBeGreaterThanOrEqual(2);
     for (const q of r) expect(flat(q.sql)).toContain(PREFERRED);
@@ -283,23 +282,19 @@ describe('stenogram sittings — one copy per joint sitting', () => {
     const captured: CapturedQuery[] = [];
     await stenoRepo(captured).listStenogramSessions(
       { first: 20 },
-      { includeAlternateCaptures: { eq: true } },
-      undefined,
-      undefined
+      { includeAlternateCaptures: { eq: true } }
     );
     for (const q of reads(captured)) expect(flat(q.sql)).not.toContain(PREFERRED);
   });
 
   it('lists a second capture when no public preferred capture passes the SAME filters', async () => {
-    // A source/availability/search/speaker filter only the other capture meets,
+    // A source/availability/speaker filter only the other capture meets,
     // or a restricted or missing preferred capture, must never make the sitting
     // vanish: the preferred capture is re-tested under the caller's filters.
     const captured: CapturedQuery[] = [];
     await stenoRepo(captured).listStenogramSessions(
       { first: 20 },
-      { sourceSystem: { eq: 'senat_stenogram' }, availability: { eq: 'COMPLETE' } },
-      undefined,
-      ['t:s:a', 't:s:b']
+      { sourceSystem: { eq: 'senat_stenogram' }, availability: { eq: 'COMPLETE' } }
     );
     for (const q of reads(captured)) {
       const text = flat(q.sql);
@@ -309,7 +304,6 @@ describe('stenogram sittings — one copy per joint sitting', () => {
       expect(text).toContain('"p"."source_system" = $');
       expect(text).toContain('"p"."availability" = $');
       expect(text).toContain("p.privacy_class = 'public'");
-      expect(text).toContain('p.session_key in ($');
     }
   });
 
@@ -320,9 +314,7 @@ describe('stenogram sittings — one copy per joint sitting', () => {
     const captured: CapturedQuery[] = [];
     await stenoRepo(captured).listStenogramSessions(
       { first: 20 },
-      { mandateKey: { in: ['t:2024:1', 't:2024:2'] } },
-      undefined,
-      undefined
+      { mandateKey: { in: ['t:2024:1', 't:2024:2'] } }
     );
     for (const q of reads(captured)) {
       const text = flat(q.sql);
@@ -334,7 +326,7 @@ describe('stenogram sittings — one copy per joint sitting', () => {
 
   it('serves the alternate capture keys from public rows only', async () => {
     const captured: CapturedQuery[] = [];
-    await stenoRepo(captured).listStenogramSessions({ first: 20 }, {}, undefined, undefined);
+    await stenoRepo(captured).listStenogramSessions({ first: 20 }, {});
     const page = flat(reads(captured)[0]!.sql);
     expect(page).toContain('o.duplicate_group_key = ss.duplicate_group_key');
     expect(page).toContain("o.privacy_class = 'public'");

@@ -114,6 +114,7 @@ import {
   type RateLimiter,
   type SitemapListSource,
   createRateLimiter,
+  makeOpenSearchClient,
   makeRedisSitemapShare,
   makeSitemapGuards,
   makeSitemapStore,
@@ -125,6 +126,7 @@ import {
 import type {
   CompaniesAnalyticsComposition,
   LegalSearchComposition,
+  ParliamentSearchComposition,
   ProcurementComposition,
 } from '../infra/config/redesign-env.js';
 import type { UserDatabase } from '../infra/database/user/types.js';
@@ -203,6 +205,7 @@ export interface BuildRedesignAppDeps {
   readonly procurement?: ProcurementComposition;
   /** Legal search engine connection, validated by the entrypoint. */
   readonly legalSearch?: LegalSearchComposition;
+  readonly parliamentSearch?: ParliamentSearchComposition;
   /** LEGAL_SOURCE: 'legacy' (default) or 'v2' (legal_v2 + the bridge from legal). */
   readonly legalSource?: 'legacy' | 'v2';
   /**
@@ -1003,7 +1006,18 @@ ${DATASETS_LIST_TYPEDEFS}`,
   if (enabledModules.includes('parliament')) {
     // Wired AFTER legal so the bill↔act loader is registered. The loader is
     // optional — if legal is disabled, `ParliamentBillActLink.legalAct` → null.
+    const search = deps.parliamentSearch;
     const parliament = makeParliamentModule({
+      ...(search !== undefined && {
+        search: {
+          client: makeOpenSearchClient({
+            ...search,
+            ...(search.caFile !== undefined && { caCert: readFileSync(search.caFile, 'utf8') }),
+          }),
+          index: search.index,
+          staleHours: search.staleHours,
+        },
+      }),
       db: kernel.db,
       registry: kernel.contributors,
       legalActLoader: kernel.legalActLoader(),

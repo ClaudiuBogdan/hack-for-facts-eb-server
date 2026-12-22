@@ -21,11 +21,7 @@ import {
   type ParliamentStenogramSession,
 } from '@/modules/parliament/core/types.js';
 
-import type {
-  ParliamentRepo,
-  ParliamentStenogramRepo,
-  ParliamentTranscriptSearchPort,
-} from '@/modules/parliament/core/ports.js';
+import type { ParliamentRepo, ParliamentStenogramRepo } from '@/modules/parliament/core/ports.js';
 import type { CursorPage, CursorPageRequest, FilterInput } from '@/modules/shared/index.js';
 
 /** A stored session + its `privacy_class` (the column the API gates on). */
@@ -194,11 +190,10 @@ export const makeFakeStenogramRepo = (data: FakeStenogramData = {}): ParliamentS
       Promise.resolve(data.speakerIdentityColumnsAvailable ?? projectionAvailable),
     stenogramProjectionAvailable: () => Promise.resolve(projectionAvailable),
 
+    readSpeechSearchRows: () => Promise.resolve(ok([])),
     listStenogramSessions: (
       page: CursorPageRequest,
-      filter: FilterInput,
-      _q: string | undefined,
-      sessionKeys: readonly string[] | undefined
+      filter: FilterInput
     ): Promise<
       Result<
         CursorPage<ParliamentStenogramSession> & { total: number; totalEstimated: boolean },
@@ -208,10 +203,6 @@ export const makeFakeStenogramRepo = (data: FakeStenogramData = {}): ParliamentS
       const gate = blocked(null);
       if (gate !== null) return Promise.resolve(err(gate));
       let visible = sessions.filter((r) => isPublic(r.privacyClass)).map((r) => r.session);
-      if (sessionKeys !== undefined) {
-        const allow = new Set(sessionKeys);
-        visible = visible.filter((s) => allow.has(s.sessionKey));
-      }
       const chamberEq = (filter['chamber'] as { eq?: string } | undefined)?.eq;
       if (chamberEq !== undefined) visible = visible.filter((s) => s.chamber === chamberEq);
       // The repo's keyset order: sessionDate desc (null last), sessionKey desc.
@@ -367,34 +358,3 @@ export const makeFakeParliamentRepo = (
     },
   });
 };
-
-/**
- * A transcript search projection fake. `available:false` is the state that must produce
- * SEARCH_UNAVAILABLE — never a title-only fallback — and `reason` distinguishes an
- * unreadable `search.documents` from a doc type that was simply never built.
- *
- * `hits` is a session list (already grouped and ranked, as the real port returns), so a
- * test cannot accidentally assert on a doc-level shape the port never emits.
- */
-export const makeFakeTranscriptSearch = (opts: {
-  readonly available: boolean;
-  readonly reason?: 'ok' | 'relation_unavailable' | 'doc_type_unbuilt';
-  readonly hits?: readonly { readonly sessionKey: string; readonly matchedBlocks: number }[];
-  readonly truncated?: boolean;
-  readonly docType?: string;
-  readonly onSearch?: (q: string) => void;
-  /** When set, the search itself fails — it must NOT read as "no matches". */
-  readonly failWith?: ParliamentStenogramError;
-}): ParliamentTranscriptSearchPort => ({
-  docType: opts.docType ?? 'parliament_speech_segment',
-  available: () =>
-    Promise.resolve({
-      available: opts.available,
-      reason: opts.reason ?? (opts.available ? 'ok' : 'doc_type_unbuilt'),
-    }),
-  searchSessionKeys: (q: string) => {
-    opts.onSearch?.(q);
-    if (opts.failWith !== undefined) return Promise.resolve(err(opts.failWith));
-    return Promise.resolve(ok({ sessions: opts.hits ?? [], truncated: opts.truncated ?? false }));
-  },
-});

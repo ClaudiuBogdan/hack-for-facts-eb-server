@@ -23,9 +23,9 @@ import { parliamentTypeDefs } from './shell/graphql/typedefs.js';
 import { makeParliamentMcpTools } from './shell/mcp/tools.js';
 import { makeParliamentRepo } from './shell/repo/parliament-repo.js';
 import { makeParliamentRoutes } from './shell/rest/routes.js';
-import { makeParliamentTranscriptSearch } from './shell/search/transcript-search.js';
+import { makeSpeechSearch, type SpeechSearchConfig } from './shell/search/speech-search.js';
 
-import type { ParliamentRepo, ParliamentTranscriptSearchPort } from './core/ports.js';
+import type { ParliamentRepo } from './core/ports.js';
 import type {
   ContributorRegistry,
   GraphqlSlice,
@@ -47,6 +47,7 @@ export interface ParliamentModuleDeps {
   readonly meili: MeiliClient | null;
   /** True when an aux search engine is up (relaxes the votes q-only bound). */
   readonly searchEngineUp?: boolean;
+  readonly search?: SpeechSearchConfig;
   /** API-key guard for the data-quality surface (§2.6). Default deny. */
   readonly isApiKeyAuthorized?: (context: unknown) => boolean;
   readonly clientBaseUrl?: string;
@@ -69,24 +70,17 @@ export interface ParliamentModule {
    * (`app.register(parliament.routesPlugin, { prefix: '/api/v1/parliament' })`).
    */
   readonly routesPlugin: FastifyPluginAsync;
-  /**
-   * The canonical full-history transcript search projection, exposed so the app (and
-   * tests) can inspect its `docType` / availability without reaching into the shell.
-   */
-  readonly transcriptSearch: ParliamentTranscriptSearchPort;
 }
 
 export const makeParliamentModule = (deps: ParliamentModuleDeps): ParliamentModule => {
   const repo = makeParliamentRepo(deps.db);
   const contributor = makeParliamentContributor(repo);
   const clientBaseUrl = deps.clientBaseUrl ?? 'https://transparenta.eu';
-  // The canonical transcript search projection reads the kernel-owned, rebuildable
-  // `search.documents` — it is NOT a second source of truth, and it reports itself
-  // unavailable (rather than empty) when the projection has not been built, so a
-  // full-history `q` fails loudly instead of answering a narrower question.
-  const transcriptSearch = makeParliamentTranscriptSearch(deps.db);
-  const usecaseDeps = { repo, meili: deps.meili };
-  const stenogramDeps = { ...usecaseDeps, transcriptSearch };
+  const stenogramDeps = {
+    repo,
+    meili: deps.meili,
+    ...(deps.search !== undefined && { speechSearch: makeSpeechSearch(deps.search) }),
+  };
 
   return {
     repo,
@@ -106,20 +100,19 @@ export const makeParliamentModule = (deps: ParliamentModuleDeps): ParliamentModu
         transcriptCacheTtlSeconds: deps.transcriptCacheTtlSeconds,
       }),
     }),
-    transcriptSearch,
   };
 };
 
 export type {
   ParliamentRepo,
   ParliamentStenogramRepo,
-  ParliamentTranscriptSearchPort,
+  ParliamentSpeechSearchPort,
 } from './core/ports.js';
 export * from './core/types.js';
 export { makeParliamentContributor } from './shell/contributor.js';
 export { makeParliamentRepo } from './shell/repo/parliament-repo.js';
 export { makeParliamentStenogramRepo } from './shell/repo/stenogram-repo.js';
-export { makeParliamentTranscriptSearch } from './shell/search/transcript-search.js';
+export { speechSearchFilterSpec } from './core/speech-search-query.js';
 export { makeParliamentRoutes, type MakeParliamentRoutesDeps } from './shell/rest/routes.js';
 export {
   PARLIAMENT_FILTER_SPECS,

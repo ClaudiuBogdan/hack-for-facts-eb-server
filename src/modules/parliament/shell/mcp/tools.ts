@@ -24,6 +24,7 @@ import {
   searchParliamentSpeechesInput,
   searchParliamentStenogramSessionsInput,
 } from './io.js';
+import { searchParliamentSpeeches } from '../../core/speech-search.js';
 import {
   MEMBER_ACTIVITY_KINDS,
   parliamentStenogramErrorCode,
@@ -44,8 +45,8 @@ import {
 } from '../../core/usecases.js';
 
 /**
- * MCP deps INCLUDE the transcript search port (`ParliamentStenogramUsecaseDeps`), so
- * the stenogram tools call exactly the same usecases as GraphQL and REST.
+ * MCP deps INCLUDE the speech search port (`ParliamentStenogramUsecaseDeps`), so the tools call
+ * exactly the same usecases as GraphQL and REST.
  */
 export interface ParliamentMcpDeps extends ParliamentStenogramUsecaseDeps {
   readonly clientBaseUrl: string;
@@ -254,7 +255,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const speechesTool: KernelMcpTool = {
     name: 'search_parliament_speeches',
     description:
-      'Global parliamentary speeches (stenograme): filter by speaker mandateKey, chamber and/or a spoken-at date window, with optional free-text q over title + summary (+ the verbatim transcript when mandate-bound or the window is at most 92 days). BOUNDEDNESS: a mandateKey OR both from and to (at most 366 days apart) is required — an unbounded call is refused. mandateKey is a mandate key, not a person name.',
+      'Global parliamentary speeches (stenograme): filter by speaker mandateKey, chamber and/or a spoken-at date window, with optional free-text q over title + summary (+ the verbatim transcript when mandate-bound or the window is at most 92 days). BOUNDEDNESS: a mandateKey OR both from and to (at most 366 days apart) is required — an unbounded call is refused. mandateKey is a mandate key, not a person name. To find who spoke about a subject at any time, use sort best_match: the 200 best matching speeches of the whole history, ranked, each with its sitting key, position and an excerpt instead of the text; it needs q and no bound. Read a found speech with get_parliament_speech_context.',
     inputShape: searchParliamentSpeechesInput,
     async handler(args): Promise<McpToolOutput> {
       const q = strArg(args, 'q');
@@ -266,7 +267,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
       const limit = Math.min(Math.max(intArg(args, 'limit', 20), 1), 100);
       // Build the SAME FilterInput shape the GraphQL root takes; guard errors
       // (unbounded, bad dates, q too long, bad cursor) surface in-band as {ok:false, error}.
-      const filter: FilterInput = {
+      const filter = {
         ...(mandateKey !== undefined && { mandateKey: { eq: mandateKey } }),
         ...(chamber !== undefined && { chamber: { eq: chamber } }),
         ...((from !== undefined || to !== undefined) && {
@@ -276,6 +277,43 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           },
         }),
       };
+      if (args['sort'] === 'best_match') {
+        const { spokenAt, ...rest } = filter;
+        const ranked = await searchParliamentSpeeches(deps, {
+          q,
+          filter: { ...rest, ...(spokenAt !== undefined && { sessionDate: spokenAt }) },
+          page: { first: limit, ...(after !== undefined && { after }) },
+        });
+        if (ranked.isErr()) return stenogramErrorOut(PARLIAMENT_MCP_KINDS.speeches, ranked.error);
+        const { edges, pageInfo, asOf, stale } = ranked.value;
+        return {
+          ok: true,
+          kind: PARLIAMENT_MCP_KINDS.speeches,
+          link: `${clientBaseUrl}/parlament/stenograme`,
+          items: edges.map(({ node: { segment, session, excerpt } }) => ({
+            speechKey: segment.speechKey,
+            segmentKey: segment.segmentKey,
+            sessionKey: session.sessionKey,
+            position: segment.position,
+            speakerName: segment.speakerName,
+            mandateKey: segment.mandateKey,
+            chamber: session.chamber,
+            sessionDate: session.sessionDate,
+            sourceUrl: segment.sourceUrl,
+            sourceUrlKind: segment.sourceUrlKind,
+            textChars: segment.textChars,
+            excerpt,
+          })),
+          meta: {
+            asOf,
+            stale,
+            sort: 'best_match',
+            hasNextPage: pageInfo.hasNextPage,
+            nextCursor: pageInfo.endCursor,
+          },
+          summary: `${n(edges.length)} speech(es), best match first; index as of ${asOf}.`,
+        };
+      }
       const res = await listParliamentSpeeches(deps, {
         filter,
         page: { first: limit, ...(after !== undefined && { after }) },
@@ -345,7 +383,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const stenogramSessionsTool: KernelMcpTool = {
     name: 'search_parliament_stenogram_sessions',
     description:
-      'Canonical parliamentary transcripts (stenograme) at the SITTING grain: filter by chamber, date window or year, availability, and/or a speaker mandateKey, with optional free-text q across the WHOLE transcript history. Needs no date bound (one row per captured sitting, indexed by date). Returns each sitting with its official source URL, source precision, and block/speech/speaker counts, plus its session key. If q cannot be answered over the full history the call FAILS with SEARCH_UNAVAILABLE rather than silently matching titles only.' +
+      'Canonical parliamentary transcripts (stenograme) at the SITTING grain: filter by chamber, date window or year, availability, and/or a speaker mandateKey. Needs no date bound (one row per captured sitting, indexed by date). Returns each sitting with its official source URL, source precision, and block/speech/speaker counts, plus its session key. Free-text q is not available here yet and FAILS with SEARCH_UNAVAILABLE; to search what was said, use search_parliament_speeches with sort best_match.' +
       versionDescription,
     inputShape: searchParliamentStenogramSessionsInput,
     async handler(args): Promise<McpToolOutput> {

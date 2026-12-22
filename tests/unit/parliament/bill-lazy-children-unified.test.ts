@@ -93,7 +93,6 @@ const resolverDeps = (repo: ParliamentRepo) => ({
   legalActLoader: undefined,
   searchEngineUp: false,
   isApiKeyAuthorized: (): boolean => false,
-  transcriptSearch: null,
 });
 
 type FieldResolver = (parent: unknown, args: unknown, context?: unknown) => Promise<unknown>;

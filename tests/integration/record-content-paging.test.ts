@@ -174,7 +174,6 @@ beforeAll(async () => {
           legalActLoader: undefined,
           searchEngineUp: false,
           isApiKeyAuthorized: (): boolean => false,
-          transcriptSearch: null,
         }),
         makeLegalResolvers(legalDeps),
       ] as NonNullable<Parameters<typeof makeExecutableSchema>[0]['resolvers']>,

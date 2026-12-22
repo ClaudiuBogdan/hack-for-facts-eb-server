@@ -42,6 +42,7 @@ import {
 } from '@/modules/shared/index.js';
 import { foldDiacritics } from '@/modules/shared/shell/repo/fold.js';
 
+import { speechSearchFilterSpec } from '../../core/speech-search-query.js';
 import {
   STENOGRAM_AVAILABILITIES,
   STENOGRAM_SOURCE_SYSTEMS,
@@ -865,17 +866,10 @@ export const stenogramSessionsFilterSpec: CollectionFilterSpec = {
   sort: { default: 'sessionDate', allowed: ['sessionDate'] },
 };
 
-/**
- * Cursor fhash for the stenogram-sessions connection: the filter AND the normalized
- * full-history `q` derive it, so a cursor cannot be replayed under a different
- * filter or search term (it would otherwise page through a different ordered set).
- * `q` is NOT a spec field — it is answered by the canonical search projection, not
- * by a column, so it enters as a separate argument on every surface and the repo
- * receives the resolved session keys.
- */
-export const stenogramSessionsFhash = (filter: FilterInput, q: string | undefined): string =>
+/** Keep the original cursor seed for unsearched sittings. */
+export const stenogramSessionsFhash = (filter: FilterInput): string =>
   filterHash(
-    `parliamentStenogramSessions:${canonicalizeFilters(stenogramSessionsFilterSpec, filter)}:${q ?? ''}`
+    `parliamentStenogramSessions:${canonicalizeFilters(stenogramSessionsFilterSpec, filter)}:`
   );
 
 // ── committees list: scope + the ONE cursor rule (repo `next` and resolver edges) ──
@@ -947,6 +941,7 @@ export const PARLIAMENT_FILTER_SPECS = {
   parliamentMemberVotes: memberVotesFilterSpec,
   parliamentMemberSpeeches: memberSpeechesFilterSpec,
   parliamentSpeeches: parliamentSpeechesFilterSpec,
+  parliamentSpeechSearch: speechSearchFilterSpec,
   parliamentStenogramSessions: stenogramSessionsFilterSpec,
   parliamentMembers: membersFilterSpec,
   parliamentBills: billsFilterSpec,

@@ -173,6 +173,23 @@ describe('redesign GraphQL security policy', () => {
     expect(response.errors?.[0]?.extensions).toBeUndefined();
   });
 
+  it.each(['electionUatTable', 'parliamentSpeechSearch'])(
+    'allows four reads of %s in one operation, and other fields beside them',
+    (field) => {
+      const schema = buildSchema(
+        'type Query { electionUatTable: Int, parliamentSpeechSearch: Int, other: Int }'
+      );
+      const reads = (count: number) =>
+        Array.from({ length: count }, (_, i) => `r${String(i)}: ${field}`).join(' ');
+      const errors = (query: string) =>
+        validate(schema, parse(query), makeGraphQLValidationRules(false)).map((e) => e.message);
+      expect(errors(`{ ${reads(4)} a: other b: other c: other }`)).toEqual([]);
+      expect(
+        errors(`{ ${reads(3)} ...F } fragment F on Query { x: ${field} y: ${field} }`)
+      ).toEqual([`${field} allows at most 4 reads per operation.`]);
+    }
+  );
+
   it('blocks shallow alias fan-out before resolvers execute', async () => {
     const aliases = Array.from(
       { length: 51 },

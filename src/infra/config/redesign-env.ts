@@ -100,6 +100,14 @@ const RedesignEnvSchema = Type.Object({
   COMPANIES_ANALYTICS_CLICKHOUSE_DATABASE: Type.Optional(Type.String()),
   COMPANIES_ANALYTICS_CLICKHOUSE_USER: Type.Optional(Type.String()),
   COMPANIES_ANALYTICS_CLICKHOUSE_PASSWORD: Type.Optional(Type.String()),
+  // Parliament speech search
+  PARLIAMENT_SEARCH_OPENSEARCH_INDEX: Type.Optional(Type.String()),
+  PARLIAMENT_SEARCH_OPENSEARCH_URL: Type.Optional(Type.String()),
+  PARLIAMENT_SEARCH_OPENSEARCH_CA_FILE: Type.Optional(Type.String()),
+  PARLIAMENT_SEARCH_OPENSEARCH_USERNAME: Type.Optional(Type.String()),
+  PARLIAMENT_SEARCH_OPENSEARCH_PASSWORD: Type.Optional(Type.String()),
+  PARLIAMENT_SEARCH_OPENSEARCH_TLS_SERVERNAME: Type.Optional(Type.String()),
+  PARLIAMENT_SEARCH_STALE_HOURS: Type.Optional(Type.String()),
   // ── legal search engine (review X/F13) ──────────────────────────────────
   LEGAL_SEARCH_OPENSEARCH_URL: Type.Optional(Type.String()),
   LEGAL_SEARCH_OPENSEARCH_ACTS_INDEX: Type.Optional(Type.String()),
@@ -121,6 +129,11 @@ export interface ModuleSearchConnection {
   readonly password?: string;
   readonly caFile?: string;
   readonly tlsServername?: string;
+}
+
+export interface ParliamentSearchComposition extends ModuleSearchConnection {
+  readonly index: string;
+  readonly staleHours?: number;
 }
 
 /** Procurement composition settings (validated here, threaded through the app deps). */
@@ -208,6 +221,7 @@ export interface RedesignConfig {
   readonly pagingAuthEnforced: boolean;
   readonly openaiAppsChallenge?: string;
   readonly legalSearch?: LegalSearchComposition;
+  readonly parliamentSearch?: ParliamentSearchComposition;
   /** LEGAL_SOURCE: which schema serves acts, versions and text (default 'legacy'). */
   readonly legalSource?: 'legacy' | 'v2';
   /** Standalone (Chronos) server only; the embedded loader never reads these keys. */
@@ -397,6 +411,7 @@ export type EmbeddedKernelConfig = Pick<
   | 'kernel'
   | 'procurement'
   | 'legalSearch'
+  | 'parliamentSearch'
   | 'legalSource'
   | 'ngoRegistryEnabled'
   | 'publicEnterprisesEnabled'
@@ -532,6 +547,35 @@ const composeEmbeddedKernel = (e: EmbeddedKernelEnv): EmbeddedKernelConfig => {
         search: { ...procurementSearch, indexes: procurementIndexes },
       }),
   };
+  const index = nonEmpty(e.PARLIAMENT_SEARCH_OPENSEARCH_INDEX);
+  if (index !== undefined && !/^parliament-speeches-[0-9]{8}(?:-[0-9]+)?$/u.test(index)) {
+    throw new Error('Invalid PARLIAMENT_SEARCH_OPENSEARCH_INDEX');
+  }
+  const age = nonEmpty(e.PARLIAMENT_SEARCH_STALE_HOURS);
+  if (age !== undefined && (!/^[1-9][0-9]*$/u.test(age) || !Number.isSafeInteger(Number(age)))) {
+    throw new Error('PARLIAMENT_SEARCH_STALE_HOURS must be a positive integer');
+  }
+  const parliamentConnection = searchConnection({
+    ...(e.PARLIAMENT_SEARCH_OPENSEARCH_URL !== undefined && {
+      url: e.PARLIAMENT_SEARCH_OPENSEARCH_URL,
+    }),
+    ...(e.PARLIAMENT_SEARCH_OPENSEARCH_CA_FILE !== undefined && {
+      caFile: e.PARLIAMENT_SEARCH_OPENSEARCH_CA_FILE,
+    }),
+    ...(e.PARLIAMENT_SEARCH_OPENSEARCH_USERNAME !== undefined && {
+      username: e.PARLIAMENT_SEARCH_OPENSEARCH_USERNAME,
+    }),
+    ...(e.PARLIAMENT_SEARCH_OPENSEARCH_PASSWORD !== undefined && {
+      password: e.PARLIAMENT_SEARCH_OPENSEARCH_PASSWORD,
+    }),
+    ...(e.PARLIAMENT_SEARCH_OPENSEARCH_TLS_SERVERNAME !== undefined && {
+      tlsServername: e.PARLIAMENT_SEARCH_OPENSEARCH_TLS_SERVERNAME,
+    }),
+  });
+  const parliamentSearch =
+    index !== undefined && parliamentConnection !== undefined
+      ? { ...parliamentConnection, index, ...(age !== undefined && { staleHours: Number(age) }) }
+      : undefined;
   const legalActsIndex = nonEmpty(e.LEGAL_SEARCH_OPENSEARCH_ACTS_INDEX);
   const legalSectionsIndex = nonEmpty(e.LEGAL_SEARCH_OPENSEARCH_SECTIONS_INDEX);
   const legalConnection = searchConnection({
@@ -597,6 +641,7 @@ const composeEmbeddedKernel = (e: EmbeddedKernelEnv): EmbeddedKernelConfig => {
     publicEnterprisesEnabled: e.PUBLIC_ENTERPRISES_ENABLED === 'true',
     anafSecondaryLinksEnabled: e.ANAF_SECONDARY_LINKS_ENABLED === 'true',
     electionsEnabled: e.ELECTIONS_ENABLED === 'true',
+    ...(parliamentSearch !== undefined && { parliamentSearch }),
     ...(legalSearch !== undefined && { legalSearch }),
     ...(e.LEGAL_SOURCE !== undefined && { legalSource: e.LEGAL_SOURCE }),
   };

@@ -39,6 +39,8 @@
  *     other.
  */
 
+import { createHash } from 'node:crypto';
+
 import { sql, type Kysely, type RawBuilder, type SqlBool } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
@@ -60,6 +62,8 @@ import {
   mapStenogramSession,
   mapStenogramSessionRef,
 } from './mappers.js';
+import { blankSpeechText } from '../../core/speech-excerpt.js';
+import { speechSearchFilterSpec, yearRange } from '../../core/speech-search-query.js';
 import {
   transcriptUnavailable,
   type ParliamentSittingNavigation,
@@ -208,8 +212,6 @@ const SEGMENT_SELECT = [
   'sg.mandate_key',
   'sg.speech_key',
   'sg.agenda_ref',
-  'sg.source_url',
-  'sg.source_url_kind',
 ] as const;
 
 /**
@@ -333,7 +335,12 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
    * what this whole change exists to end.
    */
   const segmentSelect = async () =>
-    [...SEGMENT_SELECT, ...segmentIdentitySelect(await speakerIdentityColumnsAvailable())] as const;
+    [
+      ...SEGMENT_SELECT,
+      'sg.source_url',
+      'sg.source_url_kind',
+      ...segmentIdentitySelect(await speakerIdentityColumnsAvailable()),
+    ] as const;
 
   const unavailable = (sessionKey: string | null): ParliamentStenogramError =>
     transcriptUnavailable(
@@ -345,7 +352,7 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
   /**
    * The caller's filters on ONE capture row under `alias`: physical spec
    * conditions + the strict session privacy gate + the repo-intercepted virtual
-   * fields + the resolved search key set. `year` compiles to a date range per year
+   * fields. `year` compiles to a date range per year
    * (OR-ed) so the `session_date desc` index still drives the scan — wrapping the
    * indexed column in `extract(year …)` would forfeit it. `mandateKey` compiles to
    * an EXISTS over PUBLIC SPEECH blocks: a speaker is a property of the reading, not
@@ -354,7 +361,6 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
    */
   const captureFilterConds = (
     filter: FilterInput,
-    sessionKeys: readonly string[] | undefined,
     alias: 'ss' | 'p'
   ): Result<RawBuilder<unknown>[], ParliamentStenogramError> => {
     const c = CAPTURE_COLUMNS[alias];
@@ -399,16 +405,6 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
       );
     }
 
-    // The search projection has already resolved `q` to a bounded key set (the
-    // caller short-circuits an EMPTY set before building any SQL).
-    if (sessionKeys !== undefined && sessionKeys.length > 0) {
-      conds.push(
-        sql`${c.sessionKey} in (${sql.join(
-          sessionKeys.map((k) => sql`${k}`),
-          sql`, `
-        )})`
-      );
-    }
     return ok(conds);
   };
 
@@ -419,7 +415,7 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
    * capture marked preferred. A capture lists when:
    *   - it has no duplicates, or it is the preferred capture; or
    *   - NO public preferred capture of its sitting passes the same filters
-   *     (a source/availability/search/speaker filter only the other capture
+   *     (a source/availability/speaker filter only the other capture
    *     meets, a restricted or missing preferred capture) — so a filter can never
    *     make the sitting vanish; or
    *   - under a speaker filter, it holds a listed speaker that the public
@@ -430,14 +426,13 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
    * that is the price of never hiding a contribution.
    */
   const buildSessionConditions = (
-    filter: FilterInput,
-    sessionKeys: readonly string[] | undefined
+    filter: FilterInput
   ): Result<RawBuilder<unknown>[], ParliamentStenogramError> => {
-    const rowConds = captureFilterConds(filter, sessionKeys, 'ss');
+    const rowConds = captureFilterConds(filter, 'ss');
     if (rowConds.isErr()) return err(rowConds.error);
     if (virtualTrue(filter, 'includeAlternateCaptures')) return ok(rowConds.value);
 
-    const preferredConds = captureFilterConds(filter, sessionKeys, 'p');
+    const preferredConds = captureFilterConds(filter, 'p');
     if (preferredConds.isErr()) return err(preferredConds.error);
     const branches: RawBuilder<unknown>[] = [
       SESSION_PREFERRED,
@@ -476,11 +471,56 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
     return ok([...rowConds.value, sql`(${sql.join(branches, sql` or `)})`]);
   };
 
+  const readSpeechSearchRows: ParliamentStenogramRepo['readSpeechSearchRows'] = async (
+    keys,
+    filter
+  ) => {
+    if (keys.length === 0) return ok([]);
+    if (!(await stenogramProjectionAvailable())) return err(unavailable(null));
+    const conditions = toConditionBuilders(speechSearchFilterSpec, filter);
+    if (conditions.isErr()) return err(conditions.error);
+    const where = [...conditions.value, SEGMENT_PUBLIC, SESSION_PUBLIC, CANONICAL_SPEECH_PUBLIC];
+    if (filter.year !== undefined) {
+      const ranges = filter.year.in.map((year) => {
+        const { gte, lte } = yearRange(year);
+        return sql`ss.session_date between ${gte} and ${lte}`;
+      });
+      if (ranges.length === 0) return ok([]);
+      where.push(sql`(${sql.join(ranges, sql` or `)})`);
+    }
+    try {
+      const rows = await db
+        .selectFrom('parliament.stenogram_segments as sg')
+        .innerJoin('parliament.stenogram_sessions as ss', 'ss.session_key', 'sg.session_key')
+        .select(SESSION_SELECT)
+        .select(SEGMENT_SELECT)
+        .select(segmentIdentitySelect(await speakerIdentityColumnsAvailable()))
+        .select(['sg.source_url as segment_url', 'sg.source_url_kind as segment_url_kind'])
+        .where('sg.speech_key', 'in', keys)
+        .where('sg.segment_kind', '=', 'SPEECH')
+        .where('ss.availability', '!=', 'SOURCE_ONLY')
+        .where('ss.session_date', 'is not', null)
+        .where(composeWhere(where))
+        .execute();
+      return ok(
+        rows.map((row) => ({
+          session: mapStenogramSession(row),
+          segment: mapStenogramSegment({
+            ...row,
+            source_url: row.segment_url,
+            source_url_kind: row.segment_url_kind,
+          }),
+          textHash: createHash('sha256').update(blankSpeechText(row.text), 'utf8').digest('hex'),
+        }))
+      );
+    } catch (e) {
+      return err(databaseError('readSpeechSearchRows failed', e));
+    }
+  };
+
   const listStenogramSessions = async (
     page: CursorPageRequest,
-    filter: FilterInput,
-    q: string | undefined,
-    sessionKeys: readonly string[] | undefined
+    filter: FilterInput
   ): Promise<
     Result<
       CursorPage<ParliamentStenogramSession> & { total: number; totalEstimated: boolean },
@@ -489,14 +529,8 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
   > => {
     if (!(await stenogramProjectionAvailable())) return err(unavailable(null));
     const limit = Math.min(Math.max(page.first, 1), 100);
-    const fhash = stenogramSessionsFhash(filter, q);
-    // The search projection has already resolved `q` to a bounded key set; an EMPTY
-    // set means "searched, nothing matched" and must yield an empty page — never an
-    // unfiltered one.
-    if (sessionKeys?.length === 0) {
-      return ok({ items: [], next: null, total: 0, totalEstimated: false });
-    }
-    const condsRes = buildSessionConditions(filter, sessionKeys);
+    const fhash = stenogramSessionsFhash(filter);
+    const condsRes = buildSessionConditions(filter);
     if (condsRes.isErr()) return err(condsRes.error);
     const baseConds = condsRes.value;
 
@@ -823,6 +857,7 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
     speakerIdentityColumnsAvailable,
     stenogramProjectionAvailable,
     listStenogramSessions,
+    readSpeechSearchRows,
     findStenogramSession,
     listStenogramSegments,
     adjacentSessions,

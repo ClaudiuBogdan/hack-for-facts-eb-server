@@ -22,7 +22,11 @@ const MAX_QUERY_DEPTH = 10;
  */
 const MAX_QUERY_FIELDS = 500;
 const MAX_QUERY_ALIASES = 50;
-const MAX_ELECTION_UAT_TABLE_READS = 4;
+/** Root fields whose every read is expensive: the reads one operation may hold. */
+const MAX_ROOT_READS = new Map([
+  ['electionUatTable', 4],
+  ['parliamentSpeechSearch', 4],
+]);
 const MAX_HEAVY_BUDGET_FIELDS = 2;
 export const HEAVY_BUDGET_FIELD_NAMES = [
   'budgetAggregateByClassification',
@@ -86,11 +90,11 @@ const makeDocumentSizeRule = (): ValidationRule => (context) => {
 };
 
 /** GraphQL executes merged root fields once per response name, including fields in fragments. */
-const electionUatTableLimit: ValidationRule = (context) => ({
+const rootReadsLimit: ValidationRule = (context) => ({
   // eslint-disable-next-line @typescript-eslint/naming-convention -- GraphQL AST visitor key.
   OperationDefinition(operation) {
     if (operation.operation !== OperationTypeNode.QUERY) return;
-    const names = new Set<string>();
+    const reads = new Map<string, Set<string>>();
     const roots = new Set([operation.selectionSet]);
     for (const root of roots) {
       for (const selection of root.selections) {
@@ -100,12 +104,16 @@ const electionUatTableLimit: ValidationRule = (context) => ({
               ? selection
               : context.getFragment(selection.name.value);
           if (fragment != null) roots.add(fragment.selectionSet);
-        } else if (selection.name.value === 'electionUatTable') {
-          names.add(selection.alias?.value ?? selection.name.value);
-          if (names.size > MAX_ELECTION_UAT_TABLE_READS) {
+        } else {
+          const field = selection.name.value;
+          const max = MAX_ROOT_READS.get(field);
+          if (max === undefined) continue;
+          const names = reads.get(field) ?? new Set<string>();
+          reads.set(field, names.add(selection.alias?.value ?? field));
+          if (names.size > max) {
             context.reportError(
               validationError(
-                `electionUatTable allows at most ${String(MAX_ELECTION_UAT_TABLE_READS)} reads per operation.`,
+                `${field} allows at most ${String(max)} reads per operation.`,
                 selection
               )
             );
@@ -121,7 +129,7 @@ const electionUatTableLimit: ValidationRule = (context) => ({
 export const makeGraphQLValidationRules = (isProduction: boolean): ValidationRule[] => [
   depthLimit(MAX_QUERY_DEPTH) as ValidationRule,
   makeDocumentSizeRule(),
-  electionUatTableLimit,
+  rootReadsLimit,
   ...(isProduction ? [NoSchemaIntrospectionCustomRule] : []),
 ];
 

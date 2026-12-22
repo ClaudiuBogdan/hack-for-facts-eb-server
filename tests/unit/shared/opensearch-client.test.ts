@@ -40,6 +40,26 @@ describe('shared OpenSearch client', () => {
     await Promise.all(closers.splice(0).map(async (close) => close()));
   });
 
+  it('settles a JSON request whose connection is cut inside the body', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.write('{"half":', () => response.destroy());
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    closers.push(
+      () =>
+        new Promise((resolve) => {
+          server.close(() => {
+            resolve();
+          });
+        })
+    );
+    const { port } = server.address() as { port: number };
+    const client = makeOpenSearchClient({ url: `http://127.0.0.1:${String(port)}` });
+    const answer = await client.requestJson('POST', '/x/_search', {}, 5_000);
+    expect(answer._unsafeUnwrapErr().message).toBe('opensearch POST');
+  });
+
   it('uses basic auth for health and aggregation without leaking response bodies', async () => {
     const authorization = `Basic ${Buffer.from('reader:secret').toString('base64')}`;
     const server = await listen((request, body) => {

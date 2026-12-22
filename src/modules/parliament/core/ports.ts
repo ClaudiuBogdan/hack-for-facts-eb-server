@@ -50,6 +50,7 @@ import type {
   ParliamentSpeechPopulation,
   ParliamentSpeechRedirect,
   ParliamentSpeechSearchDepth,
+  ParliamentSearchUnavailableError,
   ParliamentStenogramError,
   ParliamentStenogramSegment,
   ParliamentStenogramSession,
@@ -610,23 +611,20 @@ export interface ParliamentStenogramRepo {
    * tuple predicate so a dateless capture sorts last and pagination never skips or
    * duplicates at the null boundary. Driving index
    * `parliament_stenogram_sessions_date_idx (session_date desc)`.
-   *
-   * `sessionKeys`, when present, is the (already bounded) result of the canonical
-   * full-history search — the repo intersects it with the spec conditions and keeps
-   * the SAME keyset order, so a `q` page is ordered exactly like an unsearched one.
-   * The cursor fhash is derived INSIDE the repo from the filter AND `q`.
    */
   listStenogramSessions(
     page: CursorPageRequest,
-    filter: FilterInput,
-    q: string | undefined,
-    sessionKeys: readonly string[] | undefined
+    filter: FilterInput
   ): Promise<
     Result<
       CursorPage<ParliamentStenogramSession> & { total: number; totalEstimated: boolean },
       ParliamentStenogramError
     >
   >;
+  readSpeechSearchRows(
+    keys: readonly string[],
+    filter: SpeechSearchFilter
+  ): Promise<Result<readonly SpeechSearchRow[], ParliamentStenogramError>>;
   /** One session by PK. Resolves null for an unknown OR non-public row (no deep-link leak). */
   findStenogramSession(
     sessionKey: string
@@ -700,60 +698,40 @@ export interface ParliamentStenogramRepo {
   >;
 }
 
-/**
- * The canonical FULL-HISTORY transcript search projection (foundation §9): the
- * REBUILDABLE `search.documents` rows of doc_type `parliament_speech_segment` — ONE
- * document per canonical PUBLIC SPEECH reading block, built by the scrapper's
- * `buildParliamentSearchDocumentsSelect`. Never a second source of truth, and never a
- * title-only substitute.
- *
- * The unit is the READING BLOCK, and the scrapper is explicit that there is NO
- * fallback to the legacy `parliament.speeches` grain: an empty canonical layer yields
- * zero docs rather than silently re-indexing the over-split shape the canonical model
- * replaced. This port mirrors that stance — `available()` is what makes the
- * UNAVAILABLE contract honest, so a `q` is refused rather than answered narrowly.
- */
-export interface ParliamentTranscriptSearchPort {
-  /** The projection's `search.documents.doc_type` (the single centralized constant). */
-  readonly docType: string;
-  /**
-   * `available` distinguishes the two ways the projection can be missing so an
-   * operator sees WHICH one: `reason:'relation_unavailable'` (no readable
-   * `search.documents`) vs `'doc_type_unbuilt'` (readable, but the doc type holds no
-   * public document — e.g. `PARLIAMENT_SPEECH_SEARCH_MODE=off`, which is the current
-   * state). Both refuse a `q`; neither degrades it.
-   */
-  available(): Promise<{
-    readonly available: boolean;
-    readonly reason: 'ok' | 'relation_unavailable' | 'doc_type_unbuilt';
-  }>;
-  /**
-   * Sessions whose PUBLIC canonical blocks match `q`, best sitting first.
-   *
-   * Ranking and grouping happen IN SQL, per session, BEFORE the cap is applied —
-   * otherwise a single long sitting (one doc per block, thousands of blocks) would
-   * fill the cap and crowd every other sitting out of the result, which reads to a
-   * user as "only one sitting ever mentioned this". `matchedBlocks` is the per-session
-   * hit count, carried so a caller can show why a sitting ranked where it did.
-   *
-   * `truncated:true` means more SESSIONS matched than the cap allowed, so a derived
-   * total is an under-count and must be reported estimated.
-   */
-  searchSessionKeys(
+export interface SpeechSearchFilter extends FilterInput {
+  chamber?: { in: string[] };
+  year?: { in: number[] };
+  mandateKey?: { in: string[] };
+  sessionDate?: { gte?: string; lte?: string };
+}
+
+export interface SpeechSearchRow {
+  readonly segment: ParliamentStenogramSegment;
+  readonly session: ParliamentStenogramSession;
+  readonly textHash: string;
+}
+
+export interface RankedSpeech {
+  readonly speechKey: string;
+  readonly sessionKey: string;
+  readonly textHash: string;
+}
+
+export interface ParliamentSpeechSearchPort {
+  rank(
     q: string,
-    limit: number
+    filter: SpeechSearchFilter
   ): Promise<
     Result<
       {
-        readonly sessions: readonly {
-          readonly sessionKey: string;
-          readonly matchedBlocks: number;
-        }[];
-        readonly truncated: boolean;
+        readonly hits: readonly RankedSpeech[];
+        readonly asOf: string;
+        readonly stale: boolean | null;
       },
-      ParliamentStenogramError
+      ParliamentSearchUnavailableError
     >
   >;
+  fragments(q: string, keys: readonly string[]): Promise<ReadonlyMap<string, string>>;
 }
 
 /** Internal count shape backing the (deferred) recipient→CUI contributor. */

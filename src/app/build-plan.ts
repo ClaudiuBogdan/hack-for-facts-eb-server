@@ -4,6 +4,7 @@ import type { CacheClient } from '../infra/cache/index.js';
 import type { AppConfig } from '../infra/config/env.js';
 import type {
   LegalSearchComposition,
+  ParliamentSearchComposition,
   ProcurementComposition,
 } from '../infra/config/redesign-env.js';
 import type { BudgetDbClient, UserDbClient } from '../infra/database/client.js';
@@ -107,6 +108,7 @@ export interface AppDeps {
     readonly anafSecondaryLinksEnabled?: boolean;
     readonly electionsEnabled?: boolean;
     readonly legalSearch?: LegalSearchComposition;
+    readonly parliamentSearch?: ParliamentSearchComposition;
     readonly legalSource?: 'legacy' | 'v2';
   };
   /** Client base URL passed to the mounted redesign surface (MCP deep links). */

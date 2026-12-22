@@ -82,7 +82,7 @@ import type {
   CommitteeDocumentPage,
   OffsetResult,
   ParliamentRepo,
-  ParliamentTranscriptSearchPort,
+  ParliamentSpeechSearchPort,
 } from './ports.js';
 
 export interface ParliamentUsecaseDeps {
@@ -91,14 +91,9 @@ export interface ParliamentUsecaseDeps {
   readonly meili: MeiliClient | null;
 }
 
-/**
- * The stenogram usecases additionally need the canonical full-history transcript
- * search projection. It is EXPLICITLY nullable and never defaulted to a substitute:
- * `null` means the surface answers a `q` with `SearchUnavailable`, which is the whole
- * point of the port (a silent title-only fallback is the failure mode we refuse).
- */
+/** Without `speechSearch` a ranked search is refused; it is never replaced by another match. */
 export interface ParliamentStenogramUsecaseDeps extends ParliamentUsecaseDeps {
-  readonly transcriptSearch: ParliamentTranscriptSearchPort | null;
+  readonly speechSearch?: ParliamentSpeechSearchPort;
 }
 
 const VOTE_CHAMBER_SET = new Set(VOTE_CHAMBERS_OK);
@@ -809,7 +804,7 @@ export const SPEECHES_WINDOW_MAX_DAYS = 366;
 export const SPEECHES_FULLTEXT_WINDOW_MAX_DAYS = 92;
 
 /** Parse 'YYYY-MM-DD' to a UTC epoch-day integer; null when malformed/impossible. */
-const utcEpochDay = (s: unknown): number | null => {
+export const utcEpochDay = (s: unknown): number | null => {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(s)) return null;
   const [y = 0, m = 0, d = 0] = s.split('-').map(Number);
   const ms = Date.UTC(y, m - 1, d);
@@ -1079,15 +1074,9 @@ export const getParliamentSpeech = (
 // row per captured sitting with `session_date desc` indexed, so an unfiltered first
 // page is a cheap index scan. The asymmetry is stated rather than copied.
 
-/** Max sessions a full-history `q` may resolve before the total is reported estimated. */
-export const STENOGRAM_SEARCH_SESSION_CAP = 2_000;
-
 /** Default / max reading blocks returned in one transcript read. */
 export const STENOGRAM_SEGMENT_PAGE_DEFAULT = 500;
 export const STENOGRAM_SEGMENT_PAGE_MAX = 2_000;
-
-/** `q` length cap, identical to the speech surfaces' `SPEECH_Q_MAX`. */
-export const STENOGRAM_Q_MAX = SPEECH_Q_MAX;
 
 export interface ParliamentStenogramSessionsInput {
   readonly filter: FilterInput;
@@ -1095,20 +1084,7 @@ export interface ParliamentStenogramSessionsInput {
   readonly q?: string | null | undefined;
 }
 
-/**
- * Canonical sessions, optionally narrowed by a FULL-HISTORY `q` over the canonical
- * transcript search projection.
- *
- * The `q` path is two-stage on purpose: the projection resolves candidate SESSION
- * keys, then the repo re-reads every served fact from `parliament.stenogram_*` under
- * the same keyset order and the same privacy gates. So the index can only affect
- * WHICH sessions are found, never WHAT is served — and a stale or partial index can
- * never publish a restricted row.
- *
- * When the projection is unavailable the call is REFUSED with `SearchUnavailable`.
- * It does not fall back to a title-only match or a bounded legacy ILIKE: both answer
- * a narrower question while looking like a full-history answer.
- */
+/** Canonical sittings, newest first. A `q` is refused, never answered by a narrower match. */
 export const listParliamentStenogramSessions = (
   deps: ParliamentStenogramUsecaseDeps,
   input: ParliamentStenogramSessionsInput
@@ -1118,52 +1094,9 @@ export const listParliamentStenogramSessions = (
     ParliamentStenogramError
   >
 > =>
-  (async () => {
-    const q = normalizeSpeechQ(input.q);
-    if (q !== undefined && q.length > STENOGRAM_Q_MAX) {
-      return err(invalidInput(`q must be at most ${String(STENOGRAM_Q_MAX)} characters`, 'q'));
-    }
-    if (q === undefined) {
-      return deps.repo.listStenogramSessions(input.page, input.filter, undefined, undefined);
-    }
-    if (deps.transcriptSearch === null) {
-      return err(
-        searchUnavailable(
-          'full-history transcript search is not configured on this server; no title-only fallback is offered'
-        )
-      );
-    }
-    const probe = await deps.transcriptSearch.available();
-    if (!probe.available) {
-      // Name WHICH way it is missing: an operator needs to tell "search.documents is
-      // unreadable" from "the doc type was never built" (the current state, with the
-      // loader's speech mode off). Neither degrades the answer.
-      const detail =
-        probe.reason === 'relation_unavailable'
-          ? 'search.documents is not readable on this database'
-          : `doc type ${deps.transcriptSearch.docType} holds no public canonical reading blocks (projection not built)`;
-      return err(
-        searchUnavailable(
-          `full-history transcript search is unavailable: ${detail}; no title-only fallback is offered`,
-          deps.transcriptSearch.docType
-        )
-      );
-    }
-    const hits = await deps.transcriptSearch.searchSessionKeys(q, STENOGRAM_SEARCH_SESSION_CAP);
-    // A transport/DB failure inside the projection propagates as an error — it is
-    // never converted into an empty hit set (which would read as "no sitting matched").
-    if (hits.isErr()) return err(hits.error);
-    const listed = await deps.repo.listStenogramSessions(
-      input.page,
-      input.filter,
-      q,
-      hits.value.sessions.map((s) => s.sessionKey)
-    );
-    if (listed.isErr()) return listed;
-    // A truncated SITTING set means the real match count exceeds what we resolved, so
-    // the total is an UNDER-count — flag it rather than presenting a cap as exact.
-    return ok(hits.value.truncated ? { ...listed.value, totalEstimated: true } : listed.value);
-  })();
+  normalizeSpeechQ(input.q) === undefined
+    ? deps.repo.listStenogramSessions(input.page, input.filter)
+    : Promise.resolve(err(searchUnavailable('sittings not searchable yet')));
 
 /**
  * One session plus its ordered PUBLIC reading. Typed outcomes, all three distinct:

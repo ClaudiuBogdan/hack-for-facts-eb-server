@@ -600,6 +600,7 @@ const OWNER_GATED: readonly string[] = [
   'graphql Query.ngoRegistryRecords',
   'graphql Query.parliamentBills',
   'graphql Query.parliamentSpeeches',
+  'graphql Query.parliamentSpeechSearch',
   'graphql Query.parliamentStenogramSession',
   'graphql Query.parliamentStenogramSessions',
   'graphql Query.parliamentVotes',

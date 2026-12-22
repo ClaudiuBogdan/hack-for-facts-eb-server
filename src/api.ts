@@ -107,6 +107,7 @@ const main = async (): Promise<void> => {
     anafSecondaryLinksEnabled: redesign.anafSecondaryLinksEnabled ?? false,
     electionsEnabled: redesign.electionsEnabled ?? false,
     ...(redesign.legalSearch !== undefined && { legalSearch: redesign.legalSearch }),
+    ...(redesign.parliamentSearch !== undefined && { parliamentSearch: redesign.parliamentSearch }),
     ...(redesign.legalSource !== undefined && { legalSource: redesign.legalSource }),
   };
   const redesignClientBaseUrl = redesign.kernel.clientBaseUrl;

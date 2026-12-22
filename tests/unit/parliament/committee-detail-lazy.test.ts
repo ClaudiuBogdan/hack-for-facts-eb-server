@@ -42,7 +42,6 @@ interface Detail {
 const makeResolvers = (repo: Record<string, unknown>) =>
   makeParliamentResolvers({
     repo,
-    transcriptSearch: null,
     legalActLoader: undefined,
     searchEngineUp: false,
     isApiKeyAuthorized: () => true,

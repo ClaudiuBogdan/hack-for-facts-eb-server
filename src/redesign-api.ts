@@ -65,6 +65,7 @@ const main = async (): Promise<void> => {
       openaiAppsChallenge: config.openaiAppsChallenge,
     }),
     ...(config.legalSearch !== undefined && { legalSearch: config.legalSearch }),
+    ...(config.parliamentSearch !== undefined && { parliamentSearch: config.parliamentSearch }),
     ...(config.legalSource !== undefined && { legalSource: config.legalSource }),
     ...(config.companiesAnalytics !== undefined && {
       companiesAnalytics: config.companiesAnalytics,

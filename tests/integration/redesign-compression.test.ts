@@ -54,7 +54,6 @@ const buildApp = async (opts: { compression: boolean }): Promise<FastifyInstance
         segments: stenogramReading(BLOCKS).map((segment) => ({ segment })),
       }),
       meili: null,
-      transcriptSearch: null,
     }),
     { prefix: '/api/v1/parliament' }
   );

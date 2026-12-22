@@ -40,6 +40,7 @@
 
 import { toGraphQLInput } from '@/modules/shared/index.js';
 
+import { speechSearchFilterSpec } from '../../core/speech-search-query.js';
 import {
   billsFilterSpec,
   controlItemsFilterSpec,
@@ -55,6 +56,7 @@ import {
 const votesFilter = toGraphQLInput(votesFilterSpec);
 const memberVotesFilter = toGraphQLInput(memberVotesFilterSpec);
 const memberSpeechesFilter = toGraphQLInput(memberSpeechesFilterSpec);
+const speechSearchFilter = toGraphQLInput(speechSearchFilterSpec);
 const speechesFilter = toGraphQLInput(parliamentSpeechesFilterSpec);
 const stenogramSessionsFilter = toGraphQLInput(stenogramSessionsFilterSpec);
 const membersFilter = toGraphQLInput(membersFilterSpec);
@@ -890,12 +892,57 @@ const objectsAndQuery = /* GraphQL */ `
     redirect: ParliamentSpeechRedirect
   }
 
+  "A range in a text, in UTF-16 code units (JavaScript string offsets); end is not included."
+  type ParliamentTextSpan {
+    start: Int!
+    end: Int!
+  }
+  "The passage that matches the search best: plain text, never markup. Every number of exactly 13 digits is printed as 13 '#'."
+  type ParliamentSpeechExcerpt {
+    text: String!
+    "The matched words, as ranges in text."
+    matches: [ParliamentTextSpan!]!
+  }
+  "The speech for which a sitting was found."
+  type ParliamentSpeechMatch {
+    speechKey: ID!
+    "0-based position in the sitting's printed order, as on ParliamentStenogramSegment."
+    position: Int!
+    speakerName: String
+    mandateKey: ID
+    excerpt: ParliamentSpeechExcerpt
+  }
+  type ParliamentSpeechSearchHit {
+    segment: ParliamentStenogramSegment!
+    session: ParliamentStenogramSession!
+    "null when the matching passage could not be placed in the text."
+    excerpt: ParliamentSpeechExcerpt
+  }
+  type ParliamentSpeechSearchEdge {
+    cursor: String!
+    node: ParliamentSpeechSearchHit!
+  }
+  "Ranked speeches, best match first. No total: any word counts, so most sittings match a common word."
+  type ParliamentSpeechSearchConnection {
+    edges: [ParliamentSpeechSearchEdge!]!
+    pageInfo: PageInfo!
+    "The state of the data the search index equals."
+    asOf: DateTime!
+    "True when asOf is older than the age this server allows; null when it sets none. Results are served either way."
+    stale: Boolean
+  }
   type ParliamentStenogramSessionEdge {
+    "Under a q, the sitting's best matching speech; null otherwise."
+    bestSpeech: ParliamentSpeechMatch
     node: ParliamentStenogramSession!
     cursor: String!
   }
-  "Canonical stenogram sessions (cursor; keyset sessionDate desc, sessionKey desc — a dateless capture sorts LAST). total is capped at 10,000; totalEstimated:true means the real total exceeds the cap OR a full-history q resolved more sittings than it could return."
+  "Canonical stenogram sessions (cursor; keyset sessionDate desc, sessionKey desc — a dateless capture sorts LAST). total is capped at 10,000; totalEstimated:true means the real total exceeds the cap."
   type ParliamentStenogramSessionConnection {
+    "Under a q, the state of the data the search index equals; null otherwise."
+    asOf: DateTime
+    "Under a q, true when asOf is older than the age this server allows; null otherwise, or when it sets none."
+    stale: Boolean
     edges: [ParliamentStenogramSessionEdge!]!
     pageInfo: PageInfo!
     total: Int!
@@ -1451,10 +1498,17 @@ const objectsAndQuery = /* GraphQL */ `
     parliamentBillActivity(year: Int!, filter: ParliamentBillsFilter): ParliamentBillActivity
     "One speech by key (deep link). Returns null for an unknown key AND for a quarantined/non-public row (never leaks via deep link). fullText resolves lazily; null fullText means the transcript is not loaded yet (partial coverage), not that the speech is empty."
     parliamentSpeech(speechKey: ID!): ParliamentSpeech
-    "Canonical stenogram sittings (cursor; keyset sessionDate desc). UNLIKE parliamentSpeeches this needs NO boundedness argument — the table is one row per captured sitting and sessionDate is indexed. filter: chamber / sessionDate range / year / availability / sourceSystem / mandateKey (sittings where that speaker holds a public contribution). q is a FULL-HISTORY search over the canonical transcript search projection: when that projection is unavailable the field returns a SEARCH_UNAVAILABLE error in errors[] (this field null) — it NEVER silently degrades to a title-only or window-bounded match, because that would answer a narrower question while looking like a full answer. Only privacy_class='public' sittings are ever served."
+    "Ranked search over every public speech of the whole history: the 200 best matches, best first. q (1 to 300 characters) is matched by word stem, any word counts, with or without diacritics. filter: chamber / sessionDate range / year / up to 20 mandateKey values. The other house's copy of a joint sitting is left out, unless a mandateKey is found only there. A failed or missing index returns SEARCH_UNAVAILABLE in errors[] (this field null), never a narrower match. Only public speeches of public sittings are served."
+    parliamentSpeechSearch(
+      q: String!
+      filter: ParliamentSpeechSearchFilter
+      first: Int
+      after: String
+    ): ParliamentSpeechSearchConnection
+    "Canonical stenogram sittings (cursor; keyset sessionDate desc). UNLIKE parliamentSpeeches this needs NO boundedness argument — the table is one row per captured sitting and sessionDate is indexed. filter: chamber / sessionDate range / year / availability / sourceSystem / mandateKey (sittings where that speaker holds a public contribution). A q is not answered yet: it returns SEARCH_UNAVAILABLE in errors[] (this field null), never a title-only or window-bounded match; parliamentSpeechSearch searches what was said. Only privacy_class='public' sittings are ever served."
     parliamentStenogramSessions(
       filter: ParliamentStenogramSessionsFilter
-      "Free-text search over the whole canonical transcript history. Part of the cursor identity: a cursor minted under one q cannot replay under another."
+      "Not answered yet: any text returns SEARCH_UNAVAILABLE."
       q: String
       first: Int
       after: String
@@ -1516,4 +1570,4 @@ const objectsAndQuery = /* GraphQL */ `
   }
 `;
 
-export const parliamentTypeDefs = `${objectsAndQuery}\n\n${voteKindEnum}\n\n${votesFilter}\n\n${memberVotesFilter}\n\n${memberSpeechesFilter}\n\n${speechesFilter}\n\n${stenogramSessionsFilter}\n\n${membersFilter}\n\n${billsFilter}\n\n${controlFilter}`;
+export const parliamentTypeDefs = `${objectsAndQuery}\n\n${voteKindEnum}\n\n${votesFilter}\n\n${memberVotesFilter}\n\n${memberSpeechesFilter}\n\n${speechesFilter}\n\n${speechSearchFilter}\n\n${stenogramSessionsFilter}\n\n${membersFilter}\n\n${billsFilter}\n\n${controlFilter}`;
