@@ -77,6 +77,8 @@ const CLOSED_ROW = '9921032';
 const UNKNOWN_FORM = '9921034';
 /** A code recorded without any form. */
 const NO_FORM = '9921035';
+/** A sole trader whose name has only short words: the mask would hide no letter of it. */
+const SHORT_NAME = '9921037';
 const FIXTURE_CODES: readonly string[] = [
   PERSON,
   PERSON_UNNAMED,
@@ -89,6 +91,7 @@ const FIXTURE_CODES: readonly string[] = [
   CLOSED_ROW,
   UNKNOWN_FORM,
   NO_FORM,
+  SHORT_NAME,
 ];
 /** The registration numbers of the two sole traders, as the edition keys them. */
 const PERSON_NUMBER = 'F40/1/2020';
@@ -146,6 +149,8 @@ const STORED = {
   unknownRegistry: 'XUNKREG QVALERIAN',
   noneOrganization: 'XNOFORM QVALERIAN',
   noneRegistry: 'XNOFREG QVALERIAN',
+  // The same short name everywhere: no surface shows it, the code stands in.
+  short: 'QAB XIW PFA',
 } as const;
 
 /** The same spellings as served: first two characters, one star per hidden one, the last. */
@@ -241,6 +246,7 @@ const INVENTED_WORDS = [
   'xunkreg',
   'xnoform',
   'xnofreg',
+  'qab xiw',
   'qvalerian',
 ] as const;
 
@@ -364,6 +370,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       [CLOSED_ROW, STORED.closedOrganization],
       [UNKNOWN_FORM, STORED.unknownOrganization],
       [NO_FORM, STORED.noneOrganization],
+      [SHORT_NAME, STORED.short],
     ] as const) {
       await organization(cui, 'company', name, name.toLowerCase(), {});
     }
@@ -439,6 +446,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       '80.00',
       'pnrr_subcontract'
     );
+    await flow('s8', SHORT_NAME, STORED.short, CONTROL, CONTROL_NAME, '70.00', 'pnrr_subcontract');
 
     const edition = async (
       contentKey: string,
@@ -612,6 +620,9 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       'missing'
     );
     await observation(current, 12, NO_FORM, STORED.noneRegistry, null, 'F40/26/2020');
+    await profile(current, SHORT_NAME, STORED.short, 'PFA', 'excluded', 'natural_person_form');
+    await observation(current, 13, SHORT_NAME, STORED.short, 'PFA', 'F40/27/2020');
+    await identifier(current, 13, SHORT_NAME, 'F40/27/2020');
 
     // An edition that is sealed and not published. Its new sole trader has an organization
     // row already, written as an edition adds one: named, public, attributed to the edition.
@@ -659,6 +670,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       [CONTROL, CONTROL_NAME],
       [PERSON_SEALED, STORED.sealedFiscal],
       [TWO_FORMS, STORED.twoFiscal],
+      [SHORT_NAME, STORED.short],
     ].entries()) {
       await q(
         `insert into companies_v2.fiscal_status
@@ -1142,7 +1154,7 @@ const CASES: readonly SweepCase[] = [
   },
   {
     id: 'graphql companies: the directory with a code with two forms and a limited company',
-    call: () => graphql(`{ companies(first: 10) { ${everythingOf('CompanyConnection')} } }`),
+    call: () => graphql(`{ companies(first: 20) { ${everythingOf('CompanyConnection')} } }`),
     shows: [`"cui":"${TWO_FORMS}"`, SERVED.twoRegistry, CONTROL_NAME],
   },
   {
@@ -1262,6 +1274,48 @@ const CASES: readonly SweepCase[] = [
     ],
   },
 
+  // ── a name with only short words: the code stands in ───────────────────────
+  {
+    id: 'graphql company: everything of a sole trader with a short name',
+    call: () => graphql(`{ company(cui: "${SHORT_NAME}") { ${everythingOf('Company')} } }`),
+    shows: [`"cui":"${SHORT_NAME}"`, `"name":"${SHORT_NAME}"`, '"registeredName":null'],
+  },
+  {
+    id: 'graphql entity: the organization and the companies card of a sole trader with a short name',
+    call: () =>
+      graphql(
+        `{ entity(cui: "${SHORT_NAME}") { cui organization { cui name normalizedName } company { cui name } } }`
+      ),
+    shows: [
+      `"organization":{"cui":"${SHORT_NAME}","name":"${SHORT_NAME}","normalizedName":null}`,
+      `"company":{"cui":"${SHORT_NAME}","name":"${SHORT_NAME}"}`,
+    ],
+  },
+  {
+    id: 'graphql companyResolve: a sole trader with a short name, by that name',
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: NAME, q: "qab xiw") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [`"cui":"${SHORT_NAME}"`, `"label":"${SHORT_NAME}"`],
+    typed: ['qab xiw'],
+  },
+  {
+    id: 'graphql companies: the directory with a sole trader with a short name and a limited company',
+    call: () => graphql(`{ companies(first: 20) { ${everythingOf('CompanyConnection')} } }`),
+    shows: [`"name":"${SHORT_NAME}"`, CONTROL_NAME],
+  },
+  {
+    id: 'mcp get_company_snapshot: a sole trader with a short name',
+    call: () => tool('get_company_snapshot', { cui: SHORT_NAME }),
+    shows: [SHORT_NAME],
+  },
+  {
+    id: 'mcp get_entity_snapshot: a sole trader with a short name',
+    call: () => tool('get_entity_snapshot', { cui: SHORT_NAME }),
+    shows: [SHORT_NAME],
+  },
+
   // ── companies: the registry name, the observed names, the fiscal name ──────
   {
     id: 'graphql company: everything of a sole trader',
@@ -1330,7 +1384,7 @@ const CASES: readonly SweepCase[] = [
   },
   {
     id: 'graphql companies: the directory, both forms on one page',
-    call: () => graphql(`{ companies(first: 10) { ${everythingOf('CompanyConnection')} } }`),
+    call: () => graphql(`{ companies(first: 20) { ${everythingOf('CompanyConnection')} } }`),
     shows: [
       SERVED.registry,
       CONTROL_NAME,
@@ -1819,7 +1873,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     await pool?.end();
   });
 
-  it('holds a fixture the published edition reads as two sole traders, two limited companies and five codes to judge by their rows', async () => {
+  it('holds a fixture the published edition reads as three sole traders, two limited companies and five codes to judge by their rows', async () => {
     const rows = await pool?.query<{
       cui: string;
       legal_form: string | null;
@@ -1841,6 +1895,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       { cui: CLOSED_ROW, legal_form: 'SRL', reason: null },
       { cui: UNKNOWN_FORM, legal_form: 'P.F.A.', reason: 'legal_form_unknown_code' },
       { cui: NO_FORM, legal_form: null, reason: 'legal_form_unverified' },
+      { cui: SHORT_NAME, legal_form: 'PFA', reason: 'natural_person_form' },
     ]);
   });
 
@@ -2050,7 +2105,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       expect([...codes].sort()).toEqual(
         [
           ...[PERSON, PERSON_UNNAMED, PERSON_SEALED, PERSON_LATER, TWO_FORMS],
-          ...[CLOSED_ROW, UNKNOWN_FORM, NO_FORM],
+          ...[CLOSED_ROW, UNKNOWN_FORM, NO_FORM, SHORT_NAME],
         ].sort()
       );
     });
@@ -2208,7 +2263,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
         `{"data":{"company":{"cui":"${PERSON_UNNAMED}","name":"${SERVED.directory}","nameSource":"CORE_ORGANIZATION","registry":{"cuiState":"NOT_IN_EDITION"}}}}`
       );
       const listed = await graphql(
-        `{ companies(first: 10) { ${everythingOf('CompanyConnection')} } }`
+        `{ companies(first: 20) { ${everythingOf('CompanyConnection')} } }`
       );
       expect(listed.succeeded, listed.body.slice(0, 300)).toBe(true);
       expect(listed.body).toContain(`"cui":"${PERSON_UNNAMED}"`);
@@ -2234,7 +2289,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       );
       const listed = await graphql(`
         {
-          companies(first: 10) {
+          companies(first: 20) {
             edges {
               node {
                 cui

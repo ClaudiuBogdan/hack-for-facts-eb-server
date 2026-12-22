@@ -135,6 +135,14 @@ const maskWord = (word: string): string => {
   return `${before}${characters.slice(0, 2).join('')}${hidden}${characters.at(-1) ?? ''}${after}`;
 };
 
+const NOT_A_LETTER = /\P{Alphabetic}+/gu;
+/** A hidden part of a word that is masked already: two characters, its stars, its last one. */
+const MASKED_ALREADY = /[^*]{2}\*+[^*]/u;
+
+/** The word as served hides a letter of it, or it came with letters hidden. */
+const hidesLetters = (word: string, served: string): boolean =>
+  word.replace(NOT_A_LETTER, '') !== served.replace(NOT_A_LETTER, '') || MASKED_ALREADY.test(word);
+
 /**
  * A person's name as served. Per word it is the form the procurement surfaces
  * serve a masked name in (`procurement_v3.mask_person_name`), written here so
@@ -149,7 +157,10 @@ const maskWord = (word: string): string => {
  *    legal-form word (intreprindere(a), individuala, familiala, PFA, II, IF,
  *    persoana, fizica, autorizata; any case, with or without Romanian
  *    diacritics or dots); any other core shows its first 2 characters, one `*`
- *    per hidden character, and its last character.
+ *    per hidden character, and its last character;
+ *  - when that hides no letter of the whole name (it has only short words and
+ *    legal-form words), the name would be readable in full: the result is null,
+ *    as `procurement_v3.mask_supplier_text` gives none for a supplier.
  *
  * Characters are code points. Masking a masked name changes nothing.
  */
@@ -160,5 +171,7 @@ export const maskPersonName = (name: string | null): string | null => {
     .replace(WHITE_SPACE, ' ')
     .replace(/^ +| +$/gu, '');
   if (plain === '') return null;
-  return plain.split(' ').map(maskWord).join(' ');
+  const words = plain.split(' ').map((word) => ({ word, served: maskWord(word) }));
+  if (!words.some(({ word, served }) => hidesLetters(word, served))) return null;
+  return words.map(({ served }) => served).join(' ');
 };

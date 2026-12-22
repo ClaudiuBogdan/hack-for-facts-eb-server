@@ -855,8 +855,10 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   legal-form word (`PFA`, `INTREPRINDERE INDIVIDUALA`, …) are kept whole. Per
   word it is the form the procurement module serves a masked name in. Every
   digit is removed first, as `procurement_v3.mask_supplier_text` does for a
-  supplier's name: `AB12CD` is served `AB*D`. When the mask leaves nothing, the
-  code stands in where a name is required.
+  supplier's name: `AB12CD` is served `AB*D`. When the mask would hide no letter
+  of the name (only short words and legal-form words), or leaves nothing, no name
+  is served, and the code stands in where one is required. Procurement decides it
+  the same way for a supplier.
 - **The read** (`NaturalPersonFormRepo.naturalPersonCodes`): the forms of the
   codes of one answer, in one statement, by code: the one row of
   `companies_v2.onrc_current_publication`, then
