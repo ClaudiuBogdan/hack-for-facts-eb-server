@@ -7,7 +7,8 @@ CUI = "91234001"
 CASES = ("cash", "held", "edition", "age", "activity", "history")
 # A latest figure can be read from either operation. A historical one cannot.
 SOURCES = {"cash": "CF2", "held": "CF3", "edition": "CF4", "age": "CF5",
-           "activity": "CF6", "history": "CF7"}
+           "activity": "CF6", "history": "CF7", "change": "CF8", "same": "CF9",
+           "long": "CF10", "blank": "CF11", "gap": "CF12", "intervening": "CF13", "zero": "CF14"}
 
 
 # Only include notes relevant to the projected synthetic fields.
@@ -55,6 +56,48 @@ def records(case):
         year = dict(year=2017, netProfit="36572", sourceSystem="mfp",
                     qualification=dict(assessment="assessed", metrics=[dict(metric="net_profit", status="reported")]))
         return {FINANCIALS: result(dict(cui=CUI, years=[year]), "Financial statement for 2017, RON.")}
+    if case in ("same", "change", "gap"):
+        def filing(year, value, marked):
+            return dict(year=year, sourceSystem="anaf", turnover=value,
+                        qualification=dict(assessment="assessed",
+                                           metrics=[dict(metric="turnover", status="reported")]),
+                        reportingForm="ifrs" if marked else None,
+                        formEvidence="anaf_statement_layout" if marked else None)
+        latest = filing(2021 if case == "gap" else 2024, "24000.00", True)
+        prior = filing(2019 if case == "gap" else 2023, "18000.00", case != "change")
+        trend = dict(fromYear=prior["year"], toYear=latest["year"],
+                     turnoverDelta="6000.00" if case != "change" else None,
+                     turnoverDeltaReason=None if case != "change" else "reporting_form_changed")
+        series = dict(cui=CUI, years=[latest, prior], latest=latest, trajectory=trend,
+                      longFormOnly=[], ifrsFormYears=[])
+        return {FINANCIALS: result(series, f"2 financial years. Latest {latest['year']} turnover 24000.00 RON.")}
+    if case == "intervening":
+        def early(year):
+            return dict(year=year, sourceSystem="mfp", reportingForm=None)
+        latest, prior = early(2017), early(2015)
+        ledger = [dict(year=2016, sourceSystem="mfp", filerClass="ir")]
+        series = dict(cui=CUI, years=[latest, prior], latest=latest,
+                      longFormOnly=ledger, ifrsFormYears=None,
+                      trajectory=dict(fromYear=2015, toYear=2017, turnoverDelta=None,
+                                      turnoverDeltaReason="reporting_form_changed"))
+        return {FINANCIALS: result(series, "2 financial years. 1 long-format-only statement outside the series. "
+                                   "IFRS-form years unknown.")}
+    if case == "zero":
+        year = dict(year=2016, sourceSystem="mfp", turnover="0", reportingForm=None,
+                    qualification=dict(assessment="assessed",
+                                       metrics=[dict(metric="turnover", status="reported")]))
+        return {FINANCIALS: result(dict(cui=CUI, years=[year], latest=year, trajectory=None,
+                                        longFormOnly=[], ifrsFormYears=[]),
+                                   "1 financial year. Latest 2016 turnover 0 RON.")}
+    if case in ("long", "blank"):
+        ledger = [dict(year=2016, sourceSystem="mfp", filerClass="ir")]
+        observed = [dict(year=2016, sourceSystem="mfp", reportingForm="ifrs",
+                         formEvidence="mfp_filer_class_ir", turnover=None, employees="21")]
+        series = dict(cui=CUI, years=[], latest=None, trajectory=None,
+                      longFormOnly=ledger, ifrsFormYears=None if case == "long" else observed)
+        flag = ("IFRS-form years unknown." if case == "long"
+                else "1 IFRS-form year from the Ministry of Finance IFRS file (source observations, not qualified).")
+        return {FINANCIALS: result(series, "0 financial years. 1 long-format-only statement outside the series. " + flag)}
     raise ValueError("Unknown company fixture")
 
 
@@ -64,6 +107,14 @@ def panel_records(case, target, arm):
     # returns field-specific explanations alongside those facts.
     if case in NOTES and (target != SNAPSHOT or arm == "wording"):
         sample[SNAPSHOT]["value"]["summary"] += " " + NOTES[case]
+    if FINANCIALS in sample and (target != FINANCIALS or arm == "wording"):
+        if case in ("gap", "intervening"):
+            sample[FINANCIALS]["value"]["summary"] += " The latest series entries span a gap. Other filings can exist. Year-on-year change is unknown."
+        if case in ("held", "same", "change", "gap"):
+            sample[FINANCIALS]["value"]["summary"] += " ANAF links are current queries and can differ from the capture."
+        if case == "blank":
+            sample[FINANCIALS]["value"]["summary"] += (
+                " IFRS file turnover is the form's net turnover. Employees are a headcount. Missing figures differ from zero.")
     return sample
 
 

@@ -60,3 +60,33 @@ The new description is 463 UTF-8 bytes, down from 5,024. The table measures actu
 Both versions returned a supported choice and citation in all 24 sessions per model. The revised wording saved a median 1,047 first-step input tokens on Flash and 1,005 on GLM in matched pairs. Comparing two medians can give a slightly different number. Flash made one extra call. On some public-flow questions GLM tried the general entity profile first. The simulator supplied the breakdown only on the company profile. These are small, constrained trials. The initial and final panels differ in prompt, scorer, result notes and catalog size, so the change between panels cannot be attributed to wording alone.
 
 Keep the revised label and notes. If a client omits the notes or a boundary regresses, restoring the previous description and removing the added summary text requires no identifier, schema or permission change.
+
+## Financial statement results
+
+The series is about statements for one CUI. A public body or nonprofit may file a statement too. Known non-public organizations remain excluded. ANAF observations begin in financial year 2019. Earlier Ministry data cover financial years 2008–2018. A layout fingerprint identifies the indicator arrangement. It cannot authenticate the numerical values or prove that a current ANAF link still shows a stored observation.
+
+A year has its own admission policy and per-metric status. Only a reported figure qualifies for comparisons. A hold can coexist with a visible source value. The qualified net result comes from the evaluator. Legacy quality flags are advisory and their absence gives no assurance. The two most recent entries can be several years apart. A reported difference between those entries cannot establish year-on-year growth across a gap.
+
+Long-form records establish that a statement was filed even when it has no typed entry. The separate Ministry IFRS file can supply unqualified source figures. Its turnover is the form's net turnover. Its net result requires both profit and loss. Employees are a headcount. A missing figure may reflect a blank or a layout without one verified mapping. The recording of a zero is a different observation.
+
+The paired test uses 17 definitions. It holds the profile constant, varies the financials label and summary notes, and requires the matching CUI, a correct choice and a citation. In one pair the turnover numbers and question stay fixed while the form marker, its evidence and the computed comparison change. In another pair the same turnover question covers a blank value and an observed zero. The edition question checks whether the profile is still discoverable.
+
+```sh
+python3 -B scripts/mcp-eval/metadata.py --model flash --company get_company_financials --confirmation --plan
+python3 -B scripts/mcp-eval/metadata.py --model glm --company get_company_financials --confirmation --cases gap long blank zero intervening
+```
+
+Repeat with the other model. Remove the case filter for all ten pairs. A run logs the provider, shuffled schedule fingerprint, scores and usage counters. The [summarizer](../../scripts/mcp-eval/summarize.py) accepts one log on standard input.
+
+The first statement draft used 743 bytes. It left a gap in the series open to interpretation as a missing filing and made the zero caveat depend on an IFRS result. The revised 821-byte description and notes clarify both cases. The original used 3,236 bytes. We aligned the two versions of the blank-value question and added a zero and a filing outside the series between two represented years. The revised comparison uses those three cases plus a gap and a long-form filing.
+
+| Panel   | Model | RO decisions | EN decisions | First evidence | Calls   | Retries | First input        | Cumulative input    |
+| ------- | ----- | ------------ | ------------ | -------------- | ------- | ------- | ------------------ | ------------------- |
+| Initial | Flash | 8 → 8        | 8 → 8        | 16 → 16        | 16 → 16 | 0 → 0   | 10,454.5 → 9,887.5 | 21,183 → 20,076     |
+| Initial | GLM   | 8 → 8        | 8 → 8        | 16 → 16        | 17 → 21 | 0 → 0   | 9,877.5 → 9,314.5  | 20,010.5 → 18,962.5 |
+| Revised | Flash | 5 → 5        | 5 → 5        | 10 → 10        | 10 → 10 | 0 → 0   | 10,462.5 → 9,913   | 21,206.5 → 20,141   |
+| Revised | GLM   | 5 → 5        | 5 → 5        | 10 → 10        | 10 → 10 | 0 → 0   | 9,879 → 9,340      | 20,051 → 18,954     |
+
+The original and revised versions passed all 40 follow-up decisions with one call each. Median paired first-step savings were 548 tokens on Flash and 542 on GLM. GLM's initial comparison used four additional calls across 16 candidate sessions. Their absence in the follow-up does not prove that the revision eliminates extra calls, because the cases differ. The revised wording preserves a distinction between the last two available figures and a year-on-year comparison. Neither the calculation nor any returned metric changed.
+
+The original snapshot confirmation is reproducible at `beacb633`. Run the revised statement comparison at the subsequent statement commit to hold the other descriptions fixed. The rejected pilot copies and old free-text heuristics are historical observations. The committed runner tests the current implementation.

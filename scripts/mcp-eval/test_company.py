@@ -90,6 +90,43 @@ class CompanyProbes(unittest.TestCase):
         self.assertEqual(wrong["outcome"], "missing_evidence")
         self.assertEqual(wrong["firstTool"], company.SNAPSHOT)
 
+    def test_reporting_form_changes_the_answer_with_identical_money_and_prompt(self):
+        questions = self.fixture["financialConfirmation"]
+        by_id = {q["id"]: q for q in questions}
+        for lang in ("ro", "en"):
+            self.assertEqual(by_id["same"][lang], by_id["change"][lang])
+        self.assertNotEqual(by_id["same"]["correct"], by_id["change"]["correct"])
+        jobs, _ = schedule(dict(tools=self.tools, guide={}), dict(self.fixture, questions=questions),
+                           ["original", "wording"], False, None, company.FINANCIALS)
+        for old, new in zip(jobs[::2], jobs[1::2]):
+            self.assertNotIn("correct", new["context"])
+            self.assertEqual(old["question"], new["question"])
+            for name, row in old["context"]["records"].items():
+                revised = new["context"]["records"][name]
+                self.assertEqual(row["value"]["item"], revised["value"]["item"])
+                if name != company.FINANCIALS:
+                    self.assertEqual(row, revised)
+        def series(case):
+            return company.records(case)[company.FINANCIALS]["value"]["item"]
+        self.assertEqual([y["turnover"] for y in series("same")["years"]],
+                         [y["turnover"] for y in series("change")["years"]])
+        self.assertEqual(series("change")["trajectory"]["turnoverDeltaReason"], "reporting_form_changed")
+        self.assertEqual(series("same")["trajectory"]["turnoverDelta"], "6000.00")
+        self.assertEqual(series("gap")["trajectory"]["fromYear"], 2019)
+        self.assertEqual(series("gap")["trajectory"]["toYear"], 2021)
+        self.assertIn("span a gap", company.panel_records("gap", company.FINANCIALS, "wording")
+                      [company.FINANCIALS]["value"]["summary"])
+        self.assertIsNone(series("long")["ifrsFormYears"])
+        self.assertTrue(series("long")["longFormOnly"])
+        self.assertIsNone(series("blank")["ifrsFormYears"][0]["turnover"])
+        self.assertEqual(series("zero")["latest"]["turnover"], "0")
+        self.assertEqual(series("intervening")["longFormOnly"][0]["year"], 2016)
+        for lang in ("ro", "en"):
+            self.assertEqual(by_id["zero"][lang], by_id["blank"][lang])
+        self.assertNotEqual(by_id["zero"]["correct"], by_id["blank"]["correct"])
+        self.assertIn("Other filings can exist", company.panel_records("intervening", company.FINANCIALS,
+                                                                       "wording")[company.FINANCIALS]["value"]["summary"])
+
     def test_choice_answers_and_negated_claims(self):
         for row in self.fixture["confirmation"]:
             case, letter = row["id"], row["correct"]

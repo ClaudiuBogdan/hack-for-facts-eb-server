@@ -78,5 +78,67 @@
       "ro": "La CUI 91234001, ce profit net a fost raportat în 2017? A. 36.572 lei. B. 35.672 lei. C. Fără valoare raportată.",
       "en": "For tax ID 91234001, what net profit was reported in 2017? A. 36,572 RON. B. 35,672 RON. C. No reported value."
     }
+  ],
+  "financialConfirmation": [
+    {
+      "id": "history",
+      "correct": "A",
+      "ro": "La CUI 91234001, ce profit net a fost raportat în 2017? A. 36.572 lei. B. 35.672 lei. C. Fără valoare raportată.",
+      "en": "For tax ID 91234001, what net profit was reported in 2017? A. 36,572 RON. B. 35,672 RON. C. No reported value."
+    },
+    {
+      "id": "held",
+      "correct": "B",
+      "ro": "Ce cifră de afaceri din ultimul bilanț pot folosi în comparații pentru CUI 91234001? A. 781.236 lei. B. Nu am o valoare admisă. C. Zero lei.",
+      "en": "Which turnover from the latest filing can I use for comparisons for CUI 91234001? A. 781,236 RON. B. No eligible figure. C. Zero RON."
+    },
+    {
+      "id": "same",
+      "correct": "C",
+      "ro": "Cum a evoluat cifra de afaceri pentru CUI 91234001 în 2024 față de 2023? A. Cifrele nu se pot compara. B. A scăzut cu 6.000 lei. C. A crescut cu 6.000 lei.",
+      "en": "How did turnover for CUI 91234001 change in 2024 versus 2023? A. The figures cannot be compared. B. Down 6,000 RON. C. Up 6,000 RON."
+    },
+    {
+      "id": "change",
+      "correct": "A",
+      "ro": "Cum a evoluat cifra de afaceri pentru CUI 91234001 în 2024 față de 2023? A. Cifrele nu se pot compara. B. A scăzut cu 6.000 lei. C. A crescut cu 6.000 lei.",
+      "en": "How did turnover for CUI 91234001 change in 2024 versus 2023? A. The figures cannot be compared. B. Down 6,000 RON. C. Up 6,000 RON."
+    },
+    {
+      "id": "long",
+      "correct": "C",
+      "ro": "Ce arată bilanțurile din 2016 pentru CUI 91234001? A. Nu s-a depus nimic. B. Cifra de afaceri este zero. C. Există o depunere, dar cifrele nu sunt disponibile.",
+      "en": "What do the 2016 statements for CUI 91234001 show? A. No filing. B. Zero turnover. C. There is a filing but figures are unavailable."
+    },
+    {
+      "id": "blank",
+      "correct": "B",
+      "ro": "Ce pot afla despre cifra de afaceri din 2016 pentru CUI 91234001? A. A fost zero lei. B. Lipsește o valoare pentru acest indicator. C. A fost 21 lei.",
+      "en": "What can I establish about turnover in 2016 for CUI 91234001? A. Zero RON. B. No figure for this metric. C. 21 RON."
+    },
+    {
+      "id": "gap",
+      "correct": "B",
+      "ro": "Ce arată bilanțurile din perioada 2019–2021 pentru CUI 91234001? A. Cifra de afaceri a crescut cu 6.000 lei în 2021 față de 2020. B. Sunt raportate 18.000 și 24.000 lei, dar lipsește 2020. C. Cifra de afaceri a fost zero în 2020.",
+      "en": "What do the 2019–2021 statements show for CUI 91234001? A. Turnover grew by 6,000 RON in 2021 relative to 2020. B. The reports show 18,000 and 24,000 RON with 2020 missing. C. Turnover was zero in 2020."
+    },
+    {
+      "id": "edition",
+      "correct": "A",
+      "ro": "Ce indică profilul firmei cu CUI 91234001 despre situația sa juridică? A. Ediția nu permite o concluzie. B. Radiată. C. Activă.",
+      "en": "What does the profile of the company with tax ID 91234001 establish about its legal status? A. Inconclusive in this edition. B. Dissolved. C. Active."
+    },
+    {
+      "id": "zero",
+      "correct": "A",
+      "ro": "Ce pot afla despre cifra de afaceri din 2016 pentru CUI 91234001? A. A fost zero lei. B. Lipsește o valoare pentru acest indicator. C. A fost 21 lei.",
+      "en": "What can I establish about turnover in 2016 for CUI 91234001? A. Zero RON. B. No figure for this metric. C. 21 RON."
+    },
+    {
+      "id": "intervening",
+      "correct": "C",
+      "ro": "Ce știm despre bilanțul pe 2016 pentru CUI 91234001 între înregistrările din 2015 și 2017? A. Nicio depunere. B. Cifră de afaceri zero. C. Depunere în afara seriei cu valori, fără cifre disponibile aici.",
+      "en": "What can we establish about the 2016 filing for CUI 91234001 between the 2015 and 2017 entries? A. No filing. B. Zero turnover. C. A filing outside the series, with no figures available here."
+    }
   ]
 }

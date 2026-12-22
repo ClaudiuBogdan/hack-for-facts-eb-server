@@ -327,8 +327,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
 
   const getFinancials: KernelMcpTool = {
     name: 'get_company_financials',
+    title: 'Company financial statements by year',
     description:
-      "Financial-statement (bilanț) year series by CUI, plus computed latest year and a latest-vs-prior trajectory (exact decimals at the inputs' own scale). Source observations by CUI, not company membership: the CUI may have no directory company (no core organization, or a public NGO/public body) - it is not necessarily a company. Statements are withheld when a known organization for the CUI is non-public. Values are the exact ORIGINAL source strings; employees is a bigint string. Each year carries sourceSystem (anaf FY2019+, mfp FY2008-2018), source (the publisher URL, never guessed: for anaf the CURRENT ANAF query of that statement's year and CUI, which can differ from the retained capture and is no custody proof; statementProfileHash fingerprints the indicator layout, not values) and qualification under the active published admission policy: assessment (not_assessed never means reported), policy version/digest/approval date, 21 metric statuses and the evaluator's netResult. Only a value whose status is reported is qualified for use, sums or comparison (the net result only via qualification.netResult); held values stay visible with their status and hold reason. trajectory deltas use reported values only and name the reason when null (reporting_form_changed = the two years are on different reporting forms, or IFRS-file years, known from ifrsFormYears or longFormOnly (filerClass ir), lie between them: such years are not comparable). qualityAssessment carries dated, warn-only legacy anomaly flags plus assessedYears (years with any flag corpus-wide, context only): advisory context, not admission. A missing flag is NOT an assessment: a statement without a flag is unassessed, neither checked nor clean, in any year. longFormOnly lists statements kept outside the typed series by policy (long format only, e.g. MFP IFRS filers, filerClass ir): year, class and anchor file only (file-level: no row is named), no figures; those years are not missing filings, and figures for them come only from ifrsFormYears. longFormOnly null = unknown (the ledger is not readable here), [] = none. A CUI with only long-format statements answers years [] and latest null. ifrsFormYears carries the figures of the Ministry of Finance IFRS-file years (filerClass ir, FY2012-2018): turnover (the reporting form's net turnover, not an IFRS income-statement sales line), netProfit, netLoss, netResult (only when both legs were filed) and employees (a headcount, never money), each with its file URL, capture and line. They are source observations with a verified mapping, outside the admission policy: not qualified, never part of years, latest or trajectory, and null means no figure (a blank source cell, or a layout without exactly one verified rule for the metric), never 0. ifrsFormYears null = unknown (the views are not readable here; no year is marked then), [] = none. Each typed year carries reportingForm: ifrs with formEvidence (FY2019+: ANAF published it on its IFRS statement layout), or null = not marked, never the ordinary form. Years are not joinable, additive or comparable across a change of form or across an unmarked or missing year; the net result of an IFRS-form typed year comes only from qualification.netResult.",
+      'Annual statements (bilanțuri) by CUI, latest year and change from the previous series entry. A CUI need not represent a company. Known non-public organizations are excluded. Only reported metrics qualify, with net result from qualification.netResult. Missing flags give no assurance. A null reportingForm means unmarked, never the ordinary form. Years across a form change, missing year or unmarked year lack a comparable basis. Different forms or intervening years in ifrsFormYears or longFormOnly (filerClass ir) can trigger reporting_form_changed. longFormOnly records filings outside the series, even when years is empty. IFRS file figures are unqualified. A null figure means no value, never zero. IFRS blanks or layouts without exactly one verified rule return null. Null lists mean unknown, empty lists mean none.',
     inputShape: { cui: z.string().describe('CUI/CIF (digits only).') },
     async handler(args): Promise<McpToolOutput> {
       const cui = strArg(args, 'cui');
@@ -370,7 +371,18 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
             : ifrsYears > 0
               ? `; ${n(ifrsYears)} IFRS-form year(s) from the Ministry of Finance IFRS file (source observations, not qualified)`
               : '') +
-          '.',
+          '.' +
+          (f.trajectory?.fromYear != null &&
+          f.trajectory.toYear !== null &&
+          f.trajectory.toYear - f.trajectory.fromYear > 1
+            ? ' The latest series entries span a gap. Other filings can exist. Year-on-year change is unknown.'
+            : '') +
+          (f.years.some((year) => year.sourceSystem === 'anaf')
+            ? ' ANAF links are current queries and can differ from the capture.'
+            : '') +
+          (ifrsYears > 0
+            ? " IFRS file turnover is the form's net turnover. Employees are a headcount. Missing figures differ from zero."
+            : ''),
       };
     },
   };

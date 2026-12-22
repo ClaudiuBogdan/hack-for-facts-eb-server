@@ -936,6 +936,9 @@ describe('the IFRS-form series on the transports', () => {
       };
       summary?: string;
     };
+    expect(out.summary).toContain('ANAF links are current queries');
+    expect(out.summary).toContain('Employees are a headcount');
+    expect(out.summary).toContain('Missing figures differ from zero');
     expect(out.item?.ifrsFormYears).toEqual([IFRS_2015, IFRS_2014]);
     expect(out.item?.years.map((y) => [y.year, y.reportingForm])).toEqual([
       [2024, 'ifrs'],
@@ -955,6 +958,19 @@ describe('the IFRS-form series on the transports', () => {
     }
   });
 
+  it('MCP: a gap between the latest filings is visible even without an assessed metric', async () => {
+    const run = async (year: number) => {
+      const tool = financialsTool(
+        seriesRepo(ok(null), [typedYear(2021, ANAF_IFRS_LAYOUT), typedYear(year, ANAF_IFRS_LAYOUT)])
+      );
+      return (await tool.handler({ cui: OMV })) as { summary?: string };
+    };
+    expect((await run(2019)).summary).toContain(
+      'The latest series entries span a gap. Other filings can exist. Year-on-year change is unknown.'
+    );
+    expect((await run(2020)).summary).not.toContain('Year-on-year change is unknown');
+  });
+
   it('MCP: unknown is said as unknown, and long-format years with figures are not called figureless', async () => {
     const unknown = (await financialsTool(seriesRepo(ok(null))).handler({ cui: OMV })) as {
       item?: { ifrsFormYears: unknown };
@@ -962,6 +978,7 @@ describe('the IFRS-form series on the transports', () => {
     };
     expect(unknown.item?.ifrsFormYears).toBeNull();
     expect(unknown.summary).toContain('IFRS-form years unknown');
+    expect(unknown.summary).not.toContain('Employees are a headcount');
     const LONG = {
       year: 2015,
       sourceSystem: 'mfp',
@@ -975,7 +992,7 @@ describe('the IFRS-form series on the transports', () => {
     });
     const out = (await financialsTool(both).handler({ cui: OMV })) as { summary?: string };
     expect(out.summary).toBe(
-      `0 financial year(s) for CUI ${OMV}; 1 long-format-only statement(s) outside the series; 1 IFRS-form year(s) from the Ministry of Finance IFRS file (source observations, not qualified).`
+      `0 financial year(s) for CUI ${OMV}; 1 long-format-only statement(s) outside the series; 1 IFRS-form year(s) from the Ministry of Finance IFRS file (source observations, not qualified). IFRS file turnover is the form's net turnover. Employees are a headcount. Missing figures differ from zero.`
     );
   });
 });

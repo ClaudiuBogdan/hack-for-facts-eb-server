@@ -221,10 +221,11 @@ def main():
             parser.error("Choose --arms original wording for a company comparison")
         path = FIXTURE.with_name("company.json")
     fixture = json.loads(path.read_text())
-    if args.confirmation and "confirmation" not in fixture:
-        parser.error("No confirmation questions for this panel")
     if args.confirmation:
-        fixture["questions"] = fixture["confirmation"]
+        key = "financialConfirmation" if args.company == company.FINANCIALS else "confirmation"
+        if key not in fixture:
+            parser.error("No confirmation questions for this panel")
+        fixture["questions"] = fixture[key]
     if args.cases and not set(args.cases) <= {q["id"] for q in fixture["questions"]}:
         parser.error("Unknown case in the selected panel")
     jobs, variants = schedule(catalog(), fixture, args.arms, args.full, args.cases, args.company)
