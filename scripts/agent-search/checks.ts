@@ -152,8 +152,8 @@ export function recordPaths(md: string, origin: string) {
     } else if (!line.startsWith('|')) {
       buyerTotals = false;
     }
-    if (!/^\| (?:\d{4}-\d{2}-\d{2}|—) \|/u.test(line) || line.split(/(?<!\\)\|/u).length !== 6)
-      continue;
+    if (!/^\| (?:\d{4}-\d{2}-\d{2}|—) \|/u.test(line)) continue;
+    requireCheck(line.split(/(?<!\\)\|/u).length === 6, 'record');
     if (buyerTotals && /^\| — \| (?:—|(?:RO)?\d+) \| (?:—|-?[\d.]+ lei) \| [\d.]+ \|$/u.test(line))
       continue;
     rows.push(line);

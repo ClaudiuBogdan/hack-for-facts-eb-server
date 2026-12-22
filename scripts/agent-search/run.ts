@@ -99,7 +99,7 @@ async function page(path: string, accept = 'text/html') {
     }
     requireCheck(
       res.status === 200 && res.headers.get('content-type')?.includes(accept) === true,
-      'response'
+      res.status === 200 ? 'response' : 'http-' + String(res.status)
     );
     return res.text();
   }
