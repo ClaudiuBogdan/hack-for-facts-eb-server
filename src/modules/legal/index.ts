@@ -20,6 +20,7 @@
 import './shell/db/schema.js';
 
 import {
+  ACT_TEXTS,
   createCache,
   type CapabilityResolver,
   type ContributorRegistry,
@@ -33,6 +34,7 @@ import {
   type ProdDatabase,
   type SourceContributor,
   type SyntheticClient,
+  withTextMasked,
 } from '@/modules/shared/index.js';
 
 import {
@@ -75,7 +77,6 @@ import { makeLegalV2HitVerifier } from './shell/repo/v2/search-verify-v2.js';
 import { makeLegalVocabRepo } from './shell/repo/vocab-repo.js';
 import { makeLegalAnalyticsRoutes } from './shell/rest/analytics-routes.js';
 import { makeLegalRoutes } from './shell/rest/routes.js';
-import { withActTextMasked } from './shell/text-mask.js';
 
 import type {
   LegalActsRepo,
@@ -273,7 +274,7 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
     ...actsMcpTools,
     ...mo.mcpTools,
     makeLegalAnalyticsMcpTool(analytics, clientBaseUrl),
-  ].map(withActTextMasked);
+  ].map((tool) => withTextMasked(tool, ACT_TEXTS));
   const renderRoutes = makeLegalRoutes({
     render,
     ...(renderSource !== undefined && { source: renderSource }),
@@ -366,4 +367,3 @@ export * from './core/types.js';
 export { legalActsSpec, LEGAL_FILTER_SPECS } from './shell/filters/legal-acts.spec.js';
 export { makeLegalActLoader } from './shell/loader/legal-act-loader.js';
 export { probeLegalHnsw } from './shell/capability.js';
-export { maskActTextFields, refuseMaskedNumbers } from './shell/text-mask.js';

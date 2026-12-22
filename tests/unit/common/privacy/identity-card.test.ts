@@ -1,0 +1,198 @@
+/** Identity cards in a text: which numbers are replaced, which stay, and the lengths. */
+import { describe, expect, it } from 'vitest';
+
+import { inputHoldsMaskedNumber, maskActText, maskActTextDeep } from '@/common/privacy/act-text.js';
+import { cardRanges } from '@/common/privacy/identity-card.js';
+
+import {
+  CARD,
+  CARD_NUMBER,
+  SERIES,
+  VALID,
+  cardStars,
+  stars,
+} from '../../../fixtures/legal/digits.js';
+
+const always = (text: string): string => maskActText(text, {});
+const HIDDEN = cardStars(CARD.length);
+const NUMBER = cardStars(CARD_NUMBER.length);
+
+describe('an identity card', () => {
+  it('is replaced from the series to the last digit after a card word or a holder', () => {
+    for (const before of [
+      'C.I. seria',
+      'CI seria',
+      'CI SERIA',
+      'B.I. seria',
+      'c.i. seria',
+      'ci serie',
+      'carte de identitate seria',
+      'cartea electronică de identitate seria',
+      'cărţii de identitate seria',
+      'cărți de identitate: seria',
+      'actul de identitate seria',
+      'buletinul seria',
+      'legitimat cu seria',
+      'legitimată cu seria',
+      'identificat prin seria',
+      'posesor al seria',
+      'C.I. ................ seria',
+      'C.I. | seria |',
+      'C.I.\nseria\n',
+    ])
+      expect(always(`${before} ${CARD}, din`), before).toBe(`${before} ${HIDDEN}, din`);
+  });
+
+  it('takes the usual ways to write the number', () => {
+    for (const written of [
+      `${SERIES}, numărul ${CARD_NUMBER}`,
+      `${SERIES} nr.${CARD_NUMBER}`,
+      `${SERIES} NR ${CARD_NUMBER}`,
+      `${SERIES} ${CARD_NUMBER}`,
+      `${SERIES}\n${CARD_NUMBER}`,
+      `${SERIES.toLowerCase()} numarul ${CARD_NUMBER}`,
+    ])
+      expect(always(`CI seria ${written}, 2 copii`)).toBe(
+        `CI seria ${cardStars(written.length)}, 2 copii`
+      );
+  });
+
+  it('replaces the number alone when the series is written in another way', () => {
+    for (const between of ['Q.W. nr. ', 'Q.W. ', 'Q W ', `${SERIES} și numărul `])
+      expect(always(`B.I. seria ${between}${CARD_NUMBER}.`)).toBe(
+        `B.I. seria ${between}${NUMBER}.`
+      );
+  });
+
+  it('is known by its issuer too', () => {
+    for (const issuer of [
+      'eliberată de SPCLEP Exemplu',
+      'eliberat la 1.02.2010 de S.P.C.L.E.P.',
+      'eliberat de Poliția Exemplu',
+      'eliberată de Evidenţa populaţiei',
+    ])
+      expect(always(`seria ${CARD}, ${issuer}`)).toBe(`seria ${HIDDEN}, ${issuer}`);
+  });
+
+  it('stands beside a code, each with its own placeholder', () => {
+    expect(maskActText(`CI seria ${CARD}, CNP ${VALID}`)).toBe(
+      `CI seria ${HIDDEN}, CNP ${stars(13)}`
+    );
+    expect(always(`C.I., CNP ${VALID}, seria ${CARD}`)).toBe(
+      `C.I., CNP ${stars(13)}, seria ${HIDDEN}`
+    );
+  });
+
+  it('gives way to a code that overlaps it', () => {
+    const text = `CI seria ${SERIES} ${CARD_NUMBER} 78 9012`;
+    expect(maskActText(text)).toBe(`CI seria ${stars(text.length - 9)}`);
+  });
+
+  it('leaves other series and other numbers', () => {
+    for (const text of [
+      `contract seria ${CARD}`,
+      `certificat de producător seria ${CARD}`,
+      `seria ${CARD}, eliberat de Primăria Exemplu`,
+      `carte de identitate seria ${CARD}7`,
+      `carte de identitate seria ${SERIES} nr. ${CARD_NUMBER.slice(1)}`,
+      `carte de identitate seria ${SERIES} nr. 12 34 56`,
+      `act de identitate nr. ${CARD_NUMBER}`,
+      `act de identitate nr. ${CARD_NUMBER}7`,
+      `C.I.F. seria ${CARD}`,
+      `C.I. Parhon, CPV 12345678-9`,
+      'actele de identitate; PL-x 123/2019',
+      `C.I. seria ${SERIES} nr. 1234xx`,
+      `C.I. ${'x'.repeat(45)} seria ${CARD}`,
+    ])
+      expect(always(text)).toBe(text);
+  });
+
+  it('a card word names the first number after it only', () => {
+    expect(always(`C.I. seria ${CARD}, contract seria ${CARD}`)).toBe(
+      `C.I. seria ${HIDDEN}, contract seria ${CARD}`
+    );
+  });
+
+  it('masking a masked text again changes nothing', () => {
+    for (const text of [
+      `C.I. seria ${CARD}, contract seria ${CARD}`,
+      `B.I. seria Q.W. nr. ${CARD_NUMBER}, contract seria ${CARD}`,
+      `seria ${CARD}, eliberată de SPCLEP, contract seria ${CARD}`,
+    ])
+      for (const options of [{}, { near: true }, { excerpt: true }, { cardsOnly: true }]) {
+        const once = maskActText(text, options);
+        expect(once).not.toBe(text);
+        expect(once).toHaveLength(text.length);
+        expect(maskActText(once, options)).toBe(once);
+      }
+  });
+
+  it('is read without the highlight marks of a search', () => {
+    expect(maskActText(`C.I. <em>seria</em> ${SERIES} nr. <em>${CARD_NUMBER}</em>`)).toBe(
+      `C.I. seria ${HIDDEN}`
+    );
+  });
+});
+
+describe('a card in a text that arrives cut', () => {
+  const cut = (text: string): string => maskActText(text, { excerpt: true });
+  const filler = 'privind lucrările publice din județ '.repeat(4);
+
+  it('needs no card word near the ends', () => {
+    expect(cut(`seria ${CARD}, domiciliat ${filler}`)).toBe(
+      `seria ${HIDDEN}, domiciliat ${filler}`
+    );
+    expect(cut(`${filler} seria ${CARD}, elib`)).toBe(`${filler} seria ${HIDDEN}, elib`);
+    const inside = `${filler} contract seria ${CARD} ${filler}`;
+    expect(cut(inside)).toBe(inside);
+  });
+
+  it('loses the first digits of a number cut at the end', () => {
+    for (const digits of [1, 3, 5]) {
+      const number = `${SERIES} nr. ${CARD_NUMBER.slice(0, digits)}`;
+      for (const end of ['', '…', ' ...'])
+        expect(cut(`${filler} seria ${number}${end}`)).toBe(
+          `${filler} seria ${cardStars(number.length)}${end}`
+        );
+    }
+    const whole = `seria ${SERIES} nr. 123 din registru`;
+    expect(cut(whole)).toBe(whole);
+  });
+});
+
+describe('texts that are not legislation', () => {
+  it('lose the cards and nothing else', () => {
+    const text = `cont ${VALID}, C.I. seria ${CARD}, ${'7'.repeat(12)}`;
+    expect(maskActTextDeep({ items: [{ text }] }, { cardsOnly: true })).toEqual({
+      items: [{ text: text.replace(CARD, HIDDEN) }],
+    });
+  });
+
+  it('a summary counts as cut there, and only there', () => {
+    const value = { summary: `seria ${CARD}`, text: `seria ${CARD}` };
+    expect(maskActTextDeep(value, { cardsOnly: true })).toEqual({
+      summary: `seria ${HIDDEN}`,
+      text: `seria ${CARD}`,
+    });
+    expect(maskActTextDeep(value)).toBe(value);
+  });
+});
+
+it('a search for a card is refused, one for a series is not', () => {
+  for (const options of [{}, { cardsOnly: true }]) {
+    expect(inputHoldsMaskedNumber({ q: `CI seria ${CARD}` }, options)).toBe(true);
+    expect(inputHoldsMaskedNumber({ q: `contract seria ${CARD}` }, options)).toBe(false);
+  }
+  expect(inputHoldsMaskedNumber({ q: VALID }, { cardsOnly: true })).toBe(false);
+});
+
+it('reads a long text with many series quickly', () => {
+  const text = `C.I. seria ${SERIES}; seria A nr. 1, act, carte ... `.repeat(20_000);
+  const t0 = performance.now();
+  expect(cardRanges(text)).toEqual([]);
+  expect(performance.now() - t0).toBeLessThan(3000);
+  const cards = `C.I. seria ${CARD}\n`.repeat(20_000);
+  const t1 = performance.now();
+  expect(cardRanges(cards)).toHaveLength(20_000);
+  expect(performance.now() - t1).toBeLessThan(3000);
+});

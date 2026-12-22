@@ -17,6 +17,18 @@
 
 import './shell/db/schema.js';
 
+import {
+  PARLIAMENT_TEXTS,
+  withTextMasked,
+  type ContributorRegistry,
+  type GraphqlSlice,
+  type KernelMcpTool,
+  type LegalActByIdLoader,
+  type MeiliClient,
+  type ProdDatabase,
+  type SourceContributor,
+} from '@/modules/shared/index.js';
+
 import { makeParliamentContributor } from './shell/contributor.js';
 import { makeParliamentResolvers } from './shell/graphql/resolvers.js';
 import { parliamentTypeDefs } from './shell/graphql/typedefs.js';
@@ -27,15 +39,6 @@ import { makeSpeechSearch, type SpeechSearchConfig } from './shell/search/speech
 import { makeSpeechDayCounts, type SpeechDayCounts } from './shell/speech-day-counts.js';
 
 import type { ParliamentRepo } from './core/ports.js';
-import type {
-  ContributorRegistry,
-  GraphqlSlice,
-  KernelMcpTool,
-  LegalActByIdLoader,
-  MeiliClient,
-  ProdDatabase,
-  SourceContributor,
-} from '@/modules/shared/index.js';
 import type { FastifyPluginAsync } from 'fastify';
 import type { Kysely } from 'kysely';
 
@@ -107,7 +110,9 @@ export const makeParliamentModule = (deps: ParliamentModuleDeps): ParliamentModu
       // Default deny: the data-quality surface is closed unless the app wires a guard.
       isApiKeyAuthorized: deps.isApiKeyAuthorized ?? ((): boolean => false),
     }),
-    mcpTools: makeParliamentMcpTools({ ...stenogramDeps, clientBaseUrl }),
+    mcpTools: makeParliamentMcpTools({ ...stenogramDeps, clientBaseUrl }).map((tool) =>
+      withTextMasked(tool, PARLIAMENT_TEXTS)
+    ),
     contributor,
     routesPlugin: makeParliamentRoutes({
       ...stenogramDeps,

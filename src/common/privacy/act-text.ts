@@ -14,7 +14,12 @@
  * one ("CNP", "cod numeric personal": `holdsCodeContext`); a short text (a title, an excerpt, a
  * summary, a tool's answer) does not show its context, so there it always applies.
  *
+ * NEAR a code, 12 to 14 single digits in the boxes of a form ("│1│2│") count as one number too.
+ *
  * An excerpt can begin or end inside a number: the digits next to its edges are replaced too.
+ *
+ * The series and number of an identity card (`identity-card.ts`) are always replaced. Texts that are
+ * not legislation can take this part alone (`cardsOnly`): the parliament's do.
  *
  * Only strings are read: a number is never legislation text. Identifiers a caller sends back or
  * compares (cursors, tokens, hashes) are kept by key.
@@ -22,9 +27,10 @@
  * Pure: no I/O, no throws.
  */
 import { isValidCnp } from './cnp.js';
+import { cardRanges } from './identity-card.js';
 
 /** Bumped whenever the rule changes, so a validator over masked text changes with it. */
-export const ACT_TEXT_MASK_VERSION = '2';
+export const ACT_TEXT_MASK_VERSION = '3';
 
 const CNP_LENGTH = 13;
 
@@ -32,6 +38,8 @@ const CNP_LENGTH = 13;
 export interface TextRange {
   readonly start: number;
   readonly end: number;
+  /** The range is an identity card's series and number, not a code. */
+  readonly card?: true;
 }
 
 /** What applies besides the two rules that always do. */
@@ -40,6 +48,8 @@ export interface ActTextOptions {
   readonly near?: boolean;
   /** The text is an excerpt: a number can be cut at either end. */
   readonly excerpt?: boolean;
+  /** Only the identity cards: for a text that is not legislation. */
+  readonly cardsOnly?: boolean;
 }
 
 const isDigit = (c: number): boolean => c >= 48 && c <= 57;
@@ -53,14 +63,18 @@ const SEPARATORS: ReadonlySet<number> = new Set([
 const mayBreakAfter = (digits: number): boolean =>
   digits === 1 || digits === 3 || digits === 5 || digits >= 7;
 
-/** Sorted, with overlapping ranges joined. */
+/** Sorted, with overlapping ranges joined; a card that overlaps a code counts as the code. */
 export const mergeRanges = (ranges: readonly TextRange[]): TextRange[] => {
   const sorted = [...ranges].sort((a, b) => a.start - b.start);
   const merged: TextRange[] = [];
   for (const range of sorted) {
     const last = merged[merged.length - 1];
     if (last !== undefined && range.start < last.end) {
-      merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, range.end) };
+      merged[merged.length - 1] = {
+        start: last.start,
+        end: Math.max(last.end, range.end),
+        ...(last.card === true && range.card === true && { card: true }),
+      };
     } else merged.push(range);
   }
   return merged;
@@ -122,6 +136,20 @@ const nearRangesInChain = (text: string, groups: readonly TextRange[], out: Text
     )
       push(i, DOTTED_SHAPE.length);
   });
+};
+
+/**
+ * Single digits, one box line between two of them, perhaps with spaces beside it. Digits with only a
+ * line break or a space between them are the numbers of a form's fields.
+ */
+const BOXED_DIGITS =
+  /(?<![0-9])[0-9](?:[ \u00a0\u2009\u202f]*[│┃|¦][ \u00a0\u2009\u202f]*[0-9](?![0-9]))+/gu;
+
+const boxedRanges = (text: string, out: TextRange[]): void => {
+  for (const { index, 0: boxes } of text.matchAll(BOXED_DIGITS)) {
+    const digits = boxes.replace(/[^0-9]/gu, '').length;
+    if (Math.abs(digits - CNP_LENGTH) <= 1) out.push({ start: index, end: index + boxes.length });
+  }
 };
 
 /** The maximal chains of digit groups, each group one separator away from the next. */
@@ -215,7 +243,11 @@ const excerptEdges = (text: string, chains: readonly (readonly TextRange[])[]): 
 
 /** What the rule masks in `text`, sorted and disjoint. */
 export const actTextRanges = (text: string, options: ActTextOptions = {}): TextRange[] => {
-  const out: TextRange[] = [];
+  const out: TextRange[] = cardRanges(text, options.excerpt).map((range) => ({
+    ...range,
+    card: true,
+  }));
+  if (options.cardsOnly === true) return out;
   const chains = digitChains(text);
   for (const chain of chains) {
     rangesInChain(text, chain, out);
@@ -223,7 +255,12 @@ export const actTextRanges = (text: string, options: ActTextOptions = {}): TextR
     // join of the ends of two numbers. The group beside a code is masked with it now and then.
     if (options.near === true) nearRangesInChain(text, chain, out);
   }
-  if (options.excerpt === true) for (const range of excerptEdges(text, chains)) out.push(range);
+  if (options.near === true) boxedRanges(text, out);
+  if (options.excerpt === true)
+    for (const range of excerptEdges(text, chains))
+      // Digits at an edge are only a guess: a card found there is known.
+      if (!out.some((r) => r.card === true && r.start < range.end && range.start < r.end))
+        out.push(range);
   return mergeRanges(out);
 };
 
@@ -251,16 +288,19 @@ export const holdsCodeContextDeep = (value: unknown, skippedKey?: string): boole
   );
 };
 
-/** `[CNP********]` for 13 characters, more stars for a longer range. */
-export const placeholderOf = (length: number): string => `[CNP${'*'.repeat(length - 5)}]`;
+/** `[CNP********]` for 13 characters, more stars for a longer range; `[CI***…]` for a card. */
+const placeholderOf = ({ start, end, card }: TextRange): string => {
+  const name = card === true ? '[CI' : '[CNP';
+  return `${name}${'*'.repeat(end - start - name.length - 1)}]`;
+};
 
 /** `text` with each range (sorted, disjoint) replaced by a placeholder of its length. */
 export const replaceRanges = (text: string, ranges: readonly TextRange[]): string => {
   const parts: string[] = [];
   let last = 0;
-  for (const { start, end } of ranges) {
-    parts.push(text.slice(last, start), placeholderOf(end - start));
-    last = end;
+  for (const range of ranges) {
+    parts.push(text.slice(last, range.start), placeholderOf(range));
+    last = range.end;
   }
   parts.push(text.slice(last));
   return parts.join('');
@@ -279,7 +319,10 @@ const WEB_ADDRESS = /^https?:\/\/\S+$/u;
  */
 export const maskActText = (text: string, options: ActTextOptions = { near: true }): string => {
   const plain = text.replace(HIGHLIGHT_MARKS, '');
-  const ranges = actTextRanges(plain, WEB_ADDRESS.test(plain) ? {} : options);
+  const ranges = actTextRanges(
+    plain,
+    WEB_ADDRESS.test(plain) ? { cardsOnly: options.cardsOnly === true } : options
+  );
   return ranges.length === 0 ? text : replaceRanges(plain, ranges);
 };
 
@@ -315,10 +358,14 @@ const isIdentifier = (key: string, value: string): boolean =>
 
 /** The key of a search hit's excerpt, in GraphQL and in the tools' answers. */
 const EXCERPT_KEY = 'snippet';
+/** The key of the first part of a speech; in legislation a summary is a whole text. */
+const SPEECH_PART_KEY = 'summary';
 
 export interface ActTextDeepOptions {
   /** The rules for text near a code (default: yes). */
   readonly near?: boolean;
+  /** Only the identity cards: for texts that are not legislation. */
+  readonly cardsOnly?: boolean;
   /** The key the value itself stands under (a GraphQL field's name). */
   readonly key?: string;
   /** A key whose values the caller has masked itself. */
@@ -331,12 +378,16 @@ export interface ActTextDeepOptions {
  * as is.
  */
 export const maskActTextDeep = <T>(value: T, options: ActTextDeepOptions = {}): T => {
-  const { near = true } = options;
+  const { near = true, cardsOnly = false } = options;
   const walk = (node: unknown, key: string): unknown => {
     if (typeof node === 'string')
       return isIdentifier(key, node)
         ? node
-        : maskActText(node, { near, excerpt: key === EXCERPT_KEY });
+        : maskActText(node, {
+            near,
+            cardsOnly,
+            excerpt: key === EXCERPT_KEY || (cardsOnly && key === SPEECH_PART_KEY),
+          });
     if (typeof node !== 'object' || node === null) return node;
     const toJson = (node as { toJSON?: unknown }).toJSON;
     if (typeof toJson === 'function') {
@@ -373,13 +424,17 @@ export const maskActTextDeep = <T>(value: T, options: ActTextDeepOptions = {}): 
 const CURSOR_ARGUMENTS: ReadonlySet<string> = new Set(['after', 'cursor']);
 
 /**
- * Whether a legislation search input holds a number the rules that always apply would mask: such a
- * search is refused, so its answer says nothing about the number.
+ * Whether a search input holds a number the rules that always apply would mask: such a search is
+ * refused, so its answer says nothing about the number.
  */
-export const inputHoldsMaskedNumber = (value: unknown): boolean => {
-  if (typeof value === 'string') return !DIGEST.test(value) && actTextRanges(value).length > 0;
+export const inputHoldsMaskedNumber = (
+  value: unknown,
+  options: Pick<ActTextOptions, 'cardsOnly'> = {}
+): boolean => {
+  if (typeof value === 'string')
+    return !DIGEST.test(value) && actTextRanges(value, options).length > 0;
   if (typeof value !== 'object' || value === null) return false;
   return Object.entries(value).some(
-    ([key, child]) => !CURSOR_ARGUMENTS.has(key) && inputHoldsMaskedNumber(child)
+    ([key, child]) => !CURSOR_ARGUMENTS.has(key) && inputHoldsMaskedNumber(child, options)
   );
 };

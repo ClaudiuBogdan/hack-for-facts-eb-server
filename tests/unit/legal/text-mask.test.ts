@@ -8,12 +8,26 @@ import { CNP_PLACEHOLDER } from '@/common/privacy/cnp.js';
 import { maskCnpAcrossRuns } from '@/modules/legal/core/mask-runs.js';
 import { decideSubject } from '@/modules/legal/core/v2/seo.js';
 import { makeLegalActLoader } from '@/modules/legal/shell/loader/legal-act-loader.js';
-import { maskActTextFields, withActTextMasked } from '@/modules/legal/shell/text-mask.js';
+import {
+  ACT_TEXTS,
+  maskTextFields,
+  withTextMasked,
+  type KernelMcpTool,
+} from '@/modules/shared/index.js';
 
-import { OTHER, VALID, grouped, stars } from '../../fixtures/legal/digits.js';
+import {
+  CARD,
+  CARD_NUMBER,
+  OTHER,
+  SERIES,
+  VALID,
+  boxed,
+  cardStars,
+  grouped,
+  stars,
+} from '../../fixtures/legal/digits.js';
 
 import type { LegalActsRepo } from '@/modules/legal/core/ports.js';
-import type { KernelMcpTool } from '@/modules/shared/index.js';
 
 interface RunT {
   text: string;
@@ -128,6 +142,41 @@ describe('the render payload', () => {
     expect(maskCnpAcrossRuns(plain)).toBe(plain);
   });
 
+  it('masks a card split over text runs or table cells, and keeps every length', () => {
+    const whole = `C.I. seria ${CARD}`;
+    const masked = `C.I. seria ${cardStars(CARD.length)}`;
+    for (const cut of [3, 8, 11, 12, 15, 19]) {
+      const texts = [whole.slice(0, cut), whole.slice(cut)];
+      const out = maskCnpAcrossRuns({ blocks: [block('a', 0, texts)] });
+      const [a = '', b = ''] = textsOf(out)[0] ?? [];
+      expect(`${a}${b}`).toBe(masked);
+      expect([a.length, b.length]).toEqual(texts.map((t) => t.length));
+    }
+    // Four cells of one row; the words that touch in the source stand on lines of their own.
+    for (const sep of ['\n', '']) {
+      const cells = ['C.I.', 'seria', SERIES, CARD_NUMBER];
+      const row = {
+        ...block('r', 0, []),
+        children: cells.map((t, i) => block(`c${String(i)}`, i * 10, [t])),
+      };
+      const last = row.children[3]?.content[0];
+      if (last !== undefined && sep !== '') last.sep = sep;
+      const out = maskCnpAcrossRuns({ blocks: [row] });
+      const texts = (out['blocks'] as BlockT[])[0]?.children?.map((c) => c.content[0]?.text) ?? [];
+      expect(texts.slice(0, 2)).toEqual(['C.I.', 'seria']);
+      expect(texts.map((t) => t?.length)).toEqual(cells.map((t) => t.length));
+      expect(texts.join('')).not.toMatch(/\d/u);
+    }
+  });
+
+  it('masks boxed digits only in a payload that holds a code or names one', () => {
+    const rows = [block('a', 0, [`│${boxed(OTHER)}│`])];
+    const plain = { blocks: rows };
+    expect(maskCnpAcrossRuns(plain)).toBe(plain);
+    const out = maskCnpAcrossRuns({ blocks: [...rows, block('b', 100, ['CNP'])] });
+    expect(textsOf(out)[0]).toEqual([`│${stars(25)}│`]);
+  });
+
   it('leaves a run whose neighbour makes it longer than 13 digits', () => {
     const payload = { blocks: [block('a', 0, [OTHER, '456'])] };
     expect(maskCnpAcrossRuns(payload)).toBe(payload);
@@ -226,7 +275,7 @@ describe('GraphQL', () => {
   });
 
   it("wraps the text fields of the module's types only, sync and async, lists and JSON", async () => {
-    const wrapped = maskActTextFields(schema);
+    const wrapped = maskTextFields(schema, ACT_TEXTS);
     expect([...wrapped].sort()).toEqual([
       'LegalThing.evidence',
       'LegalThing.lazy',
@@ -266,7 +315,7 @@ describe('MCP and the act loader', () => {
           summary: `Act ${OTHER}`,
         }),
     };
-    expect(await withActTextMasked(tool).handler({})).toEqual({
+    expect(await withTextMasked(tool, ACT_TEXTS).handler({})).toEqual({
       ok: true,
       kind: 'item',
       items: [{ snippet: CNP_PLACEHOLDER }],

@@ -91,7 +91,7 @@ import { makeElectionsModule } from '../modules/elections/index.js';
 import { makeDbHealthChecker } from '../modules/health/index.js';
 import { makeInsNativeModule, type InsReadSession } from '../modules/ins-native/index.js';
 import { makeJudicialModule } from '../modules/judicial/index.js';
-import { makeLegalModule, maskActTextFields, refuseMaskedNumbers } from '../modules/legal/index.js';
+import { makeLegalModule } from '../modules/legal/index.js';
 import { makeNgosModule } from '../modules/ngos/index.js';
 import { makeFactorSetReader } from '../modules/normalization/index.js';
 import { makeParliamentModule } from '../modules/parliament/index.js';
@@ -113,12 +113,16 @@ import {
   type AnnualPopulationPort,
   type RateLimiter,
   type SitemapListSource,
+  ACT_TEXTS,
   callerAddress,
   createRateLimiter,
   makeOpenSearchClient,
   makeRedisSitemapShare,
   makeSitemapGuards,
   makeSitemapStore,
+  maskTextFields,
+  PARLIAMENT_TEXTS,
+  refuseMaskedNumbers,
   registerSitemapRoutes,
   SITEMAP_RATE_LIMIT,
   withCnpMaskedOutput,
@@ -1099,9 +1103,11 @@ ${DATASETS_LIST_TYPEDEFS}`,
     typeDefs,
     resolvers: mergedResolvers as unknown as Record<string, never>,
   });
-  // Legislation text: every text field of the legal module's types, whichever module returns them.
-  maskActTextFields(executableSchema);
-  refuseMaskedNumbers(executableSchema);
+  // Source texts: every text field of the two modules' types, whichever module returns them.
+  for (const texts of [ACT_TEXTS, PARLIAMENT_TEXTS]) {
+    maskTextFields(executableSchema, texts);
+    refuseMaskedNumbers(executableSchema, texts);
+  }
   // Paging access: every gated field of the final schema, root or nested, wrapped once.
   const schema =
     pagingRegistry === undefined

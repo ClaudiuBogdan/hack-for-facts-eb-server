@@ -8,6 +8,7 @@ import {
   type SpeechSearchInput,
 } from '@/modules/parliament/core/speech-search-query.js';
 
+import { CARD, CARD_NUMBER, cardStars } from '../../fixtures/legal/digits.js';
 import { syntheticCnp } from '../../fixtures/parliament/synthetic-cnp.js';
 
 const must = [{ match: { text: { query: 'Q', operator: 'or' } } }];
@@ -142,6 +143,24 @@ describe('speech text', () => {
     }
     // A fragment that still held digits of the code would not be found, so nothing is cut.
     expect(speechExcerpt(text, `${code.slice(-3)} ${mark}`)).toBeNull();
+  });
+
+  it('leaves no identity card in an excerpt, also when the words that name it are cut off', () => {
+    const mark = '\uE000stea\uE001';
+    const masked = cardStars(CARD.length);
+    const text = `C.I. seria ${CARD} stea, contract seria ${CARD}`;
+    // The index holds the number, so the fragment does too; the text around it keeps its offsets.
+    for (const [fragment, served] of [
+      [`${CARD} ${mark}`, `${masked} stea`],
+      [`nr. ${CARD_NUMBER} ${mark}, contract`, `${masked.slice(3)} stea, contract`],
+      [`${mark}, contract seria ${CARD}`, `stea, contract seria ${CARD}`],
+    ] as const) {
+      const start = served.indexOf('stea');
+      expect(speechExcerpt(text, fragment)).toEqual({
+        text: served,
+        matches: [{ start, end: start + 4 }],
+      });
+    }
   });
 
   it('never cuts inside a number, and never returns a text far above the size asked for', () => {

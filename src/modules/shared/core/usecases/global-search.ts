@@ -454,21 +454,26 @@ const personFormIdentity = (hit: SearchHit, cui: string): SearchHit => {
 /** Documents whose text is legislation: it goes through the legislation mask, ids and links stay. */
 const ACT_DOC_TYPES: ReadonlySet<string> = new Set(['legal_act', 'mo_act']);
 
-const maskedActHit = (hit: SearchHit): SearchHit =>
-  ACT_DOC_TYPES.has(hit.docType)
-    ? {
-        ...hit,
-        title: maskActText(hit.title),
-        // Without a subtitle the snippet is the first characters of the body: an excerpt.
-        snippet:
-          hit.snippet === null
-            ? null
-            : maskActText(hit.snippet, { near: true, excerpt: hit.snippet !== hit.subtitle }),
-        attrs: maskActTextDeep(hit.attrs),
-        ...(hit.subtitle !== undefined && { subtitle: maskActText(hit.subtitle) }),
-        ...(hit.identifiers !== undefined && { identifiers: maskActTextDeep(hit.identifiers) }),
-      }
-    : hit;
+/** Legislation with the whole rule, parliament with its part on identity cards, others as they are. */
+const maskedTextHit = (hit: SearchHit): SearchHit => {
+  const cardsOnly = hit.docType.startsWith('parliament_');
+  if (!cardsOnly && !ACT_DOC_TYPES.has(hit.docType)) return hit;
+  const options = { near: true, cardsOnly };
+  return {
+    ...hit,
+    title: maskActText(hit.title, options),
+    // Without a subtitle the snippet is the first characters of the body: an excerpt.
+    snippet:
+      hit.snippet === null
+        ? null
+        : maskActText(hit.snippet, { ...options, excerpt: hit.snippet !== hit.subtitle }),
+    attrs: maskActTextDeep(hit.attrs, options),
+    ...(hit.subtitle !== undefined && { subtitle: maskActText(hit.subtitle, options) }),
+    ...(hit.identifiers !== undefined && {
+      identifiers: maskActTextDeep(hit.identifiers, options),
+    }),
+  };
+};
 
 /** Withhold, keep or refresh one candidate under the answer's serving context. */
 const serveCandidate = (hit: SearchHit, context: ServingContext): SearchHit | null => {
@@ -821,7 +826,7 @@ export const makeGlobalSearch = async (
     personForms: forms.isOk() ? forms.value : new Set<string>(),
   };
 
-  const hits = candidates.flatMap((hit) => serveCandidate(hit, context) ?? []).map(maskedActHit);
+  const hits = candidates.flatMap((hit) => serveCandidate(hit, context) ?? []).map(maskedTextHit);
   const facets = toFacets(answer.facetDistribution);
   // Continuation follows the engine's candidate page, never the visible hits:
   // a page whose candidates were all withheld can still have a next page.
