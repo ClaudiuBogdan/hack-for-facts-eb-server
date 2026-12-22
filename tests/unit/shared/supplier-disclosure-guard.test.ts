@@ -96,15 +96,6 @@ describe('D6 guard on the latent kernel paths, enforced', () => {
   });
 });
 
-describe('D6 guard on the document count', () => {
-  it('never counts a direct-acquisition document while enforced', async () => {
-    const on = build(true);
-    expect((await on.repos.searchRepo.countByCui('30254716'))._unsafeUnwrap()).toBe(0);
-    const off = build(false);
-    expect((await off.repos.searchRepo.countByCui('30254716'))._unsafeUnwrap()).toBe(1);
-  });
-});
-
 describe('D6 guard off', () => {
   it('passes direct-acquisition rows through unchanged', async () => {
     const { repos } = build(false);

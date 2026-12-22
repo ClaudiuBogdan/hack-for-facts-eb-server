@@ -27,7 +27,6 @@ const syntheticClient = (chat: Result<ChatResponse, ApiError>): SyntheticClient 
 const unusedEntity360Deps = {
   identityRepo: {},
   flowsRepo: {},
-  searchRepo: {},
   registry: {},
 } as unknown as Entity360Deps;
 

@@ -164,7 +164,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
     title: 'Profil entitate Transparenta.eu',
     ui: { resourceUri: ENTITY_SNAPSHOT_WIDGET_URI },
     description:
-      'Cross-source entity profile by CUI with territory, confirmed source badges, inbound and outbound flows (fluxuri de bani) without a yearly split. Missing amounts make flow totals null. knownAmountRon then sums recorded amounts only. Counts of indexed public documents are partial or null.',
+      'Cross-source entity profile by CUI with territory, confirmed source badges, inbound and outbound flows (fluxuri de bani) without a yearly split. Missing amounts make flow totals null. knownAmountRon then sums recorded amounts only.',
     inputShape: {
       cui: z
         .string()
@@ -207,13 +207,9 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
           territory: e.territory,
           flowsIn,
           flowsOut,
-          documentCount: e.documentCount,
           presence: e.presence,
         },
-        meta: {
-          documentCountScope: 'Partial public search index',
-          unavailableSources: e.unavailableSources,
-        },
+        meta: { unavailableSources: e.unavailableSources },
         summary:
           e.organization !== null
             ? `${e.organization.name}: ${flowSummary} Present in: ${present}.`

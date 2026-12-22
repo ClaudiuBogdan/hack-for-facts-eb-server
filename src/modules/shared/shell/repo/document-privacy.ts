@@ -5,7 +5,7 @@
  * WHY THIS IS A SHARED MODULE AND NOT THREE COPIES. The containment predicate
  * already existed, correct and carefully reasoned, inside `searchEntities` —
  * and sibling read paths over the SAME table had no filter at all:
- * `countByCui`, the whole of `document-repo`, and the since-removed
+ * the whole of `document-repo`, and the since-removed `countByCui` and
  * `fallbackTextSearch`. A rule that lives in the body of one query protects
  * that query. Copying it around would protect each copy until someone edits
  * one of them.
@@ -22,8 +22,8 @@
  *    row can still CARRY a withheld identifier. Every path that echoes `cuis`
  *    must scrub it. The row filter is only safe *because* the scrub runs.
  *
- * MEASURED ON LIVE PROD 2026-08-12, and it revises the older note in
- * `search-repo.ts` that speaks of 2,047 of 2,067 procurement contracts carrying
+ * MEASURED ON LIVE PROD 2026-08-12, and it revises an older note
+ * (since removed) that speaks of 2,047 of 2,067 procurement contracts carrying
  * both an id shape: **today there are ZERO dual-keyed documents.** Of 13,846,721
  * rows, 117,688 have identifiers but no servable one, and **every one of them is
  * a `company` doc** — no contract, no legal act, no public act of any kind is in

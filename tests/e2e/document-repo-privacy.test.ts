@@ -1,5 +1,5 @@
 /**
- * E2E — `makeSearchRepo(db)` against a real Postgres
+ * E2E — `makeDocumentRepo(db)` against a real Postgres
  * (testcontainer) with a minimal `search.documents` table.
  *
  * The shared e2e setup (`tests/e2e/setup.ts`) starts the LEGACY budget/user
@@ -11,10 +11,8 @@
  * Docker-guarded: when Docker is unavailable the suite SKIPS cleanly (the shared
  * setup-file pattern), never fails.
  *
- * Covers `countByCui` and the withheld-identifier gate across every remaining
- * read path over `search.documents`. The `searchEntities` suites were removed
- * with the method itself on 2026-08-26 (SEARCH_LAYER_REVIEW_2026-08-25.md D5) —
- * the outage path no longer reads this table.
+ * Covers the withheld-identifier gate across every read path over
+ * `search.documents`: the document repository is the only reader.
  */
 
 import { Kysely, PostgresDialect } from 'kysely';
@@ -22,16 +20,13 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 
 import { makeDocumentRepo } from '@/modules/shared/shell/repo/document-repo.js';
-import { makeSearchRepo } from '@/modules/shared/shell/repo/search-repo.js';
 
 import { startDisposablePostgres, teardownDisposablePostgres } from './disposable-postgres.js';
 
-import type { SearchRepo } from '@/modules/shared/core/ports.js';
 import type { ProdDatabase } from '@/modules/shared/shell/db/types.js';
 
 let container: Awaited<ReturnType<typeof startDisposablePostgres>>;
 let db: Kysely<ProdDatabase> | undefined;
-let repo: SearchRepo | undefined;
 /**
  * True only when a container actually started. The Docker CLI can report a
  * daemon while testcontainers still can't find a working runtime strategy (the
@@ -178,7 +173,7 @@ const resolveConnection = async (): Promise<string | undefined> => {
   if (external !== undefined && external !== '') return external;
 
   container = await startDisposablePostgres('search_e2e');
-  if (container === undefined) console.warn('No container runtime — search-repo e2e SKIPPED.');
+  if (container === undefined) console.warn('No container runtime — document-repo e2e SKIPPED.');
   return container?.getConnectionUri();
 };
 
@@ -217,7 +212,6 @@ beforeAll(async () => {
 
   const pool = new pg.Pool({ connectionString });
   db = new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool }) });
-  repo = makeSearchRepo(db);
   dockerAvailable = true;
 }, 120_000);
 
@@ -225,52 +219,7 @@ afterAll(async () => {
   await teardownDisposablePostgres(container, () => db?.destroy());
 });
 
-describe('countByCui (e2e)', () => {
-  it('counts documents whose cuis array contains the CUI', async () => {
-    if (!dockerAvailable) return;
-    const res = await repo!.countByCui('111');
-    expect(res._unsafeUnwrap()).toBe(1);
-  });
-
-  it('returns 0 for a CUI present in no document', async () => {
-    if (!dockerAvailable) return;
-    const res = await repo!.countByCui('000');
-    expect(res._unsafeUnwrap()).toBe(0);
-  });
-
-  it('does not count a visible row whose privacy_class is restricted', async () => {
-    if (!dockerAvailable) return;
-    const res = await repo!.countByCui('333');
-    expect(res._unsafeUnwrap()).toBe(0);
-  });
-});
-
-// The `fallbackTextSearch (e2e)` suite was removed with the method
-// (2026-08-25): it had no production caller and did not pin visibility.
-
 describe('the withheld-identifier gate, on every read path over search.documents', () => {
-  // The two `searchEntities` cases here went with the method (2026-08-26, D5).
-  // They asserted row-level containment over `search.documents` on the degrade
-  // path; that path no longer reads this table at all.
-
-  it('countByCui answers 0 for a withheld identifier', async () => {
-    // A count cannot be scrubbed: the number IS the answer to "how many
-    // documents mention this person?". Unfiltered, this returned 2.
-    const result = await repo?.countByCui(WITHHELD_CUI);
-    expect(result?.isOk()).toBe(true);
-    expect(result?._unsafeUnwrap()).toBe(0);
-  });
-
-  it('countByCui is unchanged for a servable identifier', async () => {
-    // MUTATE TO ABSENT in the other direction: the gate must not quietly
-    // deflate ordinary counts, or it would be indistinguishable from a bug.
-    const result = await repo?.countByCui(SERVABLE_CUI);
-    expect(result?._unsafeUnwrap()).toBe(1);
-  });
-
-  // The fallbackTextSearch withheld-gate case was removed with the method
-  // (2026-08-25); searchEntities carries the equivalent assertion above.
-
   it('documentRepo.findById refuses the withheld-only document', async () => {
     const repoDocs = makeDocumentRepo(db!);
     expect((await repoDocs.findById('company:7'))._unsafeUnwrap()).toBeNull();

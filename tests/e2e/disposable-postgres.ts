@@ -5,7 +5,7 @@
  * name is fixed; an externally supplied URL stays guarded by the suite. Absent
  * a runtime (no Docker CLI, or a CLI whose daemon Testcontainers cannot reach)
  * the result is `undefined` and the suite decides to skip or, under
- * `TEST_E2E_REQUIRED=1`, to fail. Shared by `search-repo-entities`,
+ * `TEST_E2E_REQUIRED=1`, to fail. Shared by `document-repo-privacy`,
  * `map-owner-deletion` and `normalization-factor-set` (codebase plan §WP3).
  */
 import { execSync } from 'node:child_process';

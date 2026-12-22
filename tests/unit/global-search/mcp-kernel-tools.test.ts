@@ -79,7 +79,6 @@ const build = (opts: {
   resolve?: Parameters<typeof ok>[0] | 'err' | 'null';
   territory?: Territory | null;
   entityOrg?: Organization | null;
-  count?: number | 'err';
   flowsRepo?: Entity360Deps['flowsRepo'];
   presenceUnavailable?: boolean;
 }): readonly KernelMcpTool[] => {
@@ -93,9 +92,6 @@ const build = (opts: {
   const getIdentifiers = vi.fn(async () => ok([]));
   const getFlowSummary = vi.fn(async (_cui: string, dir: 'in' | 'out') =>
     ok(flow(dir, dir === 'in' ? 3 : 1))
-  );
-  const countByCui = vi.fn(async () =>
-    opts.count === 'err' ? err(databaseError('unavailable')) : ok(opts.count ?? 7)
   );
   const registry = {
     list: () => [
@@ -113,7 +109,6 @@ const build = (opts: {
   const entity360Deps = {
     identityRepo,
     flowsRepo: opts.flowsRepo ?? { getFlowSummary },
-    searchRepo: { countByCui } as never,
     registry,
   } as unknown as Entity360Deps;
 
@@ -163,20 +158,21 @@ describe('get_entity_snapshot', () => {
     expect(res.link).toBe('https://transparenta.eu/entities/4305857');
     const item = res.item as Record<string, unknown>;
     expect(item['cui']).toBe('4305857');
-    expect(item['documentCount']).toBe(7);
+    // Pinned whole: a field of the snapshot is part of the tool's contract.
+    expect(Object.keys(item)).toEqual([
+      ...['cui', 'organization', 'territory', 'flowsIn', 'flowsOut', 'presence'],
+    ]);
+    expect(res.meta).toEqual({ unavailableSources: [] });
     expect(res.summary).toContain('Municipiul Cluj-Napoca');
     expect(res.summary).toContain('inbound');
   });
 
-  it('distinguishes missing source and count reads from an observed zero', async () => {
-    const snapshot = (count: number | 'err') =>
-      tool(build({ count, presenceUnavailable: true }), 'get_entity_snapshot').handler({
-        cui: '4305857',
-      });
-    const unavailable = await snapshot('err');
-    expect(unavailable.item).toMatchObject({ documentCount: null, presence: [] });
-    expect(unavailable.meta).toMatchObject({ unavailableSources: ['budget'] });
-    expect((await snapshot(0)).item).toMatchObject({ documentCount: 0 });
+  it('names a source that could not be read instead of reporting it absent', async () => {
+    const res = await tool(build({ presenceUnavailable: true }), 'get_entity_snapshot').handler({
+      cui: '4305857',
+    });
+    expect(res.item).toMatchObject({ presence: [] });
+    expect(res.meta).toEqual({ unavailableSources: ['budget'] });
   });
 
   it('reports known subtotals and unavailable totals for each direction and flow type', async () => {
