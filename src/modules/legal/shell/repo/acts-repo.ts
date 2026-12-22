@@ -587,7 +587,8 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
   const RECENT_CHANGE_SELECT = sql`
     e.event_id, e.event_kind, e.effective_date::text as effective_date,
     e.source_act_id, e.evidence, e.event_source,
-    a.act_id, a.act_natural_key, a.display_citation, a.status
+    a.act_id, a.act_natural_key, a.display_citation,
+    ${gate === undefined ? sql`a.status` : gate.status('a')} as status
   `;
 
   /**

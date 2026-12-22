@@ -155,6 +155,13 @@ export interface LegalAct {
    * hold neutral placeholders internally and GraphQL serves them as null.
    */
   readonly bridged?: boolean;
+  /**
+   * legal_v2 source only. False when nothing evaluated the act's status (not in
+   * the old corpus, or not in force yet when it was read): served as null, and
+   * counted and filtered as `necunoscut`. True with `necunoscut`: evaluated, and
+   * the evidence does not settle it.
+   */
+  readonly statusStated?: boolean;
   /** legal_v2 source only: which fields were read from the old `legal` corpus. */
   readonly bridgedFields?: readonly string[];
   /** legal_v2 source only: the act was ended (absorbed or reviewed). */

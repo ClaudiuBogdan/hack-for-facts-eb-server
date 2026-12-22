@@ -92,7 +92,7 @@ const objectsAndQuery = /* GraphQL */ `
     issuerSlug: String
     canonicalDocumentId: String
     displayCitation: String!
-    "The act's status. On the legal_v2 source it is BRIDGED from the previous corpus (see bridgedFields) and null when that corpus does not hold the act."
+    "The act's status. On the legal_v2 source it is BRIDGED from the previous corpus (see bridgedFields) and null when that corpus does not hold the act or had not evaluated it (counted and filtered as necunoscut). NECUNOSCUT when that corpus calls the act repealed only by a link from another act, without the Portal's own mark."
     status: LegalActStatus
     "Which signals decided the status; bridged and nullable like status."
     statusEvidence: JSON

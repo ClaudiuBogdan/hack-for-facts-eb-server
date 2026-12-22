@@ -12,7 +12,7 @@ import { err, ok, type Result } from 'neverthrow';
 
 import { databaseError, type ApiError, type ProdDatabase } from '@/modules/shared/index.js';
 
-import { legacyDocumentRenderPublic } from './gate.js';
+import { legacyDocumentRenderPublic, linkOnlyRepeal, oldStatus } from './gate.js';
 import { v2DisplayCitation } from '../../../core/v2/display-citation.js';
 import { parseDocumentRef, type V2DocumentRef, type V2FormState } from '../../../core/v2/forms.js';
 import { asObject, toStatus } from '../mappers.js';
@@ -235,6 +235,8 @@ interface ActIdentityRow {
   ended: boolean;
   bridged: boolean;
   status: string | null;
+  /** The status is not known because only a link calls the act repealed. */
+  link_only: boolean | null;
   status_evidence: unknown;
   entry_into_force: string | null;
   in_degree: number | null;
@@ -243,7 +245,8 @@ interface ActIdentityRow {
 export const V2_ACT_SELECT = sql`
   v.act_id::text as act_id, v.act_natural_key, v.act_type, v.act_number,
   v.act_year::int as act_year, v.issuer_slug, v.display_citation, v.ended,
-  (l.act_id is not null) as bridged, l.status,
+  (l.act_id is not null) as bridged, ${oldStatus('l')} as status,
+  ${linkOnlyRepeal('l')} as link_only,
   -- status_evidence names acts only in abrogated_by (prod/status.ts): keep
   -- the ones public in legal_v2, so the evidence never names a hidden act
   case when jsonb_typeof(l.status_evidence -> 'abrogated_by') = 'array'
@@ -288,7 +291,13 @@ export const splitActRow = (
   facts: r.bridged
     ? {
         status: toStatus(r.status),
-        statusEvidence: asObject(r.status_evidence),
+        // The old corpus says `necunoscut` of an act it had not evaluated (most were
+        // not in force yet). Only a link-only repeal is evaluated and not known.
+        statusStated: r.link_only === true || toStatus(r.status) !== 'necunoscut',
+        statusEvidence: {
+          ...asObject(r.status_evidence),
+          ...(r.link_only === true && { reason: 'link_only' }),
+        },
         entryIntoForce: r.entry_into_force,
         inDegree: r.in_degree ?? 0,
       }

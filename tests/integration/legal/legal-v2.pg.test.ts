@@ -1514,6 +1514,151 @@ run('legal_v2 on real DDL', () => {
     }
   });
 
+  it("states a repeal without the Portal's own mark as not known, on every surface", async () => {
+    const old = async (act: number, status: string, signals: unknown) =>
+      q(
+        `update legal.acts set status = $2, status_evidence = case when $3::jsonb = 'null'::jsonb then null
+           else jsonb_build_object('signals', $3::jsonb, 'abrogated_by', '[7]'::jsonb) end
+          where act_id = $1`,
+        [act, status, JSON.stringify(signals)]
+      );
+    const hits = ['8', '10', '14'].map((actId) => ({
+      actId,
+      score: 1,
+      citationPath: null,
+      headingPath: null,
+      snippet: null,
+      uses: [],
+    }));
+    interface Edges {
+      edges: { node: { actId: string; status: string | null } }[];
+    }
+    /** One act as the exact-citation search states it, and the caveats beside it. */
+    const cited = async (q: string, actId: string) => {
+      const { legalSearch } = (await gql(
+        `{ legalSearch(q: "${q}") { acts { act { actId status } } caveats } }`
+      )) as {
+        legalSearch: {
+          acts: { act: { actId: string; status: string | null } }[];
+          caveats: string[];
+        };
+      };
+      const act = legalSearch.acts.find((x) => x.act.actId === actId)?.act;
+      if (act === undefined) throw new Error(`${q}: act ${actId} not found`);
+      return { status: act.status, caveats: legalSearch.caveats.join(' ') };
+    };
+    /** The status of acts 8, 10 and 14 by page, list, filter, count and search. */
+    const read = async () => {
+      actHits = hits;
+      unitHits = [];
+      const data = await gql(`{
+        a8: legalAct(actId: "8") { status statusEvidence }
+        a10: legalAct(actId: "10") { status statusEvidence }
+        a14: legalAct(actId: "14") { status statusEvidence }
+        list: legalActs(first: 50) { edges { node { actId status } } }
+        repealed: legalActs(first: 50, filter: { status: { in: ["abrogat"] } }) { edges { node { actId status } } }
+        unknown: legalActs(first: 50, filter: { status: { in: ["necunoscut"] } }) { edges { node { actId status } } }
+        counts: legalActCounts(groupBy: STATUS) { buckets { key count } }
+        search: legalSearch(q: "x") { acts { act { actId status } } }
+        all: legalSearch(q: "x", includeHistorical: true) { acts { act { actId status } } }
+        feed: legalRecentChanges(first: 50) { edges { node { actId status } } }
+        hints: legalResolve(dim: "status", q: "a") { value hint }
+      }`);
+      const ids = (e: Edges) => e.edges.map((x) => x.node.actId).sort();
+      const list = data['list'] as Edges;
+      const found = (name: string) =>
+        (data[name] as { acts: { act: { actId: string } }[] }).acts.map((x) => x.act.actId);
+      const buckets = (data['counts'] as { buckets: { key: string; count: number }[] }).buckets;
+      const count = (key: string) => buckets.find((b) => b.key === key)?.count ?? 0;
+      const page = (id: string) =>
+        data[`a${id}`] as { status: string | null; statusEvidence: Record<string, unknown> | null };
+      for (const id of ['8', '10', '14']) {
+        expect(list.edges.find((e) => e.node.actId === id)?.node.status).toBe(page(id).status);
+      }
+      // the changes feed states the same status, and the filter's hint the same count
+      const feed = (data['feed'] as Edges).edges.filter((e) => e.node.actId === '10');
+      expect(feed.length).toBeGreaterThan(0);
+      // (its status field cannot be null)
+      for (const e of feed) expect(e.node.status).toBe(page('10').status ?? 'NECUNOSCUT');
+      const hints = data['hints'] as { value: string; hint: string }[];
+      expect(hints.find((h) => h.value === 'abrogat')?.hint).toBe(
+        count('abrogat') === 0 ? undefined : `${String(count('abrogat'))} acte`
+      );
+      expect(count('abrogat')).toBe(ids(data['repealed'] as Edges).length);
+      expect(count('necunoscut')).toBe(ids(data['unknown'] as Edges).length);
+      return {
+        page,
+        repealed: ids(data['repealed'] as Edges),
+        unknown: ids(data['unknown'] as Edges),
+        search: found('search'),
+        all: found('all'),
+      };
+    };
+    try {
+      await old(14, 'abrogat', ['edge', 'marker']);
+      await q(
+        `insert into legal.act_status_events (event_id, act_id, event_kind, effective_date, source_act_id,
+           evidence, event_source, privacy_class)
+         values (910, 10, 'abrogare-totala', '2024-01-01', 7, '{"signal": "edge"}', 'portal', 'public')`
+      );
+      // a list without the mark, or evidence that names no signal at all
+      for (const signals of [['edge'], ['edge', 'version'], [], 'marker', null]) {
+        await old(10, 'abrogat', signals);
+        const now = await read();
+        expect(now.page('10').status).toBe('NECUNOSCUT');
+        expect(now.page('10').statusEvidence).toMatchObject({ reason: 'link_only' });
+        expect(now.repealed).toEqual(['14']);
+        expect(now.unknown).toContain('10');
+        expect((await cited('legea 10/2023', '10')).status).toBe('NECUNOSCUT');
+        // the default search leaves repealed acts out, and finds this one again
+        expect(now.search).toEqual(['8', '10']);
+        expect(now.all).toEqual(['8', '10', '14']);
+        // an act the old corpus lacks was never evaluated: null, not NECUNOSCUT
+        expect(now.page('8')).toEqual({ status: null, statusEvidence: null });
+        expect(now.unknown).toContain('8');
+      }
+      // with the mark it is repealed, and says no reason
+      await old(10, 'abrogat', ['marker']);
+      const marked = await read();
+      expect(marked.page('10').status).toBe('ABROGAT');
+      expect(marked.page('10').statusEvidence).not.toHaveProperty('reason');
+      expect(marked.repealed).toEqual(['10', '14']);
+      // the old corpus had not evaluated it (not in force yet): null, still filtered as unknown
+      await old(10, 'necunoscut', []);
+      const unevaluated = await read();
+      expect(unevaluated.page('10').status).toBeNull();
+      expect(unevaluated.page('10').statusEvidence).not.toHaveProperty('reason');
+      expect(unevaluated.unknown).toContain('10');
+      expect(unevaluated.search).toEqual(['8', '10']);
+      // the exact-citation route builds its acts from cards, not from the word search
+      for (const [q, actId] of [
+        ['legea 10/2023', '10'],
+        ['legea 2/2021', '8'],
+      ] as const) {
+        const found = await cited(q, actId);
+        expect(found.status).toBeNull();
+        expect(found.caveats).not.toContain('status necunoscut');
+      }
+      const mcp = tools.find((t) => t.name === 'get_legal_act');
+      const out = (await mcp?.handler({ actId: '10' })) as unknown as {
+        item: { status: string | null };
+        summary: string;
+      };
+      expect(out.item.status).toBeNull();
+      expect(out.summary).toContain('status unknown (not evaluated)');
+      // a link leaves every other status alone
+      await old(10, 'abrogat-partial', ['edge']);
+      expect((await read()).page('10').status).toBe('ABROGAT_PARTIAL');
+    } finally {
+      actHits = [];
+      unitHits = [sectionHit];
+      await q(
+        `update legal.acts set status = 'in-vigoare', status_evidence = '{}' where act_id in (10, 14)`
+      );
+      await q(`delete from legal.act_status_events where event_id = 910`);
+    }
+  });
+
   it('serves the shared-pointer headers as two gaps, and no pair', async () => {
     const data = await gql(`{ legalAct(actId: "16") { defaultBasis canonicalDocumentId
       latestDocumentId latestAvailableDocumentId newerNotAvailable

@@ -44,6 +44,8 @@ export interface V2ActIdentity {
 /** The old corpus's facts for one act (`legal.acts`), when it holds the act. */
 export interface V2LegacyFacts {
   readonly status: LegalActStatus;
+  /** False when the old corpus itself had not evaluated the status. */
+  readonly statusStated: boolean;
   readonly statusEvidence: Record<string, unknown>;
   readonly entryIntoForce: IsoDate | null;
   readonly inDegree: number;
@@ -72,9 +74,16 @@ export const mergeBridgedAct = (
   entryIntoForce: facts?.entryIntoForce ?? null,
   inDegree: facts?.inDegree ?? 0,
   bridged: facts !== null,
+  statusStated: facts?.statusStated ?? false,
   bridgedFields: facts === null ? [] : V2_BRIDGED_ACT_FIELDS,
   ended: identity.ended,
 });
+
+/** The status as an output surface serves it: null when nothing evaluated it. */
+export const statusOrNull = <T>(
+  act: Pick<LegalAct, 'bridged' | 'statusStated'>,
+  status: T
+): T | null => (act.bridged === false || act.statusStated === false ? null : status);
 
 /** A bridged scalar as GraphQL serves it: null when the act was not bridged. */
 export const bridgedOrNull = <T>(act: Pick<LegalAct, 'bridged'>, value: T): T | null =>
@@ -88,8 +97,8 @@ export const bridgedOrNull = <T>(act: Pick<LegalAct, 'bridged'>, value: T): T | 
  */
 export const exposeBridged = (act: LegalAct): Record<string, unknown> => {
   const copy: Record<string, unknown> = { ...(act as object) };
+  copy['status'] = statusOrNull(act, act.status);
   if (act.bridged !== false) return copy;
-  copy['status'] = null;
   copy['statusEvidence'] = null;
   copy['inDegree'] = null;
   copy['entryIntoForce'] = null;

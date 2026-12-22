@@ -7,7 +7,11 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { V2_BRIDGED_ACT_FIELDS, mergeBridgedAct } from '@/modules/legal/core/v2/bridge.js';
+import {
+  V2_BRIDGED_ACT_FIELDS,
+  exposeBridged,
+  mergeBridgedAct,
+} from '@/modules/legal/core/v2/bridge.js';
 import { makeLegalResolvers } from '@/modules/legal/shell/graphql/resolvers.js';
 import { makeLegalActsRepo } from '@/modules/legal/shell/repo/acts-repo.js';
 import { makeLegalActsRepoV2 } from '@/modules/legal/shell/repo/v2/acts-repo-v2.js';
@@ -37,6 +41,7 @@ describe('the bridge', () => {
   it('labels bridged acts and leaves an act the old corpus lacks unbridged', () => {
     const bridged = mergeBridgedAct(identity, {
       status: 'abrogat',
+      statusStated: true,
       statusEvidence: { a: 1 },
       entryIntoForce: '2020-02-01',
       inDegree: 12,
@@ -67,12 +72,18 @@ describe('the bridge', () => {
     expect(field('bridgedFields', alone)).toEqual([]);
     const bridged = mergeBridgedAct(identity, {
       status: 'in-vigoare',
+      statusStated: true,
       statusEvidence: {},
       entryIntoForce: null,
       inDegree: 0,
     });
     expect(field('status', bridged)).toBe('in-vigoare');
     expect(field('inDegree', bridged)).toBe(0);
+    // held by the old corpus, but never evaluated: only the status is null
+    const unevaluated = { ...bridged, status: 'necunoscut' as const, statusStated: false };
+    expect(field('status', unevaluated)).toBeNull();
+    expect(field('statusEvidence', unevaluated)).toEqual({});
+    expect(exposeBridged(unevaluated)).toMatchObject({ status: null, inDegree: 0 });
   });
 
   it('leaves legacy acts as they were', async () => {
