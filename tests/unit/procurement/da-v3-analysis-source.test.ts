@@ -208,6 +208,23 @@ describe('DA supplier bucket names (PROC-B51G)', () => {
     return { db, captured };
   };
 
+  it('checks contract scopes without names and verifies the publication after the read', async () => {
+    const { db, captured } = namesDb({ privacy: true, build: BUILD });
+    const read = await makeDaV3AnalysisSource(db, noNaturalPersonForms).clearedCodesOf(BUILD, [
+      '14399840',
+    ]);
+    expect(read._unsafeUnwrap()).toEqual(new Set(['14399840']));
+    expect(captured.find((q) => q.sql.includes('v.code_shown'))?.sql).not.toMatch(
+      /naming|display_name/u
+    );
+    const moved = namesDb({ privacy: true, build: '1763500000000000' });
+    const stale = await makeDaV3AnalysisSource(moved.db, noNaturalPersonForms).clearedCodesOf(
+      BUILD,
+      ['14399840']
+    );
+    expect(stale._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+  });
+
   it('names in the publication the buckets came from, settled after the read', async () => {
     const { db, captured } = namesDb({ privacy: true, build: BUILD });
     const names = await makeDaV3AnalysisSource(db, noNaturalPersonForms).namesOf(BUILD, [
@@ -1648,9 +1665,7 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
       (s) => s.statsFor(ROUTE, { ...SCOPED, supplierCui: '0014399840' }, GEN),
       { view: CLEARED_VIEW }
     );
-    expect(captured.find((q) => q.sql.includes('v.code_shown'))?.parameters).toEqual([
-      ['14399840'],
-    ]);
+    expect(captured.find((q) => q.sql.includes('v.code_shown'))?.parameters).toEqual(['14399840']);
     expect(sql).toContain('pp.party_kind');
   });
 
@@ -1687,8 +1702,9 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
     ).toBe(true);
   });
 
-  it('clearedNamesOf: a grant revoked between the probe and the read reads as unreadable (null)', async () => {
-    const db = makeCapturingDb([], {
+  const revokedAfterProbe = () => {
+    const captured: CapturedQuery[] = [];
+    const db = makeCapturingDb(captured, {
       respond: (text) => {
         if (
           text.includes('as disclosed_column') &&
@@ -1706,10 +1722,22 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
         return [];
       },
     });
-    const names = await makeDaV3AnalysisSource(db, noNaturalPersonForms).clearedNamesOf(BUILD, [
-      '14399840',
-    ]);
+    return { source: makeDaV3AnalysisSource(db, noNaturalPersonForms), captured };
+  };
+
+  it('clearedNamesOf: a grant revoked between the probe and the read reads as unreadable (null)', async () => {
+    const { source } = revokedAfterProbe();
+    const names = await source.clearedNamesOf(BUILD, ['14399840']);
     expect(names._unsafeUnwrap()).toBeNull();
+  });
+
+  it('clearedCodesOf returns an empty set when the grant is revoked after the probe', async () => {
+    const { source, captured } = revokedAfterProbe();
+    const cleared = await source.clearedCodesOf(BUILD, ['14399840']);
+    expect(cleared._unsafeUnwrap()).toEqual(new Set());
+    const probe = captured.findIndex((query) => query.sql.includes('as names_readable'));
+    expect(probe).toBeGreaterThanOrEqual(0);
+    expect(captured[probe + 1]?.sql).toContain('v.code_shown');
   });
 
   it('clearedSupplierCodes: by the code as given, the view only, nothing when unreadable', async () => {

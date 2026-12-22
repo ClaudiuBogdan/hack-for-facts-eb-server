@@ -110,15 +110,13 @@ describe('identity spine — P0 containment', () => {
     expect(findByCuiCalls).toBe(0);
   });
 
-  it('entity(cui) refuses before the 360 fan-out (flows/documents/presence would disclose a footprint)', async () => {
+  it('entity(cui) refuses before the 360 fan-out (flows and presence would disclose a footprint)', async () => {
     const { repo } = identityRepo();
     const flowsRepo = { getFlowSummary: vi.fn(async () => ok(null)) };
-    const searchRepo = { countByCui: vi.fn(async () => ok(0)) };
     const registry = { list: vi.fn(() => []) };
     const deps = {
       identityRepo: repo,
       flowsRepo,
-      searchRepo,
       registry,
     } as unknown as Entity360Deps;
 
@@ -129,7 +127,6 @@ describe('identity spine — P0 containment', () => {
     }
 
     expect(flowsRepo.getFlowSummary).not.toHaveBeenCalled();
-    expect(searchRepo.countByCui).not.toHaveBeenCalled();
     expect(registry.list).not.toHaveBeenCalled();
   });
 

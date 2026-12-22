@@ -42,17 +42,24 @@ import {
   type DaV3AnalysisSource,
 } from '@/modules/procurement/shell/repo/da-v3-analysis-source.js';
 import {
+  supplierCodesSql,
+  supplierNamesByCode,
+  supplierNamesSql,
+} from '@/modules/procurement/shell/repo/da-v3-sql.js';
+import {
   baseTypeDefs,
   maskPersonName,
   mergeGraphqlSlices,
   scalarResolvers,
   type ProdDatabase,
 } from '@/modules/shared/index.js';
+import { createProdDb } from '@/modules/shared/shell/db/pool.js';
 import { makeNaturalPersonFormRepo } from '@/modules/shared/shell/repo/natural-person-form-repo.js';
 import { makeSupplierDisclosureRepo } from '@/modules/shared/shell/repo/supplier-disclosure-repo.js';
 
 import { dockerCliUp } from './disposable-postgres.js';
 import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
+import { createOnrcFormsRelations, dropOnrcFormsRelations } from '../fixtures/onrc-forms-ddl.js';
 import {
   BAD_CODE_SUPPLIER,
   BUYER,
@@ -260,6 +267,9 @@ const approvedAnalysisGrants = (columns: Map<string, Set<string>>): string => {
     ${tables.length === 0 ? '' : `grant select on ${tables.map((t) => `procurement_v3.${t}`).join(', ')} to procurement_api_read;`}`;
 };
 
+const SUPPLIER_NAMES_VIEW = sql`create or replace view procurement_v3.supplier_names_public as
+  select fiscal_code_clean, naming, display_name, code_shown from procurement_v3.supplier_name_rows`;
+
 /**
  * The migration lands the D6 classification and the platform's public views in
  * a new publication (data_as_of moves). The supplier id is the opaque key the
@@ -296,16 +306,34 @@ const publishPrivacy = async (trx: Kysely<ProdDatabase>): Promise<void> => {
     (${SOLE_TRADER.fiscalCode}, ${`${SECRET} REGISTRY PFA`}, false, false)`.execute(trx);
   // The names view (naming step 2, granted on prod). PROC-DG0B: a supplier code scopes a read, keys
   // a ranking or names a row only with a view row that shows it; the company has one.
-  await sql`create table procurement_v3.supplier_names_public (
+  await sql`create table procurement_v3.supplier_name_rows (
     fiscal_code_clean text primary key, naming text, display_name text, code_shown boolean)`.execute(
     trx
   );
+  await SUPPLIER_NAMES_VIEW.execute(trx);
   await sql`insert into procurement_v3.supplier_names_public values
     (${COMPANY.fiscalCode}, 'named', ${COMPANY_REGISTRY_NAME}, true)`.execute(trx);
   await sql`update procurement_v3.da_release set data_as_of = ${AS_OF_2}`.execute(trx);
 };
 
 let deps: AnalysisDeps;
+
+/**
+ * VACUUM marks a page all-visible only when no open snapshot is older than its rows, and without
+ * that the planner leaves the index-only plan. Another session's snapshot (an autovacuum
+ * worker's, say) can be older for a moment: vacuum again until every page is marked.
+ */
+const vacuumUntilAllVisible = async (on: Kysely<ProdDatabase>): Promise<void> => {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await sql`vacuum analyze procurement_v3.da_purchases`.execute(on);
+    const pages = await sql<{ marked: boolean }>`
+      select relallvisible >= relpages as marked from pg_class
+      where oid = 'procurement_v3.da_purchases'::regclass`.execute(on);
+    if (pages.rows[0]?.marked === true) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error('da_purchases is not all-visible: another session keeps an older snapshot open');
+};
 
 beforeAll(async () => {
   if (!dockerCliUp()) return;
@@ -504,6 +532,114 @@ describe('with supplier_disclosure and the public party views', () => {
       if (code === COMPANY.fiscalCode) expect(Number(actual.count)).toBeGreaterThan(0);
       else expect(actual.count).toBe('0');
       noLeak(actual);
+    }
+  });
+
+  it('rechecks access with generic supplier plans and reconnects after a result type change', async () => {
+    if (db === undefined || container === undefined) throw new Error('no database');
+    const owner = db;
+    await sql.raw(approvedAnalysisGrants(await columnsOf(owner))).execute(owner);
+    const url = new URL(container.getConnectionUri());
+    url.username = API_LOGIN;
+    url.password = API_LOGIN;
+    const { db: api } = createProdDb({ connectionString: url.href, max: 1 }, 'procurement');
+    const source = makeDaV3AnalysisSource(api, noNaturalPersonForms);
+    const code = COMPANY.fiscalCode ?? '';
+    const pid = async () =>
+      (await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(api)).rows[0]!.pid;
+    const readNames = () =>
+      api
+        .transaction()
+        .setIsolationLevel('repeatable read')
+        .execute((trx) => supplierNamesByCode(trx, [code]));
+    const check = async (shown: boolean) => {
+      const cleared = (await source.clearedSupplierCodes([code]))._unsafeUnwrap();
+      expect(cleared.has(code)).toBe(shown);
+      const names = await readNames();
+      expect(names.get(code)).toMatchObject(
+        shown ? { kind: 'company', name: COMPANY_REGISTRY_NAME } : { kind: 'hidden', name: null }
+      );
+    };
+    try {
+      const backend = await pid();
+      for (let i = 0; i < 6; i++) await check(true);
+      const plans = await sql<{ name: string }>`
+        select name from pg_prepared_statements
+        where name in ('da_snapshot_access', 'supplier_code', 'supplier_name') and generic_plans > 0
+        order by name`.execute(api);
+      expect(plans.rows.map((row) => row.name)).toEqual([
+        'da_snapshot_access',
+        'supplier_code',
+        'supplier_name',
+      ]);
+
+      await sql`update procurement_v3.supplier_name_rows set code_shown = false
+        where fiscal_code_clean = ${code}`.execute(owner);
+      await check(false);
+      await sql`update procurement_v3.supplier_name_rows set code_shown = true
+        where fiscal_code_clean = ${code}`.execute(owner);
+      await check(true);
+
+      await sql`revoke select on procurement_v3.supplier_names_public from procurement_api_read`.execute(
+        owner
+      );
+      await check(false);
+      // Exercise the prepared statements directly, without the application grant probe.
+      await expect(supplierNamesSql([code]).execute(api)).rejects.toMatchObject({ code: '42501' });
+      await expect(supplierCodesSql([code]).execute(api)).rejects.toMatchObject({ code: '42501' });
+      await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
+        owner
+      );
+      await check(true);
+
+      const scopeCodes = () => source.clearedCodesOf(micros(AS_OF_2), [code]);
+      expect((await scopeCodes())._unsafeUnwrap()).toEqual(new Set([code]));
+      // The snapshot probe should stop the read before the supplier lookup.
+      const lookupCount = async () => {
+        const result = await sql<{ calls: number }>`
+          select (custom_plans + generic_plans)::integer as calls
+          from pg_prepared_statements where name = 'supplier_code'`.execute(api);
+        return result.rows[0]!.calls;
+      };
+      const before = await lookupCount();
+      await sql`revoke select on procurement_v3.supplier_disclosure from procurement_api_read`.execute(
+        owner
+      );
+      expect((await scopeCodes())._unsafeUnwrapErr()).toMatchObject({
+        type: 'ServiceUnavailable',
+        reason: 'not_readable',
+      });
+      expect(await lookupCount()).toBe(before);
+      await sql`grant select on procurement_v3.supplier_disclosure to procurement_api_read`.execute(
+        owner
+      );
+      expect((await scopeCodes())._unsafeUnwrap()).toEqual(new Set([code]));
+
+      await sql`create or replace view procurement_v3.supplier_names_public as
+        select fiscal_code_clean, naming, display_name, false as code_shown
+        from procurement_v3.supplier_name_rows`.execute(owner);
+      await check(false);
+      expect(await pid()).toBe(backend);
+
+      await sql`drop view procurement_v3.supplier_names_public`.execute(owner);
+      await sql`create view procurement_v3.supplier_names_public as
+        select fiscal_code_clean, naming, display_name, code_shown::text as code_shown
+        from procurement_v3.supplier_name_rows`.execute(owner);
+      await sql`grant select on procurement_v3.supplier_names_public to procurement_api_read`.execute(
+        owner
+      );
+      await expect(readNames()).rejects.toMatchObject({ code: '0A000' });
+      // Only a boolean true clears the code. The replacement view returns text.
+      expect((await readNames()).get(code)).toEqual({ kind: 'hidden', name: null, source: 'view' });
+      expect(await pid()).not.toBe(backend);
+    } finally {
+      await api.destroy();
+      await sql`drop view if exists procurement_v3.supplier_names_public`.execute(owner);
+      await SUPPLIER_NAMES_VIEW.execute(owner);
+      await sql`grant select on procurement_v3.supplier_names_public, procurement_v3.supplier_disclosure
+        to procurement_api_read`.execute(owner);
+      await sql`update procurement_v3.supplier_name_rows set code_shown = true
+        where fiscal_code_clean = ${code}`.execute(owner);
     }
   });
 
@@ -1797,7 +1933,7 @@ describe('rollups answer exactly as the live rows', () => {
         select 'p5v-f-' || g, ${SOURCE}, 'accepted', date '2020-01-01' + g % 2500, g % 16 <> 0,
                case when g % 16 <> 0 then (g * 37) % 100000 + 0.5 end, false, '45200000-9', 'rb1', 'rc2'
         from generate_series(1, 40000) g`.execute(db);
-      await sql`vacuum analyze procurement_v3.da_purchases`.execute(db);
+      await vacuumUntilAllVisible(db);
       statements.length = 0;
       await source.statsFor(DA, { ...DA, valueMin: 10000, valueMax: 50000, year: 2024 }, gen);
       const statement = statements[0];
@@ -2383,7 +2519,7 @@ describe('naming step 2b: undisclosed suppliers in records and scopes (120030)',
         for (const side of [withoutNames.aggregates.rollup, withoutNames.aggregates.live])
           expect(side.buckets).toMatchObject({ err: { type: 'ServiceUnavailable' } });
         // The company's row is the fixture's; step 2b's suppliers get theirs here.
-        await sql`insert into procurement_v3.supplier_names_public values
+        await sql`insert into procurement_v3.supplier_name_rows values
           (${company}, 'named', ${COMPANY_REGISTRY_NAME}, true),
           (${soleTrader}, 'masked', ${MASKED}, true),
           (${unverified}, 'withheld', null, true)
@@ -2597,15 +2733,7 @@ describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
     if (db === undefined || container === undefined) throw new Error('no database');
     await sql.raw(approvedAnalysisGrants(await columnsOf(db))).execute(db);
     const admin = db;
-    await sql`create table companies_v2.onrc_current_publication (
-                publication_state text, edition_id bigint)`.execute(admin);
-    await sql`create table companies_v2.onrc_editions (edition_id bigint, state text)`.execute(
-      admin
-    );
-    await sql`create table companies_v2.onrc_edition_profiles (
-                edition_id bigint, cui text, eligibility_reason text, legal_form text)`.execute(
-      admin
-    );
+    await createOnrcFormsRelations(admin);
     const api = new Kysely<ProdDatabase>({
       dialect: new PostgresDialect({
         pool: new pg.Pool({
@@ -2690,9 +2818,7 @@ describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
     } finally {
       await app.close();
       await api.destroy();
-      await sql`drop table companies_v2.onrc_edition_profiles`.execute(admin);
-      await sql`drop table companies_v2.onrc_editions`.execute(admin);
-      await sql`drop table companies_v2.onrc_current_publication`.execute(admin);
+      await dropOnrcFormsRelations(admin);
     }
   });
 });

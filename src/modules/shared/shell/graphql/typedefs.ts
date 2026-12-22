@@ -119,13 +119,16 @@ export const baseTypeDefs = /* GraphQL */ `
   type FlowTypeBreakdown {
     flowType: String!
     count: Int!
+    "The RON sum of the records that have an amount. It is also 0 when no record has one: the amount is then unknown, not zero."
     totalAmountRon: Money!
   }
 
   type FlowSummary {
     direction: String!
+    "Records of every kind; it counts records, not money."
     count: Int!
-    totalAmountRon: Money!
+    "The RON sum when all flows are of one kind (flowType); 0 can then also mean that no record has an amount. Null when they are of more than one: amounts of different kinds, such as a commitment and its payments, are never added here. byFlowType has the sum per kind. Whoever wants procurement in all can add two named sums, procurement_contract and direct_acquisition."
+    totalAmountRon: Money
     minYear: Int
     maxYear: Int
     byFlowType: [FlowTypeBreakdown!]!
@@ -264,7 +267,6 @@ export const baseTypeDefs = /* GraphQL */ `
     territory: Territory
     flowsIn: FlowSummary!
     flowsOut: FlowSummary!
-    documentCount: Int!
     presence: [SourcePresence!]!
   }
 

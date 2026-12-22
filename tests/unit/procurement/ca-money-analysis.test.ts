@@ -439,8 +439,22 @@ const withDa = (
     asked.push({ build, codes });
     return Promise.resolve(ok(viewNames as never));
   };
+  const clearedSupplierCodes = (codes: readonly string[]) =>
+    Promise.resolve(
+      ok(
+        new Set(
+          options.viewless === true
+            ? []
+            : codes.filter((code) => clearsSupplierCode(viewNames.get(code) as never))
+        )
+      )
+    );
   const namesPort = {
     namesOf: lookup,
+    clearedCodesOf: (build: string, codes: readonly string[]) => {
+      expect(build).toBe(daGen.buildId);
+      return clearedSupplierCodes(codes);
+    },
     clearedNamesOf: (build: string, codes: readonly string[]) =>
       options.viewless === true ? Promise.resolve(ok(null)) : lookup(build, codes),
   };
@@ -449,18 +463,7 @@ const withDa = (
     deps: {
       supplierDisclosure: d6,
       daSupplierNames: namesPort,
-      supplierClearance: {
-        clearedSupplierCodes: (codes: readonly string[]) =>
-          Promise.resolve(
-            ok(
-              new Set(
-                options.viewless === true
-                  ? []
-                  : codes.filter((code) => clearsSupplierCode(viewNames.get(code) as never))
-              )
-            )
-          ),
-      },
+      supplierClearance: { clearedSupplierCodes },
       analysisRepo: makeDaRoutingAnalysisRepo(
         fakeAnalysisRepo({ generation: null }).repo,
         {
@@ -473,6 +476,7 @@ const withDa = (
           recordsFor: notIn,
           namesOf: notIn,
           clearedNamesOf: notIn,
+          clearedCodesOf: notIn,
           clearedSupplierCodes: notIn,
         },
         undefined,
@@ -561,6 +565,7 @@ describe('the money-build contract source', () => {
     expect(block?.recordCount).toBe('10');
     expect(block?.meta.caveats).toContain(CA_MONEY_JOINT_NOTE);
     expect(publicRef.reads[0]?.ref).toBe('r1');
+    expect(named.asked).toEqual([]);
   });
 
   it('refuses an answer whose D6 publication moved during the request', async () => {
@@ -1137,6 +1142,8 @@ describe('national supplier ranking skeletons (PROC-82X4 slice 1)', () => {
       privacyAsOf: () => Promise.resolve(ok(state.stamp)),
     };
     const names: CaSupplierNamesPortLike = {
+      clearedCodesOf: (_build, asked) =>
+        Promise.resolve(ok(new Set(asked.filter((code) => state.shown.has(code))))),
       clearedNamesOf: async (_build, asked) => {
         state.asked.push(asked);
         // The view as it stands when the read starts.
@@ -1337,7 +1344,10 @@ describe('national supplier ranking skeletons (PROC-82X4 slice 1)', () => {
         privacyAsOf: () => Promise.resolve(ok(AS_OF)),
       },
       undefined,
-      { clearedNamesOf: () => Promise.resolve(ok(null)) }
+      {
+        clearedNamesOf: () => Promise.resolve(ok(null)),
+        clearedCodesOf: () => Promise.resolve(ok(new Set<string>())),
+      }
     );
     const gen = (await viewless.generation())._unsafeUnwrap();
     if (gen === null) throw new Error('no generation');

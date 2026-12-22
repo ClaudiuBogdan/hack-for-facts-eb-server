@@ -54,7 +54,6 @@ import type {
   NaturalPersonFormRepo,
   OpenSearchClient,
   SearchCompanyContributionPort,
-  SearchRepo,
   SyntheticClient,
   TerritoryRepo,
 } from './core/ports.js';
@@ -119,7 +118,6 @@ export interface Kernel {
   readonly naturalPersonForms: NaturalPersonFormRepo;
   /** Site-wide D6: the public DA supplier codes (see `SupplierDisclosurePort`). */
   readonly supplierDisclosure: SupplierDisclosurePort;
-  readonly searchRepo: SearchRepo;
   readonly documentRepo: DocumentRepo;
   readonly clients: KernelClients;
   readonly cache: KernelCache;
@@ -208,7 +206,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     config.logger ?? console,
     procurement.db
   );
-  const { supplierDisclosure, documentRepo, searchRepo } = disclosed;
+  const { supplierDisclosure, documentRepo } = disclosed;
   const flowsRepo = maskedFlowsRepo(disclosed.flowsRepo, naturalPersonForms);
 
   // Prefer the search-only key (read paths shouldn't carry the master key);
@@ -271,7 +269,6 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
   const entity360Deps: Entity360Deps = {
     identityRepo,
     flowsRepo,
-    searchRepo,
     registry: contributors,
   };
   const globalSearchDeps: GlobalSearchDeps = {
@@ -380,7 +377,6 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     flowsRepo,
     naturalPersonForms,
     supplierDisclosure,
-    searchRepo,
     documentRepo,
     clients,
     cache,
@@ -409,7 +405,6 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
         globalSearchDeps,
         identityRepo,
         flowsRepo,
-        searchRepo,
         registry: contributors,
         health,
         cache,
@@ -458,6 +453,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
 // Re-export the kernel public types modules depend on.
 export { makeOpenSearchClient };
 export * from './core/errors.js';
+export { describeKind, describeSum, listKinds } from './core/flow-totals.js';
 export * from './core/types.js';
 export * from './core/pagination.js';
 export * from './core/paging-access.js';
@@ -470,6 +466,7 @@ export { withMaskedNamePairs, withMaskedNames, type NamePair } from './core/name
 export {
   isNaturalPersonForm,
   maskPersonName,
+  maskPersonWord,
   NATURAL_PERSON_LEGAL_FORMS,
   type RegistryForm,
 } from './core/person-name-mask.js';
@@ -497,6 +494,7 @@ export {
   type PaletteGenerationControl,
 } from './core/search-generation.js';
 export { makeAsk, type AskDeps, type AskInput, type AskResult } from './core/usecases/ask.js';
+export { registerPreparedStatement } from './shell/db/prepared-statements.js';
 export type { ProdDatabase } from './shell/db/types.js';
 export { mergeGraphqlSlices, KERNEL_BASE_TYPES, type GraphqlSlice } from './shell/graphql/merge.js';
 export {

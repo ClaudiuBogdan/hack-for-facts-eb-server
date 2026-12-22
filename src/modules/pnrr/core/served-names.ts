@@ -9,10 +9,14 @@
  * is a natural-person form by the kernel's forms read. An answer that
  * holds no party costs no read. When the registry forms cannot be read the
  * answer is the error.
+ *
+ * The title of a financing contract is free text that can repeat the
+ * beneficiary's name: projects and commitments mask it there too.
  */
 
 import {
   maskPersonName,
+  maskPersonWord,
   withMaskedNamePairs,
   withMaskedNames,
   type ApiError,
@@ -38,6 +42,9 @@ export const PNRR_NAME_PAIRS: readonly NamePair[] = [
   { code: 'applicantCui', name: 'applicantName' },
   { code: 'contractorCui', name: 'contractorName' },
 ];
+
+/** The kernel's mask, for a whole name and for one word that repeats a part of it. */
+const MASK = { name: maskPersonName, word: maskPersonWord };
 
 /** A resolve hit whose value is a company code and whose label is that company's name. */
 const namesAParty = (hit: PnrrResolveHit): boolean =>
@@ -102,35 +109,36 @@ export const maskedPnrrRepo = (
     const result = await read;
     return result.isErr() ? result : withMaskedNamePairs(forms, result.value, PNRR_NAME_PAIRS);
   };
-  type ProjectName = Pick<
-    PnrrProject,
-    'beneficiaryCui' | 'beneficiaryName' | 'beneficiaryType' | 'contractTitle'
-  >;
-  const maskProject = <T extends ProjectName>(row: T): T => {
+  /** A project, or a commitment, whose answer has no beneficiary type. */
+  type ContractName = Pick<PnrrProject, 'beneficiaryCui' | 'beneficiaryName' | 'contractTitle'> &
+    Partial<Pick<PnrrProject, 'beneficiaryType'>>;
+  const maskContract = <T extends ContractName>(row: T): T => {
     const name = row.beneficiaryName;
     if (typeof name !== 'string') return row;
     return {
       ...row,
       beneficiaryName: maskPersonName(name),
-      contractTitle: maskRepeatedBeneficiaryName(row.contractTitle, name, maskPersonName),
-      beneficiaryType: maskRepeatedBeneficiaryName(row.beneficiaryType, name, maskPersonName),
+      contractTitle: maskRepeatedBeneficiaryName(row.contractTitle, name, MASK),
+      ...(row.beneficiaryType !== undefined && {
+        beneficiaryType: maskRepeatedBeneficiaryName(row.beneficiaryType, name, MASK),
+      }),
     };
   };
-  const maskProjects = async <T extends ProjectName>(rows: readonly T[]) => {
-    const declared = rows.map((row) =>
-      typeof row.beneficiaryName === 'string' &&
-      (isPnrrNaturalPersonType(row.beneficiaryType) ||
-        ((row.beneficiaryType === null || row.beneficiaryType === '') &&
-          hasPnrrNaturalPersonMarker(row.beneficiaryName))) &&
-      !hasPnrrOrganizationMarker(row.beneficiaryName)
-        ? maskProject(row)
-        : row
-    );
+  const maskContracts = async <T extends ContractName>(rows: readonly T[]) => {
+    const declared = rows.map((row) => {
+      const type = row.beneficiaryType ?? '';
+      return typeof row.beneficiaryName === 'string' &&
+        (isPnrrNaturalPersonType(type) ||
+          (type === '' && hasPnrrNaturalPersonMarker(row.beneficiaryName))) &&
+        !hasPnrrOrganizationMarker(row.beneficiaryName)
+        ? maskContract(row)
+        : row;
+    });
     return withMaskedNames(
       forms,
       declared,
       (row) => (typeof row.beneficiaryName === 'string' ? [row.beneficiaryCui] : []),
-      (row, isPerson) => (isPerson(row.beneficiaryCui) ? maskProject(row) : row)
+      (row, isPerson) => (isPerson(row.beneficiaryCui) ? maskContract(row) : row)
     );
   };
   return {
@@ -139,8 +147,19 @@ export const maskedPnrrRepo = (
     getEntityProfile: (cui) => served(repo.getEntityProfile(cui)),
     listPayments: (f, page) => served(repo.listPayments(f, page)),
     aggregatePayments: (f, by) => served(repo.aggregatePayments(f, by)),
-    listCommitments: (f, page) => served(repo.listCommitments(f, page)),
-    getCommitment: (key) => served(repo.getCommitment(key)),
+    listCommitments: async (f, page) => {
+      const result = await repo.listCommitments(f, page);
+      if (result.isErr()) return result;
+      const data = result.value;
+      const masked = await maskContracts(data.items);
+      return masked.map((items) => ({ ...data, items }));
+    },
+    getCommitment: async (key) => {
+      const result = await repo.getCommitment(key);
+      if (result.isErr() || result.value === null) return result;
+      const masked = await maskContracts([result.value]);
+      return masked.map(([row]) => row ?? null);
+    },
     getCommitmentProgress: (key) => served(repo.getCommitmentProgress(key)),
     listProgramIndicators: () => served(repo.listProgramIndicators()),
     listFundingCalls: (page, releaseId) => served(repo.listFundingCalls(page, releaseId)),
@@ -154,18 +173,18 @@ export const maskedPnrrRepo = (
       const result = await repo.listProjects(f, page, releaseId);
       if (result.isErr()) return result;
       const data = result.value;
-      const masked = await maskProjects(data.items);
+      const masked = await maskContracts(data.items);
       return masked.map((items) => ({ ...data, items }));
     },
     getProject: async (key) => {
       const result = await repo.getProject(key);
       if (result.isErr() || result.value === null) return result;
-      const masked = await maskProjects([result.value]);
+      const masked = await maskContracts([result.value]);
       return masked.map(([row]) => row ?? null);
     },
     getProjectHistory: async (key) => {
       const result = await repo.getProjectHistory(key);
-      return result.isErr() ? result : maskProjects(result.value);
+      return result.isErr() ? result : maskContracts(result.value);
     },
     getProjectFacets: (f) => served(repo.getProjectFacets(f)),
     getCurrentRelease: () => served(repo.getCurrentRelease()),
@@ -175,7 +194,7 @@ export const maskedPnrrRepo = (
       const result = await repo.getDashboardSnapshot(assertReleaseId);
       if (result.isErr() || result.value.kind !== 'snapshot') return result;
       const { snapshot } = result.value;
-      const masked = await maskProjects(snapshot.observations);
+      const masked = await maskContracts(snapshot.observations);
       return masked.map((observations) => ({
         kind: 'snapshot' as const,
         snapshot: {

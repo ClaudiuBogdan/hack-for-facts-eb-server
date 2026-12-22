@@ -43,7 +43,7 @@ src/modules/
       usecases/                   # cross-source: entity-360, global search, ask, compare
     shell/
       db/                         # Kysely instance(s), generated DB types, pool wiring
-      repo/                       # identity-repo, territory-repo, flows-repo, search-repo, document-repo
+      repo/                       # identity-repo, territory-repo, flows-repo, document-repo
       clients/                    # meili-client, opensearch-client, synthetic-client
       middleware/                 # cache, rate-limiter, auth-bypass, error-handler
       rest/                       # shared REST helpers: envelope, validation, openapi merge
@@ -101,9 +101,10 @@ src/modules/
   its reads are short and per entity, and a planner estimate over
   `jit_above_cost` made PostgreSQL compile the company profile's financial
   statements read for about 1.6 s on every request. It is a per-pool choice:
-  the procurement module's own pool keeps the server default. It is a session
-  setting, so it needs a direct connection or a session-mode pooler. The hook
-  has its own 10 s deadline, because pg-pool's connect timer ends before it.
+  the procurement module's own pool keeps the server default. Both pools need a
+  direct connection or a session-mode pooler because PostgreSQL prepares statements
+  per connection. The hook has its own 10 s deadline, because pg-pool's connect
+  timer ends before it.
 - **No write path.** Repos use `selectFrom`/`with`/raw `sql` for reads only.
   Reject any plan that proposes server-side writes to `transparenta_prod`.
 - **Heavy domains** (budget 298 tables incl. range/list partitions; procurement
@@ -701,6 +702,11 @@ slot; no per-request gate logic.
 - **Never mix grains in one answer.** A response that combines `flows.money_flows`
   with a source rollup must label both grains. Each plan declares, per flow
   question, which source is authoritative.
+- **Never add amounts of different `flow_type`s.** Each is its own kind of money,
+  and the same money can stand in two of them (a commitment and its payments). A
+  flow total is served for flows of one type only and is null otherwise
+  (`core/flow-totals.ts`); the sums per type stand beside it, and top
+  counterparties are ranked per party and type.
 
 ### 14.7 Contributor registry is the single cross-source mechanism (amends §4.4/§6.2)
 
@@ -839,31 +845,38 @@ A company registered in a natural-person form (a sole trader, an individual or a
 family enterprise) is named after a person. Its profile is public; **its name is
 served masked on every surface** — GraphQL, REST, MCP and search hits.
 
-- **The rule** (`shared/core/person-name-mask.ts`, `isNaturalPersonForm`): a
-  row of the code in the published registry edition, or in any sealed edition
-  (published or not), has `eligibility_reason = 'natural_person_form'`, or one of
-  the legal forms `PF`, `PFA`, `II`, `IF`, `AF`, or no legal form beside any other
-  reason (the code is recorded under more than one form, or under none). One such
-  row is enough, whatever the other editions say of the code; an edition still
-  being built says nothing.
+- **The rule** (`shared/core/person-name-mask.ts`, `isNaturalPersonCode`): in
+  the published registry edition, or in any sealed one (published or not), the
+  profile of the code has the reason `natural_person_form` or
+  `legal_form_unknown_code`, or shows `PF`, `PFA`, `II`, `IF` or `AF`; or one of
+  its recorded rows, public or not, has a form that is not a known company's
+  (`COMPANY_LEGAL_FORMS`), whatever its other rows record. One such edition is
+  enough, whatever the others say. A code recorded without any form is read as a
+  person's too: in the published edition, or in another sealed one when the
+  published one does not have the code. A code recorded under two forms of
+  companies is named in full. An edition still being built says nothing.
   Nothing else decides it: no reading of the name itself.
 - **The mask** (`maskPersonName`): per word, the first two letters and the last,
-  one `*` for each letter between; a word of up to three characters and a
-  legal-form word (`PFA`, `INTREPRINDERE INDIVIDUALA`, …) are kept whole. Per
-  word it is the form the procurement module serves a masked name in. Every
-  digit is removed first, as `procurement_v3.mask_supplier_text` does for a
-  supplier's name: `AB12CD` is served `AB*D`. When the mask leaves nothing, the
-  code stands in where a name is required.
+  one `*` for each letter between; a word of three letters shows its first and
+  last (`QAB` is served `Q*B`); a shorter word and a legal-form word (`PFA`,
+  `INTREPRINDERE INDIVIDUALA`, `SRL`, …) are kept whole. Every digit is removed
+  first: `AB12CD` is served `AB*D`. When no word of more than three letters is
+  masked by that, or nothing is left, no name is served, and the code stands in
+  where one is required. Procurement's views have a mask of their own in the
+  database (`procurement_v3.mask_person_name`).
 - **The read** (`NaturalPersonFormRepo.naturalPersonCodes`): the forms of the
   codes of one answer, in one statement, by code: the one row of
   `companies_v2.onrc_current_publication`, then
   `companies_v2.onrc_edition_profiles` (`edition_id`, `cui`,
-  `eligibility_reason`, `legal_form`) for the published edition and every
-  edition of `companies_v2.onrc_editions` (`edition_id`, `state`) in state
-  `verified`. It needs SELECT on those six columns and on the publication view,
-  and on nothing else of the two tables. It **fails closed**: when no published
-  edition can be read, or the profiles cannot, the result is an error, and a
-  read that serves names answers that error. Global search withholds its hits
+  `eligibility_reason`, `legal_form`, `legal_form_basis`) for the published
+  edition and every edition of `companies_v2.onrc_editions` (`edition_id`,
+  `state`) in state `verified`, then the recorded rows
+  (`companies_v2.onrc_identity_observations`: `edition_id`, `cui`,
+  `legal_form_token`) of the few profiles that show no form or whose basis says
+  that their rows do not all agree. It needs SELECT on those ten columns and on
+  the publication view, and on nothing else of the three tables. It **fails
+  closed**: when no published edition can be read, or the profiles or the rows
+  cannot, the result is an error, and a read that serves names answers that error. Global search withholds its hits
   keyed by a company code instead, as it does for a missing company check.
 - **Where it is applied.** The kernel hands out only the wrapped identity and
   flows repositories (`maskedIdentityRepo`, `maskedFlowsRepo`), so a module that
@@ -880,7 +893,8 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   buyer's stored code even where it serves none, before its after-read check
   (`procurement/core/da-served-names.ts`, PROC-DNZ3). The companies module
   holds the profile row of the pinned edition and applies `isNaturalPersonForm`
-  to it; each of its reads that serves a name also asks the forms read, once,
+  to it, the part of the rule that a profile says by itself; each of its reads
+  that serves a name also asks the forms read, once,
   for the codes it serves, and masks when either says so (the forms read is a
   required argument of its repository and of its search reader). With no
   published edition pinned, its reads that serve a name answer the "registry

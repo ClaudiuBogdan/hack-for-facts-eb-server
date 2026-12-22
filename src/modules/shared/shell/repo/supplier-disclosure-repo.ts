@@ -28,7 +28,6 @@ import { ok, type Result } from 'neverthrow';
 
 import { makeDocumentRepo } from './document-repo.js';
 import { makeFlowsRepo, withPartyCodeRefusal } from './flows-repo.js';
-import { makeSearchRepo } from './search-repo.js';
 import { FiscalCodeSet, type PublicSupplierCodes } from '../../core/types.js';
 
 import type { ApiError } from '../../core/errors.js';
@@ -36,7 +35,6 @@ import type {
   DocumentRepo,
   FlowReadOptions,
   FlowsRepo,
-  SearchRepo,
   SupplierDisclosurePort,
 } from '../../core/ports.js';
 import type { ProdDatabase } from '../db/types.js';
@@ -279,24 +277,8 @@ export const withDocumentDisclosure = (
           }),
       };
 
-/** The document count by code never counts a DA document while D6 is enforced. */
-export const withSearchDisclosure = (
-  search: SearchRepo,
-  disclosure: SupplierDisclosurePort
-): SearchRepo =>
-  !disclosure.enforced
-    ? search
-    : {
-        ...search,
-        countByCui: (cui, options) =>
-          search.countByCui(cui, {
-            ...options,
-            excludeDocTypes: [...(options?.excludeDocTypes ?? []), DIRECT_ACQUISITION_DOC],
-          }),
-      };
-
 /**
- * The kernel's flows, document and document-count repos, built ONLY through here so every read
+ * The kernel's flows and document repos, built ONLY through here so every read
  * that can carry a direct-acquisition supplier passes the D6 gate (the guard
  * test drives this function with a capturing database).
  */
@@ -310,7 +292,6 @@ export const makeDisclosedReadRepos = (
   readonly supplierDisclosure: SupplierDisclosurePort;
   readonly flowsRepo: FlowsRepo;
   readonly documentRepo: DocumentRepo;
-  readonly searchRepo: SearchRepo;
 } => {
   const supplierDisclosure = makeSupplierDisclosureRepo(disclosureDb, enforced, Date.now, log);
   return {
@@ -319,6 +300,5 @@ export const makeDisclosedReadRepos = (
     // identifier refusal is applied once more outside it.
     flowsRepo: withPartyCodeRefusal(withSupplierDisclosure(makeFlowsRepo(db), supplierDisclosure)),
     documentRepo: withDocumentDisclosure(makeDocumentRepo(db), supplierDisclosure),
-    searchRepo: withSearchDisclosure(makeSearchRepo(db), supplierDisclosure),
   };
 };

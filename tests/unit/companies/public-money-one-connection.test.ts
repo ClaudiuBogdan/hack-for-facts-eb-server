@@ -94,13 +94,15 @@ const respond = (
         cui: null,
         eligibility_reason: null,
         legal_form: null,
+        served: null,
+        recorded_forms: null,
       },
     ];
   }
   if (FLOWS.test(text) && text.includes(TOTALS)) {
     const at = { flow_year: null, flow_type: null, min_year: null, max_year: null };
     return [
-      { ...at, part: 1, count: '3', known: '3', total: '30.00', min_year: 2025, max_year: 2025 },
+      { ...at, part: 1, count: '3', known: '3', total: null, min_year: 2025, max_year: 2025 },
       { ...at, part: 2, flow_type: 'procurement_contract', count: '3', known: '3', total: '30.00' },
       {
         ...at,
@@ -114,7 +116,15 @@ const respond = (
     ];
   }
   if (FLOWS.test(text) && text.includes(PAYERS)) {
-    return [{ cui: PAYER, name: 'COMUNA EXEMPLU', total: '30.00', count: '3' }];
+    return [
+      {
+        cui: PAYER,
+        name: 'COMUNA EXEMPLU',
+        flow_type: 'procurement_contract',
+        total: '30.00',
+        count: '3',
+      },
+    ];
   }
   return [];
 };

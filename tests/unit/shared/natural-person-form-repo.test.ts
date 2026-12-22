@@ -22,6 +22,15 @@ const published = (cui: string | null, reason: string | null, form: string | nul
   cui,
   eligibility_reason: reason,
   legal_form: form,
+  served: cui === null ? null : true,
+  recorded_forms: null as unknown,
+});
+
+/** A profile whose rows were read: it shows no form, or they do not all agree. */
+const recorded = (cui: string, forms: readonly string[], over: Record<string, unknown> = {}) => ({
+  ...published(cui, 'legal_form_multiple_values', null),
+  recorded_forms: [...forms],
+  ...over,
 });
 
 const build = (rows: readonly unknown[]) => {
@@ -41,10 +50,21 @@ describe('natural-person form repository', () => {
     expect(captured).toHaveLength(1);
     const text = (captured[0]?.sql ?? '').replace(/\s+/gu, ' ').trim();
     expect(text).toBe(
-      'select c.publication_state, c.edition_id::text as edition_id, p.cui, p.eligibility_reason, p.legal_form ' +
+      'select c.publication_state, c.edition_id::text as edition_id, p.cui, p.eligibility_reason, p.legal_form, ' +
+        'p.served, p.recorded_forms ' +
         'from companies_v2.onrc_current_publication c ' +
         'left join lateral ( ' +
-        'select distinct pr.cui, pr.eligibility_reason, pr.legal_form ' +
+        'select distinct pr.cui, pr.eligibility_reason, pr.legal_form, ' +
+        'e.edition_id is not distinct from c.edition_id as served, ' +
+        // The rows only where the profile does not already say what every one of them records.
+        'case when pr.legal_form is null ' +
+        "or pr.legal_form_basis not in ('single_observation', 'consistent_observations') " +
+        'then array( ' +
+        'select distinct companies_v2.onrc_display_text(o.legal_form_token) as form ' +
+        'from companies_v2.onrc_identity_observations o ' +
+        'where o.edition_id = pr.edition_id and o.cui = pr.cui ' +
+        'and companies_v2.onrc_display_text(o.legal_form_token) is not null ' +
+        'order by form) end as recorded_forms ' +
         'from companies_v2.onrc_editions e ' +
         'join companies_v2.onrc_edition_profiles pr on pr.edition_id = e.edition_id ' +
         "where (e.state = 'verified' or e.edition_id = c.edition_id) " +
@@ -57,19 +77,35 @@ describe('natural-person form repository', () => {
   it('takes a code by its legal form alone, and by its reason alone', async () => {
     const { repo } = build([
       published(PERSON, null, 'II'),
-      published(COMPANY, 'natural_person_form', null),
-      published(UNKNOWN, null, null),
+      recorded(COMPANY, [], { eligibility_reason: 'natural_person_form', served: false }),
+      published(UNKNOWN, null, 'SRL'),
     ]);
     const codes = (await repo.naturalPersonCodes([PERSON, COMPANY, UNKNOWN]))._unsafeUnwrap();
     expect([...codes].sort()).toEqual([PERSON, COMPANY].sort());
   });
 
-  it('takes a code with more than one recorded form in any of the editions', async () => {
+  it('takes a code by one form its rows record in any of the editions, and leaves one with company forms', async () => {
     const { repo } = build([
-      published(PERSON, 'legal_form_multiple_values', null),
-      published(COMPANY, null, 'SRL'),
+      recorded(PERSON, ['PFA', 'SRL']),
+      recorded(COMPANY, ['SA', 'SRL']),
       published(UNKNOWN, null, 'SRL'),
-      published(UNKNOWN, 'legal_form_multiple_values', null),
+      recorded(UNKNOWN, ['PFA', 'SRL'], {
+        served: false,
+        eligibility_reason: null,
+        legal_form: 'SRL',
+      }),
+    ]);
+    const codes = (await repo.naturalPersonCodes([PERSON, COMPANY, UNKNOWN]))._unsafeUnwrap();
+    expect([...codes].sort()).toEqual([PERSON, UNKNOWN].sort());
+  });
+
+  it('takes a code without any form, unless the served edition records one', async () => {
+    const none = { eligibility_reason: 'legal_form_unverified' };
+    const { repo } = build([
+      recorded(PERSON, [], none),
+      recorded(COMPANY, [], { ...none, served: false }),
+      published(COMPANY, null, 'SRL'),
+      recorded(UNKNOWN, [], { ...none, served: false }),
     ]);
     const codes = (await repo.naturalPersonCodes([PERSON, COMPANY, UNKNOWN]))._unsafeUnwrap();
     expect([...codes].sort()).toEqual([PERSON, UNKNOWN].sort());
@@ -144,6 +180,16 @@ describe('natural-person form repository', () => {
       ],
     ],
     ['an empty code', [published('', null, 'PFA')]],
+    ['rows that are not a list', [recorded(PERSON, [], { recorded_forms: 'SRL' })]],
+    [
+      'a row that is not a form in the list',
+      [recorded(PERSON, [], { recorded_forms: ['SRL', 7] })],
+    ],
+    ['a profile that does not say its edition', [recorded(PERSON, ['SRL'], { served: null })]],
+    [
+      'rows with no code beside them',
+      [{ ...published(null, null, null), recorded_forms: ['SRL'] }],
+    ],
   ])('gives no answer with %s', async (_label, rows) => {
     const { repo } = build(rows);
     const result = await repo.naturalPersonCodes([PERSON]);

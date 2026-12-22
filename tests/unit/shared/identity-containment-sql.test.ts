@@ -158,8 +158,7 @@ describe('identity repo — containment is in the SQL, not just the use case', (
  * and, after two rejected attempts at an exact-CUI lookup, it no longer reads
  * anything at all. The containment requirement (an outage must not become a way
  * to look people up) is therefore satisfied structurally rather than by a guard,
- * which is what these assertions pin. `search.documents` keeps only
- * `countByCui`, covered above.
+ * which is what these assertions pin.
  */
 describe('global search — the DEGRADED path issues no statement at all', () => {
   /** Meili unreachable: every search fails, forcing the degrade path. */

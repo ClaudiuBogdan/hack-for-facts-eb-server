@@ -42,6 +42,7 @@ import {
   databaseError,
   invalidInput,
   isWithheldOrganizationIdentifier,
+  registerPreparedStatement,
   serviceUnavailable,
   timeoutError,
   withoutLeadingZeros,
@@ -127,7 +128,7 @@ export const DA_V3_CAPABILITIES: GenerationCapabilities = {
 };
 
 /** The procurement_v3 direct-acquisition source: the DA reads of AnalysisRepo plus its own generation. */
-export interface DaV3AnalysisSource {
+export interface DaV3AnalysisSource extends CaSupplierNamesPort {
   /** The DA grain's generation; null when the release holds no data yet. */
   generation(): Promise<Result<ActiveGeneration | null, ApiError>>;
   statsFor: AnalysisRepo['statsFor'];
@@ -138,8 +139,6 @@ export interface DaV3AnalysisSource {
   recordsFor: AnalysisRepo['recordsFor'];
   /** PROC-B51G: the D6-gated names of a breakdown's company buckets (`DaSupplierNamesPort`). */
   namesOf: DaSupplierNamesPort['namesOf'];
-  /** The names view's clearance only (`CaSupplierNamesPort`, the money-build contract grain). */
-  clearedNamesOf: CaSupplierNamesPort['clearedNamesOf'];
   clearedSupplierCodes: SupplierClearancePort['clearedSupplierCodes'];
 }
 
@@ -209,7 +208,7 @@ interface PartyKey {
  * schema: it must carry `supplier_ref` and supplier_disclosure its `supplier_id`.
  * A table still on an earlier shape is skipped, so those reads stay live.
  */
-const probeSnapshotAccess = async (trx: Db) => {
+const snapshotAccessSql = () => {
   const names = [...DA_V3_ROLLUPS.map((r) => r.table), 'da_rollup_distinct', BUYER_GEOGRAPHY];
   const supplierKeyed = DA_V3_ROLLUPS.filter((r) => r.keys.includes('supplier')).map(
     (r) => r.table
@@ -219,7 +218,7 @@ const probeSnapshotAccess = async (trx: Db) => {
       select 1 from pg_attribute a
       where a.attrelid = ${table} and a.attname = ${column} and a.attnum > 0 and not a.attisdropped)`;
   // All three catalog checks share this snapshot. Never retain their answers across reads.
-  const result = await sql<{
+  return sql<{
     disclosed_column: string;
     disclosure_readable: boolean;
     readable_rollups: string[];
@@ -230,9 +229,11 @@ const probeSnapshotAccess = async (trx: Db) => {
     where coalesce(has_table_privilege(to_regclass(${schema} || n), 'SELECT'), false)
       and (not (n = any(${supplierKeyed}::text[]))
            or (${hasColumn(sql`to_regclass(${schema} || n)`, 'supplier_ref')}
-               and ${hasColumn(sql`to_regclass(${SUPPLIER_DISCLOSURE_NAME})`, 'supplier_id')}))) as readable_rollups`.execute(
-    trx
-  );
+               and ${hasColumn(sql`to_regclass(${SUPPLIER_DISCLOSURE_NAME})`, 'supplier_id')}))) as readable_rollups`;
+};
+
+const probeSnapshotAccess = async (trx: Db) => {
+  const result = await SNAPSHOT_ACCESS_SQL.execute(trx);
   const row = result.rows[0];
   const column = disclosedColumnOf(row?.disclosed_column);
   return {
@@ -363,6 +364,9 @@ export const DA_V3_ROLLUPS: readonly {
   { table: 'da_rollup_authority_supplier_month', keys: ['authority', 'supplier', 'county'] },
 ];
 const DISTINCT_ROLLUP = 'da_rollup_distinct';
+
+const SNAPSHOT_ACCESS_SQL = snapshotAccessSql();
+registerPreparedStatement('da_snapshot_access', SNAPSHOT_ACCESS_SQL);
 
 /**
  * The buyer's locality (SIRUTA) as a rollup key, derived at read time (owner, 11 Dec 2026): the
@@ -2044,7 +2048,12 @@ export const makeDaV3AnalysisSource = (
     );
   };
 
-  const clearedNamesOf: DaV3AnalysisSource['clearedNamesOf'] = async (buildId, codes) => {
+  // Both contract filters and rankings check the same publication before and after the read.
+  const contractLookup = async <T>(
+    buildId: string,
+    read: (trx: Db) => Promise<T>,
+    unreadable: T
+  ): Promise<Result<T, ApiError>> => {
     const seen: ReadSeen = { privacy: false };
     return settled(
       buildId,
@@ -2055,12 +2064,12 @@ export const makeDaV3AnalysisSource = (
         async (ctx) => {
           if (!ctx.privacy) return err(REPUBLISHED('not_readable'));
           try {
-            return ok(await clearedSupplierNamesByCode(ctx.trx, codes));
+            return ok(await read(ctx.trx));
           } catch (error) {
             // PROC-DG0B: the view's grant revoked after its probe: read as not readable (every
             // code withheld), never an error only a D6-public code could cause. The lookup is
             // this transaction's last statement.
-            if (isPermissionDenied(error)) return ok(null);
+            if (isPermissionDenied(error)) return ok(unreadable);
             throw error;
           }
         },
@@ -2099,7 +2108,10 @@ export const makeDaV3AnalysisSource = (
     concentrationFor,
     recordsFor,
     namesOf,
-    clearedNamesOf,
+    clearedNamesOf: (buildId, codes) =>
+      contractLookup(buildId, (trx) => clearedSupplierNamesByCode(trx, codes), null),
+    clearedCodesOf: (buildId, codes) =>
+      contractLookup(buildId, (trx) => clearedSupplierCodes(trx, codes), new Set<string>()),
     clearedSupplierCodes: clearedCodesNow,
   };
 };

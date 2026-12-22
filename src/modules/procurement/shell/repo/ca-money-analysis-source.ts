@@ -371,10 +371,9 @@ export const makeCaMoneyAnalysisSource = (
           const cleared =
             names === undefined || gen.namesBuildId === undefined
               ? ok(null)
-              : await names.clearedNamesOf(gen.namesBuildId, [code]);
+              : await names.clearedCodesOf(gen.namesBuildId, [code]);
           if (cleared.isErr()) return err(cleared.error);
-          // PROC-DG0B: one predicate everywhere; no view row clears nothing.
-          if (!clearsSupplierCode(cleared.value?.get(code))) {
+          if (cleared.value?.has(code) !== true) {
             withheld = true;
             ref = null;
           }

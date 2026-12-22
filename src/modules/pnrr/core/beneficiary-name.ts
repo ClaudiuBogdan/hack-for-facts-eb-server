@@ -45,7 +45,7 @@ const WORD = /\p{L}[\p{L}\p{M}]*/gu;
 export function maskRepeatedBeneficiaryName(
   text: string | null,
   name: string,
-  mask: (word: string) => string | null
+  mask: { readonly name: (name: string) => string | null; readonly word: (word: string) => string }
 ): string | null {
   if (typeof text !== 'string') return text;
   const nameWords = fold(name).trim().replace(PERSON_FORM_MARKER, '').match(WORD) ?? [];
@@ -61,11 +61,13 @@ export function maskRepeatedBeneficiaryName(
   });
   const names = new Set(nameWords);
   const hits = titleWords.map((word) => names.has(word) && word.length > 3);
+  // A name of only short words has no masked form (`mask.name` gives none): its words are hidden whole.
+  const maskWord = mask.name(name) === null ? () => '***' : mask.word;
   let index = 0;
   return text.replace(WORD, (word) => {
     const current = index++;
     const partialPair =
       hits[current] === true && (hits[current - 1] === true || hits[current + 1] === true);
-    return (fullName && names.has(fold(word))) || partialPair ? (mask(word) ?? word) : word;
+    return (fullName && names.has(fold(word))) || partialPair ? maskWord(word) : word;
   });
 }

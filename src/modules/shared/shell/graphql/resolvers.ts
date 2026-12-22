@@ -32,7 +32,6 @@ import type {
   IdentityRepo,
   OwningResultGuard,
   ResponsePath,
-  SearchRepo,
   ServedFactsCheck,
 } from '../../core/ports.js';
 import type {
@@ -105,7 +104,6 @@ export interface KernelResolverDeps {
   readonly globalSearchDeps: GlobalSearchDeps;
   readonly identityRepo: IdentityRepo;
   readonly flowsRepo: FlowsRepo;
-  readonly searchRepo: SearchRepo;
   readonly registry: ContributorRegistry;
   readonly health: () => Promise<unknown>;
   /** Kernel cache — the searchEntities resolver caches CANDIDATE answers only (T3). */
@@ -231,8 +229,8 @@ export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, un
 
   // Field-level resolvers — each computed lazily per-request, so a query pays
   // only for what it selects. flowsIn/flowsOut hit the 19GB flow graph;
-  // documentCount is a ~7s any(cuis) scan over 6.1M docs; territory + presence
-  // are their own joins/fan-out. `entity(cui){ pnrr }` touches NONE of these.
+  // territory + presence are their own joins/fan-out. `entity(cui){ pnrr }`
+  // touches NONE of these.
   Entity: {
     identifiers: async (parent: { cui: string }): Promise<readonly OrgIdentifier[]> => {
       // Cross-source joins can provide only { cui }. Resolve through the same
@@ -247,8 +245,6 @@ export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, un
       unwrap(await deps.flowsRepo.getFlowSummary(parent.cui, 'out')),
     territory: async (parent: { cui: string }): Promise<Territory | null> =>
       unwrap(await deps.identityRepo.territoryForCui(parent.cui)),
-    documentCount: async (parent: { cui: string }): Promise<number> =>
-      unwrap(await deps.searchRepo.countByCui(parent.cui)),
     presence: async (
       parent: { cui: string },
       _args: unknown,
