@@ -114,7 +114,9 @@ const nearRangesInChain = (text: string, groups: readonly TextRange[], out: Text
     const length = group.end - group.start;
     if (length === CNP_LENGTH - 1 || length === CNP_LENGTH + 1) out.push(group);
     for (const shape of CODE_SHAPES) if (hasShape(groups, i, shape)) push(i, shape.length);
+    // Seven groups of two digits are a budget classification.
     if (
+      length === 1 &&
       hasShape(groups, i, DOTTED_SHAPE) &&
       groups.slice(i, i + DOTTED_SHAPE.length - 1).every((g) => text.charCodeAt(g.end) === 0x2e)
     )
@@ -155,6 +157,20 @@ const EDGE_DIGITS_MIN = 6;
 /** What may stand between an excerpt's end and its first or last digit. */
 const EDGE_FILL = /^[\s.\u2026\u2010-\u2013-]*$/u;
 
+const YEAR = '(?:19|20)[0-9]{2}';
+/** A whole chain that is a date, a range of years or an amount in thousands: not a cut number. */
+const PLAIN_CHAIN = new RegExp(
+  [
+    `(?:0?[1-9]|[12][0-9]|3[01])[.-](?:0?[1-9]|1[0-2])[.-]${YEAR}`,
+    `${YEAR}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])`,
+    `${YEAR}[-\\u2013]${YEAR}`,
+    '[1-9][0-9]{0,2}(?:([. \\u00a0])[0-9]{3})(?:\\1[0-9]{3})*',
+  ]
+    .map((form) => `^${form}$`)
+    .join('|'),
+  'u'
+);
+
 /** The digit groups next to one end of an excerpt, or null when they are too few to matter. */
 const edgeRange = (groups: readonly TextRange[]): TextRange | null => {
   let digits = 0;
@@ -172,14 +188,25 @@ const edgeRange = (groups: readonly TextRange[]): TextRange | null => {
 
 const excerptEdges = (text: string, chains: readonly (readonly TextRange[])[]): TextRange[] => {
   const out: TextRange[] = [];
+  const isPlain = (chain: readonly TextRange[]): boolean =>
+    PLAIN_CHAIN.test(text.slice(chain[0]?.start, chain[chain.length - 1]?.end));
   const first = chains[0];
   const last = chains[chains.length - 1];
-  if (first?.[0] !== undefined && EDGE_FILL.test(text.slice(0, first[0].start))) {
+  if (
+    first?.[0] !== undefined &&
+    EDGE_FILL.test(text.slice(0, first[0].start)) &&
+    !isPlain(first)
+  ) {
     const range = edgeRange(first);
     if (range !== null) out.push(range);
   }
   const end = last?.[last.length - 1]?.end;
-  if (last !== undefined && end !== undefined && EDGE_FILL.test(text.slice(end))) {
+  if (
+    last !== undefined &&
+    end !== undefined &&
+    EDGE_FILL.test(text.slice(end)) &&
+    !isPlain(last)
+  ) {
     const range = edgeRange([...last].reverse());
     if (range !== null) out.push(range);
   }
@@ -191,22 +218,18 @@ export const actTextRanges = (text: string, options: ActTextOptions = {}): TextR
   const out: TextRange[] = [];
   const chains = digitChains(text);
   for (const chain of chains) {
-    const always: TextRange[] = [];
-    rangesInChain(text, chain, always);
-    out.push(...always);
-    if (options.near !== true) continue;
-    const near: TextRange[] = [];
-    nearRangesInChain(text, chain, near);
-    // A code already found is not widened by the number before or after it.
-    out.push(...near.filter((n) => !always.some((a) => n.start < a.end && a.start < n.end)));
+    rangesInChain(text, chain, out);
+    // Every window counts, also one that overlaps a code already found: that code can be a chance
+    // join of the ends of two numbers. The group beside a code is masked with it now and then.
+    if (options.near === true) nearRangesInChain(text, chain, out);
   }
-  if (options.excerpt === true) out.push(...excerptEdges(text, chains));
+  if (options.excerpt === true) for (const range of excerptEdges(text, chains)) out.push(range);
   return mergeRanges(out);
 };
 
 /** "CNP", "C.N.P.", "cod numeric personal" and its inflected forms. */
 const CODE_LABEL =
-  /(?<!\p{L})(?:C\.?\s?N\.?\s?P(?!\p{L})|cod(?:ul|ului|uri|urile|urilor)?\s+numerice?\s+personale?(?!\p{L}))/iu;
+  /(?<!\p{L})(?:C[\s.]{0,3}N[\s.]{0,3}P(?:ul|ului|uri|urile|urilor)?(?!\p{L})|cod(?:ul|ului|uri|urile|urilor)?[\s-]+numerice?[\s-]+personale?(?!\p{L}))/iu;
 
 /** Whether a text holds a valid code, in one piece or in groups, or names one. */
 export const holdsCodeContext = (text: string): boolean =>
@@ -218,6 +241,15 @@ export const holdsCodeContext = (text: string): boolean =>
       isValidCnp(text.slice(start, end).replace(/[^0-9]/gu, ''))
     );
   });
+
+/** Whether any string of a JSON-shaped value does, `skippedKey`'s aside. */
+export const holdsCodeContextDeep = (value: unknown, skippedKey?: string): boolean => {
+  if (typeof value === 'string') return holdsCodeContext(value);
+  if (typeof value !== 'object' || value === null) return false;
+  return Object.entries(value).some(
+    ([key, child]) => key !== skippedKey && holdsCodeContextDeep(child, skippedKey)
+  );
+};
 
 /** `[CNP********]` for 13 characters, more stars for a longer range. */
 export const placeholderOf = (length: number): string => `[CNP${'*'.repeat(length - 5)}]`;
@@ -317,7 +349,7 @@ export const maskActTextDeep = <T>(value: T, options: ActTextDeepOptions = {}): 
     if (Array.isArray(node)) {
       let copy: unknown[] | undefined;
       node.forEach((child: unknown, index) => {
-        const masked = walk(child, String(index));
+        const masked = walk(child, key);
         if (masked === child) return;
         copy ??= [...(node as unknown[])];
         copy[index] = masked;
@@ -345,7 +377,7 @@ const CURSOR_ARGUMENTS: ReadonlySet<string> = new Set(['after', 'cursor']);
  * search is refused, so its answer says nothing about the number.
  */
 export const inputHoldsMaskedNumber = (value: unknown): boolean => {
-  if (typeof value === 'string') return actTextRanges(value).length > 0;
+  if (typeof value === 'string') return !DIGEST.test(value) && actTextRanges(value).length > 0;
   if (typeof value !== 'object' || value === null) return false;
   return Object.entries(value).some(
     ([key, child]) => !CURSOR_ARGUMENTS.has(key) && inputHoldsMaskedNumber(child)

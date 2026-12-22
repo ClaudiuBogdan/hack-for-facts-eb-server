@@ -99,14 +99,10 @@ describe('a valid run in groups', () => {
         ['', ' 1999'],
         ['117 ', ''],
       ] as const)
-        expect(maskActText(`${before}${text}${after}`)).toBe(
-          `${before}${stars(text.length)}${after}`
-        );
+        expect(always(`${before}${text}${after}`)).toBe(`${before}${stars(text.length)}${after}`);
     }
     const one = grouped(VALID, SPACES, ' ');
-    expect(maskActText(`1 ${one} 2 ${one} 3`)).toBe(
-      `1 ${stars(one.length)} 2 ${stars(one.length)} 3`
-    );
+    expect(always(`1 ${one} 2 ${one} 3`)).toBe(`1 ${stars(one.length)} 2 ${stars(one.length)} 3`);
   });
 
   it('is left when the check digit is another one', () => {
@@ -249,7 +245,8 @@ describe('near a code', () => {
       expect(near(`x ${exact}, y`)).toBe(`x ${stars(exact.length)}, y`);
       sizes.forEach((size, i) => {
         for (const off of [-1, 1]) {
-          if (size + off === 0) continue;
+          // The lone first digit cannot go; with dots it does not grow either.
+          if (size + off === 0 || (separator === '.' && i === 0)) continue;
           const changed = sizes.map((s, k) => (k === i ? s + off : s));
           const digits = `${OTHER}${OTHER}`.slice(
             0,
@@ -264,11 +261,23 @@ describe('near a code', () => {
     }
   });
 
+  it('leaves no digit of a second number whose start completes the first by chance', () => {
+    const later = '7654321';
+    let joined = 0;
+    for (let serial = 10000; serial < 10200; serial += 1) {
+      const short = `2 90 02 31 ${String(serial)}`;
+      if (isValidCnp(`${short.replaceAll(' ', '')}1`)) joined += 1;
+      expect(near(`${short} 1 85 03 12 ${later}`)).not.toMatch(/[0-9]/u);
+    }
+    expect(joined).toBeGreaterThan(0);
+  });
+
   it('two digits off, rows of two-digit numbers, dates and amounts are left', () => {
     for (const text of [
       grouped(`${OTHER}${OTHER}`.slice(0, 15), [1, 2, 2, 2, 8], ' '),
       '10 11 12 13 14 15 16 17 18',
       '10-11-12-13-14-15-16',
+      '65.02.04.02.20.01.30',
       '1.1.2007-31.12.2007',
       '01.01.2024 31.12.2024',
       '1.234.567.890.123 lei',
@@ -295,6 +304,10 @@ describe('near a code', () => {
       'codul numeric personal',
       'CODURILE NUMERICE PERSONALE',
       'cod\nnumeric  personal',
+      'CNPul',
+      'CNP-ul',
+      'C.  N.  P.',
+      'codul numeric-personal',
     ])
       expect(holdsCodeContext(text), text.replace(/\d/gu, '0')).toBe(true);
     for (const text of [OTHER, 'cont 123456789012', 'ACNPS', 'cod personal', 'număr personal'])
@@ -314,6 +327,24 @@ describe('an excerpt', () => {
     expect(excerpt(`din <em>${VALID.slice(0, 8)}</em> `)).toBe(`din ${stars(8)} `);
   });
 
+  it('keeps a whole date, range of years or amount at its ends', () => {
+    for (const text of [
+      '01.01.2024 intră în vigoare',
+      'din 31-12-2023',
+      '2024-01-01 și 1.2.2025.',
+      'în perioada 2014-2020',
+      '10.000.000 lei din 250 000',
+    ])
+      expect(excerpt(text)).toBe(text);
+    // Not these: no such year, a leading zero, mixed separators.
+    for (const [text, masked] of [
+      ['01.31.4001 x', `${stars(10)} x`],
+      ['012.345 x', `${stars(7)} x`],
+      ['12.345 678 x', `${stars(10)} x`],
+    ] as const)
+      expect(excerpt(text)).toBe(masked);
+  });
+
   it('keeps short numbers at its ends, and long ones inside', () => {
     for (const text of ['227/2015 și 95', '12 din 2004', `din ${'7'.repeat(9)} lei`, '', '7'])
       expect(excerpt(text)).toBe(text);
@@ -326,6 +357,7 @@ describe('an excerpt', () => {
       label: `${cut} x`,
     });
     expect(maskActTextDeep(`${cut} x`, { key: 'snippet' })).toBe(`${stars(9)} x`);
+    expect(maskActTextDeep({ snippet: [`${cut} x`] })).toEqual({ snippet: [`${stars(9)} x`] });
   });
 });
 
@@ -344,6 +376,7 @@ describe('a search input', () => {
       grouped(OTHER, SPACES, ' '),
       { q: '123456789012', first: Number(OTHER) },
       { after: OTHER },
+      { moActKey: `${'ab'.repeat(12)}c${OTHER}${'de'.repeat(13)}` },
       null,
       undefined,
     ])
@@ -356,6 +389,13 @@ it('reads a table of 200,000 numbers quickly', () => {
   const t0 = performance.now();
   actTextRanges(text, { near: true });
   expect(performance.now() - t0).toBeLessThan(1000);
+});
+
+it('takes a line that holds very many numbers', () => {
+  const line = Array.from({ length: 150_000 }, () => OTHER).join(' ');
+  const t0 = performance.now();
+  expect(actTextRanges(line, { near: true })).toHaveLength(150_000);
+  expect(performance.now() - t0).toBeLessThan(3000);
 });
 
 it('GOLDEN: a change to the rule needs ACT_TEXT_MASK_VERSION and LEGAL_FOLD_MASK_VERSION bumped', () => {

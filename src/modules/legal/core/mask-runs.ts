@@ -22,6 +22,7 @@
 import {
   actTextRanges,
   holdsCodeContext,
+  holdsCodeContextDeep,
   maskActTextDeep,
   mergeRanges,
   replaceRanges,
@@ -98,10 +99,14 @@ const rebuild = (blocks: readonly Block[], replaced: ReadonlyMap<Run, Run>): rea
 };
 
 /**
- * The blocks with the rule applied to the reading text of their runs. `near` says whether that text
- * holds a code or names one, so the rules for text near a code apply to the whole payload.
+ * The blocks with the rule applied to the reading text of their runs. `near` says whether the
+ * payload holds a code or names one, there or in another string (`context`), so the rules for text
+ * near a code apply to all of it.
  */
-const maskBlocks = (blocks: readonly Block[]): { blocks: readonly Block[]; near: boolean } => {
+const maskBlocks = (
+  blocks: readonly Block[],
+  context: () => boolean
+): { blocks: readonly Block[]; near: boolean } => {
   const placed: { run: Run; line: number }[] = [];
   foldRuns(blocks, placed, { line: 0 });
   const runs = placed.map((p) => p.run);
@@ -136,7 +141,7 @@ const maskBlocks = (blocks: readonly Block[]): { blocks: readonly Block[]; near:
     }
     return at - (displayShift[lo] ?? 0);
   };
-  const near = holdsCodeContext(fold) || holdsCodeContext(display);
+  const near = holdsCodeContext(fold) || holdsCodeContext(display) || context();
   const ranges = mergeRanges([
     ...actTextRanges(fold, { near }),
     ...actTextRanges(display, { near }).map(({ start, end }) => ({
@@ -166,8 +171,9 @@ const maskBlocks = (blocks: readonly Block[]): { blocks: readonly Block[]; near:
 /** The TLDF payload (envelope, manifest or chunk) with the rule applied to all its text. */
 export const maskCnpAcrossRuns = (tldf: Record<string, unknown>): Record<string, unknown> => {
   const blocks = tldf['blocks'];
-  if (!Array.isArray(blocks)) return maskActTextDeep(tldf, { near: false });
-  const masked = maskBlocks(blocks as Block[]);
+  const context = (): boolean => holdsCodeContextDeep(tldf, 'text');
+  if (!Array.isArray(blocks)) return maskActTextDeep(tldf, { near: context() });
+  const masked = maskBlocks(blocks as Block[], context);
   return maskActTextDeep(masked.blocks === blocks ? tldf : { ...tldf, blocks: masked.blocks }, {
     near: masked.near,
     // A run's text is masked through the fold, never on its own: its neighbours decide with it.

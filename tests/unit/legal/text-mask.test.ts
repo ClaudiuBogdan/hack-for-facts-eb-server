@@ -111,6 +111,23 @@ describe('the render payload', () => {
     }
   });
 
+  it('finds the context in any string of the payload, a manifest included', () => {
+    const account = `cont ${'7'.repeat(12)}`;
+    const masked = `cont ${stars(12)}`;
+    const text = block('p', 0, [account]);
+    for (const context of [
+      { title: 'Listă cu CNP' },
+      { blocks: [{ ...text, label: 'CNP' }] },
+      { blocks: [text, { ...block('i', 100, ['x']), asset: { alt: VALID } }] },
+    ])
+      expect(textsOf(maskCnpAcrossRuns({ blocks: [text], ...context }))[0]).toEqual([masked]);
+    expect(maskCnpAcrossRuns({ toc: [{ label: 'CNP' }, { label: account }] })).toEqual({
+      toc: [{ label: 'CNP' }, { label: masked }],
+    });
+    const plain = { toc: [{ label: account }] };
+    expect(maskCnpAcrossRuns(plain)).toBe(plain);
+  });
+
   it('leaves a run whose neighbour makes it longer than 13 digits', () => {
     const payload = { blocks: [block('a', 0, [OTHER, '456'])] };
     expect(maskCnpAcrossRuns(payload)).toBe(payload);

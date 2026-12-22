@@ -27,7 +27,7 @@ import {
 } from '@/modules/shared/core/usecases/global-search.js';
 
 import { CONTROL_A, recordingCompanies } from './search-fixtures.js';
-import { OTHER } from '../../fixtures/legal/digits.js';
+import { OTHER, stars } from '../../fixtures/legal/digits.js';
 import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { EntitiesSearchResult, MeiliClient } from '@/modules/shared/core/ports.js';
@@ -259,6 +259,16 @@ describe('makeGlobalSearch — Meili ok path', () => {
         url: over.url,
       });
     expect(hits[2]).toMatchObject({ docType: 'bill', title: text });
+  });
+
+  it('masks the digits where an excerpt of a legislation document is cut, not a whole subtitle', async () => {
+    const cut = `din lege ${OTHER.slice(0, 8)}`;
+    const bare = makeHit({ snippet: cut });
+    const { deps } = makeDeps({
+      meili: ok(meiliResult({ hits: [bare, makeHit({ snippet: cut, subtitle: cut })] })),
+    });
+    const { hits } = (await makeGlobalSearch(deps, { q: 'nr' }))._unsafeUnwrap();
+    expect(hits.map((hit) => hit.snippet)).toEqual([`din lege ${stars(8)}`, cut]);
   });
 
   it('passes q + filter + facets + clamped limit to the meili client', async () => {

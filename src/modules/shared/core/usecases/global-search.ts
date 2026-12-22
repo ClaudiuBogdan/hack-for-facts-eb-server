@@ -459,7 +459,11 @@ const maskedActHit = (hit: SearchHit): SearchHit =>
     ? {
         ...hit,
         title: maskActText(hit.title),
-        snippet: hit.snippet === null ? null : maskActText(hit.snippet),
+        // Without a subtitle the snippet is the first characters of the body: an excerpt.
+        snippet:
+          hit.snippet === null
+            ? null
+            : maskActText(hit.snippet, { near: true, excerpt: hit.snippet !== hit.subtitle }),
         attrs: maskActTextDeep(hit.attrs),
         ...(hit.subtitle !== undefined && { subtitle: maskActText(hit.subtitle) }),
         ...(hit.identifiers !== undefined && { identifiers: maskActTextDeep(hit.identifiers) }),
