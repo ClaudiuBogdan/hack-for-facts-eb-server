@@ -647,7 +647,7 @@ const objectsAndQuery = /* GraphQL */ `
 
   "Incoming public flows naming the company as payee (kernel FlowsRepo, grain-gated; never mixes registry + flow grains): awards, direct acquisitions, PNRR payments, commitments and subcontracts, one flowType per instrument. No sum here is money received or proof of payment."
   type CompanyPublicMoney {
-    "The RON sum when all flows are of one flowType. Null when they are of more than one: unlike instruments, such as a commitment and its payments, are never added here. byFlowType has the sum per instrument. Whoever wants procurement in all can add two named sums, procurement_contract and direct_acquisition."
+    "The RON sum when all flows are of one flowType; 0 can then also mean that no record has an amount. Null when they are of more than one: unlike instruments, such as a commitment and its payments, are never added here. byFlowType has the sum per instrument. Whoever wants procurement in all can add two named sums, procurement_contract and direct_acquisition."
     totalRon: Money
     "Records of every flowType; it counts records, not money."
     flowCount: Int!
@@ -661,13 +661,13 @@ const objectsAndQuery = /* GraphQL */ `
   type CompanyPublicMoneyYear {
     year: Int
     flowType: String!
-    "The RON sum of the records that have an amount; also 0 when none has one, which is then no zero."
+    "The RON sum of the records that have an amount. It is also 0 when no record has one: the amount is then unknown, not zero."
     totalRon: Money!
     count: Int!
   }
   type CompanyPublicMoneyFlowType {
     flowType: String!
-    "The RON sum of the records that have an amount; also 0 when none has one, which is then no zero."
+    "The RON sum of the records that have an amount. It is also 0 when no record has one: the amount is then unknown, not zero."
     totalRon: Money!
     count: Int!
   }
@@ -675,7 +675,7 @@ const objectsAndQuery = /* GraphQL */ `
     cui: CUI
     name: String
     flowType: String!
-    "The RON sum of the records that have an amount; also 0 when none has one, which is then no zero."
+    "The RON sum of the records that have an amount. It is also 0 when no record has one: the amount is then unknown, not zero."
     totalRon: Money!
     count: Int!
   }

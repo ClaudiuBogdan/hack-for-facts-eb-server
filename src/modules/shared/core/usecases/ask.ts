@@ -41,8 +41,9 @@ const SYSTEM_PROMPT =
   'structured context (organization identity, money-flow summaries, source ' +
   'presence). Each flowType is a different kind of money: a commitment is not a ' +
   'payment. Quote the sum per flowType and never add sums of different flow types; ' +
-  'totalAmountRon is null when there is more than one. knownAmountCount 0 means that ' +
-  'no amount is known, not zero; below count, the sum is only a part. ' +
+  'totalAmountRon is null when there is more than one. knownAmountCount 0 with ' +
+  'count above 0 means that no amount is known, not zero; below count, the sum is only a ' +
+  'part. count 0 means no indexed flow. ' +
   'If the context is insufficient, say so plainly. Be concise and ' +
   'cite figures from the context.';
 

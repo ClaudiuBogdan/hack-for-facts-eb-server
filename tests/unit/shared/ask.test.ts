@@ -68,7 +68,9 @@ describe('makeAsk', () => {
       { question: 'How much?' }
     );
     expect(asked[0]).toContain('never add sums of different flow types');
-    expect(asked[0]).toContain('knownAmountCount 0 means that no amount is known, not zero');
+    expect(asked[0]).toContain(
+      'knownAmountCount 0 with count above 0 means that no amount is known, not zero'
+    );
   });
 
   it('gives the model each kind of money of an entity and no sum over them', async () => {
