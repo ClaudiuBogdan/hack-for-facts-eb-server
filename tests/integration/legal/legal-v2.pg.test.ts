@@ -76,7 +76,7 @@ import {
 import type { LegalActsRepo } from '@/modules/legal/core/ports.js';
 import type { TldfPhysicalRow } from '@/modules/legal/core/tldf/types.js';
 import type { LegalV2SearchEngine, V2EngineHit } from '@/modules/legal/core/v2/search.js';
-import type { KernelMcpTool, ProdDatabase } from '@/modules/shared/index.js';
+import type { FilterInput, KernelMcpTool, ProdDatabase } from '@/modules/shared/index.js';
 
 const REQUIRED = process.env['TEST_E2E_REQUIRED'] === '1';
 const TARGET_URL = process.env['LEGAL_V2_TEST_PG_URL'] ?? '';
@@ -124,6 +124,16 @@ const NOTICES_MIGRATION_PRESENT = ((): boolean => {
   const root = process.env['SCRAPPER_REPO_ROOT'] ?? '';
   return (
     root !== '' && fs.existsSync(path.join(root, 'src', 'db', 'prod-migrations', NOTICES_MIGRATION))
+  );
+})();
+
+/** The whole-act repeals' tables; the same way. */
+const REPEALS_MIGRATION = '20261223T100000__legal_v2_act_repeals.ts';
+const REPEALS_MIGRATION_SHA256 = 'd72b89e807efe8868ebc1d840ae73dbef74e91b975cfb320941986db06801eb3';
+const REPEALS_MIGRATION_PRESENT = ((): boolean => {
+  const root = process.env['SCRAPPER_REPO_ROOT'] ?? '';
+  return (
+    root !== '' && fs.existsSync(path.join(root, 'src', 'db', 'prod-migrations', REPEALS_MIGRATION))
   );
 })();
 
@@ -1808,6 +1818,105 @@ run('legal_v2 on real DDL', () => {
       expect((await repo.getActCard({ actId: '7' }))._unsafeUnwrap()?.notices).toEqual([]);
       // the restricted act 9 has no card, so its notice is never served
       expect((await repo.getActCard({ actId: '9' }))._unsafeUnwrap()).toBeNull();
+    }
+  );
+
+  // Whole-act repeals read from held texts (scrapper migration 20261223T100000; owner,
+  // 2026-12-22). Every case above ran without the tables, as a server deployed before the
+  // migration does. The page, the lists, the filter and the counts must change in one moment.
+  it.skipIf(!REPEALS_MIGRATION_PRESENT)(
+    'serves a repeal in effect the same on the page, the lists, the filter and the counts',
+    async () => {
+      const root = process.env['SCRAPPER_REPO_ROOT'] ?? '';
+      const full = path.join(root, 'src', 'db', 'prod-migrations', REPEALS_MIGRATION);
+      const actual = createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+      if (actual !== REPEALS_MIGRATION_SHA256) {
+        throw new Error(`migration drift: ${REPEALS_MIGRATION} ${actual}`);
+      }
+      const mod = (await import(pathToFileURL(full).href)) as {
+        up: (d: Kysely<unknown>) => Promise<void>;
+      };
+      const fresh = (): LegalActsRepo =>
+        makeLegalActsRepoV2({ db, legacy: makeLegalActsRepo(db, V2_BRIDGE_GATE) });
+      /** The status of every public act, by each read that states one. */
+      const statuses = async (repo: LegalActsRepo) => {
+        const list = async (filter: FilterInput) =>
+          (
+            await repo.listActs({ filter, sort: 'act_year', dir: 'desc', page: { first: 50 } })
+          )._unsafeUnwrap().items;
+        const byPage: Record<string, string | null> = {};
+        const byList: Record<string, string | null> = {};
+        for (const act of await list({})) {
+          byList[act.actId] = act.statusStated === false ? null : act.status;
+          const card = (await repo.getActCard({ actId: act.actId }))._unsafeUnwrap();
+          byPage[act.actId] = card?.statusStated === false ? null : (card?.status ?? null);
+        }
+        const repealed: FilterInput = { status: { in: ['abrogat'] } };
+        const filtered = new Set((await list(repealed)).map((act) => act.actId));
+        const count = (await repo.countActs(repealed))._unsafeUnwrap();
+        expect(byPage).toEqual(byList);
+        expect([...filtered].sort()).toEqual(
+          Object.keys(byList)
+            .filter((id) => byList[id] === 'abrogat')
+            .sort()
+        );
+        expect(count).toBe(filtered.size);
+        return byPage;
+      };
+      const before = await statuses(fresh());
+      expect(before).toMatchObject({ '7': 'modificat', '8': null, '10': 'in-vigoare' });
+
+      await mod.up(db as unknown as Kysely<unknown>);
+      await q('set session_replication_role = replica');
+      const set = await q(
+        `insert into legal_v2.act_repeal_set (rule_version, generation_seq, read_from, sources,
+           counts, code_dirty)
+         values ('whole-repeal/1', 4, '2026-05-15', '{}', '{}', true) returning set_id`
+      );
+      const setId = (set.rows[0] as { set_id: string }).set_id;
+      await q(
+        `insert into legal_v2.act_repeal (set_id, act_id, repealing_act_id, effective_date,
+           effective_basis, target_basis, unit_id, char_start, char_end, clause) values
+         ($1, 7, 10, (now() at time zone 'Europe/Bucharest')::date, 'act_date', 'link', 1, 0, 9, 'Se abrogă'),
+         ($1, 8, 9, '2026-06-01', 'act_date', 'link', 1, 0, 9, 'Se abrogă'),
+         ($1, 10, 7, (now() at time zone 'Europe/Bucharest')::date + 1, 'act_date', 'link', 1, 0, 9, 'Se abrogă')`,
+        [setId]
+      );
+      // a set that is not current says nothing
+      const repo = fresh();
+      expect(await statuses(repo)).toEqual(before);
+
+      const mark = (current: boolean) =>
+        q(
+          `update legal_v2.act_repeal_set set is_current = $2,
+             made_current_at = coalesce(made_current_at, now()) where set_id = $1`,
+          [setId, current]
+        );
+      await mark(true);
+      const after = await statuses(repo);
+      // 7 from today on; 8 although the old corpus lacks it; 10 only from tomorrow on
+      expect(after).toMatchObject({ '7': 'abrogat', '8': 'abrogat', '10': 'in-vigoare' });
+      // looked for and not known: stated, no longer null
+      for (const [id, status] of Object.entries(before)) {
+        if (status === null && id !== '8') expect(after[id]).toBe('necunoscut');
+        if (status !== null && id !== '7') expect(after[id]).toBe(status);
+      }
+      const evidence = async (actId: string) =>
+        (await repo.getActCard({ actId }))._unsafeUnwrap()?.statusEvidence;
+      expect(await evidence('7')).toMatchObject({ signal: 'held_text', abrogated_by: [10] });
+      // act 9 is restricted: the repeal is stated, the repealing act is not named
+      expect(await evidence('8')).toEqual({
+        signal: 'held_text',
+        effective_date: '2026-06-01',
+        abrogated_by: [],
+      });
+
+      // taking the set back restores the old answers, and so does a rolled-back migration
+      await mark(false);
+      expect(await statuses(repo)).toEqual(before);
+      await q('drop table legal_v2.act_repeal, legal_v2.act_repeal_set cascade');
+      expect(await statuses(fresh())).toEqual(before);
+      await q('set session_replication_role = default');
     }
   );
 });
