@@ -305,12 +305,13 @@ const respond = <T>(
     : { ok: true, kind, query, item: result.value, meta: meta(result.value) };
 
 const COMMON =
-  'Exact decimal strings (never floats); null is no value, "0" is a printed zero. Rows, funds, credit types, authorities and YTD periods are not additive, and law values are not additive with execution values. Law document URLs are null until a reviewed source link exists (SOURCE LINK PENDING).';
+  'Decimal strings preserve printed zero. Null means no value. Rows, funds, credit types, authorities, cumulative periods, law and execution totals are nonadditive. Unreviewed law links remain null.';
 
 export const makeNationalMcpTools = (deps: NationalUsecaseDeps): readonly KernelMcpTool[] => [
   {
     name: 'get_budget_national_catalog',
-    description: `National budget discovery: loaded law editions (budget year + publication) with their slots and forms, the five named law totals, execution coverage/missing months and the reviewed national series items, plus the approved and execution lane snapshots. ${COMMON}`,
+    title: 'National budget editions and coverage',
+    description: `Lists approved budget law editions (legea bugetului), forms, named totals and covered execution months. Includes missing months, available national indicators and source snapshots. ${COMMON}`,
     strictInput: true,
     inputShape: {},
     async handler(): Promise<McpToolOutput> {
@@ -322,7 +323,8 @@ export const makeNationalMcpTools = (deps: NationalUsecaseDeps): readonly Kernel
   },
   {
     name: 'get_budget_approved_totals',
-    description: `Named approved-law totals (REVENUE_TOTAL, EXPENDITURE_5000/5001/5005, AUTHORITY_EXPENDITURE_5001) per edition, fund, slot and credit type; each cell has a status (AVAILABLE, SLOT_WITHOUT_VALUE, NO_MATCHING_RECORD, AMBIGUOUS, FORM_NOT_LOADED) and its source line. creditTypes are required iff a credit total is requested. Unit THOUSAND_LEI (default) or RON (exact ×1000). At most 100 cells. ${COMMON} Example: {"input":{"totals":["EXPENDITURE_5001_STATE_BUDGET"],"creditTypes":["BUDGET_CREDITS"],"editionIds":["2025:law_2025_as_sent_to_monitorul_oficial"],"measureYears":[2025],"unit":"RON"}}`,
+    title: 'Approved budget totals by law',
+    description: `Revenue or expenditure approved in budget laws (sume aprobate), by edition, fund, slot and credit type. Up to 100 cells with status and source line. creditTypes applies only to credit totals and is required for them. Units default to thousands of lei or convert to RON. ${COMMON}`,
     strictInput: true,
     inputShape: { input: totalsInput, expectedSnapshot },
     async handler(args): Promise<McpToolOutput> {
@@ -336,7 +338,8 @@ export const makeNationalMcpTools = (deps: NationalUsecaseDeps): readonly Kernel
   },
   {
     name: 'get_budget_approved_series',
-    description: `One named law total as the common DataSeries over YEAR labels on one axis: targetYearsOfEdition (one law's approval and forecasts), editionsForTarget (successive laws for one target year) or ownYearApprovals. Periods keep chart date, budgetYear and measureYear (target) distinct; only AVAILABLE periods have a DataPoint. ${COMMON} Example: {"input":{"axis":{"editionsForTarget":{"targetYear":2025}},"fund":"STATE_BUDGET","total":"EXPENDITURE_5001_STATE_BUDGET","creditType":"BUDGET_CREDITS","period":{"type":"YEAR","selection":{"interval":{"start":"2022","end":"2025"}}}}}`,
+    title: 'Approved budget totals over time',
+    description: `Yearly series for one approved budget total (serie anuală de prevederi bugetare). Covers annual approvals, one law’s approval and forecasts, or several laws for one target year. Budget year and target year can differ. Only available periods have a data point. ${COMMON}`,
     strictInput: true,
     inputShape: { input: seriesInput, expectedSnapshot },
     async handler(args): Promise<McpToolOutput> {
@@ -350,7 +353,8 @@ export const makeNationalMcpTools = (deps: NationalUsecaseDeps): readonly Kernel
   },
   {
     name: 'list_budget_approved_records',
-    description: `Faithful flat approved-law records of one edition form or one pinned interpretationId, in source order, native THOUSAND_LEI only, one value per loaded slot (null = no stored number). No hierarchy or depth is inferred from codes. Cursor pages are bound to the snapshot (or the pinned interpretation). ${COMMON} Example: {"input":{"source":{"edition":{"editionId":"2025:law_2025_as_sent_to_monitorul_oficial","form":"STATE_BUDGET_AUTHORITY_DETAIL"}},"authorityCode":"01"},"first":50}`,
+    title: 'Approved budget law line items',
+    description: `Source rows (anexe la buget) for one law form or pinned interpretation, in printed order and thousands of lei. Values stay separate by slot. Codes imply no hierarchy. Cursors preserve the snapshot. ${COMMON}`,
     strictInput: true,
     inputShape: { input: recordsInput, first, after, expectedSnapshot },
     async handler(args): Promise<McpToolOutput> {
@@ -365,7 +369,8 @@ export const makeNationalMcpTools = (deps: NationalUsecaseDeps): readonly Kernel
   },
   {
     name: 'get_budget_execution_releases',
-    description: `MF execution bulletin calendar months: the current selected release (or NO_SELECTED_RELEASE, which is not proof that no bulletin existed), bounded revision chains following predecessor links, and family presence exactly as sealed. ${COMMON} Example: {"input":{"months":{"type":"MONTH","selection":{"interval":{"start":"2025-04","end":"2025-06"}}},"revisionsPerMonth":3}}`,
+    title: 'Monthly budget execution bulletins',
+    description: `Finance Ministry releases (buletine de execuție) by calendar month, with available report families and linked revisions. A missing selection cannot establish that no bulletin existed. ${COMMON}`,
     strictInput: true,
     inputShape: { input: releasesInput, expectedSnapshot },
     async handler(args): Promise<McpToolOutput> {
@@ -378,7 +383,8 @@ export const makeNationalMcpTools = (deps: NationalUsecaseDeps): readonly Kernel
   },
   {
     name: 'list_budget_execution_observations',
-    description: `Printed MF bulletin observations per selection occurrence (physical node + selection edge), ordered by period, selection, input and key. FACT by default; BLANK/UNRESOLVED/NONFINANCIAL need exactly one resolved selection and only classified cells. BGC and Sinteza stay separate; only BGC maps to catalog items. ${COMMON} Example: {"input":{"source":{"selectionIds":["6110a784-1f51-4bee-8add-cf8bacf8455a"]},"inputs":["BGC"],"dispositions":["FACT","BLANK"]},"first":100}`,
+    title: 'Budget execution bulletin entries',
+    description: `Printed Finance Ministry observations (rânduri publicate) per selection. Defaults to facts. Other cell states require one resolved selection. BGC and Sinteza remain separate. Only BGC maps to catalog items. ${COMMON}`,
     strictInput: true,
     inputShape: { input: observationsInput, first, after, expectedSnapshot },
     async handler(args): Promise<McpToolOutput> {
@@ -393,7 +399,8 @@ export const makeNationalMcpTools = (deps: NationalUsecaseDeps): readonly Kernel
   },
   {
     name: 'get_budget_national_execution_series',
-    description: `Reviewed national consolidated-budget series (BGC, RON) as the common DataSeries, from the audited view: MONTH×YTD, MONTH×PERIOD_DIFFERENCE, QUARTER×YTD, QUARTER×PERIOD_DIFFERENCE or YEAR×FULL_YEAR. periodStart/periodEnd are the interval the value covers; unavailable periods keep the raw view reason and have no DataPoint. Results keep the requested item order. ${COMMON} Example: {"input":{"itemIds":["mfin.bgc.revenue.total"],"basis":"PERIOD_DIFFERENCE","period":{"type":"QUARTER","selection":{"dates":["2025-Q2","2025-Q4"]}}}}`,
+    title: 'National budget execution over time',
+    description: `Consolidated budget (BGC, bugetul general consolidat) series in RON. Monthly and quarterly values can be cumulative or period differences. Annual values cover a full year. Each period has exact boundaries. Gaps retain their source reason. ${COMMON}`,
     strictInput: true,
     inputShape: { input: executionSeriesInput, expectedSnapshot },
     async handler(args): Promise<McpToolOutput> {

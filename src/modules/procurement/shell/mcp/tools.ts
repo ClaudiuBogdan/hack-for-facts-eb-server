@@ -291,8 +291,9 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
   // ── (1) discovery ──────────────────────────────────────────────────────────
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_procurement_filter',
+    title: 'CPV division lookup',
     description:
-      'Resolve a free-text procurement query to a filter value: CPV label → 2-digit CPV division (the reliable hierarchy). CPV only: authority/supplier names and region/county are not resolved here.',
+      'Matches a procurement category or CPV label to a two-digit division. Names of buyers, suppliers and regions are outside this lookup.',
     strictInput: true,
     inputShape: {
       dim: z.enum(['cpvDivision', 'cpv']).describe('Which procurement-owned dimension to resolve.'),
@@ -321,8 +322,9 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
   // ── (2) query / rank ────────────────────────────────────────────────────────
   const searchContractsTool: KernelMcpTool = {
     name: 'search_procurement_contracts',
+    title: 'SEAP contract search',
     description:
-      'Search the first page of supplier-level procurement contracts (SEAP). Filter by authority or supplier CUI, CPV division, minimum comparable RON value, year or valueState. Canonical-only by default. No totals. Each item carries the value-model resolution (value.valueState / value.valueRonComparable).',
+      'First page of supplier-level SEAP procurement contracts (contracte) by buyer or supplier CUI, CPV division, year, value state or minimum comparable RON. Canonical records by default. Includes how values were resolved, without totals.',
     strictInput: true,
     inputShape: {
       authorityCui: z.string().optional(),
@@ -358,8 +360,9 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
 
   const searchDaTool: KernelMcpTool = {
     name: 'search_procurement_direct_acquisitions',
+    title: 'SEAP direct acquisition search',
     description:
-      'Search the first page of direct acquisitions (catalog buys). Supply an authority CUI, supplier CUI, CPV division, portal unique code or year. No totals.',
+      'First page of SEAP catalog purchases by buyer or supplier CUI, CPV division, portal code or year. No totals.',
     strictInput: true,
     inputShape: {
       authorityCui: z.string().optional(),
@@ -435,8 +438,9 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
 
   const aggregateProcurement: KernelMcpTool = {
     name: 'aggregate_procurement',
+    title: 'Procurement analytics',
     description:
-      'Aggregate procurement analytics over ONE scope: stats, series, breakdown, supplier concentration, or the records a stats block counts (shape=records, scope.grain direct_acquisition or contract). Each monetary measure is on its named basis (awarded, counted, estimated, ceiling or modification-adjusted); these are not payments; unsupported combinations are rejected by the pinned matrix. Every answer carries answerability, reason, buildId, and canonicalScope; build pins a call to that analysis build.',
+      'Procurement statistics, time series, breakdowns by supplier (achiziții pe furnizori) or other dimensions, concentration and records for one scope. The build pins the analysis and defines supported combinations. Awarded, counted, estimated, ceiling and adjusted values have separate bases. None establishes payment.',
     strictInput: true,
     inputShape: {
       scope: z.object(ANALYSIS_SCOPE_ZOD_SHAPE).strict().optional(),

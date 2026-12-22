@@ -29,7 +29,7 @@ const failure = (kind: string, error: ApiError): McpToolOutput => ({
 });
 
 const VALUE_NOTE =
-  'Money is decimal text. countedValue (and a correction) is in lei excluding VAT; reportedValue and line values are as the portal published them, with a currency and VAT basis confirmed only for counted purchases, and are never summed. Only countedValue is summable (null when not counted, with notCountedReason). When valueCorrected, countedValue is an approved correction and reviewRule gives the rule and its public sentence. Suppliers that are not companies with a valid fiscal code are served as natural_person with no name or code; their identity is withheld by privacy policy. Title, description and line names are null with a "privacy" marker until reviewed; categoryLabel is the display name.';
+  'Only countedValue is summable (lei excluding VAT, null if excluded). Corrections cite a review rule. Reported and line values are nonadditive. Currency and VAT basis are confirmed only for counted purchases. Suppliers without a valid company code appear as natural_person with identity withheld. Withheld text stays null. categoryLabel provides a display name.';
 
 const filterShape = {
   buyerFiscalCode: z
@@ -81,7 +81,8 @@ const pageOf = (args: Record<string, unknown>) => ({
 export const makeDaReleaseMcpTools = (deps: DaReleaseDeps): readonly KernelMcpTool[] => [
   {
     name: 'list_procurement_da_purchases',
-    description: `Romanian direct acquisitions (achiziții directe, release 1), newest finalization first, filtered by buyer or supplier fiscal code, CPV division (2 digits), finalization-day range, outcome, counted, or the portal code (e.g. DA37709621). ${VALUE_NOTE} Pages reach row 10000 at most; pageSize up to 100.`,
+    title: 'Direct purchases by DA code, buyer or supplier',
+    description: `Direct acquisitions (achiziții directe, release 1), newest first. 'code' matches the DA portal code (e.g. DA00000456). 'nativeId' matches a separate source ID. Both are exact string filters and intersect when combined. Other filters cover buyer or supplier fiscal code, CPV division, finalization dates, outcome and counted status. Pages reach row 10,000, up to 100 purchases at a time. ${VALUE_NOTE}`,
     strictInput: true,
     inputShape: { ...filterShape, sort: z.enum(DA_LIST_SORTS).optional(), ...pageShape },
     async handler(args) {
@@ -113,7 +114,8 @@ export const makeDaReleaseMcpTools = (deps: DaReleaseDeps): readonly KernelMcpTo
   },
   {
     name: 'get_procurement_da_purchase',
-    description: `One direct acquisition (release 1) by purchaseId (64 hex), with its item lines (values as reported, never summed). ${VALUE_NOTE}`,
+    title: 'Direct purchase and item lines',
+    description: `One direct acquisition (achiziție directă, release 1) by 64-digit hexadecimal purchaseId, with individual items at published values. ${VALUE_NOTE}`,
     strictInput: true,
     inputShape: { purchaseId: z.string().regex(/^[0-9a-f]{64}$/u) },
     async handler(args) {
@@ -133,7 +135,8 @@ export const makeDaReleaseMcpTools = (deps: DaReleaseDeps): readonly KernelMcpTo
   },
   {
     name: 'aggregate_procurement_da_totals',
-    description: `Total direct purchases (achiziții directe, release 1). Sum counted values in lei excluding VAT and report counted, symbolic-price and all purchase counts. Omit the counted filter to include uncounted purchases in the denominator. Group by buyer, supplier, cpvDivision, finalization month or year. Never add to other procurement families. Withheld suppliers form one unnamed group. ${VALUE_NOTE}`,
+    title: 'Direct purchase totals',
+    description: `Direct purchase totals (cumpărări directe, release 1). Overall totals include counted value, purchaseCount, countedCount and the symbolic-price subset of counted purchases. Without the 'counted' filter, purchaseCount includes uncounted purchases. Filters such as 'buyerFiscalCode' (buyer CUI) apply throughout. Optional 'groupBy' adds totals by buyer, supplier, CPV division, finalization month or year. Withheld suppliers share one group. These totals are nonadditive across procurement families. ${VALUE_NOTE}`,
     strictInput: true,
     inputShape: { ...filterShape, groupBy: z.enum(DA_TOTALS_GROUPS).optional(), ...pageShape },
     async handler(args) {

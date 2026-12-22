@@ -33,7 +33,7 @@ const failure = (kind: string, error: ApiError): McpToolOutput => ({
 });
 
 const RULES_NOTE =
-  'Contract awards (contracte atribuite) from e-licitatie, award days from the published floor (window.floor in each summary and list; earlier records are not published); a record with no award day is counted apart (undatedCount) and in no dated list. Counts only: there is no lei total here. Money is decimal text in lei; changeLei is the latest observed price change and is never added to amountLei; a record under identity review is shown but not additive. A buyer that is a person is shown with a masked name only (person_masked); its name is withheld by privacy policy and its code is not a name lookup key. A winner shows a code only when the supplier names view shows it (company with its registry name, person_masked with a masked name, or code_only); withheld and unidentified winners carry no code or name, and their identity is withheld by privacy policy. recordId is build-scoped. Winner codes and names are served for the answer that carries them, not for retention.';
+  'SEAP awards (contracte atribuite) before window.floor are unpublished. Undated awards count separately. Amounts are in lei, without a total. The latest changeLei is separate from amountLei. Price changes and records under identity review are nonadditive. Personal buyers remain masked. A buyer code provides no name lookup. Withheld winners have no name or code. Winner names and codes are for this answer only and cannot be retained. IDs are build-specific.';
 
 const CODE = z.string().regex(/^[1-9][0-9]{1,9}$/u);
 const DAY = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u);
@@ -82,7 +82,8 @@ const pageOutput = (
 export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTool[] => [
   {
     name: 'get_procurement_contract_award_summary',
-    description: `A buyer's contract awards in the published window, by the buyer's fiscal code: record, valued, identity-review and undated counts, and the buyer as shown. ${RULES_NOTE}`,
+    title: 'Contract award counts by buyer',
+    description: `Counts of awards, valued records, cases under identity review and undated records for a buyer's fiscal code. ${RULES_NOTE}`,
     strictInput: true,
     inputShape: { buyerFiscalCode: CODE, ...windowShape },
     async handler(args) {
@@ -107,7 +108,8 @@ export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTo
   },
   {
     name: 'list_procurement_contract_awards',
-    description: `A buyer's contract awards in the published window, newest award first (or oldest first, or by amount), with winners. Pages reach row 10000 at most; pageSize up to ${String(CA_MAX_PAGE_SIZE)}. ${RULES_NOTE}`,
+    title: 'Contract awards by buyer',
+    description: `Dated awards and winners for a buyer's fiscal code. Sort by date (newest first by default) or amount. Up to ${String(CA_MAX_PAGE_SIZE)} records per page through row 10,000. ${RULES_NOTE}`,
     strictInput: true,
     inputShape: { buyerFiscalCode: CODE, ...windowShape, ...pageShape },
     async handler(args) {
@@ -125,7 +127,8 @@ export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTo
   },
   {
     name: 'get_procurement_contract_award_winner_summary',
-    description: `The contract awards a winner (supplier) won in the published window, by its fiscal code: counts and the winner as shown. Only a supplier whose code is shown and that is in the direct-acquisition gate or a registry-named company has one; any other code answers NOT_FOUND, the same whether or not it won anything. ${RULES_NOTE}`,
+    title: 'Contract award counts by winner',
+    description: `Award counts (contracte câștigate) for a winning supplier's fiscal code. Only disclosed codes in the direct acquisition gate or named by the registry qualify. Other codes return NOT_FOUND regardless of awards. ${RULES_NOTE}`,
     strictInput: true,
     inputShape: { winnerFiscalCode: CODE, ...windowShape },
     async handler(args) {
@@ -151,7 +154,8 @@ export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTo
   },
   {
     name: 'list_procurement_contract_awards_by_winner',
-    description: `The contract awards a winner (supplier) won in the published window, joint wins included, newest award first (or oldest first, or by amount). Only a supplier whose code is shown and that is in the direct-acquisition gate or a registry-named company has a list; any other code answers NOT_FOUND. Pages reach row 10000 at most; pageSize up to ${String(CA_MAX_PAGE_SIZE)}. ${RULES_NOTE}`,
+    title: 'Contract awards by winner',
+    description: `Dated awards (contracte câștigate) for a winning supplier's fiscal code, including joint wins. Only disclosed codes in the direct acquisition gate or named by the registry qualify. Other codes return NOT_FOUND. Date or amount order, up to ${String(CA_MAX_PAGE_SIZE)} per page through row 10,000. ${RULES_NOTE}`,
     strictInput: true,
     inputShape: { winnerFiscalCode: CODE, ...windowShape, ...pageShape },
     async handler(args) {
@@ -171,7 +175,8 @@ export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTo
   },
   {
     name: 'get_procurement_contract_award',
-    description: `One contract award by recordId (<source>:ca:<publication id>:<contract id>), with winners and lots (a lot's estimate is never a total). An id from an earlier build resolves to today's record (reanchored). A record before the floor answers NOT_FOUND as outside the published window. ${RULES_NOTE}`,
+    title: 'Contract award, winners and lots',
+    description: `One award (atribuire) by recordId, with winners and lots. No lot estimate represents a total. Older IDs resolve against the current build. Awards before the publication window return NOT_FOUND. ${RULES_NOTE}`,
     strictInput: true,
     inputShape: { recordId: z.string().min(1).max(200) },
     async handler(args) {

@@ -168,8 +168,9 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
 
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_budget_filter',
+    title: 'Budget entities and classification codes',
     description:
-      'Find a budget filter by name or code (clasificație bugetară). Use entity for an institution CUI and check subordinate matches. Use territory for locality or county SIRUTA. Use functional for spending by purpose, economic for spending by type.',
+      'Finds budget filters by name or code (clasificație bugetară). Entity results can include subordinate institutions. Territories map to SIRUTA. Functional codes identify spending purpose and economic codes identify type.',
     inputShape: {
       dim: z
         .enum(['entity', 'territory', 'functional', 'economic'])
@@ -202,8 +203,9 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
 
   const entitySnapshot: KernelMcpTool = {
     name: 'get_budget_entity_snapshot',
+    title: 'Annual budget execution by institution',
     description:
-      'Annual budget snapshot by CUI (execuție, venituri și cheltuieli). Defaults to the latest complete year and EXECUTION_DETAILED for own execution. EXECUTION_AGG_PRINCIPAL includes funded institutions. Execution and commitments are separate, up to 500 rows per source. With multiple rows, the displayed row is a sample and cannot establish the entity total. Use get_budget_timeseries for combined execution. Cite the unchanged link, report scope and publisher’s portal in meta.executionSource.',
+      'Annual budget snapshot by CUI (execuție, venituri și cheltuieli). Defaults to the latest complete year and own detailed execution. Principal aggregates include funded institutions. Execution and commitments are separate, up to 500 rows each. With more than one row, the displayed sample cannot establish the total. Combined execution is available in get_budget_timeseries. The link and meta.executionSource identify the source, reporting scope and publisher portal.',
     inputShape: {
       cui: z.string().describe('The entity CUI/CIF (digits only).'),
       year: z.number().int().optional().describe('Reporting year (default: latest complete year).'),
@@ -291,7 +293,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     title: 'Clasament bugetar Transparenta.eu',
     ui: { resourceUri: BUDGET_RANKING_WIDGET_URI },
     description:
-      'Rank entities by execution income, expense or balance for one period. month applies to MONTH and quarter to QUARTER. The ranking uses perCapita for per-resident modes and amount otherwise. meta.rankField and meta.unit identify the field and its unit. Ascending returns the smallest values first.',
+      'Ranks public entities by execution income, expenses (cheltuieli) or balance for one period. Per-resident modes rank by perCapita, others by amount. The result names the ranking field and unit. Ascending shows the smallest first.',
     inputShape: {
       year: z.number().int().describe('Reporting year.'),
       reportType: z.enum(EXECUTION_REPORT_TYPES).optional().describe('Default EXECUTION_DETAILED.'),
@@ -405,7 +407,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     title: 'Structură pe clasificații Transparenta.eu',
     ui: { resourceUri: BUDGET_BREAKDOWN_WIDGET_URI },
     description:
-      'Annual execution spending or income by functional and economic classification, optionally for one entity. The value is the exact RON subtotal of returned buckets after minAmount and limit (default 50). A capped list cannot establish the total for the entire scope. With no matching buckets the subtotal is null.',
+      'Annual execution income or spending by functional and economic classification (clasificație), optionally for one entity. The exact RON subtotal covers only returned groups after thresholds and limits. It is null for an empty result.',
     inputShape: {
       year: z.number().int().describe('Reporting year.'),
       reportType: z.enum(EXECUTION_REPORT_TYPES).optional().describe('Default EXECUTION_DETAILED.'),
@@ -489,7 +491,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     title: 'Evoluție bugetară Transparenta.eu',
     ui: { resourceUri: BUDGET_TIMESERIES_WIDGET_URI },
     description:
-      'Execution income, expenses or balance for one entity by month, quarter or year (serie lunară, trimestrială sau anuală). Defaults to yearly expenses and EXECUTION_DETAILED. Omit mainCreditorCui to include all main creditors. Check normalization for nominal RON, EUR, per resident or percentage of GDP.',
+      'Execution income, expenses or balance for one entity by month, quarter or year (serie lunară, trimestrială sau anuală). Defaults to yearly expenses, own detailed execution and all main creditors. Units depend on normalization.',
     inputShape: {
       cui: z.string().describe('Entity CUI.'),
       mainCreditorCui: z

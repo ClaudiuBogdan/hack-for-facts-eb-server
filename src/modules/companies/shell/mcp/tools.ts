@@ -180,8 +180,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
 
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_company_filter',
+    title: 'Company identifiers and filter values',
     description:
-      "Resolve a free-text company query to a filter value: company name → CUI (Meili candidates rehydrated from the public company spine; label = the pinned ONRC edition's qualified name or the directory name, see labelSource; refused while no edition is published), registration number → CUI list (exact match of the pinned edition's normalized identifier key: whitespace removed, upper-cased; no old/new format inference; refused while no edition is published), CAEN label/code → catalog code with its revision and the exact onrcCaen key '<revision>:<code>' (value = bare code for the broad caenCode filter), county name → canonical county. meta carries degraded (name search used a stale index or could not verify a current index), ambiguous, and for name/regnum the registry scope the hits were read under (meta.registry, meta.registryScope; also for zero hits). CAEN and county are catalog reads: meta.registry and meta.registryScope are null. registryScope (name/regnum only) binds the answer to a scope from an earlier answer: another or malformed scope is refused, never re-pinned.",
+      'Matches a company name or exact registration number to possible tax IDs (cod fiscal, CUI) in one published ONRC edition. Results flag ambiguity, degraded name search and registry scope. Registration numbers match after case and space normalization only. CAEN and county lookups use catalogs. CAEN results include a broad code and an exact revision key.',
     inputShape: {
       dim: z.enum(['name', 'regnum', 'caen', 'county']).describe('Which dimension to resolve.'),
       q: z
@@ -389,8 +390,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
 
   const listCompanies: KernelMcpTool = {
     name: 'list_companies',
+    title: 'Company directory by registry and tax filters',
     description:
-      "Filterable directory company list (bounded), pinned to ONE ONRC edition (meta.registry). Registry criteria status/county/caenCode/onrcCaen must all hold on the SAME resolved identifier: status = ANY public original observation with that code (1048 matches even next to a conflicting code), county = the identifier's derived-geography county (code like CJ or name), caenCode = a qualified CURRENT ONRC class observation of that code in ANY known revision (short tokens, unknown revisions and unlabeled keys never match; no older editions, not the ANAF fiscal CAEN code), onrcCaen = exact '<revision>:<code>' (rev0..rev3). legalForm and registrationDate (the date ONRC RECORDED, never founding) use the CUI's qualified values. exclude/absence forms need complete evidence: unknown, partial or unresolved never counts as absence; a CAEN exclusion needs complete CAEN coverage (unparsed or unknown-revision rows make it partial) and means no qualified class match, not that no source row carries the code. ANAF fields (vatPayer, declaredFiscallyInactive, mainCaenCode) are independent; declaredFiscallyInactive=false is only ANAF's list state, not an ONRC status. The list is refused while no edition is published (an error, not an empty list). Sorts: name (directory name)/registrationDate/cui. Returns rows + bounded total (≤10,000; totalEstimated flags the cap) + meta.registryScope, which the next page takes as registryScope; a changed scope refuses the page (paging restarts at page 1). With q, the next page also takes meta.nameCandidates as nameCandidates: a changed name-candidate set refuses the page (paging restarts at page 1).",
+      'Lists firms (firme) in one published ONRC edition. Status, county and CAEN filters match the same identifier. Status can match one of several observations. caenCode covers current ONRC classes across revisions, onrcCaen fixes one. Exclusions require complete evidence. ONRC dates record entries and cannot establish founding dates. ANAF fiscal status and activity codes are separate. Counts cap at 10,000 with totalEstimated. Later pages require the same registryScope and, for name searches, nameCandidates.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
@@ -475,8 +477,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
 
   const countyProfile: KernelMcpTool = {
     name: 'company_county_profile',
+    title: 'Company counts by county, status or CAEN division',
     description:
-      "Count-ranked company aggregate over EXACTLY the company-list predicates and one pinned ONRC edition (meta.registry), with the filtered population as denominator and a coverage block. county/status: each company counts once, under its complete consensus value (county key = county code, label = canonical name; status label = API nomenclature) or an explicit basis bucket ((multiple_values), (partial_observations), (missing), (unresolved), (not_in_edition)) - never coerced into a value. caenDivision: buckets '<revision>:<division>' ('unknown:' for an unknown revision) of the public ONRC observations on identifiers that satisfy the filter's same-identifier criteria; a company counts once per bucket and buckets overlap, so they do not sum to the population. caenDivision needs the companies named by cui: a cui eq, or a cui in list of at most 10,000 CUIs, which other predicates may narrow. Without one (no filter, a county, a status), or with a CAEN-code predicate (caenCode, onrcCaen, also under exclude), the tool answers an error, never a partial result. Refused while no edition is published (an error, never zeros). Value-weighted (\"biggest by turnover\") rankings are NOT offered (count-only).",
+      'Company counts by county (firme pe județe), status or CAEN division in one published ONRC edition, with filtered population and coverage. County counts need a county, status, caenCode or onrcCaen filter. County and status use consensus or explicit uncertainty groups. CAEN groups can overlap and need not sum to the population. caenDivision needs the companies named by cui (one or at most 10,000), without caenCode or onrcCaen filters, even in exclusions.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
@@ -519,8 +522,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
 
   const hubStats: KernelMcpTool = {
     name: 'company_hub_stats',
+    title: 'Company directory overview',
     description:
-      'CUI directory-spine company overview under the CURRENT ONRC edition (NOT the whole ONRC registry): total spine companies; activeCompanies = companies with ANY public original 1048 observation (counted on its own; a company with a conflicting code is active here and in the (multiple_values) status bucket); the status consensus mix with explicit basis buckets; and the top 10 county consensus buckets among active companies. caenDivisions is null: the CAEN buckets of active companies are not computed (not available, never zero); CAEN division buckets are offered only for companies named by cui (at most 10,000). Takes no arguments. Cached per registry scope: every call rechecks the current scope, never serves figures of another edition, and errors (never zeros) when no edition is published. computedAt says when the legs ran.',
+      'Directory totals, status distribution and ten leading counties among active companies in the current ONRC edition. Coverage is limited to directory CUIs. Any public 1048 observation counts as active, including conflicts. caenDivisions is null because those counts are unavailable.',
     inputShape: {},
     async handler(): Promise<McpToolOutput> {
       const res = await deps.hubStats.get();
@@ -555,8 +559,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
 
   const mainActivityHistory: KernelMcpTool = {
     name: 'get_company_main_activity_history',
+    title: 'Company activity assignment history',
     description:
-      "Bounded newest-first page (first 1..50, default 20) of the ANAF-ASSUMED main activity's history for a directory company by CUI: kind outcomes (each change of status, ANAF token, candidates, selected exact ONRC key with its frozen label, correction or policy) or evidence (each change of the fiscal observation, its dates, raw custody or ONRC diagnostics). Derivation and source-observation history: derivedAt / evidenceAt are when this platform derived or recorded it, anaf.statusDate is ANAF's requested status date; none of them is a legal effective date or when the company changed activity. anafWithdrawn / onrcWithdrawn mean the source is no longer public or the edition no longer published: the suppressed fields are withheld, not empty. state unavailable = this runtime cannot read the history (unknown, not empty). Policy anaf-assumed-main-caen-v1; anaf.sourceSnapshotId is null when the evidence has no fiscal source. after = endCursor continues to the next page; the cursor is bound to the CUI and kind.",
+      'Changes in a firm’s assumed main activity by CUI, newest first. Outcomes describe ANAF-based assignments, corrections and policy changes. Evidence traces source observations. Dates describe observation or derivation and cannot establish when a company changed activity. Withdrawn fields are withheld. Unavailable history remains unknown. Each cursor belongs to one CUI and history type.',
     inputShape: {
       cui: z.string().describe('CUI/CIF (digits only).'),
       kind: z.enum(['outcomes', 'evidence']).optional().describe('Default outcomes.'),
@@ -607,8 +612,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
 
   const registry: KernelMcpTool = {
     name: 'get_company_registry',
+    title: 'ONRC registry editions and availability',
     description:
-      'The current ONRC registry envelope (state PUBLISHED / UNPUBLISHED / WITHDRAWN / UNAVAILABLE, edition, source date, interpretation/dimension/eligibility versions, publication and access epochs), its scope key, the accessible published editions, the edition-bound filter fields and the known CAEN revisions. The envelope can change between calls. A non-published state means registry facts are unavailable, never zero. Takes no arguments.',
+      'Current ONRC publication status, edition, source date, scope key, accessible editions, supported filters and CAEN revisions. The scope can change between calls. Unpublished facts remain unknown.',
     inputShape: {},
     async handler(): Promise<McpToolOutput> {
       const res = await makeCompanyRegistry(deps);
