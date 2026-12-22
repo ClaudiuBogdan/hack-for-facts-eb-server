@@ -51,7 +51,10 @@ const probes = [
   ],
 ] as const;
 
-export function discovery(tools: readonly Descriptor[]) {
+export function discovery(
+  tools: readonly Descriptor[],
+  cases: readonly (readonly [string, string, string])[] = probes
+) {
   const index = buildToolIndex(tools.map((t) => t.name));
   const docs = tools.map((t) => ({
     name: t.name,
@@ -62,7 +65,7 @@ export function discovery(tools: readonly Descriptor[]) {
   for (const doc of docs)
     for (const term of new Set([...doc.title, ...doc.content]))
       frequency.set(term, (frequency.get(term) ?? 0) + 1);
-  return probes.flatMap(([expected, ro, en]) =>
+  return cases.flatMap(([expected, ro, en]) =>
     (['ro', 'en'] as const).map((language) => {
       const question = language === 'ro' ? ro : en;
       const query = tokens(question);

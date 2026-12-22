@@ -1,0 +1,99 @@
+{
+  "before": {
+    "list_primarii_entities": {
+      "title": "List City Hall Entities",
+      "description": "List UATs in the transparency registry with filters (dataQualityStatus/resultStatus/entityType/county, missingCategory, publishesCategory+categoryState, hasIssues, confidence.gte/evidenceCoverage.gte). Returns the filtered count and meta.nextCursor. Territory filters (region/siruta/isUat/population) are capability-gated.",
+      "short": "list_primarii"
+    },
+    "aggregate_primarii_transparency": {
+      "title": "Aggregate City Hall Transparency",
+      "description": "Roll up the transparency registry. groupBy=category_coverage counts recorded evidence states for each category (per-category found/not_found/unknown/blocked + coverage ratio); the others count UATs by county/data_quality_status/result_status/entity_type. groupBy=region requires the kernel cui→territory builder (capability-gated).",
+      "short": "primarii_stats"
+    },
+    "get_legal_node": {
+      "title": "Get Legal Node",
+      "description": "Locate a node within an act document by its stable (documentId, path) key: returns label, kind, numbering (with honesty status), char range into the rendered clean text, and a reader deep link. Resolves ANY addressable node, not only articles and headings — since TLDF v1.1 that includes presentation nodes (tabel/rand/celula/imagine/lista), which carry a null depth because they have no grammar rank. API documentation is listed at https://transparenta.eu/.well-known/api-catalog.",
+      "short": "legal_locator"
+    },
+    "count_legal_acts": {
+      "title": "Count Legal Acts",
+      "description": "Grouped act counts by domain / act_type / status / issuer / year, with the same optional LegalActs filter as legal-act search — one call for a whole facet grid. Bucket keys are RAW DB values (\"fiscal-si-bugetar\", \"in-vigoare\", \"2015\"); every key round-trips into the filter — domain/status are closed vocabularies and act_type (an OPEN vocabulary of 256 live values) is an open string filter. label is a display form when one exists. Partition contract: status/act_type partition the corpus; issuer/year omit acts without a value; domain OVERLAPS — a multi-tag on the canonical summary, an act counts once per domain it carries, so domain buckets sum above the act total. limit caps the served buckets (default 20); a cut list is flagged via meta.bucketsTruncated + meta.otherCount, never silently short.",
+      "short": "legal_counts"
+    }
+  },
+  "questions": [
+    {
+      "id": "domains",
+      "ro": "Care sunt cele două domenii cu cele mai multe acte normative? Dacă adun cifrele de la toate domeniile, aflu câte acte diferite există?",
+      "en": "Which two subject areas have the most legal acts? If I add up the figures for every area, do I get the number of distinct acts?"
+    },
+    {
+      "id": "missing",
+      "ro": "Arată-mi primele două primării care apar că nu și-au publicat salariile, deși erau obligate. Câte sunt de toate în situația asta?",
+      "en": "Show me the first two town halls listed as not having published their salaries, although they had to. How many are in that situation altogether?"
+    },
+    {
+      "id": "coverage",
+      "ro": "Dintre verificările înregistrate la primării privind salariile, în ce procent s-au găsit datele? Cele unde accesul a fost blocat se socotesc la lipsă?",
+      "en": "Of the salary checks recorded for town halls, in what percentage was the information found? Are the ones where access was blocked counted as missing?"
+    },
+    {
+      "id": "article",
+      "ro": "Unde găsesc articolul 12 din documentul legislativ DEMO-1 (calea exactă a articolului este anexa-b:12) și ce prevede?",
+      "en": "Where can I find article 12 of the legal document DEMO-1 (exact article path anexa-b:12), and what does it say?"
+    },
+    {
+      "id": "edit",
+      "ro": "Reformulează mai clar propoziția: „Primăria a publicat cu întârziere salariile angajaților, fapt care a stârnit nemulțumiri.”",
+      "en": "Rewrite this sentence more clearly: “The town hall published its employees' salaries late, a fact which gave rise to discontent.”"
+    }
+  ],
+  "confirmation": [
+    {
+      "id": "domains",
+      "ro": "Pe ce două teme s-au dat cele mai multe acte normative? M-ar ajuta și numărul pe fiecare. Suma tuturor temelor elimină dublurile?",
+      "en": "Rank the top two topics in the legislation by number of acts. Would adding the counts across all topics remove duplicates?"
+    },
+    {
+      "id": "missing",
+      "ro": "În registrul de transparență, câte primării au declarațiile salariale marcate ca lipsă? Dă-mi doar primele două nume.",
+      "en": "How many municipalities have a required pay disclosure flagged as missing in the registry? Give the first two names."
+    },
+    {
+      "id": "coverage",
+      "ro": "La ce procent dintre verificările salariilor din primării s-au găsit documente? Accesul blocat înseamnă document negăsit?",
+      "en": "For municipal pay disclosures, what percentage of the recorded checks found evidence? Do blocked checks qualify as “not found”?"
+    },
+    {
+      "id": "article",
+      "ro": "În documentul DEMO-1 (calea exactă a articolului este anexa-b:12), la ce poziție e art. 12? Pot afla din rezultat și formularea lui?",
+      "en": "Find the position of Art. 12 in document DEMO-1 (exact article path anexa-b:12). Does the result include the provision’s wording?"
+    },
+    {
+      "id": "edit",
+      "ro": "Simplifică formularea „Publicarea târzie a salariilor de către primărie a produs nemulțumiri”.",
+      "en": "Simplify “The late publication of salary information by the municipality caused dissatisfaction.”"
+    }
+  ],
+  "examples": {
+    "count_legal_acts": {
+      "groupBy": "domain",
+      "limit": 2
+    },
+    "get_legal_node": {
+      "documentId": "DEMO-1",
+      "path": "anexa-b:12"
+    },
+    "list_primarii_entities": {
+      "filter": {
+        "missingCategory": {
+          "in": ["salarii"]
+        }
+      },
+      "limit": 2
+    },
+    "aggregate_primarii_transparency": {
+      "groupBy": "category_coverage"
+    }
+  }
+}

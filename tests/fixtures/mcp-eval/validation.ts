@@ -1,4 +1,29 @@
+import metadata from './metadata.json' with { type: 'json' };
+
 import type { Question } from './questions.js';
+
+// The editing control has no expected data tool. Its absence of calls is
+// evaluated on the host. A selector alone cannot show whether a call is made.
+const metadataPlans: Record<string, Pick<Question, 'dataset' | 'plan'>> = {
+  domains: { dataset: 'acts', plan: ['count_legal_acts'] },
+  article: { dataset: 'acts', plan: ['get_legal_node'] },
+  missing: { dataset: 'town-hall', plan: ['list_primarii_entities'] },
+  coverage: { dataset: 'town-hall', plan: ['aggregate_primarii_transparency'] },
+};
+
+function addPlans(rows: typeof metadata.questions): readonly Question[] {
+  return rows
+    .filter((q) => q.id !== 'edit')
+    .map((q) => {
+      const plan = metadataPlans[q.id];
+      if (plan === undefined) throw new Error('Missing metadata plan');
+      return { ...q, ...plan };
+    });
+}
+
+export const metadataQuestions = addPlans(metadata.questions);
+export const metadataConfirmation = addPlans(metadata.confirmation);
+export const previousLabels = new Map(Object.entries(metadata.before));
 
 /** Additional scenarios written after the first tuning pass. Keep failure cases in the denominator. */
 export const validation: readonly Question[] = [

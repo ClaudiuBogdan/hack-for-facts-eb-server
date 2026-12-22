@@ -424,8 +424,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
 
   const getLegalNode: KernelMcpTool = {
     name: 'get_legal_node',
+    title: 'Legal article and section locator',
     description:
-      'Locate a node within an act document by its stable (documentId, path) key: returns label, kind, numbering (with honesty status), char range into the rendered clean text, and a reader deep link. Resolves ANY addressable node, not only articles and headings — since TLDF v1.1 that includes presentation nodes (tabel/rand/celula/imagine/lista), which carry a null depth because they have no grammar rank. API documentation is listed at https://transparenta.eu/.well-known/api-catalog.',
+      'Locates an article, section or table by its exact path in a legal document. Returns its label and any available character range and reader link, without the provision text.',
     inputShape: getLegalNodeInput,
     async handler(args): Promise<McpToolOutput> {
       const documentId = str(args, 'documentId');
@@ -471,8 +472,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
 
   const countLegalActsTool: KernelMcpTool = {
     name: 'count_legal_acts',
+    title: 'Legal act counts',
     description:
-      'Grouped act counts by domain / act_type / status / issuer / year, with the same optional LegalActs filter as legal-act search — one call for a whole facet grid. Bucket keys are RAW DB values ("fiscal-si-bugetar", "in-vigoare", "2015"); every key round-trips into the filter — domain/status are closed vocabularies and act_type (an OPEN vocabulary of 256 live values) is an open string filter. label is a display form when one exists. Partition contract: status/act_type partition the corpus; issuer/year omit acts without a value; domain OVERLAPS — a multi-tag on the canonical summary, an act counts once per domain it carries, so domain buckets sum above the act total. limit caps the served buckets (default 20); a cut list is flagged via meta.bucketsTruncated + meta.otherCount, never silently short.',
+      'Counts legal acts (acte normative) by subject area (domain), type, status, issuer or year. Domains can overlap. Issuer and year groups omit unknowns. Results include filter keys and a truncation flag.',
     inputShape: countLegalActsInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = str(args, 'groupBy') as LegalCountDimension | undefined;

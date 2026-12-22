@@ -35,9 +35,11 @@ Use Node 24 or newer and the pinned pnpm version. Run `pnpm install --frozen-loc
 
 The full fixture has 122 definitions, including two optional legacy procurement searches. The standard configuration has 120. A new registration without a group fails the parity check. At least 95% of first operations in each language must be present in five candidates. All plans must be available within one expansion. The expansion metric assumes the right group is chosen. It is an upper bound on discoverability.
 
-The development set has 50 paired questions. A second set adds 12 paired scenarios. The [manual challenges](../../tests/fixtures/mcp-eval/challenges.ts) cover one disclosure, period, denominator or interpretation trap per dataset. Keep translations together. Rerunning these after tuning measures regression. Add genuinely new scenarios for each later experiment.
+The development set has 50 paired questions. A second set adds 12 paired scenarios. Four additional metadata pairs are reported separately as regression cases. The [manual challenges](../../tests/fixtures/mcp-eval/challenges.ts) cover one disclosure, period, denominator or interpretation trap per dataset. Keep translations together. Rerunning these after tuning measures regression. Add genuinely new scenarios for each later experiment.
 
 ### Finding individual tools
+
+The [naming and description guide](mcp-tool-metadata.md) covers the four-tool pilot, the difference between names and titles, and the optional model checks for prompts and resources. The catalog report checks identifier syntax and shows the five largest descriptions. Their byte counts help choose what to investigate.
 
 The [seven pairs of questions](../../scripts/mcp-eval/discovery.ts) were written independently without the descriptions. The diagnostic uses names, titles and descriptions, weighting rarer words on a logarithmic scale. It measures vocabulary overlap only. A host may use different search logic.
 

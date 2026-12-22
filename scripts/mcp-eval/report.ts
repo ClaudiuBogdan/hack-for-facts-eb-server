@@ -3,7 +3,12 @@ import { DATASETS, DATASET_IDS, type Dataset } from '@/modules/agent/core/tool-c
 
 import { discovery } from './discovery.js';
 import { questions, type Question } from '../../tests/fixtures/mcp-eval/questions.js';
-import { validation } from '../../tests/fixtures/mcp-eval/validation.js';
+import {
+  metadataConfirmation,
+  metadataQuestions,
+  previousLabels,
+  validation,
+} from '../../tests/fixtures/mcp-eval/validation.js';
 
 import type { Descriptor } from '../../tests/fixtures/mcp-eval/catalog.js';
 
@@ -62,6 +67,46 @@ export function catalogChecks(names: readonly string[]) {
   };
 }
 
+// Size is a triage signal. Only the host can report actual inference usage.
+export function metadataReport(tools: readonly Descriptor[]) {
+  const names = new Set<string>();
+  const invalidIds = [];
+  for (const { name } of tools) {
+    if (!/^[a-zA-Z0-9._-]{1,128}$/u.test(name) || names.has(name)) invalidIds.push(name);
+    names.add(name);
+  }
+  const sizes = tools.map(({ name, description }) => ({
+    name,
+    bytes: Buffer.byteLength(description),
+  }));
+  // Score both wordings on the same registry. The previous labels change only
+  // the word match. Only the current selector is used for availability.
+  const baseline = tools.map((tool) => {
+    const old = previousLabels.get(tool.name);
+    return old === undefined ? tool : { ...tool, title: old.title, description: old.description };
+  });
+  const compare = (panel: readonly Question[]) => {
+    const cases = panel.map(({ plan, ro, en }) => [plan[0] ?? '', ro, en] as const);
+    const before = discovery(baseline, cases);
+    return {
+      discovery: discovery(tools, cases).map((row, i) => ({
+        ...row,
+        previousRank: before[i]?.rank ?? null,
+      })),
+      misses: measure([...names], panel)
+        .filter((r) => !r.first || !r.reachable)
+        .map(({ arm, language, id, reachable }) => ({ arm, language, id, reachable })),
+    };
+  };
+  return {
+    invalidIds,
+    descriptionBytes: sizes.reduce((n, row) => n + row.bytes, 0),
+    largestDescriptions: sizes.sort((a, b) => b.bytes - a.bytes).slice(0, 5),
+    ...compare(metadataQuestions),
+    confirmation: compare(metadataConfirmation),
+  };
+}
+
 export function report(tools: readonly Descriptor[]) {
   const names = tools.map((t) => t.name);
   const byName = new Map(tools.map((t) => [t.name, t]));
@@ -70,6 +115,7 @@ export function report(tools: readonly Descriptor[]) {
   const probes = discovery(tools);
   return {
     catalog: names.length,
+    metadata: metadataReport(tools),
     validationQuestions: validation.length * 2,
     validationMisses: validationRows
       .filter((r) => !r.first || !r.reachable)

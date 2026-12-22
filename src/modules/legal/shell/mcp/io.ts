@@ -108,8 +108,10 @@ export const getLegalActTimelineInput = {
 };
 
 export const getLegalNodeInput = {
-  documentId: z.string().describe('The act_documents.document_id (text).'),
-  path: z.string().describe("The node materialized path or article number (e.g. 'art. 291')."),
+  documentId: z.string().describe('Identifier of the document containing the node.'),
+  path: z
+    .string()
+    .describe('Exact node path within this document. Article numbers can repeat in annexes.'),
 };
 
 export const countLegalActsInput = {

@@ -2,17 +2,51 @@ import { streamText, stepCountIs, type LanguageModel } from 'ai';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { buildToolIndex } from '@/modules/agent/core/select-tools.js';
 import { makeToolRouter } from '@/modules/agent/shell/tools/tool-turn.js';
 import { withCnpMaskedOutput, type KernelMcpTool } from '@/modules/shared/index.js';
 
 import { report, measure, catalogChecks } from '../../../scripts/mcp-eval/report.js';
 import { readCatalog } from '../../fixtures/mcp-eval/catalog.js';
+import metadata from '../../fixtures/mcp-eval/metadata.json' with { type: 'json' };
 
 it('keeps every configured tool reachable, with or without legacy procurement, and all five widget links', async () => {
   const tools = await readCatalog();
   const names = tools.map((t) => t.name);
   expect(new Set(names).size).toBe(names.length);
   const result = report(tools);
+  expect(result.metadata.invalidIds).toEqual([]);
+  expect(result.metadata.misses).toEqual([]);
+  expect(Object.keys(metadata.before).sort()).toEqual(Object.keys(metadata.examples).sort());
+  for (const [name, args] of Object.entries(metadata.examples)) {
+    const tool = tools.find((entry) => entry.name === name);
+    if (tool === undefined) throw new Error('Unregistered metadata example');
+    expect(tool).toMatchObject({ annotations: { title: tool.title } });
+    const schema = z.fromJSONSchema(tool.inputSchema);
+    expect(schema.parse(args)).toEqual(args);
+    if (name === 'get_legal_node') {
+      expect(tool.inputSchema).toMatchObject({
+        properties: { path: { description: expect.stringMatching(/exact node path/iu) } },
+      });
+    }
+  }
+  expect(result.metadata.discovery).toHaveLength(8);
+  expect(result.metadata.confirmation.discovery).toHaveLength(8);
+  expect(result.metadata.confirmation.discovery.every((r) => r.reachable)).toBe(true);
+  expect(result.metadata.confirmation.misses.every((r) => r.reachable)).toBe(true);
+  // A replay of the original labels must recover the recorded baseline ranks.
+  const previous = tools.map((tool) => {
+    const old = Object.entries(metadata.before).find(([name]) => name === tool.name)?.[1];
+    return old === undefined ? tool : { ...tool, title: old.title, description: old.description };
+  });
+  const replay = report(previous).metadata;
+  expect(result.metadata.discovery.map((r) => r.previousRank)).toEqual(
+    replay.discovery.map((r) => r.rank)
+  );
+  expect(result.metadata.confirmation.discovery.map((r) => r.previousRank)).toEqual(
+    replay.confirmation.discovery.map((r) => r.rank)
+  );
+  expect(result.metadata.discovery.every((r) => r.selected && r.reachable)).toBe(true);
   expect(result.descriptorTopThree).toBeGreaterThanOrEqual(7);
   expect(result.validationMisses).toEqual([]);
   expect(result.discovery.filter((row) => !row.selected || !row.reachable)).toEqual([]);
@@ -43,6 +77,18 @@ it('keeps every configured tool reachable, with or without legacy procurement, a
     'rank_budget_entities',
     'search_entities',
   ]);
+  const router = buildToolIndex(standard);
+  for (const query of [
+    'For legal acts, show the first two subject counts.',
+    'List the missing NGO filings.',
+    'What percentage of direct purchases have a published total?',
+    'Primele două localități cu date lipsă despre populație.',
+  ]) {
+    expect(router.select(query).initial.some((name) => name.includes('_primarii_'))).toBe(false);
+  }
+  expect(router.select('Count distinct legal acts by subject.').initial).toContain(
+    'count_legal_acts'
+  );
   expect(names).not.toContain('expand_tools');
 }, 120_000);
 

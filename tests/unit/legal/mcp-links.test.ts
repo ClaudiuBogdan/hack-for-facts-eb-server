@@ -105,6 +105,25 @@ describe('legal MCP links open client pages', () => {
     });
   });
 
+  it('identifies an article by its exact document path, including the annex', async () => {
+    const tools = makeLegalMcpTools({
+      ...legalDeps,
+      outline: {
+        entryByPath: async (documentId: string, path: string) =>
+          ok(
+            documentId === 'DEMO-1' && path === 'anexa-b:12'
+              ? { label: 'Article 12', charStart: 315, charEnd: 482 }
+              : null
+          ),
+      } as never,
+    });
+    const tool = tools.find((candidate) => candidate.name === 'get_legal_node')!;
+    const locate = async (path: string) => tool.handler({ documentId: 'DEMO-1', path });
+    expect((await locate('anexa-b:12')).summary).toContain('chars 315–482');
+    expect((await locate('12')).items).toEqual([]);
+    expect((await locate('anexa-a:12')).items).toEqual([]);
+  });
+
   it('does not manufacture a zero character position for an incomplete locator', async () => {
     const tool = legalTools.find((candidate) => candidate.name === 'get_legal_node')!;
     const out = await tool.handler({ documentId: 'example', path: 'art:1' });

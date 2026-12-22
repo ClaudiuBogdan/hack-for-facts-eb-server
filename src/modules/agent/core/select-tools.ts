@@ -91,7 +91,7 @@ const cues: Readonly<Record<string, string>> = {
   get_legal_node: 'article text articol articolul art textul',
   get_legal_act_timeline: 'timeline cronologie',
   get_legal_recent_changes: 'recent changes modificari recente',
-  count_legal_acts: 'counts cate grouped grupate',
+  count_legal_acts: 'count counts cate grouped grupate subject subjects domain domains domenii',
   query_legal_analytics: 'analytics analiza',
   get_parliament_law_lineage: 'vote votes adoption tally voturi votului votul adoptare',
   get_parliament_member_activity: 'activity member activitate deputat',
@@ -199,6 +199,19 @@ export function buildToolIndex(names: readonly string[]) {
     }
     for (const dataset of ranked) {
       switch (dataset.id) {
+        case 'town-hall':
+          // A municipality name alone can also mean the identity registry.
+          // Keep the list and the coverage calculation together for disclosures.
+          if (
+            hasAny(
+              query,
+              'salarii salariile organigrama transparenta salaries salary payroll staffing transparency disclosures'
+            )
+          ) {
+            add('list_primarii_entities');
+            add('aggregate_primarii_transparency');
+          }
+          break;
         case 'commitments':
           add('get_budget_commitment_dashboard');
           break;

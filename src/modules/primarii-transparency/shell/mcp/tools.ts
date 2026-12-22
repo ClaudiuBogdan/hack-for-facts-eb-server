@@ -136,8 +136,9 @@ export const makePrimariiMcpTools = (deps: PrimariiMcpDeps): readonly KernelMcpT
   // (3) Query — filtered list / coverage ranking
   const listEntitiesTool: KernelMcpTool = {
     name: 'list_primarii_entities',
+    title: 'Municipal disclosure records',
     description:
-      'List UATs in the transparency registry with filters (dataQualityStatus/resultStatus/entityType/county, missingCategory, publishesCategory+categoryState, hasIssues, confidence.gte/evidenceCoverage.gte). Returns the filtered count and meta.nextCursor. Territory filters (region/siruta/isUat/population) are capability-gated.',
+      'Lists town halls (primării) by transparency status, including required disclosures marked missing for salaries, staffing or organisation charts. Returns a page and the filtered total. Territory filters depend on availability.',
     inputShape: listPrimariiEntitiesInput,
     async handler(args): Promise<McpToolOutput> {
       const filter = filterArg(args);
@@ -166,8 +167,9 @@ export const makePrimariiMcpTools = (deps: PrimariiMcpDeps): readonly KernelMcpT
   // (4) Query — aggregate / coverage dashboards
   const aggregateTool: KernelMcpTool = {
     name: 'aggregate_primarii_transparency',
+    title: 'Municipal disclosure coverage',
     description:
-      'Roll up the transparency registry. groupBy=category_coverage counts recorded evidence states for each category (per-category found/not_found/unknown/blocked + coverage ratio); the others count UATs by county/data_quality_status/result_status/entity_type. groupBy=region requires the kernel cui→territory builder (capability-gated).',
+      'Groups town halls (primării) by status, type, county or available region. Category coverage is the fraction found (0–1) among recorded checks. Blocked, unknown and not found are distinct.',
     inputShape: aggregatePrimariiTransparencyInput,
     async handler(args): Promise<McpToolOutput> {
       const groupBy = strArg(args, 'groupBy');

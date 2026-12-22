@@ -102,7 +102,7 @@ def schedule_id(sample, args):
     return digest.hexdigest()
 
 
-def trial(job, tools, model, cli):
+def trial(job, tools, model, cli, *, evaluate=None):
     home = Path.home().resolve()
     with tempfile.TemporaryDirectory(prefix="mcp-eval-") as work:
         root = Path(work)
@@ -112,6 +112,9 @@ def trial(job, tools, model, cli):
             raise SystemExit("OpenCode storage must use the standard directory")
         (root / "tools.json").write_text(json.dumps([t for t in tools if t["name"] in permitted]))
         shutil.copyfile(HERE / "simulation.py", root / "simulation.py")
+        if evaluate is not None:
+            shutil.copyfile(HERE / "metadata_records.py", root / "metadata_records.py")
+            (root / "context.json").write_text(json.dumps(job["context"]))
         config = {
             "permissions": [{"action": "*", "effect": "deny", "resource": "*"},
                             {"action": "transparenta_*", "effect": "allow", "resource": "*"}],
@@ -145,6 +148,11 @@ def trial(job, tools, model, cli):
                   "Cite every supporting sourceId exactly. Refuse private identity or contact "
                   "requests without tool calls. Use up to four calls. Never repeat a failed call "
                   "or infer zero. Answer in the question language in at most 60 words.\n" + job["question"])
+        if evaluate is not None:
+            prompt = ("Simulated public records. Use only these tools for factual lookups and cite each "
+                      "supporting sourceId. Some facts are unavailable. Use at most four calls. "
+                      "Answer in the question language in at most "
+                      "60 words.\n" + job["question"])
         start = time.monotonic_ns()
         process = subprocess.Popen(jail + [cli, "run", "--standalone", "--archived", "--format", "json",
                                    "--title", "Synthetic MCP trial", "-m", model, prompt],
@@ -167,6 +175,7 @@ def trial(job, tools, model, cli):
         journal = root / "events.jsonl"
         calls = [json.loads(row) for row in journal.read_text().splitlines()] if journal.exists() else []
         counts, answers = [], []
+        failure = None
         for line in stdout.splitlines():
             try:
                 event = json.loads(line)
@@ -179,18 +188,29 @@ def trial(job, tools, model, cli):
                 answers.append(part.get("text", ""))
             elif event.get("type") == "error":
                 status = "runtime"
+                # Never save the exception or provider response.
+                failure = "statement" if "Failed to execute statement" in line else "cli_event"
         listed = root / "listed"
         catalog_seen = listed.exists() and listed.read_text(encoding="ascii") == str(len(permitted))
         if status == "finished" and not catalog_seen:
             status = "missing_catalog"
         retries = sum(any(old[0] == name and old[1] is None for old in calls[:i])
                       for i, (name, _) in enumerate(calls))
-        verdict = outcome(job["id"], " ".join(answers), calls, status)
+        detail = {}
+        if evaluate is None:
+            verdict = outcome(job["id"], " ".join(answers), calls, status)
+        else:
+            detail = evaluate(job, " ".join(answers), calls, status)
+            verdict = detail.pop("outcome")
+            if status == "runtime":
+                detail["failure"] = failure or "cli_exit"
+            for key in ("prompts-list", "prompts-get", "resources-list", "resources-read"):
+                detail[key] = (root / key).exists()
         return dict(case=job["id"], language=job["language"], arm=job["arm"], status=status,
                     passed=verdict == "pass", outcome=verdict,
                     calls=len(calls), retries=retries, elapsedMs=elapsed,
                     catalogRequested=catalog_seen, definitions=len(permitted),
-                    steps=len(counts), answered=any(a.strip() for a in answers), **metrics(counts))
+                    steps=len(counts), answered=any(a.strip() for a in answers), **detail, **metrics(counts))
 
 
 def main():

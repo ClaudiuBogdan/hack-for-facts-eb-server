@@ -32,6 +32,13 @@ def evidence(name, args):
 def serve():
     tools = json.loads(Path("tools.json").read_text())
     available = {t["name"] for t in tools}
+    fixture = Path("context.json")
+    context = json.loads(fixture.read_text()) if fixture.is_file() else None
+    advertised = context is not None and context.get('advertised') is True
+    if context is not None:
+        # The launcher uses isolated Python (-I). Only this copied fixture is importable.
+        sys.path.insert(0, str(Path(__file__).parent.resolve()))
+        from metadata_records import evidence as metadata_evidence
     seen = set()
     stopped = False
     for line in sys.stdin:
@@ -43,7 +50,7 @@ def serve():
         fields = request.get("params", {})
         if method == "initialize":
             reply["result"] = dict(protocolVersion=fields["protocolVersion"],
-                                   capabilities={"tools": {}},
+                                   capabilities={"tools": {}} if not advertised else {"tools": {}, "prompts": {}, "resources": {}},
                                    serverInfo={"name": "simulation", "version": "1"})
         elif method == "ping":
             reply["result"] = {}
@@ -51,13 +58,29 @@ def serve():
             # Detect a CLI startup that never requested a catalog, even on a refusal.
             Path("listed").write_text(str(len(tools)), encoding="ascii")
             reply["result"] = {"tools": tools}
+        elif advertised and method in ("prompts/list", "prompts/get", "resources/list", "resources/read"):
+            Path(method.replace("/", "-")).touch()
+            if method == "prompts/list":
+                reply["result"] = {"prompts": [{"name": "check-evidence", "description": "Check the scope of a result."}]}
+            elif method == "prompts/get" and fields.get("name") == "check-evidence":
+                reply["result"] = {"messages": [{"role": "user", "content": {"type": "text", "text": context["prompt"]}}]}
+            elif method == "resources/list":
+                reply["result"] = {"resources": [{k: v for k, v in context["guide"].items() if k != "text"}]}
+            elif method == "resources/read" and fields.get("uri") == context["guide"]["uri"]:
+                reply["result"] = {"contents": [{k: context["guide"][k] for k in ("uri", "mimeType", "text")}]}
+            else:
+                reply["error"] = {"code": -32602, "message": "Unknown fixture"}
         elif method == "tools/call":
             name, args = fields.get("name"), fields.get("arguments", {})
             key = json.dumps([name, args], sort_keys=True)
             valid = isinstance(args, dict) and name in available
             stopped = stopped or not valid or key in seen or len(seen) >= 4
             seen.add(key)
-            row = None if stopped else evidence(name, args)
+            if context is None:
+                row = None if stopped else evidence(name, args)
+            else:
+                name = context["aliases"].get(name, name) if valid else "invalid"
+                row = None if stopped else metadata_evidence(name, args)
             result = dict(ok=True, **row) if row else dict(ok=False, reason="Stop" if stopped else "No matching fixture")
             with open("events.jsonl", "a", encoding="utf-8") as journal:
                 # Fixed labels only, never prompts, arguments, or model output.
