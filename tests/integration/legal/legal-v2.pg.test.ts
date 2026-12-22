@@ -1599,8 +1599,28 @@ run('legal_v2 on real DDL', () => {
       await q(
         `insert into legal.act_status_events (event_id, act_id, event_kind, effective_date, source_act_id,
            evidence, event_source, privacy_class)
-         values (910, 10, 'abrogare-totala', '2024-01-01', 7, '{"signal": "edge"}', 'portal', 'public')`
+         values (910, 10, 'abrogare-totala', '2024-01-01', 7, '{"signal": "edge"}', 'portal', 'public'),
+                (911, 10, 'modificare', '2023-01-01', 7, '{"signal": "edge"}', 'portal', 'public')`
       );
+      /** The kinds of act 10's events: its own history, and the changes feed with its count. */
+      const events = async () => {
+        const data = (await gql(`{ legalAct(actId: "10") { timeline { label } }
+          legalRecentChanges(first: 50) { totalCount edges { node { actId eventKind } } } }`)) as {
+          legalAct: { timeline: { label: string }[] };
+          legalRecentChanges: {
+            totalCount: number;
+            edges: { node: { actId: string; eventKind: string } }[];
+          };
+        };
+        const feed = data.legalRecentChanges;
+        expect(feed.totalCount).toBe(feed.edges.length);
+        return {
+          history: data.legalAct.timeline
+            .map((t) => t.label)
+            .filter((label) => ['abrogare-totala', 'modificare'].includes(label)),
+          feed: feed.edges.filter((e) => e.node.actId === '10').map((e) => e.node.eventKind),
+        };
+      };
       // a list without the mark, or evidence that names no signal at all
       for (const signals of [['edge'], ['edge', 'version'], [], 'marker', null]) {
         await old(10, 'abrogat', signals);
@@ -1610,6 +1630,8 @@ run('legal_v2 on real DDL', () => {
         expect(now.repealed).toEqual(['14']);
         expect(now.unknown).toContain('10');
         expect((await cited('legea 10/2023', '10')).status).toBe('NECUNOSCUT');
+        // the withdrawn repeal leaves the history and the feed, the amendment stays
+        expect(await events()).toEqual({ history: ['modificare'], feed: ['modificare'] });
         // the default search leaves repealed acts out, and finds this one again
         expect(now.search).toEqual(['8', '10']);
         expect(now.all).toEqual(['8', '10', '14']);
@@ -1623,6 +1645,10 @@ run('legal_v2 on real DDL', () => {
       expect(marked.page('10').status).toBe('ABROGAT');
       expect(marked.page('10').statusEvidence).not.toHaveProperty('reason');
       expect(marked.repealed).toEqual(['10', '14']);
+      expect(await events()).toEqual({
+        history: ['modificare', 'abrogare-totala'],
+        feed: ['abrogare-totala', 'modificare'],
+      });
       // the old corpus had not evaluated it (not in force yet): null, still filtered as unknown
       await old(10, 'necunoscut', []);
       const unevaluated = await read();
@@ -1655,7 +1681,7 @@ run('legal_v2 on real DDL', () => {
       await q(
         `update legal.acts set status = 'in-vigoare', status_evidence = '{}' where act_id in (10, 14)`
       );
-      await q(`delete from legal.act_status_events where event_id = 910`);
+      await q(`delete from legal.act_status_events where event_id in (910, 911)`);
     }
   });
 

@@ -412,7 +412,8 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
       if (gate !== undefined) {
         q = q
           .where(gate.act(sql.ref('e.act_id')))
-          .where(optionalActVisible(gate.act, sql.ref('e.source_act_id')));
+          .where(optionalActVisible(gate.act, sql.ref('e.source_act_id')))
+          .where(gate.event('e'));
       }
       if (eventSource !== undefined) q = q.where('e.event_source', '=', eventSource);
       const rows = await q
@@ -602,6 +603,7 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
     if (gate !== undefined) {
       conds.push(gate.act(sql.ref('e.act_id')));
       conds.push(optionalActVisible(gate.act, sql.ref('e.source_act_id')));
+      conds.push(gate.event('e'));
     }
     if (f.since !== undefined) conds.push(sql`e.effective_date >= ${f.since}::date`);
     if (f.until !== undefined) conds.push(sql`e.effective_date <= ${f.until}::date`);
