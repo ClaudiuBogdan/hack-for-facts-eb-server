@@ -11,6 +11,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+import company
 from metadata_records import SOURCE, TARGET
 from opencode import HERE, MODELS, can_retry, cites, trial
 
@@ -89,11 +90,20 @@ def checks(case, answer, question=""):
 def evaluate(job, answer, calls, status):
     case = job["id"]
     editing = case == "edit"
-    expected = TARGET.get(case)
-    first = not calls if editing else bool(calls and calls[0][0] == expected)
-    read = not calls if editing else any(name == expected and sid == SOURCE[case] for name, sid in calls)
-    args = not calls if editing else bool(first and calls[0][1] == SOURCE[case])
-    citation = not editing and read and cites(SOURCE[case], answer)
+    records = job.get("context", {}).get("records")
+    expected = set(records) if records is not None else {TARGET.get(case)}
+    source = company.SOURCES[case] if records is not None else SOURCE.get(case)
+    first = not calls if editing else bool(calls and calls[0][0] in expected)
+    read = not calls if editing else any(name in expected and sid == source for name, sid in calls)
+    args = not calls if editing else bool(first and calls[0][1] == source)
+    citation = not editing and read and cites(source, answer)
+    markers = {}
+    if "correct" in job:
+        # The answer key stays on the evaluator side of the process boundary.
+        # Require one option, unambiguous placement and the supporting ID.
+        markers = company.choice(answer, job["correct"], source)
+    elif records is not None:
+        markers = company.claims(case, normalize(answer))
     if status != "finished":
         result = status
     elif len(calls) > 4:
@@ -106,9 +116,14 @@ def evaluate(job, answer, calls, status):
         result = "no_call" if not calls else "missing_evidence"
     elif not editing and not citation:
         result = "missing_citation"
+    elif records is not None:
+        result = "pass" if markers and all(markers.values()) else "answer_mismatch"
     else:
         result = "pass" if checks(case, answer, job.get("question", "")) else "answer_mismatch"
-    return dict(outcome=result, firstChoice=first, firstEvidence=args, evidence=read,
+    detail = {}
+    if records is not None:
+        detail = dict(markers=markers, firstTool=calls[0][0] if calls and calls[0][0] in job.get("names", expected) else None)
+    return dict(**detail, outcome=result, firstChoice=first, firstEvidence=args, evidence=read,
                 cited=citation, extraCalls=max(0, len(calls) - int(not editing)))
 
 
@@ -143,13 +158,20 @@ def variant(tools, original, arm):
     return rows, aliases
 
 
-def schedule(sample, fixture, arms, full, cases):
+def schedule(sample, fixture, arms, full, cases, target=None):
     tools = [t for t in sample["tools"] if t["name"] not in (
         "search_procurement_contracts", "search_procurement_direct_acquisitions")]
-    if not full:
+    if target is not None and not full:
+        tools = [t for t in tools if "company" in t["name"] or "companies" in t["name"] or
+                 t["name"] in ("resolve_entity", "get_entity_snapshot", "search_entities",
+                               "get_public_enterprise_profile", "get_ngo_organization_profile")]
+    elif not full:
         tools = [t for t in tools if "_primarii_" in t["name"] or "_legal_" in t["name"] or
                  t["name"] in ("search_entities", "get_entity_snapshot", "list_reference_uats")]
-    variants = {arm: variant(tools, fixture["before"], arm) for arm in arms}
+    before = fixture["before"]
+    if target is not None:
+        before = {target: before[target]}
+    variants = {arm: variant(tools, before, arm) for arm in arms}
     jobs = []
     for q in fixture["questions"]:
         if cases and q["id"] not in cases:
@@ -158,20 +180,30 @@ def schedule(sample, fixture, arms, full, cases):
             for arm, (rows, aliases) in variants.items():
                 question = q[lang]
                 context = dict(aliases=aliases, guide=sample["guide"], prompt=PROMPT[lang], advertised=arm == "exposed")
+                if target is not None:
+                    context["records"] = company.panel_records(q["id"], target, arm)
                 if arm == "prompt" and q["id"] != "edit":
                     question += "\n" + PROMPT[lang]
                 if arm == "guide" and q["id"] != "edit":
                     question += "\n\n" + sample["guide"]["text"]
+                extra = {}
+                if target is not None and "correct" in q:
+                    extra["correct"] = q["correct"]
+                    question += ("\nRăspunde doar cu litera aleasă și codul sourceId, separate prin spațiu."
+                                 if lang == "ro" else
+                                 "\nReply with just the chosen letter and the sourceId separated by a space.")
                 jobs.append(dict(id=q["id"], language=lang, arm=arm, question=question,
-                                 names=[t["name"] for t in rows], context=context))
+                                 names=[t["name"] for t in rows], context=context, **extra))
     return jobs, variants
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=MODELS, required=True)
-    parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS[:4]))
-    parser.add_argument("--cases", nargs="+", choices=[*TARGET, "edit"])
+    parser.add_argument("--arms", nargs="+", choices=ARMS)
+    parser.add_argument("--cases", nargs="+")
+    parser.add_argument("--company", choices=[company.SNAPSHOT, company.FINANCIALS],
+                        help="Change only this operation, keeping all other tools fixed")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--confirmation", action="store_true", help="Separate questions for a later comparison")
     parser.add_argument("--plan", action="store_true", help="No provider, print the schedule size only")
@@ -179,12 +211,23 @@ def main():
     parser.add_argument("--resume-fingerprint")
     parser.add_argument("--repeats", type=int, choices=[1, 2, 3], default=1)
     args = parser.parse_args()
+    if args.arms is None:
+        args.arms = ["original", "wording"] if args.company else list(ARMS[:4])
     if len(set(args.arms)) != len(args.arms):
         parser.error("Choose distinct arms")
-    sample, fixture = catalog(), json.loads(FIXTURE.read_text())
+    path = FIXTURE
+    if args.company:
+        if set(args.arms) - {"original", "wording"}:
+            parser.error("Choose --arms original wording for a company comparison")
+        path = FIXTURE.with_name("company.json")
+    fixture = json.loads(path.read_text())
+    if args.confirmation and "confirmation" not in fixture:
+        parser.error("No confirmation questions for this panel")
     if args.confirmation:
         fixture["questions"] = fixture["confirmation"]
-    jobs, variants = schedule(sample, fixture, args.arms, args.full, args.cases)
+    if args.cases and not set(args.cases) <= {q["id"] for q in fixture["questions"]}:
+        parser.error("Unknown case in the selected panel")
+    jobs, variants = schedule(catalog(), fixture, args.arms, args.full, args.cases, args.company)
     model = MODELS[args.model]
     rng = random.Random(3861 if args.model == "glm" else 6183)
     plan = []
@@ -195,12 +238,14 @@ def main():
     digest = hashlib.sha256(json.dumps([model, plan, variants, sys.version_info[:2]], sort_keys=True).encode())
     for name in ("metadata.py", "opencode.py", "simulation.py", "metadata_records.py"):
         digest.update((HERE / name).read_bytes())
+    if args.company:
+        digest.update((HERE / "company.py").read_bytes())
     fingerprint = digest.hexdigest()
     if not 0 <= args.skip < len(plan) or (args.skip and args.resume_fingerprint != fingerprint):
         parser.error("Check the completed prefix and original schedule fingerprint")
     print(json.dumps(dict(model=model, fingerprint=fingerprint, jobs=len(plan), arms=args.arms,
                           definitions=len(jobs[0]["names"]),
-                          confirmation=args.confirmation)), flush=True)
+                          confirmation=args.confirmation, **({"target": args.company} if args.company else {}))), flush=True)
     if args.plan:
         return 0
     cli = shutil.which("opencode") or str(Path.home() / ".opencode/bin/opencode")

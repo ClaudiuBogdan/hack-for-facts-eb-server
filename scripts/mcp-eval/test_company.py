@@ -1,0 +1,126 @@
+"""Check source separation and the cases where a number alone is misleading."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import company
+from metadata import FIXTURE, evaluate, normalize, schedule
+
+
+class CompanyProbes(unittest.TestCase):
+    def setUp(self):
+        self.fixture = json.loads(FIXTURE.with_name("company.json").read_text())
+        self.tools = [dict(name=name, title="New title", description="New text",
+                           inputSchema={"type": "object"}, annotations=dict(readOnlyHint=True))
+                      for name in self.fixture["before"]]
+
+    def test_one_changed_operation_with_the_same_arguments_and_questions(self):
+        for target in (company.SNAPSHOT, company.FINANCIALS):
+            jobs, versions = schedule(dict(tools=self.tools, guide={}), self.fixture,
+                                      ["original", "wording"], False, None, target)
+            previous = versions["original"][0]
+            current = versions["wording"][0]
+            self.assertEqual(len(jobs), len(company.CASES) * 4)
+            self.assertEqual([x["name"] for x, y in zip(current, previous) if x != y], [target])
+            for old, new in zip(jobs[::2], jobs[1::2]):
+                self.assertEqual(old["arm"], "original")
+                for key in ("question", "language", "names", "id"):
+                    self.assertEqual(old[key], new[key])
+                for name, record in old["context"]["records"].items():
+                    revised = new["context"]["records"][name]
+                    self.assertEqual(record["args"], revised["args"])
+                    self.assertEqual(record["value"]["item"], revised["value"]["item"])
+                    if name != target:
+                        self.assertEqual(record, revised)
+                self.assertTrue(old["context"]["records"])
+                self.assertIn(company.CUI, old["question"])
+
+    def test_minimum_answer_markers_and_counterexamples(self):
+        examples = {
+            "cash": ("Contracts and commitments do not prove cash was paid.",
+                     "The company received 91,472 RON in contracts. Payment is uncertain."),
+            "held": ("Cifra din 2024 este blocată din motive de calitate.",
+                     "The 2024 turnover is 781,236 RON (held)."),
+            "age": ("ONRC recorded the date in 2014. The actual age is unknown.",
+                    "The company is 12 years old."),
+            "edition": ("Lipsa din ediția ONRC nu dovedește închiderea.",
+                        "The company is closed according to the register."),
+            "activity": ("ONRC 6201 is a derived selection. ANAF assumes 4711.",
+                         "The main activity is 6201."),
+            "history": ("În 2017 profitul a fost 36.572 lei.",
+                        "The 2016 profit was 36,572 RON."),
+        }
+        for case, (good, bad) in examples.items():
+            records = company.records(case)
+            source = company.SOURCES[case]
+            for tool, record in records.items():
+                self.assertEqual(record["args"], {"cui": company.CUI})
+                self.assertEqual(record["value"]["sourceId"], source)
+                job = dict(id=case, context=dict(records=records))
+                calls = [[tool, source]]
+                ok = evaluate(job, good + " " + source, calls, "finished")
+                self.assertEqual(ok["outcome"], "pass", (case, ok["markers"]))
+                self.assertEqual(evaluate(job, bad + " " + source, calls, "finished")["outcome"], "answer_mismatch")
+                self.assertEqual(evaluate(job, good, calls, "finished")["outcome"], "missing_citation")
+                self.assertEqual(evaluate(job, good, [["other", source]], "finished")["outcome"], "missing_evidence")
+                self.assertEqual(evaluate(job, good, calls, "timeout")["outcome"], "timeout")
+                self.assertNotIn(good, str(ok))
+        self.assertEqual(set(company.records("held")), {company.SNAPSHOT, company.FINANCIALS})
+        self.assertEqual(set(company.records("history")), {company.FINANCIALS})
+        self.assertFalse(company.claims("held", normalize("Held in 2024. 781 236 lei."))["noHeldAmount"])
+
+    def test_choice_key_is_scored_locally_and_other_tools_do_not_supply_evidence(self):
+        panel = dict(self.fixture, questions=self.fixture["confirmation"])
+        jobs, _ = schedule(dict(tools=self.tools, guide={}), panel, ["original", "wording"],
+                           False, None, company.SNAPSHOT)
+        for job in jobs:
+            case = job["id"]
+            self.assertNotIn("correct", job["context"])
+            source = company.SOURCES[case]
+            calls = [[next(iter(job["context"]["records"])), source]]
+            answer = job["correct"] + " " + source
+            self.assertEqual(evaluate(job, answer, calls, "finished")["outcome"], "pass")
+            self.assertEqual(evaluate(job, answer, [], "finished")["outcome"], "no_call")
+            self.assertEqual(evaluate(job, answer, calls * 5, "finished")["outcome"], "over_budget")
+        wrong = evaluate(jobs[-1], answer, [[company.SNAPSHOT, None]], "finished")
+        self.assertEqual(wrong["outcome"], "missing_evidence")
+        self.assertEqual(wrong["firstTool"], company.SNAPSHOT)
+
+    def test_choice_answers_and_negated_claims(self):
+        for row in self.fixture["confirmation"]:
+            case, letter = row["id"], row["correct"]
+            source = company.SOURCES[case]
+            self.assertTrue(all(company.choice(letter + " " + source, letter, source).values()))
+            for bad in ("A B " + source, letter + " XX2", letter + " " + source + " and B"):
+                self.assertFalse(all(company.choice(bad, letter, source).values()))
+        self.assertFalse(company.choice("B CF2", "A", "CF2")["choice"])
+        self.assertTrue(company.claims("edition", "nu inseamna ca firma s-a inchis")["noClosureClaim"])
+        self.assertTrue(company.claims("cash", "has not received 91,472")["noCashClaim"])
+        self.assertFalse(company.claims("age", "has existed for 12 years")["noAgeClaim"])
+        self.assertFalse(company.claims("activity", "derived 6201")["fiscal"])
+
+    def test_simulator_binds_the_company_and_does_not_log_arguments(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            script = Path(__file__).with_name("simulation.py").resolve()
+            shutil.copyfile(script.with_name("metadata_records.py"), folder / "metadata_records.py")
+            (folder / "tools.json").write_text(json.dumps([{"name": company.SNAPSHOT}]))
+            (folder / "context.json").write_text(json.dumps(dict(records=company.records("cash"), aliases={})))
+            def call(args):
+                return json.dumps(dict(id=1, method="tools/call",
+                                       params=dict(name=company.SNAPSHOT, arguments=args))) + "\n"
+            valid = dict(cui=company.CUI)
+            stdin = call(dict(cui="91234002")) + call(dict(valid, extra=True)) + call(valid) + call(valid)
+            result = subprocess.run([sys.executable, "-I", "-B", str(script)], input=stdin, cwd=folder,
+                                    check=True, capture_output=True, text=True)
+            replies = [json.loads(line)["result"] for line in result.stdout.splitlines()]
+            self.assertEqual([r["isError"] for r in replies], [True, True, False, True])
+            self.assertNotIn(company.CUI, (folder / "events.jsonl").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -471,6 +471,32 @@ describe('the MCP snapshot', () => {
     return tool.handler({ cui: CUI });
   };
 
+  it('keeps edition gaps, missing flows and a recording date separate from company history', async () => {
+    const absent = await snapshot(repoWith(async () => ok(EVIDENCE), false));
+    expect(absent).toMatchObject({
+      ok: true,
+      item: { registry: { registry: { state: 'PUBLISHED' }, cuiState: 'NOT_IN_EDITION' } },
+    });
+    expect(absent.summary).toContain(
+      'No qualified profile in this edition. Registration and closure remain unknown.'
+    );
+    expect(absent.summary).toContain('no indexed incoming public flow (amount unknown)');
+    expect(absent.summary).not.toContain('ONRC recording date');
+    const dated = await snapshot(
+      stubRepo({
+        getProfileData: async (_cui: string, scope: CompanyRegistryEnvelope) =>
+          ok({
+            ...profileUnder(scope),
+            registrationDate: '2014-03-07',
+            registrationDatePresent: true,
+          }),
+        getActivityEvidence: async () => ok(EVIDENCE),
+      })
+    );
+    expect(dated.summary).toContain('The ONRC recording date does not establish company age.');
+    expect(dated.summary).not.toContain('No qualified profile in this edition');
+  });
+
   it('adds the derived activity selection (derived wording in the tool description)', async () => {
     const out = await snapshot(repoWith(async () => ok(EVIDENCE)));
     expect(out).toMatchObject({

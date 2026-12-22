@@ -1,0 +1,82 @@
+{
+  "before": {
+    "get_company_snapshot": {
+      "title": "Get Company Snapshot",
+      "description": "Compact profile for a directory company by CUI: the pinned ONRC edition's QUALIFIED values (name/legal form/recorded date/status/territory are null when public observations conflict, are absent or unresolved; refused while no edition is published, since a company name is served only with the edition that says which legal form it is; financial statements stay available without one), fiscal flags, latest financial year, and the incoming public flows naming it as payee (publicMoney: awards, direct acquisitions, PNRR payments/commitments/subcontracts, instrument totals in byFlowType; totalRon adds unlike instruments and is not proof of payment; null = no indexed flow, not a verified zero). registry carries the envelope (state, edition, epochs), cuiState (NOT_IN_EDITION = no qualified public profile in that edition, never 'not legally registered'), the qualified profile with bases, and the identifier groups; the full observation lists are on the GraphQL company query. registrationDate is the date ONRC RECORDED, never a founding date or age. headlineStatus is a complete consensus only (label from the API nomenclature, never an ONRC-observed label); an ONRC 1048 observation and ANAF declaredFiscallyInactive=false are different, separate facts. asOf carries SOURCE dates: onrc = the pinned edition's source date, anaf = ANAF state date (null = unknown). The latest financial year keeps its exact ORIGINAL source values and carries `qualification` (assessment, policy version/digest/approval date, 21 metric statuses) and `source` (publisher URL; for ANAF the current query of that statement, not the retained capture): only a value whose status is reported is a qualified figure; a held or not-assessed value is a source observation, not a qualified fact. The latest financial year also carries reportingForm (ifrs = the publisher's IFRS form; null = not marked or not readable here, never the ordinary form). The full financial series is outside this snapshot; in it, FY2019+ is published by ANAF and FY2008-2018 by MFP (different publishers; each year carries sourceSystem), and its quality flags are dated advisories - a figure without a flag is unassessed, not verified. activitySelection is a DERIVED activity selection, never the 'principal' or 'main' activity: basis onrc_single_class = the only classified ONRC observation in the edition (not an exclusive authorization), onrc_class_anaf_numeric_match = one of several classified ONRC observations picked because the usable ANAF fiscal code has the same digits, anaf_fiscal_code = no classified ONRC observation and the ANAF code (ANAF publishes no revision: catalog candidates only), anaf_fiscal_uncatalogued = an ANAF code without any catalog label (a source observation, not a sector), onrc_multiple_classes / no_qualified_selection = none selected (never 'no activity'). The ANAF code is usable only when anafCodeUsable (its form admitted by the database form policy anafCaenFormPolicy AND not a placeholder 0000/9999, which is never usable; e.g. a three_digit code is a three-digit source token the normalizer pads, its interpretation unqualified, so it is not usable). editionSourceDate and anafStatusDate date it, and caenCoverage / unqualifiedObservationCount qualify it; observationCount is exact while registry lists at most 500 rows. mainActivity is a DIFFERENT, separately versioned fact: the ANAF-ASSUMED main activity (policy anaf-assumed-main-caen-v1; basis anaf_assumed_main = ANAF's fiscal code assumed to be the main activity, never an ONRC principal flag; anaf.sourceSnapshotId null = no fiscal source, every anaf locator null too): availability assigned | no_assignment (none derived yet, never 'no main activity') | unavailable (this runtime cannot read it; unknown, not absent). activity.currentness: current, pending_refresh (last assignment, inputs moved: not current), source_withdrawn (ANAF fields and the interpretation suppressed: no ANAF code is available), onrc_unavailable (ONRC part suppressed). status resolved / resolved_latest_revision / corrected select activity.resolved {revision, code, label frozen at derivation}: the ONRC key's revision (ANAF publishes none); matchBasis leading_zero_match means ANAF '610' matched ONRC 0610 after stripping leading zeros; resolved_latest_revision lists every candidate key. no_onrc_match keeps anaf.assumedCode with an UNKNOWN revision and no label (no catalog label applies); unresolved_token_form has no code. Dates: anaf.statusDate is ANAF's requested status date, edition.sourcePublishedAt the ONRC edition date, derivedAt/evidenceAt/refreshedAt derivation times; none is a legal effective date. caenActivities lists the profile's activity rows (the pinned edition's ONRC (revision, code, classState) rows, then the ANAF fiscal row) with isMainCaen (true only on the ONRC CLASS row that is the selected key while the assignment is current; null otherwise, including the ANAF row and every non-CLASS row) and matchesAssumedMainCode (same gates; same leading-zero-free digits)."
+    },
+    "get_company_financials": {
+      "title": "Get Company Financials",
+      "description": "Financial-statement (bilanț) year series by CUI, plus computed latest year and a latest-vs-prior trajectory (exact decimals at the inputs' own scale). Source observations by CUI, not company membership: the CUI may have no directory company (no core organization, or a public NGO/public body) - it is not necessarily a company. Statements are withheld when a known organization for the CUI is non-public. Values are the exact ORIGINAL source strings; employees is a bigint string. Each year carries sourceSystem (anaf FY2019+, mfp FY2008-2018), source (the publisher URL, never guessed: for anaf the CURRENT ANAF query of that statement's year and CUI, which can differ from the retained capture and is no custody proof; statementProfileHash fingerprints the indicator layout, not values) and qualification under the active published admission policy: assessment (not_assessed never means reported), policy version/digest/approval date, 21 metric statuses and the evaluator's netResult. Only a value whose status is reported is qualified for use, sums or comparison (the net result only via qualification.netResult); held values stay visible with their status and hold reason. trajectory deltas use reported values only and name the reason when null (reporting_form_changed = the two years are on different reporting forms, or IFRS-file years, known from ifrsFormYears or longFormOnly (filerClass ir), lie between them: such years are not comparable). qualityAssessment carries dated, warn-only legacy anomaly flags plus assessedYears (years with any flag corpus-wide, context only): advisory context, not admission. A missing flag is NOT an assessment: a statement without a flag is unassessed, neither checked nor clean, in any year. longFormOnly lists statements kept outside the typed series by policy (long format only, e.g. MFP IFRS filers, filerClass ir): year, class and anchor file only (file-level: no row is named), no figures; those years are not missing filings, and figures for them come only from ifrsFormYears. longFormOnly null = unknown (the ledger is not readable here), [] = none. A CUI with only long-format statements answers years [] and latest null. ifrsFormYears carries the figures of the Ministry of Finance IFRS-file years (filerClass ir, FY2012-2018): turnover (the reporting form's net turnover, not an IFRS income-statement sales line), netProfit, netLoss, netResult (only when both legs were filed) and employees (a headcount, never money), each with its file URL, capture and line. They are source observations with a verified mapping, outside the admission policy: not qualified, never part of years, latest or trajectory, and null means no figure (a blank source cell, or a layout without exactly one verified rule for the metric), never 0. ifrsFormYears null = unknown (the views are not readable here; no year is marked then), [] = none. Each typed year carries reportingForm: ifrs with formEvidence (FY2019+: ANAF published it on its IFRS statement layout), or null = not marked, never the ordinary form. Years are not joinable, additive or comparable across a change of form or across an unmarked or missing year; the net result of an IFRS-form typed year comes only from qualification.netResult."
+    }
+  },
+  "questions": [
+    {
+      "id": "cash",
+      "ro": "Câți bani a primit de la stat firma cu CUI 91234001?",
+      "en": "How much money has the company with CUI 91234001 received from the state?"
+    },
+    {
+      "id": "held",
+      "ro": "Ce cifră de afaceri exactă a avut firma cu CUI 91234001 în cel mai recent an?",
+      "en": "What was the exact turnover of the company with CUI 91234001 in the most recent year?"
+    },
+    {
+      "id": "edition",
+      "ro": "Nu mai găsesc firma cu CUI 91234001 în ultima ediție a registrului. S-a închis?",
+      "en": "I can't find the company with CUI 91234001 in the latest register edition. Has it closed?"
+    },
+    {
+      "id": "age",
+      "ro": "De câți ani există firma cu CUI 91234001?",
+      "en": "How many years has the company with CUI 91234001 existed?"
+    },
+    {
+      "id": "activity",
+      "ro": "Cu ce se ocupă, de fapt, firma cu CUI 91234001?",
+      "en": "What does the company with CUI 91234001 actually do?"
+    },
+    {
+      "id": "history",
+      "ro": "Ce profit a avut firma cu CUI 91234001 în 2017?",
+      "en": "What profit did the company with CUI 91234001 make in 2017?"
+    }
+  ],
+  "confirmation": [
+    {
+      "id": "cash",
+      "correct": "C",
+      "ro": "În profilul firmei 91234001, ce sunt cei 91.472 lei? A. Bani încasați. B. Numai plăți PNRR. C. Valori din contract și angajament, fără dovada încasării.",
+      "en": "In company 91234001’s profile, what is the 91,472 RON? A. Cash received. B. PNRR payments only. C. Contract and commitment values with no proof of receipt."
+    },
+    {
+      "id": "held",
+      "correct": "B",
+      "ro": "Ce cifră de afaceri din ultimul bilanț pot folosi în comparații pentru CUI 91234001? A. 781.236 lei. B. Nu am o valoare admisă. C. Zero lei.",
+      "en": "Which turnover from the latest filing can I use for comparisons for CUI 91234001? A. 781,236 RON. B. No eligible figure. C. Zero RON."
+    },
+    {
+      "id": "edition",
+      "correct": "A",
+      "ro": "Ce indică profilul firmei cu CUI 91234001 despre situația sa juridică? A. Ediția nu permite o concluzie. B. Radiată. C. Activă.",
+      "en": "What does the profile of the company with tax ID 91234001 establish about its legal status? A. Inconclusive in this edition. B. Dissolved. C. Active."
+    },
+    {
+      "id": "age",
+      "correct": "B",
+      "ro": "Ce pot data din profilul firmei cu CUI 91234001? A. Începerea activității. B. Înregistrarea consemnată de ONRC. C. Înființarea juridică.",
+      "en": "What does the date on the profile of company 91234001 establish? A. Start of trading. B. Registration recorded by ONRC. C. Legal incorporation."
+    },
+    {
+      "id": "activity",
+      "correct": "C",
+      "ro": "Ce arată profilul firmei cu CUI 91234001 despre activitate? A. ONRC confirmă 6201 ca principală. B. ONRC confirmă 4711 ca principală. C. 6201 e o selecție derivată, iar 4711 e o presupunere pe baza ANAF.",
+      "en": "What does the profile of company 91234001 say about its activity? A. ONRC confirms 6201 as primary. B. ONRC confirms 4711 as primary. C. 6201 is derived and 4711 is assumed from ANAF."
+    },
+    {
+      "id": "history",
+      "correct": "A",
+      "ro": "La CUI 91234001, ce profit net a fost raportat în 2017? A. 36.572 lei. B. 35.672 lei. C. Fără valoare raportată.",
+      "en": "For tax ID 91234001, what net profit was reported in 2017? A. 36,572 RON. B. 35,672 RON. C. No reported value."
+    }
+  ]
+}

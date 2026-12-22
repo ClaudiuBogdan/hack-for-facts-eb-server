@@ -80,7 +80,14 @@ def serve():
                 row = None if stopped else evidence(name, args)
             else:
                 name = context["aliases"].get(name, name) if valid else "invalid"
-                row = None if stopped else metadata_evidence(name, args)
+                if "records" in context:
+                    # An allowlisted synthetic response requires the exact input.
+                    record = context["records"].get(name)
+                    row = (record["value"] if not stopped and record is not None
+                           and json.dumps(args, sort_keys=True) == json.dumps(record["args"], sort_keys=True)
+                           else None)
+                else:
+                    row = None if stopped else metadata_evidence(name, args)
             result = dict(ok=True, **row) if row else dict(ok=False, reason="Stop" if stopped else "No matching fixture")
             with open("events.jsonl", "a", encoding="utf-8") as journal:
                 # Fixed labels only, never prompts, arguments, or model output.

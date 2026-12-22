@@ -115,6 +115,6 @@ The same two factual questions in both languages used 17 definitions. Each model
 
 OpenCode listed prompts in all eight advertised trials. It never fetched the prompt, listed resources or read the guide. The selected prompt raised combined calls from 13 to 24. With the guide, GLM missed the Romanian legal-count answer check. None of the additions improved on the baseline, which already passed all eight checks. Keep the existing guide and user-selected examples optional. Evaluate actual retrieval separately in each supported client.
 
-### Where to work next
+### Company tools
 
-The largest description is `get_company_snapshot` at 5,024 bytes. Compare it with `get_company_financials` on new questions about company identity, reporting year, missing filings and comparability. Try moving field details into parameter help or the matching result. Check status and disclosure limits on every variant. Verify retrieval, sources, explicit unknowns and token use before accepting shorter copy. An identifier change also needs a compatibility plan for existing callers.
+[Company profiles and statements](mcp-company-tools.md) covers the next comparisons. The tests hold neighboring tools fixed and check cited decisions about financial qualifications, registry coverage and public flows. Changes to a callable identifier still need a compatibility plan for existing clients.

@@ -29,6 +29,7 @@ import {
   type CompanyGroupBy,
   type CompanyResolveDim,
   type CompanySort,
+  type CompanySnapshot,
   type CompanyRegistrationDiff,
   type CompanyRegistrationDiffStatus,
   type CompanyRegistrationField,
@@ -141,6 +142,37 @@ const registrySentence = (r: CompanyRegistryEnvelope): string =>
     ? `ONRC edition ${r.editionId ?? '?'} (source ${r.sourcePublishedAt ?? 'date unknown'})`
     : `ONRC registry ${r.state} (${r.reason ?? 'no edition'}): registry fields are not available, not zero`;
 
+/** Explain ambiguous fields only when they occur, after the snapshot's final access check. */
+const snapshotNotes = (company: CompanySnapshot): string => {
+  const notes: string[] = [];
+  if (company.registry.cuiState === 'not_in_edition') {
+    notes.push('No qualified profile in this edition. Registration and closure remain unknown.');
+  } else if (company.headlineStatus === null) {
+    notes.push('Incomplete or conflicting registry observations can leave fields unknown.');
+  } else {
+    notes.push('ONRC status is a consensus label, separate from ANAF fiscal inactivity.');
+  }
+  if (company.registrationDate !== null) {
+    notes.push('The ONRC recording date does not establish company age.');
+  }
+  if (company.financials[0]?.sourceSystem === 'anaf') {
+    notes.push('An ANAF statement link points to a current query. Its contents can change.');
+  }
+  const main = company.mainActivity;
+  if (main?.availability !== 'assigned' || company.activitySelection?.code == null) {
+    notes.push('Missing activity assignments do not imply inactivity.');
+  }
+  if (main?.availability === 'assigned') {
+    if (main.activity.currentness !== 'current') {
+      notes.push('The assumed main activity is not current or cannot be verified.');
+    } else if (main.activity.status === 'no_onrc_match') {
+      notes.push('The unmatched ANAF code has no known CAEN revision or confirmed label.');
+    }
+  }
+  notes.push('Source and derivation dates do not establish legal effect.');
+  return notes.join(' ');
+};
+
 export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMcpTool[] => {
   const { clientBaseUrl } = deps;
   const companyLink = (cui: string): string =>
@@ -213,8 +245,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
 
   const getSnapshot: KernelMcpTool = {
     name: 'get_company_snapshot',
+    title: 'Company profile and public flows',
     description:
-      "Compact profile for a directory company by CUI: the pinned ONRC edition's QUALIFIED values (name/legal form/recorded date/status/territory are null when public observations conflict, are absent or unresolved; refused while no edition is published, since a company name is served only with the edition that says which legal form it is; financial statements stay available without one), fiscal flags, latest financial year, and the incoming public flows naming it as payee (publicMoney: awards, direct acquisitions, PNRR payments/commitments/subcontracts, instrument totals in byFlowType; totalRon adds unlike instruments and is not proof of payment; null = no indexed flow, not a verified zero). registry carries the envelope (state, edition, epochs), cuiState (NOT_IN_EDITION = no qualified public profile in that edition, never 'not legally registered'), the qualified profile with bases, and the identifier groups; the full observation lists are on the GraphQL company query. registrationDate is the date ONRC RECORDED, never a founding date or age. headlineStatus is a complete consensus only (label from the API nomenclature, never an ONRC-observed label); an ONRC 1048 observation and ANAF declaredFiscallyInactive=false are different, separate facts. asOf carries SOURCE dates: onrc = the pinned edition's source date, anaf = ANAF state date (null = unknown). The latest financial year keeps its exact ORIGINAL source values and carries `qualification` (assessment, policy version/digest/approval date, 21 metric statuses) and `source` (publisher URL; for ANAF the current query of that statement, not the retained capture): only a value whose status is reported is a qualified figure; a held or not-assessed value is a source observation, not a qualified fact. The latest financial year also carries reportingForm (ifrs = the publisher's IFRS form; null = not marked or not readable here, never the ordinary form). The full financial series is outside this snapshot; in it, FY2019+ is published by ANAF and FY2008-2018 by MFP (different publishers; each year carries sourceSystem), and its quality flags are dated advisories - a figure without a flag is unassessed, not verified. activitySelection is a DERIVED activity selection, never the 'principal' or 'main' activity: basis onrc_single_class = the only classified ONRC observation in the edition (not an exclusive authorization), onrc_class_anaf_numeric_match = one of several classified ONRC observations picked because the usable ANAF fiscal code has the same digits, anaf_fiscal_code = no classified ONRC observation and the ANAF code (ANAF publishes no revision: catalog candidates only), anaf_fiscal_uncatalogued = an ANAF code without any catalog label (a source observation, not a sector), onrc_multiple_classes / no_qualified_selection = none selected (never 'no activity'). The ANAF code is usable only when anafCodeUsable (its form admitted by the database form policy anafCaenFormPolicy AND not a placeholder 0000/9999, which is never usable; e.g. a three_digit code is a three-digit source token the normalizer pads, its interpretation unqualified, so it is not usable). editionSourceDate and anafStatusDate date it, and caenCoverage / unqualifiedObservationCount qualify it; observationCount is exact while registry lists at most 500 rows. mainActivity is a DIFFERENT, separately versioned fact: the ANAF-ASSUMED main activity (policy anaf-assumed-main-caen-v1; basis anaf_assumed_main = ANAF's fiscal code assumed to be the main activity, never an ONRC principal flag; anaf.sourceSnapshotId null = no fiscal source, every anaf locator null too): availability assigned | no_assignment (none derived yet, never 'no main activity') | unavailable (this runtime cannot read it; unknown, not absent). activity.currentness: current, pending_refresh (last assignment, inputs moved: not current), source_withdrawn (ANAF fields and the interpretation suppressed: no ANAF code is available), onrc_unavailable (ONRC part suppressed). status resolved / resolved_latest_revision / corrected select activity.resolved {revision, code, label frozen at derivation}: the ONRC key's revision (ANAF publishes none); matchBasis leading_zero_match means ANAF '610' matched ONRC 0610 after stripping leading zeros; resolved_latest_revision lists every candidate key. no_onrc_match keeps anaf.assumedCode with an UNKNOWN revision and no label (no catalog label applies); unresolved_token_form has no code. Dates: anaf.statusDate is ANAF's requested status date, edition.sourcePublishedAt the ONRC edition date, derivedAt/evidenceAt/refreshedAt derivation times; none is a legal effective date. caenActivities lists the profile's activity rows (the pinned edition's ONRC (revision, code, classState) rows, then the ANAF fiscal row) with isMainCaen (true only on the ONRC CLASS row that is the selected key while the assignment is current; null otherwise, including the ANAF row and every non-CLASS row) and matchesAssumedMainCode (same gates; same leading-zero-free digits).",
+      "Company profile by CUI (firmă). ONRC registry edition and status, ANAF tax flags, CAEN codes, latest financial year and public flows as payee. The full series is separate. Totals mix instruments and are not proof of payment. Only reported metrics qualify. A null reportingForm means not marked or not readable here, never the ordinary form. activitySelection is derived, never the 'principal' or 'main' activity. mainActivity is a separate ANAF-based assumption.",
     inputShape: { cui: z.string().describe('CUI/CIF (digits only).') },
     async handler(args): Promise<McpToolOutput> {
       const cui = strArg(args, 'cui');
@@ -237,9 +270,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
           ? `; ${String(latest.year)} turnover ${qualifiedFigure(latest, 'turnover', ' RON')}, employees ${qualifiedFigure(latest, 'employees', '')}`
           : '') +
         (pm === null
-          ? '; no indexed incoming public flow'
+          ? '; no indexed incoming public flow (amount unknown)'
           : `; incoming public flows as payee: ${pm.totalRon} RON over ${String(pm.flowCount)} record(s), not proof of payment`) +
-        `. ${registrySentence(evidence.registry)}; CUI ${evidence.cuiState.replace(/_/gu, ' ')}.`;
+        `. ${registrySentence(evidence.registry)}; CUI ${evidence.cuiState.replace(/_/gu, ' ')}. ${snapshotNotes(p)}`;
       // The diff was read inside the snapshot's pin and covered by its single
       // recheck: an access or scope move refused the whole snapshot above.
       const diff = p.registrationDiff;
