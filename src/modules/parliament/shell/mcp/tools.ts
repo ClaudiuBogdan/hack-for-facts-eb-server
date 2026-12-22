@@ -70,8 +70,9 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
 
   const resolveTool: KernelMcpTool = {
     name: 'resolve_parliament_filters',
+    title: 'Parliament filter lookup',
     description:
-      'Resolve a free-text parliament query to a filter value: group name → group, person name → person_id, county → constituency, ministry → recipient, or a label → enum (control_type/outcome/chamber).',
+      'Matches a parliamentary group (grup parlamentar) or person name, county, ministry or label to a group, person ID, constituency, recipient, control type, outcome or chamber.',
     inputShape: resolveParliamentFiltersInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = strArg(args, 'dim') as ParliamentResolveDim | undefined;
@@ -102,8 +103,9 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
 
   const lineageTool: KernelMcpTool = {
     name: 'get_parliament_law_lineage',
+    title: 'Bills and final votes behind a law',
     description:
-      'For a numeric legal act_id (not a citation): the bills that became it and the final adoption/rejection votes (with tally + person-resolution).',
+      'Bills that became a legal act by numeric act ID, with final adoption or rejection votes, tallies and member resolution.',
     inputShape: getParliamentLawLineageInput,
     async handler(args): Promise<McpToolOutput> {
       const actId = strArg(args, 'actId');
@@ -159,8 +161,9 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
 
   const activityTool: KernelMcpTool = {
     name: 'get_parliament_member_activity',
+    title: 'Activity of a deputy or senator',
     description:
-      'A member or person activity bundle: recent votes, control items (questions/interpellations), speeches, and initiatives. With personId it fans across ALL the person mandates. Excludes quarantined speeches and all PII (§privacy).',
+      'Recent votes, questions, interpellations, speeches and initiatives by Parliament mandate, or across all mandates with personId. Excludes quarantined speeches and private fields.',
     inputShape: getParliamentMemberActivityInput,
     async handler(args): Promise<McpToolOutput> {
       const mandateKey = strArg(args, 'mandateKey');
@@ -215,8 +218,9 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
 
   const cohesionTool: KernelMcpTool = {
     name: 'rank_parliament_vote_cohesion',
+    title: 'Party voting cohesion',
     description:
-      'Party cohesion over a bounded vote set: a billKey, OR a chamber + from + to date window (hard cap 500 votes). Returns per-group for/against/abstain/absent percentages and a Rice cohesion index.',
+      'Party voting for a bill or a chamber and date range, up to 500 votes. Each group has a Rice cohesion index (coeziune) and separate shares for votes in favor, against, abstentions and absences.',
     inputShape: rankParliamentVoteCohesionInput,
     async handler(args): Promise<McpToolOutput> {
       const billKey = strArg(args, 'billKey');
@@ -254,8 +258,9 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
 
   const speechesTool: KernelMcpTool = {
     name: 'search_parliament_speeches',
+    title: 'Speeches in Parliament',
     description:
-      'Global parliamentary speeches (stenograme): filter by speaker mandateKey, chamber and/or a spoken-at date window, with optional free-text q over title + summary (+ the verbatim transcript when mandate-bound or the window is at most 92 days). BOUNDEDNESS: a mandateKey OR both from and to (at most 366 days apart) is required — an unbounded call is refused. mandateKey is a mandate key, not a person name. To find who spoke about a subject at any time, use sort best_match: the 200 best matching speeches of the whole history, ranked, each with its sitting key, position and an excerpt instead of the text; it needs q and no bound. Read a found speech with get_parliament_speech_context.',
+      'What speakers said in Parliament (stenograme), by topic, chamber, speaker mandate or date. With q, sort best_match ranks up to 200 contributions across history and returns excerpts and sitting references. Ordinary search requires a speaker mandateKey (distinct from a name) or dates up to 366 days apart. Text matches titles and summaries, plus transcripts for a mandate or up to 92 days.',
     inputShape: searchParliamentSpeechesInput,
     async handler(args): Promise<McpToolOutput> {
       const q = strArg(args, 'q');
@@ -378,12 +383,13 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   });
 
   const versionDescription =
-    " canonicalDigest and captureDigest are opaque version tokens for the stored sitting. They change whenever the loader rewrites the sitting's stored row, sometimes with no visible change. Neither hashes the text. captureDigest is null without a capture.";
+    ' canonicalDigest and captureDigest track stored versions. They can change without text changes. A missing capture has no token.';
 
   const stenogramSessionsTool: KernelMcpTool = {
     name: 'search_parliament_stenogram_sessions',
+    title: 'Parliamentary sittings and transcripts',
     description:
-      'Canonical parliamentary transcripts (stenograme) at the SITTING grain: filter by chamber, date window or year, availability, and/or a speaker mandateKey. Needs no date bound (one row per captured sitting, indexed by date). Returns each sitting with its official source URL, source precision, and block/speech/speaker counts, plus its session key. Free-text q is not available here yet and FAILS with SEARCH_UNAVAILABLE; to search what was said, use search_parliament_speeches with sort best_match.' +
+      'Index of parliamentary sittings (ședințe și stenograme) by chamber, dates, year, availability or speaker mandate. Includes session keys, official links and counts with source precision. No date bound required. Free-text q returns SEARCH_UNAVAILABLE.' +
       versionDescription,
     inputShape: searchParliamentStenogramSessionsInput,
     async handler(args): Promise<McpToolOutput> {
@@ -452,8 +458,9 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
 
   const stenogramTranscriptTool: KernelMcpTool = {
     name: 'get_parliament_stenogram_session',
+    title: 'Parliamentary sitting transcript',
     description:
-      "One sitting's canonical transcript: the ordered reading blocks in OFFICIAL printed order, each with its kind (SPEECH / AGENDA_HEADING / VOTE_RESULT / CONTEXT), the speaker name AS PRINTED, the roster-validated mandateKey when the source printed a member id (null for guests/ministers — never guessed from a name), the agenda reference in scope, and per-block source precision. Large sittings are paged with offset/limit (meta.totalSegments gives the total). Fails with TRANSCRIPT_UNAVAILABLE when the sitting is real but yields no reading (a SOURCE_ONLY capture), and NOT_FOUND when there is no such sitting." +
+      'Paged reading blocks (intervenții și context) for one sitting in printed order, including speeches, headings, votes, agenda references and source precision. Speakers appear as printed. mandateKey comes from a printed member ID verified against the roster. It stays null for guests and ministers. TRANSCRIPT_UNAVAILABLE distinguishes a source-only sitting from a missing one.' +
       versionDescription,
     inputShape: getParliamentStenogramSessionInput,
     async handler(args): Promise<McpToolOutput> {
@@ -502,8 +509,9 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
 
   const speechContextTool: KernelMcpTool = {
     name: 'get_parliament_speech_context',
+    title: 'Speech and neighboring contributions',
     description:
-      "Place one contribution in its sitting: the canonical reading block, the sitting it belongs to, and the previous/next CONTRIBUTION (the neighbouring speeches, not the adjacent narration). Accepts a canonical 'canon:' key OR a LEGACY 'cdep:'/'senat:' key — a legacy key is resolved through the speech redirects, so an old link still lands on the canonical reading; when only the sitting could be proven, the block is null and the redirect says 'session_only'. Returns no item (never an error) for a key the canonical lane has not mapped." +
+      'One speech (luare de cuvânt), its sitting and the previous and next speeches. Accepts canon:, cdep: or senat: keys. A session_only redirect confirms the sitting alone. An unmapped key returns no item.' +
       versionDescription,
     inputShape: getParliamentSpeechContextInput,
     async handler(args): Promise<McpToolOutput> {

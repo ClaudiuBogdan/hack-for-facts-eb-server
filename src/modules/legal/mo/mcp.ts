@@ -72,8 +72,9 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
 
   const resolveMoFilter: KernelMcpTool = {
     name: 'resolve_mo_filter',
+    title: 'Monitorul Oficial issuer and act type lookup',
     description:
-      'Resolve a free-text Monitorul Oficial dimension to a filter value: mo_issuer (issuer name → issuer_slug) or mo_act_type (label → act_type).',
+      'Converts Official Gazette issuer names or type labels to issuer slugs or act type values.',
     inputShape: {
       dim: z.enum(['mo_issuer', 'mo_act_type']).describe('Dimension to resolve.'),
       q: z.string().describe('The free-text query (issuer name or act-type label).'),
@@ -107,8 +108,9 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
 
   const findActPublications: KernelMcpTool = {
     name: 'find_act_publications',
+    title: 'Official publications of an act',
     description:
-      'MO-4: where/when a legal act was published in Monitorul Oficial, by numeric actId (not by act name). Returns publication events + coverage.',
+      'Where and when a legal act appeared in Monitorul Oficial, by numeric act ID. Includes publication events and coverage.',
     inputShape: {
       actId: z.string().describe('The numeric legal.acts id (bigint as string).'),
     },
@@ -136,8 +138,9 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
 
   const getActGazetteTimeline: KernelMcpTool = {
     name: 'get_act_gazette_timeline',
+    title: 'Gazette events for an act',
     description:
-      'LG-2/MO-3 (MO slice): the gazette-grounded lifecycle of an act — MO status events (promulgare/aprobare) + in-edges (respinge/rectifica/republica). Returns counts + coverage.',
+      'Monitorul Oficial events for one act, including promulgation (promulgare), approval, rejection, correction and republication, with counts and coverage.',
     inputShape: {
       actId: z.string().describe('The numeric legal.acts id (bigint as string).'),
     },
@@ -172,8 +175,9 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
 
   const browseMoIssues: KernelMcpTool = {
     name: 'browse_mo_issues',
+    title: 'Official Gazette issues',
     description:
-      'Browse Monitorul Oficial gazette issues for a year (required). Optionally filter by part code and a publication-date range. Returns issues + coverage.',
+      'Monitorul Oficial issues (numere) and coverage for a given year, optionally by part and publication dates.',
     inputShape: {
       year: z.number().int().describe('Gazette year (required; bounds the scan).'),
       partCode: z.array(z.string()).optional().describe('Part codes: PI, PII, PIM, …'),
@@ -229,8 +233,9 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
 
   const countMoPublicationsByIssuer: KernelMcpTool = {
     name: 'count_mo_publications_by_issuer',
+    title: 'Gazette publication counts',
     description:
-      'MO-1: deterministic count of gazette publications for a year, grouped by issuer / act_type / year. Returns counts + denominator + coverage (confidence: deterministic).',
+      'Monitorul Oficial publication counts for a year by issuer, act type or year, with denominator and coverage.',
     inputShape: {
       year: z.number().int().describe('Year (required; bounds the scan).'),
       issuerSlug: z.string().optional().describe('Restrict to one issuer slug.'),

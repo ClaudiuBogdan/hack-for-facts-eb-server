@@ -197,8 +197,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const resolveFilters: KernelMcpTool = {
     name: 'resolve_judicial_filters',
+    title: 'Court and case filter lookup',
     description:
-      'Resolve a free-text judicial query to a filter value: court name → institution_code, level label → courtLevel, category label → code. companyName resolves nothing at present: no party name is published (JUST-9Q9C), so it returns zero rows for every query.',
+      'Matches court names, levels and case categories (categorii de dosare) to filters. Party names are withheld, so companyName returns no matches.',
     inputShape: resolveJudicialFiltersInput,
     async handler(args): Promise<McpToolOutput> {
       // The usecase validates dim / q / limit before any repo access.
@@ -221,8 +222,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const getJudicialCase: KernelMcpTool = {
     name: 'get_judicial_case',
+    title: 'Court case details',
     description:
-      'Get a case by numeric caseId OR natural key (institutionCode + caseNumber): the case (sourceOpenedAt is a source-dependent date, explained by sourceOpenedAtBasis), hearings (NO solution/solution_summary), appeals, parties by kind and role (no party name, name key or legal form is published at present, JUST-9Q9C; person and unknown parties are counted in personPartyCount), legal references, lineage candidates, and asOf: the stored source-modified maximum of the source of that case (null when that source stores none), not dataset freshness.',
+      'One case (dosar) by ID or court code and case number, with hearings, appeals, party roles, legal references and possible links. No party names, legal forms or hearing outcomes. sourceOpenedAt depends on the source. asOf is the latest modification stored for that source. It cannot date an individual case or establish freshness. personPartyCount includes unknown parties.',
     inputShape: getJudicialCaseInput,
     async handler(args): Promise<McpToolOutput> {
       const caseIdArg = optionalDirectId(args, 'caseId');
@@ -272,8 +274,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const getCourtCaseloadTool: KernelMcpTool = {
     name: 'get_court_caseload',
+    title: 'Court caseloads',
     description:
-      'Court caseload analytics (JD-2): case counts grouped by court/category/year/courtLevel. Year is the session calendar year of the source-dependent sourceOpenedAt (counts over several sources combine different source clocks). Deterministic SQL; REQUIRES a court/level/period bound (else InvalidInput). Returns groups + denominator + coverage.',
+      'Case counts (dosare) by court, category, level or year with denominator and coverage. Requires a court, level or period. Year means the session calendar year of the source-dependent sourceOpenedAt and can combine different source dates.',
     inputShape: getCourtCaseloadInput,
     async handler(args): Promise<McpToolOutput> {
       const groupBy = args['groupBy'];
@@ -317,8 +320,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const getCompanyLitigationTool: KernelMcpTool = {
     name: 'get_company_litigation',
+    title: 'Company litigation summary',
     description:
-      'Company litigation summary (JD-1) for a CUI: published-only case count + court-level + year breakdowns (session calendar years of the source-dependent case date) + coverage. Published-only company litigation; results depend on stored published links (no matching published link returns caseCount 0 + a caveat). Never returns person data.',
+      'Litigation counts (litigii) by court level and source-dependent year for a CUI, with coverage. Zero means no published links matched. Other litigation is possible. Personal data is excluded.',
     inputShape: getCompanyLitigationInput,
     async handler(args): Promise<McpToolOutput> {
       const cuiArg = args['cui'];
@@ -363,8 +367,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const getCaseLegalReferencesTool: KernelMcpTool = {
     name: 'get_case_legal_references',
+    title: 'Laws cited in a court case',
     description:
-      'Legal-act citations extracted from a case (JD-3): each citation is the exact stored token with its source field (object or a hearing field) and hearing anchor, plus act_type/number/year and resolution status; identity and resolution fields are returned as stored, including nulls. Safe (no PII; solution_summary citations excluded).',
+      'Stored citation tokens (legi citate) from the case object or hearing fields, with source and hearing anchors. Act identity and resolution fields are returned as stored, including nulls. Excludes solution_summary references.',
     inputShape: getCaseLegalReferencesInput,
     async handler(args): Promise<McpToolOutput> {
       const caseIdArg = args['caseId'];
@@ -393,8 +398,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const listCourtsTool: KernelMcpTool = {
     name: 'list_judicial_courts',
+    title: 'Court directory',
     description:
-      'List the courts of the justice reference hierarchy (Portal Just courts plus the ICCJ), ordered by ordinal. Optional flat filters: level, countyCode (countySiruta is a deprecated alias of the same county abbreviation), specialization, specializationContains, q (locality contains). The complete filtered list.',
+      'All matching Portal Just and ICCJ courts (instanțe) by level, county abbreviation, specialization or locality. The deprecated countySiruta alias also takes the county abbreviation.',
     inputShape: listJudicialCourtsInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -413,8 +419,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const getCourtTool: KernelMcpTool = {
     name: 'get_judicial_court',
+    title: 'Court and subordinate courts',
     description:
-      'Get one court by exact institution code, with its direct child courts. Returns no item when the code matches no court.',
+      'One court (instanță) by exact institution code and its immediate subordinate courts. An unknown code returns no item.',
     inputShape: getJudicialCourtInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -444,8 +451,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const listCasesTool: KernelMcpTool = {
     name: 'list_judicial_cases',
+    title: 'Court case list',
     description:
-      'List cases (the current latest-known projection), cursor-paged. REQUIRES a court or period bound: institutionCode, courtLevel, a year bound (session calendar year of the source-dependent sourceOpenedAt; nonzero) or a modified bound. sort modifiedAt (default) or openedAt, dir DESC (default) or ASC; first 1 to 50 (default 20); after = meta.cursor.next.',
+      'Latest known cases (dosare) by court, level, year or modification date. At least one bound is required. Year uses a source-dependent date. Pages default to 20 cases, most recently modified first.',
     inputShape: listJudicialCasesInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -480,8 +488,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const getCaseLineageTool: KernelMcpTool = {
     name: 'get_case_lineage',
+    title: 'Possible links between court cases',
     description:
-      'Candidate lineage edges of one case (either endpoint), as stored: candidates, never facts; toCaseId is null for an unresolved candidate.',
+      'Candidate links (dosare conexe) in either direction for one case. A null toCaseId means unresolved. These links are unconfirmed.',
     inputShape: getCaseLineageInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -504,8 +513,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const listCompanyCasesTool: KernelMcpTool = {
     name: 'list_company_litigation_cases',
+    title: 'Company litigation cases',
     description:
-      'Cases linked to a company CUI through PUBLISHED company-litigation links only (results depend on stored published links), cursor-paged by case id. Optional courtLevel/category/yearFrom/yearTo narrowing, the same as the company litigation summary; first 1 to 50 (default 20); after = meta.cursor.next.',
+      'Paged court cases (dosare) linked to a company CUI by published links only, with optional court level, category and year filters. Ordered by case ID.',
     inputShape: listCompanyLitigationCasesInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -537,8 +547,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const listCasesCitingActTool: KernelMcpTool = {
     name: 'list_cases_citing_act',
+    title: 'Court cases citing a law',
     description:
-      'Stored citation rows linking cases to one legal act, ordered by reference id: one item per stored citation (not deduplicated into cases); solution_summary citations excluded. first 1 to 50 (default 20); after = meta.cursor.next.',
+      'Paged references to one legal act (lege citată) by reference ID. Each row represents a citation, so cases can repeat. Excludes solution_summary references.',
     inputShape: listCasesCitingActInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -564,8 +575,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const listIssuingBodiesTool: KernelMcpTool = {
     name: 'list_judicial_issuing_bodies',
+    title: 'Judicial decision issuers',
     description:
-      'The complete stored issuing-body reference list (the authorities behind stored decisions), ordered by key. Keys are table data, not a fixed enum.',
+      'Complete list of issuing authorities (organe emitente) for stored decisions, ordered by key. Keys come from the current data.',
     inputShape: listJudicialIssuingBodiesInput,
     strictInput: true,
     async handler(): Promise<McpToolOutput> {
@@ -583,8 +595,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const listDecisionsTool: KernelMcpTool = {
     name: 'list_judicial_decisions',
+    title: 'Public judicial decisions',
     description:
-      'List public decisions, decisionId DESC (a surrogate-key order, not recency), cursor-paged. REQUIRES sourceSystem or issuingBody (exact text). Optional exact-text/presence filters (decisionNo, decisionKind, outcomeNormalized, ecli, applicationNo, <field>IsNull), decisionYear (the stored smallint; 0 and negative allowed) with From/To/Gte/Lte/IsNull, decisionDateIsNull, privacyClass. first 1 to 50 (default 20); after = meta.cursor.next.',
+      'Public decisions (hotărâri) by exact source system or issuing body. Filters include decision number, kind, outcome, ECLI, application number, stored year and missing fields. Descending ID order has no chronological meaning.',
     inputShape: listJudicialDecisionsInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -608,8 +621,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const getDecisionTool: KernelMcpTool = {
     name: 'get_judicial_decision',
+    title: 'Judicial decision by ID',
     description:
-      'Get one public decision by native decisionId (a canonical signed int8 decimal string), every field as stored. Returns no item when no row has that id.',
+      'One public decision (hotărâre judecătorească) by internal decisionId, a signed 64-bit integer in canonical decimal text. An unknown ID returns no item.',
     inputShape: getJudicialDecisionInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -636,8 +650,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const getDecisionBySourceTool: KernelMcpTool = {
     name: 'get_judicial_decision_by_source',
+    title: 'Judicial decision by source reference',
     description:
-      'Get one public decision by its exact unique source identity: sourceSystem AND sourceRef, both exact text (no trimming; ECLI/application numbers are not lookup keys). Returns no item when absent.',
+      'One public decision (hotărâre) by exact sourceSystem and sourceRef, including whitespace. This lookup excludes ECLI and application numbers.',
     inputShape: getJudicialDecisionBySourceInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -664,8 +679,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const listDecisionLinksTool: KernelMcpTool = {
     name: 'list_judicial_decision_subject_links',
+    title: 'Court decision links to cases and entities',
     description:
-      'Subject links of public decisions (one item per link; statuses are recorded labels, not verification; subject references are exact text with no identity resolution), linkId DESC, cursor-paged. REQUIRES exactly one anchor: decisionId, or subjectKind with subjectRef. Optional validationStatus list. first 1 to 50 (default 20); after = meta.cursor.next.',
+      'Links to companies, public bodies, cases, contracts or notices in descending link ID order. Exactly one anchor, either decisionId or subjectKind with exact subjectRef. The API does no identity resolution. Recorded status labels cannot verify a link.',
     inputShape: listJudicialDecisionSubjectLinksInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -689,8 +705,9 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
 
   const resolveDecisionFiltersTool: KernelMcpTool = {
     name: 'resolve_judicial_decision_filters',
+    title: 'Judicial decision filter lookup',
     description:
-      'Resolve a decision filter value: issuingBody (stored bodies by key/label), sourceSystem (distinct stored values), subjectKind (the five kinds), validationStatus (the four recorded status labels, not approvals).',
+      'Available issuing bodies, source systems, subject kinds and validation status labels (stări de validare) for decisions. Recorded statuses imply no approval.',
     inputShape: resolveJudicialDecisionFiltersInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {

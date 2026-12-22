@@ -139,8 +139,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
 
   const resolveFilters: KernelMcpTool = {
     name: 'resolve_legal_filters',
+    title: 'Legal filter lookup',
     description:
-      'Resolve a free-text legal query to a filter value: citation → actId, issuer/domain/category/act_type/status name → value.',
+      'Maps citations to act IDs and names to issuer, subject, category, act type or status filters.',
     inputShape: resolveLegalFiltersInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = str(args, 'dim') as LegalResolveDim | undefined;
@@ -161,8 +162,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
 
   const getLegalAct: KernelMcpTool = {
     name: 'get_legal_act',
+    title: 'Legal act details',
     description:
-      'Get a legal act by numeric actId or by a citation exactly one act holds (a bare "legea 227/2015", a name like "codul de procedură penală"; several holders, as for "codul fiscal" (the 2015 and the 2003 codes), or extra words → an error listing candidate actIds): identity, status + evidence, canonical document, AI summary, aliases, and the "N referințe de modificare/completare" honesty badge (incoming reference edges, not distinct amending acts).',
+      'One act by numeric ID or exact, unique citation. Includes status evidence, canonical document, AI summary, aliases and incoming amendment references. Several references can come from one act. Ambiguous citations return candidate IDs.',
     inputShape: getLegalActInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);
@@ -200,8 +202,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
 
   const searchLegalActs: KernelMcpTool = {
     name: 'search_legal_acts',
+    title: 'Legislation and provision search',
     description:
-      'Legal retrieval: identifier router (citation → act), then pgvector semantic search over acts + provisions when the legal semantic gate is on, else a bounded lexical fallback. Returns acts + section hits (citation + article label + grounded snippet + reader deep link). Honours status/domain/category/type/year filters; serves canonical text only.',
+      'Romanian legal acts and article excerpts from canonical text, with citations and reading links. Matches identifiers, then meaning where available or bounded text search. Supports status, subject, category, type and year filters.',
     inputShape: searchLegalActsInput,
     async handler(args): Promise<McpToolOutput> {
       const q = str(args, 'q');
@@ -265,8 +268,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
 
   const getLegalActLinks: KernelMcpTool = {
     name: 'get_legal_act_links',
+    title: 'Legal citations and amendments',
     description:
-      'The citation/amendment graph for an act: direction=in (who cites/amends/abrogates it) or out (what it cites). Optionally filter by relation. Always bounded (hub guard).',
+      'Bounded incoming or outgoing references for one act, including citations, amendments and repeals. Filterable by relation.',
     inputShape: getLegalActLinksInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);
@@ -371,8 +375,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
 
   const getLegalActTimeline: KernelMcpTool = {
     name: 'get_legal_act_timeline',
+    title: 'Legal act timeline',
     description:
-      'The merged lifecycle of an act: status events (portal + monitorul-oficial) + amendment edges, in chronological order. A modifica/completeaza reference from a judicial court decision to an act that is not itself a court decision is left out: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay, and every reference stays in the citation graph.',
+      'Chronological status and amendment history from the portal and Monitorul Oficial. Excludes judicial decisions that merely cite amendments to non-court acts. Administrative court, court-to-court and repeal references remain in scope.',
     inputShape: getLegalActTimelineInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);
@@ -506,8 +511,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
 
   const getLegalRecentChanges: KernelMcpTool = {
     name: 'get_legal_recent_changes',
+    title: 'Legislative status events by effective date',
     description:
-      'The global date-ordered status-event feed ("Modificări"): each entry is one act_status_events row (kind, effective date, source portal|monitorul-oficial, evidence, acting act) plus the affected act identity. Ordered by EFFECTIVE date, so the unfiltered feed LEADS with future-dated, not-yet-in-force events; until = today limits it to "what already changed". since/until are inclusive YYYY-MM-DD bounds; 25.2% of events have NO effective_date and are reachable only via undatedOnly, never via a window. Keyset-paged via meta.next with the SAME filters.',
+      'Legislative status changes (modificări și abrogări) across acts, including entry into force and repeal. Newest effective date first. Future events lead unless bounded by until. Date limits are inclusive. Undated events appear only with undatedOnly. Next cursors require the same filters.',
     inputShape: getLegalRecentChangesInput,
     async handler(args): Promise<McpToolOutput> {
       const since = str(args, 'since');

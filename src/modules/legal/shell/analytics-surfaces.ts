@@ -153,9 +153,9 @@ export const makeLegalAnalyticsMcpTool = (
   clientBaseUrl: string
 ): KernelMcpTool => ({
   name: 'query_legal_analytics',
-  title: 'Legislation analytics',
+  title: 'Legislation statistics',
   description:
-    'Counts over Romanian legislation from the published insights layer (rules over act titles, not AI): acts by Felul actului (what the act does), issuer, type, version band and year, flow (every act published) or stock (acts that set rules and stand alone, placed firmly). Every answer gives counts with their denominator (total), the uncertain placements (weak rule matches, in no group) and the unplaced remainder; shares are not precomputed. Links are citations named in titles (amends, approves or rejects an ordinance, promulgates, a court decision names an act), never legal effects. view=head returns the value lists.',
+    'Legislation statistics and yearly trends. The felul dimension groups acts by the role inferred from the title. Other groups include issuer, act type and version band. Flow counts all published acts. Stock covers confidently classified standalone rules. Counts include the denominator, with weak and unplaced acts outside the groups. No precomputed shares. Title citations establish no legal effects. The head view lists values.',
   inputShape: queryLegalAnalyticsInput,
   strictInput: true,
   async handler(args): Promise<McpToolOutput> {
