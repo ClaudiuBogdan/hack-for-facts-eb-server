@@ -68,6 +68,43 @@ describe('an identity card', () => {
       );
   });
 
+  it('needs no "seria" between a card word and two capital letters', () => {
+    for (const [before, written] of [
+      ['C.I. ', `${SERIES} ${CARD_NUMBER}`],
+      ['CI (copie) ', `${SERIES} nr.${CARD_NUMBER}`],
+      ['carte de identitate ', CARD],
+      ['B.I.\n', `${SERIES}\n${CARD_NUMBER}`],
+      ['posesor al cărții de identitate ', CARD],
+    ] as const)
+      expect(always(`${before}${written}, din`), before).toBe(
+        `${before}${cardStars(written.length)}, din`
+      );
+    expect(maskActText(`CI (copie) ${CARD}, CNP ${VALID}`, { cardsOnly: true })).toBe(
+      `CI (copie) ${HIDDEN}, CNP ${VALID}`
+    );
+    expect(maskActText(`CI (copie) ${CARD}, CNP ${VALID}`)).toBe(
+      `CI (copie) ${HIDDEN}, CNP ${stars(13)}`
+    );
+    expect(inputHoldsMaskedNumber({ q: `CI ${CARD}` }, { cardsOnly: true })).toBe(true);
+  });
+
+  it('without "seria" leaves small letters, tax codes, other lengths and other words', () => {
+    for (const text of [
+      `BI ${SERIES.toLowerCase()} ${CARD_NUMBER}`,
+      `C.I., CUI RO ${CARD_NUMBER}`,
+      `C.I., CUI RO${CARD_NUMBER}`,
+      `C.I. ${SERIES} ${CARD_NUMBER}7`,
+      `C.I. ${SERIES} 12 34 56`,
+      `C.I. ${SERIES}Q ${CARD_NUMBER}`,
+      `C.I. Q ${CARD_NUMBER}`,
+      `legitimat cu ${CARD}`,
+      `${CARD}, eliberat de SPCLEP`,
+      `contract ${CARD}`,
+      `C.I. ${'x'.repeat(45)} ${CARD}`,
+    ])
+      expect(always(text), text).toBe(text);
+  });
+
   it('is known by its issuer too', () => {
     for (const issuer of [
       'eliberată de SPCLEP Exemplu',

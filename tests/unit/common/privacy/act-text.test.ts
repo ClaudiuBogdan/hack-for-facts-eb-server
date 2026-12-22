@@ -423,7 +423,7 @@ it('takes a line that holds very many numbers', () => {
 });
 
 it('GOLDEN: a change to the rule needs ACT_TEXT_MASK_VERSION and LEGAL_FOLD_MASK_VERSION bumped', () => {
-  expect(ACT_TEXT_MASK_VERSION).toBe('3');
+  expect(ACT_TEXT_MASK_VERSION).toBe('4');
   expect(withCheckDigit(VALID.slice(0, 12))).toBe(VALID);
   const cases: [string, string][] = [
     [VALID, CNP_PLACEHOLDER],

@@ -1,6 +1,7 @@
 /**
  * The number of an identity card in a text, with its series: "seria" or "serie", the series, exactly
- * six digits that touch each other.
+ * six digits that touch each other. Right after a card word two capital letters are the series also
+ * without "seria" ("CI (...) QW nr. 123456").
  *
  * Only when the text says that it is a card: a card word stands before it (CI, BI, carte or act de
  * identitate, buletin), a holder ("legitimat cu", "identificat cu", "posesor al"), or the issuer
@@ -43,6 +44,8 @@ const NUMBER =
 /** How far after the reach a number that starts within it may end. */
 const NUMBER_ROOM = 120;
 const CARD_DIGITS = 6;
+/** A series that stands without "seria". RO stands before a tax code. */
+const BARE_SERIES = /^(?!RO)\p{Lu}{2}$/u;
 /** "seria" and the first letter of a series written "G.H." or "G H". */
 const FIRST_LETTER = /(?<!\p{L})seri[ae][^\p{L}\p{Nd}*]*\p{L}[\s.]{1,2}$/iu;
 
@@ -79,7 +82,8 @@ const cardAfter = (text: string, from: number, by: Named): Range | null => {
     if (by === 'issuer' && !ISSUER.test(text.slice(end, end + ISSUER_WITHIN))) continue;
     // Another number after the word: the word is not about a later one.
     if (number.length !== CARD_DIGITS) return null;
-    if (word === undefined && before.search(SERIA) < 0) return null;
+    const bare = by === 'card' && BARE_SERIES.test(series ?? '');
+    if (word === undefined && !bare && before.search(SERIA) < 0) return null;
     const start =
       named && series !== undefined ? from + match.index + (word?.length ?? 0) : end - CARD_DIGITS;
     return { start, end };
@@ -94,7 +98,8 @@ const cardAfter = (text: string, from: number, by: Named): Range | null => {
  */
 export const cardRanges = (text: string, excerpt = false): Range[] => {
   const out: Range[] = [];
-  if (text.search(SERIA) < 0) return out;
+  // Most texts hold no such number; a cut one can hold less of it.
+  if (!(excerpt ? /[0-9]/u : /[0-9]{6}/u).test(text)) return out;
   const collect = (words: RegExp, by: Named): void => {
     for (const { index, 0: word } of text.matchAll(words)) {
       if (text[index - 1] === '[' && text[index + word.length] === '*') continue;

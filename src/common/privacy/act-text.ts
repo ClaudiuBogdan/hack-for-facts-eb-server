@@ -30,7 +30,7 @@ import { isValidCnp } from './cnp.js';
 import { cardRanges } from './identity-card.js';
 
 /** Bumped whenever the rule changes, so a validator over masked text changes with it. */
-export const ACT_TEXT_MASK_VERSION = '3';
+export const ACT_TEXT_MASK_VERSION = '4';
 
 const CNP_LENGTH = 13;
 

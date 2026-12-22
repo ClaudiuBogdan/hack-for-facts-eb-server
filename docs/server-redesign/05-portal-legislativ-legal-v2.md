@@ -143,7 +143,8 @@ behaviour unchanged.
   of a form (`│1│2│`). An excerpt's edges are masked from 6 digits on.
 
   It also masks the number of an identity card, with its series (`src/common/privacy/identity-card.ts`):
-  "seria", the series, six digits, when a card word or a holder stands before it or the issuer behind it. The series of
+  "seria", the series, six digits, when a card word or a holder stands before it or the issuer behind it. After a card
+  word, two capital letters and six digits are enough ("seria" is often left out), but not `RO`. The series of
   a contract or a certificate stays, except near the ends of a text that arrives cut (an excerpt), where those words can
   be missing.
 
