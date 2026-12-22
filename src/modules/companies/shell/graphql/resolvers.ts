@@ -31,6 +31,12 @@ import {
 } from '@/modules/shared/index.js';
 
 import { selectedFieldNames, selectedSubfieldNames } from './selected-fields.js';
+import {
+  confirmAnafSecondaryLinks,
+  lookupAnafSecondaryLinks,
+  type AnafSecondaryArgs,
+  type AnafSecondaryReader,
+} from '../../core/anaf-secondary-links.js';
 import { companiesFilterSpec } from '../../core/filters.js';
 import {
   confirmServedScope,
@@ -66,6 +72,7 @@ import type {
 import type { HubStatsProvider } from '../hub-stats-cache.js';
 
 export interface CompaniesResolverDeps extends CompanyUsecaseDeps {
+  readonly anafSecondary?: AnafSecondaryReader;
   readonly repo: CompaniesRepository;
   readonly registry: ContributorRegistry;
   /** Shared with the MCP tool, so both surfaces read the SAME cached snapshot. */
@@ -152,8 +159,27 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
     return res;
   };
 
+  const read = deps.anafSecondary;
   return {
     Query: {
+      ...(read !== undefined && {
+        companyAnafSecondaryLinks: async (
+          _root: unknown,
+          args: AnafSecondaryArgs,
+          context: { reply?: { header(name: string, value: string): unknown } },
+          info: GraphQLResolveInfo
+        ) => {
+          context.reply?.header('cache-control', 'private, no-store');
+          const guard = owningResultGuardOf(context);
+          if (guard === null)
+            throw toGraphqlError(serviceUnavailable('ANAF verification unavailable'));
+          const served = unwrap(await lookupAnafSecondaryLinks(read, args));
+          guard.confirm(responsePathOf(info.path), () =>
+            confirmAnafSecondaryLinks(deps.repo, read, args, served)
+          );
+          return served;
+        },
+      }),
       // ONE owning response per company root (aliases and repeated roots each
       // their own): the profile and only the SELECTED lazy parts (public
       // money, quality assessment, registration diff; fragments and

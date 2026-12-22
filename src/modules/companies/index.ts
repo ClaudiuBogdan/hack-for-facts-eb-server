@@ -26,10 +26,11 @@ import { makeCompaniesContributor } from './shell/contributor.js';
 import { makeCompanyAnalysisResolvers } from './shell/graphql/analytics-resolvers.js';
 import { companyAnalysisTypeDefs } from './shell/graphql/analytics-typedefs.js';
 import { makeCompaniesResolvers } from './shell/graphql/resolvers.js';
-import { companiesTypeDefs } from './shell/graphql/typedefs.js';
+import { companiesTypeDefs, anafSecondaryTypeDefs } from './shell/graphql/typedefs.js';
 import { makeHubStatsProvider } from './shell/hub-stats-cache.js';
 import { makeCompanyAnalysisMcpTools } from './shell/mcp/analytics-tools.js';
 import { makeCompaniesMcpTools } from './shell/mcp/tools.js';
+import { makeAnafSecondaryReader } from './shell/repo/anaf-secondary-links.js';
 import { makeCompaniesRepo } from './shell/repo/companies-repo.js';
 import { makeCompanySearchReader } from './shell/repo/search-contribution-sql.js';
 import { makeCompaniesSitemapSources } from './shell/repo/sitemap-keys.js';
@@ -79,6 +80,7 @@ export interface CompaniesModuleDeps {
   /** Palette index for name resolution (kernel `PROD_MEILI_INDEXES[0]`). */
   readonly meiliEntitiesIndex?: string;
   readonly clientBaseUrl?: string;
+  readonly anafSecondaryLinksEnabled?: boolean;
   /** `companyHubStats` cache TTL. Defaults to 6h (`HUB_STATS_DEFAULT_TTL_MS`). */
   readonly hubStatsTtlMs?: number;
   /**
@@ -151,14 +153,21 @@ export const makeCompaniesModule = (deps: CompaniesModuleDeps): CompaniesModule 
           database: analyticsDeps.clickhouse.database,
         };
 
-  const resolvers = makeCompaniesResolvers({ ...usecaseDeps, registry: deps.registry, hubStats });
+  const anafSecondary =
+    deps.anafSecondaryLinksEnabled === true ? makeAnafSecondaryReader(deps.db) : undefined;
+  const resolvers = makeCompaniesResolvers({
+    ...usecaseDeps,
+    registry: deps.registry,
+    hubStats,
+    ...(anafSecondary !== undefined && { anafSecondary }),
+  });
   const analyticsResolvers = makeCompanyAnalysisResolvers(analytics);
 
   return {
     repo,
     graphqlSlice: {
       source: 'companies',
-      typeDefs: `${companiesTypeDefs}\n\n${companyAnalysisTypeDefs}`,
+      typeDefs: `${companiesTypeDefs}\n\n${companyAnalysisTypeDefs}\n${anafSecondary === undefined ? '' : anafSecondaryTypeDefs}`,
     },
     graphqlResolvers: {
       ...resolvers,

@@ -58,6 +58,7 @@ const main = async (): Promise<void> => {
     procurement: config.procurement,
     ngoRegistryEnabled: config.ngoRegistryEnabled ?? false,
     publicEnterprisesEnabled: config.publicEnterprisesEnabled ?? false,
+    anafSecondaryLinksEnabled: config.anafSecondaryLinksEnabled ?? false,
     electionsEnabled: config.electionsEnabled ?? false,
     pagingAuthEnforced: config.pagingAuthEnforced,
     ...(config.openaiAppsChallenge !== undefined && {

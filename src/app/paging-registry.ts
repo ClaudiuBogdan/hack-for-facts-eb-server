@@ -312,6 +312,16 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'graphql',
+    name: 'Query.companyAnafSecondaryLinks',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'first' },
+      { kind: 'cursor', path: 'after' },
+    ],
+    reason: "One taxpayer's dated secondary establishments.",
+  },
+  {
+    transport: 'graphql',
     name: 'Query.companyMainActivityHistory',
     access: 'open',
     args: [

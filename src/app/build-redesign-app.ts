@@ -196,6 +196,7 @@ export interface BuildRedesignAppDeps {
   readonly ngoRegistryEnabled?: boolean;
   /** Enabled only after the public-enterprise views are applied and the data qualified. */
   readonly publicEnterprisesEnabled?: boolean;
+  readonly anafSecondaryLinksEnabled?: boolean;
   /** Enabled only after the Elections catalog reads are plan-qualified on the serving DB. */
   readonly electionsEnabled?: boolean;
   /** Procurement composition (ClickHouse, record-list search, DA window), validated by the entrypoint. */
@@ -916,6 +917,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
     const companiesShare =
       deps.queueRedis === undefined ? null : makeRedisSitemapShare(deps.queueRedis);
     const companies = makeCompaniesModule({
+      anafSecondaryLinksEnabled: deps.anafSecondaryLinksEnabled ?? false,
       db: kernel.db,
       registry: kernel.contributors,
       flowsRepo: kernel.flowsRepo,

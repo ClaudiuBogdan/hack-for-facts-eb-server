@@ -104,6 +104,7 @@ export interface AppDeps {
     readonly procurement: ProcurementComposition;
     readonly ngoRegistryEnabled?: boolean;
     readonly publicEnterprisesEnabled?: boolean;
+    readonly anafSecondaryLinksEnabled?: boolean;
     readonly electionsEnabled?: boolean;
     readonly legalSearch?: LegalSearchComposition;
     readonly legalSource?: 'legacy' | 'v2';

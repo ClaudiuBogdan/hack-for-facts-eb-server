@@ -104,6 +104,7 @@ const main = async (): Promise<void> => {
     procurement: redesign.procurement,
     ngoRegistryEnabled: redesign.ngoRegistryEnabled ?? false,
     publicEnterprisesEnabled: redesign.publicEnterprisesEnabled ?? false,
+    anafSecondaryLinksEnabled: redesign.anafSecondaryLinksEnabled ?? false,
     electionsEnabled: redesign.electionsEnabled ?? false,
     ...(redesign.legalSearch !== undefined && { legalSearch: redesign.legalSearch }),
     ...(redesign.legalSource !== undefined && { legalSource: redesign.legalSource }),

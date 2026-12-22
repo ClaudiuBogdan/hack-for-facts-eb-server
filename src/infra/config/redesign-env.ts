@@ -48,6 +48,7 @@ const RedesignEnvSchema = Type.Object({
   PROD_DB_SSL: Type.Optional(Type.String()),
   NGO_REGISTRY_ENABLED: Type.Optional(Type.String()),
   PUBLIC_ENTERPRISES_ENABLED: Type.Optional(Type.String()),
+  ANAF_SECONDARY_LINKS_ENABLED: Type.Optional(Type.String()),
   ELECTIONS_ENABLED: Type.Optional(Type.String()),
   /** Paging access (owner, 1 Dec 2026): 'true' gates later pages of index lists. Off by default. */
   PAGING_AUTH_ENFORCED: Type.Optional(Type.String()),
@@ -201,6 +202,7 @@ export interface RedesignConfig {
   readonly procurement: ProcurementComposition;
   readonly ngoRegistryEnabled?: boolean;
   readonly publicEnterprisesEnabled?: boolean;
+  readonly anafSecondaryLinksEnabled?: boolean;
   readonly electionsEnabled?: boolean;
   /** PAGING_AUTH_ENFORCED: anonymous callers read only the first page of gated lists. */
   readonly pagingAuthEnforced: boolean;
@@ -398,6 +400,7 @@ export type EmbeddedKernelConfig = Pick<
   | 'legalSource'
   | 'ngoRegistryEnabled'
   | 'publicEnterprisesEnabled'
+  | 'anafSecondaryLinksEnabled'
   | 'electionsEnabled'
 >;
 
@@ -592,6 +595,7 @@ const composeEmbeddedKernel = (e: EmbeddedKernelEnv): EmbeddedKernelConfig => {
     procurement,
     ngoRegistryEnabled: e.NGO_REGISTRY_ENABLED === 'true',
     publicEnterprisesEnabled: e.PUBLIC_ENTERPRISES_ENABLED === 'true',
+    anafSecondaryLinksEnabled: e.ANAF_SECONDARY_LINKS_ENABLED === 'true',
     electionsEnabled: e.ELECTIONS_ENABLED === 'true',
     ...(legalSearch !== undefined && { legalSearch }),
     ...(e.LEGAL_SOURCE !== undefined && { legalSource: e.LEGAL_SOURCE }),

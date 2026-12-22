@@ -464,7 +464,12 @@ export * from './core/filters/index.js';
 export * from './shell/filters/index.js';
 export { createContributorRegistry } from './core/usecases/registry.js';
 export { withMaskedNamePairs, withMaskedNames, type NamePair } from './core/name-masked-repos.js';
-export { isNaturalPersonForm, maskPersonName, type RegistryForm } from './core/person-name-mask.js';
+export {
+  isNaturalPersonForm,
+  maskPersonName,
+  NATURAL_PERSON_LEGAL_FORMS,
+  type RegistryForm,
+} from './core/person-name-mask.js';
 export {
   makeEntity360,
   makeEntityProfileSlice,

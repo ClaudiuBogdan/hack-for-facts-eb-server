@@ -21,6 +21,16 @@ const base = {
 };
 
 describe('loadRedesignConfig — composition settings', () => {
+  it('enables ANAF secondary links only for an explicit true on both entrypoints', () => {
+    expect(loadRedesignConfig(base).anafSecondaryLinksEnabled).toBe(false);
+    const enabled = { ...base, ANAF_SECONDARY_LINKS_ENABLED: 'true' };
+    expect(loadRedesignConfig(enabled).anafSecondaryLinksEnabled).toBe(true);
+    expect(
+      loadRedesignConfig({ ...base, ANAF_SECONDARY_LINKS_ENABLED: '1' }).anafSecondaryLinksEnabled
+    ).toBe(false);
+    expect(loadEmbeddedKernelConfig(enabled).anafSecondaryLinksEnabled).toBe(true);
+  });
+
   it('defaults: proxy trusted, no ClickHouse, no search paths, no DA window', () => {
     const c = loadRedesignConfig(base);
     expect(c.trustProxy).toBe(true);
@@ -165,6 +175,7 @@ describe('loadEmbeddedKernelConfig — the legacy composer ignores standalone-on
     expect(embedded.publicEnterprisesEnabled).toBe(false);
     expect(embedded.electionsEnabled).toBe(false);
     expect(Object.keys(embedded).sort()).toEqual([
+      'anafSecondaryLinksEnabled',
       'electionsEnabled',
       'kernel',
       'ngoRegistryEnabled',

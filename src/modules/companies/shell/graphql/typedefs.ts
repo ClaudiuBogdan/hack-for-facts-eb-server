@@ -1246,3 +1246,57 @@ const objectsAndQuery = /* GraphQL */ `
 `;
 
 export const companiesTypeDefs = `${objectsAndQuery}\n\n${filterInput}`;
+
+export const anafSecondaryTypeDefs = /* GraphQL */ `
+  enum CompanyAnafTaxpayerClass {
+    LARGE
+    MEDIUM
+  }
+
+  type CompanyAnafEdition {
+    taxpayerClass: CompanyAnafTaxpayerClass!
+    effectiveDate: Date!
+  }
+
+  type CompanyAnafPdf {
+    sourceUrl: String!
+    fileSha256: String!
+    page: Int!
+    fileOrdinal: Int!
+  }
+
+  type CompanyAnafSecondaryLink {
+    branchCui: CUI!
+    parentCui: CUI!
+    edition: CompanyAnafEdition!
+    pdf: CompanyAnafPdf!
+  }
+
+  type CompanyAnafSecondaryEdge {
+    cursor: String!
+    node: CompanyAnafSecondaryLink!
+  }
+
+  type CompanyAnafSecondaryConnection {
+    edges: [CompanyAnafSecondaryEdge!]!
+    visibleObservationCount: Int!
+    pageInfo: PageInfo!
+  }
+
+  type CompanyAnafSecondaryRead {
+    availableEditions: [CompanyAnafEdition!]!
+    selectedEditions: [CompanyAnafEdition!]!
+    asSecondary: [CompanyAnafSecondaryLink!]!
+    asCentral: CompanyAnafSecondaryConnection!
+  }
+
+  extend type Query {
+    "Dated ANAF observations in both roles. Omit effectiveDate for the latest list per class. An empty list means unknown."
+    companyAnafSecondaryLinks(
+      cui: CUI!
+      effectiveDate: Date
+      first: Int = 20
+      after: String
+    ): CompanyAnafSecondaryRead
+  }
+`;

@@ -898,6 +898,7 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
             procurement: deps.redesignComposition.procurement,
             ngoRegistryEnabled: deps.redesignComposition.ngoRegistryEnabled ?? false,
             publicEnterprisesEnabled: deps.redesignComposition.publicEnterprisesEnabled ?? false,
+            anafSecondaryLinksEnabled: deps.redesignComposition.anafSecondaryLinksEnabled ?? false,
             electionsEnabled: deps.redesignComposition.electionsEnabled ?? false,
             ...(deps.redesignComposition.legalSearch !== undefined && {
               legalSearch: deps.redesignComposition.legalSearch,
