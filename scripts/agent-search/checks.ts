@@ -139,9 +139,25 @@ export function completePayerRead(md: string) {
 }
 
 export function recordPaths(md: string, origin: string) {
-  const rows = md
-    .split('\n')
-    .filter((l) => /^\| (?:\d{4}-\d{2}-\d{2}|—) \|/.test(l) && l.split(/(?<!\\)\|/u).length === 6);
+  const lines = md.split('\n');
+  const rows: string[] = [];
+  let buyerTotals = false;
+  for (const [i, line] of lines.entries()) {
+    // An unnamed buyer and an undated record both start with a dash.
+    // Only the buyer totals table ends in a purchase count instead of an amount.
+    if (line.startsWith('|---')) {
+      buyerTotals =
+        lines[i - 1] === '| Cumpărător | CUI | Valoare | Achiziții |' &&
+        line === '|---|---|---:|---:|';
+    } else if (!line.startsWith('|')) {
+      buyerTotals = false;
+    }
+    if (!/^\| (?:\d{4}-\d{2}-\d{2}|—) \|/u.test(line) || line.split(/(?<!\\)\|/u).length !== 6)
+      continue;
+    if (buyerTotals && /^\| — \| (?:—|(?:RO)?\d+) \| (?:—|-?[\d.]+ lei) \| [\d.]+ \|$/u.test(line))
+      continue;
+    rows.push(line);
+  }
   return rows.map((line) => {
     const matches = Array.from(
       line.matchAll(/\]\((https?:\/\/[^)]+)\)/gu),
