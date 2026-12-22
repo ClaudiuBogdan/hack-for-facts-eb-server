@@ -3,11 +3,20 @@
  * MCP exits. Both sit after every cache and read, so nothing masked is ever stored. The REST exits
  * apply it in their own handlers (`rest/routes.ts`, `rest/analytics-routes.ts`).
  */
-import { defaultFieldResolver, getNamedType, isObjectType, type GraphQLSchema } from 'graphql';
+import {
+  defaultFieldResolver,
+  getNamedType,
+  GraphQLError,
+  isObjectType,
+  type GraphQLSchema,
+} from 'graphql';
 
-import { ACT_TEXT_KEPT_KEYS, maskActTextDeep } from '@/common/privacy/act-text.js';
-
-import type { KernelMcpTool } from '@/modules/shared/index.js';
+import {
+  ACT_TEXT_KEPT_KEYS,
+  inputHoldsMaskedNumber,
+  maskActTextDeep,
+} from '@/common/privacy/act-text.js';
+import { invalidInput, mcpToolError, type KernelMcpTool } from '@/modules/shared/index.js';
 
 /** The module's own GraphQL types (`LegalAct`, `MoIssue`), wherever another module returns them. */
 const ACT_TYPE = /^(?:Legal|Mo)[A-Z]/u;
@@ -33,7 +42,8 @@ export const maskActTextFields = (schema: GraphQLSchema): readonly string[] => {
       const inner = field.resolve ?? defaultFieldResolver;
       field.resolve = (source, args, context, info): unknown => {
         const value: unknown = inner(source, args, context, info);
-        return isPromise(value) ? value.then((v) => maskActTextDeep(v)) : maskActTextDeep(value);
+        const mask = (v: unknown): unknown => maskActTextDeep(v, { key: field.name });
+        return isPromise(value) ? value.then(mask) : mask(value);
       };
       wrapped.push(`${type.name}.${field.name}`);
     }
@@ -41,8 +51,30 @@ export const maskActTextFields = (schema: GraphQLSchema): readonly string[] => {
   return wrapped;
 };
 
-/** The tool with its whole answer masked (items, links, summary, errors). */
+/** Says nothing about whether the number exists in a text. */
+const REFUSAL = 'The request holds a long number that legislation search does not accept.';
+
+/** The module's root queries. */
+const ACT_QUERY = /^(?:legal|mo)[A-Z]/u;
+
+/** Refuses a root query of the module whose arguments hold a number the mask would hide. */
+export const refuseMaskedNumbers = (schema: GraphQLSchema): void => {
+  for (const field of Object.values(schema.getQueryType()?.getFields() ?? {})) {
+    if (!ACT_QUERY.test(field.name) || field.args.length === 0) continue;
+    const inner = field.resolve ?? defaultFieldResolver;
+    field.resolve = (source, args: Record<string, unknown>, context, info): unknown => {
+      if (inputHoldsMaskedNumber(args))
+        throw new GraphQLError(REFUSAL, { extensions: { code: 'BAD_USER_INPUT' } });
+      return inner(source, args, context, info);
+    };
+  }
+};
+
+/** The tool with such a number refused and its whole answer masked (items, links, errors). */
 export const withActTextMasked = (tool: KernelMcpTool): KernelMcpTool => ({
   ...tool,
-  handler: async (args) => maskActTextDeep(await tool.handler(args)),
+  handler: async (args) =>
+    inputHoldsMaskedNumber(args)
+      ? mcpToolError('error', invalidInput(REFUSAL))
+      : maskActTextDeep(await tool.handler(args)),
 });

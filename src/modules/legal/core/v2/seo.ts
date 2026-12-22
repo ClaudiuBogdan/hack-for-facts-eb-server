@@ -260,7 +260,9 @@ export const decideSubject = (
   // A masked number that is not a plain CNP says the line is not a subject: refused, as any other
   // long digit run is.
   for (const reading of [foldText(subtitle, ' '), foldText(subtitle, '')]) {
-    if (actTextRanges(reading).some((r) => !isValidCnp(reading.slice(r.start, r.end))))
+    if (
+      actTextRanges(reading, { near: true }).some((r) => !isValidCnp(reading.slice(r.start, r.end)))
+    )
       return { subject: null, reason: 'long_digit_run' };
   }
   const masked =

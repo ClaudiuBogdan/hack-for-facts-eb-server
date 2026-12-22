@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import {
   ACT_TEXT_MASK_VERSION,
   actTextRanges,
+  holdsCodeContext,
+  inputHoldsMaskedNumber,
   maskActText,
   maskActTextDeep,
 } from '@/common/privacy/act-text.js';
@@ -17,6 +19,9 @@ import {
   validInThousands,
   withCheckDigit,
 } from '../../../fixtures/legal/digits.js';
+
+/** Only the rules that apply to every legislation text. */
+const always = (text: string): string => maskActText(text, {});
 
 const SPACES = [1, 2, 2, 2, 6];
 const DOTS = [1, 2, 2, 2, 2, 2, 2];
@@ -48,7 +53,7 @@ describe('runs of 13 digits', () => {
   it('leave runs of any other length', () => {
     for (const length of [1, 4, 10, 11, 12, 14, 16, 20]) {
       const text = `nr. ${'7'.repeat(length)} din`;
-      expect(maskActText(text)).toBe(text);
+      expect(always(text)).toBe(text);
     }
   });
 });
@@ -111,7 +116,7 @@ describe('a valid run in groups', () => {
       [DASHES, '-'],
     ] as const) {
       const text = grouped(OTHER, sizes, separator);
-      expect(maskActText(text)).toBe(text);
+      expect(always(text)).toBe(text);
     }
   });
 
@@ -221,15 +226,140 @@ describe('maskActTextDeep', () => {
   });
 });
 
+describe('near a code', () => {
+  const near = (text: string): string => maskActText(text, { near: true });
+
+  it('runs of 12 and 14 digits are masked, others are not', () => {
+    for (const length of [12, 14])
+      expect(near(`nr. ${'7'.repeat(length)} din`)).toBe(`nr. ${stars(length)} din`);
+    for (const length of [10, 11, 15, 16]) {
+      const text = `nr. ${'7'.repeat(length)} din`;
+      expect(near(text)).toBe(text);
+    }
+  });
+
+  it('groups with a usual shape are masked, give or take one digit in one group', () => {
+    for (const [sizes, separator] of [
+      [SPACES, ' '],
+      [DASHES, '-'],
+      [[1, 6, 6], ' '],
+      [DOTS, '.'],
+    ] as const) {
+      const exact = grouped(OTHER, sizes, separator);
+      expect(near(`x ${exact}, y`)).toBe(`x ${stars(exact.length)}, y`);
+      sizes.forEach((size, i) => {
+        for (const off of [-1, 1]) {
+          if (size + off === 0) continue;
+          const changed = sizes.map((s, k) => (k === i ? s + off : s));
+          const digits = `${OTHER}${OTHER}`.slice(
+            0,
+            changed.reduce((a, b) => a + b, 0)
+          );
+          const text = grouped(digits, changed, separator);
+          expect(near(`x ${text}, y`), text.replace(/\d/gu, '0')).toBe(
+            `x ${stars(text.length)}, y`
+          );
+        }
+      });
+    }
+  });
+
+  it('two digits off, rows of two-digit numbers, dates and amounts are left', () => {
+    for (const text of [
+      grouped(`${OTHER}${OTHER}`.slice(0, 15), [1, 2, 2, 2, 8], ' '),
+      '10 11 12 13 14 15 16 17 18',
+      '10-11-12-13-14-15-16',
+      '1.1.2007-31.12.2007',
+      '01.01.2024 31.12.2024',
+      '1.234.567.890.123 lei',
+      '021.555.01.23',
+    ])
+      expect(near(text)).toBe(text);
+  });
+
+  it('a web address keeps to the rules that always apply', () => {
+    const stamp = `https://example.ro/${'7'.repeat(14)}.pdf`;
+    expect(near(stamp)).toBe(stamp);
+    expect(near(`https://example.ro/${OTHER}.pdf`)).toBe(
+      `https://example.ro/${CNP_PLACEHOLDER}.pdf`
+    );
+    expect(near(`vezi ${stamp}`)).toBe(`vezi https://example.ro/${stars(14)}.pdf`);
+  });
+
+  it('knows the texts that hold a code or name one', () => {
+    for (const text of [
+      `x ${VALID} y`,
+      grouped(VALID, SPACES, ' '),
+      'CNP: 12',
+      '(C.N.P. 12)',
+      'codul numeric personal',
+      'CODURILE NUMERICE PERSONALE',
+      'cod\nnumeric  personal',
+    ])
+      expect(holdsCodeContext(text), text.replace(/\d/gu, '0')).toBe(true);
+    for (const text of [OTHER, 'cont 123456789012', 'ACNPS', 'cod personal', 'număr personal'])
+      expect(holdsCodeContext(text), text.replace(/\d/gu, '0')).toBe(false);
+  });
+});
+
+describe('an excerpt', () => {
+  const excerpt = (text: string): string => maskActText(text, { near: true, excerpt: true });
+
+  it('is masked where a number may be cut at its ends', () => {
+    const tail = grouped(VALID.slice(3), [2, 2, 6], ' ');
+    expect(excerpt(`${tail} din lege`)).toBe(`${stars(tail.length)} din lege`);
+    const head = grouped(VALID.slice(0, 9), [1, 2, 2, 2, 2], ' ');
+    expect(excerpt(`din lege ${head}`)).toBe(`din lege ${stars(head.length)}`);
+    expect(excerpt(`… ${VALID.slice(4)} din`)).toBe(`… ${stars(9)} din`);
+    expect(excerpt(`din <em>${VALID.slice(0, 8)}</em> `)).toBe(`din ${stars(8)} `);
+  });
+
+  it('keeps short numbers at its ends, and long ones inside', () => {
+    for (const text of ['227/2015 și 95', '12 din 2004', `din ${'7'.repeat(9)} lei`, '', '7'])
+      expect(excerpt(text)).toBe(text);
+  });
+
+  it('is what a search hit carries under `snippet`, and nothing else is', () => {
+    const cut = VALID.slice(4);
+    expect(maskActTextDeep({ snippet: `${cut} x`, label: `${cut} x` })).toEqual({
+      snippet: `${stars(9)} x`,
+      label: `${cut} x`,
+    });
+    expect(maskActTextDeep(`${cut} x`, { key: 'snippet' })).toBe(`${stars(9)} x`);
+  });
+});
+
+describe('a search input', () => {
+  it('is refused for a number that is always masked, wherever it stands', () => {
+    for (const value of [
+      OTHER,
+      `x ${VALID}`,
+      { q: grouped(VALID, SPACES, ' ') },
+      { filter: { q: { contains: OTHER } } },
+      { filter: { any: [OTHER] } },
+    ])
+      expect(inputHoldsMaskedNumber(value)).toBe(true);
+    for (const value of [
+      'legea 227/2015',
+      grouped(OTHER, SPACES, ' '),
+      { q: '123456789012', first: Number(OTHER) },
+      { after: OTHER },
+      null,
+      undefined,
+    ])
+      expect(inputHoldsMaskedNumber(value)).toBe(false);
+  });
+});
+
 it('reads a table of 200,000 numbers quickly', () => {
   const text = Array.from({ length: 200_000 }, (_, i) => String((i * 7919) % 1000)).join(' ');
   const t0 = performance.now();
-  actTextRanges(text);
+  actTextRanges(text, { near: true });
   expect(performance.now() - t0).toBeLessThan(1000);
 });
 
 it('GOLDEN: a change to the rule needs ACT_TEXT_MASK_VERSION and LEGAL_FOLD_MASK_VERSION bumped', () => {
-  expect(ACT_TEXT_MASK_VERSION).toBe('1');
+  expect(ACT_TEXT_MASK_VERSION).toBe('2');
   expect(withCheckDigit(VALID.slice(0, 12))).toBe(VALID);
   const cases: [string, string][] = [
     [VALID, CNP_PLACEHOLDER],
@@ -239,5 +369,7 @@ it('GOLDEN: a change to the rule needs ACT_TEXT_MASK_VERSION and LEGAL_FOLD_MASK
     [OTHER.slice(0, 12), OTHER.slice(0, 12)],
     [`${OTHER}0`, `${OTHER}0`],
   ];
-  for (const [input, expected] of cases) expect(maskActText(input)).toBe(expected);
+  for (const [input, expected] of cases) expect(always(input)).toBe(expected);
+  expect(maskActText(OTHER.slice(0, 12))).toBe(stars(12));
+  expect(maskActText(grouped(OTHER, SPACES, ' '))).toBe(stars(17));
 });

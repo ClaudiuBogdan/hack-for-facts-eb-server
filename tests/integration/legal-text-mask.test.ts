@@ -66,3 +66,62 @@ describe('the composed GraphQL schema', () => {
       expect(legal.get(coordinate), coordinate).toBe(CNP_PLACEHOLDER);
   });
 });
+
+describe('a legislation search for a masked number', () => {
+  const post = async (url: string, payload: object) =>
+    (
+      await app.inject({
+        method: 'POST',
+        url,
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload,
+      })
+    ).json<{
+      errors?: { message: string; extensions?: { code?: string } }[];
+      result?: { structuredContent?: { errorCode?: string; error?: string } };
+    }>();
+  const REFUSED = /long number/u;
+
+  it('is refused by every query of the module, before any read, and echoes nothing', async () => {
+    for (const query of [
+      `{ legalSearch(q: "nr ${OTHER}") { engine } }`,
+      `{ legalResolve(dim: "citation", q: "${OTHER}") { label } }`,
+      `{ legalAct(citation: "${OTHER}") { actId } }`,
+      `{ moResolve(dim: "issuer", q: "${OTHER}") { label } }`,
+    ]) {
+      const { errors } = await post('/api/v1/graphql', { query });
+      expect(errors?.[0]?.extensions?.code, query.slice(0, 16)).toBe('BAD_USER_INPUT');
+      expect(errors?.[0]?.message).toMatch(REFUSED);
+      expect(JSON.stringify(errors)).not.toContain(OTHER);
+    }
+  });
+
+  it("is refused by the module's tools, and by no other", async () => {
+    const call = async (name: string, args: object) =>
+      (
+        await post('/api/v1/mcp', {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        })
+      ).result?.structuredContent;
+    for (const [name, args] of [
+      ['search_legal_acts', { q: OTHER }],
+      ['get_legal_act', { citation: OTHER }],
+      ['resolve_legal_filters', { dim: 'citation', q: OTHER }],
+      ['get_legal_node', { documentId: OTHER, path: 'art:1' }],
+      ['resolve_mo_filter', { dim: 'issuer', q: OTHER }],
+      ['query_legal_analytics', { view: 'acts', issuer: OTHER }],
+    ] as const) {
+      const out = await call(name, args);
+      expect(out, name).toMatchObject({ errorCode: 'INVALID_INPUT' });
+      expect(out?.error, name).toMatch(REFUSED);
+    }
+    const other = await call('search_entities', { query: OTHER, q: OTHER });
+    expect(other?.error ?? '').not.toMatch(REFUSED);
+  });
+});

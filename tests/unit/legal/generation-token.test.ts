@@ -177,7 +177,7 @@ describe("maskCnpAcrossRuns (the payload's reading text)", () => {
   });
 
   it('GOLDEN: what this rule masks; a change here needs LEGAL_FOLD_MASK_VERSION bumped', () => {
-    expect(LEGAL_FOLD_MASK_VERSION).toBe('2');
+    expect(LEGAL_FOLD_MASK_VERSION).toBe('3');
     const cases: [string[], string[]][] = [
       [[`CNP ${CNP}.`], [`CNP ${CNP_PLACEHOLDER}.`]],
       [[`abc${CNP}`], [`abc${CNP_PLACEHOLDER}`]],

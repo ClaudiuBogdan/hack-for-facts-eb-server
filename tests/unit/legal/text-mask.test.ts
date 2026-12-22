@@ -93,6 +93,24 @@ describe('the render payload', () => {
     expect([a.length, b.length]).toEqual(texts.map((t) => t.length));
   });
 
+  it('masks the numbers near a code only in a payload that holds one or names one', () => {
+    const account = '7'.repeat(12);
+    const miss = grouped(OTHER, [1, 2, 2, 2, 6], ' ');
+    const rows = [`cont ${account}`, `nr. ${miss}`];
+    const plain = { blocks: rows.map((t, i) => block(`p${String(i)}`, i * 100, [t], '\n')) };
+    expect(maskCnpAcrossRuns(plain)).toBe(plain);
+    for (const context of ['CNP', 'codul numeric personal', VALID]) {
+      const out = maskCnpAcrossRuns({
+        blocks: [
+          { ...block('c', 0, [context]), label: `nr. ${account}` },
+          ...rows.map((t, i) => block(`p${String(i)}`, 100 + i * 100, [t])),
+        ],
+      });
+      expect(textsOf(out).slice(1)).toEqual([[`cont ${stars(12)}`], [`nr. ${stars(17)}`]]);
+      expect(out).toMatchObject({ blocks: [{ label: `nr. ${stars(12)}` }, {}, {}] });
+    }
+  });
+
   it('leaves a run whose neighbour makes it longer than 13 digits', () => {
     const payload = { blocks: [block('a', 0, [OTHER, '456'])] };
     expect(maskCnpAcrossRuns(payload)).toBe(payload);

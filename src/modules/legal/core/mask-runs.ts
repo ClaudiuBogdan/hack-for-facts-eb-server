@@ -21,6 +21,7 @@
  */
 import {
   actTextRanges,
+  holdsCodeContext,
   maskActTextDeep,
   mergeRanges,
   replaceRanges,
@@ -42,7 +43,7 @@ interface Block {
  * the legal render ETag and `meta.bodyMask` next to the shared CNP_MASK_VERSION: bump it with any
  * change to what this masks, so no body masked under another rule revalidates with a 304.
  */
-export const LEGAL_FOLD_MASK_VERSION = '2';
+export const LEGAL_FOLD_MASK_VERSION = '3';
 
 /**
  * Every run of the payload, in fold order (`tldfToPlainText`), with its display LINE: the runs of
@@ -96,8 +97,11 @@ const rebuild = (blocks: readonly Block[], replaced: ReadonlyMap<Run, Run>): rea
   return changed > 0 ? next : blocks;
 };
 
-/** The blocks with the rule applied to the reading text of their runs. */
-const maskBlocks = (blocks: readonly Block[]): readonly Block[] => {
+/**
+ * The blocks with the rule applied to the reading text of their runs. `near` says whether that text
+ * holds a code or names one, so the rules for text near a code apply to the whole payload.
+ */
+const maskBlocks = (blocks: readonly Block[]): { blocks: readonly Block[]; near: boolean } => {
   const placed: { run: Run; line: number }[] = [];
   foldRuns(blocks, placed, { line: 0 });
   const runs = placed.map((p) => p.run);
@@ -132,14 +136,15 @@ const maskBlocks = (blocks: readonly Block[]): readonly Block[] => {
     }
     return at - (displayShift[lo] ?? 0);
   };
+  const near = holdsCodeContext(fold) || holdsCodeContext(display);
   const ranges = mergeRanges([
-    ...actTextRanges(fold),
-    ...actTextRanges(display).map(({ start, end }) => ({
+    ...actTextRanges(fold, { near }),
+    ...actTextRanges(display, { near }).map(({ start, end }) => ({
       start: fromDisplay(start),
       end: fromDisplay(end - 1) + 1,
     })),
   ]);
-  if (ranges.length === 0) return blocks;
+  if (ranges.length === 0) return { blocks, near };
   const masked = replaceRanges(fold, ranges);
 
   // Each run touched by a range takes its slice of the masked fold (one pass, both in order).
@@ -155,14 +160,16 @@ const maskBlocks = (blocks: readonly Block[]): readonly Block[] => {
       if (text !== run.text) replaced.set(run, { ...run, text });
     }
   }
-  return rebuild(blocks, replaced);
+  return { blocks: rebuild(blocks, replaced), near };
 };
 
 /** The TLDF payload (envelope, manifest or chunk) with the rule applied to all its text. */
 export const maskCnpAcrossRuns = (tldf: Record<string, unknown>): Record<string, unknown> => {
   const blocks = tldf['blocks'];
-  const masked = Array.isArray(blocks) ? maskBlocks(blocks as Block[]) : blocks;
-  return maskActTextDeep(masked === blocks ? tldf : { ...tldf, blocks: masked }, {
+  if (!Array.isArray(blocks)) return maskActTextDeep(tldf, { near: false });
+  const masked = maskBlocks(blocks as Block[]);
+  return maskActTextDeep(masked.blocks === blocks ? tldf : { ...tldf, blocks: masked.blocks }, {
+    near: masked.near,
     // A run's text is masked through the fold, never on its own: its neighbours decide with it.
     skippedKey: 'text',
   });

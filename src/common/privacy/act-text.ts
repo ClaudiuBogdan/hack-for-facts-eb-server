@@ -8,6 +8,14 @@
  *    no-break or thin space, a dot, a dash). A separator may not split the year, the month or the
  *    day, so an amount in thousands and a range of dates are left as they are.
  *
+ * NEAR a code it also replaces the runs of 12 and 14 digits, and the groups that have a code's usual
+ * shape give or take one digit, whatever their check digit. Alone, such numbers are mostly
+ * accounts, so the act render applies this part only to a payload that holds a valid code or names
+ * one ("CNP", "cod numeric personal": `holdsCodeContext`); a short text (a title, an excerpt, a
+ * summary, a tool's answer) does not show its context, so there it always applies.
+ *
+ * An excerpt can begin or end inside a number: the digits next to its edges are replaced too.
+ *
  * Only strings are read: a number is never legislation text. Identifiers a caller sends back or
  * compares (cursors, tokens, hashes) are kept by key.
  *
@@ -16,7 +24,7 @@
 import { isValidCnp } from './cnp.js';
 
 /** Bumped whenever the rule changes, so a validator over masked text changes with it. */
-export const ACT_TEXT_MASK_VERSION = '1';
+export const ACT_TEXT_MASK_VERSION = '2';
 
 const CNP_LENGTH = 13;
 
@@ -24,6 +32,14 @@ const CNP_LENGTH = 13;
 export interface TextRange {
   readonly start: number;
   readonly end: number;
+}
+
+/** What applies besides the two rules that always do. */
+export interface ActTextOptions {
+  /** The rules for text near a code. */
+  readonly near?: boolean;
+  /** The text is an excerpt: a number can be cut at either end. */
+  readonly excerpt?: boolean;
 }
 
 const isDigit = (c: number): boolean => c >= 48 && c <= 57;
@@ -67,9 +83,48 @@ const rangesInChain = (text: string, groups: readonly TextRange[], out: TextRang
   }
 };
 
-/** What the rule masks in `text`, sorted and disjoint. */
-export const actTextRanges = (text: string): TextRange[] => {
-  const out: TextRange[] = [];
+/** The usual groupings of a code. The one of seven groups counts near a code only with dots. */
+const CODE_SHAPES: readonly (readonly number[])[] = [
+  [1, 2, 2, 2, 6],
+  [7, 2, 4],
+  [1, 6, 6],
+];
+const DOTTED_SHAPE: readonly number[] = [1, 2, 2, 2, 2, 2, 2];
+
+/** Whether the groups from `at` have the shape's sizes, at most one digit off in one group. */
+const hasShape = (groups: readonly TextRange[], at: number, shape: readonly number[]): boolean => {
+  if (at + shape.length > groups.length) return false;
+  let off = 0;
+  for (let k = 0; k < shape.length; k += 1) {
+    const group = groups[at + k];
+    if (group === undefined) return false;
+    off += Math.abs(group.end - group.start - (shape[k] ?? 0));
+    if (off > 1) return false;
+  }
+  return true;
+};
+
+const nearRangesInChain = (text: string, groups: readonly TextRange[], out: TextRange[]): void => {
+  const push = (at: number, count: number): void => {
+    const first = groups[at];
+    const last = groups[at + count - 1];
+    if (first !== undefined && last !== undefined) out.push({ start: first.start, end: last.end });
+  };
+  groups.forEach((group, i) => {
+    const length = group.end - group.start;
+    if (length === CNP_LENGTH - 1 || length === CNP_LENGTH + 1) out.push(group);
+    for (const shape of CODE_SHAPES) if (hasShape(groups, i, shape)) push(i, shape.length);
+    if (
+      hasShape(groups, i, DOTTED_SHAPE) &&
+      groups.slice(i, i + DOTTED_SHAPE.length - 1).every((g) => text.charCodeAt(g.end) === 0x2e)
+    )
+      push(i, DOTTED_SHAPE.length);
+  });
+};
+
+/** The maximal chains of digit groups, each group one separator away from the next. */
+const digitChains = (text: string): TextRange[][] => {
+  const chains: TextRange[][] = [];
   let chain: TextRange[] = [];
   let i = 0;
   while (i < text.length) {
@@ -84,15 +139,85 @@ export const actTextRanges = (text: string): TextRange[] => {
       previous !== undefined &&
       !(i === previous.end + 1 && SEPARATORS.has(text.charCodeAt(previous.end)))
     ) {
-      rangesInChain(text, chain, out);
+      chains.push(chain);
       chain = [];
     }
     chain.push({ start: i, end: j });
     i = j;
   }
-  rangesInChain(text, chain, out);
+  if (chain.length > 0) chains.push(chain);
+  return chains;
+};
+
+/** A cut number shows at most this many of its digits, and fewer than the second say nothing. */
+const EDGE_DIGITS_MAX = CNP_LENGTH - 1;
+const EDGE_DIGITS_MIN = 6;
+/** What may stand between an excerpt's end and its first or last digit. */
+const EDGE_FILL = /^[\s.\u2026\u2010-\u2013-]*$/u;
+
+/** The digit groups next to one end of an excerpt, or null when they are too few to matter. */
+const edgeRange = (groups: readonly TextRange[]): TextRange | null => {
+  let digits = 0;
+  let start = Number.POSITIVE_INFINITY;
+  let end = 0;
+  for (const group of groups) {
+    const length = group.end - group.start;
+    if (digits + length > EDGE_DIGITS_MAX) break;
+    digits += length;
+    start = Math.min(start, group.start);
+    end = Math.max(end, group.end);
+  }
+  return digits >= EDGE_DIGITS_MIN ? { start, end } : null;
+};
+
+const excerptEdges = (text: string, chains: readonly (readonly TextRange[])[]): TextRange[] => {
+  const out: TextRange[] = [];
+  const first = chains[0];
+  const last = chains[chains.length - 1];
+  if (first?.[0] !== undefined && EDGE_FILL.test(text.slice(0, first[0].start))) {
+    const range = edgeRange(first);
+    if (range !== null) out.push(range);
+  }
+  const end = last?.[last.length - 1]?.end;
+  if (last !== undefined && end !== undefined && EDGE_FILL.test(text.slice(end))) {
+    const range = edgeRange([...last].reverse());
+    if (range !== null) out.push(range);
+  }
+  return out;
+};
+
+/** What the rule masks in `text`, sorted and disjoint. */
+export const actTextRanges = (text: string, options: ActTextOptions = {}): TextRange[] => {
+  const out: TextRange[] = [];
+  const chains = digitChains(text);
+  for (const chain of chains) {
+    const always: TextRange[] = [];
+    rangesInChain(text, chain, always);
+    out.push(...always);
+    if (options.near !== true) continue;
+    const near: TextRange[] = [];
+    nearRangesInChain(text, chain, near);
+    // A code already found is not widened by the number before or after it.
+    out.push(...near.filter((n) => !always.some((a) => n.start < a.end && a.start < n.end)));
+  }
+  if (options.excerpt === true) out.push(...excerptEdges(text, chains));
   return mergeRanges(out);
 };
+
+/** "CNP", "C.N.P.", "cod numeric personal" and its inflected forms. */
+const CODE_LABEL =
+  /(?<!\p{L})(?:C\.?\s?N\.?\s?P(?!\p{L})|cod(?:ul|ului|uri|urile|urilor)?\s+numerice?\s+personale?(?!\p{L}))/iu;
+
+/** Whether a text holds a valid code, in one piece or in groups, or names one. */
+export const holdsCodeContext = (text: string): boolean =>
+  CODE_LABEL.test(text) ||
+  digitChains(text).some((chain) => {
+    const found: TextRange[] = [];
+    rangesInChain(text, chain, found);
+    return found.some(({ start, end }) =>
+      isValidCnp(text.slice(start, end).replace(/[^0-9]/gu, ''))
+    );
+  });
 
 /** `[CNP********]` for 13 characters, more stars for a longer range. */
 export const placeholderOf = (length: number): string => `[CNP${'*'.repeat(length - 5)}]`;
@@ -112,13 +237,17 @@ export const replaceRanges = (text: string, ranges: readonly TextRange[]): strin
 /** The search engine's highlight marks around a matched word. */
 const HIGHLIGHT_MARKS = /<\/?em>|[⟦⟧]/gu;
 
+/** A web address and nothing else: its digits (a time stamp, a file name) are not text. */
+const WEB_ADDRESS = /^https?:\/\/\S+$/u;
+
 /**
- * One legislation text, masked. A highlighted excerpt is read without its marks, which can stand
- * between two groups; when something is masked, the excerpt comes back without them.
+ * One legislation text, masked; `near` unless told otherwise. A highlighted excerpt is read without
+ * its marks, which can stand between two groups; when something is masked, the excerpt comes back
+ * without them. A web address keeps to the rules that always apply.
  */
-export const maskActText = (text: string): string => {
+export const maskActText = (text: string, options: ActTextOptions = { near: true }): string => {
   const plain = text.replace(HIGHLIGHT_MARKS, '');
-  const ranges = actTextRanges(plain);
+  const ranges = actTextRanges(plain, WEB_ADDRESS.test(plain) ? {} : options);
   return ranges.length === 0 ? text : replaceRanges(plain, ranges);
 };
 
@@ -152,7 +281,14 @@ const WHITESPACE = /\s/u;
 const isIdentifier = (key: string, value: string): boolean =>
   DIGEST.test(value) || (ACT_TEXT_KEPT_KEYS.has(key) && !WHITESPACE.test(value));
 
+/** The key of a search hit's excerpt, in GraphQL and in the tools' answers. */
+const EXCERPT_KEY = 'snippet';
+
 export interface ActTextDeepOptions {
+  /** The rules for text near a code (default: yes). */
+  readonly near?: boolean;
+  /** The key the value itself stands under (a GraphQL field's name). */
+  readonly key?: string;
   /** A key whose values the caller has masked itself. */
   readonly skippedKey?: string;
 }
@@ -163,8 +299,12 @@ export interface ActTextDeepOptions {
  * as is.
  */
 export const maskActTextDeep = <T>(value: T, options: ActTextDeepOptions = {}): T => {
+  const { near = true } = options;
   const walk = (node: unknown, key: string): unknown => {
-    if (typeof node === 'string') return isIdentifier(key, node) ? node : maskActText(node);
+    if (typeof node === 'string')
+      return isIdentifier(key, node)
+        ? node
+        : maskActText(node, { near, excerpt: key === EXCERPT_KEY });
     if (typeof node !== 'object' || node === null) return node;
     const toJson = (node as { toJSON?: unknown }).toJSON;
     if (typeof toJson === 'function') {
@@ -194,5 +334,20 @@ export const maskActTextDeep = <T>(value: T, options: ActTextDeepOptions = {}): 
     }
     return copy ?? node;
   };
-  return walk(value, '') as T;
+  return walk(value, options.key ?? '') as T;
+};
+
+/** Arguments that carry a cursor, not a search. */
+const CURSOR_ARGUMENTS: ReadonlySet<string> = new Set(['after', 'cursor']);
+
+/**
+ * Whether a legislation search input holds a number the rules that always apply would mask: such a
+ * search is refused, so its answer says nothing about the number.
+ */
+export const inputHoldsMaskedNumber = (value: unknown): boolean => {
+  if (typeof value === 'string') return actTextRanges(value).length > 0;
+  if (typeof value !== 'object' || value === null) return false;
+  return Object.entries(value).some(
+    ([key, child]) => !CURSOR_ARGUMENTS.has(key) && inputHoldsMaskedNumber(child)
+  );
 };

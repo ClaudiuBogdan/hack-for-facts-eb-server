@@ -91,7 +91,7 @@ import { makeElectionsModule } from '../modules/elections/index.js';
 import { makeDbHealthChecker } from '../modules/health/index.js';
 import { makeInsNativeModule, type InsReadSession } from '../modules/ins-native/index.js';
 import { makeJudicialModule } from '../modules/judicial/index.js';
-import { makeLegalModule, maskActTextFields } from '../modules/legal/index.js';
+import { makeLegalModule, maskActTextFields, refuseMaskedNumbers } from '../modules/legal/index.js';
 import { makeNgosModule } from '../modules/ngos/index.js';
 import { makeFactorSetReader } from '../modules/normalization/index.js';
 import { makeParliamentModule } from '../modules/parliament/index.js';
@@ -1078,6 +1078,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
   });
   // Legislation text: every text field of the legal module's types, whichever module returns them.
   maskActTextFields(executableSchema);
+  refuseMaskedNumbers(executableSchema);
   // Paging access: every gated field of the final schema, root or nested, wrapped once.
   const schema =
     pagingRegistry === undefined

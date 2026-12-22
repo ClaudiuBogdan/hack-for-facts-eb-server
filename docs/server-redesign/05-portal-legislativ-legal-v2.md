@@ -137,11 +137,16 @@ behaviour unchanged.
 
   **Digit mask of legislation texts (2026-12-22, `src/common/privacy/act-text.ts`).** It masks every run of exactly 13
   digits, and a valid CNP written in groups on one line (one space, dot or dash between groups, never inside the year,
-  month or day). It covers every exit of the module:
+  month or day). Near a code it also masks runs of 12 and 14 digits, and groups with a code's usual shape give or take
+  one digit: in the render only when the payload holds a valid code or names one ("CNP", "cod numeric personal"), in
+  short texts (titles, excerpts, summaries, tool answers) always. An excerpt's edges are masked from 6 digits on. A
+  legislation query or tool call whose arguments hold a number the first two rules mask is refused. The mask covers
+  every exit of the module:
   - the render body and its `meta`, and the analytics route;
   - every `String` and `JSON` field of the `Legal*` and `Mo*` GraphQL types, whichever module returns them
     (`shell/text-mask.ts`), except cursors, tokens and hashes;
-  - the answers of the legislation and gazette MCP tools, and the act title other modules read through the loader.
+  - the answers of the legislation and gazette MCP tools, the act title other modules read through the loader, and the
+    legislation documents of the general search.
 
   Bump `LEGAL_FOLD_MASK_VERSION` (render) and `ACT_TEXT_MASK_VERSION` (analytics) with any change to the rule.
 

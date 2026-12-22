@@ -366,4 +366,4 @@ export * from './core/types.js';
 export { legalActsSpec, LEGAL_FILTER_SPECS } from './shell/filters/legal-acts.spec.js';
 export { makeLegalActLoader } from './shell/loader/legal-act-loader.js';
 export { probeLegalHnsw } from './shell/capability.js';
-export { maskActTextFields } from './shell/text-mask.js';
+export { maskActTextFields, refuseMaskedNumbers } from './shell/text-mask.js';
