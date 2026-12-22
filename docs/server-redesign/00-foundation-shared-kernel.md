@@ -842,8 +842,9 @@ fold diacritics **in TS** (or read a loader-normalized column) — never call
 ### 15.8 Names of natural-person forms — served masked (kernel standard)
 
 A company registered in a natural-person form (a sole trader, an individual or a
-family enterprise) is named after a person. Its profile is public; **its name is
-served masked on every surface** — GraphQL, REST, MCP and search hits.
+family enterprise) is named after a person, and so is an individual practice (a
+doctor's, a notary's, a lawyer's). Its profile is public; **its name is served
+masked on every surface** — GraphQL, REST, MCP and search hits.
 
 - **The rule** (`shared/core/person-name-mask.ts`, `isNaturalPersonCode`): in
   the published registry edition, or in any sealed one (published or not), the
@@ -855,14 +856,19 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   person's too: in the published edition, or in another sealed one when the
   published one does not have the code. A code recorded under two forms of
   companies is named in full. An edition still being built says nothing.
-  Nothing else decides it: no reading of the name itself.
+- **The list** (`core.person_codes`, `code`): the platform's codes that are a
+  person's, practices among them. A code of it is masked whatever the registry
+  records, also when the registry does not have it. Either the rule or the list
+  is enough. Nothing else decides it: no reading of the name itself.
 - **The mask** (`maskPersonName`): per word, the first two letters and the last,
   one `*` for each letter between; a word of three letters shows its first and
   last (`QAB` is served `Q*B`); a shorter word and a legal-form word (`PFA`,
-  `INTREPRINDERE INDIVIDUALA`, `SRL`, …) are kept whole. Every digit is removed
-  first: `AB12CD` is served `AB*D`. When no word of more than three letters is
-  masked by that, or nothing is left, no name is served, and the code stands in
-  where one is required. Procurement's views have a mask of their own in the
+  `INTREPRINDERE INDIVIDUALA`, `SRL`, …) are kept whole, and so is a word that
+  says what a practice is (`CABINET MEDICAL`, `BIROU NOTARIAL`, …); one of these
+  that can be a surname (`NOTAR`, `AVOCAT`, …) only beside another. Every digit
+  is removed first: `AB12CD` is served `AB*D`. When no word of more than three
+  letters is masked by that, or nothing is left, no name is served, and the code
+  stands in where one is required. Procurement's views have a mask of their own in the
   database (`procurement_v3.mask_person_name`).
 - **The read** (`NaturalPersonFormRepo.naturalPersonCodes`): the forms of the
   codes of one answer, in one statement, by code: the one row of
@@ -873,10 +879,10 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   `state`) in state `verified`, then the recorded rows
   (`companies_v2.onrc_identity_observations`: `edition_id`, `cui`,
   `legal_form_token`) of the few profiles that show no form or whose basis says
-  that their rows do not all agree. It needs SELECT on those ten columns and on
-  the publication view, and on nothing else of the three tables. It **fails
-  closed**: when no published edition can be read, or the profiles or the rows
-  cannot, the result is an error, and a read that serves names answers that error. Global search withholds its hits
+  that their rows do not all agree, and the codes the list has. It needs SELECT on
+  those ten columns, on the publication view and on the list, and on nothing else
+  of the three tables. It **fails closed**: when no published edition can be read,
+  or the profiles, the rows or the list cannot, the result is an error, and a read that serves names answers that error. Global search withholds its hits
   keyed by a company code instead, as it does for a missing company check.
 - **Where it is applied.** The kernel hands out only the wrapped identity and
   flows repositories (`maskedIdentityRepo`, `maskedFlowsRepo`), so a module that

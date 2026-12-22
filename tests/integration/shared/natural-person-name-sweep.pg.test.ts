@@ -79,6 +79,8 @@ const UNKNOWN_FORM = '9921034';
 const NO_FORM = '9921035';
 /** A sole trader whose name has only short words: the mask would hide no letter of it. */
 const SHORT_NAME = '9921037';
+/** An individual practice: no registry edition has it, the list of persons' codes does. */
+const PRACTICE = '9921040';
 const FIXTURE_CODES: readonly string[] = [
   PERSON,
   PERSON_UNNAMED,
@@ -92,6 +94,7 @@ const FIXTURE_CODES: readonly string[] = [
   UNKNOWN_FORM,
   NO_FORM,
   SHORT_NAME,
+  PRACTICE,
 ];
 /** The registration numbers of the two sole traders, as the edition keys them. */
 const PERSON_NUMBER = 'F40/1/2020';
@@ -151,6 +154,9 @@ const STORED = {
   noneRegistry: 'XNOFREG QVALERIAN',
   // The same short name everywhere: no surface shows it, the code stands in.
   short: 'QAB XIW PFA',
+  practice: 'CABINET MEDICAL INDIVIDUAL XPRACTIC QVALERIAN',
+  practiceFolded: 'cabinet medical individual xpracfold qvalerian',
+  practiceAsPayer: 'CABINET MEDICAL INDIVIDUAL XPRACPAYER QVALERIAN',
 } as const;
 
 /** The same spellings as served: first two characters, one star per hidden one, the last. */
@@ -190,6 +196,8 @@ const SERVED = {
   unknownRegistry: 'XU****G QV******N',
   noneOrganization: 'XN****M QV******N',
   noneRegistry: 'XN****G QV******N',
+  practice: 'CABINET MEDICAL INDIVIDUAL XP*****C QV******N',
+  practiceFolded: 'cabinet medical individual xp*****d qv******n',
 } as const;
 
 const CONTROL_NAME = 'ALFA CONTROL TEST SRL';
@@ -205,6 +213,9 @@ const TWO_COMPANY_NAMES = {
 /** No answer may hold any of these, in any case, with or without diacritics. */
 const INVENTED_WORDS = [
   'xregistru',
+  'xpractic',
+  'xpracfold',
+  'xpracpayer',
   'xorganiz',
   'xfolded',
   'xsursa',
@@ -376,6 +387,15 @@ const seed = async (pool: pg.Pool): Promise<void> => {
     }
     await q(`insert into core.public_entities (cui, name) values ($1, $2)`, [PAYER, PAYER_NAME]);
 
+    // The list of persons' codes, as the forms read names it. A schema that has it already needs
+    // the practice in what the list is made of.
+    const list = await q(`select to_regclass('core.person_codes')::text as name`);
+    if (list[0]?.['name'] !== null)
+      throw new Error('core.person_codes exists: seed it by its source');
+    await q(`create table core.person_codes (code text primary key)`);
+    await q(`insert into core.person_codes (code) values ($1)`, [PRACTICE]);
+    await organization(PRACTICE, 'company', STORED.practice, STORED.practiceFolded, {});
+
     for (const [index, [cui, legalName, legalForm]] of [
       [PERSON, STORED.registration, 'PFA'],
       [CONTROL, CONTROL_NAME, 'SRL'],
@@ -444,6 +464,15 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       CONTROL,
       CONTROL_NAME,
       '80.00',
+      'pnrr_subcontract'
+    );
+    await flow(
+      's9',
+      PRACTICE,
+      STORED.practiceAsPayer,
+      CONTROL,
+      CONTROL_NAME,
+      '60.00',
       'pnrr_subcontract'
     );
     await flow('s8', SHORT_NAME, STORED.short, CONTROL, CONTROL_NAME, '70.00', 'pnrr_subcontract');
@@ -1274,6 +1303,35 @@ const CASES: readonly SweepCase[] = [
     ],
   },
 
+  // ── an individual practice: only the list of persons' codes knows it ───────
+  {
+    id: 'graphql entity: an individual practice',
+    call: () =>
+      graphql(`{ entity(cui: "${PRACTICE}") { cui organization { name normalizedName } } }`),
+    shows: [`"name":"${SERVED.practice}"`, `"normalizedName":"${SERVED.practiceFolded}"`],
+  },
+  {
+    id: 'graphql organizationLabels: an individual practice beside a limited company',
+    call: () =>
+      graphql(
+        `{ organizationLabels(cuis: ["${PRACTICE}", "${CONTROL}"]) { cui canonicalName displayName } }`
+      ),
+    shows: [SERVED.practice, CONTROL_NAME],
+  },
+  {
+    id: 'graphql company: the payers of a limited company, an individual practice among them',
+    call: () =>
+      graphql(
+        `{ company(cui: "${CONTROL}") { publicMoney { topPayers { cui name flowType totalRon } } } }`
+      ),
+    shows: [`"cui":"${PRACTICE}","name":"${SERVED.practice}"`],
+  },
+  {
+    id: 'mcp resolve_entity: an individual practice by code',
+    call: () => tool('resolve_entity', { query: PRACTICE }),
+    shows: [SERVED.practice],
+  },
+
   // ── a name with only short words: the code stands in ───────────────────────
   {
     id: 'graphql company: everything of a sole trader with a short name',
@@ -2045,6 +2103,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     const READER = probeRoleName(nonce, 'forms');
     const WITHOUT_PROFILES = probeRoleName(nonce, 'formsnoprofiles');
     const WITHOUT_ROWS = probeRoleName(nonce, 'formsnorows');
+    const WITHOUT_LIST = probeRoleName(nonce, 'formsnolist');
     const roles = makeProbeRoleLedger(async (text) => {
       await pool?.query(text);
     });
@@ -2066,19 +2125,25 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     };
 
     beforeAll(async () => {
-      for (const role of [READER, WITHOUT_PROFILES, WITHOUT_ROWS]) {
+      for (const role of [READER, WITHOUT_PROFILES, WITHOUT_ROWS, WITHOUT_LIST]) {
         await roles.create(role);
+        if (role !== WITHOUT_LIST) {
+          await pool?.query(`grant usage on schema core to ${role}`);
+          await pool?.query(`grant select on core.person_codes to ${role}`);
+        }
         await pool?.query(`grant usage on schema companies_v2 to ${role}`);
         await pool?.query(`grant select on companies_v2.onrc_current_publication to ${role}`);
         await pool?.query(
           `grant select (edition_id, state) on companies_v2.onrc_editions to ${role}`
         );
       }
-      await pool?.query(
-        `grant select (edition_id, cui, legal_form_token)
-           on companies_v2.onrc_identity_observations to ${READER}`
-      );
-      for (const role of [READER, WITHOUT_ROWS]) {
+      for (const role of [READER, WITHOUT_LIST]) {
+        await pool?.query(
+          `grant select (edition_id, cui, legal_form_token)
+             on companies_v2.onrc_identity_observations to ${role}`
+        );
+      }
+      for (const role of [READER, WITHOUT_ROWS, WITHOUT_LIST]) {
         await pool?.query(
           `grant select (edition_id, cui, eligibility_reason, legal_form, legal_form_basis)
              on companies_v2.onrc_edition_profiles to ${role}`
@@ -2099,14 +2164,21 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       await roles.cleanup();
     });
 
-    it('reads every form with the publication row and ten columns of three tables', async () => {
+    it('reads every form with the publication row, ten columns of three tables and the list', async () => {
       const { forms } = formsAs(READER);
       const codes = (await forms.naturalPersonCodes(FIXTURE_CODES))._unsafeUnwrap();
       expect([...codes].sort()).toEqual(
         [
           ...[PERSON, PERSON_UNNAMED, PERSON_SEALED, PERSON_LATER, TWO_FORMS],
-          ...[CLOSED_ROW, UNKNOWN_FORM, NO_FORM, SHORT_NAME],
+          ...[CLOSED_ROW, UNKNOWN_FORM, NO_FORM, SHORT_NAME, PRACTICE],
         ].sort()
+      );
+    });
+
+    it("gives no answer without the list of persons' codes", async () => {
+      const result = await formsAs(WITHOUT_LIST).forms.naturalPersonCodes(FIXTURE_CODES);
+      expect(result._unsafeUnwrapErr().message).toBe(
+        'the registry forms of the served names could not be read'
       );
     });
 
