@@ -229,6 +229,10 @@ describe('natural-person form repository', () => {
     ['a listed code that is not text', [listed(PERSON, { cui: 7 })]],
     ['a listed code beside a registry form', [listed(PERSON, { legal_form: 'SRL' })]],
     ['a row that does not say where it is from', [listed(PERSON, { person_code: null })]],
+    [
+      'a registry row that does not say so',
+      [{ ...published(PERSON, null, 'SRL'), person_code: null }],
+    ],
     ['a listed code with no published edition', [listed(PERSON, { publication_state: 'other' })]],
   ])('gives no answer with %s', async (_label, rows) => {
     const { repo } = build(rows);

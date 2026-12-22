@@ -300,7 +300,8 @@ describe('the PNRR repository every surface gets', () => {
     // One surname, an academic title, a word of a trade that is on no list.
     ['CABINET MEDICAL TESTESCU', 'Dotare CMI Testescu', 'CMI Te*****u'],
     ['CMI DR. TESTESCU QAB', 'Dotare spatiu Testescu Qab', 'spatiu Te*****u Q*b'],
-    ['CABINET VETERINAR QARBIN', 'Dotare cabinet Qarbin', 'cabinet Qa***n'],
+    ['CABINET CHIRURGICAL QARBIN', 'Dotare cabinet Qarbin', 'cabinet Qa***n'],
+    ['CABINET CHIRURGICAL QARBIN', 'Dotare spatiu Qarbin', 'spatiu Qa***n'],
     // The words of a form beside the name, also where the form is written in an unusual way.
     [
       'ASOCIATIE FAMILIALA TESTESCU QARBIN',
@@ -339,6 +340,7 @@ describe('the PNRR repository every surface gets', () => {
     ['CABINET MEDICAL DE FAMILIE QAB XIW', 'Medicina de familie Qab Xiw', 'de familie *** ***'],
     // A sole trader with an initial, whose title leaves it out.
     ['TESTESCU A QAB PFA', 'Dotare spatiu Testescu Qab', 'spatiu Te*****u Q*b'],
+    ['TESTESCU A QAB PFA', 'Testescu pentru Qab', 'pentru Q*b'],
     // A part of a compound name, with an initial between.
     ['QARBIN TESTESCU A QAB PFA', 'Dotare spatiu Testescu A Qab', 'spatiu Te*****u A Q*b'],
   ])('hides the person of %s in the title "%s"', async (name, title, end) => {

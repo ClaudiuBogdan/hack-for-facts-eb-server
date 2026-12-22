@@ -197,7 +197,7 @@ const SERVED = {
   noneOrganization: 'XN****M QV******N',
   noneRegistry: 'XN****G QV******N',
   practice: 'CABINET MEDICAL INDIVIDUAL XP*****C QV******N',
-  practiceFolded: 'cabinet medical individual xp*****d qv******n',
+  practiceFolded: 'cabinet medical individual xp******d qv******n',
 } as const;
 
 const CONTROL_NAME = 'ALFA CONTROL TEST SRL';
