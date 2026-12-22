@@ -1663,7 +1663,7 @@ run('legal_v2 on real DDL', () => {
       ] as const) {
         const found = await cited(q, actId);
         expect(found.status).toBeNull();
-        expect(found.caveats).not.toContain('status necunoscut');
+        expect(found.caveats).not.toMatch(/status (?:necunoscut|unknown)/u);
       }
       const mcp = tools.find((t) => t.name === 'get_legal_act');
       const out = (await mcp?.handler({ actId: '10' })) as unknown as {

@@ -911,7 +911,7 @@ const historicalCaveats = (
 };
 
 const honestyCaveat = (card: LegalActCard): string =>
-  `${card.displayCitation}: ${card.statusStated === false ? 'status unknown (not evaluated)' : `status ${card.status}`}; ${amendmentCountPhrase(card.amendedAfterPublication)}.`;
+  `${card.displayCitation}: ${card.statusStated === false ? 'status neevaluat' : `status ${card.status}`}; ${amendmentCountPhrase(card.amendedAfterPublication)}.`;
 
 // The client's act page (I-23: `/legal/...` is not a client route, and it has
 // no `section` parameter — its deep link is `nod`, a document-node path).
