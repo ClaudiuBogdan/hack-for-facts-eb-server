@@ -40,7 +40,13 @@ const act = (id: string, status: string | null) =>
     },
     status === null
       ? null
-      : { status: status as never, statusEvidence: {}, entryIntoForce: null, inDegree: 1 }
+      : {
+          status: status as never,
+          statusStated: true,
+          statusEvidence: {},
+          entryIntoForce: null,
+          inDegree: 1,
+        }
   );
 
 const hit = (actId: string, citationPath: string | null = null, formId = '77'): V2EngineHit => ({

@@ -1564,7 +1564,8 @@ run('legal_v2 on real DDL', () => {
       // the changes feed states the same status, and the filter's hint the same count
       const feed = (data['feed'] as Edges).edges.filter((e) => e.node.actId === '10');
       expect(feed.length).toBeGreaterThan(0);
-      for (const e of feed) expect(e.node.status).toBe(page('10').status);
+      // (its status field cannot be null)
+      for (const e of feed) expect(e.node.status).toBe(page('10').status ?? 'NECUNOSCUT');
       const hints = data['hints'] as { value: string; hint: string }[];
       expect(hints.find((h) => h.value === 'abrogat')?.hint).toBe(
         count('abrogat') === 0 ? undefined : `${String(count('abrogat'))} acte`
@@ -1607,6 +1608,20 @@ run('legal_v2 on real DDL', () => {
       expect(marked.page('10').status).toBe('ABROGAT');
       expect(marked.page('10').statusEvidence).not.toHaveProperty('reason');
       expect(marked.repealed).toEqual(['10', '14']);
+      // the old corpus had not evaluated it (not in force yet): null, still filtered as unknown
+      await old(10, 'necunoscut', []);
+      const unevaluated = await read();
+      expect(unevaluated.page('10').status).toBeNull();
+      expect(unevaluated.page('10').statusEvidence).not.toHaveProperty('reason');
+      expect(unevaluated.unknown).toContain('10');
+      expect(unevaluated.search).toEqual(['8', '10']);
+      const mcp = tools.find((t) => t.name === 'get_legal_act');
+      const out = (await mcp?.handler({ actId: '10' })) as unknown as {
+        item: { status: string | null };
+        summary: string;
+      };
+      expect(out.item.status).toBeNull();
+      expect(out.summary).toContain('status unknown (not evaluated)');
       // a link leaves every other status alone
       await old(10, 'abrogat-partial', ['edge']);
       expect((await read()).page('10').status).toBe('ABROGAT_PARTIAL');

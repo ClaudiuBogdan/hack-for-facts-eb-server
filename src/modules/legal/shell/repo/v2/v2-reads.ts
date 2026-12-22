@@ -291,6 +291,9 @@ export const splitActRow = (
   facts: r.bridged
     ? {
         status: toStatus(r.status),
+        // The old corpus says `necunoscut` of an act it had not evaluated (most were
+        // not in force yet). Only a link-only repeal is evaluated and not known.
+        statusStated: r.link_only === true || toStatus(r.status) !== 'necunoscut',
         statusEvidence: {
           ...asObject(r.status_evidence),
           ...(r.link_only === true && { reason: 'link_only' }),
