@@ -191,9 +191,11 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         meta: provenanceMeta(provenance, note),
         summary:
           `${card.displayCitation} — ${
-            card.statusStated === false
-              ? 'status unknown (not in the previous corpus)'
-              : `status: ${card.status}`
+            card.statusStated !== false
+              ? `status: ${card.status}`
+              : card.bridged === false
+                ? 'status unknown (not in the previous corpus)'
+                : 'status unknown (not evaluated)'
           }; ${amendmentCountPhrase(card.bridged === false ? null : card.amendedAfterPublication)}.` +
           (note === null ? '' : ` ${note}`),
       };

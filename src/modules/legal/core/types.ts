@@ -156,9 +156,11 @@ export interface LegalAct {
    */
   readonly bridged?: boolean;
   /**
-   * legal_v2 source only. False when neither the old corpus nor a published
-   * repeal set says anything: status and statusEvidence are then placeholders
-   * and served as null. True with status `necunoscut`: looked for, not known.
+   * legal_v2 source only. False when nothing evaluated the act's status (no held
+   * text says it, and the old corpus lacks the act or read it before it was in
+   * force): the status is then a placeholder, served as null and counted and
+   * filtered as `necunoscut`. True with `necunoscut`: evaluated,
+   * and the evidence does not settle it.
    */
   readonly statusStated?: boolean;
   /** legal_v2 source only: which fields were read from the old `legal` corpus. */

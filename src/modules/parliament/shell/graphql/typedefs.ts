@@ -389,7 +389,7 @@ const objectsAndQuery = /* GraphQL */ `
     totalEstimated: Boolean!
     searchDepth: ParliamentSpeechSearchDepth
   }
-  "Global per-day speech activity for one year (day shape shared with the member heatmap: proprie + comun = total). availableYears is every year with any (filtered) turn, NOT bounded by the requested year. searchDepth reports the APPLIED q depth (null when no q)."
+  "Global per-day speech activity for one year (day shape shared with the member heatmap: proprie + comun = total). availableYears is every year with any (filtered) turn, NOT bounded by the requested year. Without q and mandateKey the counts can be up to about an hour old, or a day when counting fails. searchDepth reports the APPLIED q depth (null when no q)."
   type ParliamentSpeechActivity {
     year: Int!
     days: [ParliamentMemberSpeechActivityDay!]!

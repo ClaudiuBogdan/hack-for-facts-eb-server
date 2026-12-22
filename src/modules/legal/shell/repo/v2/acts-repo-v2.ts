@@ -31,8 +31,8 @@ import {
   invalidInput,
 } from '@/modules/shared/index.js';
 
-import { legacyDocumentRenderPublic } from './gate.js';
-import { REPEAL_JOIN, makeRepealTablesProbe } from './repeals.js';
+import { legacyDocumentRenderPublic, type StatedStatus } from './gate.js';
+import { makeStatedStatus } from './held-status.js';
 import {
   ID_RE,
   ROUTE_ORDER_SQL,
@@ -43,7 +43,7 @@ import {
   splitActRow,
   toFormState,
   v2ActFrom,
-  v2ActSelect,
+  V2_ACT_SELECT,
   type ActIdentityRow,
   type V2BridgedDocFacts,
   type V2FormRow,
@@ -112,27 +112,25 @@ const filterUses = (filter: FilterInput, fields: ReadonlySet<string>): boolean =
  * The directory FROM: the kernel spec's aliases (`a`, `d`, `s`) over public,
  * current legal_v2 acts, joining the old corpus ONLY when the filter, sort or
  * grouping reads it (15 s statement limit). The status is the act page's own
- * (repeals.ts): a repeal in effect, else the bridged one, else `necunoscut`.
- * An act the old corpus lacks sorts with in-degree 0.
+ * (held-status.ts). An act with no status filters and groups as `necunoscut`, and
+ * one the old corpus lacks sorts with in-degree 0.
  */
 export const v2ActsFrom = (o: {
   readonly legacy: boolean;
   readonly summary: boolean;
-  /** The repeal tables exist (repeals.ts). */
-  readonly repeals: boolean;
+  readonly stated: StatedStatus;
 }) => sql`
   (select v.act_id, v.act_natural_key, v.act_type, v.act_number, v.act_year, v.issuer_slug,
           v.display_citation,
           ${
             o.legacy
-              ? sql`${o.repeals ? sql`case when rep.act_id is not null then 'abrogat' else coalesce(l.status, 'necunoscut') end` : sql`coalesce(l.status, 'necunoscut')`} as status,
-                    coalesce(l.in_degree, 0) as in_degree,
+              ? sql`coalesce(${o.stated.of('l')}, 'necunoscut') as status, coalesce(l.in_degree, 0) as in_degree,
                     l.entry_into_force`
               : sql`null::text as status, 0 as in_degree, null::date as entry_into_force`
           }
      from legal_v2.acts v
      ${o.legacy ? sql`left join legal.acts l on l.act_id = v.act_id` : sql``}
-     ${o.legacy && o.repeals ? REPEAL_JOIN : sql``}
+     ${o.legacy ? o.stated.join(sql.ref('v.act_id')) : sql``}
     where v.privacy_class = 'public' and not v.ended) a
   ${
     o.summary
@@ -212,7 +210,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
   const { db, legacy } = deps;
   const today = deps.today ?? ((): string | null => null);
 
-  const repealTablesPresent = makeRepealTablesProbe(db);
+  const statedStatus = makeStatedStatus(db);
 
   // ── act notices (migration 20261201T100000; owner, 2026-11-29) ───────────────
 
@@ -317,8 +315,8 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
   // ── identity ────────────────────────────────────────────────────────────────
 
   const toAct = (r: ActIdentityRow, canonical: string | null = null): LegalAct => {
-    const { identity, facts, repeals } = splitActRow(r);
-    return mergeBridgedAct(identity, facts, canonical, repeals);
+    const { identity, facts, held } = splitActRow(r);
+    return mergeBridgedAct(identity, facts, canonical, held);
   };
 
   const selectActs = async (
@@ -327,10 +325,10 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     label: string
   ): Promise<Result<readonly LegalAct[], ApiError>> => {
     try {
-      const repeals = await repealTablesPresent();
+      const stated = await statedStatus();
       const result = await sql<ActIdentityRow>`
-        select ${v2ActSelect(repeals)}
-          from ${v2ActFrom(repeals)}
+        select ${V2_ACT_SELECT}
+          from ${v2ActFrom(stated)}
          where v.privacy_class = 'public' and ${where}
          order by coalesce(l.in_degree, 0) desc, v.act_id asc
          limit ${limit}
@@ -897,7 +895,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     const from = v2ActsFrom({
       legacy: sortInfo.legacy || filterUses(o.filter, LEGACY_FIELDS),
       summary: filterUses(o.filter, SUMMARY_FIELDS),
-      repeals: await repealTablesPresent(),
+      stated: await statedStatus(),
     });
     try {
       // The page of ids first, over only the joins it needs; the acts after.
@@ -937,7 +935,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     const from = v2ActsFrom({
       legacy: filterUses(filter, LEGACY_FIELDS),
       summary: filterUses(filter, SUMMARY_FIELDS),
-      repeals: await repealTablesPresent(),
+      stated: await statedStatus(),
     });
     try {
       const result = await sql<{ cnt: string }>`
@@ -960,7 +958,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     const base = v2ActsFrom({
       legacy: dimSql.legacy === true || filterUses(filter, LEGACY_FIELDS),
       summary: dimSql.lateral !== undefined || filterUses(filter, SUMMARY_FIELDS),
-      repeals: await repealTablesPresent(),
+      stated: await statedStatus(),
     });
     const from = dimSql.lateral === undefined ? base : sql`${base} ${dimSql.lateral}`;
     try {

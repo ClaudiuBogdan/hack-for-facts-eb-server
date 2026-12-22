@@ -911,7 +911,7 @@ const historicalCaveats = (
 };
 
 const honestyCaveat = (card: LegalActCard): string =>
-  `${card.displayCitation}: status ${card.status}; ${amendmentCountPhrase(card.amendedAfterPublication)}.`;
+  `${card.displayCitation}: ${card.statusStated === false ? 'status neevaluat' : `status ${card.status}`}; ${amendmentCountPhrase(card.amendedAfterPublication)}.`;
 
 // The client's act page (I-23: `/legal/...` is not a client route, and it has
 // no `section` parameter — its deep link is `nod`, a document-node path).
@@ -932,6 +932,7 @@ const stripCard = (card: LegalActCard): LegalAct => ({
   entryIntoForce: card.entryIntoForce,
   inDegree: card.inDegree,
   ...(card.bridged !== undefined && { bridged: card.bridged }),
+  ...(card.statusStated !== undefined && { statusStated: card.statusStated }),
   ...(card.bridgedFields !== undefined && { bridgedFields: card.bridgedFields }),
   ...(card.ended !== undefined && { ended: card.ended }),
 });

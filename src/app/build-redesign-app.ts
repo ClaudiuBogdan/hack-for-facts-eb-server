@@ -195,6 +195,8 @@ export interface BuildRedesignAppDeps {
   )[];
   /** Disable procurement's fire-and-forget preload for isolated cold benchmarks. */
   readonly procurementWarmCache?: boolean;
+  /** Keep the parliament speech counts in this process (a full table pass every hour). */
+  readonly parliamentSpeechCounts?: boolean;
   /** Enabled only after RNONG privacy, role-isolation and data release gates. */
   readonly ngoRegistryEnabled?: boolean;
   /** Enabled only after the public-enterprise views are applied and the data qualified. */
@@ -1027,7 +1029,26 @@ ${DATASETS_LIST_TYPEDEFS}`,
       searchEngineUp:
         kernel.searchCapabilities.engines.meili || kernel.searchCapabilities.engines.opensearch,
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
+      ...(deps.parliamentSpeechCounts === true && {
+        onSpeechDayCountFailure: (reason: string) => {
+          app.log.warn(
+            { reason },
+            'parliament speech counts fail; kept ones or the database answer'
+          );
+        },
+      }),
     });
+    const { speechDayCounts } = parliament;
+    if (speechDayCounts !== undefined) {
+      app.addHook('onReady', (done) => {
+        speechDayCounts.start();
+        done();
+      });
+      app.addHook('onClose', (_instance, done) => {
+        speechDayCounts.close();
+        done();
+      });
+    }
     kernel.contributors.register(parliament.contributor);
     moduleSlices.push(parliament.graphqlSlice);
     moduleResolvers.push(parliament.graphqlResolvers);

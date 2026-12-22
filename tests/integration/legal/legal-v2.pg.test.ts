@@ -50,7 +50,7 @@ import { makeLegalMcpTools } from '@/modules/legal/shell/mcp/tools.js';
 import { makeLegalActsRepo } from '@/modules/legal/shell/repo/acts-repo.js';
 import { makeLegalGraphRepo } from '@/modules/legal/shell/repo/graph-repo.js';
 import { makeLegalActsRepoV2 } from '@/modules/legal/shell/repo/v2/acts-repo-v2.js';
-import { V2_BRIDGE_GATE } from '@/modules/legal/shell/repo/v2/gate.js';
+import { makeV2BridgeGate } from '@/modules/legal/shell/repo/v2/held-status.js';
 import {
   makeLegalOutlineRepoV2,
   makeV2OutlineReader,
@@ -127,13 +127,20 @@ const NOTICES_MIGRATION_PRESENT = ((): boolean => {
   );
 })();
 
-/** The whole-act repeals' tables; the same way. */
-const REPEALS_MIGRATION = '20261223T100000__legal_v2_act_repeals.ts';
-const REPEALS_MIGRATION_SHA256 = 'd72b89e807efe8868ebc1d840ae73dbef74e91b975cfb320941986db06801eb3';
-const REPEALS_MIGRATION_PRESENT = ((): boolean => {
+/** What the held texts say about a status: whole-act repeals, reviewed statuses; the same way. */
+const HELD_MIGRATIONS = {
+  '20261223T100000__legal_v2_act_repeals.ts':
+    'd72b89e807efe8868ebc1d840ae73dbef74e91b975cfb320941986db06801eb3',
+  '20261223T100001__legal_v2_act_status_reviews.ts':
+    'e1e5a116b150b92cb891584dc05c1daaacb82540973de5508ae557675a53ffeb',
+};
+const HELD_MIGRATIONS_PRESENT = ((): boolean => {
   const root = process.env['SCRAPPER_REPO_ROOT'] ?? '';
   return (
-    root !== '' && fs.existsSync(path.join(root, 'src', 'db', 'prod-migrations', REPEALS_MIGRATION))
+    root !== '' &&
+    Object.keys(HELD_MIGRATIONS).every((name) =>
+      fs.existsSync(path.join(root, 'src', 'db', 'prod-migrations', name))
+    )
   );
 })();
 
@@ -261,15 +268,15 @@ run('legal_v2 on real DDL', () => {
     await q(LEGACY_STUB);
     await seed(q);
 
-    const legacy = makeLegalActsRepo(db, V2_BRIDGE_GATE);
+    const legacy = makeLegalActsRepo(db, makeV2BridgeGate(db));
     const acts = makeLegalActsRepoV2({ db, legacy, today: () => '2026-11-20' });
     v2Acts = acts;
-    const graph = makeLegalGraphRepo(db, V2_BRIDGE_GATE);
+    const graph = makeLegalGraphRepo(db, makeV2BridgeGate(db));
     // As mounted: search names a provision by the outline's own path (one reader).
     const outlineReader = makeV2OutlineReader(db);
     const outline = outlineReader.repo;
     const render = makeLegalRenderRepoV2(db);
-    const vocab = makeLegalVocabRepo(db, V2_BRIDGE_GATE);
+    const vocab = makeLegalVocabRepo(db, makeV2BridgeGate(db));
     // The index is faked (no OpenSearch here); its hits are verified by the
     // REAL verifier against this database.
     const v2Engine: LegalV2SearchEngine = {
@@ -731,7 +738,7 @@ run('legal_v2 on real DDL', () => {
     try {
       const acts = makeLegalActsRepoV2({
         db: trx,
-        legacy: makeLegalActsRepo(trx, V2_BRIDGE_GATE),
+        legacy: makeLegalActsRepo(trx, makeV2BridgeGate(trx)),
         today: () => '2026-11-20',
       });
       // One connection runs statements in the order they are issued: A's read, the
@@ -1202,7 +1209,7 @@ run('legal_v2 on real DDL', () => {
       });
       const acts = makeLegalActsRepoV2({
         db: trx,
-        legacy: makeLegalActsRepo(trx, V2_BRIDGE_GATE),
+        legacy: makeLegalActsRepo(trx, makeV2BridgeGate(trx)),
         today: () => '2026-11-20',
       });
       const documents = (await acts.listDocuments('7'))._unsafeUnwrap();
@@ -1524,6 +1531,177 @@ run('legal_v2 on real DDL', () => {
     }
   });
 
+  it("states a repeal without the Portal's own mark as not known, on every surface", async () => {
+    const old = async (act: number, status: string, signals: unknown) =>
+      q(
+        `update legal.acts set status = $2, status_evidence = case when $3::jsonb = 'null'::jsonb then null
+           else jsonb_build_object('signals', $3::jsonb, 'abrogated_by', '[7]'::jsonb) end
+          where act_id = $1`,
+        [act, status, JSON.stringify(signals)]
+      );
+    const hits = ['8', '10', '14'].map((actId) => ({
+      actId,
+      score: 1,
+      citationPath: null,
+      headingPath: null,
+      snippet: null,
+      uses: [],
+    }));
+    interface Edges {
+      edges: { node: { actId: string; status: string | null } }[];
+    }
+    /** One act as the exact-citation search states it, and the caveats beside it. */
+    const cited = async (q: string, actId: string) => {
+      const { legalSearch } = (await gql(
+        `{ legalSearch(q: "${q}") { acts { act { actId status } } caveats } }`
+      )) as {
+        legalSearch: {
+          acts: { act: { actId: string; status: string | null } }[];
+          caveats: string[];
+        };
+      };
+      const act = legalSearch.acts.find((x) => x.act.actId === actId)?.act;
+      if (act === undefined) throw new Error(`${q}: act ${actId} not found`);
+      return { status: act.status, caveats: legalSearch.caveats.join(' ') };
+    };
+    /** The status of acts 8, 10 and 14 by page, list, filter, count and search. */
+    const read = async () => {
+      actHits = hits;
+      unitHits = [];
+      const data = await gql(`{
+        a8: legalAct(actId: "8") { status statusEvidence }
+        a10: legalAct(actId: "10") { status statusEvidence }
+        a14: legalAct(actId: "14") { status statusEvidence }
+        list: legalActs(first: 50) { edges { node { actId status } } }
+        repealed: legalActs(first: 50, filter: { status: { in: ["abrogat"] } }) { edges { node { actId status } } }
+        unknown: legalActs(first: 50, filter: { status: { in: ["necunoscut"] } }) { edges { node { actId status } } }
+        counts: legalActCounts(groupBy: STATUS) { buckets { key count } }
+        search: legalSearch(q: "x") { acts { act { actId status } } }
+        all: legalSearch(q: "x", includeHistorical: true) { acts { act { actId status } } }
+        feed: legalRecentChanges(first: 50) { edges { node { actId status } } }
+        hints: legalResolve(dim: "status", q: "a") { value hint }
+      }`);
+      const ids = (e: Edges) => e.edges.map((x) => x.node.actId).sort();
+      const list = data['list'] as Edges;
+      const found = (name: string) =>
+        (data[name] as { acts: { act: { actId: string } }[] }).acts.map((x) => x.act.actId);
+      const buckets = (data['counts'] as { buckets: { key: string; count: number }[] }).buckets;
+      const count = (key: string) => buckets.find((b) => b.key === key)?.count ?? 0;
+      const page = (id: string) =>
+        data[`a${id}`] as { status: string | null; statusEvidence: Record<string, unknown> | null };
+      for (const id of ['8', '10', '14']) {
+        expect(list.edges.find((e) => e.node.actId === id)?.node.status).toBe(page(id).status);
+      }
+      // the changes feed states the same status, and the filter's hint the same count
+      const feed = (data['feed'] as Edges).edges.filter((e) => e.node.actId === '10');
+      expect(feed.length).toBeGreaterThan(0);
+      // (its status field cannot be null)
+      for (const e of feed) expect(e.node.status).toBe(page('10').status ?? 'NECUNOSCUT');
+      const hints = data['hints'] as { value: string; hint: string }[];
+      expect(hints.find((h) => h.value === 'abrogat')?.hint).toBe(
+        count('abrogat') === 0 ? undefined : `${String(count('abrogat'))} acte`
+      );
+      expect(count('abrogat')).toBe(ids(data['repealed'] as Edges).length);
+      expect(count('necunoscut')).toBe(ids(data['unknown'] as Edges).length);
+      return {
+        page,
+        repealed: ids(data['repealed'] as Edges),
+        unknown: ids(data['unknown'] as Edges),
+        search: found('search'),
+        all: found('all'),
+      };
+    };
+    try {
+      await old(14, 'abrogat', ['edge', 'marker']);
+      await q(
+        `insert into legal.act_status_events (event_id, act_id, event_kind, effective_date, source_act_id,
+           evidence, event_source, privacy_class)
+         values (910, 10, 'abrogare-totala', '2024-01-01', 7, '{"signal": "edge"}', 'portal', 'public'),
+                (911, 10, 'modificare', '2023-01-01', 7, '{"signal": "edge"}', 'portal', 'public')`
+      );
+      /** The kinds of act 10's events: its own history, and the changes feed with its count. */
+      const events = async () => {
+        const data = (await gql(`{ legalAct(actId: "10") { timeline { label } }
+          legalRecentChanges(first: 50) { totalCount edges { node { actId eventKind } } } }`)) as {
+          legalAct: { timeline: { label: string }[] };
+          legalRecentChanges: {
+            totalCount: number;
+            edges: { node: { actId: string; eventKind: string } }[];
+          };
+        };
+        const feed = data.legalRecentChanges;
+        expect(feed.totalCount).toBe(feed.edges.length);
+        return {
+          history: data.legalAct.timeline
+            .map((t) => t.label)
+            .filter((label) => ['abrogare-totala', 'modificare'].includes(label)),
+          feed: feed.edges.filter((e) => e.node.actId === '10').map((e) => e.node.eventKind),
+        };
+      };
+      // a list without the mark, or evidence that names no signal at all
+      for (const signals of [['edge'], ['edge', 'version'], [], 'marker', null]) {
+        await old(10, 'abrogat', signals);
+        const now = await read();
+        expect(now.page('10').status).toBe('NECUNOSCUT');
+        expect(now.page('10').statusEvidence).toMatchObject({ reason: 'link_only' });
+        expect(now.repealed).toEqual(['14']);
+        expect(now.unknown).toContain('10');
+        expect((await cited('legea 10/2023', '10')).status).toBe('NECUNOSCUT');
+        // the withdrawn repeal leaves the history and the feed, the amendment stays
+        expect(await events()).toEqual({ history: ['modificare'], feed: ['modificare'] });
+        // the default search leaves repealed acts out, and finds this one again
+        expect(now.search).toEqual(['8', '10']);
+        expect(now.all).toEqual(['8', '10', '14']);
+        // an act the old corpus lacks was never evaluated: null, not NECUNOSCUT
+        expect(now.page('8')).toEqual({ status: null, statusEvidence: null });
+        expect(now.unknown).toContain('8');
+      }
+      // with the mark it is repealed, and says no reason
+      await old(10, 'abrogat', ['marker']);
+      const marked = await read();
+      expect(marked.page('10').status).toBe('ABROGAT');
+      expect(marked.page('10').statusEvidence).not.toHaveProperty('reason');
+      expect(marked.repealed).toEqual(['10', '14']);
+      expect(await events()).toEqual({
+        history: ['modificare', 'abrogare-totala'],
+        feed: ['abrogare-totala', 'modificare'],
+      });
+      // the old corpus had not evaluated it (not in force yet): null, still filtered as unknown
+      await old(10, 'necunoscut', []);
+      const unevaluated = await read();
+      expect(unevaluated.page('10').status).toBeNull();
+      expect(unevaluated.page('10').statusEvidence).not.toHaveProperty('reason');
+      expect(unevaluated.unknown).toContain('10');
+      expect(unevaluated.search).toEqual(['8', '10']);
+      // the exact-citation route builds its acts from cards, not from the word search
+      for (const [q, actId] of [
+        ['legea 10/2023', '10'],
+        ['legea 2/2021', '8'],
+      ] as const) {
+        const found = await cited(q, actId);
+        expect(found.status).toBeNull();
+        expect(found.caveats).not.toMatch(/status (?:necunoscut|unknown)/u);
+      }
+      const mcp = tools.find((t) => t.name === 'get_legal_act');
+      const out = (await mcp?.handler({ actId: '10' })) as unknown as {
+        item: { status: string | null };
+        summary: string;
+      };
+      expect(out.item.status).toBeNull();
+      expect(out.summary).toContain('status unknown (not evaluated)');
+      // a link leaves every other status alone
+      await old(10, 'abrogat-partial', ['edge']);
+      expect((await read()).page('10').status).toBe('ABROGAT_PARTIAL');
+    } finally {
+      actHits = [];
+      unitHits = [sectionHit];
+      await q(
+        `update legal.acts set status = 'in-vigoare', status_evidence = '{}' where act_id in (10, 14)`
+      );
+      await q(`delete from legal.act_status_events where event_id in (910, 911)`);
+    }
+  });
+
   it('serves the shared-pointer headers as two gaps, and no pair', async () => {
     const data = await gql(`{ legalAct(actId: "16") { defaultBasis canonicalDocumentId
       latestDocumentId latestAvailableDocumentId newerNotAvailable
@@ -1693,7 +1871,7 @@ run('legal_v2 on real DDL', () => {
       // a fresh repository: the one above has seen the tables absent within the minute
       const repo = makeLegalActsRepoV2({
         db,
-        legacy: makeLegalActsRepo(db, V2_BRIDGE_GATE),
+        legacy: makeLegalActsRepo(db, makeV2BridgeGate(db)),
         today: () => '2026-11-20',
       });
       const card7 = (await repo.getActCard({ actId: '7' }))._unsafeUnwrap();
@@ -1821,25 +1999,41 @@ run('legal_v2 on real DDL', () => {
     }
   );
 
-  // Whole-act repeals read from held texts (scrapper migration 20261223T100000; owner,
+  // What the held texts say (scrapper migrations 20261223T100000 and T100001; owner,
   // 2026-12-22). Every case above ran without the tables, as a server deployed before the
-  // migration does. The page, the lists, the filter and the counts must change in one moment.
-  it.skipIf(!REPEALS_MIGRATION_PRESENT)(
-    'serves a repeal in effect the same on the page, the lists, the filter and the counts',
+  // migrations does. Every read that states a status must change in one moment.
+  it.skipIf(!HELD_MIGRATIONS_PRESENT)(
+    'serves what the held texts say the same on every surface',
     async () => {
       const root = process.env['SCRAPPER_REPO_ROOT'] ?? '';
-      const full = path.join(root, 'src', 'db', 'prod-migrations', REPEALS_MIGRATION);
-      const actual = createHash('sha256').update(fs.readFileSync(full)).digest('hex');
-      if (actual !== REPEALS_MIGRATION_SHA256) {
-        throw new Error(`migration drift: ${REPEALS_MIGRATION} ${actual}`);
-      }
-      const mod = (await import(pathToFileURL(full).href)) as {
-        up: (d: Kysely<unknown>) => Promise<void>;
+      const migrate = async (name: keyof typeof HELD_MIGRATIONS): Promise<void> => {
+        const full = path.join(root, 'src', 'db', 'prod-migrations', name);
+        const actual = createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+        if (actual !== HELD_MIGRATIONS[name]) throw new Error(`migration drift: ${name} ${actual}`);
+        const mod = (await import(pathToFileURL(full).href)) as {
+          up: (d: Kysely<unknown>) => Promise<void>;
+        };
+        await mod.up(db as unknown as Kysely<unknown>);
       };
-      const fresh = (): LegalActsRepo =>
-        makeLegalActsRepoV2({ db, legacy: makeLegalActsRepo(db, V2_BRIDGE_GATE) });
+      const fresh = () => {
+        const gate = makeV2BridgeGate(db);
+        const legacy = makeLegalActsRepo(db, gate);
+        return {
+          repo: makeLegalActsRepoV2({ db, legacy }),
+          legacy,
+          vocab: makeLegalVocabRepo(db, gate),
+        };
+      };
+      type Repos = ReturnType<typeof fresh>;
+      const feedOf = async ({ legacy }: Repos) => {
+        const items = (await legacy.listRecentChanges({ page: { first: 50 } }))._unsafeUnwrap()
+          .items;
+        expect((await legacy.countRecentChanges({}))._unsafeUnwrap()).toBe(items.length);
+        return items;
+      };
       /** The status of every public act, by each read that states one. */
-      const statuses = async (repo: LegalActsRepo) => {
+      const statuses = async (repos: Repos) => {
+        const { repo, vocab } = repos;
         const list = async (filter: FilterInput) =>
           (
             await repo.listActs({ filter, sort: 'act_year', dir: 'desc', page: { first: 50 } })
@@ -1853,70 +2047,144 @@ run('legal_v2 on real DDL', () => {
         }
         const repealed: FilterInput = { status: { in: ['abrogat'] } };
         const filtered = new Set((await list(repealed)).map((act) => act.actId));
-        const count = (await repo.countActs(repealed))._unsafeUnwrap();
         expect(byPage).toEqual(byList);
         expect([...filtered].sort()).toEqual(
           Object.keys(byList)
             .filter((id) => byList[id] === 'abrogat')
             .sort()
         );
-        expect(count).toBe(filtered.size);
+        expect((await repo.countActs(repealed))._unsafeUnwrap()).toBe(filtered.size);
+        for (const change of await feedOf(repos)) {
+          expect(change.status).toBe(byPage[change.actId] ?? 'necunoscut');
+        }
+        // the filter's hint counts the acts the old corpus holds
+        const hint = (await vocab.resolveEnum('status', 'abrogat', 5))
+          ._unsafeUnwrap()
+          .find((h) => h.value === 'abrogat')?.hint;
+        const bridged = (await list(repealed)).filter((act) => act.bridged !== false).length;
+        expect(hint).toBe(bridged === 0 ? undefined : `${String(bridged)} acte`);
         return byPage;
       };
+      const evidence = async ({ repo }: Repos, actId: string) =>
+        (await repo.getActCard({ actId }))._unsafeUnwrap()?.statusEvidence;
       const before = await statuses(fresh());
       expect(before).toMatchObject({ '7': 'modificat', '8': null, '10': 'in-vigoare' });
 
-      await mod.up(db as unknown as Kysely<unknown>);
-      await q('set session_replication_role = replica');
-      const set = await q(
-        `insert into legal_v2.act_repeal_set (rule_version, generation_seq, read_from, sources,
-           counts, code_dirty)
-         values ('whole-repeal/1', 4, '2026-05-15', '{}', '{}', true) returning set_id`
-      );
-      const setId = (set.rows[0] as { set_id: string }).set_id;
-      await q(
-        `insert into legal_v2.act_repeal (set_id, act_id, repealing_act_id, effective_date,
-           effective_basis, target_basis, unit_id, char_start, char_end, clause) values
-         ($1, 7, 10, (now() at time zone 'Europe/Bucharest')::date, 'act_date', 'link', 1, 0, 9, 'Se abrogă'),
-         ($1, 8, 9, '2026-06-01', 'act_date', 'link', 1, 0, 9, 'Se abrogă'),
-         ($1, 10, 7, (now() at time zone 'Europe/Bucharest')::date + 1, 'act_date', 'link', 1, 0, 9, 'Se abrogă')`,
-        [setId]
-      );
-      // a set that is not current says nothing
-      const repo = fresh();
-      expect(await statuses(repo)).toEqual(before);
-
-      const mark = (current: boolean) =>
-        q(
-          `update legal_v2.act_repeal_set set is_current = $2,
-             made_current_at = coalesce(made_current_at, now()) where set_id = $1`,
-          [setId, current]
+      try {
+        await migrate('20261223T100000__legal_v2_act_repeals.ts');
+        await q('set session_replication_role = replica');
+        const set = await q(
+          `insert into legal_v2.act_repeal_set (rule_version, generation_seq, read_from, sources,
+             counts, code_dirty)
+           values ('whole-repeal/1', 4, '2026-05-15', '{}', '{}', true) returning set_id`
         );
-      await mark(true);
-      const after = await statuses(repo);
-      // 7 from today on; 8 although the old corpus lacks it; 10 only from tomorrow on
-      expect(after).toMatchObject({ '7': 'abrogat', '8': 'abrogat', '10': 'in-vigoare' });
-      // looked for and not known: stated, no longer null
-      for (const [id, status] of Object.entries(before)) {
-        if (status === null && id !== '8') expect(after[id]).toBe('necunoscut');
-        if (status !== null && id !== '7') expect(after[id]).toBe(status);
-      }
-      const evidence = async (actId: string) =>
-        (await repo.getActCard({ actId }))._unsafeUnwrap()?.statusEvidence;
-      expect(await evidence('7')).toMatchObject({ signal: 'held_text', abrogated_by: [10] });
-      // act 9 is restricted: the repeal is stated, the repealing act is not named
-      expect(await evidence('8')).toEqual({
-        signal: 'held_text',
-        effective_date: '2026-06-01',
-        abrogated_by: [],
-      });
+        const setId = (set.rows[0] as { set_id: string }).set_id;
+        await q(
+          `insert into legal_v2.act_repeal (set_id, act_id, repealing_act_id, effective_date,
+             effective_basis, target_basis, unit_id, char_start, char_end, clause) values
+           ($1, 7, 10, (now() at time zone 'Europe/Bucharest')::date, 'act_date', 'link', 1, 0, 9, 'Se abrogă'),
+           ($1, 8, 9, '2026-06-01', 'act_date', 'link', 1, 0, 9, 'Se abrogă'),
+           ($1, 10, 7, (now() at time zone 'Europe/Bucharest')::date + 1, 'act_date', 'link', 1, 0, 9, 'Se abrogă')`,
+          [setId]
+        );
+        // a set that is not current says nothing
+        const repos = fresh();
+        expect(await statuses(repos)).toEqual(before);
 
-      // taking the set back restores the old answers, and so does a rolled-back migration
-      await mark(false);
-      expect(await statuses(repo)).toEqual(before);
-      await q('drop table legal_v2.act_repeal, legal_v2.act_repeal_set cascade');
-      expect(await statuses(fresh())).toEqual(before);
-      await q('set session_replication_role = default');
+        const mark = (current: boolean) =>
+          q(
+            `update legal_v2.act_repeal_set set is_current = $2,
+               made_current_at = coalesce(made_current_at, now()) where set_id = $1`,
+            [setId, current]
+          );
+        await mark(true);
+        // 7 from today on; 8 although the old corpus lacks it; 10 only from tomorrow on;
+        // an act nothing evaluated keeps no status
+        expect(await statuses(repos)).toEqual({ ...before, '7': 'abrogat', '8': 'abrogat' });
+        expect(await evidence(repos, '7')).toMatchObject({
+          signal: 'held_text',
+          abrogated_by: [10],
+        });
+        // act 9 is restricted: the repeal is stated, the repealing act is not named
+        expect(await evidence(repos, '8')).toEqual({
+          signal: 'held_text',
+          effective_date: '2026-06-01',
+          abrogated_by: [],
+        });
+
+        // reviewed statuses, beside the set: the set's repeal of 7 stays, the newest row counts
+        await migrate('20261223T100001__legal_v2_act_status_reviews.ts');
+        await q(
+          `insert into legal.act_status_events (event_id, act_id, event_kind, effective_date,
+             source_act_id, evidence, event_source, privacy_class) values
+           (920, 10, 'abrogare-totala', '2024-01-01', 7, '{"signal": "edge"}', 'portal', 'public'),
+           (921, 14, 'abrogare-totala', '2024-02-02', 7, '{"signal": "edge"}', 'portal', 'public'),
+           (922, 14, 'abrogare-totala', '2024-03-03', 7, '{"signal": "edge"}', 'portal', 'public')`
+        );
+        const review = (
+          act: number,
+          status: string | null,
+          day: string | null,
+          by: number | null,
+          verdict: string
+        ) =>
+          q(
+            `insert into legal_v2.act_status_review
+               (act_id, status, repealed_from, by_act_id, verdict, source_sha256)
+             values ($1, $2, $3, $4, $5, repeat('0', 64))`,
+            [act, status, day, by, verdict]
+          );
+        await review(7, 'in-vigoare', null, null, 'NOT');
+        await review(10, 'abrogat', '2024-01-01', 7, 'WHOLE');
+        await review(10, 'abrogat-partial', null, 7, 'PART');
+        await review(14, 'abrogat', '2024-02-02', 7, 'WHOLE');
+        const reviewed = fresh();
+        expect(await statuses(reviewed)).toEqual({
+          ...before,
+          '7': 'abrogat',
+          '8': 'abrogat',
+          '10': 'abrogat-partial',
+          '14': 'abrogat',
+        });
+        expect(await evidence(reviewed, '10')).toEqual({ signal: 'reviewed_text' });
+        // a linked total repeal is stated only where the reviewed one names its act and day
+        const repeals = async (repos: Repos) =>
+          (await feedOf(repos))
+            .filter((c) => c.eventKind === 'abrogare-totala')
+            .map((c) => c.eventId);
+        expect(await repeals(reviewed)).toEqual(['921']);
+        const history = async (actId: string) =>
+          (await reviewed.legacy.getStatusEvents(actId))._unsafeUnwrap().map((e) => e.eventId);
+        expect(await history('10')).not.toContain('920');
+        expect(await history('14')).toContain('921');
+        expect(await history('14')).not.toContain('922');
+
+        // a day ahead changes nothing until it comes, then the act is repealed
+        await review(14, 'modificat', '2999-12-31', 7, 'WHOLE');
+        expect((await statuses(reviewed))['14']).toBe('modificat');
+        expect(await evidence(reviewed, '14')).toEqual({
+          signal: 'reviewed_text',
+          repealed_from: '2999-12-31',
+        });
+        expect(await repeals(reviewed)).toEqual([]);
+        await review(14, 'modificat', '2024-02-02', 7, 'WHOLE');
+        expect((await statuses(reviewed))['14']).toBe('abrogat');
+
+        // withdrawn reviews and a set taken back restore the old answers, and so do
+        // rolled-back migrations
+        for (const act of [7, 10, 14]) await review(act, null, null, null, 'WITHDRAWN');
+        await mark(false);
+        expect(await statuses(reviewed)).toEqual(before);
+        // one source without the other
+        await q('drop table legal_v2.act_repeal, legal_v2.act_repeal_set cascade');
+        await review(10, 'abrogat', '2024-01-01', 7, 'WHOLE');
+        expect(await statuses(fresh())).toEqual({ ...before, '10': 'abrogat' });
+        await q('drop table legal_v2.act_status_review cascade');
+        expect(await statuses(fresh())).toEqual(before);
+      } finally {
+        await q('delete from legal.act_status_events where event_id in (920, 921, 922)');
+        await q('set session_replication_role = default');
+      }
     }
   );
 });

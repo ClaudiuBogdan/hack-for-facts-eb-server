@@ -92,9 +92,9 @@ const objectsAndQuery = /* GraphQL */ `
     issuerSlug: String
     canonicalDocumentId: String
     displayCitation: String!
-    "The act's status. On the legal_v2 source a whole-act repeal read from a held text and in effect today gives ABROGAT; otherwise the status is BRIDGED from the previous corpus (see bridgedFields), which knows no repeal by an act published after 2026-05-19. An act with neither is NECUNOSCUT once a repeal set is published, and null before."
+    "The act's status as of today. On the legal_v2 source the held texts come first (see statusEvidence.signal); otherwise it is BRIDGED from the previous corpus (see bridgedFields). Null when neither evaluated the act (counted and filtered as necunoscut). NECUNOSCUT when only a link from another act calls the act repealed, without the Portal's own mark."
     status: LegalActStatus
-    "Which signals decided the status; nullable like status. For a repeal read from a held text: signal 'held_text', effective_date and abrogated_by (act ids)."
+    "Which signals decided the status; null when neither source holds any. From the held texts: signal 'held_text' (a whole repeal) or 'reviewed_text' (a reviewed status), with effective_date and abrogated_by (act ids) for a repealed act, or repealed_from for a repeal whose day is ahead."
     statusEvidence: JSON
     entryIntoForce: Date
     "Incoming citation count; bridged and nullable like status."

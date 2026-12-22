@@ -85,16 +85,15 @@ export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRe
     const pattern = `%${esc(q.trim())}%`;
     try {
       if (dim === 'act_type' || dim === 'status') {
-        const col = dim === 'act_type' ? 'act_type' : 'status';
-        const rows = await db
-          .selectFrom('legal.acts as a')
-          .select([sql.ref(`a.${col}`).as('value'), sql<string>`count(*)`.as('cnt')])
-          .where(sql<boolean>`${sql.ref(`a.${col}`)} ilike ${pattern} escape '\\'`)
-          .where(actGate)
-          .groupBy(sql.ref(`a.${col}`))
-          .orderBy(sql`count(*) desc`)
-          .limit(capped)
-          .execute();
+        const stated = dim === 'status' ? await gate?.status() : undefined;
+        const value =
+          dim === 'act_type' ? sql.ref('a.act_type') : (stated?.of('a') ?? sql.ref('a.status'));
+        const { rows } = await sql<{ value: string | null; cnt: string }>`
+          select ${value} as value, count(*) as cnt
+            from legal.acts a ${stated?.join(sql.ref('a.act_id')) ?? sql``}
+           where ${value} ilike ${pattern} escape '\\' and ${actGate}
+           group by 1 order by count(*) desc limit ${capped}
+        `.execute(db);
         return ok(
           rows
             .filter((r): r is { value: string; cnt: string } => r.value !== null)
