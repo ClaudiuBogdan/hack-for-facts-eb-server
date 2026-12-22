@@ -253,8 +253,18 @@ export interface ParliamentBill {
   // government | parliamentary | unknown, and the rule that produced it.
   readonly initiativeKind: string | null;
   readonly initiativeKindMethod: string | null;
+  /** The date of the promulgation decree; null when no date is known, or the bill is not a law. */
+  readonly promulgatedAt: string | null;
+  /** Where the date comes from, or why there is none; an open vocabulary. */
+  readonly promulgatedAtBasis: string | null;
   readonly sourceUpdatedAt: string | null; // timestamptz ISO
   readonly updatedAt: string | null;
+}
+
+/** Distinct laws of a period, and the laws without a known date that can belong to it. */
+export interface ParliamentPromulgatedLaws {
+  readonly laws: number;
+  readonly withoutDate: number;
 }
 
 /** Exact bill counts per stage (see `ParliamentBill.status`); `total` is their sum. */
