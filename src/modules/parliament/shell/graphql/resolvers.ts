@@ -93,6 +93,7 @@ import {
   listParliamentSpeeches,
   listParliamentStenogramSessions,
   listVotes,
+  promulgatedLaws,
   rankVoteCohesion,
   resolveFilters,
   type ParliamentStenogramUsecaseDeps,
@@ -451,6 +452,9 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
 
       parliamentBillStatusCounts: async (_r: unknown, args: { filter?: FilterInput }) =>
         unwrap(await billStatusCounts(deps, sansNull(args.filter))),
+
+      parliamentPromulgatedLaws: async (_r: unknown, args: { from: string; to: string }) =>
+        unwrap(await promulgatedLaws(deps, args.from, args.to)),
 
       parliamentBill: async (_r: unknown, args: { billKey: string }) => {
         const dossier = unwrap(await getBillDossier(deps, args.billKey));

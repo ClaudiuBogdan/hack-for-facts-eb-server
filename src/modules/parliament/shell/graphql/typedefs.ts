@@ -652,6 +652,10 @@ const objectsAndQuery = /* GraphQL */ `
     initiativeKind: String
     "WHICH rule produced initiativeKind (e.g. cdep_tip_initiativa_prefix, initiators:guvern, no_classifiable_source_signal)."
     initiativeKindMethod: String
+    "The date of the promulgation decree, not of publication in Monitorul Oficial, from the decree event in the bill's own timeline or in the other chamber's copy. null when no date is known (read promulgatedAtBasis) and on a bill that is not a law. The two chambers print different dates for some laws, mostly by a week or less."
+    promulgatedAt: Date
+    "Where promulgatedAt comes from: 'decree_event' | 'twin_decree_event' (the other chamber's copy); or why it is null: 'undated_decree' | 'no_decree'. null on a bill that is not a law, and where the dates are not loaded. Open vocabulary."
+    promulgatedAtBasis: String
     "When WE last recorded a change to this bill's source rows — max(updated_at) over the raw project/status/event/registration tables, already selected by the repo but never exposed until 2026-08-05. NOT the date the chamber changed the bill, and NOT a per-bill freshness signal: 34,224 of 41,990 rows share the single 2026-06-28 backfill stamp (a 2010 Senate bill included), and only the small daily tail (107/530/462 rows on 07-24/08-01/08-03) reflects an observed change. Label it as OUR capture time or do not show it."
     sourceUpdatedAt: String
     "Dossier completeness (2026-07-22; root-independent since 2026-08-05): every bill_key whose children are merged into events/documents/initiators/relatedVotes/actLinks/voteLinks — the requested view plus its resolved-pair navetă twin. [billKey] alone when the bill has no accepted twin (incl. ambiguous dup-review groups, which are never blended). Resolves on EVERY parent path (dossier root, list rows, voteLinks.bill), matching the child fields, which are always the dossier union."
@@ -1182,6 +1186,13 @@ const objectsAndQuery = /* GraphQL */ `
     total: Int!
     totalEstimated: Boolean!
   }
+  "Laws promulgated in a period. Laws, not bills: one law can be carried by several bills."
+  type ParliamentPromulgatedLaws {
+    "Distinct laws (number and year) with a known date in the period. The figures of several periods must not be added up: a law whose bills carry two dates counts in both."
+    laws: Int!
+    "Distinct laws with NO known date, of the years the period touches, that can belong to it and so could be missing from laws. Placed by their number between the nearest dated laws of the same year; laws are numbered in the order of promulgation, with rare exceptions. A law with a year but no number counts for every period of that year; a law without a year is not counted here, nor one of late December that is numbered in the next year. Show it beside the figure."
+    withoutDate: Int!
+  }
   "Exact bill counts per stage; see ParliamentBill.status."
   type ParliamentBillStatusCounts {
     total: Int!
@@ -1451,6 +1462,8 @@ const objectsAndQuery = /* GraphQL */ `
     ): ParliamentBillPage
     "Exact bill counts per stage (ParliamentBill.status) under the SAME filter as parliamentBills, canonical bills only — one grouped statement, no 10,000 cap. A status inside filter is IGNORED on purpose: the counts size every stage under the other filters (stage tiles). total is the sum of the six."
     parliamentBillStatusCounts(filter: ParliamentBillsFilter): ParliamentBillStatusCounts
+    "How many laws were promulgated from one day to another, both included. The bills behind the figure are parliamentBills(filter: {promulgatedAt: {gte, lte}}), a list that can hold a law twice. Fails with SERVICE_UNAVAILABLE where the dates are not loaded, never with a zero."
+    parliamentPromulgatedLaws(from: Date!, to: Date!): ParliamentPromulgatedLaws
     parliamentBill(billKey: ID!): ParliamentBill
     "Published orders of business, newest approved first; an agenda with no approved date sorts into its own bucket at the end rather than pretending to be the oldest. CDep only — the Senate plenary agenda is not extracted."
     parliamentAgendas(

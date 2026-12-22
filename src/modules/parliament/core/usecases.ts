@@ -59,6 +59,7 @@ import {
   type ParliamentPerson,
   type ParliamentPersonCandidate,
   type ParliamentCareerTotals,
+  type ParliamentPromulgatedLaws,
   type ParliamentResolveDim,
   type ParliamentResolveHit,
   type ParliamentSittingNavigation,
@@ -336,6 +337,20 @@ export const billStatusCounts = (
   deps: ParliamentUsecaseDeps,
   filter: FilterInput
 ): Promise<Result<ParliamentBillStatusCounts, ApiError>> => deps.repo.billStatusCounts(filter);
+
+/** Distinct laws promulgated between two days, both included. */
+export const promulgatedLaws = async (
+  deps: ParliamentUsecaseDeps,
+  from: string,
+  to: string
+): Promise<Result<ParliamentPromulgatedLaws, ApiError>> => {
+  const first = utcEpochDay(from);
+  const last = utcEpochDay(to);
+  if (first === null) return err(invalidInput('from must be a valid YYYY-MM-DD date', 'from'));
+  if (last === null) return err(invalidInput('to must be a valid YYYY-MM-DD date', 'to'));
+  if (first > last) return err(invalidInput('from must not be after to', 'from'));
+  return deps.repo.promulgatedLaws(from, to);
+};
 
 /**
  * The six dossier child families — read + merge law per family, defined ONCE
