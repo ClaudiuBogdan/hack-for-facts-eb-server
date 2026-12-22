@@ -24,7 +24,11 @@ import { makeParliamentMcpTools } from './shell/mcp/tools.js';
 import { makeParliamentRepo } from './shell/repo/parliament-repo.js';
 import { makeParliamentRoutes } from './shell/rest/routes.js';
 import { makeSpeechSearch, type SpeechSearchConfig } from './shell/search/speech-search.js';
-import { makeSpeechDayCounts, type SpeechDayCounts } from './shell/speech-day-counts.js';
+import {
+  makeSpeechDayCounts,
+  type SpeechDayCountFailure,
+  type SpeechDayCounts,
+} from './shell/speech-day-counts.js';
 
 import type { ParliamentRepo } from './core/ports.js';
 import type {
@@ -58,8 +62,8 @@ export interface ParliamentModuleDeps {
    * ETag keeps revalidation cheap after it expires.
    */
   readonly transcriptCacheTtlSeconds?: number;
-  /** Keep the speech counts in this process; told about each count that failed. Off without it. */
-  readonly onSpeechDayCountFailure?: (reason: string) => void;
+  /** Keep the speech counts in this process; told once when counts begin to fail. Off without it. */
+  readonly onSpeechDayCountFailure?: (failure: SpeechDayCountFailure) => void;
 }
 
 export interface ParliamentModule {
@@ -124,6 +128,7 @@ export type {
   ParliamentSpeechSearchPort,
 } from './core/ports.js';
 export * from './core/types.js';
+export type { SpeechDayCountFailure } from './shell/speech-day-counts.js';
 export { makeParliamentContributor } from './shell/contributor.js';
 export { makeParliamentRepo } from './shell/repo/parliament-repo.js';
 export { makeParliamentStenogramRepo } from './shell/repo/stenogram-repo.js';

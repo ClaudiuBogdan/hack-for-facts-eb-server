@@ -94,7 +94,7 @@ import { makeJudicialModule } from '../modules/judicial/index.js';
 import { makeLegalModule, maskActTextFields, refuseMaskedNumbers } from '../modules/legal/index.js';
 import { makeNgosModule } from '../modules/ngos/index.js';
 import { makeFactorSetReader } from '../modules/normalization/index.js';
-import { makeParliamentModule } from '../modules/parliament/index.js';
+import { makeParliamentModule, type SpeechDayCountFailure } from '../modules/parliament/index.js';
 import { makePnrrModule } from '../modules/pnrr/index.js';
 import { makePrimariiTransparencyModule } from '../modules/primarii-transparency/index.js';
 import { makeProcurementModule } from '../modules/procurement/index.js';
@@ -1030,9 +1030,9 @@ ${DATASETS_LIST_TYPEDEFS}`,
         kernel.searchCapabilities.engines.meili || kernel.searchCapabilities.engines.opensearch,
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
       ...(deps.parliamentSpeechCounts === true && {
-        onSpeechDayCountFailure: (reason: string) => {
+        onSpeechDayCountFailure: (failure: SpeechDayCountFailure) => {
           app.log.warn(
-            { reason },
+            { failure },
             'parliament speech counts fail; kept ones or the database answer'
           );
         },

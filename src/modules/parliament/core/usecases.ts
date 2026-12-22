@@ -1047,7 +1047,7 @@ export const getParliamentSpeechActivity = (
     // Without a search word or a speaker the kept counts answer, when this process has them.
     const chambers = q === undefined ? countedChambers(filter) : undefined;
     if (chambers !== undefined && deps.speechDayCounts !== undefined) {
-      const counts = await deps.speechDayCounts.get();
+      const counts = deps.speechDayCounts.get();
       if (counts !== null) return ok(speechActivityFromCounts(year, chambers, counts));
     }
     // Full-text depth: EXACTLY ONE mandateKey ONLY — the year argument is a

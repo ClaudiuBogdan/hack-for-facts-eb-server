@@ -3818,7 +3818,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     try {
       // A failed probe reads as LEGACY for a minute; a count kept for an hour must not rest on it.
       const population = await speechPopulation();
-      if (population === 'LEGACY') return err(databaseError('canonical speeches are not readable'));
+      if (population === 'LEGACY')
+        return err(databaseError('canonical speeches are not readable', { code: 'NOT_CANONICAL' }));
       // The conditions of speechActivity without a filter, so both describe the same speeches.
       const conds = buildGlobalSpeechConditions({}, population);
       if (conds.isErr()) return err(conds.error);

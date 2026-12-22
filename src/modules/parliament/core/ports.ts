@@ -752,5 +752,5 @@ export type ResolveDim = ParliamentResolveDim;
 
 /** The kept speech counts; null when there are none to use, and then the database is read. */
 export interface ParliamentSpeechDayCountsPort {
-  get(): Promise<readonly ParliamentSpeechDayCount[] | null>;
+  get(): readonly ParliamentSpeechDayCount[] | null;
 }
