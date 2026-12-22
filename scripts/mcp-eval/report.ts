@@ -1,6 +1,7 @@
 import { buildToolIndex, type Selection } from '@/modules/agent/core/select-tools.js';
 import { DATASETS, DATASET_IDS, type Dataset } from '@/modules/agent/core/tool-catalog.js';
 
+import { discovery } from './discovery.js';
 import { questions, type Question } from '../../tests/fixtures/mcp-eval/questions.js';
 import { validation } from '../../tests/fixtures/mcp-eval/validation.js';
 
@@ -66,6 +67,7 @@ export function report(tools: readonly Descriptor[]) {
   const byName = new Map(tools.map((t) => [t.name, t]));
   const rows = measure(names);
   const validationRows = measure(names, validation);
+  const probes = discovery(tools);
   return {
     catalog: names.length,
     validationQuestions: validation.length * 2,
@@ -73,6 +75,8 @@ export function report(tools: readonly Descriptor[]) {
       .filter((r) => !r.first || !r.reachable)
       .map(({ arm, language, id }) => ({ arm, language, id })),
     checks: catalogChecks(names),
+    discovery: probes,
+    descriptorTopThree: probes.filter((r) => r.rank !== null && r.rank <= 3).length,
     workflows: rows
       .filter((r) => !r.first || !r.reachable)
       .map(({ arm, language, id }) => ({ arm, language, id })),

@@ -36,9 +36,9 @@ const core = [
 // user identifiers, retrieved documents, arguments or untrusted tool output.
 const cues: Readonly<Record<string, string>> = {
   search_entities:
-    'ambiguous disambiguate candidates names which locality primarie primarii municipiu localitati',
+    'ambiguous disambiguate candidates names which locality town hall primarie primarii municipiu localitati',
   get_entity_snapshot:
-    'inbound outbound indexed documents fluxuri intrari iesiri documente indexate',
+    'inbound outbound indexed documents money funds bani fonduri fluxuri intrari iesiri documente indexate',
   resolve_entity: 'exact lookup CIF fiscal',
   resolve_reference_filter:
     'council authorities municipality identity consiliului consiliu judetean municipiului autoritatea',
@@ -49,7 +49,7 @@ const cues: Readonly<Record<string, string>> = {
   resolve_budget_filter: 'municipiu municipiul primariei town detailed detaliata',
   get_budget_entity_snapshot: 'spent spending cheltuit snapshot expenditure detaliata venituri',
   get_budget_timeseries:
-    'trend trends annual yearly creditors comparison over time series ordonatori ordonatorii anual anuale evolutia compara',
+    'trend trends annual yearly creditors comparison over time series monthly quarterly quarter trimestru trimestrial lunar evoluat ordonatori ordonatorii anual anuale evolutia compara',
   aggregate_budget_by_classification:
     'defalca functionale clasificatii breakdown functional classifications',
   rank_budget_entities: 'rank ranking top clasament primele primelor',

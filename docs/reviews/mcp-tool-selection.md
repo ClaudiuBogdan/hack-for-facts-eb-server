@@ -37,6 +37,26 @@ The full fixture has 122 definitions, including two optional legacy procurement 
 
 The development set has 50 paired questions. A second set adds 12 paired scenarios. The [manual challenges](../../tests/fixtures/mcp-eval/challenges.ts) cover one disclosure, period, denominator or interpretation trap per dataset. Keep translations together. Rerunning these after tuning measures regression. Add genuinely new scenarios for each later experiment.
 
+### Finding individual tools
+
+The [seven pairs of questions](../../scripts/mcp-eval/discovery.ts) were written independently without the descriptions. The diagnostic uses names, titles and descriptions, weighting rarer words on a logarithmic scale. It measures vocabulary overlap only. A host may use different search logic.
+
+| Tool                              | Key distinction                         | Original rank (RO / EN) | Revised rank (RO / EN) |
+| --------------------------------- | --------------------------------------- | ----------------------- | ---------------------- |
+| `search_entities`                 | Town halls and county councils          | absent / 32             | absent / 2             |
+| `resolve_reference_filter`        | Public institutions and companies       | absent / 49             | 1 / 2                  |
+| `resolve_budget_filter`           | Functional and economic codes           | absent / 14             | absent / 1             |
+| `get_budget_entity_snapshot`      | Own execution and funded institutions   | absent / 18             | absent / 19            |
+| `get_budget_timeseries`           | One creditor and all creditors          | absent / 9              | absent / 8             |
+| `get_entity_snapshot`             | Known amounts and complete totals       | absent / 49             | 1 / 46                 |
+| `aggregate_procurement_da_totals` | Counted values and all direct purchases | absent / 7              | 1 / 1                  |
+
+With 122 definitions, seven targets reached the first three results, up from zero. Absent means no shared term. The annual snapshot slipped one place in English. Descriptions shrank by 124 UTF-8 bytes overall. These figures compare with the original descriptors at `1f525c6d`.
+
+The agent initially selected 11 of the 14 target operations in the first five. All were reachable. After adding general town hall, money flow and reporting frequency terms it selected all 14. CI requires all 14 in the initial agent selection and at least seven top-three descriptor matches. These are now regression cases. Use fresh prompts for future estimates of generalization.
+
+After the dev rollout, run `pnpm eval:mcp:live dev`. Repeat with `prod` after promotion. The anonymous check covers the negotiated capabilities, local schema, title and description parity, selection coverage, both prompt languages, evidence guide, all five widget resources and a text search. In production it also compares the two public catalogs. Run citation checks separately to respect anonymous request limits.
+
 ### Optional model trial
 
 These commands spend provider quota. They use macOS, Python 3, sandbox-exec and an installed OpenCode CLI with an existing plan. Run one command at a time from the repository root. CI never needs provider access.
@@ -45,6 +65,8 @@ These commands spend provider quota. They use macOS, Python 3, sandbox-exec and 
 python3 -B scripts/mcp-eval/opencode.py --model flash
 python3 -B scripts/mcp-eval/opencode.py --model glm --case council --repeats 3
 ```
+
+To reproduce the summary, pipe the trial output into `python3 -B scripts/mcp-eval/summarize.py`, or feed it a saved JSONL run from outside the checkout. For a resumed run, concatenate the original and continuation in order. The summary rejects mixed fingerprints and replacement of scored answers. It reports attempts separately from tool retries and fails for incomplete or failed trials. A catalog request only confirms that OpenCode asked for the list. It cannot prove which tools the model saw. A completion without a matching catalog request fails even on a refusal.
 
 The fixed seed rotates three initial catalogs over English and Romanian. Full uses the standard catalog. Adaptive uses the real local ranker. Explicit supplies the correct dataset in advance. The fixture restricts tools to synthetic evidence. OpenCode uses a fixed listing for each fresh session. The real SDK expansion path is tested separately. The simulator covers selected argument shapes, not the full live schemas. A simulator miss needs diagnosis before changing a handler.
 

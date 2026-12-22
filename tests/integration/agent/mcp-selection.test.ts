@@ -13,6 +13,9 @@ it('keeps every configured tool reachable, with or without legacy procurement, a
   const names = tools.map((t) => t.name);
   expect(new Set(names).size).toBe(names.length);
   const result = report(tools);
+  expect(result.descriptorTopThree).toBeGreaterThanOrEqual(7);
+  expect(result.validationMisses).toEqual([]);
+  expect(result.discovery.filter((row) => !row.selected || !row.reachable)).toEqual([]);
   expect(result.checks).toEqual({
     unregistered: [],
     unclassified: [],

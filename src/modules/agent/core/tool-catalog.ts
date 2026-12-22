@@ -15,7 +15,7 @@ export const DATASETS = {
     ro: 'Entități și fluxuri',
     en: 'Entities and flows',
     terms:
-      'entitate fluxuri intrări ieșiri instituție primărie localitate județ CUI surse instituții autoritate municipality identity local authority localities ambiguous inbound outbound indexed documents municipiu municipiului municipiul consiliului consiliu județean council primariei cuiul primariilor municipal city authorities CUIs CIF',
+      'entitate fluxuri intrări ieșiri instituție primărie localitate județ CUI surse instituții autoritate municipality identity local authority localities town hall funds money bani fonduri ambiguous inbound outbound indexed documents municipiu municipiului municipiul consiliului consiliu județean council primariei cuiul primariilor municipal city authorities CUIs CIF',
     packs: {
       identity: ['search_entities', 'get_entity_snapshot', 'resolve_entity'],
     },

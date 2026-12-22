@@ -48,6 +48,8 @@ def serve():
         elif method == "ping":
             reply["result"] = {}
         elif method == "tools/list":
+            # Detect a CLI startup that never requested a catalog, even on a refusal.
+            Path("listed").write_text(str(len(tools)), encoding="ascii")
             reply["result"] = {"tools": tools}
         elif method == "tools/call":
             name, args = fields.get("name"), fields.get("arguments", {})

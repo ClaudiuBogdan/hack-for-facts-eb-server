@@ -73,7 +73,7 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_reference_filter',
     description:
-      'Resolve a free-text query to a filter value: public_entity (institution name → CUI), territory (locality/UAT name → SIRUTA), classification (CAEN label/code → code), organization (company name/CUI → CUI).',
+      'Resolve a public institution name to a tax ID (public_entity, cod fiscal pentru instituții publice). Check the authority type, including municipality versus county council. Use territory for a locality or county SIRUTA, classification for CAEN, organization for a company name or CUI.',
     inputShape: {
       dim: z
         .enum(['public_entity', 'territory', 'classification', 'organization'])

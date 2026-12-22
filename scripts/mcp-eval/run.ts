@@ -8,6 +8,8 @@ const result = report(tools);
 const fingerprint = createHash('sha256').update(JSON.stringify(tools)).digest('hex');
 process.stdout.write(JSON.stringify({ fingerprint, ...result }, null, 2) + '\n');
 if (
+  result.descriptorTopThree < 7 ||
+  result.discovery.some((row) => !row.selected || !row.reachable) ||
   result.validationMisses.length > 0 ||
   Object.values(result.checks).some((items) => items.length > 0) ||
   result.scores.some(

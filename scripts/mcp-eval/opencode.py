@@ -76,10 +76,13 @@ def schedule_id(sample, args):
 
 
 def trial(job, tools, model, cli):
-    home = Path.home()
+    home = Path.home().resolve()
     with tempfile.TemporaryDirectory(prefix="mcp-eval-") as work:
         root = Path(work)
         permitted = set(job["names"])
+        storage = (home / ".local/share/opencode").resolve()
+        if storage != home / ".local/share/opencode":
+            raise SystemExit("OpenCode storage must use the standard directory")
         (root / "tools.json").write_text(json.dumps([t for t in tools if t["name"] in permitted]))
         shutil.copyfile(HERE / "simulation.py", root / "simulation.py")
         config = {
@@ -98,11 +101,13 @@ def trial(job, tools, model, cli):
         # Restrict the home directory to the installed CLI and its managed storage.
         # Neither the driver nor the simulator handles credentials.
         rules = ["(version 1)", "(allow default)",
-                 "(deny file-read-data file-write* (subpath " + json.dumps(str(home)) + "))",
+                 "(deny file-read* file-write* (subpath " + json.dumps(str(home)) + "))",
+                 *(f"(allow file-read-metadata (literal {json.dumps(str(parent))}))"
+                   for parent in (home, home / ".local", home / ".local/share", Path(cli).resolve().parent)),
                  "(allow file-read* (literal " + json.dumps(str(Path(cli).resolve())) + "))",
-                 "(allow file-read* file-write* (subpath " + json.dumps(str(home / ".local/share/opencode")) + "))",
+                 "(allow file-read* file-write* (subpath " + json.dumps(str(storage)) + "))",
                  "(allow file-read* file-write* (subpath " + json.dumps(str(root.resolve())) + "))",
-                 "(deny file-read* file-write* (subpath " + json.dumps(str(HERE.parents[1])) + "))",
+                 "(deny file-read* file-write* (subpath " + json.dumps(str(HERE.parents[1].resolve())) + "))",
                  r'(deny file-read* file-write* (regex #"/\.env($|[./])"))']
         jail = ["/usr/bin/sandbox-exec", "-p", "\n".join(rules)]
         check = subprocess.run(jail + ["/bin/test", "-r", str(HERE / "opencode.py")],
@@ -147,11 +152,16 @@ def trial(job, tools, model, cli):
                 answers.append(part.get("text", ""))
             elif event.get("type") == "error":
                 status = "runtime"
+        listed = root / "listed"
+        catalog_seen = listed.exists() and listed.read_text(encoding="ascii") == str(len(permitted))
+        if status == "finished" and not catalog_seen:
+            status = "missing_catalog"
         retries = sum(any(old[0] == name and old[1] is None for old in calls[:i])
                       for i, (name, _) in enumerate(calls))
         return dict(case=job["id"], language=job["language"], arm=job["arm"], status=status,
                     passed=status == "finished" and grade(job["id"], " ".join(answers), calls),
                     calls=len(calls), retries=retries, elapsedMs=elapsed,
+                    catalogRequested=catalog_seen, definitions=len(permitted),
                     steps=len(counts), answered=any(a.strip() for a in answers), **metrics(counts))
 
 
