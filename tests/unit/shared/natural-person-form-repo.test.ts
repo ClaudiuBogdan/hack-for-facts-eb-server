@@ -64,6 +64,17 @@ describe('natural-person form repository', () => {
     expect([...codes].sort()).toEqual([PERSON, COMPANY].sort());
   });
 
+  it('takes a code with more than one recorded form in any of the editions', async () => {
+    const { repo } = build([
+      published(PERSON, 'legal_form_multiple_values', null),
+      published(COMPANY, null, 'SRL'),
+      published(UNKNOWN, null, 'SRL'),
+      published(UNKNOWN, 'legal_form_multiple_values', null),
+    ]);
+    const codes = (await repo.naturalPersonCodes([PERSON, COMPANY, UNKNOWN]))._unsafeUnwrap();
+    expect([...codes].sort()).toEqual([PERSON, UNKNOWN].sort());
+  });
+
   it.each([
     ['first', [published(COMPANY, null, 'SRL'), published(COMPANY, 'natural_person_form', 'PFA')]],
     ['last', [published(COMPANY, 'natural_person_form', 'PFA'), published(COMPANY, null, 'SRL')]],

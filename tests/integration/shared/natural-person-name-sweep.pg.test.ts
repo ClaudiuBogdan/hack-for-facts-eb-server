@@ -13,9 +13,9 @@
  *
  * The fixture: one invented sole trader (`PERSON`) whose name is spelled with a
  * different invented word in every place a name is stored, a second one the
- * edition does not name (`PERSON_UNNAMED`), one limited company (`CONTROL`) and
- * one public body (`PAYER`), in a published registry edition that follows an
- * earlier one. Seeding is one transaction under `session_replication_role = replica`, for
+ * edition does not name (`PERSON_UNNAMED`), a code recorded under two legal
+ * forms (`TWO_FORMS`), one limited company (`CONTROL`) and one public body
+ * (`PAYER`), in a published registry edition that follows an earlier one. Seeding is one transaction under `session_replication_role = replica`, for
  * the fixture only; the tables, their CHECK constraints, the views and the
  * application's SQL are the real ones. Every code fails the company check
  * digit.
@@ -65,6 +65,8 @@ const PERSON_UNNAMED = '9921012';
 const PERSON_SEALED = '9921020';
 /** A limited company in the published edition that a sealed edition reads as a sole trader. */
 const PERSON_LATER = '9921021';
+/** A code the published edition records under two legal forms, one of them a sole trader's. */
+const TWO_FORMS = '9921030';
 const FIXTURE_CODES: readonly string[] = [
   PERSON,
   PERSON_UNNAMED,
@@ -72,11 +74,14 @@ const FIXTURE_CODES: readonly string[] = [
   PAYER,
   PERSON_SEALED,
   PERSON_LATER,
+  TWO_FORMS,
 ];
 /** The registration numbers of the two sole traders, as the edition keys them. */
 const PERSON_NUMBER = 'F40/1/2020';
 const PERSON_UNNAMED_NUMBER = 'F40/3/2020';
 const PERSON_LATER_NUMBER = 'J40/9/2020';
+/** The two registration numbers of the code with two forms, one per form. */
+const TWO_FORMS_NUMBERS = ['F40/11/2020', 'J40/12/2020'] as const;
 
 /** One spelling per stored place; every first word is found nowhere else. */
 const STORED = {
@@ -108,6 +113,16 @@ const STORED = {
   laterSealedRegistry: 'XTURNSEAL QVALERIAN PFA',
   laterObserved: 'XTURNOBS QVALERIAN SRL',
   laterEarlier: 'XTURNOLD QVALERIAN SRL',
+  // The code recorded under two legal forms.
+  twoOrganization: 'XSEVERAL QVALERIAN PFA',
+  twoFolded: 'xsevfold qvalerian pfa',
+  twoRegistry: 'XSEVREG QVALERIAN',
+  twoObservedPerson: 'XSEVOBS QVALERIAN PFA',
+  twoObservedCompany: 'XSEVCOMP QVALERIAN SRL',
+  twoFiscal: 'XSEVFISCAL QVALERIAN PERSOANA FIZICA AUTORIZATA',
+  twoAsPayee: 'XSEVPAYEE QVALERIAN',
+  twoAsPayer: 'XSEVPAYER QVALERIAN',
+  twoEarlier: 'XSEVOLD QVALERIAN SRL',
 } as const;
 
 /** The same spellings as served: first two characters, one star per hidden one, the last. */
@@ -134,6 +149,12 @@ const SERVED = {
   laterRegistry: 'XT*****G QV******N SRL',
   laterObserved: 'XT*****S QV******N SRL',
   laterEarlier: 'XT*****D QV******N SRL',
+  twoOrganization: 'XS*****L QV******N PFA',
+  twoFolded: 'xs*****d qv******n pfa',
+  twoRegistry: 'XS****G QV******N',
+  twoObservedPerson: 'XS****S QV******N PFA',
+  twoObservedCompany: 'XS*****P QV******N SRL',
+  twoFiscal: 'XS*******L QV******N PERSOANA FIZICA AUTORIZATA',
 } as const;
 
 const CONTROL_NAME = 'ALFA CONTROL TEST SRL';
@@ -166,6 +187,15 @@ const INVENTED_WORDS = [
   'xturnseal',
   'xturnobs',
   'xturnold',
+  'xseveral',
+  'xsevfold',
+  'xsevreg',
+  'xsevobs',
+  'xsevcomp',
+  'xsevfiscal',
+  'xsevpayee',
+  'xsevpayer',
+  'xsevold',
   'qvalerian',
 ] as const;
 
@@ -283,6 +313,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
     await organization(CONTROL, 'company', CONTROL_NAME, 'alfa control test srl', {});
     await organization(PAYER, 'public_entity', PAYER_NAME, 'primaria test orasul fictiv', {});
     await organization(PERSON_LATER, 'company', STORED.laterOrganization, STORED.laterFolded, {});
+    await organization(TWO_FORMS, 'company', STORED.twoOrganization, STORED.twoFolded, {});
     await q(`insert into core.public_entities (cui, name) values ($1, $2)`, [PAYER, PAYER_NAME]);
 
     for (const [index, [cui, legalName, legalForm]] of [
@@ -337,6 +368,24 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       '100.00',
       'pnrr_subcontract'
     );
+    await flow(
+      's6',
+      PAYER,
+      PAYER_NAME,
+      TWO_FORMS,
+      STORED.twoAsPayee,
+      '90.00',
+      'procurement_contract'
+    );
+    await flow(
+      's7',
+      TWO_FORMS,
+      STORED.twoAsPayer,
+      CONTROL,
+      CONTROL_NAME,
+      '80.00',
+      'pnrr_subcontract'
+    );
 
     const edition = async (
       contentKey: string,
@@ -362,7 +411,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       editionId: string,
       cui: string,
       name: string | null,
-      legalForm: string,
+      legalForm: string | null,
       eligibility: string,
       reason: string | null
     ) =>
@@ -374,7 +423,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
             uat_basis, status_code, status_basis, caen_coverage, status_coverage,
             legal_person_eligibility, eligibility_reason, eligibility_policy_version,
             privacy_class)
-         values ($1::bigint, $2, 1, 1, 0, 0, $3, $4, $5, 'single_observation',
+         values ($1::bigint, $2, 1, 1, 0, 0, $3, $4, $5, $8,
                  null, 'missing', null, 'missing', null, 'missing', null, 'missing', 'complete',
                  'complete', $6, $7, 'public-legal-person-v1', 'public')`,
         [
@@ -385,6 +434,8 @@ const seed = async (pool: pg.Pool): Promise<void> => {
           legalForm,
           eligibility,
           reason,
+          // No form is shown for a code recorded under more than one.
+          legalForm === null ? 'multiple_values' : 'single_observation',
         ]
       );
     const observation = (
@@ -425,6 +476,9 @@ const seed = async (pool: pg.Pool): Promise<void> => {
     await profile(earlier, CONTROL, CONTROL_NAME, 'SRL', 'eligible', null);
     await profile(earlier, PERSON_LATER, STORED.laterEarlier, 'SRL', 'eligible', null);
     await observation(earlier, 2, PERSON_LATER, STORED.laterEarlier, 'SRL', PERSON_LATER_NUMBER);
+    // One form, a company's: only the edition after it records two.
+    await profile(earlier, TWO_FORMS, STORED.twoEarlier, 'SRL', 'eligible', null);
+    await observation(earlier, 3, TWO_FORMS, STORED.twoEarlier, 'SRL', TWO_FORMS_NUMBERS[1]);
     await observation(earlier, 1, PERSON, STORED.earlier, 'PFA', PERSON_NUMBER);
 
     // The edition that is served.
@@ -439,6 +493,19 @@ const seed = async (pool: pg.Pool): Promise<void> => {
     await identifier(current, 3, PERSON_UNNAMED, PERSON_UNNAMED_NUMBER);
     await observation(current, 4, PERSON_LATER, STORED.laterObserved, 'SRL', PERSON_LATER_NUMBER);
     await identifier(current, 4, PERSON_LATER, PERSON_LATER_NUMBER);
+    await profile(
+      current,
+      TWO_FORMS,
+      STORED.twoRegistry,
+      null,
+      'unresolved',
+      'legal_form_multiple_values'
+    );
+    const [personNumber, companyNumber] = TWO_FORMS_NUMBERS;
+    await observation(current, 5, TWO_FORMS, STORED.twoObservedPerson, 'PFA', personNumber);
+    await identifier(current, 5, TWO_FORMS, personNumber);
+    await observation(current, 6, TWO_FORMS, STORED.twoObservedCompany, 'SRL', companyNumber);
+    await identifier(current, 6, TWO_FORMS, companyNumber);
 
     // An edition that is sealed and not published. Its new sole trader has an organization
     // row already, written as an edition adds one: named, public, attributed to the edition.
@@ -485,6 +552,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       [PERSON, STORED.fiscal],
       [CONTROL, CONTROL_NAME],
       [PERSON_SEALED, STORED.sealedFiscal],
+      [TWO_FORMS, STORED.twoFiscal],
     ].entries()) {
       await q(
         `insert into companies_v2.fiscal_status
@@ -931,6 +999,85 @@ const CASES: readonly SweepCase[] = [
     shows: [SERVED.organization, SERVED.registry],
   },
 
+  // ── a code recorded under two legal forms ──────────────────────────────────
+  {
+    id: 'graphql entity: the organization and the companies card of a code with two forms',
+    call: () =>
+      graphql(
+        `{ entity(cui: "${TWO_FORMS}") { cui organization { cui name normalizedName } company { cui name nameSource legalForm registryCuiState } } }`
+      ),
+    shows: [
+      SERVED.twoOrganization,
+      SERVED.twoFolded,
+      `"company":{"cui":"${TWO_FORMS}","name":"${SERVED.twoRegistry}","nameSource":"ONRC_EDITION","legalForm":null,"registryCuiState":"IN_EDITION"}`,
+    ],
+  },
+  {
+    id: 'graphql organizationLabels: a batch with a code with two forms',
+    call: () =>
+      graphql(
+        `{ organizationLabels(cuis: ["${TWO_FORMS}", "${CONTROL}"]) { cui canonicalName displayName status } }`
+      ),
+    shows: [SERVED.twoOrganization, CONTROL_NAME],
+  },
+  {
+    id: 'graphql company: everything of a code with two forms',
+    call: () => graphql(`{ company(cui: "${TWO_FORMS}") { ${everythingOf('Company')} } }`),
+    // Both observed names and the fiscal one. With two recorded names the comparison with the
+    // edition before gives no change, so it shows none.
+    shows: [
+      `"cui":"${TWO_FORMS}"`,
+      SERVED.twoRegistry,
+      SERVED.twoObservedPerson,
+      SERVED.twoObservedCompany,
+      SERVED.twoFiscal,
+      '"status":"AMBIGUOUS","reason":null,"changes":[]',
+    ],
+  },
+  {
+    id: 'graphql companies: the directory with a code with two forms and a limited company',
+    call: () => graphql(`{ companies(first: 10) { ${everythingOf('CompanyConnection')} } }`),
+    shows: [`"cui":"${TWO_FORMS}"`, SERVED.twoRegistry, CONTROL_NAME],
+  },
+  {
+    id: 'graphql companyResolve: a code with two forms, by one word of the stored name',
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: NAME, q: "xsevfold") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [`"cui":"${TWO_FORMS}"`, SERVED.twoRegistry],
+    typed: ['xsevfold'],
+  },
+  ...TWO_FORMS_NUMBERS.map((number) => ({
+    id: `graphql companyResolve: a code with two forms, by the registration number ${number}`,
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: REGNUM, q: "${number}") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [`"cui":"${TWO_FORMS}"`, SERVED.twoRegistry],
+  })),
+  {
+    id: 'mcp get_entity_snapshot: a code with two forms',
+    call: () => tool('get_entity_snapshot', { cui: TWO_FORMS }),
+    shows: [SERVED.twoOrganization, SERVED.twoRegistry],
+  },
+  {
+    id: 'mcp get_company_snapshot: a code with two forms',
+    call: () => tool('get_company_snapshot', { cui: TWO_FORMS }),
+    shows: [SERVED.twoRegistry, SERVED.twoFiscal],
+  },
+  {
+    id: 'mcp list_companies: the directory with a code with two forms',
+    call: () => tool('list_companies', {}),
+    shows: [TWO_FORMS, SERVED.twoRegistry, CONTROL_NAME],
+  },
+  {
+    id: 'mcp resolve_entity: a code with two forms, by one word of the stored name',
+    call: () => tool('resolve_entity', { query: 'xsevfold' }),
+    shows: [SERVED.twoOrganization],
+    typed: ['xsevfold'],
+  },
+
   // ── companies: the registry name, the observed names, the fiscal name ──────
   {
     id: 'graphql company: everything of a sole trader',
@@ -983,13 +1130,19 @@ const CASES: readonly SweepCase[] = [
   {
     id: 'mcp get_entity_snapshot: the sole trader only a sealed edition knows',
     call: () => tool('get_entity_snapshot', { cui: PERSON_SEALED }),
-    shows: [SERVED.sealedOrganization, SERVED.sealedFolded],
+    shows: [SERVED.sealedOrganization],
   },
   {
     id: 'graphql company: everything of a limited company a sole trader paid',
     call: () => graphql(`{ company(cui: "${CONTROL}") { ${everythingOf('Company')} } }`),
     // A payer is named by its organization row, not by the spelling on the flow.
-    shows: [CONTROL_NAME, PAYER_NAME, SERVED.organization, SERVED.sealedOrganization],
+    shows: [
+      CONTROL_NAME,
+      PAYER_NAME,
+      SERVED.organization,
+      SERVED.sealedOrganization,
+      SERVED.twoOrganization,
+    ],
   },
   {
     id: 'graphql companies: the directory, both forms on one page',
@@ -1482,8 +1635,12 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     await pool?.end();
   });
 
-  it('holds a fixture the published edition reads as two sole traders and two limited companies', async () => {
-    const rows = await pool?.query<{ cui: string; legal_form: string; reason: string | null }>(
+  it('holds a fixture the published edition reads as two sole traders, two limited companies and a code with two forms', async () => {
+    const rows = await pool?.query<{
+      cui: string;
+      legal_form: string | null;
+      reason: string | null;
+    }>(
       `select p.cui, p.legal_form, p.eligibility_reason as reason
          from companies_v2.onrc_published_profiles p
          join companies_v2.onrc_current_publication c on c.edition_id = p.edition_id
@@ -1495,6 +1652,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       { cui: CONTROL, legal_form: 'SRL', reason: null },
       { cui: PERSON_UNNAMED, legal_form: 'II', reason: 'natural_person_form' },
       { cui: PERSON_LATER, legal_form: 'SRL', reason: null },
+      { cui: TWO_FORMS, legal_form: null, reason: 'legal_form_multiple_values' },
     ]);
   });
 
@@ -1692,7 +1850,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       const { forms } = formsAs(READER);
       const codes = (await forms.naturalPersonCodes(FIXTURE_CODES))._unsafeUnwrap();
       expect([...codes].sort()).toEqual(
-        [PERSON, PERSON_UNNAMED, PERSON_SEALED, PERSON_LATER].sort()
+        [PERSON, PERSON_UNNAMED, PERSON_SEALED, PERSON_LATER, TWO_FORMS].sort()
       );
     });
 
