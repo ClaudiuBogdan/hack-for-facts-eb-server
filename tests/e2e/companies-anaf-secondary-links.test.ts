@@ -39,8 +39,11 @@ beforeAll(async () => {
     create table companies_v2.onrc_edition_profiles (
       edition_id bigint references companies_v2.onrc_editions, cui text, legal_form text, eligibility_reason text,
       legal_person_eligibility text default 'eligible', privacy_class text default 'public',
-      primary key(edition_id, cui)
+      identity_observations integer default 1, primary key(edition_id, cui)
     );
+    create table companies_v2.onrc_identity_observations (edition_id bigint, cui text, legal_form_token text);
+    create function companies_v2.onrc_display_text(value text) returns text language sql immutable
+      as $$ select nullif(btrim(value), '') $$;
     create table companies_v2.anaf_secondary_links (
       effective_date date, branch_cui text, parent_cui text, taxpayer_class text, privacy_class text default 'public',
       source_url text default 'https://static.anaf.ro/list.pdf', file_sha256 text default repeat('a',64),
@@ -60,10 +63,10 @@ beforeAll(async () => {
       (1,'91500131','II',null), (1,'91500140','AF',null), (1,'91500158','IF',null),
       (1,'91500166',null,'natural_person_form');
     insert into companies_v2.onrc_edition_profiles values
-      (1,'91500263',null,'legal_form_multiple_values','unresolved','public'), (3,'91500263','SRL',null,'eligible','public'),
-      (1,'91500271',null,'legal_form_unresolved','unresolved','public'),
-      (3,'91500280','SRL',null,'eligible','restricted'),
-      (1,'91500298',null,'legal_form_multiple_values','unresolved','public');
+      (1,'91500263',null,'legal_form_multiple_values','unresolved','public',2), (3,'91500263','SRL',null,'eligible','public',1),
+      (1,'91500271',null,'legal_form_unresolved','unresolved','public',2),
+      (3,'91500280','SRL',null,'eligible','restricted',1),
+      (1,'91500298',null,'legal_form_multiple_values','unresolved','public',2);
     insert into core.organizations values ('91500298','company','public');
     insert into companies_v2.anaf_secondary_links(effective_date,branch_cui,parent_cui,taxpayer_class) values
       ('2025-07-01','91500018','91500000','large'),
@@ -90,6 +93,67 @@ beforeAll(async () => {
 });
 
 describe('ANAF links on PostgreSQL', () => {
+  it('shows a conflict of legal-person forms alone, in both roles and any edition', async ({
+    skip,
+  }) => {
+    if (!dockerAvailable) skip();
+    const db = getTestClients().budgetDb;
+    const date = '2023-01-01';
+    const code = (n: number) => String(91600000 + n);
+    // Each case: the forms recorded in one edition, the profile's own count of them, and whether the link shows.
+    const cases: [forms: (string | null)[], recorded: number, reason: string, shown: boolean][] = [
+      [['SA', 'SRL'], 2, 'legal_form_multiple_values', true],
+      [['RA', ' SA ', 'RA'], 3, 'legal_form_multiple_values', true],
+      [['PF', 'SRL'], 2, 'legal_form_multiple_values', false],
+      [['PF', 'PFA'], 2, 'legal_form_multiple_values', false],
+      [['N/A', 'SRL'], 2, 'legal_form_multiple_values', false],
+      [[null, 'SRL', 'SA'], 3, 'legal_form_multiple_values', false],
+      [['SA', 'SRL'], 3, 'legal_form_multiple_values', false],
+      [[], 2, 'legal_form_multiple_values', false],
+      [['SA', 'SRL'], 2, 'legal_form_unresolved', false],
+    ];
+    for (const [i, [forms, recorded, reason]] of cases.entries()) {
+      // Odd codes carry the conflict as a branch, even ones as a parent; edition 1 or the later 3.
+      for (const conflict of [code(i * 10 + 1), code(i * 10 + 2)]) {
+        const edition = i % 2 === 0 ? 1 : 3;
+        await sql`insert into companies_v2.onrc_edition_profiles
+          values (${edition}, ${conflict}, null, ${reason}, 'unresolved', 'public', ${recorded})`.execute(
+          db
+        );
+        for (const form of forms) {
+          await sql`insert into companies_v2.onrc_identity_observations values (${edition}, ${conflict}, ${form})`.execute(
+            db
+          );
+        }
+      }
+      await sql`insert into core.organizations values (${code(i * 10 + 2)}, 'company', 'public')`.execute(
+        db
+      );
+      await sql`insert into companies_v2.anaf_secondary_links(effective_date, branch_cui, parent_cui, taxpayer_class)
+        values (${date}, ${code(i * 10 + 1)}, ${parent}, 'large'), (${date}, ${code(i * 10 + 3)}, ${code(i * 10 + 2)}, 'large')`.execute(
+        db
+      );
+    }
+    try {
+      for (const [i, [forms, , , shown]] of cases.entries()) {
+        const label = JSON.stringify(forms);
+        const branchSide = await lookup(code(i * 10 + 1), { effectiveDate: date });
+        expect(branchSide.asSecondary.length, `branch ${label}`).toBe(shown ? 1 : 0);
+        const parentSide = await lookup(code(i * 10 + 2), { effectiveDate: date });
+        expect(parentSide.asCentral.visibleObservationCount, `parent ${label}`).toBe(shown ? 1 : 0);
+      }
+      const all = await lookup(parent, { effectiveDate: date });
+      expect(all.asCentral.visibleObservationCount).toBe(cases.filter((c) => c[3]).length);
+    } finally {
+      await sql`delete from companies_v2.anaf_secondary_links where effective_date = ${date}`.execute(
+        db
+      );
+      await sql`delete from companies_v2.onrc_edition_profiles where cui like '916%'`.execute(db);
+      await sql`delete from companies_v2.onrc_identity_observations`.execute(db);
+      await sql`delete from core.organizations where cui like '916%'`.execute(db);
+    }
+  });
+
   it('keeps both roles, counts before paging and crosses the date boundary without gaps', async ({
     skip,
   }) => {
