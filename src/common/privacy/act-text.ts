@@ -247,7 +247,7 @@ export const actTextRanges = (text: string, options: ActTextOptions = {}): TextR
     ...range,
     card: true,
   }));
-  if (options.cardsOnly === true) return out;
+  if (options.cardsOnly === true) return mergeRanges(out);
   const chains = digitChains(text);
   for (const chain of chains) {
     rangesInChain(text, chain, out);
@@ -258,8 +258,8 @@ export const actTextRanges = (text: string, options: ActTextOptions = {}): TextR
   if (options.near === true) boxedRanges(text, out);
   if (options.excerpt === true)
     for (const range of excerptEdges(text, chains))
-      // Digits at an edge are only a guess: a card found there is known.
-      if (!out.some((r) => r.card === true && r.start < range.end && range.start < r.end))
+      // The digits of a card at the edge are known already; more digits beside it count.
+      if (!out.some((r) => r.card === true && r.start <= range.start && range.end <= r.end))
         out.push(range);
   return mergeRanges(out);
 };

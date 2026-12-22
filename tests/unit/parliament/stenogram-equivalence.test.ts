@@ -216,6 +216,22 @@ describe('the transcript READ is the same answer on GraphQL, MCP and REST', () =
     await instance.close();
   });
 
+  it('serves no identity card in the sitting that an error answer carries', async () => {
+    const title = `Ședința, C.I. seria ${CARD}`;
+    const session = stenogramSession({ title, availability: 'SOURCE_ONLY' });
+    const data: FakeStenogramData = { sessions: [{ session }], segments: [] };
+    const masked = title.replace(CARD, cardStars(CARD.length));
+    const instance = await restApp(data);
+    const url = '/api/v1/parliament/stenograms/cdep:9043/transcript';
+    const rest = await instance.inject({ method: 'GET', url });
+    expect(rest.statusCode).toBe(409);
+    expect(rest.json<{ session: { title: string } }>().session.title).toBe(masked);
+    const read = surfaces(data).query['parliamentStenogramSession'];
+    await expect(read?.(null, { sessionKey: 'cdep:9043' })).rejects.toMatchObject({
+      extensions: { session: { title: masked } },
+    });
+  });
+
   it('reports a SOURCE_ONLY capture with the SAME code AND the SAME session payload everywhere', async () => {
     const sourceOnly: FakeStenogramData = {
       sessions: [

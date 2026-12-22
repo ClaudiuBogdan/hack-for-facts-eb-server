@@ -78,10 +78,23 @@ export const maskTextFields = (schema: GraphQLSchema, texts: MaskedTexts): reado
 /** Says nothing about whether the number exists in a text. */
 const REFUSAL = 'The request holds a number that this search does not accept.';
 
-/** Refuses a root query of the module whose arguments hold a number the mask would hide. */
+/** The module's root queries, and the fields of its types: a member's speeches take a search too. */
+const searchableFields = (schema: GraphQLSchema, { types, queries }: MaskedTexts) => {
+  const query = schema.getQueryType();
+  return Object.values(schema.getTypeMap())
+    .filter(isObjectType)
+    .flatMap((type) =>
+      Object.values(type.getFields()).filter(
+        (field) =>
+          field.args.length > 0 &&
+          (type === query ? queries.test(field.name) : types.test(type.name))
+      )
+    );
+};
+
+/** Refuses a search of the module whose arguments hold a number the mask would hide. */
 export const refuseMaskedNumbers = (schema: GraphQLSchema, texts: MaskedTexts): void => {
-  for (const field of Object.values(schema.getQueryType()?.getFields() ?? {})) {
-    if (!texts.queries.test(field.name) || field.args.length === 0) continue;
+  for (const field of searchableFields(schema, texts)) {
     const inner = field.resolve ?? defaultFieldResolver;
     field.resolve = (source, args: Record<string, unknown>, context, info): unknown => {
       if (inputHoldsMaskedNumber(args, texts))

@@ -1,8 +1,12 @@
 /** Identity cards in a text: which numbers are replaced, which stay, and the lengths. */
 import { describe, expect, it } from 'vitest';
 
-import { inputHoldsMaskedNumber, maskActText, maskActTextDeep } from '@/common/privacy/act-text.js';
-import { cardRanges } from '@/common/privacy/identity-card.js';
+import {
+  actTextRanges,
+  inputHoldsMaskedNumber,
+  maskActText,
+  maskActTextDeep,
+} from '@/common/privacy/act-text.js';
 
 import {
   CARD,
@@ -107,10 +111,35 @@ describe('an identity card', () => {
       expect(always(text)).toBe(text);
   });
 
+  it('is found whatever other series stand around it', () => {
+    const issued = `C.I. seria ${CARD}, eliberată de SPCLEP`;
+    const hidden = `C.I. seria ${HIDDEN}, eliberată de SPCLEP`;
+    for (const before of ['o serie de acte: ', `contract seria ${CARD}, `, 'seria și numărul: '])
+      expect(always(`${before}C.I. seria ${CARD} și ${issued}`)).toBe(
+        `${before}C.I. seria ${HIDDEN} și ${hidden}`
+      );
+  });
+
+  it('is found behind a long form line and after a digit that touches the word', () => {
+    const dots = '.'.repeat(600);
+    for (const before of [`C.I. ${dots} seria`, `C.I. seria ${dots}`, 'C.I. 5seria'])
+      expect(always(`${before} ${CARD}`)).toBe(`${before} ${HIDDEN}`);
+  });
+
+  it('is not made by an issuer of another kind', () => {
+    const text = `seria ${CARD}, eliberat cu polița de asigurare`;
+    expect(always(text)).toBe(text);
+  });
+
   it('a card word names the first number after it only', () => {
     expect(always(`C.I. seria ${CARD}, contract seria ${CARD}`)).toBe(
       `C.I. seria ${HIDDEN}, contract seria ${CARD}`
     );
+    const longer = `C.I. seria ${CARD}7, contract seria ${CARD}`;
+    expect(always(longer)).toBe(longer);
+    // A line break inside the placeholder, as between two text runs, changes nothing.
+    const broken = `C.I. seria [CI**\n****], contract seria ${CARD}`;
+    expect(always(broken)).toBe(broken);
   });
 
   it('masking a masked text again changes nothing', () => {
@@ -145,6 +174,15 @@ describe('a card in a text that arrives cut', () => {
     expect(cut(`${filler} seria ${CARD}, elib`)).toBe(`${filler} seria ${HIDDEN}, elib`);
     const inside = `${filler} contract seria ${CARD} ${filler}`;
     expect(cut(inside)).toBe(inside);
+  });
+
+  it('hides a code cut at the end beside the card', () => {
+    const text = `${filler} C.I. seria ${CARD} ${VALID.slice(0, 6)}`;
+    const masked = maskActText(text, { near: true, excerpt: true });
+    expect(masked).toBe(`${filler} C.I. seria ${stars(CARD.length + 7)}`);
+    expect(maskActText(text.slice(0, -7), { near: true, excerpt: true })).toBe(
+      `${filler} C.I. seria ${HIDDEN}`
+    );
   });
 
   it('loses the first digits of a number cut at the end', () => {
@@ -189,10 +227,14 @@ it('a search for a card is refused, one for a series is not', () => {
 it('reads a long text with many series quickly', () => {
   const text = `C.I. seria ${SERIES}; seria A nr. 1, act, carte ... `.repeat(20_000);
   const t0 = performance.now();
-  expect(cardRanges(text)).toEqual([]);
+  expect(actTextRanges(text, { cardsOnly: true })).toEqual([]);
   expect(performance.now() - t0).toBeLessThan(3000);
   const cards = `C.I. seria ${CARD}\n`.repeat(20_000);
   const t1 = performance.now();
-  expect(cardRanges(cards)).toHaveLength(20_000);
+  expect(actTextRanges(cards, { cardsOnly: true })).toHaveLength(20_000);
   expect(performance.now() - t1).toBeLessThan(3000);
+  const dots = '.'.repeat(250_000) + cards;
+  const t2 = performance.now();
+  expect(actTextRanges(dots, { cardsOnly: true, excerpt: true })).toHaveLength(20_000);
+  expect(performance.now() - t2).toBeLessThan(3000);
 });

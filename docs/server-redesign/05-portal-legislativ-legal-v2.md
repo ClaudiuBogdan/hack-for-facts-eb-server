@@ -142,12 +142,12 @@ behaviour unchanged.
   short texts (titles, excerpts, summaries, tool answers) always. The same goes for 12 to 14 single digits in the boxes
   of a form (`│1│2│`). An excerpt's edges are masked from 6 digits on.
 
-  It also masks the number of an identity card, with its series (2026-12-23, `src/common/privacy/identity-card.ts`):
+  It also masks the number of an identity card, with its series (`src/common/privacy/identity-card.ts`):
   "seria", the series, six digits, when a card word or a holder stands before it or the issuer behind it. The series of
   a contract or a certificate stays, except near the ends of a text that arrives cut (an excerpt), where those words can
   be missing.
 
-  A legislation query or tool call whose arguments hold a number that is always masked is refused. The mask covers every
+  A legislation query, nested search or tool call whose arguments hold a number that is always masked is refused. The mask covers every
   exit of the module:
   - the render body and its `meta`, and the analytics route;
   - every `String` and `JSON` field of the `Legal*` and `Mo*` GraphQL types, whichever module returns them

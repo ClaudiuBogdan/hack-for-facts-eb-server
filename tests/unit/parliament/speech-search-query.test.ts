@@ -149,7 +149,7 @@ describe('speech text', () => {
     const mark = '\uE000stea\uE001';
     const masked = cardStars(CARD.length);
     const text = `C.I. seria ${CARD} stea, contract seria ${CARD}`;
-    // The index holds the number, so the fragment does too; the text around it keeps its offsets.
+    // A fragment is found in the text before the mask; what stands around the card keeps its offsets.
     for (const [fragment, served] of [
       [`${CARD} ${mark}`, `${masked} stea`],
       [`nr. ${CARD_NUMBER} ${mark}, contract`, `${masked.slice(3)} stea, contract`],

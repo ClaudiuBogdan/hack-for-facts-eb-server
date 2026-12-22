@@ -11,6 +11,8 @@ import { makeLegalActLoader } from '@/modules/legal/shell/loader/legal-act-loade
 import {
   ACT_TEXTS,
   maskTextFields,
+  PARLIAMENT_TEXTS,
+  refuseMaskedNumbers,
   withTextMasked,
   type KernelMcpTool,
 } from '@/modules/shared/index.js';
@@ -298,6 +300,53 @@ describe('GraphQL', () => {
       },
       money: { note: OTHER },
     });
+  });
+});
+
+describe('a search that holds a masked number', () => {
+  it("is refused at the root and in a nested field of the module's types, nowhere else", async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: /* GraphQL */ `
+        type ParliamentMember {
+          speeches(q: String, after: String): Int
+        }
+        type Company {
+          find(q: String): Int
+        }
+        type Query {
+          parliamentMember(key: String): ParliamentMember
+          company: Company
+        }
+      `,
+      resolvers: {
+        Query: { parliamentMember: () => ({}), company: () => ({}) },
+        ParliamentMember: { speeches: () => 1 },
+        Company: { find: () => 1 },
+      },
+    });
+    refuseMaskedNumbers(schema, PARLIAMENT_TEXTS);
+    const id = `CI seria ${CARD}`;
+    const ask = async (source: string) => {
+      const { data, errors } = await graphql({ schema, source });
+      expect(JSON.stringify(errors ?? [])).not.toContain(CARD);
+      return { data, codes: errors?.map((e) => e.extensions['code']) };
+    };
+    expect(await ask(`{ parliamentMember(key: "${id}") { speeches } }`)).toEqual({
+      data: { parliamentMember: null },
+      codes: ['BAD_USER_INPUT'],
+    });
+    expect(await ask(`{ parliamentMember(key: "1") { speeches(q: "${id}") } }`)).toEqual({
+      data: { parliamentMember: { speeches: null } },
+      codes: ['BAD_USER_INPUT'],
+    });
+    for (const [source, data] of [
+      [
+        `{ parliamentMember { speeches(q: "${OTHER}", after: "${id}") } }`,
+        { parliamentMember: { speeches: 1 } },
+      ],
+      [`{ company { find(q: "${id}") } }`, { company: { find: 1 } }],
+    ] as const)
+      expect(await ask(source)).toEqual({ data, codes: undefined });
   });
 });
 
