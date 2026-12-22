@@ -202,6 +202,101 @@ describe('the PNRR repository every surface gets', () => {
     });
   });
 
+  it('masks a name that the title of a commitment repeats, as in the title of a project', async () => {
+    const row = {
+      commitmentKey: 'c1',
+      beneficiaryCui: PERSON,
+      beneficiaryName: NAME,
+      contractTitle: 'Lucrări cu FICTIV TESTESCU, în zona centrală',
+    };
+    const company = {
+      commitmentKey: 'c2',
+      beneficiaryCui: COMPANY,
+      beneficiaryName: COMPANY_NAME,
+      contractTitle: `Lucrări pentru ${COMPANY_NAME}`,
+    };
+    // No code, and no type in this answer: its own form marker says whose name it is.
+    const uncoded = { ...row, commitmentKey: 'c3', beneficiaryCui: null };
+    const served = {
+      beneficiaryName: MASKED,
+      contractTitle: 'Lucrări cu FI***V TE*****U, în zona centrală',
+    };
+    const repo = maskedPnrrRepo(
+      answering({
+        listCommitments: async () => ok(page([row, company, uncoded])),
+        getCommitment: async () => ok(row),
+      }),
+      forms().repo
+    );
+    expect((await repo.listCommitments(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(
+      page([{ ...row, ...served }, company, { ...uncoded, ...served }])
+    );
+    expect((await repo.getCommitment('c1'))._unsafeUnwrap()).toEqual({ ...row, ...served });
+
+    const absent = maskedPnrrRepo(
+      answering({ getCommitment: async () => ok(null) }),
+      forms('fails').repo
+    );
+    expect((await absent.getCommitment('none'))._unsafeUnwrap()).toBeNull();
+    const refused = maskedPnrrRepo(
+      answering({ getCommitment: async () => ok(row) }),
+      forms('fails').repo
+    );
+    expect((await refused.getCommitment('c1')).isErr()).toBe(true);
+  });
+
+  it('leaves a title that does not repeat the name, and one that repeats a single word of it', async () => {
+    const titles = [
+      'Lucrări în zona centrală, etapa II',
+      // One word of a longer name says nothing: it can be a place or a common word.
+      'Împădurire în pădurea FICTIV',
+      null,
+    ];
+    const rows = titles.map((contractTitle) => ({
+      beneficiaryCui: PERSON,
+      beneficiaryName: 'Testescu Fictiv Altcineva PFA',
+      beneficiaryType: null,
+      contractTitle,
+    }));
+    const repo = maskedPnrrRepo(
+      answering({
+        listProjects: async () => ok(page(rows)),
+        listCommitments: async () => ok(page(rows)),
+      }),
+      forms().repo
+    );
+    const served = page(
+      rows.map((row) => ({ ...row, beneficiaryName: 'Te*****u Fi***v Al******a PFA' }))
+    );
+    expect((await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(served);
+    expect((await repo.listCommitments(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(served);
+  });
+
+  it('hides a name of only short words that a title repeats, for which no name is served', async () => {
+    const row = {
+      beneficiaryCui: PERSON,
+      beneficiaryName: 'QAB XIW PFA',
+      beneficiaryType: null,
+      contractTitle: 'Lucrări pentru Xiw QAB, în zona ABC',
+    };
+    const partial = { ...row, contractTitle: 'Lucrări în zona QAB' };
+    const repo = maskedPnrrRepo(
+      answering({
+        listProjects: async () => ok(page([row, partial])),
+        getCommitment: async () => ok(row),
+      }),
+      forms().repo
+    );
+    const hidden = { beneficiaryName: null, contractTitle: 'Lucrări pentru *** ***, în zona ABC' };
+    expect((await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(
+      page([
+        { ...row, ...hidden },
+        { ...partial, beneficiaryName: null },
+      ])
+    );
+    expect((await repo.getCommitment('c1'))._unsafeUnwrap()).toEqual({ ...row, ...hidden });
+  });
+
   it('one record and its history', async () => {
     const project = { projectKey: 'p1', beneficiaryCui: PERSON, beneficiaryName: NAME };
     const repo = maskedPnrrRepo(
@@ -380,8 +475,10 @@ describe('the name fields of the PNRR answers', () => {
     'PnrrProjectFacetValue.label': 'a component, a measure, a status or a county',
     'PnrrPaymentAggRow.label': 'a component, a measure, a county or a year',
     'PnrrFundingCall.title': 'the title of a funding call',
-    'PnrrCommitment.contractTitle': 'the title of a financing contract (free text)',
-    'PnrrProject.contractTitle': 'the title of a financing contract (free text)',
+    'PnrrCommitment.contractTitle':
+      'the title of a financing contract (free text): a repeated beneficiary name is masked',
+    'PnrrProject.contractTitle':
+      'the title of a financing contract (free text): a repeated beneficiary name is masked',
     'PnrrProject.timelineLabel': 'a step of the project timeline',
     'PnrrPlaceProfile.sourceLocalityLabelValue': 'always null',
     'PnrrPlaceSummary.sourceLocalityLabelValue': 'always null',

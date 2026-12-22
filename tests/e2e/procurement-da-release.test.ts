@@ -35,6 +35,7 @@ import { maskPersonName, type ProdDatabase } from '@/modules/shared/index.js';
 import { makeNaturalPersonFormRepo } from '@/modules/shared/shell/repo/natural-person-form-repo.js';
 
 import { dockerCliUp } from './disposable-postgres.js';
+import { createOnrcFormsRelations, dropOnrcFormsRelations } from '../fixtures/onrc-forms-ddl.js';
 import {
   BAD_CODE_SUPPLIER,
   BUYER,
@@ -1819,16 +1820,7 @@ describe('PROC-DNZ3: party names of a natural-person form', () => {
         }),
       });
     }
-    await sql`create schema if not exists companies_v2`.execute(admin);
-    await sql`create table companies_v2.onrc_current_publication (
-                publication_state text, edition_id bigint)`.execute(admin);
-    await sql`create table companies_v2.onrc_editions (edition_id bigint, state text)`.execute(
-      admin
-    );
-    await sql`create table companies_v2.onrc_edition_profiles (
-                edition_id bigint, cui text, eligibility_reason text, legal_form text)`.execute(
-      admin
-    );
+    await createOnrcFormsRelations(admin);
     const masked: DaReleaseDeps = {
       repo: maskedDaReleaseRepo(makeDaReleaseRepo(reader, true), makeNaturalPersonFormRepo(admin)),
     };
@@ -1881,9 +1873,7 @@ describe('PROC-DNZ3: party names of a natural-person form', () => {
         expect(answer.isErr(), read).toBe(true);
       }
     } finally {
-      await sql`drop table companies_v2.onrc_edition_profiles`.execute(admin);
-      await sql`drop table companies_v2.onrc_editions`.execute(admin);
-      await sql`drop table companies_v2.onrc_current_publication`.execute(admin);
+      await dropOnrcFormsRelations(admin);
     }
   });
 });
