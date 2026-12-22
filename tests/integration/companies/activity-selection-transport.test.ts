@@ -626,6 +626,82 @@ describe('long-format-only statements and public-flow wording on the transports'
     expect(out.item?.publicMoney?.totalRon).toBe('2551589338.63');
     expect(snapshot.description).toContain('not proof of payment');
     expect(snapshot.description).not.toContain('public money received');
+    // Several kinds: each with its own sum, three at most, and no total anywhere.
+    const kinds = [
+      ...[
+        ['pnrr_commitment', '512.30'],
+        ['pnrr_payment', '305.70'],
+        ['procurement_contract', '4.25'],
+        ['direct_acquisition', '1.15'],
+      ],
+    ].map(([flowType = '', totalAmountRon = '']) => ({
+      ...{ flowType, count: 1, knownAmountCount: 1, totalAmountRon },
+    }));
+    const several = (await makeCompaniesMcpTools({
+      ...deps(repo),
+      flowsRepo: {
+        ...stubFlows(),
+        getIncomingMoney: vi.fn(async () =>
+          ok({
+            summary: {
+              direction: 'in' as const,
+              ...{ count: 4, knownAmountCount: 4, totalAmountRon: null },
+              ...{ minYear: 2022, maxYear: 2026, byFlowType: kinds, byYear: [] },
+            },
+            topPayers: [],
+          })
+        ),
+      },
+      clientBaseUrl: 'x',
+    })
+      .find((t) => t.name === 'get_company_snapshot')
+      ?.handler({ cui: CUI })) as typeof out;
+    expect(several.summary).toContain(
+      'incoming public flows as payee: 4 record(s) of 4 kinds, not added together: pnrr_commitment: 512.30 RON, pnrr_payment: 305.70 RON, procurement_contract: 4.25 RON and 1 more kind, not proof of payment'
+    );
+    expect(several.item?.publicMoney?.totalRon).toBeNull();
+    expect(JSON.stringify(several)).not.toContain('823.40');
+    // A kind without any known amount is unknown, never 0; one with some is a part of its sum.
+    const sentence = async (
+      rows: readonly (readonly [string, number, number, string])[]
+    ): Promise<string> => {
+      const byFlowType = rows.map(([flowType, count, knownAmountCount, totalAmountRon]) => ({
+        ...{ flowType, count, knownAmountCount, totalAmountRon },
+      }));
+      const count = rows.reduce((sum, row) => sum + row[1], 0);
+      const totalAmountRon = rows.length > 1 ? null : (rows[0]?.[3] ?? '0');
+      const answer = (await makeCompaniesMcpTools({
+        ...deps(repo),
+        flowsRepo: {
+          ...stubFlows(),
+          getIncomingMoney: vi.fn(async () =>
+            ok({
+              summary: {
+                direction: 'in' as const,
+                ...{ count, knownAmountCount: 0, totalAmountRon, byFlowType },
+                ...{ minYear: 2022, maxYear: 2026, byYear: [] },
+              },
+              topPayers: [],
+            })
+          ),
+        },
+        clientBaseUrl: 'x',
+      })
+        .find((t) => t.name === 'get_company_snapshot')
+        ?.handler({ cui: CUI })) as { summary?: string };
+      return answer.summary ?? '';
+    };
+    const unknown = ['pnrr_commitment', 3, 0, '0'] as const;
+    const partial = ['procurement_contract', 4, 2, '4.25'] as const;
+    expect(await sentence([partial, unknown])).toContain(
+      '7 record(s) of 2 kinds, not added together: procurement_contract: known subtotal 4.25 RON for 2 of 4, pnrr_commitment: RON amounts unavailable, not proof of payment'
+    );
+    expect(await sentence([unknown])).toContain(
+      'as payee: RON amounts unavailable over 3 record(s), not proof of payment'
+    );
+    expect(await sentence([partial])).toContain(
+      'as payee: known subtotal 4.25 RON for 2 of 4 over 4 record(s), not proof of payment'
+    );
     // No indexed flow: said as such, never a verified zero.
     const none = (await makeCompaniesMcpTools({ ...deps(repo), clientBaseUrl: 'x' })
       .find((t) => t.name === 'get_company_snapshot')

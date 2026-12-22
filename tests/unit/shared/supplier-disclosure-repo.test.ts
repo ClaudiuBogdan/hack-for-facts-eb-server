@@ -9,6 +9,7 @@
 import { ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
+import { makeFlowsRepo } from '@/modules/shared/shell/repo/flows-repo.js';
 import {
   makeSupplierDisclosureRepo,
   withSupplierDisclosure,
@@ -302,6 +303,42 @@ describe('flows decorator', () => {
     expect(calls).toEqual([
       { method: 'incoming', options: { excludeFlowTypes: ['direct_acquisition'] } },
     ]);
+  });
+
+  it('gives a withheld supplier the total of its other kind, with no sign of the withheld one', async () => {
+    const CONTRACTS = { flow_type: 'procurement_contract', count: '2', total: '4.25' };
+    const DIRECT = { flow_type: 'direct_acquisition', count: '1', total: '1.15' };
+    const flows = makeFlowsRepo(
+      makeCapturingDb([], {
+        respond: (text) => {
+          const kinds = /flow_type"? not in/u.test(text) ? [CONTRACTS] : [CONTRACTS, DIRECT];
+          const count = String(kinds.reduce((sum, row) => sum + Number(row.count), 0));
+          const years = { min_year: 2024, max_year: 2024 };
+          if (text.includes('select 1 as part')) {
+            return [
+              { part: 1, count, known: count, total: null, ...years },
+              ...kinds.map((row) => ({ part: 2, known: row.count, ...row })),
+            ];
+          }
+          if (!text.includes('group by')) return [{ count, known_amount_count: count, ...years }];
+          return kinds.map((row) => ({ known_amount_count: row.count, ...row }));
+        },
+      })
+    );
+    const read = async (codes: string[]) => {
+      const gated = withSupplierDisclosure(flows, disclosure(true, codes));
+      const money = await gated.getIncomingMoney('30254716', 50, { omitTopPayers: true });
+      const summary = await gated.getFlowSummary('30254716', 'in');
+      return [money._unsafeUnwrap().summary, summary._unsafeUnwrap()];
+    };
+    for (const withheld of await read([])) {
+      expect(withheld).toMatchObject({ count: 2, knownAmountCount: 2, totalAmountRon: '4.25' });
+      expect(withheld.byFlowType.map((row) => row.flowType)).toEqual(['procurement_contract']);
+    }
+    for (const shown of await read(['30254716'])) {
+      expect(shown).toMatchObject({ count: 3, totalAmountRon: null });
+      expect(shown.byFlowType).toHaveLength(2);
+    }
   });
 
   it('reads a public code, or any code with the rule disabled, unchanged', async () => {

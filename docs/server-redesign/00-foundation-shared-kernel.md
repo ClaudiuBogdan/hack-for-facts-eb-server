@@ -702,6 +702,11 @@ slot; no per-request gate logic.
 - **Never mix grains in one answer.** A response that combines `flows.money_flows`
   with a source rollup must label both grains. Each plan declares, per flow
   question, which source is authoritative.
+- **Never add amounts of different `flow_type`s.** Each is its own kind of money,
+  and the same money can stand in two of them (a commitment and its payments). A
+  flow total is served for flows of one type only and is null otherwise
+  (`core/flow-totals.ts`); the sums per type stand beside it, and top
+  counterparties are ranked per party and type.
 
 ### 14.7 Contributor registry is the single cross-source mechanism (amends §4.4/§6.2)
 

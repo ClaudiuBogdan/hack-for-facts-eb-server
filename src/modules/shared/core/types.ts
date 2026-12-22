@@ -291,9 +291,10 @@ export interface FlowYearBreakdown {
 export interface FlowSummary {
   readonly direction: FlowDirection;
   readonly count: number;
-  /** Rows included in the RON sum. Other rows have no RON amount. */
+  /** Rows with a RON amount. The other rows have none. */
   readonly knownAmountCount: number;
-  readonly totalAmountRon: Money;
+  /** Null for flows of more than one kind (`flowType`): their sums are never added (`oneKindTotal`). */
+  readonly totalAmountRon: Money | null;
   readonly minYear: number | null;
   readonly maxYear: number | null;
   readonly byFlowType: readonly FlowTypeBreakdown[];
@@ -301,17 +302,18 @@ export interface FlowSummary {
   readonly byYear: readonly FlowYearBreakdown[];
 }
 
-/** A counterparty rollup (top payers/payees). */
+/** A counterparty rollup (top payers/payees): one per party and kind of money. */
 export interface Counterparty {
   readonly cui: Cui;
   readonly name: string | null;
+  readonly flowType: string;
   readonly totalAmountRon: Money;
   readonly flowCount: number;
 }
 
 /**
  * A payee's incoming money, read on one pool connection (Company.publicMoney): the summary
- * with its per-(year, flow_type) breakdown, and the top payers by sum.
+ * with its per-(year, flow_type) breakdown, and the top (payer, flow_type) pairs by sum.
  */
 export interface IncomingMoney {
   readonly summary: FlowSummary;

@@ -195,11 +195,10 @@ describe('get_entity_snapshot', () => {
               ? {
                   count: '6',
                   known_amount_count: '3',
-                  total: '10.25',
                   min_year: 2024,
                   max_year: 2025,
                 }
-              : { count: '2', known_amount_count: '0', total: '0', min_year: 2024, max_year: 2024 },
+              : { count: '2', known_amount_count: '0', min_year: 2024, max_year: 2024 },
           ];
         },
       })
@@ -211,23 +210,33 @@ describe('get_entity_snapshot', () => {
       flowsIn: {
         count: 6,
         knownAmountCount: 3,
-        knownAmountRon: '10.25',
+        // Three kinds: neither a total nor a subtotal over them.
+        knownAmountRon: null,
         totalAmountRon: null,
+        totalNullReason: 'different_kinds',
         byYear: null,
         byFlowType: [
           { flowType: 'mixed', knownAmountCount: 2, knownAmountRon: '10.25', totalAmountRon: null },
-          { flowType: 'unknown', knownAmountCount: 0, knownAmountRon: null, totalAmountRon: null },
           {
             flowType: 'known_zero',
             knownAmountCount: 1,
             knownAmountRon: '0.00',
             totalAmountRon: '0.00',
           },
+          { flowType: 'unknown', knownAmountCount: 0, knownAmountRon: null, totalAmountRon: null },
         ],
       },
-      flowsOut: { count: 2, knownAmountCount: 0, knownAmountRon: null, totalAmountRon: null },
+      flowsOut: {
+        count: 2,
+        knownAmountCount: 0,
+        knownAmountRon: null,
+        totalAmountRon: null,
+        totalNullReason: 'missing_amounts',
+      },
     });
-    expect(res.summary).toContain('known subtotal 10.25 RON for 3 of 6');
+    expect(res.summary).toContain(
+      '6 inbound flows of 3 kinds, not added together: mixed: known subtotal 10.25 RON for 2 of 3, known_zero: 0.00 RON, unknown: RON amounts unavailable; 2 outbound flows'
+    );
     expect(res.summary).toContain('2 outbound flows (RON amounts unavailable)');
   });
 
@@ -237,7 +246,7 @@ describe('get_entity_snapshot', () => {
         respond: (sql) =>
           sql.includes('group by')
             ? []
-            : [{ count: '0', known_amount_count: '0', total: '0', min_year: null, max_year: null }],
+            : [{ count: '0', known_amount_count: '0', min_year: null, max_year: null }],
       })
     );
     const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
@@ -247,11 +256,64 @@ describe('get_entity_snapshot', () => {
         knownAmountCount: 0,
         knownAmountRon: '0',
         totalAmountRon: '0',
+        totalNullReason: null,
         byFlowType: [],
         byYear: null,
       },
     });
     expect(res.summary).toContain('0 inbound flows (0 RON)');
+  });
+
+  it('never adds a commitment to its payments, inbound or outbound, and names three kinds at most', async () => {
+    const kinds = [
+      { flow_type: 'procurement_contract', count: '2', known_amount_count: '2', total: '4.25' },
+      { flow_type: 'pnrr_payment', count: '5', known_amount_count: '5', total: '305.70' },
+      { flow_type: 'direct_acquisition', count: '1', known_amount_count: '1', total: '1.15' },
+      { flow_type: 'pnrr_commitment', count: '3', known_amount_count: '3', total: '512.30' },
+    ];
+    const flowsRepo = makeFlowsRepo(
+      makeCapturingDb([], {
+        respond: (sql) =>
+          sql.includes('group by')
+            ? kinds
+            : [{ count: '11', known_amount_count: '11', min_year: 2022, max_year: 2026 }],
+      })
+    );
+    const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
+    const text = JSON.stringify(res);
+    for (const mixed of ['823.40', '818.00', '5.40', '309.95']) expect(text).not.toContain(mixed);
+    for (const direction of ['inbound', 'outbound']) {
+      expect(res.summary).toContain(
+        `11 ${direction} flows of 4 kinds, not added together: pnrr_commitment: 512.30 RON, pnrr_payment: 305.70 RON, procurement_contract: 4.25 RON and 1 more kind`
+      );
+    }
+    const item = res.item as Record<'flowsIn' | 'flowsOut', Record<string, unknown>>;
+    for (const flows of [item.flowsIn, item.flowsOut]) {
+      expect(flows).toMatchObject({
+        ...{ count: 11, totalAmountRon: null, knownAmountRon: null },
+        totalNullReason: 'different_kinds',
+      });
+      expect(flows['byFlowType']).toHaveLength(4);
+    }
+  });
+
+  it('keeps the total of flows that are all of one kind, also with missing amounts', async () => {
+    const flowsRepo = makeFlowsRepo(
+      makeCapturingDb([], {
+        respond: (sql) =>
+          sql.includes('group by')
+            ? [{ flow_type: 'pnrr_payment', count: '6', known_amount_count: '3', total: '10.25' }]
+            : [{ count: '6', known_amount_count: '3', min_year: 2024, max_year: 2025 }],
+      })
+    );
+    const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
+    expect(res.item).toMatchObject({
+      flowsIn: {
+        ...{ totalAmountRon: null, knownAmountRon: '10.25' },
+        totalNullReason: 'missing_amounts',
+      },
+    });
+    expect(res.summary).toContain('known subtotal 10.25 RON for 3 of 6');
   });
 
   it('summarizes a CUI with no organization record', async () => {

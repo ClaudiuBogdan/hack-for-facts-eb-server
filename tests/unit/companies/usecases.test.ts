@@ -279,7 +279,10 @@ describe('makeCompanyProfile', () => {
           ],
         },
         topPayers: [
-          { cui: '9930002', name: 'PAYER TEST', totalAmountRon: '1816445170.99', flowCount: 3 },
+          {
+            ...{ cui: '9930002', name: 'PAYER TEST', flowType: 'direct_acquisition' },
+            ...{ totalAmountRon: '1816445170.99', flowCount: 3 },
+          },
         ],
       })
     );
@@ -294,7 +297,7 @@ describe('makeCompanyProfile', () => {
             flowCount: number;
             byYear: { year: number | null }[];
             byFlowType: { flowType: string }[];
-            topPayers: { cui: string; name: string | null; totalRon: string; count: number }[];
+            topPayers: Record<string, unknown>[];
           } | null;
         };
       }
@@ -305,9 +308,41 @@ describe('makeCompanyProfile', () => {
     expect(pm?.byYear[0]?.year).toBe(2024);
     expect(pm?.byFlowType[0]?.flowType).toBe('direct_acquisition');
     expect(pm?.topPayers).toEqual([
-      { cui: '9930002', name: 'PAYER TEST', totalRon: '1816445170.99', count: 3 },
+      {
+        ...{ cui: '9930002', name: 'PAYER TEST', flowType: 'direct_acquisition' },
+        ...{ totalRon: '1816445170.99', count: 3 },
+      },
     ]);
     expect(getIncomingMoney).toHaveBeenCalledWith('2816464', 50);
+  });
+
+  it('has no total for public money of more than one kind, and keeps the sum of each', async () => {
+    const kind = (flowType: string, totalAmountRon: string) => ({
+      ...{ flowType, count: 1, knownAmountCount: 1, totalAmountRon },
+    });
+    const d = deps({
+      flows: {
+        getIncomingMoney: vi.fn(async () =>
+          ok({
+            summary: {
+              direction: 'in' as const,
+              ...{ count: 2, knownAmountCount: 2, totalAmountRon: null },
+              ...{ minYear: 2024, maxYear: 2024, byYear: [] },
+              byFlowType: [kind('pnrr_commitment', '512.30'), kind('pnrr_payment', '305.70')],
+            },
+            topPayers: [],
+          })
+        ),
+      },
+    });
+    const money = (await makeCompanyPublicMoney(d, '2816464'))._unsafeUnwrap();
+    expect(money).toMatchObject({
+      ...{ totalRon: null, flowCount: 2 },
+      byFlowType: [
+        { flowType: 'pnrr_commitment', totalRon: '512.30' },
+        { flowType: 'pnrr_payment', totalRon: '305.70' },
+      ],
+    });
   });
 
   it('reads public money in one kernel read, never the summary and counterparty pair', async () => {

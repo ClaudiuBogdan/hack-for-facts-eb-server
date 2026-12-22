@@ -3,7 +3,7 @@
  * entity card: identity, money-flow stat tiles, per-source presence badges.
  */
 
-import { flowStat, type FlowSummaryView, type SnapshotStat } from './coverage.js';
+import { flowFigures, flowPeriod, type FlowSummaryView, type SnapshotStat } from './coverage.js';
 import { bootstrapWidget, type ToolEnvelope } from '../lib/bootstrap.js';
 import { SITE_BASE, httpLink } from '../lib/links.js';
 import { esc, formatNumber } from '../lib/format.js';
@@ -50,16 +50,25 @@ const render = (output: ToolEnvelope): void => {
       </div>
     </div>`;
 
-  const stat = ({ label, value, detail }: SnapshotStat): string => `
-    <div class="stat">
-      <div class="label">${esc(label)}</div>
+  const figure = ({ label, value, detail }: SnapshotStat): string => `
       <div class="value">${esc(value)}</div>
-      ${detail !== '' ? `<div class="sub">${esc(detail)}</div>` : ''}
+      ${label !== '' ? `<div class="kind">${esc(label)}</div>` : ''}
+      ${detail !== '' ? `<div class="sub">${esc(detail)}</div>` : ''}`;
+
+  // Neutral words: a commitment is no money received, and a contract's value no payment.
+  const direction = (label: string, flow: FlowSummaryView | undefined): string => {
+    const figures = flowFigures(flow);
+    // One figure has its years in its own detail.
+    const period = figures.length > 1 ? flowPeriod(flow) : '';
+    return `
+    <div class="stat">
+      <div class="label">${esc([label, period].filter((part) => part !== '').join(' · '))}</div>${figures.map(figure).join('')}
     </div>`;
+  };
 
   const stats = `<div class="stats">
-    ${stat(flowStat('Încasări', item.flowsIn))}
-    ${stat(flowStat('Plăți', item.flowsOut))}
+    ${direction('Intrări', item.flowsIn)}
+    ${direction('Ieșiri', item.flowsOut)}
   </div>`;
 
   const presence = (item.presence ?? [])

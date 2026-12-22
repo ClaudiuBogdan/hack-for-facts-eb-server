@@ -645,31 +645,37 @@ const objectsAndQuery = /* GraphQL */ `
     anaf: Date
   }
 
-  "Incoming public flows naming the company as payee (kernel FlowsRepo, grain-gated; never mixes registry + flow grains): awards, direct acquisitions, PNRR payments, commitments and subcontracts, one flowType per instrument. totalRon adds the native amounts of these unlike instruments: not money received and not proof of payment; quote instrument totals from byFlowType."
+  "Incoming public flows naming the company as payee (kernel FlowsRepo, grain-gated; never mixes registry + flow grains): awards, direct acquisitions, PNRR payments, commitments and subcontracts, one flowType per instrument. No sum here is money received or proof of payment."
   type CompanyPublicMoney {
-    totalRon: Money!
+    "The RON sum when all flows are of one flowType. Null when they are of more than one: unlike instruments, such as a commitment and its payments, are never added here. byFlowType has the sum per instrument. Whoever wants procurement in all can add two named sums, procurement_contract and direct_acquisition."
+    totalRon: Money
+    "Records of every flowType; it counts records, not money."
     flowCount: Int!
     "Per-(year, flowType) breakdown; year is populated (flow_year)."
     byYear: [CompanyPublicMoneyYear!]!
     "Per-flowType rollup (year-agnostic), largest total first."
     byFlowType: [CompanyPublicMoneyFlowType!]!
-    "Up to 50 payers by total, largest first; payers with equal totals (or none known) in payer-code text order."
+    "Up to 50 rows, one per payer and flowType (a payer with two instruments stands in two), largest total first; rows with equal totals (or none known) in payer-code text order, then by flowType."
     topPayers: [CompanyPublicMoneyPayer!]!
   }
   type CompanyPublicMoneyYear {
     year: Int
     flowType: String!
+    "The RON sum of the records that have an amount; also 0 when none has one, which is then no zero."
     totalRon: Money!
     count: Int!
   }
   type CompanyPublicMoneyFlowType {
     flowType: String!
+    "The RON sum of the records that have an amount; also 0 when none has one, which is then no zero."
     totalRon: Money!
     count: Int!
   }
   type CompanyPublicMoneyPayer {
     cui: CUI
     name: String
+    flowType: String!
+    "The RON sum of the records that have an amount; also 0 when none has one, which is then no zero."
     totalRon: Money!
     count: Int!
   }

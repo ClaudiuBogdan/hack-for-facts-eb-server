@@ -896,6 +896,39 @@ describe('Entity field resolvers', () => {
   });
 });
 
+it('answers an entity with several kinds of money: no total, no error, the sum of each kind', async () => {
+  const kinds = [
+    { flowType: 'pnrr_commitment', count: 1, knownAmountCount: 1, totalAmountRon: '512.30' },
+    { flowType: 'pnrr_payment', count: 2, knownAmountCount: 2, totalAmountRon: '305.70' },
+  ];
+  const deps = makeEntityDeps(ORG);
+  const schema = makeExecutableSchema({
+    typeDefs: baseTypeDefs,
+    resolvers: makeKernelResolvers({
+      ...deps,
+      flowsRepo: {
+        getFlowSummary: async (_cui: string, direction: 'in' | 'out') =>
+          ok({ ...flowSummary(direction), count: 3, totalAmountRon: null, byFlowType: kinds }),
+      } as never,
+    }) as never,
+    resolverValidationOptions: { requireResolversToMatchSchema: 'ignore' },
+  });
+  const flows = '{ count totalAmountRon byFlowType { flowType totalAmountRon } }';
+  const response = await graphql({
+    schema,
+    source: `{ entity(cui: "${ORG.cui ?? ''}") { flowsIn ${flows} flowsOut ${flows} } }`,
+    contextValue: ctx(),
+  });
+  expect(response.errors).toBeUndefined();
+  const served = {
+    ...{ count: 3, totalAmountRon: null },
+    byFlowType: kinds.map(({ flowType, totalAmountRon }) => ({ flowType, totalAmountRon })),
+  };
+  expect(response.data).toEqual({
+    entity: { flowsIn: served, flowsOut: served },
+  });
+});
+
 it('passes the INS scope through GraphQL and isolates its cached result', async () => {
   const matrix = makeHit({
     docType: 'ins_dataset',

@@ -160,8 +160,8 @@ export interface FlowsRepo {
    * A payee's incoming money (Company.publicMoney), read one statement after the other
    * on ONE held pool connection: the same figures as `getFlowSummary(cui, 'in', true)`
    * and `getTopCounterparties(cui, 'in', limit)` with the same options. Two orders the
-   * pair left open are fixed: payers with equal sums are taken in payer-code text order
-   * (so which of them fill the last places is fixed), and the per-type rows come largest
+   * pair left open are fixed: payers with equal sums are taken in payer-code text order,
+   * then by flow type (so which of them fill the last places is fixed), and the per-type rows come largest
    * total first. The pair ran four statements over the same flows at once, each on its
    * own pool connection, for seconds on a high-degree payee.
    */
@@ -171,12 +171,14 @@ export interface FlowsRepo {
     options?: FlowReadOptions
   ): Promise<Result<IncomingMoney, ApiError>>;
   listFlows(cui: Cui, options: FlowListOptions): Promise<Result<CursorPage<MoneyFlow>, ApiError>>;
+  /** Not served today. An edge adds every flow type: split it by type before serving it (§14.6). */
   getCounterpartyNetwork(
     rootCui: Cui,
     depth: number,
     nodeLimit: number,
     options?: FlowReadOptions
   ): Promise<Result<CounterpartyNetwork, ApiError>>;
+  /** Not served today. Without a `flowType` filter a group adds every flow type, except by `flow_type`. */
   aggregateFlows(
     groupBy: 'year' | 'flow_type' | 'county' | 'cpv',
     filters: { flowType?: string; yearFrom?: number; yearTo?: number }

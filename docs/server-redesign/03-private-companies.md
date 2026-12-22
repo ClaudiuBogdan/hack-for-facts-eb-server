@@ -415,7 +415,7 @@ type CompanyAddress {
   locality: String
 }
 type CompanyPublicMoney {
-  totalRon: Money!
+  totalRon: Money # null with more than one flowType: unlike instruments are never added
   flowCount: Int!
   byYear: [CompanyPublicMoneyYear!]!
   topPayers: [CompanyPublicMoneyPayer!]!
@@ -426,9 +426,10 @@ type CompanyPublicMoneyYear {
   totalRon: Money!
   count: Int!
 }
-type CompanyPublicMoneyPayer {
+type CompanyPublicMoneyPayer { # one row per payer and flowType
   cui: CUI
   name: String
+  flowType: String!
   totalRon: Money!
   count: Int!
 }
