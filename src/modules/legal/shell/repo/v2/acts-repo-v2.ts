@@ -31,7 +31,7 @@ import {
   invalidInput,
 } from '@/modules/shared/index.js';
 
-import { legacyDocumentRenderPublic, type StatedStatus } from './gate.js';
+import { legacyDocumentRenderPublic, type LegalBridgeGate, type StatedStatus } from './gate.js';
 import { makeStatedStatus } from './held-status.js';
 import {
   ID_RE,
@@ -89,6 +89,8 @@ export interface MakeLegalActsRepoV2Deps {
   readonly db: Db;
   /** The legacy repo: the bridge for status events, the feed and amendment counts. */
   readonly legacy: LegalActsRepo;
+  /** The status rule the other repos of the bridge read (V2 bridge gate); by default its own. */
+  readonly status?: LegalBridgeGate['status'];
   /** The day the default form is computed for (tests pin it). */
   /**
    * The day the default form reads the act as of. Default null: every known
@@ -210,7 +212,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
   const { db, legacy } = deps;
   const today = deps.today ?? ((): string | null => null);
 
-  const statedStatus = makeStatedStatus(db);
+  const statedStatus = deps.status ?? makeStatedStatus(db);
 
   // ── act notices (migration 20261201T100000; owner, 2026-11-29) ───────────────
 
@@ -892,12 +894,12 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
       o.dir === 'desc'
         ? sql`order by ${sortInfo.expr} desc nulls last, a.act_id desc`
         : sql`order by ${sortInfo.expr} asc nulls last, a.act_id asc`;
-    const from = v2ActsFrom({
-      legacy: sortInfo.legacy || filterUses(o.filter, LEGACY_FIELDS),
-      summary: filterUses(o.filter, SUMMARY_FIELDS),
-      stated: await statedStatus(),
-    });
     try {
+      const from = v2ActsFrom({
+        legacy: sortInfo.legacy || filterUses(o.filter, LEGACY_FIELDS),
+        summary: filterUses(o.filter, SUMMARY_FIELDS),
+        stated: await statedStatus(),
+      });
       // The page of ids first, over only the joins it needs; the acts after.
       const page = await sql<{ act_id: string; sort_key: string | null }>`
         select a.act_id::text as act_id, ${sortInfo.expr}::text as sort_key
@@ -932,12 +934,12 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
   const countActs = async (filter: FilterInput): Promise<Result<number, ApiError>> => {
     const kernel = kernelConditions(legalActsSpec, filter);
     if (kernel.isErr()) return err(kernel.error);
-    const from = v2ActsFrom({
-      legacy: filterUses(filter, LEGACY_FIELDS),
-      summary: filterUses(filter, SUMMARY_FIELDS),
-      stated: await statedStatus(),
-    });
     try {
+      const from = v2ActsFrom({
+        legacy: filterUses(filter, LEGACY_FIELDS),
+        summary: filterUses(filter, SUMMARY_FIELDS),
+        stated: await statedStatus(),
+      });
       const result = await sql<{ cnt: string }>`
         select count(*) as cnt from ${from} where ${kernel.value}
       `.execute(db);
@@ -955,13 +957,13 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     if (dimSql === undefined) return err(invalidInput(`invalid dimension '${dim}'`, 'groupBy'));
     const kernel = kernelConditions(legalActsSpec, filter);
     if (kernel.isErr()) return err(kernel.error);
-    const base = v2ActsFrom({
-      legacy: dimSql.legacy === true || filterUses(filter, LEGACY_FIELDS),
-      summary: dimSql.lateral !== undefined || filterUses(filter, SUMMARY_FIELDS),
-      stated: await statedStatus(),
-    });
-    const from = dimSql.lateral === undefined ? base : sql`${base} ${dimSql.lateral}`;
     try {
+      const base = v2ActsFrom({
+        legacy: dimSql.legacy === true || filterUses(filter, LEGACY_FIELDS),
+        summary: dimSql.lateral !== undefined || filterUses(filter, SUMMARY_FIELDS),
+        stated: await statedStatus(),
+      });
+      const from = dimSql.lateral === undefined ? base : sql`${base} ${dimSql.lateral}`;
       const result = await sql<{ key: string | null; cnt: string }>`
         select ${dimSql.key} as key, ${dimSql.count} as cnt
           from ${from}

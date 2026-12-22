@@ -86,12 +86,22 @@ export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRe
     try {
       if (dim === 'act_type' || dim === 'status') {
         const stated = dim === 'status' ? await gate?.status() : undefined;
+        // On the bridge a status hint counts the acts the status filter finds.
         const value =
-          dim === 'act_type' ? sql.ref('a.act_type') : (stated?.of('a') ?? sql.ref('a.status'));
+          dim === 'act_type'
+            ? sql.ref('a.act_type')
+            : stated === undefined
+              ? sql.ref('a.status')
+              : sql`coalesce(${stated.of('a')}, 'necunoscut')`;
+        const from =
+          stated === undefined
+            ? sql`legal.acts a where ${actGate}`
+            : sql`legal_v2.acts v left join legal.acts a on a.act_id = v.act_id
+                  ${stated.join(sql.ref('v.act_id'))}
+                  where v.privacy_class = 'public' and not v.ended`;
         const { rows } = await sql<{ value: string | null; cnt: string }>`
           select ${value} as value, count(*) as cnt
-            from legal.acts a ${stated?.join(sql.ref('a.act_id')) ?? sql``}
-           where ${value} ilike ${pattern} escape '\\' and ${actGate}
+            from ${from} and ${value} ilike ${pattern} escape '\\'
            group by 1 order by count(*) desc limit ${capped}
         `.execute(db);
         return ok(

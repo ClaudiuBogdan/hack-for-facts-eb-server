@@ -68,7 +68,7 @@ export const V2_SECTIONS_PER_ACT = 3;
 
 export const V2_SEMANTIC_CAVEAT = 'semantic search unavailable';
 export const V2_BRIDGED_FILTER_CAVEAT =
-  'Filtrele de stare, domeniu și categorie provin din corpusul anterior și se aplică doar rezultatelor afișate; totalurile nu le reflectă.';
+  'Filtrele de stare, domeniu și categorie se aplică doar rezultatelor afișate; totalurile nu le reflectă. Domeniul, categoria și, în lipsa unei citiri din texte, starea provin din corpusul anterior.';
 export const V2_CONSOLIDATION_CAVEAT =
   'Formele consolidate sunt neoficiale, cu caracter informativ; textul unui act nu este „textul în vigoare la o dată”.';
 

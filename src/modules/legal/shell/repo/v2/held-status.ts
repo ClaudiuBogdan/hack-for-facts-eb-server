@@ -28,15 +28,16 @@ import type { ProdDatabase } from '@/modules/shared/index.js';
 
 const RECHECK_MS = 60_000;
 
-/** Which of the two sources exist. */
+/** Which of the two sources can be read. */
 export interface HeldTables {
   readonly repeals: boolean;
   readonly reviews: boolean;
 }
 
 /**
- * A server deployed before a migration must answer. Rechecked after a minute
- * either way (a rolled-back migration reads as absent again).
+ * A server deployed before a migration must answer, and so must one whose login
+ * may not read the tables: both read as absent. Rechecked after a minute either
+ * way (a rolled-back migration reads as absent again).
  */
 export const makeHeldTablesProbe = (
   db: Kysely<ProdDatabase>,
@@ -46,9 +47,8 @@ export const makeHeldTablesProbe = (
   return async () => {
     if (seen !== null && now() - seen.at < RECHECK_MS) return seen.tables;
     const { rows } = await sql<HeldTables>`
-      select to_regclass('legal_v2.act_repeal') is not null
-         and to_regclass('legal_v2.act_repeal_set') is not null as repeals,
-             to_regclass('legal_v2.act_status_review') is not null as reviews
+      select ${readable('act_repeal')} and ${readable('act_repeal_set')} as repeals,
+             ${readable('act_status_review')} as reviews
     `.execute(db);
     seen = {
       tables: { repeals: rows[0]?.repeals === true, reviews: rows[0]?.reviews === true },
@@ -57,6 +57,10 @@ export const makeHeldTablesProbe = (
     return seen.tables;
   };
 };
+
+/** The table exists and this login may select from it (null when it does not exist). */
+const readable = (table: string): RawBuilder<boolean> =>
+  sql<boolean>`coalesce(has_table_privilege(to_regclass(${`legal_v2.${table}`}), 'select'), false)`;
 
 const TODAY = sql`(now() at time zone 'Europe/Bucharest')::date`;
 
@@ -67,13 +71,14 @@ const REPEALS = sql`
     join legal_v2.act_repeal_set s on s.set_id = r.set_id and s.is_current
    where r.effective_date <= ${TODAY}`;
 
+/** The publisher refuses `abrogat` before its day; such a row says nothing here either. */
 const REVIEWS = sql`
   select n.act_id, 2 as rank,
          case when n.repealed_from <= ${TODAY} then 'abrogat' else n.status end as status,
          n.repealed_from, n.by_act_id, 'reviewed_text' as signal
     from (select distinct on (act_id) act_id, status, repealed_from, by_act_id
             from legal_v2.act_status_review order by act_id, review_id desc) n
-   where n.status is not null`;
+   where n.status is not null and (n.status <> 'abrogat' or n.repealed_from <= ${TODAY})`;
 
 /**
  * The status the texts give, at most one row an act: `status` as of today,

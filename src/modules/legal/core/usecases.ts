@@ -708,8 +708,10 @@ export const searchLegal = async (
             : `Numărul ${exact.actNumber}/${String(exact.actYear)} desemnează cel puțin ${String(eligible.length)} acte diferite (lista este limitată); precizați emitentul.`
         );
       }
-      // An act the previous corpus lacks has no status or amendment count to state.
-      for (const card of cards) if (card.bridged !== false) caveats.push(honestyCaveat(card));
+      // An act the previous corpus lacks has no amendment count, and a status only from the held texts.
+      for (const card of cards)
+        if (card.bridged !== false || card.statusStated !== false)
+          caveats.push(honestyCaveat(card));
       caveats.push(
         deps.v2Engine !== undefined ? V2_CONSOLIDATION_CAVEAT : LEGAL_ORIGINAL_TEXT_CAVEAT
       );
@@ -911,7 +913,7 @@ const historicalCaveats = (
 };
 
 const honestyCaveat = (card: LegalActCard): string =>
-  `${card.displayCitation}: ${card.statusStated === false ? 'status neevaluat' : `status ${card.status}`}; ${amendmentCountPhrase(card.amendedAfterPublication)}.`;
+  `${card.displayCitation}: ${card.statusStated === false ? 'status neevaluat' : `status ${card.status}`}; ${amendmentCountPhrase(card.bridged === false ? null : card.amendedAfterPublication)}.`;
 
 // The client's act page (I-23: `/legal/...` is not a client route, and it has
 // no `section` parameter — its deep link is `nod`, a document-node path).

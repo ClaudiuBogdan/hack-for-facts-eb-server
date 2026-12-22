@@ -169,7 +169,13 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
   // The bridge reads the old corpus through the legal_v2 privacy gate.
   const gate = v2 ? makeV2BridgeGate(deps.db) : undefined;
   const legacyActs = makeLegalActsRepo(deps.db, gate);
-  const acts = v2 ? makeLegalActsRepoV2({ db: deps.db, legacy: legacyActs }) : legacyActs;
+  const acts = v2
+    ? makeLegalActsRepoV2({
+        db: deps.db,
+        legacy: legacyActs,
+        ...(gate !== undefined && { status: gate.status }),
+      })
+    : legacyActs;
   const graph = makeLegalGraphRepo(deps.db, gate);
   // One outline reader on v2: search names a provision by the path the outline gives it.
   const v2Outline = v2 ? makeV2OutlineReader(deps.db) : undefined;

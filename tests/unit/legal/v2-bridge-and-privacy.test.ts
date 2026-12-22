@@ -38,6 +38,16 @@ const identity = {
   ended: false,
 };
 
+const resolvers = makeLegalResolvers({
+  acts: {} as LegalActsRepo,
+  graph: {} as never,
+  outline: {} as never,
+  render: {} as never,
+  searchDeps: {} as never,
+  resolveDeps: {} as never,
+}) as { LegalAct: Record<string, (parent: LegalAct) => unknown> };
+const field = (name: string, parent: LegalAct): unknown => resolvers.LegalAct[name]?.(parent);
+
 describe('the bridge', () => {
   it('labels bridged acts and leaves an act the old corpus lacks unbridged', () => {
     const bridged = mergeBridgedAct(identity, {
@@ -52,16 +62,6 @@ describe('the bridge', () => {
     const alone = mergeBridgedAct(identity, null, 'f9');
     expect(alone).toMatchObject({ bridged: false, bridgedFields: [], canonicalDocumentId: 'f9' });
   });
-
-  const resolvers = makeLegalResolvers({
-    acts: {} as LegalActsRepo,
-    graph: {} as never,
-    outline: {} as never,
-    render: {} as never,
-    searchDeps: {} as never,
-    resolveDeps: {} as never,
-  }) as { LegalAct: Record<string, (parent: LegalAct) => unknown> };
-  const field = (name: string, parent: LegalAct): unknown => resolvers.LegalAct[name]?.(parent);
 
   it('serves the bridged scalars as null for an unbridged act, and as stored otherwise', async () => {
     const alone = mergeBridgedAct(identity, null);
@@ -182,7 +182,7 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
   ) => {
     const db = makeCapturingDb(captured, {
       respond: (sql) =>
-        sql.includes('to_regclass(')
+        sql.includes('has_table_privilege(')
           ? [tables]
           : oneLine(sql).includes('from legal_v2.acts v left join legal.acts l')
             ? rows
@@ -224,6 +224,10 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
     const known = mergeBridgedAct(identity, null, null, held);
     expect(known).toMatchObject({ status: 'abrogat', statusStated: true, bridged: false });
     expect(exposeBridged(known)).toMatchObject({ status: 'abrogat', inDegree: null });
+    expect(field('status', known)).toBe('abrogat');
+    const evidence = { signal: 'held_text', effective_date: '2026-08-25', abrogated_by: [99] };
+    expect(field('statusEvidence', known)).toEqual(evidence);
+    expect(exposeBridged(known)['statusEvidence']).toEqual(evidence);
     const none = mergeBridgedAct(identity, null);
     expect(none.statusStated).toBe(false);
     expect(exposeBridged(none)).toMatchObject({ status: null, statusEvidence: null });
@@ -242,7 +246,9 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
     expect((await repo.findActById('7'))._unsafeUnwrap()?.status).toBe('abrogat');
     await repo.countActsBy('status', {});
     (await repo.countActs({ status: { in: ['abrogat'] } }))._unsafeUnwrap();
-    const reads = captured.map((c) => oneLine(c.sql)).filter((s) => !s.includes('to_regclass('));
+    const reads = captured
+      .map((c) => oneLine(c.sql))
+      .filter((s) => !s.includes('has_table_privilege('));
     expect(reads).toHaveLength(3);
     for (const read of reads) {
       expect(read).toContain('s.set_id = r.set_id and s.is_current');
@@ -258,9 +264,24 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
     const repo = repoOver({ repeals: false, reviews: false }, [row], captured);
     expect((await repo.findActById('7'))._unsafeUnwrap()?.status).toBe('in-vigoare');
     await repo.countActsBy('status', {});
-    const reads = captured.map((c) => c.sql).filter((s) => !s.includes('to_regclass('));
+    const reads = captured.map((c) => c.sql).filter((s) => !s.includes('has_table_privilege('));
     expect(reads).toHaveLength(2);
     for (const read of reads) expect(read).not.toMatch(/act_repeal|act_status_review/u);
+  });
+
+  it('returns an error, never a rejection, when the tables cannot be looked for', async () => {
+    const db = makeCapturingDb([], {
+      respond: (sql) => {
+        if (sql.includes('has_table_privilege(')) throw new Error('no connection');
+        return [];
+      },
+    });
+    const repo = makeLegalActsRepoV2({ db, legacy: makeLegalActsRepo(db) });
+    const page = { sort: 'act_year', dir: 'desc', page: { first: 5 } } as const;
+    expect((await repo.findActById('7')).isErr()).toBe(true);
+    expect((await repo.listActs({ filter: {}, ...page })).isErr()).toBe(true);
+    expect((await repo.countActs({})).isErr()).toBe(true);
+    expect((await repo.countActsBy('status', {})).isErr()).toBe(true);
   });
 
   it('looks for the tables at most once a minute', async () => {
@@ -337,7 +358,7 @@ describe('privacy: every legal_v2 read filters public rows', () => {
     const captured: CapturedQuery[] = [];
     const db = makeCapturingDb(captured, {
       respond: (sql) => {
-        if (sql.includes("to_regclass('legal_v2.act_repeal')")) return [{ present: true }];
+        if (sql.includes('has_table_privilege(')) return [{ repeals: true, reviews: true }];
         if (sql.includes('as act_ended') && sql.includes('gate.readable')) return [FORM_ROW];
         if (sql.includes('as form_id, f.act_id::text as act_id'))
           return [{ form_id: '9', act_id: '7' }];
