@@ -12,6 +12,7 @@
 import { err, ok, type Result } from 'neverthrow';
 
 import {
+  buildNextCursor,
   databaseError,
   foldDiacritics,
   invalidInput,
@@ -21,16 +22,17 @@ import {
   type CursorPage,
   type CursorPageRequest,
   type FilterInput,
-  type MeiliClient,
 } from '@/modules/shared/index.js';
 
 import { DOSSIER_CHILD_READ_CONCURRENCY, makeConcurrencyGate } from './concurrency.js';
 import { AGENDA_ITEM_KINDS, AGENDA_ITEMS_FIRST_MAX } from './constants.js';
+import { normalizeSpeechQ, SPEECHES_MANDATE_KEYS_MAX, utcEpochDay } from './speech-input.js';
+import { searchParliamentSittings, type SittingPage } from './speech-search.js';
+import { stenogramSessionsFhash } from './stenogram-filters.js';
 import {
   COHESION_VOTE_CAP,
   PARLIAMENT_RESOLVE_DIMS,
   VOTE_CHAMBERS_OK,
-  searchUnavailable,
   toStenogramSessionRef,
   transcriptUnavailable,
   type MemberActivityKind,
@@ -82,20 +84,13 @@ import {
 import type {
   CommitteeDocumentPage,
   OffsetResult,
-  ParliamentRepo,
-  ParliamentSpeechSearchPort,
+  ParliamentStenogramUsecaseDeps,
+  ParliamentUsecaseDeps,
 } from './ports.js';
 
-export interface ParliamentUsecaseDeps {
-  readonly repo: ParliamentRepo;
-  /** Kernel Meili client for name resolution (null → pg fallback only). */
-  readonly meili: MeiliClient | null;
-}
+export { normalizeSpeechQ, SPEECHES_MANDATE_KEYS_MAX, utcEpochDay };
 
-/** Without `speechSearch` a ranked search is refused; it is never replaced by another match. */
-export interface ParliamentStenogramUsecaseDeps extends ParliamentUsecaseDeps {
-  readonly speechSearch?: ParliamentSpeechSearchPort;
-}
+export type { ParliamentStenogramUsecaseDeps, ParliamentUsecaseDeps };
 
 const VOTE_CHAMBER_SET = new Set(VOTE_CHAMBERS_OK);
 
@@ -712,20 +707,6 @@ export const getMemberSpeeches = (
 /** Max length of the member-speech search token (guards a pathological ILIKE). */
 export const SPEECH_Q_MAX = 200;
 
-/**
- * Normalize a member-speech `q`: trim, LOWER-CASE, and treat empty as ABSENT
- * (undefined). Pure + idempotent — the resolver threads the SAME normalized value into
- * both the repo call and the connection's cursor fhash so paging never mismatches on
- * the search term. Lower-casing is load-bearing for cursor identity: the predicate is
- * `ILIKE` (case-insensitive), so 'Lege' and 'lege' are the SAME effective query and
- * MUST share the fhash — normalizing to one canonical form guarantees they do.
- */
-export const normalizeSpeechQ = (q: string | null | undefined): string | undefined => {
-  if (q === null || q === undefined) return undefined;
-  const t = q.trim().toLowerCase();
-  return t === '' ? undefined : t;
-};
-
 export const getMemberSpeechesConnection = (
   deps: ParliamentUsecaseDeps,
   mandateKey: string,
@@ -807,17 +788,6 @@ export const SPEECHES_WINDOW_MAX_DAYS = 366;
  */
 export const SPEECHES_FULLTEXT_WINDOW_MAX_DAYS = 92;
 
-/** Parse 'YYYY-MM-DD' to a UTC epoch-day integer; null when malformed/impossible. */
-export const utcEpochDay = (s: unknown): number | null => {
-  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(s)) return null;
-  const [y = 0, m = 0, d = 0] = s.split('-').map(Number);
-  const ms = Date.UTC(y, m - 1, d);
-  const dt = new Date(ms);
-  // Round-trip check rejects impossible dates ('2026-02-30' would roll to March).
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
-  return ms / 86_400_000;
-};
-
 /**
  * The INCLUSIVE day-span of a filter's `spokenAt` window, or null unless BOTH ends
  * are present and valid and from ≤ to. Takes the TIGHTEST bounds across gte/lte
@@ -845,14 +815,6 @@ export const spokenAtWindowDays = (filter: FilterInput): number | null => {
   if (from > to) return null;
   return to - from + 1;
 };
-
-/**
- * Cardinality cap on `mandateKey` values (eq + in, deduped). Each mandate is a
- * bounded index slice (median 72 turns, worst ~35k), so a HANDFUL of mandates is
- * still bounded — but an uncapped `in:` list would let a caller reassemble a
- * near-global scan out of thousands of "bounds" (codex round-3 MAJOR).
- */
-export const SPEECHES_MANDATE_KEYS_MAX = 20;
 
 /** The deduped non-empty mandateKey values selected by eq + in. */
 const mandateKeyValues = (filter: FilterInput): readonly string[] => {
@@ -1088,19 +1050,34 @@ export interface ParliamentStenogramSessionsInput {
   readonly q?: string | null | undefined;
 }
 
-/** Canonical sittings, newest first. A `q` is refused, never answered by a narrower match. */
-export const listParliamentStenogramSessions = (
+/** Canonical sittings: newest first, or the best matches of a `q` first. */
+export const listParliamentStenogramSessions = async (
   deps: ParliamentStenogramUsecaseDeps,
   input: ParliamentStenogramSessionsInput
-): Promise<
-  Result<
-    CursorPage<ParliamentStenogramSession> & { total: number; totalEstimated: boolean },
-    ParliamentStenogramError
-  >
-> =>
-  normalizeSpeechQ(input.q) === undefined
-    ? deps.repo.listStenogramSessions(input.page, input.filter)
-    : Promise.resolve(err(searchUnavailable('sittings not searchable yet')));
+): Promise<Result<SittingPage, ParliamentStenogramError>> => {
+  const q = normalizeSpeechQ(input.q);
+  if (q !== undefined) return searchParliamentSittings(deps, q, input.filter, input.page);
+
+  const result = await deps.repo.listStenogramSessions(input.page, input.filter);
+  return result.map((page) => {
+    const fhash = stenogramSessionsFhash(input.filter);
+    return {
+      ...page,
+      asOf: null,
+      stale: null,
+      edges: page.items.map((node) => ({
+        node,
+        bestSpeech: null,
+        cursor: buildNextCursor({
+          sort: 'sessionDate',
+          dir: 'desc',
+          fhash,
+          lastKeys: [node.sessionDate ?? '', node.sessionKey],
+        }),
+      })),
+    };
+  });
+};
 
 /**
  * One session plus its ordered PUBLIC reading. Typed outcomes, all three distinct:

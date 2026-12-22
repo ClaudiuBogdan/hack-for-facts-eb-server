@@ -1339,7 +1339,7 @@ export const transcriptUnavailable = (
 });
 
 export const searchUnavailable = (
-  cause: 'not configured' | 'index refused' | 'engine failed' | 'sittings not searchable yet'
+  cause: 'not configured' | 'index refused' | 'engine failed' | 'too many searches'
 ): ParliamentSearchUnavailableError => ({
   type: 'SearchUnavailable',
   message: `parliamentary speech search is unavailable: ${cause}`,

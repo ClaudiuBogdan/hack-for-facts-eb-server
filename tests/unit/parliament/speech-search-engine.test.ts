@@ -3,8 +3,10 @@ import { EventEmitter } from 'node:events';
 import { ok } from 'neverthrow';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { rankedSittingsBody } from '@/modules/parliament/core/speech-search-query.js';
 import { makeParliamentResolvers } from '@/modules/parliament/shell/graphql/resolvers.js';
 import { makeParliamentMcpTools } from '@/modules/parliament/shell/mcp/tools.js';
+import { groupedSearch } from '@/modules/parliament/shell/search/grouped-search.js';
 import { makeSpeechSearch } from '@/modules/parliament/shell/search/speech-search.js';
 import { makeOpenSearchClient, type OpenSearchClient } from '@/modules/shared/index.js';
 
@@ -83,23 +85,27 @@ describe('speech search engine', () => {
       searchEngineUp: false,
       isApiKeyAuthorized: () => false,
     }) as Record<string, Record<string, (parent: null, args: unknown) => Promise<unknown>>>;
-    const tool = makeParliamentMcpTools({ ...deps, clientBaseUrl: 'https://example.invalid' }).find(
-      (t) => t.name === 'search_parliament_speeches'
-    )!;
-    const failure: unknown = await resolvers['Query']!['parliamentSpeechSearch']!(null, {
-      q,
-    }).catch((error: unknown) => error);
-    expect(failure).toMatchObject({
-      extensions: { code: 'SEARCH_UNAVAILABLE', docType: 'parliament-speeches' },
-    });
-    const result = await tool.handler({ q, sort: 'best_match' });
-    expect(result).toMatchObject({
-      ok: false,
-      errorCode: 'SEARCH_UNAVAILABLE',
-      meta: { docType: 'parliament-speeches' },
-    });
-    for (const token of [hash, q, body.reason, index])
-      expect(JSON.stringify([failure, result])).not.toContain(token);
+    const tools = makeParliamentMcpTools({ ...deps, clientBaseUrl: 'https://example.invalid' });
+    for (const [field, name] of [
+      ['parliamentSpeechSearch', 'search_parliament_speeches'],
+      ['parliamentStenogramSessions', 'search_parliament_stenogram_sessions'],
+    ] as const) {
+      const tool = tools.find((t) => t.name === name)!;
+      const failure: unknown = await resolvers['Query']![field]!(null, { q }).catch(
+        (error: unknown) => error
+      );
+      expect(failure).toMatchObject({
+        extensions: { code: 'SEARCH_UNAVAILABLE', docType: 'parliament-speeches' },
+      });
+      const result = await tool.handler({ q, sort: 'best_match' });
+      expect(result).toMatchObject({
+        ok: false,
+        errorCode: 'SEARCH_UNAVAILABLE',
+        meta: { docType: 'parliament-speeches' },
+      });
+      for (const token of [hash, q, body.reason, index])
+        expect(JSON.stringify([failure, result])).not.toContain(token);
+    }
   });
 
   it('refuses other mappings and incomplete or invalid stamps', async () => {
@@ -234,6 +240,131 @@ describe('speech search engine', () => {
     });
     expect((await unavailable.fragments(q, ['s'])).size).toBe(0);
     expect(JSON.stringify((await unavailable.rank(q, {}))._unsafeUnwrapErr())).not.toContain(q);
+  });
+});
+
+describe('grouped speech search', () => {
+  it('refuses duplicate sittings or more than 100 winners only for B', async () => {
+    for (const hits of [
+      [hit, { ...hit, _id: 'second' }],
+      Array.from({ length: 101 }, (_, i) => ({
+        _id: String(i),
+        _source: { session_key: String(i), text_hash: hash },
+      })),
+    ]) {
+      const search = engine({ ...complete, hits: { hits } });
+      expect((await search.rank(q, {}, 'sittings'))._unsafeUnwrapErr().type).toBe(
+        'SearchUnavailable'
+      );
+      expect((await search.rank(q, {})).isOk()).toBe(true);
+    }
+  });
+
+  it.each([true, false])(
+    'serializes B across adapters while A and C proceed (first succeeds=%s)',
+    async (success) => {
+      vi.useFakeTimers();
+      const calls: unknown[] = [];
+      const make = () =>
+        makeSpeechSearch({
+          index,
+          client: {
+            requestJson: async (method, _path, body) => {
+              if (method === 'GET') return ok({ status: 200, body: root });
+              calls.push(body);
+              if (calls.length === 1) {
+                await new Promise((resolve) => setTimeout(resolve, 600));
+                if (!success) throw new Error(q);
+              }
+              return ok({ status: 200, body: complete });
+            },
+          },
+        });
+      const first = make();
+      const second = make();
+      const active = first.rank(q, {}, 'sittings');
+      await vi.advanceTimersByTimeAsync(0);
+      const next = second.rank('next', {}, 'sittings');
+      await second.rank(q, {});
+      await second.fragments(q, ['s']);
+      await vi.advanceTimersByTimeAsync(599);
+      expect(calls).toEqual([
+        rankedSittingsBody(q, {}),
+        expect.objectContaining({ size: 200 }),
+        expect.objectContaining({ size: 1 }),
+      ]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await active).isOk()).toBe(success);
+      expect((await next).isOk()).toBe(true);
+      expect(calls[3]).toEqual(rankedSittingsBody('next', {}));
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
+
+  it('gives the turn to one waiting search at a time, in the order they came', async () => {
+    vi.useFakeTimers();
+    const order: string[] = [];
+    let active = 0;
+    let most = 0;
+    const run = (name: string) =>
+      groupedSearch(async () => {
+        active += 1;
+        most = Math.max(most, active);
+        order.push(name);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        active -= 1;
+        return name;
+      });
+    const all = Promise.all(['a', 'b', 'c', 'd', 'e'].map(run));
+    await vi.advanceTimersByTimeAsync(2_000);
+    // The fifth would start after 1.2 seconds, so it gives up after its one second.
+    expect((await all).map((result) => result.isOk())).toEqual([true, true, true, true, false]);
+    expect(order).toEqual(['a', 'b', 'c', 'd']);
+    expect(most).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('removes a waiting search at one second and returns the turn after the request deadline', async () => {
+    vi.useFakeTimers();
+    let posts = 0;
+    const stalled = makeOpenSearchClient(
+      { url: 'https://example.invalid' },
+      () =>
+        Object.assign(new EventEmitter(), {
+          end: () => undefined,
+          destroy: () => undefined,
+        }) as unknown as ClientRequest
+    );
+    const search = makeSpeechSearch({
+      index,
+      client: {
+        requestJson: async (method, path, body, deadline) => {
+          if (method === 'GET') return ok({ status: 200, body: root });
+          posts++;
+          if (posts === 1) return stalled.requestJson(method, path, body, deadline);
+          return ok({ status: 200, body: complete });
+        },
+      },
+    });
+    const active = search.rank(q, {}, 'sittings');
+    await vi.advanceTimersByTimeAsync(0);
+    let expired = false;
+    const waiting = search.rank(q, {}, 'sittings').then((result) => {
+      expired = true;
+      return result;
+    });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(expired).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(expired).toBe(true);
+    expect((await waiting)._unsafeUnwrapErr()).toMatchObject({
+      type: 'SearchUnavailable',
+      message: 'parliamentary speech search is unavailable: too many searches',
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect((await active)._unsafeUnwrapErr().type).toBe('SearchUnavailable');
+    expect((await search.rank(q, {}, 'sittings')).isOk()).toBe(true);
+    expect(posts).toBe(2);
   });
 });
 

@@ -774,7 +774,7 @@ const objectsAndQuery = /* GraphQL */ `
     sourceUpdatedAt: String
     "Shared by every capture of ONE real-world sitting (a joint sitting both houses publish: 'joint:<date>'); null for a sitting with a single capture."
     duplicateGroupKey: String
-    "Within a duplicate group, true for the ONE capture to lead with (decided by the data side on speaker evidence), false for the others; null for a single-capture sitting. parliamentStenogramSessions lists preferred captures only unless includeAlternateCaptures is set; every capture stays openable by key."
+    "Within a duplicate group, true for the ONE capture to lead with (decided by the data side on speaker evidence), false for the others; null for a single-capture sitting. parliamentStenogramSessions prefers these captures unless includeAlternateCaptures is set. A speaker found only in another capture can still match there. Every capture stays openable by key."
     isPreferredCapture: Boolean
     "The session keys of the other public captures of the same sitting (empty for a single capture)."
     alternateCaptureKeys: [ID!]!
@@ -941,7 +941,7 @@ const objectsAndQuery = /* GraphQL */ `
     node: ParliamentStenogramSession!
     cursor: String!
   }
-  "Canonical stenogram sessions (cursor; keyset sessionDate desc, sessionKey desc — a dateless capture sorts LAST). total is capped at 10,000; totalEstimated:true means the real total exceeds the cap."
+  "Without q, sessions sort by sessionDate desc, sessionKey desc (dateless last). total is capped at 10,000 and totalEstimated flags an exceeded cap. With q, total counts the visible list of up to 100 sittings and totalEstimated means the index returned 100 before rechecking."
   type ParliamentStenogramSessionConnection {
     "Under a q, the state of the data the search index equals; null otherwise."
     asOf: DateTime
@@ -1518,10 +1518,10 @@ const objectsAndQuery = /* GraphQL */ `
       first: Int
       after: String
     ): ParliamentSpeechSearchConnection
-    "Canonical stenogram sittings (cursor; keyset sessionDate desc). UNLIKE parliamentSpeeches this needs NO boundedness argument — the table is one row per captured sitting and sessionDate is indexed. filter: chamber / sessionDate range / year / availability / sourceSystem / mandateKey (sittings where that speaker holds a public contribution). A q is not answered yet: it returns SEARCH_UNAVAILABLE in errors[] (this field null), never a title-only or window-bounded match; parliamentSpeechSearch searches what was said. Only privacy_class='public' sittings are ever served."
+    "Canonical stenogram sittings (cursor, newest first without q). No date bound is required because each capture has one row and sessionDate is indexed. Filter by chamber, sessionDate range, year, availability, sourceSystem or mandateKey. Set includeAlternateCaptures to search every capture. One operation may hold four reads with a q. With q (up to 300 characters), any word counts, best match first. With a mandateKey filter (up to 20 values) only those speakers' speeches are searched. The list ends at 100 sittings. total counts only this list and may be smaller than the number of matches. A missing or failed index returns SEARCH_UNAVAILABLE in errors[] (this field null), never a narrower match. Only privacy_class='public' sittings are ever served."
     parliamentStenogramSessions(
       filter: ParliamentStenogramSessionsFilter
-      "Not answered yet: any text returns SEARCH_UNAVAILABLE."
+      "Search public speeches by word stem, with or without diacritics (up to 300 characters). Any word counts, best match first. The list ends at 100 sittings. total counts only this list. Omit q or leave it blank for newest first."
       q: String
       first: Int
       after: String
