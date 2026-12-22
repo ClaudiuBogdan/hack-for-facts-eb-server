@@ -112,10 +112,10 @@ describe('a legislation search for a masked number', () => {
     for (const [name, args] of [
       ['search_legal_acts', { q: OTHER }],
       ['get_legal_act', { citation: OTHER }],
-      ['resolve_legal_filters', { dim: 'citation', q: OTHER }],
+      ['resolve_legal_filters', { dim: 'act', q: OTHER }],
       ['get_legal_node', { documentId: OTHER, path: 'art:1' }],
-      ['resolve_mo_filter', { dim: 'issuer', q: OTHER }],
-      ['query_legal_analytics', { view: 'acts', issuer: OTHER }],
+      ['resolve_mo_filter', { dim: 'mo_issuer', q: OTHER }],
+      ['query_legal_analytics', { view: 'acts', args: { issuer: OTHER } }],
     ] as const) {
       const out = await call(name, args);
       expect(out, name).toMatchObject({ errorCode: 'INVALID_INPUT' });
