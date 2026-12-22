@@ -670,11 +670,15 @@ export interface CompanyPublicMoneyFlowType {
   readonly flowType: string;
   readonly totalRon: Money;
   readonly count: number;
+  /** Records with a RON amount: with none, `totalRon` is `'0'` and no zero. */
+  readonly knownAmountCount: number;
 }
 
+/** What one payer's flows of one kind sum to; a payer with two kinds stands in two rows. */
 export interface CompanyPublicMoneyPayer {
   readonly cui: Cui | null;
   readonly name: string | null;
+  readonly flowType: string;
   readonly totalRon: Money;
   readonly count: number;
 }
@@ -682,12 +686,12 @@ export interface CompanyPublicMoneyPayer {
 /**
  * Incoming public flows naming the company as payee (awards, direct
  * acquisitions, PNRR payments, commitments, subcontracts — one flowType per
- * instrument). `totalRon` adds the native amounts of these unlike instruments:
- * it is not money received and not proof of payment. The only flow answer
- * companies gives.
+ * instrument). Unlike instruments are never added: `totalRon` is null when there
+ * is more than one. No sum is money received or proof of payment. The only flow
+ * answer companies gives.
  */
 export interface CompanyPublicMoney {
-  readonly totalRon: Money;
+  readonly totalRon: Money | null;
   readonly flowCount: number;
   /** Per-(year, flowType) breakdown — `year` is populated (was always null; audit H4). */
   readonly byYear: readonly CompanyPublicMoneyYear[];

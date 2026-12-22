@@ -504,6 +504,47 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
     expect(text).not.toContain(EARLIER_NAME);
   });
 
+  it('public money of several kinds: no total, no error, the sum of each kind and payer', async () => {
+    const world = makeWorld();
+    const kind = (flowType: string, totalAmountRon: string) => ({
+      ...{ flowType, count: 1, knownAmountCount: 1, totalAmountRon },
+    });
+    const payer = (flowType: string, totalAmountRon: string) => ({
+      ...{ cui: '9920002', name: 'PLATITOR', flowType, totalAmountRon, flowCount: 1 },
+    });
+    const flows: FlowsRepo = {
+      ...world.flows,
+      getIncomingMoney: async () =>
+        ok({
+          summary: {
+            direction: 'in',
+            ...{ count: 2, knownAmountCount: 2, totalAmountRon: null },
+            ...{ minYear: 2024, maxYear: 2024, byYear: [] },
+            byFlowType: [kind('pnrr_commitment', '512.30'), kind('pnrr_payment', '305.70')],
+          },
+          topPayers: [payer('pnrr_commitment', '512.30'), payer('pnrr_payment', '305.70')],
+        }),
+    };
+    const { body } = await gql(
+      await buildApp({ ...world, flows }),
+      `{ company(cui: "${CUI}") { publicMoney { totalRon flowCount
+         byFlowType { flowType totalRon } topPayers { cui flowType totalRon } } } }`
+    );
+    expect(body.errors).toBeUndefined();
+    const sums = [
+      { flowType: 'pnrr_commitment', totalRon: '512.30' },
+      { flowType: 'pnrr_payment', totalRon: '305.70' },
+    ];
+    expect(body.data).toEqual({
+      company: {
+        publicMoney: {
+          ...{ totalRon: null, flowCount: 2, byFlowType: sums },
+          topPayers: sums.map((sum) => ({ cui: '9920002', ...sum })),
+        },
+      },
+    });
+  });
+
   it('a scope that keeps moving is refused: the aliased Company is withheld with ONE error at its path', async () => {
     const world = makeWorld();
     world.holds.diff = gate();

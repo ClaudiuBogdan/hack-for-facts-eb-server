@@ -19,6 +19,7 @@ import {
 } from './organization-privacy.js';
 import { databaseError, invalidInput, type ApiError } from '../../core/errors.js';
 import { filterHash } from '../../core/filters/derive.js';
+import { oneKindTotal } from '../../core/flow-totals.js';
 import { buildNextCursor, decodeCursor, type CursorPage } from '../../core/pagination.js';
 import {
   isWithheldOrganizationIdentifier,
@@ -134,14 +135,16 @@ interface IncomingMoneyRow {
   readonly flow_type: string | null;
   readonly count: string;
   readonly known: string | null;
-  readonly total: string;
+  /** Null for the summary: it spans flow types, whose sums are never added. */
+  readonly total: string | null;
   readonly min_year: number | null;
   readonly max_year: number | null;
 }
 
-/** One top payer of the incoming-money payers statement (it keeps only payers with a code). */
+/** One top (payer, flow type) of the payers statement (it keeps only payers with a code). */
 interface IncomingPayerRow {
   readonly cui: string;
+  readonly flow_type: string;
   readonly name: string | null;
   readonly total: string;
   readonly count: string;
@@ -183,7 +186,6 @@ const readFlows = (db: Db): FlowsRepo => ({
           .select([
             sql<string>`count(*)`.as('count'),
             sql<string>`count(amount_ron)`.as('known_amount_count'),
-            sql<string>`coalesce(sum(amount_ron), 0)`.as('total'),
             sql<number | null>`min(flow_year)`.as('min_year'),
             sql<number | null>`max(flow_year)`.as('max_year'),
           ])
@@ -223,7 +225,7 @@ const readFlows = (db: Db): FlowsRepo => ({
         direction,
         count: Number(summary?.count ?? 0),
         knownAmountCount: Number(summary?.known_amount_count ?? 0),
-        totalAmountRon: summary?.total ?? '0',
+        totalAmountRon: oneKindTotal(byFlowType),
         minYear: summary?.min_year ?? null,
         maxYear: summary?.max_year ?? null,
         byFlowType,
@@ -250,6 +252,7 @@ const readFlows = (db: Db): FlowsRepo => ({
         .selectFrom('flows.money_flows')
         .select([
           sql.ref(cp).as('cp_cui'),
+          'flow_type',
           sql<string | null>`max(${sql.ref(cpName)})`.as('cp_name'),
           sql<string>`coalesce(sum(amount_ron), 0)`.as('total'),
           sql<string>`count(*)`.as('flow_count'),
@@ -258,7 +261,7 @@ const readFlows = (db: Db): FlowsRepo => ({
         .where(cp, 'is not', null)
         .where(servedCode(cp))
         .$if(excluded.length > 0, (q) => q.where('flow_type', 'not in', excluded))
-        .groupBy(cp)
+        .groupBy([cp, 'flow_type'])
         .orderBy(sql`sum(amount_ron) desc nulls last`)
         .limit(cappedLimit)
         .execute();
@@ -272,6 +275,7 @@ const readFlows = (db: Db): FlowsRepo => ({
         rows.map((r) => ({
           cui: r.cp_cui as string,
           name: canonicalName.get(r.cp_cui as string) ?? r.cp_name,
+          flowType: r.flow_type,
           totalAmountRon: r.total,
           flowCount: Number(r.flow_count),
         }))
@@ -287,8 +291,8 @@ const readFlows = (db: Db): FlowsRepo => ({
    *  1. the payee's flows grouped by (flow_year, flow_type), as getFlowSummary's per-year
    *     read does; the summary and the per-type rows are rolled up from those groups in the
    *     same statement (numeric partial sums add exactly, counts add, min/max of the group
-   *     years are those of the rows);
-   *  2. getTopCounterparties' read for direction 'in', with payer code as tiebreak.
+   *     years are those of the rows; the summary has no sum, it spans flow types);
+   *  2. getTopCounterparties' read for direction 'in', with payer code and flow type as tiebreak.
    * Each is a plain aggregate the planner can run with parallel workers, and each keeps the
    * pool's statement timeout to itself, as the pair's statements did. Two snapshots, as the
    * pair had.
@@ -317,7 +321,7 @@ const readFlows = (db: Db): FlowsRepo => ({
           select * from (
             select 1 as part, null::int as flow_year, null::text as flow_type,
                    coalesce(sum(n), 0)::bigint as count, coalesce(sum(known), 0)::bigint as known,
-                   coalesce(sum(total), 0) as total, sum(total) as sort_total,
+                   null::numeric as total, null::numeric as sort_total,
                    min(flow_year) as min_year, max(flow_year) as max_year
               from a
             union all
@@ -335,12 +339,12 @@ const readFlows = (db: Db): FlowsRepo => ({
             ? []
             : (
                 await sql<IncomingPayerRow>`
-          select payer_cui as cui, max(payer_name) as name,
+          select payer_cui as cui, flow_type, max(payer_name) as name,
                  coalesce(sum(amount_ron), 0) as total, count(*) as count
             from flows.money_flows
            where ${payeeFlows} and payer_cui is not null and ${servedCode('payer_cui')}
-           group by payer_cui
-           order by sum(amount_ron) desc nulls last, payer_cui limit ${cappedLimit}
+           group by payer_cui, flow_type
+           order by sum(amount_ron) desc nulls last, payer_cui, flow_type limit ${cappedLimit}
         `.execute(conn)
               ).rows;
         const canonicalName = await canonicalNames(
@@ -350,30 +354,32 @@ const readFlows = (db: Db): FlowsRepo => ({
 
         const part = (n: number) => rows.filter((r) => r.part === n);
         const summary = part(1)[0];
+        const byFlowType = part(2).map((r): FlowTypeBreakdown => ({
+          flowType: r.flow_type ?? '',
+          count: Number(r.count),
+          knownAmountCount: Number(r.known ?? 0),
+          totalAmountRon: r.total ?? '0',
+        }));
         return ok({
           summary: {
             direction: 'in',
             count: Number(summary?.count ?? 0),
             knownAmountCount: Number(summary?.known ?? 0),
-            totalAmountRon: summary?.total ?? '0',
+            totalAmountRon: oneKindTotal(byFlowType),
             minYear: summary?.min_year ?? null,
             maxYear: summary?.max_year ?? null,
-            byFlowType: part(2).map((r): FlowTypeBreakdown => ({
-              flowType: r.flow_type ?? '',
-              count: Number(r.count),
-              knownAmountCount: Number(r.known ?? 0),
-              totalAmountRon: r.total,
-            })),
+            byFlowType,
             byYear: part(3).map((r): FlowYearBreakdown => ({
               year: r.flow_year,
               flowType: r.flow_type ?? '',
               count: Number(r.count),
-              totalAmountRon: r.total,
+              totalAmountRon: r.total ?? '0',
             })),
           },
           topPayers: payers.map((r) => ({
             cui: r.cui,
             name: canonicalName.get(r.cui) ?? r.name,
+            flowType: r.flow_type,
             totalAmountRon: r.total,
             flowCount: Number(r.count),
           })),

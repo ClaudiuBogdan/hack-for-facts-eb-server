@@ -435,10 +435,12 @@ const buildPublicMoney = async (
     flowType: b.flowType,
     totalRon: b.totalAmountRon,
     count: b.count,
+    knownAmountCount: b.knownAmountCount,
   }));
   const topPayers = read.value.topPayers.map((c: Counterparty) => ({
     cui: c.cui,
     name: c.name,
+    flowType: c.flowType,
     totalRon: c.totalAmountRon,
     count: c.flowCount,
   }));

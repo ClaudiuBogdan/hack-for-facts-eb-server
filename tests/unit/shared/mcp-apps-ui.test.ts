@@ -195,6 +195,7 @@ describe('kernel MCP Apps surface', () => {
       ['entity-search-widget', 'ui://transparenta/entity-search.115e086e845f.html'],
       ['entity-snapshot-widget', 'ui://transparenta/entity-snapshot.5fbd08633c62.html'],
       ['entity-snapshot-widget', 'ui://transparenta/entity-snapshot.17f45419cdd3.html'],
+      ['entity-snapshot-widget', 'ui://transparenta/entity-snapshot.98fdcb08e17e.html'],
       ['budget-ranking-widget', 'ui://transparenta/budget-ranking.2f622c695905.html'],
       ['budget-ranking-widget', 'ui://transparenta/budget-ranking.36223f112e30.html'],
       ['budget-timeseries-widget', 'ui://transparenta/budget-timeseries.47d0f23a85bb.html'],

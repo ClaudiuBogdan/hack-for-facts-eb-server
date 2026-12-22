@@ -54,6 +54,8 @@ const BIG = '9940001';
 const EMPTY = '9940002';
 /** Fewer than 50 payers: no cut, so the lists must be identical. */
 const SMALL = '9940003';
+/** One payer with the same sum in two kinds. */
+const TWO_KINDS = '9940004';
 /** Synthetic: 13 digits with month 99 (never served). */
 const LONG = '9999999999999';
 /** Exactly 10 characters (served). */
@@ -103,7 +105,9 @@ insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, paye
   ('procurement_contract', 'test', 's1', '${payer(1)}', 'PLATITOR 1', '${SMALL}', 'MIC', 120.00, 2024),
   ('procurement_contract', 'test', 's2', '${payer(2)}', 'PLATITOR 2', '${SMALL}', 'MIC', 80.25, 2023),
   ('direct_acquisition', 'test', 's3', '${payer(2)}', 'PLATITOR 2', '${SMALL}', 'MIC', 10.00, 2023),
-  ('pnrr_commitment', 'test', 's4', '${payer(3)}', 'PLATITOR 3', '${SMALL}', 'MIC', null, null);
+  ('pnrr_commitment', 'test', 's4', '${payer(3)}', 'PLATITOR 3', '${SMALL}', 'MIC', null, null),
+  ('procurement_contract', 'test', 'k1', '${payer(4)}', 'PLATITOR 4', '${TWO_KINDS}', 'DOI', 25.00, 2024),
+  ('direct_acquisition', 'test', 'k2', '${payer(4)}', 'PLATITOR 4', '${TWO_KINDS}', 'DOI', 25.00, 2024);
 -- canonical names: a public row replaces the flows-side name, a restricted row never does,
 -- and a minted placeholder (name = own code) never does
 insert into core.organizations (cui, name, kind, privacy_class, first_seen_source) values
@@ -249,6 +253,29 @@ describe('getIncomingMoney on real DDL: the pair figures, on one connection', ()
       expect(new Set(tiedAfter.map((p) => p.totalAmountRon))).toEqual(new Set(['500.00']));
     });
   }
+
+  it('has no total over several kinds of money, and the sum of the only one', async () => {
+    expect((await single(SMALL)).summary.totalAmountRon).toBeNull();
+    const oneKind = { excludeFlowTypes: ['direct_acquisition', 'pnrr_commitment'] };
+    const after = (await single(SMALL, oneKind)).summary;
+    expect(after.byFlowType.map((row) => row.flowType)).toEqual(['procurement_contract']);
+    expect(after.totalAmountRon).toBe('200.25');
+    expect((await pair(SMALL, oneKind)).summary.totalAmountRon).toBe('200.25');
+  });
+
+  it('ranks a payer once per kind of money, never with a sum over its kinds', async () => {
+    const rows = (await single(SMALL)).topPayers;
+    expect(rows.map((row) => [row.cui, row.flowType, row.totalAmountRon])).toEqual([
+      [payer(1), 'procurement_contract', '120.00'],
+      [payer(2), 'procurement_contract', '80.25'],
+      [payer(2), 'direct_acquisition', '10.00'],
+      [payer(3), 'pnrr_commitment', '0'],
+    ]);
+    // Equal sums of one payer: by the name of the kind.
+    expect((await single(TWO_KINDS)).topPayers.map((row) => row.flowType)).toEqual([
+      ...['direct_acquisition', 'procurement_contract'],
+    ]);
+  });
 
   it('leaves out a party without a code or with a 13-digit code, keeps a 10-character one', async () => {
     const after = (await single(BIG)).topPayers.map((party) => party.cui);
