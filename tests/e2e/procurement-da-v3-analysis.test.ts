@@ -308,6 +308,23 @@ const publishPrivacy = async (trx: Kysely<ProdDatabase>): Promise<void> => {
 
 let deps: AnalysisDeps;
 
+/**
+ * VACUUM marks a page all-visible only when no open snapshot is older than its rows, and without
+ * that the planner leaves the index-only plan. Another session's snapshot (an autovacuum
+ * worker's, say) can be older for a moment: vacuum again until every page is marked.
+ */
+const vacuumUntilAllVisible = async (on: Kysely<ProdDatabase>): Promise<void> => {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await sql`vacuum analyze procurement_v3.da_purchases`.execute(on);
+    const pages = await sql<{ marked: boolean }>`
+      select relallvisible >= relpages as marked from pg_class
+      where oid = 'procurement_v3.da_purchases'::regclass`.execute(on);
+    if (pages.rows[0]?.marked === true) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error('da_purchases is not all-visible: another session keeps an older snapshot open');
+};
+
 beforeAll(async () => {
   if (!dockerCliUp()) return;
   try {
@@ -1798,7 +1815,7 @@ describe('rollups answer exactly as the live rows', () => {
         select 'p5v-f-' || g, ${SOURCE}, 'accepted', date '2020-01-01' + g % 2500, g % 16 <> 0,
                case when g % 16 <> 0 then (g * 37) % 100000 + 0.5 end, false, '45200000-9', 'rb1', 'rc2'
         from generate_series(1, 40000) g`.execute(db);
-      await sql`vacuum analyze procurement_v3.da_purchases`.execute(db);
+      await vacuumUntilAllVisible(db);
       statements.length = 0;
       await source.statsFor(DA, { ...DA, valueMin: 10000, valueMax: 50000, year: 2024 }, gen);
       const statement = statements[0];
