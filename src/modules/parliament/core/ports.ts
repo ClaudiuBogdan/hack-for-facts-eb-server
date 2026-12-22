@@ -45,6 +45,7 @@ import type {
   ParliamentResolveDim,
   ParliamentSpeech,
   ParliamentSpeechActivity,
+  ParliamentSpeechDayCount,
   ParliamentVoteActivity,
   ParliamentSittingNavigation,
   ParliamentSpeechPopulation,
@@ -465,6 +466,11 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
     wantFullText: boolean
   ): Promise<Result<ParliamentSpeechActivity, ApiError>>;
   /**
+   * Every day of every year, per chamber, for the same speeches: one full pass over the table. An
+   * error where the canonical speeches cannot be read: those counts must not be kept.
+   */
+  speechDayCounts(): Promise<Result<readonly ParliamentSpeechDayCount[], ApiError>>;
+  /**
    * One speech by PK (speeches_pkey). Applies the SAME global-surface privacy
    * predicates as the list (quarantined = false, privacy_class public) — a
    * quarantined/non-public row resolves null, never leaks via deep link.
@@ -743,3 +749,8 @@ export interface ParliamentControlSummaryCount {
 
 /** The dimensions `resolveFilters` accepts (mirrors ParliamentResolveDim). */
 export type ResolveDim = ParliamentResolveDim;
+
+/** The kept speech counts; null when there are none to use, and then the database is read. */
+export interface ParliamentSpeechDayCountsPort {
+  get(): Promise<readonly ParliamentSpeechDayCount[] | null>;
+}

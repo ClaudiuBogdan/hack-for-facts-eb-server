@@ -655,6 +655,13 @@ export interface ParliamentSpeechActivity {
   readonly searchDepth: ParliamentSpeechSearchDepth | null;
 }
 
+/** Speeches of one day in one chamber: the served population, all years. */
+export interface ParliamentSpeechDayCount {
+  readonly date: string; // YYYY-MM-DD
+  readonly chamber: string | null;
+  readonly total: number;
+}
+
 /**
  * One calendar day of CHAMBER voting activity — the votes-hub heatmap cell.
  *

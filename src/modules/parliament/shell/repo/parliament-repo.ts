@@ -105,6 +105,7 @@ import {
   type ParliamentPersonCandidate,
   type ParliamentSpeech,
   type ParliamentSpeechActivity,
+  type ParliamentSpeechDayCount,
   type ParliamentVoteActivity,
   type ParliamentVoteGapStatus,
   type ParliamentSpeechPopulation,
@@ -3811,6 +3812,32 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
+  const speechDayCounts = async (): Promise<
+    Result<readonly ParliamentSpeechDayCount[], ApiError>
+  > => {
+    try {
+      // A failed probe reads as LEGACY for a minute; a count kept for an hour must not rest on it.
+      const population = await speechPopulation();
+      if (population === 'LEGACY') return err(databaseError('canonical speeches are not readable'));
+      // The conditions of speechActivity without a filter, so both describe the same speeches.
+      const conds = buildGlobalSpeechConditions({}, population);
+      if (conds.isErr()) return err(conds.error);
+      const rows = await db
+        .selectFrom('parliament.speeches as s')
+        .select([
+          sql<string>`s.spoken_at::text`.as('date'),
+          sql<string | null>`s.chamber`.as('chamber'),
+          sql<string>`count(*)`.as('total'),
+        ])
+        .where(composeWhere([...conds.value, sql`s.spoken_at is not null`]))
+        .groupBy(['s.spoken_at', 's.chamber'])
+        .execute();
+      return ok(rows.map((r) => ({ date: r.date, chamber: r.chamber, total: Number(r.total) })));
+    } catch (e) {
+      return err(databaseError('speechDayCounts failed', e));
+    }
+  };
+
   const findSpeech = async (
     speechKey: string
   ): Promise<Result<ParliamentSpeech | null, ApiError>> => {
@@ -4913,6 +4940,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     getSpeechFullText,
     listSpeeches,
     speechActivity,
+    speechDayCounts,
     findSpeech,
     listMemberInitiatives,
     listMemberDeclarations,

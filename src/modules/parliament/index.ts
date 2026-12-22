@@ -24,6 +24,7 @@ import { makeParliamentMcpTools } from './shell/mcp/tools.js';
 import { makeParliamentRepo } from './shell/repo/parliament-repo.js';
 import { makeParliamentRoutes } from './shell/rest/routes.js';
 import { makeSpeechSearch, type SpeechSearchConfig } from './shell/search/speech-search.js';
+import { makeSpeechDayCounts, type SpeechDayCounts } from './shell/speech-day-counts.js';
 
 import type { ParliamentRepo } from './core/ports.js';
 import type {
@@ -57,9 +58,13 @@ export interface ParliamentModuleDeps {
    * ETag keeps revalidation cheap after it expires.
    */
   readonly transcriptCacheTtlSeconds?: number;
+  /** Keep the speech counts in this process; told about each count that failed. Off without it. */
+  readonly onSpeechDayCountFailure?: (reason: string) => void;
 }
 
 export interface ParliamentModule {
+  /** The kept speech counts; the app starts and closes them. */
+  readonly speechDayCounts?: SpeechDayCounts;
   readonly repo: ParliamentRepo;
   readonly graphqlSlice: GraphqlSlice;
   readonly graphqlResolvers: Record<string, unknown>;
@@ -82,11 +87,21 @@ export const makeParliamentModule = (deps: ParliamentModuleDeps): ParliamentModu
     ...(deps.search !== undefined && { speechSearch: makeSpeechSearch(deps.search) }),
   };
 
+  const speechDayCounts =
+    deps.onSpeechDayCountFailure === undefined
+      ? undefined
+      : makeSpeechDayCounts({
+          count: () => repo.speechDayCounts(),
+          onFailure: deps.onSpeechDayCountFailure,
+        });
+
   return {
     repo,
+    ...(speechDayCounts !== undefined && { speechDayCounts }),
     graphqlSlice: { source: 'parliament', typeDefs: parliamentTypeDefs },
     graphqlResolvers: makeParliamentResolvers({
       ...stenogramDeps,
+      ...(speechDayCounts !== undefined && { speechDayCounts }),
       legalActLoader: deps.legalActLoader,
       searchEngineUp: deps.searchEngineUp ?? false,
       // Default deny: the data-quality surface is closed unless the app wires a guard.
