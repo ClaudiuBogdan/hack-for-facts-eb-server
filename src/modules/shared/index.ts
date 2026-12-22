@@ -465,6 +465,7 @@ export { withMaskedNamePairs, withMaskedNames, type NamePair } from './core/name
 export {
   isNaturalPersonForm,
   maskPersonName,
+  maskPersonWord,
   NATURAL_PERSON_LEGAL_FORMS,
   type RegistryForm,
 } from './core/person-name-mask.js';
