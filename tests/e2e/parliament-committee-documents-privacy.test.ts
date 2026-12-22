@@ -79,6 +79,19 @@ const DDL = `
     source_updated_at timestamptz,
     updated_at timestamptz not null default now()
   );
+  create table parliament.bill_lifecycle_current (
+    bill_key text primary key,
+    lifecycle_status text not null,
+    privacy_class text not null default 'public'
+      check (privacy_class in ('public','restricted'))
+  );
+  create table parliament.bill_initiative_kind (
+    bill_key text primary key,
+    initiative_kind text not null,
+    classification_method text not null,
+    privacy_class text not null default 'public'
+      check (privacy_class in ('public','restricted'))
+  );
   create table parliament.committee_documents (
     committee_document_key text primary key,
     committee_key text,
