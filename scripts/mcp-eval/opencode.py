@@ -212,6 +212,8 @@ def trial(job, tools, model, cli, *, evaluate=None):
             if job.get("context", {}).get("records"):
                 detail["inputMisses"] = [label for label in INPUT_MISSES if (root / ("input-" + label)).exists()]
             verdict = detail.pop("outcome")
+            if job.get("context", {}).get("firstPage") is True:
+                detail["pageMatched"] = (root / "matched-page").exists()
             if status == "runtime":
                 detail["failure"] = failure or "cli_exit"
             for key in ("prompts-list", "prompts-get", "resources-list", "resources-read"):

@@ -215,6 +215,8 @@ def main():
     group.add_argument("--company", choices=[company.SNAPSHOT, company.FINANCIALS],
                         help="Change only this operation, keeping all other tools fixed")
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--first-page", action="store_true",
+                        help="Separately test valid first-page arguments on a single DA code lookup")
     parser.add_argument("--confirmation", action="store_true", help="Separate questions for a later comparison")
     parser.add_argument("--plan", action="store_true", help="No provider, print the schedule size only")
     parser.add_argument("--skip", type=int, default=0)
@@ -222,6 +224,8 @@ def main():
     parser.add_argument("--repeats", type=int, choices=[1, 2, 3], default=1)
     args = parser.parse_args()
     target = args.company or args.direct
+    if args.first_page and args.direct != "list_procurement_da_purchases":
+        parser.error("--first-page requires --direct list_procurement_da_purchases")
     if args.arms is None:
         args.arms = ["original", "wording"] if target else list(ARMS[:4])
     if len(set(args.arms)) != len(args.arms):
@@ -245,6 +249,9 @@ def main():
     if args.cases and not set(args.cases) <= {q["id"] for q in fixture["questions"]}:
         parser.error("Unknown case in the selected panel")
     jobs, variants = schedule(catalog(), fixture, args.arms, args.full, args.cases, target)
+    if args.first_page:
+        for job in jobs:
+            job["context"]["firstPage"] = True
     model = MODELS[args.model]
     rng = random.Random(3861 if args.model == "glm" else 6183)
     plan = []
@@ -261,7 +268,7 @@ def main():
     if not 0 <= args.skip < len(plan) or (args.skip and args.resume_fingerprint != fingerprint):
         parser.error("Check the completed prefix and original schedule fingerprint")
     print(json.dumps(dict(model=model, fingerprint=fingerprint, jobs=len(plan), arms=args.arms,
-                          definitions=len(jobs[0]["names"]),
+                          definitions=len(jobs[0]["names"]), firstPage=args.first_page,
                           confirmation=args.confirmation, **({"target": target} if target else {}))), flush=True)
     if args.plan:
         return 0

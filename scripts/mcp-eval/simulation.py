@@ -20,6 +20,20 @@ def input_miss(expected, received):
     return None
 
 
+def single_purchase_page(name, record, args):
+    """Only the sole projected result on page one can match with extra pagination."""
+    if name != "list_procurement_da_purchases" or set(record["args"]) != {"code"}:
+        return False
+    value = record["value"]
+    meta, items = value.get("meta", {}), value.get("items", [])
+    if (meta.get("total") != 1 or meta.get("hasMore") is not False or len(items) != 1
+            or items[0].get("code") != record["args"]["code"]):
+        return False
+    page, size = args.get("page", 1), args.get("pageSize", 20)
+    return (input_miss(record["args"], args) == "paging" and type(page) is int and page == 1
+            and type(size) is int and 1 <= size <= 100)
+
+
 def evidence(name, args):
     query = json.dumps(args, ensure_ascii=False).lower()
     if name in {"search_entities", "search_reference_public_entities",
@@ -97,14 +111,17 @@ def serve():
             else:
                 name = context["aliases"].get(name, name) if valid else "invalid"
                 if "records" in context:
-                    # An allowlisted synthetic response requires the exact input.
+                    # Exact by default. Only the opt-in single-purchase test projects page one.
                     record = context["records"].get(name)
                     row = (record["value"] if not stopped and record is not None
                            and json.dumps(args, sort_keys=True) == json.dumps(record["args"], sort_keys=True)
                            else None)
                     if not stopped and record is not None and row is None:
                         reason = input_miss(record["args"], args)
-                        if reason in INPUT_MISSES:
+                        if context.get("firstPage") is True and single_purchase_page(name, record, args):
+                            row = record["value"]
+                            Path("matched-page").touch()
+                        elif reason in INPUT_MISSES:
                             Path("input-" + reason).touch()
                 else:
                     row = None if stopped else metadata_evidence(name, args)

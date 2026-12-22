@@ -1,13 +1,54 @@
 """The choice screen scores registered IDs. It makes no claim about factual answers."""
 import json
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from metadata import DIRECT, evaluate, schedule
 from routing import FIXTURES, assess, batches, selections, summary
-from simulation import input_miss
+from simulation import input_miss, single_purchase_page
 
 
 class DiscoveryProbes(unittest.TestCase):
+    def test_purchase_page_is_bounded_and_still_requires_the_exact_code(self):
+        fixture = json.loads((FIXTURES / "direct-purchases.json").read_text())
+        name = "list_procurement_da_purchases"
+        row = next(q["record"] for q in fixture if q["tool"] == name)
+        args = row["args"]
+        for fields in (dict(page=1), dict(pageSize=1), dict(page=1, pageSize=100)):
+            self.assertTrue(single_purchase_page(name, row, dict(args, **fields)))
+        for fields in (dict(page=True), dict(page=2), dict(pageSize=0), dict(pageSize=101),
+                       dict(pageSize="10"), dict(pageSize=True), dict(page=1, counted=True),
+                       dict(pageSize=2, code="different"), dict(page=1, nativeId="example")):
+            self.assertFalse(single_purchase_page(name, row, dict(args, **fields)))
+        self.assertFalse(single_purchase_page(name, row, dict(page=1)))
+        self.assertFalse(single_purchase_page("another", row, dict(args, page=1)))
+        row["value"]["meta"]["hasMore"] = True
+        self.assertFalse(single_purchase_page(name, row, dict(args, page=1)))
+
+    def test_paged_record_opt_in_is_local_and_does_not_change_default_scoring(self):
+        name = "list_procurement_da_purchases"
+        row = next(q["record"] for q in json.loads((FIXTURES / "direct-purchases.json").read_text())
+                   if q["tool"] == name)
+        request = dict(id=1, method="tools/call", params=dict(name=name, arguments=dict(row["args"], page=1)))
+        script = Path(__file__).with_name("simulation.py").resolve()
+        for enabled in (False, True):
+            with tempfile.TemporaryDirectory() as work:
+                folder = Path(work)
+                shutil.copyfile(script.with_name("metadata_records.py"), folder / "metadata_records.py")
+                (folder / "tools.json").write_text(json.dumps([{"name": name}]))
+                context = dict(records={name: row}, aliases={}, firstPage=enabled)
+                (folder / "context.json").write_text(json.dumps(context))
+                result = subprocess.run([sys.executable, "-I", "-B", str(script)], input=json.dumps(request) + "\n",
+                                        cwd=folder, check=True, capture_output=True, text=True)
+                self.assertEqual(json.loads(result.stdout)["result"]["isError"], not enabled)
+                self.assertEqual((folder / "matched-page").exists(), enabled)
+                self.assertEqual((folder / "input-paging").exists(), not enabled)
+                self.assertNotIn(row["args"]["code"], (folder / "events.jsonl").read_text())
+
     def test_exact_input_diagnostics_keep_no_model_text(self):
         source = {"code": "DA00000001"}
         self.assertIsNone(input_miss(source, dict(source)))
