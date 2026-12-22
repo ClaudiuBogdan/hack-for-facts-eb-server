@@ -15,6 +15,7 @@ import fastifyLib, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { registerCnpMask } from '@/app/cnp-mask.js';
+import { ACT_TEXT_MASK_VERSION } from '@/common/privacy/act-text.js';
 import { CNP_MASK_VERSION, CNP_PLACEHOLDER } from '@/common/privacy/cnp.js';
 import { STENOGRAM_TRANSCRIPT_CHUNK } from '@/modules/parliament/core/usecases.js';
 import {
@@ -296,8 +297,10 @@ describe('ETag after the CNP mask (owner decision of 30 Nov 2026)', () => {
     // before the mask (sha256 of the canonical payload, no suffix) is this tag without its suffix.
     const instance = await buildApp(COMPLETE);
     const etag = etagOf(await get(instance, TRANSCRIPT_URL));
-    expect(etag).toMatch(new RegExp(`^"[A-Za-z0-9_-]+-m${CNP_MASK_VERSION}"$`, 'u'));
-    const preMask = etag.replace(`-m${CNP_MASK_VERSION}"`, '"');
+    expect(etag).toMatch(
+      new RegExp(`^"[A-Za-z0-9_-]+-m${CNP_MASK_VERSION}\\.${ACT_TEXT_MASK_VERSION}"$`, 'u')
+    );
+    const preMask = etag.replace(`-m${CNP_MASK_VERSION}.${ACT_TEXT_MASK_VERSION}"`, '"');
     expect(preMask).toMatch(/^"[A-Za-z0-9_-]{43}"$/u);
     const stale = await get(instance, TRANSCRIPT_URL, { 'if-none-match': preMask });
     expect(stale.statusCode).toBe(200);
@@ -322,7 +325,7 @@ describe('ETag after the CNP mask (owner decision of 30 Nov 2026)', () => {
     expect(after.statusCode).toBe(200);
     expect(before.body.includes(CNP_PLACEHOLDER)).toBe(true);
     expect(before.rawPayload.equals(after.rawPayload)).toBe(true);
-    expect(etagOf(before)).toMatch(/^"[A-Za-z0-9_-]+"$/u);
+    expect(etagOf(before)).toMatch(/^"[A-Za-z0-9_.-]+"$/u);
     expect(etagOf(after)).toBe(etagOf(before));
   });
 });
@@ -348,7 +351,7 @@ describe('ETag determinism and If-None-Match → 304', () => {
     const res = await get(instance, TRANSCRIPT_URL);
 
     expect(res.statusCode).toBe(200);
-    expect(res.headers.etag).toMatch(/^"[A-Za-z0-9_-]+"$/u);
+    expect(res.headers.etag).toMatch(/^"[A-Za-z0-9_.-]+"$/u);
     expect(res.headers['cache-control']).toBe('public, max-age=900, stale-while-revalidate=900');
     // The route never writes Content-Encoding itself — compression is an app-level
     // onSend transform — but it declares the response varies by encoding so a cache in

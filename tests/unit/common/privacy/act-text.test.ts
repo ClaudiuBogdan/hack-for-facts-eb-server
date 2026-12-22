@@ -14,6 +14,7 @@ import { CNP_PLACEHOLDER, isValidCnp } from '@/common/privacy/cnp.js';
 import {
   OTHER,
   VALID,
+  boxed,
   grouped,
   stars,
   validInThousands,
@@ -295,6 +296,29 @@ describe('near a code', () => {
     expect(near(`vezi ${stamp}`)).toBe(`vezi https://example.ro/${stars(14)}.pdf`);
   });
 
+  it('single digits in boxes are masked, 12 to 14 of them', () => {
+    const label = 'Cod numeric personal';
+    for (const digits of [VALID, OTHER, OTHER.slice(1), `${OTHER}7`])
+      for (const line of ['│', '┃', '|', '¦', ' │ ', '\u00a0|']) {
+        const boxes = boxed(digits, line);
+        expect(near(`${label} │${boxes}│ x`)).toBe(`${label} │${stars(boxes.length)}│ x`);
+        expect(always(`${label} │${boxes}│ x`)).toBe(`${label} │${boxes}│ x`);
+      }
+  });
+
+  it('other digits in a table or a form are left', () => {
+    for (const text of [
+      boxed(OTHER.slice(0, 11)),
+      boxed(`${OTHER}77`),
+      boxed(OTHER, '\n'),
+      boxed(OTHER, ' '),
+      boxed(OTHER, '││'),
+      '│ 9 │ 9 │ 10 │ 11 │ 12 │ 13 │ 14 │ 15 │ 16 │ 17 │ 18 │ 19 │ 20 │',
+    ])
+      expect(near(`CNP ${text}`)).toBe(`CNP ${text}`);
+    expect(holdsCodeContext(boxed(VALID))).toBe(false);
+  });
+
   it('knows the texts that hold a code or name one', () => {
     for (const text of [
       `x ${VALID} y`,
@@ -399,7 +423,7 @@ it('takes a line that holds very many numbers', () => {
 });
 
 it('GOLDEN: a change to the rule needs ACT_TEXT_MASK_VERSION and LEGAL_FOLD_MASK_VERSION bumped', () => {
-  expect(ACT_TEXT_MASK_VERSION).toBe('2');
+  expect(ACT_TEXT_MASK_VERSION).toBe('3');
   expect(withCheckDigit(VALID.slice(0, 12))).toBe(VALID);
   const cases: [string, string][] = [
     [VALID, CNP_PLACEHOLDER],

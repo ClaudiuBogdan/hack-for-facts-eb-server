@@ -9,6 +9,7 @@
  * the exclusion is enforced at two layers.
  */
 
+import { maskActTextDeep } from '@/common/privacy/act-text.js';
 import { GRAPHQL_ERROR_CODE, HTTP_STATUS, type ApiError } from '@/modules/shared/index.js';
 
 // ── members / groups / persons ───────────────────────────────────────────────
@@ -1322,6 +1323,7 @@ export interface ParliamentSearchUnavailableError {
 export type ParliamentStenogramError =
   ApiError | ParliamentTranscriptUnavailableError | ParliamentSearchUnavailableError;
 
+/** The sitting goes out in the error, so its title is masked here, once for every surface. */
 export const transcriptUnavailable = (
   message: string,
   sessionKey: string | null,
@@ -1332,7 +1334,7 @@ export const transcriptUnavailable = (
   message,
   sessionKey,
   reason,
-  session,
+  session: maskActTextDeep(session, { cardsOnly: true }),
 });
 
 export const searchUnavailable = (

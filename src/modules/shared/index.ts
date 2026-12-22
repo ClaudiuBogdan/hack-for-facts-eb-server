@@ -514,6 +514,14 @@ export type {
 } from './shell/mcp/types.js';
 export { widgetMetadata } from './shell/mcp/widgets/resources.js';
 export { mcpToolError } from './shell/mcp/tool-error.js';
+export {
+  ACT_TEXTS,
+  maskTextFields,
+  PARLIAMENT_TEXTS,
+  refuseMaskedNumbers,
+  withTextMasked,
+  type MaskedTexts,
+} from './shell/text-mask.js';
 export { mcpFilterSchema } from './shell/mcp/filter-schema.js';
 export { kernelToolInputSchema } from './shell/mcp/input-schema.js';
 export {

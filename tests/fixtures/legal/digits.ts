@@ -37,3 +37,14 @@ export const validInThousands = (): string => {
 
 /** `[CNP…]` of the given length. */
 export const stars = (length: number): string => `[CNP${'*'.repeat(length - 5)}]`;
+
+/** An invented card number, and a series no card has (no series holds a Q). */
+export const CARD_NUMBER = ['12', '34', '56'].join('');
+export const SERIES = ['Q', 'W'].join('');
+export const CARD = `${SERIES} nr. ${CARD_NUMBER}`;
+
+/** `[CI…]` of the given length. */
+export const cardStars = (length: number): string => `[CI${'*'.repeat(length - 4)}]`;
+
+/** The digits in the boxes of a form. */
+export const boxed = (digits: string, line = '│'): string => digits.split('').join(line);

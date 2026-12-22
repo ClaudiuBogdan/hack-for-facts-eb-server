@@ -6,7 +6,7 @@ import { ACT_TEXT_KEPT_KEYS } from '@/common/privacy/act-text.js';
 import { CNP_PLACEHOLDER } from '@/common/privacy/cnp.js';
 
 import { buildAllSourcesApp } from '../fixtures/all-sources-app.js';
-import { OTHER } from '../fixtures/legal/digits.js';
+import { CARD, OTHER, cardStars } from '../fixtures/legal/digits.js';
 
 import type { FastifyInstance } from 'fastify';
 
@@ -18,8 +18,8 @@ afterAll(async () => {
   await app.close();
 });
 
-/** Resolves every plain text field of the types `pick` accepts over a source holding the digits. */
-const answers = (pick: (type: string) => boolean): Map<string, unknown> => {
+/** Resolves every plain text field of the types `pick` accepts over a source holding `text`. */
+const answers = (pick: (type: string) => boolean, text = OTHER): Map<string, unknown> => {
   const schema = (app as unknown as { graphql: { schema: GraphQLSchema } }).graphql.schema;
   const out = new Map<string, unknown>();
   for (const type of Object.values(schema.getTypeMap())) {
@@ -29,7 +29,7 @@ const answers = (pick: (type: string) => boolean): Map<string, unknown> => {
       const info = { fieldName: field.name } as unknown as GraphQLResolveInfo;
       let value: unknown;
       try {
-        value = field.resolve?.({ [field.name]: OTHER }, {}, {}, info) ?? 'unwrapped';
+        value = field.resolve?.({ [field.name]: text }, {}, {}, info) ?? 'unwrapped';
       } catch {
         value = 'custom resolver';
       }
@@ -67,7 +67,36 @@ describe('the composed GraphQL schema', () => {
   });
 });
 
-describe('a legislation search for a masked number', () => {
+describe("the parliament's types", () => {
+  const isParliament = (name: string): boolean => /^Parliament[A-Z]/u.test(name);
+
+  it('serve no identity card, whichever text field holds it', () => {
+    const text = `C.I. seria ${CARD}`;
+    const served = answers(isParliament, text);
+    const masked = `C.I. seria ${cardStars(CARD.length)}`;
+    for (const [coordinate, value] of served)
+      if (!ACT_TEXT_KEPT_KEYS.has(coordinate.split('.')[1] ?? ''))
+        expect(value, coordinate).not.toBe('unwrapped');
+    expect([...served].filter(([, value]) => value === text)).toEqual([]);
+    for (const coordinate of [
+      'ParliamentSpeech.title',
+      'ParliamentSpeech.summary',
+      'ParliamentStenogramSegment.text',
+      'ParliamentStenogramSession.title',
+      'ParliamentSpeechExcerpt.text',
+      'ParliamentControlItem.title',
+    ])
+      expect(served.get(coordinate), coordinate).toBe(masked);
+  });
+
+  it('keep every other number', () => {
+    const served = answers(isParliament);
+    expect(served.get('ParliamentStenogramSegment.text')).toBe(OTHER);
+    expect([...served].filter(([, value]) => value === CNP_PLACEHOLDER)).toEqual([]);
+  });
+});
+
+describe('a search for a masked number', () => {
   const post = async (url: string, payload: object) =>
     (
       await app.inject({
@@ -83,7 +112,9 @@ describe('a legislation search for a masked number', () => {
       errors?: { message: string; extensions?: { code?: string } }[];
       result?: { structuredContent?: { errorCode?: string; error?: string } };
     }>();
-  const REFUSED = /long number/u;
+  const REFUSED = /holds a number that this search does not accept/u;
+
+  const ID = `CI seria ${CARD}`;
 
   it('is refused by every query of the module, before any read, and echoes nothing', async () => {
     for (const query of [
@@ -91,11 +122,15 @@ describe('a legislation search for a masked number', () => {
       `{ legalResolve(dim: "citation", q: "${OTHER}") { label } }`,
       `{ legalAct(citation: "${OTHER}") { actId } }`,
       `{ moResolve(dim: "issuer", q: "${OTHER}") { label } }`,
+      `{ legalSearch(q: "${ID}") { engine } }`,
+      `{ parliamentSpeechSearch(q: "${ID}") { asOf } }`,
+      `{ parliamentSpeeches(q: "${ID}") { total } }`,
     ]) {
       const { errors } = await post('/api/v1/graphql', { query });
       expect(errors?.[0]?.extensions?.code, query.slice(0, 16)).toBe('BAD_USER_INPUT');
       expect(errors?.[0]?.message).toMatch(REFUSED);
       expect(JSON.stringify(errors)).not.toContain(OTHER);
+      expect(JSON.stringify(errors)).not.toContain(CARD);
     }
   });
 
@@ -116,6 +151,8 @@ describe('a legislation search for a masked number', () => {
       ['get_legal_node', { documentId: OTHER, path: 'art:1' }],
       ['resolve_mo_filter', { dim: 'mo_issuer', q: OTHER }],
       ['query_legal_analytics', { view: 'acts', args: { issuer: OTHER } }],
+      ['search_legal_acts', { q: ID }],
+      ['search_parliament_speeches', { q: ID, sort: 'best_match' }],
     ] as const) {
       const out = await call(name, args);
       expect(out, name).toMatchObject({ errorCode: 'INVALID_INPUT' });
