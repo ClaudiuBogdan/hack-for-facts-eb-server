@@ -300,6 +300,26 @@ describe('supplierNamesByCode', () => {
     expect(captured.some((q) => q.sql.includes('v.code_shown'))).toBe(false);
   });
 
+  it('reads only code and visibility, requiring every matching row to show the code', async () => {
+    const { kysely, captured } = db(true, [
+      { code: '1', code_shown: false, naming: null, display_name: null },
+      { code: '1', code_shown: true, naming: null, display_name: null },
+      { code: '2', code_shown: true, naming: null, display_name: null },
+      { code: '2', code_shown: null, naming: null, display_name: null },
+      { code: '3', code_shown: true, naming: null, display_name: null },
+      { code: '3', code_shown: true, naming: null, display_name: null },
+    ]);
+    const codes = ['1', '2', '3', '4', '3'];
+    expect([...(await clearedSupplierCodes(kysely, codes))]).toEqual(['3']);
+    expect(captured[1]?.sql.trim()).toMatch(
+      /^select v\.fiscal_code_clean as code, v\.code_shown\s+from /u
+    );
+    expect(captured[1]?.parameters).toEqual([['1', '2', '3', '4']]);
+    const empty = db(true, []);
+    expect(await clearedSupplierCodes(empty.kysely, [])).toEqual(new Set());
+    expect(empty.captured).toEqual([]);
+  });
+
   it('clearedSupplierCodes: the codes a view row clears, none without the grant', async () => {
     const withGrant = db(true, [
       { code: '14399840', naming: 'named', display_name: REGISTRY, code_shown: true },
@@ -314,7 +334,25 @@ describe('supplierNamesByCode', () => {
     expect([...(await clearedSupplierCodes(without.kysely, ['14399840']))]).toEqual([]);
   });
 
-  it('fails a lookup with only its SQLSTATE, never the database message', async () => {
+  it('clears all 501 codes in two reads', async () => {
+    const codes = Array.from({ length: 501 }, (_, i) => String(i + 1));
+    const batches: string[][] = [];
+    const kysely = makeCapturingDb([], {
+      respond: (text, parameters) => {
+        if (text.includes('as names_readable')) return [{ names_readable: true }];
+        const batch = parameters.flat().filter((code): code is string => typeof code === 'string');
+        batches.push(batch);
+        return batch.map((code) => ({ code, code_shown: true }));
+      },
+    });
+    expect(await clearedSupplierCodes(kysely, codes)).toEqual(new Set(codes));
+    expect(batches).toEqual([codes.slice(0, 500), codes.slice(500)]);
+  });
+
+  it.each([
+    ['names', supplierNamesByCode],
+    ['clearance', clearedSupplierCodes],
+  ] as const)('reports only the SQLSTATE when the %s lookup fails', async (_label, lookup) => {
     const kysely = makeCapturingDb([], {
       respond: (text) => {
         if (text.includes('as names_readable')) return [{ names_readable: true }];
@@ -323,7 +361,7 @@ describe('supplierNamesByCode', () => {
         });
       },
     });
-    const failure = await supplierNamesByCode(kysely, ['14399840']).then(
+    const failure = await lookup(kysely, ['14399840']).then(
       () => undefined,
       (error: unknown) => error
     );
