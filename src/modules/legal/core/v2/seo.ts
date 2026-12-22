@@ -157,7 +157,7 @@ const foldText = (block: SubjectBlock, joiner: string): string => {
   let text = '';
   for (const item of items) {
     if (item.run !== undefined) text += (item.run.sep ?? '') + item.run.text;
-    else if (item.child !== undefined) text += joiner + foldText(item.child, joiner);
+    else if (item.child !== undefined) text += joiner + foldText(item.child, joiner) + joiner;
   }
   return text;
 };

@@ -12,7 +12,7 @@ import { err, ok, type Result } from 'neverthrow';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ACT_TEXT_MASK_VERSION } from '@/common/privacy/act-text.js';
-import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
+import { CNP_MASK_VERSION, CNP_PLACEHOLDER } from '@/common/privacy/cnp.js';
 import {
   encodeActsCursor,
   parseLegalAnalyticsRequest,
@@ -44,6 +44,8 @@ import {
 } from '@/modules/shared/index.js';
 import { scalarResolvers, scalarTypeDefs } from '@/modules/shared/shell/graphql/scalars.js';
 import { createKernelMcpServer } from '@/modules/shared/shell/mcp/server.js';
+
+import { OTHER } from '../../fixtures/legal/digits.js';
 
 import type {
   LegalAnalyticsActs,
@@ -472,6 +474,23 @@ describe('legal analytics surfaces', () => {
     expect(decodeAnalyticsQuery({ sort: 'x' }).isErr()).toBe(true);
     expect(decodeAnalyticsQuery({ from: ['1990', '1991'] }).isErr()).toBe(true);
     expect(decodeAnalyticsQuery({ from: '19x0' }).isErr()).toBe(true);
+  });
+
+  it('masks the titles a view names', async () => {
+    const f = fakeRepo();
+    const read = f.repo.read.bind(f.repo);
+    const acts = actsOf();
+    const titled = { ...acts, rows: acts.rows.map((row) => ({ ...row, title: `nr. ${OTHER}` })) };
+    const repo: LegalAnalyticsRepo = {
+      ...f.repo,
+      read: (request, head) =>
+        request.view === 'acts' ? Promise.resolve(ok(titled)) : read(request, head),
+    };
+    app = await serve(depsOf(repo));
+    const res = await app.inject({ url: '/api/v1/legal/analytics/acts' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ data: { rows: [{ title: `nr. ${CNP_PLACEHOLDER}` }] } });
+    expect(res.body).not.toContain(OTHER);
   });
 
   it('serves REST with a layer-keyed validator, answers 304, and errors no-store', async () => {

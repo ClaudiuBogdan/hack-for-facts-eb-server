@@ -99,8 +99,8 @@ export const decodeAnalyticsQuery = (raw: unknown): Result<LegalAnalyticsArgs, A
 /**
  * The validator of an answer: its layer id and canonical arguments, plus the versions of the two
  * masks. The app-wide hook masks CNPs in the body after this handler (owner decision 2026-11-30)
- * and the handler masks legislation text (`common/privacy/act-text.ts`), so a copy served under another mask rule, or before the mask, is another representation: it must
- * not revalidate with a 304.
+ * and the handler masks legislation text (`common/privacy/act-text.ts`), so a copy served under
+ * another mask version is another representation: it must not revalidate with a 304.
  */
 export const legalAnalyticsEtag = (layerId: string, cacheKey: string): string =>
   `W/"legal-analytics-${layerId}-${createHash('sha256').update(cacheKey).digest('hex').slice(0, 20)}-m${CNP_MASK_VERSION}.${ACT_TEXT_MASK_VERSION}"`;

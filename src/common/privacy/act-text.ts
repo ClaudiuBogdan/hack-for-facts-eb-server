@@ -122,9 +122,8 @@ export const maskActText = (text: string): string => {
   return ranges.length === 0 ? text : replaceRanges(plain, ranges);
 };
 
-/** Keys whose values are not text: a caller sends them back or compares them. */
+/** Keys whose string values are not text: a caller sends them back or compares them. */
 export const ACT_TEXT_KEPT_KEYS: ReadonlySet<string> = new Set([
-  'after',
   'cursor',
   'endCursor',
   'next',
@@ -137,19 +136,35 @@ export const ACT_TEXT_KEPT_KEYS: ReadonlySet<string> = new Set([
   'sha256',
   'contentKey',
   'formKey',
+  'moActKey',
+  'sourceMoActKey',
+  'targetMoActKey',
+  'mo_act_key',
+  'source_mo_act_key',
+  'target_mo_act_key',
 ]);
 
+/** A digest or a UUID and nothing else, under any key: its digits are not a number. */
+const DIGEST = /^(?:(?=.*[a-f])[0-9a-f]{32,128}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/iu;
+const WHITESPACE = /\s/u;
+
+/** Whether the string under `key` is an identifier: kept whole. Text under such a key is masked. */
+const isIdentifier = (key: string, value: string): boolean =>
+  DIGEST.test(value) || (ACT_TEXT_KEPT_KEYS.has(key) && !WHITESPACE.test(value));
+
+export interface ActTextDeepOptions {
+  /** A key whose values the caller has masked itself. */
+  readonly skippedKey?: string;
+}
+
 /**
- * A JSON-shaped value with every string masked as legislation text, except under a kept key. An
- * object with `toJSON` is read through it. Copy-on-write: a value with nothing to mask is returned
+ * A JSON-shaped value with every string masked as legislation text, except identifiers. An object
+ * with `toJSON` is read through it. Copy-on-write: a value with nothing to mask is returned
  * as is.
  */
-export const maskActTextDeep = <T>(
-  value: T,
-  keptKeys: ReadonlySet<string> = ACT_TEXT_KEPT_KEYS
-): T => {
+export const maskActTextDeep = <T>(value: T, options: ActTextDeepOptions = {}): T => {
   const walk = (node: unknown, key: string): unknown => {
-    if (typeof node === 'string') return maskActText(node);
+    if (typeof node === 'string') return isIdentifier(key, node) ? node : maskActText(node);
     if (typeof node !== 'object' || node === null) return node;
     const toJson = (node as { toJSON?: unknown }).toJSON;
     if (typeof toJson === 'function') {
@@ -171,7 +186,7 @@ export const maskActTextDeep = <T>(
     }
     let copy: Record<string, unknown> | undefined;
     for (const [name, child] of Object.entries(node)) {
-      if (keptKeys.has(name)) continue;
+      if (name === options.skippedKey) continue;
       const masked = walk(child, name);
       if (masked === child) continue;
       copy ??= { ...node };

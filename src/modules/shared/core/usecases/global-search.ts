@@ -50,6 +50,8 @@
 
 import { err, ok, type Result } from 'neverthrow';
 
+import { maskActText, maskActTextDeep } from '@/common/privacy/act-text.js';
+
 import { invalidInput, serviceUnavailable, type ApiError } from '../errors.js';
 import {
   buildEntitiesFilter,
@@ -449,6 +451,21 @@ const personFormIdentity = (hit: SearchHit, cui: string): SearchHit => {
   };
 };
 
+/** Documents whose text is legislation: it goes through the legislation mask, ids and links stay. */
+const ACT_DOC_TYPES: ReadonlySet<string> = new Set(['legal_act', 'mo_act']);
+
+const maskedActHit = (hit: SearchHit): SearchHit =>
+  ACT_DOC_TYPES.has(hit.docType)
+    ? {
+        ...hit,
+        title: maskActText(hit.title),
+        snippet: hit.snippet === null ? null : maskActText(hit.snippet),
+        attrs: maskActTextDeep(hit.attrs),
+        ...(hit.subtitle !== undefined && { subtitle: maskActText(hit.subtitle) }),
+        ...(hit.identifiers !== undefined && { identifiers: maskActTextDeep(hit.identifiers) }),
+      }
+    : hit;
+
 /** Withhold, keep or refresh one candidate under the answer's serving context. */
 const serveCandidate = (hit: SearchHit, context: ServingContext): SearchHit | null => {
   const key = identityKeyOf(hit);
@@ -800,7 +817,7 @@ export const makeGlobalSearch = async (
     personForms: forms.isOk() ? forms.value : new Set<string>(),
   };
 
-  const hits = candidates.flatMap((hit) => serveCandidate(hit, context) ?? []);
+  const hits = candidates.flatMap((hit) => serveCandidate(hit, context) ?? []).map(maskedActHit);
   const facets = toFacets(answer.facetDistribution);
   // Continuation follows the engine's candidate page, never the visible hits:
   // a page whose candidates were all withheld can still have a next page.

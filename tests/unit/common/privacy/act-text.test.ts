@@ -189,6 +189,29 @@ describe('maskActTextDeep', () => {
     expect(value.items[0]?.title).toBe(`nr. ${OTHER}`);
   });
 
+  it('keeps digests and UUIDs under any key, and keys that name a record', () => {
+    // A digest whose letters stand around 13 digits in a row.
+    const digest = `${'ab'.repeat(12)}c${OTHER}${'de'.repeat(13)}`;
+    expect(digest).toHaveLength(64);
+    const uuid = `1234abcd-1234-1234-1234-${OTHER.slice(0, 12)}`;
+    const value = {
+      evidence: { mo_act_key: digest, other: digest, upper: digest.toUpperCase(), uuid },
+      moActKey: digest,
+      after: 'x',
+    };
+    expect(maskActTextDeep(value)).toBe(value);
+    // Digits alone are a number, and a digest inside a sentence is text.
+    expect(maskActText(`vezi ${digest}`)).toBe(`vezi ${digest.replace(OTHER, CNP_PLACEHOLDER)}`);
+  });
+
+  it('masks text that stands under a kept key or a word an evidence record may use', () => {
+    const text = `nr. ${OTHER} din`;
+    const masked = `nr. ${CNP_PLACEHOLDER} din`;
+    expect(
+      maskActTextDeep({ before: text, after: text, next: { quote: OTHER }, cursor: text })
+    ).toEqual({ before: masked, after: masked, next: { quote: CNP_PLACEHOLDER }, cursor: masked });
+  });
+
   it('returns a value with nothing to mask as it is, and reads toJSON', () => {
     const value = { a: [{ b: 'Legea nr. 1/2000' }], at: new Date(0) };
     expect(maskActTextDeep(value)).toBe(value);

@@ -8,7 +8,10 @@
 import { ok } from 'neverthrow';
 import { describe, expect, it, vi } from 'vitest';
 
+import { CNP_PLACEHOLDER } from '@/common/privacy/cnp.js';
 import { getAct, resolveCitedAct } from '@/modules/legal/core/usecases.js';
+
+import { OTHER } from '../../fixtures/legal/digits.js';
 
 import type { LegalActsRepo } from '@/modules/legal/core/ports.js';
 import type { LegalAct, LegalActCard } from '@/modules/legal/core/types.js';
@@ -98,6 +101,15 @@ describe('resolveCitedAct / getAct (I-21)', () => {
       { actType: 'ordin', actNumber: '1', actYear: 2020, issuerSlug: '' },
       25
     );
+  });
+
+  it('names the acts of an ambiguity with their citations masked', async () => {
+    const r = repo({
+      byNumber: [act('1', 'anre', `Ordinul nr. ${OTHER}`), act('2', 'anre')],
+    });
+    const message = (await getAct(r, { citation: 'ordinul 1/2020' }))._unsafeUnwrapErr().message;
+    expect(message).toContain(`1 Ordinul nr. ${CNP_PLACEHOLDER} (anre`);
+    expect(message).not.toContain(OTHER);
   });
 
   it('a citation seven acts hold is an ambiguity naming them, not the most-cited one', async () => {

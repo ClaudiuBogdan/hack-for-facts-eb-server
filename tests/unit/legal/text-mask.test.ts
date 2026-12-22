@@ -115,6 +115,27 @@ describe('the render payload', () => {
 });
 
 describe('the subject line', () => {
+  it('is refused when a child line ends inside a longer run of digits', () => {
+    const at = 'privind '.length;
+    expect(
+      decideSubject('OPEN', {
+        kind: 'subtitlu_act',
+        span: [0, at + 15],
+        content: [
+          { text: 'privind ', span: [0, at] },
+          { text: '4 x', span: [at + 13, at + 16] },
+        ],
+        children: [
+          {
+            kind: 'paragraf',
+            span: [at, at + 13],
+            content: [{ text: OTHER, span: [at, at + 13] }],
+          },
+        ],
+      })
+    ).toEqual({ subject: null, reason: 'long_digit_run' });
+  });
+
   const sub = (text: string) => ({
     kind: 'subtitlu_act',
     span: [0, text.length] as [number, number],

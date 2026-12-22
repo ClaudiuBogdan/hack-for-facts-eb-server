@@ -19,6 +19,8 @@ import { legalGenerationToken } from '@/modules/legal/core/generation-token.js';
 import { LEGAL_FOLD_MASK_VERSION } from '@/modules/legal/core/mask-runs.js';
 import { legalRenderEtag, makeLegalRoutes } from '@/modules/legal/shell/rest/routes.js';
 
+import { OTHER } from '../../fixtures/legal/digits.js';
+
 import type { LegalRenderRepo, LegalRenderSource } from '@/modules/legal/core/ports.js';
 import type { LegalRenderInfo, LegalRenderPayload } from '@/modules/legal/core/types.js';
 
@@ -140,6 +142,33 @@ describe('legal render behind the CNP mask', () => {
       generationToken: token,
       textSha256: token,
       bodyMask: `cnp/${CNP_MASK_VERSION}+tldf-fold/${LEGAL_FOLD_MASK_VERSION}`,
+    });
+  });
+
+  it('masks the form labels in meta, and digits of any check digit in the body', async () => {
+    const text = `nr. ${OTHER} din`;
+    const instance = await build({
+      read: (documentId, chunkIndex) =>
+        Promise.resolve(
+          ok({
+            kind: 'envelope',
+            chunkIndex,
+            info: { ...info, documentId },
+            tldf: {
+              ...envelope,
+              blocks: [{ ...envelope.blocks[0], content: [{ text, span: [0, text.length] }] }],
+            },
+            cacheable: true,
+            extraMeta: { servedForm: { portalLabelRaw: text } },
+          } satisfies LegalRenderPayload)
+        ),
+    });
+    const res = await instance.inject({ url: '/api/v1/legal/documents/424242/render' });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).not.toContain(OTHER);
+    expect(res.json()).toMatchObject({
+      data: { tldf: { blocks: [{ content: [{ text: `nr. ${CNP_PLACEHOLDER} din` }] }] } },
+      meta: { servedForm: { portalLabelRaw: `nr. ${CNP_PLACEHOLDER} din` } },
     });
   });
 

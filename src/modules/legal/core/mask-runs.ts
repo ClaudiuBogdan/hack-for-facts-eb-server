@@ -20,7 +20,6 @@
  * (docs/server-redesign/05). Copy-on-write: a payload with nothing to mask is returned as is.
  */
 import {
-  ACT_TEXT_KEPT_KEYS,
   actTextRanges,
   maskActTextDeep,
   mergeRanges,
@@ -44,9 +43,6 @@ interface Block {
  * change to what this masks, so no body masked under another rule revalidates with a 304.
  */
 export const LEGAL_FOLD_MASK_VERSION = '2';
-
-/** A run's `text` is masked through the fold, never on its own: its neighbours decide with it. */
-const FOLD_KEPT_KEYS: ReadonlySet<string> = new Set([...ACT_TEXT_KEPT_KEYS, 'text']);
 
 /**
  * Every run of the payload, in fold order (`tldfToPlainText`), with its display LINE: the runs of
@@ -109,7 +105,8 @@ const maskBlocks = (blocks: readonly Block[]): readonly Block[] => {
   // Two readings of the same text. The fold is the source text (digits that touch there
   // touched in the source); the display text adds a non-digit at every line edge (what a reader
   // sees joined). What the rule finds in either is masked: neighbouring digits in another line
-  // must not hide a number a reader sees alone.
+  // must not hide a number a reader sees alone. A line is the source's: groups one space apart are
+  // one number there even when they stand in neighbouring cells.
   const textStart: number[] = [];
   const displayShift: number[] = [];
   let fold = '';
@@ -165,5 +162,8 @@ const maskBlocks = (blocks: readonly Block[]): readonly Block[] => {
 export const maskCnpAcrossRuns = (tldf: Record<string, unknown>): Record<string, unknown> => {
   const blocks = tldf['blocks'];
   const masked = Array.isArray(blocks) ? maskBlocks(blocks as Block[]) : blocks;
-  return maskActTextDeep(masked === blocks ? tldf : { ...tldf, blocks: masked }, FOLD_KEPT_KEYS);
+  return maskActTextDeep(masked === blocks ? tldf : { ...tldf, blocks: masked }, {
+    // A run's text is masked through the fold, never on its own: its neighbours decide with it.
+    skippedKey: 'text',
+  });
 };

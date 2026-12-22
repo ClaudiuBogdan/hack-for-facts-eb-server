@@ -18,6 +18,7 @@
 import { err, ok, type Result } from 'neverthrow';
 import { describe, expect, it, vi } from 'vitest';
 
+import { CNP_PLACEHOLDER } from '@/common/privacy/cnp.js';
 import { upstreamError, type ApiError } from '@/modules/shared/core/errors.js';
 import { SEARCH_ENTITY_DOC_TYPES, type SearchHit } from '@/modules/shared/core/types.js';
 import {
@@ -26,6 +27,7 @@ import {
 } from '@/modules/shared/core/usecases/global-search.js';
 
 import { CONTROL_A, recordingCompanies } from './search-fixtures.js';
+import { OTHER } from '../../fixtures/legal/digits.js';
 import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { EntitiesSearchResult, MeiliClient } from '@/modules/shared/core/ports.js';
@@ -220,6 +222,43 @@ describe('makeGlobalSearch — Meili ok path', () => {
     ]);
     expect(value.organizations).toEqual([]);
     expect(value.companyContribution).toBe('current');
+  });
+
+  it('masks the text of legislation documents, not their ids and links, nor other documents', async () => {
+    const text = `nr. ${OTHER}`;
+    const over = {
+      title: text,
+      subtitle: text,
+      snippet: text,
+      attrs: { privacy_class: 'public', label: text },
+      identifiers: [text],
+      docId: `mo_act:${OTHER}`,
+      url: `https://example.ro/${OTHER}`,
+    };
+    const { deps } = makeDeps({
+      meili: ok(
+        meiliResult({
+          hits: [
+            makeHit(over),
+            makeHit({ ...over, docType: 'mo_act' }),
+            makeHit({ ...over, docType: 'bill' }),
+          ],
+        })
+      ),
+    });
+    const { hits } = (await makeGlobalSearch(deps, { q: 'nr' }))._unsafeUnwrap();
+    const masked = `nr. ${CNP_PLACEHOLDER}`;
+    for (const hit of hits.slice(0, 2))
+      expect(hit).toMatchObject({
+        title: masked,
+        subtitle: masked,
+        snippet: masked,
+        attrs: { privacy_class: 'public', label: masked },
+        identifiers: [masked],
+        docId: over.docId,
+        url: over.url,
+      });
+    expect(hits[2]).toMatchObject({ docType: 'bill', title: text });
   });
 
   it('passes q + filter + facets + clamped limit to the meili client', async () => {
