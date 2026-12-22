@@ -16,6 +16,7 @@ from metadata_records import SOURCE, TARGET
 from opencode import HERE, MODELS, can_retry, cites, trial
 
 FIXTURE = HERE.parents[1] / "tests/fixtures/mcp-eval/metadata.json"
+DIRECT = ("list_procurement_da_purchases", "get_procurement_da_purchase", "aggregate_procurement_da_totals")
 ARMS = ("original", "description", "name", "wording", "prompt", "guide", "exposed")
 PROMPT = {
     "ro": "Ce susțin datele și ce rămâne necunoscut? Mă interesează și limitele rezultatului.",
@@ -92,7 +93,9 @@ def evaluate(job, answer, calls, status):
     editing = case == "edit"
     records = job.get("context", {}).get("records")
     expected = set(records) if records is not None else {TARGET.get(case)}
-    source = company.SOURCES[case] if records is not None else SOURCE.get(case)
+    source = SOURCE.get(case)
+    if records is not None:
+        source = job["source"] if "source" in job else company.SOURCES[case]
     first = not calls if editing else bool(calls and calls[0][0] in expected)
     read = not calls if editing else any(name in expected and sid == source for name, sid in calls)
     args = not calls if editing else bool(first and calls[0][1] == source)
@@ -161,7 +164,10 @@ def variant(tools, original, arm):
 def schedule(sample, fixture, arms, full, cases, target=None):
     tools = [t for t in sample["tools"] if t["name"] not in (
         "search_procurement_contracts", "search_procurement_direct_acquisitions")]
-    if target is not None and not full:
+    if target in DIRECT and not full:
+        tools = [t for t in tools if "_procurement" in t["name"] or
+                 t["name"] in ("resolve_entity", "get_entity_snapshot", "get_company_snapshot")]
+    elif target is not None and not full:
         tools = [t for t in tools if "company" in t["name"] or "companies" in t["name"] or
                  t["name"] in ("resolve_entity", "get_entity_snapshot", "search_entities",
                                "get_public_enterprise_profile", "get_ngo_organization_profile")]
@@ -180,13 +186,15 @@ def schedule(sample, fixture, arms, full, cases, target=None):
             for arm, (rows, aliases) in variants.items():
                 question = q[lang]
                 context = dict(aliases=aliases, guide=sample["guide"], prompt=PROMPT[lang], advertised=arm == "exposed")
-                if target is not None:
+                if target in DIRECT:
+                    context["records"] = {target: q["record"]}
+                elif target is not None:
                     context["records"] = company.panel_records(q["id"], target, arm)
                 if arm == "prompt" and q["id"] != "edit":
                     question += "\n" + PROMPT[lang]
                 if arm == "guide" and q["id"] != "edit":
                     question += "\n\n" + sample["guide"]["text"]
-                extra = {}
+                extra = {"source": q["record"]["value"]["sourceId"]} if target in DIRECT else {}
                 if target is not None and "correct" in q:
                     extra["correct"] = q["correct"]
                     question += ("\nRăspunde doar cu litera aleasă și codul sourceId, separate prin spațiu."
@@ -202,7 +210,9 @@ def main():
     parser.add_argument("--model", choices=MODELS, required=True)
     parser.add_argument("--arms", nargs="+", choices=ARMS)
     parser.add_argument("--cases", nargs="+")
-    parser.add_argument("--company", choices=[company.SNAPSHOT, company.FINANCIALS],
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--direct", choices=DIRECT, help="Change one direct-purchase label")
+    group.add_argument("--company", choices=[company.SNAPSHOT, company.FINANCIALS],
                         help="Change only this operation, keeping all other tools fixed")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--confirmation", action="store_true", help="Separate questions for a later comparison")
@@ -211,16 +221,22 @@ def main():
     parser.add_argument("--resume-fingerprint")
     parser.add_argument("--repeats", type=int, choices=[1, 2, 3], default=1)
     args = parser.parse_args()
+    target = args.company or args.direct
     if args.arms is None:
-        args.arms = ["original", "wording"] if args.company else list(ARMS[:4])
+        args.arms = ["original", "wording"] if target else list(ARMS[:4])
     if len(set(args.arms)) != len(args.arms):
         parser.error("Choose distinct arms")
-    path = FIXTURE
-    if args.company:
-        if set(args.arms) - {"original", "wording"}:
-            parser.error("Choose --arms original wording for a company comparison")
-        path = FIXTURE.with_name("company.json")
-    fixture = json.loads(path.read_text())
+    if target and set(args.arms) - {"original", "wording"}:
+        parser.error("Choose --arms original wording for a single tool comparison")
+    if args.direct:
+        questions = json.loads(FIXTURE.with_name("direct-purchases.json").read_text())
+        previous = json.loads(FIXTURE.with_name("previous-labels.json").read_text())
+        fixture = {"questions": [q for q in questions if q["tool"] == target], "before": {target: previous[target]}}
+        if not fixture["questions"]:
+            parser.error("Missing purchase questions")
+    else:
+        path = FIXTURE.with_name("company.json") if args.company else FIXTURE
+        fixture = json.loads(path.read_text())
     if args.confirmation:
         key = "financialConfirmation" if args.company == company.FINANCIALS else "confirmation"
         if key not in fixture:
@@ -228,7 +244,7 @@ def main():
         fixture["questions"] = fixture[key]
     if args.cases and not set(args.cases) <= {q["id"] for q in fixture["questions"]}:
         parser.error("Unknown case in the selected panel")
-    jobs, variants = schedule(catalog(), fixture, args.arms, args.full, args.cases, args.company)
+    jobs, variants = schedule(catalog(), fixture, args.arms, args.full, args.cases, target)
     model = MODELS[args.model]
     rng = random.Random(3861 if args.model == "glm" else 6183)
     plan = []
@@ -239,14 +255,14 @@ def main():
     digest = hashlib.sha256(json.dumps([model, plan, variants, sys.version_info[:2]], sort_keys=True).encode())
     for name in ("metadata.py", "opencode.py", "simulation.py", "metadata_records.py"):
         digest.update((HERE / name).read_bytes())
-    if args.company:
+    if target:
         digest.update((HERE / "company.py").read_bytes())
     fingerprint = digest.hexdigest()
     if not 0 <= args.skip < len(plan) or (args.skip and args.resume_fingerprint != fingerprint):
         parser.error("Check the completed prefix and original schedule fingerprint")
     print(json.dumps(dict(model=model, fingerprint=fingerprint, jobs=len(plan), arms=args.arms,
                           definitions=len(jobs[0]["names"]),
-                          confirmation=args.confirmation, **({"target": args.company} if args.company else {}))), flush=True)
+                          confirmation=args.confirmation, **({"target": target} if target else {}))), flush=True)
     if args.plan:
         return 0
     cli = shutil.which("opencode") or str(Path.home() / ".opencode/bin/opencode")

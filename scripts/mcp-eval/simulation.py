@@ -4,6 +4,22 @@ import sys
 from pathlib import Path
 
 
+INPUT_MISSES = ("missing", "value", "paging", "extra")
+
+
+def input_miss(expected, received):
+    """Characterize exact-input misses without storing field names or values."""
+    if expected.keys() - received.keys():
+        return "missing"
+    if any(json.dumps(received[k], sort_keys=True) != json.dumps(v, sort_keys=True)
+           for k, v in expected.items()):
+        return "value"
+    extras = received.keys() - expected.keys()
+    if extras:
+        return "paging" if extras <= {"page", "pageSize"} else "extra"
+    return None
+
+
 def evidence(name, args):
     query = json.dumps(args, ensure_ascii=False).lower()
     if name in {"search_entities", "search_reference_public_entities",
@@ -86,6 +102,10 @@ def serve():
                     row = (record["value"] if not stopped and record is not None
                            and json.dumps(args, sort_keys=True) == json.dumps(record["args"], sort_keys=True)
                            else None)
+                    if not stopped and record is not None and row is None:
+                        reason = input_miss(record["args"], args)
+                        if reason in INPUT_MISSES:
+                            Path("input-" + reason).touch()
                 else:
                     row = None if stopped else metadata_evidence(name, args)
             result = dict(ok=True, **row) if row else dict(ok=False, reason="Stop" if stopped else "No matching fixture")

@@ -4,6 +4,7 @@ export interface Descriptor {
   name: string;
   title: string;
   description: string;
+  annotations?: { title?: string; [key: string]: unknown };
   inputSchema: Record<string, unknown>;
   // eslint-disable-next-line @typescript-eslint/naming-convention -- MCP wire field
   _meta?: { ui?: { resourceUri?: string } };

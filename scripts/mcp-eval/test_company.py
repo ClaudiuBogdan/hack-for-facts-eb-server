@@ -157,6 +157,8 @@ class CompanyProbes(unittest.TestCase):
             replies = [json.loads(line)["result"] for line in result.stdout.splitlines()]
             self.assertEqual([r["isError"] for r in replies], [True, True, False, True])
             self.assertNotIn(company.CUI, (folder / "events.jsonl").read_text())
+            self.assertEqual({p.name for p in folder.glob("input-*")}, {"input-value", "input-extra"})
+            self.assertTrue(all(p.stat().st_size == 0 for p in folder.glob("input-*")))
 
 
 if __name__ == "__main__":

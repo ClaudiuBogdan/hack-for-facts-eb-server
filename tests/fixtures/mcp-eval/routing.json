@@ -1,0 +1,607 @@
+{
+  "entities": {
+    "neighbors": [
+      "resolve_reference_filter",
+      "get_reference_public_entity",
+      "resolve_company_filter",
+      "get_company_snapshot",
+      "get_company_litigation"
+    ],
+    "questions": {
+      "resolve_entity": {
+        "ro": "Ce organizație are codul fiscal 91234001?",
+        "en": "Which organization has tax ID 91234001?"
+      },
+      "get_entity_snapshot": {
+        "ro": "Ce legături are entitatea cu CUI 91234001 cu banii publici, din toate sursele?",
+        "en": "How is the entity with CUI 91234001 connected to public money, across all sources?"
+      },
+      "search_entities": {
+        "ro": "Ce instituții sau firme poartă numele „Dacia” și cum le deosebesc?",
+        "en": "Which institutions or companies are called “Dacia”, and how can I tell them apart?"
+      },
+      "get_ngo_registry_coverage": {
+        "ro": "Cât de complete sunt datele despre ONG-uri și din ce ediții ale registrului provin?",
+        "en": "How complete is the data on nonprofits, and which register editions does it come from?"
+      },
+      "list_ngo_registry_records": {
+        "ro": "Arată-mi înregistrările originale din registrul asociațiilor, inclusiv cele fără cod fiscal.",
+        "en": "Show me nonprofit registry entries including those that lack a tax ID."
+      },
+      "get_ngo_registry_record": {
+        "ro": "Ce scria în înregistrarea istorică numărul 123 despre acel ONG?",
+        "en": "What did historical record number 123 say about that nonprofit?"
+      },
+      "get_ngo_profile_overview": {
+        "ro": "Ce înregistrări RNONG și ce observații fiscale ANAF sunt legate de CUI 91234001?",
+        "en": "Which RNONG records and dated ANAF observations are linked to tax ID 91234001?"
+      },
+      "get_ngo_registry_profile": {
+        "ro": "Ce asociație figurează în registrul ONG-urilor la numărul 123/A/2015?",
+        "en": "Which association appears in the nonprofit register under number 123/A/2015?"
+      },
+      "get_ngo_organization_profile": {
+        "ro": "Ce fundație sau asociație are codul fiscal 91234001?",
+        "en": "Which foundation or association has the tax code 91234001?"
+      },
+      "search_public_enterprises": {
+        "ro": "Ce companii de stat au în denumire cuvântul „Apa”?",
+        "en": "Which state-owned companies have the word “Apa” in their name?"
+      },
+      "get_public_enterprise_profile": {
+        "ro": "Ce date despre întreprinderea publică cu CUI 91234001 sunt disponibile în AMEPIP?",
+        "en": "What AMEPIP details are available for the public enterprise with CUI 91234001?"
+      },
+      "list_public_enterprise_indicators": {
+        "ro": "Ce indicatori a raportat întreprinderea publică cu CUI 91234001 în 2024?",
+        "en": "What indicators did the public enterprise with CUI 91234001 report for 2024?"
+      }
+    }
+  },
+  "elections": {
+    "neighbors": [
+      "search_public_enterprises",
+      "resolve_pnrr_filters",
+      "search_reference_public_entities",
+      "list_reference_uats",
+      "resolve_reference_classification",
+      "resolve_parliament_filters",
+      "rank_parliament_vote_cohesion"
+    ],
+    "questions": {
+      "list_election_events": {
+        "ro": "Pentru ce alegeri organizate în România există rezultate pe care le pot consulta?",
+        "en": "Which Romanian elections have results that I can look through?"
+      },
+      "get_election_event": {
+        "ro": "Ce tururi și date de vot au avut alegerile cu identificatorul 123?",
+        "en": "What rounds and voting dates did the election with ID 123 have?"
+      },
+      "list_election_contests": {
+        "ro": "Care sunt cursele și marjele dintre primii doi clasați la turul ales?",
+        "en": "Which races took place in the selected round and how far apart were the top two?"
+      },
+      "get_election_result": {
+        "ro": "Ce rezultate s-au înregistrat la primar, în localitatea deja identificată, la scrutinul ales?",
+        "en": "Give the mayoral results for the selected election round and known locality."
+      },
+      "list_election_result_scopes": {
+        "ro": "Pentru ce localități sunt disponibile rezultatele la competiția electorală cu identificatorul 123?",
+        "en": "Which localities have results available for the electoral contest with ID 123?"
+      },
+      "list_election_competitors": {
+        "ro": "Ce partide și candidați independenți au participat la alegerile selectate?",
+        "en": "Which parties and independent candidates took part in the selected election?"
+      }
+    }
+  },
+  "recovery": {
+    "neighbors": [
+      "get_entity_snapshot",
+      "get_reference_territory",
+      "aggregate_procurement",
+      "list_procurement_da_purchases",
+      "get_procurement_contract_award_winner_summary"
+    ],
+    "questions": {
+      "get_pnrr_status": {
+        "ro": "În ce stadiu este acum PNRR și de când sunt ultimele date?",
+        "en": "Where does Romania's recovery plan stand now, and how recent is the latest data?"
+      },
+      "get_pnrr_overview": {
+        "ro": "Care sunt, pe scurt, cifrele principale ale PNRR: proiecte, contracte și plăți?",
+        "en": "What are the headline PNRR figures for projects, contracts and payments?"
+      },
+      "list_pnrr_projects": {
+        "ro": "Ce proiecte finanțate prin PNRR sunt în prezent pe listă?",
+        "en": "Which projects funded through PNRR are currently on the list?"
+      },
+      "get_pnrr_project_facets": {
+        "ro": "Câte proiecte PNRR sunt la fiecare componentă a planului?",
+        "en": "How many PNRR projects are there under each component of the plan?"
+      },
+      "get_pnrr_project": {
+        "ro": "Ce prevede proiectul PNRR cu identificatorul 123 și cine îl derulează?",
+        "en": "What does PNRR project 123 involve, and who is carrying it out?"
+      },
+      "get_pnrr_project_history": {
+        "ro": "Cum s-a modificat în timp proiectul PNRR cu identificatorul 123?",
+        "en": "How has the PNRR project with ID 123 changed over time?"
+      },
+      "list_pnrr_source_records": {
+        "ro": "Ce cereri apar în datele sursă din ediția PNRR selectată?",
+        "en": "Show the application records from the selected PNRR release."
+      },
+      "list_pnrr_counties": {
+        "ro": "Câte înregistrări de plăți, angajamente și proiecte PNRR are fiecare județ?",
+        "en": "How many payments, commitments and project records are listed for each county in the PNRR data?"
+      },
+      "get_pnrr_county": {
+        "ro": "Ce plăți și angajamente PNRR sunt asociate județului Vaslui?",
+        "en": "What PNRR payments and commitments are attributed to Vaslui County?"
+      },
+      "list_pnrr_verification_signals": {
+        "ro": "Ce lipsește din datele PNRR și ce neconcordanțe au ieșit la verificări?",
+        "en": "What is missing from the PNRR data, and what inconsistencies did checks turn up?"
+      },
+      "resolve_pnrr_filters": {
+        "ro": "Ce cod are măsura din PNRR despre renovarea energetică a blocurilor?",
+        "en": "What is the code of the PNRR measure on energy renovation of apartment blocks?"
+      },
+      "get_pnrr_entity": {
+        "ro": "Ce plăți și angajamente PNRR apar pentru beneficiarul cu CUI 91234001?",
+        "en": "Which PNRR payments and commitments relate to the beneficiary with CUI 91234001?"
+      },
+      "rank_pnrr_contractors": {
+        "ro": "Ce firme apar cel mai des drept contractori în proiectele PNRR?",
+        "en": "Which companies appear most often as contractors in PNRR projects?"
+      },
+      "aggregate_pnrr_payments": {
+        "ro": "Cât s-a plătit în 2024 pentru fiecare măsură PNRR?",
+        "en": "How much was paid for each PNRR measure in 2024?"
+      }
+    }
+  },
+  "local": {
+    "neighbors": [
+      "resolve_entity",
+      "get_entity_snapshot",
+      "search_entities",
+      "resolve_budget_filter",
+      "get_budget_entity_snapshot",
+      "resolve_company_filter"
+    ],
+    "questions": {
+      "resolve_reference_filter": {
+        "ro": "Ce cod fiscal are Direcția de Sănătate Publică Iași?",
+        "en": "What is the tax code of the Iași Public Health Directorate?"
+      },
+      "get_reference_public_entity": {
+        "ro": "Ce date oficiale de identificare are instituția publică având codul fiscal 91234001?",
+        "en": "What are the official registration details of the public institution with tax code 91234001?"
+      },
+      "search_reference_public_entities": {
+        "ro": "Care sunt toate spitalele publice din județul Cluj?",
+        "en": "What are all the public hospitals in Cluj County?"
+      },
+      "get_reference_territory": {
+        "ro": "Ce localitate are codul SIRUTA 123 și din ce județ face parte?",
+        "en": "Which locality has SIRUTA code 123, and which county is it in?"
+      },
+      "list_reference_uats": {
+        "ro": "Ce municipii, orașe și comune sunt în județul Sălaj?",
+        "en": "Which cities, towns and communes are in Sălaj County?"
+      },
+      "resolve_reference_classification": {
+        "ro": "Ce cod CAEN corespunde activității de fabricare a pâinii?",
+        "en": "Which CAEN code covers the activity of making bread?"
+      },
+      "resolve_primarii_filters": {
+        "ro": "Cum filtrez datele despre transparența primăriilor după județul Vaslui?",
+        "en": "What filter value represents Vaslui County for town hall transparency?"
+      },
+      "get_primarii_entity_transparency": {
+        "ro": "Ce informații obligatorii a publicat pe site primăria cu CUI 91234001?",
+        "en": "What mandatory information has the town hall with CUI 91234001 published on its website?"
+      },
+      "list_primarii_entities": {
+        "ro": "Ce primării din Olt au declarațiile de salarii marcate ca lipsă?",
+        "en": "Which town halls in Olt County have pay disclosures marked missing?"
+      },
+      "aggregate_primarii_transparency": {
+        "ro": "În ce proporție din verificările primăriilor s-a găsit organigrama?",
+        "en": "What share of town hall disclosure checks found the organisation chart?"
+      },
+      "search_ins_datasets": {
+        "ro": "Ce statistici publică INS despre numărul de turiști și înnoptări?",
+        "en": "What statistics does the national statistics institute publish on tourists and overnight stays?"
+      },
+      "resolve_ins_territory": {
+        "ro": "Ce cod folosește INS pentru municipiul Suceava în statisticile sale?",
+        "en": "What code does the statistics institute use for Suceava city in its data?"
+      },
+      "get_ins_series": {
+        "ro": "Cum a variat șomajul în Dolj între 2015 și 2023 în seria INS aleasă?",
+        "en": "How did unemployment vary in Dolj between 2015 and 2023 in the chosen INS series?"
+      },
+      "get_ins_territory_snapshot": {
+        "ro": "Care sunt cele mai recente cifre despre populație, șomaj și salarii în județul Brăila?",
+        "en": "What are the latest figures on population, unemployment and wages in Brăila County?"
+      }
+    }
+  },
+  "budgets": {
+    "neighbors": [
+      "get_entity_snapshot",
+      "get_pnrr_entity",
+      "get_ins_series",
+      "aggregate_procurement_da_totals",
+      "aggregate_procurement_totals"
+    ],
+    "questions": {
+      "get_budget_commitment_dashboard": {
+        "ro": "Ce sume s-a angajat să plătească instituția cu CUI 91234001 în 2023?",
+        "en": "How much did the institution with CUI 91234001 commit to paying in 2023?"
+      },
+      "resolve_budget_filter": {
+        "ro": "Sub ce cod bugetar sunt trecute cheltuielile pentru iluminatul public?",
+        "en": "Which budget code are street lighting expenses recorded under?"
+      },
+      "get_budget_entity_snapshot": {
+        "ro": "Ce venituri și cheltuieli a avut instituția cu CUI 91234001 în anul 2022?",
+        "en": "What were the revenues and spending of the institution with CUI 91234001 in 2022?"
+      },
+      "rank_budget_entities": {
+        "ro": "Ce instituții publice au cheltuit cei mai mulți bani în 2023?",
+        "en": "Which public institutions spent the most money in 2023?"
+      },
+      "aggregate_budget_by_classification": {
+        "ro": "În ce domenii și-a cheltuit banii în 2023 instituția cu CUI 91234001?",
+        "en": "Which areas did the institution with CUI 91234001 spend its money on in 2023?"
+      },
+      "get_budget_timeseries": {
+        "ro": "Cum au variat de la un trimestru la altul cheltuielile instituției cu CUI 91234001?",
+        "en": "How did spending by the institution with CUI 91234001 vary from quarter to quarter?"
+      },
+      "get_budget_commitment_periods": {
+        "ro": "Ce perioade acoperă rapoartele de angajamente ale instituției cu CUI 91234001 din 2024?",
+        "en": "What periods do the 2024 commitment reports for the institution with CUI 91234001 cover?"
+      },
+      "get_budget_national_catalog": {
+        "ro": "Pentru ce ani pot consulta legea bugetului de stat și în ce versiuni?",
+        "en": "For which years can I consult the state budget law, and in what versions?"
+      },
+      "get_budget_approved_totals": {
+        "ro": "Ce total al cheltuielilor a fost aprobat prin legea bugetului de stat pe 2024?",
+        "en": "What total spending was approved in the 2024 state budget law?"
+      },
+      "get_budget_approved_series": {
+        "ro": "Cum s-au schimbat veniturile aprobate în bugetul de stat între 2019 și 2024?",
+        "en": "How did the revenues approved in the state budget change between 2019 and 2024?"
+      },
+      "list_budget_approved_records": {
+        "ro": "Ce sume detaliate prevede legea bugetului pe 2024 pentru Ministerul Sănătății, rând cu rând?",
+        "en": "What does the 2024 budget law set aside for the Health Ministry, line by line?"
+      },
+      "get_budget_execution_releases": {
+        "ro": "Pentru ce luni a publicat Ministerul Finanțelor buletine despre execuția bugetară?",
+        "en": "For which months has the Finance Ministry published budget execution bulletins?"
+      },
+      "list_budget_execution_observations": {
+        "ro": "Ce rânduri și sume apar în buletinul Ministerului Finanțelor pentru martie 2024?",
+        "en": "What rows and amounts appear in the Finance Ministry's bulletin for March 2024?"
+      },
+      "get_budget_national_execution_series": {
+        "ro": "Cum a evoluat lună de lună deficitul bugetului general consolidat în 2023?",
+        "en": "How did the consolidated general budget deficit change month by month in 2023?"
+      }
+    }
+  },
+  "purchases": {
+    "neighbors": [
+      "get_pnrr_entity",
+      "rank_pnrr_contractors",
+      "aggregate_pnrr_payments",
+      "search_reference_public_entities",
+      "aggregate_budget_by_classification",
+      "resolve_company_filter"
+    ],
+    "questions": {
+      "resolve_procurement_filter": {
+        "ro": "În ce diviziune CPV intră reparațiile de drumuri?",
+        "en": "Which CPV division covers road repairs?"
+      },
+      "search_procurement_contracts": {
+        "ro": "Ce contracte SEAP ale furnizorului cu CUI 91234001 au valoarea comparabilă de peste 100.000 lei?",
+        "en": "Which SEAP contracts for supplier CUI 91234001 have a comparable value above 100,000 lei?"
+      },
+      "search_procurement_direct_acquisitions": {
+        "ro": "Ce achiziții directe din catalogul SEAP corespund codului unic DA12345000 și ce stare are valoarea?",
+        "en": "Which direct acquisitions in the SEAP catalog match portal code DA12345000 and what is the value state?"
+      },
+      "aggregate_procurement": {
+        "ro": "Care e repartizarea achizițiilor pe furnizori pentru cumpărătorul cu CUI 91234001?",
+        "en": "How do procurement amounts break down by supplier for the buyer with tax ID 91234001?"
+      },
+      "list_procurement_da_purchases": {
+        "ro": "Ce a cumpărat direct instituția cu CUI 91234001, achiziție cu achiziție?",
+        "en": "What did the institution with CUI 91234001 buy directly, purchase by purchase?"
+      },
+      "get_procurement_da_purchase": {
+        "ro": "Ce articole s-au cumpărat la achiziția directă cu identificatorul intern furnizat și la ce preț?",
+        "en": "Which line items and prices are in the direct purchase with the supplied internal identifier?"
+      },
+      "aggregate_procurement_da_totals": {
+        "ro": "Cât însumează toate cumpărările directe ale instituției cu CUI 91234001?",
+        "en": "What do all direct purchases by the institution with CUI 91234001 add up to?"
+      },
+      "get_procurement_contract_award_summary": {
+        "ro": "Câte contracte a atribuit instituția cu CUI 91234001 și câte nu au dată?",
+        "en": "How many contracts did buyer CUI 91234001 award, and how many lack a date?"
+      },
+      "list_procurement_contract_awards": {
+        "ro": "Ce contracte a atribuit, unul câte unul, instituția cu CUI 91234001 și căror firme?",
+        "en": "Which individual contracts did the institution with CUI 91234001 award, and to which companies?"
+      },
+      "get_procurement_contract_award_winner_summary": {
+        "ro": "Câte contracte publice a câștigat firma cu CUI 91234001?",
+        "en": "How many public contracts did the firm with CUI 91234001 win?"
+      },
+      "list_procurement_contract_awards_by_winner": {
+        "ro": "Care sunt contractele publice câștigate de firma cu CUI 91234001 și de la ce instituții?",
+        "en": "Which public contracts did the company with CUI 91234001 win, and from which institutions?"
+      },
+      "get_procurement_contract_award": {
+        "ro": "Cine a câștigat atribuirea cu identificatorul cunoscut și la ce valoare?",
+        "en": "Who won the award with the supplied record identifier, and for what amount?"
+      },
+      "aggregate_procurement_totals": {
+        "ro": "Care sunt valorile achizițiilor pentru cumpărătorii cu CUI 91234001 și 91234002?",
+        "en": "What are the procurement totals for buyers with CUIs 91234001 and 91234002?"
+      }
+    }
+  },
+  "companies": {
+    "neighbors": [
+      "resolve_entity",
+      "get_entity_snapshot",
+      "search_entities",
+      "get_ngo_organization_profile",
+      "get_public_enterprise_profile",
+      "resolve_reference_classification",
+      "get_company_litigation"
+    ],
+    "questions": {
+      "resolve_company_filter": {
+        "ro": "Ce cod fiscal are firma „Exemplu Construct SRL”?",
+        "en": "What is the tax code of the company “Exemplu Construct SRL”?"
+      },
+      "get_company_snapshot": {
+        "ro": "Ce se știe, pe scurt, despre firma cu CUI 91234001?",
+        "en": "What is known, in brief, about the company with CUI 91234001?"
+      },
+      "list_companies": {
+        "ro": "Ce firme apar în județul Neamț în ediția curentă ONRC?",
+        "en": "Which companies are listed in Neamț County in the current trade register edition?"
+      },
+      "get_company_financials": {
+        "ro": "Cum au evoluat de-a lungul anilor cifra de afaceri și profitul firmei cu CUI 91234001?",
+        "en": "How have turnover and profit changed over the years at the company with CUI 91234001?"
+      },
+      "company_county_profile": {
+        "ro": "Câte firme cu statutul ONRC 1048 sunt înregistrate în fiecare județ?",
+        "en": "How many companies with ONRC status 1048 are registered in each county?"
+      },
+      "company_hub_stats": {
+        "ro": "Cum arată, în câteva cifre, ansamblul firmelor înregistrate în toată România?",
+        "en": "In a few figures, what does the overall picture of Romania's registered companies look like?"
+      },
+      "get_company_registry": {
+        "ro": "Din ce dată este ultima ediție a registrului comerțului și cât de completă este?",
+        "en": "What date is the latest trade register edition from, and how complete is it?"
+      },
+      "get_company_main_activity_history": {
+        "ro": "Cum s-a schimbat în timp activitatea principală atribuită firmei cu CUI 91234001?",
+        "en": "How has the main activity assigned to the company with CUI 91234001 changed over time?"
+      },
+      "get_company_analysis_release": {
+        "ro": "Ce ediție a statisticilor despre firme este disponibilă și după ce criterii le pot împărți?",
+        "en": "Which edition of the company statistics is available, and how can I break them down?"
+      },
+      "aggregate_companies": {
+        "ro": "Cum se împart firmele după numărul de angajați în ediția de analiză aleasă?",
+        "en": "What is the breakdown of firms by employee count in the selected analytics release?"
+      }
+    }
+  },
+  "legislation": {
+    "neighbors": [
+      "get_parliament_law_lineage",
+      "search_parliament_speeches",
+      "get_case_legal_references",
+      "list_cases_citing_act",
+      "list_judicial_decisions"
+    ],
+    "questions": {
+      "resolve_legal_filters": {
+        "ro": "Ce categorie de acte normative corespunde ordonanțelor de urgență ale Guvernului?",
+        "en": "Which category of legal act covers the Government's emergency ordinances?"
+      },
+      "get_legal_act": {
+        "ro": "Ce statut și ce document oficial are actul normativ cu id 123?",
+        "en": "What is the status and official document for legislative act 123?"
+      },
+      "search_legal_acts": {
+        "ro": "Ce legi reglementează gestionarea deșeurilor din ambalaje în România?",
+        "en": "Which laws regulate packaging waste management in Romania?"
+      },
+      "get_legal_act_links": {
+        "ro": "Ce acte modifică sau citează actul normativ cu identificatorul 123?",
+        "en": "Which acts amend or cite the legal act with ID 123?"
+      },
+      "get_legal_act_timeline": {
+        "ro": "Când a fost în vigoare, suspendat sau abrogat actul normativ cu identificatorul 123?",
+        "en": "When was the legal act with ID 123 in force, suspended or repealed?"
+      },
+      "get_legal_node": {
+        "ro": "La ce poziție e articolul din documentul 123, la calea exactă anexa-b:12?",
+        "en": "Locate the article at exact path anexa-b:12 in legal document 123."
+      },
+      "count_legal_acts": {
+        "ro": "Câte acte normative există în fiecare domeniu, de la sănătate la transporturi?",
+        "en": "How many legal acts are there in each field, from health to transport?"
+      },
+      "get_legal_recent_changes": {
+        "ro": "Ce legi au fost abrogate, suspendate sau repuse în vigoare în ultima vreme?",
+        "en": "Which laws have recently been repealed, suspended or brought back into force?"
+      },
+      "resolve_mo_filter": {
+        "ro": "Ce cod are Ministerul Educației ca emitent în Monitorul Oficial?",
+        "en": "What code does the Education Ministry have as an issuer in the Official Gazette?"
+      },
+      "find_act_publications": {
+        "ro": "În ce număr din Monitorul Oficial a fost publicat actul cu identificatorul 123?",
+        "en": "Which issue of the Official Gazette published the act with ID 123?"
+      },
+      "get_act_gazette_timeline": {
+        "ro": "Ce evenimente de promulgare sau rectificare apar în Monitorul Oficial pentru actul 123?",
+        "en": "What promulgations or corrections appear in the Official Gazette for act 123?"
+      },
+      "browse_mo_issues": {
+        "ro": "Ce numere ale Monitorului Oficial au apărut în anul 2021?",
+        "en": "Which issues of the Official Gazette came out in 2021?"
+      },
+      "count_mo_publications_by_issuer": {
+        "ro": "Câte acte a publicat fiecare instituție în Monitorul Oficial în 2023?",
+        "en": "How many acts did each institution publish in the Official Gazette in 2023?"
+      },
+      "query_legal_analytics": {
+        "ro": "Cum a evoluat numărul legilor pe ani și pe rolul lor dedus din titlu?",
+        "en": "How has the annual count of laws changed by the role inferred from each title?"
+      }
+    }
+  },
+  "parliament": {
+    "neighbors": [
+      "search_entities",
+      "get_legal_act",
+      "get_legal_act_links",
+      "get_legal_act_timeline",
+      "get_legal_recent_changes",
+      "get_act_gazette_timeline"
+    ],
+    "questions": {
+      "resolve_parliament_filters": {
+        "ro": "Sub ce nume apare grupul parlamentar USR în datele Camerei Deputaților?",
+        "en": "Under what name does the USR group appear in Chamber of Deputies data?"
+      },
+      "get_parliament_law_lineage": {
+        "ro": "Din ce proiect a rezultat legea cu id 123 și cum s-a votat la final?",
+        "en": "Which bill became law ID 123 and how did the final vote go?"
+      },
+      "get_parliament_member_activity": {
+        "ro": "Cât de activ a fost în Parlament deputatul cu identificatorul 123?",
+        "en": "How active has the deputy with ID 123 been in Parliament?"
+      },
+      "rank_parliament_vote_cohesion": {
+        "ro": "Cât de unit au votat partidele la voturile de pe proiectul deja identificat?",
+        "en": "How united were parties on votes for the selected bill?"
+      },
+      "search_parliament_speeches": {
+        "ro": "Ce au spus parlamentarii în plen despre prețul energiei electrice?",
+        "en": "What have members of Parliament said on the chamber floor about electricity prices?"
+      },
+      "search_parliament_stenogram_sessions": {
+        "ro": "Pentru ce ședințe ale Senatului din 2023 există stenograme?",
+        "en": "Which Senate sittings in 2023 have transcripts?"
+      },
+      "get_parliament_stenogram_session": {
+        "ro": "Arată-mi intervențiile în ordinea lor din stenograma ședinței parlamentare 123.",
+        "en": "Show the interventions in order from parliamentary sitting 123."
+      },
+      "get_parliament_speech_context": {
+        "ro": "Ce s-a spus imediat înainte și după luarea de cuvânt cu identificatorul 123?",
+        "en": "What was said just before and after the speech with ID 123?"
+      }
+    }
+  },
+  "justice": {
+    "neighbors": [
+      "get_entity_snapshot",
+      "get_company_snapshot",
+      "get_legal_act",
+      "get_legal_act_links",
+      "get_legal_act_timeline"
+    ],
+    "questions": {
+      "resolve_judicial_filters": {
+        "ro": "În ce categorie de dosare intră litigiile de muncă la instanțe?",
+        "en": "Which court case category do employment disputes fall under?"
+      },
+      "get_judicial_case": {
+        "ro": "În ce stadiu este dosarul de instanță cu identificatorul 123 și ce obiect are?",
+        "en": "What is the court file with ID 123 about, and what stage is it at?"
+      },
+      "get_court_caseload": {
+        "ro": "Câte dosare are Tribunalul Argeș la fiecare categorie de cauze?",
+        "en": "How many cases does the Argeș Tribunal have in each category?"
+      },
+      "get_company_litigation": {
+        "ro": "Care este, pe ansamblu, situația litigiilor publice ale firmei cu CUI 91234001?",
+        "en": "What is the overall picture of public litigation involving the company with CUI 91234001?"
+      },
+      "get_case_legal_references": {
+        "ro": "Ce legi sunt menționate în dosarul de instanță cu identificatorul 123?",
+        "en": "Which laws are mentioned in the court file with ID 123?"
+      },
+      "list_judicial_courts": {
+        "ro": "Care sunt toate curțile de apel din România?",
+        "en": "What are all the courts of appeal in Romania?"
+      },
+      "get_judicial_court": {
+        "ro": "Ce instanță are codul 123 și ce instanțe îi sunt subordonate?",
+        "en": "Which court has code 123, and which lower courts come under it?"
+      },
+      "list_judicial_cases": {
+        "ro": "Ce dosare de la Judecătoria Oradea s-au modificat în martie 2023?",
+        "en": "Which case files at Oradea District Court were updated in March 2023?"
+      },
+      "get_case_lineage": {
+        "ro": "Ce alte dosare sunt legate de dosarul de instanță cu identificatorul 123?",
+        "en": "What other files are linked to the court case with ID 123?"
+      },
+      "list_company_litigation_cases": {
+        "ro": "În ce dosare de instanță apare firma cu CUI 91234001?",
+        "en": "Which court cases does the company with CUI 91234001 appear in?"
+      },
+      "list_cases_citing_act": {
+        "ro": "În ce dosare este invocată legea cu identificatorul 123?",
+        "en": "Which court cases cite the law with ID 123?"
+      },
+      "list_judicial_issuing_bodies": {
+        "ro": "Ce instanțe și alte organe au emis hotărârile judiciare publicate?",
+        "en": "Which courts and other bodies issued the published judicial decisions?"
+      },
+      "list_judicial_decisions": {
+        "ro": "Ce hotărâri publice a emis instanța selectată în martie 2023?",
+        "en": "Which public decisions did the selected court issue in March 2023?"
+      },
+      "get_judicial_decision": {
+        "ro": "Ce informații publice sunt disponibile despre hotărârea judecătorească numărul intern 123?",
+        "en": "What public details are available about judicial decision with internal ID 123?"
+      },
+      "get_judicial_decision_by_source": {
+        "ro": "Caut hotărârea din sursa aleasă după referința originală exactă DEMO-2023-45.",
+        "en": "Find the decision in the selected source by exact reference DEMO-2023-45."
+      },
+      "list_judicial_decision_subject_links": {
+        "ro": "Cu ce companii, instituții sau dosare este asociată hotărârea judecătorească având identificatorul 123?",
+        "en": "Which company, institution or case references are linked to court decision ID 123?"
+      },
+      "resolve_judicial_decision_filters": {
+        "ro": "Ce valori există pentru starea de validare a legăturilor unei hotărâri?",
+        "en": "Which validation statuses exist for judicial decision links?"
+      }
+    }
+  }
+}

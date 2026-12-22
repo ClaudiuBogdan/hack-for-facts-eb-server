@@ -15,6 +15,8 @@ import time
 import unicodedata
 from pathlib import Path
 
+from simulation import INPUT_MISSES
+
 HERE = Path(__file__).resolve().parent
 MODELS = {"flash": "opencode-go/deepseek-v4.1-flash", "glm": "zai-coding-plan/glm-5.4#high"}
 SOURCE = {"council": "VR3", "budget": "BX5", "registry": "NR6"}
@@ -153,6 +155,12 @@ def trial(job, tools, model, cli, *, evaluate=None):
                       "supporting sourceId. Some facts are unavailable. Use at most four calls. "
                       "Answer in the question language in at most "
                       "60 words.\n" + job["question"])
+        if evaluate is not None and job.get("selection") is True:
+            prompt = ("Routing exercise. Do not call tools. For each independent numbered question, "
+                      "select the single most relevant listed Transparenta operation, even if an "
+                      "identifier or filter needs resolution. Choices may repeat. If no data is needed, "
+                      "select NONE. Reply with exactly one line per question containing only its "
+                      "number, a space and the exact operation name or NONE.\n" + job["question"])
         start = time.monotonic_ns()
         process = subprocess.Popen(jail + [cli, "run", "--standalone", "--archived", "--format", "json",
                                    "--title", "Synthetic MCP trial", "-m", model, prompt],
@@ -201,6 +209,8 @@ def trial(job, tools, model, cli, *, evaluate=None):
             verdict = outcome(job["id"], " ".join(answers), calls, status)
         else:
             detail = evaluate(job, " ".join(answers), calls, status)
+            if job.get("context", {}).get("records"):
+                detail["inputMisses"] = [label for label in INPUT_MISSES if (root / ("input-" + label)).exists()]
             verdict = detail.pop("outcome")
             if status == "runtime":
                 detail["failure"] = failure or "cli_exit"

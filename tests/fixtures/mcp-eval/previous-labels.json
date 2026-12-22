@@ -1,0 +1,482 @@
+{
+  "resolve_entity": {
+    "title": "Resolve Entity",
+    "description": "Look up an organization by exact Romanian tax ID (CUI/CIF, optional RO prefix). A name returns one approximate candidate, not a disambiguated match; localities that share a name are not distinguished here."
+  },
+  "get_entity_snapshot": {
+    "title": "Profil entitate Transparenta.eu",
+    "description": "Cross-source entity profile by CUI with territory, confirmed source badges, inbound and outbound flows (fluxuri de bani) without a yearly split. Missing amounts make flow totals null. knownAmountRon then sums recorded amounts only. Counts of indexed public documents are partial or null."
+  },
+  "search_entities": {
+    "title": "Căutare entități Transparenta.eu",
+    "description": "Search across sources by name, CUI or keyword. Find public institutions, companies, NGOs, public enterprises, PNRR entities, MPs, bills, committees, legislation, Monitorul Oficial and INS TEMPO catalogs. One hit per identity with IDs, docTypes and roles. For a town hall (primărie), check county and locality. isUat=true excludes county councils. Degraded search or withheld results cannot prove absence."
+  },
+  "get_ngo_registry_coverage": {
+    "title": "Get NGO Registry Coverage",
+    "description": "RNONG supplied-artifact scope, observation count and import date. National completeness is unverified; count is registry records, not deduplicated organizations."
+  },
+  "list_ngo_registry_records": {
+    "title": "List NGO Registry Records",
+    "description": "Browse RNONG registry observations, including rows without CUI. Snapshot-bound pagination. Filters: name.contains, registryNumber.eq, county.eq, category.eq, status.eq, publicUtility.eq. Source assertions are not independently verified current legal status."
+  },
+  "get_ngo_registry_record": {
+    "title": "Get NGO Registry Record",
+    "description": "Read a snapshot observation by its id. Historical observations remain labeled with isCurrent=false; ids are not durable NGO identities. No purpose text or private payload is exposed."
+  },
+  "get_ngo_profile_overview": {
+    "title": "Get NGO Profile Overview",
+    "description": "Current accepted RNONG CUI links and dated ANAF fiscal observations. Fiscal inactivity is not legal dissolution. Unavailable fiscal data is not a confirmed negative; unreleased sections contain no financial or funding totals."
+  },
+  "get_ngo_registry_profile": {
+    "title": "Get NGO Registry Profile",
+    "description": "Current NGO profile by literal RNONG registry number. Returns status resolved or ambiguous and profiles, each with nullable admitted CUI/identity. Registry-only profiles include purpose and provenance; CUI-based sections are not_loaded. Existing reviewed name/county matches are labelled by identity.method, not asserted as registry-declared CUIs. Conflicts and withheld names remain explicit. Unknown number returns item null. No addresses or contacts."
+  },
+  "get_ngo_organization_profile": {
+    "title": "Get NGO Organization Profile",
+    "description": "Current NGO registry organization for a CUI, only when that CUI is its eligible admitted identity; otherwise item is null (not proof it is not an NGO). identity.method: registry_cui = accepted direct link (CUI declared in the RNONG row); registry_cui_fiscal_agreement = corroborated declared link (CUI declared in the RNONG row and matched by the organization's own ANAF record); fiscal_exact_name_county = name/county inference from an exact ANAF full-name and county match (not declared by the registry); document_registration_bridge = documentary bridge from published evidence. None is a legal verification. Registry fields are source assertions; conflicts lists fields where observations disagree. ANAF registration state and fiscal inactivity are not legal dissolution. purpose.text is the full RNONG purpose as published (trimmed; source masking tokens such as <PERSON> kept); available with null text is a blank source cell, not_loaded means purposes are not loaded, not_released means the observations disagree (conflicts lists purpose). No addresses are published. socialServices, socialServiceAccreditations, socialEnterpriseCertificates (RUEIS; status as of that snapshot) and employmentServiceAccreditations (ANOFM) are current source lists joined by CUI, each with its current source snapshot (id, sourceUrl, sourceDeclaredDate, importedAt): an empty data list means not listed in that snapshot, not_loaded means the source is not loaded (snapshot and data null). Protective social services (e.g. domestic-violence or trafficking shelters, residential child protection) and unclassified ones (serviceType null) are countyOnly: no service name or locality. financials.fiscalYears lists admitted MFP statement years; a missing year is unknown, not zero. financialYears (1-3 distinct years) includes those statements, read in a separate database snapshot: each carries its own year's I1..I46 dictionary labels (the same code can mean different things in other years), exact integer strings as published, and null for a blank cell (\"0\" is a reported zero). Each statement includes quality (ruleVersion, assessment, suspected, reasons): warn-only revenue review signals, not confirmed errors; unsupported year/dictionary means suspected is null. Values stay as published and flags do not imply aggregate exclusion. No totals are computed. The link opens the current CUI profile."
+  },
+  "search_public_enterprises": {
+    "title": "Search Public Enterprises",
+    "description": "Find Romanian public enterprises (AMEPIP / S1001 registries). q is a CUI or a name resolved through the shared identity index and intersected with the public anchors. Filters: cuis.in, families.in, currentOnly.eq (default true; false adds historical anchors), authorityCuis.in, authorityLevels.in. CUI order, pageSize up to 100."
+  },
+  "get_public_enterprise_profile": {
+    "title": "Get Public Enterprise Profile",
+    "description": "One public enterprise by CUI: current membership, current registry observations and control edges as reported by AMEPIP / S1001 / JSON-APT, and source-lane availability. Null when the CUI is not a public anchor. Indicator cells and company financial statements are not part of this profile."
+  },
+  "list_public_enterprise_indicators": {
+    "title": "List Public Enterprise Indicators",
+    "description": "AMEPIP indicator cells of one public enterprise from the current AMEPIP snapshot, ordered by year, sheet, version, indicator. Filters: years.in, kpiCodes.in, sourceSheets.in. numericValue is exact decimal text; rawValue is the original cell. Cursor pages (first up to 100); a cursor fails after the filter or the AMEPIP snapshot changes."
+  },
+  "list_election_events": {
+    "title": "List Election Events",
+    "description": "Romanian election events with published, audited figures (e.g. ro:local:2024, ro:parliamentary:2020), each with its occurrences (ballot days: round, kind, status) and the offices and contest counts of each. Each occurrence carries its occurrenceKey. eventKey order, pageSize up to 100."
+  },
+  "get_election_event": {
+    "title": "Get Election Event",
+    "description": "One election event by eventKey with its occurrences (ballot days) and the offices and contest counts of each. Null when not published."
+  },
+  "list_election_contests": {
+    "title": "List Election Contests",
+    "description": "Contests of one occurrence, each with its race (leader, runner-up, margin) at its jurisdiction. Filters: offices.in, statuses.in, jurisdictionTypes.in (uat, county, diaspora, national), countyCodes.in (e.g. CJ, B). contestKey order, pageSize up to 100. Values are integers as strings; 0 means the source printed 0 and a missing figure has no row. Each figure carries status (VERIFIED equals a separately published figure; UNCHECKED has no counterpart; SUSPECT is a known defect), completeness and issues. A race leader is not a winner and votes are not mandates; mandate phases (man_1, man_2, final) are never summed."
+  },
+  "get_election_result": {
+    "title": "Get Election Result",
+    "description": "Every figure of one place for an office on an occurrence: votes and mandates per competitor with shares of valid votes, turnout, participation and coverage. With contestKey, the contest's figures at scopeKey (its jurisdiction or a breakdown place); without, the office aggregate (e.g. county:CJ or national). An absent office aggregate does not rule out contest figures for the same office and place under a contestKey. Values are integers as strings; 0 means the source printed 0 and a missing figure has no row. Each figure carries status (VERIFIED equals a separately published figure; UNCHECKED has no counterpart; SUSPECT is a known defect), completeness and issues. A race leader is not a winner and votes are not mandates; mandate phases (man_1, man_2, final) are never summed."
+  },
+  "list_election_result_scopes": {
+    "title": "List Election Result Scopes",
+    "description": "The places of one type (uat, county, diaspora, national) with figures for an office on an occurrence, each with its figures: a contest's breakdown (contestKey) or the office aggregate's places. scopeKey order, pageSize up to 100. Values are integers as strings; 0 means the source printed 0 and a missing figure has no row. Each figure carries status (VERIFIED equals a separately published figure; UNCHECKED has no counterpart; SUSPECT is a known defect), completeness and issues. A race leader is not a winner and votes are not mandates; mandate phases (man_1, man_2, final) are never summed."
+  },
+  "list_election_competitors": {
+    "title": "List Election Competitors",
+    "description": "Competitors (parties, minority organisations, lists, independents and referendum ballot options) of one published event, with the labels the sources printed. Filter: kinds.in. competitorKey order, pageSize up to 100."
+  },
+  "get_pnrr_status": {
+    "title": "Get PNRR Status",
+    "description": "Get the current PNRR operational release and source-lane capabilities, including degraded and abstained states."
+  },
+  "get_pnrr_overview": {
+    "title": "Get PNRR Overview",
+    "description": "Get source-separated PNRR program indicators, beneficiary payments, commitments, delivery coverage and caveats. Different grains and currencies are never combined."
+  },
+  "list_pnrr_projects": {
+    "title": "List PNRR Projects",
+    "description": "List current public MIPE project-progress observations with stable release-bound cursor pagination."
+  },
+  "get_pnrr_project_facets": {
+    "title": "Get PNRR Project Facets",
+    "description": "Get exact component, measure, status and county counts for the same filtered PNRR project slice used by the project list."
+  },
+  "get_pnrr_project": {
+    "title": "Get PNRR Project",
+    "description": "Get one current public MIPE project-progress observation. The key is release-scoped until project_key_v1 membership is persisted."
+  },
+  "get_pnrr_project_history": {
+    "title": "Get PNRR Project History",
+    "description": "Get collision-safe source observations for one current MIPE project key. Membership requires endpoint, item, beneficiary and commitment identity agreement."
+  },
+  "list_pnrr_source_records": {
+    "title": "List PNRR Source Records",
+    "description": "List one release-bound PNRR source collection: calls, applications, program revisions, catalog resources, or document metadata. Document content and OCR claims are not exposed."
+  },
+  "list_pnrr_counties": {
+    "title": "List PNRR Counties",
+    "description": "List canonical Romanian counties with source-role-separated PNRR payment, commitment and MIPE observation counts."
+  },
+  "get_pnrr_county": {
+    "title": "Get PNRR County",
+    "description": "Get source-role-qualified PNRR payment and commitment facts for one county SIRUTA. Source locality labels are count-only and are not resolved UATs."
+  },
+  "list_pnrr_verification_signals": {
+    "title": "List PNRR Verification Signals",
+    "description": "Get deterministic PNRR quality and coverage signal counts. Signals are not adjudicated findings."
+  },
+  "resolve_pnrr_filters": {
+    "title": "Resolve PNRR Filters",
+    "description": "Resolve a free-text PNRR query to a filter value: entity/contractor name → CUI, label → component code, name → measure fenix reference, county name → SIRUTA."
+  },
+  "get_pnrr_entity": {
+    "title": "Get PNRR Entity",
+    "description": "PNRR profile for an entity by CUI: payment totals (cash), commitment totals (obligations), and procurement (acquisitions and participant relationships; winning-role policy unresolved). Grains are reported separately and never summed."
+  },
+  "rank_pnrr_contractors": {
+    "title": "Rank PNRR Contractors",
+    "description": "Rank PNRR organizations with a CUI by participant-row count. All by options use that count, including the legacy aliases value and awards. A participant row is not necessarily a win. Amounts are unavailable; relationships with the same beneficiary and contractor CUI are excluded."
+  },
+  "aggregate_pnrr_payments": {
+    "title": "Aggregate PNRR Payments",
+    "description": "Aggregate PNRR cash payments by component, measure, county or year. Returns up to 500 groups ordered by net RON descending. A null total means no reported value in that currency. Needs a bounded window (paymentDate/year) or a driving predicate (beneficiaryCui/componentCode/measureFenix)."
+  },
+  "resolve_reference_filter": {
+    "title": "Resolve Reference Filter",
+    "description": "Resolve a public institution name to a tax ID (public_entity, cod fiscal pentru instituții publice). Check the authority type, including municipality versus county council. Use territory for a locality or county SIRUTA, classification for CAEN, organization for a company name or CUI."
+  },
+  "get_reference_public_entity": {
+    "title": "Get Reference Public Entity",
+    "description": "Public-entity registry card by CUI: name, type/category, UAT flag, territory (county/region/population), parent creditors, default report type. No PII / no debug provenance."
+  },
+  "search_reference_public_entities": {
+    "title": "Search Reference Public Entities",
+    "description": "List/filter the public-entity registry. Filter by name, entityType, category, isUat, countyCode/region, tags, parentCui, hasIssues. Returns a page + the matched total; `after` continues the page sequence."
+  },
+  "get_reference_territory": {
+    "title": "Get Reference Territory",
+    "description": "Territory/UAT detail by surrogate id OR territorial SIRUTA: name, county, development region, population."
+  },
+  "list_reference_uats": {
+    "title": "List Reference UATs",
+    "description": "List UATs (administrative-territorial units) with filters (county/region/name/population range). Forces isUat=true, so non-UAT localities are not listed; `after` continues the page sequence."
+  },
+  "resolve_reference_classification": {
+    "title": "Resolve Reference Classification",
+    "description": "Resolve a CAEN label or code fragment to classification codes (optionally scoped to a system: caen_rev0|caen_rev1|caen_rev2|caen_rev3)."
+  },
+  "resolve_primarii_filters": {
+    "title": "Resolve City Hall Filters",
+    "description": "Resolve a free-text city hall transparency query to a filter value: entity (institution name → CUI), county (county name normalize), status (Romanian label → enum), siruta (identity name search returning a CUI)."
+  },
+  "get_primarii_entity_transparency": {
+    "title": "Get City Hall Entity Transparency",
+    "description": "Get a UAT's transparency profile by CUI: data-quality + result status, which of the 3 required categories (organigrama/headcount/salaries) are published, staffing headcount, organigrama status, and evidence-document counts. Institutional QA only — no person PII, no spend."
+  },
+  "list_primarii_entities": {
+    "title": "Municipal disclosure records",
+    "description": "Lists town halls (primării) by transparency status, including required disclosures marked missing for salaries, staffing or organisation charts. Returns a page and the filtered total. Territory filters depend on availability."
+  },
+  "aggregate_primarii_transparency": {
+    "title": "Municipal disclosure coverage",
+    "description": "Groups town halls (primării) by status, type, county or available region. Category coverage is the fraction found (0–1) among recorded checks. Blocked, unknown and not found are distinct."
+  },
+  "search_ins_datasets": {
+    "title": "Search INS Datasets",
+    "description": "Search the INS TEMPO statistical datasets served by the platform by free text; returns codes, names, periodicities, observed year range and the territory grains available (LAU/county/region/national)."
+  },
+  "resolve_ins_territory": {
+    "title": "Resolve INS Territory",
+    "description": "Resolve a locality / county / region name to INS territory codes (LAU code = SIRUTA, county letter, NUTS code, RO), the territory codes INS series and territory snapshots accept."
+  },
+  "get_ins_series": {
+    "title": "Get INS Series",
+    "description": "Original INS observations, newest first. Exact sourcePins preserve dimension/member pairing; canonical territory filters intersect source geography. Legacy inputs default other classifications to TOTAL. Alternatives, nulls and geographic qualifications remain separate rows, not one derived series. A continuation page takes the same filters and meta.publication with nextOffset. Unknown datasets retain empty results with a null descriptor; not-loaded datasets retain metadata without publication tokens."
+  },
+  "get_ins_territory_snapshot": {
+    "title": "Get INS Territory Snapshot",
+    "description": "Latest default-series value of several INS datasets for one territory (SIRUTA for a locality, county letter with level NUTS3, RO for national). Datasets without a complete default pin answer NO_DATA. Multiple eligible geographic source tuples answer AMBIGUOUS_GEOGRAPHY with two geographicWitnesses, not an exhaustive candidate list. Only the latest default-series value is served here: no bounded periods and no explicit geographic source pins."
+  },
+  "get_budget_commitment_dashboard": {
+    "title": "Get Budget Commitment Dashboard",
+    "description": "Entity commitment dashboard, transfers included. Budget and authority are endpoint balances; commitments and payments are period movements (YEAR is latest YTD). Only detailYear includes classification breakdowns. Missing values stay null; firstReportMonth/lastReportMonth disclose differing sector endpoints. Budget balances are not additive across periods."
+  },
+  "resolve_budget_filter": {
+    "title": "Resolve Budget Filter",
+    "description": "Find a budget filter by name or code (clasificație bugetară). Use entity for an institution CUI and check subordinate matches. Use territory for locality or county SIRUTA. Use functional for spending by purpose, economic for spending by type."
+  },
+  "get_budget_entity_snapshot": {
+    "title": "Get Budget Entity Snapshot",
+    "description": "Annual budget snapshot by CUI (execuție, venituri și cheltuieli). Defaults to the latest complete year and EXECUTION_DETAILED for own execution. EXECUTION_AGG_PRINCIPAL includes funded institutions. Execution and commitments are separate, up to 500 rows per source. With multiple rows, the displayed row is a sample and cannot establish the entity total. Use get_budget_timeseries for combined execution. Cite the unchanged link, report scope and publisher’s portal in meta.executionSource."
+  },
+  "rank_budget_entities": {
+    "title": "Clasament bugetar Transparenta.eu",
+    "description": "Rank entities by execution income, expense or balance for one period. month applies to MONTH and quarter to QUARTER. The ranking uses perCapita for per-resident modes and amount otherwise. meta.rankField and meta.unit identify the field and its unit. Ascending returns the smallest values first."
+  },
+  "aggregate_budget_by_classification": {
+    "title": "Structură pe clasificații Transparenta.eu",
+    "description": "Annual execution spending or income by functional and economic classification, optionally for one entity. The value is the exact RON subtotal of returned buckets after minAmount and limit (default 50). A capped list cannot establish the total for the entire scope. With no matching buckets the subtotal is null."
+  },
+  "get_budget_timeseries": {
+    "title": "Evoluție bugetară Transparenta.eu",
+    "description": "Execution income, expenses or balance for one entity by month, quarter or year (serie lunară, trimestrială sau anuală). Defaults to yearly expenses and EXECUTION_DETAILED. Omit mainCreditorCui to include all main creditors. Check normalization for nominal RON, EUR, per resident or percentage of GDP."
+  },
+  "get_budget_commitment_periods": {
+    "title": "Get Budget Commitment Periods",
+    "description": "Exact source intervals and published-sector terminal coverage for one entity/year/report type. Nominal RON, transfers included. Month bounds select report endpoints, never clip amounts. Overlapping intervals are not additive, and source-empty is not zero. metadataAvailable only indicates published metadata exists; whole-year correctness is gated by the publisher."
+  },
+  "get_budget_national_catalog": {
+    "title": "Get Budget National Catalog",
+    "description": "National budget discovery: loaded law editions (budget year + publication) with their slots and forms, the five named law totals, execution coverage/missing months and the reviewed national series items, plus the approved and execution lane snapshots. Exact decimal strings (never floats); null is no value, \"0\" is a printed zero. Rows, funds, credit types, authorities and YTD periods are not additive, and law values are not additive with execution values. Law document URLs are null until a reviewed source link exists (SOURCE LINK PENDING)."
+  },
+  "get_budget_approved_totals": {
+    "title": "Get Budget Approved Totals",
+    "description": "Named approved-law totals (REVENUE_TOTAL, EXPENDITURE_5000/5001/5005, AUTHORITY_EXPENDITURE_5001) per edition, fund, slot and credit type; each cell has a status (AVAILABLE, SLOT_WITHOUT_VALUE, NO_MATCHING_RECORD, AMBIGUOUS, FORM_NOT_LOADED) and its source line. creditTypes are required iff a credit total is requested. Unit THOUSAND_LEI (default) or RON (exact ×1000). At most 100 cells. Exact decimal strings (never floats); null is no value, \"0\" is a printed zero. Rows, funds, credit types, authorities and YTD periods are not additive, and law values are not additive with execution values. Law document URLs are null until a reviewed source link exists (SOURCE LINK PENDING). Example: {\"input\":{\"totals\":[\"EXPENDITURE_5001_STATE_BUDGET\"],\"creditTypes\":[\"BUDGET_CREDITS\"],\"editionIds\":[\"2025:law_2025_as_sent_to_monitorul_oficial\"],\"measureYears\":[2025],\"unit\":\"RON\"}}"
+  },
+  "get_budget_approved_series": {
+    "title": "Get Budget Approved Series",
+    "description": "One named law total as the common DataSeries over YEAR labels on one axis: targetYearsOfEdition (one law's approval and forecasts), editionsForTarget (successive laws for one target year) or ownYearApprovals. Periods keep chart date, budgetYear and measureYear (target) distinct; only AVAILABLE periods have a DataPoint. Exact decimal strings (never floats); null is no value, \"0\" is a printed zero. Rows, funds, credit types, authorities and YTD periods are not additive, and law values are not additive with execution values. Law document URLs are null until a reviewed source link exists (SOURCE LINK PENDING). Example: {\"input\":{\"axis\":{\"editionsForTarget\":{\"targetYear\":2025}},\"fund\":\"STATE_BUDGET\",\"total\":\"EXPENDITURE_5001_STATE_BUDGET\",\"creditType\":\"BUDGET_CREDITS\",\"period\":{\"type\":\"YEAR\",\"selection\":{\"interval\":{\"start\":\"2022\",\"end\":\"2025\"}}}}}"
+  },
+  "list_budget_approved_records": {
+    "title": "List Budget Approved Records",
+    "description": "Faithful flat approved-law records of one edition form or one pinned interpretationId, in source order, native THOUSAND_LEI only, one value per loaded slot (null = no stored number). No hierarchy or depth is inferred from codes. Cursor pages are bound to the snapshot (or the pinned interpretation). Exact decimal strings (never floats); null is no value, \"0\" is a printed zero. Rows, funds, credit types, authorities and YTD periods are not additive, and law values are not additive with execution values. Law document URLs are null until a reviewed source link exists (SOURCE LINK PENDING). Example: {\"input\":{\"source\":{\"edition\":{\"editionId\":\"2025:law_2025_as_sent_to_monitorul_oficial\",\"form\":\"STATE_BUDGET_AUTHORITY_DETAIL\"}},\"authorityCode\":\"01\"},\"first\":50}"
+  },
+  "get_budget_execution_releases": {
+    "title": "Get Budget Execution Releases",
+    "description": "MF execution bulletin calendar months: the current selected release (or NO_SELECTED_RELEASE, which is not proof that no bulletin existed), bounded revision chains following predecessor links, and family presence exactly as sealed. Exact decimal strings (never floats); null is no value, \"0\" is a printed zero. Rows, funds, credit types, authorities and YTD periods are not additive, and law values are not additive with execution values. Law document URLs are null until a reviewed source link exists (SOURCE LINK PENDING). Example: {\"input\":{\"months\":{\"type\":\"MONTH\",\"selection\":{\"interval\":{\"start\":\"2025-04\",\"end\":\"2025-06\"}}},\"revisionsPerMonth\":3}}"
+  },
+  "list_budget_execution_observations": {
+    "title": "List Budget Execution Observations",
+    "description": "Printed MF bulletin observations per selection occurrence (physical node + selection edge), ordered by period, selection, input and key. FACT by default; BLANK/UNRESOLVED/NONFINANCIAL need exactly one resolved selection and only classified cells. BGC and Sinteza stay separate; only BGC maps to catalog items. Exact decimal strings (never floats); null is no value, \"0\" is a printed zero. Rows, funds, credit types, authorities and YTD periods are not additive, and law values are not additive with execution values. Law document URLs are null until a reviewed source link exists (SOURCE LINK PENDING). Example: {\"input\":{\"source\":{\"selectionIds\":[\"6110a784-1f51-4bee-8add-cf8bacf8455a\"]},\"inputs\":[\"BGC\"],\"dispositions\":[\"FACT\",\"BLANK\"]},\"first\":100}"
+  },
+  "get_budget_national_execution_series": {
+    "title": "Get Budget National Execution Series",
+    "description": "Reviewed national consolidated-budget series (BGC, RON) as the common DataSeries, from the audited view: MONTH×YTD, MONTH×PERIOD_DIFFERENCE, QUARTER×YTD, QUARTER×PERIOD_DIFFERENCE or YEAR×FULL_YEAR. periodStart/periodEnd are the interval the value covers; unavailable periods keep the raw view reason and have no DataPoint. Results keep the requested item order. Exact decimal strings (never floats); null is no value, \"0\" is a printed zero. Rows, funds, credit types, authorities and YTD periods are not additive, and law values are not additive with execution values. Law document URLs are null until a reviewed source link exists (SOURCE LINK PENDING). Example: {\"input\":{\"itemIds\":[\"mfin.bgc.revenue.total\"],\"basis\":\"PERIOD_DIFFERENCE\",\"period\":{\"type\":\"QUARTER\",\"selection\":{\"dates\":[\"2025-Q2\",\"2025-Q4\"]}}}}"
+  },
+  "resolve_procurement_filter": {
+    "title": "Resolve Procurement Filter",
+    "description": "Resolve a free-text procurement query to a filter value: CPV label → 2-digit CPV division (the reliable hierarchy). CPV only: authority/supplier names and region/county are not resolved here."
+  },
+  "search_procurement_contracts": {
+    "title": "Search Procurement Contracts",
+    "description": "Search the first page of supplier-level procurement contracts (SEAP). Filter by authority or supplier CUI, CPV division, minimum comparable RON value, year or valueState. Canonical-only by default. No totals. Each item carries the value-model resolution (value.valueState / value.valueRonComparable)."
+  },
+  "search_procurement_direct_acquisitions": {
+    "title": "Search Procurement Direct Acquisitions",
+    "description": "Search the first page of direct acquisitions (catalog buys). Supply an authority CUI, supplier CUI, CPV division, portal unique code or year. No totals."
+  },
+  "aggregate_procurement": {
+    "title": "Aggregate Procurement",
+    "description": "Aggregate procurement analytics over ONE scope: stats, series, breakdown, supplier concentration, or the records a stats block counts (shape=records, scope.grain direct_acquisition or contract). Each monetary measure is on its named basis (awarded, counted, estimated, ceiling or modification-adjusted); these are not payments; unsupported combinations are rejected by the pinned matrix. Every answer carries answerability, reason, buildId, and canonicalScope; build pins a call to that analysis build."
+  },
+  "list_procurement_da_purchases": {
+    "title": "List Procurement Direct Acquisition Purchases",
+    "description": "Romanian direct acquisitions (achiziții directe, release 1), newest finalization first, filtered by buyer or supplier fiscal code, CPV division (2 digits), finalization-day range, outcome, counted, or the portal code (e.g. DA37709621). Money is decimal text. countedValue (and a correction) is in lei excluding VAT; reportedValue and line values are as the portal published them, with a currency and VAT basis confirmed only for counted purchases, and are never summed. Only countedValue is summable (null when not counted, with notCountedReason). When valueCorrected, countedValue is an approved correction and reviewRule gives the rule and its public sentence. Suppliers that are not companies with a valid fiscal code are served as natural_person with no name or code; their identity is withheld by privacy policy. Title, description and line names are null with a \"privacy\" marker until reviewed; categoryLabel is the display name. Pages reach row 10000 at most; pageSize up to 100."
+  },
+  "get_procurement_da_purchase": {
+    "title": "Get Procurement Direct Acquisition Purchase",
+    "description": "One direct acquisition (release 1) by purchaseId (64 hex), with its item lines (values as reported, never summed). Money is decimal text. countedValue (and a correction) is in lei excluding VAT; reportedValue and line values are as the portal published them, with a currency and VAT basis confirmed only for counted purchases, and are never summed. Only countedValue is summable (null when not counted, with notCountedReason). When valueCorrected, countedValue is an approved correction and reviewRule gives the rule and its public sentence. Suppliers that are not companies with a valid fiscal code are served as natural_person with no name or code; their identity is withheld by privacy policy. Title, description and line names are null with a \"privacy\" marker until reviewed; categoryLabel is the display name."
+  },
+  "aggregate_procurement_da_totals": {
+    "title": "Aggregate Procurement Direct Acquisition Totals",
+    "description": "Total direct purchases (achiziții directe, release 1). Sum counted values in lei excluding VAT and report counted, symbolic-price and all purchase counts. Omit the counted filter to include uncounted purchases in the denominator. Group by buyer, supplier, cpvDivision, finalization month or year. Never add to other procurement families. Withheld suppliers form one unnamed group. Money is decimal text. countedValue (and a correction) is in lei excluding VAT; reportedValue and line values are as the portal published them, with a currency and VAT basis confirmed only for counted purchases, and are never summed. Only countedValue is summable (null when not counted, with notCountedReason). When valueCorrected, countedValue is an approved correction and reviewRule gives the rule and its public sentence. Suppliers that are not companies with a valid fiscal code are served as natural_person with no name or code; their identity is withheld by privacy policy. Title, description and line names are null with a \"privacy\" marker until reviewed; categoryLabel is the display name."
+  },
+  "get_procurement_contract_award_summary": {
+    "title": "Get Procurement Contract Award Summary",
+    "description": "A buyer's contract awards in the published window, by the buyer's fiscal code: record, valued, identity-review and undated counts, and the buyer as shown. Contract awards (contracte atribuite) from e-licitatie, award days from the published floor (window.floor in each summary and list; earlier records are not published); a record with no award day is counted apart (undatedCount) and in no dated list. Counts only: there is no lei total here. Money is decimal text in lei; changeLei is the latest observed price change and is never added to amountLei; a record under identity review is shown but not additive. A buyer that is a person is shown with a masked name only (person_masked); its name is withheld by privacy policy and its code is not a name lookup key. A winner shows a code only when the supplier names view shows it (company with its registry name, person_masked with a masked name, or code_only); withheld and unidentified winners carry no code or name, and their identity is withheld by privacy policy. recordId is build-scoped. Winner codes and names are served for the answer that carries them, not for retention."
+  },
+  "list_procurement_contract_awards": {
+    "title": "List Procurement Contract Awards",
+    "description": "A buyer's contract awards in the published window, newest award first (or oldest first, or by amount), with winners. Pages reach row 10000 at most; pageSize up to 50. Contract awards (contracte atribuite) from e-licitatie, award days from the published floor (window.floor in each summary and list; earlier records are not published); a record with no award day is counted apart (undatedCount) and in no dated list. Counts only: there is no lei total here. Money is decimal text in lei; changeLei is the latest observed price change and is never added to amountLei; a record under identity review is shown but not additive. A buyer that is a person is shown with a masked name only (person_masked); its name is withheld by privacy policy and its code is not a name lookup key. A winner shows a code only when the supplier names view shows it (company with its registry name, person_masked with a masked name, or code_only); withheld and unidentified winners carry no code or name, and their identity is withheld by privacy policy. recordId is build-scoped. Winner codes and names are served for the answer that carries them, not for retention."
+  },
+  "get_procurement_contract_award_winner_summary": {
+    "title": "Get Procurement Contract Award Winner Summary",
+    "description": "The contract awards a winner (supplier) won in the published window, by its fiscal code: counts and the winner as shown. Only a supplier whose code is shown and that is in the direct-acquisition gate or a registry-named company has one; any other code answers NOT_FOUND, the same whether or not it won anything. Contract awards (contracte atribuite) from e-licitatie, award days from the published floor (window.floor in each summary and list; earlier records are not published); a record with no award day is counted apart (undatedCount) and in no dated list. Counts only: there is no lei total here. Money is decimal text in lei; changeLei is the latest observed price change and is never added to amountLei; a record under identity review is shown but not additive. A buyer that is a person is shown with a masked name only (person_masked); its name is withheld by privacy policy and its code is not a name lookup key. A winner shows a code only when the supplier names view shows it (company with its registry name, person_masked with a masked name, or code_only); withheld and unidentified winners carry no code or name, and their identity is withheld by privacy policy. recordId is build-scoped. Winner codes and names are served for the answer that carries them, not for retention."
+  },
+  "list_procurement_contract_awards_by_winner": {
+    "title": "List Procurement Contract Awards by Winner",
+    "description": "The contract awards a winner (supplier) won in the published window, joint wins included, newest award first (or oldest first, or by amount). Only a supplier whose code is shown and that is in the direct-acquisition gate or a registry-named company has a list; any other code answers NOT_FOUND. Pages reach row 10000 at most; pageSize up to 50. Contract awards (contracte atribuite) from e-licitatie, award days from the published floor (window.floor in each summary and list; earlier records are not published); a record with no award day is counted apart (undatedCount) and in no dated list. Counts only: there is no lei total here. Money is decimal text in lei; changeLei is the latest observed price change and is never added to amountLei; a record under identity review is shown but not additive. A buyer that is a person is shown with a masked name only (person_masked); its name is withheld by privacy policy and its code is not a name lookup key. A winner shows a code only when the supplier names view shows it (company with its registry name, person_masked with a masked name, or code_only); withheld and unidentified winners carry no code or name, and their identity is withheld by privacy policy. recordId is build-scoped. Winner codes and names are served for the answer that carries them, not for retention."
+  },
+  "get_procurement_contract_award": {
+    "title": "Get Procurement Contract Award",
+    "description": "One contract award by recordId (<source>:ca:<publication id>:<contract id>), with winners and lots (a lot's estimate is never a total). An id from an earlier build resolves to today's record (reanchored). A record before the floor answers NOT_FOUND as outside the published window. Contract awards (contracte atribuite) from e-licitatie, award days from the published floor (window.floor in each summary and list; earlier records are not published); a record with no award day is counted apart (undatedCount) and in no dated list. Counts only: there is no lei total here. Money is decimal text in lei; changeLei is the latest observed price change and is never added to amountLei; a record under identity review is shown but not additive. A buyer that is a person is shown with a masked name only (person_masked); its name is withheld by privacy policy and its code is not a name lookup key. A winner shows a code only when the supplier names view shows it (company with its registry name, person_masked with a masked name, or code_only); withheld and unidentified winners carry no code or name, and their identity is withheld by privacy policy. recordId is build-scoped. Winner codes and names are served for the answer that carries them, not for retention."
+  },
+  "aggregate_procurement_totals": {
+    "title": "Aggregate Procurement Totals",
+    "description": "Romanian public procurement money totals for up to 8 filter sets, all read from one data build. Each request names its procurement kinds (never mixed unless listed) and filters (statuses default to awarded; date range on the day the money happened; buyer or supplier fiscal code; CPV prefix; county; VAT basis; title words). Each answer gives one total per value kind (lei, decimal text, summed as published with no VAT conversion; value kinds are never summed together), what was left out with counts (other statuses, not additive, no value, undated, joint contracts not attributed to one firm), flagged records, disclosed records with their money (supplier withheld; joint wins, in a total without a supplier filter; already in the total and possibly overlapping, so not additive), and an explanation of the total. A supplier code that is not public, or whose code the names view does not clear, matches nothing and is never echoed. Values: procurementKinds direct_acquisition, contract_award, market_consultation, advertising_notice, direct_award_notification; contractKinds ordinary, call_off, framework_agreement; statuses awarded, published, refused, cancelled, removed_from_portal, under_review, identity_review, withdrawn; valueKinds awarded, reported, estimate, framework_ceiling, modification_change; vatBases excluded, included, unknown; dates YYYY-MM-DD; codes are digits."
+  },
+  "resolve_company_filter": {
+    "title": "Resolve Company Filter",
+    "description": "Resolve a free-text company query to a filter value: company name → CUI (Meili candidates rehydrated from the public company spine; label = the pinned ONRC edition's qualified name or the directory name, see labelSource; refused while no edition is published), registration number → CUI list (exact match of the pinned edition's normalized identifier key: whitespace removed, upper-cased; no old/new format inference; refused while no edition is published), CAEN label/code → catalog code with its revision and the exact onrcCaen key '<revision>:<code>' (value = bare code for the broad caenCode filter), county name → canonical county. meta carries degraded (name search used a stale index or could not verify a current index), ambiguous, and for name/regnum the registry scope the hits were read under (meta.registry, meta.registryScope; also for zero hits). CAEN and county are catalog reads: meta.registry and meta.registryScope are null. registryScope (name/regnum only) binds the answer to a scope from an earlier answer: another or malformed scope is refused, never re-pinned."
+  },
+  "list_companies": {
+    "title": "List Companies",
+    "description": "Filterable directory company list (bounded), pinned to ONE ONRC edition (meta.registry). Registry criteria status/county/caenCode/onrcCaen must all hold on the SAME resolved identifier: status = ANY public original observation with that code (1048 matches even next to a conflicting code), county = the identifier's derived-geography county (code like CJ or name), caenCode = a qualified CURRENT ONRC class observation of that code in ANY known revision (short tokens, unknown revisions and unlabeled keys never match; no older editions, not the ANAF fiscal CAEN code), onrcCaen = exact '<revision>:<code>' (rev0..rev3). legalForm and registrationDate (the date ONRC RECORDED, never founding) use the CUI's qualified values. exclude/absence forms need complete evidence: unknown, partial or unresolved never counts as absence; a CAEN exclusion needs complete CAEN coverage (unparsed or unknown-revision rows make it partial) and means no qualified class match, not that no source row carries the code. ANAF fields (vatPayer, declaredFiscallyInactive, mainCaenCode) are independent; declaredFiscallyInactive=false is only ANAF's list state, not an ONRC status. The list is refused while no edition is published (an error, not an empty list). Sorts: name (directory name)/registrationDate/cui. Returns rows + bounded total (≤10,000; totalEstimated flags the cap) + meta.registryScope, which the next page takes as registryScope; a changed scope refuses the page (paging restarts at page 1). With q, the next page also takes meta.nameCandidates as nameCandidates: a changed name-candidate set refuses the page (paging restarts at page 1)."
+  },
+  "company_county_profile": {
+    "title": "Company County Profile",
+    "description": "Count-ranked company aggregate over EXACTLY the company-list predicates and one pinned ONRC edition (meta.registry), with the filtered population as denominator and a coverage block. county/status: each company counts once, under its complete consensus value (county key = county code, label = canonical name; status label = API nomenclature) or an explicit basis bucket ((multiple_values), (partial_observations), (missing), (unresolved), (not_in_edition)) - never coerced into a value. caenDivision: buckets '<revision>:<division>' ('unknown:' for an unknown revision) of the public ONRC observations on identifiers that satisfy the filter's same-identifier criteria; a company counts once per bucket and buckets overlap, so they do not sum to the population. caenDivision needs the companies named by cui: a cui eq, or a cui in list of at most 10,000 CUIs, which other predicates may narrow. Without one (no filter, a county, a status), or with a CAEN-code predicate (caenCode, onrcCaen, also under exclude), the tool answers an error, never a partial result. Refused while no edition is published (an error, never zeros). Value-weighted (\"biggest by turnover\") rankings are NOT offered (count-only)."
+  },
+  "company_hub_stats": {
+    "title": "Company Hub Stats",
+    "description": "CUI directory-spine company overview under the CURRENT ONRC edition (NOT the whole ONRC registry): total spine companies; activeCompanies = companies with ANY public original 1048 observation (counted on its own; a company with a conflicting code is active here and in the (multiple_values) status bucket); the status consensus mix with explicit basis buckets; and the top 10 county consensus buckets among active companies. caenDivisions is null: the CAEN buckets of active companies are not computed (not available, never zero); CAEN division buckets are offered only for companies named by cui (at most 10,000). Takes no arguments. Cached per registry scope: every call rechecks the current scope, never serves figures of another edition, and errors (never zeros) when no edition is published. computedAt says when the legs ran."
+  },
+  "get_company_registry": {
+    "title": "Get Company Registry",
+    "description": "The current ONRC registry envelope (state PUBLISHED / UNPUBLISHED / WITHDRAWN / UNAVAILABLE, edition, source date, interpretation/dimension/eligibility versions, publication and access epochs), its scope key, the accessible published editions, the edition-bound filter fields and the known CAEN revisions. The envelope can change between calls. A non-published state means registry facts are unavailable, never zero. Takes no arguments."
+  },
+  "get_company_main_activity_history": {
+    "title": "Get Company Main Activity History",
+    "description": "Bounded newest-first page (first 1..50, default 20) of the ANAF-ASSUMED main activity's history for a directory company by CUI: kind outcomes (each change of status, ANAF token, candidates, selected exact ONRC key with its frozen label, correction or policy) or evidence (each change of the fiscal observation, its dates, raw custody or ONRC diagnostics). Derivation and source-observation history: derivedAt / evidenceAt are when this platform derived or recorded it, anaf.statusDate is ANAF's requested status date; none of them is a legal effective date or when the company changed activity. anafWithdrawn / onrcWithdrawn mean the source is no longer public or the edition no longer published: the suppressed fields are withheld, not empty. state unavailable = this runtime cannot read the history (unknown, not empty). Policy anaf-assumed-main-caen-v1; anaf.sourceSnapshotId is null when the evidence has no fiscal source. after = endCursor continues to the next page; the cursor is bound to the CUI and kind."
+  },
+  "get_company_analysis_release": {
+    "title": "Get Company Analysis Release",
+    "description": "Companies analytics capabilities: the active (or pinned) release id, the ONRC edition its company dimensions were exported from (release.source: edition, publication epoch, snapshot, source date, versions), available fiscal years with per-metric coverage (reported/missing/held counts), the metric-specific years on offer, dimensions, defaults (FY2024 when offered), limits and the input as-of line. Schemas companies-analytics-ch-v2 and -ch-v3 are served; only a release whose dimensions list ACTIVITY (v3) answers the ACTIVITY dimension and the activity/activityBasis filters (otherwise errorCode RELEASE_CAPABILITY_UNAVAILABLE). The MAIN_ACTIVITY dimension and the mainActivity/mainActivityStatus filters (the ANAF-assumed main activity) need a release listing MAIN_ACTIVITY (-ch-v4, staged: none is served yet); elsewhere RELEASE_CAPABILITY_UNAVAILABLE with capability MAIN_ACTIVITY; ACTIVITY and MAIN_CAEN are different facts, not substitutes for it."
+  },
+  "aggregate_companies": {
+    "title": "Aggregate Companies",
+    "description": "Exact companies analytics over ONE scope (OR within a field, AND across fields) on a pinned release: shape=stats (population, filers, metric sums/contributors/coverage), breakdown (top groups + other + unknown = stats; COUNTY/UAT/OBSERVED_STATUS groups are the edition consensus value or an explicit basis group such as \"(multiple_values)\", each company once), series (annual points, cohortMode EACH_YEAR or REFERENCE_YEAR, gaps named), records (matching companies ranked by a metric, NULLS LAST, cursor pages; onrcRecordedDate is the date ONRC recorded, never a founding date). Money is exact RON decimal strings; EMPLOYEES are summed reported average headcounts (not people); balances/headcounts are never added across years. Company keys are release-snapshot attributes of one pinned ONRC edition, not fiscal-year history; MAIN_CAEN/mainCaen (legacy names) is the ANAF fiscal CAEN code: a source observation, never a principal or main activity, and ANAF publishes no revision. ACTIVITY (releases listing it) is a DERIVED activity selection per company, never a principal or main activity: groups onrc:<revision>:<code> (the only classified ONRC observation, or one of several picked because the usable ANAF code has the same digits; activity.basis is null when both mix, activityQuality.numericMatchSelected counts the latter) and anaf:<code> (ANAF publishes no revision: catalog candidates only); breakdown.unclassified holds onrc_multiple_classes, anaf_fiscal_uncatalogued and no_qualified_selection, never ranked as sectors (groups + other + unknown + unclassified = totals); activityQuality dates (anafObservedFrom/To) and release.source.sourcePublishedAt date it. CAEN descriptionStatus distinguishes EXACT, CONSENSUS, CONFLICT and MISSING; descriptions are catalog candidates, never inferred source revisions. CONFLICT retains a NULL scalar label and every revision-qualified alternative."
+  },
+  "resolve_legal_filters": {
+    "title": "Resolve Legal Filters",
+    "description": "Resolve a free-text legal query to a filter value: citation → actId, issuer/domain/category/act_type/status name → value."
+  },
+  "get_legal_act": {
+    "title": "Get Legal Act",
+    "description": "Get a legal act by numeric actId or by a citation exactly one act holds (a bare \"legea 227/2015\", a name like \"codul de procedură penală\"; several holders, as for \"codul fiscal\" (the 2015 and the 2003 codes), or extra words → an error listing candidate actIds): identity, status + evidence, canonical document, AI summary, aliases, and the \"N referințe de modificare/completare\" honesty badge (incoming reference edges, not distinct amending acts)."
+  },
+  "search_legal_acts": {
+    "title": "Search Legal Acts",
+    "description": "Legal retrieval: identifier router (citation → act), then pgvector semantic search over acts + provisions when the legal semantic gate is on, else a bounded lexical fallback. Returns acts + section hits (citation + article label + grounded snippet + reader deep link). Honours status/domain/category/type/year filters; serves canonical text only."
+  },
+  "get_legal_act_links": {
+    "title": "Get Legal Act Links",
+    "description": "The citation/amendment graph for an act: direction=in (who cites/amends/abrogates it) or out (what it cites). Optionally filter by relation. Always bounded (hub guard)."
+  },
+  "get_legal_act_timeline": {
+    "title": "Get Legal Act Timeline",
+    "description": "The merged lifecycle of an act: status events (portal + monitorul-oficial) + amendment edges, in chronological order. A modifica/completeaza reference from a judicial court decision to an act that is not itself a court decision is left out: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay, and every reference stays in the citation graph."
+  },
+  "get_legal_node": {
+    "title": "Legal article and section locator",
+    "description": "Locates an article, section or table by its exact path in a legal document. Returns its label and any available character range and reader link, without the provision text."
+  },
+  "count_legal_acts": {
+    "title": "Legal act counts",
+    "description": "Counts legal acts (acte normative) by subject area (domain), type, status, issuer or year. Domains can overlap. Issuer and year groups omit unknowns. Results include filter keys and a truncation flag."
+  },
+  "get_legal_recent_changes": {
+    "title": "Get Legal Recent Changes",
+    "description": "The global date-ordered status-event feed (\"Modificări\"): each entry is one act_status_events row (kind, effective date, source portal|monitorul-oficial, evidence, acting act) plus the affected act identity. Ordered by EFFECTIVE date, so the unfiltered feed LEADS with future-dated, not-yet-in-force events; until = today limits it to \"what already changed\". since/until are inclusive YYYY-MM-DD bounds; 25.2% of events have NO effective_date and are reachable only via undatedOnly, never via a window. Keyset-paged via meta.next with the SAME filters."
+  },
+  "resolve_mo_filter": {
+    "title": "Resolve Monitorul Oficial Filter",
+    "description": "Resolve a free-text Monitorul Oficial dimension to a filter value: mo_issuer (issuer name → issuer_slug) or mo_act_type (label → act_type)."
+  },
+  "find_act_publications": {
+    "title": "Find Act Publications",
+    "description": "MO-4: where/when a legal act was published in Monitorul Oficial, by numeric actId (not by act name). Returns publication events + coverage."
+  },
+  "get_act_gazette_timeline": {
+    "title": "Get Act Gazette Timeline",
+    "description": "LG-2/MO-3 (MO slice): the gazette-grounded lifecycle of an act — MO status events (promulgare/aprobare) + in-edges (respinge/rectifica/republica). Returns counts + coverage."
+  },
+  "browse_mo_issues": {
+    "title": "Browse Monitorul Oficial Issues",
+    "description": "Browse Monitorul Oficial gazette issues for a year (required). Optionally filter by part code and a publication-date range. Returns issues + coverage."
+  },
+  "count_mo_publications_by_issuer": {
+    "title": "Count Monitorul Oficial Publications by Issuer",
+    "description": "MO-1: deterministic count of gazette publications for a year, grouped by issuer / act_type / year. Returns counts + denominator + coverage (confidence: deterministic)."
+  },
+  "query_legal_analytics": {
+    "title": "Legislation analytics",
+    "description": "Counts over Romanian legislation from the published insights layer (rules over act titles, not AI): acts by Felul actului (what the act does), issuer, type, version band and year, flow (every act published) or stock (acts that set rules and stand alone, placed firmly). Every answer gives counts with their denominator (total), the uncertain placements (weak rule matches, in no group) and the unplaced remainder; shares are not precomputed. Links are citations named in titles (amends, approves or rejects an ordinance, promulgates, a court decision names an act), never legal effects. view=head returns the value lists."
+  },
+  "resolve_parliament_filters": {
+    "title": "Resolve Parliament Filters",
+    "description": "Resolve a free-text parliament query to a filter value: group name → group, person name → person_id, county → constituency, ministry → recipient, or a label → enum (control_type/outcome/chamber)."
+  },
+  "get_parliament_law_lineage": {
+    "title": "Get Parliament Law Lineage",
+    "description": "For a numeric legal act_id (not a citation): the bills that became it and the final adoption/rejection votes (with tally + person-resolution)."
+  },
+  "get_parliament_member_activity": {
+    "title": "Get Parliament Member Activity",
+    "description": "A member or person activity bundle: recent votes, control items (questions/interpellations), speeches, and initiatives. With personId it fans across ALL the person mandates. Excludes quarantined speeches and all PII (§privacy)."
+  },
+  "rank_parliament_vote_cohesion": {
+    "title": "Rank Parliament Vote Cohesion",
+    "description": "Party cohesion over a bounded vote set: a billKey, OR a chamber + from + to date window (hard cap 500 votes). Returns per-group for/against/abstain/absent percentages and a Rice cohesion index."
+  },
+  "search_parliament_speeches": {
+    "title": "Search Parliament Speeches",
+    "description": "Global parliamentary speeches (stenograme): filter by speaker mandateKey, chamber and/or a spoken-at date window, with optional free-text q over title + summary (+ the verbatim transcript when mandate-bound or the window is at most 92 days). BOUNDEDNESS: a mandateKey OR both from and to (at most 366 days apart) is required — an unbounded call is refused. mandateKey is a mandate key, not a person name. To find who spoke about a subject at any time, use sort best_match: the 200 best matching speeches of the whole history, ranked, each with its sitting key, position and an excerpt instead of the text; it needs q and no bound. Read a found speech with get_parliament_speech_context."
+  },
+  "search_parliament_stenogram_sessions": {
+    "title": "Search Parliament Stenogram Sessions",
+    "description": "Canonical parliamentary transcripts (stenograme) at the SITTING grain: filter by chamber, date window or year, availability, and/or a speaker mandateKey. Needs no date bound (one row per captured sitting, indexed by date). Returns each sitting with its official source URL, source precision, and block/speech/speaker counts, plus its session key. Free-text q is not available here yet and FAILS with SEARCH_UNAVAILABLE; to search what was said, use search_parliament_speeches with sort best_match. canonicalDigest and captureDigest are opaque version tokens for the stored sitting. They change whenever the loader rewrites the sitting's stored row, sometimes with no visible change. Neither hashes the text. captureDigest is null without a capture."
+  },
+  "get_parliament_stenogram_session": {
+    "title": "Get Parliament Stenogram Session",
+    "description": "One sitting's canonical transcript: the ordered reading blocks in OFFICIAL printed order, each with its kind (SPEECH / AGENDA_HEADING / VOTE_RESULT / CONTEXT), the speaker name AS PRINTED, the roster-validated mandateKey when the source printed a member id (null for guests/ministers — never guessed from a name), the agenda reference in scope, and per-block source precision. Large sittings are paged with offset/limit (meta.totalSegments gives the total). Fails with TRANSCRIPT_UNAVAILABLE when the sitting is real but yields no reading (a SOURCE_ONLY capture), and NOT_FOUND when there is no such sitting. canonicalDigest and captureDigest are opaque version tokens for the stored sitting. They change whenever the loader rewrites the sitting's stored row, sometimes with no visible change. Neither hashes the text. captureDigest is null without a capture."
+  },
+  "get_parliament_speech_context": {
+    "title": "Get Parliament Speech Context",
+    "description": "Place one contribution in its sitting: the canonical reading block, the sitting it belongs to, and the previous/next CONTRIBUTION (the neighbouring speeches, not the adjacent narration). Accepts a canonical 'canon:' key OR a LEGACY 'cdep:'/'senat:' key — a legacy key is resolved through the speech redirects, so an old link still lands on the canonical reading; when only the sitting could be proven, the block is null and the redirect says 'session_only'. Returns no item (never an error) for a key the canonical lane has not mapped. canonicalDigest and captureDigest are opaque version tokens for the stored sitting. They change whenever the loader rewrites the sitting's stored row, sometimes with no visible change. Neither hashes the text. captureDigest is null without a capture."
+  },
+  "resolve_judicial_filters": {
+    "title": "Resolve Judicial Filters",
+    "description": "Resolve a free-text judicial query to a filter value: court name → institution_code, level label → courtLevel, category label → code. companyName resolves nothing at present: no party name is published (JUST-9Q9C), so it returns zero rows for every query."
+  },
+  "get_judicial_case": {
+    "title": "Get Judicial Case",
+    "description": "Get a case by numeric caseId OR natural key (institutionCode + caseNumber): the case (sourceOpenedAt is a source-dependent date, explained by sourceOpenedAtBasis), hearings (NO solution/solution_summary), appeals, parties by kind and role (no party name, name key or legal form is published at present, JUST-9Q9C; person and unknown parties are counted in personPartyCount), legal references, lineage candidates, and asOf: the stored source-modified maximum of the source of that case (null when that source stores none), not dataset freshness."
+  },
+  "get_court_caseload": {
+    "title": "Get Court Caseload",
+    "description": "Court caseload analytics (JD-2): case counts grouped by court/category/year/courtLevel. Year is the session calendar year of the source-dependent sourceOpenedAt (counts over several sources combine different source clocks). Deterministic SQL; REQUIRES a court/level/period bound (else InvalidInput). Returns groups + denominator + coverage."
+  },
+  "get_company_litigation": {
+    "title": "Get Company Litigation",
+    "description": "Company litigation summary (JD-1) for a CUI: published-only case count + court-level + year breakdowns (session calendar years of the source-dependent case date) + coverage. Published-only company litigation; results depend on stored published links (no matching published link returns caseCount 0 + a caveat). Never returns person data."
+  },
+  "get_case_legal_references": {
+    "title": "Get Case Legal References",
+    "description": "Legal-act citations extracted from a case (JD-3): each citation is the exact stored token with its source field (object or a hearing field) and hearing anchor, plus act_type/number/year and resolution status; identity and resolution fields are returned as stored, including nulls. Safe (no PII; solution_summary citations excluded)."
+  },
+  "list_judicial_courts": {
+    "title": "List Judicial Courts",
+    "description": "List the courts of the justice reference hierarchy (Portal Just courts plus the ICCJ), ordered by ordinal. Optional flat filters: level, countyCode (countySiruta is a deprecated alias of the same county abbreviation), specialization, specializationContains, q (locality contains). The complete filtered list."
+  },
+  "get_judicial_court": {
+    "title": "Get Judicial Court",
+    "description": "Get one court by exact institution code, with its direct child courts. Returns no item when the code matches no court."
+  },
+  "list_judicial_cases": {
+    "title": "List Judicial Cases",
+    "description": "List cases (the current latest-known projection), cursor-paged. REQUIRES a court or period bound: institutionCode, courtLevel, a year bound (session calendar year of the source-dependent sourceOpenedAt; nonzero) or a modified bound. sort modifiedAt (default) or openedAt, dir DESC (default) or ASC; first 1 to 50 (default 20); after = meta.cursor.next."
+  },
+  "get_case_lineage": {
+    "title": "Get Case Lineage",
+    "description": "Candidate lineage edges of one case (either endpoint), as stored: candidates, never facts; toCaseId is null for an unresolved candidate."
+  },
+  "list_company_litigation_cases": {
+    "title": "List Company Litigation Cases",
+    "description": "Cases linked to a company CUI through PUBLISHED company-litigation links only (results depend on stored published links), cursor-paged by case id. Optional courtLevel/category/yearFrom/yearTo narrowing, the same as the company litigation summary; first 1 to 50 (default 20); after = meta.cursor.next."
+  },
+  "list_cases_citing_act": {
+    "title": "List Cases Citing Act",
+    "description": "Stored citation rows linking cases to one legal act, ordered by reference id: one item per stored citation (not deduplicated into cases); solution_summary citations excluded. first 1 to 50 (default 20); after = meta.cursor.next."
+  },
+  "list_judicial_issuing_bodies": {
+    "title": "List Judicial Issuing Bodies",
+    "description": "The complete stored issuing-body reference list (the authorities behind stored decisions), ordered by key. Keys are table data, not a fixed enum."
+  },
+  "list_judicial_decisions": {
+    "title": "List Judicial Decisions",
+    "description": "List public decisions, decisionId DESC (a surrogate-key order, not recency), cursor-paged. REQUIRES sourceSystem or issuingBody (exact text). Optional exact-text/presence filters (decisionNo, decisionKind, outcomeNormalized, ecli, applicationNo, <field>IsNull), decisionYear (the stored smallint; 0 and negative allowed) with From/To/Gte/Lte/IsNull, decisionDateIsNull, privacyClass. first 1 to 50 (default 20); after = meta.cursor.next."
+  },
+  "get_judicial_decision": {
+    "title": "Get Judicial Decision",
+    "description": "Get one public decision by native decisionId (a canonical signed int8 decimal string), every field as stored. Returns no item when no row has that id."
+  },
+  "get_judicial_decision_by_source": {
+    "title": "Get Judicial Decision by Source",
+    "description": "Get one public decision by its exact unique source identity: sourceSystem AND sourceRef, both exact text (no trimming; ECLI/application numbers are not lookup keys). Returns no item when absent."
+  },
+  "list_judicial_decision_subject_links": {
+    "title": "List Judicial Decision Subject Links",
+    "description": "Subject links of public decisions (one item per link; statuses are recorded labels, not verification; subject references are exact text with no identity resolution), linkId DESC, cursor-paged. REQUIRES exactly one anchor: decisionId, or subjectKind with subjectRef. Optional validationStatus list. first 1 to 50 (default 20); after = meta.cursor.next."
+  },
+  "resolve_judicial_decision_filters": {
+    "title": "Resolve Judicial Decision Filters",
+    "description": "Resolve a decision filter value: issuingBody (stored bodies by key/label), sourceSystem (distinct stored values), subjectKind (the five kinds), validationStatus (the four recorded status labels, not approvals)."
+  }
+}

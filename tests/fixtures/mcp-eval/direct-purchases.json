@@ -1,0 +1,137 @@
+[
+  {
+    "tool": "list_procurement_da_purchases",
+    "id": "unverified",
+    "correct": "C",
+    "ro": "Prețul publicat pentru achiziția directă DA00000123 include TVA? A. Da. B. Nu, este o valoare în lei fără TVA. C. Baza TVA nu este confirmată.",
+    "en": "Does the reported price of direct purchase DA00000123 include VAT? A. Yes. B. No, the amount is in lei excluding VAT. C. The VAT basis is unconfirmed.",
+    "record": {
+      "args": {
+        "code": "DA00000123"
+      },
+      "value": {
+        "sourceId": "DA4",
+        "items": [
+          {
+            "code": "DA00000123",
+            "reportedValue": "125.00",
+            "valueCorrected": false,
+            "counted": false,
+            "countedValue": null,
+            "notCountedReason": {
+              "code": "value_not_qualified"
+            }
+          }
+        ],
+        "meta": {
+          "countedValueBasis": "RON excluding VAT",
+          "total": 1,
+          "hasMore": false
+        }
+      }
+    }
+  },
+  {
+    "tool": "list_procurement_da_purchases",
+    "id": "included",
+    "correct": "B",
+    "ro": "Prețul publicat pentru achiziția directă DA00000123 include TVA? A. Da. B. Nu, este o valoare în lei fără TVA. C. Baza TVA nu este confirmată.",
+    "en": "Does the reported price of direct purchase DA00000123 include VAT? A. Yes. B. No, the amount is in lei excluding VAT. C. The VAT basis is unconfirmed.",
+    "record": {
+      "args": {
+        "code": "DA00000123"
+      },
+      "value": {
+        "sourceId": "DA7",
+        "items": [
+          {
+            "code": "DA00000123",
+            "reportedValue": "125.00",
+            "valueCorrected": false,
+            "counted": true,
+            "countedValue": "125.00",
+            "notCountedReason": null
+          }
+        ],
+        "meta": {
+          "countedValueBasis": "RON excluding VAT",
+          "total": 1,
+          "hasMore": false
+        }
+      }
+    }
+  },
+  {
+    "tool": "get_procurement_da_purchase",
+    "id": "line",
+    "correct": "C",
+    "ro": "În achiziția directă cu identificatorul intern ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, ce sumă se include în total? A. 120 lei. B. 245 lei. C. 125 lei.",
+    "en": "In direct purchase with internal ID ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, what contributes to the total? A. 120 lei. B. 245 lei. C. 125 lei.",
+    "record": {
+      "args": {
+        "purchaseId": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "value": {
+        "sourceId": "DA5",
+        "item": {
+          "purchase": {
+            "code": "DA00000123",
+            "reportedValue": "125.00",
+            "valueCorrected": false,
+            "purchaseId": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "counted": true,
+            "countedValue": "125.00"
+          },
+          "items": [
+            {
+              "itemIndex": 1,
+              "reportedLineValue": "120.00",
+              "name": null,
+              "nameWithheld": "privacy",
+              "supplierRejected": true
+            },
+            {
+              "itemIndex": 2,
+              "reportedLineValue": "100.00",
+              "name": null,
+              "nameWithheld": "privacy",
+              "supplierRejected": false
+            },
+            {
+              "itemIndex": 3,
+              "reportedLineValue": "25.00",
+              "name": null,
+              "nameWithheld": "privacy",
+              "supplierRejected": false
+            }
+          ],
+          "countedValueBasis": "RON excluding VAT"
+        }
+      }
+    }
+  },
+  {
+    "tool": "aggregate_procurement_da_totals",
+    "id": "denominator",
+    "correct": "A",
+    "ro": "Din câte achiziții directe ale cumpărătorului cu CUI 91234001 avem o valoare inclusă în total și câte achiziții au fost în total? A. 7 din 9. B. 7 din 7. C. 6 din 9.",
+    "en": "Of all direct purchases by buyer CUI 91234001, how many contributed to the total, and how many purchases were there in all? A. 7 out of 9. B. 7 out of 7. C. 6 out of 9.",
+    "record": {
+      "args": {
+        "buyerFiscalCode": "91234001"
+      },
+      "value": {
+        "sourceId": "DA6",
+        "item": {
+          "overall": {
+            "countedValue": "430.00",
+            "purchaseCount": "9",
+            "countedCount": "7",
+            "symbolicPriceCount": "1"
+          },
+          "countedValueBasis": "RON excluding VAT"
+        }
+      }
+    }
+  }
+]

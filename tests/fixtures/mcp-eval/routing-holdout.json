@@ -1,0 +1,74 @@
+{
+  "search_entities": {
+    "ro": "Caut „Carpatica”: poate fi firmă, ONG sau instituție publică. Ce apare cu numele acesta?",
+    "en": "I'm looking for “Carpatica”, which could be a company, nonprofit or public body. What comes up?"
+  },
+  "get_ngo_organization_profile": {
+    "ro": "Care este scopul declarat al asociației cu CUI 91234001?",
+    "en": "What is the stated purpose of the association with CUI 91234001?"
+  },
+  "get_election_result": {
+    "ro": "Câte voturi a primit fiecare partid pentru Consiliul Județean Vrancea la alegerile din 2020?",
+    "en": "How many votes did each party get for Vrancea County Council in the 2020 elections?"
+  },
+  "resolve_pnrr_filters": {
+    "ro": "Ce cod are în PNRR componenta de transformare digitală?",
+    "en": "What code does the digital transformation component have in the PNRR?"
+  },
+  "resolve_primarii_filters": {
+    "ro": "Ce cod are statutul „lipsă” în datele despre transparența primăriilor?",
+    "en": "What is the code for the Romanian status «lipsă» in the town hall transparency data?"
+  },
+  "get_ins_series": {
+    "ro": "Câți copii s-au născut în fiecare an în județul Botoșani între 2010 și 2022?",
+    "en": "How many babies were born each year in Botoșani County between 2010 and 2022?"
+  },
+  "get_budget_entity_snapshot": {
+    "ro": "Instituția cu CUI 91234001 a încheiat anul bugetar 2021 pe deficit sau pe excedent?",
+    "en": "Did the institution with CUI 91234001 end the 2021 budget year with a deficit or a surplus?"
+  },
+  "get_budget_approved_totals": {
+    "ro": "Ce sumă totală a aprobat legea bugetului pe 2025 pentru Ministerul Apărării?",
+    "en": "What total amount did the 2025 budget law approve for the Defence Ministry?"
+  },
+  "list_procurement_da_purchases": {
+    "ro": "Ce achiziții directe au făcut instituțiile publice de la firma cu CUI 91234001 în 2023?",
+    "en": "Which direct purchases did public institutions make from the company with CUI 91234001 in 2023?"
+  },
+  "get_procurement_contract_award_winner_summary": {
+    "ro": "De câte ori apare firma cu CUI 91234001 drept câștigătoare a unui contract atribuit?",
+    "en": "How many times has the company with CUI 91234001 been named the winner of an awarded contract?"
+  },
+  "list_companies": {
+    "ro": "Ce firme din județul Covasna apar ca radiate în registrul comerțului?",
+    "en": "Which companies in Covasna County are shown as struck off in the trade register?"
+  },
+  "company_county_profile": {
+    "ro": "Potrivit registrului comerțului, în ce județe sunt cele mai multe firme având activitatea CAEN 6201?",
+    "en": "According to the trade register, which counties have the most firms with CAEN activity 6201?"
+  },
+  "get_legal_act": {
+    "ro": "Despre ce este actul normativ cu identificatorul 456?",
+    "en": "What is the legal act with ID 456 about?"
+  },
+  "get_act_gazette_timeline": {
+    "ro": "A fost republicat vreodată în Monitorul Oficial actul normativ cu identificatorul 456?",
+    "en": "Has the legal act with ID 456 ever been republished in the Official Gazette?"
+  },
+  "get_parliament_member_activity": {
+    "ro": "Ce inițiative și luări de cuvânt recente are senatorul cu identificatorul 456?",
+    "en": "What recent bills and speeches appear for the senator with ID 456?"
+  },
+  "search_parliament_speeches": {
+    "ro": "Cine a vorbit în Parlament despre tăierile ilegale de păduri?",
+    "en": "Who has spoken in Parliament about illegal logging?"
+  },
+  "get_company_litigation": {
+    "ro": "Câte procese a avut firma cu CUI 91234001 în fiecare an?",
+    "en": "How many court cases has the company with CUI 91234001 had each year?"
+  },
+  "list_judicial_decisions": {
+    "ro": "Ce hotărâri a pronunțat Curtea de Apel Iași în decembrie 2022?",
+    "en": "Which rulings did the Iași Court of Appeal hand down in December 2022?"
+  }
+}
