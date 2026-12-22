@@ -851,14 +851,13 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   companies is named in full. An edition still being built says nothing.
   Nothing else decides it: no reading of the name itself.
 - **The mask** (`maskPersonName`): per word, the first two letters and the last,
-  one `*` for each letter between; a word of up to three characters and a
-  legal-form word (`PFA`, `INTREPRINDERE INDIVIDUALA`, …) are kept whole. Per
-  word it is the form the procurement module serves a masked name in. Every
-  digit is removed first, as `procurement_v3.mask_supplier_text` does for a
-  supplier's name: `AB12CD` is served `AB*D`. When the mask would hide no letter
-  of the name (only short words and legal-form words), or leaves nothing, no name
-  is served, and the code stands in where one is required. Procurement decides it
-  the same way for a supplier.
+  one `*` for each letter between; a word of three letters shows its first and
+  last (`QAB` is served `Q*B`); a shorter word and a legal-form word (`PFA`,
+  `INTREPRINDERE INDIVIDUALA`, `SRL`, …) are kept whole. Every digit is removed
+  first: `AB12CD` is served `AB*D`. When no word of more than three letters is
+  masked by that, or nothing is left, no name is served, and the code stands in
+  where one is required. Procurement's views have a mask of their own in the
+  database (`procurement_v3.mask_person_name`).
 - **The read** (`NaturalPersonFormRepo.naturalPersonCodes`): the forms of the
   codes of one answer, in one statement, by code: the one row of
   `companies_v2.onrc_current_publication`, then

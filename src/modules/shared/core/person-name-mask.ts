@@ -115,8 +115,9 @@ const romanianBase = (value: string): string =>
 const WHITE_SPACE = /\p{White_Space}+/gu;
 /** A word as what is before its first letter or digit, its core, and what is after its last. */
 const WORD_PARTS = /^([^\p{Alphabetic}0-9]*)(.*?)([^\p{Alphabetic}0-9]*)$/su;
+/** The words of a natural person's form, and the companies' forms of three letters. */
 const LEGAL_FORM =
-  /^(?:INTREPRINDEREA?|INDIVIDUALA|FAMILIALA|P\.?F\.?A\.?|I\.?I\.?|I\.?F\.?|PERSOANA|FIZICA|AUTORIZATA)$/u;
+  /^(?:INTREPRINDEREA?|INDIVIDUALA|FAMILIALA|P\.?F\.?A\.?|I\.?I\.?|I\.?F\.?|PERSOANA|FIZICA|AUTORIZATA|S\.?(?:R\.?L|N\.?C|C\.?S|C\.?A)\.?)$/u;
 
 /** A legal-form word: only ASCII letters and dots once the Romanian letters are read as their base. */
 const isLegalFormWord = (core: string): boolean => {
@@ -124,43 +125,58 @@ const isLegalFormWord = (core: string): boolean => {
   return /^[A-Za-z.]+$/u.test(base) && LEGAL_FORM.test(base.toUpperCase());
 };
 
-const maskWord = (word: string): string => {
+const LETTER = /^\p{Alphabetic}$/u;
+const NOT_A_LETTER = /\P{Alphabetic}+/gu;
+const lettersOf = (text: string): string => text.replace(NOT_A_LETTER, '');
+/** A longer word that is masked already: its first two characters, its stars, its last one. */
+const MASKED_LONGER_WORD = /^[^*]{2}\*+[^*]$/u;
+
+interface ServedWord {
+  readonly text: string;
+  /** It has more than three characters, and letters of it are hidden. */
+  readonly hidesLonger: boolean;
+}
+
+const serveWord = (word: string): ServedWord => {
   const parts = WORD_PARTS.exec(word);
   const before = parts?.[1] ?? '';
   const core = parts?.[2] ?? word;
   const after = parts?.[3] ?? '';
   const characters = Array.from(core);
-  if (characters.length <= 3 || isLegalFormWord(core)) return word;
-  const hidden = '*'.repeat(characters.length - 3);
-  return `${before}${characters.slice(0, 2).join('')}${hidden}${characters.at(-1) ?? ''}${after}`;
+  const [first = '', second = '', last = ''] = characters;
+  if (characters.length < 3 || isLegalFormWord(core)) return { text: word, hidesLonger: false };
+  if (characters.length === 3) {
+    // A star for a character that is no letter would hide nothing.
+    const text = LETTER.test(second) ? `${before}${first}*${last}${after}` : word;
+    return { text, hidesLonger: false };
+  }
+  const served = `${first}${second}${'*'.repeat(characters.length - 3)}${characters.at(-1) ?? ''}`;
+  return {
+    text: `${before}${served}${after}`,
+    hidesLonger: lettersOf(core) !== lettersOf(served) || MASKED_LONGER_WORD.test(core),
+  };
 };
 
-const NOT_A_LETTER = /\P{Alphabetic}+/gu;
-/** A hidden part of a word that is masked already: two characters, its stars, its last one. */
-const MASKED_ALREADY = /[^*]{2}\*+[^*]/u;
-
-/** The word as served hides a letter of it, or it came with letters hidden. */
-const hidesLetters = (word: string, served: string): boolean =>
-  word.replace(NOT_A_LETTER, '') !== served.replace(NOT_A_LETTER, '') || MASKED_ALREADY.test(word);
+/** One word as the mask shows it in a name. */
+export const maskPersonWord = (word: string): string => serveWord(word.normalize('NFC')).text;
 
 /**
- * A person's name as served. Per word it is the form the procurement surfaces
- * serve a masked name in (`procurement_v3.mask_person_name`), written here so
- * a name reads the same on every surface. Every digit is removed first, as
- * `procurement_v3.mask_supplier_text` does for a supplier's name: a number
- * written into a name is no part of it.
+ * A person's name as served. Procurement's views mask names in the database
+ * (`procurement_v3.mask_person_name`); this is the API's mask, for every name
+ * it serves itself.
  *
  *  - in Unicode NFC, every decimal digit is removed, every run of white space
  *    is read as one space, and the text is trimmed; an empty result is null;
  *  - per word, the characters before its first and after its last letter or
- *    digit are kept; a core of up to 3 characters is shown whole, and so is a
+ *    digit are kept; a core of 1 or 2 characters is shown whole, and so is a
  *    legal-form word (intreprindere(a), individuala, familiala, PFA, II, IF,
- *    persoana, fizica, autorizata; any case, with or without Romanian
- *    diacritics or dots); any other core shows its first 2 characters, one `*`
- *    per hidden character, and its last character;
- *  - when that hides no letter of the whole name (it has only short words and
- *    legal-form words), the name would be readable in full: the result is null,
- *    as `procurement_v3.mask_supplier_text` gives none for a supplier.
+ *    persoana, fizica, autorizata, SRL, SNC, SCS, SCA; any case, with or
+ *    without Romanian diacritics or dots); a core of 3 shows its first and last
+ *    letter with a `*` between them; any other core shows its first 2
+ *    characters, one `*` per hidden character, and its last character;
+ *  - when no word of more than 3 characters is masked by that (the name has
+ *    only short words and legal-form words), the name is easy to read or to
+ *    guess: the result is null.
  *
  * Characters are code points. Masking a masked name changes nothing.
  */
@@ -171,7 +187,6 @@ export const maskPersonName = (name: string | null): string | null => {
     .replace(WHITE_SPACE, ' ')
     .replace(/^ +| +$/gu, '');
   if (plain === '') return null;
-  const words = plain.split(' ').map((word) => ({ word, served: maskWord(word) }));
-  if (!words.some(({ word, served }) => hidesLetters(word, served))) return null;
-  return words.map(({ served }) => served).join(' ');
+  const words = plain.split(' ').map(serveWord);
+  return words.some((word) => word.hidesLonger) ? words.map((word) => word.text).join(' ') : null;
 };

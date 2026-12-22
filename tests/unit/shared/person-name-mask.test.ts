@@ -13,6 +13,7 @@ import {
   isNaturalPersonCode,
   isNaturalPersonForm,
   maskPersonName,
+  maskPersonWord,
   type RegistryRecord,
 } from '@/modules/shared/core/person-name-mask.js';
 
@@ -162,15 +163,38 @@ describe('isNaturalPersonCode', () => {
   });
 });
 
+describe('maskPersonWord', () => {
+  it('is a word as the mask shows it in a name, also when the name has only short words', () => {
+    expect(['QARBIN', 'QAB', 'QA', 'PFA', 'Q*B', 'S\u0326UT\u0326'].map(maskPersonWord)).toEqual([
+      ...['QA***N', 'Q*B', 'QA', 'PFA', 'Q*B', 'Ș*Ț'],
+    ]);
+  });
+});
+
 describe('maskPersonName', () => {
   it('shows the first two and the last character of a word, one star per hidden character', () => {
     expect(maskPersonName('TESTESCU FICTIV')).toBe('TE*****U FI***V');
     expect(maskPersonName('QARB')).toBe('QA*B');
   });
 
-  it('shows a word of up to three characters whole', () => {
-    expect(maskPersonName('TESTESCU QAB')).toBe('TE*****U QAB');
+  it('shows the first and the last letter of a word of three', () => {
+    expect(maskPersonName('TESTESCU QAB')).toBe('TE*****U Q*B');
+    expect(maskPersonName('Qab-Testescu "XIW", TESTESCU')).toBe('Qa*********u "X*W", TE*****U');
+    // One letter with its diacritic, in either way of writing it.
+    expect(maskPersonName('ȘUȚ TESTESCU')).toBe('Ș*Ț TE*****U');
+    expect(maskPersonName('S\u0326UT\u0326 TESTESCU')).toBe('Ș*Ț TE*****U');
+  });
+
+  it('shows a word of one or two letters whole, and one with no letter to hide', () => {
     expect(maskPersonName('AB C TESTESCU')).toBe('AB C TE*****U');
+    expect(maskPersonName('A-B C.D TESTESCU')).toBe('A-B C.D TE*****U');
+  });
+
+  it("shows a company's legal form whole beside a hidden word, and any other word of three not", () => {
+    for (const form of ['SRL', 'S.R.L.', 'snc', 'SCS', 'SCA', 'PFA']) {
+      expect(maskPersonName(`QARBIN ${form}`)).toBe(`QA***N ${form}`);
+    }
+    expect(maskPersonName('QARBIN ALT DIN')).toBe('QA***N A*T D*N');
   });
 
   it.each([
@@ -179,27 +203,33 @@ describe('maskPersonName', () => {
     ['one short word and a legal form', 'QAB PFA'],
     ['two short words and a legal form', 'QAB XIW P.F.A.'],
     ['two short words and a legal form written out', 'QAB XIW INTREPRINDERE INDIVIDUALĂ'],
+    ["two short words and a company's legal form", 'QAB XIW S.R.L.'],
     ['short words between punctuation', '"QAB" (XIW), II'],
     ['short words and a number', 'QAB 9920654 XIW'],
-    ['a word whose only hidden character is no letter', 'QA.-B XIW'],
+    ['a longer word whose hidden characters are no letters', 'QA.-B XIW'],
+    ['short words that are masked already', '"Q*B" X*W PFA'],
     ['a legal form alone', 'PERSOANA FIZICA AUTORIZATA'],
-  ])('gives no name when it would hide no letter of it: %s', (_label, name) => {
+  ])('gives no name when no longer word of it is masked: %s', (_label, name) => {
     expect(maskPersonName(name)).toBeNull();
   });
 
-  it('gives the masked name when one letter of it is hidden', () => {
-    expect(maskPersonName('QAB XIWZ')).toBe('QAB XI*Z');
-    expect(maskPersonName('QAB TESTESCU PFA')).toBe('QAB TE*****U PFA');
+  it('gives the masked name when one longer word of it is masked', () => {
+    expect(maskPersonName('QAB XIWZ')).toBe('Q*B XI*Z');
+    expect(maskPersonName('QAB QARBIN PFA')).toBe('Q*B QA***N PFA');
+    expect(maskPersonName('QAB XIW TESTESCU PFA')).toBe('Q*B X*W TE*****U PFA');
   });
 
-  it('keeps a name that is masked already, also beside short words and a legal form', () => {
+  it('keeps a name that is masked already, and masks it again to the same', () => {
     for (const served of [
-      'QAB TE*****U PFA',
-      '"XI*Z", QAB II',
+      'Q*B TE*****U PFA',
+      '"XI*Z", Q*B II',
+      "D'****U X*W",
       'Te*****u Intreprinderea Familiala',
     ]) {
       expect(maskPersonName(served)).toBe(served);
     }
+    // Masked elsewhere with its short words whole: they get their star.
+    expect(maskPersonName('QAB TE*****U PFA')).toBe('Q*B TE*****U PFA');
   });
 
   it('shows a legal-form word whole, in any case, with or without dots or diacritics', () => {
@@ -222,8 +252,8 @@ describe('maskPersonName', () => {
   });
 
   it('removes every digit, then reads each run of white space as one space', () => {
-    expect(maskPersonName('9920654 701233 TESTESCU QAB')).toBe('TE*****U QAB');
-    expect(maskPersonName(' TESTESCU  QAB\t١٢ ５ ')).toBe('TE*****U QAB');
+    expect(maskPersonName('9920654 701233 TESTESCU QAB')).toBe('TE*****U Q*B');
+    expect(maskPersonName(' TESTESCU  QAB\t١٢ ５ ')).toBe('TE*****U Q*B');
     expect(maskPersonName('TESTESCU2 FICTIV')).toBe('TE*****U FI***V');
   });
 

@@ -16,6 +16,7 @@
 
 import {
   maskPersonName,
+  maskPersonWord,
   withMaskedNamePairs,
   withMaskedNames,
   type ApiError,
@@ -41,6 +42,9 @@ export const PNRR_NAME_PAIRS: readonly NamePair[] = [
   { code: 'applicantCui', name: 'applicantName' },
   { code: 'contractorCui', name: 'contractorName' },
 ];
+
+/** The kernel's mask, for a whole name and for one word that repeats a part of it. */
+const MASK = { name: maskPersonName, word: maskPersonWord };
 
 /** A resolve hit whose value is a company code and whose label is that company's name. */
 const namesAParty = (hit: PnrrResolveHit): boolean =>
@@ -114,9 +118,9 @@ export const maskedPnrrRepo = (
     return {
       ...row,
       beneficiaryName: maskPersonName(name),
-      contractTitle: maskRepeatedBeneficiaryName(row.contractTitle, name, maskPersonName),
+      contractTitle: maskRepeatedBeneficiaryName(row.contractTitle, name, MASK),
       ...(row.beneficiaryType !== undefined && {
-        beneficiaryType: maskRepeatedBeneficiaryName(row.beneficiaryType, name, maskPersonName),
+        beneficiaryType: maskRepeatedBeneficiaryName(row.beneficiaryType, name, MASK),
       }),
     };
   };
