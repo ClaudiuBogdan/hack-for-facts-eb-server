@@ -116,7 +116,7 @@ describe('voteActivity — grain and predicate', () => {
   it('reuses the list q predicate rather than rebuilding one', async () => {
     const sql = flat(dayQuery(await run({ q: { contains: 'buget' } })).sql);
     expect(sql).toMatch(/attrs->>'source_title'/u);
-    expect(sql).toMatch(/translate/u);
+    expect(sql).toMatch(/v\.title ~ \$/u);
   });
 
   it('bounds the per-day query by the requested year', async () => {

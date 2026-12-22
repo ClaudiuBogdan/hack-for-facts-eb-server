@@ -35,7 +35,7 @@ import {
   type OffsetParams,
   offsetFor,
 } from '@/modules/shared/index.js';
-import { foldDiacritics } from '@/modules/shared/shell/repo/fold.js';
+import { foldDiacritics, foldedPattern } from '@/modules/shared/shell/repo/fold.js';
 
 import {
   mapAiBillMetadata,
@@ -150,13 +150,16 @@ import type {
 type Db = Kysely<import('@/modules/shared/index.js').ProdDatabase>;
 
 const LIST_TOTAL_CAP = 10_000;
-/** C-locale diacritic fold for SQL translate() — mirrors kernel `foldDiacritics`. */
+/**
+ * The Romanian letters, for the vote-kind rules (a wider fold could move a vote to another kind)
+ * and the exact county filter. Searches match any accent, through `foldedMatch`.
+ */
 const FOLD_FROM = 'ăâîșşțţĂÂÎȘŞȚŢ';
 const FOLD_TO = 'aaissttaaisstt';
 
 /**
  * The folded vote title the kind rules are matched against — lower + diacritics,
- * exactly like the `q` fallback, so `Prezenţa` and `prezenta` are one needle.
+ * so `Prezenţa` and `prezenta` are one needle.
  *
  * ONE definition, two embeddings: the WHERE form binds the fold strings as
  * parameters, the SELECT form inlines them (see `voteKindExpr`). Splitting it
@@ -219,6 +222,21 @@ const voteKindExpr: RawBuilder<string> = sql<string>`(case
 
 const composeWhere = (conds: readonly RawBuilder<unknown>[]): RawBuilder<SqlBool> =>
   conds.length === 0 ? sql<SqlBool>`true` : sql<SqlBool>`${sql.join(conds, sql` and `)}`;
+
+/**
+ * True where `column` contains `text`, whatever the accents of either. A text with nothing to match
+ * (blank, or only accents) asks for nothing, so it keeps every row, those without a value included.
+ */
+const foldedMatch = (column: RawBuilder<unknown>, text: string): RawBuilder<SqlBool> => {
+  const pattern = foldedPattern(text);
+  return pattern === '' ? sql<SqlBool>`true` : sql<SqlBool>`${column} ~ ${pattern}`;
+};
+
+/** The words of a name search that are matched; each is a condition of its own. */
+const NAME_WORDS_MAX = 20;
+
+/** `person_id` is a bigint: any other text names no person, and would fail inside the query. */
+const isPersonId = (id: string): boolean => /^[0-9]{1,18}$/u.test(id);
 
 const escapeLike = (s: string): string => s.replace(/[\\%_]/gu, (m) => `\\${m}`);
 
@@ -944,7 +962,7 @@ export const buildGroupVoteCondition = (
  *                          corpus has no usable title signal and a citizen
  *                          filtering the list must be able to see that set.
  *
- * The title is folded (lower + diacritics) exactly like the `q` fallback, so
+ * The title is folded (lower + Romanian diacritics), so
  * `Prezenţa` and `prezenta` are one needle. No title index exists — this is a
  * sequential scan of a 20,745-row table (~65ms measured, count included), which
  * is why it needs no bound guard, unlike `groupVote`.
@@ -1180,10 +1198,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
 
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
-      const name = sql`lower(translate(coalesce(m.full_name, ''), ${FOLD_FROM}, ${FOLD_TO}))`;
-      for (const word of foldDiacritics(q.trim()).split(/\s+/u)) {
-        const needle = '%' + escapeLike(word) + '%';
-        conds.push(sql`${name} like ${needle} escape '\\'`);
+      for (const word of foldDiacritics(q).split(/\s+/u).slice(0, NAME_WORDS_MAX)) {
+        conds.push(foldedMatch(sql`m.full_name`, word));
       }
     }
     return ok(conds);
@@ -1453,6 +1469,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   const findPerson = async (
     personId: string
   ): Promise<Result<ParliamentPerson | null, ApiError>> => {
+    if (!isPersonId(personId)) return ok(null);
     try {
       const row = await db
         .selectFrom('parliament.persons as p')
@@ -1469,6 +1486,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   const listPersonMandates = async (
     personId: string
   ): Promise<Result<readonly ParliamentMember[], ApiError>> => {
+    if (!isPersonId(personId)) return ok([]);
     try {
       const rows = await db
         .selectFrom('parliament.members as m')
@@ -1510,6 +1528,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   const listGroupIntervalsForPerson = async (
     personId: string
   ): Promise<Result<readonly ParliamentGroupInterval[], ApiError>> => {
+    if (!isPersonId(personId)) return ok([]);
     try {
       const rows = await db
         .selectFrom('parliament.group_membership_intervals as gi')
@@ -1561,10 +1580,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .where('m.group_name', 'is not', null);
       if (legislature !== null) qb = qb.where('m.legislature', '=', legislature);
       if (qFolded.trim() !== '') {
-        const needle = '%' + escapeLike(qFolded) + '%';
-        qb = qb.where(
-          sql<boolean>`lower(translate(m.group_name, ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-        );
+        qb = qb.where(foldedMatch(sql`m.group_name`, qFolded));
       }
       const rows = await qb
         .groupBy('m.group_name')
@@ -1592,10 +1608,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .select(['m.constituency_name'])
         .where('m.constituency_name', 'is not', null);
       if (qFolded.trim() !== '') {
-        const needle = '%' + escapeLike(qFolded) + '%';
-        qb = qb.where(
-          sql<boolean>`lower(translate(m.constituency_name, ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-        );
+        qb = qb.where(foldedMatch(sql`m.constituency_name`, qFolded));
       }
       const rows = await qb
         .groupBy('m.constituency_name')
@@ -1615,16 +1628,13 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     const capped = Math.min(Math.max(Math.floor(limit), 1), 50);
     if (qFolded.trim() === '') return ok([]);
     try {
-      const needle = '%' + escapeLike(qFolded) + '%';
       const rows = await db
         .selectFrom('parliament.control_items as c')
         .select(['c.recipient'])
         .where('c.recipient', 'is not', null)
         .where(sql<SqlBool>`${CONTROL_NO_MOTION}`)
         .where(sql<SqlBool>`${CONTROL_PUBLIC}`)
-        .where(
-          sql<boolean>`lower(translate(c.recipient, ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-        )
+        .where(foldedMatch(sql`c.recipient`, qFolded))
         .groupBy('c.recipient')
         .orderBy(sql`count(*) desc`)
         .limit(capped)
@@ -1741,10 +1751,9 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       conds.push(billStatusFilter(statusVals.value.values));
     }
 
-    // q (virtual): title / plx-number / senate-number ILIKE (diacritic-folded title).
+    // q (virtual): title (any accent) / plx-number / senate-number.
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
-      const folded = '%' + escapeLike(foldDiacritics(q)) + '%';
       const raw = '%' + escapeLike(q) + '%';
       // A register reference as people type it: "PL-x 785/2026", "PLx 785/2026",
       // "L 609/2026", a bare "785/2026", and "PL 785/2026" / "PL-785/2026" — the
@@ -1761,7 +1770,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         else conds.push(family === 'l' ? senate : plx);
       } else {
         conds.push(
-          sql`(lower(translate(coalesce(b.title, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${folded} escape '\\'
+          sql`(${foldedMatch(sql`b.title`, q)}
                or coalesce(b.plx_number, '') like ${raw} escape '\\'
                or coalesce(b.senate_number, '') like ${raw} escape '\\')`
         );
@@ -2106,10 +2115,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
     const q = (filter?.q ?? '').trim();
     if (q !== '') {
-      const needle = `%${escapeLike(foldDiacritics(q).toLowerCase())}%`;
-      conds.push(
-        sql`translate(lower(coalesce(a.title, '')), ${FOLD_FROM}, ${FOLD_TO}) like ${needle}`
-      );
+      conds.push(foldedMatch(sql`a.title`, q));
     }
     return composeWhere(conds);
   };
@@ -2494,10 +2500,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
 
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
-      const folded = '%' + escapeLike(foldDiacritics(q)) + '%';
       conds.push(
-        sql`(lower(translate(coalesce(v.title, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${folded} escape '\\'
-             or lower(translate(coalesce(v.attrs->>'source_title', ''), ${FOLD_FROM}, ${FOLD_TO})) like ${folded} escape '\\')`
+        sql`(${foldedMatch(sql`v.title`, q)} or ${foldedMatch(sql`(v.attrs->>'source_title')`, q)})`
       );
     }
 
@@ -3936,25 +3940,16 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       if (typeof recipient['eq'] === 'string') conds.push(sql`c.recipient = ${recipient['eq']}`);
       const rc = containsValue(recipient);
       if (rc !== undefined) {
-        const needle = '%' + escapeLike(foldDiacritics(rc)) + '%';
-        conds.push(
-          sql`lower(translate(coalesce(c.recipient, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-        );
+        conds.push(foldedMatch(sql`c.recipient`, rc));
       }
     }
     const author = containsValue(fieldFilter(filter, 'author'));
     if (author !== undefined) {
-      const needle = '%' + escapeLike(foldDiacritics(author)) + '%';
-      conds.push(
-        sql`lower(translate(coalesce(c.author_name, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-      );
+      conds.push(foldedMatch(sql`c.author_name`, author));
     }
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
-      const needle = '%' + escapeLike(foldDiacritics(q)) + '%';
-      conds.push(
-        sql`lower(translate(coalesce(c.title, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-      );
+      conds.push(foldedMatch(sql`c.title`, q));
     }
     return { conds };
   };
@@ -4433,10 +4428,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     if (legislature !== undefined) conds.push(sql`co.legislature = ${legislature}`);
     if (scope.q !== undefined) {
       // Every word must appear in the folded name (AND), as the members `q`.
-      const name = sql`lower(translate(co.name, ${FOLD_FROM}, ${FOLD_TO}))`;
-      for (const word of scope.q.split(' ')) {
-        conds.push(sql`${name} like ${'%' + escapeLike(word) + '%'} escape '\\'`);
-      }
+      for (const word of scope.q.split(' ').slice(0, NAME_WORDS_MAX))
+        conds.push(foldedMatch(sql`co.name`, word));
     }
     if (page.after !== undefined) {
       // Cursors minted under another sort/scope fail this check and surface as
