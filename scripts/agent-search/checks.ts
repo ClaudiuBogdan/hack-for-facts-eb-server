@@ -127,6 +127,17 @@ export function checkLanguages(html: string, base: string, en: boolean) {
   }
 }
 
+// HTTP 200 can still contain the client's deadline or capacity fallback.
+// A public profile with genuinely no awards (or withheld direct purchases) is complete.
+export function completePayerRead(md: string) {
+  const section = md.split('\n## Cine plătește firma (SEAP)\n')[1]?.split('\n## ')[0];
+  return (
+    section !== undefined &&
+    section.includes('### Contracte\n') &&
+    !/^.*nu au putut fi citi(?:te|ți) acum/mu.test(section)
+  );
+}
+
 export function recordPaths(md: string, origin: string) {
   const rows = md
     .split('\n')

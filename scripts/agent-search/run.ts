@@ -5,6 +5,7 @@ import { Value } from '@sinclair/typebox/value';
 
 import {
   citation,
+  completePayerRead,
   checkAnswer,
   checkLanguages,
   recordPaths,
@@ -54,7 +55,7 @@ async function evaluate(id: string, run: () => void | Promise<void>) {
     // Report only a bounded assertion vocabulary, even if an endpoint returns a private error.
     const reason =
       error instanceof Error &&
-      /^(snapshot|scope|destination|creditor|params|metadata|source|spending|value|canonical|alternates|record|dataset|skill|links|response|http-[1-5][0-9]{2}|redirect|sitemap|navigation|missing|coverage)$/.test(
+      /^(snapshot|scope|destination|creditor|params|metadata|source|spending|value|canonical|alternates|record|dataset|skill|links|response|http-[1-5][0-9]{2}|redirect|sitemap|navigation|missing|coverage|partial-payers)$/.test(
         error.message
       )
         ? error.message
@@ -167,11 +168,25 @@ await evaluate('missing-is-not-zero', async () => {
   );
 });
 
+let payerRetries = 0;
+async function companyPage(cui: string) {
+  // A busy payer slot may remain held for 15 seconds. Never retry a data mismatch.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) {
+      payerRetries++;
+      await pause(16000);
+    }
+    const md = await page('/companies/' + cui + '.md', 'text/markdown');
+    requireCheck(md.includes('cui: "' + cui + '"'), 'metadata');
+    if (completePayerRead(md)) return md;
+  }
+  throw new Error('partial-payers');
+}
+
 let records = 0;
 for (const [i, cui] of companies.entries()) {
   await evaluate('company-' + String(i + 1), async () => {
-    const md = await page('/companies/' + cui + '.md', 'text/markdown');
-    requireCheck(md.includes('cui: "' + cui + '"'), 'metadata');
+    const md = await companyPage(cui);
     const paths = recordPaths(md, origin);
     // Do not turn malformed replies into an unbounded crawl.
     requireCheck(paths.length <= 50 && new Set(paths).size === paths.length, 'coverage');
@@ -280,6 +295,8 @@ console.log(
   total,
   'linked rows',
   records,
+  'payer retries',
+  payerRetries,
   'rate-limit retries',
   retries
 );

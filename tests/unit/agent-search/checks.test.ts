@@ -4,6 +4,7 @@ import {
   checkAnswer,
   checkLanguages,
   citation,
+  completePayerRead,
   PORTAL,
   recordPaths,
   verifyRecord,
@@ -97,6 +98,28 @@ describe('anonymous citation evaluation', () => {
   it('rejects a sample presented as a complete answer', () => {
     expect(() => citation(fixture(origin + path, 2), q, origin)).toThrow('snapshot');
   });
+  it('distinguishes an empty SEAP table from a partial response with HTTP 200', () => {
+    const section = '\n## Cine plătește firma (SEAP)\n\n';
+    const contracts = section + '### Contracte\n\n';
+    const empty = contracts + 'SEAP nu listează contracte atribuite acestei firme.\n';
+    expect(completePayerRead(empty)).toBe(true);
+    expect(completePayerRead('')).toBe(false);
+    expect(
+      completePayerRead(
+        section + 'Plătitorii din SEAP nu au putut fi citiți acum; pagina îi arată.'
+      )
+    ).toBe(false);
+    expect(
+      completePayerRead(contracts + 'Contractele nu au putut fi citite acum; pagina le arată.')
+    ).toBe(false);
+    expect(
+      completePayerRead(
+        empty +
+          '### Achiziții directe\nAchizițiile directe nu au putut fi citite acum; pagina le arată.'
+      )
+    ).toBe(false);
+  });
+
   it('requires a public local detail link on each record', () => {
     const row =
       '| 2024-02-01 | A | [B](' + origin + '/procurement/contract-awards/example:1) | — |';
