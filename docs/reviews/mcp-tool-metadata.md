@@ -118,3 +118,7 @@ OpenCode listed prompts in all eight advertised trials. It never fetched the pro
 ### Company tools
 
 [Company profiles and statements](mcp-company-tools.md) covers the next comparisons. The tests hold neighboring tools fixed and check cited decisions about financial qualifications, registry coverage and public flows. Changes to a callable identifier still need a compatibility plan for existing clients.
+
+### Catalog evaluation
+
+[Discovery across datasets](mcp-catalog-discovery.md) explains the bilingual catalog checks, per-tool replay, separate full-catalog sample and direct-purchase answer tests.

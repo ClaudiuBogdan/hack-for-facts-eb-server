@@ -41,6 +41,8 @@ The development set has 50 paired questions. A second set adds 12 paired scenari
 
 The [naming and description guide](mcp-tool-metadata.md) covers the four-tool pilot, the difference between names and titles, and the optional model checks for prompts and resources. The catalog report checks identifier syntax and shows the five largest descriptions. Their byte counts help choose what to investigate.
 
+The [catalog evaluation](mcp-catalog-discovery.md) covers every registered operation. It separates bilingual tool choices, exact argument checks, cited decisions and provider input.
+
 The [seven pairs of questions](../../scripts/mcp-eval/discovery.ts) were written independently without the descriptions. The diagnostic uses names, titles and descriptions, weighting rarer words on a logarithmic scale. It measures vocabulary overlap only. A host may use different search logic.
 
 | Tool                              | Key distinction                         | Original rank (RO / EN) | Revised rank (RO / EN) |
