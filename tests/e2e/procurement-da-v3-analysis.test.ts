@@ -59,6 +59,7 @@ import { makeSupplierDisclosureRepo } from '@/modules/shared/shell/repo/supplier
 
 import { dockerCliUp } from './disposable-postgres.js';
 import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
+import { createOnrcFormsRelations, dropOnrcFormsRelations } from '../fixtures/onrc-forms-ddl.js';
 import {
   BAD_CODE_SUPPLIER,
   BUYER,
@@ -2715,15 +2716,7 @@ describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
     if (db === undefined || container === undefined) throw new Error('no database');
     await sql.raw(approvedAnalysisGrants(await columnsOf(db))).execute(db);
     const admin = db;
-    await sql`create table companies_v2.onrc_current_publication (
-                publication_state text, edition_id bigint)`.execute(admin);
-    await sql`create table companies_v2.onrc_editions (edition_id bigint, state text)`.execute(
-      admin
-    );
-    await sql`create table companies_v2.onrc_edition_profiles (
-                edition_id bigint, cui text, eligibility_reason text, legal_form text)`.execute(
-      admin
-    );
+    await createOnrcFormsRelations(admin);
     const api = new Kysely<ProdDatabase>({
       dialect: new PostgresDialect({
         pool: new pg.Pool({
@@ -2808,9 +2801,7 @@ describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
     } finally {
       await app.close();
       await api.destroy();
-      await sql`drop table companies_v2.onrc_edition_profiles`.execute(admin);
-      await sql`drop table companies_v2.onrc_editions`.execute(admin);
-      await sql`drop table companies_v2.onrc_current_publication`.execute(admin);
+      await dropOnrcFormsRelations(admin);
     }
   });
 });

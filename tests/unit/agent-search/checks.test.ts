@@ -148,6 +148,8 @@ describe('anonymous citation evaluation', () => {
     for (const bad of [
       totals,
       records + '\n' + totals,
+      records + '\n| 2024-02-01 | A | B |',
+      records + '\n| — | A | B | 42 lei | extra |',
       header + '\n' + totals + '\n\n' + totals,
       header + '\n' + totals + '\n' + records + '\n' + totals,
       header + '\n| 2024-01-03 | A | B | — |',

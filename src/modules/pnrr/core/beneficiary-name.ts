@@ -61,11 +61,15 @@ export function maskRepeatedBeneficiaryName(
   });
   const names = new Set(nameWords);
   const hits = titleWords.map((word) => names.has(word) && word.length > 3);
+  // A name of only short words has no masked form (`mask` gives none): its words are hidden whole.
+  const shortWord = mask(name) === null ? () => '***' : (word: string) => word;
   let index = 0;
   return text.replace(WORD, (word) => {
     const current = index++;
     const partialPair =
       hits[current] === true && (hits[current - 1] === true || hits[current + 1] === true);
-    return (fullName && names.has(fold(word))) || partialPair ? (mask(word) ?? word) : word;
+    return (fullName && names.has(fold(word))) || partialPair
+      ? (mask(word) ?? shortWord(word))
+      : word;
   });
 }
