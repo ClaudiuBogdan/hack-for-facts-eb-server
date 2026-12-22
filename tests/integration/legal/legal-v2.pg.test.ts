@@ -1533,6 +1533,20 @@ run('legal_v2 on real DDL', () => {
     interface Edges {
       edges: { node: { actId: string; status: string | null } }[];
     }
+    /** One act as the exact-citation search states it, and the caveats beside it. */
+    const cited = async (q: string, actId: string) => {
+      const { legalSearch } = (await gql(
+        `{ legalSearch(q: "${q}") { acts { act { actId status } } caveats } }`
+      )) as {
+        legalSearch: {
+          acts: { act: { actId: string; status: string | null } }[];
+          caveats: string[];
+        };
+      };
+      const act = legalSearch.acts.find((x) => x.act.actId === actId)?.act;
+      if (act === undefined) throw new Error(`${q}: act ${actId} not found`);
+      return { status: act.status, caveats: legalSearch.caveats.join(' ') };
+    };
     /** The status of acts 8, 10 and 14 by page, list, filter, count and search. */
     const read = async () => {
       actHits = hits;
@@ -1595,6 +1609,7 @@ run('legal_v2 on real DDL', () => {
         expect(now.page('10').statusEvidence).toMatchObject({ reason: 'link_only' });
         expect(now.repealed).toEqual(['14']);
         expect(now.unknown).toContain('10');
+        expect((await cited('legea 10/2023', '10')).status).toBe('NECUNOSCUT');
         // the default search leaves repealed acts out, and finds this one again
         expect(now.search).toEqual(['8', '10']);
         expect(now.all).toEqual(['8', '10', '14']);
@@ -1615,6 +1630,15 @@ run('legal_v2 on real DDL', () => {
       expect(unevaluated.page('10').statusEvidence).not.toHaveProperty('reason');
       expect(unevaluated.unknown).toContain('10');
       expect(unevaluated.search).toEqual(['8', '10']);
+      // the exact-citation route builds its acts from cards, not from the word search
+      for (const [q, actId] of [
+        ['legea 10/2023', '10'],
+        ['legea 2/2021', '8'],
+      ] as const) {
+        const found = await cited(q, actId);
+        expect(found.status).toBeNull();
+        expect(found.caveats).not.toContain('status necunoscut');
+      }
       const mcp = tools.find((t) => t.name === 'get_legal_act');
       const out = (await mcp?.handler({ actId: '10' })) as unknown as {
         item: { status: string | null };

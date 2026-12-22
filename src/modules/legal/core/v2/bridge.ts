@@ -80,8 +80,10 @@ export const mergeBridgedAct = (
 });
 
 /** The status as an output surface serves it: null when nothing evaluated it. */
-export const statusOrNull = <T>(act: Pick<LegalAct, 'statusStated'>, status: T): T | null =>
-  act.statusStated === false ? null : status;
+export const statusOrNull = <T>(
+  act: Pick<LegalAct, 'bridged' | 'statusStated'>,
+  status: T
+): T | null => (act.bridged === false || act.statusStated === false ? null : status);
 
 /** A bridged scalar as GraphQL serves it: null when the act was not bridged. */
 export const bridgedOrNull = <T>(act: Pick<LegalAct, 'bridged'>, value: T): T | null =>
