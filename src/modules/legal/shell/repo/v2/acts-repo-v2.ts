@@ -31,7 +31,7 @@ import {
   invalidInput,
 } from '@/modules/shared/index.js';
 
-import { legacyDocumentRenderPublic } from './gate.js';
+import { legacyDocumentRenderPublic, oldStatus } from './gate.js';
 import {
   ID_RE,
   ROUTE_ORDER_SQL,
@@ -110,16 +110,16 @@ const filterUses = (filter: FilterInput, fields: ReadonlySet<string>): boolean =
 /**
  * The directory FROM: the kernel spec's aliases (`a`, `d`, `s`) over public,
  * current legal_v2 acts, joining the old corpus ONLY when the filter, sort or
- * grouping reads it (15 s statement limit). An act the old corpus lacks has
- * an unknown status: it filters and groups as `necunoscut`, and sorts with
- * in-degree 0.
+ * grouping reads it (15 s statement limit). The status is the act page's own
+ * (oldStatus). An act the old corpus lacks has an unknown status: it filters
+ * and groups as `necunoscut`, and sorts with in-degree 0.
  */
 export const v2ActsFrom = (o: { readonly legacy: boolean; readonly summary: boolean }) => sql`
   (select v.act_id, v.act_natural_key, v.act_type, v.act_number, v.act_year, v.issuer_slug,
           v.display_citation,
           ${
             o.legacy
-              ? sql`coalesce(l.status, 'necunoscut') as status, coalesce(l.in_degree, 0) as in_degree,
+              ? sql`coalesce(${oldStatus('l')}, 'necunoscut') as status, coalesce(l.in_degree, 0) as in_degree,
                     l.entry_into_force`
               : sql`null::text as status, 0 as in_degree, null::date as entry_into_force`
           }

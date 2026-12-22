@@ -6,7 +6,7 @@
  * controlled vocabs with live counts.
  */
 
-import { sql, type Kysely, type SqlBool } from 'kysely';
+import { sql, type Kysely, type RawBuilder, type SqlBool } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
 import {
@@ -85,13 +85,16 @@ export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRe
     const pattern = `%${esc(q.trim())}%`;
     try {
       if (dim === 'act_type' || dim === 'status') {
-        const col = dim === 'act_type' ? 'act_type' : 'status';
+        const value: RawBuilder<string | null> =
+          dim === 'act_type'
+            ? sql.ref('a.act_type')
+            : (gate?.status('a') ?? sql.ref<string>('a.status'));
         const rows = await db
           .selectFrom('legal.acts as a')
-          .select([sql.ref(`a.${col}`).as('value'), sql<string>`count(*)`.as('cnt')])
-          .where(sql<boolean>`${sql.ref(`a.${col}`)} ilike ${pattern} escape '\\'`)
+          .select([value.as('value'), sql<string>`count(*)`.as('cnt')])
+          .where(sql<boolean>`${value} ilike ${pattern} escape '\\'`)
           .where(actGate)
-          .groupBy(sql.ref(`a.${col}`))
+          .groupBy(value)
           .orderBy(sql`count(*) desc`)
           .limit(capped)
           .execute();

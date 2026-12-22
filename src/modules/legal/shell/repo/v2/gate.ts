@@ -11,6 +11,9 @@
  * `document_link_edges` do, and the legacy repos already filter those rows.
  * A bridged title or summary is additionally withheld when the old document's
  * own render rows are not all public.
+ *
+ * It also says how the old corpus's status is stated (`oldStatus`), so that the
+ * act pages, lists, counts, search, the changes feed and the filter hints agree.
  */
 
 import { sql, type RawBuilder, type SqlBool } from 'kysely';
@@ -33,13 +36,33 @@ export const legacyDocumentRenderPublic = (documentId: RawBuilder<unknown>): Raw
   sql<SqlBool>`not exists (select 1 from legal.document_render gr
                             where gr.document_id = ${documentId} and gr.privacy_class <> 'public')`;
 
+/**
+ * The old corpus calls an act repealed on two grounds: the Portal's own mark on
+ * the act's page (signal `marker`), or only a link from a later act (`edge`).
+ * A link does not tell a repealed article from a repealed act: of the 554 acts
+ * without the mark, at least 184 were repealed only in part (read in the texts,
+ * 2026-12-22). `version` is no mark either: it says the act was republished.
+ */
+export const linkOnlyRepeal = (acts: 'a' | 'l'): RawBuilder<SqlBool> =>
+  sql<SqlBool>`(${sql.ref(`${acts}.status`)} = 'abrogat'
+    and not coalesce(${sql.ref(`${acts}.status_evidence`)} -> 'signals' @> '["marker"]'::jsonb, false))`;
+
+/** The status of a `legal.acts` row as the v2 source states it: such a repeal is not known. */
+export const oldStatus = (acts: 'a' | 'l'): RawBuilder<string> =>
+  sql<string>`case when ${linkOnlyRepeal(acts)} then 'necunoscut' else ${sql.ref(`${acts}.status`)} end`;
+
 /** The gates a legacy repo applies when it serves the v2 bridge. */
 export interface LegalBridgeGate {
   readonly act: LegalActGate;
   readonly document: (documentId: RawBuilder<unknown>) => RawBuilder<SqlBool>;
+  readonly status: (acts: 'a' | 'l') => RawBuilder<string>;
 }
 
-export const V2_BRIDGE_GATE: LegalBridgeGate = { act: v2ActVisible, document: v2DocumentVisible };
+export const V2_BRIDGE_GATE: LegalBridgeGate = {
+  act: v2ActVisible,
+  document: v2DocumentVisible,
+  status: oldStatus,
+};
 
 /** `expr is null or visible(expr)`: an optional act reference. */
 export const optionalActVisible = (
