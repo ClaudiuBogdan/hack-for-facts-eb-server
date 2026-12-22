@@ -11,6 +11,7 @@ import { graphql } from 'graphql';
 import { err, ok, type Result } from 'neverthrow';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ACT_TEXT_MASK_VERSION } from '@/common/privacy/act-text.js';
 import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
 import {
   encodeActsCursor,
@@ -480,9 +481,9 @@ describe('legal analytics surfaces', () => {
     expect(first.statusCode).toBe(200);
     expect(first.headers['cache-control']).toMatch(/^public, max-age=\d+/u);
     const etag = String(first.headers.etag);
-    // The layer, the arguments and the CNP mask's version (the body is masked after the handler).
+    // The layer, the arguments and the versions of the masks the body goes through.
     expect(etag).toMatch(/^W\/"legal-analytics-7-[0-9a-f]{20}-m[^"]+"$/u);
-    expect(etag.endsWith(`-m${CNP_MASK_VERSION}"`)).toBe(true);
+    expect(etag.endsWith(`-m${CNP_MASK_VERSION}.${ACT_TEXT_MASK_VERSION}"`)).toBe(true);
     expect(first.json()).toMatchObject({
       ok: true,
       data: { total: 3, uncertain: 0, unplaced: 1 },
@@ -495,12 +496,15 @@ describe('legal analytics surfaces', () => {
     });
     expect(again.statusCode).toBe(304);
     expect(f.calls.read).toBe(reads);
-    // A pre-mask tag (no mask suffix) is not this representation: 200, never 304.
-    const premask = await app.inject({
-      url: '/api/v1/legal/analytics/summary?population=stock',
-      headers: { 'if-none-match': etag.replace(`-m${CNP_MASK_VERSION}"`, '"') },
-    });
-    expect(premask.statusCode).toBe(200);
+    // A tag of another mask (none, or the CNP mask alone) is not this representation: never 304.
+    const suffix = `-m${CNP_MASK_VERSION}.${ACT_TEXT_MASK_VERSION}"`;
+    for (const other of ['"', `-m${CNP_MASK_VERSION}"`]) {
+      const earlier = await app.inject({
+        url: '/api/v1/legal/analytics/summary?population=stock',
+        headers: { 'if-none-match': etag.replace(suffix, other) },
+      });
+      expect(earlier.statusCode).toBe(200);
+    }
     const bad = await app.inject({ url: '/api/v1/legal/analytics/summary?lens=type' });
     expect(bad.statusCode).toBe(400);
     expect(bad.headers['cache-control']).toBe('no-store');
