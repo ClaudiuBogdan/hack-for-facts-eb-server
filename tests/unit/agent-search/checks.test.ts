@@ -129,6 +129,34 @@ describe('anonymous citation evaluation', () => {
     );
     expect(() => recordPaths(row + '\n| 2024-02-01 | A | B | — |', origin)).toThrow('record');
   });
+  it('distinguishes unnamed buyer totals from undated procurement records', () => {
+    const header = '| Cumpărător | CUI | Valoare | Achiziții |\n|---|---|---:|---:|';
+    const totals = '| — | — | 1.234 lei | 4 |';
+    const records = '| Data | Cumpărător | Obiect | Valoare |\n|---|---|---|---:|';
+    const path = '/procurement/direct-acquisitions/example:1';
+    const valid = '| — | A | [B](' + origin + path + ') | — |';
+    const mixed = [
+      header,
+      '| A | 1234 | 100 lei | 2 |',
+      totals,
+      '| — | RO1234 | — | 2 |',
+      '',
+      records,
+      valid,
+    ].join('\n');
+    expect(recordPaths(mixed, origin)).toEqual([path]);
+    for (const bad of [
+      totals,
+      records + '\n' + totals,
+      header + '\n' + totals + '\n\n' + totals,
+      header + '\n' + totals + '\n' + records + '\n' + totals,
+      header + '\n| 2024-01-03 | A | B | — |',
+      header + '\n| — | A | B | — |',
+      mixed + '\n| — | A | Missing subject link | — |',
+    ]) {
+      expect(() => recordPaths(bad, origin)).toThrow('record');
+    }
+  });
   it('matches the source buyer, date, record and rounded amount independently', () => {
     const source = {
       result: {
