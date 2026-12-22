@@ -241,22 +241,15 @@ const depsOf = (
 ) => {
   let call = 0;
   // The names view clears PUBLIC (PROC-DG0B: a supplier scope reads only a cleared code).
+  const notIn = () => Promise.resolve(err(serviceUnavailable('not in this test')));
   const names = {
-    clearedNamesOf: (_build: string, codes: readonly string[]) => {
+    clearedNamesOf: notIn,
+    clearedCodesOf: (_build: string, codes: readonly string[]) => {
       call += 1;
       const clears = clearsOn === undefined || clearsOn(call);
-      return Promise.resolve(
-        ok(
-          new Map(
-            codes
-              .filter((code) => clears && code === PUBLIC)
-              .map((code) => [code, { kind: 'company', name: 'ALFA SRL', source: 'view' }] as const)
-          ) as never
-        )
-      );
+      return Promise.resolve(ok(new Set(codes.filter((code) => clears && code === PUBLIC))));
     },
   };
-  const notIn = () => Promise.resolve(err(serviceUnavailable('not in this test')));
   return {
     supplierDisclosure: disclosure,
     supplierClearance: {
@@ -289,6 +282,7 @@ const depsOf = (
         recordsFor: notIn,
         namesOf: notIn,
         clearedNamesOf: notIn,
+        clearedCodesOf: notIn,
         clearedSupplierCodes: notIn,
       },
       undefined,

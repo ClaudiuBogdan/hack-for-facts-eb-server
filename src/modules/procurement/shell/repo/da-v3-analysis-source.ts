@@ -127,7 +127,7 @@ export const DA_V3_CAPABILITIES: GenerationCapabilities = {
 };
 
 /** The procurement_v3 direct-acquisition source: the DA reads of AnalysisRepo plus its own generation. */
-export interface DaV3AnalysisSource {
+export interface DaV3AnalysisSource extends CaSupplierNamesPort {
   /** The DA grain's generation; null when the release holds no data yet. */
   generation(): Promise<Result<ActiveGeneration | null, ApiError>>;
   statsFor: AnalysisRepo['statsFor'];
@@ -138,8 +138,6 @@ export interface DaV3AnalysisSource {
   recordsFor: AnalysisRepo['recordsFor'];
   /** PROC-B51G: the D6-gated names of a breakdown's company buckets (`DaSupplierNamesPort`). */
   namesOf: DaSupplierNamesPort['namesOf'];
-  /** The names view's clearance only (`CaSupplierNamesPort`, the money-build contract grain). */
-  clearedNamesOf: CaSupplierNamesPort['clearedNamesOf'];
   clearedSupplierCodes: SupplierClearancePort['clearedSupplierCodes'];
 }
 
@@ -2044,7 +2042,12 @@ export const makeDaV3AnalysisSource = (
     );
   };
 
-  const clearedNamesOf: DaV3AnalysisSource['clearedNamesOf'] = async (buildId, codes) => {
+  // Both contract filters and rankings check the same publication before and after the read.
+  const contractLookup = async <T>(
+    buildId: string,
+    read: (trx: Db) => Promise<T>,
+    unreadable: T
+  ): Promise<Result<T, ApiError>> => {
     const seen: ReadSeen = { privacy: false };
     return settled(
       buildId,
@@ -2055,12 +2058,12 @@ export const makeDaV3AnalysisSource = (
         async (ctx) => {
           if (!ctx.privacy) return err(REPUBLISHED('not_readable'));
           try {
-            return ok(await clearedSupplierNamesByCode(ctx.trx, codes));
+            return ok(await read(ctx.trx));
           } catch (error) {
             // PROC-DG0B: the view's grant revoked after its probe: read as not readable (every
             // code withheld), never an error only a D6-public code could cause. The lookup is
             // this transaction's last statement.
-            if (isPermissionDenied(error)) return ok(null);
+            if (isPermissionDenied(error)) return ok(unreadable);
             throw error;
           }
         },
@@ -2099,7 +2102,10 @@ export const makeDaV3AnalysisSource = (
     concentrationFor,
     recordsFor,
     namesOf,
-    clearedNamesOf,
+    clearedNamesOf: (buildId, codes) =>
+      contractLookup(buildId, (trx) => clearedSupplierNamesByCode(trx, codes), null),
+    clearedCodesOf: (buildId, codes) =>
+      contractLookup(buildId, (trx) => clearedSupplierCodes(trx, codes), new Set<string>()),
     clearedSupplierCodes: clearedCodesNow,
   };
 };

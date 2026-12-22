@@ -231,9 +231,28 @@ export const clearedSupplierCodes = async (
   trx: Kysely<ProdDatabase>,
   codes: readonly string[]
 ): Promise<ReadonlySet<string>> => {
-  const names = await clearedSupplierNamesByCode(trx, codes);
-  if (names === null) return new Set();
-  return new Set(codes.filter((code) => clearsSupplierCode(names.get(code))));
+  try {
+    const unique = [...new Set(codes)];
+    if (unique.length === 0 || !(await probeSupplierNames(trx))) return new Set();
+    const shown = new Map<string, boolean>();
+    for (let start = 0; start < unique.length; start += NAME_LOOKUP_CHUNK) {
+      const chunk = unique.slice(start, start + NAME_LOOKUP_CHUNK);
+      const result = await sql<{ code: string; code_shown: boolean | null }>`
+        select v.fiscal_code_clean as code, v.code_shown
+        from ${SUPPLIER_NAMES} v
+        where v.fiscal_code_clean = any(${chunk}::text[])`.execute(trx);
+      // A missing row never clears a code. For duplicates, every row must show it.
+      for (const row of result.rows) {
+        const cleared = clearsSupplierCode(
+          namingFromView({ codeShown: row.code_shown, naming: null, displayName: null })
+        );
+        shown.set(row.code, cleared && shown.get(row.code) !== false);
+      }
+    }
+    return new Set(unique.filter((code) => shown.get(code) === true));
+  } catch (error) {
+    throw namesLookupError(error);
+  }
 };
 
 /**

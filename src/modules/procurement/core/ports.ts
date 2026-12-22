@@ -411,6 +411,11 @@ export interface DaSupplierNamesPort {
  * (never a registry fallback). Retryable ServiceUnavailable when the publication moved.
  */
 export interface CaSupplierNamesPort {
+  /** Supplier filters need only the codes cleared in this publication. */
+  clearedCodesOf(
+    buildId: string,
+    codes: readonly string[]
+  ): Promise<Result<ReadonlySet<string>, ApiError>>;
   clearedNamesOf(
     buildId: string,
     codes: readonly string[]
