@@ -1,0 +1,20 @@
+import { createHash } from 'node:crypto';
+
+import { report } from './report.js';
+import { readCatalog } from '../../tests/fixtures/mcp-eval/catalog.js';
+
+const tools = await readCatalog();
+const result = report(tools);
+const fingerprint = createHash('sha256').update(JSON.stringify(tools)).digest('hex');
+process.stdout.write(JSON.stringify({ fingerprint, ...result }, null, 2) + '\n');
+if (
+  result.validationMisses.length > 0 ||
+  Object.values(result.checks).some((items) => items.length > 0) ||
+  result.scores.some(
+    (r) =>
+      r.first * 100 < 95 * r.questions ||
+      r.reachable !== r.questions ||
+      (r.arm !== 'full' && r.maxInitial > 5)
+  )
+)
+  process.exitCode = 1;

@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { makeBudgetMcpResources } from '@/modules/budget/shell/mcp/widgets/resources.js';
+import { evidenceGuide } from '@/modules/shared/shell/mcp/guides.js';
 import { createMcpHttpDispatcher } from '@/modules/shared/shell/mcp/http-dispatch.js';
 import { createKernelMcpServer } from '@/modules/shared/shell/mcp/server.js';
 import {
@@ -55,6 +56,61 @@ const rpc = async (
 };
 
 describe('kernel MCP Apps surface', () => {
+  it('offers only applicable user-selected examples and a non-widget reference, without reading data', async () => {
+    let calls = 0;
+    const dispatcher = createMcpHttpDispatcher(() =>
+      createKernelMcpServer(
+        [
+          {
+            ...uiTool,
+            handler: async () => {
+              calls++;
+              return { ok: true, kind: 'test' };
+            },
+          },
+        ],
+        { includeExamples: true },
+        [evidenceGuide]
+      )
+    );
+    try {
+      const initialized = await rpc(dispatcher, 'initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'example', version: '1' },
+      });
+      expect(initialized['capabilities']).toMatchObject({
+        prompts: { listChanged: false },
+        resources: { listChanged: false },
+        tools: { listChanged: false },
+      });
+      const listed = await rpc(dispatcher, 'prompts/list');
+      expect(listed['prompts']).toEqual([expect.objectContaining({ name: 'choose-locality' })]);
+      for (const [language, part] of [
+        ['ro', 'primăria'],
+        ['en', 'town hall'],
+      ] as const) {
+        const result = await rpc(dispatcher, 'prompts/get', {
+          name: 'choose-locality',
+          arguments: { language },
+        });
+        expect(result['messages']).toEqual([
+          {
+            role: 'user',
+            content: { type: 'text', text: expect.stringMatching(new RegExp(part, 'i')) },
+          },
+        ]);
+      }
+      const resource = await rpc(dispatcher, 'resources/read', { uri: evidenceGuide.uri });
+      expect(resource['contents']).toEqual([
+        { uri: evidenceGuide.uri, mimeType: 'text/markdown', text: evidenceGuide.text },
+      ]);
+      expect(calls).toBe(0);
+    } finally {
+      await dispatcher.close();
+    }
+  });
+
   it('advertises the resources capability only when resources exist', async () => {
     const withResources = await rpc(makeDispatcher(), 'initialize', {
       protocolVersion: '2025-06-18',

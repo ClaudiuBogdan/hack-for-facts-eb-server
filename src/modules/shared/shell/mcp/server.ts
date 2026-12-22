@@ -22,6 +22,7 @@ import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mc
 
 import { inputHoldsCnp, maskCnpDeep } from '@/common/privacy/cnp.js';
 
+import { registerExamples } from './guides.js';
 import { kernelToolInputSchema } from './input-schema.js';
 import { toolTitle } from './tool-title.js';
 import { GRAPHQL_ERROR_CODE } from '../../core/errors.js';
@@ -129,6 +130,7 @@ export interface KernelMcpServerConfig {
   readonly icons?: Implementation['icons'];
   readonly version?: string;
   readonly instructions?: string;
+  readonly includeExamples?: boolean;
 }
 
 export const createKernelMcpServer = (
@@ -204,7 +206,9 @@ export const createKernelMcpServer = (
         },
       ],
     });
-    registerAppResource(server, resource.name, resource.uri, metadata, read);
+    if (resource.uri.startsWith('ui://'))
+      registerAppResource(server, resource.name, resource.uri, metadata, read);
+    else server.registerResource(resource.name, resource.uri, metadata, read);
     for (const oldUri of resource.previousUris ?? []) {
       // Retained descriptors can still request this exact address. A literal
       // template with no list callback keeps resources/list on current versions.
@@ -218,10 +222,12 @@ export const createKernelMcpServer = (
     }
   }
 
+  const hasPrompts = config.includeExamples === true && registerExamples(server, tools);
   // The registry is fixed at startup and the stateless HTTP endpoint offers no
   // notification stream. Override the dynamic-registry hints set by registerTool/Resource.
   server.server.registerCapabilities({
     tools: { listChanged: false },
+    ...(hasPrompts && { prompts: { listChanged: false } }),
     ...(resources.length > 0 && { resources: { listChanged: false } }),
   });
   return server;

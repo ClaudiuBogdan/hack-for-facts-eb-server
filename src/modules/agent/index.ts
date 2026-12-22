@@ -20,7 +20,7 @@ import {
 } from './shell/quota/quota-store.js';
 import { makeAgentConversationRepo } from './shell/repo/conversation-repo.js';
 import { makeAgentRoutes } from './shell/rest/routes.js';
-import { kernelToolsToAiTools } from './shell/tools/kernel-tools.js';
+import { makeToolRouter } from './shell/tools/tool-turn.js';
 
 import type { UserDatabase } from '@/infra/database/user/types.js';
 import type { AuthProvider } from '@/modules/auth/index.js';
@@ -30,6 +30,7 @@ import type { Kysely } from 'kysely';
 
 export interface AgentModuleConfig {
   readonly clientBaseUrl: string;
+  readonly adaptiveTools?: boolean;
   readonly dailyTokenBudget: number;
   readonly unlimitedUserIds: readonly string[];
   readonly anthropicApiKey?: string;
@@ -75,7 +76,7 @@ export const makeAgentModule = (deps: AgentModuleDeps): AgentModule => {
       unlimitedUserIds: deps.config.unlimitedUserIds,
     },
     modelRouter,
-    toolSet: kernelToolsToAiTools(deps.tools),
+    toolRouter: makeToolRouter(deps.tools, deps.config.adaptiveTools ?? false),
     systemPrompt: buildSystemPrompt({ clientBaseUrl: deps.config.clientBaseUrl }),
     authProvider: deps.authProvider,
   });

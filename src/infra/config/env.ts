@@ -82,6 +82,7 @@ export const EnvSchema = Type.Object({
   SPECIAL_RATE_LIMIT_MAX: Type.Optional(Type.Number({ minimum: 1, default: 6000 })),
 
   // Agent (in-app AI agent — docs/AGENT-MODULE-SPEC.md)
+  AGENT_ADAPTIVE_TOOLS: Type.Optional(Type.Boolean({ default: false })),
   AGENT_ENABLED: Type.Optional(Type.Boolean({ default: false })),
   ANTHROPIC_API_KEY: Type.Optional(Type.String({ minLength: 10 })),
   OPENAI_API_KEY: Type.Optional(Type.String({ minLength: 10 })),
@@ -239,6 +240,7 @@ export const parseEnv = (env: NodeJS.ProcessEnv): Env => {
         ? Number.parseInt(env['SPECIAL_RATE_LIMIT_MAX'], 10)
         : 6000,
     // Agent
+    AGENT_ADAPTIVE_TOOLS: env['AGENT_ADAPTIVE_TOOLS'] === 'true',
     AGENT_ENABLED: env['AGENT_ENABLED'] === 'true',
     ANTHROPIC_API_KEY: env['ANTHROPIC_API_KEY'],
     OPENAI_API_KEY: env['OPENAI_API_KEY'],
@@ -440,6 +442,7 @@ export const createConfig = (env: Env) => ({
   },
   agent: {
     /** Whether the in-app AI agent surface (/api/v1/agent) is enabled */
+    adaptiveTools: env.AGENT_ADAPTIVE_TOOLS ?? false,
     enabled: env.AGENT_ENABLED ?? false,
     anthropicApiKey: env.ANTHROPIC_API_KEY,
     openaiApiKey: env.OPENAI_API_KEY,

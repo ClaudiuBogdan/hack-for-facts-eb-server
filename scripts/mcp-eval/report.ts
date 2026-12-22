@@ -1,0 +1,98 @@
+import { buildToolIndex, type Selection } from '@/modules/agent/core/select-tools.js';
+import { DATASETS, DATASET_IDS, type Dataset } from '@/modules/agent/core/tool-catalog.js';
+
+import { questions, type Question } from '../../tests/fixtures/mcp-eval/questions.js';
+import { validation } from '../../tests/fixtures/mcp-eval/validation.js';
+
+import type { Descriptor } from '../../tests/fixtures/mcp-eval/catalog.js';
+
+export function coverage(selection: Selection, plan: readonly string[]) {
+  const missing = plan.filter((name) => !selection.initial.includes(name));
+  return {
+    first: plan[0] !== undefined && selection.initial.includes(plan[0]),
+    complete: missing.length === 0,
+    // Optimistic ceiling only. The model still has to request the right pack.
+    reachable:
+      missing.length === 0 ||
+      Array.from(selection.expansions.values()).some((pack) =>
+        missing.every((name) => pack.includes(name))
+      ),
+  };
+}
+
+export function measure(names: readonly string[], cases: readonly Question[] = questions) {
+  const index = buildToolIndex(names);
+  return cases.flatMap((q) =>
+    (['ro', 'en'] as const).flatMap((language) => {
+      const question = q[language];
+      return (['full', 'adaptive', 'explicit'] as const).map((arm) => {
+        const view: Selection =
+          arm === 'full'
+            ? { initial: names, expansions: new Map() }
+            : index.select(question, arm === 'explicit' ? q.dataset : undefined);
+        return { id: q.id, language, arm, initial: view.initial, ...coverage(view, q.plan) };
+      });
+    })
+  );
+}
+
+export function catalogChecks(names: readonly string[]) {
+  const registered = new Set(names);
+  const owners = DATASET_IDS.flatMap((id) => Object.values((DATASETS[id] as Dataset).packs).flat());
+  const index = buildToolIndex(names);
+  const unreachable = DATASET_IDS.flatMap((id) => {
+    const family: Dataset = DATASETS[id];
+    const members = Object.values(family.packs)
+      .flat()
+      .filter((name) => registered.has(name));
+    return (['ro', 'en'] as const).flatMap((language) => {
+      const explicit = index.select(family[language], id);
+      const automatic = index.select(family[language]);
+      return members.filter(
+        (name) => ![automatic, explicit].every((v) => coverage(v, [name]).reachable)
+      );
+    });
+  });
+  return {
+    unclassified: names.filter((n) => !owners.includes(n)),
+    duplicateOwners: owners.filter((n, i) => owners.indexOf(n) !== i),
+    unregistered: owners.filter((n) => !registered.has(n)),
+    unreachable,
+  };
+}
+
+export function report(tools: readonly Descriptor[]) {
+  const names = tools.map((t) => t.name);
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  const rows = measure(names);
+  const validationRows = measure(names, validation);
+  return {
+    catalog: names.length,
+    validationQuestions: validation.length * 2,
+    validationMisses: validationRows
+      .filter((r) => !r.first || !r.reachable)
+      .map(({ arm, language, id }) => ({ arm, language, id })),
+    checks: catalogChecks(names),
+    workflows: rows
+      .filter((r) => !r.first || !r.reachable)
+      .map(({ arm, language, id }) => ({ arm, language, id })),
+    scores: (['ro', 'en'] as const).flatMap((language) =>
+      (['full', 'adaptive', 'explicit'] as const).map((arm) => {
+        const group = rows.filter((r) => r.arm === arm && r.language === language);
+        const sizes = group
+          .map((r) => Buffer.byteLength(JSON.stringify(r.initial.map((name) => byName.get(name)))))
+          .sort((a, b) => a - b);
+        return {
+          language,
+          arm,
+          questions: group.length,
+          first: group.filter((r) => r.first).length,
+          complete: group.filter((r) => r.complete).length,
+          reachable: group.filter((r) => r.reachable).length,
+          maxInitial: Math.max(...group.map((r) => r.initial.length)),
+          medianDescriptorBytes: sizes[Math.trunc(sizes.length / 2)],
+        };
+      })
+    ),
+  };
+}

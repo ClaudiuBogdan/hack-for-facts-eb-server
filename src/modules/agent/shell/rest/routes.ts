@@ -20,7 +20,6 @@ import {
   streamText,
   toUIMessageStream,
   type UIMessage,
-  type ToolSet,
 } from 'ai';
 
 import { maskCnpDeep } from '@/common/privacy/cnp.js';
@@ -40,6 +39,7 @@ import {
   listConversations,
 } from '../../core/usecases/conversations.js';
 import { computeQuotaState, prepareChat } from '../../core/usecases/prepare-chat.js';
+import { MAX_STEPS_PER_TURN, type makeToolRouter } from '../tools/tool-turn.js';
 
 import type { ConversationRepo, QuotaStore } from '../../core/ports.js';
 import type { ModelRouter } from '../llm/model-router.js';
@@ -50,12 +50,11 @@ export interface AgentRoutesDeps {
   readonly quota: QuotaStore;
   readonly quotaConfig: QuotaConfig;
   readonly modelRouter: ModelRouter;
-  readonly toolSet: ToolSet;
+  readonly toolRouter: ReturnType<typeof makeToolRouter>;
   readonly systemPrompt: string;
   readonly authProvider: AuthProvider;
 }
 
-const MAX_STEPS_PER_TURN = 8;
 const MAX_OUTPUT_TOKENS_PER_STEP = 4_096;
 const TURN_TIMEOUT_MS = 120_000;
 const TITLE_MAX_OUTPUT_TOKENS = 24;
@@ -84,6 +83,12 @@ export const makeAgentRoutes = (deps: AgentRoutesDeps): FastifyPluginAsync => {
     app.addHook('preHandler', authMiddleware);
     app.addHook('preHandler', requireAuthHandler);
 
+    app.get('/datasets', async (_request, reply) =>
+      reply
+        .header('cache-control', 'private, no-store')
+        .send({ datasets: deps.toolRouter.datasets })
+    );
+
     // ── POST /chat — one agent turn, streamed ────────────────────────────────
     app.post('/chat', { bodyLimit: MAX_CHAT_BODY_BYTES }, async (request, reply) => {
       const userId = authenticatedUserId(request);
@@ -93,6 +98,12 @@ export const makeAgentRoutes = (deps: AgentRoutesDeps): FastifyPluginAsync => {
         return sendAgentError(reply, { type: 'VALIDATION', message: 'Invalid chat request body' });
       }
       const body = request.body;
+      if (
+        body.dataset !== undefined &&
+        !deps.toolRouter.datasets.some((d) => d.id === body.dataset)
+      ) {
+        return sendAgentError(reply, { type: 'VALIDATION', message: 'Unavailable dataset' });
+      }
       // ChatRequestSchema accepts exactly one text-only user message. The
       // client never supplies system, assistant, or tool history.
       const lastMessage = body.messages[0] as UIMessage;
@@ -210,13 +221,19 @@ export const makeAgentRoutes = (deps: AgentRoutesDeps): FastifyPluginAsync => {
         });
       }
 
+      const turn = deps.toolRouter.start(
+        body.messages[0]?.parts.map((p) => p.text).join(' ') ?? '',
+        canonicalMessages.slice(0, -1),
+        body.dataset
+      );
       let result;
       try {
         result = streamText({
           model: model.value,
-          system: deps.systemPrompt,
+          system: deps.systemPrompt + turn.guidance,
+          ...(turn.prepareStep !== undefined && { prepareStep: turn.prepareStep }),
           messages: modelMessages,
-          tools: deps.toolSet,
+          tools: turn.tools,
           stopWhen: stepCountIs(MAX_STEPS_PER_TURN),
           maxOutputTokens: MAX_OUTPUT_TOKENS_PER_STEP,
           abortSignal: streamAbortController.signal,
@@ -249,7 +266,7 @@ export const makeAgentRoutes = (deps: AgentRoutesDeps): FastifyPluginAsync => {
 
       const uiStream = toUIMessageStream({
         stream: result.stream,
-        tools: deps.toolSet,
+        tools: turn.tools,
         originalMessages: canonicalMessages,
         onError: (error) => {
           request.log.error({ err: error }, 'agent: stream error');

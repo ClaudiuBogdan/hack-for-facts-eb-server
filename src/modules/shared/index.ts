@@ -25,6 +25,7 @@ import { makeKernelLoaders, type KernelLoaders } from './shell/graphql/dataloade
 import { mergeGraphqlSlices, type GraphqlSlice } from './shell/graphql/merge.js';
 import { makeKernelResolvers } from './shell/graphql/resolvers.js';
 import { baseTypeDefs } from './shell/graphql/typedefs.js';
+import { evidenceGuide } from './shell/mcp/guides.js';
 import {
   createMcpHttpDispatcher,
   type McpDispatchContext,
@@ -285,6 +286,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
   const chatModel = config.chatModel ?? 'auto';
 
   const mcpConfig = {
+    includeExamples: true,
     name: 'Transparenta.eu',
     icons: [{ src: 'https://transparenta.eu/logo.png', mimeType: 'image/png', sizes: ['415x395'] }],
     instructions: [
@@ -304,7 +306,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     globalSearchDeps,
     clientBaseUrl: config.clientBaseUrl ?? 'https://transparenta.eu',
   });
-  const mcpResources = makeKernelMcpResources(config.clientBaseUrl);
+  const mcpResources = [...makeKernelMcpResources(config.clientBaseUrl), evidenceGuide];
 
   const withTimeout = async (
     fn: () => Promise<{ ok: boolean; error?: string }>

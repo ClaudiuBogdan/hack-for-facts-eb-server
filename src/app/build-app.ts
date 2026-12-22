@@ -858,6 +858,7 @@ export const buildApp = async (options: AppOptions = {}): Promise<FastifyInstanc
           config: {
             clientBaseUrl:
               redesignClientBaseUrl ?? config.cors.clientBaseUrl ?? 'https://transparenta.eu',
+            adaptiveTools: config.agent.adaptiveTools,
             dailyTokenBudget: config.agent.dailyTokenBudget,
             unlimitedUserIds: config.agent.unlimitedUserIds,
             ...(config.agent.anthropicApiKey !== undefined && {
