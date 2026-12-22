@@ -554,7 +554,7 @@ export {
   type RateLimiterConfig,
 } from './shell/middleware/rate-limiter.js';
 // Diacritic folding (§15.7) — re-exported so modules don't reach into shell/repo.
-export { foldDiacritics } from './shell/repo/fold.js';
+export { foldDiacritics, foldedPattern } from './shell/repo/fold.js';
 /**
  * The canonical "this `search.documents` row may be served" predicate —
  * visibility + tombstone + the canonical `privacy_class` column. Exported so

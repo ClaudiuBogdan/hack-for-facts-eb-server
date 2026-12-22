@@ -1415,7 +1415,7 @@ const objectsAndQuery = /* GraphQL */ `
     sittingFrom: String
     sittingTo: String
     sittingYear: Int
-    "Diacritics-insensitive substring over the agenda title."
+    "Diacritics-insensitive substring over the agenda title. Only the first 200 characters are compared."
     q: String
   }
 

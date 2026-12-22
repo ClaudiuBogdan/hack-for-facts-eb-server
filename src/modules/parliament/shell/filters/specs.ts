@@ -10,7 +10,7 @@
  *   `c`  parliament.control_items
  *
  * VIRTUAL fields (repo-intercepted; the kernel composer SKIPS them, §15.6 / #60b):
- *   - votes.q / bills.q          → Meili-primary; ILIKE fallback needs a bound
+ *   - votes.q / bills.q          → the title, any accent; votes.q may need a bound
  *   - votes.groupVote            → per-vote group PLURALITY, or bare PARTICIPATION
  *                                  when `choice` is omitted (vote_positions EXISTS;
  *                                  COMPOSITE input — `group` required, `choice` not)
@@ -18,7 +18,7 @@
  *                                  (VOTE_KIND_TITLE_RULES; partition incl. a
  *                                  real `unclassified` bucket)
  *   - members.group / members.judet → slug→exact match (resolved in TS)
- *   - members.q                  → unaccent-free ILIKE on full_name (bounded by legislature)
+ *   - members.q                  → every word in full_name, any accent (bounded by legislature)
  *   - bills.hasLaw / bills.actId → join to bill_act_links (cross-table EXISTS)
  *   - control_items.recipient    → slug/contains, resolved value
  *
@@ -311,7 +311,7 @@ export const votesFilterSpec: CollectionFilterSpec = {
       column: { alias: 'v', column: 'title' },
       virtual: true,
       description:
-        'Title search. Meili-backed when up; ILIKE fallback REQUIRES chamber and/or a vote-date bound (no FTS index; repo-intercepted).',
+        'Title search, with or without accents. Needs a chamber or vote-date bound when the search service is down. Only the first 200 characters are compared. Repo-intercepted.',
     },
     // VIRTUAL: `legislative` is a column test and the other buckets are title
     // regexes with an ordering — neither is an `{op: value}` on one column, so the
@@ -600,7 +600,7 @@ export const membersFilterSpec: CollectionFilterSpec = {
       column: { alias: 'm', column: 'full_name' },
       virtual: true,
       description:
-        'Member-name search (unaccent-free ILIKE, bounded by legislature). Repo-intercepted.',
+        'Member-name search: every word, with or without its accents (bounded by legislature). Repo-intercepted.',
     },
   ],
   sort: { default: 'name', allowed: ['name', 'mandateKey'] },
@@ -693,7 +693,7 @@ export const billsFilterSpec: CollectionFilterSpec = {
       column: { alias: 'b', column: 'title' },
       virtual: true,
       description:
-        'Title / plx-number / senate-number search. Meili-backed; ILIKE fallback. Repo-intercepted.',
+        'Title (with or without its accents) / plx-number / senate-number search. Only the first 200 characters are compared. Repo-intercepted.',
     },
   ],
   sort: {
@@ -766,7 +766,8 @@ export const controlItemsFilterSpec: CollectionFilterSpec = {
       ops: ['contains'],
       column: { alias: 'c', column: 'author_name' },
       virtual: true,
-      description: 'Author MP name (ILIKE). Bounds the scan. Repo-intercepted.',
+      description:
+        'Author MP name, with or without its accents. Bounds the scan. Repo-intercepted.',
     },
     {
       name: 'q',
@@ -775,7 +776,7 @@ export const controlItemsFilterSpec: CollectionFilterSpec = {
       column: { alias: 'c', column: 'title' },
       virtual: true,
       description:
-        'Title search (ILIKE). Does NOT by itself bound the scan — pair with itemDate/recipient/author. Repo-intercepted.',
+        'Title search, with or without accents. Does NOT by itself bound the scan — pair with itemDate/recipient/author. Only the first 200 characters are compared. Repo-intercepted.',
     },
   ],
   sort: { default: 'itemDate', allowed: ['itemDate', 'itemKey'] },

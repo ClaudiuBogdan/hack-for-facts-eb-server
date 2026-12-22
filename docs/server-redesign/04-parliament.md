@@ -930,7 +930,7 @@ column/index. `q` engine declared per field.
 | `chamber`     | enum   | `eq`       | `members.chamber`                        | `chamber`      | `chamber`      | client `camera`/`senat` → DB value (resolver)          |
 | `group`       | string | `eq`       | `members.group_name`/`group_id`          | `group` (slug) | `group`        | resolved via `/filters/resolve?dim=group`              |
 | `judet`       | string | `eq`       | `members.constituency_name`              | `judet` (slug) | `constituency` | slug→exact name                                        |
-| `q`           | string | `contains` | `members.full_name` (unaccent ILIKE)     | `q`            | `q`            | trigram/ILIKE; bounded by legislature                  |
+| `q`           | string | `contains` | `members.full_name` (any accent)         | `q`            | `q`            | every word; bounded by legislature                     |
 | sort          | —      | —          | default `full_name asc, mandate_key asc` |                |                |                                                        |
 
 ### 7.3 `bills` collection (offset+total)

@@ -21,7 +21,7 @@ import {
 import { makeParliamentResolvers } from '@/modules/parliament/shell/graphql/resolvers.js';
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
 import { makeParliamentStenogramRepo } from '@/modules/parliament/shell/repo/stenogram-repo.js';
-import { decodeCursor, filterHash } from '@/modules/shared/index.js';
+import { decodeCursor, filterHash, foldedPattern } from '@/modules/shared/index.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 
@@ -445,9 +445,9 @@ describe('parliamentCommittees — q, sort and page size', () => {
       }
     );
     const text = flat(captured[0]!.sql);
-    expect(count(text, 'lower(translate(co.name,')).toBe(3);
+    expect(count(text, 'co.name ~ $')).toBe(3);
     expect(captured[0]!.parameters).toEqual(
-      expect.arrayContaining(['%comisia%', '%pentru%', '%invatamant%'])
+      expect.arrayContaining(['comisia', 'pentru', 'invatamant'].map(foldedPattern))
     );
   });
 
@@ -556,5 +556,92 @@ describe('parliamentCommittees — q, sort and page size', () => {
     expect(captured[0]!.parameters).toEqual(
       expect.arrayContaining(['2024', 'Comisia A', 'cdep:a'])
     );
+  });
+});
+
+// ── names and titles with any accent ──────────────────────────────────────────
+
+describe('every name and title search', () => {
+  type Repo = ReturnType<typeof repoOver>;
+  const offset = { page: 1, pageSize: 5 };
+  const window = { itemDate: { gte: '2026-01-01', lte: '2026-01-31' } };
+  const searches: readonly [column: string, run: (repo: Repo, q: string) => Promise<unknown>][] = [
+    ['m.full_name', (r, q) => r.listMembers({ q: { contains: q } }, 'name', offset)],
+    ['m.group_name', (r, q) => r.resolveGroups(q, null, 5)],
+    ['m.constituency_name', (r, q) => r.resolveConstituencies(q, 5)],
+    ['c.recipient', (r, q) => r.resolveRecipients(q, 5)],
+    ['b.title', (r, q) => r.listBills({ q: { contains: q } }, 'title_asc', offset)],
+    ['a.title', (r, q) => r.listAgendas({ q }, 0, 5)],
+    ['v.title', (r, q) => r.listVotes({ q: { contains: q } }, 'voteDate', 'desc', { first: 5 })],
+    [
+      "(v.attrs->>'source_title')",
+      (r, q) => r.listVotes({ q: { contains: q } }, 'voteDate', 'desc', { first: 5 }),
+    ],
+    [
+      'c.recipient',
+      (r, q) => r.listControlItems({ ...window, recipient: { contains: q } }, { first: 5 }),
+    ],
+    [
+      'c.author_name',
+      (r, q) => r.listControlItems({ ...window, author: { contains: q } }, { first: 5 }),
+    ],
+    ['c.title', (r, q) => r.listControlItems({ ...window, q: { contains: q } }, { first: 5 })],
+    ['co.name', (r, q) => r.listCommittees(undefined, undefined, { first: 5 }, { q })],
+  ];
+
+  it.each(searches)('matches %s with every accent spelled out', async (column, run) => {
+    const captured: CapturedQuery[] = [];
+    await run(repoOver(captured), 'zoo');
+    const query = captured.find((c) => flat(c.sql).includes(`${column} ~ $`));
+    expect(query, column).toBeDefined();
+    const at = Number(/^\d+/u.exec(flat(query!.sql).split(`${column} ~ $`)[1]!)![0]);
+    expect(String(query!.parameters[at - 1])).toMatch(/^\[zZ.*ž.*\]\[oO.*ő.*\]\[oO.*ő.*\]$/u);
+  });
+
+  it('matches at most twenty words of a name', async () => {
+    const q = Array.from({ length: 500 }, (_, i) => `w${String(i)}`).join(' ');
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listMembers({ q: { contains: q } }, 'name', offset);
+    await repoOver(captured).listCommittees(undefined, undefined, { first: 5 }, { q });
+    for (const column of ['m.full_name', 'co.name']) {
+      const query = captured.find((c) => c.sql.includes(`${column} ~ `));
+      expect(count(query!.sql, `${column} ~ `), column).toBe(20);
+    }
+  });
+
+  it.each(['', ' ', '´'])('an author or recipient of %j keeps the items without one', async (q) => {
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listControlItems(
+      { ...window, author: { contains: q }, recipient: { contains: q } },
+      { first: 5 }
+    );
+    expect(captured).not.toHaveLength(0);
+    for (const query of captured) expect(query.sql).not.toContain(' ~ ');
+  });
+});
+
+// ── person ids ────────────────────────────────────────────────────────────────
+
+describe('person ids', () => {
+  it.each(['abc', 'p-12', '', '-1', '1.5', ' 12', '1'.repeat(19)])(
+    'answers %j as an unknown person, without a query',
+    async (id) => {
+      const captured: CapturedQuery[] = [];
+      const repo = repoOver(captured);
+      expect((await repo.findPerson(id))._unsafeUnwrap()).toBeNull();
+      expect((await repo.listPersonMandates(id))._unsafeUnwrap()).toEqual([]);
+      expect((await repo.listGroupIntervalsForPerson(id))._unsafeUnwrap()).toEqual([]);
+      expect(captured).toHaveLength(0);
+    }
+  );
+
+  it.each(['7', '1'.repeat(18)])('still reads %s', async (id) => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(captured);
+    await repo.findPerson(id);
+    await repo.listPersonMandates(id);
+    await repo.listGroupIntervalsForPerson(id);
+    expect(captured).toHaveLength(3);
+    for (const query of captured) expect(query.parameters).toContain(id);
   });
 });

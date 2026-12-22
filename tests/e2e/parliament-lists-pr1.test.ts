@@ -19,7 +19,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { Kysely, PostgresDialect } from 'kysely';
+import { Kysely, PostgresDialect, sql } from 'kysely';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 
@@ -536,5 +536,54 @@ describe('agenda points on real DDL', () => {
     expect(debate.items.map((i) => i.agendaItemKey)).toEqual(['t:ai:2', 't:ai:3']);
     const all = (await getAgenda(deps(), 't:agenda:1', undefined, undefined))._unsafeUnwrap()!;
     expect(all.items).toHaveLength(4);
+  });
+});
+
+// ── names and titles with any accent ──────────────────────────────────────────
+
+describe('accents in names and titles on real DDL', () => {
+  beforeAll(async () => {
+    if (db === undefined) return;
+    await sql`insert into parliament.members
+        (mandate_key, chamber, legislature, full_name, constituency_name, is_current, privacy_class)
+      values
+        ('t:1990:1', 'senat', '1990', 'Synthetic Sándor', 'Mureș',    false, 'public'),
+        ('t:1990:2', 'senat', '1990', 'SYNTHETIC SZŐKE',  'MUREŞ',    false, 'public'),
+        ('t:1990:3', 'senat', '1990', 'Synthetic Sandru', 'Mureșeni', false, 'public')`.execute(db);
+    await sql`insert into parliament.bills (bill_key, title, is_canonical)
+      values ('t:bill:a1', 'Obiecţie sesizatã (art. 5)', true),
+             ('t:bill:a2', 'Obiecție sesizată [art. 6]', true)`.execute(db);
+  });
+
+  const members = async (filter: FilterInput) =>
+    (await repo!.listMembers(filter, 'name', { page: 1, pageSize: 50 }))
+      ._unsafeUnwrap()
+      .rows.map((m) => m.mandateKey)
+      .sort();
+  const bills = async (q: string) =>
+    (await repo!.listBills({ q: { contains: q } }, 'title_asc', { page: 1, pageSize: 50 }))
+      ._unsafeUnwrap()
+      .rows.map((b) => b.billKey)
+      .sort();
+
+  it('finds a member by name, typed with or without the accent', async () => {
+    for (const q of ['sandor', 'Sándor', 'SÁNDOR synthetic']) {
+      expect(await members({ q: { contains: q } }), q).toEqual(['t:1990:1']);
+    }
+    expect(await members({ q: { contains: 'szoke' } })).toEqual(['t:1990:2']);
+  });
+
+  it('keeps the county filter an exact, accent-blind match', async () => {
+    expect(await members({ judet: { eq: 'mures' } })).toEqual(['t:1990:1', 't:1990:2']);
+    expect(await members({ judet: { in: ['Mureșeni', 'none'] } })).toEqual(['t:1990:3']);
+  });
+
+  it('finds a title in either spelling and takes punctuation literally', async () => {
+    for (const q of ['sesizata', 'sesizată', 'sesizatã']) {
+      expect(await bills(q), q).toEqual(['t:bill:a1', 't:bill:a2']);
+    }
+    expect(await bills('(art. 5)')).toEqual(['t:bill:a1']);
+    expect(await bills('[art. 6]')).toEqual(['t:bill:a2']);
+    expect(await bills('art. .')).toEqual([]);
   });
 });
