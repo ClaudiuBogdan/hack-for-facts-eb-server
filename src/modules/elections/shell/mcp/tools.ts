@@ -25,7 +25,7 @@ const contestsFilterSchema = toTypeBox(electionContestsFilterSpec);
 const competitorsFilterSchema = toTypeBox(electionCompetitorsFilterSpec);
 
 const FIGURES_NOTE =
-  'Values are integers as strings; 0 means the source printed 0 and a missing figure has no row. Each figure carries status (VERIFIED equals a separately published figure; UNCHECKED has no counterpart; SUSPECT is a known defect), completeness and issues. A race leader is not a winner and votes are not mandates; mandate phases (man_1, man_2, final) are never summed.';
+  'Zero is printed explicitly. Missing figures have no row. VERIFIED matches a separate publication, UNCHECKED lacks one and SUSPECT flags a defect. A lead does not establish a win. Votes differ from mandates. Mandate phases are nonadditive.';
 
 const key = z.string().min(1).max(512);
 const pageInput = {
@@ -48,8 +48,9 @@ const optionalText = (args: Record<string, unknown>, name: string): string | nul
 export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTool[] => [
   {
     name: 'list_election_events',
+    title: 'Published elections and rounds',
     description:
-      'Romanian election events with published, audited figures (e.g. ro:local:2024, ro:parliamentary:2020), each with its occurrences (ballot days: round, kind, status) and the offices and contest counts of each. Each occurrence carries its occurrenceKey. eventKey order, pageSize up to 100.',
+      'Lists Romanian elections (alegeri) with audited figures, ballot dates, rounds, offices and contest counts. Includes event and occurrence keys.',
     strictInput: true,
     inputShape: pageInput,
     async handler(args) {
@@ -70,8 +71,9 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
   },
   {
     name: 'get_election_event',
+    title: 'Election dates and offices',
     description:
-      'One election event by eventKey with its occurrences (ballot days) and the offices and contest counts of each. Null when not published.',
+      'One published election by event key, with ballot days (tururi de vot), offices and contest counts. Unpublished events return no item.',
     strictInput: true,
     inputShape: { eventKey: key },
     async handler(args) {
@@ -93,7 +95,8 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
   },
   {
     name: 'list_election_contests',
-    description: `Contests of one occurrence, each with its race (leader, runner-up, margin) at its jurisdiction. Filters: offices.in, statuses.in, jurisdictionTypes.in (uat, county, diaspora, national), countyCodes.in (e.g. CJ, B). contestKey order, pageSize up to 100. ${FIGURES_NOTE}`,
+    title: 'Election contests by round',
+    description: `Lists the races (competiții electorale) for one ballot day, with jurisdiction, leader, runner-up and margin. ${FIGURES_NOTE}`,
     strictInput: true,
     inputShape: {
       occurrenceKey: key,
@@ -130,7 +133,8 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
   },
   {
     name: 'get_election_result',
-    description: `Every figure of one place for an office on an occurrence: votes and mandates per competitor with shares of valid votes, turnout, participation and coverage. With contestKey, the contest's figures at scopeKey (its jurisdiction or a breakdown place); without, the office aggregate (e.g. county:CJ or national). An absent office aggregate does not rule out contest figures for the same office and place under a contestKey. ${FIGURES_NOTE}`,
+    title: 'Election results for one place',
+    description: `Results (rezultate electorale) with votes, valid-vote shares, mandates, turnout and coverage for one office, ballot day and place. A contest key selects a contest breakdown. Missing office totals do not rule out contest results. ${FIGURES_NOTE}`,
     strictInput: true,
     inputShape: {
       occurrenceKey: key,
@@ -164,7 +168,8 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
   },
   {
     name: 'list_election_result_scopes',
-    description: `The places of one type (uat, county, diaspora, national) with figures for an office on an occurrence, each with its figures: a contest's breakdown (contestKey) or the office aggregate's places. scopeKey order, pageSize up to 100. ${FIGURES_NOTE}`,
+    title: 'Places with election results',
+    description: `Lists localities (localități), counties, diaspora or national results for one ballot day and office. A contest key selects that contest’s geographic breakdown. ${FIGURES_NOTE}`,
     strictInput: true,
     inputShape: {
       occurrenceKey: key,
@@ -199,8 +204,9 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
   },
   {
     name: 'list_election_competitors',
+    title: 'Election competitors and ballot options',
     description:
-      'Competitors (parties, minority organisations, lists, independents and referendum ballot options) of one published event, with the labels the sources printed. Filter: kinds.in. competitorKey order, pageSize up to 100.',
+      'Lists parties (partide), minority organizations, lists, independents and referendum options for a published election, with the original ballot labels.',
     strictInput: true,
     inputShape: {
       eventKey: key,

@@ -35,8 +35,9 @@ export const makeNgoRegistryMcpTools = (
 ): readonly KernelMcpTool[] => [
   {
     name: 'get_ngo_registry_coverage',
+    title: 'NGO registry coverage',
     description:
-      'RNONG supplied-artifact scope, observation count and import date. National completeness is unverified; count is registry records, not deduplicated organizations.',
+      'Nonprofit register (ONG) source files, import date and number of records. One organization can have several records. National completeness is unverified.',
     inputShape: {},
     async handler() {
       const result = await getNgoRegistryCoverage(repo);
@@ -52,8 +53,9 @@ export const makeNgoRegistryMcpTools = (
   },
   {
     name: 'list_ngo_registry_records',
+    title: 'NGO registry entries',
     description:
-      'Browse RNONG registry observations, including rows without CUI. Snapshot-bound pagination. Filters: name.contains, registryNumber.eq, county.eq, category.eq, status.eq, publicUtility.eq. Source assertions are not independently verified current legal status.',
+      'Lists RNONG records (registrul asociațiilor), including entries without a CUI. Pages belong to one registry snapshot. Reported status may differ from current legal status.',
     inputShape: {
       filter: mcpFilterSchema(ngoRegistryFilterSpec).optional(),
       first: z.number().int().min(1).max(100).optional(),
@@ -87,8 +89,9 @@ export const makeNgoRegistryMcpTools = (
   },
   {
     name: 'get_ngo_registry_record',
+    title: 'NGO registry entry by record ID',
     description:
-      'Read a snapshot observation by its id. Historical observations remain labeled with isCurrent=false; ids are not durable NGO identities. No purpose text or private payload is exposed.',
+      'One nonprofit registry entry (ONG) by ID, including historical records marked isCurrent=false. IDs identify observations. Purpose text and private fields are omitted.',
     inputShape: { id: z.string().min(1).max(200) },
     async handler(args) {
       const id = typeof args['id'] === 'string' ? args['id'] : '';

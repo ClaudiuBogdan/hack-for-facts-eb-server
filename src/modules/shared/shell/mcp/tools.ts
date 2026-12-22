@@ -110,8 +110,9 @@ const strArg = (args: Record<string, unknown>, key: string): string => {
 export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[] => {
   const resolveEntity: KernelMcpTool = {
     name: 'resolve_entity',
+    title: 'Organization by tax ID',
     description:
-      'Look up an organization by exact Romanian tax ID (CUI/CIF, optional RO prefix). A name returns one approximate candidate, not a disambiguated match; localities that share a name are not distinguished here.',
+      'Looks up an organization by exact Romanian tax ID (cod fiscal, CUI or CIF, optional RO prefix). A name yields one approximate match. Localities with the same name can be confused.',
     inputShape: {
       query: z
         .string()
@@ -164,7 +165,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
     title: 'Profil entitate Transparenta.eu',
     ui: { resourceUri: ENTITY_SNAPSHOT_WIDGET_URI },
     description:
-      'Cross-source entity profile by CUI with territory, confirmed source badges, inbound and outbound flows (fluxuri de bani) without a yearly split. Missing amounts make flow totals null. knownAmountRon then sums recorded amounts only. Counts of indexed public documents are partial or null.',
+      'Cross-source profile by CUI with territory, confirmed source badges and inbound and outbound flows (fluxuri de bani). No yearly split. Missing amounts make totals null. knownAmountRon sums only recorded amounts. Public document counts can be partial or unknown.',
     inputShape: {
       cui: z
         .string()
@@ -227,7 +228,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
     title: 'Căutare entități Transparenta.eu',
     ui: { resourceUri: ENTITY_SEARCH_WIDGET_URI },
     description:
-      'Search across sources by name, CUI or keyword. Find public institutions, companies, NGOs, public enterprises, PNRR entities, MPs, bills, committees, legislation, Monitorul Oficial and INS TEMPO catalogs. One hit per identity with IDs, docTypes and roles. For a town hall (primărie), check county and locality. isUat=true excludes county councils. Degraded search or withheld results cannot prove absence.',
+      'Searches institutions and companies (instituții și firme), NGOs, public enterprises, PNRR entities, MPs, bills, committees, legislation, Monitorul Oficial and INS TEMPO by name, CUI or keyword. One hit per identity with IDs, document types and roles. County and locality distinguish a town hall (primărie). isUat excludes county councils when true. Degraded or withheld results cannot prove absence.',
     inputShape: {
       query: z.string().describe('Free-text query (entity name, keyword, or CUI).'),
       docTypes: z

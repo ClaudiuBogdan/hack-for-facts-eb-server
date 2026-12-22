@@ -30,8 +30,9 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
 
   const searchDatasets: KernelMcpTool = {
     name: 'search_ins_datasets',
+    title: 'INS TEMPO dataset search',
     description:
-      'Search the INS TEMPO statistical datasets served by the platform by free text; returns codes, names, periodicities, observed year range and the territory grains available (LAU/county/region/national).',
+      'Finds statistical datasets (serii statistice) by topic in the INS TEMPO catalog. Returns codes, titles, frequency, observed years and available geographic levels.',
     inputShape: {
       q: z
         .string()
@@ -102,8 +103,9 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
 
   const resolveTerritory: KernelMcpTool = {
     name: 'resolve_ins_territory',
+    title: 'INS territory codes',
     description:
-      'Resolve a locality / county / region name to INS territory codes (LAU code = SIRUTA, county letter, NUTS code, RO), the territory codes INS series and territory snapshots accept.',
+      'Matches a locality, county or region to the geographic codes used in INS statistics, including SIRUTA and NUTS.',
     inputShape: {
       q: z.string().describe('Territory name (diacritic-insensitive substring).'),
       levels: z
@@ -146,8 +148,9 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
 
   const snapshot: KernelMcpTool = {
     name: 'get_ins_territory_snapshot',
+    title: 'Latest INS indicators for one place',
     description:
-      'Latest default-series value of several INS datasets for one territory (SIRUTA for a locality, county letter with level NUTS3, RO for national). Datasets without a complete default pin answer NO_DATA. Multiple eligible geographic source tuples answer AMBIGUOUS_GEOGRAPHY with two geographicWitnesses, not an exhaustive candidate list. Only the latest default-series value is served here: no bounded periods and no explicit geographic source pins.',
+      'Latest default values (ultimele date) across INS datasets for one territory. Incomplete defaults yield NO_DATA. AMBIGUOUS_GEOGRAPHY includes two examples of possible matches. Historical periods and exact source pins belong to the series.',
     inputShape: {
       datasetCodes: z.array(z.string()).min(1).max(100),
       sirutaCode: z.string().optional(),

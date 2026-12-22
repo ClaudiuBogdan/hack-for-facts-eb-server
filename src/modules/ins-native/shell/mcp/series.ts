@@ -99,8 +99,9 @@ export const makeInsSeriesTool = (deps: {
   readonly datasetLink: (code: string) => string;
 }): KernelMcpTool => ({
   name: 'get_ins_series',
+  title: 'INS statistical observations over time',
   description:
-    'Original INS observations, newest first. Exact sourcePins preserve dimension/member pairing; canonical territory filters intersect source geography. Legacy inputs default other classifications to TOTAL. Alternatives, nulls and geographic qualifications remain separate rows, not one derived series. A continuation page takes the same filters and meta.publication with nextOffset. Unknown datasets retain empty results with a null descriptor; not-loaded datasets retain metadata without publication tokens.',
+    'Original INS observations, newest first. Source pins preserve dimension pairs. Territory filters intersect the source geography. Legacy inputs default other dimensions to TOTAL. Alternative rows, gaps and geographic qualifications remain separate observations. Unknown datasets return no rows and a null descriptor. Later pages keep the filters, publication and nextOffset. Unloaded datasets retain metadata.',
   inputShape: inputSchema.shape,
   strictInput: true,
   async handler(args) {

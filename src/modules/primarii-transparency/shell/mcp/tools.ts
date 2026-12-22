@@ -69,8 +69,9 @@ export const makePrimariiMcpTools = (deps: PrimariiMcpDeps): readonly KernelMcpT
   // (1) Discovery
   const resolveFiltersTool: KernelMcpTool = {
     name: 'resolve_primarii_filters',
+    title: 'Town hall transparency filters',
     description:
-      'Resolve a free-text city hall transparency query to a filter value: entity (institution name → CUI), county (county name normalize), status (Romanian label → enum), siruta (identity name search returning a CUI).',
+      'Matches town hall names, counties and Romanian status labels to disclosure filters (transparența primăriilor). The siruta option searches names and returns a CUI.',
     inputShape: resolvePrimariiFiltersInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = strArg(args, 'dim');
@@ -100,8 +101,9 @@ export const makePrimariiMcpTools = (deps: PrimariiMcpDeps): readonly KernelMcpT
   // (2) Query — entity transparency snapshot
   const getEntityTool: KernelMcpTool = {
     name: 'get_primarii_entity_transparency',
+    title: 'Town hall disclosure profile',
     description:
-      "Get a UAT's transparency profile by CUI: data-quality + result status, which of the 3 required categories (organigrama/headcount/salaries) are published, staffing headcount, organigrama status, and evidence-document counts. Institutional QA only — no person PII, no spend.",
+      'Disclosure status and evidence counts for one town hall (primărie) by CUI. Shows whether the organisation chart, staffing and salary documents are published, plus headcount and data quality. Excludes personal and spending data.',
     inputShape: getPrimariiEntityTransparencyInput,
     async handler(args): Promise<McpToolOutput> {
       const cui = strArg(args, 'cui');

@@ -72,8 +72,9 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
 
   const resolveFilter: KernelMcpTool = {
     name: 'resolve_reference_filter',
+    title: 'Public institution tax ID and reference codes',
     description:
-      'Resolve a public institution name to a tax ID (public_entity, cod fiscal pentru instituții publice). Check the authority type, including municipality versus county council. Use territory for a locality or county SIRUTA, classification for CAEN, organization for a company name or CUI.',
+      'Matches public institution names to tax IDs (cod fiscal pentru instituții publice). A municipality and its county council are separate authorities. Other lookups cover SIRUTA, CAEN and organizations.',
     inputShape: {
       dim: z
         .enum(['public_entity', 'territory', 'classification', 'organization'])
@@ -103,8 +104,9 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
 
   const getPublicEntityTool: KernelMcpTool = {
     name: 'get_reference_public_entity',
+    title: 'Public institution by tax ID',
     description:
-      'Public-entity registry card by CUI: name, type/category, UAT flag, territory (county/region/population), parent creditors, default report type. No PII / no debug provenance.',
+      'Public institution record (instituție publică) by CUI with name, authority type, UAT status, territory, population, parent creditors and default reporting scope.',
     inputShape: {
       cui: z.string().describe('The entity CUI/CIF (digits only).'),
     },
@@ -142,8 +144,9 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
 
   const searchPublicEntities: KernelMcpTool = {
     name: 'search_reference_public_entities',
+    title: 'Public institution directory',
     description:
-      'List/filter the public-entity registry. Filter by name, entityType, category, isUat, countyCode/region, tags, parentCui, hasIssues. Returns a page + the matched total; `after` continues the page sequence.',
+      'Lists public institutions (instituții publice) by name, type, location, tags, parent authority or data issues. Returns a page and the matched total.',
     inputShape: {
       filter: mcpFilterSchema(referencePublicEntityFilterSpec)
         .optional()
@@ -175,8 +178,9 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
 
   const getTerritoryTool: KernelMcpTool = {
     name: 'get_reference_territory',
+    title: 'Locality or county by SIRUTA',
     description:
-      'Territory/UAT detail by surrogate id OR territorial SIRUTA: name, county, development region, population.',
+      'Territory details by SIRUTA or internal ID, including name, county, development region and population.',
     inputShape: {
       id: z
         .union([z.number(), z.string()])
@@ -213,8 +217,9 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
 
   const listUats: KernelMcpTool = {
     name: 'list_reference_uats',
+    title: 'Administrative units by area',
     description:
-      'List UATs (administrative-territorial units) with filters (county/region/name/population range). Forces isUat=true, so non-UAT localities are not listed; `after` continues the page sequence.',
+      'Lists administrative units (UATs including municipii, orașe și comune) by county, region, name or population range. Settlements without UAT status are excluded.',
     inputShape: {
       filter: mcpFilterSchema(referenceTerritoryFilterSpec)
         .optional()
@@ -245,8 +250,9 @@ export const makeReferenceMcpTools = (deps: ReferenceMcpDeps): readonly KernelMc
 
   const resolveClassification: KernelMcpTool = {
     name: 'resolve_reference_classification',
+    title: 'CAEN activity codes',
     description:
-      'Resolve a CAEN label or code fragment to classification codes (optionally scoped to a system: caen_rev0|caen_rev1|caen_rev2|caen_rev3).',
+      'Matches a CAEN activity name or partial code to classification codes, optionally for a specific revision.',
     inputShape: {
       system: z
         .enum(['caen_rev0', 'caen_rev1', 'caen_rev2', 'caen_rev3'])

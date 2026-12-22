@@ -155,8 +155,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getStatus: KernelMcpTool = {
     name: 'get_pnrr_status',
+    title: 'PNRR release status',
     description:
-      'Get the current PNRR operational release and source-lane capabilities, including degraded and abstained states.',
+      'Current PNRR release (ediție) and availability by source, including degraded or withheld results.',
     inputShape: {},
     async handler(): Promise<McpToolOutput> {
       const release = await getPnrrCurrentRelease(repo);
@@ -190,8 +191,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getOverview: KernelMcpTool = {
     name: 'get_pnrr_overview',
+    title: 'PNRR programme overview',
     description:
-      'Get source-separated PNRR program indicators, beneficiary payments, commitments, delivery coverage and caveats. Different grains and currencies are never combined.',
+      'PNRR indicators, payments (plăți), commitments and coverage by source. Amounts with different scopes or currencies stay separate.',
     inputShape: {
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
     },
@@ -215,8 +217,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getProject: KernelMcpTool = {
     name: 'get_pnrr_project',
+    title: 'PNRR project details',
     description:
-      'Get one current public MIPE project-progress observation. The key is release-scoped until project_key_v1 membership is persisted.',
+      'One current MIPE project progress record (fișa proiectului) by its key in the selected PNRR release.',
     inputShape: {
       key: z.string().min(1).max(512).describe('Current MIPE observation key.'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
@@ -250,8 +253,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const listProjects: KernelMcpTool = {
     name: 'list_pnrr_projects',
+    title: 'Current PNRR projects',
     description:
-      'List current public MIPE project-progress observations with stable release-bound cursor pagination.',
+      'Lists current public MIPE project progress records (proiecte PNRR). Each cursor belongs to one release.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
@@ -294,8 +298,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getProjectFacets: KernelMcpTool = {
     name: 'get_pnrr_project_facets',
+    title: 'PNRR project counts',
     description:
-      'Get exact component, measure, status and county counts for the same filtered PNRR project slice used by the project list.',
+      'Project counts by component (componentă), measure, status and county under the same filters as the PNRR project list.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
@@ -324,8 +329,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getProjectHistory: KernelMcpTool = {
     name: 'get_pnrr_project_history',
+    title: 'PNRR project history',
     description:
-      'Get collision-safe source observations for one current MIPE project key. Membership requires endpoint, item, beneficiary and commitment identity agreement.',
+      'Observations over time (istoric) for one current MIPE project key. The endpoint, item, beneficiary and commitment must all match.',
     inputShape: {
       key: z.string().min(1).max(512),
       assertReleaseId: z.string().optional(),
@@ -353,8 +359,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const listSourceRecords: KernelMcpTool = {
     name: 'list_pnrr_source_records',
+    title: 'PNRR source records',
     description:
-      'List one release-bound PNRR source collection: calls, applications, program revisions, catalog resources, or document metadata. Document content and OCR claims are not exposed.',
+      'Lists calls, applications (cereri), programme revisions, catalog resources or document metadata from one PNRR release. Document text and OCR are excluded.',
     inputShape: {
       source: z.enum([
         'calls',
@@ -404,8 +411,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const listCounties: KernelMcpTool = {
     name: 'list_pnrr_counties',
+    title: 'PNRR activity across counties',
     description:
-      'List canonical Romanian counties with source-role-separated PNRR payment, commitment and MIPE observation counts.',
+      'All Romanian counties (județe) with PNRR payment, commitment and MIPE record counts by source and role.',
     inputShape: {
       assertReleaseId: z.string().optional(),
     },
@@ -428,8 +436,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getCounty: KernelMcpTool = {
     name: 'get_pnrr_county',
+    title: 'PNRR payments and commitments by county',
     description:
-      'Get source-role-qualified PNRR payment and commitment facts for one county SIRUTA. Source locality labels are count-only and are not resolved UATs.',
+      'Payments and commitments (plăți și angajamente) for one county SIRUTA, separated by source role. Source locality labels support counts only and do not resolve to UATs.',
     inputShape: {
       countySiruta: z
         .string()
@@ -462,8 +471,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getVerification: KernelMcpTool = {
     name: 'list_pnrr_verification_signals',
+    title: 'PNRR data quality and coverage',
     description:
-      'Get deterministic PNRR quality and coverage signal counts. Signals are not adjudicated findings.',
+      'PNRR quality and coverage signal counts (verificări). Signals are unconfirmed and require interpretation.',
     inputShape: {
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
     },
@@ -486,8 +496,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const resolveFilters: KernelMcpTool = {
     name: 'resolve_pnrr_filters',
+    title: 'PNRR codes and identifiers',
     description:
-      'Resolve a free-text PNRR query to a filter value: entity/contractor name → CUI, label → component code, name → measure fenix reference, county name → SIRUTA.',
+      'Matches names to beneficiary or contractor CUIs, component codes, measure references (măsuri) and county SIRUTA codes.',
     inputShape: {
       dim: z
         .enum(['entity', 'component', 'measure', 'county', 'contractor'])
@@ -519,8 +530,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getEntity: KernelMcpTool = {
     name: 'get_pnrr_entity',
+    title: 'PNRR entity profile',
     description:
-      'PNRR profile for an entity by CUI: payment totals (cash), commitment totals (obligations), and procurement (acquisitions and participant relationships; winning-role policy unresolved). Grains are reported separately and never summed.',
+      'PNRR activity by CUI. Cash payments (plăți), commitments (angajamente) and procurement are nonadditive. Commitments are obligations. Procurement participation alone cannot establish a win.',
     inputShape: {
       cui: z.string().describe('The entity CUI/CIF (digits only).'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
@@ -574,8 +586,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const rankContractors: KernelMcpTool = {
     name: 'rank_pnrr_contractors',
+    title: 'PNRR contractors by participation',
     description:
-      'Rank PNRR organizations with a CUI by participant-row count. All by options use that count, including the legacy aliases value and awards. A participant row is not necessarily a win. Amounts are unavailable; relationships with the same beneficiary and contractor CUI are excluded.',
+      'Ranks PNRR contractors (contractori) with a CUI by participation rows, even for value or awards. Participation alone cannot establish a win. Amounts are unavailable. Excludes matching beneficiary and contractor CUIs.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
@@ -618,8 +631,9 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const aggregatePayments: KernelMcpTool = {
     name: 'aggregate_pnrr_payments',
+    title: 'PNRR cash payments by group',
     description:
-      'Aggregate PNRR cash payments by component, measure, county or year. Returns up to 500 groups ordered by net RON descending. A null total means no reported value in that currency. Needs a bounded window (paymentDate/year) or a driving predicate (beneficiaryCui/componentCode/measureFenix).',
+      'Net cash payments by component, measure, county or year. Requires a period, beneficiary, component or measure. Up to 500 groups ordered by net RON, highest first. A null currency total means no reported value.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())

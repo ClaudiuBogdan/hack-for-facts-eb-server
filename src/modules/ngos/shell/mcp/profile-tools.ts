@@ -13,8 +13,9 @@ export const makeNgoProfileMcpTools = (
 ): readonly KernelMcpTool[] => [
   {
     name: 'get_ngo_profile_overview',
+    title: 'NGO registry and tax records by CUI',
     description:
-      'Current accepted RNONG CUI links and dated ANAF fiscal observations. Fiscal inactivity is not legal dissolution. Unavailable fiscal data is not a confirmed negative; unreleased sections contain no financial or funding totals.',
+      'Registry records and dated ANAF observations linked to one NGO tax ID (cod fiscal). Fiscal inactivity cannot establish dissolution. Unavailable data remains unknown. No financial or funding totals.',
     inputShape: { cui: z.string().regex(/^[1-9][0-9]{1,9}$/) },
     async handler(args) {
       const cui = typeof args['cui'] === 'string' ? args['cui'] : '';

@@ -40,8 +40,9 @@ export const makePublicEnterpriseMcpTools = (
 ): readonly KernelMcpTool[] => [
   {
     name: 'search_public_enterprises',
+    title: 'Public enterprise search',
     description:
-      'Find Romanian public enterprises (AMEPIP / S1001 registries). q is a CUI or a name resolved through the shared identity index and intersected with the public anchors. Filters: cuis.in, families.in, currentOnly.eq (default true; false adds historical anchors), authorityCuis.in, authorityLevels.in. CUI order, pageSize up to 100.',
+      'Finds Romanian public enterprises (companii de stat) by name or CUI in AMEPIP and S1001. Membership and controlling authority filters apply. Results default to current entries. Historical entries are optional.',
     inputShape: {
       q: z.string().min(1).max(100).optional(),
       filter: mcpFilterSchema(publicEnterpriseListFilterSpec).optional(),
@@ -79,8 +80,9 @@ export const makePublicEnterpriseMcpTools = (
   },
   {
     name: 'get_public_enterprise_profile',
+    title: 'Public enterprise profile',
     description:
-      'One public enterprise by CUI: current membership, current registry observations and control edges as reported by AMEPIP / S1001 / JSON-APT, and source-lane availability. Null when the CUI is not a public anchor. Indicator cells and company financial statements are not part of this profile.',
+      'Registry membership and controlling authorities for a public enterprise by CUI, with AMEPIP, S1001 and JSON-APT coverage. Only public-enterprise register entries qualify. Indicators and statements are separate.',
     inputShape: { cui: z.string().min(1).max(20) },
     async handler(args) {
       const kind = 'public_enterprise_profile';
@@ -102,8 +104,9 @@ export const makePublicEnterpriseMcpTools = (
   },
   {
     name: 'list_public_enterprise_indicators',
+    title: 'Public enterprise indicators',
     description:
-      'AMEPIP indicator cells of one public enterprise from the current AMEPIP snapshot, ordered by year, sheet, version, indicator. Filters: years.in, kpiCodes.in, sourceSheets.in. numericValue is exact decimal text; rawValue is the original cell. Cursor pages (first up to 100); a cursor fails after the filter or the AMEPIP snapshot changes.',
+      'Reported AMEPIP indicators (indicatori raportați) by enterprise CUI, year and source sheet. Returns original cells and exact decimal text. Cursors depend on both the filter and the current AMEPIP snapshot.',
     inputShape: {
       cui: z.string().min(1).max(20),
       filter: mcpFilterSchema(publicEnterpriseIndicatorFilterSpec).optional(),
