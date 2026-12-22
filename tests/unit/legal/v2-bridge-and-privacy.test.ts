@@ -7,7 +7,11 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { V2_BRIDGED_ACT_FIELDS, mergeBridgedAct } from '@/modules/legal/core/v2/bridge.js';
+import {
+  V2_BRIDGED_ACT_FIELDS,
+  exposeBridged,
+  mergeBridgedAct,
+} from '@/modules/legal/core/v2/bridge.js';
 import { makeLegalResolvers } from '@/modules/legal/shell/graphql/resolvers.js';
 import { makeLegalActsRepo } from '@/modules/legal/shell/repo/acts-repo.js';
 import { makeLegalActsRepoV2 } from '@/modules/legal/shell/repo/v2/acts-repo-v2.js';
@@ -16,6 +20,7 @@ import {
   makeLegalRenderRepoV2,
   makeLegalRenderSourceV2,
 } from '@/modules/legal/shell/repo/v2/render-v2.js';
+import { makeRepealTablesProbe } from '@/modules/legal/shell/repo/v2/repeals.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 
@@ -112,6 +117,9 @@ describe('the bridge', () => {
                 status_evidence: null,
                 entry_into_force: null,
                 in_degree: null,
+                repeal_date: null,
+                repealing_act_id: null,
+                repeals_read: false,
               },
             ]
           : [],
@@ -120,18 +128,158 @@ describe('the bridge', () => {
     const act = (await repo.findActById('7'))._unsafeUnwrap();
     expect(act).toMatchObject({ actId: '7', bridged: false, status: 'necunoscut' });
     expect(field('status', act!)).toBeNull();
-    expect(captured[0]?.sql.replace(/\s+/gu, ' ')).toContain(
+    expect(captured.map((c) => c.sql.replace(/\s+/gu, ' ')).join(';')).toContain(
       'left join legal.acts l on l.act_id = v.act_id'
     );
+  });
+});
+
+describe('a whole-act repeal read from a held text (LEG-N168)', () => {
+  const facts = {
+    status: 'in-vigoare',
+    statusEvidence: { signal: 'old' },
+    entryIntoForce: '2020-02-01',
+    inDegree: 12,
+  } as const;
+  const repeal = { effectiveDate: '2026-08-25', repealingActId: '99' };
+  const row = {
+    act_id: '7',
+    act_natural_key: 'lege/1/2020',
+    act_type: 'lege',
+    act_number: '1',
+    act_year: 2020,
+    issuer_slug: 'parlamentul',
+    display_citation: 'Legea nr. 1/2020',
+    ended: false,
+    bridged: true,
+    status: 'in-vigoare',
+    status_evidence: {},
+    entry_into_force: null,
+    in_degree: 3,
+    repeal_date: null,
+    repealing_act_id: null,
+    repeals_read: true,
+  };
+  const oneLine = (sql: string): string => sql.replace(/\s+/gu, ' ');
+  const repoOver = (present: boolean, rows: readonly unknown[], captured: CapturedQuery[] = []) => {
+    const db = makeCapturingDb(captured, {
+      respond: (sql) =>
+        sql.includes('to_regclass(')
+          ? [{ present }]
+          : oneLine(sql).includes('from legal_v2.acts v left join legal.acts l')
+            ? rows
+            : [],
+    });
+    return makeLegalActsRepoV2({ db, legacy: makeLegalActsRepo(db) });
+  };
+
+  it('wins over the bridged status and is not labelled as bridged', () => {
+    const act = mergeBridgedAct(identity, facts, null, { read: true, repeal });
+    expect(act).toMatchObject({
+      status: 'abrogat',
+      statusStated: true,
+      statusEvidence: {
+        signal: 'held_text',
+        effective_date: '2026-08-25',
+        abrogated_by: [99],
+      },
+      inDegree: 12,
+    });
+    expect(act.bridgedFields).not.toContain('status');
+    expect(act.bridgedFields).not.toContain('statusEvidence');
+    expect(act.bridgedFields).toContain('links');
+  });
+
+  it('names no repealing act that is not public', () => {
+    const act = mergeBridgedAct(identity, null, null, {
+      read: true,
+      repeal: { ...repeal, repealingActId: null },
+    });
+    expect(act).toMatchObject({ status: 'abrogat', statusEvidence: { abrogated_by: [] } });
+  });
+
+  it('keeps the bridged status without a repeal, and states "not known" only once a set is read', () => {
+    expect(mergeBridgedAct(identity, facts, null, { read: true, repeal: null })).toMatchObject({
+      status: 'in-vigoare',
+      bridgedFields: V2_BRIDGED_ACT_FIELDS,
+    });
+    const known = mergeBridgedAct(identity, null, null, { read: true, repeal: null });
+    expect(known).toMatchObject({ status: 'necunoscut', statusStated: true, bridged: false });
+    expect(exposeBridged(known)).toMatchObject({ status: 'necunoscut', inDegree: null });
+    const before = mergeBridgedAct(identity, null);
+    expect(before.statusStated).toBe(false);
+    expect(exposeBridged(before)).toMatchObject({ status: null, statusEvidence: null });
+  });
+
+  it('never reads a missing day as a repeal', async () => {
+    const bare = { ...row, repeal_date: undefined };
+    const act = (await repoOver(true, [bare]).findActById('7'))._unsafeUnwrap();
+    expect(act?.status).toBe('in-vigoare');
+  });
+
+  it('reads the repeal in effect today from the current set', async () => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(
+      true,
+      [{ ...row, repeal_date: '2026-08-25', repealing_act_id: '99' }],
+      captured
+    );
+    expect((await repo.findActById('7'))._unsafeUnwrap()?.status).toBe('abrogat');
+    const read = oneLine(captured.at(-1)?.sql ?? '');
+    expect(read).toContain('reps.set_id = rep.set_id and reps.is_current');
+    expect(read).toContain("rep.effective_date <= (now() at time zone 'Europe/Bucharest')::date");
+  });
+
+  it('gives lists, filters and counts the same status as the act page', async () => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(true, [row], captured);
+    await repo.countActsBy('status', {});
+    (await repo.countActs({ status: { in: ['abrogat'] } }))._unsafeUnwrap();
+    const counts = captured.map((c) => oneLine(c.sql)).filter((s) => s.includes('count('));
+    expect(counts).toHaveLength(2);
+    for (const statement of counts) {
+      expect(statement).toContain(
+        "case when rep.act_id is not null then 'abrogat' else coalesce(l.status, 'necunoscut') end"
+      );
+      expect(statement).toContain('reps.is_current');
+    }
+  });
+
+  it('answers as before while the tables are absent', async () => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(false, [{ ...row, repeals_read: false }], captured);
+    expect((await repo.findActById('7'))._unsafeUnwrap()?.status).toBe('in-vigoare');
+    await repo.countActsBy('status', {});
+    expect(captured.filter((c) => /legal_v2\.act_repeal\w* rep/u.test(c.sql))).toEqual([]);
+  });
+
+  it('looks for the tables at most once a minute', async () => {
+    const captured: CapturedQuery[] = [];
+    let at = 0;
+    const db = makeCapturingDb(captured, { respond: () => [{ present: captured.length > 1 }] });
+    const present = makeRepealTablesProbe(db, () => at);
+    expect(await present()).toBe(false);
+    at = 59_999;
+    expect(await present()).toBe(false);
+    expect(captured).toHaveLength(1);
+    at = 60_000;
+    expect(await present()).toBe(true);
   });
 });
 
 /**
  * Every `legal_v2.<table> <alias>` a statement names must be filtered by
  * `<alias>.privacy_class` in the same statement. The few relations read for
- * bookkeeping only (the identity generation, a receipt's timestamp) are named.
+ * bookkeeping only (the identity generation, a receipt's timestamp) are named,
+ * and the repeal tables: act ids and a day, joined to an act that is itself
+ * filtered, the repealing act named only when public.
  */
-const BOOKKEEPING = new Set(['identity_publication', 'package_receipts']);
+const BOOKKEEPING = new Set([
+  'identity_publication',
+  'package_receipts',
+  'act_repeal',
+  'act_repeal_set',
+]);
 
 const unguardedRelations = (statement: string): string[] => {
   const missing: string[] = [];
@@ -176,6 +324,7 @@ describe('privacy: every legal_v2 read filters public rows', () => {
     const captured: CapturedQuery[] = [];
     const db = makeCapturingDb(captured, {
       respond: (sql) => {
+        if (sql.includes("to_regclass('legal_v2.act_repeal')")) return [{ present: true }];
         if (sql.includes('as act_ended') && sql.includes('gate.readable')) return [FORM_ROW];
         if (sql.includes('as form_id, f.act_id::text as act_id'))
           return [{ form_id: '9', act_id: '7' }];

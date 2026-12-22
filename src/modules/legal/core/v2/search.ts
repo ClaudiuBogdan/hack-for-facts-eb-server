@@ -306,10 +306,9 @@ export const passesBridgedFilters = (
   split: V2FilterSplit
 ): boolean => {
   if (split.status !== undefined) {
-    // An act the old corpus does not hold has an unknown status: it is
-    // `necunoscut`, which the historical gate keeps.
-    const status = act.bridged === false ? 'necunoscut' : act.status;
-    if (!split.status.includes(status)) return false;
+    // An act nothing states a status for is `necunoscut`, which the historical
+    // gate keeps; one repealed by a held text is `abrogat`, bridged or not.
+    if (!split.status.includes(act.status)) return false;
   }
   const domains = split.domain;
   if (domains !== undefined) {

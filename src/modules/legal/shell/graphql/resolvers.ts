@@ -45,7 +45,7 @@ import {
   type LegalSearchDeps,
   type ResolveLegalFiltersDeps,
 } from '../../core/usecases.js';
-import { bridgedOrNull } from '../../core/v2/bridge.js';
+import { bridgedOrNull, statedOrNull } from '../../core/v2/bridge.js';
 import { noticesShown } from '../../core/v2/notices.js';
 import {
   categoryOpen,
@@ -602,8 +602,8 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
 
     LegalAct: {
       // Bridged scalars: null when the legal_v2 act is not in the old corpus.
-      status: (parent: LegalAct) => bridgedOrNull(parent, parent.status),
-      statusEvidence: (parent: LegalAct) => bridgedOrNull(parent, parent.statusEvidence),
+      status: (parent: LegalAct) => statedOrNull(parent, parent.status),
+      statusEvidence: (parent: LegalAct) => statedOrNull(parent, parent.statusEvidence),
       inDegree: (parent: LegalAct) => bridgedOrNull(parent, parent.inDegree),
       dataSource: (parent: LegalAct) => (isV2(parent) ? 'legal_v2' : 'legal'),
       bridgedFields: (parent: LegalAct) => parent.bridgedFields ?? [],

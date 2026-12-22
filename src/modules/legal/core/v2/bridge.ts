@@ -8,6 +8,10 @@
  * as such in `bridgedFields`. An act that `legal` does not hold has NO bridged
  * facts: the scalars are null on the GraphQL surface (`bridged: false`), never
  * a guessed default.
+ *
+ * The status has a second source: the whole-act repeals read from held texts
+ * (LEG-N168). A repeal in effect wins over the bridged status. Once a repeal set
+ * is published, an act with neither is stated as `necunoscut`.
  */
 
 import type { LegalAct, LegalActStatus } from '../types.js';
@@ -49,15 +53,41 @@ export interface V2LegacyFacts {
   readonly inDegree: number;
 }
 
+/** What the current repeal set says about one act. */
+export interface V2RepealFacts {
+  /** A repeal set is current: without a status the act is "not known", not null. */
+  readonly read: boolean;
+  /** The repeal in effect, or null. The repealing act is null when it is not public. */
+  readonly repeal: {
+    readonly effectiveDate: IsoDate;
+    readonly repealingActId: string | null;
+  } | null;
+}
+
+const NO_REPEALS: V2RepealFacts = { read: false, repeal: null };
+
+const repealEvidence = (repeal: NonNullable<V2RepealFacts['repeal']>): Record<string, unknown> => ({
+  signal: 'held_text',
+  effective_date: repeal.effectiveDate,
+  abrogated_by: repeal.repealingActId === null ? [] : [Number(repeal.repealingActId)],
+});
+
+/** The bridged fields of an act whose status comes from a repeal instead. */
+const BRIDGED_WITHOUT_STATUS: readonly string[] = V2_BRIDGED_ACT_FIELDS.filter(
+  (field) => field !== 'status' && field !== 'statusEvidence'
+);
+
 /**
- * One `LegalAct` from a v2 identity and the bridged facts. Without facts the
- * internal placeholders (`necunoscut`, `{}`, 0) keep the internal consumers
- * total; the GraphQL resolvers read `bridged === false` and answer null.
+ * One `LegalAct` from a v2 identity, the bridged facts and the repeals. Without
+ * facts the internal placeholders (`necunoscut`, `{}`, 0) keep the internal
+ * consumers total; the output surfaces read `bridged === false` and
+ * `statusStated === false` and answer null.
  */
 export const mergeBridgedAct = (
   identity: V2ActIdentity,
   facts: V2LegacyFacts | null,
-  canonicalDocumentId: string | null = null
+  canonicalDocumentId: string | null = null,
+  { read, repeal }: V2RepealFacts = NO_REPEALS
 ): LegalAct => ({
   actId: identity.actId,
   actNaturalKey: identity.actNaturalKey,
@@ -67,12 +97,14 @@ export const mergeBridgedAct = (
   issuerSlug: identity.issuerSlug,
   canonicalDocumentId,
   displayCitation: identity.displayCitation,
-  status: facts?.status ?? 'necunoscut',
-  statusEvidence: facts?.statusEvidence ?? {},
+  status: repeal !== null ? 'abrogat' : (facts?.status ?? 'necunoscut'),
+  statusEvidence: repeal !== null ? repealEvidence(repeal) : (facts?.statusEvidence ?? {}),
+  statusStated: facts !== null || read,
   entryIntoForce: facts?.entryIntoForce ?? null,
   inDegree: facts?.inDegree ?? 0,
   bridged: facts !== null,
-  bridgedFields: facts === null ? [] : V2_BRIDGED_ACT_FIELDS,
+  bridgedFields:
+    facts === null ? [] : repeal !== null ? BRIDGED_WITHOUT_STATUS : V2_BRIDGED_ACT_FIELDS,
   ended: identity.ended,
 });
 
@@ -80,17 +112,21 @@ export const mergeBridgedAct = (
 export const bridgedOrNull = <T>(act: Pick<LegalAct, 'bridged'>, value: T): T | null =>
   act.bridged === false ? null : value;
 
+/** The status or its evidence as an output surface serves it: null when nothing states it. */
+export const statedOrNull = <T>(act: Pick<LegalAct, 'statusStated'>, value: T): T | null =>
+  act.statusStated === false ? null : value;
+
 /**
  * An act (or act card) as an output surface states it: for an act the old
- * corpus lacks, every bridged fact is null — never `necunoscut`, `{}` or 0
- * asserted as a fact (MCP items and summaries use this; GraphQL resolves the
- * same through its field resolvers).
+ * corpus lacks, every bridged fact is null, never `{}` or 0 asserted as a fact;
+ * its status is null unless a repeal set states it (MCP items and summaries use
+ * this; GraphQL resolves the same through its field resolvers).
  */
 export const exposeBridged = (act: LegalAct): Record<string, unknown> => {
   const copy: Record<string, unknown> = { ...(act as object) };
+  copy['status'] = statedOrNull(act, act.status);
+  copy['statusEvidence'] = statedOrNull(act, act.statusEvidence);
   if (act.bridged !== false) return copy;
-  copy['status'] = null;
-  copy['statusEvidence'] = null;
   copy['inDegree'] = null;
   copy['entryIntoForce'] = null;
   if ('amendedAfterPublication' in copy) copy['amendedAfterPublication'] = null;

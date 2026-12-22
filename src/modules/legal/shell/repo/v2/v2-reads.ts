@@ -13,12 +13,13 @@ import { err, ok, type Result } from 'neverthrow';
 import { databaseError, type ApiError, type ProdDatabase } from '@/modules/shared/index.js';
 
 import { legacyDocumentRenderPublic } from './gate.js';
+import { REPEAL_JOIN, repealColumns } from './repeals.js';
 import { v2DisplayCitation } from '../../../core/v2/display-citation.js';
 import { parseDocumentRef, type V2DocumentRef, type V2FormState } from '../../../core/v2/forms.js';
 import { asObject, toStatus } from '../mappers.js';
 
 import type { LegalActSummary } from '../../../core/types.js';
-import type { V2ActIdentity, V2LegacyFacts } from '../../../core/v2/bridge.js';
+import type { V2ActIdentity, V2LegacyFacts, V2RepealFacts } from '../../../core/v2/bridge.js';
 
 type Db = Kysely<ProdDatabase>;
 
@@ -238,9 +239,13 @@ interface ActIdentityRow {
   status_evidence: unknown;
   entry_into_force: string | null;
   in_degree: number | null;
+  repeal_date: string | null;
+  repealing_act_id: string | null;
+  repeals_read: boolean;
 }
 
-export const V2_ACT_SELECT = sql`
+/** The act row; `repeals`: the repeal tables exist (repeals.ts). */
+export const v2ActSelect = (repeals: boolean) => sql`
   v.act_id::text as act_id, v.act_natural_key, v.act_type, v.act_number,
   v.act_year::int as act_year, v.issuer_slug, v.display_citation, v.ended,
   (l.act_id is not null) as bridged, l.status,
@@ -256,17 +261,19 @@ export const V2_ACT_SELECT = sql`
                               where gv.act_id = (x.v #>> '{}')::numeric::bigint
                                 and gv.privacy_class = 'public')), '[]'::jsonb))
        else l.status_evidence end as status_evidence,
-  l.entry_into_force::text as entry_into_force, l.in_degree
+  l.entry_into_force::text as entry_into_force, l.in_degree,
+  ${repealColumns(repeals)}
 `;
 
-export const V2_ACT_FROM = sql`
+export const v2ActFrom = (repeals: boolean) => sql`
   legal_v2.acts v
   left join legal.acts l on l.act_id = v.act_id
+  ${repeals ? REPEAL_JOIN : sql``}
 `;
 
 export const splitActRow = (
   r: ActIdentityRow
-): { identity: V2ActIdentity; facts: V2LegacyFacts | null } => ({
+): { identity: V2ActIdentity; facts: V2LegacyFacts | null; repeals: V2RepealFacts } => ({
   identity: {
     actId: r.act_id,
     actNaturalKey: r.act_natural_key,
@@ -293,6 +300,14 @@ export const splitActRow = (
         inDegree: r.in_degree ?? 0,
       }
     : null,
+  repeals: {
+    read: r.repeals_read,
+    // Only a stated day makes a repeal: "Abrogat" is never a default.
+    repeal:
+      typeof r.repeal_date === 'string'
+        ? { effectiveDate: r.repeal_date, repealingActId: r.repealing_act_id }
+        : null,
+  },
 });
 
 export type { ActIdentityRow };

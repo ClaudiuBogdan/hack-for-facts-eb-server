@@ -190,9 +190,11 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         item: exposeBridged(shownCard),
         meta: provenanceMeta(provenance, note),
         summary:
-          (card.bridged === false
-            ? `${card.displayCitation} — status unknown (not in the previous corpus); ${amendmentCountPhrase(null)}.`
-            : `${card.displayCitation} — status: ${card.status}; ${amendmentCountPhrase(card.amendedAfterPublication)}.`) +
+          `${card.displayCitation} — ${
+            card.statusStated === false
+              ? 'status unknown (not in the previous corpus)'
+              : `status: ${card.status}`
+          }; ${amendmentCountPhrase(card.bridged === false ? null : card.amendedAfterPublication)}.` +
           (note === null ? '' : ` ${note}`),
       };
     },
@@ -235,8 +237,8 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       };
       // Stamp each hit with its own version note: an agent quoting one act must
       // not have to infer provenance from a set-level caveat.
-      const unbridged = new Set(
-        actHits.filter((h) => h.act.bridged === false).map((h) => h.act.actId)
+      const unstated = new Set(
+        actHits.filter((h) => h.act.statusStated === false).map((h) => h.act.actId)
       );
       const stampedActs = actHits.map((h) => ({
         ...h,
@@ -245,7 +247,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       }));
       const stampedSections = sections.map((s) => ({
         ...s,
-        ...(unbridged.has(s.actId) && { status: null }),
+        ...(unstated.has(s.actId) && { status: null }),
         textProvenance: noteFor(s.provenance),
       }));
       return {
