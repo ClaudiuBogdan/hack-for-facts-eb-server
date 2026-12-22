@@ -1,5 +1,4 @@
-import rateLimit from '@fastify/rate-limit';
-
+import { registerCallerRateLimit } from './caller-rate-limit.js';
 import { addEmbeddedScopeAuth } from './embedded-scope-auth.js';
 import { registerUserRouteErrorHandler } from './user-route-error-handler.js';
 import {
@@ -28,7 +27,7 @@ export async function registerInsDatasetRequestRoutes(
 ): Promise<void> {
   await app.register(async (scope) => {
     if (deps.installRateLimit === true) {
-      await scope.register(rateLimit, { global: false });
+      await registerCallerRateLimit(scope, { global: false });
       registerUserRouteErrorHandler(scope);
     }
     // The endpoint is public by contract; this hook attaches a verified caller

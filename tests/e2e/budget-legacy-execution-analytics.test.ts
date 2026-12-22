@@ -2913,7 +2913,13 @@ describe('mounted native map routes', () => {
       ]);
       deny = true;
       expect(
-        (await app.inject({ method: 'GET', url: '/api/v1/advanced-map-analytics/maps' })).statusCode
+        (
+          await app.inject({
+            method: 'GET',
+            url: '/api/v1/advanced-map-analytics/maps',
+            headers: { 'cf-connecting-ip': '203.0.113.7' },
+          })
+        ).statusCode
       ).toBe(429);
     } finally {
       await app.close();

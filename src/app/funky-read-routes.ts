@@ -1,5 +1,4 @@
-import rateLimit from '@fastify/rate-limit';
-
+import { registerCallerRateLimit } from './caller-rate-limit.js';
 import { addEmbeddedScopeAuth } from './embedded-scope-auth.js';
 import { FUNKY_CAMPAIGN_KEY } from '../common/campaign-keys.js';
 import { makeCampaignEntityPublicConfigRoutes } from '../modules/campaign-entity-config/index.js';
@@ -27,7 +26,7 @@ export async function registerFunkyReadRoutes(
   const entities = makePublicEntityRepo(prodDb);
 
   await app.register(async (scope) => {
-    await scope.register(rateLimit, { global: false });
+    await registerCallerRateLimit(scope, { global: false });
     await scope.register(
       makeCampaignSubscriptionStatsRoutes({
         reader: makeCampaignSubscriptionStatsReader({
