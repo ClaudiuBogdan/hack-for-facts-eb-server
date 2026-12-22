@@ -245,6 +245,33 @@ describe('the PNRR repository every surface gets', () => {
     expect((await refused.getCommitment('c1')).isErr()).toBe(true);
   });
 
+  it('leaves a title that does not repeat the name, and one that repeats a single word of it', async () => {
+    const titles = [
+      'Lucrări în zona centrală, etapa II',
+      // One word of a longer name says nothing: it can be a place or a common word.
+      'Împădurire în pădurea FICTIV',
+      null,
+    ];
+    const rows = titles.map((contractTitle) => ({
+      beneficiaryCui: PERSON,
+      beneficiaryName: 'Testescu Fictiv Altcineva PFA',
+      beneficiaryType: null,
+      contractTitle,
+    }));
+    const repo = maskedPnrrRepo(
+      answering({
+        listProjects: async () => ok(page(rows)),
+        listCommitments: async () => ok(page(rows)),
+      }),
+      forms().repo
+    );
+    const served = page(
+      rows.map((row) => ({ ...row, beneficiaryName: 'Te*****u Fi***v Al******a PFA' }))
+    );
+    expect((await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(served);
+    expect((await repo.listCommitments(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(served);
+  });
+
   it('hides a name of only short words that a title repeats, for which no name is served', async () => {
     const row = {
       beneficiaryCui: PERSON,
