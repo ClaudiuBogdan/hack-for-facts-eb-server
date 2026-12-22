@@ -122,21 +122,35 @@ describe('the profile of a code with more than one recorded form', () => {
     p_eligibility_reason: 'legal_form_multiple_values',
   };
 
-  it('carries the registry name masked, and its other facts as read', () => {
-    const profile = profileFromRow(row(several), false);
+  it('carries the registry name masked when the forms read says so, and its other facts as read', () => {
+    const profile = profileFromRow(row(several), true);
     expect(profile?.name).toEqual({ value: 'TE*****U FI***V PFA', basis: 'single_observation' });
     expect(profile?.legalForm).toEqual({ value: null, basis: 'multiple_values' });
     expect(profile?.legalPersonEligibility).toBe('unresolved');
     expect(profile?.eligibilityReason).toBe('legal_form_multiple_values');
+  });
+
+  it('is named as read when the forms read does not: the row alone does not say which forms', () => {
+    const profile = profileFromRow(row({ ...several, p_name: 'ALFA TEST SRL' }), false);
+    expect(profile?.name).toEqual({ value: 'ALFA TEST SRL', basis: 'single_observation' });
+    expect(isNaturalPersonProfile(profile)).toBe(false);
+  });
+
+  it('is masked by its row alone under a form this platform does not know', () => {
+    const profile = profileFromRow(
+      row({ p_legal_form: 'XYZ', p_eligibility_reason: 'legal_form_unknown_code' }),
+      false
+    );
+    expect(profile?.name.value).toBe('TE*****U FI***V PFA');
     expect(isNaturalPersonProfile(profile)).toBe(true);
   });
 
   it('is named by the masked directory name when the registry gives no one name', () => {
     const unnamed = profileFromRow(
       row({ ...several, p_name: null, p_name_basis: 'multiple_values' }),
-      false
+      true
     );
-    expect(displayName('Testescu Fictiv', unnamed, PERSON, false)).toEqual({
+    expect(displayName('Testescu Fictiv', unnamed, PERSON, true)).toEqual({
       name: 'Te*****u Fi***v',
       nameSource: 'core_organization',
     });
@@ -145,7 +159,7 @@ describe('the profile of a code with more than one recorded form', () => {
         cui: PERSON,
         coreName: 'Testescu Fictiv',
         profile: unnamed,
-        inFormsRead: false,
+        inFormsRead: true,
         hasActiveObservation: false,
         identifiers: [],
       })

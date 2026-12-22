@@ -217,10 +217,10 @@ export interface SearchRepo {
 
 export interface NaturalPersonFormRepo {
   /**
-   * The codes among `cuis` that the published registry edition, or any
-   * sealed one, reads as a natural-person form: a name served for one of
-   * them is served masked. One read per page of codes; none when no code is
-   * given.
+   * The codes among `cuis` for which the published registry edition, or any
+   * sealed one, records what can be a natural person's form
+   * (`isNaturalPersonCode`): a name served for one of them is served
+   * masked. One read per page of codes; none when no code is given.
    *
    * Err: the forms could not be read, or no edition is published. A caller
    * then serves no name: an answer without this read is never a masked one.
