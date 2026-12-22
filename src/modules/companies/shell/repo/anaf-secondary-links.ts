@@ -22,6 +22,22 @@ import {
 } from '../../core/anaf-secondary-links.js';
 import { isCivilDate } from '../../core/analytics-release.js';
 
+/** The registry's legal-person forms, as the data platform's edition builder lists them. */
+const LEGAL_PERSON_FORMS = [
+  'GEIE',
+  'GIE',
+  'INCD',
+  'RA',
+  'SA',
+  'SC',
+  'SCA',
+  'SCE',
+  'SCS',
+  'SE',
+  'SNC',
+  'SRL',
+];
+
 const EditionSchema = Type.Object({
   effectiveDate: Type.String(),
   taxpayerClass: Type.Union([Type.Literal('LARGE'), Type.Literal('MEDIUM')]),
@@ -105,7 +121,14 @@ const observations = (
             and (e.public_access_enabled is not true
               or p.privacy_class is distinct from 'public'
               -- Conflicting or unreadable forms carry no form value; one may be a person's.
-              or p.legal_person_eligibility = 'unresolved'
+              -- Only a conflict whose every recorded form is a legal person's is no reason to withhold.
+              or (p.legal_person_eligibility = 'unresolved' and not (
+                p.eligibility_reason = 'legal_form_multiple_values' and exists (
+                  select 1 from companies_v2.onrc_identity_observations o
+                  where o.edition_id = p.edition_id and o.cui = p.cui
+                  having count(*) = p.identity_observations and bool_and(coalesce(
+                    companies_v2.onrc_display_text(o.legal_form_token) = any(${LEGAL_PERSON_FORMS}::text[]), false))
+                )))
               or p.eligibility_reason = 'natural_person_form'
               or p.legal_form = any(${NATURAL_PERSON_LEGAL_FORMS}::text[]))
           offset 0
