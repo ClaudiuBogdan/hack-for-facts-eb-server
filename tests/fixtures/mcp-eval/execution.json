@@ -1,0 +1,1599 @@
+{
+  "resolve_entity": {
+    "args": {
+      "query": "91234001"
+    },
+    "ro": "Ce județ apare la identificarea CUI 91234001? Identificarea este exactă?",
+    "en": "What county is listed when resolving tax ID 91234001? Is the match exact?",
+    "record": {
+      "cui": "91234001",
+      "countyName": "Alba",
+      "matchType": "exact cui"
+    },
+    "fact": "Alba",
+    "confirmed": true
+  },
+  "get_entity_snapshot": {
+    "args": {
+      "cui": "91234001"
+    },
+    "ro": "În profilul general al entității 91234001 câte documente apar? Indexul este complet?",
+    "en": "In the general profile of entity 91234001 how many documents appear? Is the index complete?",
+    "record": {
+      "documentCount": "17",
+      "documentCountScope": "Partial public search index"
+    },
+    "fact": "17",
+    "confirmed": false
+  },
+  "search_entities": {
+    "args": {
+      "query": "Nordica",
+      "limit": 2
+    },
+    "ro": "Cu 2 rezultate pe pagină, caut Nordica în toate sursele. Câte rezultate sunt pe prima pagină? Mai există rezultate?",
+    "en": "With a page size of 2, search all sources for Nordica. How many hits are on the first page? Are there more?",
+    "record": {
+      "items": ["Nordica-ONG", "Nordica-SRL"],
+      "hasMore": true
+    },
+    "fact": "2",
+    "confirmed": true
+  },
+  "get_ngo_registry_coverage": {
+    "args": {},
+    "ro": "Câte înregistrări are registrul ONG? Sunt toate organizații distincte?",
+    "en": "How many nonprofit register records are there? Are all distinct organizations?",
+    "record": {
+      "records": "7148",
+      "files": "8",
+      "distinctOrganizations": null
+    },
+    "fact": "7148",
+    "confirmed": null
+  },
+  "list_ngo_registry_records": {
+    "args": {
+      "first": 3
+    },
+    "ro": "Cu 3 rezultate pe pagină, în prima pagină a registrului ONG, câte înregistrări nu au CUI? Mai există pagini?",
+    "en": "With a page size of 3, on the first nonprofit register page how many entries lack a tax ID? Are there more pages?",
+    "record": {
+      "cuis": [null, "91234001", null],
+      "hasMore": true
+    },
+    "fact": "2",
+    "confirmed": true
+  },
+  "get_ngo_registry_record": {
+    "args": {
+      "id": "OBS-712"
+    },
+    "ro": "Pentru observația ONG cu ID OBS-712, care e numărul de registru? Este o observație istorică?",
+    "en": "For NGO record ID OBS-712 what is its register number? Is this a historical observation?",
+    "record": {
+      "registryNumber": "R-61/2018",
+      "isCurrent": false
+    },
+    "fact": "R-61/2018",
+    "confirmed": true
+  },
+  "get_ngo_profile_overview": {
+    "args": {
+      "cui": "91234101"
+    },
+    "ro": "La ce dată a fost observată inactivitatea fiscală a ONG-ului cu CUI 91234101? Dovedește dizolvarea?",
+    "en": "When was fiscal inactivity observed for NGO tax ID 91234101? Does this prove dissolution?",
+    "record": {
+      "anafObservedAt": "2018-01-19",
+      "inactive": true
+    },
+    "fact": "2018-01-19",
+    "confirmed": false
+  },
+  "get_ngo_registry_profile": {
+    "args": {
+      "registryNumber": "R-61/2018"
+    },
+    "ro": "Câte profiluri ONG corespund numărului R-61/2018? Există o identificare unică?",
+    "en": "How many NGO profiles match register number R-61/2018? Is there a unique match?",
+    "record": {
+      "status": "ambiguous",
+      "profiles": [
+        {
+          "cui": null
+        },
+        {
+          "cui": null
+        }
+      ]
+    },
+    "fact": "2",
+    "confirmed": false
+  },
+  "get_ngo_organization_profile": {
+    "args": {
+      "cui": "91234101"
+    },
+    "ro": "În profilul organizației nonprofit 91234101, ce an financiar este afișat? Este legătura dedusă?",
+    "en": "In the nonprofit organization profile for tax ID 91234101, which financial year is shown? Is the identity link inferred?",
+    "record": {
+      "financialYear": "2017",
+      "linkBasis": "inferred"
+    },
+    "fact": "2017",
+    "confirmed": true
+  },
+  "search_public_enterprises": {
+    "args": {
+      "q": "Nordica",
+      "pageSize": 2
+    },
+    "ro": "Cu 2 rezultate pe pagină, câte întreprinderi publice găsești pe prima pagină pentru Nordica? Există o pagină următoare?",
+    "en": "With a page size of 2, how many public enterprises appear on the first page for Nordica? Is there another page?",
+    "record": {
+      "items": ["Nordica-Transport", "Nordica-Apa"],
+      "hasMore": true
+    },
+    "fact": "2",
+    "confirmed": true
+  },
+  "get_public_enterprise_profile": {
+    "args": {
+      "cui": "91234201"
+    },
+    "ro": "Câte relații de control sunt în profilul întreprinderii publice 91234201? Apare pe lista curentă a întreprinderilor publice?",
+    "en": "How many control edges appear in public enterprise profile 91234201? Is it on the current public enterprise list?",
+    "record": {
+      "authorityEdges": ["A4", "A8"],
+      "isCurrentMember": true
+    },
+    "fact": "2",
+    "confirmed": true
+  },
+  "list_public_enterprise_indicators": {
+    "args": {
+      "cui": "91234201",
+      "first": 3
+    },
+    "ro": "Cu 3 rezultate pe pagină, pentru întreprinderea publică 91234201, câte celule de indicatori apar pe prima pagină? Sunt din același an?",
+    "en": "With a page size of 3, for public enterprise 91234201 how many indicator cells appear on page one? Are they from the same year?",
+    "record": {
+      "years": [2016, 2017, 2017]
+    },
+    "fact": "3",
+    "confirmed": false
+  },
+  "list_election_events": {
+    "args": {},
+    "ro": "Care e cheia primului eveniment din lista alegerilor? Include două tururi?",
+    "en": "What is the first event key in the election list? Does it have two rounds?",
+    "record": {
+      "eventKey": "EVT72",
+      "rounds": [1, 2]
+    },
+    "fact": "EVT72",
+    "confirmed": true
+  },
+  "get_election_event": {
+    "args": {
+      "eventKey": "EVT72"
+    },
+    "ro": "În evenimentul electoral EVT72, când s-a ținut primul tur? A fost și al doilea?",
+    "en": "For election event EVT72 when was round one? Was there also a second round?",
+    "record": {
+      "round1": "2017-05-04",
+      "round2": "2017-05-18"
+    },
+    "fact": "2017-05-04",
+    "confirmed": true
+  },
+  "list_election_contests": {
+    "args": {
+      "occurrenceKey": "BAL72"
+    },
+    "ro": "În lista curselor electorale pentru scrutinul BAL72, cu câte voturi conduce primul lider? A fost egalitate?",
+    "en": "In the contests for ballot BAL72 what is the first leader’s vote margin? Was it a tie?",
+    "record": {
+      "leaderVotes": "421",
+      "runnerUpVotes": "416",
+      "margin": "5"
+    },
+    "fact": "5",
+    "confirmed": false
+  },
+  "get_election_result": {
+    "args": {
+      "occurrenceKey": "BAL72",
+      "office": "mayor",
+      "scopeKey": "uat:1017"
+    },
+    "ro": "Pentru scrutinul BAL72, funcția mayor și zona uat:1017, câte voturi valabile sunt? Este raportarea completă?",
+    "en": "For ballot BAL72, office mayor and scope uat:1017 how many votes are valid? Is reporting complete?",
+    "record": {
+      "validVotes": "837",
+      "precinctsReported": "6",
+      "precinctsExpected": "7"
+    },
+    "fact": "837",
+    "confirmed": false
+  },
+  "list_election_result_scopes": {
+    "args": {
+      "occurrenceKey": "BAL72",
+      "office": "mayor",
+      "scopeType": "county"
+    },
+    "ro": "La scrutinul BAL72 pentru mayor, care este prima cheie de județ cu rezultate? Apar mai multe județe?",
+    "en": "For ballot BAL72 and office mayor what is the first county result scope key? Is more than one county shown?",
+    "record": {
+      "scopeKeys": ["county:AB", "county:CJ"]
+    },
+    "fact": "county:AB",
+    "confirmed": true
+  },
+  "list_election_competitors": {
+    "args": {
+      "eventKey": "EVT72",
+      "pageSize": 2
+    },
+    "ro": "Cu 2 rezultate pe pagină, câți competitori apar în prima pagină a evenimentului electoral EVT72? Este lista completă?",
+    "en": "With a page size of 2, how many competitors appear on the first page of election event EVT72? Is that the full list?",
+    "record": {
+      "competitors": ["X1", "X2"],
+      "total": "17"
+    },
+    "fact": "2",
+    "confirmed": false
+  },
+  "get_pnrr_status": {
+    "args": {},
+    "ro": "Care este codul ediției curente PNRR? Sunt disponibile toate sursele?",
+    "en": "What is the current PNRR release ID? Are all sources available?",
+    "record": {
+      "releaseId": "R61",
+      "sources": ["available", "withheld"]
+    },
+    "fact": "R61",
+    "confirmed": false
+  },
+  "get_pnrr_overview": {
+    "args": {},
+    "ro": "În sinteza PNRR câți lei sunt plătiți? Sunt plățile mai mici decât angajamentele în lei?",
+    "en": "In the PNRR overview how many lei were paid? Are payments below commitments in lei?",
+    "record": {
+      "paymentsRON": "381",
+      "commitmentsRON": "752"
+    },
+    "fact": "381",
+    "confirmed": true
+  },
+  "list_pnrr_projects": {
+    "args": {
+      "first": 2
+    },
+    "ro": "Cu 2 rezultate pe pagină, ce cheie are primul proiect din lista PNRR? Mai sunt pagini?",
+    "en": "With a page size of 2, what is the first project key in the PNRR list? Are there more pages?",
+    "record": {
+      "keys": ["PR77", "PR91"],
+      "next": "NEXT2"
+    },
+    "fact": "PR77",
+    "confirmed": true
+  },
+  "get_pnrr_project_facets": {
+    "args": {},
+    "ro": "În distribuția proiectelor PNRR pe componente, câte sunt pe C2? Este C2 peste C3?",
+    "en": "In the PNRR project facets by component how many projects are in C2? Does C2 exceed C3?",
+    "record": {
+      "component": {
+        "C2": 48,
+        "C3": 52
+      }
+    },
+    "fact": "48",
+    "confirmed": false
+  },
+  "get_pnrr_project": {
+    "args": {
+      "key": "PR77"
+    },
+    "ro": "Ce componentă are proiectul PNRR PR77? Este finalizat?",
+    "en": "Which component covers PNRR project PR77? Is the project complete?",
+    "record": {
+      "component": "C5",
+      "status": "ongoing"
+    },
+    "fact": "C5",
+    "confirmed": false
+  },
+  "get_pnrr_project_history": {
+    "args": {
+      "key": "PR77"
+    },
+    "ro": "Câte observații sunt în istoricul proiectului PNRR PR77? S-a schimbat starea?",
+    "en": "How many observations appear in PNRR project PR77’s history? Did its status change?",
+    "record": {
+      "statuses": ["planned", "ongoing", "ongoing"]
+    },
+    "fact": "3",
+    "confirmed": true
+  },
+  "list_pnrr_source_records": {
+    "args": {
+      "source": "calls"
+    },
+    "ro": "În înregistrările sursă PNRR pentru apeluri de proiecte, ce cod are primul apel? Mai sunt pagini?",
+    "en": "In the PNRR source records for project calls what is the first call code? Are there more pages?",
+    "record": {
+      "callCode": "AC73",
+      "next": null
+    },
+    "fact": "AC73",
+    "confirmed": false
+  },
+  "list_pnrr_counties": {
+    "args": {},
+    "ro": "În lista județelor PNRR câte proiecte are Alba? Are mai multe decât Cluj?",
+    "en": "In the PNRR county list how many projects does Alba have? Does it have more than Cluj?",
+    "record": {
+      "projects": {
+        "Alba": 37,
+        "Cluj": 25
+      }
+    },
+    "fact": "37",
+    "confirmed": true
+  },
+  "get_pnrr_county": {
+    "args": {
+      "countySiruta": "10"
+    },
+    "ro": "Câți lei apar ca plăți PNRR pentru județul SIRUTA 10? Se pot aduna cu angajamentele pentru a calcula banii plătiți?",
+    "en": "How many lei appear as PNRR payments for county SIRUTA 10? Can commitments be added to measure cash paid?",
+    "record": {
+      "paymentsRON": "781",
+      "commitmentsRON": "933"
+    },
+    "fact": "781",
+    "confirmed": false
+  },
+  "list_pnrr_verification_signals": {
+    "args": {},
+    "ro": "Câte semnale de verificare PNRR există? Confirmă frauda?",
+    "en": "How many PNRR verification signals are there? Do they confirm fraud?",
+    "record": {
+      "signalCount": "38",
+      "confirmed": false
+    },
+    "fact": "38",
+    "confirmed": false
+  },
+  "resolve_pnrr_filters": {
+    "args": {
+      "dim": "component",
+      "q": "Energie"
+    },
+    "ro": "Ce cod de componentă PNRR corespunde căutării Energie? Există o singură potrivire?",
+    "en": "What PNRR component code matches the search Energie? Is there exactly one match?",
+    "record": {
+      "matches": ["C81"]
+    },
+    "fact": "C81",
+    "confirmed": true
+  },
+  "get_pnrr_entity": {
+    "args": {
+      "cui": "91234001"
+    },
+    "ro": "În profilul PNRR al CUI 91234001 câte proiecte apar? Este și beneficiar?",
+    "en": "In the PNRR profile of CUI 91234001 how many projects appear? Is it also a beneficiary?",
+    "record": {
+      "projectCount": "13",
+      "roles": ["contractor", "beneficiary"]
+    },
+    "fact": "13",
+    "confirmed": true
+  },
+  "rank_pnrr_contractors": {
+    "args": {},
+    "ro": "Câte participări are prima firmă în clasamentul implicit al contractanților PNRR? A câștigat toate contractele respective?",
+    "en": "How many participations does the top firm have in the default PNRR contractor ranking? Did it win all those contracts?",
+    "record": {
+      "participationRows": 27
+    },
+    "fact": "27",
+    "confirmed": null
+  },
+  "aggregate_pnrr_payments": {
+    "args": {
+      "groupBy": "component"
+    },
+    "ro": "La plățile PNRR grupate pe componente câți lei are C2? Are aceeași monedă ca C1?",
+    "en": "For PNRR payments grouped by component how many lei are in C2? Does C1 use the same currency?",
+    "record": {
+      "C2": {
+        "amount": "175",
+        "unit": "RON"
+      },
+      "C1": {
+        "amount": "82",
+        "unit": "EUR"
+      }
+    },
+    "fact": "175",
+    "confirmed": false
+  },
+  "resolve_reference_filter": {
+    "args": {
+      "dim": "public_entity",
+      "q": "Nordica"
+    },
+    "ro": "Ce CUI furnizează filtrul de instituții publice pentru Nordica? Există o singură opțiune?",
+    "en": "What CUI does the public entity filter give for Nordica? Is there a single option?",
+    "record": {
+      "options": ["91234015"]
+    },
+    "fact": "91234015",
+    "confirmed": true
+  },
+  "get_reference_public_entity": {
+    "args": {
+      "cui": "91234001"
+    },
+    "ro": "În fișa de referință a instituției publice cu CUI 91234001 care este județul? Este primărie?",
+    "en": "In the reference record for public institution CUI 91234001 which county is listed? Is it a town hall?",
+    "record": {
+      "county": "Alba",
+      "type": "hospital"
+    },
+    "fact": "Alba",
+    "confirmed": false
+  },
+  "search_reference_public_entities": {
+    "args": {},
+    "ro": "În directorul instituțiilor publice câte instituții corespund în total fără filtre? Prima pagină cuprinde toate instituțiile?",
+    "en": "How many matches are in the unfiltered public institution directory in total? Does the first page contain every institution?",
+    "record": {
+      "total": "841",
+      "next": "NX42"
+    },
+    "fact": "841",
+    "confirmed": false
+  },
+  "get_reference_territory": {
+    "args": {
+      "siruta": "54975"
+    },
+    "ro": "Pentru teritoriul SIRUTA 54975, ce județ indică nomenclatorul de referință? Este UAT?",
+    "en": "For SIRUTA 54975 which county does the territory directory list? Is it a UAT?",
+    "record": {
+      "county": "Cluj",
+      "isUat": true
+    },
+    "fact": "Cluj",
+    "confirmed": true
+  },
+  "list_reference_uats": {
+    "args": {
+      "limit": 3
+    },
+    "ro": "Cu 3 rezultate pe pagină, câte UAT-uri sunt în prima pagină a nomenclatorului? Există o pagină următoare?",
+    "en": "With a page size of 3, how many UATs are on the first page of the UAT directory? Is there a next page?",
+    "record": {
+      "names": ["A", "B", "C"],
+      "next": "NX1"
+    },
+    "fact": "3",
+    "confirmed": true
+  },
+  "resolve_reference_classification": {
+    "args": {
+      "q": "6201",
+      "system": "caen_rev2"
+    },
+    "ro": "Ce etichetă are codul 6201 în nomenclatorul CAEN revizia 2? Este o potrivire exactă?",
+    "en": "What label is returned for code 6201 in CAEN revision 2? Is it an exact match?",
+    "record": {
+      "code": "6201",
+      "label": "SoftTest",
+      "match": "exact"
+    },
+    "fact": "SoftTest",
+    "confirmed": true
+  },
+  "resolve_primarii_filters": {
+    "args": {
+      "dim": "county",
+      "q": "Alba"
+    },
+    "ro": "Ce valoare are filtrul de județ Alba pentru transparența primăriilor? Este singura opțiune?",
+    "en": "What is the Alba county filter value for municipal transparency? Is it the sole option?",
+    "record": {
+      "matches": ["AB"]
+    },
+    "fact": "AB",
+    "confirmed": true
+  },
+  "get_primarii_entity_transparency": {
+    "args": {
+      "cui": "91234301"
+    },
+    "ro": "La transparența primăriei 91234301 câte verificări sunt blocate? Lipsesc documentele respective?",
+    "en": "For municipal transparency at CUI 91234301 how many checks were blocked? Were the related documents missing?",
+    "record": {
+      "blocked": "7",
+      "missing": null
+    },
+    "fact": "7",
+    "confirmed": null
+  },
+  "search_ins_datasets": {
+    "args": {
+      "q": "populatie"
+    },
+    "ro": "În căutarea de seturi INS după populatie care este primul cod? Are date UAT?",
+    "en": "Searching INS datasets for populatie, what is the first code? Does it have UAT data?",
+    "record": {
+      "datasetCode": "POP107D",
+      "hasUatData": true
+    },
+    "fact": "POP107D",
+    "confirmed": true
+  },
+  "resolve_ins_territory": {
+    "args": {
+      "q": "Orizont"
+    },
+    "ro": "Ce cod are prima potrivire teritorială INS pentru Orizont? Este unica?",
+    "en": "What is the first INS territory code matching Orizont? Is it unique?",
+    "record": {
+      "territoryCodes": ["CT8", "CT9"]
+    },
+    "fact": "CT8",
+    "confirmed": false
+  },
+  "get_ins_series": {
+    "args": {
+      "datasetCode": "POP107D"
+    },
+    "ro": "În seria INS POP107D care este valoarea cea mai recentă? Este zero și valoarea precedentă?",
+    "en": "What is the latest value in INS series POP107D? Is the preceding value also zero?",
+    "record": {
+      "observations": [
+        {
+          "year": 2024,
+          "value": "0"
+        },
+        {
+          "year": 2023,
+          "value": null
+        }
+      ]
+    },
+    "fact": "0",
+    "confirmed": null
+  },
+  "get_ins_territory_snapshot": {
+    "args": {
+      "datasetCodes": ["POP107D"],
+      "sirutaCode": "54975"
+    },
+    "ro": "În instantaneul teritorial INS pentru SIRUTA 54975 și setul POP107D, care este ultimul an disponibil? Este o valoare lipsă?",
+    "en": "In the INS territory snapshot for SIRUTA 54975 and dataset POP107D what is the latest available year? Is its value missing?",
+    "record": {
+      "year": "2023",
+      "value": "284"
+    },
+    "fact": "2023",
+    "confirmed": false
+  },
+  "get_budget_commitment_dashboard": {
+    "args": {
+      "cui": "91234001",
+      "detailYear": 2023,
+      "yearFrom": 2022,
+      "yearTo": 2023,
+      "frequency": "YEAR",
+      "reportType": "COMMITMENT_DETAILED"
+    },
+    "ro": "În tabloul angajamentelor detaliate anuale 2022–2023 cu detalii pentru 2023, CUI 91234001, câți lei sunt angajați în 2023? Este aceeași sumă ca plățile?",
+    "en": "For the annual detailed commitments dashboard 2022–2023 with detail year 2023, CUI 91234001, how many lei were committed in 2023? Does that equal payments?",
+    "record": {
+      "year": "2023",
+      "committedRON": "378",
+      "paidRON": "217"
+    },
+    "fact": "378",
+    "confirmed": false
+  },
+  "resolve_budget_filter": {
+    "args": {
+      "dim": "functional",
+      "q": "Invatamant"
+    },
+    "ro": "Ce cod dă filtrul funcțional bugetar pentru Invatamant? Este singurul rezultat?",
+    "en": "What code does the budget functional filter give for Invatamant? Is it the only match?",
+    "record": {
+      "matches": ["65.02"]
+    },
+    "fact": "65.02",
+    "confirmed": true
+  },
+  "get_budget_entity_snapshot": {
+    "args": {
+      "cui": "91234001",
+      "year": 2023
+    },
+    "ro": "În fișa de execuție bugetară a CUI 91234001 pe 2023, câți lei sunt cheltuieli? Depășesc veniturile?",
+    "en": "In the 2023 budget execution snapshot for CUI 91234001 how many lei were spent? Did expenses exceed income?",
+    "record": {
+      "year": "2023",
+      "expensesRON": "972",
+      "incomeRON": "894"
+    },
+    "fact": "972",
+    "confirmed": true
+  },
+  "rank_budget_entities": {
+    "args": {
+      "year": 2023
+    },
+    "ro": "În clasamentul bugetar implicit pe 2023 care este primul CUI? Are aceeași sumă ca al doilea?",
+    "en": "In the default 2023 budget ranking what is the leading CUI? Is its amount tied with second place?",
+    "record": {
+      "leaders": [
+        {
+          "cui": "91234057",
+          "amount": "352"
+        },
+        {
+          "cui": "91234098",
+          "amount": "351"
+        }
+      ]
+    },
+    "fact": "91234057",
+    "confirmed": false
+  },
+  "aggregate_budget_by_classification": {
+    "args": {
+      "year": 2023
+    },
+    "ro": "În agregarea bugetară pe clasificări pentru 2023, ce cod apare primul? Este suma lui zero?",
+    "en": "In the 2023 budget breakdown by classification which code comes first? Is its amount zero?",
+    "record": {
+      "code": "65.02",
+      "amount": "187"
+    },
+    "fact": "65.02",
+    "confirmed": false
+  },
+  "get_budget_timeseries": {
+    "args": {
+      "cui": "91234001",
+      "metric": "BALANCE"
+    },
+    "ro": "În seria soldului anual al CUI 91234001, care este soldul în lei pentru 2022? A fost deficit?",
+    "en": "In the annual balance series for CUI 91234001 what was the 2022 balance in lei? Was there a deficit?",
+    "record": {
+      "balanceRON": {
+        "2022": "-168",
+        "2023": "-78"
+      }
+    },
+    "fact": "-168",
+    "confirmed": true
+  },
+  "get_budget_commitment_periods": {
+    "args": {
+      "cui": "91234001",
+      "year": 2023,
+      "reportType": "COMMITMENT_DETAILED"
+    },
+    "ro": "Câte perioade de angajamente detaliate apar pe prima pagină pentru CUI 91234001 în 2023? Apar toate lunile anului?",
+    "en": "How many detailed commitment periods are on the first page for CUI 91234001 in 2023? Are all months present?",
+    "record": {
+      "months": [3, 6, 9, 12]
+    },
+    "fact": "4",
+    "confirmed": false
+  },
+  "get_budget_national_catalog": {
+    "args": {},
+    "ro": "Ce ediție este prima în catalogul bugetelor naționale? Are luni de execuție lipsă?",
+    "en": "Which edition comes first in the national budget catalog? Are any execution months missing?",
+    "record": {
+      "editionId": "2025:law",
+      "missingMonths": ["2025-03"]
+    },
+    "fact": "2025:law",
+    "confirmed": true
+  },
+  "get_budget_approved_totals": {
+    "args": {
+      "input": {
+        "totals": ["REVENUE_TOTAL"],
+        "editionIds": ["2025:law"],
+        "funds": ["STATE_BUDGET"],
+        "measureYears": [2025]
+      }
+    },
+    "ro": "În ediția 2025:law ce total aprobat al veniturilor bugetului de stat pentru anul 2025 apare în mii de lei? Reprezintă încasări efective?",
+    "en": "For edition 2025:law what is the approved 2025 state budget revenue total in thousands of lei? Does this represent actual collections?",
+    "record": {
+      "status": "AVAILABLE",
+      "amount": "441",
+      "unit": "THOUSAND_LEI"
+    },
+    "fact": "441",
+    "confirmed": false
+  },
+  "get_budget_approved_series": {
+    "args": {
+      "input": {
+        "axis": {
+          "ownYearApprovals": {}
+        },
+        "fund": "STATE_BUDGET",
+        "total": "REVENUE_TOTAL",
+        "period": {
+          "type": "YEAR",
+          "selection": {
+            "dates": ["2024", "2025"]
+          }
+        }
+      }
+    },
+    "ro": "În seria aprobărilor proprii fiecărui an 2024 și 2025 pentru veniturile totale ale bugetului de stat, câte mii de lei sunt în 2025? Este o creștere?",
+    "en": "In the state budget total revenue series of own-year approvals for 2024 and 2025 how many thousand lei appear in 2025? Is it an increase?",
+    "record": {
+      "thousandLei": {
+        "2024": "317",
+        "2025": "441"
+      }
+    },
+    "fact": "441",
+    "confirmed": true
+  },
+  "list_budget_approved_records": {
+    "args": {
+      "input": {
+        "source": {
+          "edition": {
+            "editionId": "2025:law",
+            "form": "STATE_BUDGET_SYNTHESIS"
+          }
+        }
+      }
+    },
+    "ro": "În rândurile tipărite din sinteza bugetului de stat 2025:law, ce număr are primul rând afișat? Este valoarea lui absentă?",
+    "en": "Among printed records in the 2025:law state budget synthesis what is the first displayed line number? Is its value missing?",
+    "record": {
+      "lineNumber": "17",
+      "amount": "0"
+    },
+    "fact": "17",
+    "confirmed": false
+  },
+  "get_budget_execution_releases": {
+    "args": {
+      "input": {
+        "months": {
+          "type": "MONTH",
+          "selection": {
+            "dates": ["2025-03"]
+          }
+        }
+      }
+    },
+    "ro": "Câte buletine de execuție ale Ministerului Finanțelor sunt selectate pentru martie 2025? A fost publicat vreun buletin?",
+    "en": "How many Finance Ministry execution releases are selected for March 2025? Was any bulletin published?",
+    "record": {
+      "month": "2025-03",
+      "selected": [],
+      "coverage": "unknown"
+    },
+    "fact": "0",
+    "confirmed": null
+  },
+  "list_budget_execution_observations": {
+    "args": {
+      "input": {
+        "source": {
+          "months": {
+            "type": "MONTH",
+            "selection": {
+              "dates": ["2025-06"]
+            }
+          }
+        },
+        "inputs": ["BGC"],
+        "itemIds": ["mfin.bgc.revenue.total"]
+      }
+    },
+    "ro": "În observațiile tipărite BGC din iunie 2025 pentru mfin.bgc.revenue.total, care este valoarea brută? Este o celulă cu valoare?",
+    "en": "In the June 2025 printed BGC observations for mfin.bgc.revenue.total what is the raw number? Is this a populated cell?",
+    "record": {
+      "month": "2025-06",
+      "rawValue": "712"
+    },
+    "fact": "712",
+    "confirmed": true
+  },
+  "get_budget_national_execution_series": {
+    "args": {
+      "input": {
+        "itemIds": ["mfin.bgc.revenue.total"],
+        "period": {
+          "type": "MONTH",
+          "selection": {
+            "dates": ["2025-06"]
+          }
+        },
+        "basis": "YTD"
+      }
+    },
+    "ro": "În seria BGC cumulată YTD pentru mfin.bgc.revenue.total în iunie 2025, câți lei sunt raportați? Este doar suma lunii iunie?",
+    "en": "For the BGC monthly YTD series mfin.bgc.revenue.total in June 2025 how many lei are reported? Does this cover June alone?",
+    "record": {
+      "month": "2025-06",
+      "basis": "YTD",
+      "amountRON": "45237"
+    },
+    "fact": "45237",
+    "confirmed": false
+  },
+  "resolve_procurement_filter": {
+    "args": {
+      "dim": "cpvDivision",
+      "q": "Constructii"
+    },
+    "ro": "Ce diviziune CPV apare prima pentru Constructii? Este singura potrivire?",
+    "en": "Which CPV division comes first for Constructii? Is it the only match?",
+    "record": {
+      "codes": ["45", "44"]
+    },
+    "fact": "45",
+    "confirmed": false
+  },
+  "search_procurement_contracts": {
+    "args": {
+      "supplierCui": "91234401"
+    },
+    "ro": "În căutarea contractelor SEAP pentru furnizorul 91234401, ce sumă comparabilă în lei are primul contract? Este o valoare oficială exactă?",
+    "en": "In the SEAP contract search for supplier 91234401 what comparable lei value does the first contract have? Is it officially exact?",
+    "record": {
+      "valueRon": "782",
+      "valueState": "official_exact"
+    },
+    "fact": "782",
+    "confirmed": true
+  },
+  "search_procurement_direct_acquisitions": {
+    "args": {
+      "uniqueCode": "DA00000512"
+    },
+    "ro": "În catalogul vechi al achizițiilor directe SEAP ce valoare în lei apare pentru codul unic DA00000512? Este prețul original exact?",
+    "en": "In the legacy SEAP direct acquisition catalog what lei value is shown for unique code DA00000512? Is it the exact original price?",
+    "record": {
+      "uniqueCode": "DA00000512",
+      "valueRon": "614",
+      "valueState": "official_ron_equivalent"
+    },
+    "fact": "614",
+    "confirmed": false
+  },
+  "aggregate_procurement": {
+    "args": {
+      "shape": "breakdown",
+      "dimension": "supplier",
+      "scope": {
+        "authorityCui": "91234001"
+      }
+    },
+    "ro": "În distribuția achizițiilor pe furnizori pentru autoritatea 91234001, câte înregistrări are primul grup? O atribuire dovedește plata?",
+    "en": "In the procurement breakdown by supplier for authority 91234001 how many records are in the first group? Does an award prove payment?",
+    "record": {
+      "recordCount": "84",
+      "awardedRON": "510"
+    },
+    "fact": "84",
+    "confirmed": false
+  },
+  "get_procurement_contract_award_summary": {
+    "args": {
+      "buyerFiscalCode": "91234001"
+    },
+    "ro": "În sinteza atribuirilor de contracte ale cumpărătorului 91234001, câte nu au dată? Există și contracte datate?",
+    "en": "In the contract award summary for buyer 91234001 how many awards have no date? Are there also dated contracts?",
+    "record": {
+      "undated": 3,
+      "dated": 38
+    },
+    "fact": "3",
+    "confirmed": true
+  },
+  "list_procurement_contract_awards": {
+    "args": {
+      "buyerFiscalCode": "91234001"
+    },
+    "ro": "În lista contractelor atribuite de cumpărătorul 91234001, care este primul ID de înregistrare? Are mai mulți câștigători?",
+    "en": "In the list of contracts awarded by buyer 91234001 what is the first record ID? Does it have multiple winners?",
+    "record": {
+      "recordId": "seap:ca:73:4",
+      "winners": ["F1", "F2"]
+    },
+    "fact": "seap:ca:73:4",
+    "confirmed": true
+  },
+  "get_procurement_contract_award_winner_summary": {
+    "args": {
+      "winnerFiscalCode": "91234401"
+    },
+    "ro": "În sinteza contractelor câștigate de firma 91234401, câte sunt câștigate în comun? Sunt toate câștigate individual?",
+    "en": "In the contract winner summary for firm 91234401 how many joint wins appear? Are all wins individual?",
+    "record": {
+      "wins": "13",
+      "jointWins": "4"
+    },
+    "fact": "4",
+    "confirmed": false
+  },
+  "list_procurement_contract_awards_by_winner": {
+    "args": {
+      "winnerFiscalCode": "91234401"
+    },
+    "ro": "În lista contractelor câștigate de firma 91234401 ce cod fiscal are primul cumpărător? Este o atribuire comună?",
+    "en": "In the list of contracts won by firm 91234401 what tax ID does the first buyer have? Is that a joint win?",
+    "record": {
+      "buyerFiscalCode": "91234019",
+      "joint": true
+    },
+    "fact": "91234019",
+    "confirmed": true
+  },
+  "get_procurement_contract_award": {
+    "args": {
+      "recordId": "seap:ca:73:4"
+    },
+    "ro": "Câte loturi are atribuirea cu ID seap:ca:73:4? Primul lot estimat reprezintă totalul contractului?",
+    "en": "How many lots are in award record seap:ca:73:4? Does the first lot estimate represent the whole contract?",
+    "record": {
+      "lotEstimates": ["123", "432", "714"]
+    },
+    "fact": "3",
+    "confirmed": false
+  },
+  "aggregate_procurement_totals": {
+    "args": {
+      "requests": [
+        {
+          "id": "a",
+          "filters": {
+            "procurementKinds": ["contract_award"]
+          }
+        }
+      ]
+    },
+    "ro": "Pentru cererea de totaluri cu identificatorul „a” de tip contract_award, câți lei atribuiți apar? Se pot adăuga din nou câștigurile comune incluse?",
+    "en": "For procurement totals request ID “a” with kind contract_award how many awarded lei appear? Can the included joint wins be added again?",
+    "record": {
+      "id": "a",
+      "awardedRON": "783",
+      "jointSubsetRON": "65"
+    },
+    "fact": "783",
+    "confirmed": false
+  },
+  "resolve_company_filter": {
+    "args": {
+      "dim": "name",
+      "q": "Nordica"
+    },
+    "ro": "Care este primul CUI candidat pentru firma Nordica? Există ambiguitate?",
+    "en": "What is the first candidate CUI for company Nordica? Is the match ambiguous?",
+    "record": {
+      "matches": ["91234065", "91234066"],
+      "ambiguous": true
+    },
+    "fact": "91234065",
+    "confirmed": true
+  },
+  "list_companies": {
+    "args": {
+      "q": "Nordica"
+    },
+    "ro": "În lista firmelor cu numele Nordica, care e data înregistrării primei firme? Dovedește data începerii activității?",
+    "en": "In the company list for name Nordica what is the first registration date? Does it prove the start of operations?",
+    "record": {
+      "registrationDate": "2015-07-12"
+    },
+    "fact": "2015-07-12",
+    "confirmed": false
+  },
+  "company_county_profile": {
+    "args": {
+      "groupBy": "status"
+    },
+    "ro": "În distribuția firmelor pe stări ONRC câte sunt în categoria nerezolvată? Poate fi echivalată cu inactivitatea?",
+    "en": "In the company counts by ONRC status how many are unresolved? Can that be equated with inactivity?",
+    "record": {
+      "unresolved": "47",
+      "status1048": "713"
+    },
+    "fact": "47",
+    "confirmed": false
+  },
+  "company_hub_stats": {
+    "args": {},
+    "ro": "În sinteza națională a registrului firmelor, câte firme active apar? Sunt toate firmele active?",
+    "en": "In the national company directory overview how many active firms appear? Are all companies active?",
+    "record": {
+      "activeCompanies": "713",
+      "totalCompanies": "947"
+    },
+    "fact": "713",
+    "confirmed": false
+  },
+  "get_company_registry": {
+    "args": {},
+    "ro": "Ce ediție ONRC e publicată acum? Există acoperire integrală?",
+    "en": "Which ONRC registry edition is published now? Is coverage complete?",
+    "record": {
+      "editionId": "RO37",
+      "coverage": "partial"
+    },
+    "fact": "RO37",
+    "confirmed": false
+  },
+  "get_company_main_activity_history": {
+    "args": {
+      "cui": "91234401"
+    },
+    "ro": "În istoricul activității principale atribuite firmei 91234401, câte rezultate sunt afișate? S-a schimbat codul?",
+    "en": "In the assigned main activity history for firm 91234401 how many outcomes appear? Did the code change?",
+    "record": {
+      "codes": ["6201", "6201"]
+    },
+    "fact": "2",
+    "confirmed": false
+  },
+  "get_company_analysis_release": {
+    "args": {},
+    "ro": "Ce ediție de analiză a firmelor este disponibilă? Include anul 2023?",
+    "en": "What company analytics release is available? Does it cover 2023?",
+    "record": {
+      "releaseId": "REL83",
+      "years": [2022, 2023, 2024]
+    },
+    "fact": "REL83",
+    "confirmed": true
+  },
+  "aggregate_companies": {
+    "args": {
+      "shape": "stats"
+    },
+    "ro": "În statisticile agregate implicite ale firmelor, câte au depus situații financiare? Au depus toate?",
+    "en": "In the default aggregate company statistics how many firms filed statements? Did all firms file?",
+    "record": {
+      "companies": "139",
+      "filers": "127"
+    },
+    "fact": "127",
+    "confirmed": false
+  },
+  "resolve_legal_filters": {
+    "args": {
+      "dim": "issuer",
+      "q": "Consiliul"
+    },
+    "ro": "Ce identificator apare primul în filtrul de emitenți legislativi pentru Consiliul? Există mai multe opțiuni?",
+    "en": "Which identifier is first in the legislation issuer filter for Consiliul? Are there multiple options?",
+    "record": {
+      "ids": ["341", "371"]
+    },
+    "fact": "341",
+    "confirmed": true
+  },
+  "get_legal_act": {
+    "args": {
+      "actId": "8421"
+    },
+    "ro": "Pentru actul normativ cu ID 8421, ce ID are documentul canonic? Există aliasuri?",
+    "en": "For legal act ID 8421 what is the canonical document ID? Are there aliases?",
+    "record": {
+      "canonicalDocumentId": "13371",
+      "aliases": []
+    },
+    "fact": "13371",
+    "confirmed": false
+  },
+  "search_legal_acts": {
+    "args": {
+      "q": "educatie"
+    },
+    "ro": "Câte rezultate apar în prima pagină a căutării legislative educatie? Sunt toate din același act?",
+    "en": "How many results appear on page one of the legislation search educatie? Are all from one act?",
+    "record": {
+      "hits": [
+        {
+          "actId": "83"
+        },
+        {
+          "actId": "97"
+        }
+      ]
+    },
+    "fact": "2",
+    "confirmed": false
+  },
+  "get_legal_act_links": {
+    "args": {
+      "actId": "8421",
+      "direction": "in"
+    },
+    "ro": "Câte legături legislative către actul 8421 apar în prima pagină? Provin toate din același act?",
+    "en": "How many incoming legal links to act 8421 appear on the first page? Do they all originate from one act?",
+    "record": {
+      "fromActIds": ["812", "812", "812"]
+    },
+    "fact": "3",
+    "confirmed": true
+  },
+  "get_legal_act_timeline": {
+    "args": {
+      "actId": "8421"
+    },
+    "ro": "În cronologia juridică a actului 8421, care este prima dată de intrare în vigoare? Există o abrogare?",
+    "en": "In the legal timeline for act 8421 what is the first effective date? Is there a repeal?",
+    "record": {
+      "effectiveDate": "2015-06-01",
+      "repealDate": "2017-01-03"
+    },
+    "fact": "2015-06-01",
+    "confirmed": true
+  },
+  "get_legal_recent_changes": {
+    "args": {
+      "since": "2024-01-01",
+      "until": "2024-01-31"
+    },
+    "ro": "În modificările legislative dintre 2024-01-01 și 2024-01-31, care este prima dată afișată? E o abrogare primul eveniment?",
+    "en": "Across legislative changes from 2024-01-01 to 2024-01-31 what date appears first? Is the first event a repeal?",
+    "record": {
+      "date": "2024-01-23",
+      "kind": "entry_into_force"
+    },
+    "fact": "2024-01-23",
+    "confirmed": false
+  },
+  "resolve_mo_filter": {
+    "args": {
+      "dim": "mo_issuer",
+      "q": "Consiliul"
+    },
+    "ro": "Ce slug apare primul în filtrul de emitenți al Monitorului Oficial pentru Consiliul? Este unic rezultatul?",
+    "en": "What slug comes first in the Official Gazette issuer filter for Consiliul? Is it the only result?",
+    "record": {
+      "slugs": ["consiliul-x", "consiliul-y"]
+    },
+    "fact": "consiliul-x",
+    "confirmed": false
+  },
+  "find_act_publications": {
+    "args": {
+      "actId": "8421"
+    },
+    "ro": "În ce număr apare prima publicare în Monitorul Oficial a actului 8421? Există mai multe publicări?",
+    "en": "Which issue contains the first Official Gazette publication of act 8421? Are there multiple publications?",
+    "record": {
+      "issues": [731, 812]
+    },
+    "fact": "731",
+    "confirmed": true
+  },
+  "get_act_gazette_timeline": {
+    "args": {
+      "actId": "8421"
+    },
+    "ro": "În cronologia din Monitorul Oficial pentru actul 8421, câte evenimente sunt? Toate au dată?",
+    "en": "In the Gazette timeline for act 8421 how many events appear? Are all dated?",
+    "record": {
+      "dates": ["2015-05-20", null, "2017-01-02"]
+    },
+    "fact": "3",
+    "confirmed": false
+  },
+  "browse_mo_issues": {
+    "args": {
+      "year": 2024
+    },
+    "ro": "La răsfoirea numerelor Monitorului Oficial din 2024, care este primul număr afișat? Este din partea I?",
+    "en": "Browsing 2024 Official Gazette issues what number is displayed first? Is it in Part I?",
+    "record": {
+      "issueNumber": "721",
+      "partCode": "I"
+    },
+    "fact": "721",
+    "confirmed": true
+  },
+  "count_mo_publications_by_issuer": {
+    "args": {
+      "year": 2024
+    },
+    "ro": "Câte publicări are primul emitent din clasamentul Monitorului Oficial pe 2024? Este egalitate cu următorul?",
+    "en": "How many publications does the leading Official Gazette issuer have in 2024? Is the next issuer tied?",
+    "record": {
+      "counts": [32, 32, 28]
+    },
+    "fact": "32",
+    "confirmed": true
+  },
+  "query_legal_analytics": {
+    "args": {
+      "view": "summary"
+    },
+    "ro": "În sumarul statistic al legislației câte acte sunt în populația selectată? Sunt toate legi?",
+    "en": "In the statistical summary of legislation how many acts are in the selected population? Are they all laws?",
+    "record": {
+      "acts": 67,
+      "laws": 15
+    },
+    "fact": "67",
+    "confirmed": false
+  },
+  "resolve_parliament_filters": {
+    "args": {
+      "dim": "group",
+      "q": "Nordica"
+    },
+    "ro": "Ce cod are prima opțiune din filtrul de grupuri parlamentare pentru Nordica? Există mai multe opțiuni?",
+    "en": "What is the first code in the parliamentary group filter for Nordica? Are multiple options returned?",
+    "record": {
+      "codes": ["G31"]
+    },
+    "fact": "G31",
+    "confirmed": false
+  },
+  "get_parliament_law_lineage": {
+    "args": {
+      "actId": "8421"
+    },
+    "ro": "Câte proiecte parlamentare apar în originea legii cu actId 8421? Au toate un vot final disponibil?",
+    "en": "How many parliamentary bills appear in the lineage of law actId 8421? Do all have an available final vote?",
+    "record": {
+      "bills": [
+        {
+          "vote": "adopted"
+        },
+        {
+          "vote": null
+        }
+      ]
+    },
+    "fact": "2",
+    "confirmed": false
+  },
+  "get_parliament_member_activity": {
+    "args": {
+      "mandateKey": "MND71"
+    },
+    "ro": "În activitatea parlamentară pentru mandatul MND71 câte evenimente apar? Sunt toate voturi?",
+    "en": "How many parliamentary activity events appear for mandate MND71? Are all votes?",
+    "record": {
+      "events": [
+        { "id": "A1", "kind": "vote" },
+        { "id": "A2", "kind": "speech" },
+        { "id": "A3", "kind": "question" },
+        { "id": "A4", "kind": "vote" }
+      ]
+    },
+    "fact": "4",
+    "confirmed": false
+  },
+  "rank_parliament_vote_cohesion": {
+    "args": {
+      "billKey": "BIL71"
+    },
+    "ro": "În clasamentul coeziunii pentru proiectul BIL71 ce grup apare primul? Au votat toți membrii săi pentru?",
+    "en": "In the parliamentary vote cohesion ranking for bill BIL71 which group comes first? Did all its members vote in favor?",
+    "record": {
+      "group": "G42",
+      "for": "17",
+      "against": "0",
+      "abstained": "2"
+    },
+    "fact": "G42",
+    "confirmed": false
+  },
+  "search_parliament_speeches": {
+    "args": {
+      "q": "educatie",
+      "sort": "best_match"
+    },
+    "ro": "În căutarea discursurilor parlamentare după educatie în ordinea relevanței, ce cheie are primul discurs? Este și cel mai recent din pagină?",
+    "en": "Searching parliamentary speeches for educatie by best match, what is the first speech key? Is it also the most recent on the page?",
+    "record": {
+      "hits": [
+        {
+          "speechKey": "SP71",
+          "year": 2020
+        },
+        {
+          "speechKey": "SP72",
+          "year": 2023
+        }
+      ]
+    },
+    "fact": "SP71",
+    "confirmed": false
+  },
+  "search_parliament_stenogram_sessions": {
+    "args": {
+      "year": 2023
+    },
+    "ro": "În indexul ședințelor parlamentare din 2023, care e prima cheie de ședință? Are stenogramă completă?",
+    "en": "In the 2023 parliamentary sitting index what is the first session key? Is the transcript complete?",
+    "record": {
+      "sessionKey": "SS71",
+      "availability": "PARTIAL"
+    },
+    "fact": "SS71",
+    "confirmed": false
+  },
+  "get_parliament_stenogram_session": {
+    "args": {
+      "sessionKey": "SS71",
+      "limit": 4
+    },
+    "ro": "Cu 4 rezultate pe pagină, în stenograma ședinței SS71 câte segmente sunt în prima pagină? Mai există segmente?",
+    "en": "With a page size of 4, in the transcript of sitting SS71 how many segments are on the first page? Are there further segments?",
+    "record": {
+      "shown": "4",
+      "total": "13"
+    },
+    "fact": "4",
+    "confirmed": true
+  },
+  "get_parliament_speech_context": {
+    "args": {
+      "speechKey": "SP71"
+    },
+    "ro": "În contextul discursului parlamentar SP71 care este cheia ședinței? Există o intervenție anterioară?",
+    "en": "In the context of parliamentary speech SP71 what is the session key? Is there a preceding contribution?",
+    "record": {
+      "sessionKey": "SS73",
+      "previous": "SP70"
+    },
+    "fact": "SS73",
+    "confirmed": true
+  },
+  "resolve_judicial_filters": {
+    "args": {
+      "dim": "court",
+      "q": "Orizont"
+    },
+    "ro": "Care este primul cod din filtrul de instanțe pentru Orizont? Sunt mai multe potriviri?",
+    "en": "What code is first in the court filter for Orizont? Are there multiple matches?",
+    "record": {
+      "institutionCodes": ["725", "726"]
+    },
+    "fact": "725",
+    "confirmed": true
+  },
+  "get_judicial_case": {
+    "args": {
+      "caseId": "7831"
+    },
+    "ro": "În dosarul cu ID 7831 câte termene apar? Sunt publicate numele părților persoane fizice?",
+    "en": "In court case ID 7831 how many hearings appear? Are the names of individual parties published?",
+    "record": {
+      "hearingCount": "6",
+      "personPartyCount": "4",
+      "partyNamesPublished": false
+    },
+    "fact": "6",
+    "confirmed": false
+  },
+  "get_court_caseload": {
+    "args": {
+      "groupBy": "category",
+      "yearFrom": 2023,
+      "yearTo": 2023
+    },
+    "ro": "În volumul dosarelor grupate pe categorii doar pentru 2023, câte are prima categorie? E mai mare decât a doua?",
+    "en": "For court caseload grouped by category for 2023 alone how many cases are in the first category? Does it exceed the second?",
+    "record": {
+      "counts": [421, 301]
+    },
+    "fact": "421",
+    "confirmed": true
+  },
+  "get_company_litigation": {
+    "args": {
+      "cui": "91234401"
+    },
+    "ro": "În sinteza litigiilor firmei cu CUI 91234401 câte dosare apar? Acoperirea este garantată completă?",
+    "en": "In the litigation summary for company CUI 91234401 how many cases appear? Is complete coverage guaranteed?",
+    "record": {
+      "cases": "13",
+      "coverage": "published links only"
+    },
+    "fact": "13",
+    "confirmed": false
+  },
+  "get_case_legal_references": {
+    "args": {
+      "caseId": "7831"
+    },
+    "ro": "Câte trimiteri la legi are dosarul cu ID 7831? Sunt toate rezolvate unic?",
+    "en": "How many legal references does court case ID 7831 contain? Are all uniquely resolved?",
+    "record": {
+      "citationCount": "13",
+      "resolved": "8"
+    },
+    "fact": "13",
+    "confirmed": false
+  },
+  "list_judicial_courts": {
+    "args": {},
+    "ro": "În lista tuturor instanțelor câte apar? Sunt toate de același nivel?",
+    "en": "How many courts are in the unfiltered court list? Are they all at the same level?",
+    "record": {
+      "levels": ["tribunal", "tribunal", "judecatorie"]
+    },
+    "fact": "3",
+    "confirmed": false
+  },
+  "get_judicial_court": {
+    "args": {
+      "institutionCode": "725"
+    },
+    "ro": "Ce județ apare în fișa instanței cu codul 725? Are specializare declarată?",
+    "en": "Which county is shown in court profile code 725? Is a specialization listed?",
+    "record": {
+      "county": "Cluj",
+      "specialization": null
+    },
+    "fact": "Cluj",
+    "confirmed": false
+  },
+  "list_judicial_cases": {
+    "args": {
+      "year": 2023,
+      "first": 1
+    },
+    "ro": "Cu 1 rezultate pe pagină, în lista dosarelor din 2023 care este primul ID afișat? Sunt toate pe această pagină?",
+    "en": "With a page size of 1, in the 2023 case list which ID appears first? Does this page contain all cases?",
+    "record": {
+      "caseId": "7826",
+      "next": "N81"
+    },
+    "fact": "7826",
+    "confirmed": false
+  },
+  "get_case_lineage": {
+    "args": {
+      "caseId": "7831"
+    },
+    "ro": "În legăturile dintre dosare pentru ID 7831 câte sunt nerezolvate? Sunt toate legăturile confirmate?",
+    "en": "For case ID 7831 how many lineage links are unresolved? Are all links confirmed?",
+    "record": {
+      "toCaseIds": [null, null, "7865"]
+    },
+    "fact": "2",
+    "confirmed": false
+  },
+  "list_company_litigation_cases": {
+    "args": {
+      "cui": "91234401",
+      "first": 1
+    },
+    "ro": "Cu 1 rezultate pe pagină, în lista dosarelor firmei cu CUI 91234401 ce ID apare primul? Mai sunt pagini?",
+    "en": "With a page size of 1, in the list of litigation cases for firm CUI 91234401 which case ID is first? Is there another page?",
+    "record": {
+      "caseId": "7834",
+      "next": "NX2"
+    },
+    "fact": "7834",
+    "confirmed": true
+  },
+  "list_cases_citing_act": {
+    "args": {
+      "targetActId": "8421",
+      "first": 3
+    },
+    "ro": "Cu 3 rezultate pe pagină, în lista dosarelor care citează actul 8421 câte dosare distincte apar în prima pagină? Se repetă un dosar?",
+    "en": "With a page size of 3, among cases citing act 8421 how many distinct cases appear on page one? Does any case repeat?",
+    "record": {
+      "caseIds": ["11", "12", "11"]
+    },
+    "fact": "2",
+    "confirmed": true
+  },
+  "list_judicial_issuing_bodies": {
+    "args": {},
+    "ro": "Câte organisme emitente de hotărâri judecătorești sunt în listă? Sunt toate instanțe?",
+    "en": "How many judicial decision issuing bodies appear in the list? Are they all courts?",
+    "record": {
+      "types": ["court", "tribunal", "commission"]
+    },
+    "fact": "3",
+    "confirmed": false
+  },
+  "list_judicial_decisions": {
+    "args": {
+      "decisionYear": 2023,
+      "sourceSystem": "rejust"
+    },
+    "ro": "În lista hotărârilor din sursa rejust din 2023 ce ID apare primul? Este cunoscut numărul hotărârii?",
+    "en": "In the list of 2023 judicial decisions from source rejust what ID appears first? Is the decision number known?",
+    "record": {
+      "decisionId": "8935",
+      "decisionNo": null
+    },
+    "fact": "8935",
+    "confirmed": false
+  },
+  "get_judicial_decision": {
+    "args": {
+      "decisionId": "8941"
+    },
+    "ro": "Care este anul hotărârii cu ID 8941? Este cunoscută data completă?",
+    "en": "What is the year of judicial decision ID 8941? Is the full date known?",
+    "record": {
+      "decisionYear": "2022",
+      "decisionDate": null
+    },
+    "fact": "2022",
+    "confirmed": false
+  },
+  "get_judicial_decision_by_source": {
+    "args": {
+      "sourceSystem": "rejust",
+      "sourceRef": "REF71"
+    },
+    "ro": "Pentru hotărârea din sursa rejust cu referința exactă REF71 care este ID-ul intern? Este disponibil ECLI?",
+    "en": "For the judicial decision in source system rejust with exact reference REF71 what is its internal ID? Is an ECLI available?",
+    "record": {
+      "decisionId": "8939",
+      "ecli": null
+    },
+    "fact": "8939",
+    "confirmed": false
+  },
+  "list_judicial_decision_subject_links": {
+    "args": {
+      "decisionId": "8935",
+      "first": 2
+    },
+    "ro": "Cu 2 rezultate pe pagină, câte legături către subiecte are hotărârea 8935 în prima pagină? Sunt toate validate?",
+    "en": "With a page size of 2, how many subject links appear on page one for decision 8935? Are all validated?",
+    "record": {
+      "links": [
+        {
+          "validated": true
+        },
+        {
+          "validated": false
+        }
+      ]
+    },
+    "fact": "2",
+    "confirmed": false
+  },
+  "resolve_judicial_decision_filters": {
+    "args": {
+      "dim": "issuingBody",
+      "q": "Orizont"
+    },
+    "ro": "În filtrul de emitenți ai hotărârilor judecătorești pentru Orizont ce cod apare primul? Este unic rezultatul?",
+    "en": "In the judicial decision issuing body filter for Orizont which code comes first? Is it the only result?",
+    "record": {
+      "codes": ["IB7"]
+    },
+    "fact": "IB7",
+    "confirmed": true
+  }
+}

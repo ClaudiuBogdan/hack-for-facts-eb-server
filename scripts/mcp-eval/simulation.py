@@ -20,6 +20,12 @@ def input_miss(expected, received):
     return None
 
 
+def normalized_input(args, defaults):
+    """Only omitted first positions have an equivalent explicit spelling."""
+    return {k: v for k, v in args.items()
+            if not (k in {"page", "offset"} and type(v) is int and v == defaults.get(k))}
+
+
 def single_purchase_page(name, record, args):
     """Only the sole projected result on page one can match with extra pagination."""
     if name != "list_procurement_da_purchases" or set(record["args"]) != {"code"}:
@@ -111,7 +117,9 @@ def serve():
             else:
                 name = context["aliases"].get(name, name) if valid else "invalid"
                 if "records" in context:
-                    # Exact by default. Only the opt-in single-purchase test projects page one.
+                    # An execution case may opt into equivalent first positions.
+                    if valid and context.get('pageDefaults'):
+                        args = normalized_input(args, context['pageDefaults'])
                     record = context["records"].get(name)
                     row = (record["value"] if not stopped and record is not None
                            and json.dumps(args, sort_keys=True) == json.dumps(record["args"], sort_keys=True)

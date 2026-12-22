@@ -2,6 +2,8 @@
 
 The work starts with a public task, the appropriate operation and a plausible alternative. [Naming](mcp-tool-metadata.md) covers the four original comparisons. [Company statements and profiles](mcp-company-tools.md) covers the next two. Keep the callable IDs and both public URLs stable. A display title can be edited without breaking saved calls. The five widget titles and bindings are preserved. Text-only hosts can still call the same handlers.
 
+The [execution study](mcp-execution.md) tests arguments, retrieval, citations and answer quality on the remaining 113 operations.
+
 ## What to check for each operation
 
 1. Read the source and find its closest alternative. Check which arguments it actually accepts and what unavailable, absent, withheld or unconfirmed data means.
