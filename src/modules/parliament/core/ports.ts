@@ -536,9 +536,9 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
   dataFreshness(): Promise<Result<ParliamentDataFreshness, ApiError>>;
 
   // ── AI enrichment metadata (B1 — inference-only, NON-AUTHORITATIVE) ────────────
-  /** Latest valid, public AI metadata for a bill (parliament_bill_metadata_bill_idx). */
+  /** The newest valid AI metadata of a bill; null when that one is not public. */
   findBillAiMetadata(billKey: string): Promise<Result<ParliamentAiBillMetadata | null, ApiError>>;
-  /** Latest valid, PUBLIC-only AI metadata for a control item (restricted rows filtered). */
+  /** The newest valid AI metadata of a control item; null when that one is not public. */
   findControlItemAiMetadata(
     itemKey: string
   ): Promise<Result<ParliamentAiControlItemMetadata | null, ApiError>>;
@@ -752,5 +752,5 @@ export type ResolveDim = ParliamentResolveDim;
 
 /** The kept speech counts; null when there are none to use, and then the database is read. */
 export interface ParliamentSpeechDayCountsPort {
-  get(): Promise<readonly ParliamentSpeechDayCount[] | null>;
+  get(): readonly ParliamentSpeechDayCount[] | null;
 }

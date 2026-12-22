@@ -12,6 +12,7 @@ import {
 import { getParliamentSpeechActivity } from '@/modules/parliament/core/usecases.js';
 import {
   makeSpeechDayCounts,
+  type SpeechDayCountFailure,
   type SpeechDayCountsTimers,
 } from '@/modules/parliament/shell/speech-day-counts.js';
 import { databaseError, type ApiError, type FilterInput } from '@/modules/shared/index.js';
@@ -120,14 +121,14 @@ const harness = () => {
     },
   };
   const answers: ((count: Count) => void)[] = [];
-  const failures: string[] = [];
+  const failures: SpeechDayCountFailure[] = [];
   let started = 0;
   const store = makeSpeechDayCounts({
     count: () => {
       started += 1;
       return new Promise<Count>((resolve) => answers.push(resolve));
     },
-    onFailure: (reason) => failures.push(reason),
+    onFailure: (failure) => failures.push(failure),
     now: () => time,
     timers,
     startWaitMs: 10_000,
@@ -166,79 +167,149 @@ describe('makeSpeechDayCounts', () => {
     await h.advance(10_000);
     expect(h.started()).toBe(1);
     await h.answer(ok(COUNTS));
-    expect(await h.store.get()).toBe(COUNTS);
+    expect(h.store.get()).toBe(COUNTS);
     await h.advance(HOUR - 1);
     expect(h.started()).toBe(1);
     await h.advance(1);
     expect(h.started()).toBe(2);
     // The old counts answer while the new ones are read.
-    expect(await h.store.get()).toBe(COUNTS);
+    expect(h.store.get()).toBe(COUNTS);
     const newer = [...COUNTS, { date: '2026-12-16', chamber: 'senat', total: 1 }];
     await h.answer(ok(newer));
-    expect(await h.store.get()).toBe(newer);
+    expect(h.store.get()).toBe(newer);
   });
 
-  it('runs one count for all visitors who come before the first one is done', async () => {
+  it('gives nothing before the first count is done, and no visitor starts or waits for one', async () => {
     const h = harness();
     h.store.start();
-    const visitors = Promise.all([h.store.get(), h.store.get(), h.store.get()]);
+    expect(h.store.get()).toBeNull();
+    expect(h.started()).toBe(0);
     await h.advance(10_000);
+    expect(h.store.get()).toBeNull();
     expect(h.started()).toBe(1);
     await h.answer(ok(COUNTS));
-    expect(await visitors).toEqual([COUNTS, COUNTS, COUNTS]);
-    await h.advance(HOUR - 1);
-    expect(h.started()).toBe(1);
+    expect(h.store.get()).toBe(COUNTS);
   });
 
-  it('keeps the old counts when a later count fails or finds nothing, and tries again', async () => {
+  it('waits one to two minutes before the first count', () => {
+    const waits: number[] = [];
+    for (let i = 0; i < 200; i += 1) {
+      const store = makeSpeechDayCounts({
+        count: () => Promise.resolve(ok(COUNTS)),
+        timers: { set: (_run, ms) => waits.push(ms), clear: () => undefined },
+      });
+      store.start();
+      store.close();
+    }
+    expect(waits).toHaveLength(200);
+    expect(Math.min(...waits)).toBeGreaterThanOrEqual(MINUTE);
+    expect(Math.max(...waits)).toBeLessThanOrEqual(2 * MINUTE);
+  });
+
+  it('keeps the old counts when later ones fail or find nothing: again after 75 s, then 5 minutes', async () => {
     const h = harness();
     h.store.start();
     await h.advance(10_000);
     await h.answer(ok(COUNTS));
     await h.advance(HOUR);
     await h.answer(failure);
-    expect(await h.store.get()).toBe(COUNTS);
-    await h.advance(5 * MINUTE);
+    expect(h.store.get()).toBe(COUNTS);
+    await h.advance(75_000 - 1);
+    expect(h.started()).toBe(2);
+    await h.advance(1);
     expect(h.started()).toBe(3);
     await h.answer(ok([]));
-    expect(await h.store.get()).toBe(COUNTS);
-    // Told once while counts keep failing, and again only after one has worked.
-    expect(h.failures).toEqual(['Database']);
-    await h.advance(5 * MINUTE);
+    expect(h.store.get()).toBe(COUNTS);
+    await h.advance(5 * MINUTE - 1);
+    expect(h.started()).toBe(3);
+    await h.advance(1);
+    expect(h.started()).toBe(4);
     await h.answer(ok(COUNTS));
     await h.advance(HOUR);
-    await h.answer(ok([]));
-    expect(h.failures).toEqual(['Database', 'empty']);
+    expect(h.started()).toBe(5);
   });
 
-  it('takes a count that throws as a failed one', async () => {
-    let calls = 0;
+  it('tells once while counts keep failing, and again only after one has worked', async () => {
+    const h = harness();
+    h.store.start();
+    await h.advance(10_000);
+    await h.advance(15_000);
+    await h.answer(err(databaseError('count failed', { code: '57014', message: 'private words' })));
+    expect(h.failures).toEqual([{ reason: 'Database', ms: 15_000, code: '57014' }]);
+    await h.advance(75_000);
+    await h.answer(failure);
+    await h.advance(5 * MINUTE);
+    await h.answer(ok(COUNTS));
+    expect(h.failures).toHaveLength(1);
+    await h.advance(HOUR);
+    await h.answer(ok([]));
+    expect(h.failures.slice(1)).toEqual([{ reason: 'empty', ms: 0 }]);
+  });
+
+  it('goes on counting when telling about a failure throws', async () => {
+    let counts = 0;
+    let run: (() => void) | undefined;
     const store = makeSpeechDayCounts({
       count: () => {
-        calls += 1;
-        return Promise.reject(new Error('unexpected'));
+        counts += 1;
+        return Promise.resolve(counts === 1 ? failure : ok(COUNTS));
       },
+      onFailure: () => {
+        throw new Error('the log is gone');
+      },
+      timers: {
+        set: (next) => {
+          run = next;
+          return 1;
+        },
+        clear: () => undefined,
+      },
+      startWaitMs: 1,
     });
-    expect(await store.get()).toBeNull();
-    expect(await store.get()).toBeNull();
-    expect(calls).toBe(1);
+    store.start();
+    for (let i = 0; i < 2; i += 1) {
+      run?.();
+      for (let j = 0; j < 10; j += 1) await Promise.resolve();
+    }
+    expect(store.get()).toBe(COUNTS);
     store.close();
   });
 
-  it('gives nothing after a failed first count, and does not count again for each visitor', async () => {
+  it('tells nothing about a count that fails after the close', async () => {
     const h = harness();
     h.store.start();
     await h.advance(10_000);
+    h.store.close();
     await h.answer(failure);
-    expect(await h.store.get()).toBeNull();
-    expect(await h.store.get()).toBeNull();
-    expect(h.started()).toBe(1);
-    await h.advance(5 * MINUTE);
-    expect(h.started()).toBe(2);
-    // A visitor during a retry is sent to the database at once.
-    expect(await h.store.get()).toBeNull();
-    await h.answer(ok(COUNTS));
-    expect(await h.store.get()).toBe(COUNTS);
+    expect(h.failures).toEqual([]);
+    expect(h.timersLeft()).toBe(0);
+  });
+
+  it('takes a count that throws as a failed one', async () => {
+    const failures: SpeechDayCountFailure[] = [];
+    const waits: number[] = [];
+    let run: (() => void) | undefined;
+    const store = makeSpeechDayCounts({
+      count: () =>
+        Promise.reject(Object.assign(new Error('private words'), { code: 'not a code' })),
+      onFailure: (told) => failures.push(told),
+      now: () => 0,
+      timers: {
+        set: (next, ms) => {
+          run = next;
+          return waits.push(ms);
+        },
+        clear: () => undefined,
+      },
+      startWaitMs: 1,
+    });
+    store.start();
+    run?.();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(failures).toEqual([{ reason: 'thrown', ms: 0 }]);
+    expect(waits).toEqual([1, 75_000]);
+    expect(store.get()).toBeNull();
+    store.close();
   });
 
   it('does not use counts older than a day', async () => {
@@ -247,16 +318,18 @@ describe('makeSpeechDayCounts', () => {
     await h.advance(10_000);
     await h.answer(ok(COUNTS));
     await h.advance(HOUR);
+    await h.answer(failure);
+    await h.advance(75_000);
     const failFor = async (ms: number) => {
       for (let passed = 0; passed < ms; passed += 5 * MINUTE) {
         await h.answer(failure);
         await h.advance(5 * MINUTE);
       }
     };
-    await failFor(23 * HOUR);
-    expect(await h.store.get()).toBe(COUNTS);
-    await failFor(5 * MINUTE);
-    expect(await h.store.get()).toBeNull();
+    await failFor(23 * HOUR - 5 * MINUTE);
+    expect(h.store.get()).toBe(COUNTS);
+    await failFor(10 * MINUTE);
+    expect(h.store.get()).toBeNull();
   });
 
   it('stops counting when it is closed', async () => {
@@ -266,7 +339,7 @@ describe('makeSpeechDayCounts', () => {
     await h.advance(HOUR);
     expect(h.started()).toBe(0);
     expect(h.timersLeft()).toBe(0);
-    expect(await h.store.get()).toBeNull();
+    expect(h.store.get()).toBeNull();
   });
 
   it('plans no further count when it is closed during one', async () => {
@@ -304,7 +377,7 @@ describe('getParliamentSpeechActivity', () => {
       {
         repo,
         meili: null,
-        ...(counts !== undefined && { speechDayCounts: { get: () => Promise.resolve(counts) } }),
+        ...(counts !== undefined && { speechDayCounts: { get: () => counts } }),
       },
       2026,
       filter,
