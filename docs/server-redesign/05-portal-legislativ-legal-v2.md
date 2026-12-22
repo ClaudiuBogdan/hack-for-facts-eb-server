@@ -129,19 +129,33 @@ behaviour unchanged.
   - GraphQL `LegalRenderInfo.generationToken`, with `textSha256` deprecated to the same value;
   - the ETag, `W/"<token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>"` (legacy source only; legal_v2 is `no-store`).
 
-  `meta.bodyMask` (`cnp/<version>+tldf-fold/<version>`) names the masks the body went through. The placeholder has the CNP's length, so
+  `meta.bodyMask` (`cnp/<version>+tldf-fold/<version>`) names the masks the body went through. The placeholder has the masked text's length, so
   spans and offsets stay valid. The response hook masks each JSON string alone. A run's `sep` is the source's exact
-  gap, so the payload's fold is the source text, and the route first masks every CNP in that fold with a strict
-  matcher, giving each run back its slice (`core/mask-runs.ts`). That covers a CNP split across runs, children or
-  sibling blocks, and one right after hex letters, which the hook's digest exception would pass. None was split
-  among 683 on three dev forms (2026-11-30); all 683 were masked live on Chronos dev (2026-12-01).
+  gap, so the payload's fold is the source text, and the route first applies the digit mask of legislation texts to
+  that fold, giving each run back its slice (`core/mask-runs.ts`). That covers a number split across runs, children or
+  sibling blocks, and one right after hex letters, which the hook's digest exception would pass.
+
+  **Digit mask of legislation texts (2026-12-22, `src/common/privacy/act-text.ts`).** It masks every run of exactly 13
+  digits, and a valid CNP written in groups on one line (one space, dot or dash between groups, never inside the year,
+  month or day). Near a code it also masks runs of 12 and 14 digits, and groups with a code's usual shape give or take
+  one digit: in the render only when the payload holds a valid code or names one ("CNP", "cod numeric personal"), in
+  short texts (titles, excerpts, summaries, tool answers) always. An excerpt's edges are masked from 6 digits on. A
+  legislation query or tool call whose arguments hold a number the first two rules mask is refused. The mask covers
+  every exit of the module:
+  - the render body and its `meta`, and the analytics route;
+  - every `String` and `JSON` field of the `Legal*` and `Mo*` GraphQL types, whichever module returns them
+    (`shell/text-mask.ts`), except cursors, tokens and hashes;
+  - the answers of the legislation and gazette MCP tools, the act title other modules read through the loader, and the
+    legislation documents of the general search.
+
+  Bump `LEGAL_FOLD_MASK_VERSION` (render) and `ACT_TEXT_MASK_VERSION` (analytics) with any change to the rule.
 
   A CNP split across two chunks of one document is not covered: each chunk is a separate response, masked alone.
   It needs digits on both sides of a chunk cut, in one of two places:
   - a text-only unit, which the compiler cuts every 32,768 UTF-16 units with no separator;
   - a structured chunk boundary where two top-level blocks have no gap between them.
 
-  A count over every multi-chunk unit on 2026-12-01 (5,933 units, legislation-prod) found 0 such cuts: every
+  A count over every multi-chunk unit on 2026-12-21 (5,937 units, legislation-prod) found 0 such cuts: every
   structured cut had a separator, and none of the 5 text-only cuts had a digit on both sides. The next loader
   version adds a compiler gate against such a cut and a blocking post-load check, so the route has no cross-chunk
   pass.

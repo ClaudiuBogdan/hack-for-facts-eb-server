@@ -13,6 +13,7 @@
 
 import { err, ok, type Result } from 'neverthrow';
 
+import { maskActText } from '@/common/privacy/act-text.js';
 import {
   invalidInput,
   serviceUnavailable,
@@ -149,7 +150,10 @@ const AMBIGUITY_LISTED = 10;
 const listCandidates = (acts: readonly LegalAct[]): string =>
   acts
     .slice(0, AMBIGUITY_LISTED)
-    .map((act) => `${act.actId} ${act.displayCitation} (${act.issuerSlug ?? '—'}, ${act.status})`)
+    .map(
+      (act) =>
+        `${act.actId} ${maskActText(act.displayCitation)} (${act.issuerSlug ?? '—'}, ${act.status})`
+    )
     .join('; ') + (acts.length > AMBIGUITY_LISTED ? '; …' : '');
 
 /** The act when one holds the identity; an ambiguity error naming them otherwise. */

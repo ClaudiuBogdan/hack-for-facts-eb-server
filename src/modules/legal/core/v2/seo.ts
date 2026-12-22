@@ -12,12 +12,15 @@
  * approved, 2026-12-04), and a given-name pair nulls the subject only.
  *
  * SUBJECT (personal-data's ruling, confirmed by the owner 2026-12-04): served only where indexing
- * is OPEN, CNPs masked with the legal fold rule, and null even then when 11 or more digits in a
- * row remain, the line holds a person marker, or a given name sits next to another name word
+ * is OPEN, CNPs masked with the legal fold rule, and null even then when that rule masks any other
+ * number, 11 or more digits in a row remain, the line holds a person marker, or a given name sits next to another name word
  * (owner, root's question tool 2026-12-04: "Add the guard"; personal-data's rule, no context
  * exception). `servedSubject` is the one function that decides it; any surface that carries the
  * subject calls it.
  */
+import { actTextRanges } from '@/common/privacy/act-text.js';
+import { isValidCnp } from '@/common/privacy/cnp.js';
+
 import { GIVEN_NAME_TOKENS, NAME_TOKENS } from './seo-names.js';
 import { maskCnpAcrossRuns } from '../mask-runs.js';
 
@@ -154,7 +157,7 @@ const foldText = (block: SubjectBlock, joiner: string): string => {
   let text = '';
   for (const item of items) {
     if (item.run !== undefined) text += (item.run.sep ?? '') + item.run.text;
-    else if (item.child !== undefined) text += joiner + foldText(item.child, joiner);
+    else if (item.child !== undefined) text += joiner + foldText(item.child, joiner) + joiner;
   }
   return text;
 };
@@ -254,6 +257,14 @@ export const decideSubject = (
 ): SubjectOutcome => {
   if (indexing !== 'OPEN') return { subject: null, reason: 'not_open' };
   if (subtitle === null) return { subject: null, reason: 'no_subtitle' };
+  // A masked number that is not a plain CNP says the line is not a subject: refused, as any other
+  // long digit run is.
+  for (const reading of [foldText(subtitle, ' '), foldText(subtitle, '')]) {
+    if (
+      actTextRanges(reading, { near: true }).some((r) => !isValidCnp(reading.slice(r.start, r.end)))
+    )
+      return { subject: null, reason: 'long_digit_run' };
+  }
   const masked =
     (maskCnpAcrossRuns({ blocks: [subtitle] })['blocks'] as readonly SubjectBlock[])[0] ?? subtitle;
   const text = foldText(masked, ' ').replace(/\s+/gu, ' ').trim();

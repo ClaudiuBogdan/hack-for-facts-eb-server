@@ -9,8 +9,8 @@
  *   its list is fresh, and that index is cached five minutes at most. A ready type's list serves
  *   on its own; a type not yet built answers 503 no-store, never an empty part.
  * - 404 for an unknown type, a malformed part, or a part outside a known range; 503 when the
- *   type's list is missing or expired (its range is unknown); 429 from the routes' own per-IP
- *   bucket (`sitemap:<ip>`, 60 a minute), taken before any build is scheduled.
+ *   type's list is missing or expired (its range is unknown); 429 from the routes' own bucket
+ *   per caller (`sitemap:<address>`, 60 a minute), taken before any build is scheduled.
  * - A 200 is `public, max-age` of at most an hour and never past the list's expiry (the index:
  *   the earliest expiry of its types); every error is `no-store`. The paging hook still makes a
  *   request with credentials `private, no-store`.
@@ -20,20 +20,14 @@
  * part; an error echoes no input.
  */
 
-import {
-  ELEVEN_DIGIT_RUN,
-  maxAgeSeconds,
-  parsePart,
-  partOf,
-  partsFor,
-  sitemapType,
-} from '../../core/sitemap.js';
+import { maxAgeSeconds, parsePart, partOf, partsFor, sitemapType } from '../../core/sitemap.js';
+import { callerAddress } from '../middleware/caller-address.js';
 
 import type { SitemapStore } from './snapshot-store.js';
 import type { RateLimiter } from '../middleware/rate-limiter.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest, onSendHookHandler } from 'fastify';
 
-/** The routes' own per-IP bucket. */
+/** The routes' own bucket per caller. */
 export const SITEMAP_RATE_LIMIT = { maxTokens: 60, windowMs: 60_000 } as const;
 
 export interface SitemapRoutesDeps {
@@ -70,10 +64,6 @@ const noStoreUnlessOk: onSendHookHandler = (_request, reply, payload, done) => {
   done(null, payload);
 };
 
-/** The client address as the bucket key; an address no network gives is one shared key. */
-const bucketKey = (ip: string): string =>
-  ELEVEN_DIGIT_RUN.test(ip) || ip.length > 64 ? 'sitemap:unreadable' : `sitemap:${ip}`;
-
 /** The longest public lifetime of an index that still leaves a type out, in seconds. */
 const INCOMPLETE_INDEX_SECONDS = 300;
 
@@ -82,7 +72,9 @@ export const registerSitemapRoutes = (app: FastifyInstance, deps: SitemapRoutesD
 
   /** The routes' own bucket, before anything else; true when the request was refused. */
   const refusedByRate = (request: FastifyRequest, reply: FastifyReply): boolean => {
-    const limit = deps.limiter.consume(bucketKey(request.ip));
+    const address = callerAddress(request);
+    if (address === undefined) return false;
+    const limit = deps.limiter.consume(`sitemap:${address}`);
     if (limit.allowed) return false;
     fail(
       request,

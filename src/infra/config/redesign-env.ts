@@ -70,9 +70,10 @@ const RedesignEnvSchema = Type.Object({
   BULLMQ_REDIS_PASSWORD: Type.Optional(Type.String({ minLength: 1 })),
   BULLMQ_REDIS_CA_FILE: Type.Optional(Type.String({ minLength: 1 })),
   // ── behind-proxy client identity (review X/F15) ─────────────────────────
-  // Rate limits key on the client IP; trusting X-Forwarded-For is only correct
-  // behind a gateway that sets it. Same contract as the legacy server
-  // (`trust-proxy.ts`): true/false, hop count, or a proxy list; default on.
+  // Decides `request.ip`; trusting X-Forwarded-For is only correct behind a
+  // gateway that sets it. The limits per caller count by `callerAddress`, not by
+  // `request.ip`. Same contract as the legacy server (`trust-proxy.ts`):
+  // true/false, hop count, or a proxy list; default on.
   TRUST_PROXY: Type.Optional(Type.String()),
   // ── procurement analytics + record-list search (review X/F13) ──────────
   PROD_CLICKHOUSE_URL: Type.Optional(Type.String()),
@@ -805,6 +806,8 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
     ...(queueRedis !== undefined && { queueRedis }),
     ...(auth !== undefined && { auth }),
     ...(userData !== undefined && { userData }),
+    // Keep it on behind the gateway: with `false` every request has the gateway's address. The
+    // limits per caller do not read `request.ip`; they count by `callerAddress`.
     trustProxy: parseTrustProxy(e.TRUST_PROXY) ?? true,
     port: parseIntOr(e.PORT, 3010),
     host: e.HOST ?? '0.0.0.0',

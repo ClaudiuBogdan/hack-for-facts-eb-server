@@ -259,7 +259,7 @@ prod, see §15.1)**: `legal_act`, `portal_section`, `mo_act` (+ deferred
 - `clients/`: `meili-client`, `opensearch-client`, `synthetic-client` (embeddings
   - chat for `ask`). Same interfaces as the old unified module; config via env.
 - `middleware/`: in-process `cache` (TTL+LRU, `invalidateByPrefix`), token-bucket
-  `rate-limiter` (per-IP, for AI/expensive endpoints), `auth-bypass` (data API is
+  `rate-limiter` (per caller, keyed by `callerAddress`, for AI/expensive endpoints), `auth-bypass` (data API is
   public-read; see §8), centralized `error-handler` (maps `ApiError` → HTTP).
 
 ---
@@ -976,7 +976,7 @@ anonymous and never rejects a first page.
   replaces the design review's decision 5 (a private channel).
 - **Before the switch can be turned on:**
   - the client paging foundation is live on dev;
-  - the per-IP rate limit has shipped;
+  - the per-caller rate limit has shipped;
   - root has the owner's go at switch-on time.
 
 ### 15.10 Sitemap key lists — the ids behind the client's child sitemaps (owner, 1 Dec 2026)
@@ -994,7 +994,7 @@ sitemap files.
   - `GET /api/v1/sitemap/{type}?part=n` returns `{ type, part, parts, total, keys }`, at most
     50,000 keys a part, in a stable order. A ready type serves on its own.
   - 404 for an unknown or disabled type, a malformed part or a part out of range; 503 while a
-    type's list is missing or expired; 429 from the routes' own per-IP bucket (60 a minute).
+    type's list is missing or expired; 429 from the routes' own per-caller bucket (60 a minute).
   - A 200 is `public, max-age` of at most an hour and never past the list's expiry. Every error
     is `no-store`; the paging hook keeps a request with credentials `private, no-store`. The
     route is declared `open` in the paging registry, with `query.part`.

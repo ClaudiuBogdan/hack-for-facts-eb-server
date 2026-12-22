@@ -1,6 +1,6 @@
 /**
- * CNPs in TLDF text, masked over the payload's READING text (owner decision 2026-11-30: the API
- * masks every CNP it serves).
+ * The digit mask of TLDF text (`common/privacy/act-text.ts` holds the rule), applied to the
+ * payload's READING text.
  *
  * The app-wide response hook masks each JSON string on its own. A TLDF payload splits its text
  * into runs, and a run's `sep` is the exact one-character gap of the source text, absent where
@@ -9,18 +9,24 @@
  * runs and children by span start, a run first at an equal start), IS the source text: digits
  * that touch in the fold touched in the source, across runs, children and sibling blocks alike.
  *
- * This masks every valid CNP in that fold with the same-length placeholder and gives each run
- * back its own slice, so every span and offset stays valid. The matcher is strict: a run of
- * exactly 13 digits not touching another digit. The hook's hex-token exception (for digests) does
- * not apply to prose: "abc" before a CNP must not exempt it.
+ * This applies the rule to that fold and gives each run back its own slice of the masked text, the
+ * same length, so every span and offset stays valid; a `sep` inside a masked range stays as it is.
+ * The rest of the payload's strings (labels, link targets, image descriptions) are masked one by
+ * one. The hook's hex-token exception (for digests) does not apply to prose.
  *
- * Bounds: one payload. A CNP split across two chunks of one document is not seen here. That needs
+ * Bounds: one payload. A number split across two chunks of one document is not seen here. That needs
  * digits on both sides of a chunk cut: a text-only unit's 32,768-unit cut, or two top-level blocks
- * with no gap at a structured boundary. The corpus held none on 2026-12-01. The next loader version adds
- * a compiler gate and a blocking post-load check for it (docs/server-redesign/05). Copy-on-write: a payload with no CNP in
- * its runs is returned as is.
+ * with no gap at a structured boundary. The corpus held none on 2026-12-21
+ * (docs/server-redesign/05). Copy-on-write: a payload with nothing to mask is returned as is.
  */
-import { CNP_PLACEHOLDER, isValidCnp } from '@/common/privacy/cnp.js';
+import {
+  actTextRanges,
+  holdsCodeContext,
+  holdsCodeContextDeep,
+  maskActTextDeep,
+  mergeRanges,
+  replaceRanges,
+} from '@/common/privacy/act-text.js';
 
 interface Run {
   readonly text: string;
@@ -38,27 +44,7 @@ interface Block {
  * the legal render ETag and `meta.bodyMask` next to the shared CNP_MASK_VERSION: bump it with any
  * change to what this masks, so no body masked under another rule revalidates with a 304.
  */
-export const LEGAL_FOLD_MASK_VERSION = '1';
-
-const CNP_LENGTH = 13;
-const isDigit = (c: number): boolean => c >= 48 && c <= 57;
-
-/** Start offsets of the valid CNPs in `text`: maximal digit runs of exactly 13. */
-export const strictCnpStarts = (text: string): number[] => {
-  const starts: number[] = [];
-  let i = 0;
-  while (i < text.length) {
-    if (!isDigit(text.charCodeAt(i))) {
-      i += 1;
-      continue;
-    }
-    let j = i;
-    while (j < text.length && isDigit(text.charCodeAt(j))) j += 1;
-    if (j - i === CNP_LENGTH && isValidCnp(text.slice(i, j))) starts.push(i);
-    i = j;
-  }
-  return starts;
-};
+export const LEGAL_FOLD_MASK_VERSION = '3';
 
 /**
  * Every run of the payload, in fold order (`tldfToPlainText`), with its display LINE: the runs of
@@ -112,18 +98,24 @@ const rebuild = (blocks: readonly Block[], replaced: ReadonlyMap<Run, Run>): rea
   return changed > 0 ? next : blocks;
 };
 
-/** The TLDF payload (envelope or chunk) with every CNP in its reading text masked. */
-export const maskCnpAcrossRuns = (tldf: Record<string, unknown>): Record<string, unknown> => {
-  const blocks = tldf['blocks'];
-  if (!Array.isArray(blocks)) return tldf;
+/**
+ * The blocks with the rule applied to the reading text of their runs. `near` says whether the
+ * payload holds a code or names one, there or in another string (`context`), so the rules for text
+ * near a code apply to all of it.
+ */
+const maskBlocks = (
+  blocks: readonly Block[],
+  context: () => boolean
+): { blocks: readonly Block[]; near: boolean } => {
   const placed: { run: Run; line: number }[] = [];
-  foldRuns(blocks as Block[], placed, { line: 0 });
+  foldRuns(blocks, placed, { line: 0 });
   const runs = placed.map((p) => p.run);
 
   // Two readings of the same text. The fold is the source text (digits that touch there
   // touched in the source); the display text adds a non-digit at every line edge (what a reader
-  // sees joined). A CNP in either is masked: neighbouring digits in another line must not hide
-  // one a reader sees alone.
+  // sees joined). What the rule finds in either is masked: neighbouring digits in another line
+  // must not hide a number a reader sees alone. A line is the source's: groups one space apart are
+  // one number there even when they stand in neighbouring cells.
   const textStart: number[] = [];
   const displayShift: number[] = [];
   let fold = '';
@@ -138,7 +130,8 @@ export const maskCnpAcrossRuns = (tldf: Record<string, unknown>): Record<string,
     display += run.text;
   });
   const fromDisplay = (at: number): number => {
-    // The run holding display offset `at` (a CNP never covers a line edge in the display).
+    // The run holding the digit at display offset `at` (a range starts and ends on a digit, and
+    // a digit is always run text; a range never covers a line edge in the display).
     let lo = 0;
     let hi = runs.length - 1;
     while (lo < hi) {
@@ -148,32 +141,23 @@ export const maskCnpAcrossRuns = (tldf: Record<string, unknown>): Record<string,
     }
     return at - (displayShift[lo] ?? 0);
   };
-  const starts = [
-    ...new Set([...strictCnpStarts(fold), ...strictCnpStarts(display).map(fromDisplay)]),
-  ].sort((a, b) => a - b);
-  if (starts.length === 0) return tldf;
+  const near = holdsCodeContext(fold) || holdsCodeContext(display) || context();
+  const ranges = mergeRanges([
+    ...actTextRanges(fold, { near }),
+    ...actTextRanges(display, { near }).map(({ start, end }) => ({
+      start: fromDisplay(start),
+      end: fromDisplay(end - 1) + 1,
+    })),
+  ]);
+  if (ranges.length === 0) return { blocks, near };
+  const masked = replaceRanges(fold, ranges);
 
-  // The masked fold, built once (overlapping matches from the two readings share their chars).
-  // A sep is a single non-digit gap, so a match covers run text only.
-  const parts: string[] = [];
-  let last = 0;
-  for (const start of starts) {
-    const stop = start + CNP_LENGTH;
-    if (stop <= last) continue;
-    if (start >= last) parts.push(fold.slice(last, start), CNP_PLACEHOLDER);
-    else parts.push(CNP_PLACEHOLDER.slice(last - start));
-    last = stop;
-  }
-  parts.push(fold.slice(last));
-  const masked = parts.join('');
-
-  // Each run touched by a match takes its slice of the masked fold (one pass, both in order).
+  // Each run touched by a range takes its slice of the masked fold (one pass, both in order).
   const replaced = new Map<Run, Run>();
   let k = 0;
-  for (const start of starts) {
-    const stop = start + CNP_LENGTH;
+  for (const { start, end } of ranges) {
     while (k < runs.length && (textStart[k] ?? 0) + (runs[k]?.text.length ?? 0) <= start) k += 1;
-    for (let j = k; j < runs.length && (textStart[j] ?? 0) < stop; j += 1) {
+    for (let j = k; j < runs.length && (textStart[j] ?? 0) < end; j += 1) {
       const run = runs[j];
       const at = textStart[j];
       if (run === undefined || at === undefined || replaced.has(run)) continue;
@@ -181,5 +165,18 @@ export const maskCnpAcrossRuns = (tldf: Record<string, unknown>): Record<string,
       if (text !== run.text) replaced.set(run, { ...run, text });
     }
   }
-  return { ...tldf, blocks: rebuild(blocks as Block[], replaced) };
+  return { blocks: rebuild(blocks, replaced), near };
+};
+
+/** The TLDF payload (envelope, manifest or chunk) with the rule applied to all its text. */
+export const maskCnpAcrossRuns = (tldf: Record<string, unknown>): Record<string, unknown> => {
+  const blocks = tldf['blocks'];
+  const context = (): boolean => holdsCodeContextDeep(tldf, 'text');
+  if (!Array.isArray(blocks)) return maskActTextDeep(tldf, { near: context() });
+  const masked = maskBlocks(blocks as Block[], context);
+  return maskActTextDeep(masked.blocks === blocks ? tldf : { ...tldf, blocks: masked.blocks }, {
+    near: masked.near,
+    // A run's text is masked through the fold, never on its own: its neighbours decide with it.
+    skippedKey: 'text',
+  });
 };

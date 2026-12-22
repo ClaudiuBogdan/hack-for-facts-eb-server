@@ -14,6 +14,8 @@
  * a dangling ref, which would be a lie about an act that doesn't exist.
  */
 
+import { maskActText } from '@/common/privacy/act-text.js';
+
 import type { LegalActsRepo } from '../../core/ports.js';
 import type { LegalActByIdLoader, LegalActRef } from '@/modules/shared/index.js';
 
@@ -30,7 +32,7 @@ export interface LegalActLoaderDeps {
 /** Map a resolved domain act to the kernel's minimal cross-module ref. */
 const toRef = (act: { actId: string; displayCitation: string; actType: string }): LegalActRef => ({
   actId: act.actId,
-  title: act.displayCitation,
+  title: maskActText(act.displayCitation),
   actType: act.actType,
   resolutionStatus: 'resolved',
 });
