@@ -30,6 +30,15 @@ describe('isNaturalPersonForm', () => {
     );
   });
 
+  it.each([
+    ['more than one recorded form', 'legal_form_multiple_values'],
+    ['a form that cannot be shown', 'legal_form_unresolved'],
+    ['no recorded form', 'legal_form_unverified'],
+    ['a reason of a later edition', 'a_reason_of_a_later_edition'],
+  ])('takes a profile that shows no form and is not eligible: %s', (_label, reason) => {
+    expect(isNaturalPersonForm({ eligibilityReason: reason, legalForm: null })).toBe(true);
+  });
+
   it('lists exactly those five forms', () => {
     expect([...NATURAL_PERSON_LEGAL_FORMS].sort()).toEqual(['AF', 'IF', 'II', 'PF', 'PFA']);
   });
@@ -40,7 +49,9 @@ describe('isNaturalPersonForm', () => {
     ['a form written in another case', { eligibilityReason: null, legalForm: 'pfa' }],
     ['a form with dots', { eligibilityReason: null, legalForm: 'P.F.A.' }],
     ['a longer form that starts like one', { eligibilityReason: null, legalForm: 'IFN' }],
-    ['a reason that only resembles it', { eligibilityReason: 'natural_person', legalForm: null }],
+    ['a reason that only resembles it', { eligibilityReason: 'natural_person', legalForm: 'SRL' }],
+    ['a form not verified', { eligibilityReason: 'legal_form_unverified', legalForm: 'OC1' }],
+    ['a form not known', { eligibilityReason: 'legal_form_unknown_code', legalForm: 'XYZ' }],
   ])('does not take %s', (_label, form) => {
     expect(isNaturalPersonForm(form)).toBe(false);
   });

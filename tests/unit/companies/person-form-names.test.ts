@@ -114,6 +114,45 @@ describe('the profile of a natural-person form', () => {
   });
 });
 
+describe('the profile of a code with more than one recorded form', () => {
+  const several = {
+    p_legal_form: null,
+    p_legal_form_basis: 'multiple_values',
+    p_legal_person_eligibility: 'unresolved',
+    p_eligibility_reason: 'legal_form_multiple_values',
+  };
+
+  it('carries the registry name masked, and its other facts as read', () => {
+    const profile = profileFromRow(row(several), false);
+    expect(profile?.name).toEqual({ value: 'TE*****U FI***V PFA', basis: 'single_observation' });
+    expect(profile?.legalForm).toEqual({ value: null, basis: 'multiple_values' });
+    expect(profile?.legalPersonEligibility).toBe('unresolved');
+    expect(profile?.eligibilityReason).toBe('legal_form_multiple_values');
+    expect(isNaturalPersonProfile(profile)).toBe(true);
+  });
+
+  it('is named by the masked directory name when the registry gives no one name', () => {
+    const unnamed = profileFromRow(
+      row({ ...several, p_name: null, p_name_basis: 'multiple_values' }),
+      false
+    );
+    expect(displayName('Testescu Fictiv', unnamed, PERSON, false)).toEqual({
+      name: 'Te*****u Fi***v',
+      nameSource: 'core_organization',
+    });
+    expect(
+      companySearchValues({
+        cui: PERSON,
+        coreName: 'Testescu Fictiv',
+        profile: unnamed,
+        inFormsRead: false,
+        hasActiveObservation: false,
+        identifiers: [],
+      })
+    ).toMatchObject({ name: 'Te*****u Fi***v', nameSource: 'core_organization' });
+  });
+});
+
 describe('the display name of a natural-person form', () => {
   const person = profileFromRow(row({}), false);
   const personWithoutName = profileFromRow(row({ p_name: null, p_name_basis: 'missing' }), false);

@@ -5,7 +5,8 @@
  * under a person's own name. Its profile stays public and its name is served
  * masked on every surface. Two pure functions hold the whole rule:
  *
- *  - `isNaturalPersonForm`: which registry forms are a natural person's;
+ *  - `isNaturalPersonForm`: which registry forms are read as a natural
+ *    person's;
  *  - `maskPersonName`: how such a name is written.
  *
  * Nothing here reads or logs. The facts the rule takes come from the registry
@@ -25,10 +26,18 @@ const NATURAL_PERSON_REASON = 'natural_person_form';
 /** The legal forms a natural person registers under, as the registry edition writes them. */
 export const NATURAL_PERSON_LEGAL_FORMS: readonly string[] = ['AF', 'IF', 'II', 'PF', 'PFA'];
 
-/** The registry form is a natural person's: its name is served masked. */
+/**
+ * The registry form is, or can be, a natural person's: its name is served masked.
+ *
+ * It can be one when the profile shows no form and is not eligible (it gives a
+ * reason): the code is recorded under more than one form, or under none, and
+ * nothing says that it is not a person's.
+ */
 export const isNaturalPersonForm = (form: RegistryForm): boolean =>
   form.eligibilityReason === NATURAL_PERSON_REASON ||
-  (form.legalForm !== null && NATURAL_PERSON_LEGAL_FORMS.includes(form.legalForm));
+  (form.legalForm === null
+    ? form.eligibilityReason !== null
+    : NATURAL_PERSON_LEGAL_FORMS.includes(form.legalForm));
 
 /** Decimal digits of four other scripts, each block read as 0-9. */
 const TRANSLATED_DIGIT = /[٠-٩۰-۹०-९０-９]/gu;

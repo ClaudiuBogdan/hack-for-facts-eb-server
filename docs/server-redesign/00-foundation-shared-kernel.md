@@ -841,9 +841,11 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
 
 - **The rule** (`shared/core/person-name-mask.ts`, `isNaturalPersonForm`): a
   row of the code in the published registry edition, or in any sealed edition
-  (published or not), has `eligibility_reason = 'natural_person_form'` or one of
-  the legal forms `PF`, `PFA`, `II`, `IF`, `AF`. One such row is enough, whatever
-  the other editions say of the code; an edition still being built says nothing.
+  (published or not), has `eligibility_reason = 'natural_person_form'`, or one of
+  the legal forms `PF`, `PFA`, `II`, `IF`, `AF`, or no legal form beside any other
+  reason (the code is recorded under more than one form, or under none). One such
+  row is enough, whatever the other editions say of the code; an edition still
+  being built says nothing.
   Nothing else decides it: no reading of the name itself.
 - **The mask** (`maskPersonName`): per word, the first two letters and the last,
   one `*` for each letter between; a word of up to three characters and a
