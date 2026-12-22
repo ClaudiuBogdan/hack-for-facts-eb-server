@@ -1,5 +1,7 @@
 # Using the Transparenta.eu MCP tools as an agent
 
+See the [current reproducible checks](agent-search-evals.md) for the automated dev and production evaluation. The observations below describe the December 2 release.
+
 ## Scope and method
 
 On 2 December 2026 a Codex agent read the live `tools/list` descriptions and input schemas, selected tools for the questions below, and sent anonymous JSON-RPC `tools/call` requests. The dev and production catalogs returned the same 120 tool names in the same order. These are observations from an agent using HTTP. ChatGPT connector discovery, automatic routing, rendering and directory review require separate checks. The figures below are dated examples, so reruns should check the identifiers, reporting periods and data releases too.

@@ -169,6 +169,7 @@ describe('budget MCP financial results', () => {
       query: { year: 2099, reportType: 'EXECUTION_DETAILED' },
     });
     expect(result.summary).toContain('in 2099');
+    expect(result.meta?.['executionSource']).toBeUndefined();
   });
 
   it('identifies a single creditor row as a sample in a multi-creditor snapshot', async () => {
@@ -190,7 +191,15 @@ describe('budget MCP financial results', () => {
       { cui: '1234', year: 2025 }
     );
     expect(result).toMatchObject({
-      meta: { executionRowsRead: 2, commitmentRowsRead: 0 },
+      meta: {
+        executionRowsRead: 2,
+        commitmentRowsRead: 0,
+        executionSource: {
+          publisher: 'Ministerul Finanțelor',
+          kind: 'reports-portal',
+          url: 'https://extranet.anaf.mfinante.gov.ro/anaf/extranet/EXECUTIEBUGETARA/Rapoarte_Forexe/',
+        },
+      },
       item: { execution: row },
     });
     const link = new URL(result.link!);
