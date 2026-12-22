@@ -204,6 +204,8 @@ export interface BuildRedesignAppDeps {
   readonly anafSecondaryLinksEnabled?: boolean;
   /** Enabled only after the Elections catalog reads are plan-qualified on the serving DB. */
   readonly electionsEnabled?: boolean;
+  /** Offer the judicial case list by legal act (GraphQL, REST, MCP). Off by default. */
+  readonly judicialCasesByActEnabled?: boolean;
   /** Procurement composition (ClickHouse, record-list search, DA window), validated by the entrypoint. */
   readonly procurement?: ProcurementComposition;
   /** Legal search engine connection, validated by the entrypoint. */
@@ -1070,6 +1072,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
       db: kernel.db,
       registry: kernel.contributors,
       legalActLoader: () => kernel.legalActLoader(),
+      casesByActEnabled: deps.judicialCasesByActEnabled ?? false,
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
     });
     kernel.contributors.register(judicial.contributor);
