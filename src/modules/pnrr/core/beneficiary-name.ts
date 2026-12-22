@@ -15,8 +15,17 @@ const NATURAL_PERSON_TYPES = new Set([
 
 const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase();
 
+/** A type as it is compared: its letters only, without accents, in upper case. */
+const comparableType = (type: string): string => fold(type).replace(/[^A-Z]/gu, '');
+
 export const isPnrrNaturalPersonType = (type: string | null): boolean =>
-  typeof type === 'string' && NATURAL_PERSON_TYPES.has(fold(type).replace(/[^A-Z]/gu, ''));
+  typeof type === 'string' && NATURAL_PERSON_TYPES.has(comparableType(type));
+
+/** The types MIPE gives to organizations that it lists without a fiscal code. */
+const ORGANIZATION_TYPES = new Set(['UAT', 'SRL', 'ASOCIATIECOMPOSESORALA', 'COOPERATIVAAGRICOLA']);
+
+export const isPnrrOrganizationType = (type: string | null): boolean =>
+  typeof type === 'string' && ORGANIZATION_TYPES.has(comparableType(type));
 
 const PERSON_FORM_MARKER =
   /\b(?:PERSOANA\s+FIZICA(?:\s+AUTORIZATA)?|INTREPRINDEREA?\s+(?:INDIVIDUALA|FAMILIALA)|P\s*\.?\s*F\s*\.?\s*A|P\s*\.\s*F|I\s*\.\s*[IF])\b|\b(?:PF|II|IF|AF)\.?$/gu;
