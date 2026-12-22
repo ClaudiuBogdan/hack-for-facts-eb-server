@@ -53,9 +53,7 @@ const build = (enforced: boolean) => {
       }
       if (text.includes('search.documents') || text.includes('"search"."documents"')) {
         // As Postgres would: a statement that excludes the DA doc type returns no DA row.
-        if (/"?doc_type"? not in/u.test(text))
-          return text.includes('count(*)') ? [{ total: '0' }] : [];
-        return text.includes('count(*)') ? [{ total: '1' }] : [docRow];
+        return /"?doc_type"? not in/u.test(text) ? [] : [docRow];
       }
       return [];
     },

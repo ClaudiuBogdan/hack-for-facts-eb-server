@@ -229,7 +229,8 @@ export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, un
 
   // Field-level resolvers — each computed lazily per-request, so a query pays
   // only for what it selects. flowsIn/flowsOut hit the 19GB flow graph;
-  // territory + presence are their own joins/fan-out. `entity(cui){ pnrr }` touches NONE of these.
+  // territory + presence are their own joins/fan-out. `entity(cui){ pnrr }`
+  // touches NONE of these.
   Entity: {
     identifiers: async (parent: { cui: string }): Promise<readonly OrgIdentifier[]> => {
       // Cross-source joins can provide only { cui }. Resolve through the same

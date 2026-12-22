@@ -14,8 +14,8 @@ export const questions: readonly Question[] = [
     id: 'route-identity',
     dataset: 'identity',
     plan: ['get_entity_snapshot'],
-    ro: 'Ce documente indexate și fluxuri apar în profilul Primăriei Cluj-Napoca?',
-    en: 'Which indexed documents count and flows appear on the Cluj-Napoca authority profile?',
+    ro: 'Ce fluxuri și surse apar în profilul Primăriei Cluj-Napoca?',
+    en: 'Which flows and sources appear on the Cluj-Napoca authority profile?',
   },
   {
     id: 'route-ngo',
@@ -235,8 +235,8 @@ export const questions: readonly Question[] = [
     id: 'snapshot',
     dataset: 'identity',
     plan: ['get_entity_snapshot'],
-    ro: 'Ce fluxuri și câte documente indexate apar pentru CUI 4305857?',
-    en: 'Show inbound and outbound flows and indexed document count for CUI 4305857.',
+    ro: 'Ce fluxuri de intrare și de ieșire apar pentru CUI 4305857?',
+    en: 'Show inbound and outbound flows for CUI 4305857.',
   },
   {
     id: 'rank',

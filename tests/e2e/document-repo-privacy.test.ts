@@ -230,6 +230,25 @@ describe('the withheld-identifier gate, on every read path over search.documents
     const repoDocs = makeDocumentRepo(db!);
     const doc = (await repoDocs.findById('company:8'))._unsafeUnwrap();
     expect(doc?.cuis).toEqual([SERVABLE_CUI]);
+    const listed = (await repoDocs.listByCui(SERVABLE_CUI, 50))._unsafeUnwrap();
+    expect(listed.map((row) => [row.docId, row.cuis])).toEqual([['company:8', [SERVABLE_CUI]]]);
+  });
+
+  it('documentRepo.listByCui returns the public documents of a code', async () => {
+    const rows = (await makeDocumentRepo(db!).listByCui('111', 50))._unsafeUnwrap();
+    expect(rows.map((row) => row.docId)).toEqual(['company:1']);
+  });
+
+  it('documentRepo refuses a visible row whose privacy_class is restricted', async () => {
+    const repoDocs = makeDocumentRepo(db!);
+    expect((await repoDocs.findById('company:9'))._unsafeUnwrap()).toBeNull();
+    expect((await repoDocs.listByCui('333', 50))._unsafeUnwrap()).toEqual([]);
+  });
+
+  it('documentRepo refuses a row of restricted visibility and a deleted one', async () => {
+    const repoDocs = makeDocumentRepo(db!);
+    expect((await repoDocs.findById('company:2'))._unsafeUnwrap()).toBeNull();
+    expect((await repoDocs.findById('company:6'))._unsafeUnwrap()).toBeNull();
   });
 
   // THE ASYMMETRY THIS SUITE USED TO PIN IS CLOSED (2026-08-26).

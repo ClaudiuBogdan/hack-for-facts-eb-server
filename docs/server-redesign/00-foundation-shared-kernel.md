@@ -43,7 +43,7 @@ src/modules/
       usecases/                   # cross-source: entity-360, global search, ask, compare
     shell/
       db/                         # Kysely instance(s), generated DB types, pool wiring
-      repo/                       # identity-repo, territory-repo, flows-repo, search-repo, document-repo
+      repo/                       # identity-repo, territory-repo, flows-repo, document-repo
       clients/                    # meili-client, opensearch-client, synthetic-client
       middleware/                 # cache, rate-limiter, auth-bypass, error-handler
       rest/                       # shared REST helpers: envelope, validation, openapi merge

@@ -51,7 +51,8 @@ export interface Entity360 {
  *   - `flowsIn`/`flowsOut` → flows.money_flows (the 19GB graph, §14.6)
  *   - `territory`          → public_entities → territories join
  *   - `presence`           → per-contributor fan-out
- * A query like `entity(cui){ pnrr }` therefore never touches flows. The full eager assembly lives in `makeEntity360` (snapshot/REST use).
+ * A query like `entity(cui){ pnrr }` therefore never touches flows. The full
+ * eager assembly lives in `makeEntity360` (snapshot/REST use).
  */
 /**
  * The categorical refusal for a single-identity probe (P0 containment).
@@ -144,8 +145,8 @@ export const makeEntity360 = async (
 ): Promise<Result<Entity360, ApiError>> => {
   const cui = normalizeCui(rawCui);
   if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
-  // Refuse BEFORE the fan-out: the eager assembly also reads flows, documents
-  // and per-source presence, so serving it would disclose a natural person's
+  // Refuse BEFORE the fan-out: the eager assembly also reads flows and
+  // per-source presence, so serving it would disclose a natural person's
   // money and source footprint even with the organization row nulled.
   if (isWithheldOrganizationIdentifier(cui)) return err(withheldIdentifier());
 
@@ -166,7 +167,6 @@ export const makeEntity360 = async (
   if (territoryRes.isErr()) return err(territoryRes.error);
   if (flowsInRes.isErr()) return err(flowsInRes.error);
   if (flowsOutRes.isErr()) return err(flowsOutRes.error);
-  // An incomplete index can still report an observed zero. A failed read cannot.
 
   // Identifiers only if we resolved an org.
   let identifiers: readonly OrgIdentifier[] = [];

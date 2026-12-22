@@ -99,7 +99,8 @@ kernel), and the kernel `core`/`flows` schemas. **No full-text-section repo in
 v1** — full-text MO retrieval is search-engine-backed (§9), capability-gated.
 
 **Prod schema(s) touched:** `legal` (own `mo_*` + read `acts`, `act_status_events`),
-`search` (read, via kernel SearchRepo), `core` (read, via kernel IdentityRepo for
+`search` (read, via the kernel; its `SearchRepo`, named here and below, no
+longer exists), `core` (read, via kernel IdentityRepo for
 issuer resolution).
 
 ---
