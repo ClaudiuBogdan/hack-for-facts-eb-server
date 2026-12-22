@@ -25,6 +25,7 @@ import {
   type GlobalSearchResult,
 } from '../../core/usecases/global-search.js';
 import { makeOrganizationLabels } from '../../core/usecases/organization-labels.js';
+import { callerAddress } from '../middleware/caller-address.js';
 
 import type {
   ContributorRegistry,
@@ -135,16 +136,11 @@ interface SearchArgs {
 
 /**
  * The slice of the Mercurius GraphQL context the kernel resolvers read. Mercurius
- * exposes `{ app, reply }`; `reply.request.ip` is the caller IP (Fastify honors
- * `X-Forwarded-For` because the app is built with `trustProxy: true`).
+ * exposes `{ app, reply }`; the request's headers name the caller (`callerAddress`).
  */
 interface KernelGraphqlContext {
-  reply?: { request?: { ip?: string } };
+  reply?: { request?: { headers?: Readonly<Record<string, unknown>> } };
 }
-
-/** Best-effort caller IP for the per-IP rate-limit bucket; falls back to a constant. */
-const callerIp = (context: KernelGraphqlContext | undefined): string =>
-  context?.reply?.request?.ip ?? 'anon';
 
 export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, unknown> => ({
   ...scalarResolvers,
@@ -170,14 +166,15 @@ export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, un
     searchEntities: async (
       _root: unknown,
       args: SearchArgs,
-      context: KernelGraphqlContext,
+      context: KernelGraphqlContext | undefined,
       info?: GraphQLResolveInfo
     ): Promise<GlobalSearchResult> => {
-      // Rate-limit the palette per caller IP (it has no other guard). On exhaustion,
+      // Rate-limit the palette per caller (it has no other guard). On exhaustion,
       // surface a structured GraphQLError the client can detect (extensions.code).
-      const ip = callerIp(context);
-      const limit = deps.rateLimiter.consume(`searchEntities:${ip}`);
-      if (!limit.allowed) {
+      const address = callerAddress(context?.reply?.request ?? {});
+      const limit =
+        address === undefined ? undefined : deps.rateLimiter.consume(`searchEntities:${address}`);
+      if (limit?.allowed === false) {
         throw new GraphQLError('Rate limit exceeded for searchEntities.', {
           extensions: { code: 'RATE_LIMITED', retryAfterMs: limit.retryAfterMs },
         });

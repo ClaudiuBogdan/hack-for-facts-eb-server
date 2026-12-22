@@ -1,6 +1,5 @@
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 
 import { Redis } from 'ioredis';
@@ -8,6 +7,7 @@ import { Redis } from 'ioredis';
 import { pagingAccessOf } from './paging-guard.js';
 import { SAME_DATA_GROUPS } from './paging-registry.js';
 import { HEAVY_BUDGET_FIELD_NAMES } from '../infra/graphql/security.js';
+import { plainAddress } from '../modules/shared/index.js';
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
@@ -71,22 +71,6 @@ function expensiveTool(body: unknown): boolean {
   );
 }
 
-/** Accept exactly one address supplied by the Cloudflare path or the private website. */
-function addressOf(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value.includes('%') || value.length > 45) return undefined;
-  const family = isIP(value);
-  if (family === 4) return value;
-  if (family !== 6) return undefined;
-  const normalized = new URL('http://[' + value + ']').hostname.slice(1, -1);
-  if (!normalized.startsWith('::ffff:')) return normalized;
-  const hex = normalized
-    .slice(7)
-    .split(':')
-    .map((part) => part.padStart(4, '0'))
-    .join('');
-  return [...Buffer.from(hex, 'hex')].join('.');
-}
-
 export type Observe = (
   request: FastifyRequest,
   heavyFields: number,
@@ -130,7 +114,7 @@ export function makeObserver(increment: Increment, secret: string): Observe {
     const group = heavy ? 'heavy' : 'read';
     const cost = Math.max(1, heavyFields);
     const fields = { 'rate.group': group, 'rate.cost': cost };
-    const address = addressOf(request.headers['cf-connecting-ip']);
+    const address = plainAddress(request.headers['cf-connecting-ip']);
     if (address === undefined) return { ...fields, 'rate.outcome': 'unattributed' };
     if (pending >= MAX_PENDING) return { ...fields, 'rate.outcome': 'saturated' };
     pending++;

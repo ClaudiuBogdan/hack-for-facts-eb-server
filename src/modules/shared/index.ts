@@ -546,6 +546,7 @@ export {
   annualPopulationGraphql,
   annualPopulationResolvers,
 } from './shell/population/population-graphql.js';
+export { callerAddress, plainAddress } from './shell/middleware/caller-address.js';
 export {
   createRateLimiter,
   type RateLimiter,

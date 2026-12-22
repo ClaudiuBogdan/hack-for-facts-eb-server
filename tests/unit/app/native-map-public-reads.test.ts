@@ -46,7 +46,7 @@ describe('isPublicNativeMapRead', () => {
 });
 
 describe('mapRateLimitKey', () => {
-  it('sends anonymous public reads to their own per-IP bucket', () => {
+  it('sends anonymous public reads to their own per-caller bucket', () => {
     expect(mapRateLimitKey('GET', '/api/v1/advanced-map-analytics/public/abc', '10.0.0.1')).toEqual(
       {
         bucket: 'public-read',

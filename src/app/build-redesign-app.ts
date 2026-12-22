@@ -113,6 +113,7 @@ import {
   type AnnualPopulationPort,
   type RateLimiter,
   type SitemapListSource,
+  callerAddress,
   createRateLimiter,
   makeOpenSearchClient,
   makeRedisSitemapShare,
@@ -340,8 +341,9 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
     // and it carries the usage signals like every other answer.
     frameworkErrors: usageSignalFrameworkErrors,
     routerOptions: { maxParamLength: 512 },
-    // Rate limits and logs key on the client IP; behind the gateway that means
-    // trusting X-Forwarded-For (X/F15). Off only for a directly exposed process.
+    // Decides `request.ip`; behind the gateway that means trusting X-Forwarded-For
+    // (X/F15). Off only for a directly exposed process. The per-caller limits count
+    // by `callerAddress`.
     trustProxy: fastifyTrustProxy(deps.trustProxy),
   });
   // Paging access (PAGING_AUTH_ENFORCED): the REST gates and the cache headers go on every route,
@@ -1180,15 +1182,16 @@ ${DATASETS_LIST_TYPEDEFS}`,
   );
 
   // The route is anonymous until per-user MCP auth lands, so it gets the same
-  // per-IP token bucket the searchEntities resolver uses (namespaced key, so
+  // per-caller token bucket the searchEntities resolver uses (namespaced key, so
   // the budgets don't collide). One host turn is a handful of requests
   // (initialize, tools/list, tools/call, resources/read), well inside the
   // bucket; shared egress IPs (ChatGPT) may need tuning under real traffic.
   // PROC-VDWQ: a tool result can carry a DA supplier name, so no MCP reply is ever cacheable,
   // including the ones sent before the handler runs (body parsing, a global rate limit).
   app.post('/api/v1/mcp', mcpHttpOptions, async (request, reply) => {
-    const limit = kernel.rateLimiter.consume(`mcp:${request.ip}`);
-    if (!limit.allowed) {
+    const address = callerAddress(request);
+    const limit = address === undefined ? undefined : kernel.rateLimiter.consume(`mcp:${address}`);
+    if (limit?.allowed === false) {
       return reply
         .code(429)
         .header('retry-after', String(Math.max(1, Math.ceil(limit.retryAfterMs / 1000))))

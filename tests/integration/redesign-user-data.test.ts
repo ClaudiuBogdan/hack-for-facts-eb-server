@@ -179,7 +179,12 @@ describe('native user-data lifecycle', () => {
     });
     try {
       // The invalid body fails before either database is contacted.
-      const request = { method: 'POST' as const, url: '/api/ins/dataset-requests', payload: {} };
+      const request = {
+        method: 'POST' as const,
+        url: '/api/ins/dataset-requests',
+        headers: { 'cf-connecting-ip': '203.0.113.7' },
+        payload: {},
+      };
       for (let i = 0; i < 10; i++) {
         const response = await app.inject(request);
         expect(response.statusCode, response.body).toBe(400);

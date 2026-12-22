@@ -1,5 +1,4 @@
-import rateLimit from '@fastify/rate-limit';
-
+import { registerCallerRateLimit } from './caller-rate-limit.js';
 import { addEmbeddedScopeAuth } from './embedded-scope-auth.js';
 import { registerUserRouteErrorHandler } from './user-route-error-handler.js';
 import { makeUserStoreLearningProgressRoutes } from './user-store-learning-progress.js';
@@ -49,7 +48,7 @@ export async function registerUserStoreRoutes(
         ((method === 'GET' || method === 'HEAD') && path.startsWith('/api/v1/short-links/'))
       );
     });
-    await scope.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+    await registerCallerRateLimit(scope, { max: 300, timeWindow: '1 minute' });
     await scope.register(makeUserStoreLearningProgressRoutes(db, logger, deps.campaignWelcome));
 
     if (publicClientUrl !== undefined) {

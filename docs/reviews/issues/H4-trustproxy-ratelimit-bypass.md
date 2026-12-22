@@ -10,6 +10,18 @@
 | **Fix effort**        | S                                                                                                                                                                                                                                                                                                                                                                            |
 | **Merge-blocker?**    | yes                                                                                                                                                                                                                                                                                                                                                                          |
 
+## Status
+
+Resolved on 22 December 2026 for the current server (`dist/redesign-api.js`). Its limits per caller count by the connecting address,
+`cf-connecting-ip`: `searchEntities`, `/api/v1/mcp`, the map routes, the sitemap routes, the dataset requests, the campaign reads and the user routes.
+One function reads it, `callerAddress` in `src/modules/shared/shell/middleware/caller-address.ts`; an IPv6 address counts as its /64. The edge sets the
+header on every request from outside, so only a call from inside the platform has none, and such a call is not counted against a caller.
+
+`TRUST_PROXY` keeps its default. The options below are superseded: with `false`, every request would have the gateway's address and all callers would
+share one count. `tests/unit/app/caller-limits-guard.test.ts` reads the source and catches the usual ways of counting by something else.
+
+The text below is the review of July 2026, unchanged.
+
 ## TL;DR
 
 Both server entry points build Fastify with `trustProxy: true` (the standalone redesign app hardcodes it; the legacy app defaults to it). Fastify then hands `proxy-addr` a "trust everything" predicate, so `request.ip` becomes the **leftmost, fully attacker-controlled** value of the `X-Forwarded-For` chain. Every abuse control in the codebase keys on that IP — the kernel `searchEntities` token bucket, the two MCP rate limiters, and the global `@fastify/rate-limit` — so an attacker bypasses all of them by rotating one HTTP header. The Istio ingress gateway does **not** mitigate this: it _appends_ the real client IP to the right of the forged header rather than stripping it, and `trustProxy: true` deliberately trusts the whole chain. Fix: replace `true` with the exact number of trusted proxy hops (or a trusted CIDR) on both paths.

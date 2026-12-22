@@ -142,14 +142,6 @@ export interface ParliamentCareerTotals {
   readonly speeches: number;
 }
 
-/** A full cross-mandate career: identity + every mandate + intervals + totals. */
-export interface ParliamentPersonCareer {
-  readonly person: ParliamentPerson;
-  readonly mandates: readonly ParliamentMember[];
-  readonly groupIntervals: readonly ParliamentGroupInterval[];
-  readonly careerTotals: ParliamentCareerTotals;
-}
-
 // ── bills / timeline ─────────────────────────────────────────────────────────
 
 export interface ParliamentBill {
