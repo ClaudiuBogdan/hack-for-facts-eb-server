@@ -6,7 +6,8 @@
  * Only when the text says that it is a card: a card word stands before it (CI, BI, carte or act de
  * identitate, buletin), a holder ("legitimat cu", "identificat cu", "posesor al"), or the issuer
  * behind it ("eliberat de" and the police or a population register). The series of a contract, a
- * certificate or an invoice stays, and so does any other number after a card word.
+ * certificate or an invoice stays when no card word is near, and so does a number after a card word
+ * that has no series or another length.
  *
  * A text that arrives already cut (an excerpt, a summary) can have lost those words, or the end of
  * the number: near its two ends the form alone is enough.

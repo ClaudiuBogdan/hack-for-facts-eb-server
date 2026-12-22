@@ -145,8 +145,8 @@ behaviour unchanged.
   It also masks the number of an identity card, with its series (`src/common/privacy/identity-card.ts`):
   "seria", the series, six digits, when a card word or a holder stands before it or the issuer behind it. After a card
   word, two capital letters and six digits are enough ("seria" is often left out), but not `RO`. The series of
-  a contract or a certificate stays, except near the ends of a text that arrives cut (an excerpt), where those words can
-  be missing.
+  a contract or a certificate stays, except next to a card word, and near the ends of a text that arrives cut (an
+  excerpt), where those words can be missing.
 
   A legislation query, nested search or tool call whose arguments hold a number that is always masked is refused. The mask covers every
   exit of the module:
