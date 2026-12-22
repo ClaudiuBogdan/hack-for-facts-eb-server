@@ -1015,7 +1015,6 @@ const snapshotTool = (world: World) => {
   const entity360Deps = {
     identityRepo,
     flowsRepo: world.flows,
-    searchRepo: { countByCui: vi.fn(async () => ok(0)) },
     registry,
   } as unknown as Entity360Deps;
   const tool = makeKernelMcpTools({

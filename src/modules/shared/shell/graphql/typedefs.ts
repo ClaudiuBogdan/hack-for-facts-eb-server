@@ -264,7 +264,6 @@ export const baseTypeDefs = /* GraphQL */ `
     territory: Territory
     flowsIn: FlowSummary!
     flowsOut: FlowSummary!
-    documentCount: Int!
     presence: [SourcePresence!]!
   }
 

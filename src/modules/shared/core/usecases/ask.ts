@@ -59,7 +59,6 @@ export const makeAsk = async (
         organization: e360.value.organization,
         flowsIn: e360.value.flowsIn,
         flowsOut: e360.value.flowsOut,
-        documentCount: e360.value.documentCount,
         presence: e360.value.presence,
       });
     }

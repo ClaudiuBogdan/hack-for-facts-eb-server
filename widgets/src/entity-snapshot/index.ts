@@ -3,7 +3,7 @@
  * entity card: identity, money-flow stat tiles, per-source presence badges.
  */
 
-import { documentStat, flowStat, type FlowSummaryView, type SnapshotStat } from './coverage.js';
+import { flowStat, type FlowSummaryView, type SnapshotStat } from './coverage.js';
 import { bootstrapWidget, type ToolEnvelope } from '../lib/bootstrap.js';
 import { SITE_BASE, httpLink } from '../lib/links.js';
 import { esc, formatNumber } from '../lib/format.js';
@@ -14,7 +14,6 @@ interface SnapshotView {
   readonly territory?: { countyName?: string | null; uatName?: string | null } | null;
   readonly flowsIn?: FlowSummaryView;
   readonly flowsOut?: FlowSummaryView;
-  readonly documentCount?: number | null;
   readonly presence?: readonly {
     source: string;
     present: boolean;
@@ -61,7 +60,6 @@ const render = (output: ToolEnvelope): void => {
   const stats = `<div class="stats">
     ${stat(flowStat('Încasări', item.flowsIn))}
     ${stat(flowStat('Plăți', item.flowsOut))}
-    ${stat(documentStat(item.documentCount, output.meta?.['documentCountScope']))}
   </div>`;
 
   const presence = (item.presence ?? [])

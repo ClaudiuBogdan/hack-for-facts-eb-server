@@ -69,7 +69,6 @@ function fixture(
     flowsRepo: {
       getFlowSummary: async () => ok(flow),
     } as unknown as KernelResolverDeps['flowsRepo'],
-    searchRepo: { countByCui: async () => ok(0) } as KernelResolverDeps['searchRepo'],
     registry: { list: () => [], get: () => undefined, register: () => undefined },
   };
   const deps = { ...entity360Deps, entity360Deps } as unknown as KernelResolverDeps;

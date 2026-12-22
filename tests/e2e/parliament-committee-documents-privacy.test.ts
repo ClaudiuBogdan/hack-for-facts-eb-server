@@ -24,7 +24,7 @@
  * importable here), so it proves the QUERY's behaviour, not DDL fidelity.
  *
  * Docker-guarded: skips cleanly when no container runtime is reachable, the same
- * contract `search-repo-entities.test.ts` follows.
+ * contract `document-repo-privacy.test.ts` follows.
  */
 
 import { execSync } from 'node:child_process';

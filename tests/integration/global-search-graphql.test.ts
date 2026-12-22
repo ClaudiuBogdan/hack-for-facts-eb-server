@@ -1,7 +1,7 @@
 /**
  * Integration — kernel `searchEntities` GraphQL resolver (foundation §6.2, T3).
  *
- * The kernel search deps (meiliClient / searchRepo / identityRepo / cache /
+ * The kernel search deps (meiliClient / identityRepo / cache /
  * rateLimiter) are wired INSIDE `makeKernel` from config, not through the
  * `createApp` deps seam — so this drives the resolver via `makeKernelResolvers`
  * with fakes (the same seam the kernel uses), exercising the resolver-level
@@ -139,7 +139,6 @@ const makeDeps = (opts: {
     globalSearchDeps,
     identityRepo: {} as never,
     flowsRepo: {} as never,
-    searchRepo: {} as never,
     registry: {} as never,
     health: async () => 'ok',
     cache,
@@ -834,18 +833,16 @@ const makeEntityDeps = (orgOrNull: Organization | null): KernelResolverDeps => {
   const flowsRepo = {
     getFlowSummary: vi.fn(async (_cui: string, dir: 'in' | 'out') => ok(flowSummary(dir))),
   } as never;
-  const searchRepo = { countByCui: vi.fn(async () => ok(7)) } as never;
   const budgetPresence: SourcePresence = { source: 'budget', present: true, label: 'budget' };
   const registry = {
     list: () => [{ source: 'budget', presenceFor: async () => ok(budgetPresence) }],
   } as never;
 
   return {
-    entity360Deps: { identityRepo, flowsRepo, searchRepo, registry },
+    entity360Deps: { identityRepo, flowsRepo, registry },
     globalSearchDeps: {} as never,
     identityRepo,
     flowsRepo,
-    searchRepo,
     registry,
     health: async () => ({ overall: 'healthy' }),
     cache: makeRecordingCache(),
@@ -862,7 +859,6 @@ interface KernelMap {
     flowsIn: (p: { cui: string }) => Promise<FlowSummary>;
     flowsOut: (p: { cui: string }) => Promise<FlowSummary>;
     territory: (p: { cui: string }) => Promise<Territory | null>;
-    documentCount: (p: { cui: string }) => Promise<number>;
     presence: (p: { cui: string }) => Promise<readonly SourcePresence[]>;
   };
 }
@@ -887,14 +883,13 @@ describe('entity resolver', () => {
 });
 
 describe('Entity field resolvers', () => {
-  it('lazily resolves flowsIn / flowsOut / territory / documentCount / presence', async () => {
+  it('lazily resolves flowsIn / flowsOut / territory / presence', async () => {
     const map = makeKernelResolvers(makeEntityDeps(ORG)) as unknown as KernelMap;
     const parent = { cui: '4305857' };
 
     expect((await map.Entity.flowsIn(parent)).direction).toBe('in');
     expect((await map.Entity.flowsOut(parent)).direction).toBe('out');
     expect(await map.Entity.territory(parent)).toMatchObject({ name: 'Cluj-Napoca' });
-    expect(await map.Entity.documentCount(parent)).toBe(7);
     expect(await map.Entity.presence(parent)).toEqual([
       { source: 'budget', present: true, label: 'budget' },
     ]);

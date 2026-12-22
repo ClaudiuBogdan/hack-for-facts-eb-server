@@ -54,7 +54,6 @@ import type {
   NaturalPersonFormRepo,
   OpenSearchClient,
   SearchCompanyContributionPort,
-  SearchRepo,
   SyntheticClient,
   TerritoryRepo,
 } from './core/ports.js';
@@ -119,7 +118,6 @@ export interface Kernel {
   readonly naturalPersonForms: NaturalPersonFormRepo;
   /** Site-wide D6: the public DA supplier codes (see `SupplierDisclosurePort`). */
   readonly supplierDisclosure: SupplierDisclosurePort;
-  readonly searchRepo: SearchRepo;
   readonly documentRepo: DocumentRepo;
   readonly clients: KernelClients;
   readonly cache: KernelCache;
@@ -208,7 +206,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     config.logger ?? console,
     procurement.db
   );
-  const { supplierDisclosure, documentRepo, searchRepo } = disclosed;
+  const { supplierDisclosure, documentRepo } = disclosed;
   const flowsRepo = maskedFlowsRepo(disclosed.flowsRepo, naturalPersonForms);
 
   // Prefer the search-only key (read paths shouldn't carry the master key);
@@ -271,7 +269,6 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
   const entity360Deps: Entity360Deps = {
     identityRepo,
     flowsRepo,
-    searchRepo,
     registry: contributors,
   };
   const globalSearchDeps: GlobalSearchDeps = {
@@ -380,7 +377,6 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     flowsRepo,
     naturalPersonForms,
     supplierDisclosure,
-    searchRepo,
     documentRepo,
     clients,
     cache,
@@ -409,7 +405,6 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
         globalSearchDeps,
         identityRepo,
         flowsRepo,
-        searchRepo,
         registry: contributors,
         health,
         cache,

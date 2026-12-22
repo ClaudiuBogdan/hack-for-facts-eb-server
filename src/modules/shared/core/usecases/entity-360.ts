@@ -24,18 +24,11 @@ import {
   type Territory,
 } from '../types.js';
 
-import type {
-  ContributorRegistry,
-  FlowsRepo,
-  IdentityRepo,
-  SearchRepo,
-  ServedFactsCheck,
-} from '../ports.js';
+import type { ContributorRegistry, FlowsRepo, IdentityRepo, ServedFactsCheck } from '../ports.js';
 
 export interface Entity360Deps {
   readonly identityRepo: IdentityRepo;
   readonly flowsRepo: FlowsRepo;
-  readonly searchRepo: SearchRepo;
   readonly registry: ContributorRegistry;
 }
 
@@ -46,7 +39,6 @@ export interface Entity360 {
   readonly territory: Territory | null;
   readonly flowsIn: FlowSummary;
   readonly flowsOut: FlowSummary;
-  readonly documentCount: number | null;
   readonly unavailableSources: readonly string[];
   readonly presence: readonly SourcePresence[];
 }
@@ -57,11 +49,10 @@ export interface Entity360 {
  * field resolvers so a query pays only for what it selects:
  *   - `identifiers`       → organization identifiers (only when selected)
  *   - `flowsIn`/`flowsOut` → flows.money_flows (the 19GB graph, §14.6)
- *   - `documentCount`      → `any(cuis)` over 6.1M search docs (~7s, no index)
  *   - `territory`          → public_entities → territories join
  *   - `presence`           → per-contributor fan-out
- * A query like `entity(cui){ pnrr }` therefore never touches flows or the doc
- * scan. The full eager assembly lives in `makeEntity360` (snapshot/REST use).
+ * A query like `entity(cui){ pnrr }` therefore never touches flows. The full
+ * eager assembly lives in `makeEntity360` (snapshot/REST use).
  */
 /**
  * The categorical refusal for a single-identity probe (P0 containment).
@@ -154,22 +145,20 @@ export const makeEntity360 = async (
 ): Promise<Result<Entity360, ApiError>> => {
   const cui = normalizeCui(rawCui);
   if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
-  // Refuse BEFORE the fan-out: the eager assembly also reads flows, documents
-  // and per-source presence, so serving it would disclose a natural person's
+  // Refuse BEFORE the fan-out: the eager assembly also reads flows and
+  // per-source presence, so serving it would disclose a natural person's
   // money and source footprint even with the organization row nulled.
   if (isWithheldOrganizationIdentifier(cui)) return err(withheldIdentifier());
 
-  const { identityRepo, flowsRepo, searchRepo, registry } = deps;
+  const { identityRepo, flowsRepo, registry } = deps;
 
-  const [orgRes, territoryRes, flowsInRes, flowsOutRes, docCountRes, presenceRes] =
-    await Promise.all([
-      identityRepo.findByCui(cui),
-      identityRepo.territoryForCui(cui),
-      flowsRepo.getFlowSummary(cui, 'in'),
-      flowsRepo.getFlowSummary(cui, 'out'),
-      searchRepo.countByCui(cui),
-      resolveEntityPresence(registry, cui),
-    ]);
+  const [orgRes, territoryRes, flowsInRes, flowsOutRes, presenceRes] = await Promise.all([
+    identityRepo.findByCui(cui),
+    identityRepo.territoryForCui(cui),
+    flowsRepo.getFlowSummary(cui, 'in'),
+    flowsRepo.getFlowSummary(cui, 'out'),
+    resolveEntityPresence(registry, cui),
+  ]);
 
   // A source's guard refusal of this entity withholds the whole snapshot:
   // never the earlier organization and facts next to a missing badge.
@@ -178,9 +167,6 @@ export const makeEntity360 = async (
   if (territoryRes.isErr()) return err(territoryRes.error);
   if (flowsInRes.isErr()) return err(flowsInRes.error);
   if (flowsOutRes.isErr()) return err(flowsOutRes.error);
-  // An incomplete index can still report an observed zero. A failed read cannot.
-  if (docCountRes.isErr() && isAccessRefusal(docCountRes.error)) return err(docCountRes.error);
-  const documentCount = docCountRes.isOk() ? docCountRes.value : null;
 
   // Identifiers only if we resolved an org.
   let identifiers: readonly OrgIdentifier[] = [];
@@ -204,7 +190,6 @@ export const makeEntity360 = async (
     territory: territoryRes.value,
     flowsIn: flowsInRes.value,
     flowsOut: flowsOutRes.value,
-    documentCount,
     presence: presenceRes.value.presences,
     unavailableSources: presenceRes.value.unavailableSources,
   });

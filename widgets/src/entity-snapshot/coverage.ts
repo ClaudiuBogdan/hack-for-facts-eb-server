@@ -47,13 +47,3 @@ export const flowStat = (label: string, flow: FlowSummaryView | undefined): Snap
 };
 
 export type { FlowSummaryView };
-
-export const documentStat = (count: number | null | undefined, scope: unknown): SnapshotStat => {
-  // Older responses reported a failed index count as zero and had no scope metadata.
-  const unverified = count === 0 && typeof scope !== 'string';
-  return {
-    label: 'Documente',
-    value: formatNumber(unverified ? null : count),
-    detail: unverified ? 'Număr neverificat în rezultatul salvat' : 'în indexul public parțial',
-  };
-};
