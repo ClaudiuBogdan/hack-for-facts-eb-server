@@ -24,6 +24,10 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 
 import {
+  countedChambers,
+  speechActivityFromCounts,
+} from '@/modules/parliament/core/speech-day-counts.js';
+import {
   getAgenda,
   listConstituencies,
   listSeats,
@@ -207,6 +211,63 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await teardownDisposablePostgres(container, () => db?.destroy());
+});
+
+describe('kept speech counts on Postgres', () => {
+  it('give the same calendar as the database read, for several years and chamber choices', async () => {
+    const keys = sql`('count-a', 'count-b', 'count-c', 'count-d', 'count-hidden', 'count-quarantined', 'count-undated', 'count-nochamber', 'count-replaced')`;
+    await sql`insert into parliament.speeches
+        (speech_key, chamber, spoken_at, title, privacy_class, quarantined)
+      values
+        ('count-a', 'senat', '2026-01-02', 'a', 'public', false),
+        ('count-b', 'comun', '2026-01-02', 'b', 'public', false),
+        ('count-c', 'camera_deputatilor', '2026-02-05', 'c', 'public', false),
+        ('count-d', 'comun', '1997-03-04', 'd', 'public', false),
+        ('count-hidden', 'senat', '1998-01-01', 'e', 'restricted', false),
+        ('count-quarantined', 'senat', '1999-01-01', 'f', 'public', true),
+        ('count-undated', 'senat', null, 'g', 'public', false),
+        ('count-nochamber', null, '2026-03-01', 'h', 'public', false),
+        ('count-replaced', 'senat', '2000-01-01', 'i', 'public', false)`.execute(db!);
+    // An older row that a canonical one replaced: neither read may count it.
+    const session = sql`(select session_key from parliament.stenogram_sessions
+      where privacy_class = 'public' order by session_key limit 1)`;
+    await sql`update parliament.speeches set is_canonical = false where speech_key = 'count-replaced'`.execute(
+      db!
+    );
+    await sql`insert into parliament.speech_redirects values ('count-replaced', ${session}, 'public')`.execute(
+      db!
+    );
+    try {
+      const counts = (await repo!.speechDayCounts())._unsafeUnwrap();
+      const filters: readonly FilterInput[] = [
+        {},
+        { chamber: { eq: 'senat' } },
+        { chamber: { eq: 'comun' } },
+        { chamber: { in: ['camera_deputatilor', 'comun'] } },
+      ];
+      for (const filter of filters) {
+        const chambers = countedChambers(filter);
+        if (chambers === undefined) throw new Error('the kept counts must answer this filter');
+        for (const year of [1997, 1998, 1999, 2000, 2026, 2027]) {
+          expect(
+            speechActivityFromCounts(year, chambers, counts),
+            `${String(year)} ${JSON.stringify(filter)}`
+          ).toEqual((await repo!.speechActivity(year, filter, undefined, false))._unsafeUnwrap());
+        }
+      }
+      const all = speechActivityFromCounts(2026, 'all', counts);
+      expect(all.availableYears).toContain(1997);
+      expect(all.availableYears).not.toContain(1998);
+      expect(all.availableYears).not.toContain(1999);
+      expect(all.availableYears).not.toContain(2000);
+      expect(all.days.length).toBeGreaterThan(1);
+    } finally {
+      await sql`delete from parliament.speech_redirects where legacy_speech_key = 'count-replaced'`.execute(
+        db!
+      );
+      await sql`delete from parliament.speeches where speech_key in ${keys}`.execute(db!);
+    }
+  });
 });
 
 describe('speech search privacy on Postgres', () => {
