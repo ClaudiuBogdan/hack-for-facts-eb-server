@@ -103,7 +103,6 @@ import {
   memberSpeechesFhash,
   memberVotesFhash,
   parliamentSpeechesFhash,
-  stenogramSessionsFhash,
   COMMITTEES_FIRST_MAX,
   committeeCursor,
   normalizeCommitteeQ,
@@ -662,20 +661,10 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
         };
         const res = await listParliamentStenogramSessions(deps, { filter, page, q: args.q });
         const value = unwrapStenogram(res);
-        const fhash = stenogramSessionsFhash(filter);
         return {
-          asOf: null,
-          stale: null,
-          edges: value.items.map((node) => ({
-            bestSpeech: null,
-            node,
-            cursor: buildNextCursor({
-              sort: 'sessionDate',
-              dir: 'desc',
-              fhash,
-              lastKeys: [node.sessionDate ?? '', node.sessionKey],
-            }),
-          })),
+          asOf: value.asOf,
+          stale: value.stale,
+          edges: value.edges,
           pageInfo: { hasNextPage: value.next !== null, endCursor: value.next },
           total: value.total,
           totalEstimated: value.totalEstimated,

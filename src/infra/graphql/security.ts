@@ -22,10 +22,14 @@ const MAX_QUERY_DEPTH = 10;
  */
 const MAX_QUERY_FIELDS = 500;
 const MAX_QUERY_ALIASES = 50;
-/** Root fields whose every read is expensive: the reads one operation may hold. */
-const MAX_ROOT_READS = new Map([
-  ['electionUatTable', 4],
-  ['parliamentSpeechSearch', 4],
+/**
+ * Root fields whose every read is expensive: the reads one operation may hold. With `argument`,
+ * only the reads that pass it count.
+ */
+const MAX_ROOT_READS = new Map<string, { readonly max: number; readonly argument?: string }>([
+  ['electionUatTable', { max: 4 }],
+  ['parliamentSpeechSearch', { max: 4 }],
+  ['parliamentStenogramSessions', { max: 4, argument: 'q' }],
 ]);
 const MAX_HEAVY_BUDGET_FIELDS = 2;
 export const HEAVY_BUDGET_FIELD_NAMES = [
@@ -106,8 +110,15 @@ const rootReadsLimit: ValidationRule = (context) => ({
           if (fragment != null) roots.add(fragment.selectionSet);
         } else {
           const field = selection.name.value;
-          const max = MAX_ROOT_READS.get(field);
-          if (max === undefined) continue;
+          const limit = MAX_ROOT_READS.get(field);
+          if (limit === undefined) continue;
+          const { max, argument } = limit;
+          if (
+            argument !== undefined &&
+            selection.arguments?.some((a) => a.name.value === argument) !== true
+          ) {
+            continue;
+          }
           const names = reads.get(field) ?? new Set<string>();
           reads.set(field, names.add(selection.alias?.value ?? field));
           if (names.size > max) {

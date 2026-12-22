@@ -383,7 +383,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const stenogramSessionsTool: KernelMcpTool = {
     name: 'search_parliament_stenogram_sessions',
     description:
-      'Canonical parliamentary transcripts (stenograme) at the SITTING grain: filter by chamber, date window or year, availability, and/or a speaker mandateKey. Needs no date bound (one row per captured sitting, indexed by date). Returns each sitting with its official source URL, source precision, and block/speech/speaker counts, plus its session key. Free-text q is not available here yet and FAILS with SEARCH_UNAVAILABLE; to search what was said, use search_parliament_speeches with sort best_match.' +
+      'Canonical parliamentary transcripts (stenograme) at the SITTING grain: filter by chamber, date window or year, availability, and/or a speaker mandateKey. Needs no date bound (one row per captured sitting, indexed by date). Returns each sitting with its official source URL, source precision, and block/speech/speaker counts, plus its session key. With q it searches what was said over the whole history: any word counts, best match first, each sitting with its best speech and an excerpt; the list ends at 100 sittings and total counts only this list. If q cannot be answered in full the call FAILS with SEARCH_UNAVAILABLE.' +
       versionDescription,
     inputShape: searchParliamentStenogramSessionsInput,
     async handler(args): Promise<McpToolOutput> {
@@ -419,12 +419,13 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
       });
       if (res.isErr()) return stenogramErrorOut(PARLIAMENT_MCP_KINDS.stenogramSessions, res.error);
       const page = res.value;
+      const ranked = page.asOf !== null;
       const count = page.totalEstimated ? `≥${n(page.total)}` : n(page.total);
       return {
         ok: true,
         kind: PARLIAMENT_MCP_KINDS.stenogramSessions,
         query: {
-          q,
+          ...(!ranked && { q }),
           chamber,
           from,
           to,
@@ -435,17 +436,20 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           limit,
         },
         link: `${clientBaseUrl}/parlament/stenograme`,
-        items: page.items,
+        items: ranked
+          ? page.edges.map(({ node, bestSpeech }) => ({ ...node, bestSpeech }))
+          : page.items,
         meta: {
           total: page.total,
           totalEstimated: page.totalEstimated,
           hasNextPage: page.next !== null,
           nextCursor: page.next,
-          searchScope: q === undefined ? null : 'full_history_canonical_blocks',
+          searchScope: ranked ? 'full_history_canonical_blocks' : null,
+          ...(ranked && { sort: 'best_match', asOf: page.asOf, stale: page.stale }),
         },
-        summary: `${count} sitting(s); showing ${n(page.items.length)}${
-          q === undefined ? '' : ' matched across the full canonical transcript history'
-        }.`,
+        summary: ranked
+          ? `${n(page.items.length)} sitting(s), best match first; index as of ${page.asOf}.`
+          : `${count} sitting(s); showing ${n(page.items.length)}.`,
       };
     },
   };

@@ -16,6 +16,7 @@ import { makeParliamentStenogramRepo } from '@/modules/parliament/shell/repo/ste
 
 import { makeCapturingDb as makeSharedCapturingDb } from '../../fixtures/capturing-db.js';
 
+import type { SpeechSearchFilter } from '@/modules/parliament/core/ports.js';
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
 interface Captured {
@@ -92,6 +93,49 @@ describe('stenogram repo — every read is gated to privacy_class = public', () 
         '2026-12-31',
       ])
     );
+  });
+
+  it('checks each sitting filter on the winning speech and its capture, alone and together', async () => {
+    const cases: [SpeechSearchFilter, string, string][] = [
+      [{ chamber: { in: ['comun'] } }, '"ss"."chamber" in', 'comun'],
+      [{ sessionDate: { lte: '2025-03-04' } }, '"ss"."session_date" <=', '2025-03-04'],
+      [{ year: { in: [2025] } }, 'ss.session_date between', '2025-01-01'],
+      [{ availability: { in: ['COMPLETE'] } }, '"ss"."availability" in', 'COMPLETE'],
+      [{ sourceSystem: { in: ['senat_stenogram'] } }, '"ss"."source_system" in', 'senat_stenogram'],
+      [{ mandateKey: { in: ['one', 'two'] } }, '"sg"."mandate_key" in', 'two'],
+    ];
+    const read = async (filter: SpeechSearchFilter) => {
+      const captured: Captured[] = [];
+      const repo = makeParliamentStenogramRepo(makeCapturingDb(captured));
+      (await repo.readSpeechSearchRows(['key'], filter, 'sittings'))._unsafeUnwrap();
+      const reads = readsOf(captured);
+      expect(reads).toHaveLength(1);
+      const query = reads[0]!;
+      expectStrictPublicGate(query, ['ss', 'sg', 'cs']);
+      return query;
+    };
+    const all: SpeechSearchFilter = {};
+    for (const [filter, predicate, value] of cases) {
+      Object.assign(all, filter);
+      const { sql, parameters } = await read(filter);
+      expect(sql).toContain(predicate);
+      expect(parameters).toContain(value);
+    }
+    const together = await read(all);
+    for (const [, predicate, value] of cases) {
+      expect(together.sql).toContain(predicate);
+      expect(together.parameters).toContain(value);
+    }
+    expect((await read({ sourceSystem: { in: [] } })).sql).toContain('false');
+  });
+
+  it('leaves the choice between copies of a sitting to the index', async () => {
+    const captured: Captured[] = [];
+    const repo = makeParliamentStenogramRepo(makeCapturingDb(captured));
+    await repo.readSpeechSearchRows(['key'], { mandateKey: { in: ['one'] } }, 'sittings');
+    const where = readsOf(captured)[0]!.sql.split(' where ').slice(1).join(' where ');
+    expect(where).not.toContain('ss.is_preferred_capture');
+    expect(where).not.toContain('p.is_preferred_capture');
   });
 
   it('gates the sessions list (page AND capped-count) on the session class', async () => {
