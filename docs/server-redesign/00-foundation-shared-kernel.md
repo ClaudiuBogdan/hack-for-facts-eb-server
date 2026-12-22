@@ -839,13 +839,16 @@ A company registered in a natural-person form (a sole trader, an individual or a
 family enterprise) is named after a person. Its profile is public; **its name is
 served masked on every surface** — GraphQL, REST, MCP and search hits.
 
-- **The rule** (`shared/core/person-name-mask.ts`, `isNaturalPersonForm`): a
-  row of the code in the published registry edition, or in any sealed edition
-  (published or not), has `eligibility_reason = 'natural_person_form'`, or one of
-  the legal forms `PF`, `PFA`, `II`, `IF`, `AF`, or no legal form beside any other
-  reason (the code is recorded under more than one form, or under none). One such
-  row is enough, whatever the other editions say of the code; an edition still
-  being built says nothing.
+- **The rule** (`shared/core/person-name-mask.ts`, `isNaturalPersonCode`): in
+  the published registry edition, or in any sealed one (published or not), the
+  profile of the code has the reason `natural_person_form` or
+  `legal_form_unknown_code`, or shows `PF`, `PFA`, `II`, `IF` or `AF`; or one of
+  its recorded rows, public or not, has a form that is not a known company's
+  (`COMPANY_LEGAL_FORMS`), whatever its other rows record. One such edition is
+  enough, whatever the others say. A code recorded without any form is read as a
+  person's too: in the published edition, or in another sealed one when the
+  published one does not have the code. A code recorded under two forms of
+  companies is named in full. An edition still being built says nothing.
   Nothing else decides it: no reading of the name itself.
 - **The mask** (`maskPersonName`): per word, the first two letters and the last,
   one `*` for each letter between; a word of up to three characters and a
@@ -858,12 +861,15 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   codes of one answer, in one statement, by code: the one row of
   `companies_v2.onrc_current_publication`, then
   `companies_v2.onrc_edition_profiles` (`edition_id`, `cui`,
-  `eligibility_reason`, `legal_form`) for the published edition and every
-  edition of `companies_v2.onrc_editions` (`edition_id`, `state`) in state
-  `verified`. It needs SELECT on those six columns and on the publication view,
-  and on nothing else of the two tables. It **fails closed**: when no published
-  edition can be read, or the profiles cannot, the result is an error, and a
-  read that serves names answers that error. Global search withholds its hits
+  `eligibility_reason`, `legal_form`, `legal_form_basis`) for the published
+  edition and every edition of `companies_v2.onrc_editions` (`edition_id`,
+  `state`) in state `verified`, then the recorded rows
+  (`companies_v2.onrc_identity_observations`: `edition_id`, `cui`,
+  `legal_form_token`) of the few profiles that show no form or whose basis says
+  that their rows do not all agree. It needs SELECT on those ten columns and on
+  the publication view, and on nothing else of the three tables. It **fails
+  closed**: when no published edition can be read, or the profiles or the rows
+  cannot, the result is an error, and a read that serves names answers that error. Global search withholds its hits
   keyed by a company code instead, as it does for a missing company check.
 - **Where it is applied.** The kernel hands out only the wrapped identity and
   flows repositories (`maskedIdentityRepo`, `maskedFlowsRepo`), so a module that
@@ -880,7 +886,8 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   buyer's stored code even where it serves none, before its after-read check
   (`procurement/core/da-served-names.ts`, PROC-DNZ3). The companies module
   holds the profile row of the pinned edition and applies `isNaturalPersonForm`
-  to it; each of its reads that serves a name also asks the forms read, once,
+  to it, the part of the rule that a profile says by itself; each of its reads
+  that serves a name also asks the forms read, once,
   for the codes it serves, and masks when either says so (the forms read is a
   required argument of its repository and of its search reader). With no
   published edition pinned, its reads that serve a name answer the "registry

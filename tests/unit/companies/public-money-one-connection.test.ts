@@ -94,6 +94,8 @@ const respond = (
         cui: null,
         eligibility_reason: null,
         legal_form: null,
+        served: null,
+        recorded_forms: null,
       },
     ];
   }

@@ -14,8 +14,10 @@
  * The fixture: one invented sole trader (`PERSON`) whose name is spelled with a
  * different invented word in every place a name is stored, a second one the
  * edition does not name (`PERSON_UNNAMED`), a code recorded under two legal
- * forms (`TWO_FORMS`), one limited company (`CONTROL`) and one public body
- * (`PAYER`), in a published registry edition that follows an earlier one. Seeding is one transaction under `session_replication_role = replica`, for
+ * forms (`TWO_FORMS`), four codes to judge by what their rows record
+ * (`TWO_COMPANY_FORMS`, `CLOSED_ROW`, `UNKNOWN_FORM`, `NO_FORM`), one limited
+ * company (`CONTROL`) and one public body (`PAYER`), in a published registry
+ * edition that follows an earlier one. Seeding is one transaction under `session_replication_role = replica`, for
  * the fixture only; the tables, their CHECK constraints, the views and the
  * application's SQL are the real ones. Every code fails the company check
  * digit.
@@ -67,6 +69,14 @@ const PERSON_SEALED = '9921020';
 const PERSON_LATER = '9921021';
 /** A code the published edition records under two legal forms, one of them a sole trader's. */
 const TWO_FORMS = '9921030';
+/** A code recorded under two forms, both of companies: named in full. */
+const TWO_COMPANY_FORMS = '9921031';
+/** A code whose profile shows a company's form; a row closed to the public records a sole trader's. */
+const CLOSED_ROW = '9921032';
+/** A code recorded under a form the platform does not know. */
+const UNKNOWN_FORM = '9921034';
+/** A code recorded without any form. */
+const NO_FORM = '9921035';
 const FIXTURE_CODES: readonly string[] = [
   PERSON,
   PERSON_UNNAMED,
@@ -75,6 +85,10 @@ const FIXTURE_CODES: readonly string[] = [
   PERSON_SEALED,
   PERSON_LATER,
   TWO_FORMS,
+  TWO_COMPANY_FORMS,
+  CLOSED_ROW,
+  UNKNOWN_FORM,
+  NO_FORM,
 ];
 /** The registration numbers of the two sole traders, as the edition keys them. */
 const PERSON_NUMBER = 'F40/1/2020';
@@ -123,6 +137,15 @@ const STORED = {
   twoAsPayee: 'XSEVPAYEE QVALERIAN',
   twoAsPayer: 'XSEVPAYER QVALERIAN',
   twoEarlier: 'XSEVOLD QVALERIAN SRL',
+  // The three codes that are masked for what their rows record, or do not.
+  closedOrganization: 'XCLOSED QVALERIAN SRL',
+  closedRegistry: 'XCLOREG QVALERIAN SRL',
+  closedObserved: 'XCLOOBS QVALERIAN SRL',
+  closedHidden: 'XCLOHID QVALERIAN PFA',
+  unknownOrganization: 'XUNKNOWN QVALERIAN',
+  unknownRegistry: 'XUNKREG QVALERIAN',
+  noneOrganization: 'XNOFORM QVALERIAN',
+  noneRegistry: 'XNOFREG QVALERIAN',
 } as const;
 
 /** The same spellings as served: first two characters, one star per hidden one, the last. */
@@ -155,10 +178,24 @@ const SERVED = {
   twoObservedPerson: 'XS****S QV******N PFA',
   twoObservedCompany: 'XS*****P QV******N SRL',
   twoFiscal: 'XS*******L QV******N PERSOANA FIZICA AUTORIZATA',
+  closedOrganization: 'XC****D QV******N SRL',
+  closedRegistry: 'XC****G QV******N SRL',
+  closedObserved: 'XC****S QV******N SRL',
+  unknownOrganization: 'XU*****N QV******N',
+  unknownRegistry: 'XU****G QV******N',
+  noneOrganization: 'XN****M QV******N',
+  noneRegistry: 'XN****G QV******N',
 } as const;
 
 const CONTROL_NAME = 'ALFA CONTROL TEST SRL';
 const PAYER_NAME = 'PRIMARIA TEST ORASUL FICTIV';
+/** The names of the code with two forms of companies, one per place: each served in full. */
+const TWO_COMPANY_NAMES = {
+  organization: 'BETA DIRECTOR TEST SRL',
+  registry: 'BETA REGISTRU TEST',
+  asLimited: 'BETA LIMITATA TEST SRL',
+  asJointStock: 'BETA ACTIUNI TEST SA',
+} as const;
 
 /** No answer may hold any of these, in any case, with or without diacritics. */
 const INVENTED_WORDS = [
@@ -196,6 +233,14 @@ const INVENTED_WORDS = [
   'xsevpayee',
   'xsevpayer',
   'xsevold',
+  'xclosed',
+  'xcloreg',
+  'xcloobs',
+  'xclohid',
+  'xunknown',
+  'xunkreg',
+  'xnoform',
+  'xnofreg',
   'qvalerian',
 ] as const;
 
@@ -314,6 +359,14 @@ const seed = async (pool: pg.Pool): Promise<void> => {
     await organization(PAYER, 'public_entity', PAYER_NAME, 'primaria test orasul fictiv', {});
     await organization(PERSON_LATER, 'company', STORED.laterOrganization, STORED.laterFolded, {});
     await organization(TWO_FORMS, 'company', STORED.twoOrganization, STORED.twoFolded, {});
+    for (const [cui, name] of [
+      [TWO_COMPANY_FORMS, TWO_COMPANY_NAMES.organization],
+      [CLOSED_ROW, STORED.closedOrganization],
+      [UNKNOWN_FORM, STORED.unknownOrganization],
+      [NO_FORM, STORED.noneOrganization],
+    ] as const) {
+      await organization(cui, 'company', name, name.toLowerCase(), {});
+    }
     await q(`insert into core.public_entities (cui, name) values ($1, $2)`, [PAYER, PAYER_NAME]);
 
     for (const [index, [cui, legalName, legalForm]] of [
@@ -413,7 +466,9 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       name: string | null,
       legalForm: string | null,
       eligibility: string,
-      reason: string | null
+      reason: string | null,
+      // No form is shown for a code recorded under more than one.
+      formBasis = legalForm === null ? 'multiple_values' : 'single_observation'
     ) =>
       q(
         `insert into companies_v2.onrc_edition_profiles
@@ -434,8 +489,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
           legalForm,
           eligibility,
           reason,
-          // No form is shown for a code recorded under more than one.
-          legalForm === null ? 'multiple_values' : 'single_observation',
+          formBasis,
         ]
       );
     const observation = (
@@ -443,8 +497,9 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       row: number,
       cui: string,
       name: string,
-      legalForm: string,
-      key: string
+      legalForm: string | null,
+      key: string,
+      closed = false
     ) =>
       q(
         `insert into companies_v2.onrc_identity_observations
@@ -453,8 +508,18 @@ const seed = async (pool: pg.Pool): Promise<void> => {
             legal_form_token, recorded_date_token, recorded_date_state, recorded_date,
             privacy_class, address_privacy_class)
          values ($1::bigint, $2, $3, $4, 'public_shape_2_10', $4, 'invalid', $5, $5, $6, null, $7,
-                 null, 'blank', null, 'public', 'personal_moderate')`,
-        [editionId, row, sha('f'), cui, key, name, legalForm]
+                 null, 'blank', null, $8, $9)`,
+        [
+          editionId,
+          row,
+          sha('f'),
+          cui,
+          key,
+          name,
+          legalForm,
+          closed ? 'restricted' : 'public',
+          closed ? 'restricted' : 'personal_moderate',
+        ]
       );
     const identifier = (editionId: string, row: number, cui: string, key: string) =>
       q(
@@ -506,6 +571,47 @@ const seed = async (pool: pg.Pool): Promise<void> => {
     await identifier(current, 5, TWO_FORMS, personNumber);
     await observation(current, 6, TWO_FORMS, STORED.twoObservedCompany, 'SRL', companyNumber);
     await identifier(current, 6, TWO_FORMS, companyNumber);
+
+    // Two forms again, both of companies.
+    const conflict = 'legal_form_multiple_values';
+    const both = TWO_COMPANY_NAMES;
+    await profile(current, TWO_COMPANY_FORMS, both.registry, null, 'unresolved', conflict);
+    await observation(current, 7, TWO_COMPANY_FORMS, both.asLimited, 'SRL', 'J40/21/2020');
+    await identifier(current, 7, TWO_COMPANY_FORMS, 'J40/21/2020');
+    await observation(current, 8, TWO_COMPANY_FORMS, both.asJointStock, 'SA', 'J40/22/2020');
+    await identifier(current, 8, TWO_COMPANY_FORMS, 'J40/22/2020');
+    // A company's form on the profile: its basis says that a row does not show the same.
+    await profile(
+      current,
+      CLOSED_ROW,
+      STORED.closedRegistry,
+      'SRL',
+      'eligible',
+      null,
+      'partial_observations'
+    );
+    await observation(current, 9, CLOSED_ROW, STORED.closedObserved, 'SRL', 'J40/23/2020');
+    await identifier(current, 9, CLOSED_ROW, 'J40/23/2020');
+    await observation(current, 10, CLOSED_ROW, STORED.closedHidden, 'PFA', 'F40/24/2020', true);
+    await profile(
+      current,
+      UNKNOWN_FORM,
+      STORED.unknownRegistry,
+      'P.F.A.',
+      'excluded',
+      'legal_form_unknown_code'
+    );
+    await observation(current, 11, UNKNOWN_FORM, STORED.unknownRegistry, 'P.F.A.', 'F40/25/2020');
+    await profile(
+      current,
+      NO_FORM,
+      STORED.noneRegistry,
+      null,
+      'excluded',
+      'legal_form_unverified',
+      'missing'
+    );
+    await observation(current, 12, NO_FORM, STORED.noneRegistry, null, 'F40/26/2020');
 
     // An edition that is sealed and not published. Its new sole trader has an organization
     // row already, written as an edition adds one: named, public, attributed to the edition.
@@ -1078,6 +1184,84 @@ const CASES: readonly SweepCase[] = [
     typed: ['xsevfold'],
   },
 
+  // ── what the rows of a code record ─────────────────────────────────────────
+  {
+    id: 'graphql company: everything of a code with two forms of companies, in full',
+    call: () => graphql(`{ company(cui: "${TWO_COMPANY_FORMS}") { ${everythingOf('Company')} } }`),
+    shows: [
+      `"name":"${TWO_COMPANY_NAMES.registry}","nameSource":"ONRC_EDITION","legalForm":null`,
+      TWO_COMPANY_NAMES.asLimited,
+      TWO_COMPANY_NAMES.asJointStock,
+    ],
+  },
+  {
+    id: 'graphql entity: the organization and the companies card of a code with two forms of companies, in full',
+    call: () =>
+      graphql(
+        `{ entity(cui: "${TWO_COMPANY_FORMS}") { cui organization { cui name normalizedName } company { cui name } } }`
+      ),
+    shows: [
+      `"name":"${TWO_COMPANY_NAMES.organization}","normalizedName":"beta director test srl"`,
+      `"name":"${TWO_COMPANY_NAMES.registry}"`,
+    ],
+  },
+  {
+    id: 'graphql companyResolve: a code with two forms of companies, by name, in full',
+    call: () =>
+      graphql(
+        `{ companyResolve(dim: NAME, q: "beta director") { ${everythingOf('CompanyResolveHit')} } }`
+      ),
+    shows: [TWO_COMPANY_NAMES.registry],
+  },
+  {
+    id: 'mcp get_company_snapshot: a code with two forms of companies, in full',
+    call: () => tool('get_company_snapshot', { cui: TWO_COMPANY_FORMS }),
+    shows: [TWO_COMPANY_NAMES.registry],
+  },
+  {
+    id: 'mcp get_entity_snapshot: a code with two forms of companies, in full',
+    call: () => tool('get_entity_snapshot', { cui: TWO_COMPANY_FORMS }),
+    shows: [TWO_COMPANY_NAMES.organization],
+  },
+  {
+    id: 'graphql company: everything of a company with a closed row of a sole trader',
+    call: () => graphql(`{ company(cui: "${CLOSED_ROW}") { ${everythingOf('Company')} } }`),
+    shows: [SERVED.closedRegistry, SERVED.closedObserved, '"legalForm":"SRL"'],
+  },
+  {
+    id: 'graphql company: everything of a code under a form the platform does not know',
+    call: () => graphql(`{ company(cui: "${UNKNOWN_FORM}") { ${everythingOf('Company')} } }`),
+    shows: [SERVED.unknownRegistry, '"legalForm":"P.F.A."'],
+  },
+  {
+    id: 'graphql company: everything of a code without any form',
+    call: () => graphql(`{ company(cui: "${NO_FORM}") { ${everythingOf('Company')} } }`),
+    shows: [SERVED.noneRegistry, '"eligibilityReason":"legal_form_unverified"'],
+  },
+  {
+    id: 'graphql organizationLabels: the codes masked for what their rows record, beside one that is not',
+    call: () =>
+      graphql(
+        `{ organizationLabels(cuis: ["${CLOSED_ROW}", "${UNKNOWN_FORM}", "${NO_FORM}", "${TWO_COMPANY_FORMS}"]) { cui canonicalName } }`
+      ),
+    shows: [
+      SERVED.closedOrganization,
+      SERVED.unknownOrganization,
+      SERVED.noneOrganization,
+      TWO_COMPANY_NAMES.organization,
+    ],
+  },
+  {
+    id: 'mcp list_companies: the directory with every code of the fixture',
+    call: () => tool('list_companies', {}),
+    shows: [
+      SERVED.closedRegistry,
+      SERVED.unknownRegistry,
+      SERVED.noneRegistry,
+      TWO_COMPANY_NAMES.registry,
+    ],
+  },
+
   // ── companies: the registry name, the observed names, the fiscal name ──────
   {
     id: 'graphql company: everything of a sole trader',
@@ -1635,7 +1819,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     await pool?.end();
   });
 
-  it('holds a fixture the published edition reads as two sole traders, two limited companies and a code with two forms', async () => {
+  it('holds a fixture the published edition reads as two sole traders, two limited companies and five codes to judge by their rows', async () => {
     const rows = await pool?.query<{
       cui: string;
       legal_form: string | null;
@@ -1653,6 +1837,10 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       { cui: PERSON_UNNAMED, legal_form: 'II', reason: 'natural_person_form' },
       { cui: PERSON_LATER, legal_form: 'SRL', reason: null },
       { cui: TWO_FORMS, legal_form: null, reason: 'legal_form_multiple_values' },
+      { cui: TWO_COMPANY_FORMS, legal_form: null, reason: 'legal_form_multiple_values' },
+      { cui: CLOSED_ROW, legal_form: 'SRL', reason: null },
+      { cui: UNKNOWN_FORM, legal_form: 'P.F.A.', reason: 'legal_form_unknown_code' },
+      { cui: NO_FORM, legal_form: null, reason: 'legal_form_unverified' },
     ]);
   });
 
@@ -1801,6 +1989,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     const nonce = newRunNonce();
     const READER = probeRoleName(nonce, 'forms');
     const WITHOUT_PROFILES = probeRoleName(nonce, 'formsnoprofiles');
+    const WITHOUT_ROWS = probeRoleName(nonce, 'formsnorows');
     const roles = makeProbeRoleLedger(async (text) => {
       await pool?.query(text);
     });
@@ -1822,7 +2011,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     };
 
     beforeAll(async () => {
-      for (const role of [READER, WITHOUT_PROFILES]) {
+      for (const role of [READER, WITHOUT_PROFILES, WITHOUT_ROWS]) {
         await roles.create(role);
         await pool?.query(`grant usage on schema companies_v2 to ${role}`);
         await pool?.query(`grant select on companies_v2.onrc_current_publication to ${role}`);
@@ -1831,13 +2020,22 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
         );
       }
       await pool?.query(
-        `grant select (edition_id, cui, eligibility_reason, legal_form)
-           on companies_v2.onrc_edition_profiles to ${READER}`
+        `grant select (edition_id, cui, legal_form_token)
+           on companies_v2.onrc_identity_observations to ${READER}`
       );
-      // The second reader has the published views instead: what the read used before.
+      for (const role of [READER, WITHOUT_ROWS]) {
+        await pool?.query(
+          `grant select (edition_id, cui, eligibility_reason, legal_form, legal_form_basis)
+             on companies_v2.onrc_edition_profiles to ${role}`
+        );
+      }
+      // Each other reader has the published views instead of the table it lacks.
       await pool?.query(
         `grant select on companies_v2.onrc_published_profiles,
                          companies_v2.onrc_published_editions to ${WITHOUT_PROFILES}`
+      );
+      await pool?.query(
+        `grant select on companies_v2.onrc_published_identity_observations to ${WITHOUT_ROWS}`
       );
     });
 
@@ -1846,18 +2044,24 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       await roles.cleanup();
     });
 
-    it('reads every form with the publication row and six columns of two tables', async () => {
+    it('reads every form with the publication row and ten columns of three tables', async () => {
       const { forms } = formsAs(READER);
       const codes = (await forms.naturalPersonCodes(FIXTURE_CODES))._unsafeUnwrap();
       expect([...codes].sort()).toEqual(
-        [PERSON, PERSON_UNNAMED, PERSON_SEALED, PERSON_LATER, TWO_FORMS].sort()
+        [
+          ...[PERSON, PERSON_UNNAMED, PERSON_SEALED, PERSON_LATER, TWO_FORMS],
+          ...[CLOSED_ROW, UNKNOWN_FORM, NO_FORM],
+        ].sort()
       );
     });
 
-    it('and that reader can read no other column of the two tables', async () => {
+    it('and that reader can read no other column of the three tables', async () => {
       const GRANTED: Readonly<Record<string, readonly string[]>> = {
         onrc_editions: ['edition_id', 'state'],
-        onrc_edition_profiles: ['edition_id', 'cui', 'eligibility_reason', 'legal_form'],
+        onrc_edition_profiles: [
+          ...['edition_id', 'cui', 'eligibility_reason', 'legal_form', 'legal_form_basis'],
+        ],
+        onrc_identity_observations: ['edition_id', 'cui', 'legal_form_token'],
       };
       const columns = await pool?.query<{ table_name: string; column_name: string }>(
         `select table_name::text, column_name::text from information_schema.columns
@@ -1883,7 +2087,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       } finally {
         client.release();
       }
-      // Exactly the six: the name of a profile and every other fact of it stay closed.
+      // Exactly the ten: the name of a profile or a row and every other fact of it stay closed.
       expect(readable.sort()).toEqual(
         Object.entries(GRANTED)
           .flatMap(([table, names]) => names.map((name) => `${table}.${name}`))
@@ -1892,24 +2096,30 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       expect((columns?.rows ?? []).length).toBeGreaterThan(20);
     });
 
-    it('gives no answer without the profiles of the editions, though the published ones can be read', async () => {
-      const { forms, probe } = formsAs(WITHOUT_PROFILES);
-      const client = await probe.connect();
-      try {
-        await client.query(`set role ${WITHOUT_PROFILES}`);
-        const published = await client.query<{ profiles: string }>(
-          'select count(*)::text as profiles from companies_v2.onrc_published_profiles'
+    it.each([
+      ['profiles', WITHOUT_PROFILES, 'onrc_published_profiles'],
+      ['rows', WITHOUT_ROWS, 'onrc_published_identity_observations'],
+    ])(
+      'gives no answer without the %s of the editions, though the published ones can be read',
+      async (_what, role, view) => {
+        const { forms, probe } = formsAs(role);
+        const client = await probe.connect();
+        try {
+          await client.query(`set role ${role}`);
+          const published = await client.query<{ n: string }>(
+            `select count(*)::text as n from companies_v2.${view}`
+          );
+          expect(Number(published.rows[0]?.n)).toBeGreaterThan(0);
+        } finally {
+          client.release();
+        }
+        const result = await forms.naturalPersonCodes(FIXTURE_CODES);
+        expect(result.isErr()).toBe(true);
+        expect(result._unsafeUnwrapErr().message).toBe(
+          'the registry forms of the served names could not be read'
         );
-        expect(Number(published.rows[0]?.profiles)).toBeGreaterThan(0);
-      } finally {
-        client.release();
       }
-      const result = await forms.naturalPersonCodes(FIXTURE_CODES);
-      expect(result.isErr()).toBe(true);
-      expect(result._unsafeUnwrapErr().message).toBe(
-        'the registry forms of the served names could not be read'
-      );
-    });
+    );
   });
 
   /** One statement as the seeding does it: no trigger of the platform's own entry runs. */
