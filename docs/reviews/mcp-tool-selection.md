@@ -74,7 +74,7 @@ Score the exact amount, unit, year, correct assignment of identifiers, ambiguous
 
 - Compare paired initial, peak and cumulative input from finished model steps, including cache reads and writes. Keep output tokens and elapsed time separate. Unknown usage stays null. Serialized bytes measure only data descriptors and exclude the control schema, messages and tool results.
 - Record every attempt. A retry in this small fixture is another call to an operation that previously returned no evidence. Runtime interruptions are separate. A failed trial with no tool call, completed step or answer may restart twice. Resume a stopped schedule with `--skip N --resume-fingerprint HASH` only for the same fingerprint and completed prefix. Never rerun a wrong completed answer to replace its score.
-- Keep provider logs, private prompts, environment files, identifiers from real conversations, raw answers, screenshots and request bodies out of Git. The runner prints fixed labels and numeric metrics. The temporary server receives public schemas and invented records. It has no production adapter. The CLI controls its own session retention.
+- Keep provider logs, private prompts, environment files, identifiers from real conversations, raw answers, screenshots and request bodies out of Git. The runner prints fixed labels and numeric metrics. A failed trial distinguishes no call, missing evidence, missing citation, answer mismatch, privacy call and an interrupted session. Check the synthetic source and scorer before attributing an error to tool selection. The temporary server receives public schemas and invented records. It has no production adapter. The CLI controls its own session retention.
 
 ## Change and release process
 
