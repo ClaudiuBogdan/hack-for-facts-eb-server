@@ -4324,15 +4324,14 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   };
 
   // ── AI enrichment metadata (B1 — inference-only; NON-AUTHORITATIVE) ──────────────
-  // Latest deterministic pick per key (loaded_at desc, schema_version desc). Only
-  // valid + public rows are served (control has 4,706 restricted rows that MUST be
-  // filtered; bill is all-public today but the filter is future-proof). confidence
-  // is numeric → ::text (precision-safe).
+  // One row per key decides: the newest valid one, by the time of its source. The
+  // privacy condition applies to that row. confidence is numeric → ::text (precision-safe).
   const findBillAiMetadata = async (
     billKey: string
   ): Promise<Result<ParliamentAiBillMetadata | null, ApiError>> => {
     try {
-      const row = await db
+      // The newest valid row decides; it is served only when it is public.
+      const newest = db
         .selectFrom('parliament.bill_metadata as bm')
         .select([
           'bm.summary',
@@ -4352,15 +4351,22 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         ])
         .where('bm.bill_key', '=', billKey)
         .where('bm.validation_status', '=', 'valid')
-        .where('bm.privacy_class', '=', 'public')
+        .orderBy(sql`bm.source_updated_at desc nulls last`)
         .orderBy('bm.loaded_at', 'desc')
+        // Of equally new rows, one that is not public decides.
+        .orderBy(sql`bm.privacy_class = 'public'`)
         .orderBy('bm.schema_version', 'desc')
-        // Final stable tiebreakers so the served summary is deterministic when two
-        // rows share (loaded_at, schema_version) — the versioned PK guarantees these
-        // fully disambiguate.
+        // The rest of the primary key, so that the pick never depends on where a row lies.
         .orderBy('bm.config_key', 'desc')
         .orderBy('bm.prompt_version', 'desc')
+        .orderBy('bm.model', 'desc')
+        .orderBy(sql`bm.input_text_sha256 desc`)
         .limit(1)
+        .as('newest');
+      const row = await db
+        .selectFrom(newest)
+        .selectAll()
+        .where('newest.privacy_class', '=', 'public')
         .executeTakeFirst();
       return ok(row === undefined ? null : mapAiBillMetadata(row as AiBillMetadataRow));
     } catch (e) {
@@ -4372,7 +4378,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     itemKey: string
   ): Promise<Result<ParliamentAiControlItemMetadata | null, ApiError>> => {
     try {
-      const row = await db
+      // The newest valid row decides; it is served only when it is public.
+      const newest = db
         .selectFrom('parliament.control_item_metadata as cm')
         .select([
           'cm.summary',
@@ -4392,14 +4399,22 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         ])
         .where('cm.item_key', '=', itemKey)
         .where('cm.validation_status', '=', 'valid')
-        // CRITICAL (B1): 4,706 of 9,345 rows are restricted — serve public only.
-        .where('cm.privacy_class', '=', 'public')
+        .orderBy(sql`cm.source_updated_at desc nulls last`)
         .orderBy('cm.loaded_at', 'desc')
+        // Of equally new rows, one that is not public decides.
+        .orderBy(sql`cm.privacy_class = 'public'`)
         .orderBy('cm.schema_version', 'desc')
-        // Final stable tiebreakers (deterministic summary when loaded_at/schema_version tie).
+        // The rest of the primary key, so that the pick never depends on where a row lies.
         .orderBy('cm.config_key', 'desc')
         .orderBy('cm.prompt_version', 'desc')
+        .orderBy('cm.model', 'desc')
+        .orderBy(sql`cm.input_text_sha256 desc`)
         .limit(1)
+        .as('newest');
+      const row = await db
+        .selectFrom(newest)
+        .selectAll()
+        .where('newest.privacy_class', '=', 'public')
         .executeTakeFirst();
       return ok(
         row === undefined ? null : mapAiControlItemMetadata(row as AiControlItemMetadataRow)

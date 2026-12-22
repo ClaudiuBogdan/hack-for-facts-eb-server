@@ -934,8 +934,8 @@ export interface ParliamentAiBillMetadata {
 
 /**
  * AI-generated control-item metadata (parliament.control_item_metadata).
- * NON-AUTHORITATIVE. Restricted rows are filtered out at the repo (privacy_class
- * = 'public' only); geographic/institution/PII columns are never carried.
+ * NON-AUTHORITATIVE. The repo serves the newest valid row, and only when it is
+ * public; geographic/institution/PII columns are never carried.
  */
 export interface ParliamentAiControlItemMetadata {
   readonly summary: string | null;
