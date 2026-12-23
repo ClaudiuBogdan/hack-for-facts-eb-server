@@ -308,6 +308,22 @@ describe('PNRR project API surfaces', () => {
     );
   });
 
+  it.each([
+    ['/projects?first=101', 'querystring/first must be <= 100'],
+    ['/projects?first=abc', 'querystring/first must be integer'],
+    ['/projects/facets?from=abc', 'querystring/from must match format "date"'],
+    ['/organizations?first=0', 'querystring/first must be >= 1'],
+    ['/calls?first=101', 'querystring/first must be <= 100'],
+    ['/overview?to=abc', 'querystring/to must match format "date"'],
+  ])('REST %s: an invalid value is answered 400 with the reason', async (path, message) => {
+    const app = createFastify({ logger: false });
+    apps.push(app);
+    await app.register(makePnrrRestRoutes({ repo: repoStub() }), { prefix: '/api/v1/pnrr' });
+    const response = await app.inject({ method: 'GET', url: `/api/v1/pnrr${path}` });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ ok: false, error: 'InvalidInput', message });
+  });
+
   it('links the geographic and anomaly tools to the current dashboard views', async () => {
     const repo = {
       ...repoStub(),
