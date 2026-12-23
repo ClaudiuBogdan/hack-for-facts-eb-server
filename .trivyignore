@@ -1,1 +1,7 @@
 # Time-boxed acceptances only — every entry needs a reason and an expiry.
+
+# domutils 3.2.2, only via html-to-text 9.0.5 -> htmlparser2 8.0.2, which turns our own e-mail templates into text.
+# Neither function is called on that path: getFeed() only by htmlparser2's parseFeed(), removeSubsets() by nothing.
+# Fixed in domutils 4.1.0, which htmlparser2 8 cannot use.
+CVE-2026-145164 exp:2027-01-04
+CVE-2026-145165 exp:2027-01-04
