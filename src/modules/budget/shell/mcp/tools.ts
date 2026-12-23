@@ -494,10 +494,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
       'Execution income, expenses or balance for one entity by month, quarter or year (serie lunară, trimestrială sau anuală). Defaults to yearly expenses, own detailed execution and all main creditors. Units depend on normalization.',
     inputShape: {
       cui: z.string().describe('Entity CUI.'),
-      mainCreditorCui: z
-        .string()
-        .optional()
-        .describe('Optional main creditor CUI; omission includes all creditor rows.'),
+      mainCreditorCui: z.string().optional().describe('Omitted includes all main creditors.'),
       reportType: z.enum(EXECUTION_REPORT_TYPES).optional(),
       metric: z.enum(['INCOME', 'EXPENSE', 'BALANCE']).optional().describe('Default EXPENSE.'),
       frequency: z.enum(['MONTH', 'QUARTER', 'YEAR']).optional().describe('Default YEAR.'),

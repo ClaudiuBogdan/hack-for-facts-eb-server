@@ -25,7 +25,7 @@ const inputSchema = z
       .array(z.string())
       .min(1)
       .optional()
-      .describe('Canonical territory codes; intersect exact source geography.'),
+      .describe('Canonical codes, e.g. CJ for Cluj County. Intersect source geography.'),
     territoryLevels: z
       .array(z.enum(INS_TERRITORY_LEVELS as [InsTerritoryLevel, ...InsTerritoryLevel[]]))
       .min(1)
@@ -77,7 +77,13 @@ const inputSchema = z
       .describe(
         'Omit to preserve all source cells; true selects numeric values, false selects null values only.'
       ),
-    limit: z.number().int().min(1).max(MAX_OBSERVATION_LIMIT).default(200),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_OBSERVATION_LIMIT)
+      .default(200)
+      .describe('Observations per page, newest first.'),
     // Wire integer bound, not a latency guarantee. PostgreSQL statement deadlines still apply.
     offset: z.number().int().min(0).max(2147483647).default(0),
     expectedPublication: z
