@@ -5,13 +5,14 @@
  * Execution against real DDL is the Testcontainers suite
  * `tests/e2e/parliament-lists-pr1.test.ts`.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   getAgenda,
   listConstituencies,
   listSeats,
   type ParliamentUsecaseDeps,
+  promulgatedLaws,
 } from '@/modules/parliament/core/usecases.js';
 import {
   committeeCursor,
@@ -21,7 +22,12 @@ import {
 import { makeParliamentResolvers } from '@/modules/parliament/shell/graphql/resolvers.js';
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
 import { makeParliamentStenogramRepo } from '@/modules/parliament/shell/repo/stenogram-repo.js';
-import { decodeCursor, filterHash, foldedPattern } from '@/modules/shared/index.js';
+import {
+  decodeCursor,
+  filterHash,
+  foldedPattern,
+  type FilterInput,
+} from '@/modules/shared/index.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 
@@ -643,5 +649,136 @@ describe('person ids', () => {
     await repo.listGroupIntervalsForPerson(id);
     expect(captured).toHaveLength(3);
     for (const query of captured) expect(query.parameters).toContain(id);
+  });
+});
+
+// ── promulgation dates ────────────────────────────────────────────────────────
+
+describe('promulgation dates', () => {
+  const answering =
+    (ready: boolean): Respond =>
+    (sql) =>
+      sql.includes('as ready') ? [{ ready }] : [];
+  const offset = { page: 1, pageSize: 5 };
+  const filter = { promulgatedAt: { gte: '2025-01-01', lte: '2025-12-31' } };
+
+  it('reads the columns by name from the row, so a database without them still serves bills', async () => {
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listBills({}, 'title_asc', offset);
+    const text = flat(captured[0]!.sql);
+    expect(text).toContain("select to_jsonb(l)->>'promulgated_on' from");
+    expect(text).not.toMatch(/l\.promulgated_on/u);
+    // Without a date filter nothing asks whether the dates are there.
+    expect(captured.some((q) => q.sql.includes('as ready'))).toBe(false);
+  });
+
+  it('refuses the count, not answers zero, when the dates are gone since the check', async () => {
+    const counted =
+      (anyDate: boolean): Respond =>
+      (sql) =>
+        sql.includes('as ready')
+          ? [{ ready: true }]
+          : [{ laws: anyDate ? 3 : 0, without_date: 1, any_date: anyDate }];
+    const read = (respond: Respond) =>
+      promulgatedLaws(depsOver([], respond), '2025-01-01', '2025-12-31');
+    expect((await read(counted(true)))._unsafeUnwrap()).toEqual({ laws: 3, withoutDate: 1 });
+    expect((await read(counted(false)))._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+  });
+
+  it('asks again: a no after a minute, a yes after five, and a failed check at once', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: boolean | Error = new Error('test');
+      let asked = 0;
+      const repo = repoOver([], (sql) => {
+        if (!sql.includes('as ready')) return [];
+        asked += 1;
+        if (answer instanceof Error) throw answer;
+        return [{ ready: answer }];
+      });
+      const read = async () => {
+        const result = await repo.listBills(filter, 'title_asc', offset);
+        return result.isOk() ? 'ok' : result.error.type;
+      };
+      expect(await read()).toBe('Database');
+      answer = false;
+      expect(await read()).toBe('ServiceUnavailable');
+      answer = true;
+      vi.advanceTimersByTime(59_999);
+      expect(await read()).toBe('ServiceUnavailable');
+      vi.advanceTimersByTime(1);
+      expect(await read()).toBe('ok');
+      answer = false;
+      vi.advanceTimersByTime(299_999);
+      expect(await read()).toBe('ok');
+      vi.advanceTimersByTime(1);
+      expect(await read()).toBe('ServiceUnavailable');
+      expect(asked).toBe(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([[{}], [{ gte: null, lte: null }]])(
+    'treats the empty range %j as no filter',
+    async (range) => {
+      const captured: CapturedQuery[] = [];
+      const empty = { promulgatedAt: range } as unknown as FilterInput;
+      const listed = await repoOver(captured, answering(false)).listBills(
+        empty,
+        'title_asc',
+        offset
+      );
+      expect(listed.isOk()).toBe(true);
+      expect(captured.some((q) => q.sql.includes('as ready'))).toBe(false);
+    }
+  );
+
+  it.each(['0000-01-01', '2025-02-30', 'x'])('refuses the date %j', async (gte) => {
+    const captured: CapturedQuery[] = [];
+    const refused = await repoOver(captured).listBills(
+      { promulgatedAt: { gte } },
+      'title_asc',
+      offset
+    );
+    expect(refused._unsafeUnwrapErr().type).toBe('InvalidInput');
+    expect(captured).toHaveLength(0);
+  });
+
+  it('refuses a date filter until the dates are loaded, and asks once a minute at most', async () => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(captured, answering(false));
+    for (let i = 0; i < 2; i += 1) {
+      const refused = await repo.listBills(filter, 'title_asc', offset);
+      expect(refused._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    }
+    expect(captured).toHaveLength(1);
+  });
+
+  it('filters by the date on a public row, and asks only once when the dates are there', async () => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(captured, answering(true));
+    await Promise.all([
+      repo.listBills(filter, 'title_asc', offset),
+      repo.listBills(filter, 'title_asc', offset),
+    ]);
+    await repo.listBills(filter, 'title_asc', offset);
+    expect(captured.filter((q) => q.sql.includes('as ready'))).toHaveLength(1);
+    const read = captured.find((q) => q.sql.includes('l.promulgated_on >='))!;
+    expect(flat(read.sql)).toContain(
+      "l.bill_key = b.bill_key and l.privacy_class = 'public' and l.lifecycle_status = 'enacted' and l.promulgated_on >= $"
+    );
+    expect(read.parameters).toEqual(expect.arrayContaining(['2025-01-01', '2025-12-31']));
+  });
+
+  it.each([
+    [{ from: '2025-02-30', to: '2025-03-01' }],
+    [{ from: '2025-03-01', to: 'x' }],
+    [{ from: '2025-03-02', to: '2025-03-01' }],
+  ])('refuses the period %j before any query', async ({ from, to }) => {
+    const captured: CapturedQuery[] = [];
+    const refused = await promulgatedLaws(depsOver(captured), from, to);
+    expect(refused._unsafeUnwrapErr().type).toBe('InvalidInput');
+    expect(captured).toHaveLength(0);
   });
 });

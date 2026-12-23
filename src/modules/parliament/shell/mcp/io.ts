@@ -127,15 +127,15 @@ export const searchParliamentSpeechesInput = {
 
 /**
  * Canonical stenogram sittings. Unlike `search_parliament_speeches` this needs no boundedness
- * argument — `stenogram_sessions` is one row per captured sitting with an indexed date. A `q` is
- * refused in-band with SEARCH_UNAVAILABLE, never answered by a title-only match.
+ * argument — `stenogram_sessions` is one row per captured sitting with an indexed date. A `q` calls
+ * the ranked usecase and fails with SEARCH_UNAVAILABLE when it cannot be answered in full.
  */
 export const searchParliamentStenogramSessionsInput = {
   q: z
     .string()
     .optional()
     .describe(
-      'Not available yet: any text returns SEARCH_UNAVAILABLE. To search what was said, use search_parliament_speeches with sort best_match.'
+      'Search what was said, over the whole history, at most 300 characters: matched by word stem, any word counts, with or without diacritics. Best match first; the list ends at 100 sittings, and total counts only this list.'
     ),
   chamber: z
     .enum(['camera_deputatilor', 'senat', 'comun'])
@@ -154,7 +154,7 @@ export const searchParliamentStenogramSessionsInput = {
     .string()
     .optional()
     .describe(
-      'Only sittings where this speaker mandate key holds at least one public contribution (a mandate key, not a person name).'
+      "Only sittings where this speaker mandate key holds at least one public contribution (a mandate key, not a person name). With q, only this speaker's speeches are searched."
     ),
   includeAlternateCaptures: z
     .boolean()
