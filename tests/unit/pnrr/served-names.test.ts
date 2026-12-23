@@ -448,6 +448,96 @@ describe('the PNRR repository every surface gets', () => {
     expect(served).not.toMatch(/Testescu|Qarbin|Testa\b|Qab|Xiw|[SȘ]u[tț]escu/iu);
   });
 
+  describe('the place of a word in a title', () => {
+    const PLACE = { countyName: 'QLUJ', localityName: 'MUNICIPIUL QLUJ-NAPOTA' };
+    const title = async (name: string, contractTitle: string, place: object = PLACE) => {
+      const row = { beneficiaryCui: PERSON, beneficiaryName: name, contractTitle, ...place };
+      const repo = maskedPnrrRepo(
+        answering({ getProject: async () => ok({ ...row, beneficiaryType: 'Cabinet Privat' }) }),
+        forms().repo
+      );
+      const served = (await repo.getProject('p1'))._unsafeUnwrap();
+      // The type is no title: the place of a word in it says nothing.
+      expect(served?.beneficiaryType).toBe('Cabinet Privat');
+      return served?.contractTitle;
+    };
+
+    it.each([
+      // One marker, or two.
+      ['CMI DR QASTOR ANA digitalizare', 'CMI DR QA***R A*A digitalizare'],
+      ['Dotare CMI Qastor Elena și CMI Qarbin', 'Dotare CMI Qa***r El**a și CMI Qa***n'],
+      ['MODERNIZAREA CABINETELOR DR. QARBIN SI DR. QOPA', 'DR. QA***N SI DR. QO*A'],
+      ['CABINET MEDICAL Q.T. QARBIN - TESTA ȘI DR. QOPA X. QASTOR-QU', 'ȘI DR. QO*A X. QA***R-QU'],
+      ['ACHIZIȚIE ECHIPAMENTE MEDICALE DR QOP', 'MEDICALE DR Q*P'],
+      // The marker in any case and form, and against the name.
+      ['Renovare cabinet medical în sat, dr.Qastor Elena', 'în sat, dr.Qa***r El**a'],
+      ['Reabilitarea cabinetelor dr Qarbin si dr Qastor din Qurtea', 'dr Qa***r din Qurtea'],
+      ['Dotarea cabinetului Qastor', 'cabinetului Qa***r'],
+      ['Dotare C.M.I. Qastor', 'C.M.I. Qa***r'],
+      ['Dotare C M I Qastor', 'C M I Qa***r'],
+      // What a practice is stands between.
+      ['Dotare cabinet medical individual de familie', 'cabinet medical individual de familie'],
+      ['Dotare cabinet medical individual Qastor', 'medical individual Qa***r'],
+      ['Dotare cabinet stomatologic Dr. Qastor', 'cabinet stomatologic Dr. Qa***r'],
+      // It ends at a comma, a bracket, a joining word in any case, and after four words.
+      ['Dotare cabinet Qastor, Etapa Finala', 'cabinet Qa***r, Etapa Finala'],
+      ['Dotare cabinet Qastor (Etapa Finala)', 'cabinet Qa***r (Etapa Finala)'],
+      ['DOTARE CMI QASTOR CU ECHIPAMENTE MEDICALE', 'CMI QA***R CU ECHIPAMENTE MEDICALE'],
+      ['DOTARE CMI QASTOR PRIN ACHIZITIE', 'CMI QA***R PRIN ACHIZITIE'],
+      ['DOTARE CMI QASTOR ELENA ANA MARIA ECHIPAMENTE', 'QA***R EL**A A*A MA**A ECHIPAMENTE'],
+    ])('hides it after its marker: "%s"', async (text, end) => {
+      expect((await title('CMI DR. QARBIN TESTA', text))?.endsWith(end)).toBe(true);
+    });
+
+    it.each([
+      'Dotare cabinet - PNRR',
+      'Dotare cabinet Qluj',
+      'RENOVARE CABINET MEDICAL QLUJ-NAPOTA',
+      'Dotare spatiu medical Qastor',
+      'Modernizare spital Qastor, etapa II',
+    ])('leaves "%s" as it is: the row\'s own place, the programme, or no marker', async (text) => {
+      expect(await title('CMI DR. QARBIN TESTA', text)).toBe(text);
+    });
+
+    it('needs no word of a practice in the name, and hides whole where the name has no mask', async () => {
+      expect(await title('QADU I. DANA', 'Cabinet Qadu')).toBe('Cabinet Qa*u');
+      expect(await title('CMI QAB XIW', 'Cabinet Qastor')).toBe('Cabinet ***');
+      expect(await title('CABINET MEDICAL INDIVIDUAL', 'Cabinet Qastor')).toBe('Cabinet ***');
+    });
+
+    it('hides the same words in a row whose type says a person too', async () => {
+      const contractTitle = 'DOTARE CMI QASTOR ELENA ANA MARIA ECHIPAMENTE';
+      const row = {
+        beneficiaryCui: PERSON,
+        beneficiaryName: 'CMI QARBIN',
+        ...PLACE,
+        contractTitle,
+      };
+      const typed = [null, 'PF', 'PFA'].map((beneficiaryType) => ({ ...row, beneficiaryType }));
+      const repo = maskedPnrrRepo(
+        answering({ listProjects: async () => ok(page(typed)) }),
+        forms().repo
+      );
+      const read = (await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap();
+      expect(new Set(read.items.map((item) => item.contractTitle))).toEqual(
+        new Set(['DOTARE CMI QA***R EL**A A*A MA**A ECHIPAMENTE'])
+      );
+    });
+
+    it('does not need a place, and leaves the title of a company alone', async () => {
+      const none = { countyName: null, localityName: null };
+      expect(await title('CMI QARBIN', 'Dotare cabinet Qluj', none)).toBe('Dotare cabinet Ql*j');
+      const row = {
+        beneficiaryCui: COMPANY,
+        beneficiaryName: COMPANY_NAME,
+        beneficiaryType: 'SRL',
+      };
+      const company = { ...row, contractTitle: 'Dotare cabinet Dr. Qastor' };
+      const repo = maskedPnrrRepo(answering({ getProject: async () => ok(company) }), forms().repo);
+      expect((await repo.getProject('p1'))._unsafeUnwrap()).toEqual(company);
+    });
+  });
+
   it('leaves one word of a sole trader alone, as before: it can be an ordinary word', async () => {
     for (const [name, title] of [
       ['TESTESCU QARBIN PFA', 'Drumul Qarbin'],
