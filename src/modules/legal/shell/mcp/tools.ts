@@ -69,6 +69,10 @@ import type { V2DefaultForm } from '../../core/v2/forms.js';
 /** The client search page's `q` bound (`legalFinderSearchSchema`). */
 const CLIENT_SEARCH_Q_MAX = 400;
 
+/** An assistant cannot see what the default leaves out, so it is told. */
+const REPEALED_LEFT_OUT =
+  'O căutare după cuvinte nu include actele abrogate sau ieșite din vigoare; ca să le incluzi, folosește includeHistorical: true.';
+
 export interface LegalMcpDeps {
   readonly acts: LegalActsRepo;
   readonly graph: LegalGraphRepo;
@@ -205,7 +209,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
   const searchLegalActs: KernelMcpTool = {
     name: 'search_legal_acts',
     description:
-      'Legal retrieval: identifier router (citation → act), then pgvector semantic search over acts + provisions when the legal semantic gate is on, else a bounded lexical fallback. Returns acts + section hits (citation + article label + grounded snippet + reader deep link). Honours status/domain/category/type/year filters; serves canonical text only.',
+      'Legal retrieval: identifier router (citation → act, also a repealed one, with its status), then pgvector semantic search over acts + provisions when the legal semantic gate is on, else a bounded lexical fallback. Returns acts + section hits (citation + article label + grounded snippet + reader deep link). Honours status/domain/category/type/year filters; serves canonical text only.',
     inputShape: searchLegalActsInput,
     async handler(args): Promise<McpToolOutput> {
       const q = str(args, 'q');
@@ -226,7 +230,10 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         limit: intArg(args, 'limit', 20),
       });
       if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.search, res.error);
-      const { acts: actHits, sections, caveats } = res.value;
+      const { acts: actHits, sections } = res.value;
+      const caveats = boolArg(args, 'includeHistorical')
+        ? res.value.caveats
+        : [...res.value.caveats, REPEALED_LEFT_OUT];
       // What answered and how complete it is (I-23: these were dropped here).
       const completeness = {
         engine: res.value.engine,

@@ -67,7 +67,9 @@ export const searchLegalActsInput = {
   includeHistorical: z
     .boolean()
     .optional()
-    .describe('Include abrogated/repealed acts (default false).'),
+    .describe(
+      'Include abrogated/repealed acts in a search by words (default false). An exact citation finds them either way.'
+    ),
   includeSuspicious: z
     .literal(false)
     .optional()

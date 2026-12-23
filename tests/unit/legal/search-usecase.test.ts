@@ -99,6 +99,7 @@ const makeDeps = (over: {
   semanticReady?: boolean;
   getActCard?: LegalActsRepo['getActCard'];
   findActsByCitationNumber?: LegalActsRepo['findActsByCitationNumber'];
+  findActsByIds?: LegalActsRepo['findActsByIds'];
   versionProvenanceForActs?: LegalActsRepo['versionProvenanceForActs'];
   searchSections?: LegalRetrievalRepo['searchSections'];
   searchDocs?: LegalRetrievalRepo['searchDocs'];
@@ -126,6 +127,7 @@ const makeDeps = (over: {
       findActsByCitationNumber:
         over.findActsByCitationNumber ??
         (async (): Promise<Result<readonly LegalAct[], ApiError>> => ok([])),
+      findActsByIds: over.findActsByIds ?? (async () => ok([])),
       versionProvenanceForActs:
         over.versionProvenanceForActs ??
         (async (
@@ -183,6 +185,7 @@ describe('searchLegal — identifier router', () => {
     )._unsafeUnwrap();
     expect(result.acts[0]?.act.displayCitation).toBe(card.displayCitation);
     expect(result.caveats).toContainEqual(expect.stringContaining('potriviri după text'));
+    expect(result.caveats.join(' ')).not.toContain('eligibil');
   });
 
   it('a filter.q never rides the shortcut — it is a second text constraint (I-21)', async () => {
@@ -254,13 +257,84 @@ describe('searchLegal — a citation number is a candidate set (I-21)', () => {
     );
   });
 
-  it('the historical gate drops acts no longer in force from the set', async () => {
+  it('finds the repealed holders too, those in force first', async () => {
     const rows: LegalActCard[] = [{ ...ordin1of2020[0]!, status: 'abrogat' }, ordin1of2020[1]!];
     byId.set(rows[0]!.actId, rows[0]!);
     const out = (await searchLegal(ordinDeps(rows), ask('ordinul 1/2020')))._unsafeUnwrap();
-    expect(out.acts.map((hit) => hit.act.actId)).toEqual(['103638']);
-    expect(out.actsTotal).toBe(1);
+    expect(out.acts.map((hit) => [hit.act.actId, hit.act.status])).toEqual([
+      ['103638', 'in-vigoare'],
+      ['103577', 'abrogat'],
+    ]);
+    expect(out.actsTotal).toBe(2);
     byId.set(ordin1of2020[0]!.actId, ordin1of2020[0]!);
+  });
+
+  describe('a repealed act named by its number', () => {
+    const law: LegalActCard = {
+      ...card,
+      actId: '50717',
+      displayCitation: 'Legea nr. 50/1991',
+      actNumber: '50',
+      actYear: 1991,
+      status: 'abrogat',
+      amendedAfterPublication: 109,
+    };
+    const byAct = { ...asAct(card), actId: '2861289', displayCitation: 'Legea nr. 169/2026' };
+    const askLaw = async (statusEvidence: Record<string, unknown>, status = law.status) => {
+      const held = { ...law, status, statusEvidence };
+      const findActsByIds = vi.fn(async (ids: readonly string[]) =>
+        ok(ids.includes(byAct.actId) ? [byAct] : [])
+      );
+      const searchDocs = vi.fn(async () => ok([] as LegalDocHit[]));
+      const deps = makeDeps({
+        getActCard: async () => ok(held),
+        findActsByCitationNumber: async () => ok([asAct(held)]),
+        findActsByIds,
+        searchDocs,
+      });
+      const out = (await searchLegal(deps, ask('legea 50/1991')))._unsafeUnwrap();
+      expect(out.acts.map((hit) => hit.act.actId)).toEqual(['50717']);
+      expect(searchDocs).not.toHaveBeenCalled();
+      return { caveat: out.caveats[0], findActsByIds };
+    };
+
+    it.each(['held_text', 'reviewed_text'])('says since when and by which act (%s)', async (s) => {
+      const { caveat } = await askLaw({
+        signal: s,
+        effective_date: '2026-08-25',
+        abrogated_by: [2861289],
+      });
+      expect(caveat).toBe(
+        'Legea nr. 50/1991: status abrogat din 25 august 2026 prin Legea nr. 169/2026; ' +
+          '109 referințe de modificare/completare.'
+      );
+    });
+
+    it('does not name a repealing act that is not public', async () => {
+      const { caveat } = await askLaw({
+        signal: 'held_text',
+        effective_date: '2026-06-01',
+        abrogated_by: [],
+      });
+      expect(caveat).toContain('status abrogat din 1 iunie 2026; 109');
+    });
+
+    it('does not take the day or the act from old links', async () => {
+      const { caveat, findActsByIds } = await askLaw({
+        signals: ['marker', 'edge'],
+        abrogated_by: [2861289, 7],
+      });
+      expect(caveat).toContain('status abrogat; 109');
+      expect(findActsByIds).not.toHaveBeenCalled();
+    });
+
+    it('does not call a repeal that is still ahead a repeal', async () => {
+      const { caveat } = await askLaw(
+        { signal: 'reviewed_text', repealed_from: '2031-12-31', repealed_by: [2861289] },
+        'modificat'
+      );
+      expect(caveat).toContain('status modificat; 109');
+    });
   });
 
   it.each([

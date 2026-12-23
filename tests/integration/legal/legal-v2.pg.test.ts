@@ -2188,7 +2188,7 @@ run('legal_v2 on real DDL', () => {
           legalAct(actId: "8") { status statusEvidence bridgedFields inDegree }
           found: legalSearch(q: "x") { acts { ${act} } }
           all: legalSearch(q: "x", includeHistorical: true) { acts { ${act} } }
-          cited: legalSearch(q: "legea 2/2021", includeHistorical: true) { acts { ${act} } caveats }
+          cited: legalSearch(q: "legea 2/2021") { acts { ${act} } caveats }
         }`);
         const eight = [{ act: { actId: '8', status: 'ABROGAT' } }];
         expect(served['legalAct']).toEqual({
@@ -2201,7 +2201,9 @@ run('legal_v2 on real DDL', () => {
         expect(served['all']).toEqual({ acts: eight });
         const cited = served['cited'] as { acts: unknown; caveats: string[] };
         expect(cited.acts).toEqual(eight);
-        expect(cited.caveats.join(' ')).toContain('status abrogat; modificări necunoscute');
+        expect(cited.caveats.join(' ')).toContain(
+          'status abrogat din 1 iunie 2026; modificări necunoscute'
+        );
         const card = (await tools
           .find((t) => t.name === 'get_legal_act')
           ?.handler({ actId: '8' })) as unknown as { item: { status: string }; summary: string };
