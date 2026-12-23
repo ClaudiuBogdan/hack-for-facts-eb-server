@@ -663,6 +663,8 @@ export interface CompanyPublicMoneyYear {
   readonly flowType: string;
   readonly totalRon: Money;
   readonly count: number;
+  /** Records with a RON amount: with none, `totalRon` is `'0'` and no zero. */
+  readonly knownAmountCount: number;
 }
 
 /** Per-flowType bucket (year-agnostic rollup). */
