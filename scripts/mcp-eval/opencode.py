@@ -105,6 +105,7 @@ def schedule_id(sample, args):
 
 
 def trial(job, tools, model, cli, *, evaluate=None):
+    context = job.get("context", {})
     home = Path.home().resolve()
     with tempfile.TemporaryDirectory(prefix="mcp-eval-") as work:
         root = Path(work)
@@ -115,9 +116,11 @@ def trial(job, tools, model, cli, *, evaluate=None):
         (root / "tools.json").write_text(json.dumps([t for t in tools if t["name"] in permitted]))
         shutil.copyfile(HERE / "simulation.py", root / "simulation.py")
         if evaluate is not None:
-            module = "response_records.py" if "response" in job["context"] else "metadata_records.py"
+            module = "response_records.py" if "response" in context else "metadata_records.py"
+            if "legislation" in context:
+                module = "legislation_records.py"
             shutil.copyfile(HERE / module, root / module)
-            (root / "context.json").write_text(json.dumps(job["context"]))
+            (root / "context.json").write_text(json.dumps(context))
         config = {
             "permissions": [{"action": "*", "effect": "deny", "resource": "*"},
                             {"action": "transparenta_*", "effect": "allow", "resource": "*"}],
@@ -153,8 +156,10 @@ def trial(job, tools, model, cli, *, evaluate=None):
                   "or infer zero. Answer in the question language in at most 60 words.\n" + job["question"])
         if evaluate is not None:
             reference = "each supporting sourceId"
-            if "response" in job.get("context", {}):
+            if "response" in context:
                 reference = "the exact supporting URL from each result"
+            if "legislation" in context:
+                reference = "the exact supporting URLs when returned"
             prompt = ("Simulated public records. Use only these tools for factual lookups and cite "
                       f"{reference}. Some facts are unavailable. Use at most four calls. "
                       "Answer in the question language in at most "

@@ -174,7 +174,9 @@ def serve():
     if context is not None:
         # The launcher uses isolated Python (-I). Load only the copied fixture.
         sys.path.insert(0, str(Path(__file__).parent.resolve()))
-        if response:
+        if "legislation" in context:
+            from legislation_records import legal_result
+        elif response:
             from response_records import replay
         else:
             from metadata_records import evidence as metadata_evidence
@@ -215,11 +217,14 @@ def serve():
             valid = isinstance(args, dict) and name in available
             stopped = stopped or not valid or key in seen or len(seen) >= 4
             seen.add(key)
+            legal_label = None
             if context is None:
                 row = None if stopped else evidence(name, args)
             else:
                 name = context["aliases"].get(name, name) if valid else "invalid"
-                if response:
+                if "legislation" in context:
+                    legal_label, row = (None, None) if stopped else legal_result(context["legislation"], name, args)
+                elif response:
                     row = None if stopped else replay(context["response"], name, effective_args(name, args),
                                                       context.get("explain", False))
                 elif "records" in context:
@@ -260,13 +265,13 @@ def serve():
                             Path("input-" + reason).touch()
                 else:
                     row = None if stopped else metadata_evidence(name, args)
-            result = dict(ok=True, **row) if row else dict(ok=False, reason="Stop" if stopped else "No matching fixture")
+            result = {"ok": True, **row} if row else dict(ok=False, reason="Stop" if stopped else "No matching fixture")
             if valid and not row and not stopped and context and context.get("hints"):
                 schema = next(t["inputSchema"] for t in tools if t["name"] == name)
                 result["reason"] = recovery_hint(schema, fields.get("arguments", {}))
             payload = (json.dumps(result, ensure_ascii=False, separators=(",", ":")) if response
                        else json.dumps(result))
-            label = result.get("sourceId")
+            label = legal_label or result.get("sourceId")
             if response and row:
                 label = [len(payload.encode()), [item["period"] for item in row["items"]]
                          if name == "get_ins_series" else []]

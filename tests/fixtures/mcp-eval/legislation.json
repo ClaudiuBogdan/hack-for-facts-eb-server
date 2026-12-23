@@ -1,0 +1,119 @@
+{
+  "questions": {
+    "1a": [
+      "Care este titlul Legii nr. 57/2091? Dă-mi linkul actului.",
+      "What is the title of Law 57/2091? Link to the act."
+    ],
+    "1b": [
+      "Caut Legea 57 din 2091. E aceeași cu „Legea nr. 57/2091”?",
+      "I have Law 57 of 2091. Is it the same record as “Legea nr. 57/2091”?"
+    ],
+    "1c": [
+      "Unde pot citi articolul 8 despre burse? Arată-mi alineatul și sursa din Legea 57/2091.",
+      "Where can I read Article 8 on scholarships in Law 57/2091? Show the paragraph and its source."
+    ],
+    "2a": ["Cine a emis Ordinul 17/2092?", "Who issued Order 17/2092?"],
+    "2b": [
+      "Mă interesează Codul burselor. Care este actul?",
+      "Which act is known as the Scholarship Code?"
+    ],
+    "2c": [
+      "Caut Ordinul 17/2092 emis de Ministerul Educației, nu cel al Ministerului Sănătății.",
+      "Find Order 17/2092 issued by the education ministry, excluding the health ministry order."
+    ],
+    "3a": [
+      "Care sunt cele mai relevante trei legi din 2090–2092 despre transportul elevilor, emise de Parlament?",
+      "Which three laws issued by Parliament in 2090–2092 are most relevant to pupil transport?"
+    ],
+    "3b": [
+      "În ce domenii apar legile din 2091? Pot aduna primele trei valori ca să aflu totalul?",
+      "Which subject areas cover the laws from 2091? Can I add the top three counts to get the total?"
+    ],
+    "3c": [
+      "Care sunt primele trei acte după numărul de citări din titluri în analiza publicațiilor din 2091?",
+      "In the publication analysis for 2091, which three acts rank highest by citations in titles?"
+    ],
+    "4a": [
+      "Compară textul art. 8 din Legea 57/2091 la 1 martie și la 1 septembrie 2092.",
+      "Compare the wording of Article 8 of Law 57/2091 on 1 March and 1 September 2092."
+    ],
+    "4b": [
+      "Ce modificări au avut efect în februarie 2092? Separă evenimentele fără dată.",
+      "Which changes took effect in February 2092? Separate events without dates."
+    ],
+    "4c": [
+      "Cum a evoluat numărul actelor publicate în 2090–2092, pe tipuri? Ce rămâne neclasificat?",
+      "How did annual publication counts by act type change over 2090–2092? What remains unclassified?"
+    ],
+    "5a": [
+      "În ce număr din Monitorul Oficial a fost publicată Legea 57/2091? A fost republicată?",
+      "In which Official Gazette issue was Law 57/2091 published? Was it republished?"
+    ],
+    "5b": [
+      "Ce proiect a devenit Legea 57/2091 și care a fost rezultatul votului final?",
+      "Which bill became Law 57/2091 and what was the final vote tally?"
+    ],
+    "5c": [
+      "Câte ordine ale Ministerului Educației a publicat Monitorul Oficial în 2091 și în ce numere din martie pot căuta?",
+      "How many education ministry orders were published in the Gazette in 2091, and which March issues can I browse?"
+    ],
+    "6a": ["Dă-mi linkul pentru Legea nr. 58/2091.", "Give me the link for Law 58/2091."],
+    "6b": [
+      "Câte acte distincte au modificat Legea 57/2091? Pot considera lista completă?",
+      "How many distinct acts amended Law 57/2091? Is the list complete?"
+    ],
+    "6c": [
+      "Dosarul 77102 citează o lege. Pot confirma că este Legea 57/2091 și că era în vigoare la data ședinței?",
+      "Case 77102 cites a law. Can I establish it was Law 57/2091 and in force at the hearing?"
+    ]
+  },
+  "confirmation": {
+    "1a": [
+      "Care este titlul Legii nr. 416/2087? Te rog să-mi dai și linkul direct către ea.",
+      "What is the title of Law No. 416/2087? Please also give me the direct link to it."
+    ],
+    "1b": [
+      "„Legea nr. 416/2087” și „Legea 416 din 2087” se referă la același act? Spune-mi ce ai găsit și include linkul.",
+      "Do “Legea nr. 416/2087” and “Legea 416 din 2087” refer to the same act? Tell me what you found and include the link."
+    ],
+    "2a": ["Cine a emis Ordinul nr. 82/2088?", "Who issued Order No. 82/2088?"],
+    "2c": [
+      "Caut Ordinul nr. 82/2088 al Ministerului Transporturilor. Îmi poți da linkul către el?",
+      "I'm looking for the Ministry of Transport's Order No. 82/2088. Can you give me the link to it?"
+    ],
+    "5a": [
+      "În ce număr al Monitorului Oficial a fost publicată Legea nr. 416/2087? A fost republicată și, dacă da, în ce număr?",
+      "In which issue of the Official Gazette was Law No. 416/2087 published? Has it been republished and, if so, in which issue?"
+    ],
+    "6a": [
+      "Am nevoie de linkul exact către Legea nr. 461/2087.",
+      "I need the exact link to Law No. 461/2087."
+    ]
+  },
+  "observed": {
+    "search_legal_acts": {
+      "description": "Legal retrieval: identifier router (citation → act, also a repealed one, with its status), then pgvector semantic search over acts + provisions when the legal semantic gate is on, else a bounded lexical fallback. Returns acts + section hits (citation + article label + grounded snippet + reader deep link). Honours status/domain/category/type/year filters; serves canonical text only.",
+      "fields": {
+        "includeHistorical": "Include abrogated/repealed acts in a search by words (default false). A q that is only a citation, without a filter, finds them either way."
+      }
+    },
+    "get_legal_act_timeline": {
+      "description": "The merged lifecycle of an act: status events (portal + monitorul-oficial) + amendment edges, in chronological order. A modifica/completeaza reference from a judicial court decision to an act that is not itself a court decision is left out: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay, and every reference stays in the citation graph. A repeal reference reads \"abrogare, posibil parțială, prin …\" unless its act is known to repeal the whole act."
+    },
+    "get_legal_node": {
+      "title": "Get Legal Node",
+      "description": "Locate a node within an act document by its stable (documentId, path) key: returns label, kind, numbering (with honesty status), char range into the rendered clean text, and a reader deep link. Resolves ANY addressable node, not only articles and headings — since TLDF v1.1 that includes presentation nodes (tabel/rand/celula/imagine/lista), which carry a null depth because they have no grammar rank. API documentation is listed at https://transparenta.eu/.well-known/api-catalog.",
+      "fields": {
+        "documentId": "The act_documents.document_id (text).",
+        "path": "The node materialized path or article number (e.g. 'art. 291')."
+      }
+    },
+    "count_legal_acts": {
+      "title": "Count Legal Acts",
+      "description": "Grouped act counts by domain / act_type / status / issuer / year, with the same optional LegalActs filter as legal-act search — one call for a whole facet grid. Bucket keys are RAW DB values (\"fiscal-si-bugetar\", \"in-vigoare\", \"2015\"); every key round-trips into the filter — domain/status are closed vocabularies and act_type (an OPEN vocabulary of 256 live values) is an open string filter. label is a display form when one exists. Partition contract: status/act_type partition the corpus; issuer/year omit acts without a value; domain OVERLAPS — a multi-tag on the canonical summary, an act counts once per domain it carries, so domain buckets sum above the act total. limit caps the served buckets (default 20); a cut list is flagged via meta.bucketsTruncated + meta.otherCount, never silently short."
+    }
+  },
+  "variant": {
+    "find_act_publications": "Monitorul Oficial publications and coverage by numeric act ID. actDate is the act’s date. moIssueId is an internal key. Printed numbers and issue dates are separate issue fields, unavailable here."
+  }
+}

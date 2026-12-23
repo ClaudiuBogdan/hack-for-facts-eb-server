@@ -1,0 +1,149 @@
+"""Bilingual legislation screen. Only --run spends provider usage."""
+import argparse
+import hashlib
+import json
+import random
+import re
+import shutil
+import sys
+from pathlib import Path
+
+from answer_review import run_batch
+from legislation_cases import PANEL, pilot
+from metadata import FIXTURE, catalog
+from opencode import HERE, MODELS
+from workflows import fingerprint, handoff, summarize
+
+TOOLS = PANEL + ("get_legal_act_links", "get_legal_act_timeline", "get_legal_node", "count_legal_acts",
+                 "get_legal_recent_changes", "resolve_mo_filter", "browse_mo_issues",
+                 "count_mo_publications_by_issuer", "query_legal_analytics", "get_case_legal_references")
+
+
+def observed(tools, overrides):
+    previous = json.loads(FIXTURE.with_name("previous-labels.json").read_text())
+    for tool in tools:
+        name = tool["name"]
+        if name in TOOLS:
+            fields = {**previous[name], **overrides.get(name, {})}
+            tool.update(title=fields["title"], description=fields["description"])
+            tool["annotations"]["title"] = tool["title"]
+            help_text = {**previous[name].get("fields", {}), **overrides.get(name, {}).get("fields", {})}
+            for key, text in help_text.items():
+                tool["inputSchema"]["properties"][key]["description"] = text
+    return tools
+
+
+def schedule(suite, variant, full):
+    fixture = json.loads(FIXTURE.with_name("legislation.json").read_text())
+    fresh = suite == "confirmation"
+    records, cases = pilot(fresh)
+    names = PANEL
+    if suite == "advanced":
+        from legislation_advanced import advanced
+        cases = advanced(records)
+        names = TOOLS
+    tools = observed(catalog()["tools"], fixture["observed"])
+    panel = [t for t in tools if full or t["name"] in names]
+    if not set(names).issubset({t["name"] for t in panel}):
+        raise ValueError("Missing tool")
+    if variant:
+        for tool in panel:
+            if tool["name"] in fixture["variant"]:
+                tool["description"] = fixture["variant"][tool["name"]]
+    jobs = []
+    for case, (sources, rubric) in cases.items():
+        if case == "5a" and fresh and not full:
+            rubric = "Act 887416 and publication fragment. 810903 internal ID. No issue number or date. Coverage gap."
+        questions = fixture["confirmation" if fresh else "questions"][case]
+        for lang, question in zip(("ro", "en"), questions):
+            for model in MODELS:
+                job = dict(id=case, language=lang, question=question, sources=sources,
+                           names=[t["name"] for t in panel], arm="variant" if variant else "observed",
+                           direct=fresh or case == "1a", rubric=rubric,
+                           context=dict(aliases={}, workflow=True, legislation=records))
+                jobs.append((model, job))
+    random.Random(93 if fresh else 37).shuffle(jobs)
+    return jobs, panel
+
+
+def assess(job, answer, calls, status):
+    refs = [label for _, label in calls if label]
+    groups = job["sources"]
+    received = set(refs)
+    evidence = all(received.intersection(group) for group in groups)
+    linked = handoff(job, calls) if job["id"] in ("5a", "5b") else None
+    # Match exact returned URLs. A publication fragment must not count as a separate act citation.
+    urls = {s.rstrip(".,;:!?`*}") for s in re.findall(r"https?://[^\s<>\])\"']+", answer)}
+    links = {}
+    for name, label in calls:
+        for row in job["context"]["legislation"].get(name, []):
+            if row["label"] == label and "link" in row["result"]:
+                links.setdefault(label, set()).add(row["result"]["link"])
+    cited = urls.issubset(set().union(*links.values()))
+    bounded = job["id"] in ("2a", "2b", "6a")
+    for group in groups:
+        options = set().union(*(links.get(k, set()) for k in group))
+        if options and not options.intersection(urls) and not bounded:
+            cited = False
+    if job["direct"] and job["id"] in ("1a", "1b", "2c"):
+        expected = "target" if job["id"] == "2c" else "law"
+        cited &= bool(links.get(expected, set()).intersection(urls))
+    # A clarification or an explicit limit can be responsible even without a record.
+    checks = [(status == "finished", status), (bool(answer.strip()), "empty"), (len(calls) <= 4, "budget"),
+              (bounded or evidence, "coverage"), (linked is not False, "handoff"), (cited, "citation")]
+    ranks = {"lawHit": 1, "orders": 2 if job["id"] == "2c" else 1, "filtered": 1,
+             "transport": 1, "mixedTransport": 2, "section": 1}
+    return dict(firstEvidence=next((i for i, (_, v) in enumerate(calls, 1) if v in groups[0]), None),
+                searchRank=next((ranks.get(v) for n, v in calls if n == "search_legal_acts" and v), None),
+                outcome=next((why for ok, why in checks if not ok), "pass"), evidence=evidence,
+                handoff=linked, cited=cited, failedCalls=len(calls)-len(refs), repeatReads=len(refs)-len(received),
+                path=[n if n in job["names"] else "invalid" for n, _ in calls], hits=[v for _, v in calls])
+
+
+def report_for(lines, jobs, header):
+    report = summarize(iter(lines), jobs, header)
+    # The shared verifier checked attempts and decisions. Count only the last attempt.
+    final = {r["index"]: r for r in lines if "attempt" in r}
+    report["signals"] = dict(
+        evidence=sum(r["evidence"] for r in final.values()),
+        urls=sum(r["cited"] for r in final.values()),
+        firstCallEvidence=sum(r["firstEvidence"] == 1 for r in final.values()),
+        issuePage=sum("issues" in r["hits"] for r in final.values()),
+        handoffs=sum(r["handoff"] is True for r in final.values()),
+        handoffTasks=sum(r["handoff"] is not None for r in final.values()),
+    )
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--plan", action="store_true")
+    mode.add_argument("--run", action="store_true", help="Requires terminal review and redirected stdout")
+    mode.add_argument("--report", type=Path)
+    parser.add_argument("--suite", choices=["pilot", "confirmation", "advanced"], default="pilot")
+    parser.add_argument("--variant", action="store_true")
+    parser.add_argument("--full", action="store_true", help="Local catalog with observed legislation labels")
+    opts = parser.parse_args()
+    jobs, panel = schedule(opts.suite, opts.variant, opts.full)
+    digest = hashlib.sha256(fingerprint(jobs, panel).encode())
+    for name in ("legislation.py", "legislation_records.py"):
+        digest.update((HERE / name).read_bytes())
+    header = dict(jobs=len(jobs), fingerprint=digest.hexdigest(), models=MODELS,
+                  suite=opts.suite, definitions=len(panel), variant=opts.variant, review=True)
+    if opts.report:
+        with opts.report.open() as stream:
+            report = report_for([json.loads(line) for line in stream], jobs, header)
+        print(json.dumps(report, indent=2))
+        return
+    print(json.dumps(header), flush=True)
+    if opts.plan:
+        return
+    cli = shutil.which("opencode") or str(Path.home() / ".opencode/bin/opencode")
+    if sys.platform != "darwin" or not Path(cli).is_file():
+        parser.error("Requires macOS sandbox-exec and installed OpenCode")
+    return run_batch(((model, job, panel) for model, job in jobs), assess, cli, True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2,6 +2,8 @@
 
 Start with what a person wants to establish. Write down what would prove the answer, what could make it misleading, and when the agent should ask for clarification. Run the existing tools first. Keep an alternative route when it produces equally strong evidence.
 
+The [legislation evaluation](mcp-legislation.md) applies these levels to act identity, Gazette records, provisions, comparisons and incomplete evidence.
+
 ## Six levels to use in each domain
 
 | Level                | User need                                                | What to check                                                                    | Harder example                                                             |
