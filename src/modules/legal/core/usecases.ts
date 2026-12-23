@@ -60,6 +60,7 @@ import {
   type LegalTimelineEntry,
   type LegalVersionProvenance,
 } from './types.js';
+import { SEVERAL_ACTS_NOTE } from './v2/bridge.js';
 import {
   V2_CONSOLIDATION_CAVEAT,
   searchLegalV2Engine,
@@ -789,9 +790,13 @@ export const searchLegal = async (
         if (repealer.value !== null && name !== null) repealers.set(repealer.value.actId, name);
       }
       // An act the previous corpus lacks has no amendment count, and a status only from the held texts.
-      for (const card of cards)
-        if (card.bridged !== false || card.statusStated !== false)
+      for (const card of cards) {
+        if (card.withheldReason !== undefined) {
+          caveats.push(`${card.displayCitation}: ${SEVERAL_ACTS_NOTE}`);
+        } else if (card.bridged !== false || card.statusStated !== false) {
           caveats.push(honestyCaveat(card, repealers));
+        }
+      }
       caveats.push(
         deps.v2Engine !== undefined ? V2_CONSOLIDATION_CAVEAT : LEGAL_ORIGINAL_TEXT_CAVEAT
       );

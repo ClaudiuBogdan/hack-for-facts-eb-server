@@ -13,23 +13,14 @@
  * own render rows are not all public.
  *
  * It also says how the old corpus's status is stated (`oldStatus`); what the
- * held texts say comes before it (held-status.ts).
+ * held texts say comes before it (held-status.ts). And the old record of an act
+ * that holds several acts under one number reads as absent (several-acts.ts).
  */
 
 import { sql, type RawBuilder, type SqlBool } from 'kysely';
 
 /** True when the act id expression names a public legal_v2 act. */
 export type LegalActGate = (actId: RawBuilder<unknown>) => RawBuilder<SqlBool>;
-
-export const v2ActVisible: LegalActGate = (actId) =>
-  sql<SqlBool>`exists (select 1 from legal_v2.acts gv
-                        where gv.act_id = ${actId} and gv.privacy_class = 'public')`;
-
-/** True when an old document id belongs to a public legal_v2 act. */
-export const v2DocumentVisible = (documentId: RawBuilder<unknown>): RawBuilder<SqlBool> =>
-  sql<SqlBool>`exists (select 1 from legal.act_documents gd
-                        join legal_v2.acts gv on gv.act_id = gd.act_id and gv.privacy_class = 'public'
-                        where gd.document_id = ${documentId})`;
 
 /** True when an old document's render rows are all public (or it has none). */
 export const legacyDocumentRenderPublic = (documentId: RawBuilder<unknown>): RawBuilder<SqlBool> =>
@@ -59,11 +50,25 @@ export interface StatedStatus {
   readonly event: (events: 'e') => RawBuilder<SqlBool>;
 }
 
-/** The gates a legacy repo applies when it serves the v2 bridge (makeV2BridgeGate). */
-export interface LegalBridgeGate {
+/** What one query may read of the old corpus. */
+export interface BridgeRead {
+  /** True when the act id names a public legal_v2 act whose old record holds one act. */
   readonly act: LegalActGate;
+  /** The same of the act an old document belongs to. */
   readonly document: (documentId: RawBuilder<unknown>) => RawBuilder<SqlBool>;
-  readonly status: () => Promise<StatedStatus>;
+  /** True when the act's old record holds several acts, so nothing is read from it. */
+  readonly several: LegalActGate;
+  /** Joins the act's old record as `alias`; absent when it holds several acts. */
+  readonly oldAct: (alias: 'a' | 'l', actId: RawBuilder<unknown>) => RawBuilder<unknown>;
+  readonly stated: StatedStatus;
+}
+
+/**
+ * The bridge from the old corpus (makeV2BridgeGate). A repo that serves it asks for a
+ * `BridgeRead` in every query, and so cannot read a bridged fact past its rules.
+ */
+export interface LegalBridgeGate {
+  readonly read: () => Promise<BridgeRead>;
 }
 
 /** `expr is null or visible(expr)`: an optional act reference. */

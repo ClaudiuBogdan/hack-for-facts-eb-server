@@ -116,9 +116,10 @@ export const makeLegalGraphRepo = (db: Db, gate?: LegalBridgeGate): LegalGraphRe
         .innerJoin('legal.acts as a', 'a.canonical_document_id', 'r.source_document_id')
         .where('a.act_id', '=', actId);
       if (gate !== undefined) {
+        const { act } = await gate.read();
         q = q
-          .where(gate.act(sql.ref('a.act_id')))
-          .where(optionalActVisible(gate.act, sql.ref('r.target_act_id')));
+          .where(act(sql.ref('a.act_id')))
+          .where(optionalActVisible(act, sql.ref('r.target_act_id')));
       }
       if (relations !== undefined && relations.length > 0) {
         q = q.where('r.relation', 'in', [...relations]);
@@ -174,9 +175,10 @@ export const makeLegalGraphRepo = (db: Db, gate?: LegalBridgeGate): LegalGraphRe
         // citing document counts too (as the amendment count does) — must be
         // public in legal_v2; a citing document with no act cannot be checked
         // and is not served.
+        const { act, document } = await gate.read();
         q = q
-          .where(gate.act(sql.ref('r.target_act_id')))
-          .where(gate.document(sql.ref('r.source_document_id')));
+          .where(act(sql.ref('r.target_act_id')))
+          .where(document(sql.ref('r.source_document_id')));
       }
       if (relations !== undefined && relations.length > 0) {
         q = q.where('r.relation', 'in', [...relations]);
@@ -320,17 +322,15 @@ export const makeLegalGraphRepo = (db: Db, gate?: LegalBridgeGate): LegalGraphRe
       // a population the page did not see. Exact same-snapshot agreement would
       // need one statement (a window count) or a shared repeatable-read
       // transaction; neither is worth it for an anchor list.
+      const bridge = await gate?.read();
       const serving = () =>
         db
           .selectFrom('legal.document_link_edges as e')
           .where('e.link_kind', '=', 'act')
           .where('e.target_act_id', '=', actId)
           .where('e.privacy_class', '=', 'public')
-          .$if(gate !== undefined, (qb) =>
-            qb
-              .where(gate?.act(sql.ref('e.target_act_id')) ?? sql<SqlBool>`true`)
-              .where(gate?.document(sql.ref('e.document_id')) ?? sql<SqlBool>`true`)
-          );
+          .where(bridge?.act(sql.ref('e.target_act_id')) ?? sql<SqlBool>`true`)
+          .where(bridge?.document(sql.ref('e.document_id')) ?? sql<SqlBool>`true`);
 
       let q = serving()
         .leftJoin('legal.act_documents as d', 'd.document_id', 'e.document_id')
