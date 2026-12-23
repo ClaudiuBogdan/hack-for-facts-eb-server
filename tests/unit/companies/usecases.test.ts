@@ -268,12 +268,14 @@ describe('makeCompanyProfile', () => {
               year: 2024,
               flowType: 'direct_acquisition',
               count: 2,
+              knownAmountCount: 2,
               totalAmountRon: '1000000000.00',
             },
             {
               year: 2019,
               flowType: 'direct_acquisition',
               count: 1,
+              knownAmountCount: 1,
               totalAmountRon: '816445170.99',
             },
           ],
@@ -295,7 +297,7 @@ describe('makeCompanyProfile', () => {
           publicMoney: {
             totalRon: string;
             flowCount: number;
-            byYear: { year: number | null }[];
+            byYear: { year: number | null; knownAmountCount: number }[];
             byFlowType: { flowType: string }[];
             topPayers: Record<string, unknown>[];
           } | null;
@@ -306,6 +308,7 @@ describe('makeCompanyProfile', () => {
     expect(pm?.totalRon).toBe('1816445170.99');
     // H4: byYear carries a populated year (was always null); byFlowType is the rollup.
     expect(pm?.byYear[0]?.year).toBe(2024);
+    expect(pm?.byYear.map((bucket) => bucket.knownAmountCount)).toEqual([2, 1]);
     expect(pm?.byFlowType[0]?.flowType).toBe('direct_acquisition');
     expect(pm?.topPayers).toEqual([
       {

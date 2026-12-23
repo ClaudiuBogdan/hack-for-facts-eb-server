@@ -284,6 +284,8 @@ export interface FlowYearBreakdown {
   readonly year: number | null;
   readonly flowType: string;
   readonly count: number;
+  /** Rows with a RON amount; with none, `totalAmountRon` is `'0'` and no zero. */
+  readonly knownAmountCount: number;
   readonly totalAmountRon: Money;
 }
 

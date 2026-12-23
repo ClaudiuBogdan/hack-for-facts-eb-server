@@ -430,6 +430,7 @@ const buildPublicMoney = async (
     flowType: b.flowType,
     totalRon: b.totalAmountRon,
     count: b.count,
+    knownAmountCount: b.knownAmountCount,
   }));
   const byFlowType = summary.byFlowType.map((b) => ({
     flowType: b.flowType,

@@ -170,6 +170,7 @@ const readFlows = (db: Db): FlowsRepo => ({
               'flow_year',
               'flow_type',
               sql<string>`count(*)`.as('count'),
+              sql<string>`count(amount_ron)`.as('known_amount_count'),
               sql<string>`coalesce(sum(amount_ron), 0)`.as('total'),
             ])
             .where(col, '=', cui)
@@ -218,6 +219,7 @@ const readFlows = (db: Db): FlowsRepo => ({
         year: r.flow_year,
         flowType: r.flow_type,
         count: Number(r.count),
+        knownAmountCount: Number(r.known_amount_count),
         totalAmountRon: r.total,
       }));
 
@@ -329,7 +331,7 @@ const readFlows = (db: Db): FlowsRepo => ({
                    coalesce(sum(total), 0), sum(total), null, null
               from a group by flow_type
             union all
-            select 3, flow_year, flow_type, n, null, coalesce(total, 0), total, null, null
+            select 3, flow_year, flow_type, n, known, coalesce(total, 0), total, null, null
               from a
           ) r
           order by part, flow_year desc nulls last, sort_total desc nulls last, flow_type
@@ -373,6 +375,7 @@ const readFlows = (db: Db): FlowsRepo => ({
               year: r.flow_year,
               flowType: r.flow_type ?? '',
               count: Number(r.count),
+              knownAmountCount: Number(r.known ?? 0),
               totalAmountRon: r.total ?? '0',
             })),
           },

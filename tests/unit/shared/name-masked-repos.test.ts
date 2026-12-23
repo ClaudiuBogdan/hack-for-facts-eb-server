@@ -332,8 +332,20 @@ describe('the flows repository every caller gets', () => {
         },
       ],
       byYear: [
-        { year: 2025, flowType: 'direct_acquisition', count: 2, totalAmountRon: '15.00' },
-        { year: 2024, flowType: 'direct_acquisition', count: 1, totalAmountRon: '1.00' },
+        {
+          year: 2025,
+          flowType: 'direct_acquisition',
+          count: 2,
+          knownAmountCount: 2,
+          totalAmountRon: '15.00',
+        },
+        {
+          year: 2024,
+          flowType: 'direct_acquisition',
+          count: 1,
+          knownAmountCount: 1,
+          totalAmountRon: '1.00',
+        },
       ],
     };
     const repo = maskedFlowsRepo(
