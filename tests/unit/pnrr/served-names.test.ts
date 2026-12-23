@@ -50,10 +50,16 @@ const both = (code: string, name: string) => [
   { [code]: COMPANY, [name]: COMPANY_NAME, amount: '2.00' },
   { [code]: null, [name]: 'NO CODE NAME', amount: '3.00' },
 ];
-const servedBoth = (code: string, name: string) => [
+/** A contract without a code says nothing of who its beneficiary is: its name is masked. */
+const CONTRACTS: readonly string[] = ['listCommitments', 'listProjects'];
+const servedBoth = (code: string, name: string, method = '') => [
   { [code]: PERSON, [name]: MASKED, amount: '1.00' },
   { [code]: COMPANY, [name]: COMPANY_NAME, amount: '2.00' },
-  { [code]: null, [name]: 'NO CODE NAME', amount: '3.00' },
+  {
+    [code]: null,
+    [name]: CONTRACTS.includes(method) ? 'NO CO*E NA*E' : 'NO CODE NAME',
+    amount: '3.00',
+  },
 ];
 
 const NO_PAGE = { first: 10, after: null } as never;
@@ -78,7 +84,7 @@ describe('the PNRR repository every surface gets', () => {
       ...args: unknown[]
     ) => Promise<Result<{ items: unknown[]; next: string | null }, ApiError>>;
     const served = (await read(NO_FILTER, NO_PAGE))._unsafeUnwrap();
-    expect(served).toEqual({ items: servedBoth(code, name), next: 'cursor-1' });
+    expect(served).toEqual({ items: servedBoth(code, name, method), next: 'cursor-1' });
     expect(f.asked).toEqual([[PERSON, COMPANY]]);
   });
 
@@ -132,6 +138,95 @@ describe('the PNRR repository every surface gets', () => {
       },
     });
     expect(f.asked).toEqual([[COMPANY], [COMPANY]]);
+  });
+
+  /** A row through every read of a project, and what the reads make of it. */
+  const servedProject = async (row: Record<string, unknown>) => {
+    const source = { sourceObservationId: 'obs-1', ...row };
+    const repo = maskedPnrrRepo(
+      answering({
+        listProjects: async () => ok(page([source])),
+        getProject: async () => ok(source),
+        getProjectHistory: async () => ok([source]),
+        getDashboardSnapshot: async () =>
+          ok({ kind: 'snapshot', snapshot: { observations: [source] } }),
+      }),
+      forms().repo
+    );
+    const project = (await repo.getProject('project'))._unsafeUnwrap();
+    expect((await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(page([project]));
+    expect((await repo.getProjectHistory('project'))._unsafeUnwrap()).toEqual([project]);
+    const dashboard = (await repo.getDashboardSnapshot())._unsafeUnwrap();
+    if (dashboard.kind !== 'snapshot') throw new Error('no snapshot');
+    expect(dashboard.snapshot.observations).toEqual([expect.objectContaining({ ...project })]);
+    return project;
+  };
+  const MIXED = 'QARBINESCU QASTOR REGIA NATIONALA A PADURILOR';
+
+  it('masks a name without a code when a person and a body share its cell, in the type and the title too', async () => {
+    const served = await servedProject({
+      beneficiaryCui: null,
+      beneficiaryName: MIXED,
+      beneficiaryType: MIXED,
+      contractTitle: 'Împădurire pentru Qastor Qarbinescu',
+    });
+    expect(served?.beneficiaryName).toBe('QA*******U QA***R RE**A NA******A A PA******R');
+    expect(served?.beneficiaryType).toBe('QA*******U QA***R RE**A NA******A A PA******R');
+    expect(served?.contractTitle).toBe('Împădurire pentru Qa***r Qa*******u');
+    expect(JSON.stringify(served)).not.toMatch(/qarbinescu|qastor/iu);
+  });
+
+  it.each([
+    ['no type', null],
+    ['an empty type', ''],
+    ['a type nobody knows', 'ALTA CATEGORIE'],
+    ['a type that only holds a known one', 'UAT SI ALTII'],
+  ])('masks a name without a code and with %s', async (_what, beneficiaryType) => {
+    const served = await servedProject({
+      beneficiaryCui: null,
+      beneficiaryName: 'QARBINESCU QASTOR',
+      beneficiaryType,
+      contractTitle: null,
+    });
+    expect(served).toMatchObject({ beneficiaryName: 'QA*******U QA***R', beneficiaryType });
+  });
+
+  it.each([
+    ['COMUNA EXEMPLU', 'UAT'],
+    ['EXEMPLU', 'U.A.T.'],
+    ['EXEMPLU ALFA', 'S.R.L.'],
+    ['EXEMPLU ALFA', 'srl'],
+    ['OBSTEA EXEMPLU', 'ASOCIATIE COMPOSESORALA'],
+    ['EXEMPLU DE SUS', 'Asociație composesorală'],
+    ['EXEMPLU VERDE', 'COOPERATIVA AGRICOLA'],
+    // The name begins with what an organisation is, whatever the type says.
+    ['OBSTEA EXEMPLU', null],
+    ['COMUNA EXEMPLU', 'ALTA CATEGORIE'],
+    ['COMUNA EXEMPLU', 'PF'],
+  ])('serves %s in full without a code when its type is %s', async (name, beneficiaryType) => {
+    const row = {
+      beneficiaryCui: null,
+      beneficiaryName: name,
+      beneficiaryType,
+      contractTitle: `Lucrări pentru ${name}`,
+    };
+    expect(await servedProject(row)).toMatchObject(row);
+  });
+
+  it.each([
+    [MIXED, MIXED],
+    ['QARBINESCU QASTOR', null],
+    ['QARBINESCU QASTOR', 'ALTA CATEGORIE'],
+    ['COMUNA EXEMPLU', 'UAT'],
+    ['OBSTEA EXEMPLU', 'ASOCIATIE COMPOSESORALA'],
+  ])('leaves %s as it is with a code of no person', async (name, beneficiaryType) => {
+    const row = {
+      beneficiaryCui: COMPANY,
+      beneficiaryName: name,
+      beneficiaryType,
+      contractTitle: `Lucrări pentru ${name}`,
+    };
+    expect(await servedProject(row)).toMatchObject(row);
   });
 
   it('preserves groups when different no-code names have the same masked label', async () => {

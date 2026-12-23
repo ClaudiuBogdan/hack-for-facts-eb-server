@@ -30,6 +30,7 @@ import {
   hasPnrrNaturalPersonMarker,
   hasPnrrOrganizationMarker,
   isPnrrNaturalPersonType,
+  isPnrrOrganizationType,
   maskRepeatedBeneficiaryName,
   type RepeatedNameMask,
 } from './beneficiary-name.js';
@@ -132,16 +133,20 @@ export const maskedPnrrRepo = (
       }),
     };
   };
+  /**
+   * What the row itself says of its beneficiary. With a code, the forms read says the rest. Without
+   * one nothing else does, so the name is served in full only when it, or its type, is an
+   * organization's.
+   */
+  const isPersonsRow = (row: ContractName): boolean => {
+    const name = row.beneficiaryName;
+    if (typeof name !== 'string' || hasPnrrOrganizationMarker(name)) return false;
+    const type = row.beneficiaryType ?? '';
+    if (row.beneficiaryCui === null) return !isPnrrOrganizationType(type);
+    return isPnrrNaturalPersonType(type) || (type === '' && hasPnrrNaturalPersonMarker(name));
+  };
   const maskContracts = async <T extends ContractName>(rows: readonly T[]) => {
-    const declared = rows.map((row) => {
-      const type = row.beneficiaryType ?? '';
-      return typeof row.beneficiaryName === 'string' &&
-        (isPnrrNaturalPersonType(type) ||
-          (type === '' && hasPnrrNaturalPersonMarker(row.beneficiaryName))) &&
-        !hasPnrrOrganizationMarker(row.beneficiaryName)
-        ? maskContract(row)
-        : row;
-    });
+    const declared = rows.map((row) => (isPersonsRow(row) ? maskContract(row) : row));
     return withMaskedNames(
       forms,
       declared,

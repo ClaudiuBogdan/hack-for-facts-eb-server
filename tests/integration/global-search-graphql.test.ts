@@ -167,7 +167,9 @@ interface SearchResolvers {
 const resolver = (deps: KernelResolverDeps): SearchResolvers['Query']['searchEntities'] =>
   (makeKernelResolvers(deps) as unknown as SearchResolvers).Query.searchEntities;
 
-const ctx = (ip = '1.2.3.4'): unknown => ({ reply: { request: { ip } } });
+const ctx = (address = '1.2.3.4'): unknown => ({
+  reply: { request: { headers: { 'cf-connecting-ip': address } } },
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Happy path
@@ -522,7 +524,7 @@ describe('searchEntities resolver — rate limiting', () => {
     expect(cache.wrapCalls).toEqual([]);
   });
 
-  it('rate-limits per caller IP (distinct buckets per IP)', async () => {
+  it('rate-limits per caller (distinct buckets per address)', async () => {
     const seen: string[] = [];
     const rateLimiter: RateLimiter = {
       consume: (key) => {
@@ -536,7 +538,7 @@ describe('searchEntities resolver — rate limiting', () => {
     expect(seen).toEqual(['searchEntities:10.0.0.1', 'searchEntities:10.0.0.2']);
   });
 
-  it('falls back to an "anon" bucket when no IP is present', async () => {
+  it('counts a request without the address header against nobody', async () => {
     const seen: string[] = [];
     const rateLimiter: RateLimiter = {
       consume: (key) => {
@@ -546,7 +548,12 @@ describe('searchEntities resolver — rate limiting', () => {
     };
     const { deps } = makeDeps({ rateLimiter });
     await resolver(deps)(null, { q: 'acme' }, {});
-    expect(seen).toEqual(['searchEntities:anon']);
+    await resolver(deps)(
+      null,
+      { q: 'acme' },
+      { reply: { request: { ip: '10.0.0.1', headers: { 'x-forwarded-for': '10.0.0.1' } } } }
+    );
+    expect(seen).toEqual([]);
   });
 });
 

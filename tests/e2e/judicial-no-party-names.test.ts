@@ -266,9 +266,11 @@ beforeAll(async () => {
     db: prod.db,
     registry: createContributorRegistry(),
     legalActLoader: () => undefined,
+    casesByActEnabled: true,
   });
   const built = await buildRedesignApp({
     modules: ['legal', 'judicial'],
+    judicialCasesByActEnabled: true,
     logLevel: 'silent',
     kernelConfig: {
       prodDatabaseUrl: connectionString,

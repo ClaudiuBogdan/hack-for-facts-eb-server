@@ -24,6 +24,7 @@ import {
 } from '../modules/budget/index.js';
 import {
   createCache,
+  callerAddress,
   createRateLimiter,
   type ProdDatabase,
   type RateLimiter,
@@ -88,7 +89,7 @@ export function isPublicNativeMapRead(method: string, url: string): boolean {
 
 /**
  * Owner reads/writes and grouped-series reads: sized like the legacy global
- * limiter (300/min per IP, `RATE_LIMIT_MAX`), NOT like the kernel's 30/min
+ * limiter (300/min per caller, `RATE_LIMIT_MAX`), NOT like the kernel's 30/min
  * search bucket — an editor changing filters, or two editors behind one NAT,
  * must not hit 429 where the legacy app allowed them (Fable review, commit 4).
  */
@@ -104,8 +105,8 @@ export const createMapResultCache = () =>
 
 /**
  * Which bucket a map request draws from: anonymous public reads share one
- * per-IP bucket sized for viewers; everything else (writes, owner reads)
- * keeps the kernel's per-IP bucket. Exported for the unit test.
+ * per-caller bucket sized for viewers; everything else (writes, owner reads)
+ * draws from the owner bucket. Exported for the unit test.
  */
 export const mapRateLimitKey = (
   method: string,
@@ -199,7 +200,9 @@ export async function registerNativeMapRoutes(
   await app.register(async (scope) => {
     if (deps.installErrorHandler === true) answerMapRequestErrors(scope);
     scope.addHook('onRequest', async (request, reply) => {
-      const { bucket, key } = mapRateLimitKey(request.method, request.url, request.ip);
+      const address = callerAddress(request);
+      if (address === undefined) return;
+      const { bucket, key } = mapRateLimitKey(request.method, request.url, address);
       const limiter = bucket === 'public-read' ? publicReadRateLimiter : ownerRateLimiter;
       if (limiter === undefined) return;
       const limit = limiter.consume(key);

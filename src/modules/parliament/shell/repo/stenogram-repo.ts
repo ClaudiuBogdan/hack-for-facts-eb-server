@@ -151,6 +151,15 @@ const CANONICAL_SPEECH_PUBLIC = sql`(
   )
 )`;
 
+/** The sittings filter over the winning speech: a speaker is that speech's own. */
+const rankedSittingsSpec: CollectionFilterSpec = {
+  ...stenogramSessionsFilterSpec,
+  fields: [
+    ...stenogramSessionsFilterSpec.fields.filter((field) => field.name !== 'mandateKey'),
+    ...speechSearchFilterSpec.fields.filter((field) => field.name === 'mandateKey'),
+  ],
+};
+
 const SESSION_SELECT = [
   'ss.session_key',
   'ss.chamber',
@@ -473,11 +482,17 @@ export const makeParliamentStenogramRepo = (db: Db): ParliamentStenogramRepo => 
 
   const readSpeechSearchRows: ParliamentStenogramRepo['readSpeechSearchRows'] = async (
     keys,
-    filter
+    filter,
+    target
   ) => {
     if (keys.length === 0) return ok([]);
     if (!(await stenogramProjectionAvailable())) return err(unavailable(null));
-    const conditions = toConditionBuilders(speechSearchFilterSpec, filter);
+    // Which copy of a joint sitting answers is the index's rule alone: `is_preferred_capture`
+    // also marks different sittings of one day as copies, and the index keeps those.
+    const conditions = toConditionBuilders(
+      target === 'sittings' ? rankedSittingsSpec : speechSearchFilterSpec,
+      filter
+    );
     if (conditions.isErr()) return err(conditions.error);
     const where = [...conditions.value, SEGMENT_PUBLIC, SESSION_PUBLIC, CANONICAL_SPEECH_PUBLIC];
     if (filter.year !== undefined) {

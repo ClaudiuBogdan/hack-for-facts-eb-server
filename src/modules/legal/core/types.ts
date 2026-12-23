@@ -151,10 +151,18 @@ export interface LegalAct {
   readonly inDegree: number; // incoming citation count
   /**
    * legal_v2 source only (absent on the legacy source). False when the act is
-   * not in the old `legal` corpus: status, statusEvidence and inDegree then
-   * hold neutral placeholders internally and GraphQL serves them as null.
+   * not in the old `legal` corpus: inDegree then holds a neutral placeholder
+   * internally and GraphQL serves it as null (for the status see statusStated).
    */
   readonly bridged?: boolean;
+  /**
+   * legal_v2 source only. False when nothing evaluated the act's status (no held
+   * text says it, and the old corpus lacks the act or read it before it was in
+   * force): the status is then a placeholder, served as null and counted and
+   * filtered as `necunoscut`. True with `necunoscut`: evaluated,
+   * and the evidence does not settle it.
+   */
+  readonly statusStated?: boolean;
   /** legal_v2 source only: which fields were read from the old `legal` corpus. */
   readonly bridgedFields?: readonly string[];
   /** legal_v2 source only: the act was ended (absorbed or reviewed). */

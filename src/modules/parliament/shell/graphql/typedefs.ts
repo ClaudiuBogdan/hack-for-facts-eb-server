@@ -389,7 +389,7 @@ const objectsAndQuery = /* GraphQL */ `
     totalEstimated: Boolean!
     searchDepth: ParliamentSpeechSearchDepth
   }
-  "Global per-day speech activity for one year (day shape shared with the member heatmap: proprie + comun = total). availableYears is every year with any (filtered) turn, NOT bounded by the requested year. searchDepth reports the APPLIED q depth (null when no q)."
+  "Global per-day speech activity for one year (day shape shared with the member heatmap: proprie + comun = total). availableYears is every year with any (filtered) turn, NOT bounded by the requested year. Without q and mandateKey the counts can be up to about an hour old, or a day when counting fails. searchDepth reports the APPLIED q depth (null when no q)."
   type ParliamentSpeechActivity {
     year: Int!
     days: [ParliamentMemberSpeechActivityDay!]!
@@ -652,6 +652,10 @@ const objectsAndQuery = /* GraphQL */ `
     initiativeKind: String
     "WHICH rule produced initiativeKind (e.g. cdep_tip_initiativa_prefix, initiators:guvern, no_classifiable_source_signal)."
     initiativeKindMethod: String
+    "The date of the promulgation decree, not of publication in Monitorul Oficial, from the decree event in the bill's own timeline or in the other chamber's copy. null when no date is known (read promulgatedAtBasis) and on a bill that is not a law. The two chambers print different dates for some laws, mostly by a week or less."
+    promulgatedAt: Date
+    "Where promulgatedAt comes from: 'decree_event' | 'twin_decree_event' (the other chamber's copy); or why it is null: 'undated_decree' | 'no_decree'. null on a bill that is not a law, and where the dates are not loaded. Open vocabulary."
+    promulgatedAtBasis: String
     "When WE last recorded a change to this bill's source rows — max(updated_at) over the raw project/status/event/registration tables, already selected by the repo but never exposed until 2026-08-05. NOT the date the chamber changed the bill, and NOT a per-bill freshness signal: 34,224 of 41,990 rows share the single 2026-06-28 backfill stamp (a 2010 Senate bill included), and only the small daily tail (107/530/462 rows on 07-24/08-01/08-03) reflects an observed change. Label it as OUR capture time or do not show it."
     sourceUpdatedAt: String
     "Dossier completeness (2026-07-22; root-independent since 2026-08-05): every bill_key whose children are merged into events/documents/initiators/relatedVotes/actLinks/voteLinks — the requested view plus its resolved-pair navetă twin. [billKey] alone when the bill has no accepted twin (incl. ambiguous dup-review groups, which are never blended). Resolves on EVERY parent path (dossier root, list rows, voteLinks.bill), matching the child fields, which are always the dossier union."
@@ -770,7 +774,7 @@ const objectsAndQuery = /* GraphQL */ `
     sourceUpdatedAt: String
     "Shared by every capture of ONE real-world sitting (a joint sitting both houses publish: 'joint:<date>'); null for a sitting with a single capture."
     duplicateGroupKey: String
-    "Within a duplicate group, true for the ONE capture to lead with (decided by the data side on speaker evidence), false for the others; null for a single-capture sitting. parliamentStenogramSessions lists preferred captures only unless includeAlternateCaptures is set; every capture stays openable by key."
+    "Within a duplicate group, true for the ONE capture to lead with (decided by the data side on speaker evidence), false for the others; null for a single-capture sitting. parliamentStenogramSessions prefers these captures unless includeAlternateCaptures is set. A speaker found only in another capture can still match there. Every capture stays openable by key."
     isPreferredCapture: Boolean
     "The session keys of the other public captures of the same sitting (empty for a single capture)."
     alternateCaptureKeys: [ID!]!
@@ -937,7 +941,7 @@ const objectsAndQuery = /* GraphQL */ `
     node: ParliamentStenogramSession!
     cursor: String!
   }
-  "Canonical stenogram sessions (cursor; keyset sessionDate desc, sessionKey desc — a dateless capture sorts LAST). total is capped at 10,000; totalEstimated:true means the real total exceeds the cap."
+  "Without q, sessions sort by sessionDate desc, sessionKey desc (dateless last). total is capped at 10,000 and totalEstimated flags an exceeded cap. With q, total counts the visible list of up to 100 sittings and totalEstimated means the index returned 100 before rechecking."
   type ParliamentStenogramSessionConnection {
     "Under a q, the state of the data the search index equals; null otherwise."
     asOf: DateTime
@@ -1181,6 +1185,13 @@ const objectsAndQuery = /* GraphQL */ `
     members: [ParliamentMember!]!
     total: Int!
     totalEstimated: Boolean!
+  }
+  "Laws promulgated in a period. Laws, not bills: one law can be carried by several bills."
+  type ParliamentPromulgatedLaws {
+    "Distinct laws (number and year) with a known date in the period. The figures of several periods must not be added up: a law whose bills carry two dates counts in both."
+    laws: Int!
+    "Distinct laws with NO known date, of the years the period touches, that can belong to it and so could be missing from laws. Placed by their number between the nearest dated laws of the same year; laws are numbered in the order of promulgation, with rare exceptions. A law with a year but no number counts for every period of that year; a law without a year is not counted here, nor one of late December that is numbered in the next year. Show it beside the figure."
+    withoutDate: Int!
   }
   "Exact bill counts per stage; see ParliamentBill.status."
   type ParliamentBillStatusCounts {
@@ -1451,6 +1462,8 @@ const objectsAndQuery = /* GraphQL */ `
     ): ParliamentBillPage
     "Exact bill counts per stage (ParliamentBill.status) under the SAME filter as parliamentBills, canonical bills only — one grouped statement, no 10,000 cap. A status inside filter is IGNORED on purpose: the counts size every stage under the other filters (stage tiles). total is the sum of the six."
     parliamentBillStatusCounts(filter: ParliamentBillsFilter): ParliamentBillStatusCounts
+    "How many laws were promulgated from one day to another, both included. The bills behind the figure are parliamentBills(filter: {promulgatedAt: {gte, lte}}), a list that can hold a law twice. Fails with SERVICE_UNAVAILABLE where the dates are not loaded, never with a zero."
+    parliamentPromulgatedLaws(from: Date!, to: Date!): ParliamentPromulgatedLaws
     parliamentBill(billKey: ID!): ParliamentBill
     "Published orders of business, newest approved first; an agenda with no approved date sorts into its own bucket at the end rather than pretending to be the oldest. CDep only — the Senate plenary agenda is not extracted."
     parliamentAgendas(
@@ -1505,10 +1518,10 @@ const objectsAndQuery = /* GraphQL */ `
       first: Int
       after: String
     ): ParliamentSpeechSearchConnection
-    "Canonical stenogram sittings (cursor; keyset sessionDate desc). UNLIKE parliamentSpeeches this needs NO boundedness argument — the table is one row per captured sitting and sessionDate is indexed. filter: chamber / sessionDate range / year / availability / sourceSystem / mandateKey (sittings where that speaker holds a public contribution). A q is not answered yet: it returns SEARCH_UNAVAILABLE in errors[] (this field null), never a title-only or window-bounded match; parliamentSpeechSearch searches what was said. Only privacy_class='public' sittings are ever served."
+    "Canonical stenogram sittings (cursor, newest first without q). No date bound is required because each capture has one row and sessionDate is indexed. Filter by chamber, sessionDate range, year, availability, sourceSystem or mandateKey. Set includeAlternateCaptures to search every capture. One operation may hold four reads with a q. With q (up to 300 characters), any word counts, best match first. With a mandateKey filter (up to 20 values) only those speakers' speeches are searched. The list ends at 100 sittings. total counts only this list and may be smaller than the number of matches. A missing or failed index returns SEARCH_UNAVAILABLE in errors[] (this field null), never a narrower match. Only privacy_class='public' sittings are ever served."
     parliamentStenogramSessions(
       filter: ParliamentStenogramSessionsFilter
-      "Not answered yet: any text returns SEARCH_UNAVAILABLE."
+      "Search public speeches by word stem, with or without diacritics (up to 300 characters). Any word counts, best match first. The list ends at 100 sittings. total counts only this list. Omit q or leave it blank for newest first."
       q: String
       first: Int
       after: String

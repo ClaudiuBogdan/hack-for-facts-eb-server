@@ -15,7 +15,8 @@
  *   get_company_litigation     (query)     → kind 'judicial_company_litigation'
  *   get_case_legal_references  (query)     → kind 'judicial_legal_refs'
  *
- * API-04 adds twelve thin tools over the SAME usecases (17 in total): the
+ * API-04 adds twelve thin tools over the SAME usecases (17 in total, 16 while the
+ * case list by legal act is not offered): the
  * court/case/lineage/company-case/act-citation reads and the stored-decision
  * reads + their discovery. Their flat inputs derive from the ONE transport
  * rule table (filters/transport-input.ts) shared with REST; they are

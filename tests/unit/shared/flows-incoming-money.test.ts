@@ -55,14 +55,23 @@ const TOTAL_ROWS = [
     flow_year: 2024,
     flow_type: 'procurement_contract',
     count: '2',
+    known: '2',
     total: '400.00',
   }),
-  total({ part: 3, flow_year: 2019, flow_type: 'direct_acquisition', count: '1', total: '100.50' }),
+  total({
+    part: 3,
+    flow_year: 2019,
+    flow_type: 'direct_acquisition',
+    count: '2',
+    known: '1',
+    total: '100.50',
+  }),
   total({
     part: 3,
     flow_year: null,
     flow_type: 'procurement_contract',
     count: '1',
+    known: '1',
     total: '200.00',
   }),
 ];
@@ -135,9 +144,18 @@ describe('getIncomingMoney', () => {
         { flowType: 'direct_acquisition', count: 2, knownAmountCount: 1, totalAmountRon: '100.50' },
       ],
       byYear: [
-        { year: 2024, flowType: 'procurement_contract', count: 2, totalAmountRon: '400.00' },
-        { year: 2019, flowType: 'direct_acquisition', count: 1, totalAmountRon: '100.50' },
-        { year: null, flowType: 'procurement_contract', count: 1, totalAmountRon: '200.00' },
+        {
+          ...{ year: 2024, flowType: 'procurement_contract', count: 2, knownAmountCount: 2 },
+          totalAmountRon: '400.00',
+        },
+        {
+          ...{ year: 2019, flowType: 'direct_acquisition', count: 2, knownAmountCount: 1 },
+          totalAmountRon: '100.50',
+        },
+        {
+          ...{ year: null, flowType: 'procurement_contract', count: 1, knownAmountCount: 1 },
+          totalAmountRon: '200.00',
+        },
       ],
     });
     expect(money.topPayers).toEqual([

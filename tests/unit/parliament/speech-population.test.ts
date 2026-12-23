@@ -25,11 +25,11 @@ import {
   type Driver,
   type QueryResult,
 } from 'kysely';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { makeParliamentModule } from '@/modules/parliament/index.js';
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
-
-import type { ProdDatabase } from '@/modules/shared/index.js';
+import { createContributorRegistry, type ProdDatabase } from '@/modules/shared/index.js';
 
 interface Captured {
   readonly sql: string;
@@ -435,5 +435,62 @@ describe('direct legacy reads stay compatible', () => {
       expect(sql).toContain('s.quarantined = false');
       expect(served[0]?.parameters).toContain('cdep:cdep_stenogram:9043:9:718');
     }
+  });
+});
+
+describe('the counts a process keeps', () => {
+  it('cover the served population only', async () => {
+    const served = await run(true, (repo) => repo.speechDayCounts());
+    expect(served).toHaveLength(1);
+    for (const query of served) expect(hasSuppression(query), flat(query.sql)).toBe(true);
+  });
+
+  it('are refused where the canonical speeches cannot be read', async () => {
+    let refused: unknown;
+    const served = await run(false, async (repo) => {
+      refused = (await repo.speechDayCounts())._unsafeUnwrapErr();
+    });
+    expect(refused).toMatchObject({ type: 'Database', cause: { code: 'NOT_CANONICAL' } });
+    expect(served).toEqual([]);
+  });
+
+  it('answer the calendar once the module keeps them, with one read for all requests', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const ask = async (keep: boolean) => {
+      const captured: Captured[] = [];
+      const parliament = makeParliamentModule({
+        db: makeDb(captured, {
+          canonicalAvailable: true,
+          rows: [{ date: '2026-01-02', chamber: 'senat', total: '3', comun: '0', year: 2026 }],
+        }),
+        registry: createContributorRegistry(),
+        legalActLoader: undefined,
+        meili: null,
+        ...(keep && { onSpeechDayCountFailure: () => undefined }),
+      });
+      parliament.speechDayCounts?.start();
+      await vi.advanceTimersByTimeAsync(121_000);
+      const query = parliament.graphqlResolvers['Query'] as Record<
+        string,
+        (parent: null, args: { year: number }) => Promise<unknown>
+      >;
+      const answers = [
+        await query['parliamentSpeechActivity']?.(null, { year: 2026 }),
+        await query['parliamentSpeechActivity']?.(null, { year: 2026 }),
+      ];
+      parliament.speechDayCounts?.close();
+      return { answers, reads: captured.filter((q) => !isProbe(q)).length };
+    };
+    const expected = {
+      year: 2026,
+      days: [{ date: '2026-01-02', total: 3, proprie: 3, comun: 0 }],
+      availableYears: [2026],
+      searchDepth: null,
+    };
+    expect(await ask(true)).toEqual({ answers: [expected, expected], reads: 1 });
+    expect(await ask(false)).toEqual({ answers: [expected, expected], reads: 4 });
   });
 });

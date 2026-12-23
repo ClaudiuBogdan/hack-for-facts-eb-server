@@ -18,6 +18,7 @@
 
 import { GraphQLError } from 'graphql';
 
+import { withLoggedReason } from '@/infra/graphql/security.js';
 import {
   GRAPHQL_ERROR_CODE,
   buildNextCursor,
@@ -65,9 +66,12 @@ export interface JudicialResolverDeps {
 }
 
 const toGraphqlError = (error: ApiError): GraphQLError =>
-  new GraphQLError(error.message, {
-    extensions: { code: GRAPHQL_ERROR_CODE[error.type], type: error.type },
-  });
+  withLoggedReason(
+    new GraphQLError(error.message, {
+      extensions: { code: GRAPHQL_ERROR_CODE[error.type], type: error.type },
+    }),
+    error.type === 'ServiceUnavailable' ? error.reason : undefined
+  );
 
 const unwrap = <T>(result: Result<T, ApiError>): T => {
   if (result.isErr()) throw toGraphqlError(result.error);

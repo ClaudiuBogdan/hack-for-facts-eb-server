@@ -37,9 +37,14 @@ behaviour unchanged.
 
   A bridged title or summary is withheld when the old document's render rows are not all public.
 
-- **Bridge details.** `statusEvidence.abrogated_by`, the only act list inside status evidence, keeps only acts public
-  in legal_v2. A citing act is resolved through `act_documents`, so a public non-canonical citing document counts, as
-  it does in the amendment count. Vocabulary counts over summaries also need the old document's render rows public.
+- **Bridge details.** The act lists inside status evidence, `statusEvidence.abrogated_by` and `repealed_by` (a repeal
+  still ahead), keep only acts public in legal_v2. A citing act is resolved through `act_documents`, so a public
+  non-canonical citing document counts, as it does in the amendment count. Vocabulary counts over summaries also need the old document's render rows public.
+- **Search by citation.** A `q` that is exactly one citation (`legea 227/2015`, `legea nr. 227 din 8 septembrie 2015`),
+  with no filter and not on the sections channel, finds every act with that number, repealed ones too: known to be in
+  force first, status not known next, repealed last. The caveat states the status and, when a held text states the
+  repeal, its first day and the public act that made it, by its title when it has no citation (`doc`). Everything else
+  is a search by words, where `includeHistorical` decides.
 - **Citation.** legal_v2 stores the act's natural key (`lege:363:2018:`) in `acts.display_citation` until the loader
   ports its formatter. The API formats `displayCitation` from legal_v2's own type, number, year and issuer with a port
   of the scrapper's `displayCitation` (`core/v2/display-citation.ts`), e.g. `Legea nr. 363/2018`, `HG nr. 5/2020`,
@@ -129,19 +134,45 @@ behaviour unchanged.
   - GraphQL `LegalRenderInfo.generationToken`, with `textSha256` deprecated to the same value;
   - the ETag, `W/"<token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>"` (legacy source only; legal_v2 is `no-store`).
 
-  `meta.bodyMask` (`cnp/<version>+tldf-fold/<version>`) names the masks the body went through. The placeholder has the CNP's length, so
+  `meta.bodyMask` (`cnp/<version>+tldf-fold/<version>`) names the masks the body went through. The placeholder has the masked text's length, so
   spans and offsets stay valid. The response hook masks each JSON string alone. A run's `sep` is the source's exact
-  gap, so the payload's fold is the source text, and the route first masks every CNP in that fold with a strict
-  matcher, giving each run back its slice (`core/mask-runs.ts`). That covers a CNP split across runs, children or
-  sibling blocks, and one right after hex letters, which the hook's digest exception would pass. None was split
-  among 683 on three dev forms (2026-11-30); all 683 were masked live on Chronos dev (2026-12-01).
+  gap, so the payload's fold is the source text, and the route first applies the digit mask of legislation texts to
+  that fold, giving each run back its slice (`core/mask-runs.ts`). That covers a number split across runs, children or
+  sibling blocks, and one right after hex letters, which the hook's digest exception would pass.
+
+  **Digit mask of legislation texts (2026-12-22, `src/common/privacy/act-text.ts`).** It masks every run of exactly 13
+  digits, and a valid CNP written in groups on one line (one space, dot or dash between groups, never inside the year,
+  month or day). Near a code it also masks runs of 12 and 14 digits, and groups with a code's usual shape give or take
+  one digit: in the render only when the payload holds a valid code or names one ("CNP", "cod numeric personal"), in
+  short texts (titles, excerpts, summaries, tool answers) always. The same goes for 12 to 14 single digits in the boxes
+  of a form (`│1│2│`). An excerpt's edges are masked from 6 digits on.
+
+  It also masks the number of an identity card, with its series (`src/common/privacy/identity-card.ts`):
+  "seria", the series, six digits, when a card word or a holder stands before it or the issuer behind it. After a card
+  word, two capital letters and six digits are enough ("seria" is often left out), but not `RO`. The series of
+  a contract or a certificate stays, except next to a card word, and near the ends of a text that arrives cut (an
+  excerpt), where those words can be missing.
+
+  A legislation query, nested search or tool call whose arguments hold a number that is always masked is refused. The mask covers every
+  exit of the module:
+  - the render body and its `meta`, and the analytics route;
+  - every `String` and `JSON` field of the `Legal*` and `Mo*` GraphQL types, whichever module returns them
+    (`src/modules/shared/shell/text-mask.ts`), except cursors, tokens and hashes;
+  - the answers of the legislation and gazette MCP tools, the act title other modules read through the loader, and the
+    legislation documents of the general search.
+
+  The parliament's texts take the part on identity cards alone (`cardsOnly`): the `Parliament*` GraphQL types, the
+  parliament MCP tools and queries, the REST transcript and the parliament documents of the general search. A speech
+  excerpt is cut from the masked whole text.
+
+  Bump `LEGAL_FOLD_MASK_VERSION` (render) and `ACT_TEXT_MASK_VERSION` (analytics, transcript) with any change to the rule.
 
   A CNP split across two chunks of one document is not covered: each chunk is a separate response, masked alone.
   It needs digits on both sides of a chunk cut, in one of two places:
   - a text-only unit, which the compiler cuts every 32,768 UTF-16 units with no separator;
   - a structured chunk boundary where two top-level blocks have no gap between them.
 
-  A count over every multi-chunk unit on 2026-12-01 (5,933 units, legislation-prod) found 0 such cuts: every
+  A count over every multi-chunk unit on 2026-12-21 (5,937 units, legislation-prod) found 0 such cuts: every
   structured cut had a separator, and none of the 5 text-only cuts had a digit on both sides. The next loader
   version adds a compiler gate against such a cut and a blocking post-load check, so the route has no cross-chunk
   pass.

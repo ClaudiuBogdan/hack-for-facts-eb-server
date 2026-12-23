@@ -25,7 +25,13 @@ const act = (actId: string) =>
       displayCitation: `Legea nr. ${actId}/2020`,
       ended: false,
     },
-    { status: 'in-vigoare', statusEvidence: {}, entryIntoForce: null, inDegree: 1 }
+    {
+      status: 'in-vigoare',
+      statusStated: true,
+      statusEvidence: {},
+      entryIntoForce: null,
+      inDegree: 1,
+    }
   );
 
 const def = (actId: string, formId: string | null): V2DefaultForm => ({

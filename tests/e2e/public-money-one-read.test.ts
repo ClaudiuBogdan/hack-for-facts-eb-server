@@ -225,6 +225,11 @@ describe('getIncomingMoney on real DDL: the pair figures, on one connection', ()
       // equal sums within a year, so the order must match too.
       expect(after.summary.byYear).toEqual(before.summary.byYear);
       expect(after.summary.knownAmountCount).toBeLessThan(after.summary.count);
+      // The years hold every record once, with its amount or without one.
+      const inYears = (field: 'count' | 'knownAmountCount') =>
+        after.summary.byYear.reduce((sum, row) => sum + row[field], 0);
+      expect(inYears('count')).toBe(after.summary.count);
+      expect(inYears('knownAmountCount')).toBe(after.summary.knownAmountCount);
       // The per-type rows come largest total first; a type with no known amount (a null
       // sum, served as '0') comes last. The pair had no order here.
       expect(after.summary.byFlowType.map((row) => row.flowType)).toEqual(
