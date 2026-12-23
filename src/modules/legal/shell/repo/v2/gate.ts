@@ -56,6 +56,11 @@ export interface BridgeRead {
   readonly act: LegalActGate;
   /** The same of the act an old document belongs to. */
   readonly document: (documentId: RawBuilder<unknown>) => RawBuilder<SqlBool>;
+  /**
+   * True when an old document belongs to a public act, its record mixed or not. For
+   * counts of what an act's documents cite: the citing document is known either way.
+   */
+  readonly publicDocument: (documentId: RawBuilder<unknown>) => RawBuilder<SqlBool>;
   /** True when the act's old record holds several acts, so nothing is read from it. */
   readonly several: LegalActGate;
   /** Joins the act's old record as `alias`; absent when it holds several acts. */
@@ -64,8 +69,8 @@ export interface BridgeRead {
 }
 
 /**
- * The bridge from the old corpus (makeV2BridgeGate). A repo that serves it asks for a
- * `BridgeRead` in every query, and so cannot read a bridged fact past its rules.
+ * The bridge from the old corpus (makeV2BridgeGate). Every query that serves a bridged
+ * fact asks for a `BridgeRead` and applies it.
  */
 export interface LegalBridgeGate {
   readonly read: () => Promise<BridgeRead>;

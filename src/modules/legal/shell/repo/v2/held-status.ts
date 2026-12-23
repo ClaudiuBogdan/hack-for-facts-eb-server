@@ -134,13 +134,19 @@ const eventStated: StatedStatus['event'] = (events) => {
 export const bridgeRead = (tables: HeldTables, severalActs: readonly string[]): BridgeRead => {
   const several = (actId: RawBuilder<unknown>): RawBuilder<SqlBool> =>
     sql<SqlBool>`(${actId} = any(${severalActs}::bigint[]))`;
+  const ofPublicAct = (
+    documentId: RawBuilder<unknown>,
+    also: RawBuilder<unknown>
+  ): RawBuilder<SqlBool> => sql<SqlBool>`exists (select 1 from legal.act_documents gd
+        join legal_v2.acts gv on gv.act_id = gd.act_id and gv.privacy_class = 'public'
+        where gd.document_id = ${documentId} ${also})`;
   return {
     several,
     act: (actId) => sql<SqlBool>`(exists (select 1 from legal_v2.acts gv
         where gv.act_id = ${actId} and gv.privacy_class = 'public') and not ${several(actId)})`,
-    document: (documentId) => sql<SqlBool>`exists (select 1 from legal.act_documents gd
-        join legal_v2.acts gv on gv.act_id = gd.act_id and gv.privacy_class = 'public'
-        where gd.document_id = ${documentId} and not ${several(sql.ref('gd.act_id'))})`,
+    document: (documentId) =>
+      ofPublicAct(documentId, sql`and not ${several(sql.ref('gd.act_id'))}`),
+    publicDocument: (documentId) => ofPublicAct(documentId, sql``),
     oldAct: (alias, actId) =>
       sql`left join legal.acts ${sql.table(alias)}
             on ${sql.ref(`${alias}.act_id`)} = ${actId} and not ${several(actId)}`,

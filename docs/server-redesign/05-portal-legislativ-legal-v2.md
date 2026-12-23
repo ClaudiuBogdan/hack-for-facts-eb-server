@@ -43,9 +43,11 @@ behaviour unchanged.
 - **Several acts under one number.** The old corpus mixed 69 acts (24 ordinances, 45 decrees; 23 December 2026): one
   record for two or more different acts, with one summary, day and status. `shell/repo/v2/several-acts.ts` finds them
   by the days in their documents' titles, and the bridge reads their old record as absent: facts, links on either end,
-  events, counts. `withheldReason: several_acts` says so, `indexing` is CLOSED (`SEVERAL_ACTS`), and search and the MCP
-  tools say it in words. A repo reads the bridge only through `LegalBridgeGate.read()`, which holds this rule with the
-  privacy gate and the status rule. The rule goes when the acts have been separated and reloaded.
+  events, counts, analytics titles, and the gazette's events and edges tied to the act. What a held text says of such an
+  act's status is withheld with it. A gazette publication stays, because it carries its own title and day. An act that a
+  mixed act amends keeps its count of amendments. `withheldReason: several_acts` says so, `indexing` is CLOSED
+  (`SEVERAL_ACTS`), and the search by number and the MCP tools for one act say it in words. The rule stands beside the
+  privacy gate and the status rule in `LegalBridgeGate.read()`, and goes when the acts have been separated and reloaded.
 - **Search by citation.** A `q` that is exactly one citation (`legea 227/2015`, `legea nr. 227 din 8 septembrie 2015`),
   with no filter and not on the sections channel, finds every act with that number, repealed ones too: known to be in
   force first, status not known next, repealed last. The caveat states the status and, when a held text states the

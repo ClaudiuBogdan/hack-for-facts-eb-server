@@ -19,7 +19,7 @@
  * that publication's identifiers.
  */
 
-import { sql, type Kysely, type RawBuilder } from 'kysely';
+import { sql, type Kysely, type RawBuilder, type SqlBool } from 'kysely';
 import { err, ok } from 'neverthrow';
 
 import {
@@ -59,6 +59,7 @@ import {
 import { kernelConditions, statusEventIsPublic } from '../shell/repo/filter-helpers.js';
 
 import type { MonitorulRepo } from './ports.js';
+import type { LegalBridgeGate } from '../shell/repo/v2/gate.js';
 
 type Db = Kysely<ProdDatabase>;
 
@@ -82,7 +83,14 @@ const edgeEndpointsPublic = sql<boolean>`not exists (
     and rp.privacy_class <> 'public'
 )`;
 
-export const makeMonitorulRepo = (db: Db): MonitorulRepo => {
+/**
+ * `gate` (the v2 source only): an event or an edge is tied to an act by the old
+ * corpus's act id, so one tied to a mixed old record names none of its acts and is
+ * left out. A publication stays: it carries its own title, number and day.
+ */
+export const makeMonitorulRepo = (db: Db, gate?: LegalBridgeGate): MonitorulRepo => {
+  const tiedTo = async (column: string): Promise<RawBuilder<SqlBool>> =>
+    (await gate?.read())?.act(sql.ref(column)) ?? sql<SqlBool>`true`;
   // Dates are cast ::text so the int8 parser doesn't touch them and they arrive as
   // 'YYYY-MM-DD'. timestamptz columns arrive ISO already.
   const selectIssues = () =>
@@ -495,6 +503,7 @@ export const makeMonitorulRepo = (db: Db): MonitorulRepo => {
     try {
       const rows = await selectEdges()
         .where('e.target_act_id', '=', actId)
+        .where(await tiedTo('e.target_act_id'))
         .orderBy('e.edge_id', 'asc')
         .limit(MO_LIST_CAP)
         .execute();
@@ -510,6 +519,7 @@ export const makeMonitorulRepo = (db: Db): MonitorulRepo => {
     try {
       const rows = await selectEdges()
         .where('e.target_act_id', 'in', ids)
+        .where(await tiedTo('e.target_act_id'))
         .orderBy('e.edge_id', 'asc')
         .execute();
       const map = new Map<string, MoLifecycleEdge[]>();
@@ -568,6 +578,7 @@ export const makeMonitorulRepo = (db: Db): MonitorulRepo => {
     try {
       const rows = await selectStatusEvents()
         .where('s.act_id', '=', actId)
+        .where(await tiedTo('s.act_id'))
         .orderBy(sql`s.effective_date asc nulls last`)
         .orderBy('s.event_id', 'asc')
         .limit(MO_LIST_CAP)
@@ -584,6 +595,7 @@ export const makeMonitorulRepo = (db: Db): MonitorulRepo => {
     try {
       const rows = (await selectStatusEvents()
         .where('s.act_id', 'in', ids)
+        .where(await tiedTo('s.act_id'))
         .orderBy(sql`s.effective_date asc nulls last`)
         .orderBy('s.event_id', 'asc')
         .execute()) as unknown as MoStatusEventRow[];

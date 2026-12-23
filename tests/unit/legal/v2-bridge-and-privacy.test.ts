@@ -12,10 +12,14 @@ import {
   exposeBridged,
   mergeBridgedAct,
 } from '@/modules/legal/core/v2/bridge.js';
+import { makeMonitorulRepo } from '@/modules/legal/mo/repo.js';
 import { makeLegalResolvers } from '@/modules/legal/shell/graphql/resolvers.js';
 import { makeLegalActsRepo } from '@/modules/legal/shell/repo/acts-repo.js';
 import { makeLegalActsRepoV2 } from '@/modules/legal/shell/repo/v2/acts-repo-v2.js';
-import { makeHeldTablesProbe } from '@/modules/legal/shell/repo/v2/held-status.js';
+import {
+  makeHeldTablesProbe,
+  makeV2BridgeGate,
+} from '@/modules/legal/shell/repo/v2/held-status.js';
 import { makeLegalOutlineRepoV2 } from '@/modules/legal/shell/repo/v2/outline-v2.js';
 import {
   makeLegalRenderRepoV2,
@@ -152,7 +156,6 @@ describe('an act whose old record mixes several acts (LEG-B6WH)', () => {
     });
     expect(exposeBridged(act)).toMatchObject({ status: null, withheldReason: 'several_acts' });
     expect(field('withheldReason', act)).toBe('several_acts');
-    expect(await field('felul', act)).toBeNull();
     expect(await field('indexing', act)).toBe('CLOSED');
     expect(await field('indexingReason', act)).toBe('SEVERAL_ACTS');
     expect(field('withheldReason', mergeBridgedAct(identity, null))).toBeNull();
@@ -182,10 +185,49 @@ describe('an act whose old record mixes several acts (LEG-B6WH)', () => {
     };
     expect(await read()).toEqual(['7']);
     await settled();
+    // a failed read is tried again after a minute, not by every query
     answer = () => [];
     expect(await read()).toEqual(['7']);
     await settled();
+    expect(captured).toHaveLength(3);
+    clock += 60_000;
+    expect(await read()).toEqual(['7']);
+    await settled();
     expect(await read()).toEqual([]);
+    expect(captured).toHaveLength(4);
+  });
+
+  it('is asked by the reads beside the act page: placement, gazette and analytics titles', async () => {
+    const captured: CapturedQuery[] = [];
+    const db = makeCapturingDb(captured, {
+      respond: (sql) =>
+        sql.includes("d.version_kind = 'original'")
+          ? [{ act_id: '7' }]
+          : sql.includes('has_table_privilege(')
+            ? [{ repeals: false, reviews: false }]
+            : [],
+    });
+    const gate = makeV2BridgeGate(db);
+    const last = () => captured.at(-1);
+    await makeLegalActsRepoV2({ db, legacy: makeLegalActsRepo(db, gate), gate }).felulForActs?.([
+      '7',
+    ]);
+    expect(last()?.sql).toContain('insight_act');
+    expect(last()?.parameters).toContainEqual(['7']);
+    expect(last()?.sql).toMatch(/not \("a"\."act_id" = any\(/u);
+    const mo = makeMonitorulRepo(db, gate);
+    for (const [read, column] of [
+      [() => mo.getStatusEventsForAct('7'), '"s"."act_id"'],
+      [() => mo.getStatusEventsForActs(['7']), '"s"."act_id"'],
+      [() => mo.getEdgesForTargetAct('7'), '"e"."target_act_id"'],
+      [() => mo.getEdgesForTargetActs(['7']), '"e"."target_act_id"'],
+    ] as const) {
+      expect((await read()).isOk()).toBe(true);
+      expect(last()?.sql).toContain(`not (${column} = any(`);
+    }
+    // a publication carries its own title, number and day
+    await mo.getPublicationsForAct('7');
+    expect(last()?.sql).not.toContain('= any(');
   });
 });
 

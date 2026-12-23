@@ -5,7 +5,8 @@
  * numbers were used twice in a year. Such a record keeps one summary, one day
  * and one status, which can be another act's than the one the page names.
  *
- * Until the acts are separated, the bridge treats the old record as absent.
+ * Until the acts are separated, the bridge treats the old record as absent, and
+ * what a held text says of such an act's status is withheld with it.
  * The rule: the act's own documents (`original`) carry different days in their
  * titles. Measured on production on 2026-12-23: 69 acts, 24 ordinances and 45
  * decrees. The day of publication is no sign: an act printed twice has two.
@@ -25,13 +26,14 @@ export const SEVERAL_ACTS = sql<{ act_id: string }>`
      and count(distinct substring(lower(d.den) from ' din ([0-9]+ [a-z]+ [0-9]{4})')) > 1`;
 
 const REFRESH_MS = 60 * 60_000;
+const RETRY_MS = 60_000;
 
 /**
  * The ids, read once and kept: the statement reads every document (0.85 s on
  * production), and nothing writes the old corpus any more. After an hour the
  * next caller starts a new read and is answered from the last one, which also
- * stands when the read fails. Without a first answer the caller fails: the
- * mixed facts are never served.
+ * stands when the read fails; that is tried again after a minute. Without a
+ * first answer the caller fails: the mixed facts are never served.
  */
 export const makeSeveralActs = (
   db: Kysely<ProdDatabase>,
@@ -52,7 +54,11 @@ export const makeSeveralActs = (
   };
   return async () => {
     if (last === null) return refresh();
-    if (now() - last.at >= REFRESH_MS) refresh().catch(() => undefined);
-    return last.ids;
+    const { ids, at } = last;
+    if (now() - at >= REFRESH_MS) {
+      last = { ids, at: now() - REFRESH_MS + RETRY_MS };
+      refresh().catch(() => undefined);
+    }
+    return ids;
   };
 };

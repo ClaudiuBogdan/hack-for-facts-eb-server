@@ -247,7 +247,9 @@ export const statedRepeal = (act: LegalAct): { from: string; by: string | null }
  * - the act that a held text names, also for a day still ahead;
  * - on an act with the Portal's mark, the only act linked as repealing it, not
  *   counting court decisions and references that name a fragment. The same rule
- *   as for the stated events (shell/repo/v2/held-status.ts, `onlyRepealer`).
+ *   as for the stated events (shell/repo/v2/held-status.ts, `onlyRepealer`),
+ *   which also counts the links of mixed old records; these edges lack them. No
+ *   marked act is linked by one of those and one other (production, 2026-12-23).
  */
 const wholeRepealSources = (
   act: LegalAct | null,
@@ -1043,6 +1045,7 @@ const stripCard = (card: LegalActCard): LegalAct => ({
   ...(card.statusStated !== undefined && { statusStated: card.statusStated }),
   ...(card.bridgedFields !== undefined && { bridgedFields: card.bridgedFields }),
   ...(card.ended !== undefined && { ended: card.ended }),
+  ...(card.withheldReason !== undefined && { withheldReason: card.withheldReason }),
 });
 
 // ── discovery / resolve ─────────────────────────────────────────────────────────
