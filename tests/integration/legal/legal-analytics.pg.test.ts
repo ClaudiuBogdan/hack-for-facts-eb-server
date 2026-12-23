@@ -37,9 +37,9 @@ import {
 } from '@/modules/legal/core/analytics/usecases.js';
 import { actIndexing } from '@/modules/legal/core/v2/seo.js';
 import { makeLegalAnalyticsDeps } from '@/modules/legal/index.js';
-import { makeV2BridgeGate } from '@/modules/legal/shell/repo/v2/held-status.js';
 import { analyticsSnapshot } from '@/modules/legal/shell/repo/analytics-repo.js';
 import { makeLegalActsRepoV2 } from '@/modules/legal/shell/repo/v2/acts-repo-v2.js';
+import { makeV2BridgeGate } from '@/modules/legal/shell/repo/v2/held-status.js';
 
 import type {
   LegalAnalyticsActs,
