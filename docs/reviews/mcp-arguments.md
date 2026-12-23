@@ -71,4 +71,4 @@ The CSV contains pooled rows and their four model/language components. Count onl
 
 ## Next experiments
 
-Start with which evidence must survive a smaller response. Measure source links, reporting period, units, scope, coverage, withheld data and uncertainty independently. Compare payloads and answer quality with realistic page sizes. Then test natural Romanian and English answers, ambiguous entities, multiple valid tool paths, optional prompts and resources. Keep live availability checks separate. Verify all five widgets and text-only responses communicate the same limits. Preserve both public URLs, callable names, shared handlers and per-request protections.
+The [response and evidence pilot](mcp-responses.md) tested result size, period coverage, exact links, withheld data and missing observations in natural Romanian and English answers. Next, test ambiguous entities, multiple valid tool paths, optional prompts and resources. Keep live availability checks separate. Verify all five widgets and text-only responses communicate the same limits. Preserve both public URLs, callable names, shared handlers and per-request protections.

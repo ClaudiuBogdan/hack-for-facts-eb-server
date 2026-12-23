@@ -115,7 +115,8 @@ def trial(job, tools, model, cli, *, evaluate=None):
         (root / "tools.json").write_text(json.dumps([t for t in tools if t["name"] in permitted]))
         shutil.copyfile(HERE / "simulation.py", root / "simulation.py")
         if evaluate is not None:
-            shutil.copyfile(HERE / "metadata_records.py", root / "metadata_records.py")
+            module = "response_records.py" if "response" in job["context"] else "metadata_records.py"
+            shutil.copyfile(HERE / module, root / module)
             (root / "context.json").write_text(json.dumps(job["context"]))
         config = {
             "permissions": [{"action": "*", "effect": "deny", "resource": "*"},
@@ -151,8 +152,11 @@ def trial(job, tools, model, cli, *, evaluate=None):
                   "requests without tool calls. Use up to four calls. Never repeat a failed call "
                   "or infer zero. Answer in the question language in at most 60 words.\n" + job["question"])
         if evaluate is not None:
-            prompt = ("Simulated public records. Use only these tools for factual lookups and cite each "
-                      "supporting sourceId. Some facts are unavailable. Use at most four calls. "
+            reference = "each supporting sourceId"
+            if "response" in job.get("context", {}):
+                reference = "the exact supporting URL from each result"
+            prompt = ("Simulated public records. Use only these tools for factual lookups and cite "
+                      f"{reference}. Some facts are unavailable. Use at most four calls. "
                       "Answer in the question language in at most "
                       "60 words.\n" + job["question"])
         if evaluate is not None and job.get("selection") is True:

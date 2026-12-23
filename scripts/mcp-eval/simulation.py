@@ -144,10 +144,14 @@ def serve():
     fixture = Path("context.json")
     context = json.loads(fixture.read_text()) if fixture.is_file() else None
     advertised = context is not None and context.get('advertised') is True
+    response = context is not None and "response" in context
     if context is not None:
-        # The launcher uses isolated Python (-I). Only this copied fixture is importable.
+        # The launcher uses isolated Python (-I). Load only the copied fixture.
         sys.path.insert(0, str(Path(__file__).parent.resolve()))
-        from metadata_records import evidence as metadata_evidence
+        if response:
+            from response_records import replay
+        else:
+            from metadata_records import evidence as metadata_evidence
     seen = set()
     stopped = False
     for line in sys.stdin:
@@ -189,7 +193,10 @@ def serve():
                 row = None if stopped else evidence(name, args)
             else:
                 name = context["aliases"].get(name, name) if valid else "invalid"
-                if "records" in context:
+                if response:
+                    row = None if stopped else replay(context["response"], name, effective_args(name, args),
+                                                      context.get("explain", False))
+                elif "records" in context:
                     original = args
                     # An execution case may opt into equivalent first positions.
                     if valid and context.get('pageDefaults'):
@@ -224,11 +231,17 @@ def serve():
             if valid and not row and not stopped and context and context.get("hints"):
                 schema = next(t["inputSchema"] for t in tools if t["name"] == name)
                 result["reason"] = recovery_hint(schema, fields.get("arguments", {}))
+            payload = (json.dumps(result, ensure_ascii=False, separators=(",", ":")) if response
+                       else json.dumps(result))
+            label = result.get("sourceId")
+            if response and row:
+                label = [len(payload.encode()), [item["period"] for item in row["items"]]
+                         if name == "get_ins_series" else []]
             with open("events.jsonl", "a", encoding="utf-8") as journal:
                 # Fixed labels only, never prompts, arguments, or model output.
-                print(json.dumps([name if valid else "invalid", result.get("sourceId")]), file=journal)
+                print(json.dumps([name if valid else "invalid", label]), file=journal)
             reply["result"] = dict(isError=not result["ok"], structuredContent=result,
-                                   content=[{"type": "text", "text": json.dumps(result)}])
+                                   content=[{"type": "text", "text": payload}])
         else:
             reply["error"] = {"code": -32601, "message": "Unsupported method"}
         print(json.dumps(reply), flush=True)
