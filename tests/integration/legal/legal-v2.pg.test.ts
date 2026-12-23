@@ -43,6 +43,7 @@ import { reassembleTldf } from '@/modules/legal/core/tldf/reassemble.js';
 import { computeDefaultForm } from '@/modules/legal/core/v2/forms.js';
 import { actIndexing, servedSubject } from '@/modules/legal/core/v2/seo.js';
 import { monitorulTypeDefs } from '@/modules/legal/mo/graphql.js';
+import { makeMonitorulRepo } from '@/modules/legal/mo/repo.js';
 import { makeLegalResolvers } from '@/modules/legal/shell/graphql/resolvers.js';
 import { legalTypeDefs } from '@/modules/legal/shell/graphql/typedefs.js';
 import { makeLegalActLoader } from '@/modules/legal/shell/loader/legal-act-loader.js';
@@ -1814,7 +1815,10 @@ run('legal_v2 on real DDL', () => {
                values ('D7', 'Ordonanță militară', '{sanatate}')`);
       await q(`insert into legal.act_status_events (event_id, act_id, event_kind, effective_date,
                  source_act_id, evidence, event_source, privacy_class)
-               values (930, 10, 'modificare', '2024-05-05', 7, '{}', 'portal', 'public')`);
+               values (930, 10, 'modificare', '2024-05-05', 7, '{}', 'portal', 'public'),
+                      (931, 7, 'aprobare-oug', '2020-05-05', null, '{}', 'monitorul-oficial', 'public'),
+                      (932, 10, 'aprobare-oug', '2024-05-06', 7, '{}', 'monitorul-oficial', 'public'),
+                      (933, 10, 'aprobare-oug', '2024-05-07', 9, '{}', 'monitorul-oficial', 'public')`);
       await q(`insert into legal.act_references (source_document_id, ref_index, relation, target_raw,
                  target_class, target_act_id, resolution)
                values ('D10', 1, 'modifica', 'Legea 1/2020', 'domestic', 7, 'unique'),
@@ -1825,7 +1829,18 @@ run('legal_v2 on real DDL', () => {
       // a later version of act 10 is not a second act, whatever day it names
       await q(`insert into legal.act_documents (document_id, act_id, version_kind, is_canonical, den)
                values ('D10c', 10, 'consolidare', false, 'LEGE nr. 10 din 5 mai 2024')`);
+      const gazetteEvents = async () => {
+        const mo = makeMonitorulRepo(db, makeV2BridgeGate(db));
+        const each = [];
+        for (const id of ['7', '10'])
+          each.push(...(await mo.getStatusEventsForAct(id))._unsafeUnwrap());
+        const batch = [...(await mo.getStatusEventsForActs(['7', '10']))._unsafeUnwrap().values()];
+        expect(batch.flat()).toEqual(each);
+        return each.map((e) => e.eventId);
+      };
       const before = await surfaces();
+      // act 9 is restricted: an event that names it is not given (933)
+      expect(await gazetteEvents()).toEqual(['931', '932']);
       expect(before.data['mixed']).toMatchObject({ withheldReason: null, status: 'MODIFICAT' });
       expect(before.data['hint']).toEqual([{ hint: '1 documente' }]);
       expect(before.data['twice']).toMatchObject({
@@ -1914,6 +1929,8 @@ run('legal_v2 on real DDL', () => {
       expect(feed.totalCount).toBe(feed.edges.length);
       for (const { node } of feed.edges) expect([node.actId, node.sourceActId]).not.toContain('7');
 
+      expect(await gazetteEvents()).toEqual([]);
+
       // search and the assistants' tool say why
       const hits = (name: string) => (data[name] as { acts: unknown[] }).acts;
       expect(hits('words')).toContainEqual({
@@ -1945,7 +1962,7 @@ run('legal_v2 on real DDL', () => {
     } finally {
       actHits = [];
       unitHits = [sectionHit];
-      await q('delete from legal.act_status_events where event_id = 930');
+      await q('delete from legal.act_status_events where event_id between 930 and 933');
       await q(`delete from legal.act_references where source_document_id = 'D10'
                   or (source_document_id = 'D7' and ref_index = 2)`);
       await q(`delete from legal.act_documents where document_id = 'D10c'`);
