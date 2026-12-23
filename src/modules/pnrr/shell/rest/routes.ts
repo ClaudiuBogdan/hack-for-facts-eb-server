@@ -297,6 +297,7 @@ export const makePnrrRestRoutes =
       async (request, reply) => {
         const releaseId = await assertRelease(repo, request.query.assertReleaseId, reply);
         if (releaseId === null) return;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return;
         const result = await listPnrrProjects(
           repo,
           projectFilterOf(request.query),
@@ -318,6 +319,7 @@ export const makePnrrRestRoutes =
       { schema: { ...schemas, querystring: PnrrProjectsQuerySchema } },
       async (request, reply) => {
         if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return;
         const result = await getPnrrProjectFacets(repo, projectFilterOf(request.query));
         if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
         return result.isErr()
