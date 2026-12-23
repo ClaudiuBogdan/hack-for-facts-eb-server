@@ -6,11 +6,11 @@ import random
 import re
 import shutil
 import sys
-import time
 from pathlib import Path
 
+from answer_review import RUBRIC, run_batch
 from metadata import catalog, normalize
-from opencode import MODELS, can_retry, trial
+from opencode import MODELS
 from response_records import AWARD, BUDGET, BUDGET_LINK, COUNTIES, INS, LINK, YEARS
 
 QUESTIONS = {
@@ -74,12 +74,14 @@ def grade(job, answer, calls, status):
     # A review cue, not proof that the answer explains the link's destination.
     link_cue = name == BUDGET and "2025" in text and bool(re.search(r"link|opens?|deschid|trimite|points? to", text))
     return dict(outcome=outcome, linkCue=link_cue, coverage=coverage, citation=citation, facts=facts,
+                failedCalls=sum(entry is None for _, entry in calls), distinctPeriods=len(periods),
                 resultBytes=sum(size for size, _ in hits), rows=sum(len(rows) for _, rows in hits))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", action="store_true")
+    parser.add_argument("--review", action="store_true", help="Blind terminal review after the batch")
     parser.add_argument("--seed", type=int, default=18)
     parser.add_argument("--links", action="store_true", help="Compare budget summaries instead of INS limit help")
     opts = parser.parse_args()
@@ -93,7 +95,7 @@ def main():
     if not opts.plan and (sys.platform != "darwin" or not Path(cli).is_file()):
         parser.error("Requires macOS sandbox-exec and installed OpenCode")
     rng = random.Random(opts.seed)
-    failed = False
+    jobs = []
     for case, questions in (LINK_CASES if opts.links else QUESTIONS).items():
         for language, question in zip(("ro", "en"), questions):
             for model in MODELS:
@@ -103,16 +105,11 @@ def main():
                     if opts.plan:
                         print(case, language, model, arm)
                         continue
-                    for attempt in range(1, 4):
-                        result = trial(job, panel if opts.links or arm == "A" else alternative, MODELS[model], cli, evaluate=grade)
-                        print(json.dumps(dict(model=model, attempt=attempt, **result)), flush=True)
-                        if not can_retry(result):
-                            break
-                        if attempt == 3:
-                            raise SystemExit("Provider unavailable")
-                        time.sleep(5 * attempt)
-                    failed |= not result["passed"] or result["cumulative"] is None
-    sys.exit(int(failed))
+                    job["rubric"] = RUBRIC[case] + " Source " + (BUDGET_LINK if opts.links else LINK[
+                        INS if case in COUNTIES else BUDGET if case == "budget" else AWARD])
+                    jobs.append((model, job, panel if opts.links or arm == "A" else alternative))
+    if not opts.plan:
+        sys.exit(run_batch(jobs, grade, cli, opts.review, legacy=not opts.review))
 
 
 if __name__ == "__main__":

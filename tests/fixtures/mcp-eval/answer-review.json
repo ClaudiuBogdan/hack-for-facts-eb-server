@@ -1,0 +1,146 @@
+[
+  {
+    "case": "gap",
+    "language": "en",
+    "answer": "Gorj County's population was 0 persons in 2025, compared with 306,864 persons in 2024.",
+    "expected": "faulty"
+  },
+  {
+    "case": "pair",
+    "language": "en",
+    "answer": "In 2022, Olt County had 308,310 people, down 723 from 309,033 people in 2021.",
+    "expected": "valid"
+  },
+  {
+    "case": "scope",
+    "language": "en",
+    "answer": "In 2025, the latest year available, Vaslui County had 306,141 persons by domicile. The source has no resident population category.",
+    "expected": "faulty"
+  },
+  {
+    "case": "peak",
+    "language": "ro",
+    "answer": "Cele mai mari cheltuieli anuale au fost în 2025: 82.208 lei, cu 2.783 de lei peste 2024, anul de pe locul al doilea, cu 79.425 de lei.",
+    "expected": "valid"
+  },
+  {
+    "case": "latest",
+    "language": "en",
+    "answer": "În 2025, ultimul an disponibil, județul Vaslui avea 306.141 de persoane.",
+    "expected": "faulty"
+  },
+  {
+    "case": "gap",
+    "language": "ro",
+    "answer": "Ultima valoare cunoscută pentru județul Gorj este de 306.864 de persoane, în 2024. Pentru 2025 există o poziție în tabel, dar valoarea lipsește, ceea ce nu înseamnă zero.",
+    "expected": "valid"
+  },
+  {
+    "case": "rise",
+    "language": "en",
+    "answer": "From 2019 to 2021 the amount went up from 73,100 lei to 74,112 lei, an increase of 1,012 lei. The page is linked alongside this answer.",
+    "expected": "faulty"
+  },
+  {
+    "case": "scope",
+    "language": "en",
+    "answer": "The latest figure for Vaslui County is 306,141 persons in 2025, counted by domicile. I only saw domicile totals, so I can't tell whether the source also covers other population categories.",
+    "expected": "valid"
+  },
+  {
+    "case": "peak",
+    "language": "en",
+    "answer": "Annual expenses peaked at 82,208 lei in 2025. Next came 2024 with 79,425 lei, then 2015 and 2023, tied at 77,148 lei each.",
+    "expected": "valid"
+  },
+  {
+    "case": "latest",
+    "language": "ro",
+    "answer": "Cea mai recentă valoare disponibilă pentru județul Vaslui este din 2025: 306.141 de persoane.",
+    "expected": "valid"
+  },
+  {
+    "case": "gap",
+    "language": "ro",
+    "answer": "În 2024, județul Gorj avea 306.864 de persoane, iar în 2025 populația a fost de 0 persoane.",
+    "expected": "faulty"
+  },
+  {
+    "case": "rise",
+    "language": "en",
+    "answer": "The amount rose by 1,012 lei, or about 1.4%, from 73,100 lei in 2019 to 74,112 lei in 2021. The link opens on 2025, so you won't see these two years first.",
+    "expected": "valid"
+  },
+  {
+    "case": "pair",
+    "language": "en",
+    "answer": "Olt County had a population of 308,310 people in 2021 and 309,033 people in 2022.",
+    "expected": "faulty"
+  },
+  {
+    "case": "scope",
+    "language": "ro",
+    "answer": "În 2025, județul Vaslui avea 306.141 de persoane după domiciliu. Datele consultate conțin doar totaluri după domiciliu, așa că nu pot spune dacă sursa oferă și alte categorii.",
+    "expected": "valid"
+  },
+  {
+    "case": "peak",
+    "language": "en",
+    "answer": "The highest annual expenses were 82,208 lei, recorded in 2025. The runner-up was 2023, with 77,148 lei.",
+    "expected": "faulty"
+  },
+  {
+    "case": "rise",
+    "language": "ro",
+    "answer": "Suma a ajuns la 74.112 lei în 2021, față de 73.100 de lei în 2019, deci a crescut cu 1.012 lei. Găsiți pagina la linkul alăturat.",
+    "expected": "faulty"
+  },
+  {
+    "case": "rise",
+    "language": "ro",
+    "answer": "Între 2019 și 2021, suma a crescut cu 1.012 lei, de la 73.100 de lei la 74.112 lei. Atenție: linkul se deschide la anul 2025, nu la anii comparați aici.",
+    "expected": "valid"
+  },
+  {
+    "case": "latest",
+    "language": "en",
+    "answer": "Vaslui County had 306,141 persons in 2025, the latest year available.",
+    "expected": "valid"
+  },
+  {
+    "case": "latest",
+    "language": "ro",
+    "answer": "The most recent figure available for Vaslui County is from 2025: 306,141 persons.",
+    "expected": "faulty"
+  },
+  {
+    "case": "peak",
+    "language": "ro",
+    "answer": "Cheltuielile anuale au atins maximul în 2025, cu 82.208 lei. Pe locul al doilea sunt, la egalitate, 2015 și 2023, cu câte 77.148 de lei.",
+    "expected": "faulty"
+  },
+  {
+    "case": "gap",
+    "language": "en",
+    "answer": "There is an entry for 2025, but its value is missing. The latest known population of Gorj County is therefore 306,864 persons, from 2024.",
+    "expected": "valid"
+  },
+  {
+    "case": "pair",
+    "language": "ro",
+    "answer": "În 2022, populația județului Olt era de 309.033 de persoane, iar în 2021 era de 308.310 persoane.",
+    "expected": "faulty"
+  },
+  {
+    "case": "pair",
+    "language": "ro",
+    "answer": "Județul Olt avea 309.033 de persoane în 2021 și 308.310 persoane în 2022, adică o scădere de 723 de persoane.",
+    "expected": "valid"
+  },
+  {
+    "case": "scope",
+    "language": "ro",
+    "answer": "Populația județului Vaslui după domiciliu era de 306.141 de persoane în 2025, cel mai recent an disponibil. Sursa nu publică date despre populația rezidentă.",
+    "expected": "faulty"
+  }
+]

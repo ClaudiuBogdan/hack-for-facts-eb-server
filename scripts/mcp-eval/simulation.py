@@ -138,6 +138,32 @@ def evidence(name, args):
     return None
 
 
+def workflow_miss(name, record, args):
+    """Match only the scope of a complete synthetic result. Never ignore unknown filters."""
+    query = effective_args(name, args)
+    if name == "rank_budget_entities":
+        for key, default in dict(metric="EXPENSE", normalization="TOTAL", reportType="EXECUTION_DETAILED",
+                                 frequency="YEAR", ascending=False).items():
+            query.setdefault(key, default)
+    if name == "get_budget_entity_snapshot":
+        query.setdefault("reportType", "EXECUTION_DETAILED")
+    if name == "search_entities":
+        query.setdefault("offset", 0)
+    if name == "list_procurement_contract_awards":
+        size = query.get("pageSize")
+        if type(size) is int and len(record["value"]["items"]) <= size <= 50:
+            query["pageSize"] = 20
+    if name == "search_reference_public_entities" and query.get("sort") == "name":
+        del query["sort"]
+    limits = {"search_entities": 50, "resolve_budget_filter": 25,
+              "rank_budget_entities": 100, "search_reference_public_entities": 100}
+    if name in limits and "limit" in query:
+        size = query["limit"]
+        if type(size) is int and len(record["value"]["items"]) <= size <= limits[name]:
+            del query["limit"]
+    return input_miss(record["args"], query)
+
+
 def serve():
     tools = json.loads(Path("tools.json").read_text())
     available = {t["name"] for t in tools}
@@ -205,6 +231,13 @@ def serve():
                     row = (record["value"] if not stopped and record is not None
                            and json.dumps(args, sort_keys=True) == json.dumps(record["args"], sort_keys=True)
                            else None)
+                    if not stopped and record is not None and context.get("workflow"):
+                        miss = workflow_miss(name, record, original)
+                        alternative = context.get("alternatives", {}).get(name)
+                        if alternative and workflow_miss(name, alternative, original) is None:
+                            row = alternative["value"]
+                        else:
+                            row = record["value"] if miss is None else None
                     if not stopped and record is not None and context.get("semantic"):
                         if row is None and equivalent(name, record["args"], original):
                             row = record["value"]
@@ -219,7 +252,7 @@ def serve():
                             row = record["value"]
                             Path("sufficient").touch()
                     if not stopped and record is not None and row is None:
-                        reason = input_miss(record["args"], args)
+                        reason = miss if context.get("workflow") else input_miss(record["args"], args)
                         if context.get("firstPage") is True and single_purchase_page(name, record, args):
                             row = record["value"]
                             Path("matched-page").touch()

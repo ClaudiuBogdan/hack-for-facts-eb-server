@@ -186,7 +186,7 @@ def trial(job, tools, model, cli, *, evaluate=None):
         elapsed = (time.monotonic_ns() - start) // 1_000_000
         journal = root / "events.jsonl"
         calls = [json.loads(row) for row in journal.read_text().splitlines()] if journal.exists() else []
-        counts, answers = [], []
+        counts, answers, operations = [], [], []
         failure = None
         for line in stdout.splitlines():
             try:
@@ -196,6 +196,9 @@ def trial(job, tools, model, cli, *, evaluate=None):
             part = event.get("part") or {}
             if event.get("type") == "step_finish":
                 counts.append(part.get("tokens"))
+            elif event.get("type") == "tool_use" and job.get("context", {}).get("workflow"):
+                # Only keep the tool and generation boundary in memory. Never log event contents.
+                operations.append((part.get("tool"), len(counts)))
             elif event.get("type") == "text":
                 answers.append(part.get("text", ""))
             elif event.get("type") == "error":
@@ -212,6 +215,8 @@ def trial(job, tools, model, cli, *, evaluate=None):
         if evaluate is None:
             verdict = outcome(job["id"], " ".join(answers), calls, status)
         else:
+            if job.get("context", {}).get("workflow"):
+                job = dict(job, operations=operations)
             detail = evaluate(job, " ".join(answers), calls, status)
             if job.get("context", {}).get("records"):
                 detail["inputMisses"] = [label for label in INPUT_MISSES if (root / ("input-" + label)).exists()]

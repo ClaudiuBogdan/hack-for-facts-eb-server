@@ -2,6 +2,8 @@
 
 [Argument tests](mcp-arguments.md) found that a county example and page ordering helped retrieval. This follow-up asks whether a little more detail about page size saves context while preserving enough evidence for the answer.
 
+For subsequent studies, use the [six-level workflow method and blind answer review](mcp-workflows.md). Pass `--review` to either response comparison below to label the answers before inspecting model or arm scores. Redirect stdout only. With review enabled, join each final attempt and its decision by index. `failedCalls` counts calls without a matching fixture. For this single-series INS projection, subtract `distinctPeriods` from `rows` to count repeated observations. Other datasets can have multiple rows for one period.
+
 ## Why INS
 
 An anonymous read-only sample on December 23, 2026 measured one compact JSON value in UTF-8. The MCP text matched the structured output. These are sample sizes, not estimates of traffic or inference tokens.
@@ -51,6 +53,8 @@ Only one of 16 historical minimum answers explained that the link opens 2025 whi
 
 **Keep the current budget summary.** In 16 additional sessions all requested figures, units and exact links passed. Only 0/4 historical answers in A and 1/4 in B explained the link year. Even four more successes could not meet the threshold, so we stopped after the first round. Neither arm reported a mismatch for the peak year. One B answer added an incorrect second-place ranking. The extra 49 bytes moved median cumulative input from 5,105 to 5,124 tokens with eight calls and no retries per arm.
 
+A separate check of the new blind review used `--links --seed 20 --review` on these same questions. Both models in both languages passed the amount and URL checks in all 16 sessions. All eight peak answers passed review. None of the eight historical answers explained that the link opens 2025, including the four with the extra sentence in the tool result. The reviewer marked those eight answers as scope failures. There were 16 calls, no misses and no retries. Median cumulative input was 5,091 tokens in A and 5,105 in B. This reproduced the limitation of URL matching on familiar cases. It does not change the earlier decision.
+
 If revisiting historical citations, first check whether a client link can open the particular period a user asks about. Avoid repeating a full URL for every observation without measuring the cost.
 
 ## Reproduce
@@ -70,6 +74,7 @@ runner=scripts/mcp-eval/responses.py
 python3 -B "$runner" --seed 18 > "$run/first.jsonl"
 python3 -B "$runner" --seed 19 > "$run/repeat.jsonl"
 python3 -B "$runner" --links --seed 18 > "$run/links.jsonl"
+python3 -B "$runner" --links --seed 20 --review > "$run/links-reviewed.jsonl"
 ```
 
 The runner writes only metrics and fixed labels. An incomplete score or missing usage returns a nonzero exit. Count the last attempt per case, language, model and arm in each file. Only empty startup failures can retry. Seeds control order, not model sampling. The scorer evolved between rounds. For manual review, inspect only the synthetic answers locally before comparing arm labels. Check whether each amount belongs to its stated period, whether the link opens that period, whether the language matches, and whether extra claims follow from the rows. `linkCue` is a review aid. A URL containing 2025 is insufficient. `review_zero` means a zero mention needs interpretation.
