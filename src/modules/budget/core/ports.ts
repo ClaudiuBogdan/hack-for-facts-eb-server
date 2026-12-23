@@ -15,7 +15,6 @@ import type { AccountCategory, ExecutionReportType } from './constants.js';
 import type {
   AggregatedBudgetRow,
   AggregateTimeseriesQuery,
-  ApprovedBudgetFact,
   BudgetAsOf,
   BudgetClassification,
   BudgetCommitmentFactQuery,
@@ -129,11 +128,6 @@ export interface BudgetRepo {
   }): Promise<Result<readonly BudgetFundingSource[], ApiError>>;
 
   // ── budget-official (un-partitioned; capability-gated on row presence) ──
-  listApprovedBudgetFacts(q: {
-    filter: FilterInput;
-    page: number;
-    pageSize: number;
-  }): Promise<Result<GatedOffsetPage<ApprovedBudgetFact>, ApiError>>;
   budgetVsExecution(q: {
     budgetYear?: number;
     page: number;

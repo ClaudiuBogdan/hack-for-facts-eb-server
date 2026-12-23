@@ -46,8 +46,8 @@ intercepted fields; the FULL spec is still used for GraphQL/TypeBox + the `fhash
   `budget_sectors`(5) + `funding_sources`(10) ARE populated.
 - **`bgc_official_facts` / `quarterly_allocations` / `execution_vs_budget` view = 0
   rows.** `/vs-execution` is capability-gated empty + caveat (the gate keys on
-  `bgc_official_facts` presence, the view's FROM). `approved_budget_facts` (3.37M)
-  works standalone.
+  `bgc_official_facts` presence, the view's FROM). Approved amounts are served by
+  `budgetApprovedRecords`, from `approved_budget_lines`.
 - Latest loaded year 2026 (m1–5 partial); latest COMPLETE year 2025. Annual
   summaries/rankings default to `latestCompleteYear`; `asOf()` reads the small MVs
   (NOT the 126M facts) and is only called when no year bound is supplied.

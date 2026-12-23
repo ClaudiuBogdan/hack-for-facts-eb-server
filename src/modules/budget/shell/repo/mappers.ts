@@ -16,7 +16,6 @@ import {
 } from '../../core/constants.js';
 
 import type {
-  ApprovedBudgetFact,
   BudgetClassification,
   BudgetFundingSource,
   BudgetReport,
@@ -341,32 +340,4 @@ export const mapFundingSource = (r: {
   sourceId: r.source_id,
   sourceCode: r.source_code,
   sourceDescription: r.source_description,
-});
-
-export interface ApprovedRow {
-  fact_id: string;
-  budget_year: number;
-  measure_year: number | null;
-  budget_component: string | null;
-  functional_code: string | null;
-  economic_code: string | null;
-  program_code: string | null;
-  label: string | null;
-  measure_kind: string | null;
-  amount_value: string | null;
-  unit: string | null;
-}
-
-export const mapApprovedFact = (r: ApprovedRow): ApprovedBudgetFact => ({
-  factId: r.fact_id,
-  budgetYear: r.budget_year,
-  measureYear: r.measure_year,
-  budgetComponent: r.budget_component,
-  functionalCode: r.functional_code,
-  economicCode: r.economic_code,
-  programCode: r.program_code,
-  label: r.label,
-  measureKind: r.measure_kind,
-  amountValue: r.amount_value,
-  unit: r.unit,
 });
