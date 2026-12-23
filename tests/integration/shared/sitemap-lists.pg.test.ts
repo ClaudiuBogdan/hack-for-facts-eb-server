@@ -40,6 +40,7 @@ import { makeSitemapGuards } from '@/modules/shared/shell/sitemap/guards.js';
 import { encodeSharedList, type SitemapShare } from '@/modules/shared/shell/sitemap/share.js';
 import { makeSitemapStore } from '@/modules/shared/shell/sitemap/snapshot-store.js';
 
+import { seedPersonCodes } from '../../fixtures/person-codes.js';
 import { fakeSitemapSource, inventedCode, manualTime } from '../../fixtures/sitemap.js';
 
 import type { ProdDatabase, SupplierDisclosurePort } from '@/modules/shared/index.js';
@@ -190,12 +191,7 @@ const seed = async (): Promise<void> => {
   try {
     await q('begin');
     await q('set local session_replication_role = replica');
-    // The list of persons' codes, as the forms read names it.
-    const list = await q(`select to_regclass('core.person_codes')::text as name`);
-    if (list[0]?.['name'] !== null)
-      throw new Error('core.person_codes exists: seed it by its source');
-    await q(`create table core.person_codes (code text primary key)`);
-    await q(`insert into core.person_codes (code) values ($1)`, [CODE.listedPerson]);
+    await seedPersonCodes(q, { listed: [CODE.listedPerson] });
     const organization = (
       cui: string,
       kind: string,

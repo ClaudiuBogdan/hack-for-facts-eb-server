@@ -43,6 +43,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildRedesignApp } from '@/app/build-redesign-app.js';
 import { makeNaturalPersonFormRepo } from '@/modules/shared/shell/repo/natural-person-form-repo.js';
 
+import { seedPersonCodes } from '../../fixtures/person-codes.js';
 import { makeProbeRoleLedger, newRunNonce, probeRoleName } from '../companies/probe-roles.js';
 
 import type { NaturalPersonFormRepo } from '@/modules/shared/core/ports.js';
@@ -387,13 +388,9 @@ const seed = async (pool: pg.Pool): Promise<void> => {
     }
     await q(`insert into core.public_entities (cui, name) values ($1, $2)`, [PAYER, PAYER_NAME]);
 
-    // The list of persons' codes, as the forms read names it. A schema that has it already needs
-    // the practice in what the list is made of.
-    const list = await q(`select to_regclass('core.person_codes')::text as name`);
-    if (list[0]?.['name'] !== null)
-      throw new Error('core.person_codes exists: seed it by its source');
-    await q(`create table core.person_codes (code text primary key)`);
-    await q(`insert into core.person_codes (code) values ($1)`, [PRACTICE]);
+    // The practice is on the list of persons' codes. The control company was once, and was taken
+    // back: its name is served.
+    await seedPersonCodes(q, { listed: [PRACTICE], takenBack: [CONTROL] });
     await organization(PRACTICE, 'company', STORED.practice, STORED.practiceFolded, {});
 
     for (const [index, [cui, legalName, legalForm]] of [
