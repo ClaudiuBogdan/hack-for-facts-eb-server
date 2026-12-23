@@ -389,7 +389,9 @@ describe('getActTimeline — a repeal that only a link claims', () => {
   const labels = async (
     target: Record<string, unknown>,
     sources: readonly Source[] = ['126', '7'],
-    events: Partial<LegalStatusEvent>[] = []
+    events: Partial<LegalStatusEvent>[] = [],
+    /** The fragment that the references of an act name, or `null` for an act not found. */
+    of: Partial<Record<Source, string | null>> = {}
   ): Promise<string[]> => {
     const base = {
       findActById: async () => ok({ ...LAW, ...target }),
@@ -399,8 +401,11 @@ describe('getActTimeline — a repeal that only a link claims', () => {
       const id = sources[i] ?? '7';
       const [actType, issuerSlug, displayCitation] = SOURCES[id];
       return {
-        edge: { relation: 'abroga', targetRaw: 'x' },
-        sourceAct: { actId: id, actType, issuerSlug, displayCitation, entryIntoForce: null },
+        edge: { relation: 'abroga', targetRaw: displayCitation, targetFragment: of[id] ?? null },
+        sourceAct:
+          of[id] === null
+            ? null
+            : { actId: id, actType, issuerSlug, displayCitation, entryIntoForce: null },
       } as unknown as LegalIncomingEdge;
     });
     return (await getActTimeline(base, graph, '66150'))
@@ -446,6 +451,12 @@ describe('getActTimeline — a repeal that only a link claims', () => {
       whole('126'),
     ]);
     expect(await labels(marked, ['5'])).toEqual([open('5')]);
+    // a reference to an article is no whole repeal, and leaves the other act the only one
+    expect(await labels(marked, ['126'], [], { '126': 'art. 5' })).toEqual([open('126')]);
+    expect(await labels(marked, ['126', '7'], [], { '126': 'art. 5' })).toEqual([
+      open('126'),
+      whole('7'),
+    ]);
   });
 
   it('takes none of several: the mark does not say which', async () => {
@@ -454,5 +465,7 @@ describe('getActTimeline — a repeal that only a link claims', () => {
     expect(
       await labels({ status: 'abrogat', statusEvidence: evidence }, ['126', '7'], events)
     ).toEqual([open('126'), open('7')]);
+    // an act that is not found could be the one
+    expect(await labels(marked, ['126', '7'], [], { '7': null })).toEqual([open('126'), open('7')]);
   });
 });

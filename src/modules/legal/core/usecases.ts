@@ -212,15 +212,22 @@ export const getExternalAct = (
 
 // ── timeline (base + graph): merge status events with amendment edges ──────────
 
+const isFragment = (fragment: string | null | undefined): boolean =>
+  fragment !== null && fragment !== undefined && fragment !== '';
+
 /**
  * The acts known to repeal the act as a whole. A repeal reference alone does not
  * say whether an article or the act is repealed, and the Portal's mark says that
  * the act is repealed, not by whom:
  * - the act that a held text names, also for a day still ahead;
- * - on an act with the Portal's mark, the only act that is said to repeal it,
- *   court decisions aside. Measured on 2026-12-23 against the repeals read in
- *   the texts: right for 2,137 of 2,139 such acts; of several, the last one was
- *   right for only 219 of 320, so none is taken.
+ * - on an act with the Portal's mark, the only act linked as repealing it, not
+ *   counting court decisions and references that name a fragment.
+ * Measured on production on 2026-12-23: on marked acts whose whole repeal was
+ * read in a text this act was the right one for 2,194 of 2,195 (of several, the
+ * last one for only 219 of 320). Of the about 3,500 others a stratified sample of
+ * 60, read by an AI reader, gave 57 whole repeals, one of all the norms that the
+ * act approved, one of a part only and one undecided; of 12 references that name
+ * a fragment none was a whole repeal.
  */
 const wholeRepealSources = (
   act: LegalAct | null,
@@ -237,8 +244,11 @@ const wholeRepealSources = (
   if (act?.status !== 'abrogat' || !ids('signals').includes('marker')) return new Set();
   const sources = new Set(
     edges.flatMap(({ edge, sourceAct }) =>
-      edge.relation === 'abroga' && sourceAct !== null && courtRole(sourceAct) === null
-        ? [sourceAct.actId]
+      // an act the join did not find counts as one more: it could be the one
+      edge.relation === 'abroga' &&
+      !isFragment(edge.targetFragment) &&
+      courtRole(sourceAct) === null
+        ? [sourceAct?.actId ?? '']
         : []
     )
   );
