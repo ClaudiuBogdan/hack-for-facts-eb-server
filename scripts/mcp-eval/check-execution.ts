@@ -1,7 +1,10 @@
 /** Check projected inputs against the wire schema and local handlers, without a live data source. */
 import { z } from 'zod';
 
+import { approvedVariants } from './approved-inputs.js';
 import { buildAllSourcesApp } from '../../tests/fixtures/all-sources-app.js';
+import confirmation from '../../tests/fixtures/mcp-eval/arguments-confirm.json' with { type: 'json' };
+import argumentCases from '../../tests/fixtures/mcp-eval/arguments.json' with { type: 'json' };
 import { readCatalog } from '../../tests/fixtures/mcp-eval/catalog.js';
 import company from '../../tests/fixtures/mcp-eval/company.json' with { type: 'json' };
 import purchases from '../../tests/fixtures/mcp-eval/direct-purchases.json' with { type: 'json' };
@@ -19,7 +22,51 @@ if (tools.length !== prior.size + remaining.size || remaining.size !== Object.ke
   throw new Error('Review coverage across the four execution fixtures.');
 }
 const probes: [string, { args: object }][] = [];
-for (const [name, probe] of Object.entries(cases)) {
+const extra = [...Object.entries(argumentCases), ...Object.entries(confirmation)].flatMap(
+  ([name, examples]) => examples.map((example) => [name, example] as const)
+);
+// Exercise the alternative spellings admitted by the semantic scorer on the wire.
+const alternatives: [string, { args: object }][] = [];
+for (const args of [...approvedVariants(false), ...approvedVariants(true)].flat()) {
+  alternatives.push(['get_budget_approved_totals', { args }]);
+}
+for (const [name, example] of extra) {
+  const args = example.args;
+  const add = (patch: object) => alternatives.push([name, { args: { ...args, ...patch } }]);
+  if ('input' in args) {
+    const scalar = Object.fromEntries(
+      Object.entries(args.input).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v])
+    );
+    add({ input: { ...scalar, unit: scalar['unit'] ?? null, authorityCodes: null } });
+    add({ input: { unit: 'THOUSAND_LEI', ...args.input } });
+  } else if ('datasetCode' in args) {
+    add({
+      datasetCode: ' ' + args.datasetCode + ' ',
+      classificationValueCodes: ['TOTAL'],
+      offset: 0,
+      limit: 200,
+      ...('classificationValueCodes' in args
+        ? { classificationValueCodes: args.classificationValueCodes }
+        : {}),
+    });
+  } else if ('cui' in args) {
+    add({
+      frequency: 'YEAR',
+      metric: 'EXPENSE',
+      reportType: 'EXECUTION_DETAILED',
+      normalization: 'TOTAL',
+      ...args,
+    });
+  } else if ('buyerFiscalCode' in args) {
+    add({ sort: 'awardDayDesc', page: 1, pageSize: 20, ...args });
+  } else if ('dim' in args) {
+    add({ limit: 10 });
+    if (name === 'resolve_judicial_decision_filters') add({ limit: null });
+    if (args.dim === 'status' || args.dim === 'validationStatus')
+      add({ q: ' ' + args.q.toUpperCase() + ' ' });
+  }
+}
+for (const [name, probe] of [...Object.entries(cases), ...extra, ...alternatives]) {
   const descriptor = remaining.get(name);
   if (descriptor === undefined) throw new Error('Missing tool ' + name);
   const schema = descriptor.inputSchema as {
@@ -113,6 +160,8 @@ process.stdout.write(
   JSON.stringify({
     checkedTools: remaining.size,
     checkedInputs: probes.length,
+    argumentCases: extra.length,
+    alternativeInputs: alternatives.length,
     priorTools: prior.size,
     localOutcomes: Object.fromEntries(observed),
     note: 'Dummy backends. These outcomes do not establish retrieval or data availability.',

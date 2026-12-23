@@ -212,6 +212,10 @@ def trial(job, tools, model, cli, *, evaluate=None):
             if job.get("context", {}).get("records"):
                 detail["inputMisses"] = [label for label in INPUT_MISSES if (root / ("input-" + label)).exists()]
             verdict = detail.pop("outcome")
+            if "pageDefaults" in job.get("context", {}):
+                detail["planMatch"] = (root / "plan-match").exists()
+                detail["sufficientInput"] = (root / "sufficient").exists()
+                detail["equivalentInput"] = (root / "equivalent").exists()
             if job.get("context", {}).get("firstPage") is True:
                 detail["pageMatched"] = (root / "matched-page").exists()
             if status == "runtime":

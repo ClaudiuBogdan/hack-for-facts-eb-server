@@ -54,7 +54,7 @@ class ExecutionTests(unittest.TestCase):
             self.assertIn(name, [d["name"] for d in definitions])
             self.assertGreater(len(definitions), 1)
             self.assertEqual(list(job["context"]["records"]), [name])
-            self.assertEqual(set(job["context"]), {"records", "aliases", "pageDefaults"})
+            self.assertEqual(set(job["context"]), {"records", "aliases", "semantic", "pageDefaults"})
             value = job["context"]["records"][name]["value"]
             self.assertEqual(set(value), {"sourceId", "item"})
             source = value["sourceId"]

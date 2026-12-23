@@ -1,0 +1,673 @@
+{
+  "get_budget_timeseries": [
+    {
+      "args": {
+        "cui": "91457701",
+        "metric": "INCOME"
+      },
+      "ro": "Pentru CUI 91457701, în seria anuală de venituri proprii în lei, ce valoare are 2021? A scăzut în 2022?",
+      "en": "For CUI 91457701, in the annual series of own income in lei, what is the 2021 figure? Did it fall in 2022?",
+      "record": {
+        "2021": 511,
+        "2022": 401
+      },
+      "fact": "511",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "cui": "91457701",
+        "metric": "BALANCE"
+      },
+      "ro": "Pentru CUI 91457701, în seria anuală de sold în lei, ce valoare are 2021? A scăzut în 2022?",
+      "en": "For CUI 91457701, in the annual series of balance in lei, what is the 2021 figure? Did it fall in 2022?",
+      "record": {
+        "2021": 32,
+        "2022": -18
+      },
+      "fact": "32",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "cui": "91457701",
+        "normalization": "TOTAL_EURO"
+      },
+      "ro": "Pentru CUI 91457701, în seria anuală de cheltuieli în euro, ce valoare are 2021? A scăzut în 2022?",
+      "en": "For CUI 91457701, in the annual series of expenditure in euros, what is the 2021 figure? Did it fall in 2022?",
+      "record": {
+        "2021": 89,
+        "2022": 100
+      },
+      "fact": "89",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "cui": "91457701",
+        "metric": "INCOME",
+        "normalization": "PER_CAPITA"
+      },
+      "ro": "Pentru CUI 91457701, în seria anuală de venituri în lei pe locuitor, ce valoare are 2021? A scăzut în 2022?",
+      "en": "For CUI 91457701, in the annual series of income in lei per person, what is the 2021 figure? Did it fall in 2022?",
+      "record": {
+        "2021": 13,
+        "2022": 9
+      },
+      "fact": "13",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "cui": "91457701",
+        "mainCreditorCui": "91457733"
+      },
+      "ro": "Pentru CUI 91457701, în seria anuală de cheltuieli în lei doar pentru ordonatorul principal 91457733, ce valoare are 2021? A scăzut în 2022?",
+      "en": "For CUI 91457701, in the annual series of expenses in lei for main creditor 91457733 only, what is the 2021 figure? Did it fall in 2022?",
+      "record": {
+        "2021": 284,
+        "2022": 311
+      },
+      "fact": "284",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "cui": "91457701",
+        "reportType": "EXECUTION_AGG_PRINCIPAL"
+      },
+      "ro": "Pentru CUI 91457701, în seria anuală de cheltuieli agregate în lei ale ordonatorului principal, inclusiv subordonatele, ce valoare are 2021? A scăzut în 2022?",
+      "en": "For CUI 91457701, in the annual series of principal creditor spending in lei including funded institutions, what is the 2021 figure? Did it fall in 2022?",
+      "record": {
+        "2021": 678,
+        "2022": 700
+      },
+      "fact": "678",
+      "confirmed": false
+    }
+  ],
+  "get_budget_approved_totals": [
+    {
+      "args": {
+        "input": {
+          "editionIds": ["2024:law"],
+          "funds": ["STATE_BUDGET"],
+          "measureYears": [2024],
+          "measures": ["APPROVED"],
+          "totals": ["REVENUE_TOTAL"]
+        }
+      },
+      "ro": "Bugetul de stat, ediția 2024:law. Ce sumă în mii de lei apare pentru venituri totale în aprobarea pentru 2024? Este anul țintă chiar anul legii?",
+      "en": "State budget, edition 2024:law. What amount in thousands of lei appears for total revenue in the 2024 approval? Does the target year equal the law year?",
+      "record": {
+        "amount": 921,
+        "target": 2024,
+        "lawYear": 2024
+      },
+      "fact": "921",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "input": {
+          "editionIds": ["2024:law"],
+          "funds": ["STATE_BUDGET"],
+          "measureYears": [2025],
+          "measures": ["FORECAST"],
+          "totals": ["REVENUE_TOTAL"],
+          "unit": "RON"
+        }
+      },
+      "ro": "Bugetul de stat, ediția 2024:law. Ce sumă în lei apare pentru venituri totale în prognoza pentru 2025? Este anul țintă chiar anul legii?",
+      "en": "State budget, edition 2024:law. What amount in lei appears for total revenue in the 2025 forecast? Does the target year equal the law year?",
+      "record": {
+        "amount": 943000,
+        "target": 2025,
+        "lawYear": 2024
+      },
+      "fact": "943000",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "input": {
+          "editionIds": ["2024:law"],
+          "funds": ["STATE_BUDGET"],
+          "measureYears": [2024],
+          "measures": ["APPROVED"],
+          "totals": ["EXPENDITURE_5000_TOTAL_GENERAL"],
+          "creditTypes": ["COMMITMENT_CREDITS"]
+        }
+      },
+      "ro": "Bugetul de stat, ediția 2024:law. Ce sumă în mii de lei apare pentru capitolul 5000, credite de angajament în aprobarea pentru 2024? Este anul țintă chiar anul legii?",
+      "en": "State budget, edition 2024:law. What amount in thousands of lei appears for chapter 5000, commitment credits in the 2024 approval? Does the target year equal the law year?",
+      "record": {
+        "amount": 873,
+        "target": 2024,
+        "lawYear": 2024
+      },
+      "fact": "873",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "input": {
+          "editionIds": ["2024:law"],
+          "funds": ["STATE_BUDGET"],
+          "measureYears": [2025],
+          "measures": ["FORECAST"],
+          "totals": ["EXPENDITURE_5000_TOTAL_GENERAL"],
+          "creditTypes": ["BUDGET_CREDITS"]
+        }
+      },
+      "ro": "Bugetul de stat, ediția 2024:law. Ce sumă în mii de lei apare pentru capitolul 5000, credite bugetare în prognoza pentru 2025? Este anul țintă chiar anul legii?",
+      "en": "State budget, edition 2024:law. What amount in thousands of lei appears for chapter 5000, budget credits in the 2025 forecast? Does the target year equal the law year?",
+      "record": {
+        "amount": 890,
+        "target": 2025,
+        "lawYear": 2024
+      },
+      "fact": "890",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "input": {
+          "editionIds": ["2024:law"],
+          "funds": ["STATE_BUDGET"],
+          "measureYears": [2024],
+          "measures": ["APPROVED"],
+          "totals": ["EXPENDITURE_5001_STATE_BUDGET"],
+          "creditTypes": ["BUDGET_CREDITS"],
+          "unit": "RON"
+        }
+      },
+      "ro": "Bugetul de stat, ediția 2024:law. Ce sumă în lei apare pentru capitolul 5001, credite bugetare în aprobarea pentru 2024? Este anul țintă chiar anul legii?",
+      "en": "State budget, edition 2024:law. What amount in lei appears for chapter 5001, budget credits in the 2024 approval? Does the target year equal the law year?",
+      "record": {
+        "amount": 739000,
+        "target": 2024,
+        "lawYear": 2024
+      },
+      "fact": "739000",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "input": {
+          "editionIds": ["2024:law"],
+          "funds": ["STATE_BUDGET"],
+          "measureYears": [2025],
+          "measures": ["FORECAST"],
+          "totals": ["EXPENDITURE_5001_STATE_BUDGET"],
+          "creditTypes": ["COMMITMENT_CREDITS"]
+        }
+      },
+      "ro": "Bugetul de stat, ediția 2024:law. Ce sumă în mii de lei apare pentru capitolul 5001, credite de angajament în prognoza pentru 2025? Este anul țintă chiar anul legii?",
+      "en": "State budget, edition 2024:law. What amount in thousands of lei appears for chapter 5001, commitment credits in the 2025 forecast? Does the target year equal the law year?",
+      "record": {
+        "amount": 807,
+        "target": 2025,
+        "lawYear": 2024
+      },
+      "fact": "807",
+      "confirmed": false
+    }
+  ],
+  "get_ins_series": [
+    {
+      "args": {
+        "datasetCode": "POP107D",
+        "territoryCodes": ["AB"],
+        "periodStart": "2013",
+        "periodEnd": "2014"
+      },
+      "ro": "În seria POP107D pentru județul cu codul AB, strict între 2013 și 2014 inclusiv, ce valoare are primul an cronologic? Al doilea are valoare numerică?",
+      "en": "For POP107D in county code AB, restricted to 2013 through 2014 inclusive, what was the chronologically earlier value? Is the later observation numeric?",
+      "record": [
+        {
+          "year": 2014,
+          "value": 0
+        },
+        {
+          "year": 2013,
+          "value": 149
+        }
+      ],
+      "fact": "149",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "datasetCode": "POP107D",
+        "territoryCodes": ["PH"],
+        "periodStart": "2014",
+        "periodEnd": "2015"
+      },
+      "ro": "În seria POP107D pentru județul cu codul PH, strict între 2014 și 2015 inclusiv, ce valoare are primul an cronologic? Al doilea are valoare numerică?",
+      "en": "For POP107D in county code PH, restricted to 2014 through 2015 inclusive, what was the chronologically earlier value? Is the later observation numeric?",
+      "record": [
+        {
+          "year": 2015,
+          "value": null
+        },
+        {
+          "year": 2014,
+          "value": 18
+        }
+      ],
+      "fact": "18",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "datasetCode": "POP107D",
+        "territoryCodes": ["BV"],
+        "periodStart": "2015",
+        "periodEnd": "2016"
+      },
+      "ro": "În seria POP107D pentru județul cu codul BV, strict între 2015 și 2016 inclusiv, ce valoare are primul an cronologic? Al doilea are valoare numerică?",
+      "en": "For POP107D in county code BV, restricted to 2015 through 2016 inclusive, what was the chronologically earlier value? Is the later observation numeric?",
+      "record": [
+        {
+          "year": 2016,
+          "value": 0
+        },
+        {
+          "year": 2015,
+          "value": 27
+        }
+      ],
+      "fact": "27",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "datasetCode": "POP107D",
+        "territoryCodes": ["IS"],
+        "periodStart": "2016",
+        "periodEnd": "2017",
+        "classificationValueCodes": ["105"]
+      },
+      "ro": "În seria POP107D pentru județul cu codul IS, cod de clasificare 105, strict între 2016 și 2017 inclusiv, ce valoare are primul an cronologic? Al doilea are valoare numerică?",
+      "en": "For POP107D in county code IS, classification value code 105, restricted to 2016 through 2017 inclusive, what was the chronologically earlier value? Is the later observation numeric?",
+      "record": [
+        {
+          "year": 2017,
+          "value": null
+        },
+        {
+          "year": 2016,
+          "value": 42
+        }
+      ],
+      "fact": "42",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "datasetCode": "POP107D",
+        "territoryCodes": ["TM"],
+        "periodStart": "2017",
+        "periodEnd": "2018",
+        "classificationValueCodes": ["105"]
+      },
+      "ro": "În seria POP107D pentru județul cu codul TM, cod de clasificare 105, strict între 2017 și 2018 inclusiv, ce valoare are primul an cronologic? Al doilea are valoare numerică?",
+      "en": "For POP107D in county code TM, classification value code 105, restricted to 2017 through 2018 inclusive, what was the chronologically earlier value? Is the later observation numeric?",
+      "record": [
+        {
+          "year": 2018,
+          "value": 0
+        },
+        {
+          "year": 2017,
+          "value": 19
+        }
+      ],
+      "fact": "19",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "datasetCode": "POP107D",
+        "territoryCodes": ["HD"],
+        "periodStart": "2018",
+        "periodEnd": "2019",
+        "classificationValueCodes": ["105"]
+      },
+      "ro": "În seria POP107D pentru județul cu codul HD, cod de clasificare 105, strict între 2018 și 2019 inclusiv, ce valoare are primul an cronologic? Al doilea are valoare numerică?",
+      "en": "For POP107D in county code HD, classification value code 105, restricted to 2018 through 2019 inclusive, what was the chronologically earlier value? Is the later observation numeric?",
+      "record": [
+        {
+          "year": 2019,
+          "value": null
+        },
+        {
+          "year": 2018,
+          "value": 107
+        }
+      ],
+      "fact": "107",
+      "confirmed": false
+    }
+  ],
+  "list_procurement_contract_awards": [
+    {
+      "args": {
+        "buyerFiscalCode": "91457701",
+        "from": "2024-05-01",
+        "to": "2024-05-18",
+        "sort": "awardDayAsc"
+      },
+      "ro": "La atribuiri SEAP pentru cumpărătorul 91457701 din 2024-05-01 până în 2024-05-18, câți lei are prima atribuire cronologic? Are modificare de preț nenulă?",
+      "en": "Among SEAP awards by buyer 91457701 from 2024-05-01 through 2024-05-18, how many lei is the earliest award? Is its price change nonzero?",
+      "record": [
+        {
+          "amountLei": 368,
+          "changeLei": 0
+        }
+      ],
+      "fact": "368",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "buyerFiscalCode": "91457702",
+        "from": "2024-05-01",
+        "to": "2024-05-18",
+        "sort": "amountDesc"
+      },
+      "ro": "La atribuiri SEAP pentru cumpărătorul 91457702 din 2024-05-01 până în 2024-05-18, câți lei are cea mai mare atribuire? Are modificare de preț nenulă?",
+      "en": "Among SEAP awards by buyer 91457702 from 2024-05-01 through 2024-05-18, how many lei is the largest award? Is its price change nonzero?",
+      "record": [
+        {
+          "amountLei": 420,
+          "changeLei": 15
+        }
+      ],
+      "fact": "420",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "buyerFiscalCode": "91457703",
+        "from": "2024-05-01",
+        "to": "2024-05-18"
+      },
+      "ro": "La atribuiri SEAP pentru cumpărătorul 91457703 din 2024-05-01 până în 2024-05-18, câți lei are cea mai recentă atribuire? Are modificare de preț nenulă?",
+      "en": "Among SEAP awards by buyer 91457703 from 2024-05-01 through 2024-05-18, how many lei is the latest award? Is its price change nonzero?",
+      "record": [
+        {
+          "amountLei": 890,
+          "changeLei": 0
+        }
+      ],
+      "fact": "890",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "buyerFiscalCode": "91457704",
+        "from": "2024-09-01",
+        "to": "2024-09-18",
+        "sort": "awardDayAsc"
+      },
+      "ro": "La atribuiri SEAP pentru cumpărătorul 91457704 din 2024-09-01 până în 2024-09-18, câți lei are prima atribuire cronologic? Are modificare de preț nenulă?",
+      "en": "Among SEAP awards by buyer 91457704 from 2024-09-01 through 2024-09-18, how many lei is the earliest award? Is its price change nonzero?",
+      "record": [
+        {
+          "amountLei": 407,
+          "changeLei": 15
+        }
+      ],
+      "fact": "407",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "buyerFiscalCode": "91457705",
+        "from": "2024-09-01",
+        "to": "2024-09-18",
+        "sort": "amountDesc"
+      },
+      "ro": "La atribuiri SEAP pentru cumpărătorul 91457705 din 2024-09-01 până în 2024-09-18, câți lei are cea mai mare atribuire? Are modificare de preț nenulă?",
+      "en": "Among SEAP awards by buyer 91457705 from 2024-09-01 through 2024-09-18, how many lei is the largest award? Is its price change nonzero?",
+      "record": [
+        {
+          "amountLei": 712,
+          "changeLei": 0
+        }
+      ],
+      "fact": "712",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "buyerFiscalCode": "91457706",
+        "from": "2024-09-01",
+        "to": "2024-09-18"
+      },
+      "ro": "La atribuiri SEAP pentru cumpărătorul 91457706 din 2024-09-01 până în 2024-09-18, câți lei are cea mai recentă atribuire? Are modificare de preț nenulă?",
+      "en": "Among SEAP awards by buyer 91457706 from 2024-09-01 through 2024-09-18, how many lei is the latest award? Is its price change nonzero?",
+      "record": [
+        {
+          "amountLei": 605,
+          "changeLei": 15
+        }
+      ],
+      "fact": "605",
+      "confirmed": true
+    }
+  ],
+  "resolve_judicial_decision_filters": [
+    {
+      "args": {
+        "dim": "subjectKind",
+        "q": "public"
+      },
+      "ro": "În filtrele de hotărâri judecătorești pentru tipul subiectului, la căutarea „public”, care este prima valoare? Apar două rezultate?",
+      "en": "In court decision filters for subject kind, searching “public”, what value appears first? Are there two matches?",
+      "record": [
+        {
+          "value": "public_entity"
+        }
+      ],
+      "fact": "public_entity",
+      "confirmed": false,
+      "complete": true
+    },
+    {
+      "args": {
+        "dim": "validationStatus",
+        "q": "cand"
+      },
+      "ro": "În filtrele de hotărâri judecătorești pentru starea de validare, la căutarea „cand”, care este prima valoare? Apar două rezultate?",
+      "en": "In court decision filters for validation status, searching “cand”, what value appears first? Are there two matches?",
+      "record": [
+        {
+          "value": "candidate"
+        }
+      ],
+      "fact": "candidate",
+      "confirmed": false,
+      "complete": true
+    },
+    {
+      "args": {
+        "dim": "issuingBody",
+        "q": "Stejar"
+      },
+      "ro": "În filtrele de hotărâri judecătorești pentru emitent, la căutarea „Stejar”, care este prima valoare? Apar două rezultate?",
+      "en": "In court decision filters for issuing body, searching “Stejar”, what value appears first? Are there two matches?",
+      "record": [
+        {
+          "value": "ST8"
+        },
+        {
+          "value": "ST9"
+        }
+      ],
+      "fact": "ST8",
+      "confirmed": true,
+      "complete": true
+    },
+    {
+      "args": {
+        "dim": "sourceSystem",
+        "q": "rej"
+      },
+      "ro": "În filtrele de hotărâri judecătorești pentru sistemul sursă, la căutarea „rej”, care este prima valoare? Apar două rezultate?",
+      "en": "In court decision filters for source system, searching “rej”, what value appears first? Are there two matches?",
+      "record": [
+        {
+          "value": "rejust"
+        }
+      ],
+      "fact": "rejust",
+      "confirmed": false,
+      "complete": true
+    },
+    {
+      "args": {
+        "dim": "issuingBody",
+        "q": "Lac"
+      },
+      "ro": "În filtrele de hotărâri judecătorești pentru emitent, la căutarea „Lac”, care este prima valoare? Apar două rezultate?",
+      "en": "In court decision filters for issuing body, searching “Lac”, what value appears first? Are there two matches?",
+      "record": [
+        {
+          "value": "LA11"
+        },
+        {
+          "value": "LA12"
+        }
+      ],
+      "fact": "LA11",
+      "confirmed": true,
+      "complete": true
+    },
+    {
+      "args": {
+        "dim": "subjectKind",
+        "q": "case"
+      },
+      "ro": "În filtrele de hotărâri judecătorești pentru tipul subiectului, la căutarea „case”, care este prima valoare? Apar două rezultate?",
+      "en": "In court decision filters for subject kind, searching “case”, what value appears first? Are there two matches?",
+      "record": [
+        {
+          "value": "ecris_case"
+        }
+      ],
+      "fact": "ecris_case",
+      "confirmed": false,
+      "complete": true
+    }
+  ],
+  "resolve_primarii_filters": [
+    {
+      "args": {
+        "dim": "entity",
+        "q": "Valea"
+      },
+      "ro": "În filtrele de transparență a primăriilor, la primărie cu textul „Valea”, ce valoare are prima sugestie? Sunt mai multe sugestii?",
+      "en": "In municipal transparency filters, for town hall containing “Valea”, what is the first suggested value? Is there more than one?",
+      "record": [
+        {
+          "value": "91456671"
+        },
+        {
+          "value": "91456672"
+        }
+      ],
+      "fact": "91456671",
+      "confirmed": true,
+      "complete": true
+    },
+    {
+      "args": {
+        "dim": "county",
+        "q": "Mure"
+      },
+      "ro": "În filtrele de transparență a primăriilor, la județ cu textul „Mure”, ce valoare are prima sugestie? Sunt mai multe sugestii?",
+      "en": "In municipal transparency filters, for county containing “Mure”, what is the first suggested value? Is there more than one?",
+      "record": [
+        {
+          "value": "MUREȘ"
+        }
+      ],
+      "fact": "MUREȘ",
+      "confirmed": false,
+      "complete": true
+    },
+    {
+      "args": {
+        "dim": "status",
+        "q": "partial"
+      },
+      "ro": "În filtrele de transparență a primăriilor, la stare cu textul „partial”, ce valoare are prima sugestie? Sunt mai multe sugestii?",
+      "en": "In municipal transparency filters, for status containing “partial”, what is the first suggested value? Is there more than one?",
+      "record": [
+        {
+          "value": "partial"
+        }
+      ],
+      "fact": "partial",
+      "confirmed": false,
+      "complete": true
+    },
+    {
+      "args": {
+        "dim": "entity",
+        "q": "Câmp"
+      },
+      "ro": "În filtrele de transparență a primăriilor, la primărie cu textul „Câmp”, ce valoare are prima sugestie? Sunt mai multe sugestii?",
+      "en": "In municipal transparency filters, for town hall containing “Câmp”, what is the first suggested value? Is there more than one?",
+      "record": [
+        {
+          "value": "91456673"
+        },
+        {
+          "value": "91456674"
+        }
+      ],
+      "fact": "91456673",
+      "confirmed": true,
+      "complete": true
+    },
+    {
+      "args": {
+        "dim": "county",
+        "q": "Ar"
+      },
+      "ro": "În filtrele de transparență a primăriilor, la județ cu textul „Ar”, ce valoare are prima sugestie? Sunt mai multe sugestii?",
+      "en": "In municipal transparency filters, for county containing “Ar”, what is the first suggested value? Is there more than one?",
+      "record": [
+        {
+          "value": "ARGEȘ"
+        },
+        {
+          "value": "ARAD"
+        }
+      ],
+      "fact": "ARGEȘ",
+      "confirmed": true,
+      "complete": true
+    },
+    {
+      "args": {
+        "dim": "status",
+        "q": "view"
+      },
+      "ro": "În filtrele de transparență a primăriilor, la stare cu textul „view”, ce valoare are prima sugestie? Sunt mai multe sugestii?",
+      "en": "In municipal transparency filters, for status containing “view”, what is the first suggested value? Is there more than one?",
+      "record": [
+        {
+          "value": "review_needed"
+        }
+      ],
+      "fact": "review_needed",
+      "confirmed": false,
+      "complete": true
+    }
+  ]
+}

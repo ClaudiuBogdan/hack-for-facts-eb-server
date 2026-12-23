@@ -80,7 +80,7 @@ def schedule(tools, cases, panels, names, guided=False, supplied=False):
                 question += label + " " + json.dumps(case["args"], ensure_ascii=False) + "\n"
             job = dict(id=name, language=lang, arm="execution", names=sorted(allowed),
                        question=question + FORMAT[lang], fact=case["fact"],
-                       confirmed=case["confirmed"], context=dict(records={name: record}, aliases={}, pageDefaults=defaults))
+                       confirmed=case["confirmed"], context=dict(records={name: record}, aliases={}, semantic=True, pageDefaults=defaults))
             jobs.append((job, definitions))
     return jobs
 

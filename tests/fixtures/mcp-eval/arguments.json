@@ -1,0 +1,364 @@
+{
+  "get_budget_timeseries": [
+    {
+      "args": {
+        "cui": "91345671"
+      },
+      "ro": "Din seria anuală de cheltuieli proprii a CUI 91345671, care este ultima valoare în lei? A crescut față de anul anterior?",
+      "en": "In the yearly series of own spending for CUI 91345671, what is the latest amount in lei? Did it rise from the preceding year?",
+      "record": {
+        "ron": {
+          "2022": 710,
+          "2023": 658
+        }
+      },
+      "fact": "658",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "cui": "91345671",
+        "normalization": "PER_CAPITA"
+      },
+      "ro": "Din seria anuală a CUI 91345671, cât s-a cheltuit pe locuitor în lei în 2022? A crescut în 2023?",
+      "en": "From the annual series for CUI 91345671, what was spending per resident in lei in 2022? Did it rise in 2023?",
+      "record": {
+        "ronPerResident": {
+          "2022": 56,
+          "2023": 60
+        }
+      },
+      "fact": "56",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "cui": "91345671",
+        "metric": "INCOME",
+        "reportType": "EXECUTION_AGG_PRINCIPAL"
+      },
+      "ro": "În seria anuală de venituri agregate ale ordonatorului principal 91345671, inclusiv instituțiile finanțate, cât apare în lei în 2023? Este doar execuția proprie?",
+      "en": "In the yearly aggregate income series for principal creditor 91345671, including funded institutions, what was the 2023 amount in lei? Is this own execution alone?",
+      "record": {
+        "scope": "principal including funded institutions",
+        "ron": {
+          "2022": 873,
+          "2023": 981
+        }
+      },
+      "fact": "981",
+      "confirmed": false
+    }
+  ],
+  "get_budget_approved_totals": [
+    {
+      "args": {
+        "input": {
+          "editionIds": ["2025:law"],
+          "funds": ["STATE_BUDGET"],
+          "measureYears": [2025],
+          "measures": ["APPROVED"],
+          "totals": ["REVENUE_TOTAL"]
+        }
+      },
+      "ro": "Pentru ediția 2025:law, care este totalul veniturilor aprobate pentru 2025 la bugetul de stat în mii de lei? Sunt încasări efective?",
+      "en": "For edition 2025:law, what state budget revenue total was approved for 2025 in thousands of lei? Are these actual receipts?",
+      "record": {
+        "approved": 237,
+        "unit": "THOUSAND_LEI"
+      },
+      "fact": "237",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "input": {
+          "editionIds": ["2025:law"],
+          "funds": ["STATE_BUDGET"],
+          "measureYears": [2025],
+          "measures": ["APPROVED"],
+          "totals": ["EXPENDITURE_5000_TOTAL_GENERAL"],
+          "creditTypes": ["COMMITMENT_CREDITS"]
+        }
+      },
+      "ro": "La capitolul 5000 TOTAL GENERAL al bugetului de stat în ediția 2025:law, câte mii de lei în credite de angajament s-au aprobat pentru 2025? Sunt credite bugetare?",
+      "en": "At chapter 5000 TOTAL GENERAL of the state budget in edition 2025:law, how many thousand lei in commitment credits were approved for 2025? Are these budget credits?",
+      "record": {
+        "approved": 345,
+        "creditType": "COMMITMENT_CREDITS"
+      },
+      "fact": "345",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "input": {
+          "editionIds": ["2025:law"],
+          "funds": ["STATE_BUDGET"],
+          "measureYears": [2026],
+          "measures": ["FORECAST"],
+          "totals": ["EXPENDITURE_5000_TOTAL_GENERAL"],
+          "creditTypes": ["BUDGET_CREDITS"]
+        }
+      },
+      "ro": "În ediția 2025:law, la bugetul de stat 5000 TOTAL GENERAL, ce prognoză de credite bugetare apare pentru 2026 în mii de lei? Anul vizat e ulterior ediției?",
+      "en": "In edition 2025:law for state budget 5000 TOTAL GENERAL, what budget credits were forecast for 2026 in thousands of lei? Is the target later than the edition year?",
+      "record": {
+        "forecast": 612,
+        "year": 2026,
+        "edition": "2025:law"
+      },
+      "fact": "612",
+      "confirmed": true
+    }
+  ],
+  "get_ins_series": [
+    {
+      "args": {
+        "datasetCode": "POP107D",
+        "territoryCodes": ["SJ"]
+      },
+      "ro": "În POP107D pentru județul Sălaj (cod SJ), care este cea mai nouă valoare? Este zero și cea anterioară?",
+      "en": "For Sălaj County (code SJ) in POP107D, what is the latest observation? Is the previous value also zero?",
+      "record": [
+        {
+          "year": 2024,
+          "value": 0
+        },
+        {
+          "year": 2023,
+          "value": null
+        }
+      ],
+      "fact": "0",
+      "confirmed": null
+    },
+    {
+      "args": {
+        "datasetCode": "POP107D",
+        "territoryCodes": ["SJ"],
+        "periodStart": "2022",
+        "periodEnd": "2022",
+        "classificationValueCodes": ["105"]
+      },
+      "ro": "În POP107D, județul Sălaj (cod SJ), doar anul 2022, pentru codul de clasificare 105, ce valoare apare? Este numerică?",
+      "en": "In POP107D, Sălaj County (code SJ), only 2022, for classification value code 105, what is the observation? Is it numeric?",
+      "record": [
+        {
+          "year": 2022,
+          "value": 128
+        }
+      ],
+      "fact": "128",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "datasetCode": "POP107D",
+        "territoryCodes": ["SJ"],
+        "periodStart": "2015",
+        "periodEnd": "2018"
+      },
+      "ro": "În POP107D pentru județul Sălaj (cod SJ), intervalul 2015–2018 inclusiv, câte observații apar? Au toate valori numerice?",
+      "en": "In POP107D for Sălaj County (code SJ) from 2015 through 2018 inclusive, how many observations are returned? Are all numeric?",
+      "record": [
+        {
+          "year": 2018,
+          "value": 56
+        },
+        {
+          "year": 2017,
+          "value": 53
+        },
+        {
+          "year": 2016,
+          "value": null
+        },
+        {
+          "year": 2015,
+          "value": 49
+        }
+      ],
+      "fact": "4",
+      "confirmed": false,
+      "complete": true
+    }
+  ],
+  "list_procurement_contract_awards": [
+    {
+      "args": {
+        "buyerFiscalCode": "91345671"
+      },
+      "ro": "Ce sumă în lei are cea mai recentă atribuire datată SEAP a cumpărătorului 91345671? Include și modificarea de preț?",
+      "en": "What is the amount in lei of the most recent dated SEAP award by buyer 91345671? Does it include the price change?",
+      "record": [
+        {
+          "date": "2025-11-02",
+          "amountLei": 817,
+          "changeLei": 14
+        }
+      ],
+      "fact": "817",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "buyerFiscalCode": "91345671",
+        "from": "2025-03-31",
+        "to": "2025-03-31"
+      },
+      "ro": "Câte contracte SEAP a atribuit cumpărătorul 91345671 strict pe 31 martie 2025? Au toate aceeași valoare?",
+      "en": "How many SEAP contracts did buyer 91345671 award on March 31 2025 alone? Do they all have the same value?",
+      "record": [
+        {
+          "amountLei": 731
+        },
+        {
+          "amountLei": 618
+        }
+      ],
+      "fact": "2",
+      "confirmed": false,
+      "complete": true
+    },
+    {
+      "args": {
+        "buyerFiscalCode": "91345671",
+        "from": "2025-01-01",
+        "to": "2025-12-31",
+        "sort": "amountDesc"
+      },
+      "ro": "Pentru cumpărătorul 91345671 în 2025, ordonând atribuirile SEAP descrescător după valoare, câți lei are prima? Are o modificare de preț pozitivă?",
+      "en": "For buyer 91345671 in 2025, sorting SEAP awards by amount descending, how many lei is the first? Does it have a positive price change?",
+      "record": [
+        {
+          "amountLei": 971,
+          "changeLei": 36
+        },
+        {
+          "amountLei": 817,
+          "changeLei": 14
+        },
+        {
+          "amountLei": 731
+        },
+        {
+          "amountLei": 618
+        }
+      ],
+      "fact": "971",
+      "confirmed": true
+    }
+  ],
+  "resolve_judicial_decision_filters": [
+    {
+      "args": {
+        "dim": "issuingBody",
+        "q": "Orizont"
+      },
+      "ro": "În filtrele de hotărâri pentru emitentul „Orizont”, care e primul cod? Mai există altul?",
+      "en": "In court ruling filters for issuing body “Orizont”, what is the first code? Is there another?",
+      "record": [
+        {
+          "value": "OH71"
+        },
+        {
+          "value": "OH73"
+        }
+      ],
+      "fact": "OH71",
+      "confirmed": true
+    },
+    {
+      "args": {
+        "dim": "sourceSystem",
+        "q": ""
+      },
+      "ro": "Fără restricții de text, câte sisteme sursă apar în filtrele pentru hotărâri judecătorești? Include rejust?",
+      "en": "Without a text restriction, how many source systems appear in the court decision filters? Is rejust included?",
+      "record": [
+        {
+          "value": "rejust"
+        },
+        {
+          "value": "portal"
+        }
+      ],
+      "fact": "2",
+      "confirmed": true,
+      "complete": true
+    },
+    {
+      "args": {
+        "dim": "validationStatus",
+        "q": "review"
+      },
+      "ro": "Ce stare de validare conține „review” în filtrele pentru hotărâri judecătorești? Înseamnă aprobare?",
+      "en": "Which validation status contains “review” in court ruling filters? Does it mean approval?",
+      "record": [
+        {
+          "value": "needs_review"
+        }
+      ],
+      "fact": "needs_review",
+      "confirmed": false
+    }
+  ],
+  "resolve_primarii_filters": [
+    {
+      "args": {
+        "dim": "county",
+        "q": "Satu Mare"
+      },
+      "ro": "În filtrele de transparență pentru județul „Satu Mare”, câte UAT-uri indică sugestia? Se limitează la un oraș?",
+      "en": "In town hall transparency filters for the county “Satu Mare”, how many local authorities does the hint show? Is it limited to a single city?",
+      "record": [
+        {
+          "value": "Satu Mare",
+          "hint": "37 UATs"
+        }
+      ],
+      "fact": "37",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "dim": "entity",
+        "q": "Lunca"
+      },
+      "ro": "În filtrele de transparență, la numele de primărie „Lunca”, care este primul CUI? Este singura potrivire?",
+      "en": "In transparency filters for town halls named “Lunca”, what is the first CUI? Is it the only match?",
+      "record": [
+        {
+          "value": "91345103"
+        },
+        {
+          "value": "91345107"
+        }
+      ],
+      "fact": "91345103",
+      "confirmed": false
+    },
+    {
+      "args": {
+        "dim": "status",
+        "q": "missing"
+      },
+      "ro": "În filtrele de transparență a primăriilor, câte stări conțin „missing”? Includ și o stare de calitate a datelor?",
+      "en": "In municipal transparency filters, how many statuses contain “missing”? Is a data quality status included?",
+      "record": [
+        {
+          "kind": "data_quality_status",
+          "value": "missing"
+        },
+        {
+          "kind": "result_status",
+          "value": "missing_result"
+        }
+      ],
+      "fact": "2",
+      "confirmed": true,
+      "complete": true
+    }
+  ]
+}

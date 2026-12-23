@@ -26,6 +26,79 @@ def normalized_input(args, defaults):
             if not (k in {"page", "offset"} and type(v) is int and v == defaults.get(k))}
 
 
+def effective_args(name, args):
+    """Expand only documented defaults. Preserve unknown fields and explicit scope."""
+    result = dict(args)
+    if name == "get_budget_timeseries":
+        result.setdefault("metric", "EXPENSE")
+        result.setdefault("frequency", "YEAR")
+        result.setdefault("reportType", "EXECUTION_DETAILED")
+        result.setdefault("normalization", "TOTAL")
+    elif name == "get_budget_approved_totals" and isinstance(args.get("input"), dict):
+        inner = dict(args["input"])
+        for field in ("totals", "creditTypes", "editionIds", "funds", "measureYears",
+                      "measures", "authorityCodes"):
+            if field != "totals" and inner.get(field) is None:
+                inner.pop(field, None)
+            elif field in inner and not isinstance(inner[field], list):
+                inner[field] = [inner[field]]
+        if inner.get("unit") is None:
+            inner["unit"] = "THOUSAND_LEI"
+        result["input"] = inner
+    elif name == "get_ins_series":
+        if isinstance(args.get("datasetCode"), str):
+            result["datasetCode"] = args["datasetCode"].strip()
+        result.setdefault("limit", 200)
+        result.setdefault("offset", 0)
+        if "sourcePins" not in args:
+            result.setdefault("classificationValueCodes", ["TOTAL"])
+    elif name == "list_procurement_contract_awards":
+        result.setdefault("page", 1)
+        result.setdefault("pageSize", 20)
+        result.setdefault("sort", "awardDayDesc")
+    elif name == "resolve_primarii_filters":
+        result.setdefault("limit", 10)
+    elif name == "resolve_judicial_decision_filters" and args.get("limit") is None:
+        result["limit"] = 10
+    if name == "resolve_primarii_filters" and args.get("dim") == "status" and isinstance(args.get("q"), str):
+        result["q"] = args["q"].strip().lower()
+    if name == "resolve_judicial_decision_filters" and args.get("dim") in (
+            "subjectKind", "validationStatus") and isinstance(args.get("q"), str):
+        result["q"] = args["q"].strip().lower()
+    return result
+
+
+def equivalent(name, expected, received, complete=False):
+    left, right = effective_args(name, expected), effective_args(name, received)
+    # Only for a complete, unpaged synthetic result with no requested size.
+    if complete:
+        bounds = {"get_ins_series": ("limit", 1000),
+                        "list_procurement_contract_awards": ("pageSize", 50),
+                        "resolve_primarii_filters": ("limit", 50),
+                        "resolve_judicial_decision_filters": ("limit", 50)}.get(name)
+        if bounds is None:
+            return False
+        key, maximum = bounds
+        size = right.get(key)
+        if key not in expected and type(size) is int and complete <= size <= maximum:
+            right[key] = left[key]
+    return input_miss(left, right) is None
+
+
+def recovery_hint(schema, args):
+    """Use public schema only. A fixture miss does not establish an invalid query."""
+    fields = schema.get("properties", {})
+    missing = [k for k in schema.get("required", []) if k not in args]
+    if missing:
+        return "Missing required fields: " + ", ".join(missing)
+    if args.keys() - fields.keys():
+        return "Available fields: " + ", ".join(fields)
+    for key, prop in fields.items():
+        if key in args and "enum" in prop and args[key] not in prop["enum"]:
+            return key + " accepts " + ", ".join(map(str, prop["enum"]))
+    return "No matching fixture. Check scope, filters and omitted defaults."
+
+
 def single_purchase_page(name, record, args):
     """Only the sole projected result on page one can match with extra pagination."""
     if name != "list_procurement_da_purchases" or set(record["args"]) != {"code"}:
@@ -117,6 +190,7 @@ def serve():
             else:
                 name = context["aliases"].get(name, name) if valid else "invalid"
                 if "records" in context:
+                    original = args
                     # An execution case may opt into equivalent first positions.
                     if valid and context.get('pageDefaults'):
                         args = normalized_input(args, context['pageDefaults'])
@@ -124,6 +198,19 @@ def serve():
                     row = (record["value"] if not stopped and record is not None
                            and json.dumps(args, sort_keys=True) == json.dumps(record["args"], sort_keys=True)
                            else None)
+                    if not stopped and record is not None and context.get("semantic"):
+                        if row is None and equivalent(name, record["args"], original):
+                            row = record["value"]
+                        if row is None and any(equivalent(name, args_variant, original)
+                                               for args_variant in context.get("plans", [])):
+                            row = record["value"]
+                            Path("plan-match").touch()
+                        if row and input_miss(record["args"], original) is not None:
+                            Path("equivalent").touch()
+                        if row is None and context.get("completeRows") and equivalent(
+                                name, record["args"], original, context["completeRows"] + int(context.get("requiresComplete", False))):
+                            row = record["value"]
+                            Path("sufficient").touch()
                     if not stopped and record is not None and row is None:
                         reason = input_miss(record["args"], args)
                         if context.get("firstPage") is True and single_purchase_page(name, record, args):
@@ -134,6 +221,9 @@ def serve():
                 else:
                     row = None if stopped else metadata_evidence(name, args)
             result = dict(ok=True, **row) if row else dict(ok=False, reason="Stop" if stopped else "No matching fixture")
+            if valid and not row and not stopped and context and context.get("hints"):
+                schema = next(t["inputSchema"] for t in tools if t["name"] == name)
+                result["reason"] = recovery_hint(schema, fields.get("arguments", {}))
             with open("events.jsonl", "a", encoding="utf-8") as journal:
                 # Fixed labels only, never prompts, arguments, or model output.
                 print(json.dumps([name if valid else "invalid", result.get("sourceId")]), file=journal)

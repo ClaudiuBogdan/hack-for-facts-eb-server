@@ -2,6 +2,8 @@
 
 A correct tool choice can still lead to an unsupported answer. The [per-session results](mcp-execution-results.csv) list outcomes, input misses, evidence checks, calls and usage for each tool. The [catalog study](mcp-catalog-discovery.md) measured selection. This check covers the other 113 operations after the four original pilots, two company operations and three direct purchase operations. The 122 include two optional tools. The earlier nine used different questions and scoring. Keep their results separate.
 
+The [argument study](mcp-arguments.md) supersedes exact matching for six tools. The results below retain the original scoring.
+
 ## What a pass means
 
 - Each fresh OpenCode session gets one Romanian or English question and a family of neighboring tools from the local HTTP catalog. The normal question contains no tool ID, source ID or answer key. Only one operation has a projected record. The others are plausible choices with no matching fixture.
