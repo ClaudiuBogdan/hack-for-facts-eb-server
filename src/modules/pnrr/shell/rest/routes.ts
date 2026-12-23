@@ -51,7 +51,7 @@ import {
 
 import type { PnrrRepository } from '../../core/ports.js';
 import type { PnrrAnalysisScope } from '../../core/types.js';
-import type { FastifyPluginAsync, FastifyReply } from 'fastify';
+import type { FastifyError, FastifyPluginAsync, FastifyReply } from 'fastify';
 import type { Result } from 'neverthrow';
 
 export interface PnrrRestDeps {
@@ -211,6 +211,13 @@ const schemas = {
 export const makePnrrRestRoutes =
   ({ repo }: PnrrRestDeps): FastifyPluginAsync =>
   async (fastify) => {
+    // Fastify's own validation answer does not fit PnrrErrorSchema: without this handler an invalid
+    // value would end in a 500 while the 400 is written.
+    fastify.setErrorHandler((error: FastifyError, _request, reply) => {
+      if (error.validation === undefined) throw error;
+      return reply.code(400).send({ ok: false, error: 'InvalidInput', message: error.message });
+    });
+
     fastify.get('/release', { schema: schemas }, async (_request, reply) => {
       const result = await getPnrrCurrentRelease(repo);
       return result.isErr()
