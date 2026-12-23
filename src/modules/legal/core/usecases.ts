@@ -212,6 +212,24 @@ export const getExternalAct = (
 
 // ── timeline (base + graph): merge status events with amendment edges ──────────
 
+/**
+ * The acts known to repeal the act as a whole: those that its status names, once
+ * it is repealed, and those of the total repeals its history states. A repeal
+ * reference alone does not say whether an article or the act is repealed.
+ */
+const wholeRepealSources = (
+  act: LegalAct | null,
+  events: readonly LegalStatusEvent[]
+): ReadonlySet<string> => {
+  const named = act?.status === 'abrogat' ? act.statusEvidence['abrogated_by'] : undefined;
+  return new Set([
+    ...(Array.isArray(named) ? named.map(String) : []),
+    ...events
+      .filter((e) => e.eventKind === 'abrogare-totala')
+      .flatMap((e) => (e.sourceActId === null ? [] : [e.sourceActId])),
+  ]);
+};
+
 export const getActTimeline = async (
   base: LegalRepoBase,
   graph: LegalGraphRepo,
@@ -261,16 +279,21 @@ export const getActTimeline = async (
       evidence: e.evidence,
     });
   }
+  const wholeRepeals = wholeRepealSources(act, eventsRes.value);
   for (const { edge, sourceAct } of edges) {
     // A judicial court decision's modifica/completeaza reference to a non-court
     // act cites a change, it does not make one (I-28): the stored status events
     // omit it, and so does this view. Its repeal references stay, as the stored
     // judicial repeal events do. Every reference stays in `links`.
     if (act !== null && isCourtReport(edge.relation, sourceAct, act)) continue;
+    const citation = sourceAct?.displayCitation ?? edge.targetRaw;
     entries.push({
       kind: 'amendment',
       effectiveDate: sourceAct?.entryIntoForce ?? null,
-      label: `${edge.relation} de ${sourceAct?.displayCitation ?? edge.targetRaw}`,
+      label:
+        edge.relation === 'abroga' && !wholeRepeals.has(sourceAct?.actId ?? '')
+          ? `abrogare, posibil parțială, prin ${citation}`
+          : `${edge.relation} de ${citation}`,
       eventSource: null,
       relatedActId: sourceAct?.actId ?? null,
       evidence: null,

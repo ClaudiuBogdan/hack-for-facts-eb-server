@@ -262,7 +262,9 @@ describe('getActTimeline — court reports are not amendments (I-28)', () => {
 
   it('keeps repeals, other issuers, unknown sources and court targets', async () => {
     for (const source of JUDICIAL) {
-      expect(await amendments([ref('abroga', source)]), source).toEqual([`abroga de ${source}`]);
+      expect(await amendments([ref('abroga', source)]), source).toEqual([
+        `abrogare, posibil parțială, prin ${source}`,
+      ]);
     }
     for (const source of NOT_JUDICIAL) {
       expect(await amendments([ref('modifica', source)]), source).toEqual([
@@ -367,7 +369,68 @@ describe('getActTimeline — court reports are not amendments (I-28)', () => {
     };
     const labels = (rows: { label: string }[] | undefined) => (rows ?? []).map((r) => r.label);
     // Dated entries first; the undated status event sorts last.
-    expect(labels(viaGraphql)).toEqual(['modifica de law', 'abroga de ccr', 'modificare']);
+    expect(labels(viaGraphql)).toEqual([
+      'modifica de law',
+      'abrogare, posibil parțială, prin ccr',
+      'modificare',
+    ]);
     expect(labels(viaMcp?.items)).toEqual(labels(viaGraphql));
+  });
+});
+
+describe('getActTimeline — a repeal that only a link claims', () => {
+  const repealedBy = (sourceActId: string): LegalIncomingEdge =>
+    ({
+      edge: { relation: 'abroga', targetRaw: 'x' },
+      sourceAct: {
+        actId: sourceActId,
+        actType: 'oug',
+        displayCitation: `OUG nr. ${sourceActId}`,
+        entryIntoForce: '2024-10-25',
+        issuerSlug: 'guvernul',
+      },
+    }) as unknown as LegalIncomingEdge;
+  const labels = async (
+    target: Record<string, unknown>,
+    events: Partial<LegalStatusEvent>[] = []
+  ): Promise<string[]> => {
+    const base = {
+      findActById: async () => ok({ ...LAW, ...target }),
+      getStatusEvents: async () => ok(events),
+    } as unknown as LegalRepoBase;
+    const { graph } = pagedGraph(2, (i) => repealedBy(i === 0 ? '126' : '7'));
+    return (await getActTimeline(base, graph, '66150'))
+      ._unsafeUnwrap()
+      .entries.filter((e) => e.kind === 'amendment')
+      .map((e) => e.label);
+  };
+  const open = (id: string): string => `abrogare, posibil parțială, prin OUG nr. ${id}`;
+  const whole = (id: string): string => `abroga de OUG nr. ${id}`;
+
+  it('says that it may be partial', async () => {
+    expect(await labels({ status: 'necunoscut', statusEvidence: { reason: 'link_only' } })).toEqual(
+      [open('126'), open('7')]
+    );
+    // the act that repeals a part of it, or will repeal it one day, is no whole repeal
+    expect(
+      await labels({ status: 'abrogat-partial', statusEvidence: { abrogated_by: [126] } }, [
+        { eventKind: 'abrogare-partiala', sourceActId: '126' },
+      ])
+    ).toEqual([open('126'), open('7')]);
+    expect(await labels({ status: 'modificat', statusEvidence: null })).toHaveLength(2);
+  });
+
+  it('stays as it was for the act that the status or a stated event names', async () => {
+    const byText = { signal: 'reviewed_text', effective_date: '2024-10-25', abrogated_by: [126] };
+    expect(await labels({ status: 'abrogat', statusEvidence: byText })).toEqual([
+      whole('126'),
+      open('7'),
+    ]);
+    expect(
+      await labels({ status: 'abrogat', statusEvidence: { signals: ['marker'] } }, [
+        { eventKind: 'abrogare-totala', sourceActId: '7' },
+        { eventKind: 'abrogare-totala', sourceActId: null },
+      ])
+    ).toEqual([open('126'), whole('7')]);
   });
 });

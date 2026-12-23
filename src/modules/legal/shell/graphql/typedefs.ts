@@ -145,7 +145,7 @@ const objectsAndQuery = /* GraphQL */ `
     ): LegalReferenceConnection
     "Incoming ANCHORS — links the portal itself asserts in citing documents' text (document_link_edges). A DIFFERENT graph from links: anchors are source assertions at mark grain, links are LLM-inferred normative relations; they disagree by construction and both disagreements are informative. Real totalCount; keyset-paged."
     incomingAnchors(first: Int = 50, after: String): LegalIncomingAnchorConnection
-    "The act's stored status events merged with its incoming modifica/completeaza/abroga references. A judicial court decision's modifica/completeaza reference to an act that is not itself a court decision is omitted: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay; every reference stays in links(direction: IN)."
+    "The act's stored status events merged with its incoming modifica/completeaza/abroga references. A repeal reference whose act neither the status nor a stated event names as the whole repeal is labelled 'abrogare, posibil parțială, prin …'. A judicial court decision's modifica/completeaza reference to an act that is not itself a court decision is omitted: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay; every reference stays in links(direction: IN)."
     timeline: [LegalTimelineEntry!]
     "False when the timeline reached its bound (10,000 amendment references or status events) and is incomplete; every act is complete today (largest 3,200)."
     timelineComplete: Boolean
