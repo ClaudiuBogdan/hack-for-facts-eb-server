@@ -99,7 +99,6 @@ const makeDeps = (over: {
   semanticReady?: boolean;
   getActCard?: LegalActsRepo['getActCard'];
   findActsByCitationNumber?: LegalActsRepo['findActsByCitationNumber'];
-  findActsByIds?: LegalActsRepo['findActsByIds'];
   versionProvenanceForActs?: LegalActsRepo['versionProvenanceForActs'];
   searchSections?: LegalRetrievalRepo['searchSections'];
   searchDocs?: LegalRetrievalRepo['searchDocs'];
@@ -127,7 +126,6 @@ const makeDeps = (over: {
       findActsByCitationNumber:
         over.findActsByCitationNumber ??
         (async (): Promise<Result<readonly LegalAct[], ApiError>> => ok([])),
-      findActsByIds: over.findActsByIds ?? (async () => ok([])),
       versionProvenanceForActs:
         over.versionProvenanceForActs ??
         (async (
@@ -305,39 +303,68 @@ describe('searchLegal — a citation number is a candidate set (I-21)', () => {
       status: 'abrogat',
       amendedAfterPublication: 109,
     };
-    const byAct = { ...asAct(card), actId: '2861289', displayCitation: 'Legea nr. 169/2026' };
-    const askLaw = async (statusEvidence: Record<string, unknown>, status = law.status) => {
+    // production: the code has a page of its own, whose act has no type, number or year
+    const code: LegalActCard = {
+      ...card,
+      actId: '2861289',
+      actType: 'doc',
+      actNumber: '313329',
+      actYear: null,
+      displayCitation: 'Doc nr. 313329',
+      canonical: {
+        den: 'CODUL AMENAJĂRII TERITORIULUI, URBANISMULUI ȘI CONSTRUCȚIILOR din 5 august 2026',
+      } as LegalActCard['canonical'],
+    };
+    const numbered: LegalActCard = {
+      ...card,
+      actId: '2861289',
+      displayCitation: 'Legea nr. 9/2026',
+    };
+    const askLaw = async (
+      statusEvidence: Record<string, unknown>,
+      status = law.status,
+      byAct = numbered
+    ) => {
       const held = { ...law, status, statusEvidence };
-      const findActsByIds = vi.fn(async (ids: readonly string[]) =>
-        ok(ids.includes(byAct.actId) ? [byAct] : [])
-      );
       const searchDocs = vi.fn(async () => ok([] as LegalDocHit[]));
       const deps = makeDeps({
-        getActCard: async () => ok(held),
+        getActCard: async (ref) => ok(ref.actId === byAct.actId ? byAct : held),
         findActsByCitationNumber: async () => ok([asAct(held)]),
-        findActsByIds,
         searchDocs,
       });
       const out = (await searchLegal(deps, ask('legea 50/1991')))._unsafeUnwrap();
       expect(out.acts.map((hit) => hit.act.actId)).toEqual(['50717']);
       expect(searchDocs).not.toHaveBeenCalled();
-      return { caveat: out.caveats[0], findActsByIds };
+      return out.caveats[0];
     };
 
     it.each(['held_text', 'reviewed_text'])('says since when and by which act (%s)', async (s) => {
-      const { caveat } = await askLaw({
+      const caveat = await askLaw({
         signal: s,
         effective_date: '2026-08-25',
         abrogated_by: [2861289],
       });
       expect(caveat).toBe(
-        'Legea nr. 50/1991: status abrogat din 25 august 2026 prin Legea nr. 169/2026; ' +
+        'Legea nr. 50/1991: status abrogat din 25 august 2026 prin Legea nr. 9/2026; ' +
           '109 referințe de modificare/completare.'
       );
     });
 
+    it('names a repealing act without a citation by its title, not by its page number', async () => {
+      const evidence = {
+        signal: 'held_text',
+        effective_date: '2026-08-25',
+        abrogated_by: [2861289],
+      };
+      expect(await askLaw(evidence, 'abrogat', code)).toContain(
+        'din 25 august 2026 prin CODUL AMENAJĂRII TERITORIULUI, URBANISMULUI ȘI CONSTRUCȚIILOR din 5 august 2026; '
+      );
+      const untitled = await askLaw(evidence, 'abrogat', { ...code, canonical: null });
+      expect(untitled).toContain('status abrogat din 25 august 2026; 109');
+    });
+
     it('does not name a repealing act that is not public', async () => {
-      const { caveat } = await askLaw({
+      const caveat = await askLaw({
         signal: 'held_text',
         effective_date: '2026-06-01',
         abrogated_by: [],
@@ -346,17 +373,16 @@ describe('searchLegal — a citation number is a candidate set (I-21)', () => {
     });
 
     it('does not take the day or the act from old links', async () => {
-      const { caveat, findActsByIds } = await askLaw({
+      const caveat = await askLaw({
         signals: ['marker', 'edge'],
         effective_date: '2026-08-25',
         abrogated_by: [2861289, 7],
       });
       expect(caveat).toContain('status abrogat; 109');
-      expect(findActsByIds).not.toHaveBeenCalled();
     });
 
     it('does not call a repeal that is still ahead a repeal', async () => {
-      const { caveat } = await askLaw(
+      const caveat = await askLaw(
         { signal: 'reviewed_text', repealed_from: '2031-12-31', repealed_by: [2861289] },
         'modificat'
       );

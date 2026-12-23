@@ -767,14 +767,18 @@ export const searchLegal = async (
         );
       }
       const repealerIds = [...new Set(cards.flatMap((card) => statedRepeal(card)?.by ?? []))];
-      const repealers =
-        repealerIds.length > 0 ? await deps.acts.findActsByIds(repealerIds) : ok([]);
-      if (repealers.isErr()) return err(repealers.error);
-      const citations = new Map(repealers.value.map((act) => [act.actId, act.displayCitation]));
+      const repealers = new Map<string, string>();
+      for (const repealer of await Promise.all(
+        repealerIds.map((actId) => deps.acts.getActCard({ actId }))
+      )) {
+        if (repealer.isErr()) return err(repealer.error);
+        const name = repealer.value === null ? null : publicName(repealer.value);
+        if (repealer.value !== null && name !== null) repealers.set(repealer.value.actId, name);
+      }
       // An act the previous corpus lacks has no amendment count, and a status only from the held texts.
       for (const card of cards)
         if (card.bridged !== false || card.statusStated !== false)
-          caveats.push(honestyCaveat(card, citations));
+          caveats.push(honestyCaveat(card, repealers));
       caveats.push(
         deps.v2Engine !== undefined ? V2_CONSOLIDATION_CAVEAT : LEGAL_ORIGINAL_TEXT_CAVEAT
       );
@@ -989,9 +993,17 @@ const statedRepeal = (card: LegalActCard): { day: string; by: readonly string[] 
   return { day, by: evidenceIds(card.statusEvidence, 'abrogated_by') };
 };
 
-const honestyCaveat = (card: LegalActCard, citations: ReadonlyMap<string, string>): string => {
+/**
+ * How a sentence names an act. An act that the Portal files only by page (`doc`: no type,
+ * number or year, e.g. a code with a page of its own) has no citation, and "Doc nr. 313329"
+ * tells a reader nothing: its title, else null.
+ */
+const publicName = (card: LegalActCard): string | null =>
+  card.actType === 'doc' ? (card.canonical?.den ?? null) : card.displayCitation;
+
+const honestyCaveat = (card: LegalActCard, names: ReadonlyMap<string, string>): string => {
   const repeal = statedRepeal(card);
-  const by = (repeal?.by ?? []).flatMap((id) => citations.get(id) ?? []).join(', ');
+  const by = (repeal?.by ?? []).flatMap((id) => names.get(id) ?? []).join(', ');
   const since = repeal === null ? '' : ` din ${RO_DAY.format(new Date(repeal.day))}`;
   const status =
     card.statusStated === false
