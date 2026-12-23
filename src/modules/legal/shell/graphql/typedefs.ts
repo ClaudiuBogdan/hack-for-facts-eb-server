@@ -113,6 +113,8 @@ const objectsAndQuery = /* GraphQL */ `
     dataSource: String!
     "legal_v2 only: the fields read from the previous corpus by act_id (status, statusEvidence, inDegree, entryIntoForce, amendedAfterPublication, links, incomingAnchors, timeline, summary, domains, categories, title). Empty when the previous corpus does not hold the act, and on the legacy source."
     bridgedFields: [String!]!
+    "legal_v2 only: why the previous corpus's facts are withheld for this act. 'several_acts': under this number it had mixed two or more different acts, so its summary, status, day, links and history could be another act's; they are null, whatever source states them, and links between it and other acts are left out on both sides. The documents stay, without a name: they belong to all of these acts. Null for every other act. Treat a value you do not know as withheld."
+    withheldReason: String
     "legal_v2 only: known forms of ANY kind (original, republication, consolidation) that cannot be shown (not accepted, no text, or held), dated on or after the DATE of the latest readable form. It counts a lower-ranked form of that same day too, so it can be non-zero while defaultBasis is 'current'; with no readable form it counts every dated form. Forms without a Portal date are not counted. Null on the legacy source."
     newerNotAvailable: Int
     "legal_v2 only: the default form's posture under the owner's policy latest_any_kind (2026-11-12): 'current' (canonical is the latest form of any kind, and available), 'latest_not_available' (the latest form is known but has no text: canonical is null; see latestAvailableDocumentId), or 'no_known_form'. Null on the legacy source."
@@ -130,11 +132,11 @@ const objectsAndQuery = /* GraphQL */ `
     citationKeys: [LegalCitationKey!]!
     "legal_v2 only: the warnings the act page shows, each with its official Portal link (owner, 2026-11-29: public with warnings). Only what the other fields cannot express: newer_version_not_served (only when newerNotAvailable is 0), text_may_differ, annex_not_served. Empty when none, and on the legacy source."
     notices: [LegalActNotice!]!
-    "legal_v2 only: the act's Felul placement in the current published insights layer. Null on the legacy source and for an act that layer does not place."
+    "legal_v2 only: the act's Felul placement in the current published insights layer. Null on the legacy source, for an act that layer does not place and for one with a withheldReason."
     felul: LegalActFelul
     "Whether the act page may be indexed (owner, 2026-12-04). Fails closed: OPEN only for a firm (not weak) placement in rule-making, budget-property-organisation, procedure or reports-notices in the current insights layer; CLOSED for every other group (individual and court included), a weak or missing placement, the legacy source, and an act whose masthead subtitle holds a person marker on any of its served forms. OPEN means only that these rules passed: it does not check the act's text for masked CNPs. Null only when the placement could not be read (an errors entry says why): read null as CLOSED."
     indexing: LegalActIndexing
-    "Why indexing is OPEN or CLOSED, decided with it (owner, 2026-12-04): OPEN for an OPEN act; PERSON_MARKER when a served form's masthead subtitle holds a person marker (the acts the client noindexes); else the category's reason: INDIVIDUAL, COURT, WEAK (any group placed on a weak basis), UNPLACED, OTHER_GROUP (a group not allowlisted), NOT_PLACED (not in the current insights layer), LEGACY_SOURCE. The masthead is read only for a category-open act, so a category-closed act keeps its category reason. Null only when a read failed (an errors entry says why): fail closed. Treat a value you do not know as closed."
+    "Why indexing is OPEN or CLOSED, decided with it (owner, 2026-12-04): OPEN for an OPEN act; PERSON_MARKER when a served form's masthead subtitle holds a person marker (the acts the client noindexes); else the category's reason: INDIVIDUAL, COURT, WEAK (any group placed on a weak basis), UNPLACED, OTHER_GROUP (a group not allowlisted), NOT_PLACED (not in the current insights layer), LEGACY_SOURCE; or SEVERAL_ACTS (see withheldReason), before any other. The masthead is read only for a category-open act, so a category-closed act keeps its category reason. Null only when a read failed (an errors entry says why): fail closed. Treat a value you do not know as closed."
     indexingReason: LegalActIndexingReason
     "Exact number of the act's document expressions (act_documents rows)."
     versionCount: Int!
@@ -272,6 +274,7 @@ const objectsAndQuery = /* GraphQL */ `
     OTHER_GROUP
     NOT_PLACED
     LEGACY_SOURCE
+    SEVERAL_ACTS
   }
 
   "Version provenance for a served text (§5.2-C). The corpus is published-form text only: version_kind is original|corp|stub-header|republicare and consolidare rows do not exist yet, so latestConsolidation* reads null/false until the consolidation-timeline lane loads them."

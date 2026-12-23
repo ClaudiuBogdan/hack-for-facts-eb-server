@@ -135,6 +135,9 @@ export interface LegalActCountsResult {
 // Acts (the spine — 05-owned base type)
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Why an act's facts are withheld; an open vocabulary for the clients. */
+export type LegalActWithheldReason = 'several_acts';
+
 /** `legal.acts` — the logical act. This is the `LegalAct` GraphQL base type (§9). */
 export interface LegalAct {
   readonly actId: string; // bigint → string
@@ -165,6 +168,12 @@ export interface LegalAct {
   readonly statusStated?: boolean;
   /** legal_v2 source only: which fields were read from the old `legal` corpus. */
   readonly bridgedFields?: readonly string[];
+  /**
+   * legal_v2 source only. Why the old corpus's facts are withheld although it holds
+   * the act (`bridged` is false): its record holds several acts under one number, so
+   * a summary, a day or a status could be another act's (several-acts.ts).
+   */
+  readonly withheldReason?: LegalActWithheldReason;
   /** legal_v2 source only: the act was ended (absorbed or reviewed). */
   readonly ended?: boolean;
 }

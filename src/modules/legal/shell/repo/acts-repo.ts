@@ -59,7 +59,7 @@ import {
   type StatusEventRow,
   type SummaryRow,
 } from './mappers.js';
-import { optionalActVisible, type LegalBridgeGate, type StatedStatus } from './v2/gate.js';
+import { optionalActVisible, type BridgeRead, type LegalBridgeGate } from './v2/gate.js';
 import { normalizeAlias, parseCitation } from '../../core/citation.js';
 import {
   AMENDMENT_RELATIONS,
@@ -410,10 +410,10 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
         .where('e.act_id', '=', actId)
         .where(statusEventIsPublic('e'));
       if (gate !== undefined) {
-        const stated = await gate.status();
+        const { act, stated } = await gate.read();
         q = q
-          .where(gate.act(sql.ref('e.act_id')))
-          .where(optionalActVisible(gate.act, sql.ref('e.source_act_id')))
+          .where(act(sql.ref('e.act_id')))
+          .where(optionalActVisible(act, sql.ref('e.source_act_id')))
           .where(
             sql<SqlBool>`e.event_id in (
               select e.event_id from legal.act_status_events e ${stated.join(sql.ref('e.act_id'))}
@@ -585,17 +585,17 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
    * INNER join: a feed entry IS "event + act identity" — `act_id` is the events
    * table's FK into `acts`, and an orphan event has nothing to display.
    */
-  const recentChangesFrom = (stated: StatedStatus | undefined): RawBuilder<unknown> => sql`
+  const recentChangesFrom = (bridge: BridgeRead | undefined): RawBuilder<unknown> => sql`
     legal.act_status_events e
     join legal.acts a on a.act_id = e.act_id
-    ${stated === undefined ? sql`` : stated.join(sql.ref('e.act_id'))}
+    ${bridge === undefined ? sql`` : bridge.stated.join(sql.ref('e.act_id'))}
   `;
 
-  const recentChangeSelect = (stated: StatedStatus | undefined): RawBuilder<unknown> => sql`
+  const recentChangeSelect = (bridge: BridgeRead | undefined): RawBuilder<unknown> => sql`
     e.event_id, e.event_kind, e.effective_date::text as effective_date,
     e.source_act_id, e.evidence, e.event_source,
     a.act_id, a.act_natural_key, a.display_citation,
-    ${stated === undefined ? sql`a.status` : stated.of('a')} as status
+    ${bridge === undefined ? sql`a.status` : bridge.stated.of('a')} as status
   `;
 
   /**
@@ -606,14 +606,14 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
    */
   const recentChangesConds = (
     f: LegalRecentChangesFilter,
-    stated: StatedStatus | undefined
+    bridge: BridgeRead | undefined
   ): RawBuilder<unknown>[] => {
     const conds: RawBuilder<unknown>[] = [statusEventIsPublic('e')];
-    if (gate !== undefined) {
-      conds.push(gate.act(sql.ref('e.act_id')));
-      conds.push(optionalActVisible(gate.act, sql.ref('e.source_act_id')));
+    if (bridge !== undefined) {
+      conds.push(bridge.act(sql.ref('e.act_id')));
+      conds.push(optionalActVisible(bridge.act, sql.ref('e.source_act_id')));
+      conds.push(bridge.stated.event('e'));
     }
-    if (stated !== undefined) conds.push(stated.event('e'));
     if (f.since !== undefined) conds.push(sql`e.effective_date >= ${f.since}::date`);
     if (f.until !== undefined) conds.push(sql`e.effective_date <= ${f.until}::date`);
     if (f.undatedOnly === true) conds.push(sql`e.effective_date is null`);
@@ -660,8 +660,8 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
     }
 
     try {
-      const stated = await gate?.status();
-      const conds = recentChangesConds(q, stated);
+      const bridge = await gate?.read();
+      const conds = recentChangesConds(q, bridge);
       if (cursorDate !== undefined && cursorEventId !== undefined) {
         conds.push(
           keysetCursor(
@@ -675,8 +675,8 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
         );
       }
       const result = await sql<RecentChangeRow>`
-        select ${recentChangeSelect(stated)}
-        from ${recentChangesFrom(stated)}
+        select ${recentChangeSelect(bridge)}
+        from ${recentChangesFrom(bridge)}
         where ${composeWhere(conds)}
         order by e.effective_date desc nulls last, e.event_id desc
         limit ${limit + 1}
@@ -705,11 +705,11 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
     filter: LegalRecentChangesFilter
   ): Promise<Result<number, ApiError>> => {
     try {
-      const stated = await gate?.status();
+      const bridge = await gate?.read();
       const result = await sql<{ cnt: string }>`
         select count(*) as cnt
-        from ${recentChangesFrom(stated)}
-        where ${composeWhere(recentChangesConds(filter, stated))}
+        from ${recentChangesFrom(bridge)}
+        where ${composeWhere(recentChangesConds(filter, bridge))}
       `.execute(db);
       return ok(Number(result.rows[0]?.cnt ?? 0));
     } catch (error) {
@@ -795,14 +795,13 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
   const countAmendmentsAfter = async (actId: string): Promise<Result<number, ApiError>> => {
     if (!ID_RE.test(actId)) return ok(0);
     try {
+      const bridge = await gate?.read();
       const row = await db
         .selectFrom('legal.act_references as r')
         .select(sql<string>`count(*)`.as('cnt'))
         .where('r.target_act_id', '=', actId)
         .where('r.relation', 'in', [...AMENDMENT_RELATIONS])
-        .$if(gate !== undefined, (qb) =>
-          qb.where(gate?.document(sql.ref('r.source_document_id')) ?? sql<SqlBool>`true`)
-        )
+        .where(bridge?.publicDocument(sql.ref('r.source_document_id')) ?? sql<SqlBool>`true`)
         .executeTakeFirst();
       return ok(Number(row?.cnt ?? 0));
     } catch (error) {
@@ -817,14 +816,14 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
    * round trips would also mean two snapshots, and the version and its amendment
    * count must be read consistently.
    */
-  const amendedCount = sql`
+  const amendedCount = (bridge: BridgeRead | undefined): RawBuilder<unknown> => sql`
     (select count(*) from legal.act_references r
       where r.target_act_id = a.act_id
         and r.relation in (${sql.join(
           AMENDMENT_RELATIONS.map((rel) => sql`${rel}`),
           sql`, `
         )})
-        and ${gate === undefined ? sql`true` : gate.document(sql.ref('r.source_document_id'))}) as amended`;
+        and ${bridge?.publicDocument(sql.ref('r.source_document_id')) ?? sql`true`}) as amended`;
 
   /**
    * Newest `consolidare` row for the act. `document_id` breaks ties so the row
@@ -842,12 +841,12 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
       limit 1
     ) cons on true`;
 
-  const PROVENANCE_SELECT = sql`
+  const provenanceSelect = (bridge: BridgeRead | undefined): RawBuilder<unknown> => sql`
     a.act_id,
     d.version_kind,
     d.version_date::text as version_date,
     d.source_url,
-    ${amendedCount},
+    ${amendedCount(bridge)},
     cons.version_date::text as consolidation_date,
     cons.extraction_status as consolidation_status`;
 
@@ -857,15 +856,16 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
     const ids = [...new Set(actIds.filter((id) => ID_RE.test(id)))];
     if (ids.length === 0) return ok(new Map());
     try {
+      const bridge = await gate?.read();
       const result = await sql<ProvenanceRow>`
-        select ${PROVENANCE_SELECT}
+        select ${provenanceSelect(bridge)}
         from legal.acts a
         left join legal.act_documents d on d.document_id = a.canonical_document_id
         ${consolidationLateral}
         where a.act_id in (${sql.join(
           ids.map((id) => sql`${id}::bigint`),
           sql`, `
-        )})
+        )}) and ${bridge?.act(sql.ref('a.act_id')) ?? sql`true`}
       `.execute(db);
       const map = new Map<string, LegalVersionProvenance>();
       for (const r of result.rows) map.set(r.act_id, mapProvenance(r));
@@ -885,12 +885,13 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
     documentId: string
   ): Promise<Result<LegalVersionProvenance | null, ApiError>> => {
     try {
+      const bridge = await gate?.read();
       const result = await sql<ProvenanceRow>`
-        select ${PROVENANCE_SELECT}
+        select ${provenanceSelect(bridge)}
         from legal.act_documents d
         join legal.acts a on a.act_id = d.act_id
         ${consolidationLateral}
-        where d.document_id = ${documentId}
+        where d.document_id = ${documentId} and ${bridge?.act(sql.ref('a.act_id')) ?? sql`true`}
         limit 1
       `.execute(db);
       const row = result.rows[0];

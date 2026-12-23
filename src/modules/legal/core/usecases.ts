@@ -60,6 +60,7 @@ import {
   type LegalTimelineEntry,
   type LegalVersionProvenance,
 } from './types.js';
+import { SEVERAL_ACTS_NOTE } from './v2/bridge.js';
 import {
   V2_CONSOLIDATION_CAVEAT,
   searchLegalV2Engine,
@@ -246,7 +247,9 @@ export const statedRepeal = (act: LegalAct): { from: string; by: string | null }
  * - the act that a held text names, also for a day still ahead;
  * - on an act with the Portal's mark, the only act linked as repealing it, not
  *   counting court decisions and references that name a fragment. The same rule
- *   as for the stated events (shell/repo/v2/held-status.ts, `onlyRepealer`).
+ *   as for the stated events (shell/repo/v2/held-status.ts, `onlyRepealer`),
+ *   which also counts the links of mixed old records; these edges lack them. No
+ *   marked act is linked by one of those and one other (production, 2026-12-23).
  */
 const wholeRepealSources = (
   act: LegalAct | null,
@@ -789,9 +792,13 @@ export const searchLegal = async (
         if (repealer.value !== null && name !== null) repealers.set(repealer.value.actId, name);
       }
       // An act the previous corpus lacks has no amendment count, and a status only from the held texts.
-      for (const card of cards)
-        if (card.bridged !== false || card.statusStated !== false)
+      for (const card of cards) {
+        if (card.withheldReason !== undefined) {
+          caveats.push(`${card.displayCitation}: ${SEVERAL_ACTS_NOTE}`);
+        } else if (card.bridged !== false || card.statusStated !== false) {
           caveats.push(honestyCaveat(card, repealers));
+        }
+      }
       caveats.push(
         deps.v2Engine !== undefined ? V2_CONSOLIDATION_CAVEAT : LEGAL_ORIGINAL_TEXT_CAVEAT
       );
@@ -1038,6 +1045,7 @@ const stripCard = (card: LegalActCard): LegalAct => ({
   ...(card.statusStated !== undefined && { statusStated: card.statusStated }),
   ...(card.bridgedFields !== undefined && { bridgedFields: card.bridgedFields }),
   ...(card.ended !== undefined && { ended: card.ended }),
+  ...(card.withheldReason !== undefined && { withheldReason: card.withheldReason }),
 });
 
 // ── discovery / resolve ─────────────────────────────────────────────────────────

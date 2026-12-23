@@ -67,6 +67,8 @@ import {
 } from '../../core/analytics/usecases.js';
 import { v2DisplayCitation } from '../../core/v2/display-citation.js';
 
+import type { BridgeRead, LegalBridgeGate } from './v2/gate.js';
+
 type Db = Kysely<ProdDatabase>;
 
 export const ANALYTICS_STATEMENT_TIMEOUT_MS = 15_000;
@@ -482,11 +484,13 @@ interface IdentityRow {
 
 /**
  * The citation of acts already known public (legal_v2's own identity), and the old corpus's canonical title as
- * optional decoration: a database without `legal.*` serves citations only. Same transaction as the view.
+ * optional decoration: without a gate (the legacy source) a database without `legal.*` serves citations only. Same transaction as the view.
+ * A mixed old record (v2/several-acts.ts) gives no title.
  */
 const nameIn = async (
   trx: Db,
-  ids: readonly string[]
+  ids: readonly string[],
+  bridge: BridgeRead | undefined
 ): Promise<ReadonlyMap<string, { citation: string; title: string | null }>> => {
   if (ids.length === 0) return new Map();
   const identity = await sql<IdentityRow>`
@@ -503,6 +507,7 @@ const nameIn = async (
     const rows = await sql<{ act_id: string; title: string | null }>`
       select d.act_id::text as act_id, d.title from legal.act_documents d
        where d.act_id = any(${ids}::bigint[]) and d.is_canonical
+         and not ${bridge?.several(sql.ref('d.act_id')) ?? sql`false`}
          and not exists (select 1 from legal.document_render gr
                           where gr.document_id = d.document_id and gr.privacy_class <> 'public')
     `.execute(trx);
@@ -535,7 +540,8 @@ const links = async (
   trx: Db,
   layerId: string,
   f: LegalAnalyticsFilter,
-  head: LegalAnalyticsHead
+  head: LegalAnalyticsHead,
+  bridge: BridgeRead | undefined
 ): Promise<LegalAnalyticsLinks> => {
   const d = await denominators(trx, layerId, f, head);
   const where = whereSql(layerId, f, head);
@@ -569,7 +575,7 @@ const links = async (
        and not (l.kind = any(${NO_DAYS_KINDS}::text[]))
      group by 1 order by 1
   `.execute(trx);
-  const named = await nameIn(trx, [...new Set(top.rows.map((r) => r.target_act))]);
+  const named = await nameIn(trx, [...new Set(top.rows.map((r) => r.target_act))], bridge);
   return {
     ...d.base,
     byKind: byKind.rows,
@@ -620,7 +626,8 @@ const acts = async (
   trx: Db,
   layerId: string,
   request: Extract<LegalAnalyticsViewRequest, { view: 'acts' }>,
-  head: LegalAnalyticsHead
+  head: LegalAnalyticsHead,
+  bridge: BridgeRead | undefined
 ): Promise<LegalAnalyticsActs> => {
   const f = request.filter;
   const d = await denominators(trx, layerId, f, head);
@@ -660,7 +667,8 @@ const acts = async (
       : null;
   const named = await nameIn(
     trx,
-    page.map((r) => r.act_id)
+    page.map((r) => r.act_id),
+    bridge
   );
   const out: LegalAnalyticsActRow[] = page.flatMap((r) => {
     const act = named.get(r.act_id);
@@ -691,12 +699,21 @@ const acts = async (
 
 export interface MakeLegalAnalyticsRepoDeps {
   readonly db: Db;
+  /** The bridge of the v2 source, for the old corpus's titles. */
+  readonly gate?: LegalBridgeGate;
 }
 
 export const makeLegalAnalyticsRepo = (deps: MakeLegalAnalyticsRepoDeps): LegalAnalyticsRepo => ({
   readHead: () => snapshot(deps.db, readHeadIn),
-  read: (request, head) =>
-    snapshot(
+  read: async (request, head) => {
+    let bridge: BridgeRead | undefined;
+    try {
+      // before the view's own transaction, which would hold a second connection meanwhile
+      if (request.view === 'links' || request.view === 'acts') bridge = await deps.gate?.read();
+    } catch (error) {
+      return err(databaseError('legal analytics bridge failed', error));
+    }
+    return snapshot(
       deps.db,
       async (trx): Promise<Result<LegalAnalyticsData | typeof LAYER_CHANGED, ApiError>> => {
         const layerId = head.layer.layerId;
@@ -713,10 +730,11 @@ export const makeLegalAnalyticsRepo = (deps: MakeLegalAnalyticsRepoDeps): LegalA
           case 'grid':
             return ok(await grid(trx, layerId, request.filter, head, request.lens, request.by));
           case 'links':
-            return ok(await links(trx, layerId, request.filter, head));
+            return ok(await links(trx, layerId, request.filter, head, bridge));
           case 'acts':
-            return ok(await acts(trx, layerId, request, head));
+            return ok(await acts(trx, layerId, request, head, bridge));
         }
       }
-    ),
+    );
+  },
 });

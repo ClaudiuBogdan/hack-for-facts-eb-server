@@ -5,6 +5,7 @@
  * never a silently shortened text).
  */
 
+import { ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -12,20 +13,27 @@ import {
   exposeBridged,
   mergeBridgedAct,
 } from '@/modules/legal/core/v2/bridge.js';
+import { makeMonitorulMcpTools } from '@/modules/legal/mo/mcp.js';
+import { makeMonitorulRepo } from '@/modules/legal/mo/repo.js';
 import { makeLegalResolvers } from '@/modules/legal/shell/graphql/resolvers.js';
 import { makeLegalActsRepo } from '@/modules/legal/shell/repo/acts-repo.js';
 import { makeLegalActsRepoV2 } from '@/modules/legal/shell/repo/v2/acts-repo-v2.js';
-import { makeHeldTablesProbe } from '@/modules/legal/shell/repo/v2/held-status.js';
+import {
+  makeHeldTablesProbe,
+  makeV2BridgeGate,
+} from '@/modules/legal/shell/repo/v2/held-status.js';
 import { makeLegalOutlineRepoV2 } from '@/modules/legal/shell/repo/v2/outline-v2.js';
 import {
   makeLegalRenderRepoV2,
   makeLegalRenderSourceV2,
 } from '@/modules/legal/shell/repo/v2/render-v2.js';
+import { makeSeveralActs } from '@/modules/legal/shell/repo/v2/several-acts.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 
 import type { LegalActsRepo } from '@/modules/legal/core/ports.js';
 import type { LegalAct } from '@/modules/legal/core/types.js';
+import type { MonitorulRepo } from '@/modules/legal/mo/ports.js';
 
 const identity = {
   actId: '7',
@@ -108,7 +116,7 @@ describe('the bridge', () => {
     const captured: CapturedQuery[] = [];
     const db = makeCapturingDb(captured, {
       respond: (sql) =>
-        sql.replace(/\s+/gu, ' ').includes('from legal_v2.acts v left join legal.acts l')
+        sql.replace(/\s+/gu, ' ').includes('from legal_v2.acts v left join legal.acts "l"')
           ? [
               {
                 act_id: '7',
@@ -136,8 +144,121 @@ describe('the bridge', () => {
     expect(act).toMatchObject({ actId: '7', bridged: false, status: 'necunoscut' });
     expect(field('status', act!)).toBeNull();
     expect(captured.map((c) => c.sql.replace(/\s+/gu, ' ')).join(';')).toContain(
-      'left join legal.acts l on l.act_id = v.act_id'
+      'left join legal.acts "l" on "l"."act_id" = "v"."act_id"'
     );
+  });
+});
+
+describe('an act whose old record mixes several acts (LEG-B6WH)', () => {
+  it('says why its facts are withheld, and is closed to search engines', async () => {
+    const act = mergeBridgedAct({ ...identity, withheldReason: 'several_acts' }, null);
+    expect(act).toMatchObject({
+      bridged: false,
+      bridgedFields: [],
+      withheldReason: 'several_acts',
+    });
+    expect(exposeBridged(act)).toMatchObject({ status: null, withheldReason: 'several_acts' });
+    expect(field('withheldReason', act)).toBe('several_acts');
+    expect(await field('indexing', act)).toBe('CLOSED');
+    expect(await field('indexingReason', act)).toBe('SEVERAL_ACTS');
+    expect(field('withheldReason', mergeBridgedAct(identity, null))).toBeNull();
+  });
+
+  it('reads the ids once an hour, and keeps the last ones when a read fails', async () => {
+    let clock = 0;
+    let answer: () => unknown[] = () => {
+      throw new Error('down');
+    };
+    const captured: CapturedQuery[] = [];
+    const read = makeSeveralActs(
+      makeCapturingDb(captured, { respond: () => answer() }),
+      () => clock
+    );
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+    // nothing is served before a first answer
+    await expect(read()).rejects.toThrow('down');
+    answer = () => [{ act_id: '7' }];
+    expect(await Promise.all([read(), read()])).toEqual([['7'], ['7']]);
+    expect(await read()).toEqual(['7']);
+    expect(captured).toHaveLength(2);
+    // after an hour the last answer still serves while the next is read
+    clock += 60 * 60_000;
+    answer = () => {
+      throw new Error('down');
+    };
+    expect(await read()).toEqual(['7']);
+    await settled();
+    // a failed read is tried again after a minute, not by every query
+    answer = () => [];
+    expect(await read()).toEqual(['7']);
+    await settled();
+    expect(captured).toHaveLength(3);
+    clock += 60_000;
+    expect(await read()).toEqual(['7']);
+    await settled();
+    expect(await read()).toEqual([]);
+    expect(captured).toHaveLength(4);
+  });
+
+  it('is asked by the reads beside the act page: placement, gazette and analytics titles', async () => {
+    const captured: CapturedQuery[] = [];
+    const db = makeCapturingDb(captured, {
+      respond: (sql) =>
+        sql.includes("d.version_kind = 'original'")
+          ? [{ act_id: '7' }]
+          : sql.includes('has_table_privilege(')
+            ? [{ repeals: false, reviews: false }]
+            : [],
+    });
+    const gate = makeV2BridgeGate(db);
+    const last = () => captured.at(-1);
+    await makeLegalActsRepoV2({ db, legacy: makeLegalActsRepo(db, gate), gate }).felulForActs?.([
+      '7',
+    ]);
+    expect(last()?.sql).toContain('insight_act');
+    expect(last()?.parameters).toContainEqual(['7']);
+    expect(last()?.sql).toMatch(/not \("a"\."act_id" = any\(/u);
+    const mo = makeMonitorulRepo(db, gate);
+    for (const [read, column] of [
+      [() => mo.getStatusEventsForAct('7'), '"s"."act_id"'],
+      [() => mo.getStatusEventsForActs(['7']), '"s"."act_id"'],
+      [() => mo.getEdgesForTargetAct('7'), '"e"."target_act_id"'],
+      [() => mo.getEdgesForTargetActs(['7']), '"e"."target_act_id"'],
+      [() => mo.listEdges({}, { first: 5 }), '"e"."target_act_id"'],
+    ] as const) {
+      expect((await read()).isOk()).toBe(true);
+      expect(last()?.sql).toContain(`not (${column} = any(`);
+    }
+    // a publication carries its own title, number and day
+    await mo.getPublicationsForAct('7');
+    expect(last()?.sql).not.toContain('= any(');
+  });
+
+  it('makes the gazette tool say not known, never a count of 0', async () => {
+    const tool = (withheld: boolean) =>
+      makeMonitorulMcpTools({
+        repo: {
+          getStatusEventsForAct: async () => ok([]),
+          getEdgesForTargetAct: async () => ok([]),
+        } as unknown as MonitorulRepo,
+        base: {
+          findActById: async () =>
+            ok(
+              mergeBridgedAct(
+                { ...identity, ...(withheld && { withheldReason: 'several_acts' as const }) },
+                null
+              )
+            ),
+        },
+        coverage: { yearRange: async () => ok({ min: 1989, max: 2026 }) },
+        clientBaseUrl: 'https://t',
+      }).find((t) => t.name === 'get_act_gazette_timeline');
+    const said = await tool(true)?.handler({ actId: '7' });
+    expect(said?.summary).toBe(
+      'Legea nr. 1/2020: gazette events unknown (Sub acest număr sunt mai multe acte diferite. ' +
+        'Le separăm; până atunci nu afișăm un rezumat).'
+    );
+    expect((await tool(false)?.handler({ actId: '7' }))?.summary).toContain('0 promulgation');
   });
 });
 
@@ -175,6 +296,9 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
     held_by_act_id: null,
   };
   const oneLine = (sql: string): string => sql.replace(/\s+/gu, ' ');
+  /** The two reads the gate itself makes, once for many queries. */
+  const isRule = (sql: string): boolean =>
+    sql.includes('has_table_privilege(') || sql.includes("d.version_kind = 'original'");
   const repoOver = (
     tables: { repeals: boolean; reviews: boolean },
     rows: readonly unknown[],
@@ -184,7 +308,7 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
       respond: (sql) =>
         sql.includes('has_table_privilege(')
           ? [tables]
-          : oneLine(sql).includes('from legal_v2.acts v left join legal.acts l')
+          : oneLine(sql).includes('from legal_v2.acts v left join legal.acts "l"')
             ? rows
             : [],
     });
@@ -250,9 +374,7 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
     expect((await repo.findActById('7'))._unsafeUnwrap()?.status).toBe('abrogat');
     await repo.countActsBy('status', {});
     (await repo.countActs({ status: { in: ['abrogat'] } }))._unsafeUnwrap();
-    const reads = captured
-      .map((c) => oneLine(c.sql))
-      .filter((s) => !s.includes('has_table_privilege('));
+    const reads = captured.map((c) => oneLine(c.sql)).filter((s) => !isRule(s));
     expect(reads).toHaveLength(3);
     for (const read of reads) {
       expect(read).toContain('s.set_id = r.set_id and s.is_current');
@@ -268,7 +390,7 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
     const repo = repoOver({ repeals: false, reviews: false }, [row], captured);
     expect((await repo.findActById('7'))._unsafeUnwrap()?.status).toBe('in-vigoare');
     await repo.countActsBy('status', {});
-    const reads = captured.map((c) => c.sql).filter((s) => !s.includes('has_table_privilege('));
+    const reads = captured.map((c) => c.sql).filter((s) => !isRule(s));
     expect(reads).toHaveLength(2);
     for (const read of reads) expect(read).not.toMatch(/act_repeal|act_status_review/u);
   });

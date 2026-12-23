@@ -86,6 +86,7 @@ import type {
   LegalRetrievalRepo,
 } from './core/ports.js';
 import type { LegalRepoBase } from './core/repo-base.js';
+import type { LegalBridgeGate } from './shell/repo/v2/gate.js';
 import type { Kysely } from 'kysely';
 
 /** Minimal logger surface (Fastify's logger satisfies it). */
@@ -174,7 +175,7 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
     ? makeLegalActsRepoV2({
         db: deps.db,
         legacy: legacyActs,
-        ...(gate !== undefined && { status: gate.status }),
+        ...(gate !== undefined && { gate }),
       })
     : legacyActs;
   const graph = makeLegalGraphRepo(deps.db, gate);
@@ -257,6 +258,7 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
   //    there is still exactly ONE `legal` module to register.
   const mo = makeMonitorulSurface({
     db: deps.db,
+    ...(gate !== undefined && { gate }),
     base: acts,
     identity: deps.identity,
     registry: deps.registry,
@@ -270,7 +272,7 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
   //    names must have a public legal_v2 identity, tested in SQL in the view's own
   //    transaction; the old corpus's title is optional decoration.
   //    A database without the layer answers 503.
-  const analytics = makeLegalAnalyticsDeps(deps.db);
+  const analytics = makeLegalAnalyticsDeps(deps.db, gate);
 
   const graphqlResolvers = deepMergeResolvers(
     deepMergeResolvers(actsResolvers, mo.resolvers),
@@ -311,8 +313,11 @@ const ANALYTICS_ANSWER_TTL_MS = 6 * 60 * 60_000;
 const ANALYTICS_ANSWER_ENTRIES = 2_000;
 
 /** The analytics usecase's deps as the module wires them (exported for the real-DDL proof). */
-export const makeLegalAnalyticsDeps = (db: Kysely<ProdDatabase>): LegalAnalyticsDeps => ({
-  repo: makeLegalAnalyticsRepo({ db }),
+export const makeLegalAnalyticsDeps = (
+  db: Kysely<ProdDatabase>,
+  gate?: LegalBridgeGate
+): LegalAnalyticsDeps => ({
+  repo: makeLegalAnalyticsRepo({ db, ...(gate !== undefined && { gate }) }),
   gate: makeLegalAnalyticsGate(ANALYTICS_SLOTS),
   inflight: new Map(),
   heads: createCache({ ttlMs: ANALYTICS_HEAD_TTL_MS, maxEntries: 4 }),

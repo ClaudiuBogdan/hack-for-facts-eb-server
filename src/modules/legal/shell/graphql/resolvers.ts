@@ -387,14 +387,15 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
   const decisionOf = (parent: LegalAct, request: unknown): Promise<LegalActIndexingDecision> => {
     let pending = decisionReads.get(parent);
     if (pending === undefined) {
-      pending = isV2(parent)
-        ? felulOf(parent).then(
-            async (felul) => (await seoOf(parent.actId, felul, request)).decision
-          )
-        : Promise.resolve<LegalActIndexingDecision>({
-            indexing: 'CLOSED',
-            reason: 'LEGACY_SOURCE',
-          });
+      const closed = (reason: LegalActIndexingDecision['reason']) =>
+        Promise.resolve<LegalActIndexingDecision>({ indexing: 'CLOSED', reason });
+      pending = !isV2(parent)
+        ? closed('LEGACY_SOURCE')
+        : parent.withheldReason !== undefined
+          ? closed('SEVERAL_ACTS')
+          : felulOf(parent).then(
+              async (felul) => (await seoOf(parent.actId, felul, request)).decision
+            );
       decisionReads.set(parent, pending);
     }
     return pending;
@@ -614,6 +615,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       inDegree: (parent: LegalAct) => bridgedOrNull(parent, parent.inDegree),
       dataSource: (parent: LegalAct) => (isV2(parent) ? 'legal_v2' : 'legal'),
       bridgedFields: (parent: LegalAct) => parent.bridgedFields ?? [],
+      withheldReason: (parent: LegalAct) => parent.withheldReason ?? null,
       // legal_v2: one selection per act (see v2DefaultOf); the legacy source is unchanged.
       canonicalDocumentId: async (parent: LegalAct) =>
         isV2(parent) ? (await v2DefaultOf(parent)).canonicalDocumentId : parent.canonicalDocumentId,

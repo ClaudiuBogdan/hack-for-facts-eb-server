@@ -16,13 +16,8 @@
 
 import { sql, type Kysely, type RawBuilder, type SqlBool } from 'kysely';
 
-import {
-  oldStatus,
-  v2ActVisible,
-  v2DocumentVisible,
-  type LegalBridgeGate,
-  type StatedStatus,
-} from './gate.js';
+import { oldStatus, type BridgeRead, type LegalBridgeGate, type StatedStatus } from './gate.js';
+import { makeSeveralActs } from './several-acts.js';
 import { COURT_ISSUER } from '../../../core/court-reports.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
@@ -135,24 +130,41 @@ const eventStated: StatedStatus['event'] = (events) => {
           and coalesce(${e('source_act_id')} = ${onlyRepealer(e('act_id'))}, false)) end)`;
 };
 
-/** The status rule over the sources that exist. */
-export const statedStatus = (tables: HeldTables): StatedStatus => ({
-  join: (actId) => sql`left join ${heldStatuses(tables)} held on held.act_id = ${actId}`,
-  of: (acts) => sql<string>`coalesce(held.status, ${oldStatus(acts)})`,
-  event: eventStated,
-});
-
-/** Reads the status rule for one query; every repo of the v2 source shares it. */
-export const makeStatedStatus = (db: Kysely<ProdDatabase>): (() => Promise<StatedStatus>) => {
-  const tables = makeHeldTablesProbe(db);
-  return async () => statedStatus(await tables());
+/** The rules for one query: the status sources that exist, and the acts with a mixed old record. */
+export const bridgeRead = (tables: HeldTables, severalActs: readonly string[]): BridgeRead => {
+  const several = (actId: RawBuilder<unknown>): RawBuilder<SqlBool> =>
+    sql<SqlBool>`(${actId} = any(${severalActs}::bigint[]))`;
+  const ofPublicAct = (
+    documentId: RawBuilder<unknown>,
+    also: RawBuilder<unknown>
+  ): RawBuilder<SqlBool> => sql<SqlBool>`exists (select 1 from legal.act_documents gd
+        join legal_v2.acts gv on gv.act_id = gd.act_id and gv.privacy_class = 'public'
+        where gd.document_id = ${documentId} ${also})`;
+  return {
+    several,
+    act: (actId) => sql<SqlBool>`(exists (select 1 from legal_v2.acts gv
+        where gv.act_id = ${actId} and gv.privacy_class = 'public') and not ${several(actId)})`,
+    document: (documentId) =>
+      ofPublicAct(documentId, sql`and not ${several(sql.ref('gd.act_id'))}`),
+    publicDocument: (documentId) => ofPublicAct(documentId, sql``),
+    oldAct: (alias, actId) =>
+      sql`left join legal.acts ${sql.table(alias)}
+            on ${sql.ref(`${alias}.act_id`)} = ${actId} and not ${several(actId)}`,
+    stated: {
+      join: (actId) => sql`left join ${heldStatuses(tables)} held
+            on held.act_id = ${actId} and not ${several(actId)}`,
+      of: (acts) => sql<string>`coalesce(held.status, ${oldStatus(acts)})`,
+      event: eventStated,
+    },
+  };
 };
 
-export const makeV2BridgeGate = (db: Kysely<ProdDatabase>): LegalBridgeGate => ({
-  act: v2ActVisible,
-  document: v2DocumentVisible,
-  status: makeStatedStatus(db),
-});
+/** Every repo of the v2 source shares one gate, and so one reading of its rules. */
+export const makeV2BridgeGate = (db: Kysely<ProdDatabase>): LegalBridgeGate => {
+  const tables = makeHeldTablesProbe(db);
+  const severalActs = makeSeveralActs(db);
+  return { read: async () => bridgeRead(await tables(), await severalActs()) };
+};
 
 /** The columns of `held` in an act row. The repealing act is named only when it is public. */
 export const HELD_COLUMNS = sql`

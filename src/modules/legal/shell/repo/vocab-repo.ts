@@ -6,7 +6,7 @@
  * controlled vocabs with live counts.
  */
 
-import { sql, type Kysely, type SqlBool } from 'kysely';
+import { sql, type Kysely, type RawBuilder, type SqlBool } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
 import {
@@ -16,7 +16,7 @@ import {
   databaseError,
 } from '@/modules/shared/index.js';
 
-import { legacyDocumentRenderPublic, type LegalBridgeGate } from './v2/gate.js';
+import { legacyDocumentRenderPublic, type BridgeRead, type LegalBridgeGate } from './v2/gate.js';
 
 import type { LegalVocabRepo } from '../../core/usecases.js';
 
@@ -26,12 +26,13 @@ const esc = (s: string): string => s.replace(/[\\%_]/gu, (m) => `\\${m}`);
 
 /** `gate` (legal_v2 bridge only): counts cover public legal_v2 acts only. */
 export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRepo => {
-  const actGate = gate === undefined ? sql<SqlBool>`true` : gate.act(sql.ref('a.act_id'));
+  const actGate = (bridge: BridgeRead | undefined): RawBuilder<SqlBool> =>
+    bridge?.act(sql.ref('a.act_id')) ?? sql<SqlBool>`true`;
   // Summary-based counts also need the old document's own render rows public.
-  const docGate =
-    gate === undefined
+  const docGate = (bridge: BridgeRead | undefined): RawBuilder<SqlBool> =>
+    bridge === undefined
       ? sql<SqlBool>`true`
-      : sql<SqlBool>`(${gate.document(sql.ref('s.document_id'))} and ${legacyDocumentRenderPublic(sql.ref('s.document_id'))})`;
+      : sql<SqlBool>`(${bridge.document(sql.ref('s.document_id'))} and ${legacyDocumentRenderPublic(sql.ref('s.document_id'))})`;
   const resolveIssuers = async (
     q: string,
     limit: number
@@ -51,7 +52,7 @@ export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRe
         .selectFrom('legal.acts as a')
         .select(['a.issuer_slug', sql<string>`count(*)`.as('cnt')])
         .where('a.issuer_slug', 'is not', null)
-        .where(actGate)
+        .where(actGate(await gate?.read()))
         .where(
           // Parenthesized: Kysely does not wrap a raw predicate, so a bare OR
           // would escape the AND-ed conditions (the privacy gate among them).
@@ -84,20 +85,21 @@ export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRe
     const capped = cap(limit);
     const pattern = `%${esc(q.trim())}%`;
     try {
+      const bridge = await gate?.read();
       if (dim === 'act_type' || dim === 'status') {
-        const stated = dim === 'status' ? await gate?.status() : undefined;
+        const statusOf = dim === 'status' ? bridge : undefined;
         // On the bridge a status hint counts the acts the status filter finds.
         const value =
           dim === 'act_type'
             ? sql.ref('a.act_type')
-            : stated === undefined
+            : statusOf === undefined
               ? sql.ref('a.status')
-              : sql`coalesce(${stated.of('a')}, 'necunoscut')`;
+              : sql`coalesce(${statusOf.stated.of('a')}, 'necunoscut')`;
         const from =
-          stated === undefined
-            ? sql`legal.acts a where ${actGate}`
-            : sql`legal_v2.acts v left join legal.acts a on a.act_id = v.act_id
-                  ${stated.join(sql.ref('v.act_id'))}
+          statusOf === undefined
+            ? sql`legal.acts a where ${actGate(bridge)}`
+            : sql`legal_v2.acts v ${statusOf.oldAct('a', sql.ref('v.act_id'))}
+                  ${statusOf.stated.join(sql.ref('v.act_id'))}
                   where v.privacy_class = 'public' and not v.ended`;
         const { rows } = await sql<{ value: string | null; cnt: string }>`
           select ${value} as value, count(*) as cnt
@@ -115,7 +117,7 @@ export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRe
           .selectFrom('legal.document_summaries as s')
           .select(['s.document_category as value', sql<string>`count(*)`.as('cnt')])
           .where('s.document_category', 'is not', null)
-          .where(docGate)
+          .where(docGate(bridge))
           .where(sql<boolean>`s.document_category ilike ${pattern} escape '\\'`)
           .groupBy('s.document_category')
           .orderBy(sql`count(*) desc`)
@@ -135,7 +137,7 @@ export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRe
       // domain: unnest the text[] and count.
       const rows = await db
         .selectFrom(
-          sql`(select unnest(s.domains) as d from legal.document_summaries s where ${docGate})`.as(
+          sql`(select unnest(s.domains) as d from legal.document_summaries s where ${docGate(bridge)})`.as(
             'x'
           )
         )
