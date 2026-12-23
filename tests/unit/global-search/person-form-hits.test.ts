@@ -161,6 +161,23 @@ describe('global search: hits of a natural-person form', () => {
     expect(result.hits.find((hit) => hit.docKey === '123')?.title).toBe('TESTESCU FICTIV PFA');
   });
 
+  it('serves an individual practice of the investment programme masked, with the words that say what it is', async () => {
+    const hit = {
+      ...otherIdentityHit(),
+      docType: 'pnrr_entity',
+      title: 'CABINET MEDICAL INDIVIDUAL TESTESCU FICTIV',
+    };
+    const meili = scriptedMeili({ controls: [CONTROL_A], pages: [page([hit])] });
+    const { deps } = setup(forms(['789']).repo);
+    const result = (
+      await makeGlobalSearch({ ...deps, meiliClient: meili.client }, { q: 'cabinet' })
+    )._unsafeUnwrap();
+    expect(result.hits.map(({ docType, title }) => ({ docType, title }))).toEqual([
+      { docType: 'pnrr_entity', title: 'CABINET MEDICAL INDIVIDUAL TE*****U FI***V' },
+    ]);
+    expect(JSON.stringify(result)).not.toMatch(/TESTESCU|Testescu|FICTIV/u);
+  });
+
   it('leaves every hit as before when no code of the page is such a form', async () => {
     const { deps } = setup(forms([]).repo);
     const result = (await makeGlobalSearch(deps, { q: 'testescu' }))._unsafeUnwrap();

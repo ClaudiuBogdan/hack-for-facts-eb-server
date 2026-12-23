@@ -465,6 +465,8 @@ export { createContributorRegistry } from './core/usecases/registry.js';
 export { withMaskedNamePairs, withMaskedNames, type NamePair } from './core/name-masked-repos.js';
 export {
   isNaturalPersonForm,
+  isKeptPersonWord,
+  isPracticeName,
   maskPersonName,
   maskPersonWord,
   NATURAL_PERSON_LEGAL_FORMS,

@@ -53,7 +53,8 @@ export interface SitemapTypeSpec {
   /**
    * A code outside `core.public_entities` and with no registry profile is left out when its
    * directory name carries a natural person's legal-form marker (`hasNaturalPersonFormMarker`):
-   * the natural-person-form function cannot see such a code (personal-data, 1 Dec, the buyers).
+   * the registry says nothing of such a code (personal-data, 1 Dec, the buyers). One that is on
+   * the list of persons' codes is left out by the natural-person-form function already.
    */
   readonly nameMarkerGuard: boolean;
   /**

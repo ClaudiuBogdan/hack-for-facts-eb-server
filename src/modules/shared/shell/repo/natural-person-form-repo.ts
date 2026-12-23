@@ -19,7 +19,10 @@
  *    profiles that show no form or whose rows do not all agree. The basis of
  *    any other profile says that every one of its rows is public and records
  *    the form it shows, so its rows add nothing. The table is read, not the
- *    published view: a row the view leaves out counts here too.
+ *    published view: a row the view leaves out counts here too;
+ *  - `core.person_codes` (`code`): the platform's list of codes that are a
+ *    person's, such as an individual practice's. A code of it is one whatever
+ *    the registry records, also when the registry does not have it.
  *
  * One statement per page. The publication row is always part of the answer,
  * so "none of these codes has a profile" and "no edition is published" are
@@ -44,6 +47,7 @@ interface FormRow {
   legal_form: unknown;
   served: unknown;
   recorded_forms: unknown;
+  person_code: unknown;
 }
 
 /** A fixed message: nothing of a failed read or of a row is carried. */
@@ -65,7 +69,8 @@ export const makeNaturalPersonFormRepo = (db: Kysely<ProdDatabase>): NaturalPers
     try {
       const { rows } = await sql<FormRow>`
         select c.publication_state, c.edition_id::text as edition_id,
-               p.cui, p.eligibility_reason, p.legal_form, p.served, p.recorded_forms
+               p.cui, p.eligibility_reason, p.legal_form, p.served, p.recorded_forms,
+               false as person_code
           from companies_v2.onrc_current_publication c
           left join lateral (
             select distinct pr.cui, pr.eligibility_reason, pr.legal_form,
@@ -83,10 +88,16 @@ export const makeNaturalPersonFormRepo = (db: Kysely<ProdDatabase>): NaturalPers
               join companies_v2.onrc_edition_profiles pr on pr.edition_id = e.edition_id
              where (e.state = 'verified' or e.edition_id = c.edition_id)
                and pr.cui = any(${asked}::text[])
-          ) p on true`.execute(db);
+          ) p on true
+        union all
+        select c.publication_state, c.edition_id::text, l.code, null::text, null::text, null::boolean,
+               null::text[], true
+          from companies_v2.onrc_current_publication c
+          join core.person_codes l on l.code = any(${asked}::text[])`.execute(db);
       if (rows.length === 0) return err(unreadable());
       const askedCodes = new Set(asked);
       const recordsOf = new Map<string, RegistryRecord[]>();
+      const listed: string[] = [];
       for (const row of rows) {
         if (row.publication_state !== 'published' || typeof row.edition_id !== 'string') {
           return err(unreadable());
@@ -94,6 +105,21 @@ export const makeNaturalPersonFormRepo = (db: Kysely<ProdDatabase>): NaturalPers
         if (!textOrNull(row.cui) || !textOrNull(row.eligibility_reason)) return err(unreadable());
         if (!textOrNull(row.legal_form) || !textsOrNull(row.recorded_forms)) {
           return err(unreadable());
+        }
+        if (typeof row.person_code !== 'boolean') return err(unreadable());
+        if (row.person_code) {
+          // A code of the list stands alone, and is one of the asked ones.
+          if (
+            row.cui === null ||
+            !askedCodes.has(row.cui) ||
+            row.eligibility_reason !== null ||
+            row.legal_form !== null ||
+            row.recorded_forms !== null
+          ) {
+            return err(unreadable());
+          }
+          listed.push(row.cui);
+          continue;
         }
         if (row.cui === null) {
           // The publication row alone (no asked code has a profile): it carries no form.
@@ -118,9 +144,12 @@ export const makeNaturalPersonFormRepo = (db: Kysely<ProdDatabase>): NaturalPers
         });
       }
       return ok(
-        new Set(
-          [...recordsOf].flatMap(([cui, records]) => (isNaturalPersonCode(records) ? [cui] : []))
-        )
+        new Set([
+          ...[...recordsOf].flatMap(([cui, records]) =>
+            isNaturalPersonCode(records) ? [cui] : []
+          ),
+          ...listed,
+        ])
       );
     } catch {
       return err(unreadable());

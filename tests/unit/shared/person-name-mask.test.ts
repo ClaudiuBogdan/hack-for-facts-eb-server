@@ -12,6 +12,8 @@ import {
   NATURAL_PERSON_LEGAL_FORMS,
   isNaturalPersonCode,
   isNaturalPersonForm,
+  isKeptPersonWord,
+  isPracticeName,
   maskPersonName,
   maskPersonWord,
   type RegistryRecord,
@@ -165,9 +167,116 @@ describe('isNaturalPersonCode', () => {
 
 describe('maskPersonWord', () => {
   it('is a word as the mask shows it in a name, also when the name has only short words', () => {
-    expect(['QARBIN', 'QAB', 'QA', 'PFA', 'Q*B', 'S\u0326UT\u0326'].map(maskPersonWord)).toEqual([
+    const words = ['QARBIN', 'QAB', 'QA', 'PFA', 'Q*B', 'S\u0326UT\u0326'];
+    expect(words.map((word) => maskPersonWord(word, 'QAB QA'))).toEqual([
       ...['QA***N', 'Q*B', 'QA', 'PFA', 'Q*B', 'Ș*Ț'],
     ]);
+  });
+
+  it('reads a word that can be a surname as its name does', () => {
+    expect(maskPersonWord('notar', 'NOTAR PUBLIC QARBIN')).toBe('notar');
+    expect(maskPersonWord('notar', 'NOTAR QARBIN PFA')).toBe('no**r');
+    expect(maskPersonWord('cabinet', 'QARBIN')).toBe('cabinet');
+  });
+});
+
+describe('isKeptPersonWord', () => {
+  it('knows the words that name no one, and the short ones between them only in the name of a practice', () => {
+    const practice = 'CABINET MEDICAL DE FAMILIE QAB XIW';
+    for (const word of ['cabinet', 'Medical', 'de', 'și', 'familie', 'PFA', 'S.R.L.']) {
+      expect(isKeptPersonWord(word, practice)).toBe(true);
+    }
+    for (const word of ['QAB', 'XIW', 'QA']) expect(isKeptPersonWord(word, practice)).toBe(false);
+    expect(isKeptPersonWord('de', 'DE QAB PFA')).toBe(false);
+    // The digits of a name count for nothing, here as in the mask.
+    expect(isKeptPersonWord('notar', 'CABINET1 NOTAR QARBIN')).toBe(true);
+    expect(isKeptPersonWord('CABINET1', 'CABINET1 QAB XIW')).toBe(true);
+    expect(maskPersonWord('notar', 'CABINET1 NOTAR QARBIN')).toBe('notar');
+  });
+});
+
+describe('isPracticeName', () => {
+  it('says whether a name is that of a practice, by the words that say it', () => {
+    for (const name of ['CMI QARBIN', 'C.M.I. QARBIN', 'C M I QARBIN', 'NOTAR PUBLIC QARBIN']) {
+      expect(isPracticeName(name)).toBe(true);
+    }
+    for (const name of ['NOTAR QARBIN PFA', 'QARBIN PFA', 'DE QARBIN', '']) {
+      expect(isPracticeName(name)).toBe(false);
+    }
+  });
+});
+
+describe('the words of a practice', () => {
+  it.each([
+    ['CABINET MEDICAL INDIVIDUAL QARBIN TESTA', 'CABINET MEDICAL INDIVIDUAL QA***N TE**A'],
+    [
+      'Cabinetul Medical de Medicina Familiei Testescu',
+      'Cabinetul Medical de Medicina Familiei Te*****u',
+    ],
+    ['CABINET STOMATOLOGIC DR. QARBIN', 'CABINET STOMATOLOGIC DR. QA***N'],
+    ['C.M.I. QARBIN', 'C.M.I. QA***N'],
+    ['CMI Dr. Testescu Qab', 'CMI Dr. Te*****u Q*b'],
+    ['QARBIN TESTA PFI', 'QA***N TE**A PFI'],
+    ['BIROU NOTARIAL TESTESCU', 'BIROU NOTARIAL TE*****U'],
+    ['BIROUL EXECUTORULUI JUDECATORESC QARBIN', 'BIROUL EX*********I JUDECATORESC QA***N'],
+    ['EXECUTOR JUDECĂTORESC QARBIN', 'EXECUTOR JUDECĂTORESC QA***N'],
+    ['NOTAR PUBLIC QARBIN', 'NOTAR PUBLIC QA***N'],
+    ['CABINET DE AVOCAT QARBIN', 'CABINET DE AVOCAT QA***N'],
+    ['BIROU INDIVIDUAL DE ARHITECTURĂ QARBIN', 'BIROU INDIVIDUAL DE ARHITECTURĂ QA***N'],
+    ['CABINET DE ASISTENȚĂ SOCIALĂ QARBIN', 'CABINET DE ASISTENȚĂ SOCIALĂ QA***N'],
+    ['EXPERT CONTABIL QARBIN', 'EXPERT CONTABIL QA***N'],
+    ['Expertiză contabilă Testescu', 'Expertiză contabilă Te*****u'],
+    ['MEDIC VETERINAR DR. QARBIN', 'MEDIC VETERINAR DR. QA***N'],
+    ['ASISTENȚĂ VETERINARĂ QARBIN', 'ASISTENȚĂ VETERINARĂ QA***N'],
+    ['MEDICINA MUNCII DOCTOR QARBIN', 'MEDICINA MUNCII DOCTOR QA***N'],
+    ['CABINET MEDICAL DOCTOR QARBIN', 'CABINET MEDICAL DOCTOR QA***N'],
+    ['CABINET MEDIC PRIMAR QARBIN', 'CABINET MEDIC PRIMAR QA***N'],
+    ['ASISTENȚĂ MEDICALĂ DE SPECIALITATE QARBIN', 'ASISTENȚĂ MEDICALĂ DE SPECIALITATE QA***N'],
+    ['SĂNĂTATE ȘI MEDICINĂ INTERNĂ QARBIN', 'SĂNĂTATE ȘI MEDICINĂ INTERNĂ QA***N'],
+    ['ASISTENTA MEDICA SPECIALITATEA QARBIN', 'ASISTENTA MEDICA SPECIALITATEA QA***N'],
+    // A trade by its ending, also misspelled.
+    ['CABINET MEDICAL PEDRIATRIE QARBIN', 'CABINET MEDICAL PEDRIATRIE QA***N'],
+    ['CARDIOLOGIE, ECOGRAFIE QARBIN', 'CARDIOLOGIE, ECOGRAFIE QA***N'],
+    ['FIZIOTERAPIE HOMEOPATIE QARBIN', 'FIZIOTERAPIE HOMEOPATIE QA***N'],
+    ['C M I NOTAR QARBIN', 'C M I NOTAR QA***N'],
+    ['PSIHOLOG SPECIALIST LOGOPED QARBIN', 'PSIHOLOG SPECIALIST LOGOPED QA***N'],
+    ['INSOLVENȚĂ, EVALUARE ȘI CADASTRU QARBIN', 'INSOLVENȚĂ, EVALUARE ȘI CADASTRU QA***N'],
+    ['EVALUATOR MEDIATOR CONTABILITATE QARBIN', 'EVALUATOR MEDIATOR CONTABILITATE QA***N'],
+    ['PSIHIATRIE RADIOLOGIE KINETOTERAPIE QARBIN', 'PSIHIATRIE RADIOLOGIE KINETOTERAPIE QA***N'],
+    ['CABINET MEDICINA GENERALĂ QARBIN', 'CABINET MEDICINA GENERALĂ QA***N'],
+    ['CABINET DE AVOCATURĂ ȘI PSIHOLOGIE QARBIN', 'CABINET DE AVOCATURĂ ȘI PSIHOLOGIE QA***N'],
+  ])('stay whole beside a hidden name: %s', (name, served) => {
+    expect(maskPersonName(name)).toBe(served);
+    expect(maskPersonName(served)).toBe(served);
+  });
+
+  it.each([
+    ...['CABINET MEDICAL INDIVIDUAL', 'CABINET MEDICAL QAB XIW', 'NOTAR PUBLIC QAB', 'CMI QA XI'],
+    ...['PSIHOLOG QAB XIW', 'EXPERT CONTABIL QAB', 'MEDIC VETERINAR QAB XIW'],
+    ...['CABINET MEDICAL CARDIOLOGIE QAB XIW', 'CABINET MEDICINA GENERALA QAB XIW'],
+    ...['CABINET MEDICAL DOCTOR QAB XIW'],
+  ])('are never the hidden word: %s gives no name', (name) => {
+    expect(maskPersonName(name)).toBeNull();
+  });
+
+  it('that can be a surname are hidden in a name with no other word of a practice', () => {
+    const known = ['NOTAR', 'AVOCAT', 'PUBLIC', 'EXECUTOR', 'FAMILIE'];
+    for (const word of [...known, 'EXPERT', 'MEDIC', 'DOCTOR', 'PRIMAR', 'MEDICA']) {
+      const hidden = maskPersonName(`${word} QARBIN PFA`);
+      expect(hidden).not.toContain(word);
+      expect(hidden).toContain('QA***N PFA');
+      expect(maskPersonName(`CABINET ${word} QARBIN`)).toBe(`CABINET ${word} QA***N`);
+    }
+    // DE and SI stand in any name: they make no practice of it.
+    expect(maskPersonName('NOTAR DE QARBIN')).toBe('NO**R DE QA***N');
+  });
+
+  it('are read as whole words only', () => {
+    expect(maskPersonName('MEDICALESCU CABINETA')).toBe('ME********U CA*****A');
+    expect(maskPersonName('ARHITECTU CONTABILU')).toBe('AR******U CO******U');
+    // An ending says a trade from eight letters on, and only at the end.
+    expect(maskPersonName('TERAPIE LOGIESCU')).toBe('TE****E LO*****U');
+    expect(maskPersonName('XALOGIE PATIESCU')).toBe('XA****E PA*****U');
   });
 });
 
