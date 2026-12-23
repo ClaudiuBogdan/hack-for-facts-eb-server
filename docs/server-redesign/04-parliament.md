@@ -1062,7 +1062,12 @@ lane writes `search.documents`, the server only reads/queries):
   their privacy rules and the same filters, and dropped when its text has changed since. No
   fallback: without the index, or when the engine fails, the answer is `SEARCH_UNAVAILABLE`.
   Settings: `PARLIAMENT_SEARCH_OPENSEARCH_INDEX` (unset = off), `PARLIAMENT_SEARCH_STALE_HOURS`.
-  A `q` on `parliamentStenogramSessions` is refused until its ranked form is built.
+- **Ranked sittings** — with `q` (up to 300 characters), `parliamentStenogramSessions` and
+  `search_parliament_stenogram_sessions` search the same speeches. Any word counts, best match
+  first. All filters apply before grouping by sitting, so only the selected speakers (up to 20
+  mandates) compete for `bestSpeech`. The list ends at 100 sittings. `total` counts this list
+  after the database checks and may be smaller than the number of matches. `totalEstimated`
+  is true when the index returned 100. Without a search, sittings remain newest first.
 - **Postgres fallback** — `search.documents` ILIKE/trigram + the in-schema
   ILIKE on `bills`/`votes`/`members` when both engines are down (the old
   surface's only mode). Bounded as in §7 (`q`-only requires a bound on the
