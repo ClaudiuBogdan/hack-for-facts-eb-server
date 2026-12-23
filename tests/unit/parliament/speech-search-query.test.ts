@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import { blankSpeechText, speechExcerpt } from '@/modules/parliament/core/speech-excerpt.js';
 import {
+  normalizeSittingFilter,
   normalizeSpeechFilter,
+  rankedSittingsBody,
   rankedSpeechesBody,
   speechFragmentsBody,
+  type SittingSearchInput,
   type SpeechSearchInput,
 } from '@/modules/parliament/core/speech-search-query.js';
 
@@ -105,6 +108,87 @@ describe('ranked speech requests', () => {
       preferred,
       { terms: { chamber: [] } },
     ]);
+  });
+});
+
+describe('ranked sitting requests', () => {
+  const request = (input: SittingSearchInput) =>
+    rankedSittingsBody('Q', normalizeSittingFilter(input)._unsafeUnwrap());
+  const speaker = {
+    bool: { should: [preferred, { term: { speaker_only_here: true } }], minimum_should_match: 1 },
+  };
+  const date = { gte: '2024-01-02', lte: '2026-04-03' };
+  const input = {
+    chamber: { eq: 'comun' },
+    sessionDate: date,
+    year: { in: [2024, 2025] },
+    availability: { eq: 'COMPLETE', in: ['COMPLETE', 'PARTIAL'] },
+    sourceSystem: { eq: 'senat_stenogram', in: ['senat_stenogram', 'cdep_stenogram'] },
+    mandateKey: { in: ['one', 'two'] },
+  };
+  const terms = [
+    { terms: { chamber: ['comun'] } },
+    { range: { session_date: date } },
+    { bool: { should: [year('2024'), year('2025')], minimum_should_match: 1 } },
+    { terms: { availability: ['COMPLETE'] } },
+    { terms: { source_system: ['senat_stenogram'] } },
+    { terms: { mandate_key: ['one', 'two'] } },
+  ];
+
+  it('sends B exactly, with the speaker selection before grouping', () => {
+    expect(request(input)).toEqual({
+      from: 0,
+      size: 100,
+      timeout: '2s',
+      collapse: { field: 'session_key' },
+      track_total_hits: false,
+      _source: ['session_key', 'text_hash'],
+      query: { bool: { must, filter: terms } },
+      sort: [{ _score: 'desc' }, { session_date: 'desc' }, { speech_key: 'asc' }],
+    });
+    expect(request({})).toEqual({
+      ...rankedSpeechesBody('Q', {}),
+      size: 100,
+      timeout: '2s',
+      collapse: { field: 'session_key' },
+    });
+    for (const [i, [key, value]] of Object.entries(input).entries()) {
+      const copies = key === 'mandateKey' ? [speaker] : key === 'sourceSystem' ? [] : [preferred];
+      expect(request({ [key]: value }).query.bool.filter).toEqual([...copies, terms[i]]);
+    }
+    // One site holds no second copy; both sites together do.
+    const sourceSystem = { in: ['senat_stenogram', 'cdep_stenogram'] };
+    const bothSites = { terms: { source_system: sourceSystem.in } };
+    expect(request({ sourceSystem }).query.bool.filter).toEqual([preferred, bothSites]);
+    const several = { ...input, sourceSystem };
+    expect(request(several).query.bool.filter).toEqual([
+      speaker,
+      ...terms.map((term, i) => (i === 4 ? bothSites : term)),
+    ]);
+    const includeAlternateCaptures = { eq: true };
+    expect(request({ includeAlternateCaptures }).query.bool.filter).toEqual([]);
+    expect(request({ ...input, includeAlternateCaptures }).query.bool.filter).toEqual(terms);
+    expect(request({ includeAlternateCaptures: { eq: false } }).query.bool.filter).toEqual([
+      preferred,
+    ]);
+  });
+
+  it('intersects operands, validates sitting fields and leaves A unchanged', () => {
+    expect(
+      request({
+        availability: { eq: 'COMPLETE', in: ['PARTIAL'] },
+        sourceSystem: { eq: 'senat_stenogram', in: [] },
+        mandateKey: { eq: 'one', in: ['two'] },
+      }).query.bool.filter
+    ).toEqual([
+      speaker,
+      { terms: { availability: [] } },
+      { terms: { source_system: [] } },
+      { terms: { mandate_key: [] } },
+    ]);
+    expect(normalizeSittingFilter({ availability: { eq: 'unknown' } }).isErr()).toBe(true);
+    expect(normalizeSittingFilter({ sourceSystem: { eq: 'unknown' } }).isErr()).toBe(true);
+    expect(filters(input)).toEqual([speaker, ...terms.slice(0, 3), terms[5]]);
   });
 });
 

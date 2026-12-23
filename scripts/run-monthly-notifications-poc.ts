@@ -51,7 +51,6 @@ import type { Queue } from 'bullmq';
 
 const { Pool } = pg;
 
-const DEFAULT_USER_ID = 'user_33khfjyOugrQuZitvM1GLTWfeeg';
 const DEFAULT_PLATFORM_BASE_URL = 'http://localhost:3000';
 const DEFAULT_BULLMQ_PREFIX = 'transparenta:jobs';
 const DEFAULT_EMAIL_FROM_ADDRESS = 'contact@transparenta.eu';
@@ -337,7 +336,10 @@ const main = async (): Promise<void> => {
   }
 
   const ssl = process.env['DATABASE_SSL'] === 'true';
-  const userId = getArgValue('--user-id') ?? DEFAULT_USER_ID;
+  const userId = getArgValue('--user-id');
+  if (userId === undefined) {
+    throw new Error('Missing required --user-id');
+  }
   const periodKey =
     getArgValue('--period-key') ?? generatePeriodKey('newsletter_entity_monthly', new Date());
   const bullmqPrefix =

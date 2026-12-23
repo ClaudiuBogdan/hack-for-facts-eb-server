@@ -2,11 +2,12 @@ import { err, ok, type Result } from 'neverthrow';
 
 import { invalidInput, type ApiError, type CollectionFilterSpec } from '@/modules/shared/index.js';
 
-import { VOTE_CHAMBERS_OK } from './types.js';
-import { SPEECHES_MANDATE_KEYS_MAX, utcEpochDay } from './usecases.js';
+import { SPEECHES_MANDATE_KEYS_MAX, utcEpochDay } from './speech-input.js';
+import { STENOGRAM_AVAILABILITIES, STENOGRAM_SOURCE_SYSTEMS, VOTE_CHAMBERS_OK } from './types.js';
 
 import type { SpeechSearchFilter } from './ports.js';
 
+export const SITTING_SEARCH_SIZE = 100;
 export const SPEECH_SEARCH_SIZE = 200;
 export const MARK_START = '\uE000';
 export const MARK_END = '\uE001';
@@ -106,23 +107,66 @@ export const normalizeSpeechFilter = (
   });
 };
 
+export interface SittingSearchInput extends SpeechSearchInput {
+  availability?: Selection<string>;
+  sourceSystem?: Selection<string>;
+  includeAlternateCaptures?: { eq?: boolean };
+}
+
+export const normalizeSittingFilter = (
+  input: SittingSearchInput
+): Result<SpeechSearchFilter, ApiError> => {
+  const common = normalizeSpeechFilter(input);
+  if (common.isErr()) return err(common.error);
+  const availability = selected(input.availability);
+  const source = selected(input.sourceSystem);
+  if (availability?.some((a) => !STENOGRAM_AVAILABILITIES.some((v) => v === a)) === true) {
+    return err(invalidInput('Invalid availability', 'availability'));
+  }
+  if (source?.some((s) => !STENOGRAM_SOURCE_SYSTEMS.some((v) => v === s)) === true) {
+    return err(invalidInput('Invalid source system', 'sourceSystem'));
+  }
+  return ok({
+    ...common.value,
+    ...(availability !== undefined && { availability: { in: availability } }),
+    ...(source !== undefined && { sourceSystem: { in: source } }),
+    ...(input.includeAlternateCaptures?.eq === true && {
+      includeAlternateCaptures: { eq: true as const },
+    }),
+  });
+};
+
 export const yearRange = (year: number) => ({
   gte: `${String(year)}-01-01`,
   lte: `${String(year)}-12-31`,
 });
 
-const speechFilters = ({ chamber, sessionDate, year, mandateKey }: SpeechSearchFilter) => {
+const speechFilters = ({
+  chamber,
+  sessionDate,
+  year,
+  mandateKey,
+  availability,
+  sourceSystem,
+  includeAlternateCaptures,
+}: SpeechSearchFilter) => {
   const preferred = { term: { preferred: true } };
-  const filter: Record<string, unknown>[] = [
-    mandateKey === undefined
-      ? preferred
-      : {
-          bool: {
-            should: [preferred, { term: { speaker_only_here: true } }],
-            minimum_should_match: 1,
-          },
-        },
-  ];
+  const filter: Record<string, unknown>[] = [];
+  // One site's transcripts hold no second copy of a sitting, so asking for one site must not drop
+  // the joint sittings that the other site's copy leads.
+  const oneSite = sourceSystem?.in.length === 1;
+  if (includeAlternateCaptures?.eq !== true && !oneSite) {
+    filter.push(
+      mandateKey === undefined
+        ? preferred
+        : {
+            bool: {
+              should: [preferred, { term: { speaker_only_here: true } }],
+              minimum_should_match: 1,
+            },
+          }
+    );
+  }
   if (chamber !== undefined) filter.push({ terms: { chamber: chamber.in } });
   if (sessionDate !== undefined) filter.push({ range: { session_date: sessionDate } });
   if (year !== undefined) {
@@ -131,6 +175,8 @@ const speechFilters = ({ chamber, sessionDate, year, mandateKey }: SpeechSearchF
     else if (ranges.length === 1) filter.push(...ranges);
     else filter.push({ bool: { should: ranges, minimum_should_match: 1 } });
   }
+  if (availability !== undefined) filter.push({ terms: { availability: availability.in } });
+  if (sourceSystem !== undefined) filter.push({ terms: { source_system: sourceSystem.in } });
   if (mandateKey !== undefined) filter.push({ terms: { mandate_key: mandateKey.in } });
   return filter;
 };
@@ -144,6 +190,13 @@ export const rankedSpeechesBody = (q: string, filter: SpeechSearchFilter) => ({
   _source: ['session_key', 'text_hash'],
   query: { bool: { must: must(q), filter: speechFilters(filter) } },
   sort: [{ _score: 'desc' }, { session_date: 'desc' }, { speech_key: 'asc' }],
+});
+
+export const rankedSittingsBody = (q: string, filter: SpeechSearchFilter) => ({
+  ...rankedSpeechesBody(q, filter),
+  size: SITTING_SEARCH_SIZE,
+  collapse: { field: 'session_key' },
+  timeout: '2s',
 });
 
 export const speechFragmentsBody = (q: string, keys: readonly string[]) => ({

@@ -75,7 +75,7 @@ describe('mapMember — bigint/date as strings, no attrs bag, no PII', () => {
     group_name: 'PNL',
     group_id: 'pnl-camera_deputatilor',
     constituency_name: 'București',
-    birth_date: '1970-05-12', // ::text — a STRING, not a Date
+    birth_date: '1980-02-03', // ::text — a STRING, not a Date
     person_id: '2264', // bigint → string
     is_current: true,
     mandate_end_date: null,
@@ -88,7 +88,7 @@ describe('mapMember — bigint/date as strings, no attrs bag, no PII', () => {
     const m = mapMember(row);
     expect(m.personId).toBe('2264');
     expect(typeof m.personId).toBe('string');
-    expect(m.birthDate).toBe('1970-05-12');
+    expect(m.birthDate).toBe('1980-02-03');
   });
 
   /**
@@ -290,6 +290,8 @@ describe('mapBill — dates/timestamps as strings, no attrs bag, flat classifica
     status: 'in_progress',
     initiative_kind: null,
     initiative_kind_method: null,
+    promulgated_on: null,
+    promulgated_on_basis: null,
     source_updated_at: '2024-01-01T00:00:00Z',
     updated_at: '2024-01-02T00:00:00Z',
   };

@@ -2331,8 +2331,8 @@ describe('Campaign Admin User Interactions REST API', () => {
     } as unknown as LearningProgressRecordRow['record'];
 
     const initialRecords = new Map<string, LearningProgressRecordRow[]>();
-    initialRecords.set('user_33khfjyOugrQuZitvM1GLTWfeeg', [
-      makeRow('user_33khfjyOugrQuZitvM1GLTWfeeg', malformedRecord, '1'),
+    initialRecords.set('user_exampleAdministrator0000001', [
+      makeRow('user_exampleAdministrator0000001', malformedRecord, '1'),
     ]);
 
     const repo = makeFakeLearningProgressRepo({ initialRecords });
@@ -2349,7 +2349,7 @@ describe('Campaign Admin User Interactions REST API', () => {
       payload: {
         items: [
           {
-            userId: 'user_33khfjyOugrQuZitvM1GLTWfeeg',
+            userId: 'user_exampleAdministrator0000001',
             recordKey: malformedRecord.key,
             expectedUpdatedAt: malformedRecord.updatedAt,
             status: 'rejected',

@@ -42,6 +42,7 @@ import type {
   ParliamentMemberVoteActivity,
   ParliamentPerson,
   ParliamentPersonCandidate,
+  ParliamentPromulgatedLaws,
   ParliamentResolveDim,
   ParliamentSpeech,
   ParliamentSpeechActivity,
@@ -63,9 +64,23 @@ import type {
   CursorPage,
   CursorPageRequest,
   FilterInput,
+  MeiliClient,
   OffsetParams,
 } from '@/modules/shared/index.js';
 import type { Result } from 'neverthrow';
+
+export interface ParliamentUsecaseDeps {
+  readonly repo: ParliamentRepo;
+  /** Kernel Meili client for name resolution (null → pg fallback only). */
+  readonly meili: MeiliClient | null;
+  /** Speech counts kept by this process; without them the calendar reads the database. */
+  readonly speechDayCounts?: ParliamentSpeechDayCountsPort;
+}
+
+/** Without `speechSearch` a ranked search is refused; it is never replaced by another match. */
+export interface ParliamentStenogramUsecaseDeps extends ParliamentUsecaseDeps {
+  readonly speechSearch?: ParliamentSpeechSearchPort;
+}
 
 /** An offset page result (rows + bounded total). */
 export interface OffsetResult<T> {
@@ -183,6 +198,8 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
   ): Promise<Result<OffsetResult<ParliamentBill>, ApiError>>;
   /** Exact stage counts under the list's filters minus `status` (one grouped statement). */
   billStatusCounts(filter: FilterInput): Promise<Result<ParliamentBillStatusCounts, ApiError>>;
+  /** Distinct laws promulgated between two days, both included. */
+  promulgatedLaws(from: string, to: string): Promise<Result<ParliamentPromulgatedLaws, ApiError>>;
   findBill(billKey: string): Promise<Result<ParliamentBill | null, ApiError>>; // bills_pkey
   /**
    * Dossier view set: [billKey] plus its resolved-pair dup-group sibling (the
@@ -629,7 +646,8 @@ export interface ParliamentStenogramRepo {
   >;
   readSpeechSearchRows(
     keys: readonly string[],
-    filter: SpeechSearchFilter
+    filter: SpeechSearchFilter,
+    target?: SpeechSearchTarget
   ): Promise<Result<readonly SpeechSearchRow[], ParliamentStenogramError>>;
   /** One session by PK. Resolves null for an unknown OR non-public row (no deep-link leak). */
   findStenogramSession(
@@ -704,7 +722,12 @@ export interface ParliamentStenogramRepo {
   >;
 }
 
+export type SpeechSearchTarget = 'speeches' | 'sittings';
+
 export interface SpeechSearchFilter extends FilterInput {
+  availability?: { in: string[] };
+  sourceSystem?: { in: string[] };
+  includeAlternateCaptures?: { eq: true };
   chamber?: { in: string[] };
   year?: { in: number[] };
   mandateKey?: { in: string[] };
@@ -726,7 +749,8 @@ export interface RankedSpeech {
 export interface ParliamentSpeechSearchPort {
   rank(
     q: string,
-    filter: SpeechSearchFilter
+    filter: SpeechSearchFilter,
+    target?: SpeechSearchTarget
   ): Promise<
     Result<
       {
