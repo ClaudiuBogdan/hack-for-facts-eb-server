@@ -26,7 +26,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { parseExactCitation } from './citation.js';
-import { isCourtReport } from './court-reports.js';
+import { courtRole, isCourtReport } from './court-reports.js';
 import { LEGAL_LIVE_STATUSES, toEngineFilter } from './legal-engine-filter.js';
 import { searchWithEngine } from './legal-engine-search.js';
 import { LEGAL_ORIGINAL_TEXT_CAVEAT, amendmentCountPhrase } from './provenance.js';
@@ -212,6 +212,44 @@ export const getExternalAct = (
 
 // ── timeline (base + graph): merge status events with amendment edges ──────────
 
+const isFragment = (fragment: string | null | undefined): boolean =>
+  fragment !== null && fragment !== undefined && fragment !== '';
+
+/**
+ * The acts known to repeal the act as a whole. A repeal reference alone does not
+ * say whether an article or the act is repealed, and the Portal's mark says that
+ * the act is repealed, not by whom:
+ * - the act that a held text names, also for a day still ahead;
+ * - on an act with the Portal's mark, the only act linked as repealing it, not
+ *   counting court decisions and references that name a fragment. The same rule
+ *   as for the stated events (shell/repo/v2/held-status.ts, `onlyRepealer`).
+ */
+const wholeRepealSources = (
+  act: LegalAct | null,
+  edges: readonly LegalIncomingEdge[]
+): ReadonlySet<string> => {
+  const evidence = act?.statusEvidence ?? {};
+  const ids = (key: string): string[] => {
+    const value = evidence[key];
+    return Array.isArray(value) ? value.map(String) : [];
+  };
+  if (evidence['signal'] === 'held_text' || evidence['signal'] === 'reviewed_text') {
+    return new Set([...ids('abrogated_by'), ...ids('repealed_by')]);
+  }
+  if (act?.status !== 'abrogat' || !ids('signals').includes('marker')) return new Set();
+  const sources = new Set(
+    edges.flatMap(({ edge, sourceAct }) =>
+      // an act the join did not find counts as one more: it could be the one
+      edge.relation === 'abroga' &&
+      !isFragment(edge.targetFragment) &&
+      courtRole(sourceAct) === null
+        ? [sourceAct?.actId ?? '']
+        : []
+    )
+  );
+  return sources.size === 1 ? sources : new Set();
+};
+
 export const getActTimeline = async (
   base: LegalRepoBase,
   graph: LegalGraphRepo,
@@ -261,16 +299,21 @@ export const getActTimeline = async (
       evidence: e.evidence,
     });
   }
+  const wholeRepeals = wholeRepealSources(act, edgesComplete ? edges : []);
   for (const { edge, sourceAct } of edges) {
     // A judicial court decision's modifica/completeaza reference to a non-court
     // act cites a change, it does not make one (I-28): the stored status events
     // omit it, and so does this view. Its repeal references stay, as the stored
     // judicial repeal events do. Every reference stays in `links`.
     if (act !== null && isCourtReport(edge.relation, sourceAct, act)) continue;
+    const citation = sourceAct?.displayCitation ?? edge.targetRaw;
     entries.push({
       kind: 'amendment',
       effectiveDate: sourceAct?.entryIntoForce ?? null,
-      label: `${edge.relation} de ${sourceAct?.displayCitation ?? edge.targetRaw}`,
+      label:
+        edge.relation === 'abroga' && !wholeRepeals.has(sourceAct?.actId ?? '')
+          ? `abrogare, posibil parțială, prin ${citation}`
+          : `${edge.relation} de ${citation}`,
       eventSource: null,
       relatedActId: sourceAct?.actId ?? null,
       evidence: null,
@@ -708,8 +751,10 @@ export const searchLegal = async (
             : `Numărul ${exact.actNumber}/${String(exact.actYear)} desemnează cel puțin ${String(eligible.length)} acte diferite (lista este limitată); precizați emitentul.`
         );
       }
-      // An act the previous corpus lacks has no status or amendment count to state.
-      for (const card of cards) if (card.bridged !== false) caveats.push(honestyCaveat(card));
+      // An act the previous corpus lacks has no amendment count, and a status only from the held texts.
+      for (const card of cards)
+        if (card.bridged !== false || card.statusStated !== false)
+          caveats.push(honestyCaveat(card));
       caveats.push(
         deps.v2Engine !== undefined ? V2_CONSOLIDATION_CAVEAT : LEGAL_ORIGINAL_TEXT_CAVEAT
       );
@@ -911,7 +956,7 @@ const historicalCaveats = (
 };
 
 const honestyCaveat = (card: LegalActCard): string =>
-  `${card.displayCitation}: ${card.statusStated === false ? 'status neevaluat' : `status ${card.status}`}; ${amendmentCountPhrase(card.amendedAfterPublication)}.`;
+  `${card.displayCitation}: ${card.statusStated === false ? 'status neevaluat' : `status ${card.status}`}; ${amendmentCountPhrase(card.bridged === false ? null : card.amendedAfterPublication)}.`;
 
 // The client's act page (I-23: `/legal/...` is not a client route, and it has
 // no `section` parameter — its deep link is `nod`, a document-node path).

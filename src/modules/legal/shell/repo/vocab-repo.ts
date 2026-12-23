@@ -6,7 +6,7 @@
  * controlled vocabs with live counts.
  */
 
-import { sql, type Kysely, type RawBuilder, type SqlBool } from 'kysely';
+import { sql, type Kysely, type SqlBool } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
 import {
@@ -85,19 +85,25 @@ export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRe
     const pattern = `%${esc(q.trim())}%`;
     try {
       if (dim === 'act_type' || dim === 'status') {
-        const value: RawBuilder<string | null> =
+        const stated = dim === 'status' ? await gate?.status() : undefined;
+        // On the bridge a status hint counts the acts the status filter finds.
+        const value =
           dim === 'act_type'
             ? sql.ref('a.act_type')
-            : (gate?.status('a') ?? sql.ref<string>('a.status'));
-        const rows = await db
-          .selectFrom('legal.acts as a')
-          .select([value.as('value'), sql<string>`count(*)`.as('cnt')])
-          .where(sql<boolean>`${value} ilike ${pattern} escape '\\'`)
-          .where(actGate)
-          .groupBy(value)
-          .orderBy(sql`count(*) desc`)
-          .limit(capped)
-          .execute();
+            : stated === undefined
+              ? sql.ref('a.status')
+              : sql`coalesce(${stated.of('a')}, 'necunoscut')`;
+        const from =
+          stated === undefined
+            ? sql`legal.acts a where ${actGate}`
+            : sql`legal_v2.acts v left join legal.acts a on a.act_id = v.act_id
+                  ${stated.join(sql.ref('v.act_id'))}
+                  where v.privacy_class = 'public' and not v.ended`;
+        const { rows } = await sql<{ value: string | null; cnt: string }>`
+          select ${value} as value, count(*) as cnt
+            from ${from} and ${value} ilike ${pattern} escape '\\'
+           group by 1 order by count(*) desc limit ${capped}
+        `.execute(db);
         return ok(
           rows
             .filter((r): r is { value: string; cnt: string } => r.value !== null)
