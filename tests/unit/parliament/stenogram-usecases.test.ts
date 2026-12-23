@@ -628,7 +628,8 @@ describe('listParliamentStenogramSessions — sitting list', () => {
     expect(r._unsafeUnwrap().items).toHaveLength(2);
   });
 
-  it.each(['buget', 'x'.repeat(500)])('refuses a term', async (q) => {
+  it('reports a missing index for a valid term', async () => {
+    const q = 'stea';
     const r = await listParliamentStenogramSessions(deps(twoSessions), {
       filter: {},
       page: { first: 10 },

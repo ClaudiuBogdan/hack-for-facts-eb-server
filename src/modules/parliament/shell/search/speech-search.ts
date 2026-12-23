@@ -2,13 +2,16 @@ import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { err, ok } from 'neverthrow';
 
+import { groupedSearch } from './grouped-search.js';
+import { utcEpochDay } from '../../core/speech-input.js';
 import {
+  rankedSittingsBody,
   rankedSpeechesBody,
+  SITTING_SEARCH_SIZE,
   speechFragmentsBody,
   SPEECH_SEARCH_SIZE,
 } from '../../core/speech-search-query.js';
 import { searchUnavailable } from '../../core/types.js';
-import { utcEpochDay } from '../../core/usecases.js';
 
 import type { ParliamentSpeechSearchPort, RankedSpeech } from '../../core/ports.js';
 import type { OpenSearchClient } from '@/modules/shared/index.js';
@@ -123,22 +126,31 @@ export const makeSpeechSearch = ({
   };
 
   return {
-    async rank(q, filter) {
+    async rank(q, filter, target = 'speeches') {
       const asOf = await metadata();
       if (asOf === null) return err(searchUnavailable('index refused'));
-      const raw = await search(rankedSpeechesBody(q, filter));
-      if (raw === null) return err(searchUnavailable('engine failed'));
+      const grouped = target === 'sittings';
+      const result = grouped
+        ? await groupedSearch(() => search(rankedSittingsBody(q, filter)))
+        : ok(await search(rankedSpeechesBody(q, filter)));
+      if (result.isErr()) return err(result.error);
+      const raw = result.value;
+      if (raw === null || (grouped && raw.length > SITTING_SEARCH_SIZE))
+        return err(searchUnavailable('engine failed'));
       const hits: RankedSpeech[] = [];
       const seen = new Set<string>();
+      const sessions = new Set<string>();
       for (const hit of raw) {
         if (
           !Value.Check(RankHitSchema, hit) ||
           (hit._index !== undefined && hit._index !== index) ||
-          seen.has(hit._id)
+          seen.has(hit._id) ||
+          (grouped && sessions.has(hit._source.session_key))
         ) {
           return err(searchUnavailable('engine failed'));
         }
         seen.add(hit._id);
+        if (grouped) sessions.add(hit._source.session_key);
         hits.push({
           speechKey: hit._id,
           sessionKey: hit._source.session_key,

@@ -168,6 +168,8 @@ export interface BillRow {
   status: string;
   initiative_kind: string | null;
   initiative_kind_method: string | null;
+  promulgated_on: string | null;
+  promulgated_on_basis: string | null;
   source_updated_at: string | null;
   updated_at: string | null;
 }
@@ -207,6 +209,8 @@ export const mapBill = (r: BillRow): ParliamentBill => ({
   status: r.status,
   initiativeKind: r.initiative_kind,
   initiativeKindMethod: r.initiative_kind_method,
+  promulgatedAt: r.promulgated_on,
+  promulgatedAtBasis: r.promulgated_on_basis,
   sourceUpdatedAt: r.source_updated_at,
   updatedAt: r.updated_at,
 });
