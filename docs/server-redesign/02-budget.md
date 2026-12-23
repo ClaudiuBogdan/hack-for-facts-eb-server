@@ -155,10 +155,15 @@ MV, where per-year normalization factors apply algebraically to MV sums — see 
 tables (`budget_year`, `period_year/_month`, `allocation` keys). They are the
 "official/planned vs actual" surface. **Live caveat (BUDGET_NOTES 2026-06-14):**
 `bgc_official_facts` and `quarterly_allocations` currently load **0 rows** (extract
-defect, tracked); `approved_budget_facts` is fully loaded. The plan exposes the
-`budget_official` endpoints but **capability-gates** them: if a table is empty the
+defect, tracked). The plan exposes the `budget_official` endpoint
+(`budgetVsExecution`) but **capability-gates** it: if a table is empty the
 endpoint returns `{ data: [], caveats: ['budget-official execution facts not yet
 loaded'] }` rather than 404/500 (§10).
+
+**Approved amounts (2026-12-23):** `budgetApprovedRecords` serves them, from
+`budget.approved_budget_lines`: one record per line of the law, with its edition,
+authority, codes, credit type and source document (NATIONAL_BUDGET_API.md). It
+replaces `budgetApprovedFacts`, which is no longer in the schema.
 
 ---
 
@@ -300,9 +305,6 @@ export interface AggregatedBudgetRow {
   readonly amount: string; // Money (normalized when requested)
 }
 
-export interface ApprovedBudgetFact {
-  /* budget.approved_budget_facts */
-}
 export interface BudgetVsExecutionRow {
   /* budget.execution_vs_budget view */
 }
@@ -380,9 +382,6 @@ export interface BudgetRepo {
   listFundingSources(q: DimensionQuery): Promise<Result<Page<FundingSource>, ApiError>>;
 
   // ---- budget-official (un-partitioned; capability-gated on row presence) ----
-  listApprovedBudgetFacts(
-    q: ApprovedFactQuery
-  ): Promise<Result<Page<ApprovedBudgetFact>, ApiError>>;
   budgetVsExecution(q: VsBudgetQuery): Promise<Result<Page<BudgetVsExecutionRow>, ApiError>>;
 
   // ---- contributor support (§4.4) ----
@@ -561,7 +560,6 @@ an OpenAPI fragment merged at `/api/v1/openapi.json`.
 | GET    | `/budget/classifications/economic`     | `DimensionQuery`                                                                   | `Classification[]`          | offset                                     | 1 h   | 5 s     |
 | GET    | `/budget/sectors`                      | `DimensionQuery`                                                                   | `BudgetSector[]`            | offset                                     | 1 h   | 5 s     |
 | GET    | `/budget/funding-sources`              | `DimensionQuery`                                                                   | `FundingSource[]`           | offset                                     | 1 h   | 5 s     |
-| GET    | `/budget/official/approved`            | `ApprovedFactQuery` (budget_year, measure_kind…)                                   | `ApprovedBudgetFact[]`      | offset (cheap)                             | 1 h   | 5 s     |
 | GET    | `/budget/official/vs-execution`        | `VsBudgetQuery`                                                                    | `BudgetVsExecutionRow[]`    | offset                                     | 1 h   | 15 s    |
 | GET    | `/budget/filters/resolve`              | `?dim={entity\|territory\|functional\|economic}&q=`                                | `Match[]`                   | none (≤20)                                 | 300 s | 5 s     |
 
@@ -619,7 +617,7 @@ type BudgetAggregatedRow { functionalCode: String! functionalName: String
 type BudgetCountyHeatmapPoint { countyCode: String! countyName: String year: Int! amount: Money! perCapita: Money }
 type BudgetRankedEntity { entityCui: CUI! entity: Entity year: Int! reportType: BudgetReportType!
   amount: Money! perCapita: Money population: Int }
-type BudgetApprovedFact { … } type BudgetVsExecutionRow { … }
+type BudgetVsExecutionRow { … }
 
 # Relay connections (same cursor encoder as REST, §14.3)
 type BudgetExecutionLineItemConnection { edges: [BudgetExecutionLineItemEdge!]! pageInfo: PageInfo! estimatedTotal: Int }
@@ -641,7 +639,6 @@ extend type Query {
   budgetEconomicClassifications(search: String, codes: [String!], page: Int, pageSize: Int): BudgetClassificationConnection!
   budgetSectorCatalog(search: String, ids: [Int!]): [BudgetSectorCatalogEntry!]!   # renamed 2026-09-02: the legacy `budgetSectors` root keeps its name on the kernel (design 13 §3)
   budgetFundingSources(search: String, ids: [Int!]): [BudgetFundingSource!]!
-  budgetApprovedFacts(filter: BudgetApprovedFactFilterInput!, page: Int, pageSize: Int): BudgetApprovedFactConnection!
   budgetVsExecution(filter: BudgetVsExecutionFilterInput!, page: Int, pageSize: Int): BudgetVsExecutionConnection!
   budgetResolveFilter(dim: BudgetFilterDim!, q: String!, limit: Int = 10): [BudgetFilterMatch!]!
 }
@@ -938,10 +935,9 @@ budget.execution_vs_budget` = 0** — the view's FROM is `bgc_official_facts`
    (LEFT JOIN approved), so with bgc empty the view returns **zero rows**, NOT
    "approved with null execution." Therefore `/budget/official/vs-execution` is
    **fully empty** until the bgc extract is fixed; the capability gate keys on
-   `bgc_official_facts` row count (not `approved_budget_facts`) and returns
+   `bgc_official_facts` row count and returns
    `{ data: [], caveats: ['budget-official execution bulletins not yet loaded;
-vs-execution comparison unavailable'] }`. `approved_budget_facts` (3.3M) IS
-   available, so `/budget/official/approved` works on its own.
+vs-execution comparison unavailable'] }`.
 3. **`search.documents` budget projection deferred.** Autocomplete uses the kernel
    identity hub fallback. Risk: budget entities not in global search until the
    search lane writes `budget_entity` docs. Acceptable (discovery tool covers it).

@@ -1,8 +1,8 @@
 /**
  * Budget repository — REPORTS, DIMENSIONS, OFFICIAL BUDGET and CONTRIBUTOR
  * SUPPORT (codebase plan §WP5): report metadata, the capability-gated
- * functional/economic/sector/funding-source catalogs, the approved-budget
- * facts and the budget-vs-execution rows, and the entity presence and profile
+ * functional/economic/sector/funding-source catalogs, the
+ * budget-vs-execution rows, and the entity presence and profile
  * slice the contributor surface reads. Moved out of the `makeBudgetRepo`
  * closure unchanged; the closure state it used arrives as the shared context.
  */
@@ -31,7 +31,6 @@ import { fieldOf } from './filter-helpers.js';
 import { publicEntityIdentitySql } from './legacy-entity-predicates.js';
 import {
   execReportType,
-  mapApprovedFact,
   mapClassification,
   mapFundingSource,
   mapReport,
@@ -39,10 +38,9 @@ import {
   type ReportRow,
 } from './mappers.js';
 import { EXECUTION_REPORT_TYPE_LABELS } from '../../core/constants.js';
-import { budgetApprovedFactFilterSpec, budgetReportFilterSpec } from '../../core/filters.js';
+import { budgetReportFilterSpec } from '../../core/filters.js';
 
 import type {
-  ApprovedBudgetFact,
   BudgetClassification,
   BudgetFundingSource,
   BudgetProfileSlice,
@@ -291,43 +289,6 @@ export const makeCatalogReads = (ctx: BudgetRepoContext) => {
   // budget-official (capability-gated on row presence)
   // ───────────────────────────────────────────────────────────────────────────
 
-  const listApprovedBudgetFacts = async (q: {
-    filter: FilterInput;
-    page: number;
-    pageSize: number;
-  }): Promise<Result<GatedOffsetPage<ApprovedBudgetFact>, ApiError>> => {
-    const built = toConditionBuilders(budgetApprovedFactFilterSpec, q.filter);
-    if (built.isErr()) return err(built.error);
-    const page = clamp(q.page, 1, 100000);
-    const pageSize = clamp(q.pageSize, 1, OFFICIAL_PAGE_MAX);
-    try {
-      const rows = await db
-        .selectFrom('budget.approved_budget_facts as af')
-        .select([
-          'af.fact_id',
-          'af.budget_year',
-          'af.measure_year',
-          'af.budget_component',
-          'af.functional_code',
-          'af.economic_code',
-          'af.program_code',
-          'af.label',
-          'af.measure_kind',
-          sql<string | null>`af.amount_value::text`.as('amount_value'),
-          'af.unit',
-        ])
-        .where(composeAnd(built.value))
-        .orderBy('af.budget_year', 'desc')
-        .orderBy('af.fact_id', 'asc')
-        .limit(pageSize)
-        .offset((page - 1) * pageSize)
-        .execute();
-      return ok({ items: rows.map(mapApprovedFact), total: null, estimated: true, caveats: [] });
-    } catch (error) {
-      return err(databaseError('listApprovedBudgetFacts failed', error));
-    }
-  };
-
   const budgetVsExecution = async (q: {
     budgetYear?: number;
     page: number;
@@ -509,7 +470,6 @@ export const makeCatalogReads = (ctx: BudgetRepoContext) => {
     listEconomicClassifications,
     listBudgetSectors,
     listFundingSources,
-    listApprovedBudgetFacts,
     budgetVsExecution,
     presenceFor,
     profileSlice,

@@ -13,7 +13,6 @@ import { describe, expect, it } from 'vitest';
 import {
   BUDGET_COMMITMENT_VIRTUAL_FIELDS,
   BUDGET_FACT_VIRTUAL_FIELDS,
-  budgetApprovedFactFilterSpec,
   budgetCommitmentFactFilterSpec,
   budgetCommitmentFactKernelSpec,
   budgetFactFilterSpec,
@@ -37,7 +36,6 @@ const ALL_SPECS = [
   budgetCommitmentFactFilterSpec,
   budgetRankingFilterSpec,
   budgetReportFilterSpec,
-  budgetApprovedFactFilterSpec,
 ];
 
 describe('budget filter specs — surfaces derive', () => {

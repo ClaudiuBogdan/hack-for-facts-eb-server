@@ -590,59 +590,11 @@ export const budgetReportFilterSpec: CollectionFilterSpec = {
   sort: { default: 'report_date', allowed: ['report_date', 'reporting_year'] },
 };
 
-// ── approved-fact spec (budget-official; capability-gated) ─────────────────────
-
-export const budgetApprovedFactFilterSpec: CollectionFilterSpec = {
-  collection: 'budget_approved_fact',
-  fields: [
-    {
-      name: 'budgetYear',
-      type: 'int',
-      ops: ['eq', 'in', 'between'],
-      column: { alias: 'af', column: 'budget_year' },
-    },
-    {
-      name: 'measureYear',
-      type: 'int',
-      ops: ['eq'],
-      column: { alias: 'af', column: 'measure_year' },
-    },
-    {
-      name: 'measureKind',
-      type: 'string',
-      ops: ['eq', 'in'],
-      array: true,
-      column: { alias: 'af', column: 'measure_kind' },
-    },
-    {
-      name: 'budgetComponent',
-      type: 'string',
-      ops: ['eq', 'in'],
-      array: true,
-      column: { alias: 'af', column: 'budget_component' },
-    },
-    {
-      name: 'functionalCode',
-      type: 'string',
-      ops: ['eq', 'prefix'],
-      column: { alias: 'af', column: 'functional_code' },
-    },
-    {
-      name: 'economicCode',
-      type: 'string',
-      ops: ['eq', 'prefix'],
-      column: { alias: 'af', column: 'economic_code' },
-    },
-  ],
-  sort: { default: 'budget_year', allowed: ['budget_year', 'amount_value'] },
-};
-
 export const BUDGET_FILTER_SPECS = {
   fact: budgetFactFilterSpec,
   commitmentFact: budgetCommitmentFactFilterSpec,
   ranking: budgetRankingFilterSpec,
   report: budgetReportFilterSpec,
-  approvedFact: budgetApprovedFactFilterSpec,
 } as const;
 
 /**
