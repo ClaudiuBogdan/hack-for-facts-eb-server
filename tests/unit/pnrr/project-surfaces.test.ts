@@ -223,7 +223,89 @@ describe('PNRR project API surfaces', () => {
     expect(projects.pathname).toBe('/pnrr');
     expect(projects.searchParams.get('view')).toBe('projects');
     expect(projects.searchParams.get('components')).toBe('["C15"]');
-    expect(repo.getProjectFacets).toHaveBeenCalledWith(filter);
+    // One call per surface: a call from GraphQL or MCP must not stand in for REST.
+    expect(vi.mocked(repo.getProjectFacets).mock.calls).toEqual([[filter], [filter], [filter]]);
+  });
+
+  describe('REST project list and facets: the query reaches the read', () => {
+    const QUERY = {
+      componentCode: 'C15',
+      beneficiaryCui: '4297649',
+      countySiruta: '39',
+      from: '2026-01-01',
+      to: '2026-06-30',
+      contractNumber: '2255DOT',
+      measureCode: 'I9',
+      status: 'FINALIZAT',
+      assertReleaseId: RELEASE.releaseId,
+    };
+    const FILTER = {
+      componentCode: { eq: 'C15' },
+      beneficiaryCui: { eq: '4297649' },
+      countySiruta: { eq: '39' },
+      contractNumber: { eq: '2255DOT' },
+      measureCode: { eq: 'I9' },
+      status: { eq: 'FINALIZAT' },
+      snapshotDate: { between: { from: '2026-01-01', to: '2026-06-30' } },
+    };
+
+    /** Answers one request and gives back the query as the route's schema decoded it. */
+    const get = async (repo: PnrrRepository, path: string, query: Record<string, string>) => {
+      const app = createFastify({ logger: false });
+      apps.push(app);
+      let decoded: unknown;
+      app.addHook('preHandler', async (request) => {
+        decoded = { ...(request.query as Record<string, unknown>) };
+      });
+      await app.register(makePnrrRestRoutes({ repo }), { prefix: '/api/v1/pnrr' });
+      const response = await app.inject({ method: 'GET', url: `/api/v1/pnrr${path}`, query });
+      return { response, decoded };
+    };
+
+    it('list: keeps every filter, the page size, the cursor and the release', async () => {
+      const repo = repoStub();
+      const { response, decoded } = await get(repo, '/projects', {
+        ...QUERY,
+        first: '3',
+        after: 'next-page',
+        unknown: 'dropped',
+      });
+      expect(response.statusCode).toBe(200);
+      expect(decoded).toEqual({ ...QUERY, first: 3, after: 'next-page' });
+      expect(vi.mocked(repo.listProjects).mock.calls).toEqual([
+        [FILTER, { first: 3, after: 'next-page' }, RELEASE.releaseId],
+      ]);
+    });
+
+    it('facets: keeps every filter and the release', async () => {
+      const repo = repoStub();
+      const { response, decoded } = await get(repo, '/projects/facets', QUERY);
+      expect(response.statusCode).toBe(200);
+      expect(decoded).toEqual({ ...QUERY, first: 20 });
+      expect(vi.mocked(repo.getProjectFacets).mock.calls).toEqual([[FILTER]]);
+    });
+
+    it.each(['/projects', '/projects/facets'])(
+      '%s: refuses what it cannot apply instead of ignoring it',
+      async (path) => {
+        const repo = repoStub();
+        const refused = async (query: Record<string, string>) => {
+          const { response } = await get(repo, path, query);
+          return [response.statusCode, response.json<{ error: string }>().error];
+        };
+        expect(await refused({ currency: 'EUR' })).toEqual([400, 'InvalidInput']);
+        expect(await refused({ from: '2026-06-30', to: '2026-01-01' })).toEqual([
+          400,
+          'InvalidInput',
+        ]);
+        expect(await refused({ assertReleaseId: 'stale-release' })).toEqual([
+          409,
+          'RELEASE_MISMATCH',
+        ]);
+        expect(repo.listProjects).not.toHaveBeenCalled();
+        expect(repo.getProjectFacets).not.toHaveBeenCalled();
+      }
+    );
   });
 
   it('links the geographic and anomaly tools to the current dashboard views', async () => {

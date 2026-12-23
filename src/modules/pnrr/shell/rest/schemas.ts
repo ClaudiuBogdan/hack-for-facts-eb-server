@@ -13,19 +13,21 @@ export const PnrrScopeQuerySchema = Type.Object(
   { additionalProperties: false }
 );
 
-export const PnrrProjectsQuerySchema = Type.Intersect([
-  PnrrScopeQuerySchema,
-  Type.Object(
-    {
-      contractNumber: Type.Optional(Type.String({ maxLength: 200 })),
-      measureCode: Type.Optional(Type.String({ maxLength: 64 })),
-      status: Type.Optional(Type.String({ maxLength: 100 })),
-      first: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, default: 20 })),
-      after: Type.Optional(Type.String({ maxLength: 4096 })),
-    },
-    { additionalProperties: false }
-  ),
-]);
+/**
+ * One object, not an intersection: Fastify removes the keys a closed object does not know, so two
+ * closed halves would each drop the other half's parameters before the handler runs.
+ */
+export const PnrrProjectsQuerySchema = Type.Object(
+  {
+    ...PnrrScopeQuerySchema.properties,
+    contractNumber: Type.Optional(Type.String({ maxLength: 200 })),
+    measureCode: Type.Optional(Type.String({ maxLength: 64 })),
+    status: Type.Optional(Type.String({ maxLength: 100 })),
+    first: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, default: 20 })),
+    after: Type.Optional(Type.String({ maxLength: 4096 })),
+  },
+  { additionalProperties: false }
+);
 
 export const PnrrOrganizationsQuerySchema = Type.Object(
   {

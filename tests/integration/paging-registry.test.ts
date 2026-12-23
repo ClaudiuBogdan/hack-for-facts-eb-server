@@ -762,18 +762,9 @@ describe('every gated surface refuses an anonymous later page', () => {
     expect(failures).toEqual([]);
   });
 
-  /**
-   * Routes whose own query validation drops the continuation before any hook sees it (a TypeBox
-   * Intersect whose first part forbids other keys): a later page cannot be asked there at all,
-   * signed in or not. Reported as a PNRR defect; remove the entry when it is fixed.
-   */
-  const CONTINUATION_DROPPED_BY_ROUTE = new Set(['GET /api/v1/pnrr/projects']);
-
   it('REST: each gated route answers 401 AUTH_REQUIRED', async () => {
     const failures: string[] = [];
-    for (const surface of gated.filter(
-      (entry) => entry.transport === 'rest' && !CONTINUATION_DROPPED_BY_ROUTE.has(entry.name)
-    )) {
+    for (const surface of gated.filter((entry) => entry.transport === 'rest')) {
       const continuation = surface.args.find((arg) => arg.kind !== 'size');
       if (continuation === undefined) continue;
       const path = surface.name
