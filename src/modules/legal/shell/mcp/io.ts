@@ -68,7 +68,7 @@ export const searchLegalActsInput = {
     .boolean()
     .optional()
     .describe(
-      'Include abrogated/repealed acts in a search by words (default false). An exact citation finds them either way.'
+      'Include abrogated/repealed acts in a search by words (default false). A q that is only a citation, without a filter, finds them either way.'
     ),
   includeSuspicious: z
     .literal(false)

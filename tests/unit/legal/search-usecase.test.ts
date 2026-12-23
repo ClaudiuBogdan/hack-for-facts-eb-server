@@ -269,6 +269,32 @@ describe('searchLegal — a citation number is a candidate set (I-21)', () => {
     byId.set(ordin1of2020[0]!.actId, ordin1of2020[0]!);
   });
 
+  it('orders before it cuts: in force, then not known, then repealed', async () => {
+    const statuses = ['abrogat', 'necunoscut', 'in-vigoare'] as const;
+    const rows = statuses.map((status, i): LegalActCard => ({ ...ordin1of2020[i]!, status }));
+    rows.forEach((row) => byId.set(row.actId, row));
+    const shown = async (limit: number) => {
+      const out = (
+        await searchLegal(ordinDeps(rows), ask('ordinul 1/2020', limit))
+      )._unsafeUnwrap();
+      expect(out.actsTotal).toBe(3);
+      return out.acts.map((hit) => hit.act.status);
+    };
+    expect(await shown(1)).toEqual(['in-vigoare']);
+    expect(await shown(3)).toEqual(['in-vigoare', 'necunoscut', 'abrogat']);
+    rows.forEach((row, i) => byId.set(row.actId, ordin1of2020[i]!));
+  });
+
+  it('a citation with a filter is a search by words, which leaves repealed acts out', async () => {
+    const searchDocs = vi.fn(async () => ok([] as LegalDocHit[]));
+    const query = { ...ask('ordinul 1/2020'), filter: { actType: { eq: 'ordin' } } };
+    await searchLegal(ordinDeps(ordin1of2020, searchDocs), query);
+    expect(searchDocs).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ includeHistorical: false })
+    );
+  });
+
   describe('a repealed act named by its number', () => {
     const law: LegalActCard = {
       ...card,
@@ -322,6 +348,7 @@ describe('searchLegal — a citation number is a candidate set (I-21)', () => {
     it('does not take the day or the act from old links', async () => {
       const { caveat, findActsByIds } = await askLaw({
         signals: ['marker', 'edge'],
+        effective_date: '2026-08-25',
         abrogated_by: [2861289, 7],
       });
       expect(caveat).toContain('status abrogat; 109');

@@ -38,11 +38,12 @@ behaviour unchanged.
   A bridged title or summary is withheld when the old document's render rows are not all public.
 
 - **Bridge details.** The act lists inside status evidence, `statusEvidence.abrogated_by` and `repealed_by` (a repeal
-  still ahead), keep only acts public in legal_v2. A citing act is resolved through `act_documents`, so a public non-canonical citing document counts, as
-  it does in the amendment count. Vocabulary counts over summaries also need the old document's render rows public.
-- **Search by citation.** A `q` that is exactly one citation finds every act with that number, repealed ones too, those
-  in force first. The caveat states the status and, when a held text states the repeal, its first day and the public
-  act that made it. `includeHistorical` matters only for a search by words.
+  still ahead), keep only acts public in legal_v2. A citing act is resolved through `act_documents`, so a public
+  non-canonical citing document counts, as it does in the amendment count. Vocabulary counts over summaries also need the old document's render rows public.
+- **Search by citation.** A `q` that is exactly one citation, with no filter and not on the sections channel, finds
+  every act with that number, repealed ones too: known to be in force first, status not known next, repealed last.
+  The caveat states the status and, when a held text states the repeal, its first day and the public act that made it.
+  Everything else is a search by words, where `includeHistorical` decides.
 - **Citation.** legal_v2 stores the act's natural key (`lege:363:2018:`) in `acts.display_citation` until the loader
   ports its formatter. The API formats `displayCitation` from legal_v2's own type, number, year and issuer with a port
   of the scrapper's `displayCitation` (`core/v2/display-citation.ts`), e.g. `Legea nr. 363/2018`, `HG nr. 5/2020`,

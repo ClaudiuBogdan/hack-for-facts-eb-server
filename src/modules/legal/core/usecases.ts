@@ -742,10 +742,13 @@ export const searchLegal = async (
     if (found.isErr()) return err(found.error);
     const complete = found.value.length <= CITATION_CANDIDATE_LIMIT;
     // The historical gate does not apply (owner, 2026-12-23): who names an act by its
-    // number is told that it is repealed, not that it does not exist. In force first.
-    const inForce = (act: LegalAct): boolean => LEGAL_LIVE_STATUSES.includes(act.status);
-    const read = found.value.slice(0, CITATION_CANDIDATE_LIMIT);
-    const holders = [...read.filter(inForce), ...read.filter((act) => !inForce(act))];
+    // number is told that it is repealed, not that it does not exist. Acts known to be
+    // in force come first, repealed ones last.
+    const rank = (act: LegalAct): number =>
+      act.status === 'necunoscut' ? 1 : LEGAL_LIVE_STATUSES.includes(act.status) ? 0 : 2;
+    const holders = found.value
+      .slice(0, CITATION_CANDIDATE_LIMIT)
+      .sort((a, b) => rank(a) - rank(b));
     if (holders.length > 0) {
       const shown = holders.slice(0, Math.max(1, query.limit));
       const cardResults = await Promise.all(
