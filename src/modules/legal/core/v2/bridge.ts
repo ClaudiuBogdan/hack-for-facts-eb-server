@@ -73,7 +73,10 @@ const heldEvidence = (held: V2HeldStatus): Record<string, unknown> => ({
         effective_date: held.repealedFrom,
         abrogated_by: held.byActId === null ? [] : [Number(held.byActId)],
       }
-    : held.repealedFrom !== null && { repealed_from: held.repealedFrom }),
+    : held.repealedFrom !== null && {
+        repealed_from: held.repealedFrom,
+        ...(held.byActId !== null && { repealed_by: [Number(held.byActId)] }),
+      }),
 });
 
 /** The bridged fields of an act whose status the held texts give. */

@@ -379,58 +379,80 @@ describe('getActTimeline — court reports are not amendments (I-28)', () => {
 });
 
 describe('getActTimeline — a repeal that only a link claims', () => {
-  const repealedBy = (sourceActId: string): LegalIncomingEdge =>
-    ({
-      edge: { relation: 'abroga', targetRaw: 'x' },
-      sourceAct: {
-        actId: sourceActId,
-        actType: 'oug',
-        displayCitation: `OUG nr. ${sourceActId}`,
-        entryIntoForce: '2024-10-25',
-        issuerSlug: 'guvernul',
-      },
-    }) as unknown as LegalIncomingEdge;
+  const SOURCES = {
+    '126': ['oug', 'guvernul', 'OUG nr. 126/2024'],
+    '7': ['lege', 'parlamentul-romaniei', 'Legea nr. 7/2025'],
+    '5': ['decizie', 'curtea-constitutionala', 'Decizia nr. 5/2023'],
+  } as const;
+  type Source = keyof typeof SOURCES;
+  /** The labels of an act's repeal references from these acts. */
   const labels = async (
     target: Record<string, unknown>,
+    sources: readonly Source[] = ['126', '7'],
     events: Partial<LegalStatusEvent>[] = []
   ): Promise<string[]> => {
     const base = {
       findActById: async () => ok({ ...LAW, ...target }),
       getStatusEvents: async () => ok(events),
     } as unknown as LegalRepoBase;
-    const { graph } = pagedGraph(2, (i) => repealedBy(i === 0 ? '126' : '7'));
+    const { graph } = pagedGraph(sources.length, (i) => {
+      const id = sources[i] ?? '7';
+      const [actType, issuerSlug, displayCitation] = SOURCES[id];
+      return {
+        edge: { relation: 'abroga', targetRaw: 'x' },
+        sourceAct: { actId: id, actType, issuerSlug, displayCitation, entryIntoForce: null },
+      } as unknown as LegalIncomingEdge;
+    });
     return (await getActTimeline(base, graph, '66150'))
       ._unsafeUnwrap()
       .entries.filter((e) => e.kind === 'amendment')
       .map((e) => e.label);
   };
-  const open = (id: string): string => `abrogare, posibil parțială, prin OUG nr. ${id}`;
-  const whole = (id: string): string => `abroga de OUG nr. ${id}`;
+  const open = (id: Source): string => `abrogare, posibil parțială, prin ${SOURCES[id][2]}`;
+  const whole = (id: Source): string => `abroga de ${SOURCES[id][2]}`;
+  const marked = { status: 'abrogat', statusEvidence: { signals: ['edge', 'marker'] } };
 
   it('says that it may be partial', async () => {
-    expect(await labels({ status: 'necunoscut', statusEvidence: { reason: 'link_only' } })).toEqual(
-      [open('126'), open('7')]
-    );
-    // the act that repeals a part of it, or will repeal it one day, is no whole repeal
-    expect(
-      await labels({ status: 'abrogat-partial', statusEvidence: { abrogated_by: [126] } }, [
-        { eventKind: 'abrogare-partiala', sourceActId: '126' },
-      ])
-    ).toEqual([open('126'), open('7')]);
-    expect(await labels({ status: 'modificat', statusEvidence: null })).toHaveLength(2);
+    const linkOnly = { signals: ['edge'], abrogated_by: [126], reason: 'link_only' };
+    for (const target of [
+      { status: 'necunoscut', statusEvidence: linkOnly },
+      // the act is in force, whatever its old evidence says
+      { status: 'modificat', statusEvidence: { signals: ['marker'], abrogated_by: [126] } },
+      // a text was read, and it names no whole repeal
+      { status: 'abrogat-partial', statusEvidence: { signal: 'reviewed_text' } },
+    ])
+      expect(await labels(target, ['126'])).toEqual([open('126')]);
   });
 
-  it('stays as it was for the act that the status or a stated event names', async () => {
-    const byText = { signal: 'reviewed_text', effective_date: '2024-10-25', abrogated_by: [126] };
+  it('stays as it was for the act that a held text names, now or for a day ahead', async () => {
+    const byText = { signal: 'held_text', effective_date: '2024-10-25', abrogated_by: [126] };
     expect(await labels({ status: 'abrogat', statusEvidence: byText })).toEqual([
       whole('126'),
       open('7'),
     ]);
+    const ahead = { signal: 'reviewed_text', repealed_from: '2999-01-01', repealed_by: [7] };
+    expect(await labels({ status: 'modificat', statusEvidence: ahead })).toEqual([
+      open('126'),
+      whole('7'),
+    ]);
+  });
+
+  it("takes the only act that is said to repeal an act with the Portal's mark", async () => {
+    expect(await labels(marked, ['126'])).toEqual([whole('126')]);
+    // a court decision is mostly a mention, and never the one
+    expect(await labels(marked, ['126', '5', '126'])).toEqual([
+      whole('126'),
+      open('5'),
+      whole('126'),
+    ]);
+    expect(await labels(marked, ['5'])).toEqual([open('5')]);
+  });
+
+  it('takes none of several: the mark does not say which', async () => {
+    const evidence = { ...marked.statusEvidence, abrogated_by: [126, 7] };
+    const events = [{ eventKind: 'abrogare-totala', sourceActId: '7' }];
     expect(
-      await labels({ status: 'abrogat', statusEvidence: { signals: ['marker'] } }, [
-        { eventKind: 'abrogare-totala', sourceActId: '7' },
-        { eventKind: 'abrogare-totala', sourceActId: null },
-      ])
-    ).toEqual([open('126'), whole('7')]);
+      await labels({ status: 'abrogat', statusEvidence: evidence }, ['126', '7'], events)
+    ).toEqual([open('126'), open('7')]);
   });
 });

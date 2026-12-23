@@ -26,7 +26,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { parseExactCitation } from './citation.js';
-import { isCourtReport } from './court-reports.js';
+import { courtRole, isCourtReport } from './court-reports.js';
 import { LEGAL_LIVE_STATUSES, toEngineFilter } from './legal-engine-filter.js';
 import { searchWithEngine } from './legal-engine-search.js';
 import { LEGAL_ORIGINAL_TEXT_CAVEAT, amendmentCountPhrase } from './provenance.js';
@@ -213,21 +213,36 @@ export const getExternalAct = (
 // ── timeline (base + graph): merge status events with amendment edges ──────────
 
 /**
- * The acts known to repeal the act as a whole: those that its status names, once
- * it is repealed, and those of the total repeals its history states. A repeal
- * reference alone does not say whether an article or the act is repealed.
+ * The acts known to repeal the act as a whole. A repeal reference alone does not
+ * say whether an article or the act is repealed, and the Portal's mark says that
+ * the act is repealed, not by whom:
+ * - the act that a held text names, also for a day still ahead;
+ * - on an act with the Portal's mark, the only act that is said to repeal it,
+ *   court decisions aside. Measured on 2026-12-23 against the repeals read in
+ *   the texts: right for 2,137 of 2,139 such acts; of several, the last one was
+ *   right for only 219 of 320, so none is taken.
  */
 const wholeRepealSources = (
   act: LegalAct | null,
-  events: readonly LegalStatusEvent[]
+  edges: readonly LegalIncomingEdge[]
 ): ReadonlySet<string> => {
-  const named = act?.status === 'abrogat' ? act.statusEvidence['abrogated_by'] : undefined;
-  return new Set([
-    ...(Array.isArray(named) ? named.map(String) : []),
-    ...events
-      .filter((e) => e.eventKind === 'abrogare-totala')
-      .flatMap((e) => (e.sourceActId === null ? [] : [e.sourceActId])),
-  ]);
+  const evidence = act?.statusEvidence ?? {};
+  const ids = (key: string): string[] => {
+    const value = evidence[key];
+    return Array.isArray(value) ? value.map(String) : [];
+  };
+  if (evidence['signal'] === 'held_text' || evidence['signal'] === 'reviewed_text') {
+    return new Set([...ids('abrogated_by'), ...ids('repealed_by')]);
+  }
+  if (act?.status !== 'abrogat' || !ids('signals').includes('marker')) return new Set();
+  const sources = new Set(
+    edges.flatMap(({ edge, sourceAct }) =>
+      edge.relation === 'abroga' && sourceAct !== null && courtRole(sourceAct) === null
+        ? [sourceAct.actId]
+        : []
+    )
+  );
+  return sources.size === 1 ? sources : new Set();
 };
 
 export const getActTimeline = async (
@@ -279,7 +294,7 @@ export const getActTimeline = async (
       evidence: e.evidence,
     });
   }
-  const wholeRepeals = wholeRepealSources(act, eventsRes.value);
+  const wholeRepeals = wholeRepealSources(act, edgesComplete ? edges : []);
   for (const { edge, sourceAct } of edges) {
     // A judicial court decision's modifica/completeaza reference to a non-court
     // act cites a change, it does not make one (I-28): the stored status events

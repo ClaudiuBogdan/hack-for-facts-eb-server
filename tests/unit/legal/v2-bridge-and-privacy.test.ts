@@ -209,7 +209,11 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
     const ahead = { ...held, status: 'modificat', signal: 'reviewed_text' } as const;
     expect(mergeBridgedAct(identity, facts, null, ahead)).toMatchObject({
       status: 'modificat',
-      statusEvidence: { signal: 'reviewed_text', repealed_from: '2026-08-25' },
+      statusEvidence: {
+        signal: 'reviewed_text',
+        repealed_from: '2026-08-25',
+        repealed_by: [99],
+      },
     });
     const part = { ...ahead, status: 'abrogat-partial', repealedFrom: null } as const;
     expect(mergeBridgedAct(identity, facts, null, part).statusEvidence).toEqual({

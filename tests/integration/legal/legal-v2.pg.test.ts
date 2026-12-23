@@ -2246,6 +2246,7 @@ run('legal_v2 on real DDL', () => {
         expect(await evidence(reviewed, '14')).toEqual({
           signal: 'reviewed_text',
           repealed_from: '2999-12-31',
+          repealed_by: [7],
         });
         expect(await repeals(reviewed)).toEqual([]);
         const day = async (offset: number): Promise<string> =>
