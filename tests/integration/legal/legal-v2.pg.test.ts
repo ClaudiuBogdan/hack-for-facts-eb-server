@@ -2152,6 +2152,15 @@ run('legal_v2 on real DDL', () => {
            ($1, 10, 7, (now() at time zone 'Europe/Bucharest')::date + 1, 'act_date', 'link', 1, 0, 9, 'Se abrogă')`,
           [setId]
         );
+        const day = async (offset: number): Promise<string> =>
+          (
+            (
+              await q(
+                `select ((now() at time zone 'Europe/Bucharest')::date + $1::int)::text as day`,
+                [offset]
+              )
+            ).rows[0] as { day: string }
+          ).day;
         // a set that is not current says nothing
         const repos = fresh();
         expect(await statuses(repos)).toEqual(before);
@@ -2185,7 +2194,9 @@ run('legal_v2 on real DDL', () => {
         unitHits = [];
         const act = `act { actId status }`;
         const served = await gql(`{
-          legalAct(actId: "8") { status statusEvidence bridgedFields inDegree }
+          legalAct(actId: "8") { status statusEvidence bridgedFields inDegree repeal { from by { actId } } }
+          named: legalAct(actId: "7") { repeal { from by { actId displayCitation } } }
+          fromOldLinks: legalAct(actId: "14") { repeal { from } }
           found: legalSearch(q: "x") { acts { ${act} } }
           all: legalSearch(q: "x", includeHistorical: true) { acts { ${act} } }
           cited: legalSearch(q: "legea 2/2021") { acts { ${act} } caveats }
@@ -2196,7 +2207,15 @@ run('legal_v2 on real DDL', () => {
           statusEvidence: { signal: 'held_text', effective_date: '2026-06-01', abrogated_by: [] },
           bridgedFields: [],
           inDegree: null,
+          repeal: { from: '2026-06-01', by: null },
         });
+        expect(served['named']).toEqual({
+          repeal: {
+            from: await day(0),
+            by: { actId: '10', displayCitation: expect.any(String) as string },
+          },
+        });
+        expect(served['fromOldLinks']).toEqual({ repeal: null });
         expect(served['found']).toEqual({ acts: [] });
         expect(served['all']).toEqual({ acts: eight });
         const cited = served['cited'] as { acts: unknown; caveats: string[] };
@@ -2279,16 +2298,17 @@ run('legal_v2 on real DDL', () => {
           repealed_from: '2999-12-31',
           repealed_by: [7],
         });
+        mount();
+        expect(
+          await gql(`{
+            ahead: legalAct(actId: "14") { status repeal { from by { actId } } }
+            inPart: legalAct(actId: "10") { status repeal { from } }
+          }`)
+        ).toEqual({
+          ahead: { status: 'MODIFICAT', repeal: { from: '2999-12-31', by: { actId: '7' } } },
+          inPart: { status: 'ABROGAT_PARTIAL', repeal: null },
+        });
         expect(await repeals(reviewed)).toEqual([]);
-        const day = async (offset: number): Promise<string> =>
-          (
-            (
-              await q(
-                `select ((now() at time zone 'Europe/Bucharest')::date + $1::int)::text as day`,
-                [offset]
-              )
-            ).rows[0] as { day: string }
-          ).day;
         await review(14, 'modificat', await day(1), 7, 'WHOLE');
         expect((await statuses(reviewed))['14']).toBe('modificat');
         await review(14, 'modificat', await day(0), 7, 'WHOLE');

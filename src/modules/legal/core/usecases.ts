@@ -227,6 +227,19 @@ const statedByText = (evidence: StatusEvidence): boolean =>
   evidence['signal'] === 'held_text' || evidence['signal'] === 'reviewed_text';
 
 /**
+ * The whole repeal that a held text states: the first day without the act, possibly still
+ * ahead, and the act that makes it (null when that act is not public). Null for a status
+ * from the previous corpus, whose links and mark do not say either.
+ */
+export const statedRepeal = (act: LegalAct): { from: string; by: string | null } | null => {
+  const evidence = act.statusEvidence;
+  const from = evidence['effective_date'] ?? evidence['repealed_from'];
+  if (!statedByText(evidence) || typeof from !== 'string') return null;
+  const [by] = [...evidenceIds(evidence, 'abrogated_by'), ...evidenceIds(evidence, 'repealed_by')];
+  return { from, by: by ?? null };
+};
+
+/**
  * The acts known to repeal the act as a whole. A repeal reference alone does not
  * say whether an article or the act is repealed, and the Portal's mark says that
  * the act is repealed, not by whom:
@@ -766,7 +779,7 @@ export const searchLegal = async (
             : `Numărul ${exact.actNumber}/${String(exact.actYear)} desemnează cel puțin ${String(holders.length)} acte diferite (lista este limitată); precizați emitentul.`
         );
       }
-      const repealerIds = [...new Set(cards.flatMap((card) => statedRepeal(card)?.by ?? []))];
+      const repealerIds = [...new Set(cards.flatMap((card) => pastRepeal(card)?.by ?? []))];
       const repealers = new Map<string, string>();
       for (const repealer of await Promise.all(
         repealerIds.map((actId) => deps.acts.getActCard({ actId }))
@@ -982,18 +995,6 @@ const historicalCaveats = (
 const RO_DAY = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'long', timeZone: 'UTC' });
 
 /**
- * The repeal that a held text states: its first day, and the public acts that made it.
- * Null for a status from the previous corpus, whose links do not say either.
- */
-const statedRepeal = (card: LegalActCard): { day: string; by: readonly string[] } | null => {
-  const day = card.statusEvidence['effective_date'];
-  if (card.status !== 'abrogat' || !statedByText(card.statusEvidence) || typeof day !== 'string') {
-    return null;
-  }
-  return { day, by: evidenceIds(card.statusEvidence, 'abrogated_by') };
-};
-
-/**
  * How a sentence names an act. An act that the Portal files only by page (`doc`: no type,
  * number or year, e.g. a code with a page of its own) has no citation, and "Doc nr. 313329"
  * tells a reader nothing: its title, else null.
@@ -1001,10 +1002,13 @@ const statedRepeal = (card: LegalActCard): { day: string; by: readonly string[] 
 const publicName = (card: LegalActCard): string | null =>
   card.actType === 'doc' ? (card.canonical?.den ?? null) : card.displayCitation;
 
+const pastRepeal = (card: LegalActCard): ReturnType<typeof statedRepeal> =>
+  card.status === 'abrogat' ? statedRepeal(card) : null;
+
 const honestyCaveat = (card: LegalActCard, names: ReadonlyMap<string, string>): string => {
-  const repeal = statedRepeal(card);
-  const by = (repeal?.by ?? []).flatMap((id) => names.get(id) ?? []).join(', ');
-  const since = repeal === null ? '' : ` din ${RO_DAY.format(new Date(repeal.day))}`;
+  const repeal = pastRepeal(card);
+  const by = names.get(repeal?.by ?? '') ?? '';
+  const since = repeal === null ? '' : ` din ${RO_DAY.format(new Date(repeal.from))}`;
   const status =
     card.statusStated === false
       ? 'status neevaluat'

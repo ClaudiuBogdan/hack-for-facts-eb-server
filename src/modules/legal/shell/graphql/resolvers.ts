@@ -42,6 +42,7 @@ import {
   normalizeRecentChangesFilter,
   resolveLegalFilters,
   searchLegal,
+  statedRepeal,
   type LegalSearchDeps,
   type ResolveLegalFiltersDeps,
 } from '../../core/usecases.js';
@@ -600,10 +601,16 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
         ),
     },
 
+    LegalRepeal: {
+      by: (parent: { by: string | null }) =>
+        parent.by === null ? null : actLoader.load(parent.by),
+    },
+
     LegalAct: {
       // Bridged scalars: null when the legal_v2 act is not in the old corpus.
       status: (parent: LegalAct) => statusOrNull(parent, parent.status),
       statusEvidence: (parent: LegalAct) => evidenceOrNull(parent, parent.statusEvidence),
+      repeal: (parent: LegalAct) => statedRepeal(parent),
       inDegree: (parent: LegalAct) => bridgedOrNull(parent, parent.inDegree),
       dataSource: (parent: LegalAct) => (isV2(parent) ? 'legal_v2' : 'legal'),
       bridgedFields: (parent: LegalAct) => parent.bridgedFields ?? [],

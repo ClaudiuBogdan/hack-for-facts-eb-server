@@ -82,6 +82,14 @@ const objectsAndQuery = /* GraphQL */ `
     otherCount: Int!
   }
 
+  "A whole repeal that a held text states."
+  type LegalRepeal {
+    "The first day without the act; it can be ahead."
+    from: Date!
+    "The act that makes the repeal; null when it is not public. An act without a citation of its own ('Doc nr. …') is better named by canonical.den."
+    by: LegalAct
+  }
+
   "The shared legal-act base type (§9). 06 EXTENDS this with Mo*-typed gazette fields; it never redeclares it."
   type LegalAct {
     actId: BigInt!
@@ -96,6 +104,8 @@ const objectsAndQuery = /* GraphQL */ `
     status: LegalActStatus
     "Which signals decided the status; null when neither source holds any. From the held texts: signal 'held_text' (a whole repeal) or 'reviewed_text' (a reviewed status), with effective_date and abrogated_by (act ids) for a repealed act, or repealed_from and repealed_by for a repeal whose day is ahead."
     statusEvidence: JSON
+    "The whole repeal, when a held text states it: with status ABROGAT its day has come, with any other status it is ahead. Null when only the Portal's mark or a link says that the act is repealed: neither gives a day."
+    repeal: LegalRepeal
     entryIntoForce: Date
     "Incoming citation count; bridged and nullable like status."
     inDegree: Int
