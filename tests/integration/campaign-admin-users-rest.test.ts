@@ -1115,7 +1115,7 @@ describe('Campaign Admin Users REST API', () => {
       makeRow(
         'beta-user',
         createParticipationReportRecord({
-          entityCui: '30000002',
+          entityCui: '10000000',
           updatedAt: '2026-04-10T09:00:00.000Z',
         }),
         '2'
