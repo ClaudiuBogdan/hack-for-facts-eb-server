@@ -5,6 +5,7 @@
  * never a silently shortened text).
  */
 
+import { ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -12,6 +13,7 @@ import {
   exposeBridged,
   mergeBridgedAct,
 } from '@/modules/legal/core/v2/bridge.js';
+import { makeMonitorulMcpTools } from '@/modules/legal/mo/mcp.js';
 import { makeMonitorulRepo } from '@/modules/legal/mo/repo.js';
 import { makeLegalResolvers } from '@/modules/legal/shell/graphql/resolvers.js';
 import { makeLegalActsRepo } from '@/modules/legal/shell/repo/acts-repo.js';
@@ -31,6 +33,7 @@ import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db
 
 import type { LegalActsRepo } from '@/modules/legal/core/ports.js';
 import type { LegalAct } from '@/modules/legal/core/types.js';
+import type { MonitorulRepo } from '@/modules/legal/mo/ports.js';
 
 const identity = {
   actId: '7',
@@ -221,6 +224,7 @@ describe('an act whose old record mixes several acts (LEG-B6WH)', () => {
       [() => mo.getStatusEventsForActs(['7']), '"s"."act_id"'],
       [() => mo.getEdgesForTargetAct('7'), '"e"."target_act_id"'],
       [() => mo.getEdgesForTargetActs(['7']), '"e"."target_act_id"'],
+      [() => mo.listEdges({}, { first: 5 }), '"e"."target_act_id"'],
     ] as const) {
       expect((await read()).isOk()).toBe(true);
       expect(last()?.sql).toContain(`not (${column} = any(`);
@@ -228,6 +232,33 @@ describe('an act whose old record mixes several acts (LEG-B6WH)', () => {
     // a publication carries its own title, number and day
     await mo.getPublicationsForAct('7');
     expect(last()?.sql).not.toContain('= any(');
+  });
+
+  it('makes the gazette tool say not known, never a count of 0', async () => {
+    const tool = (withheld: boolean) =>
+      makeMonitorulMcpTools({
+        repo: {
+          getStatusEventsForAct: async () => ok([]),
+          getEdgesForTargetAct: async () => ok([]),
+        } as unknown as MonitorulRepo,
+        base: {
+          findActById: async () =>
+            ok(
+              mergeBridgedAct(
+                { ...identity, ...(withheld && { withheldReason: 'several_acts' as const }) },
+                null
+              )
+            ),
+        },
+        coverage: { yearRange: async () => ok({ min: 1989, max: 2026 }) },
+        clientBaseUrl: 'https://t',
+      }).find((t) => t.name === 'get_act_gazette_timeline');
+    const said = await tool(true)?.handler({ actId: '7' });
+    expect(said?.summary).toBe(
+      'Legea nr. 1/2020: gazette events unknown (Sub acest număr sunt mai multe acte diferite. ' +
+        'Le separăm; până atunci nu afișăm un rezumat).'
+    );
+    expect((await tool(false)?.handler({ actId: '7' }))?.summary).toContain('0 promulgation');
   });
 });
 

@@ -333,9 +333,9 @@ const moObjectsAndQuery = /* GraphQL */ `
   extend type LegalAct {
     "Every place this act was published in the gazette (DataLoader by act_id)."
     gazettePublications: [MoActPublication!]!
-    "MO-grounded status events for this act (event_source='monitorul-oficial')."
+    "MO-grounded status events for this act (event_source='monitorul-oficial'). Empty, but not known, for an act with a withheldReason."
     gazetteStatusEvents: [MoStatusEvent!]!
-    "MO lifecycle edges TARGETING this act (DataLoader by target_act_id)."
+    "MO lifecycle edges TARGETING this act (DataLoader by target_act_id). Empty, but not known, for an act with a withheldReason."
     gazetteInEdges: [MoLifecycleEdge!]!
   }
 

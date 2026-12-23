@@ -61,6 +61,7 @@ const moRepo = {
 } as unknown as MonitorulRepo;
 const moTools = makeMonitorulMcpTools({
   repo: moRepo,
+  base: { findActById: async () => ok(null) },
   coverage: { yearRange: async () => ok({ min: 1990, max: 2026 }) },
   clientBaseUrl: BASE,
 });
@@ -184,6 +185,7 @@ describe('Monitorul MCP links open client pages', () => {
             },
           ]),
       },
+      base: { findActById: async () => ok(null) },
       coverage: { yearRange: async () => ok({ min: 1990, max: 2026 }) },
       clientBaseUrl: BASE,
     });
