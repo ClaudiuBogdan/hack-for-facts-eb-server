@@ -54,7 +54,7 @@ import {
   servedSubject,
   type LegalActFelul,
   type LegalActIndexingDecision,
-  type SubjectBlock,
+  type Masthead,
 } from '../../core/v2/seo.js';
 import { legalActsSpec } from '../filters/legal-acts.spec.js';
 import {
@@ -327,16 +327,13 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
     return pending;
   };
 
-  // legal_v2: every served form's masthead subtitle, batched by act id (absent = no served form).
-  const mastheadLoader = makeBatchLoader<ReadonlyMap<string, SubjectBlock | null> | null>(
-    async (actIds) => {
-      if (render.mastheadsForActs === undefined) return new Map();
-      const res = await render.mastheadsForActs(actIds);
-      if (res.isErr()) throw toGraphqlError(res.error);
-      return res.value;
-    },
-    null
-  );
+  // legal_v2: every served form's masthead, batched by act id (absent = no served form).
+  const mastheadLoader = makeBatchLoader<ReadonlyMap<string, Masthead> | null>(async (actIds) => {
+    if (render.mastheadsForActs === undefined) return new Map();
+    const res = await render.mastheadsForActs(actIds);
+    if (res.isErr()) throw toGraphqlError(res.error);
+    return res.value;
+  }, null);
   /**
    * One masthead read per act per request (LEG-1FP4). indexing and indexingReason resolve on the act,
    * canonical.subject on its document a few ticks later, and the batch loader keeps nothing between
@@ -346,12 +343,12 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
    */
   const mastheadReads = new WeakMap<
     object,
-    Map<string, Promise<ReadonlyMap<string, SubjectBlock | null> | null>>
+    Map<string, Promise<ReadonlyMap<string, Masthead> | null>>
   >();
   const mastheadsOf = (
     actId: string,
     request: unknown
-  ): Promise<ReadonlyMap<string, SubjectBlock | null> | null> => {
+  ): Promise<ReadonlyMap<string, Masthead> | null> => {
     if (typeof request !== 'object' || request === null) return mastheadLoader.load(actId);
     let reads = mastheadReads.get(request);
     if (reads === undefined) {
@@ -376,10 +373,10 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
     request: unknown
   ): Promise<{
     decision: LegalActIndexingDecision;
-    mastheads: ReadonlyMap<string, SubjectBlock | null>;
+    mastheads: ReadonlyMap<string, Masthead>;
   }> => {
     if (!categoryOpen(felul)) return { decision: decideIndexing(felul), mastheads: new Map() };
-    const mastheads = (await mastheadsOf(actId, request)) ?? new Map<string, SubjectBlock | null>();
+    const mastheads = (await mastheadsOf(actId, request)) ?? new Map<string, Masthead>();
     return { decision: decideIndexing(felul, [...mastheads.values()]), mastheads };
   };
   // One decision per LegalAct object: indexing and indexingReason of a node never disagree.
@@ -843,7 +840,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
           request
         );
         if (decision.indexing !== 'OPEN') return null;
-        return servedSubject(decision.indexing, mastheads.get(parent.documentId) ?? null);
+        return servedSubject(decision.indexing, mastheads.get(parent.documentId)?.subtitle ?? null);
       },
     },
 
