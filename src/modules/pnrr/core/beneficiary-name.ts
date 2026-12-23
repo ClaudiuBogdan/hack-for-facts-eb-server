@@ -72,6 +72,46 @@ const SPACED_ABBREVIATION = /\b(?:C\.?\s+M|P\.?\s+F)\.?\s+I\b/gu;
 const withoutForm = (name: string): string =>
   fold(name).trim().replace(SPACED_ABBREVIATION, ' ').replace(PERSON_FORM_MARKER, '');
 
+/** The words of a practice after which a title's capitalised words are hidden. */
+const TITLE_MARKERS: ReadonlySet<string> = new Set([
+  ...['CMI', 'DR', 'DOCTOR'],
+  ...['CABINET', 'CABINETUL', 'CABINETULUI', 'CABINETE', 'CABINETELE', 'CABINETELOR'],
+]);
+const TITLE_BREAKS: ReadonlySet<string> = new Set([...JOINING_WORDS, 'IN', 'PRIN', 'PENTRU']);
+/** A word, or a mark that ends the rule. */
+const TITLE_PART = /[,()[\]]|\p{L}[\p{L}\p{M}]*/gu;
+/** The most words hidden after one of them. */
+const NAME_WORDS = 4;
+
+/**
+ * The words of a title that are hidden by their place, as their numbers: the capitalised ones after a
+ * marker, until a joining word, a comma, a bracket or a word in small letters.
+ */
+const hiddenByPlace = (title: string, stays: (word: string) => boolean): ReadonlySet<number> => {
+  const named = new Set<number>();
+  let left = 0;
+  let index = 0;
+  let letters = '';
+  for (const [part] of title.matchAll(TITLE_PART)) {
+    if (/^[,()[\]]$/u.test(part)) {
+      left = 0;
+      continue;
+    }
+    const at = index++;
+    const word = fold(part);
+    // `C.M.I.` is read letter by letter.
+    letters = word.length === 1 ? letters + word : '';
+    if (TITLE_MARKERS.has(word) || letters.endsWith('CMI')) left = NAME_WORDS;
+    else if (left === 0 || stays(word)) continue;
+    else if (TITLE_BREAKS.has(word) || !/^\p{Lu}/u.test(part)) left = 0;
+    else if (word.length > 2) {
+      named.add(at);
+      left--;
+    }
+  }
+  return named;
+};
+
 /**
  * MIPE sometimes puts the same beneficiary's name in the project title or in
  * a misfiled type field. The person's own words are hidden there; those that
@@ -84,11 +124,16 @@ const withoutForm = (name: string): string =>
  *  - for a practice, also beside any word that says what a practice is or that
  *    addresses a doctor, and one longer word alone: what is left of its name beside the person's can be a
  *    word of a trade, which the text need not have.
+ *
+ * In a title a word is hidden by its place too (`hiddenByPlace`), but for the row's own places.
+ *
+ * @param places the row's own places, when the text is a title; left out for any other text
  */
 export function maskRepeatedBeneficiaryName(
   text: string | null,
   name: string,
-  mask: RepeatedNameMask
+  mask: RepeatedNameMask,
+  places?: readonly (string | null)[]
 ): string | null {
   if (typeof text !== 'string') return text;
   // The phrase of the form first: a part of it can be written against the name.
@@ -98,7 +143,6 @@ export function maskRepeatedBeneficiaryName(
       .filter((word) => !mask.kept(word, name))
       .join(' ')
       .match(WORD) ?? [];
-  if (own.length === 0) return text;
   const persons = new Set(own);
   const whole = new Set(withoutForm(name).match(WORD) ?? []);
   const practice = mask.practice(name);
@@ -113,6 +157,9 @@ export function maskRepeatedBeneficiaryName(
     return true;
   });
 
+  /** With the word beside it: one that can be a surname says it next to a practice's name. */
+  const saysWhatItIs = (word: string): boolean =>
+    !JOINING_WORDS.has(word) && mask.kept(word, `${name} ${word}`);
   const isHit = (word: string): boolean =>
     persons.has(word) && word.length > 2 && !JOINING_WORDS.has(word);
   /** Beside it, a word of the person's is meant as one. */
@@ -120,8 +167,7 @@ export function maskRepeatedBeneficiaryName(
     isHit(word) ||
     (word.length > 3 && whole.has(word)) ||
     (practice && ADDRESS_WORDS.has(word)) ||
-    // With the word beside it: one that can be a surname says it next to a practice's name.
-    (practice && !JOINING_WORDS.has(word) && mask.kept(word, `${name} ${word}`));
+    (practice && saysWhatItIs(word));
   const isInitial = (word: string): boolean =>
     word.length <= 2 &&
     persons.has(word) &&
@@ -138,12 +184,19 @@ export function maskRepeatedBeneficiaryName(
     return pointsAtName(titleWords[at] ?? '') || pointsAtName(abbreviation);
   };
 
+  const shown = new Set(['PNRR', ...(fold(places?.join(' ') ?? '').match(WORD) ?? [])]);
+  const named =
+    places === undefined
+      ? new Set<number>()
+      : hiddenByPlace(text, (word) => shown.has(word) || saysWhatItIs(word));
+
   // A name of only short words has no masked form: its words are hidden whole.
   const maskWord = mask.name(name) === null ? () => '***' : (word: string) => mask.word(word, name);
   let index = 0;
   return text.replace(WORD, (word) => {
     const current = index++;
     const folded = fold(word);
+    if (named.has(current)) return maskWord(word);
     if (!persons.has(folded) || (practice && folded === 'DR')) return word;
     const beside = isHit(folded) && (besideName(current, -1) || besideName(current, 1));
     return fullName || beside || (practice && folded.length > 3) ? maskWord(word) : word;

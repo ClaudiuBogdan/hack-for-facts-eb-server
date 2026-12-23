@@ -119,7 +119,10 @@ export const maskedPnrrRepo = (
     return result.isErr() ? result : withMaskedNamePairs(forms, result.value, PNRR_NAME_PAIRS);
   };
   /** A project, or a commitment, whose answer has no beneficiary type. */
-  type ContractName = Pick<PnrrProject, 'beneficiaryCui' | 'beneficiaryName' | 'contractTitle'> &
+  type ContractName = Pick<
+    PnrrProject,
+    'beneficiaryCui' | 'beneficiaryName' | 'contractTitle' | 'countyName' | 'localityName'
+  > &
     Partial<Pick<PnrrProject, 'beneficiaryType'>>;
   const maskContract = <T extends ContractName>(row: T): T => {
     const name = row.beneficiaryName;
@@ -127,7 +130,10 @@ export const maskedPnrrRepo = (
     return {
       ...row,
       beneficiaryName: maskPersonName(name),
-      contractTitle: maskRepeatedBeneficiaryName(row.contractTitle, name, MASK),
+      contractTitle: maskRepeatedBeneficiaryName(row.contractTitle, name, MASK, [
+        row.countyName,
+        row.localityName,
+      ]),
       ...(row.beneficiaryType !== undefined && {
         beneficiaryType: maskRepeatedBeneficiaryName(row.beneficiaryType, name, MASK),
       }),
@@ -146,12 +152,17 @@ export const maskedPnrrRepo = (
     return isPnrrNaturalPersonType(type) || (type === '' && hasPnrrNaturalPersonMarker(name));
   };
   const maskContracts = async <T extends ContractName>(rows: readonly T[]) => {
-    const declared = rows.map((row) => (isPersonsRow(row) ? maskContract(row) : row));
-    return withMaskedNames(
+    const masked = await withMaskedNames(
       forms,
-      declared,
+      rows,
       (row) => (typeof row.beneficiaryName === 'string' ? [row.beneficiaryCui] : []),
       (row, isPerson) => (isPerson(row.beneficiaryCui) ? maskContract(row) : row)
+    );
+    // The rows still as they were read, and only those: a title is masked once.
+    return masked.map((served) =>
+      served.map((row, index) =>
+        row === rows[index] && isPersonsRow(row) ? maskContract(row) : row
+      )
     );
   };
   return {
