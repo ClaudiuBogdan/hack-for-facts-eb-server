@@ -6,14 +6,16 @@
  * INDEXING fails closed. OPEN only for a firm placement (not weak) in an allowlisted group, so a
  * group a later insights layer adds stays CLOSED until someone decides otherwise. Individual acts,
  * court decisions, unplaced or weak placements, acts missing from the current layer and the legacy
- * source are CLOSED. An act whose masthead subtitle holds a person marker, on ANY of its served
- * forms, is CLOSED too (owner, root's question tool 2026-12-04: "Close those acts"). OPEN means
+ * source are CLOSED. An act whose masthead holds a person marker, on ANY of its served forms, is
+ * CLOSED too (owner, root's question tool 2026-12-04: "Close those acts"): in the subtitle or in a
+ * plain line between the title and the issuer (owner, 2026-12-23). OPEN means
  * these rules passed, nothing more: it does not look for masked CNPs in the act's text (not
  * approved, 2026-12-04), and a given-name pair nulls the subject only.
  *
  * SUBJECT (personal-data's ruling, confirmed by the owner 2026-12-04): served only where indexing
  * is OPEN, CNPs masked with the legal fold rule, and null even then when that rule masks any other
- * number, 11 or more digits in a row remain, the line holds a person marker, or a given name sits next to another name word
+ * number, 11 or more digits in a row remain, the line holds a person marker or a word that stands
+ * before a name, or a given name sits next to another name word
  * (owner, root's question tool 2026-12-04: "Add the guard"; personal-data's rule, no context
  * exception). `servedSubject` is the one function that decides it; any surface that carries the
  * subject calls it.
@@ -83,18 +85,18 @@ export const categoryOpen = (felul: LegalActFelul | null | undefined): boolean =
   categoryReason(felul) === null;
 
 /**
- * The one indexing decision: the category first, then the act's masthead subtitles (`mastheads`,
- * every served form's, null where a form has none). OPEN only when the category passes and no
- * subtitle holds a person marker. The masthead is never consulted for a category-closed act, so
- * such an act keeps its category reason.
+ * The one indexing decision: the category first, then the act's mastheads (every served form's).
+ * OPEN only when the category passes and no masthead holds a person marker, in its subtitle or in
+ * the plain lines beside it. The masthead is never consulted for a category-closed act, so such an
+ * act keeps its category reason.
  */
 export const decideIndexing = (
   felul: LegalActFelul | null | undefined,
-  mastheads: readonly (SubjectBlock | null)[] = []
+  mastheads: readonly Masthead[] = []
 ): LegalActIndexingDecision => {
   const category = categoryReason(felul);
   if (category !== null) return { indexing: 'CLOSED', reason: category };
-  if (mastheads.some((b) => b !== null && holdsPersonMarker(foldText(b, ' ')))) {
+  if (mastheads.some((m) => holdsPersonMarker(mastheadText(m)))) {
     return { indexing: 'CLOSED', reason: 'PERSON_MARKER' };
   }
   return { indexing: 'OPEN', reason: 'OPEN' };
@@ -103,7 +105,7 @@ export const decideIndexing = (
 /** `decideIndexing`'s OPEN or CLOSED. */
 export const actIndexing = (
   felul: LegalActFelul | null | undefined,
-  mastheads: readonly (SubjectBlock | null)[] = []
+  mastheads: readonly Masthead[] = []
 ): LegalActIndexing => decideIndexing(felul, mastheads).indexing;
 
 // ── subject ──────────────────────────────────────────────────────────────────────
@@ -121,9 +123,17 @@ export interface SubjectBlock {
   readonly children?: readonly SubjectBlock[];
 }
 
+/** What stands above an act's text on one served form, beside its title and its issuer. */
+export interface Masthead {
+  /** The line typed as the act's subtitle. */
+  readonly subtitle: SubjectBlock | null;
+  /** The other blocks between the title and the issuer: many acts write the same line there. */
+  readonly lines: readonly SubjectBlock[];
+}
+
 /**
  * The masthead's kinds, in the order the Portal writes them above the act's text. The masthead read
- * sends only the leading blocks of these kinds (shell/repo/v2/render-v2.ts).
+ * sends the leading blocks of these kinds, and the lines before the issuer (shell/repo/v2/render-v2.ts).
  */
 export const MASTHEAD_KINDS: ReadonlySet<string> = new Set([
   'titlu_act',
@@ -131,6 +141,12 @@ export const MASTHEAD_KINDS: ReadonlySet<string> = new Set([
   'emitent',
   'publicare',
 ]);
+
+/** The kinds that end the lines under the title. */
+export const MASTHEAD_ISSUER_KINDS: ReadonlySet<string> = new Set(['emitent', 'publicare']);
+
+/** The kinds a plain line under the title has. */
+export const MASTHEAD_LINE_KINDS: ReadonlySet<string> = new Set(['paragraf', 'nota']);
 
 /**
  * The masthead's subtitle (`subtitlu_act`, the Portal's S_HDR line) among the leading masthead
@@ -144,6 +160,37 @@ export const mastheadSubtitle = (blocks: readonly SubjectBlock[]): SubjectBlock 
   }
   return null;
 };
+
+/**
+ * The blocks between the title and the issuer that are not the act's subtitle (a second one is a
+ * line like the others). None unless the masthead opens with the title and reaches the issuer
+ * through masthead and plain lines only: otherwise they are the act's own text. `cut`: the read
+ * stopped at a block it could not check, so the lines before it count although no issuer follows.
+ */
+const mastheadLines = (
+  blocks: readonly SubjectBlock[],
+  subtitle: SubjectBlock | null,
+  cut: boolean
+): readonly SubjectBlock[] => {
+  if (blocks[0]?.kind !== 'titlu_act') return [];
+  const lines: SubjectBlock[] = [];
+  for (const block of blocks.slice(1)) {
+    if (MASTHEAD_ISSUER_KINDS.has(block.kind)) return lines;
+    if (!MASTHEAD_KINDS.has(block.kind) && !MASTHEAD_LINE_KINDS.has(block.kind)) return [];
+    if (block !== subtitle) lines.push(block);
+  }
+  return cut ? lines : [];
+};
+
+/** The masthead of a component's first chunk, from its leading blocks (`cut`: see `mastheadLines`). */
+export const mastheadOf = (blocks: readonly SubjectBlock[], cut = false): Masthead => {
+  const subtitle = mastheadSubtitle(blocks);
+  return { subtitle, lines: mastheadLines(blocks, subtitle, cut) };
+};
+
+/** The text of the subtitle and of every line beside it, as a reader sees it. */
+const mastheadText = ({ subtitle, lines }: Masthead): string =>
+  [...(subtitle === null ? [] : [subtitle]), ...lines].map((b) => foldText(b, ' ')).join(' ');
 
 /**
  * The block's reading text: runs and children by span start, a run first at an equal start.
@@ -200,11 +247,25 @@ const PERSON_MARKERS = [
 // '-' needs no escape outside a class (and the u flag refuses `\-` there).
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
-/** A marker between non-alphanumerics (Unicode classes) or the line's ends. */
-const PERSON_MARKER_RE = new RegExp(
-  `(?<![\\p{L}\\p{N}])(?:${PERSON_MARKERS.map((m) => escapeRe(m).replace(/ /gu, '\\s+')).join('|')})(?![\\p{L}\\p{N}])`,
-  'u'
-);
+/** One of the forms between non-alphanumerics (Unicode classes) or the line's ends. */
+const delimited = (forms: readonly string[]): RegExp =>
+  new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${forms.map((m) => escapeRe(m).replace(/ /gu, '\\s+')).join('|')})(?![\\p{L}\\p{N}])`,
+    'u'
+  );
+const PERSON_MARKER_RE = delimited(PERSON_MARKERS);
+
+/**
+ * Words that stand before a name, diacritics folded, exact forms (personal-data's rule,
+ * 2026-12-23). For the subject only: they never close an act.
+ */
+const NAME_WORD_RE = delimited([
+  'candidat',
+  'candidatul',
+  'candidatului',
+  'candidata',
+  'candidatei',
+]);
 
 /** Lower case, combining marks removed: ș and ş both become s, ț and ţ t, ă a. */
 export const foldDiacritics = (text: string): string =>
@@ -243,14 +304,20 @@ export type SubjectOutcome =
   | {
       readonly subject: null;
       readonly reason:
-        'not_open' | 'no_subtitle' | 'empty' | 'long_digit_run' | 'person_marker' | 'given_name';
+        | 'not_open'
+        | 'no_subtitle'
+        | 'empty'
+        | 'long_digit_run'
+        | 'person_marker'
+        | 'name_word'
+        | 'given_name';
     };
 
 /**
  * The one decision on the subject line (personal-data's ruling): null unless the act's indexing
  * is OPEN; else the subtitle's text with CNPs masked by the legal fold rule and whitespace
- * collapsed, null when 11+ digits in a row remain, it holds a person marker, or a given name
- * sits next to another name word. `reason` is for counts only and never served.
+ * collapsed, null when 11+ digits in a row remain, it holds a person marker or a word that stands
+ * before a name, or a given name sits next to another name word. `reason` is for counts only and never served.
  */
 export const decideSubject = (
   indexing: LegalActIndexing | null,
@@ -275,6 +342,7 @@ export const decideSubject = (
     return { subject: null, reason: 'long_digit_run' };
   }
   if (holdsPersonMarker(text)) return { subject: null, reason: 'person_marker' };
+  if (NAME_WORD_RE.test(foldDiacritics(text))) return { subject: null, reason: 'name_word' };
   if (holdsGivenNamePair(text)) return { subject: null, reason: 'given_name' };
   return { subject: text };
 };

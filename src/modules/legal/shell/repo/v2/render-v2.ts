@@ -11,7 +11,13 @@ import { databaseError, type ApiError, type ProdDatabase } from '@/modules/share
 import { documentFormPickSql, formReadableSql } from './v2-reads.js';
 import { COMPONENT_BOUNDARY } from '../../../core/v2/composition.js';
 import { formDocumentId, parseDocumentRef, versionKindOf } from '../../../core/v2/forms.js';
-import { MASTHEAD_KINDS, mastheadSubtitle, type SubjectBlock } from '../../../core/v2/seo.js';
+import {
+  MASTHEAD_ISSUER_KINDS,
+  MASTHEAD_KINDS,
+  MASTHEAD_LINE_KINDS,
+  mastheadOf,
+  type Masthead,
+} from '../../../core/v2/seo.js';
 import {
   V2_HEAD_SUBSTITUTIONS,
   V2_RENDER_SOURCE,
@@ -134,15 +140,17 @@ const mapInfo = (row: HeadRow): LegalRenderInfo => {
   };
 };
 
-/** At most this many top-level blocks are read for the masthead: titlu_act, subtitlu_act, emitent, publicare, with room. */
+/** At most this many top-level blocks are read for the masthead: titlu_act, subtitlu_act or lines, emitent, publicare, with room. */
 const MASTHEAD_BLOCKS = 8;
 
 /**
  * The leading masthead blocks of the first chunk `ur`, parsed once: from the first top-level block, the
  * run whose kinds are masthead kinds, ending before the first that is not (at most MASTHEAD_BLOCKS).
+ * When the title opens the chunk and only plain lines (MASTHEAD_LINE_KINDS) stand between it and the
+ * issuer, the run goes on through the issuer, so those lines are read too: `mastheadOf` applies the same rule.
  * Only these leave the database. The first 8 blocks used to: on some acts they hold most of the text
- * (39 MB per read for act 41752, LEG-1FP4). `mastheadSubtitle` stops at the first non-masthead kind,
- * so it reads the same subtitle in this run.
+ * (39 MB per read for act 41752, LEG-1FP4). The subtitle stops at the first non-masthead kind, so it
+ * is the same in this run.
  *
  * One difference (LEG-1FP4): `storedLeadingBlocks` now checks only this run
  * against the stored-block contract. Before, a contract-breaking block after the masthead (within
@@ -165,11 +173,19 @@ const leadOnce = sql`(select case
                                doc.j, ('$.blocks[0 to ' || (lead.n - 1)::text || ']')::jsonpath) end
                         from (select ur.body::jsonb as j offset 0) doc
                         cross join lateral (
-                          select coalesce(min(i), ${sql.lit(MASTHEAD_BLOCKS)}) as n
-                            from generate_series(0, ${sql.lit(MASTHEAD_BLOCKS - 1)}) i
-                           where not coalesce(
-                             jsonb_extract_path_text(doc.j, 'blocks', i::text, 'kind')
-                               = any(${[...MASTHEAD_KINDS]}::text[]), false)) lead)`;
+                          select case when r.titled and r.issuer < r.other
+                                      then greatest(r.run, r.issuer + 1) else r.run end as n
+                            from (
+                              select coalesce(min(i) filter (where not coalesce(
+                                       kind = any(${[...MASTHEAD_KINDS]}::text[]), false)),
+                                       ${sql.lit(MASTHEAD_BLOCKS)}) as run,
+                                     coalesce(min(i) filter (where not coalesce(
+                                       kind = any(${[...MASTHEAD_KINDS, ...MASTHEAD_LINE_KINDS]}::text[]), false)),
+                                       ${sql.lit(MASTHEAD_BLOCKS)}) as other,
+                                     min(i) filter (where kind = any(${[...MASTHEAD_ISSUER_KINDS]}::text[])) as issuer,
+                                     coalesce(bool_or(i = 0 and kind = 'titlu_act'), false) as titled
+                                from (select i, jsonb_extract_path_text(doc.j, 'blocks', i::text, 'kind') as kind
+                                        from generate_series(0, ${sql.lit(MASTHEAD_BLOCKS - 1)}) i) k) r) lead)`;
 /** The same blocks behind a validity check that parses the body a second time: none (null) for a bad body. */
 const leadChecked = sql`case when pg_input_is_valid(ur.body, 'jsonb') then ${leadOnce} end`;
 
@@ -252,7 +268,7 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
   };
 
   /**
-   * The masthead subtitles of every served form of each act: the first stored chunk of each
+   * The masthead (subtitle and plain lines) of every served form of each act: the first stored chunk of each
    * form's first public component (the header of a pair), behind the same head gate as the render
    * routes. One statement per batch. Only the chunk's leading masthead blocks leave the database
    * (`leadOnce`), and only for a structured unit; a body that is not JSON gives none (null), never a
@@ -263,7 +279,7 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
    */
   const mastheadsForActs = async (
     actIds: readonly string[]
-  ): Promise<Result<ReadonlyMap<string, ReadonlyMap<string, SubjectBlock | null>>, ApiError>> => {
+  ): Promise<Result<ReadonlyMap<string, ReadonlyMap<string, Masthead>>, ApiError>> => {
     const ids = [...new Set(actIds.filter((id) => /^[0-9]{1,18}$/u.test(id)))];
     if (ids.length === 0) return ok(new Map());
     try {
@@ -290,10 +306,11 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
           join legal_v2.forms f on f.form_id = fu.form_id::bigint
       `.execute(db)
       );
-      const map = new Map<string, Map<string, SubjectBlock | null>>();
+      const map = new Map<string, Map<string, Masthead>>();
       for (const row of result.rows) {
-        const forms = map.get(row.act_id) ?? new Map<string, SubjectBlock | null>();
-        forms.set(formDocumentId(row.form_id), mastheadSubtitle(storedLeadingBlocks(row.lead)));
+        const forms = map.get(row.act_id) ?? new Map<string, Masthead>();
+        const { blocks, cut } = storedLeadingBlocks(row.lead);
+        forms.set(formDocumentId(row.form_id), mastheadOf(blocks, cut));
         map.set(row.act_id, forms);
       }
       return ok(map);

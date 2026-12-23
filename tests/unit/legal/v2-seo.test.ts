@@ -12,9 +12,11 @@ import {
   decideSubject,
   holdsGivenNamePair,
   holdsPersonMarker,
+  mastheadOf,
   mastheadSubtitle,
   servedSubject,
   type LegalActFelul,
+  type Masthead,
   type SubjectBlock,
 } from '@/modules/legal/core/v2/seo.js';
 import { makeLegalResolvers } from '@/modules/legal/shell/graphql/resolvers.js';
@@ -45,6 +47,11 @@ const block = (kind: string, ...texts: string[]): SubjectBlock => {
   return { kind, span: [0, at], content };
 };
 const sub = (...texts: string[]): SubjectBlock => block('subtitlu_act', ...texts);
+/** The masthead of a form with a typed subtitle. */
+const head = (subtitle: SubjectBlock | null, ...lines: SubjectBlock[]): Masthead => ({
+  subtitle,
+  lines,
+});
 
 describe('actIndexing (decision 2026-12-04: fails closed, allowlisted groups only)', () => {
   it('is OPEN only for a firm placement in an allowlisted group', () => {
@@ -74,11 +81,46 @@ describe('actIndexing (decision 2026-12-04: fails closed, allowlisted groups onl
 
 describe('decideIndexing reasons (owner, 2026-12-04: "Yes, build it")', () => {
   it('gives each closed act its reason, from the same decision as the flag', () => {
-    const cases: [LegalActFelul | null, (SubjectBlock | null)[], string, string][] = [
-      [felul('rule-making'), [sub('privind ceva')], 'OPEN', 'OPEN'],
+    const line = (...texts: string[]): Masthead =>
+      head(null, ...texts.map((t) => block('paragraf', t)));
+    const cases: [LegalActFelul | null, Masthead[], string, string][] = [
+      [felul('rule-making'), [head(sub('privind ceva'))], 'OPEN', 'OPEN'],
       [felul('procedure'), [], 'OPEN', 'OPEN'],
-      [felul('rule-making'), [null, sub('privind numirea unui membru')], 'CLOSED', 'PERSON_MARKER'],
-      [felul('individual'), [sub('privind numirea unui membru')], 'CLOSED', 'INDIVIDUAL'],
+      [
+        felul('rule-making'),
+        [head(null), head(sub('privind numirea unui membru'))],
+        'CLOSED',
+        'PERSON_MARKER',
+      ],
+      // the same line written as a plain paragraph, on any served form
+      [felul('rule-making'), [line('privind ceva')], 'OPEN', 'OPEN'],
+      [
+        felul('rule-making'),
+        [head(sub('privind ceva')), line('privind numirea unui membru')],
+        'CLOSED',
+        'PERSON_MARKER',
+      ],
+      // every line counts, also a marker that two lines share
+      [
+        felul('rule-making'),
+        [line('privind ceva', 'propus de doamna ministru')],
+        'CLOSED',
+        'PERSON_MARKER',
+      ],
+      [
+        felul('rule-making'),
+        [line('privind eliberarea din', 'funcția de director')],
+        'CLOSED',
+        'PERSON_MARKER',
+      ],
+      [
+        felul('rule-making'),
+        [head(sub('privind ceva'), block('paragraf', 'privind numirea unui membru'))],
+        'CLOSED',
+        'PERSON_MARKER',
+      ],
+      [felul('individual'), [head(sub('privind numirea unui membru'))], 'CLOSED', 'INDIVIDUAL'],
+      [felul('individual'), [line('privind numirea unui membru')], 'CLOSED', 'INDIVIDUAL'],
       [felul('court'), [], 'CLOSED', 'COURT'],
       [felul('individual', true), [], 'CLOSED', 'WEAK'],
       [felul('rule-making', true), [], 'CLOSED', 'WEAK'],
@@ -96,10 +138,15 @@ describe('decideIndexing reasons (owner, 2026-12-04: "Yes, build it")', () => {
   });
 
   it('a given-name pair never changes the reason', () => {
-    expect(decideIndexing(felul('rule-making'), [sub('pentru Ion Popescu')])).toEqual({
-      indexing: 'OPEN',
-      reason: 'OPEN',
-    });
+    for (const m of [
+      head(sub('pentru Ion Popescu')),
+      head(null, block('paragraf', 'pentru Ion Popescu')),
+    ]) {
+      expect(decideIndexing(felul('rule-making'), [m])).toEqual({
+        indexing: 'OPEN',
+        reason: 'OPEN',
+      });
+    }
   });
 });
 
@@ -108,6 +155,7 @@ describe('mastheadSubtitle', () => {
   const emt = block('emitent', 'EMITENT', 'PARLAMENTUL');
   const pub = block('publicare', 'Publicat în', 'MONITORUL OFICIAL nr. 1 din 2 ianuarie 2020');
   const par = block('paragraf', 'Parlamentul României adoptă prezenta lege.');
+  const s0 = sub('privind ceva');
 
   it('takes the subtitle among the leading masthead blocks', () => {
     const s = sub('privind ceva');
@@ -118,6 +166,49 @@ describe('mastheadSubtitle', () => {
     expect(mastheadSubtitle([den, emt, pub, par, sub('privind anexa')])).toBeNull();
     expect(mastheadSubtitle([par, sub('privind ceva')])).toBeNull();
     expect(mastheadSubtitle([])).toBeNull();
+  });
+
+  it('gives the plain lines between the title and the issuer beside it', () => {
+    const line = block('paragraf', 'privind ceva');
+    const note = block('paragraf', '(actualizată până la data de 1 ianuarie 2020*)');
+    const s = sub('privind altceva');
+    expect(mastheadOf([den, line, note, emt, pub, par])).toEqual(head(null, line, note));
+    expect(mastheadOf([den, line, pub])).toEqual(head(null, line));
+    expect(mastheadOf([den, s, note, emt])).toEqual(head(s, note));
+    const remark = block('nota', 'Notă');
+    const secondTitle = block('titlu_act', 'privind ceva');
+    expect(mastheadOf([den, remark, secondTitle, emt])).toEqual(head(null, remark, secondTitle));
+  });
+
+  it('gives every typed subtitle that is not the subject as a line, wherever it stands', () => {
+    const line = block('paragraf', 'privind ceva');
+    const s = sub('privind altceva');
+    const second = sub('privind numirea unui membru');
+    expect(mastheadOf([den, line, second, emt])).toEqual(head(null, line, second));
+    expect(mastheadOf([den, s, second, emt])).toEqual(head(s, second));
+    for (const blocks of [
+      [den, line, second, emt],
+      [den, s, second, emt],
+    ]) {
+      expect(actIndexing(felul('rule-making'), [mastheadOf(blocks)])).toBe('CLOSED');
+    }
+  });
+
+  it('keeps the lines it read when a later block of the masthead cannot be read', () => {
+    const line = block('paragraf', 'privind numirea unui membru');
+    expect(mastheadOf([den, line], true)).toEqual(head(null, line));
+    expect(mastheadOf([den, s0], true)).toEqual(head(s0));
+    expect(mastheadOf([par, line], true)).toEqual(head(null));
+    expect(actIndexing(felul('rule-making'), [mastheadOf([den, line], true)])).toBe('CLOSED');
+  });
+
+  it("takes no line from the act's own text", () => {
+    expect(mastheadOf([den, s0, emt, pub, par])).toEqual(head(s0));
+    // no issuer after them, another kind before it, or no title first: not a masthead line
+    expect(mastheadOf([den, par, par])).toEqual(head(null));
+    expect(mastheadOf([den, par, block('articol', 'Articolul 1'), emt])).toEqual(head(null));
+    expect(mastheadOf([par, par, emt])).toEqual(head(null));
+    expect(mastheadOf([])).toEqual(head(null));
   });
 });
 
@@ -186,6 +277,35 @@ describe('decideSubject (personal-data ruling, owner 2026-12-04)', () => {
       ],
     };
     expect(decideSubject('OPEN', s)).toEqual({ subject: null, reason: 'long_digit_run' });
+  });
+
+  it.each(['candidat', 'candidatul', 'candidatului', 'candidata', 'candidatei'])(
+    'is null when the line holds the word %s',
+    (word) => {
+      for (const line of [
+        `privind raportul pentru ${word} Xantor Qvelbec`,
+        `RAPORT ${word.toUpperCase()}, Qvelbec`,
+        `privind (${word})`,
+      ]) {
+        expect(decideSubject('OPEN', sub(line)), line).toEqual({
+          subject: null,
+          reason: 'name_word',
+        });
+        // the subject only: the word never closes an act
+        expect(decideIndexing(felul('reports-notices'), [head(sub(line))]).indexing).toBe('OPEN');
+      }
+    }
+  );
+
+  it('keeps the subject for the plural and for words that only contain the word', () => {
+    for (const line of [
+      'privind candidații independenți',
+      'privind situația candidaților independenți',
+      'privind candidatura României',
+      'privind precandidatul',
+    ]) {
+      expect(servedSubject('OPEN', sub(line)), line).toBe(line);
+    }
   });
 
   it('is null when the line holds a person marker', () => {
@@ -271,16 +391,16 @@ describe('marker inflections (personal-data, exact forms)', () => {
 describe('actIndexing with the act\'s mastheads (owner, 2026-12-04: "Close those acts")', () => {
   it("closes a category-open act when ANY served form's subtitle holds a person marker", () => {
     const firm = felul('rule-making');
-    expect(actIndexing(firm, [sub('privind ceva'), null])).toBe('OPEN');
-    expect(actIndexing(firm, [sub('privind ceva'), sub('privind numirea unui membru')])).toBe(
-      'CLOSED'
-    );
+    expect(actIndexing(firm, [head(sub('privind ceva')), head(null)])).toBe('OPEN');
+    expect(
+      actIndexing(firm, [head(sub('privind ceva')), head(sub('privind numirea unui membru'))])
+    ).toBe('CLOSED');
     expect(actIndexing(firm, [])).toBe('OPEN');
   });
 
   it('never opens a category-closed act, and a given-name pair does not close indexing', () => {
-    expect(actIndexing(felul('individual'), [sub('privind ceva')])).toBe('CLOSED');
-    expect(actIndexing(felul('rule-making'), [sub('Liceul Mihai Viteazul')])).toBe('OPEN');
+    expect(actIndexing(felul('individual'), [head(sub('privind ceva'))])).toBe('CLOSED');
+    expect(actIndexing(felul('rule-making'), [head(sub('Liceul Mihai Viteazul'))])).toBe('OPEN');
   });
 });
 
@@ -339,6 +459,7 @@ describe('GraphQL felul, indexing and subject (decision 2026-12-04)', () => {
     ['2', felul('individual')],
     ['3', felul('rule-making', true)],
     ['5', felul('rule-making')],
+    ['6', felul('rule-making')],
   ]);
   const setup = (opts: { failFelul?: boolean; failMastheads?: boolean } = {}) => {
     const reads = { felul: 0, mastheads: [] as string[] };
@@ -351,7 +472,8 @@ describe('GraphQL felul, indexing and subject (decision 2026-12-04)', () => {
         );
       },
     } as unknown as LegalActsRepo;
-    // Act 5 is a firm rule-making act with a person marker on its second served form.
+    // Acts 5 and 6 are firm rule-making acts with a person marker on their second served form: in
+    // the subtitle, and in a plain line.
     const render = {
       mastheadsForActs: (ids: readonly string[]) => {
         reads.mastheads.push(...ids);
@@ -362,8 +484,13 @@ describe('GraphQL felul, indexing and subject (decision 2026-12-04)', () => {
               ids.map((id) => [
                 id,
                 new Map([
-                  [`f${id}0`, sub(`privind actul ${id}`)],
-                  [`f${id}1`, id === '5' ? sub('privind numirii unui membru') : null],
+                  [`f${id}0`, head(sub(`privind actul ${id}`))],
+                  [
+                    `f${id}1`,
+                    id === '6'
+                      ? head(null, block('paragraf', 'privind numirea unui membru'))
+                      : head(id === '5' ? sub('privind numirii unui membru') : null),
+                  ],
                 ]),
               ])
             )
@@ -463,6 +590,8 @@ describe('GraphQL felul, indexing and subject (decision 2026-12-04)', () => {
     // the form with a clean subtitle serves nothing either: the act is CLOSED
     expect(await resolvers.LegalDocument['subject']?.(doc('5'))).toBeNull();
     expect(reads.mastheads).toEqual(['5', '5']);
+    expect(await resolvers.LegalAct['indexingReason']?.(act('6'))).toBe('PERSON_MARKER');
+    expect(await resolvers.LegalDocument['subject']?.(doc('6'))).toBeNull();
   });
 
   it('reads the mastheads once per request across indexing, its reason and the subject (LEG-1FP4)', async () => {

@@ -500,12 +500,16 @@ const parseStoredChunk = (text: string, seq: string) => {
 
 /**
  * A stored chunk's leading masthead blocks (read in SQL by the masthead read, `leadOnce` in
- * shell/repo/v2/render-v2.ts), each checked against the stored contract; anything else gives none.
+ * shell/repo/v2/render-v2.ts), each checked against the stored contract, up to the first that breaks
+ * it (`cut`): a bad block hides nothing that stands before it. Anything but a list gives none.
  */
-export const storedLeadingBlocks = (value: unknown): readonly StoredBlockT[] =>
-  Array.isArray(value) && value.every((b) => Value.Check(StoredBlock, b))
-    ? (value as StoredBlockT[])
-    : [];
+export const storedLeadingBlocks = (
+  value: unknown
+): { readonly blocks: readonly StoredBlockT[]; readonly cut: boolean } => {
+  if (!Array.isArray(value)) return { blocks: [], cut: false };
+  const bad = value.findIndex((b) => !Value.Check(StoredBlock, b));
+  return { blocks: (bad === -1 ? value : value.slice(0, bad)) as StoredBlockT[], cut: bad !== -1 };
+};
 
 /** The same validated structured blocks used for outline paths and TLDF rendering. */
 export const storedOutlineBlocks = (text: string): readonly StoredBlockT[] =>

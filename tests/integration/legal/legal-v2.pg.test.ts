@@ -897,11 +897,12 @@ run('legal_v2 on real DDL', () => {
       // served forms of public acts only: act 9 is restricted; neither fixture body opens with a masthead
       expect([...(before?.keys() ?? [])]).toEqual(['7']);
       const forms7 = before?.get('7');
-      expect(forms7?.get('f101')).toBeNull();
-      expect(forms7?.get('f106')).toBeNull();
+      const nothing = { subtitle: null, lines: [] };
+      expect(forms7?.get('f101')).toEqual(nothing);
+      expect(forms7?.get('f106')).toEqual(nothing);
       expect(forms7?.has('f103')).toBe(false);
       expect(forms7?.has('f105')).toBe(false);
-      expect([...(forms7?.values() ?? [])].every((b) => b === null)).toBe(true);
+      expect([...(forms7?.values() ?? [])].every((m) => m.subtitle === null)).toBe(true);
       await sql`set local session_replication_role = replica`.execute(trx);
       await sql`update legal_v2.unit_render set body = ${masthead('privind registrul public')}
                  where unit_id = 2 and chunk_seq = 0`.execute(trx);
@@ -911,8 +912,12 @@ run('legal_v2 on real DDL', () => {
       await sql`update legal_v2.unit_render set body = ${masthead('(Legea nr. 1/2000)')}
                  where unit_id = 7 and chunk_seq = 0`.execute(trx);
       const after = (await read(trx, ['7']))?.get('7');
-      expect(servedSubject('OPEN', after?.get('f101') ?? null)).toBe('privind registrul public');
-      expect(servedSubject('OPEN', after?.get('f106') ?? null)).toBe('privind Codul de test');
+      expect(servedSubject('OPEN', after?.get('f101')?.subtitle ?? null)).toBe(
+        'privind registrul public'
+      );
+      expect(servedSubject('OPEN', after?.get('f106')?.subtitle ?? null)).toBe(
+        'privind Codul de test'
+      );
       expect([...(after?.keys() ?? [])].sort()).toEqual([...(forms7?.keys() ?? [])].sort());
       // a person marker on ANY served form closes the act (owner, 2026-12-04)
       const firm = { group: 'rule-making', kind: 'new_rules', weak: false };
@@ -933,8 +938,10 @@ run('legal_v2 on real DDL', () => {
       await sql`update legal_v2.unit_render set body = ${afterMasthead('privind numirea unui membru')}
                  where unit_id = 6 and chunk_seq = 0`.execute(trx);
       const lenient = (await read(trx, ['7']))?.get('7');
-      expect(servedSubject('OPEN', lenient?.get('f101') ?? null)).toBe('privind registrul public');
-      expect(lenient?.get('f106')).not.toBeNull();
+      expect(servedSubject('OPEN', lenient?.get('f101')?.subtitle ?? null)).toBe(
+        'privind registrul public'
+      );
+      expect(lenient?.get('f106')?.subtitle).toBeTruthy();
       expect(actIndexing(firm, [...(lenient?.values() ?? [])])).toBe('CLOSED');
       // a masthead block that breaks the contract still gives no subtitle, as before
       const badSubtitle = masthead('privind registrul public').replace(
@@ -945,7 +952,85 @@ run('legal_v2 on real DDL', () => {
       await sql`update legal_v2.unit_render set body = ${badSubtitle} where unit_id = 2 and chunk_seq = 0`.execute(
         trx
       );
-      expect((await read(trx, ['7']))?.get('7')?.get('f101')).toBeNull();
+      expect((await read(trx, ['7']))?.get('7')?.get('f101')).toEqual(nothing);
+      // the plain lines between the title and the issuer are read beside the subtitle (owner, 2026-12-23)
+      const plain = (...blocks: readonly (readonly [string, string])[]): string => {
+        let at = 0;
+        return JSON.stringify({
+          format: 'tldf-unit',
+          format_version: '1',
+          offset_unit: 'utf16_code_unit',
+          contains_non_bmp: false,
+          shape: 'paragraph_stream',
+          blocks: blocks.map(([kind, text], n) => {
+            const span = [at, at + text.length];
+            at += text.length;
+            return { id: `r${String(n)}`, kind, type: 'PAR', span, content: [{ text, span }] };
+          }),
+          marks: [],
+        });
+      };
+      const readLines = async (...blocks: readonly (readonly [string, string])[]) => {
+        await sql`update legal_v2.unit_render set body = ${masthead('privind registrul public')}
+                   where unit_id = 6 and chunk_seq = 0`.execute(trx);
+        await sql`update legal_v2.unit_render set body = ${plain(...blocks)}
+                   where unit_id = 2 and chunk_seq = 0`.execute(trx);
+        const forms = (await read(trx, ['7']))?.get('7');
+        return {
+          lines: forms?.get('f101')?.lines.map((b) => b.content?.[0]?.text),
+          subtitle: forms?.get('f101')?.subtitle?.content?.[0]?.text,
+          indexing: actIndexing(firm, [...(forms?.values() ?? [])]),
+        };
+      };
+      const title = ['titlu_act', 'LEGE'] as const;
+      const issuer = ['emitent', 'EMITENT'] as const;
+      const line = ['paragraf', 'privind ceva'] as const;
+      const person = ['paragraf', 'privind numirea unui membru'] as const;
+      expect(await readLines(title, line, issuer, person)).toEqual({
+        lines: ['privind ceva'],
+        subtitle: undefined,
+        indexing: 'OPEN',
+      });
+      expect(await readLines(title, line, person, issuer)).toEqual({
+        lines: ['privind ceva', 'privind numirea unui membru'],
+        subtitle: undefined,
+        indexing: 'CLOSED',
+      });
+      expect(await readLines(title, ['subtitlu_act', 'privind ceva'], person, issuer)).toEqual({
+        lines: ['privind numirea unui membru'],
+        subtitle: 'privind ceva',
+        indexing: 'CLOSED',
+      });
+      // a line that breaks the stored-block contract hides nothing that stands before it
+      for (const [kind, subtitle] of [
+        ['subtitlu_act', 'privind numirea unui membru'],
+        ['paragraf', undefined],
+      ] as const) {
+        const body = plain(title, [kind, 'privind numirea unui membru'], ['paragraf', 'Y'], issuer);
+        const cut = body.replace(
+          '"id":"r2","kind":"paragraf"',
+          '"id":"r2","kind":"paragraf","x":1'
+        );
+        const bad = cut.replace('"x":1,"type":"PAR"', `"type":"${'X'.repeat(17)}"`);
+        expect(bad).toContain('X'.repeat(17));
+        await sql`update legal_v2.unit_render set body = ${bad} where unit_id = 2 and chunk_seq = 0`.execute(
+          trx
+        );
+        const kept = (await read(trx, ['7']))?.get('7')?.get('f101');
+        expect(kept?.subtitle?.content?.[0]?.text).toBe(subtitle);
+        expect(actIndexing(firm, [kept ?? nothing])).toBe('CLOSED');
+      }
+      // the act's own text is no masthead line: after the issuer, behind another kind, without an
+      // issuer among the leading blocks, or without a title first
+      const own = { lines: [], subtitle: undefined, indexing: 'OPEN' };
+      expect(await readLines(title, issuer, person)).toEqual(own);
+      expect(await readLines(title, person, ['articol', 'Articolul 1'], issuer)).toEqual(own);
+      expect(await readLines(title, person, person)).toEqual(own);
+      const seven = Array.from({ length: 7 }, () => person);
+      expect(await readLines(title, ...seven, issuer)).toEqual(own);
+      expect(await readLines(person, issuer)).toEqual(own);
+      await sql`update legal_v2.unit_render set body = ${afterMasthead('privind numirea unui membru')}
+                 where unit_id = 6 and chunk_seq = 0`.execute(trx);
       // a body off the tldf-unit shape keeps the old lax read of the first 8 blocks, so it never loses a
       // subtitle the old read found: a top-level array, and `blocks` as a single object
       const wrapped = `[${masthead('privind registrul public')}]`;
@@ -953,7 +1038,9 @@ run('legal_v2 on real DDL', () => {
         trx
       );
       const asArray = (await read(trx, ['7']))?.get('7');
-      expect(servedSubject('OPEN', asArray?.get('f101') ?? null)).toBe('privind registrul public');
+      expect(servedSubject('OPEN', asArray?.get('f101')?.subtitle ?? null)).toBe(
+        'privind registrul public'
+      );
       const marker = 'privind numirea unui membru';
       const single = JSON.stringify({
         format: 'tldf-unit',
@@ -974,17 +1061,17 @@ run('legal_v2 on real DDL', () => {
         trx
       );
       const asObject = (await read(trx, ['7']))?.get('7');
-      expect(asObject?.get('f101')).not.toBeNull();
-      expect(actIndexing(firm, [asObject?.get('f101') ?? null])).toBe('CLOSED');
+      expect(asObject?.get('f101')?.subtitle).toBeTruthy();
+      expect(actIndexing(firm, [asObject?.get('f101') ?? nothing])).toBe('CLOSED');
       // a structured body that is not JSON gives no subtitle, never a failed batch
       await sql`update legal_v2.unit_render set body = 'not json' where unit_id = 2 and chunk_seq = 0`.execute(
         trx
       );
       const broken = (await read(trx, ['7']))?.get('7');
-      expect(broken?.get('f101')).toBeNull();
-      expect(servedSubject('OPEN', broken?.get('f106') ?? null)).toBeNull();
+      expect(broken?.get('f101')).toEqual(nothing);
+      expect(servedSubject('OPEN', broken?.get('f106')?.subtitle ?? null)).toBeNull();
       // the batch is reread whole (LEG-1FP4): the other form's marked masthead still closes the act
-      expect(broken?.get('f106')).not.toBeNull();
+      expect(broken?.get('f106')?.subtitle).toBeTruthy();
       expect([...(broken?.keys() ?? [])].sort()).toEqual([...(forms7?.keys() ?? [])].sort());
       expect(actIndexing(firm, [...(broken?.values() ?? [])])).toBe('CLOSED');
       // valid JSON that jsonb refuses (a \u0000 escape, SQLSTATE 22P05) is read the same way, and the
@@ -992,8 +1079,8 @@ run('legal_v2 on real DDL', () => {
       await sql`update legal_v2.unit_render set body = ${masthead('privind registrul\u0000 public')}
                  where unit_id = 2 and chunk_seq = 0`.execute(trx);
       const nul = (await read(trx, ['7']))?.get('7');
-      expect(nul?.get('f101')).toBeNull();
-      expect(nul?.get('f106')).not.toBeNull();
+      expect(nul?.get('f101')).toEqual(nothing);
+      expect(nul?.get('f106')?.subtitle).toBeTruthy();
       expect(actIndexing(firm, [...(nul?.values() ?? [])])).toBe('CLOSED');
       // and so is a number beyond numeric's range (SQLSTATE 22003)
       const huge = masthead('privind registrul public').replace(
@@ -1005,14 +1092,14 @@ run('legal_v2 on real DDL', () => {
         trx
       );
       const overflow = (await read(trx, ['7']))?.get('7');
-      expect(overflow?.get('f101')).toBeNull();
-      expect(overflow?.get('f106')).not.toBeNull();
+      expect(overflow?.get('f101')).toEqual(nothing);
+      expect(overflow?.get('f106')?.subtitle).toBeTruthy();
       expect(actIndexing(firm, [...(overflow?.values() ?? [])])).toBe('CLOSED');
       // a text-only first component serves no subtitle
       await sql`update legal_v2.text_units set render_state = 'text_only' where unit_id = 2`.execute(
         trx
       );
-      expect((await read(trx, ['7']))?.get('7')?.get('f101')).toBeNull();
+      expect((await read(trx, ['7']))?.get('7')?.get('f101')).toEqual(nothing);
     } finally {
       await trx.rollback().execute();
     }

@@ -39,7 +39,7 @@ import type {
   LegalVersionProvenance,
 } from './types.js';
 import type { V2DefaultForm } from './v2/forms.js';
-import type { LegalActFelul, SubjectBlock } from './v2/seo.js';
+import type { LegalActFelul, Masthead } from './v2/seo.js';
 import type { ApiError, CursorPage, FilterInput, IsoDate } from '@/modules/shared/index.js';
 import type { Result } from 'neverthrow';
 
@@ -319,15 +319,16 @@ export interface LegalRenderRepo {
     chunkIndex: number
   ): Promise<Result<LegalRenderRow | null, ApiError>>;
   /**
-   * legal_v2 source only: for each act, the masthead subtitle block of every SERVED form, keyed
-   * by document id (`f<form_id>`): the form's first component (the header of a pair), first
-   * stored chunk, behind the render's own gate. A served form whose first component is
-   * text-only, or whose masthead has no subtitle, maps to null; a form that is not served is
-   * absent, and an act with no served form is absent. Raw text: `core/v2/seo.ts` decides.
+   * legal_v2 source only: for each act, the masthead (`Masthead`: the subtitle block and the plain
+   * lines between the title and the issuer) of every SERVED form, keyed by document id
+   * (`f<form_id>`): the form's first component (the header of a pair), first stored chunk, behind
+   * the render's own gate. A served form whose first component is text-only, or whose masthead has
+   * neither, maps to an empty masthead; a form that is not served is absent, and an act with no
+   * served form is absent. Raw text: `core/v2/seo.ts` decides.
    */
   mastheadsForActs?(
     actIds: readonly string[]
-  ): Promise<Result<ReadonlyMap<string, ReadonlyMap<string, SubjectBlock | null>>, ApiError>>;
+  ): Promise<Result<ReadonlyMap<string, ReadonlyMap<string, Masthead>>, ApiError>>;
 }
 
 /**
