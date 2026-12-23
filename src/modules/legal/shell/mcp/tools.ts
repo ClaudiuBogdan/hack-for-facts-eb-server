@@ -50,13 +50,14 @@ import {
   type LegalSearchDeps,
   type ResolveLegalFiltersDeps,
 } from '../../core/usecases.js';
-import { exposeBridged } from '../../core/v2/bridge.js';
+import { exposeBridged, SEVERAL_ACTS_NOTE } from '../../core/v2/bridge.js';
 import { noticesShown } from '../../core/v2/notices.js';
 import { V2_CONSOLIDATION_CAVEAT } from '../../core/v2/search.js';
 
 import type { LegalActsRepo, LegalGraphRepo, LegalOutlineRepo } from '../../core/ports.js';
 import type { LegalActRef } from '../../core/repo-base.js';
 import type {
+  LegalAct,
   LegalActCard,
   LegalCountDimension,
   LegalEventSource,
@@ -68,6 +69,12 @@ import type { V2DefaultForm } from '../../core/v2/forms.js';
 
 /** The client search page's `q` bound (`legalFinderSearchSchema`). */
 const CLIENT_SEARCH_Q_MAX = 400;
+
+/** Why the previous corpus says nothing of an act (`bridged` is false). */
+const unknownWhy = (act: LegalAct): string =>
+  act.withheldReason === undefined
+    ? 'the act is not in the previous corpus'
+    : SEVERAL_ACTS_NOTE.replace(/\.$/u, '');
 
 /** An assistant cannot see what the default leaves out, so it is told. */
 const REPEALED_LEFT_OUT =
@@ -198,7 +205,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
             card.statusStated !== false
               ? `status: ${card.status}`
               : card.bridged === false
-                ? 'status unknown (not in the previous corpus)'
+                ? `status unknown (${unknownWhy(card)})`
                 : 'status unknown (not evaluated)'
           }; ${amendmentCountPhrase(card.bridged === false ? null : card.amendedAfterPublication)}.` +
           (note === null ? '' : ` ${note}`),
@@ -303,7 +310,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
           link: actLink(act.actId),
           items: [],
           meta: { next: null, known: false },
-          summary: `${act.displayCitation}: references unknown (the act is not in the previous corpus).`,
+          summary: `${act.displayCitation}: references unknown (${unknownWhy(act)}).`,
         };
       }
       if (direction === 'out') {
@@ -411,7 +418,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
           link: `${actLink(act.actId)}#act-timeline-heading`,
           items: [],
           meta: { complete: null, known: false },
-          summary: `${act.displayCitation}: timeline unknown (the act is not in the previous corpus).`,
+          summary: `${act.displayCitation}: timeline unknown (${unknownWhy(act)}).`,
         };
       }
       const res = await getActTimeline(acts, graph, act.actId);

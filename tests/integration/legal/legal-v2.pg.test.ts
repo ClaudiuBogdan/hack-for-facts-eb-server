@@ -252,7 +252,7 @@ run('legal_v2 on real DDL', () => {
     const acts = makeLegalActsRepoV2({
       db,
       legacy,
-      status: gate.status,
+      gate,
       today: () => '2026-11-20',
     });
     v2Acts = acts;
@@ -1746,6 +1746,184 @@ run('legal_v2 on real DDL', () => {
     }
   });
 
+  it('reads nothing from an old record that mixes several acts, on every surface', async () => {
+    const surfaces = async () => {
+      mount();
+      actHits = ['7', '10'].map((actId) => ({
+        actId,
+        score: 1,
+        citationPath: null,
+        headingPath: null,
+        snippet: null,
+        uses: [],
+      }));
+      unitHits = [];
+      const facts = `actId displayCitation withheldReason status statusEvidence entryIntoForce
+        inDegree amendedAfterPublication bridgedFields aliases
+        repeal { from } summary { description } canonical { den }
+        documents { documentId den title sourceUrl } timeline { label relatedActId }
+        incomingAnchors(first: 5) { totalCount }`;
+      const links = (direction: string) =>
+        `links(direction: ${direction}, first: 20) { totalCount edges { relation } }`;
+      const data = await gql(`{
+        mixed: legalAct(actId: "7") { ${facts} in: ${links('IN')} out: ${links('OUT')} }
+        twice: legalAct(actId: "10") { ${facts} out: ${links('OUT')} }
+        list: legalActs(first: 50) { edges { node { actId status withheldReason summary { description } } } }
+        counts: legalActCounts(groupBy: STATUS) { buckets { key count } }
+        domains: legalActCounts(groupBy: DOMAIN) { buckets { key count } }
+        health: legalActs(first: 50, filter: { domain: { in: ["sanatate"] } }) { totalCount }
+        hint: legalResolve(dim: "domain", q: "sanatate") { hint }
+        card: legalResolve(dim: "act", q: "legea 1/2020") { value label hint }
+        feed: legalRecentChanges(first: 50) { edges { node { actId sourceActId } } totalCount }
+        words: legalSearch(q: "x", includeHistorical: true) { acts { act { actId withheldReason status } summary { description } } }
+        cited: legalSearch(q: "legea 1/2020") { acts { act { actId status } summary { description } } caveats }
+      }`);
+      const mcp = (name: string) =>
+        tools.find((t) => t.name === name)?.handler({ actId: '7' }) as Promise<{
+          summary: string;
+          item?: Record<string, unknown>;
+        }>;
+      const said = [];
+      for (const name of ['get_legal_act', 'get_legal_act_links', 'get_legal_act_timeline']) {
+        said.push(await mcp(name));
+      }
+      return { data, said };
+    };
+    const bucket = (data: Record<string, unknown>, name: string, key: string): number =>
+      (data[name] as { buckets: { key: string; count: number }[] }).buckets.find(
+        (b) => b.key === key
+      )?.count ?? 0;
+    const NOTE =
+      'Sub acest număr sunt mai multe acte diferite. Le separăm; până atunci nu afișăm un rezumat.';
+    try {
+      await q('set session_replication_role = replica');
+      await q(`insert into legal_v2.act_citation_keys (act_type, act_number, act_year, act_id)
+               values ('lege', '1', 2020, 7)`);
+      // act 7: one number, two ordinances. Act 10: one law, printed twice.
+      await q(`update legal.act_documents set version_kind = 'original', version_date = d.day::date, den = d.den
+                 from (values ('D7', '2020-03-18', 'ORDONANȚĂ MILITARĂ nr. 1 din 17 martie 2020'),
+                              ('D7b', '2020-01-30', 'ORDONANȚĂ nr. 1 din 17 martie 2020'),
+                              ('D10', '2023-02-01', 'LEGE nr. 10 din 1 februarie 2023'),
+                              ('D10b', '2023-03-01', 'LEGE nr. 10 din 1 februarie 2023')) d (id, day, den)
+                where document_id = d.id`);
+      await q(`insert into legal.document_summaries (document_id, description, domains)
+               values ('D7', 'Ordonanță militară', '{sanatate}')`);
+      await q(`insert into legal.act_status_events (event_id, act_id, event_kind, effective_date,
+                 source_act_id, evidence, event_source, privacy_class)
+               values (930, 10, 'modificare', '2024-05-05', 7, '{}', 'portal', 'public')`);
+      await q(`insert into legal.act_references (source_document_id, ref_index, relation, target_raw,
+                 target_class, target_act_id, resolution)
+               values ('D10', 1, 'modifica', 'Legea 1/2020', 'domestic', 7, 'unique')`);
+      const before = await surfaces();
+      expect(before.data['mixed']).toMatchObject({ withheldReason: null, status: 'MODIFICAT' });
+      expect(before.data['hint']).toEqual([{ hint: '1 documente' }]);
+      expect(before.data['twice']).toMatchObject({ out: { edges: [{ relation: 'MODIFICA' }] } });
+
+      // the titles carry two days: the record holds two acts
+      await q(`update legal.act_documents set den = 'ORDONANȚĂ nr. 1 din 28 ianuarie 2020'
+                where document_id = 'D7b'`);
+      const { data, said } = await surfaces();
+      const mixed = data['mixed'] as Record<string, unknown>;
+      const documents = mixed['documents'] as Record<string, unknown>[];
+      expect(mixed).toEqual({
+        actId: '7',
+        displayCitation: 'Legea nr. 1/2020',
+        withheldReason: 'several_acts',
+        status: null,
+        statusEvidence: null,
+        entryIntoForce: null,
+        inDegree: null,
+        amendedAfterPublication: null,
+        bridgedFields: [],
+        aliases: (before.data['mixed'] as Record<string, unknown>)['aliases'],
+        repeal: null,
+        summary: null,
+        canonical: { den: null },
+        documents: documents.map((d) => ({ ...d, den: null, title: null })),
+        // not known, as for an act the old corpus lacks; never an empty history
+        timeline: null,
+        incomingAnchors: null,
+        in: null,
+        out: null,
+      });
+      // closed to search engines before any placement is read (this fixture has none to read)
+      expect(
+        await gql('{ legalAct(actId: "7") { felul { group } indexing indexingReason } }')
+      ).toEqual({ legalAct: { felul: null, indexing: 'CLOSED', indexingReason: 'SEVERAL_ACTS' } });
+      // the documents stay: they belong to all of the acts
+      expect(documents.map((d) => d['documentId'])).toEqual(
+        ((before.data['mixed'] as Record<string, unknown>)['documents'] as typeof documents).map(
+          (d) => d['documentId']
+        )
+      );
+
+      // the law printed twice keeps everything but what the mixed act did to it
+      const twice = (d: Record<string, unknown>) => d['twice'] as Record<string, unknown>;
+      expect(twice(data)).toEqual({
+        ...twice(before.data),
+        out: { totalCount: null, edges: [] },
+        timeline: (twice(before.data)['timeline'] as { relatedActId: string | null }[]).filter(
+          (e) => e.relatedActId !== '7'
+        ),
+      });
+      expect(twice(before.data)['timeline']).not.toEqual(twice(data)['timeline']);
+
+      // lists, counts, filters, hints and the feed follow
+      const row = (data['list'] as { edges: { node: Record<string, unknown> }[] }).edges.find(
+        (e) => e.node['actId'] === '7'
+      );
+      expect(row?.node).toMatchObject({
+        status: null,
+        withheldReason: 'several_acts',
+        summary: null,
+      });
+      for (const [name, key, change] of [
+        ['counts', 'modificat', -1],
+        ['counts', 'necunoscut', 1],
+        ['counts', 'in-vigoare', 0],
+        ['domains', 'sanatate', -1],
+      ] as const) {
+        expect(bucket(data, name, key) - bucket(before.data, name, key)).toBe(change);
+      }
+      expect(data['health']).toEqual({ totalCount: 0 });
+      expect(data['hint']).toEqual([]);
+      expect(data['card']).toEqual([{ value: '7', label: 'Legea nr. 1/2020', hint: 'necunoscut' }]);
+      const feed = data['feed'] as {
+        edges: { node: { actId: string; sourceActId: string | null } }[];
+        totalCount: number;
+      };
+      expect(feed.totalCount).toBe(feed.edges.length);
+      for (const { node } of feed.edges) expect([node.actId, node.sourceActId]).not.toContain('7');
+
+      // search and the assistants' tool say why
+      const hits = (name: string) => (data[name] as { acts: unknown[] }).acts;
+      expect(hits('words')).toContainEqual({
+        act: { actId: '7', withheldReason: 'several_acts', status: null },
+        summary: null,
+      });
+      expect(hits('cited')).toEqual([{ act: { actId: '7', status: null }, summary: null }]);
+      expect((data['cited'] as { caveats: string[] }).caveats[0]).toBe(`Legea nr. 1/2020: ${NOTE}`);
+      for (const { summary } of said) expect(summary).toContain(`unknown (${NOTE.slice(0, -1)})`);
+      expect(said[0]?.item).toMatchObject({
+        withheldReason: 'several_acts',
+        status: null,
+        summary: null,
+      });
+      expect(JSON.stringify({ data, said })).not.toMatch(/militar/iu);
+    } finally {
+      actHits = [];
+      unitHits = [sectionHit];
+      await q('delete from legal.act_status_events where event_id = 930');
+      await q(`delete from legal.act_references where source_document_id = 'D10'`);
+      await q('delete from legal_v2.act_citation_keys where act_id = 7');
+      await q(`delete from legal.document_summaries where document_id = 'D7'`);
+      await q(`update legal.act_documents set version_kind = null, version_date = null, den = null
+                where document_id in ('D7', 'D7b', 'D10', 'D10b')`);
+      await q('set session_replication_role = default');
+      mount();
+    }
+  });
+
   it('serves the shared-pointer headers as two gaps, and no pair', async () => {
     const data = await gql(`{ legalAct(actId: "16") { defaultBasis canonicalDocumentId
       latestDocumentId latestAvailableDocumentId newerNotAvailable
@@ -2316,6 +2494,15 @@ run('legal_v2 on real DDL', () => {
         // the publisher never writes this: "repealed" with its day ahead says nothing
         await review(14, 'abrogat', await day(1), 7, 'WHOLE');
         expect((await statuses(reviewed))['14']).toBe(before['14']);
+
+        // what a text says of an act is withheld too while its number stands for several acts
+        await review(14, 'abrogat', await day(0), 7, 'WHOLE');
+        await q(`insert into legal.act_documents (document_id, act_id, version_kind, is_canonical, den) values
+                 ('D14x', 14, 'original', false, 'LEGE nr. 14 din 1 mai 2024'),
+                 ('D14y', 14, 'original', false, 'LEGE nr. 14 din 2 mai 2024')`);
+        expect((await statuses(fresh()))['14']).toBeNull();
+        await q(`delete from legal.act_documents where document_id in ('D14x', 'D14y')`);
+        expect((await statuses(fresh()))['14']).toBe('abrogat');
 
         // withdrawn reviews and a set taken back restore the old answers, and so do
         // rolled-back migrations

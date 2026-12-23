@@ -174,7 +174,7 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
     ? makeLegalActsRepoV2({
         db: deps.db,
         legacy: legacyActs,
-        ...(gate !== undefined && { status: gate.status }),
+        ...(gate !== undefined && { gate }),
       })
     : legacyActs;
   const graph = makeLegalGraphRepo(deps.db, gate);

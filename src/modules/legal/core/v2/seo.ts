@@ -54,7 +54,8 @@ export type LegalActIndexingReason =
   | 'UNPLACED'
   | 'OTHER_GROUP'
   | 'NOT_PLACED'
-  | 'LEGACY_SOURCE';
+  | 'LEGACY_SOURCE'
+  | 'SEVERAL_ACTS';
 
 export interface LegalActIndexingDecision {
   readonly indexing: LegalActIndexing;
