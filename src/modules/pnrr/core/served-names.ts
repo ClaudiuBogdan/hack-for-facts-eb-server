@@ -15,6 +15,8 @@
  */
 
 import {
+  isKeptPersonWord,
+  isPracticeName,
   maskPersonName,
   maskPersonWord,
   withMaskedNamePairs,
@@ -30,6 +32,7 @@ import {
   isPnrrNaturalPersonType,
   isPnrrOrganizationType,
   maskRepeatedBeneficiaryName,
+  type RepeatedNameMask,
 } from './beneficiary-name.js';
 
 import type { PnrrRepository } from './ports.js';
@@ -45,7 +48,12 @@ export const PNRR_NAME_PAIRS: readonly NamePair[] = [
 ];
 
 /** The kernel's mask, for a whole name and for one word that repeats a part of it. */
-const MASK = { name: maskPersonName, word: maskPersonWord };
+const MASK: RepeatedNameMask = {
+  name: maskPersonName,
+  word: maskPersonWord,
+  kept: isKeptPersonWord,
+  practice: isPracticeName,
+};
 
 /** A resolve hit whose value is a company code and whose label is that company's name. */
 const namesAParty = (hit: PnrrResolveHit): boolean =>

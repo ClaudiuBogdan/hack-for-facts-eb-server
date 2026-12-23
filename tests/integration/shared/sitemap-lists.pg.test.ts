@@ -40,6 +40,7 @@ import { makeSitemapGuards } from '@/modules/shared/shell/sitemap/guards.js';
 import { encodeSharedList, type SitemapShare } from '@/modules/shared/shell/sitemap/share.js';
 import { makeSitemapStore } from '@/modules/shared/shell/sitemap/snapshot-store.js';
 
+import { seedPersonCodes } from '../../fixtures/person-codes.js';
 import { fakeSitemapSource, inventedCode, manualTime } from '../../fixtures/sitemap.js';
 
 import type { ProdDatabase, SupplierDisclosurePort } from '@/modules/shared/index.js';
@@ -57,6 +58,7 @@ const CODE = {
   soleTraderBody: '9921001', // public, in the list, a PFA in a sealed (unpublished) edition
   publishedPerson: '9921020', // a public company the published edition reads as a PF
   moderate: '9921021', // a personal_moderate organization
+  listedPerson: '9921040', // a public organization, in the public-entities list and in the list of persons' codes
 } as const;
 const ALL = Object.values(CODE);
 
@@ -189,6 +191,7 @@ const seed = async (): Promise<void> => {
   try {
     await q('begin');
     await q('set local session_replication_role = replica');
+    await seedPersonCodes(q, { listed: [CODE.listedPerson] });
     const organization = (
       cui: string,
       kind: string,
@@ -230,12 +233,14 @@ const seed = async (): Promise<void> => {
     await organization(CODE.publicBody, 'public_entity', 'public');
     await organization(CODE.restrictedBody, 'public_entity', 'restricted');
     await organization(CODE.soleTraderBody, 'public_entity', 'public');
+    await organization(CODE.listedPerson, 'public_entity', 'public');
     await organization(CODE.publishedPerson, 'company', 'public');
     await organization(CODE.moderate, 'company', 'personal_moderate');
     for (const cui of [
       CODE.publicBody,
       CODE.restrictedBody,
       CODE.bodyWithoutRow,
+      CODE.listedPerson,
       CODE.soleTraderBody,
     ]) {
       await q(`insert into core.public_entities (cui, name) values ($1, 'FIXTURE BODY')`, [cui]);
@@ -461,11 +466,14 @@ d('sitemap lists on the real schema', () => {
     const guards = makeSitemapGuards(db, makeNaturalPersonFormRepo(db), identityOf(db));
     const entities = await guards.directoryAllowed(spec('entities'), ALL, always);
     expect([...entities._unsafeUnwrap()].sort()).toEqual(
-      [CODE.publicBody, CODE.bodyWithoutRow, CODE.soleTraderBody, CODE.publishedPerson].sort()
+      [
+        ...[CODE.publicBody, CODE.bodyWithoutRow, CODE.soleTraderBody, CODE.publishedPerson],
+        CODE.listedPerson,
+      ].sort()
     );
     const enterprises = await guards.directoryAllowed(spec('public-enterprises'), ALL, always);
     expect([...enterprises._unsafeUnwrap()].sort()).toEqual(
-      [CODE.publicBody, CODE.soleTraderBody, CODE.publishedPerson].sort()
+      [CODE.publicBody, CODE.soleTraderBody, CODE.publishedPerson, CODE.listedPerson].sort()
     );
   });
 
@@ -485,18 +493,19 @@ d('sitemap lists on the real schema', () => {
     const perBatch = sent;
     expect(perBatch).toBeGreaterThan(0);
     // The two persons on either side of the first batch boundary.
-    const filler = Array.from({ length: 1_999 }, (_, i) => inventedCode(9_940_000 + i));
+    const filler = Array.from({ length: 1_998 }, (_, i) => inventedCode(9_940_000 + i));
     const codes = [
       ...filler.slice(0, 999),
       CODE.soleTraderBody,
       CODE.publishedPerson,
+      CODE.listedPerson,
       ...filler.slice(999),
     ];
     const batchesOf = async (some: readonly string[]) => {
       const from = sent;
       const persons = await guards.personCodes(some, always);
       expect([...persons._unsafeUnwrap()].sort()).toEqual(
-        [CODE.soleTraderBody, CODE.publishedPerson].sort()
+        [CODE.soleTraderBody, CODE.publishedPerson, CODE.listedPerson].sort()
       );
       return (sent - from) / perBatch;
     };

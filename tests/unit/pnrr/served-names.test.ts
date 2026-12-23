@@ -363,6 +363,104 @@ describe('the PNRR repository every surface gets', () => {
     expect((await repo.getCommitment('c1'))._unsafeUnwrap()).toEqual(served);
   });
 
+  /** A name and the title beside it, as served for a natural person's code. */
+  const servedTitle = async (beneficiaryName: string, contractTitle: string) => {
+    const row = { beneficiaryCui: PERSON, beneficiaryName, beneficiaryType: null, contractTitle };
+    const repo = maskedPnrrRepo(
+      answering({ listProjects: async () => ok(page([row])) }),
+      forms().repo
+    );
+    const read = (await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap();
+    return [read.items[0]?.beneficiaryName, read.items[0]?.contractTitle];
+  };
+
+  it('keeps the words of a practice in a title that does not name the person', async () => {
+    expect(
+      await servedTitle(
+        'CABINET MEDICAL INDIVIDUAL QARBIN TESTA',
+        'Dotarea unui cabinet medical individual, etapa I'
+      )
+    ).toEqual([
+      'CABINET MEDICAL INDIVIDUAL QA***N TE**A',
+      'Dotarea unui cabinet medical individual, etapa I',
+    ]);
+  });
+
+  it.each([
+    // The title leaves the words of the practice out, shortens them, or has all of them.
+    ['CABINET MEDICAL INDIVIDUAL TESTESCU QAB', 'Dotare spatiu Testescu Qab', 'Te*****u Q*b'],
+    ['CABINET MEDICAL INDIVIDUAL TESTESCU QAB', 'Dotare CMI Qab Testescu', 'CMI Q*b Te*****u'],
+    ['C.M.I. TESTESCU QAB', 'Dotare cabinet medical Testescu Qab', 'medical Te*****u Q*b'],
+    ['CMI QARBIN TESTA', 'Cabinet medical individual Qarbin Testa', 'individual Qa***n Te**a'],
+    // One surname, an academic title, a word of a trade that is on no list.
+    ['CABINET MEDICAL TESTESCU', 'Dotare CMI Testescu', 'CMI Te*****u'],
+    ['CMI DR. TESTESCU QAB', 'Dotare spatiu Testescu Qab', 'spatiu Te*****u Q*b'],
+    ['CABINET CHIRURGICAL QARBIN', 'Dotare cabinet Qarbin', 'cabinet Qa***n'],
+    ['CABINET CHIRURGICAL QARBIN', 'Dotare spatiu Qarbin', 'spatiu Qa***n'],
+    // The words of a form beside the name, also where the form is written in an unusual way.
+    [
+      'ASOCIATIE FAMILIALA TESTESCU QARBIN',
+      'Dotare asociatia familiala Testescu',
+      'familiala Te*****u',
+    ],
+    ['ASOCIATIA FAMILIALA TESTESCU QARBIN AF', 'Dotare familiala Testescu', 'familiala Te*****u'],
+    [
+      'INTREPRINDEREA TESTESCU QARBIN II',
+      'Dotare intreprinderea Testescu',
+      'intreprinderea Te*****u',
+    ],
+    ['TESTESCU QARBIN PERSOANA AUTORIZATA', 'Persoana autorizata Testescu', 'autorizata Te*****u'],
+    // A form that is written against the name.
+    ['INTREPRINDERE INDIVIDUALA-TESTESCU', 'Dotare Testescu', 'Dotare Te*****u'],
+    ['TESTESCU-INTREPRINDERE INDIVIDUALA', 'Dotare Testescu', 'Dotare Te*****u'],
+    ['TESTESCU QAB,PERSOANA FIZICA', 'Dotare Qab, sat, Testescu', 'Q*b, sat, Te*****u'],
+    ['PERSOANA FIZICA AUTORIZATA/TESTESCU QARBIN', 'Testescu pentru Qarbin', 'pentru Qa***n'],
+    // One short surname of a practice, beside a word that says what it is.
+    ['CMI QAB TESTESCU', 'Dotare C.M.I. Qab', 'C.M.I. Q*b'],
+    ['C.M.I. DR. QAB TESTESCU', 'Dotare P.F.I. Dr. Qab', 'P.F.I. Dr. Q*b'],
+    ['CMI QAB TESTESCU', 'Dotare doctor Qab', 'doctor Q*b'],
+    ['CMI QAB TESTESCU', 'Dotare spatiu dr. Qab', 'dr. Q*b'],
+    ['CMI DR. QAB TESTESCU', 'Dotare spatiu Dr. Qab', 'Dr. Q*b'],
+    ['CMI DR. QAB XIW', 'Dotare cabinet Dr. Qab Xiw', 'cabinet Dr. *** ***'],
+    ['C M I QAB XIW', 'Dotare C M I Qab Xiw, etapa I', 'C M I *** ***, etapa I'],
+    ['C M I,QAB', 'Spatiu doctor Qab', 'doctor Q*b'],
+    ['C M I/QAB TESTESCU', 'Qab, sat, Testescu', 'sat, Te*****u'],
+    ['C. M. I. TESTESCU', 'Dotare spatiu Testescu, etapa I', 'Te*****u, etapa I'],
+    ['CABINET VETERINAR-CHIRURG QAB', 'Dotare cabinet Qab', 'cabinet Q*b'],
+    ['CMI DR. QAB TESTESCU', 'Dotare cabinet Dr. Qab', 'Dr. Q*b'],
+    ['CMI QAB TESTESCU', 'Dotare cabinet Qab T.', 'cabinet Q*b T.'],
+    ['CMI QAB XIW', 'Dotare cabinet Dr. Qab', 'Dr. ***'],
+    // Another spelling: with or without the Romanian letters, a hyphen, capitals, the other order.
+    ['CABINET MEDICAL SUTESCU-QARBIN', 'Dotare cabinet Șuțescu Qarbin', 'Șu****u Qa***n'],
+    ['CMI ȘUTESCU QAB', 'Dotare CMI QAB SUTESCU', 'CMI Q*B SU****U'],
+    // Only short words: the code stands in for the name, and stars for its words.
+    ['CMI QAB XIW', 'Dotare cabinet Qab Xiw', 'cabinet *** ***'],
+    ['C.M.I. QAB XIW', 'Dotare C.M.I. Qab Xiw, etapa I', 'C.M.I. *** ***, etapa I'],
+    ['CABINET MEDICAL DE FAMILIE QAB XIW', 'Medicina de familie Qab Xiw', 'de familie *** ***'],
+    // A sole trader with an initial, whose title leaves it out.
+    ['TESTESCU A QAB PFA', 'Dotare spatiu Testescu Qab', 'spatiu Te*****u Q*b'],
+    ['TESTESCU A QAB PFA', 'Testescu pentru Qab', 'pentru Q*b'],
+    // A part of a compound name, with an initial between.
+    ['QARBIN TESTESCU A QAB PFA', 'Dotare spatiu Testescu A Qab', 'spatiu Te*****u A Q*b'],
+  ])('hides the person of %s in the title "%s"', async (name, title, end) => {
+    const [, served] = await servedTitle(name, title);
+    expect(served?.endsWith(end)).toBe(true);
+    expect(served).not.toMatch(/Testescu|Qarbin|Testa\b|Qab|Xiw|[SȘ]u[tț]escu/iu);
+  });
+
+  it('leaves one word of a sole trader alone, as before: it can be an ordinary word', async () => {
+    for (const [name, title] of [
+      ['TESTESCU QARBIN PFA', 'Drumul Qarbin'],
+      // Also beside an initial of the name, and beside a word that only joins others.
+      ['QARBIN A PFA', 'Reabilitare drum in Qarbin'],
+      ['QARBIN A. PFA', 'Reabilitare drum in Qarbin'],
+      ['TESTESCU QARBIN CASA DIN VALE II', 'Modernizare drum din vale'],
+      ['TESTESCU VALE DE MUNTE PFA', 'Drum vale de munte'],
+    ] as const) {
+      expect((await servedTitle(name, title))[1]).toBe(title);
+    }
+  });
+
   it('leaves a title that does not repeat the name, and one that repeats a single word of it', async () => {
     const titles = [
       'Lucrări în zona centrală, etapa II',

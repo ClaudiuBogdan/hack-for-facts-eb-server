@@ -96,6 +96,7 @@ const respond = (
         legal_form: null,
         served: null,
         recorded_forms: null,
+        person_code: false,
       },
     ];
   }
