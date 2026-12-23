@@ -82,7 +82,12 @@ export const makeMonitorulSurface = (deps: MonitorulSurfaceDeps): MonitorulSurfa
     coverage,
     registry: deps.registry,
   });
-  const mcpTools = makeMonitorulMcpTools({ repo, coverage, clientBaseUrl: deps.clientBaseUrl });
+  const mcpTools = makeMonitorulMcpTools({
+    repo,
+    base: deps.base,
+    coverage,
+    clientBaseUrl: deps.clientBaseUrl,
+  });
 
   return { typeDefs: monitorulTypeDefs, resolvers, mcpTools, contributor };
 };

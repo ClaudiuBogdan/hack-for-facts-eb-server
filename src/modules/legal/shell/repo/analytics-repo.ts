@@ -484,7 +484,7 @@ interface IdentityRow {
 
 /**
  * The citation of acts already known public (legal_v2's own identity), and the old corpus's canonical title as
- * optional decoration: a database without `legal.*` serves citations only. Same transaction as the view.
+ * optional decoration: without a gate (the legacy source) a database without `legal.*` serves citations only. Same transaction as the view.
  * A mixed old record (v2/several-acts.ts) gives no title.
  */
 const nameIn = async (

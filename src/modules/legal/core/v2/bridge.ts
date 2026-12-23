@@ -121,6 +121,12 @@ export const mergeBridgedAct = (
 export const SEVERAL_ACTS_NOTE =
   'Sub acest număr sunt mai multe acte diferite. Le separăm; până atunci nu afișăm un rezumat.';
 
+/** Why the previous corpus says nothing of an act (`bridged` is false), for an assistant's tool. */
+export const unknownWhy = (act: LegalAct): string =>
+  act.withheldReason === undefined
+    ? 'the act is not in the previous corpus'
+    : SEVERAL_ACTS_NOTE.replace(/\.$/u, '');
+
 /** A bridged scalar as GraphQL serves it: null when the act was not bridged. */
 export const bridgedOrNull = <T>(act: Pick<LegalAct, 'bridged'>, value: T): T | null =>
   act.bridged === false ? null : value;

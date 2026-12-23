@@ -85,8 +85,9 @@ const edgeEndpointsPublic = sql<boolean>`not exists (
 
 /**
  * `gate` (the v2 source only): an event or an edge is tied to an act by the old
- * corpus's act id, so one tied to a mixed old record names none of its acts and is
- * left out. A publication stays: it carries its own title, number and day.
+ * corpus's act id. One tied to an act that is not public in legal_v2 is left out,
+ * and so is one tied to a mixed old record, because it names none of its acts. A
+ * publication stays: it carries its own title, number and day.
  */
 export const makeMonitorulRepo = (db: Db, gate?: LegalBridgeGate): MonitorulRepo => {
   const edgeStated = async (): Promise<RawBuilder<SqlBool>> =>
@@ -562,8 +563,12 @@ export const makeMonitorulRepo = (db: Db, gate?: LegalBridgeGate): MonitorulRepo
       const cId = decoded.value.keys[0] ?? '0';
       conds.push(sql`e.edge_id > ${cId}::bigint`);
     }
-    const where = sql.join(conds, sql` and `);
     try {
+      const bridge = await gate?.read();
+      if (bridge !== undefined) {
+        conds.push(optionalActVisible(bridge.act, sql.ref('e.target_act_id')));
+      }
+      const where = sql.join(conds, sql` and `);
       const result = await sql<MoLifecycleEdgeRow>`
         select
           e.edge_id, e.source_mo_act_key, e.relation, e.target_raw, e.target_index,
