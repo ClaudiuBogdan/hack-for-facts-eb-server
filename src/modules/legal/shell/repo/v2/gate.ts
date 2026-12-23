@@ -12,8 +12,8 @@
  * A bridged title or summary is additionally withheld when the old document's
  * own render rows are not all public.
  *
- * It also says how the old corpus's status is stated (`oldStatus`), so that the
- * act pages, lists, counts, search, the changes feed and the filter hints agree.
+ * It also says how the old corpus's status is stated (`oldStatus`); what the
+ * held texts say comes before it (held-status.ts).
  */
 
 import { sql, type RawBuilder, type SqlBool } from 'kysely';
@@ -51,31 +51,20 @@ export const linkOnlyRepeal = (acts: 'a' | 'l'): RawBuilder<SqlBool> =>
 export const oldStatus = (acts: 'a' | 'l'): RawBuilder<string> =>
   sql<string>`case when ${linkOnlyRepeal(acts)} then 'necunoscut' else ${sql.ref(`${acts}.status`)} end`;
 
-/**
- * Whether a status event may be stated. A total repeal read only from a link is
- * the claim `linkOnlyRepeal` withdraws: it is stated only for an act with the
- * Portal's own mark. The link itself stays among the act's links.
- */
-export const eventStated: LegalBridgeGate['event'] = (events) =>
-  sql<SqlBool>`(${sql.ref(`${events}.event_kind`)} <> 'abrogare-totala'
-    or ${sql.ref(`${events}.evidence`)} ->> 'signal' is distinct from 'edge'
-    or exists (select 1 from legal.acts gm where gm.act_id = ${sql.ref(`${events}.act_id`)}
-                 and gm.status_evidence -> 'signals' @> '["marker"]'::jsonb))`;
-
-/** The gates a legacy repo applies when it serves the v2 bridge. */
-export interface LegalBridgeGate {
-  readonly act: LegalActGate;
-  readonly document: (documentId: RawBuilder<unknown>) => RawBuilder<SqlBool>;
-  readonly status: (acts: 'a' | 'l') => RawBuilder<string>;
+/** How the v2 source states an act's status and its total repeals, for one query. */
+export interface StatedStatus {
+  /** Joins what the texts say about the act as `held` (held-status.ts); `of` and `event` read it. */
+  readonly join: (actId: RawBuilder<unknown>) => RawBuilder<unknown>;
+  readonly of: (acts: 'a' | 'l') => RawBuilder<string>;
   readonly event: (events: 'e') => RawBuilder<SqlBool>;
 }
 
-export const V2_BRIDGE_GATE: LegalBridgeGate = {
-  act: v2ActVisible,
-  document: v2DocumentVisible,
-  status: oldStatus,
-  event: eventStated,
-};
+/** The gates a legacy repo applies when it serves the v2 bridge (makeV2BridgeGate). */
+export interface LegalBridgeGate {
+  readonly act: LegalActGate;
+  readonly document: (documentId: RawBuilder<unknown>) => RawBuilder<SqlBool>;
+  readonly status: () => Promise<StatedStatus>;
+}
 
 /** `expr is null or visible(expr)`: an optional act reference. */
 export const optionalActVisible = (

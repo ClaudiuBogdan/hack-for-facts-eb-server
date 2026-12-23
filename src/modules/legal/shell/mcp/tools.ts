@@ -69,6 +69,10 @@ import type { V2DefaultForm } from '../../core/v2/forms.js';
 /** The client search page's `q` bound (`legalFinderSearchSchema`). */
 const CLIENT_SEARCH_Q_MAX = 400;
 
+/** An assistant cannot see what the default leaves out, so it is told. */
+const REPEALED_LEFT_OUT =
+  'O căutare după cuvinte nu include actele abrogate sau ieșite din vigoare; ca să le incluzi, folosește includeHistorical: true.';
+
 export interface LegalMcpDeps {
   readonly acts: LegalActsRepo;
   readonly graph: LegalGraphRepo;
@@ -190,9 +194,13 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         item: exposeBridged(shownCard),
         meta: provenanceMeta(provenance, note),
         summary:
-          (card.bridged === false
-            ? `${card.displayCitation} — status unknown (not in the previous corpus); ${amendmentCountPhrase(null)}.`
-            : `${card.displayCitation} — ${card.statusStated === false ? 'status unknown (not evaluated)' : `status: ${card.status}`}; ${amendmentCountPhrase(card.amendedAfterPublication)}.`) +
+          `${card.displayCitation} — ${
+            card.statusStated !== false
+              ? `status: ${card.status}`
+              : card.bridged === false
+                ? 'status unknown (not in the previous corpus)'
+                : 'status unknown (not evaluated)'
+          }; ${amendmentCountPhrase(card.bridged === false ? null : card.amendedAfterPublication)}.` +
           (note === null ? '' : ` ${note}`),
       };
     },
@@ -201,7 +209,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
   const searchLegalActs: KernelMcpTool = {
     name: 'search_legal_acts',
     description:
-      'Legal retrieval: identifier router (citation → act), then pgvector semantic search over acts + provisions when the legal semantic gate is on, else a bounded lexical fallback. Returns acts + section hits (citation + article label + grounded snippet + reader deep link). Honours status/domain/category/type/year filters; serves canonical text only.',
+      'Legal retrieval: identifier router (citation → act, also a repealed one, with its status), then pgvector semantic search over acts + provisions when the legal semantic gate is on, else a bounded lexical fallback. Returns acts + section hits (citation + article label + grounded snippet + reader deep link). Honours status/domain/category/type/year filters; serves canonical text only.',
     inputShape: searchLegalActsInput,
     async handler(args): Promise<McpToolOutput> {
       const q = str(args, 'q');
@@ -222,7 +230,10 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         limit: intArg(args, 'limit', 20),
       });
       if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.search, res.error);
-      const { acts: actHits, sections, caveats } = res.value;
+      const { acts: actHits, sections } = res.value;
+      const caveats = boolArg(args, 'includeHistorical')
+        ? res.value.caveats
+        : [...res.value.caveats, REPEALED_LEFT_OUT];
       // What answered and how complete it is (I-23: these were dropped here).
       const completeness = {
         engine: res.value.engine,
@@ -372,7 +383,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
   const getLegalActTimeline: KernelMcpTool = {
     name: 'get_legal_act_timeline',
     description:
-      'The merged lifecycle of an act: status events (portal + monitorul-oficial) + amendment edges, in chronological order. A modifica/completeaza reference from a judicial court decision to an act that is not itself a court decision is left out: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay, and every reference stays in the citation graph.',
+      'The merged lifecycle of an act: status events (portal + monitorul-oficial) + amendment edges, in chronological order. A modifica/completeaza reference from a judicial court decision to an act that is not itself a court decision is left out: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay, and every reference stays in the citation graph. A repeal reference reads "abrogare, posibil parțială, prin …" unless its act is known to repeal the whole act.',
     inputShape: getLegalActTimelineInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);

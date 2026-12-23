@@ -26,7 +26,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { parseExactCitation } from './citation.js';
-import { isCourtReport } from './court-reports.js';
+import { courtRole, isCourtReport } from './court-reports.js';
 import { LEGAL_LIVE_STATUSES, toEngineFilter } from './legal-engine-filter.js';
 import { searchWithEngine } from './legal-engine-search.js';
 import { LEGAL_ORIGINAL_TEXT_CAVEAT, amendmentCountPhrase } from './provenance.js';
@@ -212,6 +212,69 @@ export const getExternalAct = (
 
 // ── timeline (base + graph): merge status events with amendment edges ──────────
 
+const isFragment = (fragment: string | null | undefined): boolean =>
+  fragment !== null && fragment !== undefined && fragment !== '';
+
+type StatusEvidence = LegalAct['statusEvidence'];
+
+const evidenceIds = (evidence: StatusEvidence, key: string): string[] => {
+  const value = evidence[key];
+  return Array.isArray(value) ? value.map(String) : [];
+};
+
+/** The status was read from a text that legal_v2 holds, not from links or the Portal's mark. */
+const statedByText = (evidence: StatusEvidence): boolean =>
+  evidence['signal'] === 'held_text' || evidence['signal'] === 'reviewed_text';
+
+/**
+ * The whole repeal that a held text states: the first day without the act, possibly still
+ * ahead, and the act that makes it (null when that act is not public). Null for a status
+ * from the previous corpus, whose links and mark do not say either.
+ */
+export const statedRepeal = (act: LegalAct): { from: string; by: string | null } | null => {
+  const evidence = act.statusEvidence;
+  const from = evidence['effective_date'] ?? evidence['repealed_from'];
+  if (!statedByText(evidence) || typeof from !== 'string') return null;
+  const [by] = [...evidenceIds(evidence, 'abrogated_by'), ...evidenceIds(evidence, 'repealed_by')];
+  return { from, by: by ?? null };
+};
+
+/**
+ * The acts known to repeal the act as a whole. A repeal reference alone does not
+ * say whether an article or the act is repealed, and the Portal's mark says that
+ * the act is repealed, not by whom:
+ * - the act that a held text names, also for a day still ahead;
+ * - on an act with the Portal's mark, the only act linked as repealing it, not
+ *   counting court decisions and references that name a fragment. The same rule
+ *   as for the stated events (shell/repo/v2/held-status.ts, `onlyRepealer`).
+ */
+const wholeRepealSources = (
+  act: LegalAct | null,
+  edges: readonly LegalIncomingEdge[]
+): ReadonlySet<string> => {
+  const evidence = act?.statusEvidence ?? {};
+  if (statedByText(evidence)) {
+    return new Set([
+      ...evidenceIds(evidence, 'abrogated_by'),
+      ...evidenceIds(evidence, 'repealed_by'),
+    ]);
+  }
+  if (act?.status !== 'abrogat' || !evidenceIds(evidence, 'signals').includes('marker')) {
+    return new Set();
+  }
+  const sources = new Set(
+    edges.flatMap(({ edge, sourceAct }) =>
+      // an act the join did not find counts as one more: it could be the one
+      edge.relation === 'abroga' &&
+      !isFragment(edge.targetFragment) &&
+      courtRole(sourceAct) === null
+        ? [sourceAct?.actId ?? '']
+        : []
+    )
+  );
+  return sources.size === 1 ? sources : new Set();
+};
+
 export const getActTimeline = async (
   base: LegalRepoBase,
   graph: LegalGraphRepo,
@@ -261,16 +324,21 @@ export const getActTimeline = async (
       evidence: e.evidence,
     });
   }
+  const wholeRepeals = wholeRepealSources(act, edgesComplete ? edges : []);
   for (const { edge, sourceAct } of edges) {
     // A judicial court decision's modifica/completeaza reference to a non-court
     // act cites a change, it does not make one (I-28): the stored status events
     // omit it, and so does this view. Its repeal references stay, as the stored
     // judicial repeal events do. Every reference stays in `links`.
     if (act !== null && isCourtReport(edge.relation, sourceAct, act)) continue;
+    const citation = sourceAct?.displayCitation ?? edge.targetRaw;
     entries.push({
       kind: 'amendment',
       effectiveDate: sourceAct?.entryIntoForce ?? null,
-      label: `${edge.relation} de ${sourceAct?.displayCitation ?? edge.targetRaw}`,
+      label:
+        edge.relation === 'abroga' && !wholeRepeals.has(sourceAct?.actId ?? '')
+          ? `abrogare, posibil parțială, prin ${citation}`
+          : `${edge.relation} de ${citation}`,
       eventSource: null,
       relatedActId: sourceAct?.actId ?? null,
       evidence: null,
@@ -686,13 +754,16 @@ export const searchLegal = async (
     const found = await deps.acts.findActsByCitationNumber(exact, CITATION_CANDIDATE_LIMIT);
     if (found.isErr()) return err(found.error);
     const complete = found.value.length <= CITATION_CANDIDATE_LIMIT;
-    // The historical gate still applies: an identifier is not a request for law
-    // that is no longer in force.
-    const eligible = found.value
+    // The historical gate does not apply (owner, 2026-12-23): who names an act by its
+    // number is told that it is repealed, not that it does not exist. Acts known to be
+    // in force come first, repealed ones last.
+    const rank = (act: LegalAct): number =>
+      act.status === 'necunoscut' ? 1 : LEGAL_LIVE_STATUSES.includes(act.status) ? 0 : 2;
+    const holders = found.value
       .slice(0, CITATION_CANDIDATE_LIMIT)
-      .filter((act) => query.includeHistorical || LEGAL_LIVE_STATUSES.includes(act.status));
-    if (eligible.length > 0) {
-      const shown = eligible.slice(0, Math.max(1, query.limit));
+      .sort((a, b) => rank(a) - rank(b));
+    if (holders.length > 0) {
+      const shown = holders.slice(0, Math.max(1, query.limit));
       const cardResults = await Promise.all(
         shown.map((act) => deps.acts.getActCard({ actId: act.actId }))
       );
@@ -701,15 +772,26 @@ export const searchLegal = async (
         if (cardRes.isErr()) return err(cardRes.error);
         if (cardRes.value !== null) cards.push(cardRes.value);
       }
-      if (eligible.length > 1) {
+      if (holders.length > 1) {
         caveats.push(
           complete
-            ? `Numărul ${exact.actNumber}/${String(exact.actYear)} desemnează ${String(eligible.length)} acte diferite; precizați emitentul.`
-            : `Numărul ${exact.actNumber}/${String(exact.actYear)} desemnează cel puțin ${String(eligible.length)} acte diferite (lista este limitată); precizați emitentul.`
+            ? `Numărul ${exact.actNumber}/${String(exact.actYear)} desemnează ${String(holders.length)} acte diferite; precizați emitentul.`
+            : `Numărul ${exact.actNumber}/${String(exact.actYear)} desemnează cel puțin ${String(holders.length)} acte diferite (lista este limitată); precizați emitentul.`
         );
       }
-      // An act the previous corpus lacks has no status or amendment count to state.
-      for (const card of cards) if (card.bridged !== false) caveats.push(honestyCaveat(card));
+      const repealerIds = [...new Set(cards.flatMap((card) => pastRepeal(card)?.by ?? []))];
+      const repealers = new Map<string, string>();
+      for (const repealer of await Promise.all(
+        repealerIds.map((actId) => deps.acts.getActCard({ actId }))
+      )) {
+        if (repealer.isErr()) return err(repealer.error);
+        const name = repealer.value === null ? null : publicName(repealer.value);
+        if (repealer.value !== null && name !== null) repealers.set(repealer.value.actId, name);
+      }
+      // An act the previous corpus lacks has no amendment count, and a status only from the held texts.
+      for (const card of cards)
+        if (card.bridged !== false || card.statusStated !== false)
+          caveats.push(honestyCaveat(card, repealers));
       caveats.push(
         deps.v2Engine !== undefined ? V2_CONSOLIDATION_CAVEAT : LEGAL_ORIGINAL_TEXT_CAVEAT
       );
@@ -726,7 +808,7 @@ export const searchLegal = async (
         caveats,
         // An identifier lookup in Postgres: every act holding the number, no retrieval.
         engine: 'postgres',
-        actsTotal: complete ? eligible.length : null,
+        actsTotal: complete ? holders.length : null,
         sectionsTotal: null,
         totalsExhaustive: complete,
         degraded: false,
@@ -735,7 +817,7 @@ export const searchLegal = async (
       });
     }
     caveats.push(
-      'Căutarea după citare nu a identificat niciun act eligibil în colecția disponibilă. Rezultatele de mai jos sunt potriviri după text.'
+      'Căutarea după citare nu a identificat niciun act în colecția disponibilă. Rezultatele de mai jos sunt potriviri după text.'
     );
   }
 
@@ -910,8 +992,29 @@ const historicalCaveats = (
   return out;
 };
 
-const honestyCaveat = (card: LegalActCard): string =>
-  `${card.displayCitation}: ${card.statusStated === false ? 'status neevaluat' : `status ${card.status}`}; ${amendmentCountPhrase(card.amendedAfterPublication)}.`;
+const RO_DAY = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'long', timeZone: 'UTC' });
+
+/**
+ * How a sentence names an act. An act that the Portal files only by page (`doc`: no type,
+ * number or year, e.g. a code with a page of its own) has no citation, and "Doc nr. 313329"
+ * tells a reader nothing: its title, else null.
+ */
+const publicName = (card: LegalActCard): string | null =>
+  card.actType === 'doc' ? (card.canonical?.den ?? null) : card.displayCitation;
+
+const pastRepeal = (card: LegalActCard): ReturnType<typeof statedRepeal> =>
+  card.status === 'abrogat' ? statedRepeal(card) : null;
+
+const honestyCaveat = (card: LegalActCard, names: ReadonlyMap<string, string>): string => {
+  const repeal = pastRepeal(card);
+  const by = names.get(repeal?.by ?? '') ?? '';
+  const since = repeal === null ? '' : ` din ${RO_DAY.format(new Date(repeal.from))}`;
+  const status =
+    card.statusStated === false
+      ? 'status neevaluat'
+      : `status ${card.status}${since}${by === '' ? '' : ` prin ${by}`}`;
+  return `${card.displayCitation}: ${status}; ${amendmentCountPhrase(card.bridged === false ? null : card.amendedAfterPublication)}.`;
+};
 
 // The client's act page (I-23: `/legal/...` is not a client route, and it has
 // no `section` parameter — its deep link is `nod`, a document-node path).

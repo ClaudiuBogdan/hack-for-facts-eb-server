@@ -59,7 +59,7 @@ import {
   type StatusEventRow,
   type SummaryRow,
 } from './mappers.js';
-import { optionalActVisible, type LegalBridgeGate } from './v2/gate.js';
+import { optionalActVisible, type LegalBridgeGate, type StatedStatus } from './v2/gate.js';
 import { normalizeAlias, parseCitation } from '../../core/citation.js';
 import {
   AMENDMENT_RELATIONS,
@@ -410,10 +410,15 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
         .where('e.act_id', '=', actId)
         .where(statusEventIsPublic('e'));
       if (gate !== undefined) {
+        const stated = await gate.status();
         q = q
           .where(gate.act(sql.ref('e.act_id')))
           .where(optionalActVisible(gate.act, sql.ref('e.source_act_id')))
-          .where(gate.event('e'));
+          .where(
+            sql<SqlBool>`e.event_id in (
+              select e.event_id from legal.act_status_events e ${stated.join(sql.ref('e.act_id'))}
+               where e.act_id = ${actId}::bigint and ${stated.event('e')})`
+          );
       }
       if (eventSource !== undefined) q = q.where('e.event_source', '=', eventSource);
       const rows = await q
@@ -580,16 +585,17 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
    * INNER join: a feed entry IS "event + act identity" — `act_id` is the events
    * table's FK into `acts`, and an orphan event has nothing to display.
    */
-  const recentChangesFrom = sql`
+  const recentChangesFrom = (stated: StatedStatus | undefined): RawBuilder<unknown> => sql`
     legal.act_status_events e
     join legal.acts a on a.act_id = e.act_id
+    ${stated === undefined ? sql`` : stated.join(sql.ref('e.act_id'))}
   `;
 
-  const RECENT_CHANGE_SELECT = sql`
+  const recentChangeSelect = (stated: StatedStatus | undefined): RawBuilder<unknown> => sql`
     e.event_id, e.event_kind, e.effective_date::text as effective_date,
     e.source_act_id, e.evidence, e.event_source,
     a.act_id, a.act_natural_key, a.display_citation,
-    ${gate === undefined ? sql`a.status` : gate.status('a')} as status
+    ${stated === undefined ? sql`a.status` : stated.of('a')} as status
   `;
 
   /**
@@ -598,13 +604,16 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
    * `since`/`until` are inclusive; a NULL `effective_date` fails both bounds
    * (SQL comparison), so a date window honestly excludes undated events.
    */
-  const recentChangesConds = (f: LegalRecentChangesFilter): RawBuilder<unknown>[] => {
+  const recentChangesConds = (
+    f: LegalRecentChangesFilter,
+    stated: StatedStatus | undefined
+  ): RawBuilder<unknown>[] => {
     const conds: RawBuilder<unknown>[] = [statusEventIsPublic('e')];
     if (gate !== undefined) {
       conds.push(gate.act(sql.ref('e.act_id')));
       conds.push(optionalActVisible(gate.act, sql.ref('e.source_act_id')));
-      conds.push(gate.event('e'));
     }
+    if (stated !== undefined) conds.push(stated.event('e'));
     if (f.since !== undefined) conds.push(sql`e.effective_date >= ${f.since}::date`);
     if (f.until !== undefined) conds.push(sql`e.effective_date <= ${f.until}::date`);
     if (f.undatedOnly === true) conds.push(sql`e.effective_date is null`);
@@ -650,24 +659,24 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
       cursorEventId = eventKey;
     }
 
-    const conds = recentChangesConds(q);
-    if (cursorDate !== undefined && cursorEventId !== undefined) {
-      conds.push(
-        keysetCursor(
-          sql`e.effective_date`,
-          'date',
-          cursorDate,
-          cursorEventId,
-          'desc',
-          sql`e.event_id`
-        )
-      );
-    }
-
     try {
+      const stated = await gate?.status();
+      const conds = recentChangesConds(q, stated);
+      if (cursorDate !== undefined && cursorEventId !== undefined) {
+        conds.push(
+          keysetCursor(
+            sql`e.effective_date`,
+            'date',
+            cursorDate,
+            cursorEventId,
+            'desc',
+            sql`e.event_id`
+          )
+        );
+      }
       const result = await sql<RecentChangeRow>`
-        select ${RECENT_CHANGE_SELECT}
-        from ${recentChangesFrom}
+        select ${recentChangeSelect(stated)}
+        from ${recentChangesFrom(stated)}
         where ${composeWhere(conds)}
         order by e.effective_date desc nulls last, e.event_id desc
         limit ${limit + 1}
@@ -696,10 +705,11 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
     filter: LegalRecentChangesFilter
   ): Promise<Result<number, ApiError>> => {
     try {
+      const stated = await gate?.status();
       const result = await sql<{ cnt: string }>`
         select count(*) as cnt
-        from ${recentChangesFrom}
-        where ${composeWhere(recentChangesConds(filter))}
+        from ${recentChangesFrom(stated)}
+        where ${composeWhere(recentChangesConds(filter, stated))}
       `.execute(db);
       return ok(Number(result.rows[0]?.cnt ?? 0));
     } catch (error) {

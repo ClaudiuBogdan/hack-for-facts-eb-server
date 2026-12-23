@@ -307,6 +307,17 @@ describe('MCP provenance envelopes', () => {
     expect(out.link).toBe('https://transparenta.eu/legislation/search');
   });
 
+  it('search_legal_acts says that it left repealed acts out, unless they were asked for', async () => {
+    const { repo } = makeActsFake();
+    const search = toolNamed(toolsFor(repo), 'search_legal_acts');
+    const note = 'nu include actele abrogate';
+    const byDefault = await search.handler({ q: 'cota de TVA', channel: 'docs' });
+    expect(byDefault.summary).toContain(note);
+    expect(String(metaOf(byDefault)['caveats'])).toContain(note);
+    const all = await search.handler({ q: 'cota', channel: 'docs', includeHistorical: true });
+    expect(all.summary).not.toContain(note);
+  });
+
   it('search_legal_acts stamps every hit and exposes the set caveats', async () => {
     const { repo } = makeActsFake();
     const docs: readonly LegalDocHit[] = [

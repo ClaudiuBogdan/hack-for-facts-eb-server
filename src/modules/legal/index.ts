@@ -69,7 +69,7 @@ import { makeLegalOutlineRepo } from './shell/repo/outline-repo.js';
 import { makeLegalRenderRepo } from './shell/repo/render-repo.js';
 import { makeLegalRetrievalRepo } from './shell/repo/retrieval-repo.js';
 import { makeLegalActsRepoV2 } from './shell/repo/v2/acts-repo-v2.js';
-import { V2_BRIDGE_GATE } from './shell/repo/v2/gate.js';
+import { makeV2BridgeGate } from './shell/repo/v2/held-status.js';
 import { makeV2OutlineReader } from './shell/repo/v2/outline-v2.js';
 import { makeLegalRenderRepoV2, makeLegalRenderSourceV2 } from './shell/repo/v2/render-v2.js';
 import { makeLegalV2SearchEngine } from './shell/repo/v2/search-engine-v2.js';
@@ -168,9 +168,15 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
   //    (links, anchors, timeline) and retrieval stay on `legal` — the bridge.
   const v2 = deps.source === 'v2';
   // The bridge reads the old corpus through the legal_v2 privacy gate.
-  const gate = v2 ? V2_BRIDGE_GATE : undefined;
+  const gate = v2 ? makeV2BridgeGate(deps.db) : undefined;
   const legacyActs = makeLegalActsRepo(deps.db, gate);
-  const acts = v2 ? makeLegalActsRepoV2({ db: deps.db, legacy: legacyActs }) : legacyActs;
+  const acts = v2
+    ? makeLegalActsRepoV2({
+        db: deps.db,
+        legacy: legacyActs,
+        ...(gate !== undefined && { status: gate.status }),
+      })
+    : legacyActs;
   const graph = makeLegalGraphRepo(deps.db, gate);
   // One outline reader on v2: search names a provision by the path the outline gives it.
   const v2Outline = v2 ? makeV2OutlineReader(deps.db) : undefined;

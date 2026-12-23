@@ -350,7 +350,7 @@ export interface LegalRetrievalQuery {
   readonly q: string;
   readonly filter: FilterInput; // status/domain/category/type/year pre-filter
   readonly channel: 'auto' | 'sections' | 'docs';
-  readonly includeHistorical: boolean; // §5.2-C: abrogated excluded unless true
+  readonly includeHistorical: boolean; // §5.2-C: a search by words leaves repealed acts out unless true
   readonly limit: number; // ≤ 50
 }
 
