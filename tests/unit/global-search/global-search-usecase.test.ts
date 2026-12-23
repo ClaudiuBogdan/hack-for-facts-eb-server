@@ -27,7 +27,7 @@ import {
 } from '@/modules/shared/core/usecases/global-search.js';
 
 import { CONTROL_A, recordingCompanies } from './search-fixtures.js';
-import { OTHER, stars } from '../../fixtures/legal/digits.js';
+import { CARD, OTHER, cardStars, stars } from '../../fixtures/legal/digits.js';
 import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
 import type { EntitiesSearchResult, MeiliClient } from '@/modules/shared/core/ports.js';
@@ -269,6 +269,37 @@ describe('makeGlobalSearch — Meili ok path', () => {
     });
     const { hits } = (await makeGlobalSearch(deps, { q: 'nr' }))._unsafeUnwrap();
     expect(hits.map((hit) => hit.snippet)).toEqual([`din lege ${stars(8)}`, cut]);
+  });
+
+  it('masks identity cards in legislation and parliament documents, there nothing else', async () => {
+    const text = `C.I. seria ${CARD}, nr. ${OTHER}`;
+    const card = `C.I. seria ${cardStars(CARD.length)}`;
+    const over = {
+      title: text,
+      subtitle: text,
+      snippet: `seria ${CARD}`,
+      attrs: { privacy_class: 'public', label: text },
+    };
+    const { deps } = makeDeps({
+      meili: ok(
+        meiliResult({
+          hits: ['mo_act', 'parliament_speech_segment', 'bill'].map((docType) =>
+            makeHit({ ...over, docType })
+          ),
+        })
+      ),
+    });
+    const { hits } = (await makeGlobalSearch(deps, { q: 'nr' }))._unsafeUnwrap();
+    const snippet = `seria ${cardStars(CARD.length)}`;
+    const served = (label: string) => ({
+      title: label,
+      subtitle: label,
+      snippet,
+      attrs: { label },
+    });
+    expect(hits[0]).toMatchObject(served(`${card}, nr. ${CNP_PLACEHOLDER}`));
+    expect(hits[1]).toMatchObject(served(`${card}, nr. ${OTHER}`));
+    expect(hits[2]).toMatchObject({ title: text, snippet: `seria ${CARD}` });
   });
 
   it('passes q + filter + facets + clamped limit to the meili client', async () => {

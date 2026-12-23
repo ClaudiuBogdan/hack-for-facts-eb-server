@@ -750,6 +750,14 @@ institution_code, case_number)`, so the two-field lookup can match rows from
 | `/decision-subject-links`              | `judicialDecisionSubjectLinks` (subject anchor)  | `list_judicial_decision_subject_links` (`subjectKind` + `subjectRef`) |
 | `/decisions/filters/resolve`           | `judicialDecisionResolve`                        | `resolve_judicial_decision_filters`                                   |
 
+The case list by legal act (`/acts/:targetActId/cases`, `judicialCasesCitingAct`,
+`list_cases_citing_act`) is offered only with `JUDICIAL_CASES_BY_ACT_ENABLED=true`; it
+is off by default. Off, REST and GraphQL refuse a well-formed request for any act alike (503,
+`SERVICE_UNAVAILABLE`, "not offered") without reading anything, and there is no such MCP
+tool, so the module has 16. It is a refusal and not an empty page, which would say that
+no case cites the act. The acts cited by one case (`/cases/:caseId/legal-references`)
+are served either way.
+
 The 12 MCP tools added by API-04 are `strictInput: true` (an unknown key is
 refused by the transport); the five earlier tools keep their inputs.
 
@@ -960,7 +968,7 @@ the leak audit keeps the existing case exclusions.
 | `get_company_litigation`               | `cui` (resolved)                            | count + courtLevels + years + coverage; **published-only**          | `getCompanyLitigation` | `/judicial/companies/{cui}/litigation` | "Company {cui}: {caseCount} published case links (coverage {x}%)." Caveat when empty. |
 | `get_case_legal_references`            | `caseId`                                    | resolved/ambiguous/unresolved citations                             | `getCaseLegalRefs`     | `/judicial/cases/{caseId}`             | "Case {caseId} has {n} legal citation(s) ({resolved} uniquely resolved)."             |
 
-API-04 brings the module to **17 tools**: the five above plus `list_judicial_courts`,
+API-04 brings the module to **17 tools** (16 while the case list by legal act is off, §4.3): the five above plus `list_judicial_courts`,
 `get_judicial_court`, `list_judicial_cases`, `get_case_lineage`,
 `list_company_litigation_cases`, `list_cases_citing_act` and the six decision tools
 of §4.3. The new tools take flat parameters (§4.3) and return

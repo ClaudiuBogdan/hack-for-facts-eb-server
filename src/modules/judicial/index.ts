@@ -19,6 +19,7 @@
 
 import './shell/db/schema.js';
 
+import { withoutCasesByAct } from './core/cases-by-act.js';
 import { makeJudicialContributor } from './shell/contributor.js';
 import { makeJudicialResolvers } from './shell/graphql/resolvers.js';
 import { judicialTypeDefs } from './shell/graphql/typedefs.js';
@@ -61,6 +62,8 @@ export interface JudicialModuleDeps {
    */
   readonly legalActLoader: () => LegalActByIdLoader | undefined;
   readonly clientBaseUrl?: string;
+  /** Offer the case list by legal act (GraphQL, REST, MCP). Off by default. */
+  readonly casesByActEnabled?: boolean;
 }
 
 export interface JudicialModule {
@@ -77,10 +80,12 @@ export interface JudicialModule {
 
 export const makeJudicialModule = (deps: JudicialModuleDeps): JudicialModule => {
   const clientBaseUrl = deps.clientBaseUrl ?? 'https://transparenta.eu';
+  const casesByActEnabled = deps.casesByActEnabled ?? false;
 
   // 1. repos. The party dictionary is the GATED name surface; the company-link
   //    repo composes its publishable name through it (never candidate_company_name).
   const dictionary = makeJudicialPartyDictionaryRepo(deps.db);
+  const legalRefs = makeJudicialLegalRefRepo(deps.db);
   const repos: JudicialRepos = {
     courts: makeJudicialCourtRepo(deps.db),
     cases: makeJudicialCaseRepo(deps.db),
@@ -89,7 +94,7 @@ export const makeJudicialModule = (deps: JudicialModuleDeps): JudicialModule => 
     parties: makeJudicialPartyRepo(deps.db),
     dictionary,
     companyLinks: makeJudicialCompanyLinkRepo(deps.db, dictionary),
-    legalRefs: makeJudicialLegalRefRepo(deps.db),
+    legalRefs: casesByActEnabled ? legalRefs : withoutCasesByAct(legalRefs),
     lineage: makeJudicialLineageRepo(deps.db),
     // API-04: the three stored decision tables (served as stored).
     decisions: makeJudicialDecisionRepo(deps.db),
@@ -97,7 +102,7 @@ export const makeJudicialModule = (deps: JudicialModuleDeps): JudicialModule => 
 
   // 2. GraphQL + MCP + REST (call the SAME usecases — surface equivalence).
   const graphqlResolvers = makeJudicialResolvers({ repos, legalActLoader: deps.legalActLoader });
-  const mcpTools = makeJudicialMcpTools({ repos, clientBaseUrl });
+  const mcpTools = makeJudicialMcpTools({ repos, clientBaseUrl, casesByActEnabled });
   const restPlugin = makeJudicialRestPlugin({ repos });
 
   // 3. the privacy-safe contributor (company-litigation only; empty v1).

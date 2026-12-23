@@ -1,3 +1,5 @@
+import { actTextRanges, replaceRanges } from '@/common/privacy/act-text.js';
+
 import { MARK_END, MARK_START } from './speech-search-query.js';
 
 /** The index's rule, character for character: the index hashes and searches the text after it. */
@@ -18,7 +20,9 @@ const splitsDigits = (text: string, at: number): boolean =>
 
 /**
  * The engine's fragment only finds the place: the excerpt is cut from the table's own text,
- * blanked as a whole first, and never inside a number. Null when the place is not found.
+ * blanked as a whole first, and never inside a number. An identity card is replaced in the whole
+ * text too, at the same length: the words that name it can stand outside the excerpt. Null when the
+ * place is not found.
  */
 export const speechExcerpt = (text: string, fragment: string): SpeechExcerpt | null => {
   const matches: { start: number; end: number }[] = [];
@@ -39,5 +43,6 @@ export const speechExcerpt = (text: string, fragment: string): SpeechExcerpt | n
   const from = blanked.indexOf(plain);
   const to = from + plain.length;
   if (from < 0 || splitsDigits(blanked, from) || splitsDigits(blanked, to)) return null;
-  return { text: blanked.slice(from, to), matches };
+  const served = replaceRanges(blanked, actTextRanges(blanked, { cardsOnly: true }));
+  return { text: served.slice(from, to), matches };
 };

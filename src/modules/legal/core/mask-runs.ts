@@ -44,7 +44,7 @@ interface Block {
  * the legal render ETag and `meta.bodyMask` next to the shared CNP_MASK_VERSION: bump it with any
  * change to what this masks, so no body masked under another rule revalidates with a 304.
  */
-export const LEGAL_FOLD_MASK_VERSION = '3';
+export const LEGAL_FOLD_MASK_VERSION = '5';
 
 /**
  * Every run of the payload, in fold order (`tldfToPlainText`), with its display LINE: the runs of
@@ -130,8 +130,9 @@ const maskBlocks = (
     display += run.text;
   });
   const fromDisplay = (at: number): number => {
-    // The run holding the digit at display offset `at` (a range starts and ends on a digit, and
-    // a digit is always run text; a range never covers a line edge in the display).
+    // The run holding the character at display offset `at`. A range starts and ends on a letter or a
+    // digit, and those are always run text; a line edge can only stand inside it (a card's series
+    // and number in two cells).
     let lo = 0;
     let hi = runs.length - 1;
     while (lo < hi) {
@@ -144,9 +145,10 @@ const maskBlocks = (
   const near = holdsCodeContext(fold) || holdsCodeContext(display) || context();
   const ranges = mergeRanges([
     ...actTextRanges(fold, { near }),
-    ...actTextRanges(display, { near }).map(({ start, end }) => ({
-      start: fromDisplay(start),
-      end: fromDisplay(end - 1) + 1,
+    ...actTextRanges(display, { near }).map((range) => ({
+      ...range,
+      start: fromDisplay(range.start),
+      end: fromDisplay(range.end - 1) + 1,
     })),
   ]);
   if (ranges.length === 0) return { blocks, near };

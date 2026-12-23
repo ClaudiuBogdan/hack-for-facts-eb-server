@@ -25,7 +25,7 @@ import {
   type Driver,
   type QueryResult,
 } from 'kysely';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { makeParliamentModule } from '@/modules/parliament/index.js';
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
@@ -446,15 +446,19 @@ describe('the counts a process keeps', () => {
   });
 
   it('are refused where the canonical speeches cannot be read', async () => {
-    let refused = false;
+    let refused: unknown;
     const served = await run(false, async (repo) => {
-      refused = (await repo.speechDayCounts()).isErr();
+      refused = (await repo.speechDayCounts())._unsafeUnwrapErr();
     });
-    expect(refused).toBe(true);
+    expect(refused).toMatchObject({ type: 'Database', cause: { code: 'NOT_CANONICAL' } });
     expect(served).toEqual([]);
   });
 
   it('answer the calendar once the module keeps them, with one read for all requests', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const ask = async (keep: boolean) => {
       const captured: Captured[] = [];
       const parliament = makeParliamentModule({
@@ -467,6 +471,8 @@ describe('the counts a process keeps', () => {
         meili: null,
         ...(keep && { onSpeechDayCountFailure: () => undefined }),
       });
+      parliament.speechDayCounts?.start();
+      await vi.advanceTimersByTimeAsync(121_000);
       const query = parliament.graphqlResolvers['Query'] as Record<
         string,
         (parent: null, args: { year: number }) => Promise<unknown>

@@ -31,6 +31,7 @@ const ENV: Record<string, string> = {
   PUBLIC_ENTERPRISES_ENABLED: 'true',
   ANAF_SECONDARY_LINKS_ENABLED: 'true',
   ELECTIONS_ENABLED: 'true',
+  JUDICIAL_CASES_BY_ACT_ENABLED: 'true',
   LEGAL_SOURCE: 'v2',
   LEGAL_SEARCH_OPENSEARCH_URL: 'http://127.0.0.1:9',
   LEGAL_SEARCH_OPENSEARCH_ACTS_INDEX: 'acts',
@@ -46,9 +47,11 @@ const ENV: Record<string, string> = {
 
 export const buildAllSourcesApp = async (
   enforced: boolean,
-  beforeReady?: (app: FastifyInstance) => void
+  beforeReady?: (app: FastifyInstance) => void,
+  /** Settings that differ from `ENV`; undefined leaves one out. */
+  settings: Readonly<Record<string, string | undefined>> = {}
 ): Promise<FastifyInstance> => {
-  const config = loadRedesignConfig(ENV);
+  const config = loadRedesignConfig({ ...ENV, ...settings });
   const built = await buildRedesignApp({
     kernelConfig: config.kernel,
     logLevel: 'silent',
@@ -60,6 +63,7 @@ export const buildAllSourcesApp = async (
     publicEnterprisesEnabled: true,
     anafSecondaryLinksEnabled: config.anafSecondaryLinksEnabled ?? false,
     electionsEnabled: true,
+    judicialCasesByActEnabled: config.judicialCasesByActEnabled ?? false,
     ...(config.legalSearch !== undefined && { legalSearch: config.legalSearch }),
     ...(config.legalSource !== undefined && { legalSource: config.legalSource }),
     ...(config.companiesAnalytics !== undefined && {

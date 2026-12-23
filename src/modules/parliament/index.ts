@@ -17,6 +17,18 @@
 
 import './shell/db/schema.js';
 
+import {
+  PARLIAMENT_TEXTS,
+  withTextMasked,
+  type ContributorRegistry,
+  type GraphqlSlice,
+  type KernelMcpTool,
+  type LegalActByIdLoader,
+  type MeiliClient,
+  type ProdDatabase,
+  type SourceContributor,
+} from '@/modules/shared/index.js';
+
 import { makeParliamentContributor } from './shell/contributor.js';
 import { makeParliamentResolvers } from './shell/graphql/resolvers.js';
 import { parliamentTypeDefs } from './shell/graphql/typedefs.js';
@@ -24,18 +36,13 @@ import { makeParliamentMcpTools } from './shell/mcp/tools.js';
 import { makeParliamentRepo } from './shell/repo/parliament-repo.js';
 import { makeParliamentRoutes } from './shell/rest/routes.js';
 import { makeSpeechSearch, type SpeechSearchConfig } from './shell/search/speech-search.js';
-import { makeSpeechDayCounts, type SpeechDayCounts } from './shell/speech-day-counts.js';
+import {
+  makeSpeechDayCounts,
+  type SpeechDayCountFailure,
+  type SpeechDayCounts,
+} from './shell/speech-day-counts.js';
 
 import type { ParliamentRepo } from './core/ports.js';
-import type {
-  ContributorRegistry,
-  GraphqlSlice,
-  KernelMcpTool,
-  LegalActByIdLoader,
-  MeiliClient,
-  ProdDatabase,
-  SourceContributor,
-} from '@/modules/shared/index.js';
 import type { FastifyPluginAsync } from 'fastify';
 import type { Kysely } from 'kysely';
 
@@ -58,8 +65,8 @@ export interface ParliamentModuleDeps {
    * ETag keeps revalidation cheap after it expires.
    */
   readonly transcriptCacheTtlSeconds?: number;
-  /** Keep the speech counts in this process; told about each count that failed. Off without it. */
-  readonly onSpeechDayCountFailure?: (reason: string) => void;
+  /** Keep the speech counts in this process; told once when counts begin to fail. Off without it. */
+  readonly onSpeechDayCountFailure?: (failure: SpeechDayCountFailure) => void;
 }
 
 export interface ParliamentModule {
@@ -107,7 +114,9 @@ export const makeParliamentModule = (deps: ParliamentModuleDeps): ParliamentModu
       // Default deny: the data-quality surface is closed unless the app wires a guard.
       isApiKeyAuthorized: deps.isApiKeyAuthorized ?? ((): boolean => false),
     }),
-    mcpTools: makeParliamentMcpTools({ ...stenogramDeps, clientBaseUrl }),
+    mcpTools: makeParliamentMcpTools({ ...stenogramDeps, clientBaseUrl }).map((tool) =>
+      withTextMasked(tool, PARLIAMENT_TEXTS)
+    ),
     contributor,
     routesPlugin: makeParliamentRoutes({
       ...stenogramDeps,
@@ -124,6 +133,7 @@ export type {
   ParliamentSpeechSearchPort,
 } from './core/ports.js';
 export * from './core/types.js';
+export type { SpeechDayCountFailure } from './shell/speech-day-counts.js';
 export { makeParliamentContributor } from './shell/contributor.js';
 export { makeParliamentRepo } from './shell/repo/parliament-repo.js';
 export { makeParliamentStenogramRepo } from './shell/repo/stenogram-repo.js';

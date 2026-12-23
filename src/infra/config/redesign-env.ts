@@ -50,6 +50,8 @@ const RedesignEnvSchema = Type.Object({
   PUBLIC_ENTERPRISES_ENABLED: Type.Optional(Type.String()),
   ANAF_SECONDARY_LINKS_ENABLED: Type.Optional(Type.String()),
   ELECTIONS_ENABLED: Type.Optional(Type.String()),
+  /** 'true' offers the case list by legal act (GraphQL, REST, MCP). Off by default. */
+  JUDICIAL_CASES_BY_ACT_ENABLED: Type.Optional(Type.String()),
   /** Paging access (owner, 1 Dec 2026): 'true' gates later pages of index lists. Off by default. */
   PAGING_AUTH_ENFORCED: Type.Optional(Type.String()),
   OPENAI_APPS_CHALLENGE: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9_-]+$' })),
@@ -218,6 +220,7 @@ export interface RedesignConfig {
   readonly publicEnterprisesEnabled?: boolean;
   readonly anafSecondaryLinksEnabled?: boolean;
   readonly electionsEnabled?: boolean;
+  readonly judicialCasesByActEnabled?: boolean;
   /** PAGING_AUTH_ENFORCED: anonymous callers read only the first page of gated lists. */
   readonly pagingAuthEnforced: boolean;
   readonly openaiAppsChallenge?: string;
@@ -418,6 +421,7 @@ export type EmbeddedKernelConfig = Pick<
   | 'publicEnterprisesEnabled'
   | 'anafSecondaryLinksEnabled'
   | 'electionsEnabled'
+  | 'judicialCasesByActEnabled'
 >;
 
 const composeEmbeddedKernel = (e: EmbeddedKernelEnv): EmbeddedKernelConfig => {
@@ -642,6 +646,7 @@ const composeEmbeddedKernel = (e: EmbeddedKernelEnv): EmbeddedKernelConfig => {
     publicEnterprisesEnabled: e.PUBLIC_ENTERPRISES_ENABLED === 'true',
     anafSecondaryLinksEnabled: e.ANAF_SECONDARY_LINKS_ENABLED === 'true',
     electionsEnabled: e.ELECTIONS_ENABLED === 'true',
+    judicialCasesByActEnabled: e.JUDICIAL_CASES_BY_ACT_ENABLED === 'true',
     ...(parliamentSearch !== undefined && { parliamentSearch }),
     ...(legalSearch !== undefined && { legalSearch }),
     ...(e.LEGAL_SOURCE !== undefined && { legalSource: e.LEGAL_SOURCE }),

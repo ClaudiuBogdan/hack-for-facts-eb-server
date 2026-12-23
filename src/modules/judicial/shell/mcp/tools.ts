@@ -87,6 +87,8 @@ import { normalizeCompanyLitigationFilter } from '../repo/company-link-repo.js';
 export interface JudicialMcpDeps {
   readonly repos: JudicialRepos;
   readonly clientBaseUrl: string;
+  /** Whether the case list by legal act is offered; without it there is no such tool. */
+  readonly casesByActEnabled?: boolean;
 }
 
 /** An optional argument: null and omitted are both absent; anything else as received. */
@@ -719,7 +721,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
     listCasesTool,
     getCaseLineageTool,
     listCompanyCasesTool,
-    listCasesCitingActTool,
+    ...(deps.casesByActEnabled === true ? [listCasesCitingActTool] : []),
     listIssuingBodiesTool,
     listDecisionsTool,
     getDecisionTool,

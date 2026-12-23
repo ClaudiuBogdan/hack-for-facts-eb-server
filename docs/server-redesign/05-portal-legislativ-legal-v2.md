@@ -139,16 +139,28 @@ behaviour unchanged.
   digits, and a valid CNP written in groups on one line (one space, dot or dash between groups, never inside the year,
   month or day). Near a code it also masks runs of 12 and 14 digits, and groups with a code's usual shape give or take
   one digit: in the render only when the payload holds a valid code or names one ("CNP", "cod numeric personal"), in
-  short texts (titles, excerpts, summaries, tool answers) always. An excerpt's edges are masked from 6 digits on. A
-  legislation query or tool call whose arguments hold a number the first two rules mask is refused. The mask covers
-  every exit of the module:
+  short texts (titles, excerpts, summaries, tool answers) always. The same goes for 12 to 14 single digits in the boxes
+  of a form (`│1│2│`). An excerpt's edges are masked from 6 digits on.
+
+  It also masks the number of an identity card, with its series (`src/common/privacy/identity-card.ts`):
+  "seria", the series, six digits, when a card word or a holder stands before it or the issuer behind it. After a card
+  word, two capital letters and six digits are enough ("seria" is often left out), but not `RO`. The series of
+  a contract or a certificate stays, except next to a card word, and near the ends of a text that arrives cut (an
+  excerpt), where those words can be missing.
+
+  A legislation query, nested search or tool call whose arguments hold a number that is always masked is refused. The mask covers every
+  exit of the module:
   - the render body and its `meta`, and the analytics route;
   - every `String` and `JSON` field of the `Legal*` and `Mo*` GraphQL types, whichever module returns them
-    (`shell/text-mask.ts`), except cursors, tokens and hashes;
+    (`src/modules/shared/shell/text-mask.ts`), except cursors, tokens and hashes;
   - the answers of the legislation and gazette MCP tools, the act title other modules read through the loader, and the
     legislation documents of the general search.
 
-  Bump `LEGAL_FOLD_MASK_VERSION` (render) and `ACT_TEXT_MASK_VERSION` (analytics) with any change to the rule.
+  The parliament's texts take the part on identity cards alone (`cardsOnly`): the `Parliament*` GraphQL types, the
+  parliament MCP tools and queries, the REST transcript and the parliament documents of the general search. A speech
+  excerpt is cut from the masked whole text.
+
+  Bump `LEGAL_FOLD_MASK_VERSION` (render) and `ACT_TEXT_MASK_VERSION` (analytics, transcript) with any change to the rule.
 
   A CNP split across two chunks of one document is not covered: each chunk is a separate response, masked alone.
   It needs digits on both sides of a chunk cut, in one of two places:

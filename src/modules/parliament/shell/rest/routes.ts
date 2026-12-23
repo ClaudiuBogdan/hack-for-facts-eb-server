@@ -51,6 +51,7 @@
 
 import { createHash } from 'node:crypto';
 
+import { ACT_TEXT_MASK_VERSION, maskActTextDeep } from '@/common/privacy/act-text.js';
 import { CNP_MASK_VERSION, maskCnpJson } from '@/common/privacy/cnp.js';
 
 import {
@@ -151,14 +152,14 @@ const canonicalTranscriptPayload = (transcript: ParliamentStenogramTranscript): 
 
 /**
  * A strong ETag over the canonical payload as served: CNP-masked (owner decision of 30 Nov 2026),
- * so the tag is no hash of a CNP the body withholds, and suffixed with the mask version, so a tag
- * issued before the mask (or under an older rule) no longer revalidates an unmasked copy. Quoted
- * per RFC 9110.
+ * so the tag is no hash of a CNP the body withholds, and suffixed with the mask versions, so a tag
+ * issued before the mask (or under an older rule) no longer revalidates an unmasked copy. The route
+ * passes the transcript with its identity cards already masked. Quoted per RFC 9110.
  */
 export const transcriptEtag = (transcript: ParliamentStenogramTranscript): string =>
   `"${createHash('sha256')
     .update(maskCnpJson(canonicalTranscriptPayload(transcript)).text)
-    .digest('base64url')}-m${CNP_MASK_VERSION}"`;
+    .digest('base64url')}-m${CNP_MASK_VERSION}.${ACT_TEXT_MASK_VERSION}"`;
 
 /**
  * RFC 9110 `If-None-Match`: a comma-separated list of entity tags, or `*`. Weak
@@ -265,7 +266,7 @@ export const makeParliamentRoutes = (deps: MakeParliamentRoutesDeps): FastifyPlu
           });
         }
 
-        const transcript = result.value;
+        const transcript = maskActTextDeep(result.value, { cardsOnly: true });
         const etag = transcriptEtag(transcript);
         setCacheHeaders(reply, etag);
 

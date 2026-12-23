@@ -19,7 +19,14 @@ import { stenogramSessionsFhash } from '@/modules/parliament/shell/filters/specs
 import { makeParliamentResolvers } from '@/modules/parliament/shell/graphql/resolvers.js';
 import { makeParliamentMcpTools } from '@/modules/parliament/shell/mcp/tools.js';
 import { makeParliamentRoutes } from '@/modules/parliament/shell/rest/routes.js';
+import {
+  PARLIAMENT_TEXTS,
+  withTextMasked,
+  type KernelMcpTool,
+  type McpToolOutput,
+} from '@/modules/shared/index.js';
 
+import { CARD, CARD_NUMBER, OTHER, SERIES, cardStars } from '../../fixtures/legal/digits.js';
 import {
   makeFakeParliamentRepo,
   stenogramReading,
@@ -28,7 +35,9 @@ import {
 } from '../../fixtures/parliament-stenogram.js';
 
 import type { ParliamentRepo } from '@/modules/parliament/core/ports.js';
-import type { KernelMcpTool, McpToolOutput } from '@/modules/shared/index.js';
+
+/** Another number of the same length. */
+const OTHER_CARD = `${SERIES} nr. ${CARD_NUMBER.split('').reverse().join('')}`;
 
 const LEGACY_KEY = 'cdep:cdep_stenogram:9043:9:718';
 
@@ -162,6 +171,65 @@ describe('the transcript READ is the same answer on GraphQL, MCP and REST', () =
     // Same total.
     expect(mcp.meta?.totalSegments).toBe(gql.totalSegments);
     expect(rest.meta.totalSegments).toBe(gql.totalSegments);
+  });
+
+  it('serves no identity card over REST and MCP, with every length and other number kept', async () => {
+    const text = `Am C.I. seria ${CARD} și contul ${OTHER}.`;
+    const title = `Ședința, C.I. seria ${CARD}`;
+    const data: FakeStenogramData = {
+      sessions: [{ session: stenogramSession({ title }) }],
+      segments: stenogramReading(3).map((segment) => ({
+        segment: { ...segment, text, textChars: text.length },
+      })),
+    };
+    const masked = text.replace(CARD, cardStars(CARD.length));
+    const maskedTitle = title.replace(CARD, cardStars(CARD.length));
+    const url = '/api/v1/parliament/stenograms/cdep:9043/transcript';
+    const instance = await restApp(data);
+    const answer = await instance.inject({ method: 'GET', url });
+    const rest = answer.json<{
+      data: { session: { title: string }; segments: { text: string; textChars: number }[] };
+    }>();
+    const tool = withTextMasked(
+      surfaces(data).tool('get_parliament_stenogram_session'),
+      PARLIAMENT_TEXTS
+    );
+    const mcp = (await tool.handler({ sessionKey: 'cdep:9043' })) as McpToolOutput & {
+      item?: typeof rest.data;
+    };
+    for (const served of [rest.data, mcp.item]) {
+      expect(served?.session.title).toBe(maskedTitle);
+      expect(served?.segments).toHaveLength(3);
+      for (const segment of served?.segments ?? [])
+        expect(segment).toMatchObject({ text: masked, textChars: masked.length });
+    }
+    expect(JSON.stringify(mcp)).not.toContain(CARD);
+    // The tag is one of the served text, so it says nothing about the number.
+    const other = await restApp({
+      ...data,
+      sessions: [{ session: stenogramSession({ title: title.replace(CARD, OTHER_CARD) }) }],
+      segments: (data.segments ?? []).map(({ segment }) => ({
+        segment: { ...segment, text: text.replace(CARD, OTHER_CARD) },
+      })),
+    });
+    expect((await other.inject({ method: 'GET', url })).headers.etag).toBe(answer.headers.etag);
+    await instance.close();
+  });
+
+  it('serves no identity card in the sitting that an error answer carries', async () => {
+    const title = `Ședința, C.I. seria ${CARD}`;
+    const session = stenogramSession({ title, availability: 'SOURCE_ONLY' });
+    const data: FakeStenogramData = { sessions: [{ session }], segments: [] };
+    const masked = title.replace(CARD, cardStars(CARD.length));
+    const instance = await restApp(data);
+    const url = '/api/v1/parliament/stenograms/cdep:9043/transcript';
+    const rest = await instance.inject({ method: 'GET', url });
+    expect(rest.statusCode).toBe(409);
+    expect(rest.json<{ session: { title: string } }>().session.title).toBe(masked);
+    const read = surfaces(data).query['parliamentStenogramSession'];
+    await expect(read?.(null, { sessionKey: 'cdep:9043' })).rejects.toMatchObject({
+      extensions: { session: { title: masked } },
+    });
   });
 
   it('reports a SOURCE_ONLY capture with the SAME code AND the SAME session payload everywhere', async () => {

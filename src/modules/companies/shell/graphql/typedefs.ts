@@ -664,12 +664,16 @@ const objectsAndQuery = /* GraphQL */ `
     "The RON sum of the records that have an amount. It is also 0 when no record has one: the amount is then unknown, not zero."
     totalRon: Money!
     count: Int!
+    "Records that have an amount. 0 beside a count above 0: no amount is known, and totalRon says nothing. An amount can be missing in the source or left out by the platform's rules; this does not tell which."
+    knownAmountCount: Int!
   }
   type CompanyPublicMoneyFlowType {
     flowType: String!
     "The RON sum of the records that have an amount. It is also 0 when no record has one: the amount is then unknown, not zero."
     totalRon: Money!
     count: Int!
+    "Records that have an amount. 0 beside a count above 0: no amount is known, and totalRon says nothing. An amount can be missing in the source or left out by the platform's rules; this does not tell which."
+    knownAmountCount: Int!
   }
   type CompanyPublicMoneyPayer {
     cui: CUI

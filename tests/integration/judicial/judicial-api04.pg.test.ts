@@ -1009,6 +1009,7 @@ const openReader = async (session: Session): Promise<Reader> => {
     db: prod.db,
     registry: createContributorRegistry(),
     legalActLoader: () => undefined,
+    casesByActEnabled: true,
   });
   const schema = makeExecutableSchema({
     typeDefs: GLUE_TYPEDEFS + module.graphqlSlice.typeDefs,
@@ -1022,6 +1023,7 @@ const openReader = async (session: Session): Promise<Reader> => {
     built = await buildRedesignApp({
       logLevel: 'silent',
       modules: ['legal', 'judicial'],
+      judicialCasesByActEnabled: true,
       procurementWarmCache: false,
       kernelConfig: {
         prodDatabaseUrl: readerUrl(session),

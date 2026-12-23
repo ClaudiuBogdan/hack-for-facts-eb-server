@@ -174,14 +174,26 @@ describe('loadEmbeddedKernelConfig — the legacy composer ignores standalone-on
     expect(embedded.ngoRegistryEnabled).toBe(false);
     expect(embedded.publicEnterprisesEnabled).toBe(false);
     expect(embedded.electionsEnabled).toBe(false);
+    expect(embedded.judicialCasesByActEnabled).toBe(false);
     expect(Object.keys(embedded).sort()).toEqual([
       'anafSecondaryLinksEnabled',
       'electionsEnabled',
+      'judicialCasesByActEnabled',
       'kernel',
       'ngoRegistryEnabled',
       'procurement',
       'publicEnterprisesEnabled',
     ]);
+  });
+
+  it("offers the judicial case list by act only for 'true'", () => {
+    for (const load of [loadEmbeddedKernelConfig, loadRedesignConfig]) {
+      const at = (value: string) =>
+        load({ ...base, JUDICIAL_CASES_BY_ACT_ENABLED: value }).judicialCasesByActEnabled;
+      expect(load(base).judicialCasesByActEnabled).toBe(false);
+      expect(['', 'false', '1', 'TRUE', 'yes'].map(at)).toEqual(Array(5).fill(false));
+      expect(at('true')).toBe(true);
+    }
   });
 
   it('still fails on a missing or invalid kernel source', () => {
