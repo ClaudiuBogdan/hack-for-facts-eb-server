@@ -418,6 +418,9 @@ describe('the PNRR repository every surface gets', () => {
     // One short surname of a practice, beside a word that says what it is.
     ['CMI QAB TESTESCU', 'Dotare C.M.I. Qab', 'C.M.I. Q*b'],
     ['C.M.I. DR. QAB TESTESCU', 'Dotare P.F.I. Dr. Qab', 'P.F.I. Dr. Q*b'],
+    // Words of a practice that hide no other word by its place.
+    ['CMI QAB TESTESCU', 'Dotare P.F.I. Qab', 'P.F.I. Q*b'],
+    ['CMI QAB TESTESCU', 'Dotare birou Qab', 'birou Q*b'],
     ['CMI QAB TESTESCU', 'Dotare doctor Qab', 'doctor Q*b'],
     ['CMI QAB TESTESCU', 'Dotare spatiu dr. Qab', 'dr. Q*b'],
     ['CMI DR. QAB TESTESCU', 'Dotare spatiu Dr. Qab', 'Dr. Q*b'],
@@ -497,6 +500,13 @@ describe('the PNRR repository every surface gets', () => {
       'Modernizare spital Qastor, etapa II',
     ])('leaves "%s" as it is: the row\'s own place, the programme, or no marker', async (text) => {
       expect(await title('CMI DR. QARBIN TESTA', text)).toBe(text);
+    });
+
+    it.each([
+      ...['CMI', 'Dr', 'doctor'],
+      ...['cabinet', 'cabinetul', 'cabinetului', 'cabinete', 'cabinetele', 'cabinetelor'],
+    ])('knows the marker "%s"', async (marker) => {
+      expect(await title('CMI QARBIN', `Dotare ${marker} Qastor`)).toBe(`Dotare ${marker} Qa***r`);
     });
 
     it('needs no word of a practice in the name, and hides whole where the name has no mask', async () => {
