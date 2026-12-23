@@ -18,10 +18,6 @@
  * here so the repo cannot select them by accident.
  */
 
-import type { ColumnType } from 'kysely';
-
-/** A read-only timestamptz returned as an ISO string. */
-
 // ── execution facts (RANGE year → LIST report_type → LIST account_category) ────
 
 export interface BudgetExecutionLineItemsTable {
