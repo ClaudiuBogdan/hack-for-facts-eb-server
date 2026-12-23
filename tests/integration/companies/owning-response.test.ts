@@ -545,6 +545,69 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
     });
   });
 
+  it('says how many records of each kind and year have an amount', async () => {
+    const world = makeWorld();
+    const flows: FlowsRepo = {
+      ...world.flows,
+      getIncomingMoney: async () =>
+        ok({
+          summary: {
+            direction: 'in',
+            ...{ count: 5, knownAmountCount: 2, totalAmountRon: null },
+            ...{ minYear: 2023, maxYear: 2024 },
+            byFlowType: [
+              {
+                ...{ flowType: 'direct_acquisition', count: 3, knownAmountCount: 2 },
+                totalAmountRon: '0',
+              },
+              {
+                ...{ flowType: 'procurement_contract', count: 2, knownAmountCount: 0 },
+                totalAmountRon: '0',
+              },
+            ],
+            byYear: [
+              {
+                ...{ year: 2024, flowType: 'direct_acquisition', count: 2, knownAmountCount: 1 },
+                totalAmountRon: '7.00',
+              },
+              {
+                ...{ year: 2023, flowType: 'direct_acquisition', count: 1, knownAmountCount: 1 },
+                totalAmountRon: '-7.00',
+              },
+              {
+                ...{ year: null, flowType: 'procurement_contract', count: 2, knownAmountCount: 0 },
+                totalAmountRon: '0',
+              },
+            ],
+          },
+          topPayers: [],
+        }),
+    };
+    const { body } = await gql(
+      await buildApp({ ...world, flows }),
+      `{ company(cui: "${CUI}") { publicMoney {
+         byFlowType { flowType count knownAmountCount totalRon }
+         byYear { year count knownAmountCount totalRon } } } }`
+    );
+    expect(body.errors).toBeUndefined();
+    // Two sums of 0: one of two known amounts, the other of none.
+    expect(body.data).toEqual({
+      company: {
+        publicMoney: {
+          byFlowType: [
+            { flowType: 'direct_acquisition', count: 3, knownAmountCount: 2, totalRon: '0' },
+            { flowType: 'procurement_contract', count: 2, knownAmountCount: 0, totalRon: '0' },
+          ],
+          byYear: [
+            { year: 2024, count: 2, knownAmountCount: 1, totalRon: '7.00' },
+            { year: 2023, count: 1, knownAmountCount: 1, totalRon: '-7.00' },
+            { year: null, count: 2, knownAmountCount: 0, totalRon: '0' },
+          ],
+        },
+      },
+    });
+  });
+
   it('a scope that keeps moving is refused: the aliased Company is withheld with ONE error at its path', async () => {
     const world = makeWorld();
     world.holds.diff = gate();
