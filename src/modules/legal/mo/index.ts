@@ -21,6 +21,7 @@ import { makeMonitorulRepo } from './repo.js';
 
 import type { MoCoverageDeps } from './usecases.js';
 import type { LegalRepoBase } from '../core/repo-base.js';
+import type { LegalBridgeGate } from '../shell/repo/v2/gate.js';
 import type {
   ContributorRegistry,
   IdentityRepo,
@@ -38,6 +39,8 @@ export interface MonitorulSurfaceDeps {
   readonly db: Kysely<ProdDatabase>;
   /** The 05-owned act identity base (MO reuses `findActsByIds` for act hydration). */
   readonly base: LegalRepoBase;
+  /** The bridge of the v2 source: which acts these rows may be tied to. */
+  readonly gate?: LegalBridgeGate;
   /** Kernel identity hub (issuer-slug→org name matching for the contributor). */
   readonly identity: IdentityRepo;
   /** The kernel contributor registry (the `Entity.monitorul` resolver reads it). */
@@ -54,7 +57,7 @@ export interface MonitorulSurface {
 }
 
 export const makeMonitorulSurface = (deps: MonitorulSurfaceDeps): MonitorulSurface => {
-  const repo = makeMonitorulRepo(deps.db);
+  const repo = makeMonitorulRepo(deps.db, deps.gate);
 
   // Coverage year-range: a process-level memo refreshed on the TTL (foundation
   // §10) — one bounded scan per window, never a per-request unbounded max().

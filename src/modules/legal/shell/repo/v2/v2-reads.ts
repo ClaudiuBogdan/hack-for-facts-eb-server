@@ -263,16 +263,14 @@ export const v2ActSelect = (bridge: BridgeRead) => sql`
   ${oldStatus('l')} as status,
   ${linkOnlyRepeal('l')} as link_only,
   -- status_evidence names acts only in abrogated_by (prod/status.ts): keep
-  -- the ones public in legal_v2, so the evidence never names a hidden act
+  -- the ones the bridge names, so the evidence never names a hidden act
   case when jsonb_typeof(l.status_evidence -> 'abrogated_by') = 'array'
        then jsonb_set(l.status_evidence, '{abrogated_by}', coalesce((
               select jsonb_agg(x.v order by x.o)
                 from jsonb_array_elements(l.status_evidence -> 'abrogated_by')
                      with ordinality x(v, o)
                where jsonb_typeof(x.v) = 'number'
-                 and exists (select 1 from legal_v2.acts gv
-                              where gv.act_id = (x.v #>> '{}')::numeric::bigint
-                                and gv.privacy_class = 'public')), '[]'::jsonb))
+                 and ${bridge.act(sql`(x.v #>> '{}')::numeric::bigint`)}), '[]'::jsonb))
        else l.status_evidence end as status_evidence,
   l.entry_into_force::text as entry_into_force, l.in_degree,
   ${HELD_COLUMNS}

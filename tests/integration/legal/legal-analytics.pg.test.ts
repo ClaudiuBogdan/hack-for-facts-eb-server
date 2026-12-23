@@ -37,6 +37,7 @@ import {
 } from '@/modules/legal/core/analytics/usecases.js';
 import { actIndexing } from '@/modules/legal/core/v2/seo.js';
 import { makeLegalAnalyticsDeps } from '@/modules/legal/index.js';
+import { makeV2BridgeGate } from '@/modules/legal/shell/repo/v2/held-status.js';
 import { analyticsSnapshot } from '@/modules/legal/shell/repo/analytics-repo.js';
 import { makeLegalActsRepoV2 } from '@/modules/legal/shell/repo/v2/acts-repo-v2.js';
 
@@ -375,6 +376,28 @@ run('legal analytics on the real DDL', () => {
     const rm = grid.rows.findIndex((r) => r.key === 'rule-making');
     const guvern = grid.cols.findIndex((c) => c.key === 'guvern');
     expect(grid.cells[rm]?.[guvern]).toBe(2);
+  });
+
+  it('gives no title of an old record that mixes several acts', async () => {
+    const titleOfAct1 = async () => {
+      const own = makeLegalAnalyticsDeps(db, makeV2BridgeGate(db));
+      const r = (await getLegalAnalytics(own, 'links', {}))._unsafeUnwrap();
+      const { topTargets } = r.data as LegalAnalyticsLinks;
+      return topTargets.find((t) => t.target.actId === '1')?.target;
+    };
+    try {
+      expect(await titleOfAct1()).toMatchObject({ title: 'LEGE nr. 1 din 2001 privind ceva' });
+      await q(`insert into legal.act_documents (document_id, act_id, version_kind, is_canonical, den) values
+                 ('d1x', 1, 'original', false, 'LEGE nr. 1 din 3 ianuarie 2001'),
+                 ('d1y', 1, 'original', false, 'LEGE nr. 1 din 4 iulie 2001')`);
+      expect(await titleOfAct1()).toEqual({
+        actId: '1',
+        citation: 'Legea nr. 1/2001',
+        title: null,
+      });
+    } finally {
+      await q(`delete from legal.act_documents where document_id in ('d1x', 'd1y')`);
+    }
   });
 
   it('names link targets and lists acts only with a public identity, decided in SQL', async () => {

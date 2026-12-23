@@ -321,10 +321,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
   const felulOf = (parent: LegalAct): Promise<LegalActFelul | null> => {
     let pending = felulReads.get(parent);
     if (pending === undefined) {
-      pending =
-        isV2(parent) && parent.withheldReason === undefined
-          ? felulLoader.load(parent.actId)
-          : Promise.resolve(null);
+      pending = isV2(parent) ? felulLoader.load(parent.actId) : Promise.resolve(null);
       felulReads.set(parent, pending);
     }
     return pending;

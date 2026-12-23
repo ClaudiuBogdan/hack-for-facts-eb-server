@@ -703,6 +703,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     const ids = [...new Set(actIds.filter((id) => ID_RE.test(id)))];
     if (ids.length === 0) return ok(new Map());
     try {
+      const bridge = await gate.read();
       const result = await sql<{
         act_id: string;
         felul_group: string;
@@ -719,6 +720,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
             on l.layer_id = p.layer_id and l.published_at is not null
           join legal_v2_analytics.insight_act a on a.layer_id = l.layer_id
          where p.singleton and a.act_id = any(${ids}::bigint[])
+           and not ${bridge.several(sql.ref('a.act_id'))}
       `.execute(db);
       return ok(
         new Map(

@@ -801,7 +801,7 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
         .select(sql<string>`count(*)`.as('cnt'))
         .where('r.target_act_id', '=', actId)
         .where('r.relation', 'in', [...AMENDMENT_RELATIONS])
-        .where(bridge?.document(sql.ref('r.source_document_id')) ?? sql<SqlBool>`true`)
+        .where(bridge?.publicDocument(sql.ref('r.source_document_id')) ?? sql<SqlBool>`true`)
         .executeTakeFirst();
       return ok(Number(row?.cnt ?? 0));
     } catch (error) {
@@ -823,7 +823,7 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
           AMENDMENT_RELATIONS.map((rel) => sql`${rel}`),
           sql`, `
         )})
-        and ${bridge?.document(sql.ref('r.source_document_id')) ?? sql`true`}) as amended`;
+        and ${bridge?.publicDocument(sql.ref('r.source_document_id')) ?? sql`true`}) as amended`;
 
   /**
    * Newest `consolidare` row for the act. `document_id` breaks ties so the row
