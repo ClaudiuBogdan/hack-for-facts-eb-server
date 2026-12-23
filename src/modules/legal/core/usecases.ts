@@ -221,13 +221,8 @@ const isFragment = (fragment: string | null | undefined): boolean =>
  * the act is repealed, not by whom:
  * - the act that a held text names, also for a day still ahead;
  * - on an act with the Portal's mark, the only act linked as repealing it, not
- *   counting court decisions and references that name a fragment.
- * Measured on production on 2026-12-23: on marked acts whose whole repeal was
- * read in a text this act was the right one for 2,194 of 2,195 (of several, the
- * last one for only 219 of 320). Of the about 3,500 others a stratified sample of
- * 60, read by an AI reader, gave 57 whole repeals, one of all the norms that the
- * act approved, one of a part only and one undecided; of 12 references that name
- * a fragment none was a whole repeal.
+ *   counting court decisions and references that name a fragment. The same rule
+ *   as for the stated events (shell/repo/v2/held-status.ts, `onlyRepealer`).
  */
 const wholeRepealSources = (
   act: LegalAct | null,

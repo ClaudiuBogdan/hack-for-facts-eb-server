@@ -1633,6 +1633,9 @@ run('legal_v2 on real DDL', () => {
          values (910, 10, 'abrogare-totala', '2024-01-01', 7, '{"signal": "edge"}', 'portal', 'public'),
                 (911, 10, 'modificare', '2023-01-01', 7, '{"signal": "edge"}', 'portal', 'public')`
       );
+      await q(`insert into legal.act_references (source_document_id, ref_index, relation, target_raw,
+                 target_class, target_act_id, resolution) values
+               ('D7', 90, 'abroga', 'Legea 10/2023', 'domestic', 10, 'unique')`);
       /** The kinds of act 10's events: its own history, and the changes feed with its count. */
       const events = async () => {
         const data = (await gql(`{ legalAct(actId: "10") { timeline { label } }
@@ -1680,6 +1683,32 @@ run('legal_v2 on real DDL', () => {
         history: ['modificare', 'abrogare-totala'],
         feed: ['abrogare-totala', 'modificare'],
       });
+      // the mark does not say who repealed it: of several linked acts none is stated, and a
+      // reference to an article or from a court decision is none of them
+      const second = async (act: number, fragment: string | null) => {
+        await q(`delete from legal.act_references where source_document_id = 'X90'`);
+        await q(
+          `insert into legal.act_references (source_document_id, ref_index, relation, target_raw,
+                   target_class, target_act_id, resolution, target_fragment) values
+                 ('X90', 90, 'abroga', 'Legea 10/2023', 'domestic', 10, 'unique', $1)`,
+          [fragment]
+        );
+        await q(`update legal.act_documents set act_id = $1 where document_id = 'X90'`, [act]);
+        return (await events()).feed.includes('abrogare-totala');
+      };
+      await q(`insert into legal.acts (act_id, act_natural_key, act_type, act_year, issuer_slug, status)
+               values (980, 'decizie:5:2023:ccr', 'decizie', 2023, 'curtea-constitutionala', 'in-vigoare'),
+                      (981, 'lege:9:2023:', 'lege', 2023, 'parlamentul', 'in-vigoare')`);
+      await q(
+        `insert into legal.act_documents (document_id, act_id, is_canonical) values ('X90', 981, true)`
+      );
+      expect(await second(981, null)).toBe(false);
+      expect(await second(981, 'art. 5')).toBe(true);
+      expect(await second(980, null)).toBe(true);
+      await q(`delete from legal.act_references where ref_index = 90`);
+      expect((await events()).feed).not.toContain('abrogare-totala');
+      await q(`delete from legal.act_documents where document_id = 'X90'`);
+      await q('delete from legal.acts where act_id in (980, 981)');
       // the old corpus had not evaluated it (not in force yet): null, still filtered as unknown
       await old(10, 'necunoscut', []);
       const unevaluated = await read();

@@ -23,6 +23,7 @@ import {
   type LegalBridgeGate,
   type StatedStatus,
 } from './gate.js';
+import { COURT_ISSUER } from '../../../core/court-reports.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
@@ -94,11 +95,33 @@ export const heldStatuses = ({ repeals, reviews }: HeldTables): RawBuilder<unkno
 };
 
 /**
+ * The only act linked as repealing the act, not counting court decisions and
+ * references that name a fragment; null when there are several or none. The
+ * Portal's mark says that an act is repealed, not by whom. Measured on
+ * production on 2026-12-23:
+ * - marked acts whose whole repeal was read in a text: this act was the right
+ *   one for 2,194 of 2,195; of several, the last one for only 219 of 320;
+ * - the about 3,500 others, a stratified sample of 60 read by an AI reader: 57
+ *   whole repeals, one of all the norms that the act approved, one of a part
+ *   only, one undecided. So a few in a hundred of these can be wrong;
+ * - references that name a fragment: none of 12 was a whole repeal.
+ */
+const onlyRepealer = (actId: RawBuilder<unknown>): RawBuilder<unknown> => sql`(
+  select case when count(distinct rs.act_id) = 1 then min(rs.act_id) end
+    from legal.act_references rr
+    join legal.act_documents rd on rd.document_id = rr.source_document_id
+    join legal.acts rs on rs.act_id = rd.act_id
+   where rr.target_act_id = ${actId} and rr.relation = 'abroga'
+     and coalesce(rr.target_fragment, '') = '' and rs.act_id <> ${actId}
+     and not (coalesce(rs.issuer_slug, '') ~ ${COURT_ISSUER.source}
+              and not (rs.act_type = 'hotarare' and rs.issuer_slug !~ '^curtea-europeana')))`;
+
+/**
  * Whether a total repeal in the old corpus's events may be stated. Where the
  * texts say something of the act, they decide: it is repealed today, and an
  * event read from a link names the same act and day. Elsewhere such an event
- * needs the Portal's own mark, as `oldStatus` does. A link stays among the
- * act's links either way.
+ * needs the Portal's own mark, as `oldStatus` does, and its act must be the
+ * only one linked. A link stays among the act's links either way.
  */
 const eventStated: StatedStatus['event'] = (events) => {
   const e = (column: string): RawBuilder<unknown> => sql.ref(`${events}.${column}`);
@@ -107,8 +130,9 @@ const eventStated: StatedStatus['event'] = (events) => {
     when held.act_id is not null then held.status = 'abrogat' and (not ${linked}
       or (held.by_act_id = ${e('source_act_id')} and held.repealed_from = ${e('effective_date')}))
     else not ${linked}
-      or exists (select 1 from legal.acts gm where gm.act_id = ${e('act_id')}
-                    and gm.status_evidence -> 'signals' @> '["marker"]'::jsonb) end)`;
+      or (exists (select 1 from legal.acts gm where gm.act_id = ${e('act_id')}
+                     and gm.status_evidence -> 'signals' @> '["marker"]'::jsonb)
+          and coalesce(${e('source_act_id')} = ${onlyRepealer(e('act_id'))}, false)) end)`;
 };
 
 /** The status rule over the sources that exist. */

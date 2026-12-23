@@ -15,7 +15,7 @@
  */
 
 /** Issuers whose decisions are judgments (anchored: a joint order naming a court, the Court of Accounts or the CSM is not one). */
-const COURT_ISSUER =
+export const COURT_ISSUER =
   /^(?:curtea-constitutionala|inalta-curte-de-casatie-si-justitie|curtea-suprema-de-justitie|curtea-de-apel-|tribunalul-|judecatoria-|curtea-europeana-a-drepturilor)/;
 
 export type CourtRole = 'annulment' | 'judicial';
