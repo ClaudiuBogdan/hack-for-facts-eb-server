@@ -90,6 +90,7 @@ describe('makePassageActs', () => {
                     ]),
                   ] as const
               ),
+              ['20', new Map([['f20', head('privind acordarea unui ajutor financiar')]])],
               // a version whose title lines could not be read
               ['7', new Map([['f7', { ...head(''), subtitle: null, title: null }]])],
               ...['8', '9', '10', '11'].map(
@@ -103,35 +104,36 @@ describe('makePassageActs', () => {
   );
 
   it('decides as the act page does, from the newest version alone', async () => {
-    const ids = Array.from({ length: 19 }, (_, i) => String(i + 1));
+    const ids = Array.from({ length: 20 }, (_, i) => String(i + 1));
     const read = (await facts!(ids))._unsafeUnwrap();
     expect(Object.fromEntries(read)).toEqual({
-      1: { open: true, sanctions: false, individual: false },
-      2: { open: true, sanctions: true, individual: false },
+      1: { open: true, sanctions: false, individual: false, strict: false },
+      2: { open: true, sanctions: true, individual: false, strict: false },
       // no kind yet: a decree may be about single persons, an order goes by its text
-      3: { open: false, sanctions: false, individual: false },
-      12: { open: false, sanctions: false, individual: true },
+      3: { open: false, sanctions: false, individual: false, strict: false },
+      12: { open: false, sanctions: false, individual: true, strict: false },
       // a person marker in the title lines
-      4: { open: false, sanctions: false, individual: true },
+      4: { open: false, sanctions: false, individual: true, strict: false },
       // no readable version: nothing of it is shown
-      5: { open: false, sanctions: true, individual: false },
-      6: { open: true, sanctions: true, individual: false },
-      7: { open: false, sanctions: true, individual: false },
+      5: { open: false, sanctions: true, individual: false, strict: false },
+      6: { open: true, sanctions: true, individual: false, strict: false },
+      7: { open: false, sanctions: true, individual: false, strict: false },
       // about single persons by its kind, also when the placement is weak
-      8: { open: false, sanctions: false, individual: true },
-      9: { open: false, sanctions: false, individual: true },
+      8: { open: false, sanctions: false, individual: true, strict: false },
+      9: { open: false, sanctions: false, individual: true, strict: false },
       // closed for another reason
-      10: { open: false, sanctions: false, individual: false },
-      11: { open: false, sanctions: false, individual: false },
+      10: { open: false, sanctions: false, individual: false, strict: false },
+      11: { open: false, sanctions: false, individual: false, strict: false },
       // a person marker counts whatever the kind: none, weak, court, unplaced
-      13: { open: false, sanctions: false, individual: true },
-      14: { open: false, sanctions: false, individual: true },
-      15: { open: false, sanctions: false, individual: true },
-      16: { open: false, sanctions: false, individual: true },
+      13: { open: false, sanctions: false, individual: true, strict: false },
+      14: { open: false, sanctions: false, individual: true, strict: false },
+      15: { open: false, sanctions: false, individual: true, strict: false },
+      16: { open: false, sanctions: false, individual: true, strict: false },
       // a decree without a certain kind; one of a firm kind goes by it
-      17: { open: false, sanctions: false, individual: true },
-      18: { open: false, sanctions: false, individual: true },
-      19: { open: true, sanctions: false, individual: false },
+      17: { open: false, sanctions: false, individual: true, strict: false },
+      18: { open: false, sanctions: false, individual: true, strict: false },
+      19: { open: true, sanctions: false, individual: false, strict: false },
+      20: { open: true, sanctions: false, individual: false, strict: true },
     });
     expect(asked).toEqual([[ids, { newestOnly: true }]]);
   });

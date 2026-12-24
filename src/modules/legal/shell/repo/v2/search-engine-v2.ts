@@ -18,7 +18,7 @@ import { upstreamError, type ApiError } from '@/modules/shared/index.js';
 import {
   V2_INDEX_CONTRACT_ACTS,
   V2_INDEX_CONTRACT_UNITS,
-  V2_WORDS_BEFORE,
+  V2_CHARACTERS_BEFORE,
   buildV2ActsBody,
   buildV2UnitsBody,
   type LegalV2SearchEngine,
@@ -59,15 +59,11 @@ const idOf = (v: unknown): string | null =>
       ? v
       : null;
 
-/** Characters read before a passage to find its words. */
-const CHARACTERS_BEFORE = 200;
-
-/** The words before a highlighted passage in its text; null when the text does not hold the passage. */
-const wordsBefore = (passage: string, text: unknown): string | null => {
+/** The text before a highlighted passage; null when the entry's text does not hold the passage. */
+const textBefore = (passage: string, text: unknown): string | null => {
   const at = typeof text === 'string' ? text.indexOf(passage.replace(/<\/?em>/gu, '')) : -1;
   if (typeof text !== 'string' || at < 0) return null;
-  const words = text.slice(Math.max(0, at - CHARACTERS_BEFORE), at).split(/(?<=\s)(?=\S)/u);
-  return words.slice(-V2_WORDS_BEFORE).join('');
+  return text.slice(Math.max(0, at - V2_CHARACTERS_BEFORE), at);
 };
 
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
@@ -108,7 +104,7 @@ export const parseV2Hits = (
       }
     }
     // a passage whose place in the text is not known is not shown
-    const before = snippet === null ? null : wordsBefore(snippet, source['text']);
+    const before = snippet === null ? null : textBefore(snippet, source['text']);
     if (before === null) snippet = null;
     const score = hit['_score'];
     const rawUses = source['uses'];

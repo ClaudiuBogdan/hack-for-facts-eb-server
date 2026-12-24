@@ -3,13 +3,17 @@ import { describe, expect, it } from 'vitest';
 
 import {
   asksForPerson,
+  judgedStrictly,
+  namesRelative,
   namesPerson,
   onSanctions,
   passageOf,
+  tellsPrivate,
+  tellsSentence,
   type PassageAct,
 } from '@/modules/legal/core/v2/search-passages.js';
 
-const open: PassageAct = { open: true, sanctions: false, individual: false };
+const open: PassageAct = { open: true, sanctions: false, individual: false, strict: false };
 
 describe('namesPerson', () => {
   it.each([
@@ -152,6 +156,195 @@ describe('asksForPerson', () => {
   });
 });
 
+describe('tellsPrivate', () => {
+  it.each([
+    'Xantor Qvelbec, născut la data de 1 ianuarie 1900',
+    'NĂSCUTĂ LA 1.01.1900 ÎN Q',
+    'data nașterii: 1.01.1900',
+    'Data de naștere 1 ianuarie 1900',
+    'locul și data nașterii: Q, 1.01.1900',
+    'domiciliat în municipiul Q, str. X nr. 1',
+    'Xantor, domiciliat în municipiul Q, str.',
+    'XANTOR, DOMICILIAT ÎN MUNICIPIUL Q',
+    'Xantor domiciliată în comuna Q',
+    'Xantor, cu domiciliul în Q',
+    'XANTOR, CU DOMICILIUL ÎN Q',
+    'Xantor, cu ultimul domiciliu în Q',
+    'Xantor, cu ultimul domiciliu cunoscut în Q',
+    'Xantor, având domiciliul în comuna Q',
+    'Xantor și Qvelbec, domiciliați în municipiul Q, str. X nr. 1',
+    'XANTOR ȘI QVELBEC, DOMICILIAȚI ÎN Q',
+    'Xantor (domiciliat în municipiul Q)',
+    'Xantor, născut la Q și domiciliat în municipiul X',
+    'domiciliat(ă) în Q, str. X nr. 1',
+    'domiciliat în România, Q, str. X nr. 1',
+    'domiciliat în Q 12',
+    'Domiciliul: municipiul Q, str. X nr. 1',
+    'cu domiciliul legal în Q, str. X nr. 1',
+    'domiciliat pe str. Q nr. 1',
+    'identificat cu CI XX 000000',
+    'buletin seria XX nr. 000000',
+    'certificat de naștere seria XX nr. 000000',
+    'născut la data de 12 martie',
+    'Xantor Qvelbec, în vîrstă de 40 de ani',
+    'XANTOR, AVÂND DOMICILIUL ÎN Q',
+    'familiile Xantor și Qvelbec, domiciliate în comuna Q, str. X nr. 1 și nr. 2',
+    'născut la 1.01.00',
+    'data nașterii 1/01/00',
+    'cu domiciliul actual în satul Q nr. 1',
+    'domiciliat în România, str. Q nr. 1',
+    'domiciliat la Q nr. 1',
+    'domiciliat la Q (X), Florilor 1',
+    'Xantor Qvelbec, elev, în vârstă de 9 ani',
+    'Xantor Q. Qvelbec, în vârstă de 9 ani',
+    'XANTOR Q. QVELBEC, ELEV, ÎN VÂRSTĂ DE 9 ANI',
+    'Xantor Q. domiciliat în municipiul Q',
+    'XANTOR Q. ȘI X. QVELBEC, CU DOMICILIUL ÎN Q',
+    'având domiciliul în localitatea Q, str. X nr. 1',
+    'cu reședința în Q, bd. X nr. 1',
+    'posesor al cărții de identitate seria XX nr. 000000',
+    'carte de identitate seria XX numărul 000000',
+    'identificat cu C.I. seria XX nr. 000000',
+    'identificat cu B.I. seria XX nr. 000000',
+    'pașaport nr. 0000000',
+    'Paşaport XX 0000000',
+    'cod numeric personal 000000*******',
+    'CNP: *************',
+    'Xantor Qvelbec, în vârstă de 40 de ani',
+    'XANTOR QVELBEC ÎN VÂRSTĂ DE 40 DE ANI',
+    'Xantor, dom<em>iciliat</em> în <em>Q</em>',
+    'născut\u00ad la 1 ianuarie 1900',
+  ])('knows a birth, a home, an age or papers: %s', (text) => {
+    expect(tellsPrivate(text)).toBe(true);
+  });
+  it.each([
+    // blank forms
+    'născut/născută la data de ........ în localitatea ........',
+    'domiciliat în ........, str. ........ nr. ....',
+    'cu domiciliul în ........, județul ........',
+    'posesor al C.I. seria .... nr. ........',
+    'cod numeric personal ........',
+    // general sentences
+    'copiii născuți începând cu data de 1 ianuarie 2011',
+    'pentru copilul născut după data de 1 ianuarie 2011',
+    'persoanele domiciliate în România',
+    'o persoană domiciliată în România',
+    'cetățenii cu domiciliul în străinătate, conform anexei nr. 1',
+    'reprezentant domiciliat în România, în conformitate cu art. 5 din Legea nr. 1/2000',
+    'domiciliul fiscal al contribuabilului',
+    'persoana în vârstă de 65 de ani',
+    'Rata de Ocupare a populației în vârstă de 15-64 de ani',
+    'data nașterii[45,46]',
+    'de la data nașterii copilului până la vârsta de 2 ani',
+    'fiecare copil născut viu, prevăzută de Legea nr. 1/1993',
+    'actul de identitate, conform art. 5 din Legea nr. 1/1996',
+    'au domiciliul în comuna respectivă, potrivit art. 5',
+    'domiciliul în alt stat membru, conform Regulamentului nr. 1/2004',
+    'schimbarea domiciliului în termen de 15 zile',
+    'având C.I.F. nr. 00000000',
+    'Buletinul Oficial nr. 1234',
+    '10 zile de la data nașterii copilului. 2. Litera j)',
+    'Data și locul nașterii: 4. Cetățenia: 5. Studii: 6.',
+    'familiile domiciliate în comuna Q',
+    'certificatul de naștere și cartea de identitate',
+    'pașaport diplomatic, pașaport de serviciu',
+    'sediul în str. Q nr. 1',
+  ])('leaves blank forms and general sentences: %s', (text) => {
+    expect(tellsPrivate(text)).toBe(false);
+  });
+  it('reads a long text in no time', () => {
+    const start = performance.now();
+    for (const part of [
+      'nascut ',
+      'domiciliat in str ',
+      'a, domiciliat în a ',
+      'Aa ',
+      'A-',
+      'I-----',
+      'cnp ',
+      'în vârstă A-',
+    ])
+      tellsPrivate(part.repeat(5_000));
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+});
+
+describe('tellsSentence', () => {
+  it.each([
+    'condamnat la 2 ani închisoare',
+    'CONDAMNATĂ PRIN SENTINȚA NR. 1',
+    'condamnat definitiv la 2 ani',
+    'arestat de la 1 mai',
+    'arestată conform mandatului din 1 mai',
+    'condamnat, prin sentința nr. 1, la 2 ani',
+    'condamnați la 2 ani',
+    'condamnă pe inculpatul Xantor la 2 ani',
+  ])('knows a sentence or an arrest: %s', (text) => {
+    expect(tellsSentence(text)).toBe(true);
+  });
+  it.each([
+    'condamnarea la închisoare',
+    'arestul la domiciliu',
+    'persoana condamnată execută',
+    'nu a fost condamnat printr-o hotărâre din 1900',
+    'persoana condamnată la pedeapsa amenzii',
+  ])('leaves the words apart: %s', (text) => {
+    expect(tellsSentence(text)).toBe(false);
+  });
+});
+
+describe('namesRelative', () => {
+  const words =
+    'familia familiei familiile familiilor minorul minorului minora minorei minorii minorilor copilul copilului copila ' +
+    'copilei copiii copiilor fiul fiului fiica fiicei fiii fiilor pacientul pacientului pacienta pacientei pacienții pacienților';
+  it.each(words.split(' '))('knows the word in small letters and in capitals: %s', (word) => {
+    expect(namesRelative(`pentru ${word} Xantor Qvelbec`)).toBe(true);
+    expect(namesRelative(`PENTRU ${word.toUpperCase()} XANTOR QVELBEC`)).toBe(true);
+  });
+  it.each([
+    'Pacienta Xantor Qvelbec',
+    'fiicei sale Xantor Qvelbec',
+    'fiicei sale, Xantor Qvelbec',
+    'FIICEI SALE, XANTOR QVELBEC',
+    'copilul său, Xantor Qvelbec',
+    'copilul Xantor Q. Qvelbec',
+    'COPILUL X. Q. QVELBEC',
+    'minorului Xantor-Zyx Qvelbec',
+    'min<em>orului</em> Xantor\n<em>Qvelbec</em>',
+  ])('knows a relative, a child or a patient by name: %s', (text) => {
+    expect(namesRelative(text)).toBe(true);
+  });
+  it.each([
+    'MINISTERUL MUNCII ȘI FAMILIEI, DIRECȚIA GENERALĂ',
+    'Ministerul Muncii și Familiei, Direcția Generală',
+    'PROTECȚIA COPILULUI ȘI ADOPȚIE',
+    'PROTECŢIA COPILULUI ŞI A FAMILIEI',
+    'DREPTURILE COPILULUI ÎN ROMÂNIA',
+    'copilului, Ministerul Muncii',
+    'familiile pacienților din Q',
+    'copiilor cu vârsta de 3 ani',
+    'familiei Xantor',
+  ])('leaves offices and general words: %s', (text) => {
+    expect(namesRelative(text)).toBe(false);
+  });
+});
+
+describe('judgedStrictly', () => {
+  it.each([
+    'privind acordarea unui ajutor financiar',
+    'pentru acordarea unor ajutoare',
+    'Acordarea unui mic ajutor',
+  ])('knows the act by its title: %s', (text) => {
+    expect(judgedStrictly(text)).toBe(true);
+  });
+  it.each(['privind ajutorul de stat', 'privind condițiile de acordare a ajutorului social'])(
+    'takes no other act for one: %s',
+    (text) => {
+      expect(judgedStrictly(text)).toBe(false);
+    }
+  );
+});
+
 describe('onSanctions', () => {
   it.each([
     'privind punerea în aplicare a sancțiunilor internaționale',
@@ -188,7 +381,9 @@ describe('passageOf', () => {
   const listed: PassageAct = { ...open, sanctions: true };
   const closedListed: PassageAct = { ...open, open: false, sanctions: true };
   const persons: PassageAct = { ...open, open: false, individual: true };
-  const pardon = 'Xantor Qvelbec, născut la 1 ianuarie 1900, condamnat la 2 ani închisoare';
+  const pardon = 'Xantor Qvelbec, condamnat la 2 ani închisoare';
+  const born = 'Xantor Qvelbec, născut la 1 ianuarie 1900';
+  const strict: PassageAct = { ...open, strict: true };
 
   // the rule as agreed on 2026-12-24: [match, act, passage, any other search, a person's name]
   it.each([
@@ -215,11 +410,42 @@ describe('passageOf', () => {
     ['article', persons, plain, 'place', 'act'],
     ['provision', persons, pardon, 'act', 'act'],
     ['text', persons, pardon, 'none', 'none'],
-    // the kind of the act decides, not the text
+    // a sentence counts where names count
     ['article', open, pardon, 'shown', 'shown'],
+    ['article', closed, pardon, 'place', 'act'],
+    ['text', open, pardon, 'place', 'act'],
+    // a birth, a home or papers count in every act
+    ['article', open, born, 'place', 'act'],
+    ['article', closed, born, 'place', 'act'],
+    ['provision', open, 'pașaport nr. 0000000, Qvelbec', 'place', 'act'],
+    ['article', open, 'fondator Xantor, domiciliat în str. Q nr. 1', 'place', 'act'],
+    // an act judged strictly
+    ['article', strict, 'Se acordă un ajutor domnului Xantor', 'place', 'act'],
+    ['article', strict, 'ajutor minorului Zyx Qvelbec', 'place', 'act'],
+    ['article', strict, 'din orașul Q, str. X nr. 1, pentru tratament', 'place', 'act'],
+    ['article', strict, 'din orașul Q, bl. A2, sc. 1, ap. 5', 'place', 'act'],
+    ['article', open, 'sediul în orașul Q, str. X nr. 1', 'shown', 'shown'],
+    // a relative, a child or a patient by name, in every act
+    ['article', open, 'tratamentul pacientei Zyx Qvelbec', 'place', 'act'],
+    ['article', open, 'familiile pacienților din Q', 'shown', 'shown'],
+    ['article', strict, 'Se acordă un ajutor județului Q', 'shown', 'shown'],
+    ['article', strict, 'Ministerul Familiei, prin Direcția de Sănătate', 'shown', 'shown'],
   ] as const)('%s, %o, "%s": %s, for a person %s', (where, act, passage, other, person) => {
     expect(passageOf(passage, where, act, false)).toBe(other);
     expect(passageOf(passage, where, act, true)).toBe(person);
+  });
+
+  it('judges a home or a birth with all the text before the passage, a name with the last words', () => {
+    const long = 'în str. Q nr. 1, bl. 2, sc. 3, et. 4, ap. 5, sectorul 6, orașul Q, '.repeat(2);
+    expect(passageOf('fondator', 'article', open, false, `domiciliat ${long}`)).toBe('place');
+    // the passage alone decides too
+    expect(passageOf('născut la 1.01.1900', 'article', open, false, 'copiii s-au ')).toBe('place');
+    expect(passageOf('fondator', 'article', closed, false, `domnul ${'x '.repeat(9)}`)).toBe(
+      'shown'
+    );
+    expect(passageOf('fondator', 'article', closed, false, `domnul ${'x '.repeat(6)}`)).toBe(
+      'place'
+    );
   });
 
   it('judges the words before the passage with it', () => {
@@ -241,5 +467,6 @@ describe('passageOf', () => {
     expect(passageOf(null, 'article', closed, false)).toBe('place');
     expect(passageOf(null, 'article', closed, true)).toBe('act');
     expect(passageOf(null, 'text', open, false)).toBe('place');
+    expect(passageOf(null, 'article', { ...open, strict: true }, true)).toBe('act');
   });
 });

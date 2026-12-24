@@ -1,6 +1,6 @@
 /**
  * What the passage rule needs to know of the acts a search found: whether indexing is OPEN, whether
- * the act is on sanctions, and whether it is about single persons. The first is the act page's
+ * the act is on sanctions, about single persons or judged strictly. The first is the act page's
  * decision (`decideIndexing`). All are read from the newest version of each act alone: a search asks
  * for up to a hundred acts, and the heavily amended ones have more than a hundred versions. The first
  * two were the same from all versions for each of the 136,310 acts of an open kind on production
@@ -8,7 +8,7 @@
  */
 import { ok, type Result } from 'neverthrow';
 
-import { onSanctions, type PassageAct } from './search-passages.js';
+import { judgedStrictly, onSanctions, type PassageAct } from './search-passages.js';
 import {
   decideIndexing,
   foldDiacritics,
@@ -68,6 +68,7 @@ export const makePassageActs = (
                   open: read && indexing === 'OPEN',
                   sanctions: !read || onSanctions(text),
                   individual: aboutPersons(placement, text),
+                  strict: judgedStrictly(text),
                 },
               ] as const;
             })
