@@ -5,7 +5,9 @@ from pathlib import Path
 
 
 INPUT_MISSES = ("missing", "value", "paging", "extra")
-LEGAL_MISSES = INPUT_MISSES + ("unmodeled", "issueScope", "identifier", "grouping", "issuer",
+LEGAL_MISSES = INPUT_MISSES + ("noClauses", "emptyClause", "fewerFields", "moreFields", "otherFields", "period",
+                               "filterShape", "filterField", "filterOperator", "groupValue",
+                               "unmodeled", "issueScope", "identifier", "grouping", "issuer",
                                "actType", "filter", "query", "ballots", "voteRoles")
 
 
@@ -227,7 +229,7 @@ def serve():
                 if "legislation" in context:
                     legal_label, row = (None, None) if stopped else legal_result(context["legislation"], name, args)
                     if valid and not stopped and row is None:
-                        schema = next(t["inputSchema"] for t in tools if t["name"] == name)
+                        schema = next(t["inputSchema"] for t in tools if t["name"] == fields["name"])
                         reason = miss_kind(context["legislation"], name, args, schema)
                         if reason in LEGAL_MISSES:
                             Path("input-" + reason).touch()

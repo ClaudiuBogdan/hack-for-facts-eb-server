@@ -45,35 +45,34 @@ def browse(year, args):
     return label, dict(items=items, item=dict(items=items, total=len(rows), coverage=year["coverage"]))
 
 
-def miss_kind(records, name, args, schema):
-    """Fixed labels for a failed replay. A scope mismatch need not be an invalid API request."""
-    if set(schema.get("required", [])) - args.keys():
-        return "missing"
-    if args.keys() - schema.get("properties", {}).keys():
-        return "extra"
-    rows = records.get(name, [])
-    if not rows:
-        return "unmodeled"
-    if name == "browse_mo_issues":
-        return "paging" if args.get("page", 1) != 1 else "issueScope"
-    # Identify the first distinguishing constraint. Do not retain argument names or values.
-    for field, reason in (("actId", "identifier"), ("groupBy", "grouping"), ("issuerSlug", "issuer"),
-                          ("actType", "actType"), ("filter", "filter"), ("q", "query")):
-        options = [row["args"] for row in rows]
-        if any(field in option for option in options) and not any(
-                (field not in args and field not in option) or
-                (field in option and field in args and matches(option[field], args[field]))
-                for option in options):
-            return reason
-    if name == "get_parliament_law_lineage":
-        return "ballots" if args.get("includeBallots") is True else "voteRoles"
-    return "value"
+def shape_miss(args, properties):
+    """Diagnose structural mistakes from the exposed schema, never from a guessed target."""
+    choices = (properties.get("groupBy") or {}).get("enum")
+    if choices and "groupBy" in args and args["groupBy"] not in choices:
+        return "groupValue"
+    fields = (properties.get("filter") or {}).get("properties")
+    if not fields or "filter" not in args:
+        return None
+    if not isinstance(args["filter"], dict):
+        return "filterShape"
+    for field, operators in args["filter"].items():
+        if field not in fields:
+            return "filterField"
+        if not isinstance(operators, dict):
+            return "filterShape"
+        choices = fields[field].get("properties", {})
+        for op, value in operators.items():
+            if op not in choices:
+                return "filterOperator"
+            kind = choices[op].get("type")
+            if ((kind == "array" and not isinstance(value, list)) or
+                    (kind == "integer" and type(value) is not int)):
+                return "filterShape"
+    return None
 
 
-def legal_result(records, name, args):
-    rows = records.get(name, [])
-    if name == "browse_mo_issues" and rows and "issues" in rows[0]:
-        return browse(rows[0], args)
+def normalized_args(name, args):
+    """Use the same equivalent forms for replay and diagnostics."""
     query = dict(args)
     if name == "get_parliament_law_lineage":
         if query.get("includeBallots") is False:
@@ -88,6 +87,70 @@ def legal_result(records, name, args):
                 del filters["yearFrom"], filters["yearTo"]
                 filters["year"] = {"eq": lower["gte"]}
         query["filter"] = filters
+    return query
+
+
+def scope_miss(filters, expected):
+    """Fixed diagnostic only. Never change which calls get evidence."""
+    if not isinstance(filters, dict):
+        return "filter"
+    if not filters:
+        return "noClauses"
+    if any(v == {} for v in filters.values()):
+        return "emptyClause"
+    # First distinguish the field set, then its values. Compare a whole supported request.
+    scopes = [row.get("filter", {}) for row in expected]
+    same = [scope for scope in scopes if scope.keys() == filters.keys()]
+    if not same:
+        if any(scope.keys() > filters.keys() for scope in scopes):
+            return "fewerFields"
+        if any(scope.keys() < filters.keys() for scope in scopes):
+            return "moreFields"
+        return "otherFields"
+    for field, reason in (("actType", "actType"), ("issuerSlug", "issuer"),
+                          ("year", "period"), ("yearFrom", "period"), ("yearTo", "period")):
+        if field in filters and not any(matches(scope[field], filters[field]) for scope in same):
+            return reason
+    return "filter"
+
+
+def miss_kind(records, name, args, schema):
+    """Fixed labels for a failed replay. A scope mismatch need not be an invalid API request."""
+    if set(schema.get("required", [])) - args.keys():
+        return "missing"
+    if args.keys() - schema.get("properties", {}).keys():
+        return "extra"
+    mistake = shape_miss(args, schema.get("properties", {}))
+    if mistake:
+        return mistake
+    rows = records.get(name, [])
+    if not rows:
+        return "unmodeled"
+    if name == "browse_mo_issues":
+        return "paging" if args.get("page", 1) != 1 else "issueScope"
+    # Identify the first distinguishing constraint. Do not retain argument names or values.
+    args = normalized_args(name, args)
+    options = [row["args"] for row in rows]
+    for field, reason in (("actId", "identifier"), ("groupBy", "grouping"), ("issuerSlug", "issuer"),
+                          ("actType", "actType"), ("filter", "filter"), ("q", "query")):
+        if not any(field in option for option in options):
+            continue
+        narrowed = [option for option in options
+                    if (field not in args and field not in option) or
+                    (field in option and field in args and matches(option[field], args[field]))]
+        if not narrowed:
+            return scope_miss(args.get("filter", {}), options) if field == "filter" else reason
+        options = narrowed
+    if name == "get_parliament_law_lineage":
+        return "ballots" if args.get("includeBallots") is True else "voteRoles"
+    return "value"
+
+
+def legal_result(records, name, args):
+    rows = records.get(name, [])
+    if name == "browse_mo_issues" and rows and "issues" in rows[0]:
+        return browse(rows[0], args)
+    query = normalized_args(name, args)
     for row in rows:
         actual = dict(query)
         if name == "search_legal_acts":

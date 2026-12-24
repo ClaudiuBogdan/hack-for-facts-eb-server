@@ -298,7 +298,7 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
       });
       if (res.isErr()) return mcpToolError(MO_MCP_KINDS.aggregate, res.error);
       const { items, denominator, coverage: cov } = res.value;
-      const top = items[0];
+      const dimension = { year: 'act year', issuer: 'issuer', act_type: 'act type' }[groupBy];
       return {
         ok: true,
         kind: MO_MCP_KINDS.aggregate,
@@ -306,10 +306,8 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
         items,
         item: { items, denominator, coverage: cov, confidence: 'deterministic' },
         summary:
-          `${num(denominator)} publication(s) in ${String(Math.floor(year))} (${groupBy})` +
-          (top !== undefined
-            ? `; top: ${top.issuerSlug ?? top.actType ?? String(top.year)} (${num(top.count)}).`
-            : '.'),
+          `Gazette issue year ${String(Math.floor(year))}. ${num(denominator)} publication${denominator === 1 ? '' : 's'} grouped by ${dimension}.` +
+          (actType !== undefined && actType.length > 0 ? ' Act type filter applied.' : ''),
       };
     },
   };

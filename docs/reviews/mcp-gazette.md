@@ -61,6 +61,8 @@ Six of eight fresh attached gap cases passed. One Romanian response mislabeled t
 
 ## Argument checks
 
+The [filter and grouping follow-up](mcp-legal-filters.md) separates malformed arguments from differences in scope.
+
 The [bounded replay](../../scripts/mcp-eval/legislation_records.py) accepts a same-year inclusive range as an exact year on the legal act filter and the documented final adoption and rejection defaults for votes. Explicit false for ballot details is equivalent to omission. A different window, extra filter or all-votes request remains distinct. Gazette browsing in the paired trials applies the date window and part before selecting the first page. It distinguishes an empty window, a page with only another issue and a matching issue. No later pages or access gates are simulated.
 
 The argument suite covers transport searches, overlapping domains, final votes and Gazette counts. Each unmatched call gets at most one fixed reason. `sessionsWithMiss` counts sessions per reason, so categories can overlap. A miss can reflect an unsupported replay path, a different value or a scope mismatch. This is a diagnostic for improving the simulator. Metrics store fixed labels and counts. Keep provider transcripts, raw arguments and credentials outside Git.

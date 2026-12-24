@@ -1,4 +1,5 @@
 """Offline controls. These require neither OpenCode nor network access."""
+from copy import deepcopy
 import hashlib
 import json
 import subprocess
@@ -9,10 +10,11 @@ from pathlib import Path
 
 from answer_review import decision
 from gazette_cases import GAZETTE, gazette
-from legislation import FIXTURE, TOOLS, assess, observed, report_for
+from legislation import FIXTURE, TOOLS, assess, observed, report_for, schedule
 from metadata import catalog
 from legislation_advanced import advanced
 from legislation_cases import BASE, PANEL, PILOT, pilot
+from legislation_filters import HINTS, QUESTIONS, filters
 from legislation_records import legal_result, miss_kind
 
 CARD = "get_legal_act"
@@ -33,6 +35,121 @@ class LegislationTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest(),
                          "6508ad49f63650d8d5cfca596ca26ec15c1a73dfc8cc30c5e59c0f61a0f6b2d3")
         self.assertEqual(set(fixture["variant"]), {PUB})
+
+    def test_filter_comparison_changes_only_field_descriptions(self):
+        jobs, panel = schedule("filters", False, False)
+        variants, revised = schedule("filters", True, False)
+        self.assertEqual(len(jobs), 12)
+        self.assertEqual(variants, [(model, dict(job, arm="variant")) for model, job in jobs])
+        for tool in panel:
+            for field, text in HINTS.get(tool["name"], {}).items():
+                prop = tool["inputSchema"]["properties"][field]
+                self.assertNotEqual(prop["description"], text)
+                prop["description"] = text
+        self.assertEqual(revised, panel)
+
+    def test_order_trials_change_only_the_echo_or_the_summary(self):
+        for variant, target in [(False, "echo"), (True, "summary")]:
+            jobs, _ = schedule("order-scope", variant, False)
+            by_arm = {}
+            for model, job in jobs:
+                clone = deepcopy(job)
+                arm = clone.pop("arm")
+                rows = clone["context"]["legislation"]["count_mo_publications_by_issuer"]
+                for row in rows:
+                    query = row["result"]["query"]
+                    if arm == "echo":
+                        self.assertEqual(query.pop("actType"), row["args"]["actType"])
+                    self.assertNotIn("actType", query)
+                    if variant:
+                        summary = row["result"].pop("summary")
+                        self.assertEqual("Act type filter applied." in summary, arm == "summary")
+                by_arm.setdefault(arm, {})[model, job["language"]] = clone
+            self.assertEqual(len(by_arm["observed"]), 4)
+            self.assertEqual(by_arm["observed"], by_arm[target])
+
+    def test_filter_inputs_against_wire_schema(self):
+        records, cases = filters()
+        self.assertEqual(set(cases), set(QUESTIONS))
+        tools = {t["name"]: t["inputSchema"] for t in catalog()["tools"]}
+        for name, changes in HINTS.items():
+            self.assertTrue(changes.keys() <= tools[name]["properties"].keys())
+        probes = []
+        for name, rows in records.items():
+            for row in rows:
+                args = dict(row["args"])
+                if "q" in args:
+                    args["q"] = {"issuer": "Parlamentul", "mo_issuer": "Ministerul Educației",
+                                 "mo_act_type": "ordin"}.get(args.get("dim"), "protecția pădurilor")
+                self.assertEqual(legal_result(records, name, args)[0], row["label"])
+                probes.append((name, args))
+        # Reuse the Zod conversion from check-execution.ts on synthetic inputs only.
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/"probes.json"
+            path.write_text(json.dumps([{n: tools[n] for n in records}, probes]))
+            subprocess.run(["node", "--input-type=module", "-e", """
+                import {z} from 'zod'
+                const {default: [schemas, probes]} = await import(process.argv[1], {with: {type: 'json'}})
+                for (const [name, args] of probes) z.fromJSONSchema(schemas[name]).parse(args)
+            """, path.as_uri()], cwd=FIXTURE.parents[3], check=True)
+
+    def test_filter_structure_and_scope_are_different(self):
+        records, _ = filters()
+        name = "count_legal_acts"
+        schema = next(t["inputSchema"] for t in catalog()["tools"] if t["name"] == name)
+        for group, where, reason in [
+            ("domain", {"year": 2018}, "filterShape"),
+            ("domain", {"year": {"eq": True}}, "filterShape"),
+            ("domain", {"actType": {"in": "lege"}}, "filterShape"),
+            ("domain", {"year": {"gte": 2017}}, "filterOperator"),
+            ("domain", {"unknown": {}}, "filterField"),
+            ("domains", {}, "groupValue"),
+            ("issuer", {}, "grouping"),
+            ("domain", {"year": {"eq": 2016}}, "fewerFields"),
+            ("domain", {"year": {"eq": 2016}, "actType": {"in": ["lege"]}}, "period"),
+            ("domain", {"yearFrom": {"gte": 2016}, "yearTo": {"lte": 2016},
+                        "actType": {"in": ["lege"]}}, "period"),
+            ("domain", {"year": {"eq": 2018}, "actType": {"in": ["ordin"]}}, "actType"),
+            ("domain", {"year": {"eq": 2018}, "actType": {"in": ["lege"]}, "exclude": {}}, "emptyClause"),
+            ("domain", {"category": {"in": ["lege"]}}, "otherFields"),
+            ("domain", {}, "noClauses"),
+        ]:
+            args = dict(groupBy=group, filter=where)
+            self.assertEqual(legal_result(records, name, args), (None, None))
+            self.assertEqual(miss_kind(records, name, args, schema), reason)
+
+    def test_order_count_grouping_preserves_the_publication_scope(self):
+        records, cases = filters()
+        name = "count_mo_publications_by_issuer"
+        scope = dict(year=2018, issuerSlug="ministerul-educatiei-exemplu", actType=["ordin"])
+        for dim, query in [("mo_issuer", "Ministry of Education"), ("mo_act_type", "orders")]:
+            self.assertIsNone(legal_result(records, "resolve_mo_filter", dict(dim=dim, q=query))[0])
+        for group in ("issuer", "act_type", "year"):
+            label, row = legal_result(records, name, dict(scope, groupBy=group))
+            self.assertEqual(sum(r["count"] for r in row["items"]), row["item"]["denominator"])
+            self.assertEqual(label in cases["orders"][0][0], group == "year")
+            if group == "year":
+                self.assertEqual([r["year"] for r in row["items"]], [2018, 2017, None])
+            if group == "act_type":
+                self.assertEqual(row["items"][0]["actType"], "ordin")
+        for patch in (dict(year=2017), dict(issuerSlug="other"), dict(actType=["ordin", "lege"]), dict(groupBy="type")):
+            self.assertEqual(legal_result(records, name, {**scope, **patch}), (None, None))
+
+    def test_overlap_needs_a_separate_total_and_forest_ranking_excludes_a_decoy(self):
+        records, cases = filters()
+        job = dict(id="overlap", names=TOOLS, direct=False, context=dict(legislation=records), sources=cases["overlap"][0])
+        calls = [("count_legal_acts", "areas")]
+        link = BASE+"analytics"
+        self.assertFalse(assess(job, link, calls, "finished")["evidence"])
+        calls.append(("count_legal_acts", "total"))
+        self.assertEqual(assess(job, link, calls, "finished")["outcome"], "pass")
+        self.assertFalse(assess(job, BASE+"search", calls, "finished")["cited"])
+        scope = dict(yearFrom={"gte": 2017}, yearTo={"lte": 2019}, actType={"in": ["lege"]})
+        args = dict(q="forest protection", filter=scope)
+        self.assertEqual(legal_result(records, SEARCH, args)[0], "mixedForest")
+        self.assertIsNone(legal_result(records, SEARCH, dict(args, limit=3))[0])
+        scope["issuerSlug"] = {"in": ["parlamentul"]}
+        self.assertEqual(legal_result(records, SEARCH, dict(args, limit=3))[0], "forest")
 
     def test_equivalent_and_changed_scope(self):
         def match(name, **args):
@@ -58,7 +175,7 @@ class LegislationTests(unittest.TestCase):
 
     def test_miss_categories_disclose_no_values(self):
         for name, args, reason in [
-            ("count_legal_acts", dict(groupBy="domain", filter={"year": 2091}), "filter"),
+            ("count_legal_acts", dict(groupBy="domain", filter={"year": {"eq": 2091}}), "fewerFields"),
             (SEARCH, dict(q="unrepresented query"), "query"),
             ("get_parliament_law_lineage", dict(actId="991057", includeBallots=True), "ballots"),
             ("get_parliament_law_lineage", dict(actId="991057", roles=["all"]), "voteRoles"),

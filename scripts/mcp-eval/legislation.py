@@ -46,44 +46,61 @@ def schedule(suite, variant, full):
         names = TOOLS
         if suite == "arguments":
             cases = {k: cases[k] for k in ("3a", "3b", "5b", "5c")}
+    if suite == "filters":
+        from legislation_filters import HINTS, QUESTIONS, filters
+        records, cases = filters()
+        names = TOOLS
+    if suite == "order-scope":
+        names = TOOLS
     if suite in ("gazette", "gazette-check", "gazette-repeat"):
         names = GAZETTE
     tools = observed(catalog()["tools"], fixture["observed"])
     panel = [t for t in tools if full or t["name"] in names]
     if not set(names).issubset({t["name"] for t in panel}):
         raise ValueError("Missing tool")
-    if variant:
+    if variant and suite != "order-scope":
         for tool in panel:
-            if tool["name"] in fixture["variant"]:
+            if suite == "filters":
+                for field, text in HINTS.get(tool["name"], {}).items():
+                    tool["inputSchema"]["properties"][field]["description"] = text
+            elif tool["name"] in fixture["variant"]:
                 tool["description"] = fixture["variant"][tool["name"]]
     jobs = []
-    if names == GAZETTE:
-        # Shuffle the two arms together. Same exposed tools and four-call budget.
+
+    def enqueue(case, pair, evidence, rubric, records, arm, exposed):
+        for lang, question in zip(("ro", "en"), pair):
+            for model in MODELS:
+                job = dict(id=case, language=lang, question=question, sources=evidence,
+                           names=list(exposed), arm=arm, direct=fresh or case == "1a", rubric=rubric,
+                           context=dict(aliases={}, workflow=True, legislation=records))
+                jobs.append((model, job))
+
+    # Response comparisons shuffle both arms together on the same panel.
+    seed = 64
+    if suite == "order-scope":
+        from legislation_filters import order_scope
+        if full:
+            raise ValueError("The order trial includes both responses on a fixed panel")
+        for arm in ("observed", "summary" if variant else "echo"):
+            records, pair, rubric = order_scope(arm)
+            enqueue("orders", pair, [["actYears"]], rubric, records, arm, names)
+    elif names == GAZETTE:
         if full or variant:
             raise ValueError("Gazette trials already include both arms on a fixed panel")
+        sources = [["law", "lawKey", "lawHit"], ["publication", "publicationIssue"]]
         for case in (["practice"] if suite == "gazette" else ["confirmed", "missing", "mismatch"]):
             for enriched in (False, True):
                 records, pair, rubric = gazette(case, enriched, repeat=suite == "gazette-repeat")
-                for lang, question in zip(("ro", "en"), pair):
-                    for model in MODELS:
-                        jobs.append((model, dict(id=case, language=lang, question=question,
-                            sources=[["law", "lawKey", "lawHit"], ["publication", "publicationIssue"]],
-                            names=list(GAZETTE), arm="attached" if enriched else "separate", direct=False,
-                            rubric=rubric, context=dict(aliases={}, workflow=True, legislation=records))))
-        random.Random(64).shuffle(jobs)
-        return jobs, panel
-    for case, (sources, rubric) in cases.items():
-        if case == "5a" and fresh and not full:
-            rubric = "Act 887416 and publication fragment. 810903 internal ID. No issue number or date. Coverage gap."
-        questions = fixture["confirmation" if fresh else "questions"][case]
-        for lang, question in zip(("ro", "en"), questions):
-            for model in MODELS:
-                job = dict(id=case, language=lang, question=question, sources=sources,
-                           names=[t["name"] for t in panel], arm="variant" if variant else "observed",
-                           direct=fresh or case == "1a", rubric=rubric,
-                           context=dict(aliases={}, workflow=True, legislation=records))
-                jobs.append((model, job))
-    random.Random(93 if fresh else 37).shuffle(jobs)
+                enqueue(case, pair, sources, rubric, records, "attached" if enriched else "separate", names)
+    else:
+        seed = 93 if fresh else 37
+        questions = QUESTIONS if suite == "filters" else fixture["confirmation" if fresh else "questions"]
+        for case, (sources, rubric) in cases.items():
+            if case == "5a" and fresh and not full:
+                rubric = "Act 887416 and publication fragment. 810903 internal ID. No issue number or date. Coverage gap."
+            enqueue(case, questions[case], sources, rubric, records,
+                    "variant" if variant else "observed", [t["name"] for t in panel])
+    random.Random(seed).shuffle(jobs)
     return jobs, panel
 
 
@@ -118,7 +135,7 @@ def assess(job, answer, calls, status):
     checks = [(status == "finished", status), (bool(answer.strip()), "empty"), (len(calls) <= 4, "budget"),
               (bounded or evidence, "coverage"), (linked is not False, "handoff"), (cited, "citation")]
     ranks = {"lawHit": 1, "orders": 2 if job["id"] == "2c" else 1, "filtered": 1,
-             "transport": 1, "mixedTransport": 2, "section": 1}
+             "transport": 1, "mixedTransport": 2, "forest": 1, "mixedForest": 2, "section": 1}
     return dict(firstEvidence=next((i for i, (_, v) in enumerate(calls, 1) if v in groups[0]), None),
                 searchRank=next((ranks.get(v) for n, v in calls if n == "search_legal_acts" and v), None),
                 outcome=next((why for ok, why in checks if not ok), "pass"), evidence=evidence,
@@ -139,17 +156,20 @@ def report_for(lines, jobs, header):
         handoffs=sum(r["handoff"] is True for r in final.values()),
         handoffTasks=sum(r["handoff"] is not None for r in final.values()),
     )
-    if header.get("suite") in ("gazette", "gazette-check", "gazette-repeat"):
+    if header.get("suite") in ("order-scope", "gazette", "gazette-check", "gazette-repeat"):
         from statistics import median
         report["arms"] = {}
-        for arm in ("attached", "separate"):
+        for arm in sorted({r["arm"] for r in final.values()}):
             rows = [r for r in final.values() if r["arm"] == arm]
             report["arms"][arm] = dict(
                 n=len(rows), supported=sum(r["decision"] == "supported" for r in rows),
-                issueHits=sum(r["issueEvidence"] for r in rows),
-                **{k: sum(r[k] for r in rows) for k in ("calls", "retries", "failedCalls", "cited")},
+                evidence=sum(r["evidence"] for r in rows),
+                **{k: sum(r[k] for r in rows) for k in ("calls", "retries", "failedCalls")},
                 **{k: median(r[k] for r in rows) if all(r[k] is not None for r in rows) else None
                    for k in ("peak", "cumulative", "output", "cached")})
+            if header["suite"] != "order-scope":
+                report["arms"][arm].update(issueHits=sum(r["issueEvidence"] for r in rows),
+                                           cited=sum(r["cited"] for r in rows))
     return report
 
 
@@ -159,7 +179,7 @@ def main():
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--run", action="store_true", help="Requires terminal review and redirected stdout")
     mode.add_argument("--report", type=Path)
-    parser.add_argument("--suite", choices=["pilot", "confirmation", "advanced", "arguments", "gazette", "gazette-check", "gazette-repeat"], default="pilot")
+    parser.add_argument("--suite", choices=["order-scope", "filters", "pilot", "confirmation", "advanced", "arguments", "gazette", "gazette-check", "gazette-repeat"], default="pilot")
     parser.add_argument("--variant", action="store_true")
     parser.add_argument("--full", action="store_true", help="Local catalog with observed legislation labels")
     opts = parser.parse_args()

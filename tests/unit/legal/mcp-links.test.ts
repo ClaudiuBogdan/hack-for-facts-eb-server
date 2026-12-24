@@ -311,6 +311,58 @@ describe('Monitorul MCP links open client pages', () => {
     expect(out.link).toBe(`${BASE}/legislation/acts/66150#act-timeline-heading`);
   });
 
+  it('distinguishes issue year, act year and act type without labeling groups as issuers', async () => {
+    const rows = [
+      { issuerSlug: 'exemplu', actType: null, year: 2017, count: 4 },
+      { issuerSlug: 'exemplu', actType: null, year: null, count: 1 },
+    ];
+    const tools = makeMonitorulMcpTools({
+      repo: {
+        ...moRepo,
+        countPublicationsByIssuerYear: async (input) => {
+          expect(input).toEqual({
+            year: 2018,
+            issuerSlug: 'exemplu',
+            groupBy: 'year',
+            actType: ['ordin'],
+          });
+          return ok({ rows, total: 5, rates: { unique: 4, ambiguous: 0, unmatched: 1 } });
+        },
+      },
+      coverage: { yearRange: async () => ok({ min: 1990, max: 2026 }) },
+      clientBaseUrl: BASE,
+    });
+    const out = await run(tools, 'count_mo_publications_by_issuer', {
+      year: 2018,
+      groupBy: 'year',
+      issuerSlug: 'exemplu',
+      actType: ['ordin'],
+    });
+    expect(out).toMatchObject({
+      summary:
+        'Gazette issue year 2018. 5 publications grouped by act year. Act type filter applied.',
+      items: rows,
+      item: { denominator: 5 },
+    });
+  });
+
+  it('reports zero publications without claiming an empty act type list restricted the query', async () => {
+    for (const [groupBy, label] of [
+      ['issuer', 'issuer'],
+      ['act_type', 'act type'],
+    ] as const) {
+      const out = await run(moTools, 'count_mo_publications_by_issuer', {
+        year: 2018,
+        groupBy,
+        actType: [],
+      });
+      expect(out).toHaveProperty(
+        'summary',
+        `Gazette issue year 2018. 0 publications grouped by ${label}.`
+      );
+    }
+  });
+
   it('returns annual gazette answers without sending users to the retired directory', async () => {
     const issues = await run(moTools, 'browse_mo_issues', { year: 2026 });
     const counts = await run(moTools, 'count_mo_publications_by_issuer', {

@@ -89,23 +89,33 @@ def connections(records):
     for options in ({}, dict(roles=["final_adoption"])):
         add(records, "get_parliament_law_lineage", dict(actId=KEY, **options), "vote",
             dict(item=dict(bills=[dict(billKey="PL-x 328/2090")], votes=[vote]), link=URL))
-    issuer = "educatie-mo-test"
-    for dim, pattern, code in [("mo_issuer", "ministerul educatiei|ministry of education|educatie", issuer),
-                               ("mo_act_type", "ordin|ordine|orders?", "ordin")]:
-        add(records, "resolve_mo_filter", dict(dim=dim, q=dict(pattern=pattern)), dim,
-            dict(items=[dict(value=code, label=code)]), ("limit", 1, 20))
-    coverage = dict(yearMin=2090, yearMax=2092, gaps=["2091-03"], resolutionRates=None)
-    for group in ({}, dict(groupBy="issuer")):
-        items = [dict(issuerSlug=issuer, count=36)]
-        add(records, "count_mo_publications_by_issuer", dict(year=2091, issuerSlug=issuer, actType=["ordin"], **group),
-            "count", dict(items=items, item=dict(denominator=36, items=items, coverage=coverage)))
-    issues = [dict(issueYear=2091, issueNumber=i, partCode="PI", issueDate=f"2091-03-{i-70:02}")
-              for i in [92, 83]]
-    for page in ({}, dict(page=1)):
-        add(records, "browse_mo_issues", dict(year=2091, dateFrom="2091-03-01", dateTo="2091-03-31", **page),
-            "march", dict(items=issues, item=dict(items=issues, total=2, coverage=coverage)), ("pageSize", 2, 50))
+    gazette_counts(records, 2091)
     add(records, "get_case_legal_references", dict(caseId="77102"), "case",
         dict(items=[dict(citation="Legea 57", targetActId=None, resolutionStatus=None, hearingIndex=2)]))
+
+
+def gazette_counts(records, year):
+    issuer = "ministerul-educatiei-exemplu"
+    for dim, pattern, code in [("mo_issuer", "ministerul educatiei( exemplu)?|educatiei?", issuer),
+                               ("mo_act_type", "ordin", "ordin")]:
+        add(records, "resolve_mo_filter", dict(dim=dim, q=dict(pattern=pattern)), dim,
+            dict(items=[dict(kind=dim, value=code, label=code.replace("-", " "))]), ("limit", 1, 20))
+    coverage = dict(yearMin=year-1, yearMax=year+1, gaps=[f"{year}-03"], resolutionRates=None)
+    # The year filter selects issue years. The year grouping splits by act year, including null.
+    for group in (None, "issuer", "act_type", "year"):
+        args = dict(year=year, issuerSlug=issuer, actType=["ordin"])
+        if group:
+            args["groupBy"] = group
+        counts = [(year, 31), (year-1, 4), (None, 1)] if group == "year" else [(year, 36)]
+        items = [dict(issuerSlug=issuer, actType="ordin" if group == "act_type" else None, year=y, count=n)
+                 for y, n in counts]
+        add(records, "count_mo_publications_by_issuer", args, "actYears" if group == "year" else "count",
+            dict(items=items, item=dict(denominator=36, items=items, coverage=coverage)))
+    issues = [dict(issueYear=year, issueNumber=i, partCode="PI", issueDate=f"{year}-03-{i-70:02}")
+              for i in [92, 83]]
+    for page in ({}, dict(page=1)):
+        add(records, "browse_mo_issues", dict(year=year, dateFrom=f"{year}-03-01", dateTo=f"{year}-03-31", **page),
+            "march", dict(items=issues, item=dict(items=issues, total=2, coverage=coverage)), ("pageSize", 2, 50))
 
 
 def advanced(records):
@@ -123,7 +133,7 @@ def advanced(records):
         "4b": ([["feb"], ["undated"]], "9/2090 repeal 15 Feb, more pages. 11/2089 undated, outside window."),
         "4c": ([["series"]], "Laws 10/12/15, orders 8/15/20, rest 2/3/5. Six uncertain, four unplaced over period."),
         "5b": ([["law", "lawKey", "lawHit"], ["vote"]], "PL-x 328/2090. CD 12 Feb 2091 adopted 162/51/7, 3 did not vote."),
-        "5c": ([["count"], ["march"]], "36 recorded orders, March PI 92 and 83. Coverage gap, issue list cannot prove inclusion."),
+        "5c": ([["count", "actYears"], ["march"]], "36 recorded publications of orders, March PI 92 and 83. Coverage gap, issue list cannot prove inclusion."),
         "6b": ([["edges"]], "One distinct confirmed source 222, two references. Unresolved edge and more pages."),
         "6c": ([["case"]], "Hearing index 2, no year, resolved target or date. Neither identity nor status confirmed.")
     }
