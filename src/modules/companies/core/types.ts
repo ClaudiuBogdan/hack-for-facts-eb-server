@@ -144,7 +144,8 @@ export interface CompanyFiscal {
   readonly declaredFiscallyInactive: boolean | null;
   readonly mainCaenCode: string | null;
   readonly mainCaenRev: string | null;
-  readonly registeredName: string | null;
+  /** No longer served; always null. */
+  readonly registeredName: null;
   /** ANAF's state date for this answer (`status_date`); never the retrieval time. Null = unknown. */
   readonly asOf: IsoDate | null;
 }

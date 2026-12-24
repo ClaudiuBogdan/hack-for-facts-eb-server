@@ -124,7 +124,6 @@ import {
   compatStatus,
   companyNamesRefusal,
   displayName,
-  isNaturalPersonProfile,
   isOnrcQualifiedCui,
   isPublished,
   onrcCaenKey,
@@ -1121,7 +1120,6 @@ export const makeCompaniesRepo = (
         'f.is_inactive',
         'f.main_caen_code',
         'f.main_caen_rev',
-        'f.registered_name',
         'f.status_date',
         (withLabel ? fiscalMainLabel : sql<string | null>`null::text`).as('main_caen_label'),
       ])
@@ -1216,8 +1214,7 @@ export const makeCompaniesRepo = (
         territory,
         // Never an address: the edition exposes derived geography only.
         address: { display: '', county: territory?.countyName ?? null, locality: null },
-        // The fiscal register's name of a natural-person form is served masked too.
-        fiscal: mapFiscal(fiscal, person || isNaturalPersonProfile(profile)),
+        fiscal: mapFiscal(fiscal),
         caenActivities: caenActivitiesOf(evidence.caenObservations, fiscal),
         // v2 person/role tables are privacy_class='restricted'. Keep the public
         // field stable but do not leak representative names without an API gate.

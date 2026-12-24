@@ -319,6 +319,7 @@ const objectsAndQuery = /* GraphQL */ `
     mainCaenCode: String
     "Source-reported CAEN revision; ANAF TVA publishes none, so it is null (never inferred)."
     mainCaenRev: String
+    "No longer served; always null."
     registeredName: String
     "ANAF's state date for this answer (status_date), never the retrieval time; null when unknown."
     asOf: Date

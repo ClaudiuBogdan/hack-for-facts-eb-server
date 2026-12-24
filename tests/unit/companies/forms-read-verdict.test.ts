@@ -46,7 +46,6 @@ const CODE = '9921020';
 const STORED = 'TESTESCU FICTIV PFA';
 const MASKED = 'TE*****U FI***V PFA';
 const STORED_FISCAL = 'TESTESCU FICTIV PERSOANA FIZICA AUTORIZATA';
-const MASKED_FISCAL = 'TE*****U FI***V PERSOANA FIZICA AUTORIZATA';
 /** A name the pinned edition observed for the code, and one the edition before it did. */
 const STORED_OBSERVED = 'TESTESCU OBSERVAT PFA';
 const MASKED_OBSERVED = 'TE*****U OB*****T PFA';
@@ -222,7 +221,6 @@ const READS: readonly (readonly [string, Read, readonly (readonly [string, strin
     (db, forms) => makeCompaniesRepo(db, forms).getProfileData(CODE, PUBLISHED_SCOPE),
     [
       [STORED, MASKED],
-      [STORED_FISCAL, MASKED_FISCAL],
       [STORED_OBSERVED, MASKED_OBSERVED],
     ],
   ],
@@ -362,6 +360,29 @@ describe('companies — every name-serving read asks the forms read for its code
       [CODE, STORED],
       [OTHER, MASKED],
     ]);
+  });
+
+  it.each([
+    ['gives the code', [CODE]],
+    ['does not give the code', []],
+  ])('the fiscal registeredName is null when the forms read %s', async (_case, persons) => {
+    const { db, statements } = scriptedDb();
+    const profile = (
+      await makeCompaniesRepo(db, formsGiving(persons).forms).getProfileData(CODE, PUBLISHED_SCOPE)
+    )._unsafeUnwrap();
+    expect(profile?.fiscal).toEqual({
+      vatPayer: false,
+      declaredFiscallyInactive: false,
+      mainCaenCode: null,
+      mainCaenRev: null,
+      registeredName: null,
+      asOf: null,
+    });
+    expect(textOf(profile)).not.toContain(STORED_FISCAL);
+    expect(statements.filter((sql) => sql.includes('"companies_v2"."fiscal_status"'))).toHaveLength(
+      1
+    );
+    expect(statements.filter((sql) => sql.includes('registered_name'))).toEqual([]);
   });
 
   it('a read that serves no name does not ask', async () => {

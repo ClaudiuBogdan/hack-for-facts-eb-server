@@ -168,7 +168,6 @@ const SERVED = {
   sourceName: 'Xs***a Qv******n',
   registration: 'XL*******E QV******N PFA',
   observed: 'XO******D QV******N PFA',
-  fiscal: 'XF****L QV******N PERSOANA FIZICA AUTORIZATA',
   asPayee: 'XP***E QV******N',
   asPayer: 'XP***R QV******N',
   earlier: 'XE*****R QV******N PFA',
@@ -176,7 +175,6 @@ const SERVED = {
   sealedOrganization: 'XA******D QV******N PFA',
   sealedFolded: 'xa*****d qv******n pfa',
   sealedSourceName: 'Xa******a Qv******n',
-  sealedFiscal: 'XA*******L QV******N PERSOANA FIZICA AUTORIZATA',
   sealedAsPayee: 'XA******E QV******N',
   sealedAsPayer: 'XA******R QV******N',
   laterOrganization: 'XT****D QV******N SRL',
@@ -189,7 +187,6 @@ const SERVED = {
   twoRegistry: 'XS****G QV******N',
   twoObservedPerson: 'XS****S QV******N PFA',
   twoObservedCompany: 'XS*****P QV******N SRL',
-  twoFiscal: 'XS*******L QV******N PERSOANA FIZICA AUTORIZATA',
   closedOrganization: 'XC****D QV******N SRL',
   closedRegistry: 'XC****G QV******N SRL',
   closedObserved: 'XC****S QV******N SRL',
@@ -1167,14 +1164,14 @@ const CASES: readonly SweepCase[] = [
   {
     id: 'graphql company: everything of a code with two forms',
     call: () => graphql(`{ company(cui: "${TWO_FORMS}") { ${everythingOf('Company')} } }`),
-    // Both observed names and the fiscal one. With two recorded names the comparison with the
+    // Both observed names. With two recorded names the comparison with the
     // edition before gives no change, so it shows none.
     shows: [
       `"cui":"${TWO_FORMS}"`,
       SERVED.twoRegistry,
       SERVED.twoObservedPerson,
       SERVED.twoObservedCompany,
-      SERVED.twoFiscal,
+      '"registeredName":null',
       '"status":"AMBIGUOUS","reason":null,"changes":[]',
     ],
   },
@@ -1208,7 +1205,7 @@ const CASES: readonly SweepCase[] = [
   {
     id: 'mcp get_company_snapshot: a code with two forms',
     call: () => tool('get_company_snapshot', { cui: TWO_FORMS }),
-    shows: [SERVED.twoRegistry, SERVED.twoFiscal],
+    shows: [SERVED.twoRegistry],
   },
   {
     id: 'mcp list_companies: the directory with a code with two forms',
@@ -1371,12 +1368,12 @@ const CASES: readonly SweepCase[] = [
     shows: [SHORT_NAME],
   },
 
-  // ── companies: the registry name, the observed names, the fiscal name ──────
+  // ── companies: the registry name and the observed names ────────────────────
   {
     id: 'graphql company: everything of a sole trader',
     call: () => graphql(`{ company(cui: "${PERSON}") { ${everythingOf('Company')} } }`),
     // The earlier spelling is the other side of the comparison with the edition before.
-    shows: [SERVED.registry, SERVED.observed, SERVED.fiscal, SERVED.earlier],
+    shows: [SERVED.registry, SERVED.observed, '"registeredName":null', SERVED.earlier],
   },
   {
     id: 'graphql company: a sole trader the edition does not name',
@@ -1386,7 +1383,7 @@ const CASES: readonly SweepCase[] = [
   {
     id: 'graphql company: everything of the sole trader only a sealed edition knows',
     call: () => graphql(`{ company(cui: "${PERSON_SEALED}") { ${everythingOf('Company')} } }`),
-    shows: [`"cui":"${PERSON_SEALED}"`, SERVED.sealedOrganization, SERVED.sealedFiscal],
+    shows: [`"cui":"${PERSON_SEALED}"`, SERVED.sealedOrganization, '"registeredName":null'],
   },
   {
     id: 'graphql company: everything of a code that only a sealed edition reads as a sole trader',
@@ -1549,7 +1546,7 @@ const CASES: readonly SweepCase[] = [
   {
     id: 'mcp get_company_snapshot: the sole trader only a sealed edition knows',
     call: () => tool('get_company_snapshot', { cui: PERSON_SEALED }),
-    shows: [SERVED.sealedOrganization, SERVED.sealedFiscal],
+    shows: [SERVED.sealedOrganization],
   },
   {
     id: 'mcp get_company_snapshot: a code that only a sealed edition reads as a sole trader',

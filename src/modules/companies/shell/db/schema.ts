@@ -53,8 +53,6 @@ export interface CompaniesRegistrationsTable {
 
 export interface CompaniesFiscalStatusTable {
   cui: string;
-  registered_name: string | null;
-  normalized_registered_name: string | null;
   is_vat_payer: boolean | null;
   is_inactive: boolean | null; // → declaredFiscallyInactive
   is_split_vat: boolean | null;
