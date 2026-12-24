@@ -135,8 +135,8 @@ describe('an identity card', () => {
       `contract seria ${CARD}`,
       `certificat de producător seria ${CARD}`,
       `seria ${CARD}, eliberat de Primăria Exemplu`,
-      `carte de identitate seria ${CARD}7`,
-      `carte de identitate seria ${SERIES} nr. ${CARD_NUMBER.slice(1)}`,
+      `carte de identitate seria ${CARD}789`,
+      `carte de identitate seria ${SERIES} nr. ${CARD_NUMBER.slice(2)}`,
       `carte de identitate seria ${SERIES} nr. 12 34 56`,
       `act de identitate nr. ${CARD_NUMBER}`,
       `act de identitate nr. ${CARD_NUMBER}7`,
@@ -147,6 +147,52 @@ describe('an identity card', () => {
       `C.I. ${'x'.repeat(45)} seria ${CARD}`,
     ])
       expect(always(text)).toBe(text);
+  });
+
+  it('behind a card word with "seria" can have five to eight digits', () => {
+    for (const number of ['12345', '1234567', '12345678']) {
+      expect(always(`C.I. seria ${SERIES} nr. ${number}, din`)).toBe(
+        `C.I. seria ${cardStars(SERIES.length + 5 + number.length)}, din`
+      );
+      expect(always(`carte de identitate seria Q.W. nr. ${number}/01.02.2003`)).toBe(
+        `carte de identitate seria Q.W. nr. ${cardStars(number.length)}/01.02.2003`
+      );
+      for (const text of [
+        // without "seria", without a card word, behind a holder or before an issuer: six digits only
+        `C.I. ${SERIES} ${number}`,
+        `contract seria ${SERIES} ${number}`,
+        `legitimat cu seria ${SERIES} ${number}`,
+        `seria ${SERIES} ${number}, eliberat de SPCLEP`,
+        // the card of a weapon, and RO before a tax code
+        `CARTEA DE IDENTITATE A ARMEI Seria ${SERIES} nr. ${number}`,
+        `cartea de identitate a vehiculului seria ${SERIES} ${number}`,
+        `Buletinul Oficial seria Q nr. ${number}`,
+        `C.I., factura seria ${SERIES} nr. ${number}`,
+        `C.I. seria RO nr. ${number}`,
+      ])
+        expect(always(text), text).toBe(text);
+    }
+    expect(always(`cartea de identitate a armei seria ${CARD}`)).toBe(
+      `cartea de identitate a armei seria ${HIDDEN}`
+    );
+  });
+
+  it('with another length never hides a card behind it', () => {
+    for (const between of [' și seria ', ', CI seria ', ' nr. '])
+      for (const first of ['12345', '1234567', '12345678', '1234', '123456789']) {
+        const behind = between === ' nr. ' ? CARD_NUMBER : CARD;
+        const text = `C.I. seria ${SERIES} ${first}${between}${behind}, din`;
+        const before = `C.I. seria ${SERIES} x${between}${behind}, din`;
+        if (always(before).includes(CARD_NUMBER)) continue;
+        expect(first.length >= 6 || !always(text).includes(CARD_NUMBER), text).toBe(true);
+      }
+    expect(always(`carte de identitate seria ${SERIES} nr. 12345 și seria ${CARD}`)).not.toContain(
+      CARD_NUMBER
+    );
+    expect(always(`C.I. seria ${SERIES} 12345 nr. ${CARD_NUMBER}`)).not.toContain(CARD_NUMBER);
+    expect(always(`C.I. seriaQ.W. 12345, seria ${CARD}`)).not.toContain(CARD_NUMBER);
+    const cut = `${'x'.repeat(90)} seria ${SERIES} 12345 ${'.'.repeat(90)}`;
+    expect(maskActText(cut, { cardsOnly: true, excerpt: true })).not.toContain('12345');
   });
 
   it('is found whatever other series stand around it', () => {
@@ -173,7 +219,7 @@ describe('an identity card', () => {
     expect(always(`C.I. seria ${CARD}, contract seria ${CARD}`)).toBe(
       `C.I. seria ${HIDDEN}, contract seria ${CARD}`
     );
-    const longer = `C.I. seria ${CARD}7, contract seria ${CARD}`;
+    const longer = `C.I. seria ${CARD}789, contract seria ${CARD}`;
     expect(always(longer)).toBe(longer);
     // A line break inside the placeholder, as between two text runs, changes nothing.
     const broken = `C.I. seria [CI**\n****], contract seria ${CARD}`;
@@ -291,7 +337,7 @@ describe('the rule for purchases beside it', () => {
     expect(purchaseCardRanges(text)).toEqual([]);
   });
 
-  it.each(['CNP [cod personal] QW 123456', 'act identitate seria QW, nr 1234567'])(
+  it.each(['CNP [cod personal] QW 123456', 'delegat Xantor Ion QW 123456'])(
     'finds %s, which this rule does not',
     (text) => {
       expect(maskActText(text, { cardsOnly: true })).toBe(text);

@@ -21,6 +21,9 @@
  * The series and number of an identity card (`identity-card.ts`) are always replaced. Texts that are
  * not legislation can take this part alone (`cardsOnly`): the parliament's do.
  *
+ * Directly behind "CNP" or "cod numeric personal" a number of 6 to 15 digits is replaced whatever its
+ * check digit; a date is not.
+ *
  * Only strings are read: a number is never legislation text. Identifiers a caller sends back or
  * compares (cursors, tokens, hashes) are kept by key.
  *
@@ -30,7 +33,7 @@ import { isValidCnp } from './cnp.js';
 import { cardRanges } from './identity-card.js';
 
 /** Bumped whenever the rule changes, so a validator over masked text changes with it. */
-export const ACT_TEXT_MASK_VERSION = '4';
+export const ACT_TEXT_MASK_VERSION = '5';
 
 const CNP_LENGTH = 13;
 
@@ -241,6 +244,54 @@ const excerptEdges = (text: string, chains: readonly (readonly TextRange[])[]): 
   return out;
 };
 
+/** "CNP", "C.N.P.", "cod numeric personal" and its inflected forms. */
+const LABEL =
+  '(?<!\\p{L})(?:C[\\s.]{0,3}N[\\s.]{0,3}P(?:-?(?:ul|ului|uri|urile|urilor))?(?!\\p{L})|cod(?:ul|ului|uri|urile|urilor)?[\\s-]+numerice?[\\s-]+personale?(?!\\p{L}))';
+/**
+ * Beside a tax code ("cod fiscal/CNP", "CUI (CNP)") the number can be that one. Asked only where a
+ * label can start and with few spaces, so that a long run of them costs nothing.
+ */
+const NOT_A_PAIR =
+  '(?=c)(?<!(?:fiscal(?:ă|a\\u0306?)?|(?:î|i\\u0302?)nregistrare|C\\.?\\s?U\\.?\\s?I\\.?|C\\.?\\s?I\\.?\\s?F\\.?|C\\.?\\s?F\\.?|N\\.?\\s?I\\.?\\s?F\\.?)\\s{0,5}(?:[/(,-]|sau|(?:ș|s\\u0326?)i)\\s{0,5})';
+/** Directly behind the label, only signs and at most "nr." between: groups of digits, one sign apart. No amount. */
+const LABELLED = new RegExp(
+  `${NOT_A_PAIR}${LABEL}([^\\p{L}\\p{Nd}]{0,40}(?:(?:nr|num(?:ă|a\\u0306?)r(?:ul)?)(?!\\p{L})[^\\p{L}\\p{Nd}]{0,10})?)([0-9]+(?:[-\\u2010\\u2011\\u2013/ \\u00a0][0-9]+)*)(?!\\p{Nd})(?!\\s?(?:lei|euro|ron)(?!\\p{L}))`,
+  'giu'
+);
+const LABELLED_DIGITS_MIN = 6;
+const LABELLED_DIGITS_MAX = 15;
+
+/**
+ * How much of the groups behind a label is one number: those that hyphens join, or, when the first one
+ * is long, all that give the 13 digits of a code together ("1234567/890123"). Otherwise a paper has its
+ * date behind a slash or a space, and a form its single digits.
+ */
+const numberLength = (groups: string): number => {
+  const hyphened = /^[0-9]+(?:[^0-9/\s][0-9]+)*/u.exec(groups)?.[0].length ?? 0;
+  if (!/^[0-9]{6}/u.test(groups)) return hyphened;
+  let digits = 0;
+  for (const { index, 0: group } of groups.matchAll(/[0-9]+/gu)) {
+    digits += group.length;
+    if (digits === CNP_LENGTH) return index + group.length;
+    if (digits > CNP_LENGTH) break;
+  }
+  return hyphened;
+};
+
+/** Numbers of 6 to 15 digits directly behind the label, whatever their check digit; no dates. */
+const labelledRanges = (text: string, out: TextRange[]): void => {
+  for (const { index, 0: all, 1: between = '', 2: groups = '' } of text.matchAll(LABELLED)) {
+    // The label of a placeholder: what stands behind it was read with the first pass.
+    if (text[index - 1] === '[' && between.startsWith('*')) continue;
+    const start = index + all.length - groups.length;
+    const number = groups.slice(0, numberLength(groups));
+    const digits = number.replace(/[^0-9]/gu, '').length;
+    if (digits < LABELLED_DIGITS_MIN || digits > LABELLED_DIGITS_MAX || PLAIN_CHAIN.test(number))
+      continue;
+    out.push({ start, end: start + number.length });
+  }
+};
+
 /** What the rule masks in `text`, sorted and disjoint. */
 export const actTextRanges = (text: string, options: ActTextOptions = {}): TextRange[] => {
   const out: TextRange[] = cardRanges(text, options.excerpt).map((range) => ({
@@ -248,6 +299,7 @@ export const actTextRanges = (text: string, options: ActTextOptions = {}): TextR
     card: true,
   }));
   if (options.cardsOnly === true) return mergeRanges(out);
+  labelledRanges(text, out);
   const chains = digitChains(text);
   for (const chain of chains) {
     rangesInChain(text, chain, out);
@@ -264,9 +316,7 @@ export const actTextRanges = (text: string, options: ActTextOptions = {}): TextR
   return mergeRanges(out);
 };
 
-/** "CNP", "C.N.P.", "cod numeric personal" and its inflected forms. */
-const CODE_LABEL =
-  /(?<!\p{L})(?:C[\s.]{0,3}N[\s.]{0,3}P(?:ul|ului|uri|urile|urilor)?(?!\p{L})|cod(?:ul|ului|uri|urile|urilor)?[\s-]+numerice?[\s-]+personale?(?!\p{L}))/iu;
+const CODE_LABEL = new RegExp(LABEL, 'iu');
 
 /** Whether a text holds a valid code, in one piece or in groups, or names one. */
 export const holdsCodeContext = (text: string): boolean =>

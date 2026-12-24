@@ -339,6 +339,56 @@ describe('near a code', () => {
   });
 });
 
+describe('a number directly behind the label', () => {
+  const LABELS = ['CNP', 'CNP-ul', 'C.N.P.:', 'CNP nr. ', 'cod numeric personal '];
+
+  it('is replaced with 6 to 15 digits, whatever its check digit', () => {
+    for (const label of LABELS)
+      for (const number of ['123456', '12345678', '123-45678', '123456-1234567', '1'.repeat(15)])
+        expect(always(`${label} ${number}, din`), `${label} ${number}`).toBe(
+          `${label} ${stars(number.length)}, din`
+        );
+    // a whole code across a slash, and a paper with its date
+    for (const sign of ['/', ' ', '-'])
+      expect(always(`CNP ${grouped(OTHER, [7, 6], sign)}, din`)).toBe(`CNP ${stars(14)}, din`);
+    expect(always('CNP 1234567/2003')).toBe(`CNP ${stars(7)}/2003`);
+  });
+
+  it('stays when it is a date, too short or too long, or not directly behind', () => {
+    for (const text of [
+      'CNP 01.02.2003',
+      'CNP 2003-02-01',
+      'Ordinul CNP nr. 123/2020',
+      'CNP 12345',
+      `CNP ${'1'.repeat(16)}`,
+      'CNP al firmei 1234567',
+      'ACNP 1234567',
+      'cod personal 1234567',
+      'cod fiscal/CNP 1234567',
+      'CUI/CNP: 12345678',
+      'C.I.F. / CNP 1234567',
+      'CF/CNP 1234567',
+      'CUI (CNP) 1234567',
+      'cod unic de înregistrare/CNP 1234567',
+      'CIF sau CNP 1234567',
+      '(CNP), 500000 lei',
+    ])
+      expect(always(text), text).toBe(text);
+    // beside a tax code a whole code is still hidden
+    expect(always(`cod fiscal/CNP ${OTHER}`)).toBe(`cod fiscal/CNP ${stars(13)}`);
+  });
+
+  it('is not looked for behind a placeholder', () => {
+    const once = always(`CNP ${OTHER}, 7654321`);
+    expect(once).toBe(`CNP ${stars(13)}, 7654321`);
+    expect(always(once)).toBe(once);
+  });
+
+  it('is left to the other texts that take the identity cards alone', () => {
+    expect(maskActText('CNP 1234567', { cardsOnly: true })).toBe('CNP 1234567');
+  });
+});
+
 describe('an excerpt', () => {
   const excerpt = (text: string): string => maskActText(text, { near: true, excerpt: true });
 
@@ -415,6 +465,25 @@ it('reads a table of 200,000 numbers quickly', () => {
   expect(performance.now() - t0).toBeLessThan(1000);
 });
 
+it('reads long runs of spaces, signs and labels quickly', () => {
+  const spaces = ' '.repeat(100_000);
+  for (const text of [
+    spaces,
+    `fiscal${spaces}/${spaces}CNP 1`,
+    `/${`${' '.repeat(50)}c`.repeat(4_000)}`,
+    `${' '.repeat(2_000)}CNP`.repeat(100),
+    `cod${' '.repeat(2_000)}`.repeat(100),
+    `CNP ${'1'.repeat(200_000)}`,
+    `CNP ${'1-'.repeat(100_000)}`,
+    `CNP ${'1/'.repeat(100_000)}`,
+    'CNP 123456 '.repeat(20_000),
+  ]) {
+    const t0 = performance.now();
+    actTextRanges(text);
+    expect(performance.now() - t0, text.slice(0, 12)).toBeLessThan(1000);
+  }
+});
+
 it('takes a line that holds very many numbers', () => {
   const line = Array.from({ length: 150_000 }, () => OTHER).join(' ');
   const t0 = performance.now();
@@ -423,7 +492,7 @@ it('takes a line that holds very many numbers', () => {
 });
 
 it('GOLDEN: a change to the rule needs ACT_TEXT_MASK_VERSION and LEGAL_FOLD_MASK_VERSION bumped', () => {
-  expect(ACT_TEXT_MASK_VERSION).toBe('4');
+  expect(ACT_TEXT_MASK_VERSION).toBe('5');
   expect(withCheckDigit(VALID.slice(0, 12))).toBe(VALID);
   const cases: [string, string][] = [
     [VALID, CNP_PLACEHOLDER],

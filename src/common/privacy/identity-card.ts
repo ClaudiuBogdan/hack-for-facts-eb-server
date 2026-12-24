@@ -9,6 +9,9 @@
  * certificate or an invoice stays when no card word is near, and so does a number after a card word
  * that has no series or another length.
  *
+ * Behind a card word with "seria" and a series of two letters the number can also have five, seven or
+ * eight digits (`WIDE_NUMBER`). This is a second look beside the first, so it only ever adds.
+ *
  * A text that arrives already cut (an excerpt, a summary) can have lost those words, or the end of
  * the number: near its two ends the form alone is enough.
  *
@@ -50,9 +53,19 @@ const BARE_SERIES = /^(?!RO)\p{Lu}{2}$/u;
 /** "seria" and the first letter of a series written "G.H." or "G H". */
 const FIRST_LETTER = /(?<!\p{L})seri[ae][^\p{L}\p{Nd}*]*\p{L}[\s.]{1,2}$/iu;
 
+/** The same behind a card word with "seria", with other lengths: the letters of the series, then the digits. */
+const WIDE_NUMBER =
+  /^[^\p{L}\p{Nd}*]*seri[ae](?!\p{L})[^\p{L}\p{Nd}*]*(\p{L}([\s.]{0,2})\p{L}(?!\p{L})[^\p{L}\p{Nd}*]*(?:(?:nr|num(?:ă|a\u0306?)r(?:ul)?)(?!\p{L})[^\p{L}\p{Nd}*]*)?)([0-9]{5,8})(?!\p{Nd})/iu;
+/** The card of a weapon or a vehicle is no person's, and RO stands before a tax code. */
+const OF_A_THING = /^\s+a\s+(?:armei|(?:auto)?vehiculului|aeronavei)(?!\p{L})/iu;
+const RO = /^R[\s.]{0,2}O(?!\p{L})/iu;
+
 /** In a text that arrives cut: "seria", two letters and the number, or its first digits at the end. */
 const BARE_CARD =
   /(?<![\p{L}\p{Nd}*])seri[ae](?!\p{L})[^\p{L}\p{Nd}*]*((?!nr(?!\p{L}))\p{L}(?:[\s.]{1,2})?\p{L}(?!\p{L})[^\p{L}\p{Nd}*]*(?:(?:nr|num(?:ă|a\u0306?)r(?:ul)?)(?!\p{L})[^\p{L}\p{Nd}*]*)?(?:[0-9]{6}(?!\p{Nd})|[0-9]{1,5}(?=[\s.\u2026]*$)))/giu;
+/** The same with the other lengths. */
+const BARE_WIDE_CARD =
+  /(?<![\p{L}\p{Nd}*])seri[ae](?!\p{L})[^\p{L}\p{Nd}*]*((?!nr(?!\p{L}))\p{L}(?:[\s.]{1,2})?\p{L}(?!\p{L})[^\p{L}\p{Nd}*]*(?:(?:nr|num(?:ă|a\u0306?)r(?:ul)?)(?!\p{L})[^\p{L}\p{Nd}*]*)?[0-9]{5,8}(?!\p{Nd}))/giu;
 /** The shortest placeholder is `[CI*]`. */
 const PLACEHOLDER_MIN = 5;
 
@@ -92,6 +105,21 @@ const cardAfter = (text: string, from: number, by: Named): Range | null => {
   return null;
 };
 
+/** The number after a card word at `from` with "seria" and another length, when nothing else stands between. */
+const wideCardAfter = (text: string, from: number): Range | null => {
+  const near = text.slice(from, from + NUMBER_ROOM);
+  if (OF_A_THING.test(near)) return null;
+  const dots = /^[^\p{L}\p{Nd}*]*/u.exec(near)?.[0].length ?? 0;
+  if (dots > reachFrom(text, from).length) return null;
+  const match = WIDE_NUMBER.exec(near);
+  if (match === null) return null;
+  const [all, series = '', gap = '', number = ''] = match;
+  if (RO.test(series)) return null;
+  const end = from + all.length;
+  // "Q.W. nr. 1234567": the number alone, as for six digits.
+  return { start: end - number.length - (gap === '' ? series.length : 0), end };
+};
+
 /**
  * What to replace, not sorted, and a card can come twice: from the first letter of the series to the
  * last digit, or the number alone when the series is written in another way ("G.H.", "KX și
@@ -100,12 +128,15 @@ const cardAfter = (text: string, from: number, by: Named): Range | null => {
 export const cardRanges = (text: string, excerpt = false): Range[] => {
   const out: Range[] = [];
   // Most texts hold no such number; a cut one can hold less of it.
-  if (!(excerpt ? /[0-9]/u : /[0-9]{6}/u).test(text)) return out;
+  if (!(excerpt ? /[0-9]/u : /[0-9]{5}/u).test(text)) return out;
   const collect = (words: RegExp, by: Named): void => {
     for (const { index, 0: word } of text.matchAll(words)) {
       if (text[index - 1] === '[' && text[index + word.length] === '*') continue;
-      const card = cardAfter(text, by === 'issuer' ? index : index + word.length, by);
+      const from = by === 'issuer' ? index : index + word.length;
+      const card = cardAfter(text, from, by);
       if (card !== null) out.push(card);
+      const wide = by === 'card' ? wideCardAfter(text, from) : null;
+      if (wide !== null) out.push(wide);
     }
   };
   for (const words of CARD_WORDS) collect(words, 'card');
@@ -119,6 +150,11 @@ export const cardRanges = (text: string, excerpt = false): Range[] => {
         card.length >= PLACEHOLDER_MIN &&
         (index < reach || text.length - end <= ISSUER_WITHIN || !/[0-9]{6}$/u.test(card))
       )
+        out.push({ start: end - card.length, end });
+    }
+    for (const { index, 0: all, 1: card = '' } of text.matchAll(BARE_WIDE_CARD)) {
+      const end = index + all.length;
+      if (!RO.test(card) && (index < reach || text.length - end <= ISSUER_WITHIN))
         out.push({ start: end - card.length, end });
     }
   }
