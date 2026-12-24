@@ -126,7 +126,7 @@ Module domain types live in `src/modules/companies/core/types.ts`. All money is
 | `…is_inactive` | `declaredFiscallyInactive: bool` | ANAF _declared-fiscally-inactive list_ flag — the single fiscal-inactivity boolean exposed. NOT an operating/lifecycle state |
 | `…is_vat_payer` | `vatPayer: bool` | |
 | `…main_caen_code` | `fiscal.mainCaenCode` | ANAF's main CAEN; **1,012,993 companies have no ONRC CAEN at all** — coverage gap, not mismatch |
-| `…registered_name` | `fiscal.registeredName` | fallback name when org name absent |
+| `…registered_name` | not read | `fiscal.registeredName` stays in the schema and is always null |
 | `…snapshot_at` | `sources[anaf].snapshotDate` | ANAF (TVA endpoint) watermark; ~3.5wk stale |
 | `companies.financials.*` (20 typed cols) | `FinancialYear.summary` | typed columns: `turnover, net_profit, net_loss, employees, total_revenue, total_expenses, gross_profit, gross_loss, receivables, current_assets, fixed_assets, cash_and_bank, prepaid_expenses, deferred_income, subscribed_capital, inventories, debts, provisions, total_equity, patrimony_regie` |
 | `companies.financials.employees` | `employees: string` (bigint) | **bigint** — source garbage outliers (max 5,009,387,154) overflow int4. Gate flags absurd; API never coerces to JS number |

@@ -13,7 +13,6 @@ import {
   servedCompanyName,
 } from '@/modules/companies/core/registry.js';
 import { companySearchValues } from '@/modules/companies/core/search-contribution.js';
-import { mapFiscal } from '@/modules/companies/shell/repo/mappers.js';
 import {
   profileFromRow,
   type ProfileColumnsRow,
@@ -321,25 +320,5 @@ describe('servedCompanyName', () => {
     expect(servedCompanyName('12345', true)).toBeNull();
     expect(servedCompanyName(null, true)).toBeNull();
     expect(servedCompanyName(null, false)).toBeNull();
-  });
-});
-
-describe('the fiscal register name of a natural-person form', () => {
-  const fiscal = {
-    is_vat_payer: false,
-    is_inactive: false,
-    main_caen_code: null,
-    main_caen_rev: null,
-    registered_name: 'TESTESCU FICTIV PERSOANA FIZICA AUTORIZATA',
-    status_date: null,
-  };
-
-  it('is served masked, and as read for any other form', () => {
-    expect(mapFiscal(fiscal, true)?.registeredName).toBe(
-      'TE*****U FI***V PERSOANA FIZICA AUTORIZATA'
-    );
-    expect(mapFiscal(fiscal, false)?.registeredName).toBe(
-      'TESTESCU FICTIV PERSOANA FIZICA AUTORIZATA'
-    );
   });
 });
