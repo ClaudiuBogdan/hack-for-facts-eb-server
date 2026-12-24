@@ -133,6 +133,7 @@ const objectsAndQuery = /* GraphQL */ `
     reasonCodes: [String!]!
   }
   type PnrrRelease {
+    "The id to give back as assertReleaseId. It changes with the data and with the rules of the answers: compare it whole."
     releaseId: ID!
     releaseKind: String!
     state: PnrrAnswerState!

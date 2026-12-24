@@ -50,6 +50,23 @@ export type ScopedReleaseBinding =
   | { readonly kind: 'mipe'; readonly releaseId: string; readonly release: PnrrRelease }
   | { readonly kind: 'withheld'; readonly releaseId: string; readonly release: PnrrRelease };
 
+/**
+ * The version of what the answers show, at the end of every release id they give. Whoever keeps an
+ * answer keeps it under that id. RAISE THE NUMBER whenever the answers of an unchanged release show
+ * something else than before; then they are read again. That is so when a rule changes: here, in
+ * `core/served-names.ts`, `core/beneficiary-name.ts`, the mappers or the kernel's name mask
+ * (`tests/unit/pnrr/answer-version.test.ts` fails then), and when the registry forms behind the mask
+ * change what is shown. It begins with a dot, which no id of the ledger can hold (its own check
+ * allows letters, digits, ':' and '-').
+ */
+export const ANSWER_VERSION = '.a2';
+
+/**
+ * The release id as the answers give it and take it back. The statements ask for the ledger's id; an
+ * id that comes in is compared whole and never taken apart.
+ */
+export const servedReleaseId = (releaseId: string): string => `${releaseId}${ANSWER_VERSION}`;
+
 const stringArray = (value: unknown): readonly string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 
