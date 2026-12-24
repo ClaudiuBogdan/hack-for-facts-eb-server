@@ -176,7 +176,7 @@ def trial(job, tools, model, cli, *, evaluate=None):
                                    cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL, text=True, start_new_session=True)
         try:
-            stdout, _ = process.communicate(timeout=90)
+            stdout, _ = process.communicate(timeout=job.get("timeoutSeconds", 90))
             status = "finished" if process.returncode == 0 else "runtime"
         except subprocess.TimeoutExpired:
             with suppress(ProcessLookupError):
@@ -226,6 +226,12 @@ def trial(job, tools, model, cli, *, evaluate=None):
             if context.get("records") or "legislation" in context:
                 reasons = LEGAL_MISSES if "legislation" in context else INPUT_MISSES
                 detail["inputMisses"] = [label for label in reasons if (root / ("input-" + label)).exists()]
+            if "legislation" in context:
+                marker = root / "first-count"
+                route = marker.read_text(encoding="ascii") if marker.exists() else "none"
+                if route not in ("official", "ai", "both", "breakdown", "aiBreakdown", "neither", "invalid", "none"):
+                    raise ValueError("Unexpected count route")
+                detail["firstCount"] = route
             verdict = detail.pop("outcome")
             if "pageDefaults" in job.get("context", {}):
                 detail["planMatch"] = (root / "plan-match").exists()

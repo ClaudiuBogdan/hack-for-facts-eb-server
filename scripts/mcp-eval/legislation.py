@@ -12,6 +12,7 @@ from pathlib import Path
 from answer_review import run_batch
 from gazette_cases import GAZETTE, gazette
 from legislation_cases import PANEL, pilot
+from legislation_instruments import COUNT, HELP, QUESTIONS as INSTRUMENT_QUESTIONS, instruments
 from metadata import FIXTURE, catalog
 from opencode import HERE, MODELS
 from workflows import fingerprint, handoff, summarize
@@ -46,6 +47,10 @@ def schedule(suite, variant, full):
         names = TOOLS
         if suite == "arguments":
             cases = {k: cases[k] for k in ("3a", "3b", "5b", "5c")}
+    instrument_trial = suite in ("instruments", "instruments-check")
+    if instrument_trial:
+        records, cases = instruments(suite == "instruments-check")
+        names = TOOLS
     if suite == "filters":
         from legislation_filters import HINTS, QUESTIONS, filters
         records, cases = filters()
@@ -60,7 +65,10 @@ def schedule(suite, variant, full):
         raise ValueError("Missing tool")
     if variant and suite != "order-scope":
         for tool in panel:
-            if suite == "filters":
+            if instrument_trial:
+                if tool["name"] == COUNT:
+                    tool["inputSchema"]["properties"]["filter"]["description"] = HELP
+            elif suite == "filters":
                 for field, text in HINTS.get(tool["name"], {}).items():
                     tool["inputSchema"]["properties"][field]["description"] = text
             elif tool["name"] in fixture["variant"]:
@@ -73,6 +81,8 @@ def schedule(suite, variant, full):
                 job = dict(id=case, language=lang, question=question, sources=evidence,
                            names=list(exposed), arm=arm, direct=fresh or case == "1a", rubric=rubric,
                            context=dict(aliases={}, workflow=True, legislation=records))
+                if instrument_trial:
+                    job["timeoutSeconds"] = 180
                 jobs.append((model, job))
 
     # Response comparisons shuffle both arms together on the same panel.
@@ -95,6 +105,8 @@ def schedule(suite, variant, full):
     else:
         seed = 93 if fresh else 37
         questions = QUESTIONS if suite == "filters" else fixture["confirmation" if fresh else "questions"]
+        if instrument_trial:
+            questions = INSTRUMENT_QUESTIONS
         for case, (sources, rubric) in cases.items():
             if case == "5a" and fresh and not full:
                 rubric = "Act 887416 and publication fragment. 810903 internal ID. No issue number or date. Coverage gap."
@@ -156,6 +168,18 @@ def report_for(lines, jobs, header):
         handoffs=sum(r["handoff"] is True for r in final.values()),
         handoffTasks=sum(r["handoff"] is not None for r in final.values()),
     )
+    if header.get("suite") in ("instruments", "instruments-check"):
+        counts = {}
+        for case in report["case"]:
+            rows = [r for r in final.values() if r["case"] == case]
+            accepted = next(j["sources"][0] for _, j in jobs if j["id"] == case)
+            counts[case] = dict(routes=dict(Counter(r["firstCount"] for r in rows)),
+                firstFits=sum(r["firstCount"] in accepted for r in rows),
+                firstRetrieved=sum(next((hit for name, hit in zip(r["path"], r["hits"])
+                                         if name == COUNT), None) in accepted for r in rows),
+                retrieved=sum(r["evidence"] for r in rows),
+                citedWithEvidence=sum(r["evidence"] and r["cited"] for r in rows))
+        report["instruments"] = counts
     if header.get("suite") in ("order-scope", "gazette", "gazette-check", "gazette-repeat"):
         from statistics import median
         report["arms"] = {}
@@ -179,11 +203,14 @@ def main():
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--run", action="store_true", help="Requires terminal review and redirected stdout")
     mode.add_argument("--report", type=Path)
-    parser.add_argument("--suite", choices=["order-scope", "filters", "pilot", "confirmation", "advanced", "arguments", "gazette", "gazette-check", "gazette-repeat"], default="pilot")
+    parser.add_argument("--suite", choices=["instruments", "instruments-check", "order-scope", "filters", "pilot", "confirmation", "advanced", "arguments", "gazette", "gazette-check", "gazette-repeat"], default="pilot")
+    parser.add_argument("--model", choices=MODELS, help="Run one provider independently")
     parser.add_argument("--variant", action="store_true")
     parser.add_argument("--full", action="store_true", help="Local catalog with observed legislation labels")
     opts = parser.parse_args()
     jobs, panel = schedule(opts.suite, opts.variant, opts.full)
+    if opts.model:
+        jobs = [(model, job) for model, job in jobs if model == opts.model]
     digest = hashlib.sha256(fingerprint(jobs, panel).encode())
     for name in ("legislation.py", "legislation_records.py"):
         digest.update((HERE / name).read_bytes())

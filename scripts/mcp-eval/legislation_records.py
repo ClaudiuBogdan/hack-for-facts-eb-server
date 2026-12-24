@@ -146,11 +146,26 @@ def miss_kind(records, name, args, schema):
     return "value"
 
 
+def count_route(args):
+    """Field presence on the first count, independent of successful retrieval."""
+    fields = args.get("filter", {})
+    if not isinstance(fields, dict):
+        return "invalid"
+    official, ai = "actType" in fields, "category" in fields
+    if official:
+        return "both" if ai else "official"
+    if args.get("groupBy") == "act_type":
+        return "aiBreakdown" if ai else "breakdown"
+    return "ai" if ai else "neither"
+
+
 def legal_result(records, name, args):
     rows = records.get(name, [])
     if name == "browse_mo_issues" and rows and "issues" in rows[0]:
         return browse(rows[0], args)
     query = normalized_args(name, args)
+    if name == "count_legal_acts" and query.get("filter") == {}:
+        del query["filter"]
     for row in rows:
         actual = dict(query)
         if name == "search_legal_acts":
@@ -164,5 +179,16 @@ def legal_result(records, name, args):
             if type(n) is not int or not low <= n <= high:
                 continue
         if matches(row["args"], actual):
-            return row["label"], row["result"]
+            result = row["result"]
+            if (result.get("kind") == "legal_act_counts" and result.get("items")
+                    and not result.get("meta", {}).get("bucketsTruncated") and "summary" not in result):
+                # Preserve the true filtered count even when the caller asks for just the top bucket.
+                size = args.get("limit", 20)
+                items, tail = result["items"][:size], result["items"][size:]
+                other = sum(i["count"] for i in tail)
+                summary = (f"{len(items)} {args['groupBy']} bucket(s) over the filtered acts"
+                           f"; top: {items[0]['key']} ({items[0]['count']})")
+                result = dict(result, items=items, query={"filter": {}, **args}, meta=dict(bucketsTruncated=bool(tail), otherCount=other),
+                              summary=summary + (f"; truncated — {other} more across the unserved tail." if tail else "."))
+            return row["label"], result
     return None, None

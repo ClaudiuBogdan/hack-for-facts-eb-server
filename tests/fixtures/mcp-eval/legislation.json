@@ -109,6 +109,7 @@
       }
     },
     "count_legal_acts": {
+      "fields": { "filter": "A LegalActs filter object (same semantics as search/list)." },
       "title": "Count Legal Acts",
       "description": "Grouped act counts by domain / act_type / status / issuer / year, with the same optional LegalActs filter as legal-act search — one call for a whole facet grid. Bucket keys are RAW DB values (\"fiscal-si-bugetar\", \"in-vigoare\", \"2015\"); every key round-trips into the filter — domain/status are closed vocabularies and act_type (an OPEN vocabulary of 256 live values) is an open string filter. label is a display form when one exists. Partition contract: status/act_type partition the corpus; issuer/year omit acts without a value; domain OVERLAPS — a multi-tag on the canonical summary, an act counts once per domain it carries, so domain buckets sum above the act total. limit caps the served buckets (default 20); a cut list is flagged via meta.bucketsTruncated + meta.otherCount, never silently short."
     }

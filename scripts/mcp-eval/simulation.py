@@ -179,7 +179,7 @@ def serve():
         # The launcher uses isolated Python (-I). Load only the copied fixture.
         sys.path.insert(0, str(Path(__file__).parent.resolve()))
         if "legislation" in context:
-            from legislation_records import legal_result, miss_kind
+            from legislation_records import count_route, legal_result, miss_kind
         elif response:
             from response_records import replay
         else:
@@ -227,6 +227,8 @@ def serve():
             else:
                 name = context["aliases"].get(name, name) if valid else "invalid"
                 if "legislation" in context:
+                    if valid and not stopped and name == "count_legal_acts" and not Path("first-count").exists():
+                        Path("first-count").write_text(count_route(args), encoding="ascii")
                     legal_label, row = (None, None) if stopped else legal_result(context["legislation"], name, args)
                     if valid and not stopped and row is None:
                         schema = next(t["inputSchema"] for t in tools if t["name"] == fields["name"])

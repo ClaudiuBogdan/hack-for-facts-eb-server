@@ -120,7 +120,9 @@ export const countLegalActsInput = {
     .describe(
       'Grouping dimension. Bucket keys are RAW DB values and every key, act_type included (an open vocabulary of 256 live values), is a valid filter value.'
     ),
-  filter: actsFilter.describe('A LegalActs filter object (same semantics as search/list).'),
+  filter: actsFilter.describe(
+    'actType.in selects official legal instruments. category.in selects AI document labels. Both filters together give their intersection.'
+  ),
   limit: z
     .number()
     .int()

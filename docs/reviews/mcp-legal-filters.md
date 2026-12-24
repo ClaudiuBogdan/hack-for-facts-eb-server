@@ -42,7 +42,7 @@ Two further comparisons supplied the issuer key in the question. Each shuffled b
 
 The original in the second trial includes one GLM Romanian timeout after retrieval. Both Flash answers and the GLM English answer passed with the correction. GLM Romanian mistook publication resolution for year resolution. The baseline varied across trials. Keep the summary for its factual correction. These samples cannot establish a stable effect size.
 
-Before changing services, test whether real requests use the legal instrument (`actType`) or the document label (`category`). The [filter specification](../../src/modules/legal/shell/filters/legal-acts.spec.ts) distinguishes them. The diagnostic labels do not establish which one the models used. Check resolution terminology separately. Synthetic misses say nothing about live completeness or search quality.
+The [instrument and category comparison](mcp-legal-instruments.md) tracks which fields agents chose and whether the retrieved counts supported the answer. Resolution terminology remains a separate question. Synthetic misses say nothing about live completeness or search quality.
 
 ## Reproduce
 
