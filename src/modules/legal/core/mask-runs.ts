@@ -44,7 +44,7 @@ interface Block {
  * the legal render ETag and `meta.bodyMask` next to the shared CNP_MASK_VERSION: bump it with any
  * change to what this masks, so no body masked under another rule revalidates with a 304.
  */
-export const LEGAL_FOLD_MASK_VERSION = '5';
+export const LEGAL_FOLD_MASK_VERSION = '6';
 
 /**
  * Every run of the payload, in fold order (`tldfToPlainText`), with its display LINE: the runs of
