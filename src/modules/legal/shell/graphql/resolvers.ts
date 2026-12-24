@@ -840,7 +840,8 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
           request
         );
         if (decision.indexing !== 'OPEN') return null;
-        return servedSubject(decision.indexing, mastheads.get(parent.documentId)?.subtitle ?? null);
+        const masthead = mastheads.get(parent.documentId);
+        return masthead === undefined ? null : servedSubject(decision.indexing, masthead);
       },
     },
 

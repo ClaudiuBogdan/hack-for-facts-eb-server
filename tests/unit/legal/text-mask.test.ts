@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { CNP_PLACEHOLDER } from '@/common/privacy/cnp.js';
 import { maskCnpAcrossRuns } from '@/modules/legal/core/mask-runs.js';
-import { decideSubject } from '@/modules/legal/core/v2/seo.js';
+import { decideSubject, type Masthead, type SubjectBlock } from '@/modules/legal/core/v2/seo.js';
 import { makeLegalActLoader } from '@/modules/legal/shell/loader/legal-act-loader.js';
 import {
   ACT_TEXTS,
@@ -201,24 +201,33 @@ describe('the render payload', () => {
 });
 
 describe('the subject line', () => {
+  const head = (subtitle: SubjectBlock): Masthead => ({
+    subtitle,
+    lines: [],
+    correction: false,
+    cut: false,
+  });
   it('is refused when a child line ends inside a longer run of digits', () => {
     const at = 'privind '.length;
     expect(
-      decideSubject('OPEN', {
-        kind: 'subtitlu_act',
-        span: [0, at + 15],
-        content: [
-          { text: 'privind ', span: [0, at] },
-          { text: '4 x', span: [at + 13, at + 16] },
-        ],
-        children: [
-          {
-            kind: 'paragraf',
-            span: [at, at + 13],
-            content: [{ text: OTHER, span: [at, at + 13] }],
-          },
-        ],
-      })
+      decideSubject(
+        'OPEN',
+        head({
+          kind: 'subtitlu_act',
+          span: [0, at + 15],
+          content: [
+            { text: 'privind ', span: [0, at] },
+            { text: '4 x', span: [at + 13, at + 16] },
+          ],
+          children: [
+            {
+              kind: 'paragraf',
+              span: [at, at + 13],
+              content: [{ text: OTHER, span: [at, at + 13] }],
+            },
+          ],
+        })
+      )
     ).toEqual({ subject: null, reason: 'long_digit_run' });
   });
 
@@ -229,7 +238,7 @@ describe('the subject line', () => {
   });
   it('is refused when it holds a masked number that is not a plain CNP', () => {
     for (const digits of [OTHER, grouped(VALID, [1, 2, 2, 2, 6], ' ')])
-      expect(decideSubject('OPEN', sub(`privind registrul ${digits} public`))).toEqual({
+      expect(decideSubject('OPEN', head(sub(`privind registrul ${digits} public`)))).toEqual({
         subject: null,
         reason: 'long_digit_run',
       });
