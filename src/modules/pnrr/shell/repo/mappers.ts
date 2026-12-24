@@ -5,6 +5,8 @@
  * money). Role/measure-type values are validated to their known sets.
  */
 
+import { isWithheldOrganizationIdentifier } from '@/modules/shared/index.js';
+
 import { isUncodedPerson, namesPerson, titleOfUncodedPerson } from '../../core/beneficiary-name.js';
 import {
   PNRR_CONTRACTOR_ROLES,
@@ -169,8 +171,12 @@ export const mapCommitment = (
 ): PnrrCommitment => {
   const beneficiary = publicOrganizationIdentity(r.beneficiary_cui, r.beneficiary_name);
   const title = r.contract_title ?? null;
-  // Without a code the name is dropped here, so only here it can say whose title this is.
-  const uncodedPerson = beneficiary.cui === null && isUncodedPerson(r.beneficiary_name, null);
+  // Without a code the name is dropped here, so only here it can say whose title this is. A code too
+  // long for an organization's says it as well.
+  const uncodedPerson =
+    beneficiary.cui === null &&
+    (isUncodedPerson(r.beneficiary_name, null) ||
+      (r.beneficiary_name === null && isWithheldOrganizationIdentifier(r.beneficiary_cui ?? '')));
   return {
     commitmentKey: r.commitment_key,
     beneficiaryCui: beneficiary.cui,

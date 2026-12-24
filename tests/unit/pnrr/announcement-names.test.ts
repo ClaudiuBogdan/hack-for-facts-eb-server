@@ -48,6 +48,7 @@ describe('the names of an announcement', () => {
     // The words stand inside others.
     'Panouri nepersoana fizica Exemplu',
     'Panouri persoana fizicala Exemplu',
+    'Panouri persoana fizicaExemplu',
     '',
   ])('are served as they are otherwise: "%s"', (name) => {
     expect(announcement(name, name)).toMatchObject({ projectName: name, callName: name });

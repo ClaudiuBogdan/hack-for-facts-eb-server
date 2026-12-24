@@ -99,9 +99,10 @@ const LANES = [
 ];
 
 /** The module over a database that holds this one contract, with or without a scoped release. */
-const moduleOver = (contract: Contract, scoped: boolean) => {
+const moduleOver = (contract: Contract, scoped: boolean, statements: string[] = []) => {
   const rowsFor = (query: string): readonly unknown[] => {
     const text = query.replace(/\s+/gu, ' ');
+    statements.push(text);
     if (text.includes("to_regclass('etl.pnrr_releases')")) return [{ available: scoped }];
     if (text.includes('serving_views_present')) return LANES;
     if (text.includes('select release_id from etl.pnrr_releases')) return [LANES[0]];
@@ -253,6 +254,10 @@ describe('the title of a contract, from the row of the database to every surface
       'an organization without a code',
       { beneficiary_cui: null, beneficiary_name: 'Comuna Exemplu' },
     ],
+    [
+      'an organization with a code too long for one',
+      { beneficiary_cui: '0000000000000', beneficiary_name: 'Comuna Exemplu' },
+    ],
     ['a company', { beneficiary_cui: COMPANY_CODE, beneficiary_name: 'ALFA TEST SRL' }],
     ['a sole trader', { beneficiary_cui: PERSON_CODE, beneficiary_name: 'TESTESCU FICTIV PFA' }],
   ])('is served for %s', async (_name, who) => {
@@ -270,6 +275,30 @@ describe('the title of a contract, from the row of the database to every surface
         where,
         expect.objectContaining({ contractTitle: title, contractTitleWithheld: null }),
       ]);
+  });
+
+  it('is withheld for a commitment without a name whose code is a person’s', async () => {
+    const who = { beneficiary_cui: '0000000000000', beneficiary_name: null };
+    const rows = await servedRows({ ...who, contract_title: TITLE });
+    for (const where of ['commitment list', 'commitment'])
+      expect([where, rows.get(where)]).toEqual([
+        where,
+        { beneficiaryName: null, contractTitle: null, contractTitleWithheld: 'privacy' },
+      ]);
+  });
+
+  it('reads the name that says whose title a commitment has', async () => {
+    const statements: string[] = [];
+    const { repo } = moduleOver(
+      { beneficiary_cui: null, beneficiary_name: 'Testescu Fictiv', contract_title: TITLE },
+      false,
+      statements
+    );
+    await repo.listCommitments({ beneficiaryCui: { eq: COMPANY_CODE } }, { first: 1 });
+    await repo.getCommitment('c1');
+    const reads = statements.filter((one) => /from "?pnrr"?\."?api_commitments/u.test(one));
+    expect(reads).toHaveLength(2);
+    for (const one of reads) expect(one).toMatch(/"?c"?\."?beneficiary_name"?,/u);
   });
 
   it('is withheld without a name too, when the type of the row says a person', async () => {
