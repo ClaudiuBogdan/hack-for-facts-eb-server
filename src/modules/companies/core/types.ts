@@ -688,7 +688,7 @@ export interface CompanyPublicMoneyPayer {
 
 /**
  * Incoming public flows naming the company as payee (awards, direct
- * acquisitions, PNRR payments, commitments, subcontracts — one flowType per
+ * acquisitions, PNRR payments, commitments — one flowType per
  * instrument). Unlike instruments are never added: `totalRon` is null when there
  * is more than one. No sum is money received or proof of payment. The only flow
  * answer companies gives.

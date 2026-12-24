@@ -151,6 +151,13 @@ export const FLOW_TYPES = [
 ] as const;
 export type FlowType = (typeof FLOW_TYPES)[number];
 
+/**
+ * Kinds of flow that no read of the flows repository returns, in no amount and no count: the source
+ * gives the value of the whole contract and does not say how it divides among the parties, so the
+ * value of one party is not known.
+ */
+export const UNALLOCATED_FLOW_TYPES: readonly FlowType[] = ['pnrr_subcontract'];
+
 /** `search.documents.doc_type` values (live + planned, foundation §4.5/§15.1). */
 export const DOC_TYPES = [
   'legal_act',
