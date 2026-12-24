@@ -13,7 +13,7 @@ if (
 }
 const dev = target === 'dev';
 const origin = dev ? 'https://dev.transparenta.eu' : 'https://transparenta.eu';
-const cases = purchaseSample(readFileSync(0, 'utf8'), mode ?? '');
+const cases = purchaseSample(readFileSync(0, 'utf8'), mode ?? '', target);
 let passed = 0;
 for (const { path, open } of cases) {
   for (const en of [false, true]) {
@@ -47,7 +47,7 @@ for (const { path, open } of cases) {
       console.error('Failed', en ? 'en' : 'ro', open ? 'OPEN' : 'CLOSED', label);
       process.exitCode = 1;
     }
-    await pause(350);
+    await pause(dev ? 350 : 1000);
   }
 }
 console.log(target, mode, version, `${String(passed)}/${String(cases.length * 2)}`, 'pages passed');

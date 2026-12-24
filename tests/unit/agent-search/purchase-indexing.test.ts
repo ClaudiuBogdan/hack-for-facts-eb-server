@@ -49,8 +49,8 @@ const open = {
 
 describe('purchase indexing checks', () => {
   it('requires distinct examples for both outcomes when selective', () => {
-    expect(purchaseSample('OPEN ' + a + '\nCLOSED ' + b, 'selective')).toHaveLength(2);
-    expect(purchaseSample('CLOSED ' + b, 'closed')).toHaveLength(1);
+    expect(purchaseSample('OPEN ' + a + '\nCLOSED ' + b, 'selective', 'dev')).toHaveLength(2);
+    expect(purchaseSample('CLOSED ' + b, 'closed', 'dev')).toHaveLength(1);
     for (const bad of [
       '',
       'OPEN ' + a,
@@ -58,8 +58,15 @@ describe('purchase indexing checks', () => {
       'CLOSED ' + a + '\nOPEN ' + a,
       'OPEN ../test',
     ]) {
-      expect(() => purchaseSample(bad, 'selective')).toThrow();
+      expect(() => purchaseSample(bad, 'selective', 'dev')).toThrow();
     }
+  });
+
+  it('limits production to ten requests across both languages', () => {
+    const rows = Array.from('abcdef', (char) => 'CLOSED ' + char.repeat(64));
+    expect(purchaseSample(rows.slice(0, 5).join('\n'), 'closed', 'prod')).toHaveLength(5);
+    expect(() => purchaseSample(rows.join('\n'), 'closed', 'prod')).toThrow('coverage');
+    expect(purchaseSample(rows.join('\n'), 'closed', 'dev')).toHaveLength(6);
   });
 
   it('requires the page and its headers to agree and keeps dev excluded', () => {

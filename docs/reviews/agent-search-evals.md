@@ -24,14 +24,14 @@ Use the same server revision for both live runs. The runner sends sequential ano
 
 ## Direct purchase pages
 
-Run the fast check separately from the 50 cases. Supply the full client source SHA embedded in the running build. Use a private, independently reviewed sample outside Git with one line per record, either `CLOSED <64 lowercase hex characters>` or `OPEN <64 lowercase hex characters>`. The label describes the expected **page** including all displayed rows. Do not copy labels from the HTML being tested. Keep only the label and ID. Use the same sample on both sites for one publication.
+Run the fast check separately from the 50 cases. Supply the full client source SHA embedded in the running build. Use a private, independently reviewed sample outside Git with one line per record, either `CLOSED <64 lowercase hex characters>` or `OPEN <64 lowercase hex characters>`. The label describes the expected **page** including all displayed rows. Do not copy labels from the HTML being tested. Keep only the label and ID. Compare the same records on both sites for one publication. Use up to five records for the shared sample.
 
 ```sh
 pnpm exec tsx scripts/agent-search/run-purchase-indexing.ts dev closed "$CLIENT_SHA" < "$SAMPLE"
 pnpm exec tsx scripts/agent-search/run-purchase-indexing.ts prod closed "$CLIENT_SHA" < "$SAMPLE"
 ```
 
-Use `closed` for the current baseline. Use `selective` only for a candidate serving both outcomes. It requires at least one of each, with up to 20 distinct IDs. Both modes check anonymous Romanian and English HTML, status, language, revision, crawler directives and canonical and language links. Dev must always have a site-wide exclusion header. An open page must point to its own host in each environment. Any redirect, failed read or disagreement fails the run. The script prints counts and fixed failure categories only.
+Use `closed` for the current baseline. Use `selective` only for a candidate serving both outcomes. It requires at least one of each. Dev accepts up to 20 distinct IDs. Production accepts at most five, for ten pages across the two languages. Coordinate the production run with the release owner. The runner waits one second between production requests. Both modes check anonymous Romanian and English HTML, status, language, revision, crawler directives and canonical and language links. Dev must always have a site-wide exclusion header. An open page must point to its own host in each environment. Any redirect, failed read or disagreement fails the run. The script prints counts and fixed failure categories only.
 
 This verifies page delivery. It cannot certify source classification, other public representations or actual inclusion in search. Verify the API release and independently reviewed decisions for the same publication before using this result for a release.
 

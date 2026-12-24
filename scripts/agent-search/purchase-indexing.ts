@@ -1,6 +1,6 @@
 import { checkLanguages, requireCheck } from './checks.js';
 
-export function purchaseSample(input: string, mode: string) {
+export function purchaseSample(input: string, mode: string, target: 'dev' | 'prod') {
   requireCheck(mode === 'closed' || mode === 'selective', 'mode');
   const seen = new Set<string>();
   const cases = input
@@ -16,7 +16,7 @@ export function purchaseSample(input: string, mode: string) {
       return { open: label === 'OPEN', path: '/procurement/direct-acquisitions/' + id };
     });
   requireCheck(
-    cases.length <= 20 &&
+    cases.length <= (target === 'prod' ? 5 : 20) &&
       cases.some((c) => !c.open) &&
       cases.some((c) => c.open) === (mode === 'selective'),
     'coverage'
