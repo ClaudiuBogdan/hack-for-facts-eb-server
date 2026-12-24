@@ -324,10 +324,12 @@ export interface LegalRenderRepo {
    * (`f<form_id>`): the form's first component (the header of a pair), first stored chunk, behind
    * the render's own gate. A served form whose first component is text-only, or whose masthead has
    * neither, maps to an empty masthead; a form that is not served is absent, and an act with no
-   * served form is absent. Raw text: `core/v2/seo.ts` decides.
+   * served form is absent. `newestOnly`: the newest version with text alone. Raw text:
+   * `core/v2/seo.ts` decides.
    */
   mastheadsForActs?(
-    actIds: readonly string[]
+    actIds: readonly string[],
+    options?: { readonly newestOnly?: boolean }
   ): Promise<Result<ReadonlyMap<string, ReadonlyMap<string, Masthead>>, ApiError>>;
 }
 

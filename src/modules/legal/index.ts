@@ -47,6 +47,7 @@ import {
   type LegalSearchDeps,
   type ResolveLegalFiltersDeps,
 } from './core/usecases.js';
+import { makePassageActs } from './core/v2/passage-acts.js';
 import { makeMonitorulSurface } from './mo/index.js';
 import {
   legalAnalyticsTypeDefs,
@@ -215,14 +216,19 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
       '[legal] LEGAL_SOURCE=v2 needs both the acts and the units index; v2 word search is off'
     );
   }
+  const v2PassageActs = v2 ? makePassageActs(acts, render) : undefined;
   const searchDeps: LegalSearchDeps = {
     retrieval,
     acts,
     ...(engine !== undefined && { engine }),
-    ...(v2Engine !== undefined && {
-      v2Engine,
-      v2Verifier: makeLegalV2HitVerifier(deps.db, v2Outline?.provisionPaths),
-    }),
+    ...(v2Engine !== undefined &&
+      v2PassageActs !== undefined && {
+        v2Search: {
+          engine: v2Engine,
+          verifier: makeLegalV2HitVerifier(deps.db, v2Outline?.provisionPaths),
+          passageActs: v2PassageActs,
+        },
+      }),
     ...(v2 && { v2Mode: true }),
     synthetic: deps.synthetic,
     capabilities: deps.capabilities,

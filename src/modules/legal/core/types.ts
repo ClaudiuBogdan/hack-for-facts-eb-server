@@ -446,7 +446,8 @@ export interface LegalSectionHit {
   readonly nodePath: string | null;
   readonly charStart: number | null; // forward-compat locator (NOT served text — §3.4)
   readonly charEnd: number | null;
-  readonly snippet: string | null; // grounded snippet from document_summaries
+  /** The passage; null where the result list does not show it (v2/search-passages.ts). */
+  readonly snippet: string | null;
   readonly portalDeepLink: string | null; // deep link to the portal node
   readonly score: number; // fused/cosine
   /** Which version this text is (§5.2-C); attached by the usecase, batched per result set. */

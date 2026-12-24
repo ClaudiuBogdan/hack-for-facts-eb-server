@@ -275,15 +275,26 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
    * failed batch. A first chunk averaged 65 KB on 2026-12-04, but the largest acts nest their text
    * under a few top-level blocks: Legea 263/2010 (act 28856) has 74 forms with first chunks of about
    * 875 KB, 65 MB of JSON per read. So each body is parsed once (`onceThenChecked`), not checked and
-   * then cast: 1.6 s down to 0.6 s on production for that act (LEG-1FP4).
+   * then cast: 1.6 s down to 0.6 s on production for that act (LEG-1FP4). `newestOnly` reads the newest
+   * version with text alone, for a caller that asks for many acts at once.
    */
   const mastheadsForActs = async (
-    actIds: readonly string[]
+    actIds: readonly string[],
+    options: { readonly newestOnly?: boolean } = {}
   ): Promise<Result<ReadonlyMap<string, ReadonlyMap<string, Masthead>>, ApiError>> => {
     const ids = [...new Set(actIds.filter((id) => /^[0-9]{1,18}$/u.test(id)))];
     if (ids.length === 0) return ok(new Map());
     try {
-      const scope = sql`f.act_id = any(${ids}::bigint[])`;
+      const scope =
+        options.newestOnly === true
+          ? sql`f.form_id = any(array(
+              select distinct on (n.act_id) n.form_id
+                from legal_v2.forms n
+               where n.act_id = any(${ids}::bigint[]) and n.privacy_class = 'public' and not n.ended
+                 and exists (select 1 from legal_v2.form_components nc
+                              where nc.form_id = n.form_id and nc.privacy_class = 'public')
+               order by n.act_id, n.portal_order_date desc nulls last, n.form_id desc))`
+          : sql`f.act_id = any(${ids}::bigint[])`;
       const result = await onceThenChecked(db, (lead) =>
         sql<{ act_id: string; form_id: string; lead: unknown }>`
         with head as (${renderHeadSql(db, scope, false)}),

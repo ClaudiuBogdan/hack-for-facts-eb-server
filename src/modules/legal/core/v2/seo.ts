@@ -124,8 +124,10 @@ export interface SubjectBlock {
   readonly children?: readonly SubjectBlock[];
 }
 
-/** What stands above an act's text on one served form, beside its title and its issuer. */
+/** What stands above an act's text on one served form, beside its issuer. */
 export interface Masthead {
+  /** The act's title: its kind, number and date, on some acts with the subject. */
+  readonly title: SubjectBlock | null;
   /** The line typed as the act's subtitle. */
   readonly subtitle: SubjectBlock | null;
   /** The other blocks between the title and the issuer: many acts write the same line there. */
@@ -190,18 +192,21 @@ const mastheadLines = (
 /** The masthead of a component's first chunk, from its leading blocks (`cut`: see `mastheadLines`). */
 export const mastheadOf = (blocks: readonly SubjectBlock[], cut = false): Masthead => {
   const subtitle = mastheadSubtitle(blocks);
-  const first = blocks[0];
-  const correction =
-    first?.kind === 'titlu_act' && CORRECTION_RE.test(foldDiacritics(lineOf(first)));
-  return { subtitle, lines: mastheadLines(blocks, subtitle, cut), correction, cut };
+  const title = blocks[0]?.kind === 'titlu_act' ? blocks[0] : null;
+  const correction = title !== null && CORRECTION_RE.test(foldDiacritics(lineOf(title)));
+  return { title, subtitle, lines: mastheadLines(blocks, subtitle, cut), correction, cut };
 };
 
 /** The subtitle and every line beside it. */
 const mastheadBlocks = ({ subtitle, lines }: Masthead): readonly SubjectBlock[] =>
   subtitle === null ? lines : [subtitle, ...lines];
 
-/** Their text, as a reader sees it. */
-const mastheadText = (masthead: Masthead): string => mastheadBlocks(masthead).map(lineOf).join(' ');
+/** Their text, as a reader sees it, without the title. */
+export const mastheadText = (masthead: Masthead): string =>
+  mastheadBlocks(masthead).map(lineOf).join(' ');
+
+/** The title as a reader sees it. */
+export const mastheadTitle = ({ title }: Masthead): string => (title === null ? '' : lineOf(title));
 
 /**
  * The block's reading text: runs and children by span start, a run first at an equal start.
