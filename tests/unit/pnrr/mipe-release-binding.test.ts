@@ -1103,6 +1103,7 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
     'snapshotDate',
     'commitmentBusinessId',
     'contractTitle',
+    'contractTitleWithheld',
     'beneficiaryName',
     'beneficiaryCui',
     'countyName',
@@ -1277,7 +1278,10 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
     });
 
     // Every current observation, canonical or not, in the agreed fields only.
-    expect(PNRR_DASHBOARD_OBSERVATION_FIELDS).toEqual(AGREED_FIELDS);
+    // One key is no column: why the title is withheld, beside the title.
+    expect(PNRR_DASHBOARD_OBSERVATION_FIELDS).toEqual(
+      AGREED_FIELDS.filter((field) => field !== 'contractTitleWithheld')
+    );
     for (const observation of observations) {
       expect(Object.keys(observation)).toEqual(AGREED_FIELDS);
     }
@@ -1288,6 +1292,7 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
       snapshotDate: '2026-10-15',
       commitmentBusinessId: null,
       contractTitle: 'Reabilitare scoala',
+      contractTitleWithheld: null,
       beneficiaryName: 'Beneficiar retinut',
       beneficiaryCui: null,
       countyName: 'BUZAU',

@@ -111,7 +111,8 @@ describe('the PNRR repository every surface gets', () => {
     const maskedPerson = {
       ...person,
       beneficiaryName: 'Șe***n Fi***v',
-      contractTitle: 'Împădurire pentru FI***V, în cererea lui Se***n',
+      contractTitle: null,
+      contractTitleWithheld: 'privacy',
     };
     const f = forms();
     const repo = maskedPnrrRepo(
@@ -163,7 +164,7 @@ describe('the PNRR repository every surface gets', () => {
   };
   const MIXED = 'QARBINESCU QASTOR REGIA NATIONALA A PADURILOR';
 
-  it('masks a name without a code when a person and a body share its cell, in the type and the title too', async () => {
+  it('masks a name without a code when a person and a body share its cell, in the type too', async () => {
     const served = await servedProject({
       beneficiaryCui: null,
       beneficiaryName: MIXED,
@@ -172,7 +173,7 @@ describe('the PNRR repository every surface gets', () => {
     });
     expect(served?.beneficiaryName).toBe('QA*******U QA***R RE**A NA******A A PA******R');
     expect(served?.beneficiaryType).toBe('QA*******U QA***R RE**A NA******A A PA******R');
-    expect(served?.contractTitle).toBe('Împădurire pentru Qa***r Qa*******u');
+    expect(served).toMatchObject({ contractTitle: null, contractTitleWithheld: 'privacy' });
     expect(JSON.stringify(served)).not.toMatch(/qarbinescu|qastor/iu);
   });
 
@@ -263,7 +264,7 @@ describe('the PNRR repository every surface gets', () => {
       answering({
         getProject: async () =>
           ok({
-            beneficiaryCui: null,
+            beneficiaryCui: PERSON,
             beneficiaryName: 'Fictiv Exemplu Altcineva',
             beneficiaryType: 'PF',
             contractTitle: 'Lucrări pentru Exemplu Fictiv',
@@ -316,6 +317,11 @@ describe('the PNRR repository every surface gets', () => {
       beneficiaryName: MASKED,
       contractTitle: 'Lucrări cu FI***V TE*****U, în zona centrală',
     };
+    const withheld = {
+      beneficiaryName: MASKED,
+      contractTitle: null,
+      contractTitleWithheld: 'privacy',
+    };
     const repo = maskedPnrrRepo(
       answering({
         listCommitments: async () => ok(page([row, company, uncoded])),
@@ -324,7 +330,7 @@ describe('the PNRR repository every surface gets', () => {
       forms().repo
     );
     expect((await repo.listCommitments(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(
-      page([{ ...row, ...served }, company, { ...uncoded, ...served }])
+      page([{ ...row, ...served }, company, { ...uncoded, ...withheld }])
     );
     expect((await repo.getCommitment('c1'))._unsafeUnwrap()).toEqual({ ...row, ...served });
 
@@ -611,6 +617,86 @@ describe('the PNRR repository every surface gets', () => {
       ])
     );
     expect((await repo.getCommitment('c1'))._unsafeUnwrap()).toEqual({ ...row, ...hidden });
+  });
+
+  describe('the title of a beneficiary without a code', () => {
+    const row = {
+      projectKey: 'p1',
+      sourceObservationId: 'obs-1',
+      beneficiaryCui: null as string | null,
+      beneficiaryName: 'Testescu Fictiv' as string | null,
+      beneficiaryType: 'Persoană fizică' as string | null,
+      contractTitle: 'Panouri pentru o locuință' as string | null,
+      contractTitleWithheld: null,
+      totalValueRon: '10400.25',
+      commitmentDate: '2026-02-03',
+      countyName: 'BUZAU',
+      localityName: 'Localitate',
+    };
+    /** The row through every read that serves a title. */
+    const served = async (over: Partial<typeof row>) => {
+      const one = { ...row, ...over };
+      const repo = maskedPnrrRepo(
+        answering({
+          listProjects: async () => ok(page([one])),
+          getProject: async () => ok(one),
+          getProjectHistory: async () => ok([one]),
+          listCommitments: async () => ok(page([one])),
+          getCommitment: async () => ok(one),
+          getDashboardSnapshot: async () =>
+            ok({ kind: 'snapshot', snapshot: { observations: [one] } }),
+        }),
+        forms().repo
+      );
+      const snapshot = (await repo.getDashboardSnapshot())._unsafeUnwrap();
+      return [
+        (await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap().items[0],
+        (await repo.getProject('p1'))._unsafeUnwrap(),
+        (await repo.getProjectHistory('p1'))._unsafeUnwrap()[0],
+        (await repo.listCommitments(NO_FILTER, NO_PAGE))._unsafeUnwrap().items[0],
+        (await repo.getCommitment('c1'))._unsafeUnwrap(),
+        snapshot.kind === 'snapshot' ? snapshot.snapshot.observations[0] : null,
+      ];
+    };
+
+    it.each([
+      ['a title that does not repeat the name', {}],
+      ['a title that repeats one word of it', { contractTitle: 'Panouri Testescu' }],
+      ['a row without a type', { beneficiaryType: null }],
+    ])('is withheld with its reason, and nothing else of the row changes: %s', async (_, over) => {
+      const rows = await served(over);
+      expect(rows).toHaveLength(6);
+      for (const one of rows)
+        expect(one).toMatchObject({
+          ...row,
+          ...over,
+          beneficiaryName: 'Te*****u Fi***v',
+          contractTitle: null,
+          contractTitleWithheld: 'privacy',
+        });
+    });
+
+    it.each([
+      ['no title in the source', { contractTitle: null }],
+      ['an empty title in the source', { contractTitle: '' }],
+      ['an organization by its type', { beneficiaryType: 'UAT' }],
+      ['an organization by its name', { beneficiaryName: 'Asociatia Exemplu' }],
+      ['no name and no type in the source', { beneficiaryName: null, beneficiaryType: null }],
+      ['a company with a code', { beneficiaryCui: COMPANY, beneficiaryName: COMPANY_NAME }],
+      ['a sole trader with a code', { beneficiaryCui: PERSON, beneficiaryName: NAME }],
+    ])('is served without a reason: %s', async (_, over) => {
+      const { contractTitle } = { ...row, ...over };
+      for (const one of await served(over))
+        expect(one).toMatchObject({ contractTitle, contractTitleWithheld: null });
+    });
+
+    it('is no title at all when the forms cannot be read', async () => {
+      const repo = maskedPnrrRepo(
+        answering({ listProjects: async () => ok(page([{ ...row, beneficiaryCui: PERSON }])) }),
+        forms('fails').repo
+      );
+      expect((await repo.listProjects(NO_FILTER, NO_PAGE)).isErr()).toBe(true);
+    });
   });
 
   it('one record and its history', async () => {

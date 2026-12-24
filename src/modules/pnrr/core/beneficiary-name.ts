@@ -43,6 +43,37 @@ const ORGANIZATION_FORM =
 export const hasPnrrOrganizationMarker = (name: string): boolean =>
   ORGANIZATION_FORM.test(fold(name).trim().replace(/\s+/gu, ' '));
 
+/**
+ * "persoana fizica" in its forms, in either case, with or without a comma, directly before a capital
+ * letter: a name follows.
+ */
+const NAMED_PERSON =
+  /(?<![\p{L}\p{N}])[Pp][Ee][Rr][Ss][Oo][Aa][Nn](?:[Aa]|[Ee]|[Ee][Ii]|[Ee][Ll][Ee]|[Ee][Ll][Oo][Rr])\s+[Ff][Ii][Zz][Ii][Cc][AaEe](?!\p{L})\s*(?:,\s*)?\p{Lu}/u;
+
+/** Whether a free text goes on to name a person. */
+export const namesPerson = (text: string): boolean =>
+  NAMED_PERSON.test(text.normalize('NFD').replace(/\p{M}/gu, ''));
+
+/**
+ * Whether a beneficiary without a served code is a person: it is, unless its name or its type is an
+ * organization's. Without a name only the type can say so.
+ */
+export const isUncodedPerson = (name: string | null, type: string | null): boolean =>
+  name === null
+    ? isPnrrNaturalPersonType(type)
+    : !hasPnrrOrganizationMarker(name) && !isPnrrOrganizationType(type);
+
+/**
+ * The title of a contract as served when its beneficiary is a person without a code: withheld whole,
+ * with its reason. A blank title is no title.
+ */
+export const titleOfUncodedPerson = (
+  title: string | null
+): { readonly contractTitle: string | null; readonly contractTitleWithheld: 'privacy' | null } =>
+  title === null || title.trim() === ''
+    ? { contractTitle: title, contractTitleWithheld: null }
+    : { contractTitle: null, contractTitleWithheld: 'privacy' };
+
 const WORD = /\p{L}[\p{L}\p{M}]*/gu;
 
 /** The kernel's mask, as the title of a contract needs it. */

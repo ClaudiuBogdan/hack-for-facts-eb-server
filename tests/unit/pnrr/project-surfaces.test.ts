@@ -31,6 +31,7 @@ const PROJECT: PnrrProject = {
   commitmentBusinessId: '1302412307',
   contractNumber: '2255DOT',
   contractTitle: 'Modernizare drum',
+  contractTitleWithheld: null,
   beneficiaryCui: '4297649',
   beneficiaryName: 'Beneficiar',
   beneficiaryType: 'UAT',

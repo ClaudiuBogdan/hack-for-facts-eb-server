@@ -11,7 +11,9 @@
  * answer is the error.
  *
  * The title of a financing contract is free text that can repeat the
- * beneficiary's name: projects and commitments mask it there too.
+ * beneficiary's name: projects and commitments mask it there too. Where the
+ * beneficiary is a person without a code, the title is withheld whole and
+ * `contractTitleWithheld` says so.
  */
 
 import {
@@ -30,8 +32,9 @@ import {
   hasPnrrNaturalPersonMarker,
   hasPnrrOrganizationMarker,
   isPnrrNaturalPersonType,
-  isPnrrOrganizationType,
+  isUncodedPerson,
   maskRepeatedBeneficiaryName,
+  titleOfUncodedPerson,
   type RepeatedNameMask,
 } from './beneficiary-name.js';
 
@@ -121,12 +124,20 @@ export const maskedPnrrRepo = (
   /** A project, or a commitment, whose answer has no beneficiary type. */
   type ContractName = Pick<
     PnrrProject,
-    'beneficiaryCui' | 'beneficiaryName' | 'contractTitle' | 'countyName' | 'localityName'
+    | 'beneficiaryCui'
+    | 'beneficiaryName'
+    | 'contractTitle'
+    | 'contractTitleWithheld'
+    | 'countyName'
+    | 'localityName'
   > &
     Partial<Pick<PnrrProject, 'beneficiaryType'>>;
+  /** The beneficiary's name, masked, and the title: withheld whole where the row has no code. */
   const maskContract = <T extends ContractName>(row: T): T => {
     const name = row.beneficiaryName;
-    if (typeof name !== 'string') return row;
+    const uncoded = row.beneficiaryCui === null && typeof row.contractTitle === 'string';
+    const title = uncoded ? titleOfUncodedPerson(row.contractTitle) : {};
+    if (typeof name !== 'string') return { ...row, ...title };
     return {
       ...row,
       beneficiaryName: maskPersonName(name),
@@ -134,6 +145,7 @@ export const maskedPnrrRepo = (
         row.countyName,
         row.localityName,
       ]),
+      ...title,
       ...(row.beneficiaryType !== undefined && {
         beneficiaryType: maskRepeatedBeneficiaryName(row.beneficiaryType, name, MASK),
       }),
@@ -146,9 +158,9 @@ export const maskedPnrrRepo = (
    */
   const isPersonsRow = (row: ContractName): boolean => {
     const name = row.beneficiaryName;
-    if (typeof name !== 'string' || hasPnrrOrganizationMarker(name)) return false;
     const type = row.beneficiaryType ?? '';
-    if (row.beneficiaryCui === null) return !isPnrrOrganizationType(type);
+    if (row.beneficiaryCui === null) return isUncodedPerson(name, type);
+    if (typeof name !== 'string' || hasPnrrOrganizationMarker(name)) return false;
     return isPnrrNaturalPersonType(type) || (type === '' && hasPnrrNaturalPersonMarker(name));
   };
   const maskContracts = async <T extends ContractName>(rows: readonly T[]) => {
