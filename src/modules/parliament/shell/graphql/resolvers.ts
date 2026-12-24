@@ -710,15 +710,21 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
 
       parliamentVoteCohesion: async (
         _r: unknown,
-        args: { billKey?: string; chamber?: string; from?: string; to?: string; group?: string }
+        args: {
+          billKey?: string | null;
+          chamber?: string | null;
+          from?: string | null;
+          to?: string | null;
+          group?: string | null;
+        }
       ) =>
         unwrap(
           await rankVoteCohesion(deps, {
-            ...(args.billKey !== undefined && { billKey: args.billKey }),
-            ...(args.chamber !== undefined && { chamber: args.chamber }),
-            ...(args.from !== undefined && { from: args.from }),
-            ...(args.to !== undefined && { to: args.to }),
-            ...(args.group !== undefined && { group: args.group }),
+            ...(typeof args.billKey === 'string' && { billKey: args.billKey }),
+            ...(typeof args.chamber === 'string' && { chamber: args.chamber }),
+            ...(typeof args.from === 'string' && { from: args.from }),
+            ...(typeof args.to === 'string' && { to: args.to }),
+            ...(typeof args.group === 'string' && { group: args.group }),
           })
         ),
 

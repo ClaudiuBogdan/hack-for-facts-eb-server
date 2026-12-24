@@ -206,12 +206,17 @@ export const getParliamentSpeechContextInput = {
 };
 
 export const rankParliamentVoteCohesionInput = {
-  billKey: z.string().optional().describe('A single bill — its votes form the bounded set.'),
+  billKey: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Direct bill-key matches across chambers and dates.'),
   chamber: z
     .enum(['camera_deputatilor', 'senat', 'comun'])
     .optional()
-    .describe('Chamber for a date-window vote set (with from + to).'),
-  from: z.string().optional().describe('Window start date (YYYY-MM-DD).'),
-  to: z.string().optional().describe('Window end date (YYYY-MM-DD).'),
-  group: z.string().optional().describe('Restrict cohesion to one parliamentary group.'),
+    .describe('Chamber for an inclusive date range with from and to.'),
+  from: z.string().trim().min(1).optional().describe('Window start date (YYYY-MM-DD).'),
+  to: z.string().trim().min(1).optional().describe('Window end date (YYYY-MM-DD).'),
+  group: z.string().trim().min(1).optional().describe('Exact parliamentary group name.'),
 };

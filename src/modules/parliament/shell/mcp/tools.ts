@@ -234,9 +234,10 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
 
   const cohesionTool: KernelMcpTool = {
     name: 'rank_parliament_vote_cohesion',
-    title: 'Party voting cohesion',
+    title: 'Parliamentary voting cohesion',
     description:
-      'Party voting for a bill or a chamber and date range, up to 500 votes. Each group has a Rice cohesion index (coeziune) and separate shares for votes in favor, against, abstentions and absences.',
+      'Groups ranked by pooled Rice index (coeziune), with separate vote shares. One bill key or a chamber and inclusive date range, up to 500 votes.',
+    strictInput: true,
     inputShape: rankParliamentVoteCohesionInput,
     async handler(args): Promise<McpToolOutput> {
       const billKey = strArg(args, 'billKey');
@@ -252,22 +253,46 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         ...(group !== undefined && { group }),
       });
       if (res.isErr()) return mcpToolError(PARLIAMENT_MCP_KINDS.cohesion, res.error);
-      // cohesionIndex is null for groups with no decided votes (M13) — rank those last.
-      const top = [...res.value].sort(
-        (a, b) => (b.cohesionIndex ?? -1) - (a.cohesionIndex ?? -1)
-      )[0];
-      const topIndex = top?.cohesionIndex;
+      const items = [...res.value].sort((a, b) => {
+        if (a.cohesionIndex === b.cohesionIndex)
+          return a.groupName.localeCompare(b.groupName, 'ro');
+        return (a.cohesionIndex ?? -1) > (b.cohesionIndex ?? -1) ? -1 : 1;
+      });
+      const top = items[0]?.cohesionIndex;
+      const link =
+        items.length > 0 && billKey !== undefined && /^\d+$/u.test(billKey)
+          ? `${clientBaseUrl}/parlament/proiecte/${billKey}/voturi`
+          : undefined;
+      const summary = [];
+      if (
+        group === undefined &&
+        top !== undefined &&
+        top !== null &&
+        items[1]?.cohesionIndex === top
+      ) {
+        summary.push(`Groups tied at the highest reported index of ${top.toFixed(3)}.`);
+      }
+      summary.push('Pooled Rice = |for − against| / (for + against).');
+      if (items.some((r) => r.cohesionIndex === null)) {
+        summary.push(
+          'Without for or against positions the index is null. A null score is neither higher nor lower than a numeric score, even zero.'
+        );
+      }
+      if (items.some((r) => r.voteCount > 1)) {
+        summary.push('The pooled score cannot show how the group split on each vote.');
+      }
+      summary.push(
+        'voteCount counts distinct votes, not people. Shares include all recorded positions. absentPct means did not vote.'
+      );
+      if (billKey !== undefined) summary.push('Only direct bill-key matches are counted.');
+      if (link !== undefined) summary.push('Link shows related votes.');
       return {
         ok: true,
         kind: PARLIAMENT_MCP_KINDS.cohesion,
-        // echo all inputs incl. `group` (was dropped) so the provenance matches the call.
         query: { billKey, chamber, from, to, ...(group !== undefined && { group }) },
-        items: res.value,
-        summary:
-          `${n(res.value.length)} group(s)` +
-          (top !== undefined && topIndex !== null && topIndex !== undefined
-            ? `; highest observed cohesion index ${topIndex.toFixed(3)} (${top.groupName}, ${n(top.voteCount)} votes).`
-            : '.'),
+        items,
+        ...(link !== undefined && { link }),
+        summary: items.length === 0 ? 'No matching group data.' : summary.join(' '),
       };
     },
   };

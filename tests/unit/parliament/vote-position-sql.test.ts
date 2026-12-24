@@ -60,6 +60,29 @@ describe('canonical vote-position SQL', () => {
     expect(query).not.toContain('"vo"."choice"');
   });
 
+  it('keeps participation shares separate from the pooled for/against index', async () => {
+    const common = {
+      abtinere: '0',
+      nu_a_votat: '0',
+      conflicting: '0',
+      unknown: '0',
+      vote_count: '1',
+    };
+    const db = makeCapturingDb([], {
+      respond: () => [
+        { ...common, group_name: 'A', pentru: '1', impotriva: '0', nu_a_votat: '99' },
+        { ...common, group_name: 'B', pentru: '0', impotriva: '0', abtinere: '8' },
+        { ...common, group_name: 'C', pentru: '8', impotriva: '8', vote_count: '2' },
+      ],
+    });
+    const result = await makeParliamentRepo(db).cohesionForVoteKeys(['senat:1', 'senat:2']);
+    expect(result._unsafeUnwrap()).toMatchObject([
+      { groupName: 'A', forPct: 1, absentPct: 99, cohesionIndex: 1 },
+      { groupName: 'B', abstainPct: 100, cohesionIndex: null },
+      { groupName: 'C', voteCount: 2, forPct: 50, againstPct: 50, cohesionIndex: 0 },
+    ]);
+  });
+
   it('includes non-choice participation in cohesion percentages', async () => {
     const captured: Captured[] = [];
     const repo = makeParliamentRepo(makeCapturingDb(captured));

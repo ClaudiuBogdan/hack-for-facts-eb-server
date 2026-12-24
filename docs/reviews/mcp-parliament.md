@@ -2,7 +2,7 @@
 
 The earlier [activity check](mcp-execution.md#corrected-parliamentary-activity-case) supplied a mandate key and used a simplified event list. This pilot exercises the two real MCP handlers together. It checks which person's record supports the answer and which term a citation actually covers.
 
-Related evaluations cover [speech discovery and reply citations](mcp-speeches.md) and [bills and votes behind a law](mcp-lineage.md).
+Related evaluations cover [speech discovery and reply citations](mcp-speeches.md), [bills and votes behind a law](mcp-lineage.md) and [voting cohesion](mcp-cohesion.md).
 
 ## Pilot findings on 24 December 2026
 

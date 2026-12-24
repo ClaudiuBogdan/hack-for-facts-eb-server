@@ -50,7 +50,7 @@ All four answers per version counted the repeated vote once and reported 70 in f
 
 This was a small, fixed-order pilot with no repeated samples per cell. The three original cases ran first. Adding the duplicate case left the original tool list and 12 offline responses unchanged. On the revised handler, the returned items matched the original in 16 controls after excluding the new vote URLs. The earlier legislation benchmark retains its historical field descriptions and schema fingerprint separately.
 
-Next, test `rank_parliament_vote_cohesion` by bill and by chamber/date range. Check partial combinations that might drop a filter, the vote cap, group selection and how the response distinguishes cohesion from support for a proposal.
+The [voting cohesion pilot](mcp-cohesion.md) checks which votes a bill key covers and how to interpret group scores.
 
 ## Reproduce
 

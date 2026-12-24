@@ -233,7 +233,7 @@ def trial(job, tools, model, cli, *, evaluate=None):
         catalog_seen = listed.exists() and listed.read_text(encoding="ascii") == str(len(permitted))
         if status == "finished" and not catalog_seen:
             status = "missing_catalog"
-        retries = count_retries(calls, coded=context.get("memberTrial") in ("speeches", "lineage"))
+        retries = count_retries(calls, coded=context.get("memberTrial") in ("speeches", "lineage", "cohesion"))
         detail = {}
         if evaluate is None:
             verdict = outcome(job["id"], " ".join(answers), calls, status)

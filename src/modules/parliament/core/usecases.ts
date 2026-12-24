@@ -1523,26 +1523,16 @@ export const rankVoteCohesion = async (
   deps: ParliamentUsecaseDeps,
   input: CohesionInput
 ): Promise<Result<readonly ParliamentGroupCohesion[], ApiError>> => {
-  const billMode = input.billKey !== undefined;
-  const windowMode =
-    input.chamber !== undefined && input.from !== undefined && input.to !== undefined;
-  // EXACTLY ONE mode (Codex SHOULD-FIX).
-  if (billMode === windowMode) {
-    return err(
-      invalidInput(
-        'cohesion requires EXACTLY ONE of: billKey, or (chamber + from + to)',
-        'cohesion'
-      )
-    );
-  }
-  if (windowMode && !VOTE_CHAMBER_SET.has(input.chamber as VoteChamber)) {
-    return err(
-      invalidInput('cohesion chamber must be camera_deputatilor | senat | comun', 'chamber')
-    );
-  }
-
   let voteKeys: readonly string[];
   if (input.billKey !== undefined) {
+    if (input.chamber !== undefined || input.from !== undefined || input.to !== undefined) {
+      return err(
+        invalidInput(
+          'billKey cannot be combined with chamber, from or to. Neither the bill total nor a separate chamber query identifies that subset.',
+          'billKey'
+        )
+      );
+    }
     const r = await deps.repo.voteKeysForBill(input.billKey);
     if (r.isErr()) return err(r.error);
     voteKeys = r.value;
@@ -1552,6 +1542,16 @@ export const rankVoteCohesion = async (
       );
     }
   } else if (input.chamber !== undefined && input.from !== undefined && input.to !== undefined) {
+    if (!VOTE_CHAMBER_SET.has(input.chamber as VoteChamber)) {
+      return err(
+        invalidInput('cohesion chamber must be camera_deputatilor | senat | comun', 'chamber')
+      );
+    }
+    const start = utcEpochDay(input.from);
+    const end = utcEpochDay(input.to);
+    if (start === null || end === null || start > end) {
+      return err(invalidInput('Expected valid YYYY-MM-DD dates with from <= to', 'cohesion'));
+    }
     const r = await deps.repo.voteKeysForWindow(
       input.chamber,
       input.from,
@@ -1566,7 +1566,6 @@ export const rankVoteCohesion = async (
     }
     voteKeys = r.value.voteKeys;
   } else {
-    // Unreachable (the mode guard above already validated EXACTLY ONE mode).
     return err(
       invalidInput(
         'cohesion requires EXACTLY ONE of: billKey, or (chamber + from + to)',

@@ -31,6 +31,7 @@ import {
   type ParliamentUsecaseDeps,
 } from '@/modules/parliament/core/usecases.js';
 import { memberSpeechesFhash } from '@/modules/parliament/index.js';
+import { makeParliamentResolvers } from '@/modules/parliament/shell/graphql/resolvers.js';
 import { makeParliamentMcpTools } from '@/modules/parliament/shell/mcp/tools.js';
 
 import type { LineageVoteRow, ParliamentRepo } from '@/modules/parliament/core/ports.js';
@@ -163,6 +164,46 @@ describe('rankVoteCohesion — mode + cap guards (Codex BLOCKER #1)', () => {
       to: '2020-12-31',
     });
     expect(r.isErr()).toBe(true);
+  });
+
+  it.each([
+    { billKey: '1', chamber: 'senat' },
+    { billKey: '1', from: '2024-01-01' },
+    { billKey: '1', to: '2024-01-01' },
+    { chamber: 'senat', from: '2024-01-01' },
+    { chamber: 'senat', from: '2023-02-29', to: '2023-03-01' },
+    { chamber: 'senat', from: '2024-03-01', to: '2024-02-29' },
+    { chamber: 'other', from: '2024-02-29', to: '2024-02-29' },
+  ])('rejects an invalid scope before lookup: %o', async (input) => {
+    const result = await rankVoteCohesion(deps(makeRepo({})), input);
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) expect(result.error.type).toBe('InvalidInput');
+  });
+
+  it('treats explicit GraphQL nulls as omitted scope fields', async () => {
+    const repo = makeRepo({ voteKeysForBill: () => okp([]) });
+    const query = makeParliamentResolvers({
+      repo,
+      meili: null,
+      legalActLoader: undefined,
+      searchEngineUp: false,
+      isApiKeyAuthorized: () => false,
+    })['Query'] as { parliamentVoteCohesion: (parent: unknown, args: unknown) => Promise<unknown> };
+    await expect(
+      query.parliamentVoteCohesion(null, { billKey: '1', chamber: null, from: null })
+    ).resolves.toEqual([]);
+    await expect(
+      query.parliamentVoteCohesion(null, { billKey: '1', chamber: 'senat' })
+    ).rejects.toThrow('cannot be combined');
+  });
+
+  it('keeps the exact group at the inclusive vote cap', async () => {
+    const keys = Array.from({ length: COHESION_VOTE_CAP }, (_, i) => String(i));
+    const cohesionForVoteKeys = vi.fn(() => okp([]));
+    const repo = makeRepo({ voteKeysForBill: () => okp(keys), cohesionForVoteKeys });
+    const result = await rankVoteCohesion(deps(repo), { billKey: '1', group: 'Est' });
+    expect(result.isOk()).toBe(true);
+    expect(cohesionForVoteKeys).toHaveBeenCalledWith(keys, 'Est');
   });
 
   it('rejects a window whose vote set OVERFLOWS the cap before any vote_records fan-in', async () => {
