@@ -310,8 +310,10 @@ describe('flows decorator', () => {
     const DIRECT = { flow_type: 'direct_acquisition', count: '1', total: '1.15' };
     const flows = makeFlowsRepo(
       makeCapturingDb([], {
-        respond: (text) => {
-          const kinds = /flow_type"? not in/u.test(text) ? [CONTRACTS] : [CONTRACTS, DIRECT];
+        respond: (text, parameters) => {
+          const kinds = parameters.includes('direct_acquisition')
+            ? [CONTRACTS]
+            : [CONTRACTS, DIRECT];
           const count = String(kinds.reduce((sum, row) => sum + Number(row.count), 0));
           const years = { min_year: 2024, max_year: 2024 };
           if (text.includes('select 1 as part')) {

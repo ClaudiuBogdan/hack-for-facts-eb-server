@@ -88,6 +88,7 @@ const COMPANY = {
   money: inventedCode(993_104), // a valued receipt, no year
   moneyZero: inventedCode(993_105), // receipts that sum to zero
   commitment: inventedCode(993_106), // a PNRR commitment only: not money received
+  unallocated: inventedCode(993_119), // only a kind without allocated amounts: not served
   excluded: inventedCode(993_107), // a sole trader of the edition, with a reported year
   noOrg: inventedCode(993_108), // no directory row: the page does not open
   marked: inventedCode(993_109), // 'TESTARE ION AF', a reported year
@@ -365,6 +366,7 @@ const seed = async (): Promise<void> => {
       [COMPANY.money, 'TESTARE DELTA SRL'],
       [COMPANY.moneyZero, 'TESTARE EPSILON SRL'],
       [COMPANY.commitment, 'TESTARE ZETA SRL'],
+      [COMPANY.unallocated, 'TESTARE KAPPA SRL'],
       [COMPANY.noOrg, 'TESTARE ETA SRL'],
       [COMPANY.marked, 'TESTARE ION AF'],
       [COMPANY.coreName, null],
@@ -409,6 +411,7 @@ const seed = async (): Promise<void> => {
     await receipt(COMPANY.moneyZero, 'procurement_contract', '50');
     await receipt(COMPANY.moneyZero, 'procurement_contract', '-50');
     await receipt(COMPANY.commitment, 'pnrr_commitment', '100');
+    await receipt(COMPANY.unallocated, 'pnrr_subcontract', '100');
     // The active analytics release, whose admission policy qualifies the typed years.
     const release = await q(
       `insert into companies_analytics.releases
@@ -956,6 +959,7 @@ d('sitemap lists on the real schema', () => {
         COMPANY.money,
         COMPANY.moneyZero,
         COMPANY.commitment,
+        COMPANY.unallocated,
       ]) {
         const years = (await repo.getFinancials(cui))._unsafeUnwrap();
         const yearShows = years.some((y) =>
@@ -968,7 +972,6 @@ d('sitemap lists on the real schema', () => {
           'direct_acquisition',
           'procurement_contract',
           'pnrr_payment',
-          'pnrr_subcontract',
           'budget_execution',
         ];
         const moneyShows = summary.byFlowType.some(

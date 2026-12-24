@@ -209,7 +209,8 @@ const publicMoney = async (db: Kysely<ProdDatabase>) =>
 
 const PUBLISHED = '2026-12-09T03:00:00.000000Z';
 const REPUBLISHED = '2026-12-09T03:30:00.000000Z';
-const DA_EXCLUSION = /flow_type"? not in/u;
+/** Two kinds left out: the one no read returns, and direct acquisitions. */
+const DA_EXCLUSION = /flow_type"? not in \(\$\d+, \$\d+\)/u;
 
 describe('Company.publicMoney on the kernel pool', () => {
   it('reads only the totals for SSR and preserves the disclosure exclusion', async () => {

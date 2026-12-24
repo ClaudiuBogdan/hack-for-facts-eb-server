@@ -73,12 +73,14 @@ const FETCH_ROWS = 20_000;
  * hand an old list to the next refresh and keep it about 40 hours (codex review, 3 Dec).
  */
 const SHARE_TTL_SECONDS = 2 * 60 * 60;
-/** The receipt flows a company page shows as money received (the client's `FLOW_META`). */
+/**
+ * The receipt flows a company page shows as money received (the client's `FLOW_META`), without the
+ * kinds the kernel never returns (`UNALLOCATED_FLOW_TYPES`).
+ */
 const RECEIPT_FLOWS = [
   'direct_acquisition',
   'procurement_contract',
   'pnrr_payment',
-  'pnrr_subcontract',
   'budget_execution',
 ] as const;
 /** The flow D6 withholds from a supplier that is not public. */

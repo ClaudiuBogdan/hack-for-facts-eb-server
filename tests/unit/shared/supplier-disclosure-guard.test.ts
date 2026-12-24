@@ -46,10 +46,10 @@ const docRow = {
 const build = (enforced: boolean) => {
   const captured: CapturedQuery[] = [];
   const db = makeCapturingDb(captured, {
-    respond: (text) => {
+    respond: (text, parameters) => {
       if (text.includes('money_flows')) {
         // Answer only reads that do NOT exclude the DA flow type, as Postgres would.
-        return /"?flow_type"? not in/u.test(text) ? [] : [flowRow];
+        return parameters.includes('direct_acquisition') ? [] : [flowRow];
       }
       if (text.includes('search.documents') || text.includes('"search"."documents"')) {
         // As Postgres would: a statement that excludes the DA doc type returns no DA row.
@@ -72,9 +72,12 @@ describe('D6 guard on the latent kernel paths, enforced', () => {
       flowType: 'direct_acquisition',
     });
     expect(typed._unsafeUnwrap().items).toEqual([]);
-    expect(captured.some((q) => q.sql.includes('money_flows') && q.sql.includes('not in'))).toBe(
-      true
-    );
+    const flowReads = captured.filter((q) => q.sql.includes('money_flows'));
+    expect(flowReads.length).toBeGreaterThan(0);
+    for (const { sql, parameters } of flowReads) {
+      expect(sql).toMatch(/"?flow_type"? not in/u);
+      expect(parameters).toContain('direct_acquisition');
+    }
   });
 
   it('the counterparty network names no direct-acquisition counterparty', async () => {
