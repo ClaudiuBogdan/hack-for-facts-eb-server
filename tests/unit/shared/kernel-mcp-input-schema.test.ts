@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { kernelToolsToAiTools } from '@/modules/agent/index.js';
+import { makeLegalMcpTools, type LegalMcpDeps } from '@/modules/legal/shell/mcp/tools.js';
 import {
   createMcpHttpDispatcher,
   kernelToolInputSchema,
@@ -24,7 +25,7 @@ const strictTool = (onCall: () => void): KernelMcpTool => ({
   },
 });
 
-const invalidToolCallModel = (input: Readonly<Record<string, unknown>>) =>
+const toolCallModel = (input: Readonly<Record<string, unknown>>, toolName = 'strict_test_tool') =>
   ({
     specificationVersion: 'v3',
     provider: 'test',
@@ -36,7 +37,7 @@ const invalidToolCallModel = (input: Readonly<Record<string, unknown>>) =>
           {
             type: 'tool-call',
             toolCallId: 'call-1',
-            toolName: 'strict_test_tool',
+            toolName,
             input: JSON.stringify(input),
           },
         ],
@@ -60,6 +61,67 @@ describe('kernel MCP input schema', () => {
     expect(schema.safeParse({ authorityCui: '4267117' }).success).toBe(true);
     expect(schema.safeParse({ authorityCui: '4267117', authorityCUI: 'typo' }).success).toBe(false);
   });
+
+  it.each([
+    ['count_legal_acts', { groupBy: 'act_type' }],
+    ['search_legal_acts', { q: 'burse' }],
+  ] as const)(
+    'rejects misplaced filters before dispatching %s on both transports',
+    async (name, base) => {
+      const tool = makeLegalMcpTools({
+        clientBaseUrl: 'https://example.test',
+      } as LegalMcpDeps).find((t) => t.name === name)!;
+      const calls: Record<string, unknown>[] = [];
+      const guarded = {
+        ...tool,
+        handler: (args: Record<string, unknown>) => {
+          calls.push(args);
+          return Promise.resolve({ ok: true, kind: 'test' });
+        },
+      };
+      const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer([guarded]));
+      try {
+        for (const extra of [
+          { year: 2021 },
+          { filters: { year: { eq: 2021 } } },
+          { filter: { year: { eq: 2021 } }, issuerSlug: 'synthetic-value' },
+        ]) {
+          const input = { ...base, ...extra };
+          const response = await dispatcher.dispatch({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: input },
+          });
+          expect(response).toMatchObject({ result: { isError: true } });
+          expect(JSON.stringify(response)).toContain('Unrecognized key');
+          expect(JSON.stringify(response)).not.toContain('synthetic-value');
+          const result = await generateText({
+            model: toolCallModel(input, name),
+            tools: kernelToolsToAiTools([guarded]),
+            prompt: 'Call the supplied legal tool.',
+          });
+          expect(result.toolCalls[0]).toMatchObject({ invalid: true });
+        }
+        expect(calls).toHaveLength(0);
+        const valid = { ...base, filter: { year: { eq: 2021 } } };
+        await dispatcher.dispatch({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name, arguments: valid, _meta: { progressToken: 1 } },
+        });
+        await generateText({
+          model: toolCallModel(valid, name),
+          tools: kernelToolsToAiTools([guarded]),
+          prompt: 'Call the supplied legal tool.',
+        });
+        expect(calls).toEqual([valid, valid]);
+      } finally {
+        await dispatcher.close();
+      }
+    }
+  );
 
   it('preserves the existing strip behavior for tools that do not opt in', () => {
     const schema = kernelToolInputSchema({ inputShape: { q: z.string() } });
@@ -100,7 +162,7 @@ describe('kernel MCP input schema', () => {
   ])('rejects unknown keys through the in-process AI tool parser: %j', async (args) => {
     let calls = 0;
     const result = await generateText({
-      model: invalidToolCallModel(args),
+      model: toolCallModel(args),
       tools: kernelToolsToAiTools([strictTool(() => (calls += 1))]),
       prompt: 'Call the strict test tool.',
     });

@@ -92,6 +92,37 @@ describe('legal MCP links open client pages', () => {
       errorCode: 'BAD_GATEWAY',
     });
   });
+  it.each([
+    ['count_legal_acts', { groupBy: 'act_type' }],
+    ['search_legal_acts', { q: 'burse' }],
+  ] as const)('keeps the requested scope on %s', (name, base) => {
+    const tool = legalTools.find((candidate) => candidate.name === name)!;
+    const schema = kernelToolInputSchema(tool);
+    const filter = { year: { eq: 2021 }, actType: { in: ['new-instrument'] } };
+    for (const bad of [
+      { year: 2021 },
+      { filters: filter },
+      { filter, issuerSlug: 'other' },
+      { filter: { ...filter, yer: { eq: 2021 } } },
+      { filter: { year: { equals: 2021 } } },
+    ]) {
+      expect(schema.safeParse({ ...base, ...bad }).success).toBe(false);
+    }
+    for (const valid of [
+      base,
+      { ...base, filter },
+      {
+        ...base,
+        filter: {
+          yearFrom: { gte: 2018 },
+          yearTo: { lte: 2021 },
+          exclude: { actType: { in: ['ordin'] } },
+        },
+        limit: 3,
+      },
+    ])
+      expect(schema.parse(valid)).toEqual(valid);
+  });
   it('rejects a scalar year instead of silently dropping it', () => {
     const tool = legalTools.find((candidate) => candidate.name === 'search_legal_acts')!;
     const schema = kernelToolInputSchema(tool);

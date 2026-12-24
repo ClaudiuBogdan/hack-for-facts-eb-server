@@ -206,6 +206,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     description:
       'Romanian legal acts and article excerpts from canonical text, with citations and reading links. Matches identifiers, then meaning where available or bounded text search. Supports status, subject, category, type and year filters.',
     inputShape: searchLegalActsInput,
+    strictInput: true,
     async handler(args): Promise<McpToolOutput> {
       const q = str(args, 'q');
       if (q === undefined)
@@ -481,6 +482,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     description:
       'Counts legal acts (acte normative) by subject area (domain), type, status, issuer or year. Domains can overlap. Issuer and year groups omit unknowns. Results include filter keys and a truncation flag.',
     inputShape: countLegalActsInput,
+    strictInput: true,
     async handler(args): Promise<McpToolOutput> {
       const dim = str(args, 'groupBy') as LegalCountDimension | undefined;
       if (dim === undefined)

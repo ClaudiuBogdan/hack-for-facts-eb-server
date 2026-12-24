@@ -16,7 +16,8 @@ from metadata import catalog
 class InstrumentTests(unittest.TestCase):
     def test_count_tool_uses_the_evaluated_help(self):
         tool = next(t for t in catalog()["tools"] if t["name"] == COUNT)
-        self.assertEqual(tool["inputSchema"]["properties"]["filter"]["description"], HELP)
+        self.assertEqual(tool["inputSchema"]["properties"]["filter"]["description"],
+                         HELP + ' Act year, e.g. {"year":{"eq":2020}}.')
 
     def test_only_filter_help_varies(self):
         for suite, size in (("instruments", 12), ("instruments-check", 8)):

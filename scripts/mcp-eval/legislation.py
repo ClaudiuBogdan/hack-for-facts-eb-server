@@ -13,6 +13,7 @@ from answer_review import run_batch
 from gazette_cases import GAZETTE, gazette
 from legislation_cases import PANEL, pilot
 from legislation_instruments import COUNT, HELP, QUESTIONS as INSTRUMENT_QUESTIONS, instruments
+from legislation_scope import SCOPES, schedule_scope
 from metadata import FIXTURE, catalog
 from opencode import HERE, MODELS
 from workflows import fingerprint, handoff, summarize
@@ -27,6 +28,9 @@ def observed(tools, overrides):
     for tool in tools:
         name = tool["name"]
         if name in TOOLS:
+            # The historical SDK schema omitted this keyword on the two legacy legal tools.
+            if name in (COUNT, "search_legal_acts"):
+                tool["inputSchema"].pop("additionalProperties", None)
             fields = {**previous[name], **overrides.get(name, {})}
             tool.update(title=fields["title"], description=fields["description"])
             tool["annotations"]["title"] = tool["title"]
@@ -37,6 +41,10 @@ def observed(tools, overrides):
 
 
 def schedule(suite, variant, full):
+    if suite in SCOPES:
+        if full or (variant and suite != "count-scope"):
+            raise ValueError("Scope trials compare both modes on a single tool")
+        return schedule_scope(suite, MODELS, variant)
     fixture = json.loads(FIXTURE.with_name("legislation.json").read_text())
     fresh = suite == "confirmation"
     records, cases = pilot(fresh)
@@ -179,7 +187,7 @@ def report_for(lines, jobs, header):
     report = summarize(iter(lines), jobs, header)
     # The shared verifier checked attempts and decisions. Count only the last attempt.
     final = {r["index"]: r for r in lines if "attempt" in r}
-    if header.get("suite") in ("type-labels", "count-states"):
+    if header.get("suite") in (*SCOPES, "type-labels", "count-states"):
         # Keep each model, year and arm visible. A replay miss is not a public failure.
         cells = {}
         for row in final.values():
@@ -191,6 +199,10 @@ def report_for(lines, jobs, header):
                         publicErrors=row["hits"].count("failure"), unmatched=row["hits"].count(None),
                         citedWithEvidence=int(row["evidence"] and row["cited"]),
                         calls=row["calls"], retries=row["retries"])
+            if header["suite"] in SCOPES:
+                cell.update(first=int(row["firstEvidence"] == 1), dropped=row["hits"].count("dropped"),
+                            extra=int("extra" in row["inputMisses"]), validation=int("validation" in row["inputMisses"]),
+                            unmodeled=int("unmodeled" in row["inputMisses"]))
         report["cells"] = [dict(model=m, case=c, arm=a, **v) for (m, c, a), v in sorted(cells.items())]
     if header.get("suite") == "count-states":
         # A simulator gap is diagnostic only. Never pool it with public responses.
@@ -243,7 +255,7 @@ def main():
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--run", action="store_true", help="Requires terminal review and redirected stdout")
     mode.add_argument("--report", type=Path)
-    parser.add_argument("--suite", choices=["type-labels", "count-states", "instruments", "instruments-check", "order-scope", "filters", "pilot", "confirmation", "advanced", "arguments", "gazette", "gazette-check", "gazette-repeat"], default="pilot")
+    parser.add_argument("--suite", choices=[*SCOPES, "type-labels", "count-states", "instruments", "instruments-check", "order-scope", "filters", "pilot", "confirmation", "advanced", "arguments", "gazette", "gazette-check", "gazette-repeat"], default="pilot")
     parser.add_argument("--model", choices=MODELS, help="Run one provider independently")
     parser.add_argument("--variant", action="store_true")
     parser.add_argument("--full", action="store_true", help="Local catalog with observed legislation labels")
@@ -254,8 +266,10 @@ def main():
     digest = hashlib.sha256(fingerprint(jobs, panel).encode())
     for name in ("legislation.py", "legislation_records.py"):
         digest.update((HERE / name).read_bytes())
+    if opts.suite in SCOPES:
+        digest.update((HERE / "legislation_scope.py").read_bytes())
     header = dict(jobs=len(jobs), fingerprint=digest.hexdigest(), models=MODELS,
-                  suite=opts.suite, definitions=len(panel), variant=opts.variant, review=True)
+                  suite=opts.suite, definitions=len({t["name"] for t in panel}), variant=opts.variant, review=True)
     if opts.report:
         with opts.report.open() as stream:
             report = report_for([json.loads(line) for line in stream], jobs, header)

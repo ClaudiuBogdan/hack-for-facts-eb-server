@@ -35,21 +35,9 @@ Flash mentioned a missing parameter in Romanian that the simulator journal could
 
 The four gap-only sessions all withheld the count. Mixed failures need more study. Before changing the error message, test whether agents can preserve a useful result after a failed follow-up and stop retrying an unchanged request.
 
-## An argument risk to test next
+## Follow-up on misplaced filters
 
-The simulator flags unexpected top-level fields. The [local input parser](../../src/modules/shared/shell/mcp/input-schema.ts) can silently drop them. For example, a top-level year disappears before the handler, which would broaden the count. The nested year survives. We logged no argument values or unknown field names, so we cannot tell whether this happened in a particular session.
-
-```sh
-node --import tsx --input-type=module - <<'JS'
-import { kernelToolInputSchema } from './src/modules/shared/shell/mcp/input-schema.ts'
-import { countLegalActsInput } from './src/modules/legal/shell/mcp/io.ts'
-const schema = kernelToolInputSchema({inputShape: countLegalActsInput})
-console.log(schema.parse({groupBy: 'act_type', year: 2017}))
-console.log(schema.parse({groupBy: 'act_type', filter: {year: {eq: 2017}}}))
-JS
-```
-
-Compare a focused validation error against the current parser on new questions and check existing clients before tightening accepted inputs.
+The original simulator flagged unexpected arguments without saving their names or values. We could not tell which filters were at risk in those sessions. A [dispatcher trial](mcp-legal-scope.md) reproduced the silent loss of a top-level year and tested recovery for both legal counts and search.
 
 ## Design
 

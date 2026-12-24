@@ -113,19 +113,24 @@ def trial(job, tools, model, cli, *, evaluate=None):
         storage = (home / ".local/share/opencode").resolve()
         if storage != home / ".local/share/opencode":
             raise SystemExit("OpenCode storage must use the standard directory")
-        (root / "tools.json").write_text(json.dumps([t for t in tools if t["name"] in permitted]))
-        shutil.copyfile(HERE / "simulation.py", root / "simulation.py")
-        if evaluate is not None:
-            module = "response_records.py" if "response" in context else "metadata_records.py"
-            if "legislation" in context:
-                module = "legislation_records.py"
-            shutil.copyfile(HERE / module, root / module)
-            (root / "context.json").write_text(json.dumps(context))
+        if "scopeTrial" in context:
+            from legislation_scope import command as scope_command
+            command = scope_command(root, job["names"][0], job["arm"], context["period"])
+        else:
+            (root / "tools.json").write_text(json.dumps([t for t in tools if t["name"] in permitted]))
+            shutil.copyfile(HERE / "simulation.py", root / "simulation.py")
+            if evaluate is not None:
+                module = "response_records.py" if "response" in context else "metadata_records.py"
+                if "legislation" in context:
+                    module = "legislation_records.py"
+                shutil.copyfile(HERE / module, root / module)
+                (root / "context.json").write_text(json.dumps(context))
+            command = [sys.executable, "-I", "-B", str(root / "simulation.py")]
         config = {
             "permissions": [{"action": "*", "effect": "deny", "resource": "*"},
                             {"action": "transparenta_*", "effect": "allow", "resource": "*"}],
             "mcp": {"servers": {"transparenta": {"type": "local", "codemode": False,
-                    "command": [sys.executable, "-I", "-B", str(root / "simulation.py")]}}},
+                    "command": command}}},
         }
         (root / "opencode.json").write_text(json.dumps(config))
         env = {k: os.environ[k] for k in ("LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME") if k in os.environ}
@@ -225,8 +230,10 @@ def trial(job, tools, model, cli, *, evaluate=None):
             detail = evaluate(job, " ".join(answers), calls, status)
             if context.get("records") or "legislation" in context:
                 reasons = LEGAL_MISSES if "legislation" in context else INPUT_MISSES
+                if "scopeTrial" in context:
+                    reasons = (*reasons, "validation")
                 detail["inputMisses"] = [label for label in reasons if (root / ("input-" + label)).exists()]
-            if "legislation" in context:
+            if "legislation" in context and "scopeTrial" not in context:
                 marker = root / "first-count"
                 route = marker.read_text(encoding="ascii") if marker.exists() else "none"
                 if route not in ("official", "ai", "both", "breakdown", "aiBreakdown", "neither", "invalid", "none"):
