@@ -22,6 +22,14 @@ This applies where the agent is already mounted. The standalone redesign entrypo
 
 For example, the signed-in user can request `identity` to distinguish a town hall and a county council, `execution` to compare annual spending or `acts` to trace a law into Parliament. The declaration lists every group and companion. A large dataset can have several groups. A task needing two different expansions must be split or clarified.
 
+### Purchases and payments
+
+A supplier's direct acquisitions, awarded contracts and PNRR cash payments answer different questions. The adaptive selector ignores a payment mention immediately after “not” or “excluding” in English and “nu” or “fără” in Romanian. The complete question still reaches the model. A separate affirmative payment mention still contributes to selection. Explicit datasets, expansion permissions and the public MCP catalog are unchanged. This narrow rule does not interpret longer negations or decide what the records prove.
+
+The [offline regression](../../tests/unit/agent/procurement-routing.test.ts) covers both languages. Four of eight purchase questions initially exposed PNRR tools. After the change, all eight exposed the purchase list without PNRR tools. Positive payment, award and joint requests retained their expected routes. The existing 50 paired questions across three profiles gave the same 300 selections before and after in both 120- and 122-tool fixtures.
+
+There is a context trade-off. In those four changed cases the first five data definitions grew from 6,430 bytes to 9,067–10,557 bytes with the standard configuration, or 9,141–10,815 with both optional searches. The replacement descriptions match ordinary purchase queries and can include general procurement or entity tools. These are compact UTF-8 JSON bytes from `tools/list`, excluding the expansion control. The check measures exposure only. Model input tokens, actual calls and answer quality remain unmeasured for this routing change.
+
 ## Reproduce the checks
 
 Use Node 24 or newer and the pinned pnpm version. Run `pnpm install --frozen-lockfile` in a clean checkout.

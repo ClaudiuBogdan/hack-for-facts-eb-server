@@ -13,16 +13,14 @@ const ignored = new Set(
     ' '
   )
 );
-const words = (value: string): Set<string> =>
-  new Set(
-    (
-      value
-        .normalize('NFD')
-        .replace(/\p{M}/gu, '')
-        .toLowerCase()
-        .match(/[a-z]{3,}/g) ?? []
-    ).filter((term) => !ignored.has(term))
-  );
+const words = (value: string, adaptiveQuery = false): Set<string> => {
+  const normalized = value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  // Ignore only a directly excluded mention. A separate payment request still counts.
+  const text = adaptiveQuery
+    ? normalized.replace(/\b(?:(?:not|excluding)\s+payments?|(?:nu|fara)\s+plati(?:le)?)\b/gu, ' ')
+    : normalized;
+  return new Set((text.match(/[a-z]{3,}/g) ?? []).filter((term) => !ignored.has(term)));
+};
 
 const core = [
   'search_entities',
@@ -139,7 +137,7 @@ export function buildToolIndex(names: readonly string[]) {
     explicit?: DatasetId,
     previous: readonly string[] = []
   ): Selection => {
-    const query = words(text);
+    const query = words(text, explicit === undefined);
     const vote = hasAny(
       query,
       'vote votes voting tally parliamentary parlamentar voturi votul votului parlamentului'
