@@ -341,12 +341,12 @@ describe('the shared text mask on every surface', () => {
         {
           ...first,
           ...texts,
-          title: 'Ochelari Popescu Ana',
+          title: 'Ochelari Popescu Hadasa',
           description:
-            'Ochelari pentru beneficiara POPESCU ANA, domiciliata in Exemplu, str. Lunga nr. 12',
+            'Ochelari pentru beneficiara POPESCU HADASA, domiciliata in Exemplu, str. Lunga nr. 12',
         },
       ],
-      items: { [first.purchaseId]: [{ ...line, name: 'Rame Ana Popescu', namePublic: true }] },
+      items: { [first.purchaseId]: [{ ...line, name: 'Rame Hadasa Popescu', namePublic: true }] },
     });
     try {
       const details = (await everyResponse(named)).filter(([label]) =>

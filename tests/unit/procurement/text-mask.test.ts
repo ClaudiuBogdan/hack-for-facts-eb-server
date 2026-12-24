@@ -79,7 +79,7 @@ describe('private people in the same step', () => {
   it('looks for the number, the name and the address in one text and replaces them together', () => {
     expect(
       servedFreeText(
-        'Ochelari pentru beneficiara Popescu Ana, CI seria QW nr. 123456, domiciliata in Exemplu, str. Lunga nr. 12, ap. 3; ANA POPESCU, tel. la sediu'
+        'Ochelari pentru beneficiara Popescu Hadasa, CI seria QW nr. 123456, domiciliata in Exemplu, str. Lunga nr. 12, ap. 3; HADASA POPESCU, tel. la sediu'
       )
     ).toBe(
       'Ochelari pentru beneficiara [nume], CI seria [CI*********], domiciliata in Exemplu, [adresa]; [nume], tel. la sediu'
@@ -88,9 +88,9 @@ describe('private people in the same step', () => {
 
   it('keeps names of companies, institutions, staff and streets', () => {
     for (const text of [
-      'Servicii de curatenie, SC Popescu Ion SRL',
+      'Servicii de curatenie, SC Popescu Betuel SRL',
       'Reparatii Scoala Gimnaziala Ion Creanga, str. Lunga nr. 12',
-      'Responsabil achizitie: Popescu Ana, toner imprimanta',
+      'Responsabil achizitie: Popescu Hadasa, toner imprimanta',
       'Furnizare hartie A4, contract 12 din 01.02.2024',
     ])
       expect(servedFreeText(text)).toBe(text);
@@ -150,9 +150,9 @@ describe('direct purchases', () => {
 
   it('hides a name in every text of the purchase when one of them gives it away', () => {
     const shown = {
-      title: 'Ochelari Popescu Ana',
+      title: 'Ochelari Popescu Hadasa',
       titlePublic: true,
-      description: 'Ochelari pentru beneficiara POPESCU ANA, 1 buc',
+      description: 'Ochelari pentru beneficiara POPESCU HADASA, 1 buc',
       descriptionPublic: true,
     };
     const both = toPurchase({ ...purchase, ...shown })._unsafeUnwrap();
@@ -161,24 +161,27 @@ describe('direct purchases', () => {
   });
 
   it('takes names from every public text of a purchase, and from no other', () => {
-    const NAMED = 'Ochelari pentru beneficiara Popescu Ana';
+    const NAMED = 'Ochelari pentru beneficiara Popescu Hadasa';
     const none = { title: null, titlePublic: true, description: null, descriptionPublic: true };
-    const count = (over: Partial<DaPurchaseRecord>, items: readonly DaItemRecord[] = []): number =>
-      purchaseNames({ ...purchase, ...none, ...over }, items).byWord.size;
-    expect(count({ title: NAMED })).toBe(2);
-    expect(count({ description: NAMED })).toBe(2);
-    expect(count({}, [{ ...line, name: NAMED, namePublic: true }])).toBe(2);
-    expect(count({ title: NAMED, titlePublic: false })).toBe(0);
-    expect(count({ description: NAMED, descriptionPublic: false })).toBe(0);
-    expect(count({}, [{ ...line, name: NAMED, namePublic: false }])).toBe(0);
+    const rest = (over: Partial<DaPurchaseRecord>, items: readonly DaItemRecord[] = []): string =>
+      servedFreeText(
+        'Rame Popescu Hadasa',
+        purchaseNames({ ...purchase, ...none, ...over }, items)
+      );
+    expect(rest({ title: NAMED })).toBe('Rame [nume]');
+    expect(rest({ description: NAMED })).toBe('Rame [nume]');
+    expect(rest({}, [{ ...line, name: NAMED, namePublic: true }])).toBe('Rame [nume]');
+    expect(rest({ title: NAMED, titlePublic: false })).toBe('Rame Popescu Hadasa');
+    expect(rest({ description: NAMED, descriptionPublic: false })).toBe('Rame Popescu Hadasa');
+    expect(rest({}, [{ ...line, name: NAMED, namePublic: false }])).toBe('Rame Popescu Hadasa');
   });
 
   it('hides a known name in the title, the description, the lines and their units', () => {
-    const names = privateNamesIn(['pentru pacienta Popescu Ana, ochelari']);
+    const names = privateNamesIn(['pentru pacienta Popescu Hadasa, ochelari']);
     const shown = {
-      title: 'Rame Popescu Ana',
+      title: 'Rame Popescu Hadasa',
       titlePublic: true,
-      description: 'Rame ANA POPESCU',
+      description: 'Rame HADASA POPESCU',
       descriptionPublic: true,
     };
     expect(toPurchase({ ...purchase, ...shown }, names)._unsafeUnwrap()).toMatchObject({
@@ -187,9 +190,9 @@ describe('direct purchases', () => {
     });
     const item = {
       ...line,
-      name: 'Popescu Ana',
+      name: 'Popescu Hadasa',
       namePublic: true,
-      unit: 'set Popescu Ana',
+      unit: 'set Popescu Hadasa',
       unitPublic: true,
     };
     expect(toItem(item, names)._unsafeUnwrap()).toMatchObject({
@@ -200,25 +203,25 @@ describe('direct purchases', () => {
 
   it('joins known names that overlap, also one inside another', () => {
     const names = privateNamesIn([
-      'pacienta Popescu Ana',
-      'pacienta Popescu Ana-Maria Ionescu',
-      'pacienta Ana-Maria Dan',
+      'pacienta Popescu Hadasa',
+      'pacienta Popescu Hadasa-Eusebia Ionescu',
+      'pacienta Hadasa-Eusebia Vilian',
     ]);
-    expect(servedFreeText('Rame Popescu Ana-Maria Ionescu, 1 buc', names)).toBe(
+    expect(servedFreeText('Rame Popescu Hadasa-Eusebia Ionescu, 1 buc', names)).toBe(
       'Rame [nume], 1 buc'
     );
   });
 
   it('serves a purchase and its lines with the names of all of them', async () => {
     const lines: readonly DaItemRecord[] = [
-      { ...line, name: 'Rame ANA POPESCU', namePublic: true },
-      { ...line, itemIndex: 2, name: 'Lentile pentru pacientul Ionescu Dan', namePublic: true },
+      { ...line, name: 'Rame HADASA POPESCU', namePublic: true },
+      { ...line, itemIndex: 2, name: 'Lentile pentru pacientul Ionescu Vilian', namePublic: true },
     ];
     const record = {
       ...purchase,
-      title: 'Ochelari Ionescu Dan',
+      title: 'Ochelari Ionescu Vilian',
       titlePublic: true,
-      description: 'Ochelari pentru beneficiara Popescu Ana',
+      description: 'Ochelari pentru beneficiara Popescu Hadasa',
       descriptionPublic: true,
     };
     const answer = await getDaPurchase(
@@ -343,11 +346,12 @@ describe('contract awards', () => {
             read({
               ...reader,
               recordsByKeys: () =>
-                Promise.resolve(ok([{ ...record, title: 'Proteza Ionescu Dan' }])),
-              lotsOf: () => Promise.resolve(ok([{ ...lot, lotNumber: '1', title: 'DAN IONESCU' }])),
+                Promise.resolve(ok([{ ...record, title: 'Proteza Ionescu Vilian' }])),
+              lotsOf: () =>
+                Promise.resolve(ok([{ ...lot, lotNumber: '1', title: 'VILIAN IONESCU' }])),
               descriptionsOf: () =>
                 Promise.resolve(
-                  ok([{ lotOrder: null, text: 'Proteza pentru pacientul Ionescu Dan' }])
+                  ok([{ lotOrder: null, text: 'Proteza pentru pacientul Ionescu Vilian' }])
                 ),
             }),
         },
@@ -374,9 +378,11 @@ describe('contract awards', () => {
                   ...reader,
                   recordsByKeys: () => Promise.resolve(ok([{ ...record, title }])),
                   lotsOf: () =>
-                    Promise.resolve(ok([{ ...lot, lotNumber: 'Popescu Ana 1', title: lotTitle }])),
+                    Promise.resolve(
+                      ok([{ ...lot, lotNumber: 'Popescu Hadasa 1', title: lotTitle }])
+                    ),
                   descriptionsOf: () =>
-                    Promise.resolve(ok([{ lotOrder: 1, text: 'Rame ANA POPESCU' }])),
+                    Promise.resolve(ok([{ lotOrder: 1, text: 'Rame HADASA POPESCU' }])),
                 }),
             },
           },
@@ -384,8 +390,8 @@ describe('contract awards', () => {
         )
       )._unsafeUnwrap();
     for (const [title, lotTitle] of [
-      ['Ochelari pacienta Popescu Ana', 'Rame'],
-      ['Rame', 'Ochelari pacienta Popescu Ana'],
+      ['Ochelari pacienta Popescu Hadasa', 'Rame'],
+      ['Rame', 'Ochelari pacienta Popescu Hadasa'],
     ] as const) {
       const detail = await detailOf(title, lotTitle);
       expect(JSON.stringify(detail)).not.toMatch(/popescu/iu);
@@ -394,6 +400,26 @@ describe('contract awards', () => {
     }
     // A title the free-text rule withholds stays withheld in the detail too.
     expect((await detailOf('Contact office@example.ro', 'Rame')).record.title).toBeNull();
+  });
+
+  it('refuses an award whose lots are not the counted ones', async () => {
+    const withLots = (lots: number) =>
+      getCaRecord(
+        {
+          repo: {
+            enabled: true,
+            snapshot: (read) =>
+              read({
+                ...reader,
+                lotsOf: () => Promise.resolve(ok(Array.from({ length: lots }, () => lot))),
+              }),
+          },
+        },
+        'seap:ca:1001:1'
+      );
+    expect((await withLots(record.lotCount)).isOk()).toBe(true);
+    for (const lots of [record.lotCount - 1, record.lotCount + 1])
+      expect((await withLots(lots))._unsafeUnwrapErr().type).toBe('Database');
   });
 
   it('serves the title, the lots and the descriptions of an award masked', async () => {

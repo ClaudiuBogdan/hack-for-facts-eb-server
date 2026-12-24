@@ -835,7 +835,7 @@ describe('NGO organization repository', () => {
     'serves the purpose of an organization %s through the shared text mask',
     async (_name, cui, identityMethod) => {
       const text = (card: string) =>
-        `Fondator Popescu Ana, C.I. seria ${card}, str. Exemplu 123456`;
+        `Fondator Popescu Hadasa, C.I. seria ${card}, str. Exemplu 123456`;
       const row = profileRow({ organization_cui: cui, identity_method: identityMethod });
       const { db } = scripted((sql) =>
         sql.includes('ngo.public_registry_profile') ||

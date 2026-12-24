@@ -189,6 +189,138 @@
       "served": "KINETOTERAPIE - sala galbena ( [nume])"
     },
     {
+      "text": "Ecografie exemplu - Popescu Hadasa",
+      "served": "Ecografie exemplu - [nume]"
+    },
+    {
+      "text": "RMN exemplu verde - POPESCU BETUEL",
+      "served": "RMN exemplu verde - [nume]"
+    },
+    {
+      "text": "Terapie Tecar ( Exemplescu Vlademir ) sala verde",
+      "served": "Terapie Tecar ( [nume] ) sala verde"
+    },
+    {
+      "text": "Pachet inhumare POPESCU EUSEBIA",
+      "served": "Pachet inhumare [nume]"
+    },
+    {
+      "text": "Sala verde: opt ore de kinetoterapie si trei ore de masaj exemplu pentru sportivul  Popescu Vilian- cu urmatoarele servicii: o ora luni, doua ore marti, trei ore miercuri, o ora joi si inca una vineri",
+      "served": "Sala verde: opt ore de kinetoterapie si trei ore de masaj exemplu pentru sportivul  [nume]- cu urmatoarele servicii: o ora luni, doua ore marti, trei ore miercuri, o ora joi si inca una vineri"
+    },
+    {
+      "text": "Fizioterapie, pacienta Popescu Hadasa Dasulescu, sala verde",
+      "served": "Fizioterapie, pacienta [nume], sala verde"
+    },
+    {
+      "text": "Analize medicale exemplu, pacientul Popescu Vilian Leonulescu",
+      "served": "Analize medicale exemplu, pacientul [nume]"
+    },
+    {
+      "text": "PACHET INHUMARE pentru POPESCU BETUEL EXEMPLESCU",
+      "served": "PACHET INHUMARE pentru [nume]"
+    },
+    {
+      "text": "Evaluare teren 100 mp - Dasulescu Vilian",
+      "served": "Evaluare teren 100 mp - [nume]"
+    },
+    {
+      "text": "Kinetoterapie, sala verde: Popescu Iboya, Muresulescu Gigica",
+      "served": "Kinetoterapie, sala verde: [nume], [nume]"
+    },
+    {
+      "text": "Tort galben, ziua lui Popescu Betuel",
+      "served": "Tort galben, ziua lui [nume]"
+    },
+    {
+      "text": "Rama verde, benef. Popescu Hadasa",
+      "served": "Rama verde, benef. [nume]"
+    },
+    {
+      "text": "Doua creioane pentru beneficiarii\nPopescu Betuel\nIonescu Eusebia",
+      "served": "Doua creioane pentru beneficiarii\n[nume]\n[nume]"
+    },
+    {
+      "text": "Anticorpi anti HCV Exemplu - ELISA, cutie verde",
+      "served": "Anticorpi anti HCV Exemplu - ELISA, cutie verde"
+    },
+    {
+      "text": "Ac anti HCV ( Trusa ELISA exemplu )",
+      "served": "Ac anti HCV ( Trusa ELISA exemplu )"
+    },
+    {
+      "text": "Drept exemplu si procedura fiscala Ed.2 - Popescu Hadasa",
+      "served": "Drept exemplu si procedura fiscala Ed.2 - Popescu Hadasa"
+    },
+    {
+      "text": "Cod exemplu comentat si adnotat, vol. 2: procedura civila - Popescu Betuel",
+      "served": "Cod exemplu comentat si adnotat, vol. 2: procedura civila - Popescu Betuel"
+    },
+    {
+      "text": "Reactiv verde pentru analize medicale - Popescu Iboya R12345(678)",
+      "served": "Reactiv verde pentru analize medicale - Popescu Iboya R12345(678)"
+    },
+    {
+      "text": "Analize medicale pentru personalul Liceului de Arta Popescu Vilian",
+      "served": "Analize medicale pentru personalul Liceului de Arta Popescu Vilian"
+    },
+    {
+      "text": "Masina verde pentru persoana asistata FIAT EXEMPLU VILIAN",
+      "served": "Masina verde pentru persoana asistata FIAT EXEMPLU VILIAN"
+    },
+    {
+      "text": "Imagistica medicala exemplu, cursant Popescu Eusebia",
+      "served": "Imagistica medicala exemplu, cursant Popescu Eusebia"
+    },
+    {
+      "text": "Fizioterapie exemplu, Ionescu Popescu Hadasa - Medic specialist",
+      "served": "Fizioterapie exemplu, Ionescu Popescu Hadasa - Medic specialist"
+    },
+    {
+      "text": "Tableta verde pentru cabinetul psihologic exemplu, livrare 5 zile Beneficiar: Popescu Betuel, Facultatea Exemplu, resp. achizitie Ionescu Vilian",
+      "served": "Tableta verde pentru cabinetul psihologic exemplu, livrare 5 zile Beneficiar: Popescu Betuel, Facultatea Exemplu, resp. achizitie Ionescu Vilian"
+    },
+    {
+      "text": "Analize exemplu, Popescu Hadasa, Universitatea Exemplu",
+      "served": "Analize exemplu, Popescu Hadasa, Universitatea Exemplu"
+    },
+    {
+      "text": "Ecografie exemplu, medic dr. Popescu Hadasa",
+      "served": "Ecografie exemplu, medic dr. Popescu Hadasa"
+    },
+    {
+      "text": "Kinetoterapie exemplu, persoana de contact Popescu Betuel",
+      "served": "Kinetoterapie exemplu, persoana de contact Popescu Betuel"
+    },
+    {
+      "text": "Evaluare teren exemplu, evaluator Popescu Vilian PFA",
+      "served": "Evaluare teren exemplu, evaluator Popescu Vilian PFA"
+    },
+    {
+      "text": "Evaluare teren str. Popescu Betuel nr. 2",
+      "served": "Evaluare teren str. Popescu Betuel nr. 2"
+    },
+    {
+      "text": "Analize exemplu, Liceul Popescu Hadasa",
+      "served": "Analize exemplu, Liceul Popescu Hadasa"
+    },
+    {
+      "text": "Analize medicale exemplu, proiect Popescu Eusebia",
+      "served": "Analize medicale exemplu, proiect Popescu Eusebia"
+    },
+    {
+      "text": "Fizioterapie, Casa Popescu Iboya",
+      "served": "Fizioterapie, Casa Popescu Iboya"
+    },
+    {
+      "text": "Transport sportivi, prof. Popescu Gigica",
+      "served": "Transport sportivi, prof. Popescu Gigica"
+    },
+    {
+      "text": "Curs exemplu: analize medicale - Popescu Iboya",
+      "served": "Curs exemplu: analize medicale - Popescu Iboya"
+    },
+    {
       "text": "Beneficiar: Popescu Betuel, Responsabil achizitie: Ionescu Gigica",
       "served": "Beneficiar: Popescu Betuel, Responsabil achizitie: Ionescu Gigica"
     },
@@ -445,6 +577,18 @@
     {
       "text": "o scrisoare de la Popescu Gigica cu domiciliul in comuna Exemplu nr. 1 X, Judetul Exemplu",
       "served": "o scrisoare de la Popescu Gigica cu domiciliul in comuna Exemplu [adresa], Judetul Exemplu"
+    },
+    {
+      "text": "Unitatea Verde Ingrijiri la Domiciliu Persoane Varstnice, str. Exemplu nr. 1, Sector 9",
+      "served": "Unitatea Verde Ingrijiri la Domiciliu Persoane Varstnice, str. Exemplu nr. 1, Sector 9"
+    },
+    {
+      "text": "SERVICIUL VERDE DE INGRIJIRE LA DOMICILIU EXEMPLU - STR. EXEMPLU NR. 1",
+      "served": "SERVICIUL VERDE DE INGRIJIRE LA DOMICILIU EXEMPLU - STR. EXEMPLU NR. 1"
+    },
+    {
+      "text": "o scrisoare pentru Popescu Hadasa, domiciliat in Exemplu, [adresa], et. 9, apart. 1",
+      "served": "o scrisoare pentru Popescu Hadasa, domiciliat in Exemplu, [adresa], et. 9, apart. 1"
     },
     {
       "text": "EXEMPLU SRL are domiciliul fiscal la Exemplu, str. Exemplu, nr.1",
