@@ -11,6 +11,7 @@ import { databaseError, type ApiError, type ProdDatabase } from '@/modules/share
 import { documentFormPickSql, formReadableSql } from './v2-reads.js';
 import { COMPONENT_BOUNDARY } from '../../../core/v2/composition.js';
 import { formDocumentId, parseDocumentRef, versionKindOf } from '../../../core/v2/forms.js';
+import { leadingBlocksOf } from '../../../core/v2/leading-blocks.js';
 import {
   MASTHEAD_ISSUER_KINDS,
   MASTHEAD_KINDS,
@@ -186,6 +187,13 @@ const leadOnce = sql`(select case
                                      coalesce(bool_or(i = 0 and kind = 'titlu_act'), false) as titled
                                 from (select i, jsonb_extract_path_text(doc.j, 'blocks', i::text, 'kind') as kind
                                         from generate_series(0, ${sql.lit(MASTHEAD_BLOCKS - 1)}) i) k) r) lead)`;
+/**
+ * The first characters of the chunk. The database unpacks no more of the body than that: 935 versions of
+ * heavily amended acts took 3,500 ms whole and 90 ms so. They hold the masthead of all but 294 of
+ * 268,850 first chunks; with 4,096 characters 11,371 would be read whole (production, 2026-12-24).
+ */
+const MASTHEAD_CHARACTERS = 16_384;
+const firstCharacters = sql`substring(ur.body for ${sql.lit(MASTHEAD_CHARACTERS)})`;
 /** The same blocks behind a validity check that parses the body a second time: none (null) for a bad body. */
 const leadChecked = sql`case when pg_input_is_valid(ur.body, 'jsonb') then ${leadOnce} end`;
 
@@ -275,7 +283,8 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
    * failed batch. A first chunk averaged 65 KB on 2026-12-04, but the largest acts nest their text
    * under a few top-level blocks: Legea 263/2010 (act 28856) has 74 forms with first chunks of about
    * 875 KB, 65 MB of JSON per read. So each body is parsed once (`onceThenChecked`), not checked and
-   * then cast: 1.6 s down to 0.6 s on production for that act (LEG-1FP4). `newestOnly` reads the newest
+   * then cast: 1.6 s down to 0.6 s on production for that act (LEG-1FP4). Since 2026-12-24 only the
+   * first characters are read, and a body whole only when they do not decide (`leadingBlocksOf`). `newestOnly` reads the newest
    * version with text alone, for a caller that asks for many acts at once.
    */
   const mastheadsForActs = async (
@@ -295,9 +304,10 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
                               where nc.form_id = n.form_id and nc.privacy_class = 'public')
                order by n.act_id, n.portal_order_date desc nulls last, n.form_id desc))`
           : sql`f.act_id = any(${ids}::bigint[])`;
-      const result = await onceThenChecked(db, (lead) =>
-        sql<{ act_id: string; form_id: string; lead: unknown }>`
-        with head as (${renderHeadSql(db, scope, false)}),
+      const readLeads = async (of: RawBuilder<unknown>, lead: RawBuilder<unknown>) =>
+        (
+          await sql<{ act_id: string; form_id: string; lead: unknown }>`
+        with head as (${renderHeadSql(db, of, false)}),
         first_unit as (
           select distinct on (head.form_id) head.form_id, u.unit_id, u.render_state
             from head
@@ -316,13 +326,26 @@ export const makeLegalRenderRepoV2 = (db: Db): LegalRenderRepo => {
           from first_unit fu
           join legal_v2.forms f on f.form_id = fu.form_id::bigint
       `.execute(db)
-      );
+        ).rows;
       const map = new Map<string, Map<string, Masthead>>();
-      for (const row of result.rows) {
+      const keep = (row: { act_id: string; form_id: string }, lead: unknown): void => {
         const forms = map.get(row.act_id) ?? new Map<string, Masthead>();
-        const { blocks, cut } = storedLeadingBlocks(row.lead);
+        const { blocks, cut } = storedLeadingBlocks(lead);
         forms.set(formDocumentId(row.form_id), mastheadOf(blocks, cut));
         map.set(row.act_id, forms);
+      };
+      // The first characters decide nearly every form; the others are read whole.
+      const undecided: string[] = [];
+      for (const row of await readLeads(scope, firstCharacters)) {
+        const blocks =
+          typeof row.lead === 'string' ? leadingBlocksOf(row.lead, MASTHEAD_BLOCKS) : [];
+        if (blocks === null) undecided.push(row.form_id);
+        else keep(row, blocks);
+      }
+      if (undecided.length > 0) {
+        const whole = sql`f.form_id = any(${undecided}::bigint[])`;
+        const rows = await onceThenChecked(db, (lead) => readLeads(whole, lead));
+        for (const row of rows) keep(row, row.lead);
       }
       return ok(map);
     } catch (error) {
