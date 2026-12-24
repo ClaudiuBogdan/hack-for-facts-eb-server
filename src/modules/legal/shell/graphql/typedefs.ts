@@ -228,7 +228,7 @@ const objectsAndQuery = /* GraphQL */ `
     sourceUrl: String
     "Render availability (null = never compiled). The artifact BODY travels only over the cacheable REST route GET /api/v1/legal/documents/{documentId}/render."
     render: LegalRenderInfo
-    "legal_v2 only: the masthead subtitle of this form's served text as written (often the 'privind ...' line; for some acts a bracketed reference), CNPs masked, whitespace collapsed. Null unless the act's indexing is OPEN (decision 2026-12-04, personal-data's ruling), and on an OPEN act null when 11 or more digits in a row remain, the line holds a person marker, or a given name sits next to another name word. Also null when the form serves no text, its first component is text-only, or its masthead has no subtitle."
+    "legal_v2 only: the line under the title of this form's served text that says what the act is about (often 'privind ...'), CNPs masked, on one line, without the footnote signs at its end. Null unless the act's indexing is OPEN (decision 2026-12-04, personal-data's ruling), and on an OPEN act null when a line under the title holds 11 or more digits in a row, a person marker, a word that stands before a name, a given name next to another name word, or a name after words such as 'persoanei fizice'. Also null when the form serves no text, its first component is text-only, or no single line there says it (none, only a note on the version, only the citation of an act, several, or the plain line of a correction)."
     subject: String
   }
 
