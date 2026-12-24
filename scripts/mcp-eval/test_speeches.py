@@ -14,15 +14,15 @@ def search(**args):
 
 
 def results(*pairs):
-    return [r["structuredContent"] for r in call(*pairs, speeches=True)]
+    return [r["structuredContent"] for r in call(*pairs, entry="speeches")]
 
 
 class SpeechTests(unittest.TestCase):
     def test_retry_after_a_failed_search(self):
         failed = (SEARCH, {"code": "SEARCH_UNAVAILABLE"})
         ok = (SEARCH, {"code": "ok"})
-        self.assertEqual(count_retries([ok, ok], speeches=True), 0)
-        self.assertEqual(count_retries([failed, (SITTINGS, {"code": "ok"}), ok], speeches=True), 1)
+        self.assertEqual(count_retries([ok, ok], coded=True), 0)
+        self.assertEqual(count_retries([failed, (SITTINGS, {"code": "ok"}), ok], coded=True), 1)
         self.assertEqual(count_retries([(SEARCH, None), ok]), 1)
 
     def test_partial_matches_and_scope(self):

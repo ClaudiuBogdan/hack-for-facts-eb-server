@@ -91,6 +91,13 @@
     ]
   },
   "observed": {
+    "get_parliament_law_lineage": {
+      "fields": {
+        "actId": "Numeric legal act_id (not a citation such as \"legea 423/2023\").",
+        "roles": "Vote roles to include (default final_adoption, final_rejection).",
+        "includeBallots": "Include per-vote ballot resolution counts (default false)."
+      }
+    },
     "search_legal_acts": {
       "description": "Legal retrieval: identifier router (citation → act, also a repealed one, with its status), then pgvector semantic search over acts + provisions when the legal semantic gate is on, else a bounded lexical fallback. Returns acts + section hits (citation + article label + grounded snippet + reader deep link). Honours status/domain/category/type/year filters; serves canonical text only.",
       "fields": {

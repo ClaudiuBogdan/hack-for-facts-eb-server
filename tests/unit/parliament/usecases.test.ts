@@ -526,6 +526,36 @@ describe('getLineageForAct — marquee assembly + ballots gate', () => {
     expect(result.link).toBe('https://example.test/legislation/acts/10');
   });
 
+  it.each([
+    ['senat', 'senat:812', 'senat:73-2023', 'senat/senat%3A812'],
+    ['comun', 'cdep:817', null, 'camera/cdep%3A817'],
+  ] as const)(
+    'keeps the %s vote attached to its bill and page',
+    async (chamber, voteKey, billKey, path) => {
+      const row = lineageRow(voteKey);
+      const repo = makeRepo({
+        billsForActId: () => okp([{ billKey: '99999' } as never, { billKey: '12760' } as never]),
+        votesForActId: () => okp([{ ...row, vote: { ...row.vote, chamber, billKey } }]),
+      });
+      const tool = makeParliamentMcpTools({
+        ...deps(repo),
+        clientBaseUrl: 'https://example.test',
+      }).find((entry) => entry.name === 'get_parliament_law_lineage')!;
+      const result = await tool.handler({ actId: '10' });
+      // The linked bill is the fallback only when the vote itself has no key.
+      expect(result.summary).toContain(`bill ${billKey ?? '12760'}`);
+      expect(result.item).toMatchObject({
+        votes: [
+          {
+            voteKey,
+            billKey: billKey ?? '12760',
+            link: `https://example.test/parlament/voturi/${path}`,
+          },
+        ],
+      });
+    }
+  );
+
   it('assembles act → bills → votes and includes ballot counts only when requested', async () => {
     const billsForActId = vi.fn(() => okp([{ billKey: '12760' } as never]));
     const votesForActId = vi.fn(() => okp([lineageRow('cdep:29892')]));

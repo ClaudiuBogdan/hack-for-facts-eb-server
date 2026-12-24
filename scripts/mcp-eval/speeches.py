@@ -15,4 +15,4 @@ QUESTIONS = {
 }
 
 if __name__ == "__main__":
-    run(QUESTIONS, TOOLS, speeches=True)
+    run(QUESTIONS, TOOLS, entry="speeches")

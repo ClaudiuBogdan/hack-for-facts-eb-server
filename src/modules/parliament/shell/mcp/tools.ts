@@ -111,7 +111,8 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     name: 'get_parliament_law_lineage',
     title: 'Bills and final votes behind a law',
     description:
-      'Bills that became a legal act by numeric act ID, with final adoption or rejection votes, tallies and member resolution.',
+      'Bills and votes linked to a legal act by ID. Votes include the chamber, tally, vote page and any linked bill key. The main link is the act page.',
+    strictInput: true,
     inputShape: getParliamentLawLineageInput,
     async handler(args): Promise<McpToolOutput> {
       const actId = strArg(args, 'actId');
@@ -135,21 +136,27 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           ok: true,
           kind: PARLIAMENT_MCP_KINDS.lineage,
           query: { actId },
-          summary: `No parliamentary lineage for act ${actId}.`,
+          summary: `No parliamentary mapping found for act ${actId}. Its voting history is unknown.`,
         };
       }
-      const finalVote = lineage.votes.find((v) => v.role === 'final_adoption') ?? lineage.votes[0];
-      const summaryParts: string[] = [];
-      if (lineage.bills[0] !== undefined) {
-        summaryParts.push(`Act ${actId} came from bill ${lineage.bills[0].billKey}`);
-      }
-      if (finalVote !== undefined) {
-        const t = finalVote.tally;
-        summaryParts.push(
-          `${finalVote.role} vote ${finalVote.voteDate ?? '?'} (${finalVote.chamber}): ${voteCount(t.pentru)} for / ${voteCount(t.impotriva)} against / ${voteCount(t.abtinere)} abstained / ${voteCount(t.nuAVotat)} did not vote` +
-            (finalVote.ballotsResolved !== null
-              ? `; ${n(finalVote.ballotsResolved)} ballots person-resolved`
-              : '')
+      const votes = lineage.votes.map((vote) => ({
+        ...vote,
+        // Joint sittings use the Chamber route. The full vote key identifies the record.
+        link: `${clientBaseUrl}/parlament/voturi/${vote.chamber === 'senat' ? 'senat' : 'camera'}/${encodeURIComponent(vote.voteKey)}`,
+      }));
+      const parts = [`Act ${actId}.`];
+      const vote = votes[0];
+      if (votes.length > 1) {
+        const distinct = new Set(votes.map((v) => v.voteKey)).size;
+        parts.push(
+          `Showing ${n(votes.length)} links to ${n(distinct)} distinct vote${distinct === 1 ? '' : 's'}.`
+        );
+      } else if (vote !== undefined) {
+        const t = vote.tally;
+        const bill = vote.billKey === null ? '' : `, bill ${vote.billKey}`;
+        parts.push(
+          `${vote.role} ${vote.voteKey} (${vote.chamber}${bill}, ${vote.voteDate ?? 'date unknown'}). ` +
+            `${voteCount(t.pentru)} for / ${voteCount(t.impotriva)} against / ${voteCount(t.abtinere)} abstained / ${voteCount(t.nuAVotat)} did not vote.`
         );
       }
       return {
@@ -157,10 +164,8 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         kind: PARLIAMENT_MCP_KINDS.lineage,
         query: { actId },
         link: `${clientBaseUrl}/legislation/acts/${actId}`,
-        item: lineage,
-        summary:
-          (summaryParts.length > 0 ? summaryParts.join('; ') : `Lineage for act ${actId}.`) +
-          (lineage.caveats.length > 0 ? ` (${lineage.caveats.join(' ')})` : ''),
+        item: { ...lineage, votes },
+        summary: [...parts, ...lineage.caveats].join(' '),
       };
     },
   };

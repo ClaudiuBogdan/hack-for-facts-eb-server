@@ -56,15 +56,19 @@ export const resolveParliamentFiltersInput = {
  * importing legal (forbidden, §2).
  */
 export const getParliamentLawLineageInput = {
-  actId: z.string().describe('Numeric legal act_id (not a citation such as "legea 423/2023").'),
+  actId: z.string().describe('Numeric act ID as text, from legal act lookup.'),
   roles: z
     .array(z.string())
     .optional()
-    .describe('Vote roles to include (default final_adoption, final_rejection).'),
+    .describe(
+      'Defaults to final_adoption and final_rejection. ["all"] includes every linked role, including procedural votes.'
+    ),
   includeBallots: z
     .boolean()
     .optional()
-    .describe('Include per-vote ballot resolution counts (default false).'),
+    .describe(
+      'Adds counts of recorded positions and those linked to a mandate. No individual ballots.'
+    ),
 };
 
 export const getParliamentMemberActivityInput = {

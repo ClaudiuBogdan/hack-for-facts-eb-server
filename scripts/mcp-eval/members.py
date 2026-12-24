@@ -29,17 +29,18 @@ QUESTIONS = {
 
 
 @lru_cache(maxsize=1)
-def bundle(speeches=False):
-    entry = "speeches" if speeches else "members"
+def bundle(entry="members"):
+    if entry not in ("members", "speeches", "lineage"):
+        raise ValueError("Unknown Parliament trial")
     return subprocess.check_output([
         "node_modules/.bin/esbuild", f"scripts/mcp-eval/{entry}.ts", "--bundle", "--platform=node",
         "--format=esm", '--banner:js=import {createRequire} from "node:module";const require=createRequire(import.meta.url)',
     ], cwd=HERE.parents[1])
 
 
-def command(root, speeches=False):
+def command(root, entry="members"):
     root = root.resolve()
-    (root / "members.mjs").write_bytes(bundle(speeches))
+    (root / "members.mjs").write_bytes(bundle(entry))
     node = shutil.which("node", path="/opt/homebrew/bin:/usr/bin:/bin")
     if not node:
         raise ValueError("Missing sandbox Node")
@@ -52,7 +53,7 @@ def review(job, answer, calls, status):
     return dict(outcome="review" if status == "finished" else status, answer=answer, trace=calls)
 
 
-def run(questions, tools, *, speeches=False):
+def run(questions, tools, *, entry="members"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", choices=MODELS)
     parser.add_argument("cases", nargs="+", choices=questions)
@@ -60,7 +61,7 @@ def run(questions, tools, *, speeches=False):
     cli = shutil.which("opencode") or str(Path.home() / ".opencode/bin/opencode")
     for case in args.cases:
         for language, question in zip(("ro", "en"), questions[case]):
-            job = dict(id=case, names=tools, arm="checkout", timeoutSeconds=140, context={"memberTrial": True, "speeches": speeches},
+            job = dict(id=case, names=tools, arm="checkout", timeoutSeconds=140, context={"memberTrial": entry},
                        language=language, question=question)
             row = trial(job, [], MODELS[args.model], cli, evaluate=review)
             del row["passed"]

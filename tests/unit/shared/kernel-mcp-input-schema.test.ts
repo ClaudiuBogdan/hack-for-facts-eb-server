@@ -70,6 +70,7 @@ describe('kernel MCP input schema', () => {
     ['count_legal_acts', { groupBy: 'act_type' }],
     ['search_legal_acts', { q: 'burse' }],
     ['resolve_parliament_filters', { dim: 'person', q: 'Miron' }],
+    ['get_parliament_law_lineage', { actId: '91001' }],
     ['get_parliament_member_activity', { personId: '703' }],
     ['search_parliament_speeches', { q: 'burse', sort: 'best_match' }],
     ['search_parliament_stenogram_sessions', { year: 2023 }],
@@ -117,9 +118,12 @@ describe('kernel MCP input schema', () => {
           expect(result.toolCalls[0]).toMatchObject({ invalid: true });
         }
         expect(calls).toHaveLength(0);
-        const valid = parliament
-          ? { ...base, limit: 1 }
-          : { ...base, filter: { year: { eq: 2021 } } };
+        const valid =
+          name === 'get_parliament_law_lineage'
+            ? { ...base, roles: ['all'] }
+            : parliament
+              ? { ...base, limit: 1 }
+              : { ...base, filter: { year: { eq: 2021 } } };
         await dispatcher.dispatch({
           jsonrpc: '2.0',
           id: 2,

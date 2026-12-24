@@ -28,8 +28,8 @@ def observed(tools, overrides):
     for tool in tools:
         name = tool["name"]
         if name in TOOLS:
-            # The historical SDK schema omitted this keyword on the two legacy legal tools.
-            if name in (COUNT, "search_legal_acts"):
+            # The historical SDK schema omitted this keyword before these tools opted into strict input.
+            if name in (COUNT, "search_legal_acts", "get_parliament_law_lineage"):
                 tool["inputSchema"].pop("additionalProperties", None)
             fields = {**previous[name], **overrides.get(name, {})}
             tool.update(title=fields["title"], description=fields["description"])

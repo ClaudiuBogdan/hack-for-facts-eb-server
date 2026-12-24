@@ -10,12 +10,12 @@ from members import TOOLS, command
 RESOLVE, ACTIVITY = TOOLS
 
 
-def call(*pairs, speeches=False):
+def call(*pairs, entry="members"):
     with tempfile.TemporaryDirectory() as work:
         messages = [dict(jsonrpc="2.0", id=i, method="tools/call", params=dict(name=name, arguments=args))
                     for i, (name, args) in enumerate(pairs, 1)]
         wire = "".join(json.dumps(message) + "\n" for message in messages)
-        stdout = subprocess.check_output(command(Path(work), speeches), cwd=work, input=wire, text=True)
+        stdout = subprocess.check_output(command(Path(work), entry), cwd=work, input=wire, text=True)
         return [json.loads(line)["result"] for line in stdout.splitlines()]
 
 

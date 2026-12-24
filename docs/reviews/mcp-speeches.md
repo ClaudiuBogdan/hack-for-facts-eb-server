@@ -1,5 +1,7 @@
 # Parliamentary speech discovery
 
+**Handoff on 24 December 2026.** The MCP changes and bilingual evaluation are in `89ecac23`. Keep using bounded public searches. Ranked public activation and an exact topic count are separate decisions. Revisit activation when [the production prerequisites](#public-activation) are met. Revisit totals only after defining the matching rule and testing a labeled sample. The next Parliament pilot covers [bills and votes](mcp-lineage.md).
+
 ## What works on the public endpoint
 
 Anonymous MCP checks on 24 December 2026 used `energie nucleară` on [the public API](https://api.transparenta.eu/api/v1/mcp). Ranked speeches, ranked speeches limited to the Senate in 2023 and ranked sittings returned `SEARCH_UNAVAILABLE`. This gives no evidence about the presence of the phrase.
