@@ -142,6 +142,30 @@ describe('NGO repository with real DDL and a minimal reader', () => {
       organizationIdentityMethod: null,
     });
   });
+  it('releases no purpose of an organization when the view marks one of its observations', async () => {
+    const view = 'ngo.rnong_public_purposes';
+    const second =
+      '(select legal_record_id from ngo.legal_registry_records where source_row_number=2)';
+    const free = unwrap(await repo.profile(cui));
+    expect(free?.purpose).toEqual({ availability: 'available', text: 'Activități sportive.' });
+    for (const [marked, purpose] of [
+      [`b.legal_record_id = ${second}`, { availability: 'not_released', text: null }],
+      ['false', free?.purpose],
+    ] as const) {
+      await client.query(`alter view ${view} rename to rnong_public_purposes_before;
+        create view ${view} as select b.*, ${marked} as withheld
+          from ngo.rnong_public_purposes_before b;
+        grant select on ${view} to ${reader}`);
+      try {
+        const profile = unwrap(await repo.profile(cui));
+        expect(profile?.purpose).toEqual(purpose);
+        expect(profile?.conflicts).toEqual(free?.conflicts);
+      } finally {
+        await client.query(`drop view ${view};
+          alter view ngo.rnong_public_purposes_before rename to rnong_public_purposes`);
+      }
+    }
+  });
   it('withholds a purpose the organization observations disagree on', async () => {
     const second =
       '(select legal_record_id from ngo.legal_registry_records where source_row_number=2)';

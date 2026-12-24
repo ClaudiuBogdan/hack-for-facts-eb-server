@@ -143,25 +143,36 @@ const CONFLICT_COLUMNS: readonly [keyof NgoOrganizationProfileRow, NgoRegistryCo
   ['cui_conflict', 'cui'],
 ];
 
+const NOT_RELEASED: NgoPurpose = { availability: 'not_released', text: null };
+
+/** The view marks a withheld purpose in its last column; a database without the column marks none. */
+const purposeWithheld = sql<boolean>`coalesce(to_jsonb(p) ->> 'withheld', 'false') <> 'false'`.as(
+  'withheld'
+);
+
 /**
  * Every observation must have a loaded purpose, and they must agree; like other registry consensus
- * fields. The agreed text is served through the mask for texts that are not legislation.
+ * fields. The agreed text is served through the mask for texts that are not legislation. One
+ * withheld observation withholds the purpose; that is no conflict of the observations.
  */
 const mapPurpose = (
   legalRecordIds: readonly string[],
   rows: readonly NgoPublicPurposeRow[]
-): NgoPurpose => {
+): { readonly purpose: NgoPurpose; readonly conflict: boolean } => {
+  if (rows.some((r) => r.withheld)) return { purpose: NOT_RELEASED, conflict: false };
   const loaded = new Map(rows.map((r) => [r.legal_record_id, r.purpose]));
   if (!legalRecordIds.every((id) => loaded.has(id)))
-    return { availability: 'not_loaded', text: null };
+    return { purpose: { availability: 'not_loaded', text: null }, conflict: false };
   const distinct = new Set(legalRecordIds.map((id) => loaded.get(id) ?? null));
   const [text] = distinct;
-  return distinct.size === 1 && text !== undefined
-    ? {
-        availability: 'available',
-        text: text === null ? null : maskActText(text, { cardsOnly: true }),
-      }
-    : { availability: 'not_released', text: null };
+  if (distinct.size !== 1 || text === undefined) return { purpose: NOT_RELEASED, conflict: true };
+  return {
+    purpose: {
+      availability: 'available',
+      text: text === null ? null : maskActText(text, { cardsOnly: true }),
+    },
+    conflict: false,
+  };
 };
 
 /** Maps one function row, the organization's public registry observations and its section rows; fails closed on contract drift. */
@@ -271,11 +282,11 @@ export const mapOrganizationProfile = (
   if (socialServiceAccreditations.isErr()) return err(socialServiceAccreditations.error);
   if (socialEnterpriseCertificates.isErr()) return err(socialEnterpriseCertificates.error);
   if (employmentServiceAccreditations.isErr()) return err(employmentServiceAccreditations.error);
-  const purpose = mapPurpose(row.legal_record_ids, sectionRows.purposes);
+  const { purpose, conflict } = mapPurpose(row.legal_record_ids, sectionRows.purposes);
   const conflicts: NgoRegistryConflictField[] = CONFLICT_COLUMNS.filter(
     ([column]) => row[column] === true
   ).map(([, field]) => field);
-  if (purpose.availability === 'not_released') conflicts.push('purpose');
+  if (conflict) conflicts.push('purpose');
   return ok({
     cui,
     identity: { cui, method },
@@ -323,7 +334,7 @@ const readProfileSections = async (
       ? []
       : await trx
           .selectFrom('ngo.rnong_public_purposes as p')
-          .select(['p.legal_record_id', 'p.purpose'])
+          .select(['p.legal_record_id', 'p.purpose', purposeWithheld])
           .where('p.legal_record_id', 'in', legalRecordIds)
           .execute(),
   snapshots: await trx
@@ -510,13 +521,13 @@ const mapRegistryOnlyProfile = (
     records.some((r) => !row.legal_record_ids.includes(r.id))
   )
     return err(databaseError('NGO registry observations are incomplete.'));
-  const purpose = row.name_withheld
-    ? { availability: 'not_released' as const, text: null }
+  const { purpose, conflict } = row.name_withheld
+    ? { purpose: NOT_RELEASED, conflict: false }
     : mapPurpose(row.legal_record_ids, purposes);
   const conflicts: NgoRegistryConflictField[] = CONFLICT_COLUMNS.filter(
     ([column]) => row[column as keyof RegistryRow] === true
   ).map(([, field]) => field);
-  if (!row.name_withheld && purpose.availability === 'not_released') conflicts.push('purpose');
+  if (conflict) conflicts.push('purpose');
   return ok({
     cui: null,
     identity: null,
@@ -591,7 +602,7 @@ export const makeNgoOrganizationRepo = (
               ? []
               : await trx
                   .selectFrom('ngo.rnong_public_purposes as p')
-                  .select(['p.legal_record_id', 'p.purpose'])
+                  .select(['p.legal_record_id', 'p.purpose', purposeWithheld])
                   .where('p.legal_record_id', 'in', row.legal_record_ids)
                   .execute();
             const mapped = mapRegistryOnlyProfile(
