@@ -31,6 +31,29 @@ export type MatchPlace = 'article' | 'provision' | 'text';
 
 const NAME_WORDS: ReadonlySet<string> = new Set([...GIVEN_NAME_TOKENS, ...NAME_TOKENS]);
 
+const HYPHEN = '\\s?[-\\u2010-\\u2015\\u2212]\\s?';
+/** A form of address, diacritics folded, also shortened ("d-na", "dlui"). */
+const ADDRESS_RE = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:${[
+    'domn(?:ul|ului|ule|ii|ilor)',
+    'doamn(?:a|ei|ele|elor)',
+    'domnisoar(?:a|ei|ele|elor)',
+    `d${HYPHEN}(?:l|na|ra)`,
+    `d(?:${HYPHEN})?(?:lui|lor|nul|nului|nii|nilor|nei|nele|nelor|rei|rele|relor)`,
+    `d(?:${HYPHEN})?soar(?:a|ei|ele|elor)`,
+  ].join('|')})(?![\\p{L}\\p{N}])`,
+  'u'
+);
+/**
+ * "dl", "dna" and "dra" are other words as well (the decilitre, an acid, an office): one is a form of
+ * address only when it is not all in capitals, stands neither after a digit nor after a slash, and has
+ * a capital within the next seven words.
+ */
+const SHORT_ADDRESS_RE =
+  /(?<![\p{L}\p{N}])(?<![\p{N}/]\s*)[Dd](?:l|n[a\u0103]|r[a\u0103])(?![\p{L}\p{N}])(?:\P{L}+\p{Ll}\p{L}*(?!\p{L})){0,6}\P{L}+\p{Lu}/u;
+
+/** Soft hyphens and the other signs without a width. */
+const NO_WIDTH_RE = /\p{Cf}/gu;
 /** What may stand between two neighbours: white space and the marks that join or list names. */
 const BETWEEN_RE = /^[\s.,|¦│┃\u2010-\u2015-]*$/u;
 /** A search of at most this many words with a first name in it is a person's name. */
@@ -46,11 +69,12 @@ const FIRST_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A known name word beside another word or an initial, both with a capital, whatever stands before
- * them. A street or a school named after somebody counts too: that costs a click.
+ * A form of address, whatever follows it: a title may stand between it and the name. Or a known name
+ * word beside another word or an initial, both with a capital, whatever stands before them. An office
+ * addressed without a name, a street or a school named after somebody count too: that costs a click.
  */
-export const namesPerson = (passage: string): boolean => {
-  const text = passage.replace(/<\/?em>/gu, '').normalize('NFC');
+const holdsPerson = (text: string): boolean => {
+  if (ADDRESS_RE.test(foldDiacritics(text)) || SHORT_ADDRESS_RE.test(text)) return true;
   const words = [...text.matchAll(/\p{L}+/gu)].map((m) => ({
     start: m.index,
     end: m.index + m[0].length,
@@ -62,6 +86,13 @@ export const namesPerson = (passage: string): boolean => {
     if (next === undefined || !word.capital || !next.capital) return false;
     return (word.known || next.known) && BETWEEN_RE.test(text.slice(word.end, next.start));
   });
+};
+
+/** `holdsPerson` of a passage as the search engine cut it. */
+export const namesPerson = (passage: string): boolean => {
+  const plain = passage.replace(/<\/?em>/gu, '').normalize('NFC');
+  // such a sign stands inside a word or between two
+  return ['', ' '].some((gap) => holdsPerson(plain.replace(NO_WIDTH_RE, gap)));
 };
 
 /** The search is a person's name, in any case: two name words side by side, or few words and a first name. */
@@ -96,19 +127,22 @@ const SANCTIONS_RE = new RegExp(
 export const onSanctions = (titleOrSubject: string): boolean =>
   SANCTIONS_RE.test(foldDiacritics(titleOrSubject).replace(/\s+/gu, ' '));
 
-/** The rule; `person`: `asksForPerson` of the search. */
+/** The rule; `person`: `asksForPerson` of the search; `before`: the words before the passage, judged with it. */
 export const passageOf = (
   snippet: string | null,
   where: MatchPlace,
   act: PassageAct,
-  person: boolean
+  person: boolean,
+  before = ''
 ): Passage => {
   if (where !== 'article') {
     if (!act.open) return where === 'provision' ? 'act' : 'none';
     if (person) return 'act';
   }
   const mayName = where !== 'article' || !act.open;
-  const held = act.sanctions || (mayName && (snippet === null || namesPerson(snippet)));
+  const held =
+    act.sanctions ||
+    (mayName && (snippet === null || namesPerson(snippet) || namesPerson(before + snippet)));
   if (held) return person ? 'act' : 'place';
   return snippet === null ? 'place' : 'shown';
 };
