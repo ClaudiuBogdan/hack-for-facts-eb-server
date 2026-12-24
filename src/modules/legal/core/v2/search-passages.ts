@@ -6,7 +6,7 @@
  *    another act: the act alone for an annex or another provision, no hit for any other text;
  *  - inside articles of the other acts: no passage that names a person;
  *  - any act: no passage that tells the birth, the home, the age or the papers of a person, or that
- *    names a relative, a child or a patient;
+ *    names a relative, a child or a patient, and none in which the mask hides a number;
  *  - outside articles, and in the other acts: none that tells of a sentence or an arrest either;
  *  - some kinds of acts are judged strictly: inside articles as outside them, and streets as homes;
  *  - an act on sanctions, known by its title or subject: no passage;
@@ -15,6 +15,8 @@
  *    passage is held back.
  * The page of the act is unchanged.
  */
+import { maskActText } from '@/common/privacy/act-text.js';
+
 import { GIVEN_NAME_TOKENS, NAME_TOKENS } from './seo-names.js';
 import { foldDiacritics } from './seo.js';
 
@@ -254,6 +256,10 @@ export const judgedStrictly = (titleOrSubject: string): boolean =>
 export const onSanctions = (titleOrSubject: string): boolean =>
   SANCTIONS_RE.test(foldDiacritics(titleOrSubject).replace(/\s+/gu, ' '));
 
+/** The mask of texts hides something in the passage, read as the answer reads it. */
+export const holdsMasked = (passage: string): boolean =>
+  maskActText(passage, { near: true, excerpt: true }) !== passage;
+
 /** The rule; `person`: `asksForPerson` of the search; `before`: the text before the passage, judged with it. */
 export const passageOf = (
   snippet: string | null,
@@ -284,6 +290,7 @@ const heldByText = (snippet: string, before: string, act: PassageAct, closed: bo
   const near = before.split(/(?<=\s)(?=\S)/u).slice(-WORDS_BEFORE);
   const names = [snippet, near.join('') + snippet];
   return (
+    holdsMasked(snippet) ||
     all.some(tellsPrivate) ||
     names.some(namesRelative) ||
     (closed && all.some(tellsSentence)) ||

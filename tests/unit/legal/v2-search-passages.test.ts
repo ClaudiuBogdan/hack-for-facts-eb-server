@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   asksForPerson,
+  holdsMasked,
   judgedStrictly,
   namesRelative,
   namesPerson,
@@ -371,6 +372,32 @@ describe('onSanctions', () => {
     const start = performance.now();
     expect(onSanctions('list'.repeat(50_000))).toBe(false);
     expect(performance.now() - start).toBeLessThan(500);
+  });
+});
+
+describe('holdsMasked', () => {
+  it.each([
+    // a code, named or not, whole or in groups
+    'satul Q nr. 1, județul Z [1800101400181]',
+    'satul Q (1 800101 400181)',
+    'cod <em>1800101400181</em>',
+    // thirteen digits that are no valid code
+    'satul Q [1800101400180]',
+    'buletin seria XX nr. 000000',
+    // a number that the passage cuts at its end
+    'satul Q nr. 1, 18001014001',
+  ])('knows a number that the mask hides: %s', (text) => {
+    expect(holdsMasked(text)).toBe(true);
+    expect(passageOf(text, 'article', open, false)).toBe('place');
+  });
+  it.each([
+    'suma de 1.250.000 lei',
+    'Legea nr. 1/2000, art. 5 alin. (2)',
+    'hemoglobina sub 10 g/dl, 190 mg/dl',
+    'cod poștal 000000, tel. 0210000000, orașul Q',
+    'suprafața de 32.500 mp, parcela 1336/1/1',
+  ])('leaves other numbers: %s', (text) => {
+    expect(holdsMasked(text)).toBe(false);
   });
 });
 
