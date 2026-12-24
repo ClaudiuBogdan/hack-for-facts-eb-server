@@ -6,6 +6,7 @@
  *    another act: the act alone for an annex or another provision, no hit for any other text;
  *  - inside articles of the other acts: no passage that names a person;
  *  - an act on sanctions, known by its title or subject: no passage;
+ *  - an act about single persons, known by its kind or its title lines: no passage, whatever it says;
  *  - when the search is a person's name: the act alone for all text outside articles and wherever a
  *    passage is held back.
  * The page of the act is unchanged.
@@ -18,6 +19,8 @@ export interface PassageAct {
   /** `decideIndexing` says OPEN. */
   readonly open: boolean;
   readonly sanctions: boolean;
+  /** About single persons: an appointment, a decoration, a pardon. */
+  readonly individual: boolean;
 }
 
 /**
@@ -142,6 +145,7 @@ export const passageOf = (
   const mayName = where !== 'article' || !act.open;
   const held =
     act.sanctions ||
+    act.individual ||
     (mayName && (snippet === null || namesPerson(snippet) || namesPerson(before + snippet)));
   if (held) return person ? 'act' : 'place';
   return snippet === null ? 'place' : 'shown';

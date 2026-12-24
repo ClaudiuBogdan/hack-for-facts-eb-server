@@ -21,6 +21,14 @@ const head = (text: string): Masthead => ({
   cut: false,
 });
 const firm = { group: 'rule-making', kind: 'new_rules', weak: false };
+const persons = { group: 'individual', kind: 'pardons', weak: false };
+/** Placements other than `firm`; acts 3 and 12 have none. */
+const placements: Record<string, typeof firm> = {
+  8: persons,
+  9: { ...persons, weak: true },
+  10: { ...firm, group: 'court' },
+  11: { ...firm, weak: true },
+};
 
 describe('makePassageActs', () => {
   const asked: unknown[] = [];
@@ -28,7 +36,13 @@ describe('makePassageActs', () => {
     {
       felulForActs: (ids) =>
         Promise.resolve(
-          ok(new Map(ids.filter((id) => id !== '3').map((id) => [id, firm] as const)))
+          ok(
+            new Map(
+              ids
+                .filter((id) => id !== '3' && id !== '12')
+                .map((id) => [id, placements[id] ?? firm] as const)
+            )
+          )
         ),
     },
     {
@@ -55,8 +69,15 @@ describe('makePassageActs', () => {
                   ],
                 ]),
               ],
+              [
+                '12',
+                new Map([['f12', { ...head(''), title: title('DECRET nr. 1 din 1 mai 2000') }]]),
+              ],
               // a version whose title lines could not be read
               ['7', new Map([['f7', { ...head(''), subtitle: null, title: null }]])],
+              ...['8', '9', '10', '11'].map(
+                (id) => [id, new Map([[`f${id}`, head('privind impozitul pe teren')]])] as const
+              ),
             ])
           )
         );
@@ -64,19 +85,29 @@ describe('makePassageActs', () => {
     }
   );
 
-  it('says open and sanctions as the act page decides, from the newest version alone', async () => {
-    const read = (await facts!(['1', '2', '3', '4', '5', '6', '7']))._unsafeUnwrap();
+  it('decides as the act page does, from the newest version alone', async () => {
+    const ids = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
+    const read = (await facts!(ids))._unsafeUnwrap();
     expect(Object.fromEntries(read)).toEqual({
-      1: { open: true, sanctions: false },
-      2: { open: true, sanctions: true },
-      3: { open: false, sanctions: false },
-      4: { open: false, sanctions: false },
+      1: { open: true, sanctions: false, individual: false },
+      2: { open: true, sanctions: true, individual: false },
+      // no kind yet: a decree may be about single persons, an order goes by its text
+      3: { open: false, sanctions: false, individual: false },
+      12: { open: false, sanctions: false, individual: true },
+      // a person marker in the title lines
+      4: { open: false, sanctions: false, individual: true },
       // no readable version: nothing of it is shown
-      5: { open: false, sanctions: true },
-      6: { open: true, sanctions: true },
-      7: { open: false, sanctions: true },
+      5: { open: false, sanctions: true, individual: false },
+      6: { open: true, sanctions: true, individual: false },
+      7: { open: false, sanctions: true, individual: false },
+      // about single persons by its kind, also when the placement is weak
+      8: { open: false, sanctions: false, individual: true },
+      9: { open: false, sanctions: false, individual: true },
+      // closed for another reason
+      10: { open: false, sanctions: false, individual: false },
+      11: { open: false, sanctions: false, individual: false },
     });
-    expect(asked).toEqual([[['1', '2', '3', '4', '5', '6', '7'], { newestOnly: true }]]);
+    expect(asked).toEqual([[ids, { newestOnly: true }]]);
   });
 
   it('reads nothing for no act, passes a failure on, and is absent without the reads', async () => {

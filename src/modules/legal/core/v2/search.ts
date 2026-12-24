@@ -436,7 +436,7 @@ interface SectionHit {
 }
 
 /** An act whose facts could not be read: no passage of it is shown. */
-const UNKNOWN_ACT: PassageAct = { open: false, sanctions: true };
+const UNKNOWN_ACT: PassageAct = { open: false, sanctions: true, individual: true };
 
 export const V2_VERIFIED_CAVEAT =
   'Fragmentele sunt verificate pe textul public servit acum; potrivirile care nu pot fi verificate sunt omise și nu sunt numărate.';
