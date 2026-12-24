@@ -42,7 +42,9 @@ export const PUBLISHABLE_PARTY_KINDS = ['company', 'public_entity'] as const;
  * on the caseload aggregate (`cases-repo.ts`). Courts, case numbers,
  * categories, stages, dates, hearings, decisions and the litigation counts are
  * untouched. The gates themselves are left as they were; this is switched back
- * on when JUST-9Q9C is resolved.
+ * on when JUST-9Q9C is resolved. The object text then has to go through the text
+ * mask (`maskActText`, `cardsOnly`), and its `q` filter through the refusal beside it
+ * (`inputHoldsMaskedNumber`), like the parliament's texts and searches.
  */
 export const PARTY_NAMES_PUBLISHED = false as boolean;
 

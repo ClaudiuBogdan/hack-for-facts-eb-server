@@ -1,6 +1,7 @@
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { Result, err, ok } from 'neverthrow';
 
+import { maskActText } from '@/common/privacy/act-text.js';
 import {
   databaseError,
   invalidInput,
@@ -142,7 +143,10 @@ const CONFLICT_COLUMNS: readonly [keyof NgoOrganizationProfileRow, NgoRegistryCo
   ['cui_conflict', 'cui'],
 ];
 
-/** Every observation must have a loaded purpose, and they must agree; like other registry consensus fields. */
+/**
+ * Every observation must have a loaded purpose, and they must agree; like other registry consensus
+ * fields. The agreed text is served through the mask for texts that are not legislation.
+ */
 const mapPurpose = (
   legalRecordIds: readonly string[],
   rows: readonly NgoPublicPurposeRow[]
@@ -153,7 +157,10 @@ const mapPurpose = (
   const distinct = new Set(legalRecordIds.map((id) => loaded.get(id) ?? null));
   const [text] = distinct;
   return distinct.size === 1 && text !== undefined
-    ? { availability: 'available', text }
+    ? {
+        availability: 'available',
+        text: text === null ? null : maskActText(text, { cardsOnly: true }),
+      }
     : { availability: 'not_released', text: null };
 };
 

@@ -27,7 +27,7 @@ export const ngoOrganizationTypeDefs = `
   "RNONG purpose (Scop) of the organization's registry observations; provenance is the profile's snapshot. available with null text: blank source cell. not_loaded: purposes are not loaded for every observation. not_released: the observations disagree (conflicts lists purpose)."
   type NgoPurposeSection {
     availability: NgoSectionAvailability!
-    "Full source text as published, trimmed at the ends; source masking tokens such as <PERSON> are kept."
+    "Full source text as published, trimmed at the ends; source masking tokens such as <PERSON> are kept, and the series and number of an identity card are replaced by a mark."
     text: String
   }
   "ANAF registration assertions of the admitted observation. Registration state, fiscal inactivity and inactive-register removal are not legal dissolution."

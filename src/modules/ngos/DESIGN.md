@@ -174,7 +174,9 @@ promotion; until then every profile's purpose is `not_loaded`.
 By the owner's decision of 2026-09-30, `purpose.text` is the full RNONG "Scop" text,
 exactly as published and trimmed at the ends. Line breaks, quotes and the source's
 masking tokens (`<PERSON>`, `<LOCATION>`) are kept. The text is not screened, masked or
-rewritten. This supersedes the 2026-09-26 screen/audit gate.
+rewritten, with one exception (decision of 2026-12-22): the series and number of an identity card
+are replaced by the mark the legislation and the parliament's texts use (`maskActText`,
+`cardsOnly`). This supersedes the 2026-09-26 screen/audit gate.
 
 The scraper migration `20260930T110000` stores one row per non-withheld registry
 observation. The command `rnong-purpose-load` fills it from verified raw records, and

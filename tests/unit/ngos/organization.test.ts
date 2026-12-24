@@ -31,6 +31,8 @@ import {
 } from '@/modules/ngos/shell/repo/organization-repo.js';
 import { mapPublicRegistryRecord } from '@/modules/ngos/shell/repo/registry-repo.js';
 
+import { CARD, cardStars } from '../../fixtures/legal/digits.js';
+
 import type {
   NgoFinancialStatement,
   NgoOrganizationProfile,
@@ -790,6 +792,51 @@ describe('NGO organization repository', () => {
     for (const result of [await repo.profile(CUI), await repo.financialStatements(CUI, [2025])])
       expect(result.isErr() && result.error.type).toBe(type);
   });
+
+  it.each([
+    ['with a CUI', CUI, 'fiscal_exact_name_county'],
+    ['without a CUI', null, null],
+  ] as const)(
+    'serves the purpose of an organization %s through the shared text mask',
+    async (_name, cui, identityMethod) => {
+      const text = (card: string) =>
+        `Fondator Popescu Ana, C.I. seria ${card}, str. Exemplu 123456`;
+      const row = profileRow({ organization_cui: cui, identity_method: identityMethod });
+      const { db } = scripted((sql) =>
+        sql.includes('ngo.public_registry_profile') ||
+        sql.includes('ngo.public_organization_profile')
+          ? [row]
+          : sql.includes('rnong_public_records')
+            ? [recordRow]
+            : sql.includes('rnong_public_purposes')
+              ? [{ legal_record_id: RECORD_ID, purpose: text(CARD) }]
+              : []
+      );
+      const module = makeNgosModule({ db, enabled: true });
+      const served = text(cardStars(CARD.length));
+      const query = await graphql({
+        schema: schemaFor(module.organizationRepo),
+        source: `{ ngoRegistryProfile(registryNumber: "1/A/2001") { profiles { cui purpose { availability text } } } }`,
+      });
+      expect(query).toMatchObject({
+        data: {
+          ngoRegistryProfile: {
+            profiles: [{ cui, purpose: { availability: 'available', text: served } }],
+          },
+        },
+      });
+      const calls: readonly (readonly [string, Record<string, unknown>])[] = [
+        ['get_ngo_registry_profile', { registryNumber: '1/A/2001' }],
+        ...(cui === null ? [] : [['get_ngo_organization_profile', { cui }] as const]),
+      ];
+      for (const [name, args] of calls) {
+        const answer = await module.mcpTools.find((t) => t.name === name)?.handler(args);
+        expect(answer?.ok, name).toBe(true);
+        expect(JSON.stringify(answer), name).toContain(served);
+        expect(JSON.stringify(answer), name).not.toContain(CARD);
+      }
+    }
+  );
 
   it('composes registry financial statements with the admitted parent CUI', async () => {
     const rows = sectionRows();

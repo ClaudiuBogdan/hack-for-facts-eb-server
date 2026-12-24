@@ -21,7 +21,8 @@ export type NgoRegistryConflictField =
   | 'purpose';
 
 /**
- * Full RNONG purpose ("Scop") as published, trimmed at the ends; source masking tokens are kept.
+ * Full RNONG purpose ("Scop") as published, trimmed at the ends; source masking tokens are kept, and
+ * the series and number of an identity card are replaced by a mark.
  * `available` with null text is a blank source cell. `not_loaded`: purposes are not loaded for every
  * observation. `not_released`: the organization's observations disagree (see conflicts).
  * Provenance is the profile's registry `snapshot`.
