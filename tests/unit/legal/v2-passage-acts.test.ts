@@ -22,12 +22,17 @@ const head = (text: string): Masthead => ({
 });
 const firm = { group: 'rule-making', kind: 'new_rules', weak: false };
 const persons = { group: 'individual', kind: 'pardons', weak: false };
-/** Placements other than `firm`; acts 3 and 12 have none. */
+/** Placements other than `firm`; acts 3, 12 and 13 have none. */
 const placements: Record<string, typeof firm> = {
   8: persons,
   9: { ...persons, weak: true },
   10: { ...firm, group: 'court' },
   11: { ...firm, weak: true },
+  14: { ...firm, weak: true },
+  15: { ...firm, group: 'court' },
+  16: { ...firm, group: 'unplaced' },
+  17: { ...firm, group: 'unplaced' },
+  18: { ...firm, weak: true },
 };
 
 describe('makePassageActs', () => {
@@ -39,7 +44,7 @@ describe('makePassageActs', () => {
           ok(
             new Map(
               ids
-                .filter((id) => id !== '3' && id !== '12')
+                .filter((id) => !['3', '12', '13'].includes(id))
                 .map((id) => [id, placements[id] ?? firm] as const)
             )
           )
@@ -73,6 +78,18 @@ describe('makePassageActs', () => {
                 '12',
                 new Map([['f12', { ...head(''), title: title('DECRET nr. 1 din 1 mai 2000') }]]),
               ],
+              ...['13', '14', '15', '16'].map(
+                (id) => [id, new Map([[`f${id}`, head('privind numirea unui membru')]])] as const
+              ),
+              ...['17', '18', '19'].map(
+                (id) =>
+                  [
+                    id,
+                    new Map([
+                      [`f${id}`, { ...head(''), title: title('Decret nr. 1 din 1 mai 2000') }],
+                    ]),
+                  ] as const
+              ),
               // a version whose title lines could not be read
               ['7', new Map([['f7', { ...head(''), subtitle: null, title: null }]])],
               ...['8', '9', '10', '11'].map(
@@ -86,7 +103,7 @@ describe('makePassageActs', () => {
   );
 
   it('decides as the act page does, from the newest version alone', async () => {
-    const ids = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
+    const ids = Array.from({ length: 19 }, (_, i) => String(i + 1));
     const read = (await facts!(ids))._unsafeUnwrap();
     expect(Object.fromEntries(read)).toEqual({
       1: { open: true, sanctions: false, individual: false },
@@ -106,6 +123,15 @@ describe('makePassageActs', () => {
       // closed for another reason
       10: { open: false, sanctions: false, individual: false },
       11: { open: false, sanctions: false, individual: false },
+      // a person marker counts whatever the kind: none, weak, court, unplaced
+      13: { open: false, sanctions: false, individual: true },
+      14: { open: false, sanctions: false, individual: true },
+      15: { open: false, sanctions: false, individual: true },
+      16: { open: false, sanctions: false, individual: true },
+      // a decree without a certain kind; one of a firm kind goes by it
+      17: { open: false, sanctions: false, individual: true },
+      18: { open: false, sanctions: false, individual: true },
+      19: { open: true, sanctions: false, individual: false },
     });
     expect(asked).toEqual([[ids, { newestOnly: true }]]);
   });
