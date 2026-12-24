@@ -39,6 +39,81 @@ const makeStubServer = (delayMs = 0) => {
   };
 };
 
+describe('the list elements and fields of one message', () => {
+  const dispatch = async (message: unknown) => {
+    let servers = 0;
+    const dispatcher = createMcpHttpDispatcher(() => {
+      servers += 1;
+      return makeStubServer() as never;
+    });
+    const response = await dispatcher.dispatch(message);
+    await dispatcher.close();
+    return { response, servers };
+  };
+  const list = (length: number): number[] => Array.from({ length }, (_v, i) => i);
+  const fields = (length: number): Record<string, number> =>
+    Object.fromEntries(list(length).map((i) => [`f${String(i)}`, i]));
+  const call = (args: unknown, method = 'tools/call') => ({
+    jsonrpc: '2.0',
+    id: 7,
+    method,
+    params: { name: 'any', arguments: args },
+  });
+  const refused = (id: number | string | null) => ({
+    response: {
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32_600,
+        message: 'Too many list elements or fields in the request (at most 1000 of each)',
+      },
+    },
+    servers: 0,
+  });
+
+  it('are taken up to the limit, whatever holds them', async () => {
+    for (const args of [
+      { codes: list(1000) },
+      { a: list(500), b: { c: [{ d: list(499) }] } },
+      { text: 'x'.repeat(5000) },
+      // Each kind has its own count: the message around them has seven fields.
+      { codes: list(1000), ...fields(992) },
+      undefined,
+      null,
+    ]) {
+      const { response, servers } = await dispatch(call(args));
+      expect(response?.error).toBeUndefined();
+      expect(servers).toBe(1);
+    }
+  });
+
+  it('are refused above it before a server is built, for every method and at any depth', async () => {
+    let deep: unknown = 1;
+    for (let i = 0; i < 60_000; i += 1) deep = [deep];
+    for (const args of [
+      { codes: list(1001) },
+      { a: list(500), b: { c: [{ d: list(500) }] } },
+      { rows: Array.from({ length: 40 }, () => list(25)) },
+      { deep },
+      fields(1001),
+      { a: fields(500), b: [{ c: fields(500) }] },
+    ])
+      expect(await dispatch(call(args))).toEqual(refused(7));
+    expect(await dispatch({ ...call({}, 'initialize'), id: 'a', params: list(1001) })).toEqual(
+      refused('a')
+    );
+    // The whole message counts, and one without a usable id is answered without one.
+    const notification = { ...call({ codes: list(1001) }), id: undefined };
+    const extra = list(1001);
+    for (const message of [
+      notification,
+      extra,
+      ...[{}, 1.5, 1e20, Infinity].map((id) => ({ ...call({}), id, extra })),
+    ])
+      expect(await dispatch(message)).toEqual(refused(null));
+  });
+});
+
 describe('createMcpHttpDispatcher', () => {
   it('correlates a response to its request and restores the client id', async () => {
     const dispatcher = createMcpHttpDispatcher(() => makeStubServer() as never);

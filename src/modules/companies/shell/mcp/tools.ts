@@ -456,7 +456,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
       groupBy: z
         .enum(['county', 'status', 'caenDivision'])
         .describe(
-          'Grouping dimension. county requires a selective filter; caenDivision a cui eq or a cui in list of at most 10,000 CUIs, and no caenCode or onrcCaen.'
+          'Grouping dimension. county requires a selective filter; caenDivision a cui eq or a cui in list, and no caenCode or onrcCaen. One request takes at most 1,000 list elements in all.'
         ),
     },
     async handler(args): Promise<McpToolOutput> {
