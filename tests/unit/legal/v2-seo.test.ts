@@ -47,8 +47,10 @@ const block = (kind: string, ...texts: string[]): SubjectBlock => {
   return { kind, span: [0, at], content };
 };
 const sub = (...texts: string[]): SubjectBlock => block('subtitlu_act', ...texts);
+const den = block('titlu_act', 'LEGE nr. 1 din 1 ianuarie 2020');
 /** The masthead of a form with a typed subtitle. */
 const head = (subtitle: SubjectBlock | null, ...lines: SubjectBlock[]): Masthead => ({
+  title: den,
   subtitle,
   lines,
   correction: false,
@@ -156,7 +158,6 @@ describe('decideIndexing reasons (owner, 2026-12-04: "Yes, build it")', () => {
 });
 
 describe('mastheadSubtitle', () => {
-  const den = block('titlu_act', 'LEGE nr. 1 din 1 ianuarie 2020');
   const emt = block('emitent', 'EMITENT', 'PARLAMENTUL');
   const pub = block('publicare', 'Publicat în', 'MONITORUL OFICIAL nr. 1 din 2 ianuarie 2020');
   const par = block('paragraf', 'Parlamentul României adoptă prezenta lege.');
@@ -203,7 +204,7 @@ describe('mastheadSubtitle', () => {
     const line = block('paragraf', 'privind numirea unui membru');
     expect(mastheadOf([den, line], true)).toEqual({ ...head(null, line), cut: true });
     expect(mastheadOf([den, s0], true)).toEqual({ ...head(s0), cut: true });
-    expect(mastheadOf([par, line], true)).toEqual({ ...head(null), cut: true });
+    expect(mastheadOf([par, line], true)).toEqual({ ...head(null), title: null, cut: true });
     // such a line may be the act's own text: it can close the act, it is never the subject
     const own = mastheadOf([den, block('paragraf', 'privind ceva')], true);
     expect(decideSubject('OPEN', own)).toEqual({ subject: null, reason: 'no_line' });
@@ -214,8 +215,9 @@ describe('mastheadSubtitle', () => {
   it('says that the title is a correction', () => {
     const line = block('paragraf', 'la Legea nr. 1/2000 privind ceva');
     for (const title of ['RECTIFICARE din 2 ianuarie 2020', 'Rectificare nr. 5', 'RECTIFICARE']) {
-      const m = mastheadOf([block('titlu_act', title), line, emt]);
-      expect(m).toEqual({ ...head(null, line), correction: true });
+      const typed = block('titlu_act', title);
+      const m = mastheadOf([typed, line, emt]);
+      expect(m).toEqual({ ...head(null, line), title: typed, correction: true });
       expect(decideSubject('OPEN', m)).toEqual({ subject: null, reason: 'correction' });
       // a typed subtitle stays the subject
       expect(servedSubject('OPEN', mastheadOf([block('titlu_act', title), s0, emt]))).toBe(
@@ -230,8 +232,8 @@ describe('mastheadSubtitle', () => {
     // no issuer after them, another kind before it, or no title first: not a masthead line
     expect(mastheadOf([den, par, par])).toEqual(head(null));
     expect(mastheadOf([den, par, block('articol', 'Articolul 1'), emt])).toEqual(head(null));
-    expect(mastheadOf([par, par, emt])).toEqual(head(null));
-    expect(mastheadOf([])).toEqual(head(null));
+    expect(mastheadOf([par, par, emt])).toEqual({ ...head(null), title: null });
+    expect(mastheadOf([])).toEqual({ ...head(null), title: null });
   });
 });
 

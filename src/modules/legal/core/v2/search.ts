@@ -5,19 +5,25 @@
  *
  * Two BM25 legs, no vector leg (the units index's vectors are 2,560-d Qwen3;
  * no embedder is configured for them, so meaning search reports unavailable):
- *  - acts index: the act's name, title and Portal listing label;
+ *  - acts index: the act's name, title and Portal listing label, asked twice: for any word
+ *    of the query and for every content word;
  *  - units index: the provisions' text (`text`, `text.folded`), heading path,
  *    act name and title, with the fields and weights of ask.ts WORD_FIELDS.
  * Both filter `privacy_class = public` and the act facts the index holds
  * (type, issuer, year). Status, domain, category and penalties are not in the
- * index: they are BRIDGED facts and filter the hydrated page only, which makes
- * totals non-exhaustive.
+ * index: they are BRIDGED facts and filter the acts the legs found, before the
+ * order, which makes totals non-exhaustive.
  *
- * Hits are ACTS: name matches first in their rank order, then acts reached
- * through their provisions in the order of their best provision; each act
- * carries its provision hits. No rank fusion (search-design §5.6). Acts are
- * hydrated from legal_v2 by act_id (never by the index's form or unit ids:
- * the 2026-11-18 index predates generation 4 and option B replaces units).
+ * Hits are ACTS, found by name and by text (owner, 2026-12-24). Names and texts take turns,
+ * the best name first. When names hold every content word of the query, the first three of
+ * them stand before the first text, and the others before names that hold only some of the
+ * words. An act found both ways
+ * stands at the better place. Measured against rank fusion on the same queries: more acts
+ * found by their text, and no act that a name search puts first loses its place. Each act
+ * carries its passages,
+ * shown by the rule of search-passages.ts. Acts are hydrated from legal_v2 by act_id
+ * (never by the index's form or unit ids: the 2026-11-18 index predates generation 4
+ * and option B replaces units).
  */
 
 import { err, ok, type Result } from 'neverthrow';
@@ -29,8 +35,11 @@ import {
   type FilterInput,
 } from '@/modules/shared/index.js';
 
+import { asksForPerson, passageOf, type Passage, type PassageAct } from './search-passages.js';
+import { foldDiacritics } from './seo.js';
 import { LEGAL_LIVE_STATUSES, toEngineFilter } from '../legal-engine-filter.js';
 
+import type { PassageActs } from './passage-acts.js';
 import type { LegalActsRepo } from '../ports.js';
 import type {
   LegalAct,
@@ -63,12 +72,39 @@ export const V2_ACT_WORD_FIELDS = [
 ] as const;
 /** Unit hits read per request; the acts they reach fill the page. Not measured. */
 export const V2_UNIT_WINDOW = 100;
-/** Provision hits kept per act. */
+/**
+ * Name hits read per request, whatever the page size: acts the filters drop (repealed ones, by
+ * default) leave no gap on the page.
+ */
+export const V2_NAME_WINDOW = 50;
+/** Names holding every word that lead the page, beside the best name, before the texts take turns. */
+export const V2_LEADING_NAMES = 3;
+/** A query of more content words is no name: only its words are looked for. */
+export const V2_FULL_NAME_WORDS = 30;
+/** Outline reads of one search at the same time (the pool of a process holds ten). */
+const OUTLINE_READS = 4;
+/** Passages kept per act. */
 export const V2_SECTIONS_PER_ACT = 3;
+
+/** Words that tell no act from another by its name, diacritics folded; the country's name is one. */
+const NO_CONTENT: ReadonlySet<string> = new Set(
+  (
+    'a al ale ai alor ca care cu de din dintre dupa este in inainte intre la lui nr o ori pe pentru prin ' +
+    'privind privitoare privitor referitoare referitor romania romaniei sau se si spre sub sunt un unei unor unui'
+  ).split(' ')
+);
+
+/** The words of a query that a full name match has to hold; the query itself when it has none. */
+export const contentWords = (q: string): string => {
+  const words = (q.match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+    (w) => !NO_CONTENT.has(foldDiacritics(w))
+  );
+  return words.length === 0 ? q : words.join(' ');
+};
 
 export const V2_SEMANTIC_CAVEAT = 'semantic search unavailable';
 export const V2_BRIDGED_FILTER_CAVEAT =
-  'Filtrele de stare, domeniu și categorie se aplică doar rezultatelor afișate; totalurile nu le reflectă. Domeniul, categoria și, în lipsa unei citiri din texte, starea provin din corpusul anterior.';
+  'Filtrele de stare, domeniu și categorie se aplică actelor găsite de căutare, nu întregii colecții. Domeniul, categoria și, în lipsa unei citiri din texte, starea provin din corpusul anterior.';
 export const V2_CONSOLIDATION_CAVEAT =
   'Formele consolidate sunt neoficiale, cu caracter informativ; textul unui act nu este „textul în vigoare la o dată”.';
 
@@ -101,13 +137,19 @@ const filterClauses = (f: V2EngineFilter): unknown[] => {
   return clauses;
 };
 
+/**
+ * The names that hold a word of the query, or with `everyWord` those that hold every content word.
+ * Two queries, not one with a bonus: more names than are read can hold every word ("codul civil
+ * 2025"), and the best name by its words alone must still arrive.
+ */
 export const buildV2ActsBody = (
   q: string,
   f: V2EngineFilter,
-  size: number
+  size: number,
+  everyWord = false
 ): Record<string, unknown> => ({
   size,
-  // The act list merges two legs and serves no acts total, so none is counted.
+  // The act list merges its legs and serves no acts total, so none is counted.
   track_total_hits: false,
   _source: ['act_id'],
   query: {
@@ -115,9 +157,9 @@ export const buildV2ActsBody = (
       must: [
         {
           multi_match: {
-            query: q,
+            query: everyWord ? contentWords(q) : q,
             type: 'best_fields',
-            operator: 'or',
+            operator: everyWord ? 'and' : 'or',
             fields: [...V2_ACT_WORD_FIELDS],
           },
         },
@@ -188,6 +230,8 @@ export interface V2EngineHit {
   readonly citationPath: string | null;
   readonly headingPath: string | null;
   readonly snippet: string | null;
+  /** Units index only: the wording stands in an article; an annex or a preamble is none. */
+  readonly inArticle?: boolean;
   /** Units index only: where the wording is used, as the index recorded it. */
   readonly uses: readonly V2HitUse[];
 }
@@ -199,7 +243,8 @@ export interface V2EngineHit {
  * component, the provision is public, and the chunks over the hit's range are
  * public. The 2026-11-18 index predates generation 4, so a hit whose unit was
  * replaced fails this check and is dropped. Returns, per candidate key, the
- * served form of its first verified use.
+ * verified use of the newest version. Text outside every provision is checked by
+ * its unit and range alone.
  */
 export interface LegalV2HitVerifier {
   verifyUses(
@@ -256,7 +301,13 @@ export interface V2EnginePage {
 }
 
 export interface LegalV2SearchEngine {
-  searchActs(q: string, f: V2EngineFilter, size: number): Promise<Result<V2EnginePage, ApiError>>;
+  /** `everyWord`: only names that hold every content word. */
+  searchActs(
+    q: string,
+    f: V2EngineFilter,
+    size: number,
+    everyWord?: boolean
+  ): Promise<Result<V2EnginePage, ApiError>>;
   searchUnits(
     q: string,
     f: V2EngineFilter,
@@ -326,30 +377,30 @@ export const passesBridgedFilters = (
   return true;
 };
 
-/** Ranked act ids: name hits first, then acts reached through provisions. */
+/**
+ * Act ids in result order (see the head of this file), each act once. `fullNameHits`: the names that
+ * hold every content word.
+ */
 export const rankV2Acts = (
-  actHits: readonly V2EngineHit[],
+  nameHits: readonly V2EngineHit[],
+  fullNameHits: readonly V2EngineHit[],
   unitHits: readonly V2EngineHit[]
-): { order: string[]; sections: Map<string, V2EngineHit[]>; scores: Map<string, number> } => {
-  const order: string[] = [];
+): { order: string[]; scores: Map<string, number> } => {
+  const idsOf = (hits: readonly V2EngineHit[]) => [...new Set(hits.map((h) => h.actId))];
+  const full = idsOf(fullNameHits);
+  const order = new Set(
+    full.length === 0 ? [] : [...idsOf(nameHits).slice(0, 1), ...full.slice(0, V2_LEADING_NAMES)]
+  );
+  const names = idsOf([...fullNameHits, ...nameHits]).filter((id) => !order.has(id));
+  const texts = idsOf(unitHits);
+  for (let place = 0; place < Math.max(names.length, texts.length); place += 1) {
+    for (const actId of [names[place], texts[place]]) if (actId !== undefined) order.add(actId);
+  }
   const scores = new Map<string, number>();
-  const sections = new Map<string, V2EngineHit[]>();
-  for (const h of actHits) {
-    if (!scores.has(h.actId)) {
-      order.push(h.actId);
-      scores.set(h.actId, h.score);
-    }
+  for (const h of [...nameHits, ...fullNameHits, ...unitHits]) {
+    if (!scores.has(h.actId)) scores.set(h.actId, h.score);
   }
-  for (const h of unitHits) {
-    if (!scores.has(h.actId)) {
-      order.push(h.actId);
-      scores.set(h.actId, h.score);
-    }
-    const list = sections.get(h.actId) ?? [];
-    if (list.length < V2_SECTIONS_PER_ACT) list.push(h);
-    sections.set(h.actId, list);
-  }
-  return { order, sections, scores };
+  return { order: [...order], scores };
 };
 
 export interface V2SearchQuery {
@@ -364,11 +415,29 @@ export interface V2SearchDeps {
   readonly engine: LegalV2SearchEngine;
   readonly acts: LegalActsRepo;
   readonly verifier: LegalV2HitVerifier;
+  readonly passageActs: PassageActs;
   readonly clientBaseUrl: string;
 }
 
+interface SectionHit {
+  readonly h: V2EngineHit;
+  readonly use: VerifiedUse;
+  readonly passage: Passage;
+}
+
+/** An act whose facts could not be read: no passage of it is shown. */
+const UNKNOWN_ACT: PassageAct = { open: false, sanctions: true };
+
 export const V2_VERIFIED_CAVEAT =
   'Fragmentele sunt verificate pe textul public servit acum; potrivirile care nu pot fi verificate sunt omise și nu sunt numărate.';
+
+/** From the verified occurrence, never from the index's first use. */
+const sectionKeyOf = (v: VerifiedUse): string => {
+  if (v.use.provisionSeq === null) return `unit:${v.use.unitId}:at:${String(v.use.charStart)}`;
+  return v.composed
+    ? `unit:${v.use.unitId}:seq:${String(v.use.provisionSeq)}`
+    : (v.address ?? `seq:${String(v.use.provisionSeq)}`);
+};
 
 /**
  * The engine part of `legalSearch` on the v2 source. The identifier router
@@ -389,31 +458,39 @@ export const searchLegalV2Engine = async (
     );
   }
   const limit = Math.min(Math.max(query.limit, 1), 50);
-  const [actsRes, unitsRes] = await Promise.all([
-    deps.engine.searchActs(query.q, split.engine, limit),
+  const mayBeName = contentWords(query.q).split(' ').length <= V2_FULL_NAME_WORDS;
+  const [actsRes, fullRes, unitsRes] = await Promise.all([
+    deps.engine.searchActs(query.q, split.engine, V2_NAME_WINDOW),
+    mayBeName ? deps.engine.searchActs(query.q, split.engine, V2_NAME_WINDOW, true) : null,
     // Totals are never served on v2 (unverifiable hits are dropped), so none is counted.
     deps.engine.searchUnits(query.q, split.engine, V2_UNIT_WINDOW, false),
   ]);
   if (actsRes.isErr()) return err(actsRes.error);
+  if (fullRes?.isErr() === true) return err(fullRes.error);
   if (unitsRes.isErr()) return err(unitsRes.error);
 
   // Verify every unit hit against public, servable legal_v2 rows first.
   const unitHits = unitsRes.value.hits;
-  const verified = await deps.verifier.verifyUses(
-    unitHits.map((h, key) => ({ key, actId: h.actId, uses: h.uses }))
-  );
+  const [verified, facts] = await Promise.all([
+    deps.verifier.verifyUses(unitHits.map((h, key) => ({ key, actId: h.actId, uses: h.uses }))),
+    deps.passageActs([...new Set(unitHits.map((h) => h.actId))]),
+  ]);
   if (verified.isErr()) return err(verified.error);
-  const kept = unitHits.flatMap((h, key) => {
-    const v = verified.value.get(key);
-    return v === undefined ? [] : [{ hit: h, verified: v }];
-  });
-  const verifiedOf = new Map(kept.map((k) => [k.hit, k.verified]));
+  const person = asksForPerson(query.q);
+  const kept = new Map<V2EngineHit, Omit<SectionHit, 'h'>>();
+  for (const [key, h] of unitHits.entries()) {
+    const use = verified.value.get(key);
+    if (use === undefined) continue;
+    const act = (facts.isOk() ? facts.value.get(h.actId) : undefined) ?? UNKNOWN_ACT;
+    const where =
+      h.inArticle === true ? 'article' : use.use.provisionSeq === null ? 'text' : 'provision';
+    const passage = passageOf(use.sameWording ? h.snippet : null, where, act, person);
+    if (passage !== 'none') kept.set(h, { use, passage });
+  }
 
-  const ranked = rankV2Acts(
-    actsRes.value.hits,
-    kept.map((k) => k.hit)
-  );
-  const wanted = ranked.order;
+  const nameHits = actsRes.value.hits;
+  const fullNameHits = fullRes?.isOk() === true ? fullRes.value.hits : [];
+  const wanted = [...new Set([...nameHits, ...fullNameHits, ...kept.keys()].map((h) => h.actId))];
   const [found, provRes] = await Promise.all([
     deps.acts.findActsByIds(wanted),
     deps.acts.versionProvenanceForActs(wanted),
@@ -430,57 +507,86 @@ export const searchLegalV2Engine = async (
   if (sums.isErr()) return err(sums.error);
   const summaryOf = (actId: string): LegalActSummary | null => sums.value.get(actId) ?? null;
 
-  const wantSections = query.channel !== 'docs';
-  let postFiltered = 0;
-  const acts: LegalDocHit[] = [];
-  const sections: LegalSectionHit[] = [];
+  // The filters before the order: an act they drop takes no place and decides nothing.
+  const eligible = new Map<string, LegalAct>();
   for (const actId of wanted) {
-    if (acts.length >= limit) break;
     const act = byId.get(actId);
     // Not a public current legal_v2 act: dropped, and (privacy) not counted.
     if (act === undefined || act.ended === true) continue;
-    const summary = summaryOf(actId);
-    if (!passesBridgedFilters(act, summary, split)) {
-      postFiltered += 1;
-      continue;
-    }
-    const provenance = provRes.value.get(actId) ?? null;
-    acts.push({ act, summary, score: ranked.scores.get(actId) ?? 0, provenance });
-    for (const h of wantSections ? (ranked.sections.get(actId) ?? []) : []) {
-      const v = verifiedOf.get(h);
-      if (v === undefined) continue;
-      // The outline is read only for a section that is returned (never for docs-only results).
-      let nodePath = v.path;
-      if (deps.verifier.confirmPath !== undefined) {
-        const confirmed = await deps.verifier.confirmPath(actId, v);
-        if (confirmed.isErr()) return err(confirmed.error);
-        if (confirmed.value === null) continue;
-        nodePath = confirmed.value;
-      }
+    if (passesBridgedFilters(act, summaryOf(actId), split)) eligible.set(actId, act);
+  }
+  const isEligible = (h: V2EngineHit): boolean => eligible.has(h.actId);
+  const ranked = rankV2Acts(
+    nameHits.filter(isEligible),
+    fullNameHits.filter(isEligible),
+    [...kept.keys()].filter(isEligible)
+  );
+
+  const wantSections = query.channel !== 'docs';
+  const page = ranked.order.slice(0, limit).flatMap((actId) => {
+    const act = eligible.get(actId);
+    return act === undefined ? [] : [act];
+  });
+  const acts: LegalDocHit[] = page.map((act) => ({
+    act,
+    summary: summaryOf(act.actId),
+    score: ranked.scores.get(act.actId) ?? 0,
+    provenance: provRes.value.get(act.actId) ?? null,
+  }));
+  // An act's first passages, in the engine's order; an `act` hit has none to give.
+  const passagesOf = new Map<string, SectionHit[]>();
+  for (const [h, { use, passage }] of wantSections ? kept : []) {
+    const list = passagesOf.get(h.actId) ?? [];
+    if (passage !== 'act' && list.length < V2_SECTIONS_PER_ACT) list.push({ h, use, passage });
+    passagesOf.set(h.actId, list);
+  }
+  const wantedSections = page.flatMap((act) =>
+    (passagesOf.get(act.actId) ?? []).map((found) => ({ act, ...found }))
+  );
+  // The outline is read only for a section that is returned (never for docs-only results), and only
+  // for one it can name; a few at a time, so one search never takes the whole pool.
+  const sections: LegalSectionHit[] = [];
+  for (let at = 0; at < wantedSections.length; at += OUTLINE_READS) {
+    const batch = wantedSections.slice(at, at + OUTLINE_READS);
+    const paths = await Promise.all(
+      batch.map(async ({ act, use }) =>
+        use.use.provisionSeq !== null && deps.verifier.confirmPath !== undefined
+          ? deps.verifier.confirmPath(act.actId, use)
+          : ok(use.path)
+      )
+    );
+    for (const [n, { act, h, use, passage }] of batch.entries()) {
+      const path = paths[n];
+      if (path === undefined) continue;
+      if (path.isErr()) return err(path.error);
+      if (
+        path.value === null &&
+        use.use.provisionSeq !== null &&
+        deps.verifier.confirmPath !== undefined
+      )
+        continue;
+      const provenance = provRes.value.get(act.actId) ?? null;
       // The served form's own facts, with the act's amendment facts merged in.
       const served: LegalVersionProvenance = {
-        ...v.servedForm,
+        ...use.servedForm,
         amendedAfterPublication: provenance?.amendedAfterPublication ?? null,
         latestConsolidationDate: provenance?.latestConsolidationDate ?? null,
         latestConsolidationLoaded: provenance?.latestConsolidationLoaded ?? false,
       };
-      const documentId = v.servedForm.documentId ?? '';
+      const documentId = use.servedForm.documentId ?? '';
       sections.push({
-        actId,
+        actId: act.actId,
         displayCitation: act.displayCitation,
         status: act.status,
         documentId,
-        // From the verified occurrence, never from the index's first use.
-        sectionKey: v.composed
-          ? `unit:${v.use.unitId}:seq:${String(v.use.provisionSeq)}`
-          : (v.address ?? `seq:${String(v.use.provisionSeq)}`),
+        sectionKey: sectionKeyOf(use),
         articleNumber: null,
-        nodeLabel: v.label,
-        nodePath,
-        charStart: v.charStart,
-        charEnd: v.charEnd,
-        snippet: v.sameWording ? h.snippet : null,
-        portalDeepLink: `${deps.clientBaseUrl}/legislation/acts/${actId}?doc=${encodeURIComponent(JSON.stringify(documentId))}`,
+        nodeLabel: use.label,
+        nodePath: path.value,
+        charStart: use.charStart,
+        charEnd: use.charEnd,
+        snippet: passage === 'shown' ? h.snippet : null,
+        portalDeepLink: `${deps.clientBaseUrl}/legislation/acts/${act.actId}?doc=${encodeURIComponent(JSON.stringify(documentId))}`,
         score: h.score,
         // The text is this form's, so its provenance is this form's.
         provenance: served,
@@ -496,11 +602,11 @@ export const searchLegalV2Engine = async (
     split.domain !== undefined ||
     split.category !== undefined ||
     split.penaltiesMentioned !== undefined;
-  if (callerFilteredBridged || postFiltered > 0) caveats.push(V2_BRIDGED_FILTER_CAVEAT);
+  if (callerFilteredBridged) caveats.push(V2_BRIDGED_FILTER_CAVEAT);
 
   return ok({
     acts,
-    sections: wantSections ? sections : [],
+    sections,
     caveats,
     engine: 'opensearch',
     // Merged legs, dropped unverifiable hits, bridged post-filters: no total

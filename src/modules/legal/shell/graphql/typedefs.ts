@@ -439,7 +439,7 @@ const objectsAndQuery = /* GraphQL */ `
     kind: String!
   }
 
-  "A provision-level retrieval hit. snippet is grounded from document_summaries; charStart/charEnd locate the provision in the document's rendered clean text (REST render endpoint)."
+  "A passage a search found; charStart/charEnd locate it in the document's rendered clean text (REST render route). legal_v2: checked against the text served now. snippet is null where a result list does not carry the passage: open the document at the range instead. nodePath and nodeLabel are null for text that stands in no provision."
   type LegalSectionHit {
     act: LegalAct!
     documentId: String!

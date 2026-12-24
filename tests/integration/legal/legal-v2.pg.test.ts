@@ -41,6 +41,12 @@ import { legalGenerationToken } from '@/modules/legal/core/generation-token.js';
 import { provenFold } from '@/modules/legal/core/tldf/fold.js';
 import { reassembleTldf } from '@/modules/legal/core/tldf/reassemble.js';
 import { computeDefaultForm } from '@/modules/legal/core/v2/forms.js';
+import { makePassageActs } from '@/modules/legal/core/v2/passage-acts.js';
+import {
+  searchLegalV2Engine,
+  type LegalV2SearchEngine,
+  type V2EngineHit,
+} from '@/modules/legal/core/v2/search.js';
 import { actIndexing, servedSubject } from '@/modules/legal/core/v2/seo.js';
 import { monitorulTypeDefs } from '@/modules/legal/mo/graphql.js';
 import { makeMonitorulRepo } from '@/modules/legal/mo/repo.js';
@@ -76,7 +82,6 @@ import {
 
 import type { LegalActsRepo } from '@/modules/legal/core/ports.js';
 import type { TldfPhysicalRow } from '@/modules/legal/core/tldf/types.js';
-import type { LegalV2SearchEngine, V2EngineHit } from '@/modules/legal/core/v2/search.js';
 import type { FilterInput, KernelMcpTool, ProdDatabase } from '@/modules/shared/index.js';
 
 const REQUIRED = process.env['TEST_E2E_REQUIRED'] === '1';
@@ -201,6 +206,7 @@ const pairHits: V2EngineHit[] = [
   actId: '7',
   score: 1,
   citationPath: 'art:1',
+  inArticle: true,
   headingPath: null,
   snippet: '<em>match</em>',
   uses: [{ ...use, formId: '106' }],
@@ -214,11 +220,13 @@ run('legal_v2 on real DDL', () => {
   let schema: GraphQLSchema;
   let tools: readonly KernelMcpTool[];
   let v2Acts: LegalActsRepo;
+  let fakedEngine: LegalV2SearchEngine;
   /** The faked index's hits; a test may swap them and must restore them. */
   const sectionHit: V2EngineHit = {
     actId: '7',
     score: 2,
     citationPath: 'art:999',
+    inArticle: true,
     headingPath: 'INDEX HEADING',
     snippet: '<em>Art</em>',
     uses: [
@@ -280,6 +288,7 @@ run('legal_v2 on real DDL', () => {
           })
         ),
     };
+    fakedEngine = v2Engine;
     const searchDeps = {
       retrieval: {} as never,
       acts,
@@ -289,8 +298,13 @@ run('legal_v2 on real DDL', () => {
       semanticReady: false,
       clientBaseUrl: 'https://t',
       v2Mode: true,
-      v2Engine,
-      v2Verifier: makeLegalV2HitVerifier(db, outlineReader.provisionPaths),
+      v2Search: {
+        engine: v2Engine,
+        verifier: makeLegalV2HitVerifier(db, outlineReader.provisionPaths),
+        // The fixture has no insights layer, so no act is placed; see the case on passages below.
+        passageActs: (ids: readonly string[]) =>
+          Promise.resolve(ok(new Map(ids.map((id) => [id, { open: true, sanctions: false }])))),
+      },
     };
     const resolveDeps = { base: acts, acts, vocab };
     schema = makeExecutableSchema({
@@ -513,6 +527,81 @@ run('legal_v2 on real DDL', () => {
       },
     });
     expect(verified.get(6)?.sameWording).toBe(false);
+  });
+
+  it('verifies text outside every provision by its unit, and nothing over a withheld provision', async () => {
+    const outside = (formId: string, unitId: string, charStart: number, charEnd: number) => ({
+      ...{ formId, unitId, provisionSeq: null, charStart, charEnd, contentKey: null },
+    });
+    const verified = (
+      await makeLegalV2HitVerifier(db).verifyUses([
+        { key: 0, actId: '7', uses: [outside('106', '6', 0, 2)] },
+        // a replaced unit, a restricted act, a range past the text
+        { key: 1, actId: '7', uses: [outside('106', '99', 0, 2)] },
+        { key: 2, actId: '9', uses: [outside('901', '9', 0, 2)] },
+        { key: 3, actId: '7', uses: [outside('106', '6', 0, 4_000)] },
+        // unit 2 holds a withheld provision over this range
+        { key: 4, actId: '7', uses: [outside('101', '2', 0, 2)] },
+      ])
+    )._unsafeUnwrap();
+    expect([...verified.keys()]).toEqual([0]);
+    expect(verified.get(0)).toMatchObject({
+      ...{ path: null, address: null, label: null, sameWording: true },
+      ...{ charStart: 0, charEnd: 2, servedForm: { documentId: 'f106' } },
+    });
+  });
+
+  it('reads the newest version with text alone when asked for it', async () => {
+    const read = makeLegalRenderRepoV2(db).mastheadsForActs;
+    const all = (await read?.(['7', '10']))?._unsafeUnwrap();
+    const newest = (await read?.(['7', '10'], { newestOnly: true }))?._unsafeUnwrap();
+    expect([...(all?.get('7')?.keys() ?? [])]).toContain('f101');
+    expect([...(newest?.get('7')?.entries() ?? [])]).toEqual([
+      ['f106', all?.get('7')?.get('f106')],
+    ]);
+    expect(newest?.get('10')?.size).toBe(1);
+  });
+
+  it('shows no passage of an act whose placement cannot be read', async () => {
+    const facts = makePassageActs(v2Acts, makeLegalRenderRepoV2(db));
+    const read = await facts!(['7']);
+    expect(read.isErr() || read.value.get('7')?.open === false).toBe(true);
+    const result = await searchLegalV2Engine(
+      {
+        engine: fakedEngine,
+        acts: v2Acts,
+        verifier: makeLegalV2HitVerifier(db),
+        passageActs: facts!,
+        clientBaseUrl: 'https://t',
+      },
+      { q: 'art', filter: {}, channel: 'auto', includeHistorical: true, limit: 20 }
+    );
+    const { acts, sections } = result._unsafeUnwrap();
+    expect(acts.map((h) => h.act.actId)).toContain('7');
+    expect(sections.map((x) => x.snippet)).toEqual([null]);
+  });
+
+  it('answers with the newest version of a wording that several hold', async () => {
+    const trx = await db.startTransaction().execute();
+    try {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      const pair = pairHits[0]!.uses[0]!;
+      const uses = [pair, { ...pair, formId: '101', unitId: '2', charEnd: 3 }];
+      const served = async (date: string | null) => {
+        await sql`update legal_v2.forms set portal_order_date = ${date}::date where form_id = 101`.execute(
+          trx
+        );
+        return (await makeLegalV2HitVerifier(trx).verifyUses([{ key: 0, actId: '7', uses }]))
+          ._unsafeUnwrap()
+          .get(0)?.servedForm.documentId;
+      };
+      // form 106 is of 2025-05-06
+      expect(await served('2024-03-01')).toBe('f106');
+      expect(await served('2026-03-01')).toBe('f101');
+      expect(await served(null)).toBe('f106');
+    } finally {
+      await trx.rollback().execute();
+    }
   });
 
   it('serves the section from the verified occurrence, with the served form and its link', async () => {
@@ -851,9 +940,10 @@ run('legal_v2 on real DDL', () => {
     expect(out.size).toBe(3);
     expect(asked).toEqual([]);
     const first = out.get(0);
-    expect(first?.servedForm.documentId).toBe('f101');
+    // of the two the newer version answers
+    expect(first?.servedForm.documentId).toBe('f106');
     expect((await verifier.confirmPath!('7', first!))._unsafeUnwrap()).not.toBeNull();
-    expect(asked).toEqual(['f101']);
+    expect(asked).toEqual(['f106']);
   });
 
   it("reads the first component's masthead subtitle behind the render gate (decision 2026-12-04)", async () => {
@@ -894,12 +984,13 @@ run('legal_v2 on real DDL', () => {
     const trx = await db.startTransaction().execute();
     try {
       const before = await read(trx, ['7', '9', '999', 'x']);
-      // served forms of public acts only: act 9 is restricted; neither fixture body opens with a masthead
+      // served forms of public acts only: act 9 is restricted; neither fixture body has a line under its title
       expect([...(before?.keys() ?? [])]).toEqual(['7']);
       const forms7 = before?.get('7');
-      const nothing = { subtitle: null, lines: [], correction: false, cut: false };
-      expect(forms7?.get('f101')).toEqual(nothing);
-      expect(forms7?.get('f106')).toEqual(nothing);
+      const nothing = { title: null, subtitle: null, lines: [], correction: false, cut: false };
+      for (const id of ['f101', 'f106']) {
+        expect({ ...forms7?.get(id), title: null }).toEqual(nothing);
+      }
       expect(forms7?.has('f103')).toBe(false);
       expect(forms7?.has('f105')).toBe(false);
       expect([...(forms7?.values() ?? [])].every((m) => m.subtitle === null)).toBe(true);
@@ -948,7 +1039,10 @@ run('legal_v2 on real DDL', () => {
       await sql`update legal_v2.unit_render set body = ${badSubtitle} where unit_id = 2 and chunk_seq = 0`.execute(
         trx
       );
-      expect((await read(trx, ['7']))?.get('7')?.get('f101')).toEqual({ ...nothing, cut: true });
+      const kept = (await read(trx, ['7']))?.get('7')?.get('f101');
+      expect({ ...kept, title: null }).toEqual({ ...nothing, cut: true });
+      // the title before the bad block is kept
+      expect(kept?.title?.kind).toBe('titlu_act');
       // the plain lines between the title and the issuer are read beside the subtitle (owner, 2026-12-23)
       const plain = (...blocks: readonly (readonly [string, string])[]): string => {
         let at = 0;

@@ -202,6 +202,7 @@ describe('the render payload', () => {
 
 describe('the subject line', () => {
   const head = (subtitle: SubjectBlock): Masthead => ({
+    title: null,
     subtitle,
     lines: [],
     correction: false,

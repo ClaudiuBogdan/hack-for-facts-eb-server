@@ -120,6 +120,9 @@ export const parseV2Hits = (
       citationPath: strOrNull(source['citation_path']),
       headingPath: strOrNull(source['heading_path']),
       snippet,
+      ...((source['level'] === 'article' || source['level'] === 'article_part') && {
+        inArticle: true,
+      }),
       uses,
     });
   }
@@ -201,8 +204,8 @@ export const makeLegalV2SearchEngine = (
   };
 
   return {
-    searchActs: (q, f, size) =>
-      run(config.actsIndex, V2_INDEX_CONTRACT_ACTS, 'acts', buildV2ActsBody(q, f, size)),
+    searchActs: (q, f, size, everyWord) =>
+      run(config.actsIndex, V2_INDEX_CONTRACT_ACTS, 'acts', buildV2ActsBody(q, f, size, everyWord)),
     searchUnits: (q, f, size, countTotal) =>
       run(
         config.unitsIndex,
