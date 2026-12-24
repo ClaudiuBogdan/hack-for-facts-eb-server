@@ -1694,7 +1694,8 @@ d('Parliament golden (live prod)', () => {
     expect(ai.privacyClass).toBe('public');
   });
 
-  it('B4: parliamentDataFreshness reports both freshness signals', async () => {
+  // The date can be null elsewhere; here it shows that the login may read the log of the loads.
+  it('B4: parliamentDataFreshness reports both dates on the live data', async () => {
     const data = expectGqlData(
       await gql<{
         parliamentDataFreshness: {

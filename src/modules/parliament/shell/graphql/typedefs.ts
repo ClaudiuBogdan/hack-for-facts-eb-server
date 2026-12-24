@@ -1029,9 +1029,10 @@ const objectsAndQuery = /* GraphQL */ `
     topRecipient: String
   }
 
-  "Loader/data freshness signals (B4): the newest vote date and the last load timestamp."
+  "The newest vote date, and when the main Parliament data was last loaded (B4)."
   type ParliamentDataFreshness {
     latestVoteDate: Date
+    "The last complete refresh of the Parliament data in this database: groups, members, votes, bills, speeches, sittings, committees, control items and the bill timelines of the Chamber of Deputies were all loaded at this time or later. The bill timelines of the Senate are not part of the refresh at present and can be older. The official sites may have been read earlier. A refresh that found nothing new counts, one in which a part of these failed or was left unfinished does not. null when the time is not known."
     lastLoadedAt: DateTime
   }
 
@@ -1549,7 +1550,7 @@ const objectsAndQuery = /* GraphQL */ `
       page: Int
       pageSize: Int
     ): ParliamentPersonCandidatePage
-    "Loader/data freshness: the newest vote date + the last load timestamp (B4)."
+    "The newest vote date, and when the main Parliament data was last loaded (B4)."
     parliamentDataFreshness: ParliamentDataFreshness
     "Committees (cursor; optional chamber = camera_deputatilor|senat, legislature). q = name words, diacritic-insensitive, every word required. sort NAME (default): name ascending under a deterministic collation, committee key as the tiebreak; LEGISLATURE_DESC: newest legislature first, then the same name order. first up to 1000 (the whole list fits one page). The cursor is bound to chamber, legislature, q and sort. Apply linguistic (Romanian) ordering client-side."
     parliamentCommittees(

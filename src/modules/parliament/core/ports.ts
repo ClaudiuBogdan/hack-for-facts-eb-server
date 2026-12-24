@@ -532,7 +532,7 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
 
   // ── freshness watermark ───────────────────────────────────────────────────────
   loaderWatermark(): Promise<Result<string | null, ApiError>>;
-  /** B4: newest vote date + last load stamp over parliament.votes (cheap; 20.7k rows). */
+  /** B4: the newest vote date, and when the main tables were last loaded. */
   dataFreshness(): Promise<Result<ParliamentDataFreshness, ApiError>>;
 
   // ── AI enrichment metadata (B1 — inference-only, NON-AUTHORITATIVE) ────────────

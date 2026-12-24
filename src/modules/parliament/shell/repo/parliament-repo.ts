@@ -1018,6 +1018,31 @@ export const buildVoteKindCondition = (
   return ok(sql`(${sql.join(kinds.map(voteKindPredicate), sql` or `)})`);
 };
 
+/**
+ * The main tables of the Parliament pages, for "last loaded"; the field's description
+ * names them. Every refresh writes entries for each of them, also when no row changed;
+ * a table without that rule would hold the date back. For `bill_events` the refresh
+ * loads only the timelines of the Chamber of Deputies at present; the description says so.
+ */
+const MAIN_TABLES: readonly string[] = [
+  'parliament.parliamentary_groups',
+  'parliament.members',
+  'parliament.votes',
+  'parliament.bills',
+  'parliament.bill_events',
+  'parliament.speeches',
+  'parliament.stenogram_sessions',
+  'parliament.sittings',
+  'parliament.committees',
+  'parliament.control_items',
+];
+
+/** The entry that closes a refresh in the log of the loads; its status does not matter here. */
+const REFRESH_CLOSED = 'parliament:gate';
+
+/** No such table, column or schema, or no right to read it. */
+const LOAD_LOG_UNAVAILABLE: ReadonlySet<unknown> = new Set(['42P01', '42703', '3F000', '42501']);
+
 export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   // The canonical-stenogram slice (scrapper migration 20260726T140000). Built first
   // because the LEGACY speech projection consults its
@@ -4304,20 +4329,57 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   };
 
   // ── data freshness (B4) ─────────────────────────────────────────────────────────
+  /**
+   * From the last closed refresh that loaded each of `MAIN_TABLES` and in which no load
+   * of them failed or was left unfinished: the earliest of the tables' newest loads.
+   * A refresh goes on after a failed load, and a table can load in parts, so one
+   * successful entry does not vouch for its table. The closing entries separate the
+   * refreshes; a load between two of them counts with the later one, so one that fails
+   * there rules that refresh out. The log does not say whether a load covered the whole
+   * table. null when there is no such refresh, or without the log or the right to read it.
+   */
+  const lastLoadedAt = async (): Promise<string | null> => {
+    try {
+      const { rows } = await sql<{ readonly last_loaded_at: string | null }>`
+        with entries as (
+          select target_table, status, finished_at,
+                 count(*) filter (where target_table = ${REFRESH_CLOSED})
+                   over (order by run_id desc) as refreshes_ago
+          from etl.load_runs
+          where source_id = 'parliament'
+            and target_table = any(${[...MAIN_TABLES, REFRESH_CLOSED]}::text[])
+        ), loads as (
+          select refreshes_ago, target_table,
+                 max(finished_at) filter (where status = 'succeeded') as loaded_at,
+                 bool_or(status <> 'succeeded') as incomplete
+          from entries
+          where target_table <> ${REFRESH_CLOSED} and refreshes_ago > 0
+          group by refreshes_ago, target_table
+        )
+        select min(loaded_at)::text as last_loaded_at
+        from loads
+        group by refreshes_ago
+        having count(loaded_at) = ${MAIN_TABLES.length} and not bool_or(incomplete)
+        order by refreshes_ago
+        limit 1`.execute(db);
+      return rows[0]?.last_loaded_at ?? null;
+    } catch (e) {
+      if (LOAD_LOG_UNAVAILABLE.has((e as { code?: unknown } | null)?.code)) return null;
+      throw e;
+    }
+  };
+
   const dataFreshness = async (): Promise<Result<ParliamentDataFreshness, ApiError>> => {
     try {
+      // First, so that a load ending in between cannot make the date newer than the votes;
+      // in a statement of its own, so that a missing log does not take the vote date along.
+      const loadedAt = await lastLoadedAt();
       const row = await db
         .selectFrom('parliament.votes')
-        .select([
-          sql<string | null>`max(vote_date)::text`.as('latest_vote_date'),
-          sql<string | null>`max(updated_at)::text`.as('last_loaded_at'),
-        ])
+        .select(sql<string | null>`max(vote_date)::text`.as('latest_vote_date'))
         .where('privacy_class', '=', 'public')
         .executeTakeFirst();
-      return ok({
-        latestVoteDate: row?.latest_vote_date ?? null,
-        lastLoadedAt: row?.last_loaded_at ?? null,
-      });
+      return ok({ latestVoteDate: row?.latest_vote_date ?? null, lastLoadedAt: loadedAt });
     } catch (e) {
       return err(databaseError('dataFreshness failed', e));
     }
