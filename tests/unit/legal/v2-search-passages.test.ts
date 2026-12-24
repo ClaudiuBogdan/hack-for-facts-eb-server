@@ -35,7 +35,44 @@ describe('namesPerson', () => {
     'str. Qvelbec, Popescu Ion',
     'Comuna Qvelbec: Xantor Radu',
     'Spitalul Clinic Maria Xantor',
-  ])('finds a known name word beside a word with a capital: %s', (text) => {
+    // a form of address is enough, whatever follows it
+    'Domnul Xantor Qvelbec se numește în funcția de judecător.',
+    'DOAMNA XANTOR QVELBEC',
+    'domnului plutonier adjutant Xantor Qvelbec',
+    'domnului general de brigadă cu o stea Xantor',
+    'doamnei prof. univ. dr. Xantor',
+    'Domnii Xantor și Qvelbec',
+    'domnişoara Xantor',
+    'se acordă <em>domnului</em> <em>Xantor</em>',
+    'reprezentată de dl Xantor',
+    'reprezentată de dl. ing. Xantor',
+    'dna Xantor',
+    'Dl. Qvelbec',
+    'dnă Xantor',
+    'dl. col. (r) Xantor',
+    'Dna. prof. Qvelbec',
+    'dna general de brigadă cu o stea Xantor',
+    '1. dl Xantor',
+    'd-na Xantor',
+    'D-lui Xantor',
+    'd\u2011nei Xantor',
+    'cererea dnei Xantor',
+    'domnule Xantor',
+    'd-nilor Xantor și Qvelbec',
+    'd-șoara Xantor',
+    'd-rei Xantor',
+    'd- na Xantor',
+    'd-\nna Xantor',
+    'd\u2212na Xantor',
+    'dom\u00adnului Xantor',
+    'dom\u200bnului Xantor',
+    'Pop\u00adescu Xantor',
+    'domnul\u200bXantor',
+    'dl\ufeffXantor',
+    'Popescu\ufeffIon',
+    'administrator, dl Xantor',
+    'și/sau dl Xantor',
+  ])('finds a form of address, or a known name word beside a word with a capital: %s', (text) => {
     expect(namesPerson(text)).toBe(true);
   });
 
@@ -46,8 +83,30 @@ describe('namesPerson', () => {
     'Consiliul Uniunii Europene',
     'Popescu, 2 ha, Xantor',
     'Popescu; Xantor',
+    'domnia legii',
+    'domeniul public',
+    'condamna',
+    'da, la nr. 5 lit. d',
+    // the short forms are other words as well
+    'hemoglobina sub 10 g/dl la Pacienți',
+    'LDL peste 190 mg / dl la pacienții cu Diabet',
+    '5 dl Apă',
+    'calciu în mg dL Valori',
+    'sare DL Tartric',
+    'procurori din cadrul DNA București',
+    'extracția DNA Uman',
+    'un dl și o jumătate de apă distilată se adaugă în Vas',
+    'la un dl de soluție cu pH neutru',
   ])('finds none in single words and in words apart: %s', (text) => {
     expect(namesPerson(text)).toBe(false);
+  });
+
+  it('reads a long text after a short form in no time', () => {
+    const start = performance.now();
+    expect(namesPerson(`dl ${'a'.repeat(50_000)}`)).toBe(false);
+    expect(namesPerson(`dl ${'a '.repeat(50_000)}`)).toBe(false);
+    expect(namesPerson(`${'1 '.repeat(20_000)}dl x`)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(500);
   });
 });
 
@@ -152,6 +211,19 @@ describe('passageOf', () => {
   ] as const)('%s, %o, "%s": %s, for a person %s', (where, act, passage, other, person) => {
     expect(passageOf(passage, where, act, false)).toBe(other);
     expect(passageOf(passage, where, act, true)).toBe(person);
+  });
+
+  it('judges the words before the passage with it', () => {
+    const said = (before: string, act: PassageAct, where: 'article' | 'text' = 'article') =>
+      passageOf('Xantor, impozitul pe teren', where, act, false, before);
+    expect(said('reprezentată de dl. ', closed)).toBe('place');
+    expect(said('de doamna prof. univ. dr. ', closed)).toBe('place');
+    expect(said('formulată de Popescu ', open, 'text')).toBe('place');
+    expect(said('formulată de comisie. ', closed)).toBe('shown');
+    // they only ever hold back more
+    for (const before of ['', 'pct. 3\n', 'administrator/'])
+      expect(passageOf('dl Xantor, impozit', 'article', closed, false, before)).toBe('place');
+    expect(said('reprezentată de dl. ', open)).toBe('shown');
   });
 
   it('has no passage to show without a snippet', () => {

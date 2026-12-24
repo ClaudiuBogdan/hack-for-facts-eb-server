@@ -51,6 +51,7 @@ interface VerifiedRow {
   address: string | null;
   label_raw: string | null;
   same_wording: boolean;
+  in_article: boolean;
   composed: boolean;
   ordinal: number;
   provision_seq: number | null;
@@ -129,6 +130,7 @@ export const makeLegalV2HitVerifier = (
                hit.char_start + preceding.length as char_start, hit.char_end + preceding.length as char_end,
                (hit.provision_seq is null
                 or (hit.content_key is not null and p.content_key = hit.content_key)) as same_wording,
+               coalesce(p.kind in ('articol', 'ART') or p.address ~ '(^|/)art:', false) as in_article,
                gate.source_url, gate.composition_digest
           from hit
           join legal_v2.forms f
@@ -188,6 +190,7 @@ export const makeLegalV2HitVerifier = (
         address: row.address,
         label: row.label_raw,
         sameWording: row.same_wording,
+        inArticle: row.in_article,
         servedForm: {
           versionKind: versionKindOf(row.form_kind),
           versionDate: row.portal_order_date,

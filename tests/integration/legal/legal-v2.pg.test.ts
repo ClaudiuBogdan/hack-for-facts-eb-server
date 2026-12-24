@@ -519,6 +519,7 @@ run('legal_v2 on real DDL', () => {
       use: { unitId: '2' },
       address: 'art:1',
       label: 'Articolul 1',
+      inArticle: true,
       sameWording: true,
       servedForm: {
         documentId: 'f101',
@@ -527,6 +528,42 @@ run('legal_v2 on real DDL', () => {
       },
     });
     expect(verified.get(6)?.sameWording).toBe(false);
+  });
+
+  it.each([
+    ['articol', null, true],
+    ['ART', null, true],
+    ['alineat', 'art:5/alin:2', true],
+    ['punct', 'anexa:1/art:5', true],
+    ['alineat', 'cap:1/art:5/alin:2', true],
+    ['punct', 'pct:2/art:5', true],
+    ['punct', 'pct:II/pct:10', false],
+    ['litera', 'cap:IV/lit:A', false],
+    ['litera', null, false],
+    ['anexa', 'part:1', false],
+  ])('knows a provision of kind %s at %s for an article: %s', async (kind, address, inArticle) => {
+    const trx = await db.startTransaction().execute();
+    try {
+      // units are sealed; the test alone writes past their guard
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`update legal_v2.unit_provisions set kind = ${kind}, address = ${address}
+        where unit_id = 2 and provision_seq = 0`.execute(trx);
+      const verified = await makeLegalV2HitVerifier(trx).verifyUses([
+        {
+          key: 0,
+          actId: '7',
+          uses: [
+            {
+              ...{ formId: '101', unitId: '2', provisionSeq: 0 },
+              ...{ charStart: 0, charEnd: 3, contentKey: 'k1:abc' },
+            },
+          ],
+        },
+      ]);
+      expect(verified._unsafeUnwrap().get(0)?.inArticle).toBe(inArticle);
+    } finally {
+      await trx.rollback().execute();
+    }
   });
 
   it('verifies text outside every provision by its unit, and nothing over a withheld provision', async () => {
@@ -546,7 +583,7 @@ run('legal_v2 on real DDL', () => {
     )._unsafeUnwrap();
     expect([...verified.keys()]).toEqual([0]);
     expect(verified.get(0)).toMatchObject({
-      ...{ path: null, address: null, label: null, sameWording: true },
+      ...{ path: null, address: null, label: null, inArticle: false, sameWording: true },
       ...{ charStart: 0, charEnd: 2, servedForm: { documentId: 'f106' } },
     });
   });

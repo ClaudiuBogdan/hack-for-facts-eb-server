@@ -77,6 +77,8 @@ describe('query bodies', () => {
     expect(body).toContain('{"term":{"act_year":2015}}');
     expect(body).toContain('"text.folded^0.5"');
     expect(body).not.toContain('knn');
+    // a passage is shown only when its entry's text comes with it
+    expect(buildV2UnitsBody('impozit', {}, 5)['_source']).toContain('text');
     expect(JSON.stringify(buildV2ActsBody('codul fiscal', {}, 20))).toContain('act_name^1.5');
   });
 
@@ -223,7 +225,7 @@ describe('the engine transport', () => {
           text: answer([
             {
               _score: 2,
-              _source: { act_id: 7, citation_path: 'art:1', level: 'article_part' },
+              _source: { act_id: 7, citation_path: 'art:1', level: 'article_part', text: 'a x' },
               highlight: { text: ['<em>x</em>'] },
             },
           ]),
@@ -235,11 +237,45 @@ describe('the engine transport', () => {
     expect(acts._unsafeUnwrap().hits[0]).toMatchObject({
       actId: '7',
       snippet: '<em>x</em>',
+      before: 'a ',
       inArticle: true,
     });
     const units = await engine.searchUnits('x', {}, 5);
     expect(units._unsafeUnwrapErr().message).toContain('index is not legal-v2-test/units/1');
     expect(calls).toContain('GET /legal-v2-test-acts-20261118/_mapping');
+  });
+
+  it('reads the seven words before a passage, and shows none that its text does not hold', async () => {
+    const text = 'unu doi trei patru cinci șase șapte\nopt impozitul pe teren';
+    const found = [
+      { text, passage: 'impozitul pe <em>teren</em>' },
+      { text, passage: 'unu <em>doi</em>' },
+      { text, passage: 'alt <em>teren</em>' },
+      { text: undefined, passage: '<em>teren</em>' },
+    ];
+    const engine = makeLegalV2SearchEngine(
+      { url: 'https://os', actsIndex: 'legal-v2-test-acts-1', unitsIndex: 'legal-v2-test-units-1' },
+      (_method, path) =>
+        Promise.resolve({
+          status: 200,
+          text: path.endsWith('/_mapping')
+            ? mapping('legal-v2-test/units/1')
+            : answer(
+                found.map((f) => ({
+                  _score: 1,
+                  _source: { act_id: 7, text: f.text },
+                  highlight: { text: [f.passage] },
+                }))
+              ),
+        })
+    );
+    const { hits } = (await engine.searchUnits('x', {}, 5))._unsafeUnwrap();
+    expect(hits.map((h) => [h.snippet, h.before])).toEqual([
+      ['impozitul pe <em>teren</em>', 'doi trei patru cinci șase șapte\nopt '],
+      ['unu <em>doi</em>', undefined],
+      [null, undefined],
+      [null, undefined],
+    ]);
   });
 
   it('takes a hit for an article by its level alone: an annex or a hit without a level is none', async () => {
@@ -346,7 +382,7 @@ describe('searchLegalV2Engine', () => {
         ok(new Map(ids.map((id) => [id, { open: true, sanctions: false, ...not[id] }] as const)))
       );
 
-  /** Verifies the uses whose form id is in `servable`; drops the rest. */
+  /** Verifies the uses whose form id is in `servable`; drops the rest. Form 70's are points, not articles. */
   const verifier = (servable: readonly string[]): LegalV2HitVerifier => ({
     verifyUses: (candidates) =>
       Promise.resolve(
@@ -370,7 +406,8 @@ describe('searchLegalV2Engine', () => {
                         // The verified occurrence's own facts.
                         address: use.provisionSeq === null ? null : `art:v${use.formId}`,
                         label: use.provisionSeq === null ? null : 'Articolul verificat',
-                        sameWording: use.formId === '77',
+                        inArticle: use.provisionSeq !== null && use.formId !== '70',
+                        sameWording: use.formId === '77' || use.formId === '70',
                         servedForm: {
                           versionKind: 'consolidare',
                           versionDate: '2024-03-01',
@@ -638,7 +675,7 @@ describe('searchLegalV2Engine', () => {
           {
             engine: engine([], hits),
             acts: repo(['1', '2', '3', '4'].map((id) => act(id, 'in-vigoare'))),
-            verifier: verifier(['77']),
+            verifier: verifier(['77', '70']),
             passageActs:
               facts === 'fails'
                 ? () => Promise.resolve(err(upstreamError('no facts', 'x')))
@@ -672,6 +709,47 @@ describe('searchLegalV2Engine', () => {
         acts: ['2'],
         passages: [['2', 'impozit', 'b77', 'Articolul verificat']],
       });
+    });
+
+    it('takes a place for an article when the index and the provision agree', async () => {
+      const point = (id: string, snippet: string): V2EngineHit => {
+        const found = inside(id, snippet);
+        return { ...found, uses: found.uses.map((use) => ({ ...use, formId: '70' })) };
+      };
+      const hits = [
+        point('1', 'impozit'),
+        point('2', 'impozit'),
+        point('3', 'proprietar Xantor <em>Maria</em>'),
+        inside('4', 'impozit'),
+      ];
+      expect(shown(await search(hits, { 1: { open: false }, 4: { open: false } }))).toEqual({
+        acts: ['1', '2', '3', '4'],
+        passages: [
+          ['2', 'impozit', 'b70', 'Articolul verificat'],
+          ['3', null, 'b70', 'Articolul verificat'],
+          ['4', 'impozit', 'b77', 'Articolul verificat'],
+        ],
+      });
+    });
+
+    it('keeps the act of an article that has no provision, without its passage', async () => {
+      const hits = [{ ...outside('1', 'impozit'), inArticle: true }];
+      expect(shown(await search(hits, { 1: { open: false } }))).toEqual({
+        acts: ['1'],
+        passages: [],
+      });
+    });
+
+    it('judges a passage with the words before it', async () => {
+      const hits = [
+        { ...inside('1', 'Xantor, impozit'), before: 'reprezentată de dl. ' },
+        { ...inside('2', 'Xantor, impozit'), before: 'reprezentată de comisie. ' },
+      ];
+      const r = await search(hits, { 1: { open: false }, 2: { open: false } });
+      expect(r.sections.map((x) => [x.actId, x.snippet])).toEqual([
+        ['1', null],
+        ['2', 'Xantor, impozit'],
+      ]);
     });
 
     it('keeps the act and the place, not the passage that names a person', async () => {

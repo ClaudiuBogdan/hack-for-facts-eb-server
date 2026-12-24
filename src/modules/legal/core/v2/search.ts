@@ -81,6 +81,8 @@ export const V2_NAME_WINDOW = 50;
 export const V2_LEADING_NAMES = 3;
 /** A query of more content words is no name: only its words are looked for. */
 export const V2_FULL_NAME_WORDS = 30;
+/** Words before a passage that are judged with it: a passage may begin between a title and its name. */
+export const V2_WORDS_BEFORE = 7;
 /** Outline reads of one search at the same time (the pool of a process holds ten). */
 const OUTLINE_READS = 4;
 /** Passages kept per act. */
@@ -189,6 +191,7 @@ export const buildV2UnitsBody = (
     'uses.char_start',
     'uses.char_end',
     'uses.provision_content_key',
+    'text',
   ],
   query: {
     bool: {
@@ -230,7 +233,12 @@ export interface V2EngineHit {
   readonly citationPath: string | null;
   readonly headingPath: string | null;
   readonly snippet: string | null;
-  /** Units index only: the wording stands in an article; an annex or a preamble is none. */
+  /** The words that stand before the snippet in its text, up to `V2_WORDS_BEFORE`. */
+  readonly before?: string;
+  /**
+   * Units index only: the index filed the wording as an article's; an annex or a preamble is none.
+   * `VerifiedUse.inArticle` decides with it.
+   */
   readonly inArticle?: boolean;
   /** Units index only: where the wording is used, as the index recorded it. */
   readonly uses: readonly V2HitUse[];
@@ -288,6 +296,8 @@ export interface VerifiedUse {
   readonly address: string | null;
   /** The provision's label as the page wrote it. */
   readonly label: string | null;
+  /** The provision is an article or stands inside one, as legal_v2 holds it. */
+  readonly inArticle: boolean;
   /** True when the provision's content key equals the indexed wording's key. */
   readonly sameWording: boolean;
 }
@@ -483,8 +493,12 @@ export const searchLegalV2Engine = async (
     if (use === undefined) continue;
     const act = (facts.isOk() ? facts.value.get(h.actId) : undefined) ?? UNKNOWN_ACT;
     const where =
-      h.inArticle === true ? 'article' : use.use.provisionSeq === null ? 'text' : 'provision';
-    const passage = passageOf(use.sameWording ? h.snippet : null, where, act, person);
+      h.inArticle === true && use.inArticle
+        ? 'article'
+        : h.inArticle !== true && use.use.provisionSeq === null
+          ? 'text'
+          : 'provision';
+    const passage = passageOf(use.sameWording ? h.snippet : null, where, act, person, h.before);
     if (passage !== 'none') kept.set(h, { use, passage });
   }
 
