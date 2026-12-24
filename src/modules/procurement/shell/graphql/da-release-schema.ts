@@ -125,7 +125,9 @@ export const daReleaseTypeDefs = /* GraphQL */ `
     """
     Free text is restricted until it passes the privacy review: title and description are null
     with titleWithheld / descriptionWithheld = "privacy" unless the field is marked public. Show
-    categoryLabel as the purchase's name while the title is withheld.
+    categoryLabel as the purchase's name while the title is withheld. In a served text, private
+    people's names are replaced by [nume], the street part of their home address by [adresa], and
+    the series and number of an identity card by [CI***].
     """
     title: String
     titleWithheld: String

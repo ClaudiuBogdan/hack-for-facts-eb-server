@@ -31,13 +31,15 @@ import {
 } from '@/modules/shared/index.js';
 
 import { DA_NATURAL_PERSON_BUCKET } from './constants.js';
-import { publicPartyName, servedFreeText } from './free-text-rule.js';
+import { NO_NAMES, privateNamesIn, publicPartyName, servedFreeText } from './free-text-rule.js';
 import {
   servedSupplierName,
   undisclosedNaming,
   type ServedSupplierKind,
   type SupplierNaming,
 } from './supplier-naming.js';
+
+import type { KnownNames } from '@/common/privacy/private-person.js';
 
 // ── Contract enums ───────────────────────────────────────────────────────────
 
@@ -234,10 +236,11 @@ export type DaWithheld = 'privacy';
  */
 const gated = (
   text: string | null,
-  isPublic: boolean
+  isPublic: boolean,
+  names: KnownNames
 ): { readonly value: string | null; readonly withheld: DaWithheld | null } =>
   isPublic
-    ? { value: text === null ? null : servedFreeText(text), withheld: null }
+    ? { value: text === null ? null : servedFreeText(text, names), withheld: null }
     : { value: null, withheld: 'privacy' };
 
 export interface DaParty {
@@ -439,7 +442,21 @@ const toRule = (record: DaPurchaseRecord): Result<DaValueRule | null, ApiError> 
   });
 };
 
-export const toPurchase = (record: DaPurchaseRecord): Result<DaPurchase, ApiError> => {
+/** The private people that the public texts of a purchase, and of the lines read with it, name. */
+export const purchaseNames = (
+  record: DaPurchaseRecord,
+  items: readonly DaItemRecord[] = []
+): KnownNames =>
+  privateNamesIn([
+    record.titlePublic ? record.title : null,
+    record.descriptionPublic ? record.description : null,
+    ...items.map((item) => (item.namePublic ? item.name : null)),
+  ]);
+
+export const toPurchase = (
+  record: DaPurchaseRecord,
+  names: KnownNames = purchaseNames(record)
+): Result<DaPurchase, ApiError> => {
   if (!member(DA_OUTCOMES, record.outcome)) return err(refused('outcome'));
   if (!isDecimalText(record.reportedValue) || !isDecimalText(record.countedValue))
     return err(refused('value'));
@@ -455,8 +472,8 @@ export const toPurchase = (record: DaPurchaseRecord): Result<DaPurchase, ApiErro
   if (rule.isErr()) return err(rule.error);
 
   const reason = record.notCountedReason;
-  const title = gated(record.title, record.titlePublic);
-  const description = gated(record.description, record.descriptionPublic);
+  const title = gated(record.title, record.titlePublic, names);
+  const description = gated(record.description, record.descriptionPublic, names);
   return ok({
     purchaseId: record.purchaseId,
     nativeId: record.nativeId,
@@ -497,7 +514,10 @@ export const toPurchase = (record: DaPurchaseRecord): Result<DaPurchase, ApiErro
   });
 };
 
-export const toItem = (record: DaItemRecord): Result<DaItem, ApiError> => {
+export const toItem = (
+  record: DaItemRecord,
+  names: KnownNames = NO_NAMES
+): Result<DaItem, ApiError> => {
   if (
     !isDecimalText(record.quantity) ||
     !isDecimalText(record.requestedQuantity) ||
@@ -506,8 +526,8 @@ export const toItem = (record: DaItemRecord): Result<DaItem, ApiError> => {
     !isDecimalText(record.reportedLineValue)
   )
     return err(refused('item value'));
-  const name = gated(record.name, record.namePublic);
-  const unit = gated(record.unit, record.unitPublic);
+  const name = gated(record.name, record.namePublic, names);
+  const unit = gated(record.unit, record.unitPublic, names);
   return ok({
     itemIndex: record.itemIndex,
     name: name.value,

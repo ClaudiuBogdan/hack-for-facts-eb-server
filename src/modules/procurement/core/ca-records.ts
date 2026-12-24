@@ -28,11 +28,15 @@ import { databaseError, type ApiError } from '@/modules/shared/index.js';
 
 import {
   hasPersonCodeRun,
+  NO_NAMES,
+  privateNamesIn,
   publicFreeText,
   publicPartyName,
   servedFreeText,
 } from './free-text-rule.js';
 import { servedSupplierName, undisclosedNaming, type SupplierNaming } from './supplier-naming.js';
+
+import type { KnownNames } from '@/common/privacy/private-person.js';
 
 /**
  * The published window's first award day when the release names none (owner, 24 Nov: contracts
@@ -420,14 +424,22 @@ export const toCaWinner = (row: CaWinnerRow): CaWinner => {
   };
 };
 
-export const toCaLot = (row: CaLotRow): Result<CaLot, ApiError> => {
+/** The private people that the texts of an award, its lots and its descriptions name. */
+export const awardNames = (
+  title: string | null,
+  lots: readonly CaLotRow[],
+  descriptions: readonly CaDescription[]
+): KnownNames =>
+  privateNamesIn([title, ...lots.map((lot) => lot.title), ...descriptions.map((d) => d.text)]);
+
+export const toCaLot = (row: CaLotRow, names: KnownNames = NO_NAMES): Result<CaLot, ApiError> => {
   if (!Number.isSafeInteger(row.lotOrder)) return err(refused('lot order'));
   if (row.estimatedValue !== null && !/^-?[0-9]+(\.[0-9]+)?$/u.test(row.estimatedValue))
     return err(refused('lot estimate'));
   return ok({
     lotOrder: row.lotOrder,
-    lotNumber: publicFreeText(row.lotNumber),
-    title: publicFreeText(row.title),
+    lotNumber: publicFreeText(row.lotNumber, names),
+    title: publicFreeText(row.title, names),
     cpvCode: row.cpvCode,
     estimatedValue: row.estimatedValue,
     currency: row.currency,
@@ -437,9 +449,9 @@ export const toCaLot = (row: CaLotRow): Result<CaLot, ApiError> => {
 };
 
 /** A labelled description as served. */
-export const toCaDescription = (row: CaDescription): CaDescription => ({
+export const toCaDescription = (row: CaDescription, names: KnownNames): CaDescription => ({
   ...row,
-  text: servedFreeText(row.text),
+  text: servedFreeText(row.text, names),
 });
 
 /** Winners by their order, unordered rows last (stable: the read order breaks ties). */
