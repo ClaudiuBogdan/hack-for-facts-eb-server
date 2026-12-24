@@ -474,6 +474,22 @@ describe('decideSubject (personal-data ruling, owner 2026-12-04)', () => {
     }
   });
 
+  it('is null when the line names a case against the state', () => {
+    for (const line of [
+      'privind hotărârea în Cauza Qvelbec împotriva României',
+      'privind cauzele Qvelbec și alții ÎMPOTRIVA  ROMÂNIEI',
+      'în cauza Qvelbec împotriva României, din 5 mai 2005',
+    ]) {
+      expect(decideSubject('OPEN', plain(line)), line).toEqual({
+        subject: null,
+        reason: 'name_word',
+      });
+      expect(decideIndexing(felul('rule-making'), [plain(line)]).indexing).toBe('OPEN');
+    }
+    const other = 'privind protecția împotriva incendiilor în România';
+    expect(servedSubject('OPEN', plain(other))).toBe(other);
+  });
+
   it('knows every form of those words', () => {
     const person = ['persoana', 'persoană', 'persoane', 'persoanei', 'persoanele', 'persoanelor'];
     const citizen = [
