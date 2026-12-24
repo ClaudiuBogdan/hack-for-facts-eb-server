@@ -36,25 +36,28 @@ describe('private people in a text', () => {
     ['Ochelari pentru beneficiara Popescu\u00A0Ana', 'Ochelari pentru beneficiara [nume]'],
     // Words that only look like a book, an office or an institution's staff.
     [
-      'Ochelari de vedere (Popescu Ana), furnizor autorizat',
+      'Ochelari de vedere (Popescu Hadasa), furnizor autorizat',
       'Ochelari de vedere ([nume]), furnizor autorizat',
     ],
-    ['Scaun cu rotile, tratament pentru Popescu Ana', 'Scaun cu rotile, tratament pentru [nume]'],
     [
-      'Analize beneficiar Popescu Ion, Spitalul Universitar',
+      'Scaun cu rotile, tratament pentru Popescu Hadasa',
+      'Scaun cu rotile, tratament pentru [nume]',
+    ],
+    [
+      'Analize beneficiar Popescu Betuel, Spitalul Universitar',
       'Analize beneficiar [nume], Spitalul Universitar',
     ],
     [
-      'Analize beneficiar Popescu Ion, Universitatea Exemplu',
-      'Analize beneficiar Popescu Ion, Universitatea Exemplu',
+      'Medicamente beneficiar Popescu Betuel, Universitatea Exemplu',
+      'Medicamente beneficiar Popescu Betuel, Universitatea Exemplu',
     ],
     [
-      'Analize beneficiar Popescu Ion, studii postuniversitare',
-      'Analize beneficiar Popescu Ion, studii postuniversitare',
+      'Analize beneficiar Popescu Betuel, studii postuniversitare',
+      'Analize beneficiar Popescu Betuel, studii postuniversitare',
     ],
     // An age behind each name of a list.
     [
-      'beneficiarii Popescu Ana (12 ani), Ionescu Dan (13 ani)',
+      'beneficiarii Popescu Hadasa (12 ani), Ionescu Vilian (13 ani)',
       'beneficiarii [nume] (12 ani), [nume] (13 ani)',
     ],
     // Places, companies and institutions that carry a person's name.
@@ -77,27 +80,82 @@ describe('private people in a text', () => {
     ],
     ['domiciliata in Exemplu, teren cad. 123, str. Lunga nr. 12', null],
   ])('reads an address behind a name: %j', (rest, served) => {
-    const text = `Popescu Ana si ${rest}`;
-    expect(put(text, homeAddressRanges(text), '[adresa]')).toBe(`Popescu Ana si ${served ?? rest}`);
+    const text = `Popescu Hadasa si ${rest}`;
+    expect(put(text, homeAddressRanges(text), '[adresa]')).toBe(
+      `Popescu Hadasa si ${served ?? rest}`
+    );
   });
 
   it('finds a known name again without a role, in any order, case and accents', () => {
     const again = (text: string): string =>
-      put(text, sameNameRanges(text, knownNames(['Popescu Ana-Maria'])), '[nume]');
-    expect(again('Ochelari Ana Popescu, factura 1')).toBe('Ochelari [nume], factura 1');
-    expect(again('OCHELARI POPESCU ANA MARIA')).toBe('OCHELARI [nume]');
-    expect(again('Pópescu Ană')).toBe('[nume]');
+      put(text, sameNameRanges(text, knownNames(['Popescu Hadasa-Eusebia'])), '[nume]');
+    expect(again('Ochelari Hadasa Popescu, factura 1')).toBe('Ochelari [nume], factura 1');
+    expect(again('OCHELARI POPESCU HADASA EUSEBIA')).toBe('OCHELARI [nume]');
+    expect(again('Pópescu Hădasa')).toBe('[nume]');
     // One of its words alone is no person, and neither are two far apart.
     expect(again('Strada Popescu nr. 1')).toBe('Strada Popescu nr. 1');
-    expect(again('Ana are o strada Popescu')).toBe('Ana are o strada Popescu');
-    // Of a name that ran on into other words, only its listed words count.
-    const ranOn = knownNames(['POPESCU ANA PROTEZA SOLD']);
+    expect(again('Hadasa are o strada Popescu')).toBe('Hadasa are o strada Popescu');
+    // A surname that is in no list belongs to the name, wherever it stands.
+    const rare = knownNames(['Dasulescu Hadasa Eusebia']);
+    for (const text of ['Dasulescu Hadasa', 'HADASA EUSEBIA DASULESCU', 'Hadasa Dasulescu Eusebia'])
+      expect(
+        put(`Rame ${text}, 1 buc`, sameNameRanges(`Rame ${text}, 1 buc`, rare), '[nume]')
+      ).toBe('Rame [nume], 1 buc');
+    // A word that comes twice belongs to both places.
+    const twice = 'Hadasa Popescu Hadasa';
+    expect(sameNameRanges(twice, knownNames(['Popescu Hadasa']))).toEqual([
+      { start: 0, end: twice.length },
+    ]);
+    // With one listed word, the others stand for the name without it too.
+    const oneListed = knownNames(['Hadasa Dasulescu Exemplescu']);
+    expect(
+      put(
+        'Rame Dasulescu Exemplescu',
+        sameNameRanges('Rame Dasulescu Exemplescu', oneListed),
+        '[nume]'
+      )
+    ).toBe('Rame [nume]');
+    // Of a name that ran on into other words, a place without a listed word is no name.
+    const ranOn = knownNames(['POPESCU HADASA PROTEZA SOLD']);
     expect(sameNameRanges('Proteza sold cimentata', ranOn)).toEqual([]);
-    expect(put('Rame Ana Popescu', sameNameRanges('Rame Ana Popescu', ranOn), '[nume]')).toBe(
+    expect(put('Rame Hadasa Popescu', sameNameRanges('Rame Hadasa Popescu', ranOn), '[nume]')).toBe(
       'Rame [nume]'
     );
-    expect(sameNameRanges('Popescu Ana', knownNames([]))).toEqual([]);
-    expect(sameNameRanges('Popescu Ana', knownNames(['Popescu']))).toEqual([]);
+    expect(sameNameRanges('Popescu Hadasa', knownNames([]))).toEqual([]);
+    expect(sameNameRanges('Popescu Hadasa', knownNames(['Popescu']))).toEqual([]);
+  });
+
+  it.each([
+    // Between the words of one name: no bracket, and before a word of no list only spaces and hyphens.
+    ['Popescu Hadasa', 'Rame Popescu (Hadasa)', 'Rame Popescu (Hadasa)'],
+    ['Dasulescu Hadasa', 'Rame Hadasa, Dasulescu', 'Rame Hadasa, Dasulescu'],
+    ['Dasulescu Hadasa', 'Rame Dasulescu, Hadasa', 'Rame [nume]'],
+    ['Dasulescu Hadasa', 'Rame Hadasa-Dasulescu', 'Rame [nume]'],
+    // Of a practice's name only the listed words name the person.
+    ['Birou Notarial Dasulescu Hadasa Popescu', 'Rame Popescu Hadasa', 'Rame [nume]'],
+    ['Birou Notarial Dasulescu Hadasa Popescu', 'Birou Notarial', 'Birou Notarial'],
+    ['Birou Notarial Dasulescu Hadasa Popescu', 'Rame Dasulescu Hadasa', 'Rame Dasulescu Hadasa'],
+  ])('knows %j again, or not: %j', (name, text, served) => {
+    expect(put(text, sameNameRanges(text, knownNames([name])), '[nume]')).toBe(served);
+  });
+
+  it.each([
+    // The surname of no list before two given names, and names of four words.
+    [
+      'Analize medicale, sala verde: Dasulescu Hadasa Eusebia',
+      'Analize medicale, sala verde: [nume]',
+    ],
+    ['Fizioterapie Popescu Hadasa Eusebia Betuel', 'Fizioterapie [nume]'],
+    // The profession stands behind the whole name.
+    ['Fizioterapie Popescu Hadasa Eusebia, medic', 'Fizioterapie Popescu Hadasa Eusebia, medic'],
+    // One word twice is no name, and behind a street's name nothing more is read.
+    ['Fizioterapie Hadasa Hadasa', 'Fizioterapie Hadasa Hadasa'],
+    [
+      'Fizioterapie str. Popescu Hadasa Betuel Ionescu',
+      'Fizioterapie str. Popescu Hadasa Betuel Ionescu',
+    ],
+  ])('reads a bare name behind a service: %j', (text, served) => {
+    expect(put(text, personNameRanges(text), '[nume]')).toBe(served);
   });
 
   it('reads a long text in a time that grows with its length', () => {
