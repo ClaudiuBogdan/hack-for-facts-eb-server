@@ -98,40 +98,23 @@ export const searchParliamentSpeechesInput = {
     .enum(['recent', 'best_match'])
     .optional()
     .describe(
-      'recent (default) = newest first, exact-text q, needs a mandateKey or a date window. best_match = the 200 speeches of the whole history that match the words of q best, each with an excerpt; needs q and no bound.'
+      'recent (default) requires a mandateKey or both dates (up to 366 days inclusive). best_match ranks up to 200 hits across history or within filters.'
     ),
   q: z
     .string()
     .optional()
     .describe(
-      'Free-text substring (case-insensitive, diacritic-sensitive) over speech title + summary; with a mandateKey (or a window of at most 92 days) it also searches the verbatim transcript. Does NOT bound the scan by itself. With sort best_match it is REQUIRED, at most 300 characters: matched by word stem, any word counts, with or without diacritics.'
+      'best_match requires text (up to 300 characters). Any stemmed word can match, accents optional. recent uses an accent-sensitive substring (up to 200 characters) in titles and summaries, plus transcripts for a mandate or a window of up to 92 days inclusive.'
     ),
-  mandateKey: z
-    .string()
-    .optional()
-    .describe(
-      'Speaker mandate key (e.g. 2:2020:12). BOUNDS the query — required unless BOTH from and to are given (optional with sort best_match).'
-    ),
+  mandateKey: z.string().optional().describe('Speaker mandate ID, e.g. 2:2020:12.'),
   chamber: z
     .enum(['camera_deputatilor', 'senat', 'comun'])
     .optional()
-    .describe(
-      'Assembly of the sitting (comun = a joint sitting). Does NOT bound the scan by itself.'
-    ),
-  from: z
-    .string()
-    .optional()
-    .describe(
-      'Window start date (YYYY-MM-DD). Without a mandateKey the tool REQUIRES both from and to, at most 366 days apart (at most 92 days for transcript-deep q search). Optional, and of any length, with sort best_match.'
-    ),
-  to: z.string().optional().describe('Window end date (YYYY-MM-DD), inclusive. See from.'),
+    .describe('comun means a joint sitting.'),
+  from: z.string().optional().describe('First date, inclusive (YYYY-MM-DD).'),
+  to: z.string().optional().describe('Last date, inclusive (YYYY-MM-DD).'),
   limit: z.number().int().min(1).max(100).optional().describe('Max speeches (default 20).'),
-  after: z
-    .string()
-    .optional()
-    .describe(
-      'Opaque pagination cursor from a previous call (meta.nextCursor). Valid only with the SAME sort/q/mandateKey/chamber/from/to — a changed query invalidates the cursor.'
-    ),
+  after: z.string().optional().describe('meta.nextCursor for the same sort, text and filters.'),
 };
 
 /**

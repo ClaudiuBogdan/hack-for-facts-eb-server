@@ -104,6 +104,17 @@ def schedule_id(sample, args):
     return digest.hexdigest()
 
 
+def count_retries(calls, *, speeches=False):
+    """Count later calls to a tool that failed, including changes to its arguments."""
+    failed = set()
+    retries = 0
+    for name, result in calls:
+        retries += int(name in failed)
+        if result in (None, "failure") or (speeches and isinstance(result, dict) and result.get("code") != "ok"):
+            failed.add(name)
+    return retries
+
+
 def trial(job, tools, model, cli, *, evaluate=None):
     context = job.get("context", {})
     home = Path.home().resolve()
@@ -115,7 +126,7 @@ def trial(job, tools, model, cli, *, evaluate=None):
             raise SystemExit("OpenCode storage must use the standard directory")
         if "memberTrial" in context:
             from members import command as member_command
-            command = member_command(root)
+            command = member_command(root, context.get("speeches") is True)
         elif "scopeTrial" in context:
             from legislation_scope import command as scope_command
             command = scope_command(root, job["names"][0], job["arm"], context["period"], context.get("fixture"))
@@ -222,8 +233,7 @@ def trial(job, tools, model, cli, *, evaluate=None):
         catalog_seen = listed.exists() and listed.read_text(encoding="ascii") == str(len(permitted))
         if status == "finished" and not catalog_seen:
             status = "missing_catalog"
-        retries = sum(any(old[0] == name and old[1] in (None, "failure") for old in calls[:i])
-                      for i, (name, _) in enumerate(calls))
+        retries = count_retries(calls, speeches=context.get("memberTrial") and context.get("speeches"))
         detail = {}
         if evaluate is None:
             verdict = outcome(job["id"], " ".join(answers), calls, status)

@@ -1,16 +1,10 @@
-/** Real Parliament handlers, synthetic public facts, isolated stdio transport. */
-import { appendFileSync, writeFileSync } from 'node:fs';
-
-// eslint-disable-next-line import-x/no-unresolved -- SDK wildcard export
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { ok } from 'neverthrow';
 
+import { serveTrial } from './serve-trial.js';
 import {
   makeParliamentMcpTools,
   type ParliamentMcpDeps,
 } from '../../src/modules/parliament/shell/mcp/tools.js';
-import { createMcpHttpDispatcher } from '../../src/modules/shared/index.js';
-import { createKernelMcpServer } from '../../src/modules/shared/shell/mcp/server.js';
 
 const people = [
   ['701', 'Ana Miron', 'ana miron'],
@@ -92,62 +86,32 @@ const tools = makeParliamentMcpTools({
 } as unknown as ParliamentMcpDeps).filter(
   (t) => t.name === 'resolve_parliament_filters' || t.name === 'get_parliament_member_activity'
 );
-const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer(tools));
-const transport = new StdioServerTransport();
-let calls = 0;
-const handle = async (message: Parameters<NonNullable<typeof transport.onmessage>>[0]) => {
-  if (!('method' in message && 'id' in message)) return;
-  const call = message.method === 'tools/call';
-  const response =
-    call && ++calls > 4
-      ? {
-          jsonrpc: '2.0' as const,
-          id: message.id,
-          result: { isError: true, content: [{ type: 'text', text: 'Stop' }] },
-        }
-      : await dispatcher.dispatch(message);
-  if (response === null) return;
-  if (message.method === 'tools/list') writeFileSync('listed', String(tools.length));
-  if (call) {
-    const data = (
-      response.result as
-        | {
-            structuredContent?: {
-              ok: boolean;
-              items?: { value: string }[];
-              item?: {
-                votes: { voteKey: string; mandateKey?: string }[];
-                control: { itemKey: string; sourceUrl: string }[];
-                mandates?: { mandateKey: string; link: string }[];
-              };
-              link?: string;
-              query?: unknown;
+await serveTrial(tools, (result) => {
+  const data = (
+    result as
+      | {
+          structuredContent?: {
+            ok: boolean;
+            items?: { value: string }[];
+            item?: {
+              votes: { voteKey: string; mandateKey?: string }[];
+              control: { itemKey: string; sourceUrl: string }[];
+              mandates?: { mandateKey: string; link: string }[];
             };
-          }
-        | undefined
-    )?.structuredContent;
-    const label =
-      data?.ok !== true
-        ? null
-        : {
-            query: data.query,
-            ids: data.items?.map((i) => i.value),
-            votes: data.item?.votes.map(({ voteKey, mandateKey }) => ({ voteKey, mandateKey })),
-            mandates: data.item?.mandates?.map(({ mandateKey, link }) => ({ mandateKey, link })),
-            control: data.item?.control.map(({ itemKey, sourceUrl }) => ({ itemKey, sourceUrl })),
-            link: data.link,
+            link?: string;
+            query?: unknown;
           };
-    appendFileSync('events.jsonl', JSON.stringify([message.params?.['name'], label]) + '\n');
-  }
-  await transport.send(response as Parameters<typeof transport.send>[0]);
-};
-let queue = Promise.resolve();
-transport.onmessage = (message) => {
-  queue = queue
-    .then(() => handle(message))
-    .catch(() => {
-      process.exitCode = 1;
-      return transport.close();
-    });
-};
-await transport.start();
+        }
+      | undefined
+  )?.structuredContent;
+  return data?.ok !== true
+    ? null
+    : {
+        query: data.query,
+        ids: data.items?.map((i) => i.value),
+        votes: data.item?.votes.map(({ voteKey, mandateKey }) => ({ voteKey, mandateKey })),
+        mandates: data.item?.mandates?.map(({ mandateKey, link }) => ({ mandateKey, link })),
+        control: data.item?.control.map(({ itemKey, sourceUrl }) => ({ itemKey, sourceUrl })),
+        link: data.link,
+      };
+});

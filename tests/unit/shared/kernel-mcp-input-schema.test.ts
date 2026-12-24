@@ -71,6 +71,8 @@ describe('kernel MCP input schema', () => {
     ['search_legal_acts', { q: 'burse' }],
     ['resolve_parliament_filters', { dim: 'person', q: 'Miron' }],
     ['get_parliament_member_activity', { personId: '703' }],
+    ['search_parliament_speeches', { q: 'burse', sort: 'best_match' }],
+    ['search_parliament_stenogram_sessions', { year: 2023 }],
   ] as const)(
     'rejects misplaced filters before dispatching %s on both transports',
     async (name, base) => {
@@ -91,7 +93,9 @@ describe('kernel MCP input schema', () => {
       const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer([guarded]));
       try {
         for (const extra of [
-          { year: 2021 },
+          name === 'search_parliament_stenogram_sessions'
+            ? { speaker: 'synthetic-value' }
+            : { year: 2021 },
           { filters: { year: { eq: 2021 } } },
           { filter: { year: { eq: 2021 } }, issuerSlug: 'synthetic-value' },
         ]) {

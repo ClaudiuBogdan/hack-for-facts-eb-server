@@ -196,6 +196,14 @@ describe('ranked speech pages', () => {
     expect(page.edges.map((e) => e.node.excerpt)).toEqual([null, null]);
   });
 
+  it('flags stale results even on an empty page', async () => {
+    const { deps, tool } = setup();
+    deps.speechSearch.rank = async () => ok({ hits: [], asOf, stale: true });
+    const result = await tool.handler({ sort: 'best_match', q: 'burse' });
+    expect(result.summary).toContain('Even the last page');
+    expect(result.summary).toContain(`${asOf} (stale)`);
+  });
+
   it('requires normalized text and an available index', async () => {
     const { deps, query, tool } = setup();
     for (const q of [undefined, '  ', 'x'.repeat(301), `stea ${'٣'.repeat(13)}`]) {
@@ -242,6 +250,7 @@ describe('ranked speech pages', () => {
         excerpt,
       },
     ]);
+    expect(result.summary).toContain('Showing 1 ranked hit (up to 200)');
     expect(result.meta).toEqual({
       sort: 'best_match',
       asOf,

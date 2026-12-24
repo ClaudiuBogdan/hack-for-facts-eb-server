@@ -2,6 +2,8 @@
 
 The earlier [activity check](mcp-execution.md#corrected-parliamentary-activity-case) supplied a mandate key and used a simplified event list. This pilot exercises the two real MCP handlers together. It checks which person's record supports the answer and which term a citation actually covers.
 
+See [speech discovery](mcp-speeches.md) for topic search, transcript coverage and reply citations.
+
 ## Pilot findings on 24 December 2026
 
 **The vote belongs to the mandate that supplied it.** In all four original sessions the model retrieved V28 but attributed it to the representative 2024 mandate. In all four revised sessions it reported the correct choice and linked the 2016 mandate. The revised sessions used nine calls in total, down from thirteen. This comparison tests a combined change. It cannot isolate how much each field helped.

@@ -24,6 +24,7 @@ import {
   searchParliamentSpeechesInput,
   searchParliamentStenogramSessionsInput,
 } from './io.js';
+import { SPEECH_SEARCH_SIZE } from '../../core/speech-search-query.js';
 import { searchParliamentSpeeches } from '../../core/speech-search.js';
 import {
   MEMBER_ACTIVITY_KINDS,
@@ -270,7 +271,8 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     name: 'search_parliament_speeches',
     title: 'Speeches in Parliament',
     description:
-      'What speakers said in Parliament (stenograme), by topic, chamber, speaker mandate or date. With q, sort best_match ranks up to 200 contributions across history and returns excerpts and sitting references. Ordinary search requires a speaker mandateKey (distinct from a name) or dates up to 366 days apart. Text matches titles and summaries, plus transcripts for a mandate or up to 92 days.',
+      'Individual parliamentary speeches (stenograme) by topic, chamber, mandate or date. best_match ranks transcript excerpts by relevance. recent lists speeches newest first. A speechKey identifies the turn in the debate.',
+    strictInput: true,
     inputShape: searchParliamentSpeechesInput,
     async handler(args): Promise<McpToolOutput> {
       const q = strArg(args, 'q');
@@ -326,7 +328,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
             hasNextPage: pageInfo.hasNextPage,
             nextCursor: pageInfo.endCursor,
           },
-          summary: `${n(edges.length)} speech(es), best match first; index as of ${asOf}.`,
+          summary: `Showing ${n(edges.length)} ranked hit${edges.length === 1 ? '' : 's'} (up to ${n(SPEECH_SEARCH_SIZE)}). Any query word can match. Even the last page cannot establish how many speeches discussed the topic. Index as of ${asOf}${stale === true ? ' (stale)' : ''}.`,
         };
       }
       const res = await listParliamentSpeeches(deps, {
@@ -342,7 +344,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           ? ''
           : page.searchDepth === 'FULL_TEXT'
             ? '; q searched title + summary + verbatim transcript'
-            : '; q searched title + summary only (transcript depth needs a single mandateKey or a window of at most 92 days)';
+            : '; only titles and summaries searched. Transcripts were not searched (requires a mandateKey or a window of up to 92 days inclusive)';
       return {
         ok: true,
         kind: PARLIAMENT_MCP_KINDS.speeches,
@@ -370,7 +372,10 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const stenogramErrorOut = (kind: string, error: ParliamentStenogramError): McpToolOutput => ({
     ok: false,
     kind,
-    error: error.message,
+    error:
+      error.type === 'SearchUnavailable' && kind === PARLIAMENT_MCP_KINDS.speeches
+        ? 'Ranked search unavailable. Recent speech search accepts a mandateKey or a date range of up to 366 days inclusive.'
+        : error.message,
     // `errorCode` is the kernel's transport-neutral field, aligned with GraphQL's
     // extensions.code — so an agent branches on the SAME vocabulary REST and GraphQL
     // use. `errorType` only exists for the kernel variants (the two module-owned ones
@@ -401,6 +406,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     description:
       'Index of parliamentary sittings (ședințe și stenograme) by chamber, dates, year, availability or speaker mandate. Includes session keys, official links and counts with source precision. No date bound required. Free-text q returns SEARCH_UNAVAILABLE.' +
       versionDescription,
+    strictInput: true,
     inputShape: searchParliamentStenogramSessionsInput,
     async handler(args): Promise<McpToolOutput> {
       const q = strArg(args, 'q');

@@ -29,16 +29,17 @@ QUESTIONS = {
 
 
 @lru_cache(maxsize=1)
-def bundle():
+def bundle(speeches=False):
+    entry = "speeches" if speeches else "members"
     return subprocess.check_output([
-        "node_modules/.bin/esbuild", "scripts/mcp-eval/members.ts", "--bundle", "--platform=node",
+        "node_modules/.bin/esbuild", f"scripts/mcp-eval/{entry}.ts", "--bundle", "--platform=node",
         "--format=esm", '--banner:js=import {createRequire} from "node:module";const require=createRequire(import.meta.url)',
     ], cwd=HERE.parents[1])
 
 
-def command(root):
+def command(root, speeches=False):
     root = root.resolve()
-    (root / "members.mjs").write_bytes(bundle())
+    (root / "members.mjs").write_bytes(bundle(speeches))
     node = shutil.which("node", path="/opt/homebrew/bin:/usr/bin:/bin")
     if not node:
         raise ValueError("Missing sandbox Node")
@@ -51,15 +52,15 @@ def review(job, answer, calls, status):
     return dict(outcome="review" if status == "finished" else status, answer=answer, trace=calls)
 
 
-def main():
+def run(questions, tools, *, speeches=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", choices=MODELS)
-    parser.add_argument("cases", nargs="+", choices=QUESTIONS)
+    parser.add_argument("cases", nargs="+", choices=questions)
     args = parser.parse_args()
     cli = shutil.which("opencode") or str(Path.home() / ".opencode/bin/opencode")
     for case in args.cases:
-        for language, question in zip(("ro", "en"), QUESTIONS[case]):
-            job = dict(id=case, names=TOOLS, arm="checkout", timeoutSeconds=140, context={"memberTrial": True},
+        for language, question in zip(("ro", "en"), questions[case]):
+            job = dict(id=case, names=tools, arm="checkout", timeoutSeconds=140, context={"memberTrial": True, "speeches": speeches},
                        language=language, question=question)
             row = trial(job, [], MODELS[args.model], cli, evaluate=review)
             del row["passed"]
@@ -70,4 +71,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run(QUESTIONS, TOOLS)
