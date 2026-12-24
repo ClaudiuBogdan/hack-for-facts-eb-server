@@ -353,7 +353,10 @@ const objectsAndQuery = /* GraphQL */ `
     beneficiaryName: String
     idAngajament: String
     contractNumber: String
+    "Null when the source has no title, or when it is withheld."
     contractTitle: String
+    "'privacy' when the source has a title that is withheld; null otherwise."
+    contractTitleWithheld: String
     componentCode: String
     measureCode: String
     totalValue: Money
@@ -413,7 +416,10 @@ const objectsAndQuery = /* GraphQL */ `
     itemKey: String
     commitmentBusinessId: String
     contractNumber: String
+    "Null when the source has no title, or when it is withheld."
     contractTitle: String
+    "'privacy' when the source has a title that is withheld; null otherwise."
+    contractTitleWithheld: String
     beneficiaryCui: CUI
     beneficiaryName: String
     beneficiaryType: String
