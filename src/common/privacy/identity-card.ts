@@ -124,3 +124,112 @@ export const cardRanges = (text: string, excerpt = false): Range[] => {
   }
   return out;
 };
+
+// ── Purchases ────────────────────────────────────────────────────────────────
+
+/**
+ * The same for the text of a purchase, a notice or a contract award. Such a text names goods with the
+ * words `cardRanges` looks for ("CI" is also a quality class, "BI-METAL" a kind of blade), so it has
+ * a narrower rule of its own, and `cardRanges` stays as it is. The examples are one list for every
+ * implementation of the rule: `tests/fixtures/procurement/text-mask-cases.json`.
+ */
+const ALONE = '(?<![\\p{L}\\p{Nd}])';
+const SEP = '[\\s.,:;()/_\\\\-]{0,20}';
+const NR = `(?:(?:nr|num[aă]r(?:ul)?|no)(?!\\p{L})${SEP})?`;
+/** Six digits, or two groups of three. */
+const SIX = '[0-9]{3}[ .]?[0-9]{3}(?![0-9])';
+const CARD =
+  `(?:${ALONE}[cb](?:\\.\\s?)?i\\.?(?![\\p{L}-])|` +
+  `${ALONE}(?:c[aă]r[tț](?:e|ea|ii)|act(?:ul|ului|e)?|buletin(?:ul|ului)?)\\s+(?:de\\s+)?identitate(?!\\p{L})|` +
+  `${ALONE}buletin(?:ul|ului)?(?!\\p{L}))`;
+const SERIES_WORD = '(?:seri[ae]i?|series)(?!\\p{L})';
+const AND = `(?:(?:și|si|cu|având|avand|este|are)\\s+|${NR.slice(0, -1)})?`;
+const TWO_LETTERS = '\\p{L}\\.?\\s?\\p{L}';
+
+/** 1. A card word, "seria", any two letters and the number, here also of five or seven digits. */
+const WITH_SERIA = new RegExp(
+  `${CARD}${SEP}${AND}${SERIES_WORD}${SEP}${AND}${SEP}(${TWO_LETTERS}${SEP}${NR}[0-9]{3}[ .]?[0-9]{2,4}(?![0-9]))`,
+  'giu'
+);
+/** 2. "seria" before the card word: "serie C.I. QW 123456", "seria și numărul CI QW 123456". */
+const SERIA_FIRST = new RegExp(
+  `${ALONE}${SERIES_WORD}${SEP}(?:(?:și|si|/)\\s*)?${NR}${SEP}${CARD}${SEP}(${TWO_LETTERS}${SEP}${NR}${SIX})`,
+  'giu'
+);
+/** 3. A card word in capitals, or written out, and directly a series in capitals: "CI QW 123456". */
+const CAPITALS = '(?!RO|SF|KG|UM|CO|CM|ML)\\p{Lu}{2}';
+const WITHOUT_SERIA = new RegExp(
+  `(?:${ALONE}(?:[CB]\\.?\\s?I\\.?|[cb]\\.i\\.|(?<=[/;,]\\s?)ci)(?![\\p{L}-])|` +
+    `${ALONE}(?:[Cc][aă]r[tț](?:e|ea|ii)|[Aa]ct(?:ul|ului)?|[Bb]uletin(?:ul|ului)?|CARTEA?|ACT|BULETIN)\\s+(?:de\\s+|DE\\s+)?(?:identitate|IDENTITATE)(?!\\p{L}))` +
+    `${SEP}(${CAPITALS}(?!\\p{L})[\\s.,:;/-]*(?:(?:nr|NR|Nr|num[aă]r(?:ul)?|NUM[AĂ]R(?:UL)?)[\\s.,:;/-]*)?${SIX})`,
+  'gu'
+);
+const UNIT_AFTER = /^\s*(?:KG|BUC|CUT|SET)\b/u;
+/**
+ * 4. "seria", two letters and six digits without a card word: when a personal code or the issuer
+ * stands within 60 characters and no other paper within 45 before.
+ */
+const SERIA_ALONE = new RegExp(`${ALONE}${SERIES_WORD}${SEP}(\\p{L}{2}${SEP}${NR}${SIX})`, 'giu');
+const PERSON_NEAR =
+  /(?<!\p{L})c\.?n\.?p(?!\p{L})|cod(?:ul)?\s+(?:numeric\s+)?personal|s\.?p\.?c\.?l?\.?e\.?p(?!\p{L})|eliberat\p{L}*\s+de\s+poli/iu;
+const OTHER_PAPER =
+  /(?:autoriza|atestat|certificat|licen|diplom|chitan|factur|poli[tțţ]|contract|carnet|bilet|[sș]asiu|aparat|echipament)[^;]{0,45}$/iu;
+const PERSON_WITHIN = 60;
+/** 5. A personal code, or its label, and directly a series: "[cod personal] QW 123456". */
+const AFTER_CODE = new RegExp(
+  '(?:\\[cod personal\\]|\\[CNP[^\\]]*\\]|(?<![0-9])[1-8][0-9]{12}(?![0-9]))[\\s.,:;/-]*(?:[CcBb]\\.?[Ii]\\.?[\\s.,:;-]*)?' +
+    `((?!MM)${CAPITALS}(?:\\s+|[\\s.,:;]*(?:nr|NR|Nr)[\\s.,:;]*)${SIX})`,
+  'gu'
+);
+/** 6. A text that arrives cut: the first digits of the number at its very end. */
+const AT_END = new RegExp(
+  `${CARD}${SEP}${AND}${SERIES_WORD}${SEP}${AND}${SEP}(${TWO_LETTERS}${SEP}${NR}[0-9]{1,5})(?=[\\s.\u2026]*$)`,
+  'giu'
+);
+
+/** 7. A card word or a delegate's paper, "nr." or nothing, and a series in capitals. */
+const NUMBERED = new RegExp(
+  `(?:${ALONE}(?:C\\.?I\\.?|B\\.?I\\.?)(?!\\p{L})[\\s.,:;-]*(?:nr|NR|Nr|num[aă]r(?:ul)?|NUM[AĂ]R(?:UL)?)[\\s.,:;-]*|` +
+    `${ALONE}(?:[Aa]ct(?:ul)?|ACT(?:UL)?|[Dd]ocument(?:ul)?|DOCUMENT(?:UL)?)\\s+(?:(?:de|DE)\\s+)?(?:[Dd]elegat(?:ului)?|DELEGAT(?:ULUI)?|[Ii]dentificare|IDENTIFICARE)[\\s.,:;-]*(?:(?:nr|NR|Nr|seria|Seria|SERIA)[\\s.,:;-]*)?)` +
+    `(${CAPITALS}[\\s.,:;-]*(?:(?:nr|NR|Nr)[\\s.,:;-]*)?[0-9]{6,7}(?![0-9]))`,
+  'gu'
+);
+/** 8. A role, a name of two to four words, and directly the series. */
+const NAME = '\\p{Lu}[\\p{L}.-]+(?:\\s+\\p{Lu}[\\p{L}.-]*){1,3}';
+const ROLE = new RegExp(
+  `${ALONE}(?:[Dd]elegat(?:ul|a|ului)?|DELEGAT(?:UL|A|ULUI)?|[Șș]ofer(?:ul|ului)?|[Ss]ofer(?:ul|ului)?|[ȘS]OFER(?:UL|ULUI)?|[Cc]onduc[aă]tor(?:ul)?\\s+auto|CONDUC[AĂ]TOR\\s+AUTO|[Pp]e\\s+numele|PE\\s+NUMELE|[Ss]ubsemnat(?:ul|a)|SUBSEMNAT(?:UL|A)|[ÎîIi]mputernicit(?:ul|a|ului)?)` +
+    `[\\s:,;-]*(?:(?:dl|dna|d-na|d-l|domnul|doamna|Dl|Dna|D-na|D-l)[\\s.]+)?${NAME}[\\s,;:/(-]{1,4}(?:(?:cu\\s+)?(?:seria|Seria|SERIA)[\\s.:]*)?` +
+    `((?!ID|PN|CF|CN|MC|DV|TM(?=[0-9]+\\/))${CAPITALS}[\\s.,:;-]*(?:(?:nr|NR|Nr|num[aă]r)[\\s.,:;-]*)?[0-9]{6}(?![0-9]))`,
+  'gu'
+);
+
+/** What to replace in such a text, sorted: from the first letter of the series to the last digit. */
+export const purchaseCardRanges = (text: string): Range[] => {
+  // Every shape holds a digit; most texts without one end here.
+  if (!/[0-9]/u.test(text)) return [];
+  const byEnd = new Map<number, Range>();
+  const collect = (
+    shape: RegExp,
+    counts: (start: number, end: number, card: string) => boolean = () => true
+  ): void => {
+    for (const { index, 0: all, 1: card = '' } of text.matchAll(shape)) {
+      const end = index + all.length;
+      if (counts(index, end, card)) byEnd.set(end, { start: end - card.length, end });
+    }
+  };
+  collect(WITH_SERIA);
+  collect(SERIA_FIRST);
+  collect(WITHOUT_SERIA, (_start, end) => !UNIT_AFTER.test(text.slice(end)));
+  collect(SERIA_ALONE, (start, end) => {
+    const before = text.slice(Math.max(0, start - PERSON_WITHIN), start);
+    return (
+      !OTHER_PAPER.test(before) &&
+      (PERSON_NEAR.test(before) || PERSON_NEAR.test(text.slice(end, end + PERSON_WITHIN)))
+    );
+  });
+  collect(AFTER_CODE);
+  collect(AT_END, (_start, _end, card) => card.length >= PLACEHOLDER_MIN);
+  collect(NUMBERED);
+  collect(ROLE);
+  return [...byEnd.values()].sort((a, b) => a.start - b.start);
+};

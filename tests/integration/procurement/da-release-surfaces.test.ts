@@ -37,6 +37,7 @@ import {
   BAD_CODE_SUPPLIER,
   COMPANY,
   DATA_AS_OF,
+  ITEMS,
   NATURAL_PERSON,
   PURCHASES,
   SECRET,
@@ -45,6 +46,7 @@ import {
   makeFakeDaRepo,
   type FakeDaRepoOptions,
 } from '../../fixtures/procurement/da-release.js';
+import { HIDDEN, SERVED, TEXT } from '../../fixtures/procurement/text-mask.js';
 
 const PARTY = 'displayKind partyId name fiscalCode';
 const PURCHASE = `purchaseId nativeId code sourceUrl outcome stateLabel publicationDay finalizationDay
@@ -288,6 +290,49 @@ describe('free-text privacy gate', () => {
     expect(open.body.data?.['procurementDaPurchase']).toEqual({
       purchase: { title: 'Public title 1', titleWithheld: null },
     });
+  });
+});
+
+describe('the shared text mask on every surface', () => {
+  const [first, ...others] = PURCHASES;
+  const line = Object.values(ITEMS).flat()[0];
+  if (first === undefined || line === undefined) throw new Error('fixture missing');
+  const texts = { title: TEXT, titlePublic: true, description: TEXT, descriptionPublic: true };
+  let s: Surfaces;
+  beforeAll(async () => {
+    s = await build({
+      purchases: [{ ...first, ...texts }, ...others],
+      items: {
+        ...ITEMS,
+        [first.purchaseId]: [
+          { ...line, name: TEXT, namePublic: true, unit: TEXT, unitPublic: true },
+        ],
+      },
+    });
+  });
+  afterAll(async () => {
+    await s.app.close();
+  });
+
+  it('serves the title, the description and the lines masked on lists and details', async () => {
+    const answers = await everyResponse(s);
+    for (const [label, raw] of answers) expect(raw, label).not.toContain(HIDDEN);
+    const holding = answers.filter(([, raw]) => raw.includes(SERVED)).map(([label]) => label);
+    expect(holding).toEqual(
+      expect.arrayContaining([
+        'gql list',
+        'rest list',
+        'mcp list',
+        `gql detail ${first.purchaseId}`,
+        `rest detail ${first.purchaseId}`,
+        `mcp detail ${first.purchaseId}`,
+      ])
+    );
+    for (const surface of ['gql', 'rest', 'mcp']) {
+      const raw = answers.find(([label]) => label === `${surface} detail ${first.purchaseId}`)?.[1];
+      // The tools' answer holds each text twice: as text and as structured content.
+      expect((raw ?? '').split(SERVED).length - 1, surface).toBeGreaterThanOrEqual(4);
+    }
   });
 });
 

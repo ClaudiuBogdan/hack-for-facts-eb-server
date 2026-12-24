@@ -27,6 +27,7 @@ import {
   caRecordIdOf,
   parseCaRecordId,
   toCaBuyer,
+  toCaDescription,
   toCaLot,
   toCaRecord,
   servedFloor,
@@ -577,7 +578,13 @@ export const getCaRecord = async (
     const descriptions =
       reader.descriptionsOf !== undefined ? await reader.descriptionsOf(key) : ok([]);
     if (descriptions.isErr()) return err(descriptions.error);
-    return ok({ ...envelope, record, lots, descriptions: descriptions.value, reanchored });
+    return ok({
+      ...envelope,
+      record,
+      lots,
+      descriptions: descriptions.value.map(toCaDescription),
+      reanchored,
+    });
   });
 };
 

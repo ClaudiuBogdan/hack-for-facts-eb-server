@@ -26,7 +26,12 @@ import { err, ok, type Result } from 'neverthrow';
 
 import { databaseError, type ApiError } from '@/modules/shared/index.js';
 
-import { hasPersonCodeRun, publicFreeText, publicPartyName } from './free-text-rule.js';
+import {
+  hasPersonCodeRun,
+  publicFreeText,
+  publicPartyName,
+  servedFreeText,
+} from './free-text-rule.js';
 import { servedSupplierName, undisclosedNaming, type SupplierNaming } from './supplier-naming.js';
 
 /**
@@ -430,6 +435,12 @@ export const toCaLot = (row: CaLotRow): Result<CaLot, ApiError> => {
     cancelledStatus: row.cancelledStatus,
   });
 };
+
+/** A labelled description as served. */
+export const toCaDescription = (row: CaDescription): CaDescription => ({
+  ...row,
+  text: servedFreeText(row.text),
+});
 
 /** Winners by their order, unordered rows last (stable: the read order breaks ties). */
 const byWinnerOrder = (a: CaWinnerRow, b: CaWinnerRow): number => {

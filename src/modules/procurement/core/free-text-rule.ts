@@ -12,6 +12,9 @@
  * the rule can only withhold more than the PG `\m` form, never less.
  */
 
+import { mergeRanges, replaceRanges } from '@/common/privacy/act-text.js';
+import { purchaseCardRanges } from '@/common/privacy/identity-card.js';
+
 /** RE2's `\s` (ASCII only); JS's `\s` is wider and would withhold less in A2. */
 const RE2_SPACE = '\\t\\n\\f\\r ';
 
@@ -75,9 +78,27 @@ export const isFreeTextWithheld = (text: string): boolean => {
   return (folded.match(DIGIT_RUNS) ?? []).some((run) => PHONE_IN_RUN.test(run.replace(/ /gu, '')));
 };
 
-/** The text when the rule allows it; null when it is withheld (or absent). */
+/**
+ * A public free text as served. Every title, description and line of a purchase, a notice or an
+ * award goes through it, with the mark the other masked texts carry (`replaceRanges`).
+ */
+export const servedFreeText = (text: string): string => {
+  const ranges = purchaseCardRanges(text);
+  return ranges.length === 0
+    ? text
+    : replaceRanges(text, mergeRanges(ranges.map((range) => ({ ...range, card: true }))));
+};
+
+/**
+ * Why a title search is refused; null when it is not. A search for a number that `servedFreeText`
+ * replaces is refused, as for the other masked texts: its answer would say whether a text holds it.
+ */
+export const searchTextRefusal = (q: string): string | null =>
+  purchaseCardRanges(q).length === 0 ? null : 'q holds a number that this search does not accept';
+
+/** The text as served when the rule allows it; null when it is withheld (or absent). */
 export const publicFreeText = (text: string | null): string | null =>
-  text === null || isFreeTextWithheld(text) ? null : text;
+  text === null || isFreeTextWithheld(text) ? null : servedFreeText(text);
 
 /**
  * Whether a party name may carry a personal numeric code (a CNP): the rule's numeric checks
