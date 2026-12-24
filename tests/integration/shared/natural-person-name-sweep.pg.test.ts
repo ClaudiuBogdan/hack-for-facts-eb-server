@@ -423,7 +423,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       );
     await flow('s1', PAYER, PAYER_NAME, PERSON, STORED.asPayee, '500.00', 'procurement_contract');
     await flow('s2', PAYER, PAYER_NAME, CONTROL, CONTROL_NAME, '400.00', 'procurement_contract');
-    await flow('s3', PERSON, STORED.asPayer, CONTROL, CONTROL_NAME, '300.00', 'pnrr_subcontract');
+    await flow('s3', PERSON, STORED.asPayer, CONTROL, CONTROL_NAME, '300.00', 'pnrr_payment');
     await flow(
       's4',
       PAYER,
@@ -440,7 +440,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       CONTROL,
       CONTROL_NAME,
       '100.00',
-      'pnrr_subcontract'
+      'pnrr_payment'
     );
     await flow(
       's6',
@@ -451,15 +451,7 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       '90.00',
       'procurement_contract'
     );
-    await flow(
-      's7',
-      TWO_FORMS,
-      STORED.twoAsPayer,
-      CONTROL,
-      CONTROL_NAME,
-      '80.00',
-      'pnrr_subcontract'
-    );
+    await flow('s7', TWO_FORMS, STORED.twoAsPayer, CONTROL, CONTROL_NAME, '80.00', 'pnrr_payment');
     await flow(
       's9',
       PRACTICE,
@@ -467,9 +459,9 @@ const seed = async (pool: pg.Pool): Promise<void> => {
       CONTROL,
       CONTROL_NAME,
       '60.00',
-      'pnrr_subcontract'
+      'pnrr_payment'
     );
-    await flow('s8', SHORT_NAME, STORED.short, CONTROL, CONTROL_NAME, '70.00', 'pnrr_subcontract');
+    await flow('s8', SHORT_NAME, STORED.short, CONTROL, CONTROL_NAME, '70.00', 'pnrr_payment');
 
     const edition = async (
       contentKey: string,

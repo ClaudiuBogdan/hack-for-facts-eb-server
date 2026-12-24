@@ -4,6 +4,7 @@
  * The ONLY repo that reads `flows.money_flows`. Authoritative for the unified
  * entity-360 flow summary / counterparty network / cross-source totals (the
  * grain gate, §14.6) — source-native top-N/HHI stays in source modules.
+ * No read returns a kind whose amounts the source does not allocate (`UNALLOCATED_FLOW_TYPES`).
  *
  * Money amounts are returned as strings (numeric → string), never floats.
  * Bigint ids are strings. List uses the kernel cursor envelope keyed on
@@ -22,6 +23,7 @@ import { filterHash } from '../../core/filters/derive.js';
 import { oneKindTotal } from '../../core/flow-totals.js';
 import { buildNextCursor, decodeCursor, type CursorPage } from '../../core/pagination.js';
 import {
+  UNALLOCATED_FLOW_TYPES,
   isWithheldOrganizationIdentifier,
   type Counterparty,
   type CounterpartyNetwork,
@@ -150,6 +152,12 @@ interface IncomingPayerRow {
   readonly count: string;
 }
 
+/** The kinds a read leaves out: those without allocated amounts always, and those its caller names. */
+const leftOut = (options: Pick<FlowReadOptions, 'excludeFlowTypes'>): string[] => [
+  ...UNALLOCATED_FLOW_TYPES,
+  ...(options.excludeFlowTypes ?? []),
+];
+
 const readFlows = (db: Db): FlowsRepo => ({
   async getFlowSummary(
     cui: string,
@@ -158,7 +166,7 @@ const readFlows = (db: Db): FlowsRepo => ({
     options: FlowReadOptions = {}
   ): Promise<Result<FlowSummary, ApiError>> {
     const col = cuiColumnFor(direction);
-    const excluded = [...(options.excludeFlowTypes ?? [])];
+    const excluded = leftOut(options);
     try {
       // The per-(year, flow_type) breakdown is an EXTRA aggregate over money_flows;
       // only run it when a caller needs it (Company.publicMoney). The entity-360 hot
@@ -174,7 +182,7 @@ const readFlows = (db: Db): FlowsRepo => ({
               sql<string>`coalesce(sum(amount_ron), 0)`.as('total'),
             ])
             .where(col, '=', cui)
-            .$if(excluded.length > 0, (q) => q.where('flow_type', 'not in', excluded))
+            .where('flow_type', 'not in', excluded)
             .groupBy(['flow_year', 'flow_type'])
             .orderBy(sql`flow_year desc nulls last`)
             .orderBy(sql`sum(amount_ron) desc nulls last`)
@@ -191,7 +199,7 @@ const readFlows = (db: Db): FlowsRepo => ({
             sql<number | null>`max(flow_year)`.as('max_year'),
           ])
           .where(col, '=', cui)
-          .$if(excluded.length > 0, (q) => q.where('flow_type', 'not in', excluded))
+          .where('flow_type', 'not in', excluded)
           .executeTakeFirst(),
         db
           .selectFrom('flows.money_flows')
@@ -202,7 +210,7 @@ const readFlows = (db: Db): FlowsRepo => ({
             sql<string>`coalesce(sum(amount_ron), 0)`.as('total'),
           ])
           .where(col, '=', cui)
-          .$if(excluded.length > 0, (q) => q.where('flow_type', 'not in', excluded))
+          .where('flow_type', 'not in', excluded)
           .groupBy('flow_type')
           .execute(),
         yearBreakdownQuery,
@@ -244,7 +252,7 @@ const readFlows = (db: Db): FlowsRepo => ({
     limit: number,
     options: FlowReadOptions = {}
   ): Promise<Result<readonly Counterparty[], ApiError>> {
-    const excluded = [...(options.excludeFlowTypes ?? [])];
+    const excluded = leftOut(options);
     const self = cuiColumnFor(direction);
     const cp = self === 'payee_cui' ? 'payer_cui' : 'payee_cui';
     const cpName = cp === 'payer_cui' ? 'payer_name' : 'payee_name';
@@ -262,7 +270,7 @@ const readFlows = (db: Db): FlowsRepo => ({
         .where(self, '=', cui)
         .where(cp, 'is not', null)
         .where(servedCode(cp))
-        .$if(excluded.length > 0, (q) => q.where('flow_type', 'not in', excluded))
+        .where('flow_type', 'not in', excluded)
         .groupBy([cp, 'flow_type'])
         .orderBy(sql`sum(amount_ron) desc nulls last`)
         .limit(cappedLimit)
@@ -304,12 +312,9 @@ const readFlows = (db: Db): FlowsRepo => ({
     limit: number,
     options: FlowReadOptions = {}
   ): Promise<Result<IncomingMoney, ApiError>> {
-    const excluded = [...(options.excludeFlowTypes ?? [])];
+    const excluded = leftOut(options);
     const cappedLimit = Math.min(Math.max(limit, 1), 100);
-    const payeeFlows =
-      excluded.length > 0
-        ? sql`payee_cui = ${cui} and flow_type not in (${sql.join(excluded)})`
-        : sql`payee_cui = ${cui}`;
+    const payeeFlows = sql`payee_cui = ${cui} and flow_type not in (${sql.join(excluded)})`;
     try {
       return await db.connection().execute(async (conn) => {
         const { rows } = await sql<IncomingMoneyRow>`
@@ -419,8 +424,8 @@ const readFlows = (db: Db): FlowsRepo => ({
         .where(servedCode('payer_cui'))
         .where(servedCode('payee_cui'));
       if (options.flowType !== undefined) query = query.where('flow_type', '=', options.flowType);
-      const excluded = [...(options.excludeFlowTypes ?? [])];
-      if (excluded.length > 0) query = query.where('flow_type', 'not in', excluded);
+      const excluded = leftOut(options);
+      query = query.where('flow_type', 'not in', excluded);
       if (options.yearFrom !== undefined) query = query.where('flow_year', '>=', options.yearFrom);
       if (options.yearTo !== undefined) query = query.where('flow_year', '<=', options.yearTo);
 
@@ -517,7 +522,7 @@ const readFlows = (db: Db): FlowsRepo => ({
     nodeLimit: number,
     options: FlowReadOptions = {}
   ): Promise<Result<CounterpartyNetwork, ApiError>> {
-    const excluded = [...(options.excludeFlowTypes ?? [])];
+    const excluded = leftOut(options);
     const effectiveDepth = Math.min(Math.max(depth, 1), 2);
     const effectiveNodeLimit = Math.min(Math.max(nodeLimit, 1), 50);
 
@@ -536,7 +541,7 @@ const readFlows = (db: Db): FlowsRepo => ({
         .where('payer_cui', '=', cui)
         .where('payee_cui', 'is not', null)
         .where(servedCode('payee_cui'))
-        .$if(excluded.length > 0, (q) => q.where('flow_type', 'not in', excluded))
+        .where('flow_type', 'not in', excluded)
         .groupBy('payee_cui')
         .orderBy(sql`sum(amount_ron) desc nulls last`)
         .limit(perSide);
@@ -552,7 +557,7 @@ const readFlows = (db: Db): FlowsRepo => ({
         .where('payee_cui', '=', cui)
         .where('payer_cui', 'is not', null)
         .where(servedCode('payer_cui'))
-        .$if(excluded.length > 0, (q) => q.where('flow_type', 'not in', excluded))
+        .where('flow_type', 'not in', excluded)
         .groupBy('payer_cui')
         .orderBy(sql`sum(amount_ron) desc nulls last`)
         .limit(perSide);
@@ -643,7 +648,7 @@ const readFlows = (db: Db): FlowsRepo => ({
             : sql<string>`left(classification_code, 4)`;
 
     try {
-      let query = db.selectFrom('flows.money_flows');
+      let query = db.selectFrom('flows.money_flows').where('flow_type', 'not in', leftOut({}));
       if (filters.flowType !== undefined) query = query.where('flow_type', '=', filters.flowType);
       if (filters.yearFrom !== undefined) query = query.where('flow_year', '>=', filters.yearFrom);
       if (filters.yearTo !== undefined) query = query.where('flow_year', '<=', filters.yearTo);

@@ -219,10 +219,14 @@ describe('getIncomingMoney', () => {
     }
   });
 
-  it('excludes nothing when no flow type is excluded', async () => {
+  it('excludes nothing more when no flow type is excluded', async () => {
     const { captured, repo } = build();
     await repo.getIncomingMoney(PAYEE, 50, { excludeFlowTypes: [] });
-    for (const statement of flowStatements(captured)) expect(statement.sql).not.toMatch(/not in/u);
+    const statements = flowStatements(captured);
+    expect(statements).toHaveLength(2);
+    // The one kind that no read returns (`flows-unallocated-types.test.ts`).
+    for (const statement of statements)
+      expect(statement.sql).toMatch(/flow_type"? not in \(\$\d+\)/u);
   });
 
   it('ranks payer and kind by sum, ties by payer code and kind, and leaves out codes it does not serve', async () => {

@@ -266,7 +266,8 @@ profileSlice(cui): CompanyEntitySlice  // the same object Entity.company resolve
 - **`flow_type` registered: NONE.** Companies do not _originate_ a flow type.
   In `flows.money_flows`, a company appears only as a **payee** (`payee_cui`) of
   `direct_acquisition` / `procurement_contract` / `pnrr_payment` / `pnrr_commitment`
-  / `pnrr_subcontract` flows owned by procurement/pnrr. The companies contributor
+  / `pnrr_subcontract` flows owned by procurement/pnrr (the kernel returns none of the
+  last kind, `UNALLOCATED_FLOW_TYPES`). The companies contributor
   therefore reads the flow summary **as payee** via the kernel and labels it
   "public money received" — it adds nothing to `FLOW_TYPES`.
 - **`doc_type` registered:** `company` (§9). The scrapper `search` lane projects
