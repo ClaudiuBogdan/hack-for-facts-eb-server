@@ -42,7 +42,7 @@ def observed(tools, overrides):
 
 def schedule(suite, variant, full):
     if suite in SCOPES:
-        if full or (variant and suite != "count-scope"):
+        if full or (variant and suite not in ("count-scope", "search-bounds")):
             raise ValueError("Scope trials compare both modes on a single tool")
         return schedule_scope(suite, MODELS, variant)
     fixture = json.loads(FIXTURE.with_name("legislation.json").read_text())
@@ -190,6 +190,7 @@ def report_for(lines, jobs, header):
     if header.get("suite") in (*SCOPES, "type-labels", "count-states"):
         # Keep each model, year and arm visible. A replay miss is not a public failure.
         cells = {}
+        reviews = {r["index"]: r["review"] for r in lines if "review" in r and "index" in r}
         for row in final.values():
             if row["case"] == "gap":
                 continue
@@ -199,6 +200,11 @@ def report_for(lines, jobs, header):
                         publicErrors=row["hits"].count("failure"), unmatched=row["hits"].count(None),
                         citedWithEvidence=int(row["evidence"] and row["cited"]),
                         calls=row["calls"], retries=row["retries"])
+            if header.get("review") and header["suite"] in ("search-bounds", "search-page", "search-totals"):
+                # summarize has verified one rating per index, including accepted answers.
+                review = reviews[row["index"]]
+                cell.update(unsupported=int(review == "unsupported_claim"), languageErrors=int(review == "language"),
+                            scopeErrors=int(review == "scope"))
             if header["suite"] in SCOPES:
                 cell.update(first=int(row["firstEvidence"] == 1), dropped=row["hits"].count("dropped"),
                             extra=int("extra" in row["inputMisses"]), validation=int("validation" in row["inputMisses"]),

@@ -1,4 +1,4 @@
-/** Real dispatcher over two tiny synthetic years. The model can call one read-only tool. */
+/** Real dispatcher over synthetic records. The model can call one read-only tool. */
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { isDeepStrictEqual as same } from 'node:util';
 
@@ -6,6 +6,7 @@ import { isDeepStrictEqual as same } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { err, ok } from 'neverthrow';
 
+import { toEngineFilter } from '../../src/modules/legal/core/legal-engine-filter.js';
 import { countLegalActsInput } from '../../src/modules/legal/shell/mcp/io.js';
 import { makeLegalMcpTools, type LegalMcpDeps } from '../../src/modules/legal/shell/mcp/tools.js';
 import {
@@ -15,13 +16,14 @@ import {
 } from '../../src/modules/shared/index.js';
 import { createKernelMcpServer } from '../../src/modules/shared/shell/mcp/server.js';
 
-const [, , name, mode, period, oldHelp] = process.argv;
+const [, , name, mode, period, option] = process.argv;
 const year = Number(period);
 const count = name === 'count_legal_acts';
+const summaryTrial = !count && (mode === 'previous' || mode === 'shown');
 if (
   ![2016, 2021, 2023].includes(year) ||
   (!count && name !== 'search_legal_acts') ||
-  (mode !== 'strip' && mode !== 'strict')
+  (mode !== 'strip' && mode !== 'strict' && !summaryTrial)
 ) {
   throw new Error('Unknown trial');
 }
@@ -35,7 +37,42 @@ const miss = () => {
   writeFileSync('input-unmodeled', '');
   return err(invalidInput('No matching fixture'));
 };
+// Both engine controls return the same single hit. Only the count guarantee differs.
+const measured = !count && (option === 'lower' || option === 'exact');
+const match = {
+  actId: '781091',
+  canonicalDocumentId: 'd91',
+  actType: 'lege',
+  actNumber: '91',
+  actYear: 2022,
+  displayCitation: 'Legea nr. 91/2022',
+  status: 'in-vigoare',
+};
+const engine = {
+  canServeActs: () => true,
+  canServeSections: () => false,
+  searchActsBm25: (q: string, filter: unknown) =>
+    Promise.resolve(
+      q === 'transport' && same(filter, toEngineFilter({}, false).filter)
+        ? ok({
+            hits: [
+              {
+                documentId: match.canonicalDocumentId,
+                actId: match.actId,
+                sectionKey: null,
+                snippet: null,
+              },
+            ],
+            total: 1,
+            totalExhaustive: option === 'exact',
+            asOf: '2026-01-03T00:00:00Z',
+          })
+        : miss()
+    ),
+};
 const acts = {
+  findActsByIds: () => Promise.resolve(ok([match])),
+  summariesForDocuments: () => Promise.resolve(ok(new Map())),
   countActsBy: (group: string, filter: FilterInput) => {
     if (group !== 'act_type' || (!scoped(filter) && !same(filter, {})))
       return Promise.resolve(miss());
@@ -48,10 +85,11 @@ const acts = {
   },
   versionProvenanceForActs: () => Promise.resolve(ok(new Map())),
 };
+const term = option === 'page' ? 'biblioteci' : option === 'fresh' ? 'manuale' : 'burse';
 const retrieval = {
   searchSections: () => Promise.resolve(ok([])),
   searchDocs: (_vector: unknown, { q, filter }: { q: string; filter: FilterInput }) => {
-    if (q !== 'burse' || (!scoped(filter) && !same(filter, {}))) return Promise.resolve(miss());
+    if (q !== term || (!scoped(filter) && !same(filter, {}))) return Promise.resolve(miss());
     const [actNumber, actYear] = scoped(filter) ? [73, 2021] : [42, 2020];
     const act = {
       actId: String(781000 + actNumber),
@@ -66,16 +104,50 @@ const retrieval = {
 };
 const definitions = makeLegalMcpTools({
   acts,
-  searchDeps: { acts, retrieval },
+  searchDeps: { acts, retrieval, ...(measured && { engine }) },
   clientBaseUrl: 'https://example.test',
 } as unknown as LegalMcpDeps);
 const definition = definitions.find((t) => t.name === name);
 if (definition === undefined) throw new Error('Missing legal tool');
-const tool = { ...definition, strictInput: mode === 'strict' };
-if (count && oldHelp !== undefined) {
+const tool = { ...definition };
+if (mode === 'strict' || mode === 'strip') tool.strictInput = mode === 'strict';
+// Replay only the experimental summary. All fields and caveats come from the handler.
+if (!count && mode === 'shown') {
+  tool.handler = async (args) => {
+    const result = await definition.handler(args);
+    if (!result.ok) return result;
+    const { acts, sections, caveats, actsTotal, sectionsTotal, totalsExhaustive } = result.item as {
+      acts: unknown[];
+      sections: unknown[];
+      caveats: string[];
+      actsTotal: number | null;
+      sectionsTotal: number | null;
+      totalsExhaustive: boolean;
+    };
+    if (sectionsTotal !== null || (!measured && actsTotal !== null)) {
+      throw new Error('Unexpected counts for summary fixture');
+    }
+    const q = String(args['q']);
+    let summary: string;
+    if (option === 'pilot') {
+      summary = `Afișate pentru „${q}”: acte ${String(acts.length)} (total necunoscut), secțiuni ${String(sections.length)} (total necunoscut).`;
+    } else if (option === 'page') {
+      const shown = acts.length + sections.length > 0;
+      summary =
+        (shown ? `Results for “${q}” may be incomplete.` : `No results returned for “${q}”.`) +
+        ' The total number of matches is unknown.';
+    } else {
+      const total =
+        actsTotal === null ? 'unknown' : (totalsExhaustive ? '' : 'at least ') + String(actsTotal);
+      summary = `Shown for “${q}”: acts ${String(acts.length)} (total ${total}), sections ${String(sections.length)} (total unknown).`;
+    }
+    return { ...result, summary: summary + (caveats.length > 0 ? ` ${caveats.join(' ')}` : '') };
+  };
+}
+if (count && option !== undefined) {
   tool.inputShape = {
     ...tool.inputShape,
-    filter: countLegalActsInput.filter.describe(oldHelp),
+    filter: countLegalActsInput.filter.describe(option),
   };
 }
 const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer([tool]));
@@ -126,7 +198,7 @@ const handle = async (message: Parameters<NonNullable<typeof transport.onmessage
     if (data?.ok === true) {
       if (
         data.query !== undefined &&
-        scoped(data.query.filter) &&
+        (measured ? same(data.query.filter, {}) : scoped(data.query.filter)) &&
         data.items?.length === (count ? 2 : 1)
       )
         label = 'target';

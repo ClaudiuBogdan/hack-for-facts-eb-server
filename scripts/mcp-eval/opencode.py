@@ -115,7 +115,7 @@ def trial(job, tools, model, cli, *, evaluate=None):
             raise SystemExit("OpenCode storage must use the standard directory")
         if "scopeTrial" in context:
             from legislation_scope import command as scope_command
-            command = scope_command(root, job["names"][0], job["arm"], context["period"])
+            command = scope_command(root, job["names"][0], job["arm"], context["period"], context.get("fixture"))
         else:
             (root / "tools.json").write_text(json.dumps([t for t in tools if t["name"] in permitted]))
             shutil.copyfile(HERE / "simulation.py", root / "simulation.py")
