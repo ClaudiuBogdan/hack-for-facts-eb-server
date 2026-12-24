@@ -31,7 +31,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { DA_NATURAL_PERSON_BUCKET } from './constants.js';
-import { publicPartyName } from './free-text-rule.js';
+import { publicPartyName, servedFreeText } from './free-text-rule.js';
 import {
   servedSupplierName,
   undisclosedNaming,
@@ -228,12 +228,17 @@ export interface DaTotalsGroupRecord extends DaTotalsRecord {
 /** Why a served field is null: free text that has not passed the privacy review. */
 export type DaWithheld = 'privacy';
 
-/** A free-text field: served only when its row is marked public; otherwise null with a marker. */
+/**
+ * A free-text field: served (`servedFreeText`) only when its row is marked public; otherwise null
+ * with a marker.
+ */
 const gated = (
   text: string | null,
   isPublic: boolean
 ): { readonly value: string | null; readonly withheld: DaWithheld | null } =>
-  isPublic ? { value: text, withheld: null } : { value: null, withheld: 'privacy' };
+  isPublic
+    ? { value: text === null ? null : servedFreeText(text), withheld: null }
+    : { value: null, withheld: 'privacy' };
 
 export interface DaParty {
   /**

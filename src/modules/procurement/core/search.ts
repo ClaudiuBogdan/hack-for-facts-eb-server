@@ -31,7 +31,7 @@ import {
   type QMode,
   type SearchSort,
 } from './constants.js';
-import { carriesPersonalCode } from './free-text-rule.js';
+import { carriesPersonalCode, searchTextRefusal } from './free-text-rule.js';
 
 import type { OffsetSearchRequest, OffsetSearchResult } from './types.js';
 
@@ -333,6 +333,8 @@ export const parseQ = (raw: string | undefined): Result<string | undefined, ApiE
   if (carriesPersonalCode(q)) {
     return err(invalidInput('q must not contain a personal numeric code', 'q'));
   }
+  const refusal = searchTextRefusal(q);
+  if (refusal !== null) return err(invalidInput(refusal, 'q'));
   return ok(q);
 };
 

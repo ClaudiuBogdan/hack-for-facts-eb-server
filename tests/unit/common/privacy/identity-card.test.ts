@@ -7,6 +7,7 @@ import {
   maskActText,
   maskActTextDeep,
 } from '@/common/privacy/act-text.js';
+import { purchaseCardRanges } from '@/common/privacy/identity-card.js';
 
 import {
   CARD,
@@ -274,4 +275,27 @@ it('reads a long text with many series quickly', () => {
   const t2 = performance.now();
   expect(actTextRanges(dots, { cardsOnly: true, excerpt: true })).toHaveLength(20_000);
   expect(performance.now() - t2).toBeLessThan(3000);
+});
+
+describe('the rule for purchases beside it', () => {
+  // The same text under both rules: legislation and transcripts keep theirs.
+  it.each([
+    ['CAROTA BI-METAL 65 MM 123456 BUC 1', 'CAROTA BI-METAL 65 [CI*****] BUC 1'],
+    [
+      'Buletin de verificare aparat cu seria 123456',
+      'Buletin de verificare aparat cu seria [CI**]',
+    ],
+  ])('leaves %s to this rule alone', (text, masked) => {
+    expect(maskActText(text, { cardsOnly: true })).toBe(masked);
+    expect(maskActText(text, {})).toBe(masked);
+    expect(purchaseCardRanges(text)).toEqual([]);
+  });
+
+  it.each(['CNP [cod personal] QW 123456', 'act identitate seria QW, nr 1234567'])(
+    'finds %s, which this rule does not',
+    (text) => {
+      expect(maskActText(text, { cardsOnly: true })).toBe(text);
+      expect(purchaseCardRanges(text)).toHaveLength(1);
+    }
+  );
 });

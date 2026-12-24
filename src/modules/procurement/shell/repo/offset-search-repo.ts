@@ -33,7 +33,11 @@ import { mapContract, mapDirectAcquisition, mapModification, mapProcedure } from
 import { servedSupplierNameColumn, servedSupplierNameSql } from './party-name-sql.js';
 import { supportedProcedureIdSql } from './procedure-link-policy.js';
 import { SEARCH_COUNT_CAP } from '../../core/constants.js';
-import { carriesPersonalCode, isFreeTextWithheld } from '../../core/free-text-rule.js';
+import {
+  carriesPersonalCode,
+  isFreeTextWithheld,
+  publicFreeText,
+} from '../../core/free-text-rule.js';
 import { HIGHLIGHT_CLOSE, HIGHLIGHT_OPEN } from '../../core/opensearch-query.js';
 import {
   assertDaOffsetSelective,
@@ -232,7 +236,7 @@ const inList = (column: RawBuilder<unknown>, values: readonly string[]): RawBuil
 const TITLE_SAFE_BATCH = SEARCH_COUNT_CAP + 1;
 const TITLE_SAFE_MAX_BATCHES = 5;
 
-/** A hydrated page, and each hydrated row's raw title when the free-text rule allows it. */
+/** A hydrated page, and each hydrated row's raw title when it is served as it is. */
 interface Hydrated<Out> {
   readonly items: Out[];
   readonly missing: number;
@@ -240,7 +244,7 @@ interface Hydrated<Out> {
   readonly codedNames?: ReadonlyMap<string, ReadonlySet<NameField>>;
 }
 
-/** pk (as a string) → raw title, for the hydrated rows whose title the rule allows. */
+/** pk (as a string) → raw title, for the hydrated rows whose title is served as it is. */
 export const publicTitlesOf = (
   rows: readonly Record<string, unknown>[],
   pkColumn: string
@@ -248,7 +252,7 @@ export const publicTitlesOf = (
   new Map(
     rows.flatMap((row) => {
       const title = row['title'];
-      return typeof title === 'string' && !isFreeTextWithheld(title)
+      return typeof title === 'string' && publicFreeText(title) === title
         ? [[String(row[pkColumn]), title] as const]
         : [];
     })

@@ -30,7 +30,7 @@ import {
   type ContractDisplayTitle,
   type ContractDisplayTitleCandidates,
 } from '../../core/contract-display-title.js';
-import { isFreeTextWithheld, publicFreeText } from '../../core/free-text-rule.js';
+import { isFreeTextWithheld, publicFreeText, servedFreeText } from '../../core/free-text-rule.js';
 
 import type {
   DuplicateRef,
@@ -351,7 +351,9 @@ export const mapContract = (r: ContractRow): ProcurementContract => {
   const titleWithheld = r.title !== null && isFreeTextWithheld(r.title);
   const resolved = resolveContractDisplayTitle(r.title, r.source_url, r.display_title_candidates);
   const displayTitle =
-    titleWithheld || resolved === null || displayTitleWithheld(resolved, r) ? null : resolved;
+    titleWithheld || resolved === null || displayTitleWithheld(resolved, r)
+      ? null
+      : { ...resolved, text: servedFreeText(resolved.text) };
 
   return {
     contractId: r.contract_id,
@@ -362,7 +364,7 @@ export const mapContract = (r: ContractRow): ProcurementContract => {
     noticeNo: r.notice_no,
     contractNo: r.contract_no,
     contractDate: r.contract_date,
-    title: titleWithheld ? null : r.title,
+    title: publicFreeText(r.title),
     displayTitle,
     authorityCui: r.authority_cui,
     authorityName: r.authority_name,
@@ -504,16 +506,20 @@ export interface DaItemRow {
   source_url: string;
 }
 
+/** A nullable text as served. */
+const servedText = (value: string | null): string | null =>
+  value === null ? null : servedFreeText(value);
+
 export const mapDaItem = (r: DaItemRow): DaItem => ({
-  catalogItemCode: r.catalog_item_code,
-  catalogItemDescription: r.catalog_item_description,
-  catalogItemName: r.catalog_item_name,
+  catalogItemCode: servedText(r.catalog_item_code),
+  catalogItemDescription: servedText(r.catalog_item_description),
+  catalogItemName: servedText(r.catalog_item_name),
   catalogUnitPrice: r.catalog_unit_price,
   cpvCode: r.cpv_code,
-  cpvText: r.cpv_text,
+  cpvText: servedText(r.cpv_text),
   daItemId: r.da_item_id,
   itemIndex: r.item_index,
-  itemMeasureUnit: r.item_measure_unit,
+  itemMeasureUnit: servedText(r.item_measure_unit),
   itemQuantity: r.item_quantity,
   lineValue: r.line_value,
   sourceUrl: r.source_url,
@@ -523,17 +529,17 @@ export const mapDaItem = (r: DaItemRow): DaItem => ({
 
 export const mapDaDetailBody = (r: DaDetailBodyRow, items: readonly DaItemRow[]): DaDetailBody => {
   const redacted = r.privacy_class !== PUBLIC_PRIVACY_CLASS;
-  const text = (value: string | null): string | null => (redacted ? null : value);
+  const text = (value: string | null): string | null => (redacted ? null : servedText(value));
   return {
     caDecisionDate: r.ca_decision_date,
     caDecisionDeadline: r.ca_decision_deadline,
     caRejectionReason: text(r.ca_rejection_reason),
-    contractTypeText: r.contract_type_text,
+    contractTypeText: servedText(r.contract_type_text),
     correctionReason: text(r.correction_reason),
     deliveryCondition: text(r.delivery_condition),
     description: text(r.description),
     documentCount: r.document_count,
-    euFundText: r.eu_fund_text,
+    euFundText: servedText(r.eu_fund_text),
     isEuFunded: r.is_eu_funded,
     itemCount: r.item_count,
     items: items.map(mapDaItem),

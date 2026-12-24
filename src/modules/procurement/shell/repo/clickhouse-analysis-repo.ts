@@ -54,7 +54,7 @@ import {
   type MeasureId,
   type SeriesBucket,
 } from '../../core/constants.js';
-import { isFreeTextWithheld } from '../../core/free-text-rule.js';
+import { isFreeTextWithheld, servedFreeText } from '../../core/free-text-rule.js';
 
 import type { AnalysisRoute } from '../../core/combinations.js';
 import type { BasisCoverageRow } from '../../core/gate-v2.js';
@@ -1378,7 +1378,7 @@ export const makeClickhouseAnalysisRepo = (
       return {
         id: row.id,
         date: row.date,
-        title: withheld ? null : title,
+        title: withheld || title === null ? null : servedFreeText(title),
         ...(withheld && { titleWithheld: true as const }),
         authorityCui: row.authority_cui,
         authorityName: row.authority_name,
