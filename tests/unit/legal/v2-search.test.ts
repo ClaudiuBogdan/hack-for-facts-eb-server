@@ -246,8 +246,8 @@ describe('the engine transport', () => {
     expect(calls).toContain('GET /legal-v2-test-acts-20261118/_mapping');
   });
 
-  it('reads the seven words before a passage, and shows none that its text does not hold', async () => {
-    const text = 'unu doi trei patru cinci șase șapte\nopt impozitul pe teren';
+  it('reads the text before a passage, and shows none that its text does not hold', async () => {
+    const text = `${'x '.repeat(200)}unu doi trei patru cinci șase șapte\nopt impozitul pe teren`;
     const found = [
       { text, passage: 'impozitul pe <em>teren</em>' },
       { text, passage: 'unu <em>doi</em>' },
@@ -271,9 +271,11 @@ describe('the engine transport', () => {
         })
     );
     const { hits } = (await engine.searchUnits('x', {}, 5))._unsafeUnwrap();
+    // two hundred characters of it
+    const read = text.slice(text.indexOf('impozitul') - 200, text.indexOf('impozitul'));
     expect(hits.map((h) => [h.snippet, h.before])).toEqual([
-      ['impozitul pe <em>teren</em>', 'doi trei patru cinci șase șapte\nopt '],
-      ['unu <em>doi</em>', undefined],
+      ['impozitul pe <em>teren</em>', read],
+      ['unu <em>doi</em>', 'x '.repeat(100)],
       [null, undefined],
       [null, undefined],
     ]);
@@ -383,7 +385,11 @@ describe('searchLegalV2Engine', () => {
         ok(
           new Map(
             ids.map(
-              (id) => [id, { open: true, sanctions: false, individual: false, ...not[id] }] as const
+              (id) =>
+                [
+                  id,
+                  { open: true, sanctions: false, individual: false, strict: false, ...not[id] },
+                ] as const
             )
           )
         )

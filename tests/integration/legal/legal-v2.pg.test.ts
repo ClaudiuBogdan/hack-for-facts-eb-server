@@ -304,7 +304,14 @@ run('legal_v2 on real DDL', () => {
         // The fixture has no insights layer, so no act is placed; see the case on passages below.
         passageActs: (ids: readonly string[]) =>
           Promise.resolve(
-            ok(new Map(ids.map((id) => [id, { open: true, sanctions: false, individual: false }])))
+            ok(
+              new Map(
+                ids.map((id) => [
+                  id,
+                  { open: true, sanctions: false, individual: false, strict: false },
+                ])
+              )
+            )
           ),
       },
     };

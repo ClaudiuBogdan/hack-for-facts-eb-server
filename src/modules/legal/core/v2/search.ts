@@ -81,8 +81,8 @@ export const V2_NAME_WINDOW = 50;
 export const V2_LEADING_NAMES = 3;
 /** A query of more content words is no name: only its words are looked for. */
 export const V2_FULL_NAME_WORDS = 30;
-/** Words before a passage that are judged with it: a passage may begin between a title and its name. */
-export const V2_WORDS_BEFORE = 7;
+/** Characters before a passage that are judged with it: it may begin between a title and its name. */
+export const V2_CHARACTERS_BEFORE = 200;
 /** Outline reads of one search at the same time (the pool of a process holds ten). */
 const OUTLINE_READS = 4;
 /** Passages kept per act. */
@@ -233,7 +233,7 @@ export interface V2EngineHit {
   readonly citationPath: string | null;
   readonly headingPath: string | null;
   readonly snippet: string | null;
-  /** The words that stand before the snippet in its text, up to `V2_WORDS_BEFORE`. */
+  /** The text before the snippet, up to `V2_CHARACTERS_BEFORE`. */
   readonly before?: string;
   /**
    * Units index only: the index filed the wording as an article's; an annex or a preamble is none.
@@ -436,7 +436,7 @@ interface SectionHit {
 }
 
 /** An act whose facts could not be read: no passage of it is shown. */
-const UNKNOWN_ACT: PassageAct = { open: false, sanctions: true, individual: true };
+const UNKNOWN_ACT: PassageAct = { open: false, sanctions: true, individual: true, strict: true };
 
 export const V2_VERIFIED_CAVEAT =
   'Fragmentele sunt verificate pe textul public servit acum; potrivirile care nu pot fi verificate sunt omise și nu sunt numărate.';
