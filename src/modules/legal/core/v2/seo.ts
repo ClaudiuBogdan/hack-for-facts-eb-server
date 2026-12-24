@@ -270,7 +270,7 @@ const delimited = (forms: readonly string[]): RegExp =>
 const PERSON_MARKER_RE = delimited(PERSON_MARKERS);
 
 /**
- * Words that stand before a name, diacritics folded, exact forms (personal-data's rule,
+ * Words that stand beside a name, diacritics folded, exact forms (personal-data's rule,
  * 2026-12-23 and 2026-12-24). For the subject only: they never close an act.
  */
 const NAME_WORD_RE = delimited([
@@ -283,6 +283,7 @@ const NAME_WORD_RE = delimited([
   'deputatei',
   'senatorului',
   'senatoarei',
+  'impotriva romaniei',
 ]);
 
 /** Combining marks removed, case kept: Ș and Ş both become S, ț and ţ t, ă a. */
