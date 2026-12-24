@@ -676,8 +676,9 @@ output: { ok, kind:'resolution', query, matches: [{ value, label, cui?, confiden
   scope, as every request does):
 
   - The filter must name its companies: a `cui` eq, or a `cui` in list of at most 10,000
-    entries (`CAEN_DIVISION_MAX_COMPANIES`; counted as given, and beside an eq too). Other
-    predicates (a county, a status, a legal form) only narrow the named companies.
+    entries (`CAEN_DIVISION_MAX_COMPANIES`; counted as given, and beside an eq too). Over MCP a
+    message takes at most 1,000 list elements in all (`http-dispatch.ts`). Other predicates (a
+    county, a status, a legal form) only narrow the named companies.
   - Without a `cui` inclusion (no filter, a county, a status, an exclusion alone) it is refused.
   - With a CAEN-code predicate (`caenCode`, `onrcCaen`, also under `exclude`) it is refused.
   - A refusal is `INVALID_INPUT` with a message that names the rule (neither transport carries

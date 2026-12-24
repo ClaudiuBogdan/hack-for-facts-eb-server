@@ -56,6 +56,45 @@ const invalidRequest = (): JsonRpcResponse => ({
   error: { code: -32_600, message: 'Invalid Request' },
 });
 
+/** The most list elements one message may hold over all its lists, and the most fields over all its objects. */
+const MAX_PARTS = 1000;
+
+/** The message's own id when it has a usable one: the refusal answers it. */
+const idOf = (message: unknown): string | number | null => {
+  const id =
+    typeof message === 'object' && message !== null && 'id' in message ? message.id : undefined;
+  return typeof id === 'string' || (typeof id === 'number' && Number.isSafeInteger(id)) ? id : null;
+};
+
+const tooManyParts = (message: unknown): JsonRpcResponse => ({
+  jsonrpc: '2.0',
+  id: idOf(message),
+  error: {
+    code: -32_600,
+    message: `Too many list elements or fields in the request (at most ${String(MAX_PARTS)} of each)`,
+  },
+});
+
+/**
+ * Whether a message holds more list elements, or more fields, than one may, at any depth. It stops
+ * at the first list or object that goes over, and keeps its own stack: the nesting is the caller's.
+ */
+const holdsTooManyParts = (message: unknown): boolean => {
+  const open: unknown[] = [message];
+  let elements = 0;
+  let fields = 0;
+  while (open.length > 0) {
+    const value = open.pop();
+    if (typeof value !== 'object' || value === null) continue;
+    const children: unknown[] = Array.isArray(value) ? value : Object.values(value);
+    if (Array.isArray(value)) elements += children.length;
+    else fields += children.length;
+    if (elements > MAX_PARTS || fields > MAX_PARTS) return true;
+    for (const child of children) open.push(child);
+  }
+  return false;
+};
+
 /**
  * Build the per-request dispatcher. Each `dispatch` spins up a fresh server +
  * transport, runs one request to completion, and disposes the server — so MCP
@@ -68,6 +107,9 @@ export const createMcpHttpDispatcher = (makeServer: McpServerFactory): McpHttpDi
     async dispatch(raw: unknown, context?: McpDispatchContext): Promise<JsonRpcResponse | null> {
       if (closed)
         return { jsonrpc: '2.0', id: null, error: { code: -32_000, message: 'dispatcher closed' } };
+
+      // Before any schema reads the message.
+      if (holdsTooManyParts(raw)) return tooManyParts(raw);
 
       // Use the same envelope rules as the SDK. A message its protocol silently ignores
       // must never tie up a pending request until the timeout.

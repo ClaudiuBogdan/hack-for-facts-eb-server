@@ -8,6 +8,8 @@ const errorReply = (reply: FastifyReply, status: number, code: number, message: 
 
 /** Shared by the standalone and embedded mounts, after the owning app's CORS hook. */
 export const mcpHttpOptions = {
+  // The list elements of a message are limited too (`http-dispatch.ts`).
+  bodyLimit: 128 * 1024,
   onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
     const origin = request.headers.origin;
     // Omitting the CORS response header prevents a browser from reading a response.
