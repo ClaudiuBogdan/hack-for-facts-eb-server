@@ -9,7 +9,7 @@ import {
   type PassageAct,
 } from '@/modules/legal/core/v2/search-passages.js';
 
-const open: PassageAct = { open: true, sanctions: false };
+const open: PassageAct = { open: true, sanctions: false, individual: false };
 
 describe('namesPerson', () => {
   it.each([
@@ -184,9 +184,11 @@ describe('onSanctions', () => {
 describe('passageOf', () => {
   const named = 'proprietar Xantor Maria';
   const plain = 'impozitul pe teren';
-  const closed: PassageAct = { open: false, sanctions: false };
-  const listed: PassageAct = { open: true, sanctions: true };
-  const closedListed: PassageAct = { open: false, sanctions: true };
+  const closed: PassageAct = { ...open, open: false };
+  const listed: PassageAct = { ...open, sanctions: true };
+  const closedListed: PassageAct = { ...open, open: false, sanctions: true };
+  const persons: PassageAct = { ...open, open: false, individual: true };
+  const pardon = 'Xantor Qvelbec, născut la 1 ianuarie 1900, condamnat la 2 ani închisoare';
 
   // the rule as agreed on 2026-12-24: [match, act, passage, any other search, a person's name]
   it.each([
@@ -208,6 +210,13 @@ describe('passageOf', () => {
     ['provision', listed, plain, 'place', 'act'],
     ['provision', closedListed, plain, 'act', 'act'],
     ['text', closedListed, plain, 'none', 'none'],
+    // about single persons: no passage, whatever it says
+    ['article', persons, pardon, 'place', 'act'],
+    ['article', persons, plain, 'place', 'act'],
+    ['provision', persons, pardon, 'act', 'act'],
+    ['text', persons, pardon, 'none', 'none'],
+    // the kind of the act decides, not the text
+    ['article', open, pardon, 'shown', 'shown'],
   ] as const)('%s, %o, "%s": %s, for a person %s', (where, act, passage, other, person) => {
     expect(passageOf(passage, where, act, false)).toBe(other);
     expect(passageOf(passage, where, act, true)).toBe(person);

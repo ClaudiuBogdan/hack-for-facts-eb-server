@@ -30,6 +30,7 @@ import { upstreamError } from '@/modules/shared/index.js';
 
 import type { LegalActsRepo } from '@/modules/legal/core/ports.js';
 import type { LegalActSummary } from '@/modules/legal/core/types.js';
+import type { PassageAct } from '@/modules/legal/core/v2/search-passages.js';
 
 const act = (id: string, status: string | null) =>
   mergeBridgedAct(
@@ -374,12 +375,18 @@ describe('searchLegalV2Engine', () => {
         Promise.resolve(ok(new Map([...summaries].filter(([id]) => ids.includes(id))))),
     }) as unknown as LegalActsRepo;
 
-  /** Every act open and none on sanctions, unless named. */
+  /** Every act open, none on sanctions and none about single persons, unless named. */
   const passageActs =
-    (not: Record<string, Partial<{ open: boolean; sanctions: boolean }>> = {}) =>
+    (not: Record<string, Partial<PassageAct>> = {}) =>
     (ids: readonly string[]) =>
       Promise.resolve(
-        ok(new Map(ids.map((id) => [id, { open: true, sanctions: false, ...not[id] }] as const)))
+        ok(
+          new Map(
+            ids.map(
+              (id) => [id, { open: true, sanctions: false, individual: false, ...not[id] }] as const
+            )
+          )
+        )
       );
 
   /** Verifies the uses whose form id is in `servable`; drops the rest. Form 70's are points, not articles. */
@@ -819,6 +826,22 @@ describe('searchLegalV2Engine', () => {
       ];
       const passages = shown(await search(hits, {}, 'Popescu Ion')).passages;
       expect(passages.map(([, text]) => text)).toEqual(['d', 'e', 'f']);
+    });
+
+    it('shows no passage of an act about single persons, and keeps the act and the place', async () => {
+      const pardon = 'Xantor Qvelbec, condamnat la 2 ani închisoare';
+      const hits = [inside('1', pardon), inside('2', pardon), outside('3', pardon)];
+      const facts = {
+        1: { open: false, individual: true },
+        3: { open: false, individual: true },
+      };
+      expect(shown(await search(hits, facts))).toEqual({
+        acts: ['1', '2'],
+        passages: [
+          ['1', null, 'b77', 'Articolul verificat'],
+          ['2', pardon, 'b77', 'Articolul verificat'],
+        ],
+      });
     });
 
     it('shows no passage of an act on sanctions', async () => {
