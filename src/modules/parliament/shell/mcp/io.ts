@@ -40,8 +40,10 @@ export const resolveParliamentFiltersInput = {
     .describe('The free-text query (group name, person name, county, ministry, or label).'),
   legislature: z
     .string()
+    .trim()
+    .min(1)
     .optional()
-    .describe('Scope group/person resolution to a legislature (e.g. 2024).'),
+    .describe('Election year for group lookup only (e.g. 2024).'),
   limit: z.number().int().min(1).max(50).optional().describe('Max hits (default 10).'),
 };
 
@@ -66,15 +68,22 @@ export const getParliamentLawLineageInput = {
 };
 
 export const getParliamentMemberActivityInput = {
-  mandateKey: z.string().optional().describe('A single mandate key (e.g. 2:2020:12).'),
+  mandateKey: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('One term (e.g. 2:2020:12), instead of personId.'),
   personId: z
     .string()
+    .trim()
+    .min(1)
     .optional()
-    .describe('A person_id — fans the activity across ALL the person mandates.'),
+    .describe('Person lookup value across linked mandates, newest term first.'),
   kinds: z
     .array(z.enum(['votes', 'control', 'speeches', 'initiatives']))
     .optional()
-    .describe('Which activity kinds to return (default all four).'),
+    .describe('Defaults to all four. Control includes questions and interpellations.'),
   limit: z.number().int().min(1).max(100).optional().describe('Max items per kind (default 20).'),
 };
 

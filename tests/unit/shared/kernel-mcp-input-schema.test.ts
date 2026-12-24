@@ -5,6 +5,10 @@ import { z } from 'zod';
 import { kernelToolsToAiTools } from '@/modules/agent/index.js';
 import { makeLegalMcpTools, type LegalMcpDeps } from '@/modules/legal/shell/mcp/tools.js';
 import {
+  makeParliamentMcpTools,
+  type ParliamentMcpDeps,
+} from '@/modules/parliament/shell/mcp/tools.js';
+import {
   createMcpHttpDispatcher,
   kernelToolInputSchema,
   type KernelMcpTool,
@@ -65,12 +69,17 @@ describe('kernel MCP input schema', () => {
   it.each([
     ['count_legal_acts', { groupBy: 'act_type' }],
     ['search_legal_acts', { q: 'burse' }],
+    ['resolve_parliament_filters', { dim: 'person', q: 'Miron' }],
+    ['get_parliament_member_activity', { personId: '703' }],
   ] as const)(
     'rejects misplaced filters before dispatching %s on both transports',
     async (name, base) => {
-      const tool = makeLegalMcpTools({
-        clientBaseUrl: 'https://example.test',
-      } as LegalMcpDeps).find((t) => t.name === name)!;
+      const deps = { clientBaseUrl: 'https://example.test' };
+      const parliament = name.includes('parliament');
+      const tools = parliament
+        ? makeParliamentMcpTools(deps as ParliamentMcpDeps)
+        : makeLegalMcpTools(deps as LegalMcpDeps);
+      const tool = tools.find((t) => t.name === name)!;
       const calls: Record<string, unknown>[] = [];
       const guarded = {
         ...tool,
@@ -99,12 +108,14 @@ describe('kernel MCP input schema', () => {
           const result = await generateText({
             model: toolCallModel(input, name),
             tools: kernelToolsToAiTools([guarded]),
-            prompt: 'Call the supplied legal tool.',
+            prompt: 'Call the supplied tool.',
           });
           expect(result.toolCalls[0]).toMatchObject({ invalid: true });
         }
         expect(calls).toHaveLength(0);
-        const valid = { ...base, filter: { year: { eq: 2021 } } };
+        const valid = parliament
+          ? { ...base, limit: 1 }
+          : { ...base, filter: { year: { eq: 2021 } } };
         await dispatcher.dispatch({
           jsonrpc: '2.0',
           id: 2,
@@ -114,7 +125,7 @@ describe('kernel MCP input schema', () => {
         await generateText({
           model: toolCallModel(valid, name),
           tools: kernelToolsToAiTools([guarded]),
-          prompt: 'Call the supplied legal tool.',
+          prompt: 'Call the supplied tool.',
         });
         expect(calls).toEqual([valid, valid]);
       } finally {

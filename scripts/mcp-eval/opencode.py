@@ -113,7 +113,10 @@ def trial(job, tools, model, cli, *, evaluate=None):
         storage = (home / ".local/share/opencode").resolve()
         if storage != home / ".local/share/opencode":
             raise SystemExit("OpenCode storage must use the standard directory")
-        if "scopeTrial" in context:
+        if "memberTrial" in context:
+            from members import command as member_command
+            command = member_command(root)
+        elif "scopeTrial" in context:
             from legislation_scope import command as scope_command
             command = scope_command(root, job["names"][0], job["arm"], context["period"], context.get("fixture"))
         else:
@@ -163,7 +166,7 @@ def trial(job, tools, model, cli, *, evaluate=None):
             reference = "each supporting sourceId"
             if "response" in context:
                 reference = "the exact supporting URL from each result"
-            if "legislation" in context:
+            if "legislation" in context or "memberTrial" in context:
                 reference = "the exact supporting URLs when returned"
             prompt = ("Simulated public records. Use only these tools for factual lookups and cite "
                       f"{reference}. Some facts are unavailable. Use at most four calls. "
@@ -228,6 +231,8 @@ def trial(job, tools, model, cli, *, evaluate=None):
             if job.get("context", {}).get("workflow"):
                 job = dict(job, operations=operations)
             detail = evaluate(job, " ".join(answers), calls, status)
+            if "memberTrial" in context:
+                detail["bundle"] = hashlib.sha256((root / "members.mjs").read_bytes()).hexdigest()
             if context.get("records") or "legislation" in context:
                 reasons = LEGAL_MISSES if "legislation" in context else INPUT_MISSES
                 if "scopeTrial" in context:

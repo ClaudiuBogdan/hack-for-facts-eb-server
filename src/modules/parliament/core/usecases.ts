@@ -1742,7 +1742,8 @@ export const getCommitteeDocuments = (
 export interface MemberActivityBundle {
   readonly member: ParliamentMember | null;
   readonly person: ParliamentPerson | null;
-  readonly votes: readonly ParliamentMemberVote[];
+  readonly mandates: readonly Pick<ParliamentMember, 'mandateKey' | 'legislature' | 'chamber'>[];
+  readonly votes: readonly (ParliamentMemberVote & { readonly mandateKey: string })[];
   readonly control: readonly ParliamentControlItem[];
   readonly speeches: readonly ParliamentSpeech[];
   readonly initiatives: readonly ParliamentInitiative[];
@@ -1765,43 +1766,43 @@ export const getMemberActivityBundle = async (
   const limit = Math.min(Math.max(args.limit, 1), 100);
 
   // Resolve the mandate set: a single mandate, or ALL the person's mandates.
-  let mandateKeys: string[];
+  let mandates: readonly ParliamentMember[];
   let member: ParliamentMember | null;
   let person: ParliamentPerson | null = null;
 
-  if (args.personId !== undefined) {
+  if (args.personId !== undefined && args.mandateKey === undefined) {
     const p = await deps.repo.findPerson(args.personId);
     if (p.isErr()) return err(p.error);
     if (p.value === null) return ok(null);
     person = p.value;
     const ms = await deps.repo.listPersonMandates(args.personId);
     if (ms.isErr()) return err(ms.error);
-    mandateKeys = ms.value.map((m) => m.mandateKey);
+    mandates = ms.value;
     member = ms.value[0] ?? null;
-  } else if (args.mandateKey !== undefined) {
+  } else if (args.mandateKey !== undefined && args.personId === undefined) {
     const m = await deps.repo.findMember(args.mandateKey);
     if (m.isErr()) return err(m.error);
     if (m.value === null) return ok(null);
     member = m.value;
-    mandateKeys = [args.mandateKey];
+    mandates = [m.value];
     if (m.value.personId !== null) {
       const p = await deps.repo.findPerson(m.value.personId);
       if (p.isOk()) person = p.value;
     }
   } else {
-    return err(invalidInput('one of mandateKey or personId is required', 'mandateKey'));
+    return err(invalidInput('Provide exactly one of mandateKey or personId.'));
   }
 
-  const votes: ParliamentMemberVote[] = [];
+  const votes: MemberActivityBundle['votes'][number][] = [];
   const control: ParliamentControlItem[] = [];
   const speeches: ParliamentSpeech[] = [];
   const initiatives: ParliamentInitiative[] = [];
 
-  for (const mk of mandateKeys) {
+  for (const { mandateKey: mk } of mandates) {
     if (want.has('votes') && votes.length < limit) {
       const r = await deps.repo.listMemberVotes(mk, { first: limit - votes.length });
       if (r.isErr()) return err(r.error);
-      votes.push(...r.value.items);
+      votes.push(...r.value.items.map((vote) => ({ ...vote, mandateKey: mk })));
     }
     if (want.has('control') && control.length < limit) {
       const r = await deps.repo.listMemberControlItems(mk, {
@@ -1828,5 +1829,17 @@ export const getMemberActivityBundle = async (
       initiatives.push(...r.value.rows);
     }
   }
-  return ok({ member, person, votes, control, speeches, initiatives });
+  return ok({
+    member,
+    person,
+    votes,
+    control,
+    speeches,
+    initiatives,
+    mandates: mandates.map(({ mandateKey, legislature, chamber }) => ({
+      mandateKey,
+      legislature,
+      chamber,
+    })),
+  });
 };

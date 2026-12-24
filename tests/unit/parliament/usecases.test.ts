@@ -7,7 +7,12 @@
 import { err, ok, type Result } from 'neverthrow';
 import { describe, expect, it, vi } from 'vitest';
 
-import { COHESION_VOTE_CAP } from '@/modules/parliament/core/types.js';
+import {
+  COHESION_VOTE_CAP,
+  type ParliamentMember,
+  type ParliamentMemberVote,
+  type ParliamentPerson,
+} from '@/modules/parliament/core/types.js';
 import {
   COMMITTEE_LINKED_BILLS_CAP,
   getCommittee,
@@ -69,6 +74,78 @@ const fakeVote = (voteKey: string) => ({
   resolutionStatus: 'resolved',
   resolutionMethod: 'agree',
   resolvedDisplayBillKey: '12760',
+});
+
+describe('Parliament MCP scope', () => {
+  const tools = makeParliamentMcpTools({
+    ...deps(
+      makeRepo({
+        resolveGroups: (q, legislature, limit) => {
+          expect([q, legislature, limit]).toEqual(['nordica', '2024', 1]);
+          return okp([{ value: 'G31', label: 'Nordica' }]);
+        },
+      })
+    ),
+    clientBaseUrl: 'https://example.test',
+  });
+  const resolve = tools.find((t) => t.name === 'resolve_parliament_filters')!;
+  const activity = tools.find((t) => t.name === 'get_parliament_member_activity')!;
+
+  it('applies legislature to groups and rejects it for person lookup before reading', async () => {
+    const args = { q: 'Nordica', legislature: '2024', limit: 1 };
+    expect(await resolve.handler({ ...args, dim: 'group' })).toMatchObject({
+      ok: true,
+      query: args,
+      items: [{ value: 'G31' }],
+    });
+    expect(await resolve.handler({ ...args, dim: 'person' })).toMatchObject({
+      ok: false,
+      errorCode: 'INVALID_INPUT',
+    });
+  });
+
+  it('keeps votes tied to the term that supplied them and exposes both links', async () => {
+    const repo = makeRepo({
+      findPerson: () =>
+        okp({ personId: '704', canonicalName: 'Vera Dorneanu' } as ParliamentPerson),
+      listPersonMandates: () =>
+        okp([
+          { mandateKey: '1:2024:21', legislature: '2024' },
+          { mandateKey: '1:2016:42', legislature: '2016' },
+        ] as ParliamentMember[]),
+      listMemberVotes: (key) => {
+        const items = key === '1:2016:42' ? [{ voteKey: 'V28' } as ParliamentMemberVote] : [];
+        return okp({ items, next: null, total: items.length });
+      },
+    });
+    const tool = makeParliamentMcpTools({
+      ...deps(repo),
+      clientBaseUrl: 'https://example.test',
+    }).find((t) => t.name === 'get_parliament_member_activity')!;
+    const result = await tool.handler({ personId: '704', kinds: ['votes'], limit: 1 });
+    expect(result).toMatchObject({
+      ok: true,
+      meta: { sampled: true },
+      link: 'https://example.test/parlament/membri/1%3A2024%3A21',
+      item: {
+        mandates: [
+          { mandateKey: '1:2024:21', link: result.link },
+          { mandateKey: '1:2016:42', link: 'https://example.test/parlament/membri/1%3A2016%3A42' },
+        ],
+        votes: [{ voteKey: 'V28', mandateKey: '1:2016:42' }],
+      },
+    });
+    expect(result.summary).toContain('one mandate only');
+  });
+
+  it('rejects conflicting and missing scopes before reading', async () => {
+    for (const args of [{ personId: '703', mandateKey: '2:2020:78' }, {}]) {
+      expect(await activity.handler(args)).toMatchObject({
+        ok: false,
+        errorCode: 'INVALID_INPUT',
+      });
+    }
+  });
 });
 
 describe('rankVoteCohesion — mode + cap guards (Codex BLOCKER #1)', () => {

@@ -74,29 +74,34 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     description:
       'Matches a parliamentary group (grup parlamentar) or person name, county, ministry or label to a group, person ID, constituency, recipient, control type, outcome or chamber.',
     inputShape: resolveParliamentFiltersInput,
+    strictInput: true,
     async handler(args): Promise<McpToolOutput> {
       const dim = strArg(args, 'dim') as ParliamentResolveDim | undefined;
       if (dim === undefined)
         return mcpToolError(PARLIAMENT_MCP_KINDS.resolve, invalidInput('dim is required'));
       const q = strArg(args, 'q') ?? '';
-      const res = await resolveFilters(
-        deps,
-        dim,
-        q,
-        strArg(args, 'legislature'),
-        intArg(args, 'limit', 10)
-      );
+      const legislature = strArg(args, 'legislature');
+      if (legislature !== undefined && dim !== 'group') {
+        return mcpToolError(
+          PARLIAMENT_MCP_KINDS.resolve,
+          invalidInput(
+            'legislature applies only to group lookup. Person names are matched across terms.',
+            'legislature'
+          )
+        );
+      }
+      const limit = intArg(args, 'limit', 10);
+      const res = await resolveFilters(deps, dim, q, legislature, limit);
       if (res.isErr()) return mcpToolError(PARLIAMENT_MCP_KINDS.resolve, res.error);
-      const top = res.value[0];
       return {
         ok: true,
         kind: PARLIAMENT_MCP_KINDS.resolve,
-        query: { dim, q },
+        query: { dim, q, legislature, limit },
         items: res.value,
         summary:
-          top !== undefined
-            ? `Resolved "${q}" → ${top.value} (${top.label}); ${n(res.value.length)} match(es) as ${dim}.`
-            : `No ${dim} match for "${q}".`,
+          dim === 'person'
+            ? `Person candidates shown for "${q}": ${n(res.value.length)}. Each value is a personId.`
+            : `${dim} matches shown for "${q}": ${n(res.value.length)}.`,
       };
     },
   };
@@ -163,28 +168,24 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     name: 'get_parliament_member_activity',
     title: 'Activity of a deputy or senator',
     description:
-      'Recent votes, questions, interpellations, speeches and initiatives by Parliament mandate, or across all mandates with personId. Excludes quarantined speeches and private fields.',
+      'Sample of votes, questions, interpellations, speeches and initiatives for one mandateKey or a personId. Person results include the linked mandates.',
     inputShape: getParliamentMemberActivityInput,
+    strictInput: true,
     async handler(args): Promise<McpToolOutput> {
       const mandateKey = strArg(args, 'mandateKey');
       const personId = strArg(args, 'personId');
-      if (mandateKey === undefined && personId === undefined) {
-        return mcpToolError(
-          PARLIAMENT_MCP_KINDS.memberActivity,
-          invalidInput('one of mandateKey or personId is required')
-        );
-      }
       const kinds = Array.isArray(args['kinds'])
         ? (args['kinds'] as unknown[]).filter(
             (x): x is MemberActivityKind =>
               typeof x === 'string' && ['votes', 'control', 'speeches', 'initiatives'].includes(x)
           )
         : undefined;
+      const limit = intArg(args, 'limit', 20);
       const res = await getMemberActivityBundle(deps, {
         ...(mandateKey !== undefined && { mandateKey }),
         ...(personId !== undefined && { personId }),
         ...(kinds !== undefined && { kinds }),
-        limit: intArg(args, 'limit', 20),
+        limit,
       });
       if (res.isErr()) return mcpToolError(PARLIAMENT_MCP_KINDS.memberActivity, res.error);
       const bundle = res.value;
@@ -199,19 +200,28 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
       const name =
         bundle.member?.fullName ?? bundle.person?.canonicalName ?? mandateKey ?? personId ?? '';
       const linkKey = bundle.member?.mandateKey;
-      const selectedKinds = kinds !== undefined && kinds.length > 0 ? kinds : MEMBER_ACTIVITY_KINDS;
+      const memberLink = (key: string) =>
+        `${clientBaseUrl}/parlament/membri/${encodeURIComponent(key)}`;
+      const selectedKinds =
+        kinds !== undefined && kinds.length > 0 ? [...new Set(kinds)] : MEMBER_ACTIVITY_KINDS;
       const counts = selectedKinds.map(
         (kind) => `${n(bundle[kind].length)} ${kind === 'control' ? 'control items' : kind}`
       );
       return {
         ok: true,
         kind: PARLIAMENT_MCP_KINDS.memberActivity,
-        query: { mandateKey, personId, kinds: selectedKinds, limit: intArg(args, 'limit', 20) },
+        query: { mandateKey, personId, kinds: selectedKinds, limit },
         ...(linkKey !== undefined && {
-          link: `${clientBaseUrl}/parlament/membri/${encodeURIComponent(linkKey)}`,
+          link: memberLink(linkKey),
         }),
-        item: bundle,
-        summary: `${name}: ${counts.join(', ')} (sampled).`,
+        meta: { sampled: true },
+        item: {
+          ...bundle,
+          mandates: bundle.mandates.map((m) => ({ ...m, link: memberLink(m.mandateKey) })),
+        },
+        summary:
+          `${name} — sample shown: ${counts.join(', ')}. Totals unknown.` +
+          (bundle.mandates.length > 1 ? ' The member and top link cover one mandate only.' : ''),
       };
     },
   };

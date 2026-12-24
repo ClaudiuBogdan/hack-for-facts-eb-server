@@ -85,6 +85,8 @@ The original record `{"kinds":["vote","speech","question"]}` with expected value
 
 On the corrected unaided question, both English sessions passed. Both Romanian sessions missed the exact input. With the reminder all four passed. This does not resolve the unaided argument failures.
 
+The [Parliament pilot](mcp-parliament.md) follows the name-to-mandate workflow through both real handlers with synthetic records.
+
 ## Reading the results file
 
 The CSV has 676 scored rows. Filter by tool, then phase, model and language. The phases are `validation` (452), `guided` (184), `supplied` (32), `event` (4) and `eventguided` (4). The pilot and abandoned attempts are excluded. The first three phases used the original activity projection. For a fresh follow-up, select the unique tool names in the desired phase in fixture order and use the same list with `--tools` for both providers. The two event phases isolate `get_parliament_member_activity`.
