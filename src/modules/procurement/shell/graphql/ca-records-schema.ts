@@ -127,6 +127,16 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     sourceUrl: String
     winnerCount: Int!
     lotCount: Int!
+    """
+    The number of offers the portal reports for this contract, as published: one number for the
+    whole contract, also when it has several lots. Null: not known (the portal reports none, or 0).
+    """
+    offersReceived: Int
+    """
+    often_framework_number on every call-off with a number: the portal often repeats the number of
+    the framework agreement there, and does not say when. Null otherwise.
+    """
+    offersReceivedNote: String
     winners: [ProcurementCaWinner!]!
   }
 

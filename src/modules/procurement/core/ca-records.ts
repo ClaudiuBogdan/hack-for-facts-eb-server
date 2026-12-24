@@ -146,6 +146,8 @@ export interface CaRecordRow extends CaKey {
   readonly sourceUrl: string | null;
   readonly winnerCount: number;
   readonly lotCount: number;
+  /** The offers the portal reports for the contract; null: not known, or the view lacks the column. */
+  readonly offersReceived: number | null;
 }
 
 /** One `ca_record_winners_public` row, with the naming its code was read with. */
@@ -265,8 +267,17 @@ export interface CaRecord {
   readonly sourceUrl: string | null;
   readonly winnerCount: number;
   readonly lotCount: number;
+  /** As the portal reports it, one number for the whole contract; null: not known. */
+  readonly offersReceived: number | null;
+  readonly offersReceivedNote: CaOffersNote | null;
   readonly winners: readonly CaWinner[];
 }
+
+/**
+ * On every call-off with a number: the portal often repeats the number of its framework agreement
+ * there, and does not say when.
+ */
+export type CaOffersNote = 'often_framework_number';
 
 // ── Mapping with invariants ──────────────────────────────────────────────────
 
@@ -466,6 +477,10 @@ const byWinnerOrder = (a: CaWinnerRow, b: CaWinnerRow): number => {
 export const isBeforeFloor = (awardDay: string | null, floor: string): boolean =>
   awardDay !== null && awardDay < floor;
 
+/** The offers as served: an award has at least one, so any lower number is not known. */
+const servedOffers = (received: number | null): number | null =>
+  received !== null && Number.isSafeInteger(received) && received > 0 ? received : null;
+
 export const toCaRecord = (
   row: CaRecordRow,
   buyer: CaBuyerRecord | null,
@@ -499,6 +514,7 @@ export const toCaRecord = (
           },
           { countyCode: row.buyerCountyCode, siruta: row.buyerSiruta, region: row.buyerRegion }
         );
+  const offersReceived = servedOffers(row.offersReceived);
   return ok({
     recordId: caRecordIdOf(row),
     contractKind: row.contractKind,
@@ -528,6 +544,9 @@ export const toCaRecord = (
     sourceUrl: row.sourceUrl,
     winnerCount: row.winnerCount,
     lotCount: row.lotCount,
+    offersReceived,
+    offersReceivedNote:
+      offersReceived !== null && row.contractKind === 'call_off' ? 'often_framework_number' : null,
     winners: [...winners].sort(byWinnerOrder).map(toCaWinner),
   });
 };

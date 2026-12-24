@@ -294,6 +294,7 @@ describe('contract awards', () => {
     sourceUrl: null,
     winnerCount: 0,
     lotCount: 1,
+    offersReceived: null,
   };
   const lot: CaLotRow = {
     ...KEY,

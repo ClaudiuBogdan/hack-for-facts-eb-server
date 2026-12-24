@@ -8,7 +8,7 @@
  * KEYS first, filtered and sorted on the records view's plain columns only
  * (buyer_code, award_day, amount_lei, status), then its ROWS by
  * `source_name = $1 and match_id = any($2)`. Through a barrier view, a statement
- * that selects or filters a computed column (winner_count, lot_count, flags,
+ * that selects or filters a computed column (winner_count, lot_count, offers_received, flags,
  * buyer_person, buyer_name_masked, change_*) evaluates it for every row that
  * passes the filter before the sort and limit (77 s for a page by day), so those
  * columns are read only in the rows step. Never `record_id`, never
@@ -88,6 +88,9 @@ const WINNERS_NAME = `${DA_RELEASE_SCHEMA}.ca_record_winners_public`;
  * (a missing column would otherwise refuse every contract-award read as not deployed).
  */
 const FOREIGN_COLUMNS = ['foreign_country', 'foreign_name'] as const;
+const RECORDS_NAME = `${DA_RELEASE_SCHEMA}.ca_records_public`;
+/** The records view's number of offers, read under the same guard and for the same reason. */
+const OFFERS_COLUMN = 'offers_received';
 
 const AS_OF_SQL = sql`to_char(max(data_as_of) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const STATEMENT_TIMEOUT_MS = 10_000;
@@ -148,6 +151,8 @@ interface Access {
   readonly floor: string | null;
   /** The winners view's foreign-winner columns exist and are readable (PROC-7MDE). */
   readonly foreign: boolean;
+  /** The records view's number of offers exists and is readable. */
+  readonly offers: boolean;
 }
 
 /** The errors a floor read may meet when the column or its grant goes between the check and the read. */
@@ -199,6 +204,7 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
     release: boolean;
     floor_readable: boolean | null;
     foreign_readable: boolean | null;
+    offers_readable: boolean | null;
   }>`
     select ${sql.join(
       CA_VIEW_NAMES.map((name) => privilege(name)),
@@ -223,7 +229,10 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
       coalesce((select count(*) = ${FOREIGN_COLUMNS.length} and bool_and(has_column_privilege(a.attrelid,
           a.attnum, 'SELECT')) from pg_attribute a
         where a.attrelid = to_regclass(${WINNERS_NAME}) and a.attname = any(${[...FOREIGN_COLUMNS]}::text[])
-          and a.attnum > 0 and not a.attisdropped), false) as foreign_readable`.execute(db);
+          and a.attnum > 0 and not a.attisdropped), false) as foreign_readable,
+      coalesce((select has_column_privilege(a.attrelid, a.attnum, 'SELECT') from pg_attribute a
+        where a.attrelid = to_regclass(${RECORDS_NAME}) and a.attname = ${OFFERS_COLUMN}
+          and a.attnum > 0 and not a.attisdropped), false) as offers_readable`.execute(db);
   const row = result.rows[0];
   let asOf: string | null = null;
   let floor: string | null = null;
@@ -243,6 +252,7 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
     disclosure: row?.disclosure === true,
     floor,
     foreign: row?.foreign_readable === true,
+    offers: row?.offers_readable === true,
   };
 };
 
@@ -305,6 +315,7 @@ interface RecordSqlRow {
   source_url: string | null;
   winner_count: number;
   lot_count: number;
+  offers_received: number | null;
 }
 
 const toRecordRow = (row: RecordSqlRow): CaRecordRow => ({
@@ -342,6 +353,7 @@ const toRecordRow = (row: RecordSqlRow): CaRecordRow => ({
   sourceUrl: row.source_url,
   winnerCount: row.winner_count,
   lotCount: row.lot_count,
+  offersReceived: row.offers_received,
 });
 
 const day = (column: string): RawBuilder<unknown> =>
@@ -443,9 +455,12 @@ export const winnerKeysSql = (
 /** The rows statement of one source's keys. */
 export const recordRowsSql = (
   sourceName: string,
-  matchIds: readonly string[]
+  matchIds: readonly string[],
+  /** Read the number of offers: only when the catalog shows it readable. */
+  offers = false
 ): RawBuilder<RecordSqlRow> => sql`
-  select ${RECORD_COLUMNS}
+  select ${RECORD_COLUMNS},
+    ${offers ? sql`r.offers_received` : sql`null::integer as offers_received`}
   from ${RECORDS} r
   where r.source_name = ${sourceName} and r.match_id = any(${matchIds}::text[])`;
 
@@ -630,7 +645,7 @@ const makeReader = (
     attempt(async () => {
       const found = new Map<string, CaRecordRow>();
       for (const [sourceName, matchIds] of bySource(keys)) {
-        const result = await recordRowsSql(sourceName, matchIds).execute(trx);
+        const result = await recordRowsSql(sourceName, matchIds, access.offers).execute(trx);
         for (const row of result.rows) {
           const record = toRecordRow(row);
           found.set(keyText(record), record);

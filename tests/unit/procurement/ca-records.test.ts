@@ -75,6 +75,7 @@ const row = (patch: Partial<CaRecordRow> = {}): CaRecordRow => ({
   sourceUrl: 'https://example/1',
   winnerCount: 1,
   lotCount: 0,
+  offersReceived: null,
   ...patch,
 });
 
@@ -191,6 +192,30 @@ describe('contract-award records', () => {
     for (const patch of cases)
       expect(toCaRecord(row(patch), null, [winner({})]).isErr(), JSON.stringify(patch)).toBe(true);
   });
+
+  it.each([
+    ['ordinary', 1, 1, null],
+    ['ordinary', 3, 3, null],
+    ['framework_agreement', 4, 4, null],
+    ['framework_agreement', null, null, null],
+    ['call_off', 4, 4, 'often_framework_number'],
+    ['call_off', null, null, null],
+    [null, 2, 2, null],
+    // Not a number of offers an award can have: not known.
+    ['call_off', 0, null, null],
+    ['ordinary', -1, null, null],
+  ] as const)(
+    'serves the offers of a contract of kind %s with %s received as published',
+    (contractKind, received, served, note) => {
+      const record = toCaRecord(row({ contractKind, offersReceived: received }), null, [
+        winner({}),
+      ]);
+      expect(record._unsafeUnwrap()).toMatchObject({
+        offersReceived: served,
+        offersReceivedNote: note,
+      });
+    }
+  );
 
   it('withholds a title the free-text rule hits', () => {
     expect(
@@ -320,6 +345,7 @@ describe('the keys and counts statements (reader rule 1)', () => {
   const COMPUTED = [
     'winner_count',
     'lot_count',
+    'offers_received',
     'flags',
     'buyer_person',
     'buyer_name_masked',
@@ -374,6 +400,15 @@ describe('the keys and counts statements (reader rule 1)', () => {
       expect(columns.length).toBeGreaterThan(0);
       for (const column of columns) expect(PLAIN.has(column ?? ''), column).toBe(true);
     }
+  });
+
+  it('reads the offers only when the catalog shows the column', () => {
+    const off = recordRowsSql('seap', ['ca:1:1']).compile(db).sql;
+    expect(off).toContain('null::integer as offers_received');
+    expect(off).not.toContain('r.offers_received');
+    const on = recordRowsSql('seap', ['ca:1:1'], true).compile(db).sql;
+    expect(on).toContain('r.offers_received');
+    expect(on).not.toContain('null::integer');
   });
 
   it('reads rows by source and match_id = any', () => {
