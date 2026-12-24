@@ -192,6 +192,25 @@ const composeWhere = (conds: readonly RawBuilder<unknown>[]): RawBuilder<SqlBool
 const projectSource = (relation: string) =>
   sql<PnrrProgressObservationsTable>`${sql.table(relation)}`.as('p');
 
+/** The order of the project list, for a source aliased `p`. */
+const PROJECT_LIST_ORDER = sql`p.snapshot_date desc, p.observation_id desc`;
+
+/**
+ * One page of the project list, as whole rows. The select over it reads some columns through the
+ * JSON of the row, which is dear: over the page it does so for the rows of the page only.
+ */
+const projectPageSource = (
+  relation: string,
+  conds: readonly RawBuilder<unknown>[],
+  limit: number
+) =>
+  sql<PnrrProgressObservationsTable>`(
+    select p.* from ${sql.table(relation)} p
+    where ${composeWhere(conds)}
+    order by ${PROJECT_LIST_ORDER}
+    limit ${limit}
+  )`.as('p');
+
 /** The served beneficiary CUI of an observation aliased `p`: 1–10 digits, else null. */
 const servedBeneficiaryCui = sql<
   string | null
@@ -1528,9 +1547,12 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
    * masked). Legacy readers keep the ORDS commitment link. A scoped release
    * pins its id and joins no link (`on false`: no commitment row is read).
    */
-  const projectRows = (relation: string, scopedReleaseId: string | null) => {
+  const projectRows = (
+    source: ReturnType<typeof projectSource>,
+    scopedReleaseId: string | null
+  ) => {
     const query = db
-      .selectFrom(projectSource(relation))
+      .selectFrom(source)
       .leftJoin('pnrr.api_commitments as c', (join) =>
         scopedReleaseId === null
           ? join.onRef('c.envelope_candidate_key_v1', '=', 'p.commitment_envelope_key_v1')
@@ -1598,10 +1620,12 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       );
     }
     try {
-      const rows = (await projectRows(await currentProjectRelation(binding), scopedId)
-        .where(composeWhere(conds))
-        .orderBy('p.snapshot_date', 'desc')
-        .orderBy('p.observation_id', 'desc')
+      conds.push(sql`p.record_kind = 'project_progress'`);
+      if (scopedId !== null) conds.push(sql`p.release_id = ${scopedId}`);
+      const source = projectPageSource(await currentProjectRelation(binding), conds, limit + 1);
+      // The limit again: the join can give a row of the page more than once.
+      const rows = (await projectRows(source, scopedId)
+        .orderBy(PROJECT_LIST_ORDER)
         .limit(limit + 1)
         .execute()) as readonly ProjectRow[];
       const hasMore = rows.length > limit;
@@ -1630,7 +1654,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
   ): Promise<Result<PnrrProject | null, ApiError>> => {
     try {
       const relation = await currentProjectRelation(binding);
-      const row = (await projectRows(relation, scopedIdOf(binding))
+      const row = (await projectRows(projectSource(relation), scopedIdOf(binding))
         .where(projectKeyMatch(key, relation, binding))
         .orderBy('p.snapshot_date', 'desc')
         .orderBy('p.observation_id', 'asc')
@@ -1736,7 +1760,10 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           if (current.value === null) return ok([]);
           servedKey = current.value.projectKey;
         }
-        const rows = (await projectRows('pnrr.api_release_project_history_v1', binding.releaseId)
+        const rows = (await projectRows(
+          projectSource('pnrr.api_release_project_history_v1'),
+          binding.releaseId
+        )
           .where(sql<boolean>`p.project_key_v1 = ${servedKey}`)
           .orderBy('p.snapshot_date', 'asc')
           .orderBy('p.observation_id', 'asc')
