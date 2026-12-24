@@ -180,6 +180,8 @@ def legal_result(records, name, args):
                 continue
         if matches(row["args"], actual):
             result = row["result"]
+            if result.get("kind") == "legal_act_counts" and result.get("items") == [] and "query" in result:
+                result = dict(result, query={"filter": {}, **args})
             if (result.get("kind") == "legal_act_counts" and result.get("items")
                     and not result.get("meta", {}).get("bucketsTruncated") and "summary" not in result):
                 # Preserve the true filtered count even when the caller asks for just the top bucket.

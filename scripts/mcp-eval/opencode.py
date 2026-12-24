@@ -214,7 +214,7 @@ def trial(job, tools, model, cli, *, evaluate=None):
         catalog_seen = listed.exists() and listed.read_text(encoding="ascii") == str(len(permitted))
         if status == "finished" and not catalog_seen:
             status = "missing_catalog"
-        retries = sum(any(old[0] == name and old[1] is None for old in calls[:i])
+        retries = sum(any(old[0] == name and old[1] in (None, "failure") for old in calls[:i])
                       for i, (name, _) in enumerate(calls))
         detail = {}
         if evaluate is None:

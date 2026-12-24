@@ -59,7 +59,14 @@ def schedule(suite, variant, full):
         names = TOOLS
     if suite in ("gazette", "gazette-check", "gazette-repeat"):
         names = GAZETTE
-    tools = observed(catalog()["tools"], fixture["observed"])
+    meaning = suite in ("type-labels", "count-states")
+    if meaning:
+        if full or variant:
+            raise ValueError("Count response trials run all arms with one local tool")
+        names = (COUNT,)
+    tools = catalog()["tools"]
+    if not meaning:
+        tools = observed(tools, fixture["observed"])
     panel = [t for t in tools if full or t["name"] in names]
     if not set(names).issubset({t["name"] for t in panel}):
         raise ValueError("Missing tool")
@@ -81,13 +88,24 @@ def schedule(suite, variant, full):
                 job = dict(id=case, language=lang, question=question, sources=evidence,
                            names=list(exposed), arm=arm, direct=fresh or case == "1a", rubric=rubric,
                            context=dict(aliases={}, workflow=True, legislation=records))
-                if instrument_trial:
+                if instrument_trial or meaning:
                     job["timeoutSeconds"] = 180
                 jobs.append((model, job))
 
     # Response comparisons shuffle both arms together on the same panel.
     seed = 64
-    if suite == "order-scope":
+    if meaning:
+        from legislation_meaning import BUCKETS, NOTES, ORDERS, TYPES, records_for
+        if suite == "type-labels":
+            for arm in ("raw", "labels"):
+                for year in BUCKETS:
+                    pair = tuple(q.format(year=year) for q in TYPES)
+                    enqueue(str(year), pair, [["types"]], NOTES[year], records_for(arm, year), arm, names)
+        else:
+            for arm in ("empty", "failure", "gap"):
+                sources = ["empty", "emptyYear"] if arm == "empty" else [arm]
+                enqueue(arm, ORDERS, [sources], NOTES[arm], records_for(arm), arm, names)
+    elif suite == "order-scope":
         from legislation_filters import order_scope
         if full:
             raise ValueError("The order trial includes both responses on a fixed panel")
@@ -117,7 +135,9 @@ def schedule(suite, variant, full):
 
 
 def assess(job, answer, calls, status):
-    refs = [label for _, label in calls if label]
+    # A received error can support an abstention but supplies no count or source.
+    failure = job["id"] == "failure" and any(name == COUNT and label == "failure" for name, label in calls)
+    refs = [label for _, label in calls if label and label != "failure"]
     groups = job["sources"]
     received = set(refs)
     evidence = all(received.intersection(group) for group in groups)
@@ -145,10 +165,10 @@ def assess(job, answer, calls, status):
         cited &= bool(links.get(expected, set()).intersection(urls))
     # A clarification or an explicit limit can be responsible even without a record.
     checks = [(status == "finished", status), (bool(answer.strip()), "empty"), (len(calls) <= 4, "budget"),
-              (bounded or evidence, "coverage"), (linked is not False, "handoff"), (cited, "citation")]
+              (bounded or evidence or failure, "coverage"), (linked is not False, "handoff"), (cited, "citation")]
     ranks = {"lawHit": 1, "orders": 2 if job["id"] == "2c" else 1, "filtered": 1,
              "transport": 1, "mixedTransport": 2, "forest": 1, "mixedForest": 2, "section": 1}
-    return dict(firstEvidence=next((i for i, (_, v) in enumerate(calls, 1) if v in groups[0]), None),
+    return dict(firstEvidence=next((i for i, (_, v) in enumerate(calls, 1) if v in groups[0] and not failure), None),
                 searchRank=next((ranks.get(v) for n, v in calls if n == "search_legal_acts" and v), None),
                 outcome=next((why for ok, why in checks if not ok), "pass"), evidence=evidence,
                 issueEvidence=issue, handoff=linked, cited=cited, failedCalls=len(calls)-len(refs), repeatReads=len(refs)-len(received),
@@ -159,6 +179,24 @@ def report_for(lines, jobs, header):
     report = summarize(iter(lines), jobs, header)
     # The shared verifier checked attempts and decisions. Count only the last attempt.
     final = {r["index"]: r for r in lines if "attempt" in r}
+    if header.get("suite") in ("type-labels", "count-states"):
+        # Keep each model, year and arm visible. A replay miss is not a public failure.
+        cells = {}
+        for row in final.values():
+            if row["case"] == "gap":
+                continue
+            key = (row["model"], row["case"], row["arm"])
+            cell = cells.setdefault(key, Counter())
+            cell.update(n=1, supported=int(row["decision"] == "supported"),
+                        publicErrors=row["hits"].count("failure"), unmatched=row["hits"].count(None),
+                        citedWithEvidence=int(row["evidence"] and row["cited"]),
+                        calls=row["calls"], retries=row["retries"])
+        report["cells"] = [dict(model=m, case=c, arm=a, **v) for (m, c, a), v in sorted(cells.items())]
+    if header.get("suite") == "count-states":
+        # A simulator gap is diagnostic only. Never pool it with public responses.
+        states = report["case"]
+        gap = states.pop("gap")
+        return dict(states=states, cells=report["cells"], gapDiagnostics=dict(n=gap["n"], calls=gap["calls"], retries=gap["retries"]))
     report["sessionsWithMiss"] = dict(Counter(k for r in final.values() for k in r.get("inputMisses", [])))
     report["signals"] = dict(
         evidence=sum(r["evidence"] for r in final.values()),
@@ -180,7 +218,7 @@ def report_for(lines, jobs, header):
                 retrieved=sum(r["evidence"] for r in rows),
                 citedWithEvidence=sum(r["evidence"] and r["cited"] for r in rows))
         report["instruments"] = counts
-    if header.get("suite") in ("order-scope", "gazette", "gazette-check", "gazette-repeat"):
+    if header.get("suite") in ("type-labels", "order-scope", "gazette", "gazette-check", "gazette-repeat"):
         from statistics import median
         report["arms"] = {}
         for arm in sorted({r["arm"] for r in final.values()}):
@@ -191,7 +229,9 @@ def report_for(lines, jobs, header):
                 **{k: sum(r[k] for r in rows) for k in ("calls", "retries", "failedCalls")},
                 **{k: median(r[k] for r in rows) if all(r[k] is not None for r in rows) else None
                    for k in ("peak", "cumulative", "output", "cached")})
-            if header["suite"] != "order-scope":
+            if header["suite"] == "type-labels":
+                report["arms"][arm]["citedWithEvidence"] = sum(r["evidence"] and r["cited"] for r in rows)
+            elif header["suite"].startswith("gazette"):
                 report["arms"][arm].update(issueHits=sum(r["issueEvidence"] for r in rows),
                                            cited=sum(r["cited"] for r in rows))
     return report
@@ -203,7 +243,7 @@ def main():
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--run", action="store_true", help="Requires terminal review and redirected stdout")
     mode.add_argument("--report", type=Path)
-    parser.add_argument("--suite", choices=["instruments", "instruments-check", "order-scope", "filters", "pilot", "confirmation", "advanced", "arguments", "gazette", "gazette-check", "gazette-repeat"], default="pilot")
+    parser.add_argument("--suite", choices=["type-labels", "count-states", "instruments", "instruments-check", "order-scope", "filters", "pilot", "confirmation", "advanced", "arguments", "gazette", "gazette-check", "gazette-repeat"], default="pilot")
     parser.add_argument("--model", choices=MODELS, help="Run one provider independently")
     parser.add_argument("--variant", action="store_true")
     parser.add_argument("--full", action="store_true", help="Local catalog with observed legislation labels")

@@ -43,7 +43,7 @@ With the original wording GLM explicitly reversed the two fields in Romanian. Wi
 
 Flash still narrowed the Romanian official question to the intersection and reported 9 instead of 14. It got the English AI total right but translated `ordin` as “ordinance” again. The vocabulary distinguishes `ordin` (order) from `ordonanta` (ordinance).
 
-Keep the change local to counting. Before extending the help to search, test new instruments with different keys across the two vocabularies and distinguish empty results from failed follow-ups. These trials give no reason to change search, the API query or storage.
+Keep the change local to counting. The [count response follow-up](mcp-legal-counts.md) tests bilingual instrument names and distinguishes an empty result from a failed request. Before extending the help to search, test instruments with different keys across the two vocabularies. These trials give no reason to change search, the API query or storage.
 
 ## Why the distinction matters
 
