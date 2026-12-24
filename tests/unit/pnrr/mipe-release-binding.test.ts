@@ -714,11 +714,13 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
     expect(page.next).not.toBeNull();
 
     const index = statements.findIndex(
-      (s) => !isLedgerStatement(s) && s.includes('"pnrr"."api_projects_v1" as "p"')
+      (s) =>
+        !isLedgerStatement(s) && s.includes('from ( select p.* from "pnrr"."api_projects_v1" p')
     );
     expect(statements[index]).toContain('left join "pnrr"."api_commitments" as "c" on false');
-    expect(statements[index]).toContain('p.release_id = $2');
-    expect(parameters[index]?.[1]).toBe(MIPE_RELEASE_ID);
+    // The page is pinned to the release, and so is the select over it.
+    expect(statements[index]).toContain("p.record_kind = 'project_progress' and p.release_id = $1");
+    expect(parameters[index]).toEqual([MIPE_RELEASE_ID, 2, 'project_progress', MIPE_RELEASE_ID, 2]);
     expect(legacyOrPrivateReads(statements)).toEqual([]);
 
     const resumed = await repo.listProjects(
@@ -890,7 +892,7 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
     await repo.listProjects({}, { first: 5 });
     expect(statements.slice(warm)).toEqual([
       expect.stringContaining('serving_views_present'),
-      expect.stringContaining('"pnrr"."api_projects_v1" as "p"'),
+      expect.stringContaining('from ( select p.* from "pnrr"."api_projects_v1" p'),
       "select release_id from etl.pnrr_releases where release_state = 'active'",
     ]);
     const beforeStatus = statements.length;
