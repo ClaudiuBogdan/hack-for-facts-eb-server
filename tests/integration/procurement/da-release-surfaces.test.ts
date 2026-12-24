@@ -334,6 +334,38 @@ describe('the shared text mask on every surface', () => {
       expect((raw ?? '').split(SERVED).length - 1, surface).toBeGreaterThanOrEqual(4);
     }
   });
+
+  it('serves a private name that one text gives away in none of the texts of a detail', async () => {
+    const named = await build({
+      purchases: [
+        {
+          ...first,
+          ...texts,
+          title: 'Ochelari Popescu Ana',
+          description:
+            'Ochelari pentru beneficiara POPESCU ANA, domiciliata in Exemplu, str. Lunga nr. 12',
+        },
+      ],
+      items: { [first.purchaseId]: [{ ...line, name: 'Rame Ana Popescu', namePublic: true }] },
+    });
+    try {
+      const details = (await everyResponse(named)).filter(([label]) =>
+        label.endsWith(`detail ${first.purchaseId}`)
+      );
+      expect(details.map(([label]) => label.split(' ')[0])).toEqual(['gql', 'rest', 'mcp']);
+      for (const [label, raw] of details) {
+        expect(raw, label).not.toMatch(/popescu|lunga/iu);
+        for (const served of [
+          'Ochelari [nume]',
+          'Rame [nume]',
+          'beneficiara [nume], domiciliata in Exemplu, [adresa]',
+        ])
+          expect(raw, label).toContain(served);
+      }
+    } finally {
+      await named.app.close();
+    }
+  });
 });
 
 describe('D6 without supplier_disclosure (fails closed)', () => {

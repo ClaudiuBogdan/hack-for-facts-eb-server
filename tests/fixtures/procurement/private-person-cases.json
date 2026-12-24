@@ -1,0 +1,478 @@
+{
+  "names": [
+    {
+      "text": "Doua rame colorate pentru beneficiara POPESCU HADASA de la Casa Exemplu",
+      "served": "Doua rame colorate pentru beneficiara [nume] de la Casa Exemplu"
+    },
+    {
+      "text": "Zece intalniri de joaca pentru minorul Popescu Vlademir Betuel, grupa exemplu",
+      "served": "Zece intalniri de joaca pentru minorul [nume], grupa exemplu"
+    },
+    {
+      "text": "Cizme de ploaie pentru minorii Popescu Vlademir, Ionescu Petroneta si Georgescu Vilian. Nota exemplu",
+      "served": "Cizme de ploaie pentru minorii [nume], [nume] si [nume]. Nota exemplu"
+    },
+    {
+      "text": "Perna moale PACIENTA POPESCU HADASA",
+      "served": "Perna moale PACIENTA [nume]"
+    },
+    {
+      "text": "Pacient: Popescu Betuel, perna moale",
+      "served": "Pacient: [nume], perna moale"
+    },
+    {
+      "text": "PACIENT - IONESCU VILIAN",
+      "served": "PACIENT - [nume]"
+    },
+    {
+      "text": "scrisoare catre numitii Popescu Eusebia si Ionescu Vlademir despre un exemplu.",
+      "served": "scrisoare catre numitii [nume] si [nume] despre un exemplu."
+    },
+    {
+      "text": "scrisoare despre exemplul minorei Popescu Hadasa-Eusebia",
+      "served": "scrisoare despre exemplul minorei [nume]"
+    },
+    {
+      "text": "O vizita la 2 beneficiari- Popescu Gigica, Ionescu Vilian",
+      "served": "O vizita la 2 beneficiari- [nume], [nume]"
+    },
+    {
+      "text": "FLORI GALBENE PENTRU BENEFICIAREI POPESCU EUSEBIA HADASA DIN CADRUL GRUPEI EXEMPLU",
+      "served": "FLORI GALBENE PENTRU BENEFICIAREI [nume] DIN CADRUL GRUPEI EXEMPLU"
+    },
+    {
+      "text": "O coroana cu panglica exemplu, defuncta Popescu Petroneta",
+      "served": "O coroana cu panglica exemplu, defuncta [nume]"
+    },
+    {
+      "text": "tigla rosie pentru casa numitei Popescu Avramelia cu domiciliul in localitatea Exemplu",
+      "served": "tigla rosie pentru casa numitei [nume] cu domiciliul in localitatea Exemplu"
+    },
+    {
+      "text": "Un costum albastru pentru beneficiarul Popescu Betuel, nascut la data de 01.01.1901",
+      "served": "Un costum albastru pentru beneficiarul [nume], nascut la data de 01.01.1901"
+    },
+    {
+      "text": "O adeverinta exemplu pentru minor Popescu Avramelia, beneficiara a unui exemplu",
+      "served": "O adeverinta exemplu pentru minor [nume], beneficiara a unui exemplu"
+    },
+    {
+      "text": "Doua lentile colorate Casa Exemplu(POPESCU EUSEBIA IBOYA)",
+      "served": "Doua lentile colorate Casa Exemplu([nume])"
+    },
+    {
+      "text": "doua lentile colorate, casa exemplu (popescu eusebia)",
+      "served": "doua lentile colorate, casa exemplu ([nume])"
+    },
+    {
+      "text": "Trei analize exemplu - pentru Popescu Vilian",
+      "served": "Trei analize exemplu - pentru [nume]"
+    },
+    {
+      "text": "Trei analize exemplu (ABC) pentru POPESCU BETUEL SI IONESCU HADASA de la CITO Exemplu",
+      "served": "Trei analize exemplu (ABC) pentru [nume] SI [nume] de la CITO Exemplu"
+    },
+    {
+      "text": "Un masaj exemplu, beneficiar (Popescu Gigica Eusebia) in sala albastra",
+      "served": "Un masaj exemplu, beneficiar ([nume]) in sala albastra"
+    },
+    {
+      "text": "Un sirop exemplu pentru pacientul Popescu Vlademir.",
+      "served": "Un sirop exemplu pentru pacientul [nume]."
+    },
+    {
+      "text": "manusi de iarna pentru copilul POPESCU VLADEMIR pentru anul exemplu",
+      "served": "manusi de iarna pentru copilul [nume] pentru anul exemplu"
+    },
+    {
+      "text": "Zece ore exemplu la psiholog pentru POPESCU VILIAN",
+      "served": "Zece ore exemplu la psiholog pentru [nume]"
+    },
+    {
+      "text": "Un tratament exemplu pentru Popescu Petroneta- Centrul Maternal Exemplu",
+      "served": "Un tratament exemplu pentru [nume]- Centrul Maternal Exemplu"
+    },
+    {
+      "text": "BALOANE DE ZIUA LUI POPESCU BETUEL SI IONESCU EUSEBIA, MF EXEMPLU",
+      "served": "BALOANE DE ZIUA LUI [nume] SI [nume], MF EXEMPLU"
+    },
+    {
+      "text": "Doua rame colorate la beneficiarul Popescu Vilian CTF Exemplu",
+      "served": "Doua rame colorate la beneficiarul [nume] CTF Exemplu"
+    },
+    {
+      "text": "Un joc de table pentru beneficiara Popescu Avramelia - CTF Exemplu",
+      "served": "Un joc de table pentru beneficiara [nume] - CTF Exemplu"
+    },
+    {
+      "text": "OCHELARI COLORATI PT DISTANTA POPESCU GIGICA CIA EXEMPLU",
+      "served": "OCHELARI COLORATI PT DISTANTA [nume] CIA EXEMPLU"
+    },
+    {
+      "text": "trei tablouri pentru beneficiarii Popescu Iboya, Ionescu Vilian si Georgescu Petroneta",
+      "served": "trei tablouri pentru beneficiarii [nume], [nume] si [nume]"
+    },
+    {
+      "text": "Un ghiozdan albastru pentru copilul Popescu Dasulescu Hadasa de la Centrul Exemplu",
+      "served": "Un ghiozdan albastru pentru copilul [nume] de la Centrul Exemplu"
+    },
+    {
+      "text": "un ghiozdan albastru pentru minora Popescu Muresulescu Petroneta",
+      "served": "un ghiozdan albastru pentru minora [nume]"
+    },
+    {
+      "text": "Un baston lung pentru beneficiarul Popescu Leonulescu Vlademir",
+      "served": "Un baston lung pentru beneficiarul [nume]"
+    },
+    {
+      "text": "Trei caiete pentru minorii: Popescu Iboya , Ionescu Betuel Betuel, Georgescu Vlademir",
+      "served": "Trei caiete pentru minorii: [nume] , [nume], [nume]"
+    },
+    {
+      "text": "un cozonac pentru beneficiarul Popescu Exemplescu si Ionescu Vlademir",
+      "served": "un cozonac pentru beneficiarul [nume] si [nume]"
+    },
+    {
+      "text": "Un sicriu exemplu ptr. Popescu Vilian CNP [cod personal]",
+      "served": "Un sicriu exemplu ptr. [nume] CNP [cod personal]"
+    },
+    {
+      "text": "KINETOTERAPIE - sala albastra ( Popescu Vilian Vilian )",
+      "served": "KINETOTERAPIE - sala albastra ( [nume] )"
+    },
+    {
+      "text": "Doua lentile colorate (POPESCU HADASA CITO)",
+      "served": "Doua lentile colorate ([nume] CITO)"
+    },
+    {
+      "text": "trei analize exemplu, scrise de Seful de grupa Ionescu Gigica ,pentru Popescu Eusebia , beneficiara",
+      "served": "trei analize exemplu, scrise de Seful de grupa Ionescu Gigica ,pentru [nume] , beneficiara"
+    },
+    {
+      "text": "Un loc in tren pentru eleva Popescu Avramelia pe ruta A - B",
+      "served": "Un loc in tren pentru eleva [nume] pe ruta A - B"
+    },
+    {
+      "text": "UN TEST COVID EXEMPLU 1 PERSOANA (POPESCU VILIAN)",
+      "served": "UN TEST COVID EXEMPLU 1 PERSOANA ([nume])"
+    },
+    {
+      "text": "Persoana : Popescu Vlademir; Domiciliu : oras Exemplu",
+      "served": "Persoana : [nume]; Domiciliu : oras Exemplu"
+    },
+    {
+      "text": "O luna de recuperare medicala exemplu pentru o persoana (POPESCU BETUEL)",
+      "served": "O luna de recuperare medicala exemplu pentru o persoana ([nume])"
+    },
+    {
+      "text": "Un loc in autocar pentru o persoana - Popescu Eusebia - eleva Scolii Exemplu",
+      "served": "Un loc in autocar pentru o persoana - [nume] - eleva Scolii Exemplu"
+    },
+    {
+      "text": "Doua locuri in autocar pentru elevii Popescu Vilian si Ionescu Iboya",
+      "served": "Doua locuri in autocar pentru elevii [nume] si [nume]"
+    },
+    {
+      "text": "VOPSEA GALBENA LOCUINTA-BENEFICIAR POPESCU VILIAN",
+      "served": "VOPSEA GALBENA LOCUINTA-BENEFICIAR [nume]"
+    },
+    {
+      "text": "baloane pentru ziua copiilor Popescu Betuel si Ionescu Vlademir",
+      "served": "baloane pentru ziua copiilor [nume] si [nume]"
+    },
+    {
+      "text": "trei caiete pentru minorele Popescu Eusebia, Popescu Gigica",
+      "served": "trei caiete pentru minorele [nume], [nume]"
+    },
+    {
+      "text": "KINETOTERAPIE - sala galbena ( Popescu Vlademir)",
+      "served": "KINETOTERAPIE - sala galbena ( [nume])"
+    },
+    {
+      "text": "Beneficiar: Popescu Betuel, Responsabil achizitie: Ionescu Gigica",
+      "served": "Beneficiar: Popescu Betuel, Responsabil achizitie: Ionescu Gigica"
+    },
+    {
+      "text": "persoana de contact din grupa beneficiarului POPESCU BETUEL tel. [telefon]",
+      "served": "persoana de contact din grupa beneficiarului POPESCU BETUEL tel. [telefon]"
+    },
+    {
+      "text": "persoana de contact exemplu, dna Popescu Hadasa, tel. [telefon], trei analize exemplu",
+      "served": "persoana de contact exemplu, dna Popescu Hadasa, tel. [telefon], trei analize exemplu"
+    },
+    {
+      "text": "Un certificat digital exemplu: Beneficiari: POPESCU HADASA, IONESCU VILIAN",
+      "served": "Un certificat digital exemplu: Beneficiari: POPESCU HADASA, IONESCU VILIAN"
+    },
+    {
+      "text": "O semnatura electronica exemplu, beneficiar: Popescu Hadasa, email: [e-mail]",
+      "served": "O semnatura electronica exemplu, beneficiar: Popescu Hadasa, email: [e-mail]"
+    },
+    {
+      "text": "O licenta exemplu de la CERT DIGITAL pentru POPESCU HADASA, IONESCU VILIAN - examen psihologic",
+      "served": "O licenta exemplu de la CERT DIGITAL pentru POPESCU HADASA, IONESCU VILIAN - examen psihologic"
+    },
+    {
+      "text": "UN COZONAC EXEMPLU - PERSOANA CONTACT POPESCU HADASA NR TEL. [telefon]",
+      "served": "UN COZONAC EXEMPLU - PERSOANA CONTACT POPESCU HADASA NR TEL. [telefon]"
+    },
+    {
+      "text": "Beneficiar Popescu Betuel, ruta A - B, perioada exemplu",
+      "served": "Beneficiar Popescu Betuel, ruta A - B, perioada exemplu"
+    },
+    {
+      "text": "Hotel Exemplu 2 nopti, pentru o persoana (Popescu Hadasa)",
+      "served": "Hotel Exemplu 2 nopti, pentru o persoana (Popescu Hadasa)"
+    },
+    {
+      "text": "Un curs exemplu, beneficiar Popescu Hadasa - perioada exemplu",
+      "served": "Un curs exemplu, beneficiar Popescu Hadasa - perioada exemplu"
+    },
+    {
+      "text": "Garantie exemplu: 1 an. Beneficiar: Popescu Hadasa. Rep. Ach. Ionescu",
+      "served": "Garantie exemplu: 1 an. Beneficiar: Popescu Hadasa. Rep. Ach. Ionescu"
+    },
+    {
+      "text": "Un bilet de avion A - B - pentru 1 persoana - POPESCU BETUEL",
+      "served": "Un bilet de avion A - B - pentru 1 persoana - POPESCU BETUEL"
+    },
+    {
+      "text": "Str. Elev Popescu Betuel nr. 1, bloc 1",
+      "served": "Str. Elev Popescu Betuel nr. 1, bloc 1"
+    },
+    {
+      "text": "Carti: Exemplul copiilor, Popescu Eusebia, 1 ex",
+      "served": "Carti: Exemplul copiilor, Popescu Eusebia, 1 ex"
+    },
+    {
+      "text": "Medicamente pentru beneficiarii CTF VLADEMIR",
+      "served": "Medicamente pentru beneficiarii CTF VLADEMIR"
+    },
+    {
+      "text": "Motorina pt CRRN Exemplu Mica",
+      "served": "Motorina pt CRRN Exemplu Mica"
+    },
+    {
+      "text": "PACHET medicamente pentru LMP Exemplu din subordinea",
+      "served": "PACHET medicamente pentru LMP Exemplu din subordinea"
+    },
+    {
+      "text": "ACORDUL PACIENTULUI INFORMAT A4 X 100 BUC",
+      "served": "ACORDUL PACIENTULUI INFORMAT A4 X 100 BUC"
+    },
+    {
+      "text": "CONSIMTAMANT INFORMAT PACIENT MAJOR",
+      "served": "CONSIMTAMANT INFORMAT PACIENT MAJOR"
+    },
+    {
+      "text": "KIT IGIENA BUCALA PACIENT CRITIC",
+      "served": "KIT IGIENA BUCALA PACIENT CRITIC"
+    },
+    {
+      "text": "FISA PACIENT TRANSFUZAT",
+      "served": "FISA PACIENT TRANSFUZAT"
+    },
+    {
+      "text": "Reparatii la Spitalul de copii Sf. Maria",
+      "served": "Reparatii la Spitalul de copii Sf. Maria"
+    },
+    {
+      "text": "Directia Generala de Asistenta Sociala si Protectia Copilului Caras-Severin",
+      "served": "Directia Generala de Asistenta Sociala si Protectia Copilului Caras-Severin"
+    },
+    {
+      "text": "Psihologia copilului - Emil Verza, 2 buc",
+      "served": "Psihologia copilului - Emil Verza, 2 buc"
+    },
+    {
+      "text": "Tehnica ingrijirii bolnavului - Carol Mozes",
+      "served": "Tehnica ingrijirii bolnavului - Carol Mozes"
+    },
+    {
+      "text": "la sediul beneficiarului din Strada Stefan cel Mare nr. 1",
+      "served": "la sediul beneficiarului din Strada Stefan cel Mare nr. 1"
+    },
+    {
+      "text": "Produse de menaj pentru beneficiari-CSR Ion Creanga",
+      "served": "Produse de menaj pentru beneficiari-CSR Ion Creanga"
+    },
+    {
+      "text": "Detergent vase pentru Casa Maria",
+      "served": "Detergent vase pentru Casa Maria"
+    },
+    {
+      "text": "medicamente pentru Spitalul Judetean Sfantul Andrei",
+      "served": "medicamente pentru Spitalul Judetean Sfantul Andrei"
+    },
+    {
+      "text": "Set resuscitare (balon Ruben) silicon, tratament",
+      "served": "Set resuscitare (balon Ruben) silicon, tratament"
+    },
+    {
+      "text": "Ambulatoriul Spitalului de Psihiatrie Elisabeta Doamna",
+      "served": "Ambulatoriul Spitalului de Psihiatrie Elisabeta Doamna"
+    },
+    {
+      "text": "cablu pacient pentru ventilator",
+      "served": "cablu pacient pentru ventilator"
+    },
+    {
+      "text": "protectia copilului, SPLAI MIHAI VITEAZU nr. 1",
+      "served": "protectia copilului, SPLAI MIHAI VITEAZU nr. 1"
+    },
+    {
+      "text": "Lampa cu lentile (rosu pe fond negru)",
+      "served": "Lampa cu lentile (rosu pe fond negru)"
+    },
+    {
+      "text": "certificat digital pentru institutie, valabil 1 an",
+      "served": "certificat digital pentru institutie, valabil 1 an"
+    },
+    {
+      "text": "transport elevi, Scoala Gimnaziala Ion Creanga",
+      "served": "transport elevi, Scoala Gimnaziala Ion Creanga"
+    },
+    {
+      "text": "Beneficiarul: COMUNA MIHAI VITEAZU",
+      "served": "Beneficiarul: COMUNA MIHAI VITEAZU"
+    },
+    {
+      "text": "TRATAMENTE FITOSANITARE PT FLOAREA SOARELUI",
+      "served": "TRATAMENTE FITOSANITARE PT FLOAREA SOARELUI"
+    },
+    {
+      "text": "dezinfectie, tratament casa natala a lui George Baritiu",
+      "served": "dezinfectie, tratament casa natala a lui George Baritiu"
+    },
+    {
+      "text": "lampi pentru Cinema Victoria, tratament",
+      "served": "lampi pentru Cinema Victoria, tratament"
+    },
+    {
+      "text": "Bdul. Exemplu (fost Vasile Milea), consultatii",
+      "served": "Bdul. Exemplu (fost Vasile Milea), consultatii"
+    },
+    {
+      "text": "CABLU PACIENT EKG EDAN SE-123",
+      "served": "CABLU PACIENT EKG EDAN SE-123"
+    },
+    {
+      "text": "Protectia Copilului MURES - UNITATE MASURA: PACHET",
+      "served": "Protectia Copilului MURES - UNITATE MASURA: PACHET"
+    },
+    {
+      "text": "Cablu pacient Electrocardiograf Edan",
+      "served": "Cablu pacient Electrocardiograf Edan"
+    },
+    {
+      "text": "evaluare psihologica pentru Liceul Henri Coanda",
+      "served": "evaluare psihologica pentru Liceul Henri Coanda"
+    },
+    {
+      "text": "Dulciuri pentru ziua copilului: Ciocolata Milka lapte",
+      "served": "Dulciuri pentru ziua copilului: Ciocolata Milka lapte"
+    },
+    {
+      "text": "ELEVUL DIMA DINTR-A SAPTEA (CARTONAT)",
+      "served": "ELEVUL DIMA DINTR-A SAPTEA (CARTONAT)"
+    },
+    {
+      "text": "targa transfer pacient Linet Sprint",
+      "served": "targa transfer pacient Linet Sprint"
+    },
+    {
+      "text": "la sediul beneficiarului IPJ Suceava",
+      "served": "la sediul beneficiarului IPJ Suceava"
+    },
+    {
+      "text": "dezinfectie, analize, pentru UAT Traian Vuia",
+      "served": "dezinfectie, analize, pentru UAT Traian Vuia"
+    },
+    {
+      "text": "Rechizite pentru elevii Scolii Mihai Eminescu",
+      "served": "Rechizite pentru elevii Scolii Mihai Eminescu"
+    },
+    {
+      "text": "Spitalul Clinic de Urgenta pentru Copii Grigore Alexandrescu",
+      "served": "Spitalul Clinic de Urgenta pentru Copii Grigore Alexandrescu"
+    },
+    {
+      "text": "DOTAREA PALATULUI COPIILOR ALBA IULIA Mobilier",
+      "served": "DOTAREA PALATULUI COPIILOR ALBA IULIA Mobilier"
+    },
+    {
+      "text": "PACHET ELEVI MOS NICOLAE",
+      "served": "PACHET ELEVI MOS NICOLAE"
+    },
+    {
+      "text": "Transport elevi Sebes-Alba Iulia si retur",
+      "served": "Transport elevi Sebes-Alba Iulia si retur"
+    },
+    {
+      "text": "Vesta reflectorizanta copii ALEX JUNIOR GALBEN",
+      "served": "Vesta reflectorizanta copii ALEX JUNIOR GALBEN"
+    },
+    {
+      "text": "CENTRU DE ZI PENTRU COPIII - CIPRIAN PORUMBESCU",
+      "served": "CENTRU DE ZI PENTRU COPIII - CIPRIAN PORUMBESCU"
+    },
+    {
+      "text": "Locuinta Protejata pentru Victimele Violentei Domestice Exemplu",
+      "served": "Locuinta Protejata pentru Victimele Violentei Domestice Exemplu"
+    }
+  ],
+  "addresses": [
+    {
+      "text": "Castigator exemplu: POPESCU HADASA - domiciliat in orasul Exemplu, B-dul Exemplului Bl.X1, sc.X, etaj I, ap.1, judetul Exemplu;",
+      "served": "Castigator exemplu: POPESCU HADASA - domiciliat in orasul Exemplu, [adresa], judetul Exemplu;"
+    },
+    {
+      "text": "tigla rosie pentru numitul Popescu Betuel cu domiciliul în localitatea Exemplu, nr. 1, jud. Exemplu: 2 buc",
+      "served": "tigla rosie pentru numitul Popescu Betuel cu domiciliul în localitatea Exemplu, [adresa], jud. Exemplu: 2 buc"
+    },
+    {
+      "text": "o scrisoare pentru doamna Popescu Gigica, cu domiciliul în Exemplu, str. Exemplu, nr.1, despre un exemplu",
+      "served": "o scrisoare pentru doamna Popescu Gigica, cu domiciliul în Exemplu, [adresa], despre un exemplu"
+    },
+    {
+      "text": "Un exemplu scurt [cod personal], domiciliat in: Loc.Exemplu, Str.Exemplu, nr.1, Jud.Exemplu",
+      "served": "Un exemplu scurt [cod personal], domiciliat in: Loc.Exemplu, [adresa], Jud.Exemplu"
+    },
+    {
+      "text": "Numitii POPESCU BETUEL, domiciliat in Exemplu, Bd. Exemplu nr. 1, bl. X1A - X1B, sc. 1, ap. 1, sector 1",
+      "served": "Numitii POPESCU BETUEL, domiciliat in Exemplu, [adresa], sector 1"
+    },
+    {
+      "text": "o scrisoare de la Popescu Gigica cu domiciliul in comuna Exemplu nr. 1 X, Judetul Exemplu",
+      "served": "o scrisoare de la Popescu Gigica cu domiciliul in comuna Exemplu [adresa], Judetul Exemplu"
+    },
+    {
+      "text": "EXEMPLU SRL are domiciliul fiscal la Exemplu, str. Exemplu, nr.1",
+      "served": "EXEMPLU SRL are domiciliul fiscal la Exemplu, str. Exemplu, nr.1"
+    },
+    {
+      "text": "persoana juridica exemplu, cu domiciliul in Exemplu, Strada Exemplu, nr.1, Bl.X1",
+      "served": "persoana juridica exemplu, cu domiciliul in Exemplu, Strada Exemplu, nr.1, Bl.X1"
+    },
+    {
+      "text": "un exemplu la domiciliu: 2 buc, str. Exemplu",
+      "served": "un exemplu la domiciliu: 2 buc, str. Exemplu"
+    },
+    {
+      "text": "un exemplu cu domiciliul undeva in comuna Exemplu - ID 123456",
+      "served": "un exemplu cu domiciliul undeva in comuna Exemplu - ID 123456"
+    },
+    {
+      "text": "o pisica alba, domiciliat in orasul Exemplu, cf HCL nr. 1/01.01.2001",
+      "served": "o pisica alba, domiciliat in orasul Exemplu, cf HCL nr. 1/01.01.2001"
+    },
+    {
+      "text": "Popescu Betuel domiciliat in localitatea Exemplu, jud. Exemplu",
+      "served": "Popescu Betuel domiciliat in localitatea Exemplu, jud. Exemplu"
+    },
+    {
+      "text": "COMUNA EXEMPLU cu domiciliul/ sediul in satul Exemplu, str. Exemplu nr 1",
+      "served": "COMUNA EXEMPLU cu domiciliul/ sediul in satul Exemplu, str. Exemplu nr 1"
+    }
+  ]
+}

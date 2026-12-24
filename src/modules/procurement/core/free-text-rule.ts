@@ -14,6 +14,14 @@
 
 import { mergeRanges, replaceRanges } from '@/common/privacy/act-text.js';
 import { purchaseCardRanges } from '@/common/privacy/identity-card.js';
+import {
+  homeAddressRanges,
+  knownNames,
+  personNameRanges,
+  sameNameRanges,
+  type KnownNames,
+  type PrivateRange,
+} from '@/common/privacy/private-person.js';
 
 /** RE2's `\s` (ASCII only); JS's `\s` is wider and would withhold less in A2. */
 const RE2_SPACE = '\\t\\n\\f\\r ';
@@ -78,27 +86,73 @@ export const isFreeTextWithheld = (text: string): boolean => {
   return (folded.match(DIGIT_RUNS) ?? []).some((run) => PHONE_IN_RUN.test(run.replace(/ /gu, '')));
 };
 
-/**
- * A public free text as served. Every title, description and line of a purchase, a notice or an
- * award goes through it, with the mark the other masked texts carry (`replaceRanges`).
- */
-export const servedFreeText = (text: string): string => {
+/** The text with the mark the other masked texts carry (`replaceRanges`), of the same length. */
+const withoutCards = (text: string): string => {
   const ranges = purchaseCardRanges(text);
   return ranges.length === 0
     ? text
     : replaceRanges(text, mergeRanges(ranges.map((range) => ({ ...range, card: true }))));
 };
 
+const NAME_MARK = '[nume]';
+const ADDRESS_MARK = '[adresa]';
+
+interface Marked extends PrivateRange {
+  readonly mark: string;
+}
+
+/** Ranges that overlap become one, under the mark of the first. */
+const replaceMarked = (text: string, ranges: readonly Marked[]): string => {
+  let out = '';
+  let at = 0;
+  for (const { start, end, mark } of [...ranges].sort((a, b) => a.start - b.start)) {
+    if (start >= at) out += text.slice(at, start) + mark;
+    at = Math.max(at, end);
+  }
+  return out + text.slice(at);
+};
+
+const namesOf = (plain: string): readonly string[] =>
+  personNameRanges(plain).map(({ start, end }) => plain.slice(start, end));
+
+/** No name to look for. */
+export const NO_NAMES: KnownNames = knownNames([]);
+
 /**
- * Why a title search is refused; null when it is not. A search for a number that `servedFreeText`
- * replaces is refused, as for the other masked texts: its answer would say whether a text holds it.
+ * The names of private people that the texts of one record give away. Give them to
+ * `servedFreeText` for each of its texts: one can name again, without a role, whom another names.
+ */
+export const privateNamesIn = (texts: readonly (string | null)[]): KnownNames =>
+  knownNames(texts.flatMap((text) => (text === null ? [] : namesOf(withoutCards(text)))));
+
+/**
+ * A public free text as served. Every title, description and line of a purchase, a notice or an
+ * award goes through it, whole. Names and addresses are looked for in the same text, before either
+ * is replaced: an address counts only behind a person's name.
+ *
+ * @param names private people named in the record's other texts (`privateNamesIn`)
+ */
+export const servedFreeText = (text: string, names: KnownNames = NO_NAMES): string => {
+  const plain = withoutCards(text);
+  const own = personNameRanges(plain);
+  const again = knownNames(own.map(({ start, end }) => plain.slice(start, end)));
+  const people = [...own, ...sameNameRanges(plain, again), ...sameNameRanges(plain, names)];
+  return replaceMarked(plain, [
+    ...people.map((range) => ({ ...range, mark: NAME_MARK })),
+    ...homeAddressRanges(plain).map((range) => ({ ...range, mark: ADDRESS_MARK })),
+  ]);
+};
+
+/**
+ * Why a title search is refused; null when it is not. As for the other masked texts, a search is
+ * refused when it holds the number of an identity card.
  */
 export const searchTextRefusal = (q: string): string | null =>
   purchaseCardRanges(q).length === 0 ? null : 'q holds a number that this search does not accept';
 
 /** The text as served when the rule allows it; null when it is withheld (or absent). */
-export const publicFreeText = (text: string | null): string | null =>
-  text === null || isFreeTextWithheld(text) ? null : servedFreeText(text);
+export const publicFreeText = (text: string | null, names: KnownNames = NO_NAMES): string | null =>
+  text === null || isFreeTextWithheld(text) ? null : servedFreeText(text, names);
 
 /**
  * Whether a party name may carry a personal numeric code (a CNP): the rule's numeric checks
