@@ -180,7 +180,7 @@ const shelterRow = serviceRow({
 const PURPOSE = 'Sprijin pentru "copii",\nlinia a doua <PERSON>.';
 // Licences and ANOFM listed; RUEIS loaded without this CUI; providers not loaded.
 const sectionRows = (overrides: Partial<NgoProfileSectionRows> = {}): NgoProfileSectionRows => ({
-  purposes: [{ legal_record_id: RECORD_ID, purpose: PURPOSE }],
+  purposes: [{ legal_record_id: RECORD_ID, purpose: PURPOSE, withheld: false }],
   snapshots: [
     snapshotRow('social_service_licenses'),
     snapshotRow('anofm_rueis'),
@@ -295,7 +295,9 @@ describe('NGO organization profile mapping', () => {
         sectionRows({ purposes })
       )._unsafeUnwrap();
     };
-    expect(purposeOf([{ legal_record_id: RECORD_ID, purpose: null }]).purpose).toMatchObject({
+    expect(
+      purposeOf([{ legal_record_id: RECORD_ID, purpose: null, withheld: false }]).purpose
+    ).toMatchObject({
       availability: 'available',
       text: null,
     });
@@ -303,16 +305,16 @@ describe('NGO organization profile mapping', () => {
     const second = 'mj_rnong:snapshot:row:11';
     const same = purposeOf(
       [
-        { legal_record_id: RECORD_ID, purpose: PURPOSE },
-        { legal_record_id: second, purpose: PURPOSE },
+        { legal_record_id: RECORD_ID, purpose: PURPOSE, withheld: false },
+        { legal_record_id: second, purpose: PURPOSE, withheld: false },
       ],
       [RECORD_ID, second]
     );
     expect(same.purpose).toMatchObject({ availability: 'available', text: PURPOSE });
     const differing = purposeOf(
       [
-        { legal_record_id: RECORD_ID, purpose: PURPOSE },
-        { legal_record_id: second, purpose: null },
+        { legal_record_id: RECORD_ID, purpose: PURPOSE, withheld: false },
+        { legal_record_id: second, purpose: null, withheld: false },
       ],
       [RECORD_ID, second]
     );
@@ -320,9 +322,42 @@ describe('NGO organization profile mapping', () => {
     expect(differing.conflicts).toEqual(['status', 'purpose']);
     // One observation without a loaded purpose makes the whole purpose not loaded.
     expect(
-      purposeOf([{ legal_record_id: RECORD_ID, purpose: PURPOSE }], [RECORD_ID, second]).purpose
+      purposeOf(
+        [{ legal_record_id: RECORD_ID, purpose: PURPOSE, withheld: false }],
+        [RECORD_ID, second]
+      ).purpose
     ).toMatchObject({ availability: 'not_loaded' });
   });
+
+  it.each([
+    ['one of one observation', [true], [PURPOSE]],
+    ['one of two that agree', [false, true], [PURPOSE, PURPOSE]],
+    ['one of two that differ', [true, false], [PURPOSE, 'Alt scop']],
+    ['an observation without a text', [true], [null]],
+    ['one observation, the other not loaded', [true], [PURPOSE, null], 1],
+  ] as const)(
+    'releases no purpose, and names no conflict, when it is withheld for %s',
+    (_name, withheld, texts, loaded?: number) => {
+      const ids = [RECORD_ID, 'mj_rnong:snapshot:row:11'].slice(0, texts.length);
+      const purposes = texts.slice(0, loaded).map((purpose, i) => ({
+        legal_record_id: ids[i] ?? '',
+        purpose,
+        withheld: withheld[i] ?? false,
+      }));
+      const records = ids.map((id) =>
+        mapPublicRegistryRecord({ ...recordRow, legal_record_id: id })
+      );
+      const row = profileRow({ legal_record_ids: ids, observation_count: ids.length });
+      const profile = mapOrganizationProfile(
+        CUI,
+        row,
+        records,
+        sectionRows({ purposes })
+      )._unsafeUnwrap();
+      expect(profile.purpose).toEqual({ availability: 'not_released', text: null });
+      expect(profile.conflicts).toEqual(['status']);
+    }
+  );
 
   it('never carries office, custody or hash values, or purpose text from the profile row', () => {
     const leakyRow = {
@@ -809,7 +844,7 @@ describe('NGO organization repository', () => {
           : sql.includes('rnong_public_records')
             ? [recordRow]
             : sql.includes('rnong_public_purposes')
-              ? [{ legal_record_id: RECORD_ID, purpose: text(CARD) }]
+              ? [{ legal_record_id: RECORD_ID, purpose: text(CARD), withheld: false }]
               : []
       );
       const module = makeNgosModule({ db, enabled: true });

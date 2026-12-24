@@ -188,6 +188,8 @@ the registry consensus rule:
   cell gives null text.
 - `not_loaded` when any observation lacks a loaded purpose.
 - `not_released`, with `purpose` in `conflicts`, when observations disagree.
+- `not_released`, without `purpose` in `conflicts`, when the view marks the purpose of any observation
+  as withheld (its last column, `withheld`; a database without the column marks none).
 
 Purpose has no provenance fields of its own: it is the profile's registry `snapshot`. The profile function's legacy
 `purpose_availability` column is no longer read.
