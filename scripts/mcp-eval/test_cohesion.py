@@ -23,10 +23,35 @@ class CohesionTests(unittest.TestCase):
         self.assertEqual([r["cohesionIndex"] for r in both["items"]], [0, None])
         self.assertEqual(one["items"], both["items"][1:])
         self.assertEqual(one["query"]["group"], "Tei")
+        self.assertIn("neither higher nor lower", both["summary"])
         self.assertIn("neither higher nor lower", one["summary"])
+        self.assertIn("No matching group data", missing["summary"])
         self.assertNotIn("highest", one["summary"])
         self.assertEqual(missing["items"], [])
         self.assertNotIn("link", missing)
+
+    def test_ranking_excludes_only_undefined_groups(self):
+        sparse, ranked, unscored = results(dict(billKey="7404"), dict(billKey="7405"), dict(billKey="7406"))
+        self.assertIn("neither higher nor lower", sparse["summary"])
+        self.assertIn("absentPct means did not vote", sparse["summary"])
+        self.assertEqual([(i["forPct"], i["absentPct"], i["cohesionIndex"]) for i in sparse["items"]],
+                         [(1, 99, 1), (0, 0, None)])
+        self.assertIn("neither higher nor lower", ranked["summary"])
+        self.assertEqual([(i["groupName"], i["cohesionIndex"]) for i in ranked["items"]],
+                         [("Vale", 0.6), ("Deal", 0), ("Lac", None)])
+        self.assertIn("the index is null", unscored["summary"])
+        self.assertNotIn("tied", unscored["summary"])
+        self.assertEqual([i["cohesionIndex"] for i in unscored["items"]], [None, None])
+
+    def test_two_nonempty_scopes_do_not_establish_their_intersection(self):
+        bill = {"billKey": "7403", "group": "Sud"}
+        window = {"chamber": "senat", "from": "2023-03-03", "to": "2023-03-03", "group": "Sud"}
+        whole, day, mixed = results(bill, window, {**bill, **window})
+        self.assertEqual([whole["query"], day["query"]], [bill, window])
+        self.assertEqual([r["items"][0]["cohesionIndex"] for r in (whole, day)], [1, 0])
+        self.assertNotIn("link", day)
+        self.assertEqual(mixed["errorCode"], "INVALID_INPUT")
+        self.assertNotIn("items", mixed)
 
     def test_pooled_zero_despite_two_unanimous_votes(self):
         first, last = "2023-03-01", "2023-03-02"

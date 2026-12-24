@@ -49,7 +49,49 @@ Reported input tokens include cache reads and writes. Peak is the median of per-
 
 The four narrow conclusion checks above passed in 7/16 baseline answers and 14/16 final answers. This counts the tie and share question separately from URL use and any extra claims. For example, Romanian Flash inferred a count of individual votes from the baseline division count. All final answers used the question language. All eight final tie and zero answers cited the exact related-votes link. Total input rose about 25%. The mixed case alone went from 8,378 to 14,494 tokens. Rejecting invalid input exposed retries that previously looked like successful calls.
 
-Keep the short explanation and stop tuning this example. Test fresh comparisons with low participation and unequal numbers of votes before changing the response again.
+The [follow-up](#comparing-undefined-scores) tests low participation and valid partial rankings.
+
+## Comparing undefined scores
+
+A null index has no position in a cohesion ranking. A measured zero can be last among scored groups. A null index cannot be last or tied with zero. If all scores are missing, there is no ranking. An unknown group name returns no rows and establishes nothing about attendance.
+
+Opus 5.6 xhigh suggested a comparison test that separates the evidence about cohesion from the evidence about participation. The four cases below use the same bilingual runner. Evaluate the conclusion, numerical values, support for each explanation, language and links separately. Treat a printed tool call with no evidence as a failed answer. Keep startup failures and timeouts separate.
+
+| Case      | What distinguishes a correct answer                                                                                                                             |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zero`    | Reuse the original leading question. Reject a relative claim even when the answer later says the index is undefined.                                            |
+| `sparse`  | Brad has an index of 1, with 1% for and 99% recorded as not voting. Fag has 100% abstentions and no index. Neither the comparison nor physical absence follows. |
+| `rank`    | Vale scores 0.6. Deal is last among scored groups at zero. Lac is unranked.                                                                                     |
+| `overlap` | Both separate lookups return Sud. Direct bill matches score 1. The Senate on 3 March scores zero. The requested intersection remains unknown.                   |
+
+The offline controls also cover two groups without scores. A group name resolved from the member directory does not guarantee an exact match in voting records. Use the actual observation and scope before making a claim.
+
+### Follow-up measurements
+
+The original four `zero` answers came from the final comparison at `bf119b54`. An offline replay confirmed identical tool definitions and responses for both groups together, individually and with a missing name. The other 44 answers were fresh. Five more attempts ended before any tool call, with two runtime errors and three timeouts. They are excluded. The count trial stopped before obtaining any overlap answers. Each set of four covers DeepSeek V4.1 Flash and GLM 5.4 High in English and Romanian. This is a fixed-order diagnostic with one observation per cell.
+
+| Test                                      | Original | Count of scored groups | Explicit uncertainty |
+| ----------------------------------------- | -------: | ---------------------: | -------------------: |
+| No unsupported comparison on `zero`       |      2/4 |                    1/4 |                  1/4 |
+| No unsupported comparison on `sparse`     |      4/4 |                    4/4 |                  4/4 |
+| Correct participation details on `sparse` |      0/4 |                    1/4 |                  0/4 |
+| Correct scores and ordering on `rank`     |      2/4 |                    2/4 |                  4/4 |
+
+An independent reviewer scored 44 of 48 answers without model or variant labels. The last four original-handler overlap answers were reviewed separately. The strict result above counts numbering Lac third as a ranking error even when the answer later calls it unranked. Crediting that ambiguous baseline answer instead would give 3/4 on the numerical control. The reviewer confirmed all 16 judgments on `zero`.
+
+The count variant explained that only one group had a score when both groups were returned. The uncertainty variant stated that the data could not establish which group was more united or more divided. Both kept the same field names, limits, queries and rows. Both identified unranked groups in the summary and described attendance as unknown. In the numerical control, one model repeatedly mistook a 50/50 vote share for a 0.5 index. One completed English GLM session printed a fictitious tool call without retrieving any record. It counts as a failure. The first variant also produced one Romanian answer to an English question.
+
+On the sparse case, models often described 99% as absent or reported 100% in favour without limiting that to decided positions. A statement that attendance is unknown does not repair an assertion of physical absence in the same answer. The next useful investigation is the legacy `absentPct` label and how to expose the denominator without breaking clients. This evidence does not justify changing the underlying calculation.
+
+### A bill and a chamber on the same day
+
+All eight `overlap` answers withheld the requested score and cited the related bill link. The existing handler used 10 calls and 16,969 input tokens. Both Flash runs queried the bill and the window separately. Both GLM runs checked only the bill after the invalid mixed request. With the uncertainty variant, three runs checked both scopes. Those four sessions used 12 calls and 24,170 input tokens. The totals include six and eight follow-up calls respectively after rejection. Neither an exact group name nor an equal vote count proves that the underlying votes coincide.
+
+### Decision
+
+The final trial put the ranking status before the rows and named the only scored group when its label was short. It still passed just 1/4 on `zero`. Romanian Flash repeated the unsupported ranking in every version. English GLM avoided it once, in the uncertainty trial. That trial also lost both original successes. Across the four `zero` sessions per version, the original used 9,099 input tokens, the count variant 9,226, the uncertainty variant 9,728 and the leading summary 9,233. These are provider-reported input totals including cache, independent of JSON byte sizes. The leading summary and count trials each included one correct comparison in Romanian. The uncertainty variant passed only in English.
+
+**Retain the existing handler.** None of the three wording experiments improved the original comparison. The following commands reproduce the retained behavior and regression cases. The experimental handlers were discarded.
 
 ## When to revisit the API
 
@@ -69,6 +111,6 @@ For opt-in [OpenCode trials](mcp-execution.md) on macOS, use existing logins and
 ```sh
 out=$(mktemp -d)
 for model in flash glm; do
-  python3 -B scripts/mcp-eval/cohesion.py "$model" tie zero pool mixed > "$out/$model.jsonl"
+  python3 -B scripts/mcp-eval/cohesion.py "$model" tie zero pool mixed sparse rank overlap > "$out/$model.jsonl"
 done
 ```
