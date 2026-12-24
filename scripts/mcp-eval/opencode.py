@@ -15,7 +15,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from simulation import INPUT_MISSES
+from simulation import INPUT_MISSES, LEGAL_MISSES
 
 HERE = Path(__file__).resolve().parent
 MODELS = {"flash": "opencode-go/deepseek-v4.1-flash", "glm": "zai-coding-plan/glm-5.4#high"}
@@ -223,8 +223,9 @@ def trial(job, tools, model, cli, *, evaluate=None):
             if job.get("context", {}).get("workflow"):
                 job = dict(job, operations=operations)
             detail = evaluate(job, " ".join(answers), calls, status)
-            if job.get("context", {}).get("records"):
-                detail["inputMisses"] = [label for label in INPUT_MISSES if (root / ("input-" + label)).exists()]
+            if context.get("records") or "legislation" in context:
+                reasons = LEGAL_MISSES if "legislation" in context else INPUT_MISSES
+                detail["inputMisses"] = [label for label in reasons if (root / ("input-" + label)).exists()]
             verdict = detail.pop("outcome")
             if "pageDefaults" in job.get("context", {}):
                 detail["planMatch"] = (root / "plan-match").exists()

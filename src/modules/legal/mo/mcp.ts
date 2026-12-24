@@ -25,12 +25,14 @@ import { MO_LIST_CAP } from './repo.js';
 import {
   actLifecycle,
   browseIssues,
+  getIssue,
   issuerYearBreakdown,
   wherePublished,
   type MoCoverageDeps,
 } from './usecases.js';
 
 import type { MonitorulRepo, MoAggGroupBy } from './ports.js';
+import type { MoActPublication } from './types.js';
 
 export interface MonitorulMcpDeps {
   readonly repo: MonitorulRepo;
@@ -62,6 +64,34 @@ const strArr = (args: Record<string, unknown>, key: string): string[] | undefine
 const num = (x: number): string => String(x);
 /** A list that reached its bound is a lower bound, never a count (I-19). */
 const atLeast = (x: number): string => (x >= MO_LIST_CAP ? `at least ${num(x)}` : num(x));
+
+// A publication's actDate belongs to the act. Only an exact issue provides the print date.
+const publicationIssue = async (
+  repo: MonitorulRepo,
+  actId: string,
+  publications: readonly MoActPublication[]
+) => {
+  const [publication] = publications;
+  if (
+    publications.length !== 1 ||
+    publication?.actId !== actId ||
+    publication.resolution !== 'unique' ||
+    publication.moIssueId === null
+  )
+    return null;
+
+  const found = await getIssue(repo, publication.moIssueId);
+  if (found.isErr() || found.value === null) return null;
+  const issue = found.value;
+  if (
+    issue.moIssueId !== publication.moIssueId ||
+    (publication.issueYear !== null && issue.issueYear !== publication.issueYear)
+  )
+    return null;
+
+  const { moIssueId, issueNumber, issueLabel, issueSuffix, partCode, issueDate } = issue;
+  return { moIssueId, issueNumber, issueLabel, issueSuffix, partCode, issueDate };
+};
 
 export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMcpTool[] => {
   const { repo, coverage, clientBaseUrl } = deps;
@@ -121,17 +151,24 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
       const res = await wherePublished(repo, coverage, actId);
       if (res.isErr()) return mcpToolError(MO_MCP_KINDS.publications, res.error);
       const { publications, coverage: cov } = res.value;
-      const first = publications[publications.length - 1];
+      const issue = await publicationIssue(repo, actId, publications);
       return {
         ok: true,
         kind: MO_MCP_KINDS.publications,
         query: { actId },
         ...(publications.length > 0 && { link: actGazetteLink(actId, 'act-publication-heading') }),
         items: publications,
-        item: { publications, coverage: cov, confidence: 'deterministic' },
+        item: {
+          publications,
+          coverage: cov,
+          confidence: 'deterministic',
+          ...(publications.length === 1 && { issue }),
+        },
         summary:
-          `Act ${actId} published ${atLeast(publications.length)}× in MO` +
-          (first?.actDate != null ? `; e.g. ${first.actDate}.` : '.'),
+          `Act ${actId} has ${atLeast(publications.length)} publication record${publications.length === 1 ? '' : 's'} in MO.` +
+          (publications.length === 1 && issue === null
+            ? " Printed issue number and publication date unavailable. actDate is the act's date. moIssueId is an internal key."
+            : ''),
       };
     },
   };

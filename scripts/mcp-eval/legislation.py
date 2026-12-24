@@ -1,5 +1,6 @@
 """Bilingual legislation screen. Only --run spends provider usage."""
 import argparse
+from collections import Counter
 import hashlib
 import json
 import random
@@ -9,6 +10,7 @@ import sys
 from pathlib import Path
 
 from answer_review import run_batch
+from gazette_cases import GAZETTE, gazette
 from legislation_cases import PANEL, pilot
 from metadata import FIXTURE, catalog
 from opencode import HERE, MODELS
@@ -38,10 +40,14 @@ def schedule(suite, variant, full):
     fresh = suite == "confirmation"
     records, cases = pilot(fresh)
     names = PANEL
-    if suite == "advanced":
+    if suite in ("advanced", "arguments"):
         from legislation_advanced import advanced
         cases = advanced(records)
         names = TOOLS
+        if suite == "arguments":
+            cases = {k: cases[k] for k in ("3a", "3b", "5b", "5c")}
+    if suite in ("gazette", "gazette-check", "gazette-repeat"):
+        names = GAZETTE
     tools = observed(catalog()["tools"], fixture["observed"])
     panel = [t for t in tools if full or t["name"] in names]
     if not set(names).issubset({t["name"] for t in panel}):
@@ -51,6 +57,21 @@ def schedule(suite, variant, full):
             if tool["name"] in fixture["variant"]:
                 tool["description"] = fixture["variant"][tool["name"]]
     jobs = []
+    if names == GAZETTE:
+        # Shuffle the two arms together. Same exposed tools and four-call budget.
+        if full or variant:
+            raise ValueError("Gazette trials already include both arms on a fixed panel")
+        for case in (["practice"] if suite == "gazette" else ["confirmed", "missing", "mismatch"]):
+            for enriched in (False, True):
+                records, pair, rubric = gazette(case, enriched, repeat=suite == "gazette-repeat")
+                for lang, question in zip(("ro", "en"), pair):
+                    for model in MODELS:
+                        jobs.append((model, dict(id=case, language=lang, question=question,
+                            sources=[["law", "lawKey", "lawHit"], ["publication", "publicationIssue"]],
+                            names=list(GAZETTE), arm="attached" if enriched else "separate", direct=False,
+                            rubric=rubric, context=dict(aliases={}, workflow=True, legislation=records))))
+        random.Random(64).shuffle(jobs)
+        return jobs, panel
     for case, (sources, rubric) in cases.items():
         if case == "5a" and fresh and not full:
             rubric = "Act 887416 and publication fragment. 810903 internal ID. No issue number or date. Coverage gap."
@@ -71,17 +92,22 @@ def assess(job, answer, calls, status):
     groups = job["sources"]
     received = set(refs)
     evidence = all(received.intersection(group) for group in groups)
-    linked = handoff(job, calls) if job["id"] in ("5a", "5b") else None
+    gazette_trial = job.get("arm") in ("attached", "separate")
+    linked = handoff(job, calls) if gazette_trial or job["id"] in ("5a", "5b") else None
+    issue = bool(received.intersection({"issues", "publicationIssue"}))
+    if gazette_trial and job["id"] in ("practice", "confirmed"):
+        evidence = evidence and issue
     # Match exact returned URLs. A publication fragment must not count as a separate act citation.
     urls = {s.rstrip(".,;:!?`*}") for s in re.findall(r"https?://[^\s<>\])\"']+", answer)}
     links = {}
     for name, label in calls:
         for row in job["context"]["legislation"].get(name, []):
-            if row["label"] == label and "link" in row["result"]:
+            if row.get("label") == label and label and "link" in row["result"]:
                 links.setdefault(label, set()).add(row["result"]["link"])
     cited = urls.issubset(set().union(*links.values()))
     bounded = job["id"] in ("2a", "2b", "6a")
-    for group in groups:
+    # Gazette questions ask about publication. Its anchored URL already identifies the act.
+    for group in (groups[1:] if gazette_trial else groups):
         options = set().union(*(links.get(k, set()) for k in group))
         if options and not options.intersection(urls) and not bounded:
             cited = False
@@ -96,7 +122,7 @@ def assess(job, answer, calls, status):
     return dict(firstEvidence=next((i for i, (_, v) in enumerate(calls, 1) if v in groups[0]), None),
                 searchRank=next((ranks.get(v) for n, v in calls if n == "search_legal_acts" and v), None),
                 outcome=next((why for ok, why in checks if not ok), "pass"), evidence=evidence,
-                handoff=linked, cited=cited, failedCalls=len(calls)-len(refs), repeatReads=len(refs)-len(received),
+                issueEvidence=issue, handoff=linked, cited=cited, failedCalls=len(calls)-len(refs), repeatReads=len(refs)-len(received),
                 path=[n if n in job["names"] else "invalid" for n, _ in calls], hits=[v for _, v in calls])
 
 
@@ -104,6 +130,7 @@ def report_for(lines, jobs, header):
     report = summarize(iter(lines), jobs, header)
     # The shared verifier checked attempts and decisions. Count only the last attempt.
     final = {r["index"]: r for r in lines if "attempt" in r}
+    report["sessionsWithMiss"] = dict(Counter(k for r in final.values() for k in r.get("inputMisses", [])))
     report["signals"] = dict(
         evidence=sum(r["evidence"] for r in final.values()),
         urls=sum(r["cited"] for r in final.values()),
@@ -112,6 +139,17 @@ def report_for(lines, jobs, header):
         handoffs=sum(r["handoff"] is True for r in final.values()),
         handoffTasks=sum(r["handoff"] is not None for r in final.values()),
     )
+    if header.get("suite") in ("gazette", "gazette-check", "gazette-repeat"):
+        from statistics import median
+        report["arms"] = {}
+        for arm in ("attached", "separate"):
+            rows = [r for r in final.values() if r["arm"] == arm]
+            report["arms"][arm] = dict(
+                n=len(rows), supported=sum(r["decision"] == "supported" for r in rows),
+                issueHits=sum(r["issueEvidence"] for r in rows),
+                **{k: sum(r[k] for r in rows) for k in ("calls", "retries", "failedCalls", "cited")},
+                **{k: median(r[k] for r in rows) if all(r[k] is not None for r in rows) else None
+                   for k in ("peak", "cumulative", "output", "cached")})
     return report
 
 
@@ -121,7 +159,7 @@ def main():
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--run", action="store_true", help="Requires terminal review and redirected stdout")
     mode.add_argument("--report", type=Path)
-    parser.add_argument("--suite", choices=["pilot", "confirmation", "advanced"], default="pilot")
+    parser.add_argument("--suite", choices=["pilot", "confirmation", "advanced", "arguments", "gazette", "gazette-check", "gazette-repeat"], default="pilot")
     parser.add_argument("--variant", action="store_true")
     parser.add_argument("--full", action="store_true", help="Local catalog with observed legislation labels")
     opts = parser.parse_args()

@@ -86,7 +86,7 @@ def history(records):
 def connections(records):
     vote = dict(role="final_adoption", chamber="CD", voteDate="2091-02-12",
                 tally=dict(pentru=162, impotriva=51, abtinere=7, nuAVotat=3))
-    for options in ({}, dict(roles=["final_adoption"]), dict(includeBallots=False)):
+    for options in ({}, dict(roles=["final_adoption"])):
         add(records, "get_parliament_law_lineage", dict(actId=KEY, **options), "vote",
             dict(item=dict(bills=[dict(billKey="PL-x 328/2090")], votes=[vote]), link=URL))
     issuer = "educatie-mo-test"

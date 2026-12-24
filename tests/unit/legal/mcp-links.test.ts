@@ -17,6 +17,7 @@ import {
 
 import type { LegalActsRepo, LegalGraphRepo } from '@/modules/legal/core/ports.js';
 import type { MonitorulRepo } from '@/modules/legal/mo/ports.js';
+import type { MoActPublication, MoIssue } from '@/modules/legal/mo/types.js';
 
 const BASE = 'https://transparenta.eu';
 const ACT = { actId: '66150', displayCitation: 'Legea nr. 227/2015', status: 'modificat' };
@@ -185,6 +186,106 @@ describe('Monitorul MCP links open client pages', () => {
     const timeline = await run(moTools, 'get_act_gazette_timeline', { actId: '66150' });
     expect(pubs.link).toBeUndefined();
     expect(timeline.link).toBeUndefined();
+  });
+
+  const publication = {
+    actId: '949731',
+    resolution: 'unique',
+    moIssueId: '913207',
+    issueYear: 2013,
+    actDate: '2013-03-04',
+  } as MoActPublication;
+  const issue = {
+    moIssueId: '913207',
+    issueYear: 2013,
+    issueNumber: 728,
+    issueLabel: '728',
+    issueSuffix: '',
+    partCode: 'PI',
+    issueDate: '2013-09-11',
+    pdfUrl: 'https://example.test/unused',
+  } as MoIssue;
+
+  const publications = async (
+    rows: readonly MoActPublication[],
+    lookup: MonitorulRepo['getIssueById']
+  ) => {
+    const ids: string[] = [];
+    const tools = makeMonitorulMcpTools({
+      repo: {
+        ...moRepo,
+        getPublicationsForAct: async () => ok(rows),
+        getIssueById: async (id) => {
+          ids.push(id);
+          return lookup(id);
+        },
+      },
+      coverage: { yearRange: async () => ok({ min: 2000, max: 2020 }) },
+      clientBaseUrl: BASE,
+    });
+    const output = await tools
+      .find((t) => t.name === 'find_act_publications')!
+      .handler({ actId: '949731' });
+    expect(output.items).toEqual(rows);
+    expect(output.item).toMatchObject({
+      publications: rows,
+      coverage: { yearMin: 2000, yearMax: 2020 },
+    });
+    expect(output.link).toBe(BASE + '/legislation/acts/949731#act-publication-heading');
+    expect(output.summary).not.toContain(publication.actDate);
+    return { output, ids };
+  };
+
+  it('reports the printed issue separately from the act date and internal ID', async () => {
+    const { output, ids } = await publications([publication], async () => ok(issue));
+    expect(ids).toEqual(['913207']);
+    expect(output.item).toHaveProperty('issue', {
+      moIssueId: '913207',
+      issueNumber: 728,
+      issueLabel: '728',
+      issueSuffix: '',
+      partCode: 'PI',
+      issueDate: '2013-09-11',
+    });
+  });
+
+  it('preserves a printed suffix without filling an unknown issue date from the act', async () => {
+    const { output } = await publications([publication], async () =>
+      ok({ ...issue, issueDate: null, issueLabel: '728 bis', issueSuffix: 'bis' })
+    );
+    expect(output.item).toMatchObject({
+      issue: { issueNumber: 728, issueLabel: '728 bis', issueSuffix: 'bis', issueDate: null },
+    });
+  });
+
+  it('keeps publication evidence on a missing, mismatched or failed issue read', async () => {
+    const lookups: MonitorulRepo['getIssueById'][] = [
+      async () => ok(null),
+      async () => ok({ ...issue, moIssueId: '999' }),
+      async () => ok({ ...issue, issueYear: 2014 }),
+      async () => err(upstreamError('unavailable', 'database')),
+    ];
+    for (const lookup of lookups) {
+      const { output, ids } = await publications([publication], lookup);
+      expect(ids).toEqual(['913207']);
+      expect(output.item).toHaveProperty('issue', null);
+      expect(output.summary).toContain('publication date unavailable');
+    }
+  });
+
+  it('avoids extra reads for multiple, unresolved or unrelated publications', async () => {
+    const groups: MoActPublication[][] = [
+      [publication, { ...publication, moIssueId: '999' }],
+      [{ ...publication, actId: '999' }],
+      [{ ...publication, moIssueId: null }],
+      [{ ...publication, resolution: 'ambiguous' }],
+    ];
+    for (const rows of groups) {
+      const { output, ids } = await publications(rows, async () => ok(issue));
+      expect(ids).toEqual([]);
+      if (rows.length === 1) expect(output.item).toHaveProperty('issue', null);
+      else expect(output.item).not.toHaveProperty('issue');
+    }
   });
 
   it('links a returned gazette status event to the act timeline', async () => {

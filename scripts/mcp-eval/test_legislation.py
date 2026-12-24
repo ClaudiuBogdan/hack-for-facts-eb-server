@@ -1,14 +1,19 @@
 """Offline controls. These require neither OpenCode nor network access."""
 import hashlib
 import json
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from answer_review import decision
+from gazette_cases import GAZETTE, gazette
 from legislation import FIXTURE, TOOLS, assess, observed, report_for
 from metadata import catalog
 from legislation_advanced import advanced
 from legislation_cases import BASE, PANEL, PILOT, pilot
-from legislation_records import legal_result
+from legislation_records import legal_result, miss_kind
 
 CARD = "get_legal_act"
 SEARCH = "search_legal_acts"
@@ -28,6 +33,110 @@ class LegislationTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest(),
                          "6508ad49f63650d8d5cfca596ca26ec15c1a73dfc8cc30c5e59c0f61a0f6b2d3")
         self.assertEqual(set(fixture["variant"]), {PUB})
+
+    def test_equivalent_and_changed_scope(self):
+        def match(name, **args):
+            return legal_result(self.records, name, args)[0]
+
+        scope = {"actType": {"in": ["lege"]}, "yearFrom": {"gte": 2091}, "yearTo": {"lte": 2091}}
+        self.assertEqual(match("count_legal_acts", groupBy="domain", filter=scope), "domains")
+        for changed in ({"yearTo": {"lte": 2092}}, {"year": {"eq": 2091}}, {"yearFrom": {"gte": True}}):
+            self.assertIsNone(match("count_legal_acts", groupBy="domain", filter={**scope, **changed}))
+        vote = "get_parliament_law_lineage"
+        for roles in ([], ["final_adoption"], ["final_rejection", "final_adoption"]):
+            self.assertEqual(match(vote, actId="991057", includeBallots=False, roles=roles), "vote")
+        for extra in (dict(roles=["all"]), dict(roles=["final_rejection"]), dict(includeBallots=0)):
+            self.assertIsNone(match(vote, actId="991057", **extra))
+
+    def test_unavailable_issue_has_no_guessed_date(self):
+        for case in ("missing", "mismatch"):
+            records, _, _ = gazette(case, True, repeat=True)
+            result = records[PUB][0]["result"]
+            self.assertIsNone(result["item"]["issue"])
+            self.assertIn("publication date unavailable", result["summary"])
+            self.assertNotIn(result["items"][0]["actDate"], result["summary"])
+
+    def test_miss_categories_disclose_no_values(self):
+        for name, args, reason in [
+            ("count_legal_acts", dict(groupBy="domain", filter={"year": 2091}), "filter"),
+            (SEARCH, dict(q="unrepresented query"), "query"),
+            ("get_parliament_law_lineage", dict(actId="991057", includeBallots=True), "ballots"),
+            ("get_parliament_law_lineage", dict(actId="991057", roles=["all"]), "voteRoles"),
+            ("get_parliament_law_lineage", dict(actId="wrong"), "identifier"),
+            ("count_mo_publications_by_issuer", dict(year=2091, issuerSlug="wrong"), "issuer"),
+            ("browse_mo_issues", dict(year=2091, page=2), "paging"),
+            ("search_entities", dict(query="unrepresented"), "unmodeled"),
+        ]:
+            self.assertEqual(legal_result(self.records, name, args), (None, None))
+            self.assertEqual(miss_kind(self.records, name, args, {"properties": dict.fromkeys(args)}), reason)
+
+    def test_issue_filters_apply_before_paging(self):
+        def lookup(case="confirmed", **args):
+            records, _, _ = gazette(case, False)
+            return legal_result(records, "browse_mo_issues", {"year": 2013, **args})
+
+        label, result = lookup(pageSize=1, partCode=["PI"], dateFrom="2013-09-11", dateTo="2013-09-11")
+        self.assertEqual(label, "issues")
+        self.assertEqual(result["item"]["total"], 1)
+        self.assertEqual(result["items"][0]["issueNumber"], 728)
+        self.assertEqual(lookup(pageSize=1)[1]["item"]["total"], 2)
+        self.assertEqual(lookup(partCode=["PII"])[0], "emptyWindow")
+        self.assertEqual(lookup(dateTo="2013-03-04")[0], "otherIssue")
+        for bad in (dict(year=2012), dict(page=2), dict(pageSize=True), dict(pageSize=51),
+                    dict(dateFrom="2013-02-29"), dict(dateTo=None), dict(partCode="PI"), dict(unknown=1)):
+            self.assertEqual(lookup(**bad), (None, None))
+        for case, expected in (("missing", "emptyWindow"), ("mismatch", "otherIssue")):
+            for enriched in (False, True):
+                records, _, _ = gazette(case, enriched)
+                self.assertNotIn("issue", records[PUB][0]["result"]["item"])
+                self.assertEqual(lookup(case, year=2016)[0], expected)
+
+    def test_gazette_citations_and_retrieval(self):
+        link = BASE+"acts/949731#act-publication-heading"
+        browse = "browse_mo_issues"
+        for enriched in (False, True):
+            records, _, _ = gazette("confirmed", enriched)
+            pub = "publicationIssue" if enriched else "publication"
+            calls = [(SEARCH, "lawHit"), (PUB, pub)]
+            job = dict(id="confirmed", arm="attached" if enriched else "separate", direct=False,
+                       names=GAZETTE, sources=[["lawHit"], [pub]], context=dict(legislation=records),
+                       operations=[("transparenta_"+n, i) for i, n in enumerate((SEARCH, PUB))])
+            self.assertEqual(assess(job, link, calls, "finished")["evidence"], enriched)
+            job["operations"].append(("transparenta_"+browse, 2))
+            self.assertEqual(assess(job, link, calls+[(browse, "issues")], "finished")["outcome"], "pass")
+            self.assertFalse(assess(job, BASE+"search", calls+[(browse, "issues")], "finished")["cited"])
+            self.assertEqual(assess(job, link, calls+[(browse, "otherIssue")], "finished")["evidence"], enriched)
+
+    def test_invalid_operation_stops_without_a_schema_lookup(self):
+        requests = [dict(id=i, method="tools/call", params={"name": name, "arguments": args})
+                    for i, (name, args) in enumerate([(PUB, {}), ("unknown", {}), (PUB, {"actId": "123"})])]
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            (folder/"tools.json").write_text(json.dumps([dict(name=PUB, inputSchema={"required": ["actId"]})]))
+            (folder/"context.json").write_text(json.dumps(dict(aliases={}, legislation={})))
+            process = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).with_name("simulation.py").resolve())],
+                                     cwd=work, text=True, capture_output=True, check=True,
+                                     input="".join(json.dumps(r)+"\n" for r in requests))
+            self.assertTrue((folder/"input-missing").is_file())
+            self.assertEqual([json.loads(r)["result"]["structuredContent"]["reason"]
+                              for r in process.stdout.splitlines()], ["No matching fixture", "Stop", "Stop"])
+
+    def test_report_keeps_both_arms_or_rejects_incomplete_metrics(self):
+        header = dict(suite="gazette-check", review=True)
+        jobs, attempts, ratings = [], [], []
+        for i, arm in enumerate(("attached", "separate"), 1):
+            jobs.append(("glm", dict(id="confirmed", language="ro", arm=arm)))
+            attempts.append(dict(index=i, attempt=1, model="glm", case="confirmed", language="ro", arm=arm,
+                status="finished", outcome="pass", passed=True, evidence=True, cited=True,
+                firstEvidence=1, calls=i+1, hits=["law", "publicationIssue"] if i == 1 else ["law", "publication", "issues"],
+                handoff=True, issueEvidence=True, failedCalls=0, repeatReads=0,
+                retries=0, first=20, peak=30+i, cumulative=50, cached=0, output=12))
+            ratings.append(dict(index=i, review="supported", decision="supported"))
+        report = report_for([header, *attempts, *ratings], jobs, header)
+        self.assertEqual(report["arms"]["attached"]["peak"], 31)
+        self.assertEqual(report["arms"]["separate"]["peak"], 32)
+        with self.assertRaises(StopIteration):
+            report_for([header, attempts[0]], jobs, header)
 
     def test_questions_and_evidence(self):
         fixture = json.loads(FIXTURE.with_name("legislation.json").read_text())

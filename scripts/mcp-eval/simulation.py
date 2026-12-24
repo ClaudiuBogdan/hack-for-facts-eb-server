@@ -5,6 +5,8 @@ from pathlib import Path
 
 
 INPUT_MISSES = ("missing", "value", "paging", "extra")
+LEGAL_MISSES = INPUT_MISSES + ("unmodeled", "issueScope", "identifier", "grouping", "issuer",
+                               "actType", "filter", "query", "ballots", "voteRoles")
 
 
 def input_miss(expected, received):
@@ -175,7 +177,7 @@ def serve():
         # The launcher uses isolated Python (-I). Load only the copied fixture.
         sys.path.insert(0, str(Path(__file__).parent.resolve()))
         if "legislation" in context:
-            from legislation_records import legal_result
+            from legislation_records import legal_result, miss_kind
         elif response:
             from response_records import replay
         else:
@@ -224,6 +226,11 @@ def serve():
                 name = context["aliases"].get(name, name) if valid else "invalid"
                 if "legislation" in context:
                     legal_label, row = (None, None) if stopped else legal_result(context["legislation"], name, args)
+                    if valid and not stopped and row is None:
+                        schema = next(t["inputSchema"] for t in tools if t["name"] == name)
+                        reason = miss_kind(context["legislation"], name, args, schema)
+                        if reason in LEGAL_MISSES:
+                            Path("input-" + reason).touch()
                 elif response:
                     row = None if stopped else replay(context["response"], name, effective_args(name, args),
                                                       context.get("explain", False))

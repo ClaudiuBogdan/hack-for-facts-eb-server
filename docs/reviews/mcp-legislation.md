@@ -1,6 +1,8 @@
 # Legislation MCP evaluation
 
-**Keep the runtime unchanged.** Exact title lookup worked in all 24 attempts across the six short suites. Changing one Gazette description did not improve the focused confirmation score. Supplying the full catalog made the issue browser callable but no session obtained the printed number.
+The [Gazette follow-up](mcp-gazette.md) tests a direct issue lookup and improves the replay of equivalent arguments. The results below describe the earlier wording experiment.
+
+**Initial decision.** Exact title lookup worked in all 24 attempts across the six short suites. Changing one Gazette description did not improve the focused confirmation score. Supplying the full catalog made the issue browser callable but no session obtained the printed number.
 
 Start with the capabilities the public service demonstrated. A law can be resolved by exact citation, its ID can lead to Gazette records, and a document and path can locate a provision. Keep identity, text, publication and legal effect separate.
 
