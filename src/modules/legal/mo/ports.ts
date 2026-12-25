@@ -1,6 +1,6 @@
 /**
  * Monitorul-Oficial (`mo/` area, plan 06) — the `MonitorulRepo` port (§3). **06
- * OWNS this.** It touches ONLY `legal.mo_*` + `legal.act_status_events` (read,
+ * OWNS this.** It touches ONLY `legal.mo_*` + `legal.act_gazette_links` + `legal.act_status_events` (read,
  * scoped to `event_source='monitorul-oficial'`) + `legal.acts` (read, via the
  * 05-owned `LegalRepoBase` injected at construction). No writes (foundation F5).
  *
@@ -10,6 +10,7 @@
 
 import type {
   MoActPublication,
+  MoGazetteLink,
   MoIssue,
   MoIssuerSummary,
   MoIssuerYearCount,
@@ -95,6 +96,13 @@ export interface MonitorulRepo {
   getPublicationsForActs(
     actIds: readonly string[]
   ): Promise<Result<ReadonlyMap<string, readonly MoActPublication[]>, ApiError>>;
+  /**
+   * The proven issue of each act, for the `LegalAct.gazetteLink` DataLoader. Reads
+   * `legal.act_gazette_links` and `legal.mo_issues` only; an act without one is absent.
+   */
+  getGazetteLinksForActs(
+    actIds: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, MoGazetteLink>, ApiError>>;
   /** MO-1 aggregate: grouped publication counts, bounded by year. */
   /**
    * MO-1: grouped publication counts (top-100 by count) AND the TRUE total over

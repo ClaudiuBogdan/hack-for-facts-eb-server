@@ -93,6 +93,15 @@ export interface LegalMoLifecycleEdgesTable {
   privacy_class: string; // 'public' | 'restricted' — served only when 'public'
 }
 
+// ── act → gazette issue (one proven issue per act) ──────────────────────────────
+
+export interface LegalActGazetteLinksTable {
+  act_id: string; // bigint → string
+  mo_issue_id: string | null; // FK → mo_issues; null with `proof` when no issue is proven
+  proof: string | null; // 'archive' | 'portal_line'
+  changed_at: Tstz;
+}
+
 /**
  * Declaration-merge the `legal.mo_*` tables onto the kernel `ProdDatabase`. The
  * acts/sections `legal.*` tables (05) are merged by `../shell/db/schema.ts` under
@@ -104,6 +113,7 @@ declare module '@/modules/shared/shell/db/types.js' {
     'legal.mo_issues': LegalMoIssuesTable;
     'legal.mo_act_publications': LegalMoActPublicationsTable;
     'legal.mo_lifecycle_edges': LegalMoLifecycleEdgesTable;
+    'legal.act_gazette_links': LegalActGazetteLinksTable;
     /* eslint-enable @typescript-eslint/naming-convention -- restore the rule after the schema-qualified table keys */
   }
 }

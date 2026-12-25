@@ -1,7 +1,7 @@
 /**
  * Monitorul-Oficial (`mo/` area, plan 06) — GraphQL SDL + resolvers (§6). MO
  * EXTENDS the portal-owned `legal` slice: it adds `Mo*` types, `extend type Query`,
- * `extend type LegalAct { gazette* }` (the reconciled 3-field gazette set), and
+ * `extend type LegalAct { gazette* }` (the reconciled gazette field set), and
  * `extend type Entity { monitorul }`. It NEVER redeclares `LegalAct`/`Entity` — only
  * references + extends them. All these defs are STITCHED INSIDE `makeLegalModule`
  * before the single `legal` slice is contributed, so the kernel conflict gate sees
@@ -47,6 +47,7 @@ import {
 import type { MonitorulRepo, MoAggGroupBy } from './ports.js';
 import type {
   MoActPublication,
+  MoGazetteLink,
   MoIssue,
   MoIssuerSummary,
   MoLifecycleEdge,
@@ -119,6 +120,11 @@ const moObjectsAndQuery = /* GraphQL */ `
     act_year
     issue_year
   }
+  "What names the issue of a gazette link: 'archive', the gazette's archive lists the act in that issue; 'portal_line', the Portal's own publication line names it."
+  enum MoLinkProof {
+    archive
+    portal_line
+  }
   enum MoIssueSort {
     ISSUE_DATE_DESC
     ISSUE_DATE_ASC
@@ -174,6 +180,12 @@ const moObjectsAndQuery = /* GraphQL */ `
     sourcePdfUrl: String
     firstSeenAt: DateTime!
     lastSeenAt: DateTime!
+  }
+
+  "The gazette issue that published an act, and what names it."
+  type MoGazetteLink {
+    issue: MoIssue!
+    proof: MoLinkProof!
   }
 
   "A lifecycle relation grounded in MO (promulgare/aprobare/respinge/rectificare/republicare)."
@@ -333,6 +345,8 @@ const moObjectsAndQuery = /* GraphQL */ `
   extend type LegalAct {
     "Every place this act was published in the gazette (DataLoader by act_id)."
     gazettePublications: [MoActPublication!]!
+    "The one gazette issue proven to have published this act (DataLoader by act_id). Null when none is proven."
+    gazetteLink: MoGazetteLink
     "MO-grounded status events for this act (event_source='monitorul-oficial'). Empty, but not known, for an act with a withheldReason."
     gazetteStatusEvents: [MoStatusEvent!]!
     "MO lifecycle edges TARGETING this act (DataLoader by target_act_id). Empty, but not known, for an act with a withheldReason."
@@ -427,6 +441,10 @@ export const makeMonitorulResolvers = (deps: MonitorulGraphqlDeps): Record<strin
     if (res.isErr()) throw toGraphqlError(res.error);
     return res.value;
   }, []);
+  const linkByActLoader = makeBatchLoader<MoGazetteLink | null>(
+    async (ids) => unwrap(await repo.getGazetteLinksForActs(ids)),
+    null
+  );
   const statusByActLoader = makeBatchLoader<readonly MoStatusEvent[]>(async (ids) => {
     const res = await repo.getStatusEventsForActs(ids);
     if (res.isErr()) throw toGraphqlError(res.error);
@@ -573,6 +591,7 @@ export const makeMonitorulResolvers = (deps: MonitorulGraphqlDeps): Record<strin
     // The act↔gazette consumer extension (DataLoaders by act_id; §6/§13).
     LegalAct: {
       gazettePublications: async (parent: LegalAct) => pubsByActLoader.load(parent.actId),
+      gazetteLink: async (parent: LegalAct) => linkByActLoader.load(parent.actId),
       gazetteStatusEvents: async (parent: LegalAct) => statusByActLoader.load(parent.actId),
       gazetteInEdges: async (parent: LegalAct) => inEdgesByActLoader.load(parent.actId),
     },
