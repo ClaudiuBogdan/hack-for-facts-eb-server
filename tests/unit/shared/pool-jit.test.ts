@@ -110,6 +110,7 @@ describe('kernel pool', () => {
     const quiet = () => undefined;
     // Nothing is dialled: empty search hosts cannot be reached, and pg connects lazily.
     const kernel = await makeKernel({
+      loadHiddenNames: () => Promise.resolve([]),
       prodDatabaseUrl: BASE,
       meiliHost: '',
       meiliApiKey: '',

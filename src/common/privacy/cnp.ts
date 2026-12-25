@@ -226,6 +226,8 @@ const closingQuote = (text: string, from: number): number => {
  * Text that is not well-formed JSON is still masked everywhere (only its quoting may differ).
  */
 export const maskCnpJson = (text: string): CnpMaskResult => {
+  // Both string and number masking require a contiguous run in the serialized text.
+  if (!/[0-9]{13}/u.test(text)) return { text, count: 0 };
   const out: string[] = [];
   const state = { last: 0, count: 0 };
   const n = text.length;
@@ -363,3 +365,29 @@ export const inputHoldsCnp = (value: unknown): boolean => {
   }
   return false;
 };
+
+/** A purchase id as this API serves it: 64 lower-case hex characters, a key compared whole. */
+const PURCHASE_ID = /^[0-9a-f]{64}$/u;
+/** The one tool whose `purchaseId` argument is a purchase id. */
+const PURCHASE_TOOL = 'get_procurement_da_purchase';
+
+/**
+ * `inputHoldsCnp` for one object of named inputs that may name a purchase by its id. The id is a
+ * hash, so its digits mean nothing: the value of the object's own `purchaseId` is not read when it
+ * is exactly an id. The caller answers for where that value goes: only a reader that compares it
+ * whole with stored ids may use this. Every other key and value
+ * is read as any input, and so is a `purchaseId` of any other form (a list, capitals, another
+ * length, an escape) and anything that is not a plain object.
+ */
+export const purchaseInputHoldsCnp = (input: unknown): boolean => {
+  if (typeof input !== 'object' || input === null || Array.isArray(input))
+    return inputHoldsCnp(input);
+  const { purchaseId, ...rest } = input as Record<string, unknown>;
+  return inputHoldsCnp(
+    typeof purchaseId === 'string' && PURCHASE_ID.test(purchaseId) ? rest : input
+  );
+};
+
+/** `inputHoldsCnp` for one tool's arguments: the purchase tool's by `purchaseInputHoldsCnp`. */
+export const toolInputHoldsCnp = (tool: unknown, args: unknown): boolean =>
+  tool === PURCHASE_TOOL ? purchaseInputHoldsCnp(args) : inputHoldsCnp(args);

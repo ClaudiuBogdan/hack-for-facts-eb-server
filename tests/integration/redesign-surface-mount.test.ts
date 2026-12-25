@@ -102,6 +102,7 @@ describe(
     // Bogus fast-fail endpoints: the kernel pg pool is lazy and Meili/OpenSearch
     // probing degrades, so the mount succeeds without any live service.
     const kernelConfig = {
+      loadHiddenNames: () => Promise.resolve([]),
       prodDatabaseUrl: 'postgres://test:test@127.0.0.1:1/test',
       meiliHost: '',
       meiliApiKey: '',
@@ -387,6 +388,7 @@ describe('redesign surface mount — native INS roots', { timeout: APP_BUILD_TIM
         datasetRepo: makeFakeDatasetRepo(),
         config: makeTestConfig(),
         redesignKernelConfig: {
+          loadHiddenNames: () => Promise.resolve([]),
           prodDatabaseUrl: 'postgres://test:test@127.0.0.1:1/test',
           meiliHost: '',
           meiliApiKey: '',

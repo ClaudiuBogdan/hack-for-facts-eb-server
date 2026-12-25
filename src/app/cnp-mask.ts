@@ -1,6 +1,5 @@
 /**
- * The API's CNP mask on every route (owner decision of 30 Nov 2026; `common/privacy/cnp.ts` holds
- * the rule).
+ * The API's CNP mask and list of hidden names. The matching rules live in common/privacy.
  *
  * - Responses: one `onSend` hook masks the serialized body (REST, GraphQL, MCP). It is added before
  *   any compression, ETag or cache header logic, so a cached or compressed body is the masked one.
@@ -9,15 +8,20 @@
  * - Inputs: a valid CNP in a URL (path or query), or in the body of a GraphQL, MCP or agent
  *   request (also through a unicode escape or an exponent literal), is refused with a 400 that says
  *   nothing about whether the code exists. Webhooks are not inputs a caller types and are left
- *   alone.
- * - Logs: a per-route count of masked runs, never a value; a refused input is not logged.
+ *   alone. A purchase id is a hash and is not read for digits where one is expected: the lookup
+ *   route's `purchaseId`, the GraphQL variable of that name when the request uses it for the
+ *   purchase alone, the purchase tool's argument. REST GET values and GraphQL queries use the
+ *   list before validation.
+ * - Logs: only counts and request numbers for hidden names.
  *
- * Paths `onSend` never sees (a hijacked reply) mask on their own: the CSV exports per written chunk
- * (`campaign-admin/shell/rest/csv.ts`) and the agent through its tools' output (the kernel MCP).
+ * Hijacked replies bypass this hook. The CSV exports mask CNPs per written chunk
+ * (`campaign-admin/shell/rest/csv.ts`). Agent tool results go through the kernel MCP.
  *
  * Registered once per process: the legacy app adds it at its root, and the redesign surface it
  * mounts on a child scope finds the decorator and skips.
  */
+
+import { Kind, parse, visit, type ASTNode } from 'graphql';
 
 import { maskBudgetGraphqlResponse } from '../common/privacy/budget-amounts.js';
 import {
@@ -26,9 +30,23 @@ import {
   maskCnpForLog,
   maskCnpJson,
   maskCnpRuns,
+  purchaseInputHoldsCnp,
+  toolInputHoldsCnp,
 } from '../common/privacy/cnp.js';
 
+import type { HiddenNames } from '../common/privacy/hidden-names.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+
+type NameSnapshot = HiddenNames & { readonly version: string };
+interface NameSource {
+  read?: () => NameSnapshot;
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    hiddenNames?: NameSnapshot;
+  }
+}
 
 const REGISTERED = 'cnpMaskRegistered';
 /** The largest stream body the hook buffers to mask; a larger one fails closed. */
@@ -37,6 +55,7 @@ const WEBHOOK_PREFIX = '/api/v1/webhooks/';
 const GRAPHQL_PATH = '/api/v1/graphql';
 const MCP_PATH = '/api/v1/mcp';
 const AGENT_PREFIX = '/api/v1/agent';
+const PURCHASE_LOOKUP_PATH = '/api/v1/procurement/da/purchases/lookup';
 
 const REFUSAL =
   'The request carries a personal numeric code (CNP), which this API does not accept.';
@@ -69,6 +88,67 @@ const isBodyChecked = (path: string): boolean =>
   path === MCP_PATH ||
   path === AGENT_PREFIX ||
   path.startsWith(`${AGENT_PREFIX}/`);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** One AST node, not a list of them (the visitor hands over either). */
+const nodeOf = (value: ASTNode | readonly ASTNode[] | undefined): ASTNode | undefined =>
+  value !== undefined && 'kind' in value ? value : undefined;
+
+/**
+ * Whether a GraphQL document uses `$purchaseId` only as the `purchaseId` argument of
+ * `procurementDaPurchase`, the field that compares it whole with stored ids. A variable's name
+ * alone does not say where its value goes, so every use is read from the parsed document.
+ */
+const namesPurchaseOnly = (query: unknown): boolean => {
+  if (typeof query !== 'string') return false;
+  let uses = 0;
+  let asPurchase = 0;
+  try {
+    visit(parse(query, { noLocation: true }), {
+      enter(node, _key, parent, _path, ancestors) {
+        if (node.kind !== Kind.VARIABLE || node.name.value !== 'purchaseId') return;
+        const holder = nodeOf(parent);
+        if (holder?.kind === Kind.VARIABLE_DEFINITION) return;
+        uses += 1;
+        const field = nodeOf(ancestors.at(-2));
+        if (
+          holder?.kind === Kind.ARGUMENT &&
+          holder.name.value === 'purchaseId' &&
+          field?.kind === Kind.FIELD &&
+          field.name.value === 'procurementDaPurchase'
+        )
+          asPurchase += 1;
+      },
+    });
+  } catch {
+    return false;
+  }
+  return uses > 0 && uses === asPurchase;
+};
+
+/**
+ * Whether a checked body holds a CNP. A purchase id named where one is expected (the `purchaseId`
+ * variable of a GraphQL request that uses it for the purchase alone, the purchase tool's
+ * arguments in one MCP call) is read by `purchaseInputHoldsCnp`; a batch, and everything else in
+ * the body, as any input. The document is parsed only for a request that this would let through.
+ */
+const bodyHoldsCnp = (route: string, body: unknown): boolean => {
+  if (!isRecord(body)) return inputHoldsCnp(body);
+  if (route === GRAPHQL_PATH) {
+    const { variables, ...rest } = body;
+    if (inputHoldsCnp(rest)) return true;
+    if (!inputHoldsCnp(variables)) return false;
+    return purchaseInputHoldsCnp(variables) || !namesPurchaseOnly(rest['query']);
+  }
+  if (route === MCP_PATH && body['method'] === 'tools/call' && isRecord(body['params'])) {
+    const { params, ...rest } = body;
+    const { arguments: args, ...call } = params;
+    return inputHoldsCnp(rest) || inputHoldsCnp(call) || toolInputHoldsCnp(call['name'], args);
+  }
+  return inputHoldsCnp(body);
+};
 
 const refuse = (request: FastifyRequest, reply: FastifyReply, id: unknown): FastifyReply => {
   void reply.code(400).header('cache-control', 'no-store');
@@ -237,17 +317,26 @@ export const maskPayload = async (
     mode === 'json' && request.routeOptions.url === GRAPHQL_PATH
       ? maskBudgetGraphqlResponse(text, reply)
       : maskText(mode, text);
-  if (masked.count === 0) return body;
-  request.log.info(
-    {
-      route: request.routeOptions.url ?? 'unmatched',
-      cnpMasked: masked.count,
-      cnpMaskVersion: CNP_MASK_VERSION,
-    },
-    'cnp mask: runs masked'
-  );
-  reply.removeHeader('content-length');
-  return typeof body === 'string' ? masked.text : Buffer.from(masked.text, 'latin1');
+  let result = body;
+  if (masked.count > 0) {
+    request.log.info(
+      {
+        route: request.routeOptions.url ?? 'unmatched',
+        cnpMasked: masked.count,
+        cnpMaskVersion: CNP_MASK_VERSION,
+      },
+      'cnp mask: runs masked'
+    );
+    result = typeof body === 'string' ? masked.text : Buffer.from(masked.text, 'latin1');
+  }
+  if (request.hiddenNames?.hasNames === true) {
+    const whole = typeof result === 'string' ? result : result.toString('utf8');
+    const { value, count, requestNos } = request.hiddenNames.mask(whole);
+    if (count > 0) request.log.info({ count, requestNos }, 'Names hidden');
+    if (value !== whole) result = typeof result === 'string' ? value : Buffer.from(value, 'utf8');
+  }
+  if (result !== body) reply.removeHeader('content-length');
+  return result;
 };
 
 /**
@@ -277,9 +366,15 @@ export const cnpSafeFrameworkErrors = (
  * @fastify/compress attaches its `onSend` to each route, and Fastify runs instance hooks before
  * route hooks (pinned in tests/integration/cnp-mask.test.ts). Call it first anyway.
  */
-export const registerCnpMask = (app: FastifyInstance): void => {
-  if (app.hasDecorator(REGISTERED)) return;
-  app.decorate(REGISTERED, true);
+export const registerCnpMask = (app: FastifyInstance): NameSource => {
+  if (app.hasDecorator(REGISTERED)) return app.getDecorator<NameSource>(REGISTERED);
+  const names: NameSource = {};
+  app.decorate(REGISTERED, names);
+  // Pin the same snapshot for the request, its validators and its response.
+  app.addHook('onRequest', (request, _reply, done) => {
+    if (names.read !== undefined) request.hiddenNames = names.read();
+    done();
+  });
 
   // preValidation, after every onRequest hook: CORS has set its headers, so a browser reads the
   // refusal; schema validation (whose messages could echo a value) has not run yet. The route is
@@ -291,22 +386,36 @@ export const registerCnpMask = (app: FastifyInstance): void => {
       isBodyChecked(route) && request.body !== undefined && request.body !== null
         ? request.body
         : undefined;
+    const queryHoldsCnp =
+      route === PURCHASE_LOOKUP_PATH
+        ? purchaseInputHoldsCnp(request.query)
+        : inputHoldsCnp(request.query);
     if (
       !inputHoldsCnp(decodedPath(pathOf(request.url))) &&
-      !inputHoldsCnp(request.query) &&
+      !queryHoldsCnp &&
       !inputHoldsCnp(request.params) &&
-      (body === undefined || !inputHoldsCnp(body))
-    )
+      (body === undefined || !bodyHoldsCnp(route, body))
+    ) {
+      // GraphQL has no mutations here, so all of its strings may be read as a search.
+      const names = request.hiddenNames;
+      if (names?.hasSearchNames === true) {
+        if (request.method === 'GET') request.query = names.rewriteSearch(request.query);
+        else if (route === GRAPHQL_PATH) request.body = names.rewriteSearch(request.body);
+      }
       return;
+    }
     const id = typeof body === 'object' ? (body as { id?: unknown }).id : undefined;
     return refuse(request, reply, id);
   });
 
   app.addHook('onSend', async (request, reply, payload) => {
     try {
+      if (request.hiddenNames === undefined && names.read !== undefined)
+        request.hiddenNames = names.read();
       return await maskPayload(request, reply, payload);
     } catch {
       return failClosed(request, reply, 'error');
     }
   });
+  return names;
 };

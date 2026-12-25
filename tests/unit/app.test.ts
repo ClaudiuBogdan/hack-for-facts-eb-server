@@ -335,6 +335,7 @@ describe('App Factory', () => {
     // mounted kernel surface over the legacy-owned user DB (`embeddedUserStore`), so
     // they need the kernel config AND an auth provider to exist.
     const mapSurfaceKernelConfig = {
+      loadHiddenNames: () => Promise.resolve([]),
       prodDatabaseUrl: 'postgres://test:test@127.0.0.1:1/test',
       meiliHost: '',
       meiliApiKey: '',

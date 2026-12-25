@@ -30,6 +30,7 @@ describe('redesign health probes', () => {
       logLevel: 'silent',
       modules: [],
       kernelConfig: {
+        loadHiddenNames: () => Promise.resolve([]),
         prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
         meiliHost: '',
         meiliApiKey: '',
@@ -98,6 +99,7 @@ describe('configured critical dependencies', () => {
           logLevel: 'silent',
           modules: [],
           kernelConfig: {
+            loadHiddenNames: () => Promise.resolve([]),
             prodDatabaseUrl: unreachable,
             ...(failed === 'procurementDatabase' && { procurementDatabaseUrl: unreachable }),
             meiliHost: '',

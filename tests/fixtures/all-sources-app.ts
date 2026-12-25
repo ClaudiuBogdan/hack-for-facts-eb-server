@@ -53,7 +53,7 @@ export const buildAllSourcesApp = async (
 ): Promise<FastifyInstance> => {
   const config = loadRedesignConfig({ ...ENV, ...settings });
   const built = await buildRedesignApp({
-    kernelConfig: config.kernel,
+    kernelConfig: { ...config.kernel, loadHiddenNames: () => Promise.resolve([]) },
     logLevel: 'silent',
     corsAllowedOrigins: [],
     trustProxy: config.trustProxy,

@@ -60,6 +60,7 @@ import type { FastifyInstance } from 'fastify';
 const CUI = '1590082';
 
 const KERNEL_CONFIG = {
+  loadHiddenNames: () => Promise.resolve([]),
   prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
   meiliHost: '',
   meiliApiKey: '',
