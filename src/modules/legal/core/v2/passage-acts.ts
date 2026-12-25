@@ -1,16 +1,17 @@
 /**
- * What the passage rule needs to know of the acts a search found: whether indexing is OPEN, whether
- * the act is on sanctions, about single persons or judged strictly. The first is the act page's
- * decision (`decideIndexing`). All are read from the newest version of each act alone: a search asks
- * for up to a hundred acts, and the heavily amended ones have more than a hundred versions. The first
- * two were the same from all versions for each of the 136,310 acts of an open kind on production
- * (2026-12-24). An act whose title lines cannot be read counts as not open.
+ * What the passage rule needs to know of the acts a search found: whether the act is open, on
+ * sanctions, about single persons or judged strictly. Open: the act page's category rule passes
+ * and no title line holds a person marker, the wider set, whatever the page's indexing says. All
+ * are read from the newest version of each act alone: a search asks for up to a hundred acts, and
+ * the heavily amended ones have more than a hundred versions. The first two were the same from all
+ * versions for each of the 136,310 acts of an open kind on production (2026-12-24). An act whose
+ * title lines cannot be read counts as not open.
  */
 import { ok, type Result } from 'neverthrow';
 
 import { judgedStrictly, onSanctions, type PassageAct } from './search-passages.js';
 import {
-  decideIndexing,
+  categoryOpen,
   foldDiacritics,
   holdsPersonMarker,
   mastheadText,
@@ -61,11 +62,13 @@ export const makePassageActs = (
               const text = mastheads.map((m) => `${mastheadTitle(m)} ${mastheadText(m)}`).join(' ');
               const read = text.trim() !== '';
               const placement = felul.get(id);
-              const { indexing } = decideIndexing(placement, mastheads);
               return [
                 id,
                 {
-                  open: read && indexing === 'OPEN',
+                  open:
+                    read &&
+                    categoryOpen(placement) &&
+                    !mastheads.some((m) => holdsPersonMarker(mastheadText(m))),
                   sanctions: !read || onSanctions(text),
                   individual: aboutPersons(placement, text),
                   strict: judgedStrictly(text),

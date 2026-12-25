@@ -6,8 +6,9 @@
  * INDEXING fails closed. OPEN only for a firm placement (not weak) in an allowlisted group, so a
  * group a later insights layer adds stays CLOSED until someone decides otherwise. Individual acts,
  * court decisions, unplaced or weak placements, acts missing from the current layer and the legacy
- * source are CLOSED. An act whose masthead holds a person marker, on ANY of its served forms, is
- * CLOSED too (owner, root's question tool 2026-12-04: "Close those acts"): in the subtitle or in a
+ * source are CLOSED. An act whose masthead names a person, on ANY of its served forms, is CLOSED
+ * too (owner, root's question tool 2026-12-04: "Close those acts"): a form of address, a
+ * citizenship decision or the correction of an award (owner, 2026-12-25), in the subtitle or in a
  * plain line between the title and the issuer (owner, 2026-12-23). OPEN means
  * these rules passed, nothing more: it does not look for masked CNPs in the act's text (not
  * approved, 2026-12-04), and a given-name pair nulls the subject only.
@@ -87,9 +88,9 @@ export const categoryOpen = (felul: LegalActFelul | null | undefined): boolean =
 
 /**
  * The one indexing decision: the category first, then the act's mastheads (every served form's).
- * OPEN only when the category passes and no masthead holds a person marker, in its subtitle or in
- * the plain lines beside it. The masthead is never consulted for a category-closed act, so such an
- * act keeps its category reason.
+ * OPEN only when the category passes and no masthead names a person (`namesPerson`), in its
+ * subtitle or in the plain lines beside it. The masthead is never consulted for a category-closed
+ * act, so such an act keeps its category reason.
  */
 export const decideIndexing = (
   felul: LegalActFelul | null | undefined,
@@ -97,7 +98,7 @@ export const decideIndexing = (
 ): LegalActIndexingDecision => {
   const category = categoryReason(felul);
   if (category !== null) return { indexing: 'CLOSED', reason: category };
-  if (mastheads.some((m) => holdsPersonMarker(mastheadText(m)))) {
+  if (mastheads.some(namesPerson)) {
     return { indexing: 'CLOSED', reason: 'PERSON_MARKER' };
   }
   return { indexing: 'OPEN', reason: 'OPEN' };
@@ -233,7 +234,8 @@ const lineOf = (block: SubjectBlock): string => foldText(block, ' ').replace(/\s
  * Personal-data's markers, diacritics folded, exact forms (their inflections listed, never open
  * prefixes). A space stands for any run of whitespace.
  */
-const PERSON_MARKERS = [
+const NAMING_FORMS = [
+  // a form of address
   'domnul',
   'domnului',
   'doamna',
@@ -244,6 +246,15 @@ const PERSON_MARKERS = [
   'd-na',
   'd-lui',
   'd-nei',
+  // citizenship given or withdrawn
+  'acordarea cetateniei',
+  'acordarii cetateniei',
+  'retragerea cetateniei',
+  'retragerii cetateniei',
+];
+const AWARD_FORMS = ['decorarea', 'decorarii', 'conferirea', 'conferirii'];
+const PERSON_MARKERS = [
+  ...NAMING_FORMS,
   'numirea',
   'numirii',
   ...['eliberarea', 'eliberarii'].flatMap((w) =>
@@ -251,16 +262,9 @@ const PERSON_MARKERS = [
   ),
   'revocarea',
   'revocarii',
-  'decorarea',
-  'decorarii',
-  'conferirea',
-  'conferirii',
+  ...AWARD_FORMS,
   'gratierea',
   'gratierii',
-  'acordarea cetateniei',
-  'acordarii cetateniei',
-  'retragerea cetateniei',
-  'retragerii cetateniei',
 ];
 
 // '-' needs no escape outside a class (and the u flag refuses `\-` there).
@@ -299,6 +303,19 @@ export const foldDiacritics = (text: string): string => foldMarks(text).toLowerC
 
 export const holdsPersonMarker = (text: string): boolean =>
   PERSON_MARKER_RE.test(foldDiacritics(text));
+
+const NAMING_RE = delimited(NAMING_FORMS);
+const AWARD_RE = delimited(AWARD_FORMS);
+
+/**
+ * Indexing checks for a form of address, a citizenship decision or a correction concerning an
+ * award (measured on the acts the wider set closed, 2026-12-25). Subjects and search passages use
+ * the wider set of person markers.
+ */
+const namesPerson = (masthead: Masthead): boolean => {
+  const text = foldDiacritics(mastheadText(masthead));
+  return NAMING_RE.test(text) || (masthead.correction && AWARD_RE.test(text));
+};
 
 /** The letters of a pattern in either case, where the pattern as a whole must tell the cases apart. */
 const eitherCase = (pattern: string): string =>

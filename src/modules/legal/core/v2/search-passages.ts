@@ -22,7 +22,7 @@ import { foldDiacritics } from './seo.js';
 
 /** What the rule needs to know of an act. */
 export interface PassageAct {
-  /** `decideIndexing` says OPEN. */
+  /** The category rule passes and no title line holds a person marker. */
   readonly open: boolean;
   readonly sanctions: boolean;
   /** About single persons: an appointment, a decoration, a pardon. */
