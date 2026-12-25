@@ -90,7 +90,7 @@ import {
 import { makeElectionsModule } from '../modules/elections/index.js';
 import { makeDbHealthChecker } from '../modules/health/index.js';
 import { makeInsNativeModule, type InsReadSession } from '../modules/ins-native/index.js';
-import { makeJudicialModule } from '../modules/judicial/index.js';
+import { makeJudicialModule, makeUsualCounts } from '../modules/judicial/index.js';
 import { makeLegalModule } from '../modules/legal/index.js';
 import { makeNgosModule } from '../modules/ngos/index.js';
 import { makeFactorSetReader } from '../modules/normalization/index.js';
@@ -201,6 +201,8 @@ export interface BuildRedesignAppDeps {
   readonly procurementWarmCache?: boolean;
   /** Keep the parliament speech counts in this process (a full table pass every hour). */
   readonly parliamentSpeechCounts?: boolean;
+  /** Ask the usual judicial counts before a reader does, so that they are found kept. */
+  readonly judicialUsualCounts?: boolean;
   /** Enabled only after RNONG privacy, role-isolation and data release gates. */
   readonly ngoRegistryEnabled?: boolean;
   /** Enabled only after the public-enterprise views are applied and the data qualified. */
@@ -1090,6 +1092,23 @@ ${DATASETS_LIST_TYPEDEFS}`,
     // with the other module REST plugins after GraphQL).
     judicialRoutes = judicial.restPlugin;
     sitemapSources.push(...judicial.sitemapSources);
+    if (deps.judicialUsualCounts === true) {
+      const usualCounts = makeUsualCounts({
+        db: kernel.db,
+        cases: judicial.repos.cases,
+        onFailure: (reason) => {
+          app.log.warn({ reason }, 'judicial usual counts fail; readers wait for theirs');
+        },
+      });
+      app.addHook('onReady', (done) => {
+        usualCounts.start();
+        done();
+      });
+      app.addHook('onClose', (_instance, done) => {
+        usualCounts.close();
+        done();
+      });
+    }
   }
 
   deps.registerContributors?.(kernel);

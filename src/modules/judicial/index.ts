@@ -120,6 +120,7 @@ export const makeJudicialModule = (deps: JudicialModuleDeps): JudicialModule => 
 };
 
 export * from './core/types.js';
+export { makeUsualCounts } from './shell/usual-counts.js';
 export {
   JUDICIAL_FILTER_SPECS,
   judicialCasesSpec,
