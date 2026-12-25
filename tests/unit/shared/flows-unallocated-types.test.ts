@@ -46,7 +46,8 @@ const reads = async (
     .join(';\n');
   const count = (pattern: RegExp): number => texts.match(pattern)?.length ?? 0;
   return {
-    froms: count(/from "?flows"?\."?money_flows/gu),
+    // A second look at the payment flows (`f`) asks for that kind alone.
+    froms: count(/from "?flows"?\."?money_flows"?(?! f\s)/gu),
     rules: count(new RegExp(`"?flow_type"? not in \\([^)]*'${LEFT_OUT}'[^)]*\\)`, 'gu')),
     texts,
   };

@@ -175,36 +175,31 @@ describe('get_entity_snapshot', () => {
     expect(res.meta).toEqual({ unavailableSources: ['budget'] });
   });
 
+  /** A party's flows of one year and kind, as the repository reads them. */
+  const row = (year: number, flowType: string, count: string, known: string, total: string) => ({
+    flow_year: year,
+    flow_type: flowType,
+    count,
+    known,
+    total,
+  });
+
   it('reports known subtotals and unavailable totals for each direction and flow type', async () => {
     const captured: CapturedQuery[] = [];
     const flowsRepo = makeFlowsRepo(
       makeCapturingDb(captured, {
-        respond(sql) {
-          const inbound = sql.includes('"payee_cui" =');
-          if (sql.includes('group by')) {
-            return inbound
-              ? [
-                  { flow_type: 'mixed', count: '3', known_amount_count: '2', total: '10.25' },
-                  { flow_type: 'unknown', count: '2', known_amount_count: '0', total: '0' },
-                  { flow_type: 'known_zero', count: '1', known_amount_count: '1', total: '0.00' },
-                ]
-              : [{ flow_type: 'unknown', count: '2', known_amount_count: '0', total: '0' }];
-          }
-          return [
-            inbound
-              ? {
-                  count: '6',
-                  known_amount_count: '3',
-                  min_year: 2024,
-                  max_year: 2025,
-                }
-              : { count: '2', known_amount_count: '0', min_year: 2024, max_year: 2024 },
-          ];
-        },
+        respond: (sql) =>
+          sql.includes('"payee_cui" =')
+            ? [
+                row(2024, 'mixed', '3', '2', '10.25'),
+                row(2025, 'unknown', '2', '0', '0'),
+                row(2025, 'known_zero', '1', '1', '0.00'),
+              ]
+            : [row(2024, 'unknown', '2', '0', '0')],
       })
     );
     const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
-    expect(captured).toHaveLength(4);
+    expect(captured).toHaveLength(2);
     for (const query of captured) expect(query.sql).toContain('count(amount_ron)');
     expect(res.item).toMatchObject({
       flowsIn: {
@@ -241,14 +236,7 @@ describe('get_entity_snapshot', () => {
   });
 
   it('reports zero RON when the aggregate finds no flows', async () => {
-    const flowsRepo = makeFlowsRepo(
-      makeCapturingDb([], {
-        respond: (sql) =>
-          sql.includes('group by')
-            ? []
-            : [{ count: '0', known_amount_count: '0', min_year: null, max_year: null }],
-      })
-    );
+    const flowsRepo = makeFlowsRepo(makeCapturingDb([]));
     const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
     expect(res.item).toMatchObject({
       flowsIn: {
@@ -266,19 +254,12 @@ describe('get_entity_snapshot', () => {
 
   it('never adds a commitment to its payments, inbound or outbound, and names three kinds at most', async () => {
     const kinds = [
-      { flow_type: 'procurement_contract', count: '2', known_amount_count: '2', total: '4.25' },
-      { flow_type: 'pnrr_payment', count: '5', known_amount_count: '5', total: '305.70' },
-      { flow_type: 'direct_acquisition', count: '1', known_amount_count: '1', total: '1.15' },
-      { flow_type: 'pnrr_commitment', count: '3', known_amount_count: '3', total: '512.30' },
+      row(2022, 'procurement_contract', '2', '2', '4.25'),
+      row(2026, 'pnrr_payment', '5', '5', '305.70'),
+      row(2024, 'direct_acquisition', '1', '1', '1.15'),
+      row(2024, 'pnrr_commitment', '3', '3', '512.30'),
     ];
-    const flowsRepo = makeFlowsRepo(
-      makeCapturingDb([], {
-        respond: (sql) =>
-          sql.includes('group by')
-            ? kinds
-            : [{ count: '11', known_amount_count: '11', min_year: 2022, max_year: 2026 }],
-      })
-    );
+    const flowsRepo = makeFlowsRepo(makeCapturingDb([], { respond: () => kinds }));
     const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
     const text = JSON.stringify(res);
     for (const mixed of ['823.40', '818.00', '5.40', '309.95']) expect(text).not.toContain(mixed);
@@ -299,12 +280,7 @@ describe('get_entity_snapshot', () => {
 
   it('keeps the total of flows that are all of one kind, also with missing amounts', async () => {
     const flowsRepo = makeFlowsRepo(
-      makeCapturingDb([], {
-        respond: (sql) =>
-          sql.includes('group by')
-            ? [{ flow_type: 'pnrr_payment', count: '6', known_amount_count: '3', total: '10.25' }]
-            : [{ count: '6', known_amount_count: '3', min_year: 2024, max_year: 2025 }],
-      })
+      makeCapturingDb([], { respond: () => [row(2024, 'pnrr_payment', '6', '3', '10.25')] })
     );
     const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
     expect(res.item).toMatchObject({

@@ -9,7 +9,13 @@
 
 import { Decimal } from 'decimal.js';
 
-import type { FlowTypeBreakdown, Money } from './types.js';
+import type {
+  FlowDirection,
+  FlowSummary,
+  FlowTypeBreakdown,
+  FlowYearBreakdown,
+  Money,
+} from './types.js';
 
 /** The sum of flows of one kind; `'0'` without any flow; null for flows of more than one kind. */
 export const oneKindTotal = (
@@ -26,6 +32,53 @@ export const kindsByAmount = <T extends Omit<FlowTypeBreakdown, 'count'>>(
     const amount = new Decimal(b.totalAmountRon).comparedTo(a.totalAmountRon);
     return amount !== 0 ? amount : a.flowType < b.flowType ? -1 : 1;
   });
+
+/** Newest year first, records without a year last; in a year as the kinds themselves. */
+export const byYearThenAmount = (
+  rows: readonly FlowYearBreakdown[]
+): readonly FlowYearBreakdown[] => {
+  const years = [...new Set(rows.map((row) => row.year))].sort(
+    (a, b) => (b ?? -Infinity) - (a ?? -Infinity)
+  );
+  return years.flatMap((year) => kindsByAmount(rows.filter((row) => row.year === year)));
+};
+
+const sumOf = (rows: readonly FlowYearBreakdown[], field: 'count' | 'knownAmountCount'): number =>
+  rows.reduce((sum, row) => sum + row[field], 0);
+
+/**
+ * The flows of one party, one row per year and kind, as its summary: records and years of all, a sum
+ * per kind. `withYears`: the rows stay in it.
+ */
+export const summaryOfYears = (
+  direction: FlowDirection,
+  rows: readonly FlowYearBreakdown[],
+  withYears: boolean
+): FlowSummary => {
+  const kinds = [...new Set(rows.map((row) => row.flowType))].map((flowType): FlowTypeBreakdown => {
+    const own = rows.filter((row) => row.flowType === flowType);
+    const knownAmountCount = sumOf(own, 'knownAmountCount');
+    const total = own.reduce((sum, row) => sum.plus(row.totalAmountRon), new Decimal(0));
+    return {
+      flowType,
+      count: sumOf(own, 'count'),
+      knownAmountCount,
+      totalAmountRon: knownAmountCount === 0 ? '0' : total.toFixed(2),
+    };
+  });
+  const byFlowType = kindsByAmount(kinds);
+  const years = rows.flatMap((row) => (row.year === null ? [] : [row.year]));
+  return {
+    direction,
+    count: sumOf(rows, 'count'),
+    knownAmountCount: sumOf(rows, 'knownAmountCount'),
+    totalAmountRon: oneKindTotal(byFlowType),
+    minYear: years.length === 0 ? null : Math.min(...years),
+    maxYear: years.length === 0 ? null : Math.max(...years),
+    byFlowType,
+    byYear: withYears ? byYearThenAmount(rows) : [],
+  };
+};
 
 type KnownSum = Pick<FlowTypeBreakdown, 'count' | 'knownAmountCount' | 'totalAmountRon'>;
 
