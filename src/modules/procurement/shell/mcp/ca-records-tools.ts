@@ -33,7 +33,7 @@ const failure = (kind: string, error: ApiError): McpToolOutput => ({
 });
 
 const RULES_NOTE =
-  'SEAP awards (contracte atribuite) before window.floor are unpublished. Undated awards count separately. Amounts are in lei, without a total. The latest changeLei is separate from amountLei. Price changes and records under identity review are nonadditive. Personal buyers remain masked. A buyer code provides no name lookup. Withheld winners have no name or code. Winner names and codes are for this answer only and cannot be retained. offersReceived covers all lots. Null means unknown. often_framework_number may reflect the framework instead of competition for a call-off. IDs are build-specific.';
+  'SEAP awards (contracte atribuite) before window.floor are unpublished. Undated awards count separately. Amounts are in lei, without a total. The latest changeLei is separate from amountLei. Price changes and records under identity or amount review are nonadditive. Personal buyers remain masked. A buyer code provides no name lookup. Withheld winners have no name or code. Winner names and codes are for this answer only and cannot be retained. offersReceived covers all lots. Null means unknown. often_framework_number may reflect the framework instead of competition for a call-off. IDs are build-specific.';
 
 const CODE = z.string().regex(/^[1-9][0-9]{1,9}$/u);
 const DAY = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u);

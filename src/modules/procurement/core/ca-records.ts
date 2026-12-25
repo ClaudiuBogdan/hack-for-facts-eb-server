@@ -301,7 +301,7 @@ const refused = (what: string): ApiError =>
 const DECIMAL_TEXT = /^-?[0-9]+(\.[0-9]{1,2})?$/u;
 const DAY_TEXT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u;
 const VALUE_KINDS: ReadonlySet<string> = new Set(['awarded', 'framework_ceiling']);
-const STATUSES: ReadonlySet<string> = new Set(['awarded', 'identity_review']);
+const STATUSES: ReadonlySet<string> = new Set(['awarded', 'identity_review', 'amount_review']);
 const FLAGS: ReadonlySet<string> = new Set([
   'list_value',
   'page_value',
@@ -310,6 +310,9 @@ const FLAGS: ReadonlySet<string> = new Set([
   'zero',
   'negative',
   'joint_win',
+  // Why a record has the status amount_review.
+  'amount_against_estimate',
+  'repeated_ceiling',
 ]);
 
 const isMoney = (value: string | null): boolean => value === null || DECIMAL_TEXT.test(value);
@@ -519,8 +522,8 @@ export const toCaRecord = (
 ): Result<CaRecord, ApiError> => {
   if (!VALUE_KINDS.has(row.valueKind)) return err(refused('value kind'));
   if (!STATUSES.has(row.status)) return err(refused('status'));
-  // A record under identity review is shown, never additive (owner, 20 Nov).
-  if (row.status === 'identity_review' && row.additive) return err(refused('review record'));
+  // A record under identity or amount review is shown, never additive.
+  if (row.status !== 'awarded' && row.additive) return err(refused('review record'));
   if (![row.amountLei, row.nativeAmount, row.changeLei].every(isMoney))
     return err(refused('amount'));
   if (![row.awardDay, row.publicationDay, row.changePublicationDay].every(isDay))

@@ -103,9 +103,9 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     contractKind: String
     "awarded | framework_ceiling"
     valueKind: String!
-    "In market totals (false for a record under identity review)."
+    "In market totals (false for a record under identity or amount review)."
     additive: Boolean!
-    "awarded | identity_review"
+    "awarded | identity_review | amount_review (the published amount is shown and not counted; flags give the reason)"
     status: String!
     "confirmed | unverified | null"
     headStatus: String
@@ -115,7 +115,7 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     fxSource: String
     vatBasis: String!
     amountOrigin: String
-    "list_value | page_value | foreign_equivalent | native_disagreement | zero | negative | joint_win"
+    "list_value | page_value | foreign_equivalent | native_disagreement | zero | negative | joint_win | amount_against_estimate | repeated_ceiling"
     flags: [String!]!
     "The latest observed change in reported price, in lei; not added to amountLei."
     changeLei: String

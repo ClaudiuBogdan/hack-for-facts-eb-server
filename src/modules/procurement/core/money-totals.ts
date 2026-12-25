@@ -63,6 +63,8 @@ export const STATUSES = [
   'removed_from_portal',
   'under_review',
   'identity_review',
+  // A contract award whose published amount is shown and not counted.
+  'amount_review',
   'withdrawn',
 ] as const;
 export type FactStatus = (typeof STATUSES)[number];
