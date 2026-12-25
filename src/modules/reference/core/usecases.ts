@@ -25,8 +25,10 @@ import {
   type Territory,
 } from '@/modules/shared/index.js';
 
+import { courtPairOf } from './court-pairs.js';
 import {
   REFERENCE_RESOLVE_DIMS,
+  type CourtCostsCounterpart,
   type ReferenceAggregateDim,
   type ReferenceClassificationCode,
   type ReferenceCountBucket,
@@ -83,6 +85,30 @@ export const getPublicEntity = async (
   const terrRes = await deps.identityRepo.territoryForCui(entity.cui);
   if (terrRes.isErr()) return err(terrRes.error);
   return ok({ ...entity, territory: terrRes.value });
+};
+
+/**
+ * A court with two fiscal codes: from either code to the other one. Null for everyone else, and as
+ * soon as one of the two is not served under the name in the reviewed list.
+ */
+export const getCourtCostsCounterpart = async (
+  deps: { readonly publicEntities: Pick<PublicEntityRepo, 'cardsForCuis'> },
+  cui: string
+): Promise<Result<CourtCostsCounterpart | null, ApiError>> => {
+  const pair = courtPairOf(cui);
+  if (pair === null) return ok(null);
+  const [otherCostsCui, staffCostsCui, otherCostsName, staffCostsName] = pair;
+  const cards = await deps.publicEntities.cardsForCuis([otherCostsCui, staffCostsCui]);
+  if (cards.isErr()) return err(cards.error);
+  const served = (code: string, name: string) => cards.value.get(code)?.name === name;
+  if (!served(otherCostsCui, otherCostsName) || !served(staffCostsCui, staffCostsName)) {
+    return ok(null);
+  }
+  return ok(
+    cui === otherCostsCui
+      ? { cui: staffCostsCui, name: staffCostsName, holds: 'STAFF_COSTS' }
+      : { cui: otherCostsCui, name: otherCostsName, holds: 'OTHER_COSTS' }
+  );
 };
 
 export const listPublicEntities = (

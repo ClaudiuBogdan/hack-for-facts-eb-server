@@ -33,6 +33,7 @@ import {
 import {
   aggregatePublicEntities,
   getClassificationCode,
+  getCourtCostsCounterpart,
   getOrganizationRef,
   getPublicEntity,
   getPublicEntityChildren,
@@ -218,6 +219,8 @@ export const makeReferenceResolvers = (deps: ReferenceResolverDeps): Record<stri
         if (slice?.data === undefined) return null;
         return slice.data as unknown as ReferencePublicEntityCard;
       },
+      courtCostsCounterpart: async (parent: { cui: string }) =>
+        unwrap(await getCourtCostsCounterpart(deps, parent.cui)),
     },
   };
 };
