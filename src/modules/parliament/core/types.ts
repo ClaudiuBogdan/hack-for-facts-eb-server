@@ -891,10 +891,11 @@ export interface ParliamentResolveHit {
 
 // ── data freshness (B4) ──────────────────────────────────────────────────────
 
-/** Loader/data freshness signals: the newest vote date and the last load stamp. */
+/** The newest vote date, and when the main Parliament data was last loaded. */
 export interface ParliamentDataFreshness {
   readonly latestVoteDate: string | null; // max(vote_date)::text
-  readonly lastLoadedAt: string | null; // max(updated_at)::text (timestamptz ISO)
+  /** Every main table was loaded at this time or later, in the last complete refresh (without the bill timelines of the Senate); null when not known. */
+  readonly lastLoadedAt: string | null; // timestamptz ::text
 }
 
 // ── AI metadata (B1 — inference-only, NON-AUTHORITATIVE) ──────────────────────
