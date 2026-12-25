@@ -127,6 +127,28 @@ describe('composeTotals', () => {
     expect(answer.factBuild).toBe('17');
   });
 
+  it('leaves an award under amount review out of the default total, under its own reason and with its value', () => {
+    const answer = composeTotals(
+      request({ filters: { procurementKinds: ['contract_award'] } }),
+      [fact(), fact({ status: 'amount_review', additive: false, count: 2n, sumBani: 700n })],
+      LABELS,
+      '17'
+    );
+    expect(answer.totals[0]?.recordCount).toBe('1');
+    expect(answer.exclusions).toMatchObject([
+      { key: 'status:amount_review', count: '2', valueLei: '7.00' },
+    ]);
+    // Asked for by name, it is listed and still not summed.
+    const asked = composeTotals(
+      request({ filters: { procurementKinds: ['contract_award'], statuses: ['amount_review'] } }),
+      [fact({ status: 'amount_review', additive: false, count: 2n, sumBani: 700n })],
+      LABELS,
+      '17'
+    );
+    expect(asked.totals[0]?.recordCount).toBe('0');
+    expect(asked.exclusions.map((e) => e.key)).toEqual(['not_additive']);
+  });
+
   it('gives every left-out fact exactly one reason, in a fixed order', () => {
     const r = request({
       filters: { procurementKinds: ['contract_award'], from: '2025-01-01', supplierCode: '123' },

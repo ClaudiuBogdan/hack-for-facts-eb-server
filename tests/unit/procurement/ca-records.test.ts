@@ -184,6 +184,7 @@ describe('contract-award records', () => {
       { valueKind: 'modification_change' },
       { status: 'superseded' },
       { status: 'identity_review', additive: true },
+      { status: 'amount_review', additive: true },
       { amountLei: '1.234' },
       { awardDay: '24-01-02' },
       { flags: ['secret'] },
@@ -191,6 +192,27 @@ describe('contract-award records', () => {
     ];
     for (const patch of cases)
       expect(toCaRecord(row(patch), null, [winner({})]).isErr(), JSON.stringify(patch)).toBe(true);
+  });
+
+  it('serves a record under amount review with its published amount, not additive, with the reason', () => {
+    const record = toCaRecord(
+      row({ status: 'amount_review', additive: false, flags: ['amount_against_estimate'] }),
+      null,
+      [winner({})]
+    )._unsafeUnwrap();
+    expect(record).toMatchObject({
+      status: 'amount_review',
+      additive: false,
+      flags: ['amount_against_estimate'],
+      amountLei: row({}).amountLei,
+    });
+    expect(
+      toCaRecord(
+        row({ status: 'amount_review', additive: false, flags: ['repeated_ceiling'] }),
+        null,
+        [winner({})]
+      ).isOk()
+    ).toBe(true);
   });
 
   it.each([
