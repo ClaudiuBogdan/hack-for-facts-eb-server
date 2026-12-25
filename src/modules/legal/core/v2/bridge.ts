@@ -13,6 +13,8 @@
  * wins over the bridged status. An act with neither has no status (null).
  */
 
+import { everydayName } from './law-names.js';
+
 import type { LegalAct, LegalActStatus, LegalActWithheldReason } from '../types.js';
 import type { IsoDate } from '@/modules/shared/index.js';
 
@@ -98,6 +100,7 @@ export const mergeBridgedAct = (
   held: V2HeldStatus | null = null
 ): LegalAct => ({
   actId: identity.actId,
+  ...everydayName(identity),
   actNaturalKey: identity.actNaturalKey,
   actType: identity.actType,
   actNumber: identity.actNumber,

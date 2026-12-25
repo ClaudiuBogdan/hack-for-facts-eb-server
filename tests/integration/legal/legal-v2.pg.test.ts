@@ -40,6 +40,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { legalGenerationToken } from '@/modules/legal/core/generation-token.js';
 import { provenFold } from '@/modules/legal/core/tldf/fold.js';
 import { reassembleTldf } from '@/modules/legal/core/tldf/reassemble.js';
+import { resolveCitedAct } from '@/modules/legal/core/usecases.js';
 import { computeDefaultForm } from '@/modules/legal/core/v2/forms.js';
 import { makePassageActs } from '@/modules/legal/core/v2/passage-acts.js';
 import {
@@ -1543,6 +1544,34 @@ run('legal_v2 on real DDL', () => {
       await run(ACT_DETAIL_QUERY, { actId, outFirst: 60, inFirst: 12, anchorsFirst: 12 });
     }
     await run(OUTLINE_QUERY, { documentId: 'f101', maxDepth: 7, first: 200, after: null });
+  });
+
+  it('finds a law by its everyday name, only under the citation the list was read with', async () => {
+    const trx = await db.startTransaction().execute();
+    try {
+      await sql`insert into legal_v2.acts (act_id, act_natural_key, act_type, act_number, act_year,
+                  issuer_slug, display_citation, identity_generation_seq, privacy_class) values
+                (32323, 'lege:53:2003:', 'lege', '53', 2003, null, 'lege:53:2003:', 4, 'public'),
+                (66150, 'lege:1:2001:', 'lege', '1', 2001, null, 'lege:1:2001:', 4, 'public'),
+                (6753, 'lege:286:2009:', 'lege', '286', 2009, null, 'lege:286:2009:', 4, 'restricted')`.execute(
+        trx
+      );
+      const acts = makeLegalActsRepoV2({
+        db: trx,
+        legacy: makeLegalActsRepo(trx, makeV2BridgeGate(trx)),
+        today: () => '2026-11-20',
+      });
+      const named = async (name: string) =>
+        (await resolveCitedAct(acts, { citation: name }))._unsafeUnwrap();
+      expect(await named('CODUL MUNCII')).toMatchObject({
+        displayCitation: 'Legea nr. 53/2003',
+        everydayName: 'Codul muncii',
+      });
+      expect(await named('codul fiscal')).toBeNull();
+      expect(await named('codul penal')).toBeNull();
+    } finally {
+      await trx.rollback().execute();
+    }
   });
 
   it('names the citing act of a non-canonical document in the timeline', async () => {
