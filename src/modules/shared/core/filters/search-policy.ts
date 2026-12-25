@@ -2,7 +2,21 @@ export type SearchPolicy = 'baseline' | 'prefix-all';
 
 export const BASE_SEARCH_FIELDS = ['identifier_exact', 'identifiers', 'title', 'aliases'] as const;
 
-/** Engine admits ten terms. Count punctuation/letter-digit boundaries conservatively. */
+/** What the engine admits. */
+export const MAX_SEARCH_TERMS = 10;
+export const TOO_MANY_TERMS = `Use at most ${String(MAX_SEARCH_TERMS)} search terms; punctuation separates terms`;
+
+/** The terms of a text. Counts punctuation/letter-digit boundaries conservatively. */
+export const searchTerms = (q: string): readonly string[] =>
+  // Latin names, contiguous digits, and individual other letters. The latter
+  // deliberately overcounts scripts whose tokenizer may split an unspaced run.
+  q
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')
+    .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
+    .match(/\p{Script=Latin}+|\p{N}+|\p{L}/gu) ?? [];
+
 export function searchQueryProblem(
   q: string,
   policy: SearchPolicy = 'baseline'
@@ -17,20 +31,13 @@ export function searchQueryProblem(
     })
   )
     return 'Search query contains unsupported control characters';
-  if ((q.match(/"/gu)?.length ?? 0) % 2 !== 0) return 'Close the quoted phrase before searching';
-  if (/(^|[^\p{L}\p{N}])-\S/u.test(q)) return 'Negative search terms are not supported';
-  const folded = q
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')
-    .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2');
-  // Latin names, contiguous digits, and individual other letters. The latter
-  // deliberately overcounts scripts whose tokenizer may split an unspaced run.
-  const terms = folded.match(/\p{Script=Latin}+|\p{N}+|\p{L}/gu) ?? [];
+  const terms = searchTerms(q);
   // Prefix mode pins Romanian tokenization. Baseline retains legacy engine
   // detection and its ten-word limit for a behavior-compatible rollback.
-  if (policy === 'prefix-all' && terms.length > 10)
-    return 'Use at most 10 search terms; punctuation separates terms';
+  // Before the marks: a long name is searched again without them (`secondTries`).
+  if (policy === 'prefix-all' && terms.length > MAX_SEARCH_TERMS) return TOO_MANY_TERMS;
+  if ((q.match(/"/gu)?.length ?? 0) % 2 !== 0) return 'Close the quoted phrase before searching';
+  if (/(^|[^\p{L}\p{N}])-\S/u.test(q)) return 'Negative search terms are not supported';
   if (q.trim() !== '' && terms.length === 0) return 'Enter a name or identifier';
   return undefined;
 }

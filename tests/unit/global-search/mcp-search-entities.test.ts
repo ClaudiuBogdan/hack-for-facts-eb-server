@@ -450,6 +450,36 @@ describe('search_entities — structured envelope', () => {
     expect(res.summary).toBe('No entities matched "zzz".');
   });
 
+  it('says which words were searched when the text as typed found nothing', async () => {
+    const searchEntities = vi.fn(async (q: string) =>
+      ok({
+        hits: q === 'Fictiv' ? [makeHit()] : [],
+        facetDistribution: {},
+        estimatedTotalHits: q === 'Fictiv' ? 1 : 0,
+      })
+    );
+    const tool = getSearchTool(
+      makeKernelMcpTools({
+        identityRepo: {} as never,
+        entity360Deps: {} as never,
+        globalSearchDeps: {
+          meiliClient: {
+            searchEntities,
+            readGenerationControl: async () => ok(CONTROL_A),
+          } as never,
+          meiliIndexes: ['entities'],
+          naturalPersonForms: noNaturalPersonForms,
+          companySearch: recordingCompanies({}).port,
+        },
+        clientBaseUrl: 'https://transparenta.eu',
+      })
+    );
+    const res = await tool.handler({ query: 'SC Fictiv SRL' });
+    expect(res).toMatchObject({ query: 'SC Fictiv SRL', meta: { searchedFor: 'Fictiv' } });
+    expect(res.summary).toContain('matches for "Fictiv"');
+    expect(res.summary).toContain('"Fictiv" was searched instead');
+  });
+
   it('reports a usecase error as { ok:false }', async () => {
     // A malformed county is the remaining error the usecase raises: the degrade
     // path itself no longer errors, it returns `degraded: true` with no hits.
