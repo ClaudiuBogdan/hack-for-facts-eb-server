@@ -663,6 +663,7 @@ describe('a contract-award record’s details for a records row', () => {
         fiscalCode: '4300001',
         displayKind: 'authority',
         name: 'PRIMARIA',
+        nameSource: 'registry',
         countyCode: null,
         siruta: null,
         region: null,
@@ -730,6 +731,7 @@ describe('a contract-award record’s details for a records row', () => {
             fiscalCode: '1960101123456',
             displayKind,
             name,
+            nameSource: null,
             countyCode: null,
             siruta: null,
             region: null,
@@ -739,5 +741,21 @@ describe('a contract-award record’s details for a records row', () => {
       expect(one.authorityCui).toBeNull();
       expect(one.authorityName).toBe(name);
     }
+  });
+  it('keeps the code alone for a buyer named only by the portal', () => {
+    const one = caMoneyRecordDetailOf(
+      record({
+        buyer: {
+          fiscalCode: '4300001',
+          displayKind: 'authority',
+          name: 'ASOCIATIA DE DEZVOLTARE X',
+          nameSource: 'portal',
+          countyCode: null,
+          siruta: null,
+          region: null,
+        },
+      })
+    );
+    expect([one.authorityCui, one.authorityName]).toEqual(['4300001', null]);
   });
 });

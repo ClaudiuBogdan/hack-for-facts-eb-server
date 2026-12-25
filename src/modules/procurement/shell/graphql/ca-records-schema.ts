@@ -38,15 +38,22 @@ export const caRecordsTypeDefs = /* GraphQL */ `
   }
 
   """
-  A contract award's buyer. authority: named by its public registry name, or a null name.
-  person_masked: a buyer that is a person, shown with a masked name or none; never look up its
-  name by code elsewhere. unknown: no record says which (a buyer with none); no name.
+  A contract award's buyer. authority: named by its public registry name, else by the name the
+  portal writes for its code, or a null name. person_masked: a buyer that is a person, shown with
+  a masked name or none; never look up its name by code elsewhere. unknown: no record says which
+  (a buyer with none); no name.
   """
   type ProcurementCaBuyer {
     fiscalCode: String!
     "authority | person_masked | unknown. Treat any other value as showing no name."
     displayKind: String!
     name: String
+    """
+    Where the name comes from. registry: the registry view (for a code no registry names it gives
+    the code itself). portal: the portal's own wording for this code, which no registry confirms;
+    say so beside the name. Null with a null name and for a person's masked name.
+    """
+    nameSource: String
     countyCode: String
     siruta: String
     region: String

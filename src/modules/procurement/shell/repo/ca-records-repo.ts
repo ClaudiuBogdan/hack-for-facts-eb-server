@@ -33,6 +33,7 @@ import {
 
 import {
   daV3Table,
+  DA_PARTIES_PUBLIC,
   DA_RELEASE_SCHEMA,
   SUPPLIER_DISCLOSURE,
   SUPPLIER_DISCLOSURE_NAME,
@@ -71,6 +72,9 @@ const DESCRIPTIONS_NAME = `${DA_RELEASE_SCHEMA}.ca_record_descriptions_public`;
 const KEYS = daV3Table('ca_record_keys_public');
 const RELEASE = daV3Table('da_release');
 const PUBLIC_NAMES = daV3Table('party_public_names');
+const PARTIES_NAME = `${DA_RELEASE_SCHEMA}.da_parties_public`;
+/** The main portal's source: its buyer row names a code before the archive's does. */
+const MAIN_SOURCE = 'elicitatie_api_pub';
 const NAME_CHUNK = 500;
 
 /** The four views the API reads; all four must be readable or nothing is served. */
@@ -145,6 +149,8 @@ interface Access {
   readonly release: boolean;
   readonly names: boolean;
   readonly registry: boolean;
+  /** `da_parties_public` is readable: the portal's name of a buyer no registry names. */
+  readonly portal: boolean;
   /** `supplier_disclosure` (the D6 gate) is readable: needed for any winner-code list. */
   readonly disclosure: boolean;
   /** The release's `ca_award_day_from` as `YYYY-MM-DD`; null when absent, not granted or null. */
@@ -200,6 +206,7 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
     deployed: boolean;
     names: boolean;
     registry: boolean;
+    portal: boolean;
     disclosure: boolean;
     release: boolean;
     floor_readable: boolean | null;
@@ -216,6 +223,7 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
       )} as deployed,
       ${privilege(SUPPLIER_NAMES_NAME)} as names,
       ${privilege(PUBLIC_NAMES_NAME)} as registry,
+      ${privilege(PARTIES_NAME)} as portal,
       ${privilege(SUPPLIER_DISCLOSURE_NAME)} as disclosure,
       -- The API's grant on da_release is per column (procurement-api-read.sql).
       coalesce(has_column_privilege(to_regclass(${RELEASE_NAME}), 'data_as_of', 'SELECT'),
@@ -249,6 +257,7 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
     release: row?.release === true,
     names: row?.names === true,
     registry: row?.registry === true,
+    portal: row?.portal === true,
     disclosure: row?.disclosure === true,
     floor,
     foreign: row?.foreign_readable === true,
@@ -788,6 +797,26 @@ const makeReader = (
         from ${PUBLIC_NAMES} n
         where n.fiscal_code_clean = any(${[...new Set(codes)]}::text[])
           and n.buyer_name_public is true`.execute(trx);
+      for (const row of result.rows) if (row.name !== null) names.set(row.code, row.name);
+      return names;
+    }),
+
+  buyerPortalNames: (codes) =>
+    attempt(async () => {
+      const names = new Map<string, string>();
+      // Without the registry read a named buyer would look unnamed: no portal name then either.
+      if (codes.length === 0 || !access.portal || !access.registry) return names;
+      // One probe per code: a plain join would build the whole barrier view (da-v3-sql.ts).
+      // The view's own mask decides: a code with any masked buyer row gets no name here.
+      const result = await sql<{ code: string; name: string | null }>`
+        select c.code, x.name
+        from unnest(${[...new Set(codes)]}::text[]) as c(code)
+        cross join lateral (
+          select (array_agg(p.name_as_written order by (p.source_name = ${MAIN_SOURCE}) desc,
+                   p.source_name, p.portal_party_id))[1] as name
+          from ${DA_PARTIES_PUBLIC} p
+          where p.party_kind = 'buyer' and p.fiscal_code_clean = c.code
+          having not bool_or(p.name_masked)) x`.execute(trx);
       for (const row of result.rows) if (row.name !== null) names.set(row.code, row.name);
       return names;
     }),
