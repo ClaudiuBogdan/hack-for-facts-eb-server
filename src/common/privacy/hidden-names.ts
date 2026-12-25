@@ -81,9 +81,16 @@ const agrees = (
   );
 };
 
-/** `[nume]` in the length of the text it replaces: positions in a law page stay right. */
-const placeholder = (found: string): string =>
-  `[nume${'*'.repeat(Math.max(0, found.replace(/\\[nrt]/gu, ' ').length - 6))}]`;
+/**
+ * `[nume]` in the length of the text it replaces: positions in a law page stay right. The marks of a search go, but for
+ * the one whose other half stands outside.
+ */
+const placeholder = (found: string): string => {
+  const marks = found.match(/<\/?em>/gu) ?? [];
+  const opened = marks.filter((mark) => mark === '<em>').length * 2 - marks.length;
+  const { length } = found.replace(/<\/?em>/gu, '').replace(/\\[nrt]/gu, ' ');
+  return `${opened > 0 ? '<em>' : ''}[nume${'*'.repeat(Math.max(0, length - 6))}]${opened < 0 ? '</em>' : ''}`;
+};
 
 // eslint-disable-next-line no-restricted-syntax -- parses what JSON.stringify wrote a moment before
 const parseMasked = (text: string): unknown => JSON.parse(text);

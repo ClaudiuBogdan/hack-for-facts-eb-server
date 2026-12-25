@@ -70,10 +70,10 @@
         }
       ],
       "in": "cererea <em>Exemplescu</em> <em>Hadasa</em> aprobată",
-      "out": "cererea <em>[nume********************]</em> aprobată"
+      "out": "cererea <em>[nume***********]</em> aprobată"
     },
     {
-      "what": "a mark inside only",
+      "what": "a mark on the last word only",
       "list": [
         {
           "requestNo": "2027-001",
@@ -82,7 +82,19 @@
         }
       ],
       "in": "cererea Exemplescu <em>Hadasa</em> aprobată",
-      "out": "cererea [nume***************]</em> aprobată"
+      "out": "cererea <em>[nume***********]</em> aprobată"
+    },
+    {
+      "what": "a mark on the first word only",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "cererea <em>Exemplescu</em> Hadasa aprobată",
+      "out": "cererea <em>[nume***********]</em> aprobată"
     },
     {
       "what": "a line break",
@@ -394,7 +406,7 @@
         }
       ],
       "in": "LUI <em>POPESCU</em> <em>VILIAN</em>, DOMICILIAT ÎN SATUL Q",
-      "out": "LUI <em>[nume*****************]</em>, DOMICILIAT ÎN SATUL Q"
+      "out": "LUI <em>[nume********]</em>, DOMICILIAT ÎN SATUL Q"
     },
     {
       "what": "a passage cut behind the name",
