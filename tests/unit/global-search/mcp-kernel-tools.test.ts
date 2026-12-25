@@ -230,9 +230,9 @@ describe('get_entity_snapshot', () => {
       },
     });
     expect(res.summary).toContain(
-      '6 inbound flows of 3 kinds, not added together: mixed: known subtotal 10.25 RON for 2 of 3, known_zero: 0.00 RON, unknown: RON amounts unavailable; 2 outbound flows'
+      '6 inbound records of 3 kinds, not added together: mixed: known subtotal 10.25 RON for 2 of 3, known_zero: 0.00 RON, unknown: RON amounts unavailable; 2 outbound records'
     );
-    expect(res.summary).toContain('2 outbound flows (RON amounts unavailable)');
+    expect(res.summary).toContain('2 outbound records (RON amounts unavailable)');
   });
 
   it('reports zero RON when the aggregate finds no flows', async () => {
@@ -249,7 +249,7 @@ describe('get_entity_snapshot', () => {
         byYear: null,
       },
     });
-    expect(res.summary).toContain('0 inbound flows (0 RON)');
+    expect(res.summary).toContain('0 inbound records (0 RON)');
   });
 
   it('never adds a commitment to its payments, inbound or outbound, and names three kinds at most', async () => {
@@ -265,7 +265,7 @@ describe('get_entity_snapshot', () => {
     for (const mixed of ['823.40', '818.00', '5.40', '309.95']) expect(text).not.toContain(mixed);
     for (const direction of ['inbound', 'outbound']) {
       expect(res.summary).toContain(
-        `11 ${direction} flows of 4 kinds, not added together: pnrr_commitment: 512.30 RON, pnrr_payment: 305.70 RON, procurement_contract: 4.25 RON and 1 more kind`
+        `11 ${direction} records of 4 kinds, not added together: pnrr_commitment: 512.30 RON, pnrr_payment: 305.70 RON, procurement_contract: 4.25 RON and 1 more kind`
       );
     }
     const item = res.item as Record<'flowsIn' | 'flowsOut', Record<string, unknown>>;
