@@ -2234,6 +2234,113 @@ run('legal_v2 on real DDL', () => {
     }
   });
 
+  it("gives no start day that is only the day of the act's republication (LEG-HBCZ)", async () => {
+    const day = '2023-02-01';
+    interface Page<T> {
+      edges: { node: T }[];
+      pageInfo: { endCursor: string | null };
+    }
+    /** Every row of a connection, read one at a time through its cursors. */
+    const walk = async <T>(field: string, args: string, node: string): Promise<T[]> => {
+      const rows: T[] = [];
+      for (let after = ''; rows.length < 60;) {
+        const page = (
+          await gql(`{ ${field}(first: 1${args}${after}) { edges { node { ${node} } }
+            pageInfo { endCursor } } }`)
+        )[field] as Page<T>;
+        rows.push(...page.edges.map((edge) => edge.node));
+        if (page.edges.length === 0 || page.pageInfo.endCursor === null) break;
+        after = `, after: "${page.pageInfo.endCursor}"`;
+      }
+      return rows;
+    };
+    /**
+     * Act 10 changes act 7: its start day on its own page, in the history of act 7 (as a change, and
+     * as the Portal's and the Gazette's event), its place among the dated acts, and the feed.
+     */
+    const served = async () => {
+      mount();
+      const data = (await gql(`{
+        page: legalAct(actId: "10") { entryIntoForce }
+        amended: legalAct(actId: "7") { timeline { kind eventSource relatedActId effectiveDate } }
+        dated: legalRecentChanges(since: "${day}", until: "${day}") { totalCount edges { node { eventId } } }
+        undated: legalRecentChanges(undatedOnly: true, first: 50) { edges { node { eventId } } }
+      }`)) as {
+        page: { entryIntoForce: string | null };
+        amended: { timeline: Record<string, string | null>[] };
+        dated: { totalCount: number; edges: { node: { eventId: string } }[] };
+        undated: { edges: { node: { eventId: string } }[] };
+      };
+      const days = (kind: string, source?: string) =>
+        data.amended.timeline
+          .filter((e) => e['kind'] === kind && e['relatedActId'] === '10')
+          .filter((e) => source === undefined || e['eventSource'] === source)
+          .map((e) => e['effectiveDate']);
+      const acts = await walk<{ actId: string }>('legalActs', ', sort: ENTRY_INTO_FORCE', 'actId');
+      const feed = await walk<{ eventId: string }>('legalRecentChanges', '', 'eventId');
+      const own = (events: readonly { eventId: string }[]) =>
+        events.map((e) => e.eventId).filter((id) => id === '934' || id === '935');
+      expect(new Set(acts.map((a) => a.actId)).size).toBe(acts.length);
+      expect(new Set(feed.map((e) => e.eventId)).size).toBe(feed.length);
+      expect(data.dated.totalCount).toBe(data.dated.edges.length);
+      return {
+        page: data.page.entryIntoForce,
+        change: [...new Set(days('amendment'))],
+        portal: days('status_event', 'portal'),
+        gazette: days('status_event', 'monitorul-oficial'),
+        dated: own(data.dated.edges.map((e) => e.node)).sort(),
+        undated: own(data.undated.edges.map((e) => e.node)),
+        paged: own(feed),
+        acts: acts.length,
+        order: acts.map((a) => a.actId).filter((id) => id === '10' || id === '14'),
+      };
+    };
+    await q('set session_replication_role = replica');
+    try {
+      await q(`update legal.acts set entry_into_force = '2022-01-01' where act_id = 14`);
+      await q(`insert into legal.act_status_events (event_id, act_id, event_kind, effective_date,
+                 source_act_id, evidence, event_source, privacy_class) values
+               (935, 7, 'modificare', '${day}', 10, '{"signal": "edge"}', 'portal', 'public'),
+               (934, 7, 'aprobare-oug', '${day}', 10, '{}', 'monitorul-oficial', 'public')`);
+      const before = await served();
+      expect(before).toMatchObject({
+        page: day,
+        change: [day],
+        portal: [day],
+        gazette: [day],
+        dated: ['934', '935'],
+        undated: [],
+        paged: ['935', '934'],
+        order: ['10', '14'],
+      });
+      // republished on another day: the start day is its own
+      await q(`insert into legal_v2.forms (form_id, act_id, form_kind, form_key, accepted, body_resolved,
+                 gazette_date_reported, portal_order_date, privacy_class) values
+               (190, 10, 'republication', 'rep:190', true, true, '2024-05-05', '2024-05-05', 'public')`);
+      expect(await served()).toEqual(before);
+      await q(`update legal_v2.forms set gazette_date_reported = '${day}' where form_id = 190`);
+      expect(await served()).toEqual({
+        ...before,
+        page: null,
+        change: [null],
+        portal: [null],
+        dated: ['934'],
+        undated: ['935'],
+        paged: ['934', '935'],
+        order: ['14', '10'],
+      });
+      // an original of that day says nothing against it
+      await q(`update legal_v2.forms set form_kind = 'original' where form_id = 190`);
+      expect(await served()).toEqual(before);
+    } finally {
+      await q('delete from legal.act_status_events where event_id in (934, 935)');
+      await q('update legal.acts set entry_into_force = null where act_id = 14');
+      await q('delete from legal_v2.forms where form_id = 190');
+      await q('set session_replication_role = default');
+      mount();
+    }
+  });
+
   it('serves the shared-pointer headers as two gaps, and no pair', async () => {
     const data = await gql(`{ legalAct(actId: "16") { defaultBasis canonicalDocumentId
       latestDocumentId latestAvailableDocumentId newerNotAvailable

@@ -42,6 +42,30 @@ export const linkOnlyRepeal = (acts: 'a' | 'l'): RawBuilder<SqlBool> =>
 export const oldStatus = (acts: 'a' | 'l'): RawBuilder<string> =>
   sql<string>`case when ${linkOnlyRepeal(acts)} then 'necunoscut' else ${sql.ref(`${acts}.status`)} end`;
 
+/**
+ * A day the old corpus gives for an act, or null when it is the day of one of the act's
+ * republications (LEG-HBCZ). The old corpus copied the day of the text it held, and a republication
+ * brings nothing into force: the act applied long before. No other day is served instead, for none
+ * is known. No text held on 2026-12-25 says that a law starts with its republication.
+ */
+const unlessRepublished = (actId: string, day: string): RawBuilder<string | null> =>
+  sql<string | null>`case when exists (select 1 from legal_v2.forms rf
+      where rf.act_id = ${sql.ref(actId)} and rf.form_kind = 'republication' and not rf.ended
+        and rf.privacy_class = 'public' and rf.gazette_date_reported = ${sql.ref(day)})
+      then null else ${sql.ref(day)} end`;
+
+/** The day a `legal.acts` row came into force, as the v2 source states it. */
+export const oldEntryDay = (acts: 'l' | 'sa'): RawBuilder<string | null> =>
+  unlessRepublished(`${acts}.act_id`, `${acts}.entry_into_force`);
+
+/**
+ * The day of a `legal.act_status_events` row aliased `e`, as the v2 source states it. A Portal event
+ * carries the start day of the act that makes the change; the Gazette's events have days of their own.
+ */
+export const oldEventDay: RawBuilder<string | null> = sql<string | null>`case
+  when e.event_source = 'portal' then ${unlessRepublished('e.source_act_id', 'e.effective_date')}
+  else e.effective_date end`;
+
 /** How the v2 source states an act's status and its total repeals, for one query. */
 export interface StatedStatus {
   /** Joins what the texts say about the act as `held` (held-status.ts); `of` and `event` read it. */

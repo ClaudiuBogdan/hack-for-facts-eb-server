@@ -110,6 +110,7 @@ const objectsAndQuery = /* GraphQL */ `
     repeal: LegalRepeal
     "The law by which Parliament rejected this ordinance, read in its text: the act is out of force (IESIT_DIN_VIGOARE). A rejection is no repeal, so repeal is null. No day is given, because another act had already ended some of these ordinances. Null for every other act, and when that law is not public."
     rejectedBy: LegalAct
+    "The day the act came into force. On the legal_v2 source it is bridged, and null when the previous corpus gives the day of one of the act's republications: a republication brings nothing into force."
     entryIntoForce: Date
     "Incoming citation count; bridged and nullable like status."
     inDegree: Int

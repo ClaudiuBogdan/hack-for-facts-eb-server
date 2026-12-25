@@ -29,7 +29,12 @@ import {
 
 import { LINKS_SORT, linksFhash } from './filter-helpers.js';
 import { mapAct, mapExternalAct, mapReferenceEdge, type ActRow } from './mappers.js';
-import { optionalActVisible, type BridgeRead, type LegalBridgeGate } from './v2/gate.js';
+import {
+  oldEntryDay,
+  optionalActVisible,
+  type BridgeRead,
+  type LegalBridgeGate,
+} from './v2/gate.js';
 
 import type { CursorPageRequest, LegalGraphRepo } from '../../core/ports.js';
 import type {
@@ -224,7 +229,10 @@ export const makeLegalGraphRepo = (db: Db, gate?: LegalBridgeGate): LegalGraphRe
           'sa.display_citation as sa_display_citation',
           'sa.status as sa_status',
           'sa.status_evidence as sa_status_evidence',
-          sql<string | null>`sa.entry_into_force::text`.as('sa_entry_into_force'),
+          (bridge === undefined
+            ? sql<string | null>`sa.entry_into_force::text`
+            : sql<string | null>`(${oldEntryDay('sa')})::text`
+          ).as('sa_entry_into_force'),
           'sa.in_degree as sa_in_degree',
         ])
         // The PK order — NOT bare ref_index, which ties across every citing

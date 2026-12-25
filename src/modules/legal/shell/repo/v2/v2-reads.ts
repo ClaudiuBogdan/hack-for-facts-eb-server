@@ -15,6 +15,7 @@ import { databaseError, type ApiError, type ProdDatabase } from '@/modules/share
 import {
   legacyDocumentRenderPublic,
   linkOnlyRepeal,
+  oldEntryDay,
   oldStatus,
   type BridgeRead,
   type LegalBridgeGate,
@@ -273,7 +274,7 @@ export const v2ActSelect = (bridge: BridgeRead) => sql`
                where jsonb_typeof(x.v) = 'number'
                  and ${bridge.act(sql`(x.v #>> '{}')::numeric::bigint`)}), '[]'::jsonb))
        else l.status_evidence end as status_evidence,
-  l.entry_into_force::text as entry_into_force, l.in_degree,
+  (${oldEntryDay('l')})::text as entry_into_force, l.in_degree,
   ${HELD_COLUMNS}
 `;
 
