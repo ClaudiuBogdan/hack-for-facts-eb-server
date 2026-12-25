@@ -78,16 +78,16 @@ describe('makeAsk', () => {
     const base = deps(ok({ content: 'ok', toolCalls: [], finishReason: 'stop' }));
     const flowsRepo = makeFlowsRepo(
       makeCapturingDb([], {
-        respond: (text) =>
-          text.includes('group by')
-            ? [
-                { flow_type: 'pnrr_payment', count: '2', known_amount_count: '2', total: '305.70' },
-                {
-                  ...{ flow_type: 'pnrr_commitment', count: '1' },
-                  ...{ known_amount_count: '1', total: '512.30' },
-                },
-              ]
-            : [{ count: '3', known_amount_count: '3', min_year: 2023, max_year: 2024 }],
+        respond: () => [
+          {
+            ...{ flow_year: 2024, flow_type: 'pnrr_payment', count: '2' },
+            ...{ known: '2', total: '305.70' },
+          },
+          {
+            ...{ flow_year: 2023, flow_type: 'pnrr_commitment', count: '1' },
+            ...{ known: '1', total: '512.30' },
+          },
+        ],
       })
     );
     const entity360Deps = {

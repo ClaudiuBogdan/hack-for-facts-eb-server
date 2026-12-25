@@ -308,23 +308,11 @@ describe('flows decorator', () => {
   });
 
   it('gives a withheld supplier the total of its other kind, with no sign of the withheld one', async () => {
-    const CONTRACTS = { flow_type: 'procurement_contract', count: '2', total: '4.25' };
-    const table = makeFlowsRepo(
-      makeCapturingDb([], {
-        respond: (text) => {
-          const count = CONTRACTS.count;
-          const years = { min_year: 2024, max_year: 2024 };
-          if (text.includes('select 1 as part')) {
-            return [
-              { part: 1, count, known: count, total: null, ...years },
-              { part: 2, known: count, ...CONTRACTS },
-            ];
-          }
-          if (!text.includes('group by')) return [{ count, known_amount_count: count, ...years }];
-          return [{ known_amount_count: count, ...CONTRACTS }];
-        },
-      })
-    );
+    const CONTRACTS = {
+      ...{ flow_year: 2024, flow_type: 'procurement_contract' },
+      ...{ count: '2', known: '2', total: '4.25' },
+    };
+    const table = makeFlowsRepo(makeCapturingDb([], { respond: () => [CONTRACTS] }));
     const read = async (codes: string[], sold: boolean) => {
       const years = [{ year: 2023, count: 1, totalAmountRon: '1.15' }];
       const { port, asked } = directPurchasesOf(sold ? { received: { '30254716': years } } : {});

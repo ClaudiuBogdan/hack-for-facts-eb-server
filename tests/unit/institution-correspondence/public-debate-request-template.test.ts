@@ -25,6 +25,12 @@ describe('makePublicDebateTemplateRenderer', () => {
     expect(rendered.text).toContain(
       'Vă solicităm organizarea unei dezbateri publice asupra proiectului de buget local pentru anul 2026.'
     );
+    // Whether the draft was published, and where, is not known when the letter goes out.
+    expect(rendered.text).toContain(
+      '\n\nProiectul de buget urmează să fie supus aprobării consiliului local. Considerăm că este necesară organizarea unei dezbateri publice pe acest subiect. Ținând cont de faptul că bugetul este fundamental pentru funcționarea comunității, '
+    );
+    expect(rendered.text).not.toContain('publicat pe site');
+    expect(rendered.text).not.toContain('adresa de corespondență');
     expect(rendered.text).toContain('Echipa Funky Citizens');
     expect(rendered.html).toContain('Domnule Primar,');
     expect(rendered.html).toContain('style="margin:0; line-height:1.5;"');

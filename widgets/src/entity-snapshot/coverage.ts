@@ -33,6 +33,9 @@ export const flowPeriod = (flow: FlowSummaryView | undefined): string => {
     : `${flow.minYear}–${flow.maxYear}`;
 };
 
+const recordsOf = (count: number): string =>
+  `${formatNumber(count)} ${count === 1 ? 'înregistrare' : 'înregistrări'}`;
+
 export const flowStat = (label: string, flow: FlowSummaryView | undefined): SnapshotStat => {
   const partial =
     flow?.totalAmountRon === null &&
@@ -43,8 +46,8 @@ export const flowStat = (label: string, flow: FlowSummaryView | undefined): Snap
   if (flow?.count !== undefined) {
     detail.push(
       flow.knownAmountCount !== undefined && flow.knownAmountCount < flow.count
-        ? `Valori cunoscute pentru ${formatNumber(flow.knownAmountCount)} din ${formatNumber(flow.count)} fluxuri`
-        : `${formatNumber(flow.count)} fluxuri`
+        ? `Valori cunoscute pentru ${formatNumber(flow.knownAmountCount)} din ${recordsOf(flow.count)}`
+        : recordsOf(flow.count)
     );
     if (flow.count > 0 && flow.knownAmountCount === undefined) {
       detail.push('Acoperirea sumelor este necunoscută');

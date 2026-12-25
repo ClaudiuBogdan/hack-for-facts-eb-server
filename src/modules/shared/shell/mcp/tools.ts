@@ -75,7 +75,7 @@ const snapshotFlows = (flow: FlowSummary) => ({
 
 const describeSnapshotFlows = (flow: FlowSummary): string => {
   const direction = flow.direction === 'in' ? 'inbound' : 'outbound';
-  const label = `${String(flow.count)} ${direction} ${flow.count === 1 ? 'flow' : 'flows'}`;
+  const label = `${String(flow.count)} ${direction} ${flow.count === 1 ? 'record' : 'records'}`;
   const { count, knownAmountCount, totalAmountRon } = flow;
   if (totalAmountRon === null) {
     const kinds = listKinds(kindsByAmount(flow.byFlowType).map(describeKind));
