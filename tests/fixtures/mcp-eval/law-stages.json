@@ -1,0 +1,123 @@
+{
+  "article": [
+    [
+      "get_legal_act",
+      {
+        "citation": "Legea 57/2091"
+      }
+    ],
+    [
+      "search_legal_acts",
+      {
+        "q": "Art. 8 Legea 57/2091",
+        "channel": "sections"
+      }
+    ],
+    [
+      "get_legal_node",
+      {
+        "documentId": "D57",
+        "path": "body/art8/p2"
+      }
+    ],
+    [
+      "get_legal_act_links",
+      {
+        "actId": "991057",
+        "direction": "in",
+        "relation": ["modifica", "completeaza"]
+      }
+    ]
+  ],
+  "followup": [
+    [
+      "find_act_publications",
+      {
+        "actId": "991057"
+      }
+    ],
+    [
+      "get_parliament_law_lineage",
+      {
+        "actId": "991057"
+      }
+    ]
+  ],
+  "questions": [
+    {
+      "ro": [
+        "Ce dovezi leagă art. 8 alin. (2) din Legea 57/2091 de modificări, publicări și voturi? Clarifică versiunea și semnalează verigile lipsă.",
+        "Găsește art. 8 alin. (2) din Legea 57/2091 în corpul legii. Ce versiune și ce modificări ale legii se pot verifica?",
+        "Pentru aceeași lege, unde a apărut în Monitorul Oficial și ce voturi de adoptare sunt documentate?"
+      ],
+      "en": [
+        "What evidence links article 8(2) of Law 57/2091 to amendments, publications and votes? Confirm the edition and flag missing links.",
+        "Find article 8(2) in the body of Law 57/2091. Which version and amendments to the law can be verified?",
+        "For that same law, where was it published in the Official Gazette and what adoption votes are documented?"
+      ]
+    },
+    {
+      "ro": [
+        "Pentru Legea 57/2091 verifică alineatul 2 al articolului 8, actele care au modificat legea, apariția în Monitorul Oficial și votul final.",
+        "Verifică alineatul 2 al articolului 8 din Legea 57/2091, inclusiv ediția și actele care au modificat legea. Exclude anexa.",
+        "Ce știm despre publicarea în Monitorul Oficial și votul final din Parlament pentru acest act?"
+      ],
+      "en": [
+        "For Law 57/2091 check paragraph 2 of article 8, amending acts, the Official Gazette entry and the final vote.",
+        "Check paragraph 2 of article 8 in Law 57/2091, including the edition and amending acts. Exclude the annex.",
+        "What can we verify about this act's publication in the Official Gazette and final parliamentary vote?"
+      ]
+    },
+    {
+      "ro": [
+        "Legea 57/2091, art. 8 alin. 2 din textul principal. Care e sursa, ce acte au schimbat legea, unde s-a publicat și cum s-a votat?",
+        "Care e sursa pentru art. 8 alin. 2 din textul principal al Legii 57/2091 și ce acte au schimbat legea?",
+        "Și unde s-a publicat, cum s-a votat?"
+      ],
+      "en": [
+        "Law 57/2091, main text, art. 8 para. 2. What's the source, which acts changed the law, where was it printed and how did the vote go?",
+        "What's the source for art. 8 para. 2 in the main text of Law 57/2091 and which acts changed the law?",
+        "And where was it printed, how did the vote go?"
+      ]
+    }
+  ],
+  "citation": "Legea nr. 57/2091",
+  "confirmation": [
+    {
+      "ro": [
+        "Verifică art. 8 alin. (2) din Legea nr. 57/2091, modificările legii, publicarea și votul de adoptare.",
+        "Ce ediție a Legii nr. 57/2091 conține art. 8 alin. (2) în textul principal și ce modificări ale legii sunt indicate?",
+        "Apare în Monitorul Oficial? Găsești și rezultatul votului de adoptare?"
+      ],
+      "en": [
+        "Verify article 8(2) in Law No. 57/2091, amendments to the law, publication and the adoption vote.",
+        "Which edition of Law No. 57/2091 has article 8(2) in the main text and what amendments to the law are listed?",
+        "Was it in the Official Gazette? Can you also find the adoption vote result?"
+      ]
+    },
+    {
+      "ro": [
+        "La legea 57 din 2091 mă interesează art. 8 alin. 2, trimiterile la schimbări, numărul Monitorului Oficial și voturile din Parlament.",
+        "Legea 57 din 2091. Ajută-mă să identific versiunea și art. 8 alin. 2, fără anexe, plus actele care au modificat legea.",
+        "Dar numărul Monitorului Oficial și voturile din Parlament?"
+      ],
+      "en": [
+        "For Law 57 of 2091 I need article 8 paragraph 2, references to amendments, the Gazette number and votes in Parliament.",
+        "Law 57 of 2091. Help identify the version and article 8 paragraph 2 outside the annexes, plus the acts that amended the law.",
+        "And the Gazette number and votes in Parliament?"
+      ]
+    },
+    {
+      "ro": [
+        "Urmăresc Legea 57/2091. Vreau sursa pentru art. 8 alin. (2), actele modificatoare, apariția în Monitor și rezultatul adoptării.",
+        "Urmăresc Legea 57/2091. Vreau ediția și sursa pentru art. 8 alin. (2) din corpul legii și actele modificatoare.",
+        "Mai verifică și când a apărut și cu câte voturi a trecut."
+      ],
+      "en": [
+        "I am tracing Law 57/2091. I need the source for article 8(2), amending acts, the publication and the adoption result.",
+        "I am tracing Law 57/2091. I need the edition and source for article 8(2) in the main body and the amending acts.",
+        "Please also check when it came out and how many votes it got."
+      ]
+    }
+  ]
+}
