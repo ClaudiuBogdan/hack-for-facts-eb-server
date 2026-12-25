@@ -500,8 +500,15 @@ extend type Query {
 ```graphql
 extend type Entity {
   reference: ReferencePublicEntity # the registry card, if this CUI is a public entity
+  courtCostsCounterpart: ReferenceCourtCostsCounterpart # the other code of a court that has two
 }
 ```
+
+`courtCostsCounterpart` leads a court that reports under two fiscal codes since 2023 (Law
+304/2022, art. 142) from either code to the other one: `cui`, `name`, and in `holds` the costs
+that the other one has. The 57 pairs are a reviewed list in `core/court-pairs.ts`; the field is
+null once one of the two codes is no longer served under the name in the list. GraphQL only: it
+is a link for the page of an institution.
 
 Resolver calls **`contributor.profileSlice(cui)`** (the same usecase REST
 entity-360 uses, §14.7) through a **DataLoader keyed by CUI** (`§14.1` — CUI, not

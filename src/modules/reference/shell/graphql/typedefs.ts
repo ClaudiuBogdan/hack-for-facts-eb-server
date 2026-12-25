@@ -226,6 +226,23 @@ const objectsAndQuery = /* GraphQL */ `
   extend type Entity {
     "Public-entity registry card for this CUI (via the cross-source contributor)."
     reference: ReferencePublicEntity
+    "Only for a court that reports under two fiscal codes since 2023 (Law 304/2022, art. 142): its other code. Null for everyone else."
+    courtCostsCounterpart: ReferenceCourtCostsCounterpart
+  }
+
+  "The other fiscal code of a court."
+  type ReferenceCourtCostsCounterpart {
+    cui: CUI!
+    name: String!
+    "The costs that this other code has since 2023."
+    holds: ReferenceCourtCosts!
+  }
+
+  enum ReferenceCourtCosts {
+    "The staff costs of the court and the costs linked to them."
+    STAFF_COSTS
+    "The other costs of the court, and its purchases."
+    OTHER_COSTS
   }
 `;
 
