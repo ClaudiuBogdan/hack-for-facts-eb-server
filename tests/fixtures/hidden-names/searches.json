@@ -1,0 +1,33 @@
+{
+  "searches": [
+    { "in": "Exemplescu Hadasa", "out": "{T}" },
+    { "in": "hadasa exemplescu", "out": "{T}" },
+    { "in": "Exemplescu H", "out": "{T}" },
+    { "in": "Hadasa Ex", "out": "{T}" },
+    { "in": "Exemp Had", "out": "{T}" },
+    { "in": "cerere Exemplescu Had", "out": "cerere {T}" },
+    { "in": "Exemplescu", "out": "Exemplescu" },
+    { "in": "Hadasa", "out": "Hadasa" },
+    { "in": "Exemplescu Gigica", "out": "Exemplescu Gigica" },
+    { "in": "Ex H", "out": "Ex H" },
+    { "in": "pe h", "out": "pe h" },
+    { "in": "Exemplescu 2020 Hadasa", "out": "Exemplescu 2020 Hadasa" },
+    { "in": "Exemplescu Hora", "out": "Exemplescu Hora" },
+    { "in": "Exe Ha", "out": "Exe Ha" },
+    { "in": "HAD-EXE", "out": "{T}" },
+    { "in": "Exe. Had", "out": "Exe. Had" }
+  ],
+  "threeWords": [
+    { "in": "Muresulescu Iboya", "out": "Muresulescu Iboya" },
+    { "in": "MUREŞ IBO ŢIN", "out": "{T}" },
+    { "in": "Tina M I", "out": "{T}" },
+    { "in": "Ibo Țin Mur", "out": "{T}" },
+    { "in": "Ibo Ț Mur", "out": "Ibo Ț Mur" }
+  ],
+  "echo": {
+    "in": "Exemp Had",
+    "encoded": "%71%78%6A%7A%77%76%6B%71%78%6A%7A%77",
+    "query": "[nume]",
+    "link": "https://exemplu.ro/?q=[nume]"
+  }
+}

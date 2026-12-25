@@ -1026,6 +1026,7 @@ const openReader = async (session: Session): Promise<Reader> => {
       judicialCasesByActEnabled: true,
       procurementWarmCache: false,
       kernelConfig: {
+        loadHiddenNames: () => Promise.resolve([]),
         prodDatabaseUrl: readerUrl(session),
         poolMax: READER_POOL_MAX,
         meiliHost: '',

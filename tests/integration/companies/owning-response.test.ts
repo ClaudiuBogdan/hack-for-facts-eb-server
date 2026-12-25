@@ -72,6 +72,7 @@ const EARLIER_LEAN = 'EARLIER_LEAN_COMPANY_NAME';
 const ORG_NAME = 'EARLIER_CORE_ORGANIZATION_NAME';
 
 const KERNEL_CONFIG = {
+  loadHiddenNames: () => Promise.resolve([]),
   prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
   meiliHost: '',
   meiliApiKey: '',

@@ -36,6 +36,11 @@ import { makeKernelMcpTools } from './shell/mcp/tools.js';
 import { makeKernelMcpResources } from './shell/mcp/widgets/resources.js';
 import { createCache, type KernelCache } from './shell/middleware/cache.js';
 import { createRateLimiter, type RateLimiter } from './shell/middleware/rate-limiter.js';
+import {
+  makeHiddenNamesReader,
+  readHiddenNames,
+  type LoadHiddenNames,
+} from './shell/repo/hidden-names-reader.js';
 import { makeIdentityRepo } from './shell/repo/identity-repo.js';
 import { makeNaturalPersonFormRepo } from './shell/repo/natural-person-form-repo.js';
 import { makeDisclosedReadRepos } from './shell/repo/supplier-disclosure-repo.js';
@@ -59,8 +64,10 @@ import type {
 } from './core/ports.js';
 import type { HealthReport, ServiceStatus } from './core/types.js';
 import type { KernelMcpResource, KernelMcpTool } from './shell/mcp/types.js';
+import type { NameHits } from '@/common/privacy/hidden-names.js';
 
 export interface KernelConfig {
+  readonly loadHiddenNames?: LoadHiddenNames;
   readonly searchPolicy?: SearchPolicy;
   readonly prodDatabaseUrl: string;
   /**
@@ -105,6 +112,7 @@ export interface KernelClients {
 }
 
 export interface Kernel {
+  readonly hiddenNames: Awaited<ReturnType<typeof makeHiddenNamesReader>>;
   readonly db: ProdDb['db'];
   readonly pool: ProdDb['pool'];
   /** The procurement module's database: its own pool when configured, else `db` itself. */
@@ -368,7 +376,26 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     return { overall, postgres, meilisearch, opensearch, synthetic };
   };
 
+  const logger = config.logger ?? console;
+  const hiddenNames = await makeHiddenNamesReader(
+    config.loadHiddenNames ?? readHiddenNames(db),
+    () => {
+      logger.error('Failed to read the list of hidden names');
+    }
+  ).catch(async (error: unknown) => {
+    await procurement.close();
+    await db.destroy();
+    throw error;
+  });
+  const toolPrivacy = {
+    hiddenNames: hiddenNames.read,
+    onNamesHidden: (hits: NameHits) => {
+      logger.info(hits, 'Names hidden');
+    },
+  };
+
   return {
+    hiddenNames,
     db,
     pool,
     procurementDb: procurement.db,
@@ -425,7 +452,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
           [...mcpTools, ...moduleTools],
           mcpConfig,
           [...mcpResources, ...moduleResources],
-          { onToolError, ...(gate === undefined ? {} : { gate }) }
+          { ...toolPrivacy, onToolError, ...(gate === undefined ? {} : { gate }) }
         );
       });
     },
@@ -437,13 +464,14 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
         [...mcpTools, ...moduleTools],
         mcpConfig,
         [...mcpResources, ...moduleResources],
-        { onToolError }
+        { ...toolPrivacy, onToolError }
       );
     },
     mcpTools,
     health,
     servingDatabaseHealth,
     async close(): Promise<void> {
+      hiddenNames.close();
       await procurement.close();
       await db.destroy();
     },

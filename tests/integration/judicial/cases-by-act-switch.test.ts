@@ -114,6 +114,7 @@ describe('the case list by act in the composed application', () => {
           ...(judicialCasesByActEnabled !== undefined && { judicialCasesByActEnabled }),
         },
         redesignKernelConfig: {
+          loadHiddenNames: () => Promise.resolve([]),
           prodDatabaseUrl: 'postgres://test:test@127.0.0.1:1/test',
           meiliHost: '',
           meiliApiKey: '',

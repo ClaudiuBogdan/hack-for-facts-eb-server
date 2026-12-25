@@ -1,6 +1,5 @@
 /**
- * The API's CNP mask on every route (owner decision of 30 Nov 2026; `common/privacy/cnp.ts` holds
- * the rule).
+ * The API's CNP mask and list of hidden names. The matching rules live in common/privacy.
  *
  * - Responses: one `onSend` hook masks the serialized body (REST, GraphQL, MCP). It is added before
  *   any compression, ETag or cache header logic, so a cached or compressed body is the masked one.
@@ -9,15 +8,22 @@
  * - Inputs: a valid CNP in a URL (path or query), or in the body of a GraphQL, MCP or agent
  *   request (also through a unicode escape or an exponent literal), is refused with a 400 that says
  *   nothing about whether the code exists. Webhooks are not inputs a caller types and are left
- *   alone.
- * - Logs: a per-route count of masked runs, never a value; a refused input is not logged.
+ *   alone. REST GET values and GraphQL queries use the list before validation.
+ * - Logs: only counts and request numbers for hidden names.
  *
- * Paths `onSend` never sees (a hijacked reply) mask on their own: the CSV exports per written chunk
- * (`campaign-admin/shell/rest/csv.ts`) and the agent through its tools' output (the kernel MCP).
+ * Hijacked replies bypass this hook. The CSV exports mask CNPs per written chunk
+ * (`campaign-admin/shell/rest/csv.ts`). Agent tool results go through the kernel MCP.
  *
  * Registered once per process: the legacy app adds it at its root, and the redesign surface it
  * mounts on a child scope finds the decorator and skips.
  */
+
+import { isUtf8 } from 'node:buffer';
+
+import { Type } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
+import { getOperationAST, Kind, OperationTypeNode, parse, print, visit } from 'graphql';
+import { fromThrowable } from 'neverthrow';
 
 import { maskBudgetGraphqlResponse } from '../common/privacy/budget-amounts.js';
 import {
@@ -28,7 +34,19 @@ import {
   maskCnpRuns,
 } from '../common/privacy/cnp.js';
 
+import type { HiddenNames } from '../common/privacy/hidden-names.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+
+type NameSnapshot = HiddenNames & { readonly version: string };
+interface NameSource {
+  read?: () => NameSnapshot;
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    hiddenNames?: NameSnapshot;
+  }
+}
 
 const REGISTERED = 'cnpMaskRegistered';
 /** The largest stream body the hook buffers to mask; a larger one fails closed. */
@@ -69,6 +87,45 @@ const isBodyChecked = (path: string): boolean =>
   path === MCP_PATH ||
   path === AGENT_PREFIX ||
   path.startsWith(`${AGENT_PREFIX}/`);
+
+const parseVariables = fromThrowable(JSON.parse as (text: string) => unknown);
+const VariablesSchema = Type.Record(Type.String(), Type.Unknown());
+
+/** Mercurius receives GET variables as serialized JSON and POST variables as a value.
+ * Leave syntax and operation errors for its normal validation. */
+function rewriteGraphql(input: unknown, names: HiddenNames, get: boolean): void {
+  if (typeof input !== 'object' || input === null) return;
+  const body = input as Record<string, unknown>;
+  const source = body['query'];
+  if (typeof source !== 'string') return;
+  let document;
+  try {
+    document = parse(source);
+  } catch {
+    return;
+  }
+  const operation = body['operationName'];
+  if (
+    getOperationAST(document, typeof operation === 'string' ? operation : undefined)?.operation !==
+    OperationTypeNode.QUERY
+  )
+    return;
+  const updated = visit(document, {
+    [Kind.STRING]: (node) => {
+      const value = names.rewriteSearch(node.value);
+      return value === node.value ? undefined : { ...node, value };
+    },
+  });
+  if (updated !== document) body['query'] = print(updated);
+  const variables = body['variables'];
+  if (get && typeof variables === 'string') {
+    const parsed = parseVariables(variables);
+    if (parsed.isOk() && Value.Check(VariablesSchema, parsed.value)) {
+      const rewritten = names.rewriteSearch(parsed.value);
+      if (rewritten !== parsed.value) body['variables'] = JSON.stringify(rewritten);
+    }
+  } else if (variables !== undefined) body['variables'] = names.rewriteSearch(variables);
+}
 
 const refuse = (request: FastifyRequest, reply: FastifyReply, id: unknown): FastifyReply => {
   void reply.code(400).header('cache-control', 'no-store');
@@ -237,17 +294,33 @@ export const maskPayload = async (
     mode === 'json' && request.routeOptions.url === GRAPHQL_PATH
       ? maskBudgetGraphqlResponse(text, reply)
       : maskText(mode, text);
-  if (masked.count === 0) return body;
-  request.log.info(
-    {
-      route: request.routeOptions.url ?? 'unmatched',
-      cnpMasked: masked.count,
-      cnpMaskVersion: CNP_MASK_VERSION,
-    },
-    'cnp mask: runs masked'
-  );
-  reply.removeHeader('content-length');
-  return typeof body === 'string' ? masked.text : Buffer.from(masked.text, 'latin1');
+  let result = body;
+  if (masked.count > 0) {
+    request.log.info(
+      {
+        route: request.routeOptions.url ?? 'unmatched',
+        cnpMasked: masked.count,
+        cnpMaskVersion: CNP_MASK_VERSION,
+      },
+      'cnp mask: runs masked'
+    );
+    result = typeof body === 'string' ? masked.text : Buffer.from(masked.text, 'latin1');
+  }
+  if (request.hiddenNames?.hasNames === true) {
+    const latin = /charset\s*=\s*"?(?:iso-8859-1|latin1)/iu.test(
+      String(reply.getHeader('content-type'))
+    );
+    if (Buffer.isBuffer(result) && !latin && !isUtf8(result))
+      return failClosed(request, reply, 'charset');
+    const { value, count, requestNos } = request.hiddenNames.maskBody(
+      result,
+      latin ? 'latin1' : 'utf8'
+    );
+    if (count > 0) request.log.info({ count, requestNos }, 'Names hidden');
+    result = value;
+  }
+  if (result !== body) reply.removeHeader('content-length');
+  return result;
 };
 
 /**
@@ -277,9 +350,15 @@ export const cnpSafeFrameworkErrors = (
  * @fastify/compress attaches its `onSend` to each route, and Fastify runs instance hooks before
  * route hooks (pinned in tests/integration/cnp-mask.test.ts). Call it first anyway.
  */
-export const registerCnpMask = (app: FastifyInstance): void => {
-  if (app.hasDecorator(REGISTERED)) return;
-  app.decorate(REGISTERED, true);
+export const registerCnpMask = (app: FastifyInstance): NameSource => {
+  if (app.hasDecorator(REGISTERED)) return app.getDecorator<NameSource>(REGISTERED);
+  const names: NameSource = {};
+  app.decorate(REGISTERED, names);
+  // Pin the same snapshot for the request, its validators and its response.
+  app.addHook('onRequest', (request, _reply, done) => {
+    if (names.read !== undefined) request.hiddenNames = names.read();
+    done();
+  });
 
   // preValidation, after every onRequest hook: CORS has set its headers, so a browser reads the
   // refusal; schema validation (whose messages could echo a value) has not run yet. The route is
@@ -296,17 +375,27 @@ export const registerCnpMask = (app: FastifyInstance): void => {
       !inputHoldsCnp(request.query) &&
       !inputHoldsCnp(request.params) &&
       (body === undefined || !inputHoldsCnp(body))
-    )
+    ) {
+      const snapshot = request.hiddenNames;
+      if (snapshot?.hasSearchNames === true) {
+        const get = request.method === 'GET';
+        if (route === GRAPHQL_PATH) rewriteGraphql(get ? request.query : body, snapshot, get);
+        else if (get) request.query = snapshot.rewriteSearch(request.query);
+      }
       return;
+    }
     const id = typeof body === 'object' ? (body as { id?: unknown }).id : undefined;
     return refuse(request, reply, id);
   });
 
   app.addHook('onSend', async (request, reply, payload) => {
     try {
+      if (request.hiddenNames === undefined && names.read !== undefined)
+        request.hiddenNames = names.read();
       return await maskPayload(request, reply, payload);
     } catch {
       return failClosed(request, reply, 'error');
     }
   });
+  return names;
 };

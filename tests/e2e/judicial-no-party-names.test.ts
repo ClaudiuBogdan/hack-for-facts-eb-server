@@ -273,6 +273,7 @@ beforeAll(async () => {
     judicialCasesByActEnabled: true,
     logLevel: 'silent',
     kernelConfig: {
+      loadHiddenNames: () => Promise.resolve([]),
       prodDatabaseUrl: connectionString,
       poolMax: 4,
       meiliHost: '',

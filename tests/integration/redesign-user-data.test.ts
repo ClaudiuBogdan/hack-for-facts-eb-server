@@ -16,6 +16,7 @@ import type { UserDatabase } from '@/infra/database/user/types.js';
 import type { Kernel } from '@/modules/shared/index.js';
 
 const kernelConfig = {
+  loadHiddenNames: () => Promise.resolve([]),
   prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
   meiliHost: '',
   meiliApiKey: '',

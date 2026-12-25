@@ -1890,6 +1890,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       logLevel: 'silent',
       procurementWarmCache: false,
       kernelConfig: {
+        loadHiddenNames: () => Promise.resolve([]),
         prodDatabaseUrl: DATABASE_URL,
         poolMax: 4,
         meiliHost: '',

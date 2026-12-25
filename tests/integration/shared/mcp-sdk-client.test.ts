@@ -15,6 +15,7 @@ import type { FastifyInstance } from 'fastify';
 const endpoint = new URL('https://api.example.test/api/v1/mcp');
 const clientOrigin = 'https://client.example.test';
 const kernelConfig = {
+  loadHiddenNames: () => Promise.resolve([]),
   prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
   meiliHost: '',
   meiliApiKey: '',

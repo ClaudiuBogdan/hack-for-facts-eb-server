@@ -55,6 +55,7 @@ const fixedRowsDb = <T>(rows: readonly Record<string, unknown>[] = []): Kysely<T
 // Bogus fast-fail endpoints: the kernel pool is lazy, so nothing connects
 // unless a request reaches a kernel read.
 const kernelConfig = {
+  loadHiddenNames: () => Promise.resolve([]),
   prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
   meiliHost: '',
   meiliApiKey: '',
