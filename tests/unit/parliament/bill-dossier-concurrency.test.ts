@@ -187,6 +187,8 @@ const BILL: ParliamentBill = {
   status: 'in_progress',
   initiativeKind: null,
   initiativeKindMethod: null,
+  promulgatedAt: null,
+  promulgatedAtBasis: null,
   sourceUpdatedAt: null,
   updatedAt: null,
 };
