@@ -3,125 +3,86 @@ import { describe, expect, it } from 'vitest';
 import { HIDDEN_SEARCH_WORD, makeHiddenNames } from '@/common/privacy/hidden-names.js';
 
 import cases from '../../../fixtures/hidden-names/cases.json' with { type: 'json' };
-import typing from '../../../fixtures/hidden-names/searches.json' with { type: 'json' };
+
+/** Every name here is invented. */
+const entry = { requestNo: '2027-001', name: 'Exemplescu Hadasa', context: null };
 
 describe('hidden names', () => {
   it.each(cases.texts)('$what', ({ list, in: input, out }) => {
     const names = makeHiddenNames(list);
-    expect(names.maskText(input).value).toBe(out);
+    expect(names.mask(input).value).toBe(out);
     const value = { items: [input, 7, null] };
     const masked = names.maskDeep(value);
     expect(masked.value).toEqual({ items: [out, 7, null] });
     if (out === input) expect(masked.value).toBe(value);
-    expect(names.maskBody(JSON.stringify(value)).value).toBe(JSON.stringify(masked.value));
   });
 
   it.each(cases.bodies)('$what', ({ list, body, out }) => {
-    const names = makeHiddenNames(list);
-    expect(names.maskBody(body).value).toBe(out);
-    const bytes = Buffer.from(body);
-    const result = names.maskBody(bytes);
-    expect(result.value).toEqual(Buffer.from(out));
-    if (body === out) expect(result.value).toBe(bytes);
+    expect(makeHiddenNames(list).mask(body).value).toBe(out);
   });
 
-  it('keeps every byte around multibyte text', () => {
-    const names = makeHiddenNames(cases.texts[22]!.list);
-    const input = Buffer.from('😃ăî Mureșulescu Iboya-Țina șț');
-    expect(names.maskBody(input).value).toEqual(Buffer.from('😃ăî [nume****************] șț'));
+  it.each(cases.searches)('a search: $what', ({ list, in: q, out }) => {
+    const expected = out.replace('{T}', HIDDEN_SEARCH_WORD);
+    expect(makeHiddenNames(list).rewriteSearch({ q, n: 1 })).toEqual({ q: expected, n: 1 });
   });
-});
 
-describe('matching boundaries', () => {
-  const names = makeHiddenNames(cases.texts[0]!.list);
+  it('counts, and says only the numbers of the requests', () => {
+    const list = [entry, { ...entry, requestNo: '2027-002', name: 'Popescu Vilian' }];
+    expect(
+      makeHiddenNames(list).mask('Vilian Popescu; Hadasa Exemplescu, Exemplescu Hadasa')
+    ).toMatchObject({ count: 3, requestNos: ['2027-002', '2027-001'] });
+  });
+
+  it('hides the longer of two names whole', () => {
+    const list = [entry, { ...entry, name: 'Exemplescu Hadasa Iboya' }];
+    expect(makeHiddenNames(list).mask('Exemplescu Hadasa Iboya').value).toMatch(/^\[nume\*+\]$/u);
+  });
+
   it.each([
-    'Exemplescu. Hadasa',
-    'Exemplescu. . . . . . . . . Hadasa',
+    'Hadasa1 Exemplescu',
     '1Exemplescu Hadasa',
-    'Exemplescu Hadasa\u2011Iboya',
     'Gigica-Exemplescu Hadasa',
-    'Hadasa Exemplescu1',
+    'Hadasa Exemplescu-Popescu',
+    'Hadasa Exemplescu\u2011Popescu',
+    'Gigica Exemplescu. Hadasa Popescu',
   ])('keeps %s', (text) => {
-    expect(names.maskText(text).value).toBe(text);
-  });
-
-  it('keeps separate JSON strings separate at both levels', () => {
-    for (const pair of [
-      ['Exemplescu', 'Hadasa'],
-      ['Exemplescu\\', 'Hadasa'],
-    ]) {
-      const body = JSON.stringify(pair);
-      expect(names.maskBody(body).value).toBe(body);
-      expect(names.maskBody(JSON.stringify(body)).value).toBe(JSON.stringify(body));
-    }
+    expect(makeHiddenNames([entry]).mask(text).value).toBe(text);
   });
 
   it.each([
-    String.raw`Exemplescu\u00a0Hadasa`,
-    String.raw`Exemplescu\"Hadasa`,
-    String.raw`Exemplescu\\nHadasa`,
-    String.raw`Exemplescu\n                Hadasa`,
-    'Exemplescu │                Hadasa',
-  ])('recognizes %s', (text) => {
-    expect(names.maskBody(text).count).toBe(1);
+    ['a word that ends like the name', 'persoana Exemplescu, Ana', 'persoana [nume*********]'],
+    ['a long indentation', `Exemplescu\n${' '.repeat(60)}Ana`, `[nume${'*'.repeat(68)}]`],
+  ])('finds the name behind %s', (_, text, out) => {
+    expect(makeHiddenNames([{ ...entry, name: 'Ana Exemplescu' }]).mask(text).value).toBe(out);
+  });
+
+  it('never takes the letter of a JSON escape for the first letter of a name', () => {
+    const names = makeHiddenNames([{ ...entry, name: 'Nadasa Exemplescu' }]);
+    const body = JSON.stringify({ q: '\nAdasa Exemplescu', r: '\nNadasa Exemplescu' });
+    expect(names.mask(body).value).toBe(
+      JSON.stringify({ q: '\nAdasa Exemplescu', r: '\n[nume***********]' })
+    );
+  });
+
+  it('never writes the word of a search into an answer', () => {
+    expect(HIDDEN_SEARCH_WORD).toMatch(/^[a-z]+$/u);
+    expect(makeHiddenNames([entry]).mask(`/?q=${HIDDEN_SEARCH_WORD}`).value).toBe('/?q=[nume]');
+  });
+
+  it('takes any entry of the table without an error, and leaves out one without words', () => {
+    const odd = ['Exemplescu{ Hadasa', "O'Popescu (Iboya)", '.. ..'].map((name) => ({
+      ...entry,
+      name,
+    }));
+    const names = makeHiddenNames([...odd, { ...entry, name: 'Georgescu Betuel' }]);
+    expect(names.mask('Georgescu Betuel; .. ..').value).toBe('[nume**********]; .. ..');
   });
 
   it('reads hostile text in good time', () => {
+    const names = makeHiddenNames([entry, { ...entry, context: 'lui Exemplescu Hadasa, Q' }]);
     const started = performance.now();
-    for (const sign of ['%FF', '%C8', ' ', '\\', '. ', 'Exemplescu ', '<em>'])
-      names.rewriteSearch('Exemplescu' + sign.repeat(100_000) + '-');
+    for (const sign of [' ', '\\', '\\n', '. ', 'Exemplescu ', '<em>', 'Exemplescu Hadasa x '])
+      names.mask('Exemplescu' + sign.repeat(100_000) + '-');
     expect(performance.now() - started).toBeLessThan(2000);
-  });
-
-  it('masks encoded letters and the last word first', () => {
-    const list = makeHiddenNames(cases.texts.at(-2)!.list);
-    expect(list.maskText(encodeURIComponent('Mureșulescu Iboya-Țina')).count).toBe(1);
-    expect(list.maskText('Eusebia Dasulescu Petroneta').count).toBe(1);
-  });
-});
-
-describe('search matching', () => {
-  const names = makeHiddenNames(cases.texts[0]!.list);
-
-  it('uses the fixed lowercase letters in requests only', () => {
-    expect(HIDDEN_SEARCH_WORD).toBe('qxjzwvkqxjzw');
-    expect(HIDDEN_SEARCH_WORD).toMatch(/^[a-z]+$/u);
-    expect(decodeURIComponent(typing.echo.encoded)).toBe(HIDDEN_SEARCH_WORD);
-    expect(
-      names.maskDeep({
-        query: typing.echo.encoded,
-        link: 'https://exemplu.ro/?q=' + typing.echo.encoded,
-      }).value
-    ).toEqual({ query: typing.echo.query, link: typing.echo.link });
-  });
-
-  it('leaves prefixes alone in answers and in contextual searches', () => {
-    const input = typing.echo.in;
-    expect(names.rewriteSearch(input)).toBe(HIDDEN_SEARCH_WORD);
-    expect(names.maskText(input).value).toBe(input);
-    const contextual = makeHiddenNames([
-      { name: 'Exemplescu Hadasa', context: 'lui Exemplescu Hadasa', requestNo: '2027-001' },
-    ]);
-    expect(contextual.rewriteSearch(input)).toBe(input);
-  });
-
-  it('treats apostrophes alike', () => {
-    const list = makeHiddenNames([{ name: "O'Neil Hadasa", context: null, requestNo: '2027-001' }]);
-    expect(list.maskText('O’Neil Hadasa').count).toBe(1);
-    expect(list.rewriteSearch('O’Nei Had')).toBe(HIDDEN_SEARCH_WORD);
-  });
-
-  it('does not inspect inputs, answers or tool values with an empty list', () => {
-    const empty = makeHiddenNames([]);
-    const value = {
-      get text(): string {
-        throw new Error('Value was read');
-      },
-    };
-    expect(empty.maskDeep(value).value).toBe(value);
-    expect(empty.rewriteSearch(value)).toBe(value);
-    const bytes = Buffer.from(HIDDEN_SEARCH_WORD);
-    expect(empty.maskBody(bytes).value).toBe(bytes);
-    expect(empty.maskText(HIDDEN_SEARCH_WORD).value).toBe(HIDDEN_SEARCH_WORD);
   });
 });

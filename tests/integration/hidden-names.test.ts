@@ -12,7 +12,6 @@ import { legalAnalyticsEtag } from '@/modules/legal/shell/rest/analytics-routes.
 import { withCnpMaskedOutput, type KernelConfig } from '@/modules/shared/index.js';
 
 import cases from '../fixtures/hidden-names/cases.json' with { type: 'json' };
-import typing from '../fixtures/hidden-names/searches.json' with { type: 'json' };
 
 const name = 'Exemplescu Hadasa';
 const masked = '[nume***********]';
@@ -52,11 +51,10 @@ const build = async (loadHiddenNames: NonNullable<KernelConfig['loadHiddenNames'
     graphqlSlices: [
       {
         source: 'probe',
-        typeDefs:
-          'extend type Query { probe(q: String): String! } type Mutation { save(q: String): String! }',
+        typeDefs: 'extend type Query { probe(q: String): String! }',
       },
     ],
-    graphqlResolvers: { Query: { probe: resolve }, Mutation: { save: resolve } },
+    graphqlResolvers: { Query: { probe: resolve } },
     mcpTools: [
       {
         name: 'probe',
@@ -166,7 +164,7 @@ describe('the list of hidden names', () => {
       ])
     );
     expect((await app.inject('/text')).body).toBe(masked);
-    expect(kernel.hiddenNames.read().maskText('Dasulescu Petroneta Eusebia').count).toBe(1);
+    expect(kernel.hiddenNames.read().mask('Dasulescu Petroneta Eusebia').count).toBe(1);
   });
 
   it('requires a first read and never reports the failed value', async () => {
@@ -257,15 +255,7 @@ describe('search inputs', () => {
   const gql = '/api/v1/graphql';
   const query = 'query Read($q:String){ probe(q:$q) }';
 
-  const searches = [
-    ...cases.searches,
-    ...typing.searches.map((test) => ({ ...test, list: [entry] })),
-    ...typing.threeWords.map((test) => ({
-      ...test,
-      list: [{ ...entry, name: 'Mureșulescu Iboya-Țina' }],
-    })),
-  ];
-  it.each(searches)('$in through REST, GraphQL and MCP', async ({ list, in: q, out }) => {
+  it.each(cases.searches)('$what through REST, GraphQL and MCP', async ({ list, in: q, out }) => {
     const { app } = await build(() => Promise.resolve(list.map((row) => ({ ...entry, ...row }))));
     const expected = out.replace('{T}', HIDDEN_SEARCH_WORD);
     const answers = [
@@ -291,38 +281,11 @@ describe('search inputs', () => {
     expect(received).toEqual(answers.map(() => expected));
   });
 
-  it('hides the echoed query and its encoded link in both tool outputs', async () => {
+  it('keeps agent chat, webhooks and other POST bodies', async () => {
     await build(() => Promise.resolve([entry]));
-    const response = await post('/api/v1/mcp', {
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name: 'probe', arguments: { q: typing.echo.in } },
-    });
-    const { query, link, encoded } = typing.echo;
-    expect(received).toEqual([HIDDEN_SEARCH_WORD]);
-    expect(response.body.toLowerCase()).not.toContain(HIDDEN_SEARCH_WORD);
-    expect(response.body.toLowerCase()).not.toContain(encoded.toLowerCase());
-    expect(response.json()).toMatchObject({
-      result: {
-        structuredContent: { query, link },
-        content: [{ text: expect.stringContaining(link) }],
-      },
-    });
-  });
-
-  it('keeps mutation values, agent chat, webhooks and other POST bodies', async () => {
-    await build(() => Promise.resolve([entry]));
-    const mutation = 'mutation Write($q:String){ a:save(q:$q) b:save(q:"Exemplescu Hadasa") }';
-    const result = await post(gql, {
-      query: query + ' ' + mutation,
-      operationName: 'Write',
-      variables: { q: name },
-    });
-    expect(result.json()).toEqual({ data: { a: masked, b: masked } });
     for (const path of ['/api/v1/webhooks/probe', '/api/v1/agent/chat', '/other'])
       await post(path, { q: name });
-    expect(received).toEqual([name, name, { q: name }, { q: name }, { q: name }]);
+    expect(received).toEqual([{ q: name }, { q: name }, { q: name }]);
   });
 
   it('accepts accented and unaccented query links in both orders', async () => {

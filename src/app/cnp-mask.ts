@@ -18,13 +18,6 @@
  * mounts on a child scope finds the decorator and skips.
  */
 
-import { isUtf8 } from 'node:buffer';
-
-import { Type } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
-import { getOperationAST, Kind, OperationTypeNode, parse, print, visit } from 'graphql';
-import { fromThrowable } from 'neverthrow';
-
 import { maskBudgetGraphqlResponse } from '../common/privacy/budget-amounts.js';
 import {
   CNP_MASK_VERSION,
@@ -87,45 +80,6 @@ const isBodyChecked = (path: string): boolean =>
   path === MCP_PATH ||
   path === AGENT_PREFIX ||
   path.startsWith(`${AGENT_PREFIX}/`);
-
-const parseVariables = fromThrowable(JSON.parse as (text: string) => unknown);
-const VariablesSchema = Type.Record(Type.String(), Type.Unknown());
-
-/** Mercurius receives GET variables as serialized JSON and POST variables as a value.
- * Leave syntax and operation errors for its normal validation. */
-function rewriteGraphql(input: unknown, names: HiddenNames, get: boolean): void {
-  if (typeof input !== 'object' || input === null) return;
-  const body = input as Record<string, unknown>;
-  const source = body['query'];
-  if (typeof source !== 'string') return;
-  let document;
-  try {
-    document = parse(source);
-  } catch {
-    return;
-  }
-  const operation = body['operationName'];
-  if (
-    getOperationAST(document, typeof operation === 'string' ? operation : undefined)?.operation !==
-    OperationTypeNode.QUERY
-  )
-    return;
-  const updated = visit(document, {
-    [Kind.STRING]: (node) => {
-      const value = names.rewriteSearch(node.value);
-      return value === node.value ? undefined : { ...node, value };
-    },
-  });
-  if (updated !== document) body['query'] = print(updated);
-  const variables = body['variables'];
-  if (get && typeof variables === 'string') {
-    const parsed = parseVariables(variables);
-    if (parsed.isOk() && Value.Check(VariablesSchema, parsed.value)) {
-      const rewritten = names.rewriteSearch(parsed.value);
-      if (rewritten !== parsed.value) body['variables'] = JSON.stringify(rewritten);
-    }
-  } else if (variables !== undefined) body['variables'] = names.rewriteSearch(variables);
-}
 
 const refuse = (request: FastifyRequest, reply: FastifyReply, id: unknown): FastifyReply => {
   void reply.code(400).header('cache-control', 'no-store');
@@ -307,17 +261,10 @@ export const maskPayload = async (
     result = typeof body === 'string' ? masked.text : Buffer.from(masked.text, 'latin1');
   }
   if (request.hiddenNames?.hasNames === true) {
-    const latin = /charset\s*=\s*"?(?:iso-8859-1|latin1)/iu.test(
-      String(reply.getHeader('content-type'))
-    );
-    if (Buffer.isBuffer(result) && !latin && !isUtf8(result))
-      return failClosed(request, reply, 'charset');
-    const { value, count, requestNos } = request.hiddenNames.maskBody(
-      result,
-      latin ? 'latin1' : 'utf8'
-    );
+    const whole = typeof result === 'string' ? result : result.toString('utf8');
+    const { value, count, requestNos } = request.hiddenNames.mask(whole);
     if (count > 0) request.log.info({ count, requestNos }, 'Names hidden');
-    result = value;
+    if (value !== whole) result = typeof result === 'string' ? value : Buffer.from(value, 'utf8');
   }
   if (result !== body) reply.removeHeader('content-length');
   return result;
@@ -376,11 +323,11 @@ export const registerCnpMask = (app: FastifyInstance): NameSource => {
       !inputHoldsCnp(request.params) &&
       (body === undefined || !inputHoldsCnp(body))
     ) {
-      const snapshot = request.hiddenNames;
-      if (snapshot?.hasSearchNames === true) {
-        const get = request.method === 'GET';
-        if (route === GRAPHQL_PATH) rewriteGraphql(get ? request.query : body, snapshot, get);
-        else if (get) request.query = snapshot.rewriteSearch(request.query);
+      // GraphQL has no mutations here, so all of its strings may be read as a search.
+      const names = request.hiddenNames;
+      if (names?.hasSearchNames === true) {
+        if (request.method === 'GET') request.query = names.rewriteSearch(request.query);
+        else if (route === GRAPHQL_PATH) request.body = names.rewriteSearch(request.body);
       }
       return;
     }

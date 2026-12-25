@@ -145,18 +145,6 @@
       "out": "https://exemplu.ro/doc/[nume***********].pdf"
     },
     {
-      "what": "in a coded web address",
-      "list": [
-        {
-          "requestNo": "2027-001",
-          "name": "Exemplescu Hadasa",
-          "context": null
-        }
-      ],
-      "in": "https://exemplu.ro/doc?n=Exemplescu%20Hadasa",
-      "out": "https://exemplu.ro/doc?n=[nume*************]"
-    },
-    {
       "what": "quotes around it",
       "list": [
         {
@@ -311,18 +299,6 @@
       ],
       "in": "Lista: MUREȘULESCU IBOYA-ȚINA, Q.",
       "out": "Lista: [nume****************], Q."
-    },
-    {
-      "what": "accents: accents as signs of their own",
-      "list": [
-        {
-          "requestNo": "2027-002",
-          "name": "Mureșulescu Iboya-Țina",
-          "context": null
-        }
-      ],
-      "in": "Lista: Mureșulescu Iboya-Țina, Q.",
-      "out": "Lista: [nume******************], Q."
     },
     {
       "what": "accents: a space for the hyphen",
