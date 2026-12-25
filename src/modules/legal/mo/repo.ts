@@ -37,6 +37,7 @@ import {
 import { moEdgesSpec, moIssuesSpec, moPublicationsSpec } from './filters.js';
 import {
   mapEdge,
+  mapGazetteLink,
   mapIssue,
   mapPublication,
   mapStatusEvent,
@@ -47,6 +48,7 @@ import {
 } from './mappers.js';
 import {
   type MoActPublication,
+  type MoGazetteLink,
   type MoIssuerSummary,
   type MoIssuerYearCount,
   type MoLifecycleEdge,
@@ -404,6 +406,27 @@ export const makeMonitorulRepo = (db: Db, gate?: LegalBridgeGate): MonitorulRepo
       return ok(map);
     } catch (error) {
       return err(databaseError('getPublicationsForActs failed', error));
+    }
+  };
+
+  const getGazetteLinksForActs: MonitorulRepo['getGazetteLinksForActs'] = async (actIds) => {
+    const ids = uniqueIds(actIds);
+    if (ids.length === 0) return ok(new Map());
+    try {
+      // The inner join leaves out a row whose issue was emptied.
+      const rows = await selectIssues()
+        .innerJoin('legal.act_gazette_links as l', 'l.mo_issue_id', 'i.mo_issue_id')
+        .select(['l.act_id', 'l.proof'])
+        .where('l.act_id', 'in', ids)
+        .execute();
+      const map = new Map<string, MoGazetteLink>();
+      for (const r of rows) {
+        const link = mapGazetteLink(r);
+        if (link !== null) map.set(r.act_id, link);
+      }
+      return ok(map);
+    } catch (error) {
+      return err(databaseError('getGazetteLinksForActs failed', error));
     }
   };
 
@@ -779,6 +802,7 @@ export const makeMonitorulRepo = (db: Db, gate?: LegalBridgeGate): MonitorulRepo
     listPublications,
     getPublicationsForAct,
     getPublicationsForActs,
+    getGazetteLinksForActs,
     countPublicationsByIssuerYear,
     getEdgesForSource,
     getEdgesForTargetAct,

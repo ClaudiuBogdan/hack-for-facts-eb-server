@@ -73,6 +73,9 @@ export const MO_STATUS_KINDS: readonly MoStatusKind[] = [
 export type MoMatchedVia = 'act-year' | 'issue-year';
 export const MO_MATCHED_VIA: readonly MoMatchedVia[] = ['act-year', 'issue-year'];
 
+/** `act_gazette_links.proof`: what names the issue (no hyphens). */
+export type MoLinkProof = 'archive' | 'portal_line';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // View models
 // ─────────────────────────────────────────────────────────────────────────────
@@ -93,6 +96,12 @@ export interface MoIssue {
   readonly pdfBytes: string | null; // bigint → string
   readonly firstSeenAt: string; // ISO
   readonly lastSeenAt: string;
+}
+
+/** `legal.act_gazette_links` → the one issue proven to have published an act. */
+export interface MoGazetteLink {
+  readonly issue: MoIssue;
+  readonly proof: MoLinkProof;
 }
 
 /** `legal.mo_act_publications` → one publication event. Raw fields evidence-only. */

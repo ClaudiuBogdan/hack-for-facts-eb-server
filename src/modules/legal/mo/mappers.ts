@@ -21,6 +21,7 @@ import {
   type MoEdgeResolution,
   type MoIssue,
   type MoActPublication,
+  type MoGazetteLink,
   type MoLifecycleEdge,
   type MoMatchedVia,
   type MoPartCode,
@@ -121,6 +122,12 @@ export const mapIssue = (r: MoIssueRow): MoIssue => ({
   firstSeenAt: r.first_seen_at,
   lastSeenAt: r.last_seen_at,
 });
+
+/** An issue row joined to its `act_gazette_links` row; null for a proof this API does not know. */
+export const mapGazetteLink = (r: MoIssueRow & { proof: string | null }): MoGazetteLink | null =>
+  r.proof === 'archive' || r.proof === 'portal_line'
+    ? { issue: mapIssue(r), proof: r.proof }
+    : null;
 
 /** The subset of `mo_act_publications` the repo projects (raw fields excluded). */
 export type MoActPublicationRow = Pick<
