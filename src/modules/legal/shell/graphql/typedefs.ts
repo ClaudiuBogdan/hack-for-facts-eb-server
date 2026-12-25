@@ -100,6 +100,8 @@ const objectsAndQuery = /* GraphQL */ `
     issuerSlug: String
     canonicalDocumentId: String
     displayCitation: String!
+    "legal_v2 only: the everyday name of a law that has one ('Codul rutier'), from a short reviewed list; null for every other act."
+    everydayName: String
     "The act's status as of today. On the legal_v2 source the held texts come first (see statusEvidence.signal); otherwise it is BRIDGED from the previous corpus (see bridgedFields). Null when neither evaluated the act (counted and filtered as necunoscut). NECUNOSCUT when only a link from another act calls the act repealed, without the Portal's own mark."
     status: LegalActStatus
     "Which signals decided the status; null when neither source holds any. From the held texts: signal 'held_text' (a whole repeal) or 'reviewed_text' (a reviewed status), with effective_date and abrogated_by (act ids) for a repealed act, or repealed_from and repealed_by for a repeal whose day is ahead."
@@ -504,7 +506,7 @@ const objectsAndQuery = /* GraphQL */ `
   }
 
   extend type Query {
-    "An act by numeric act_id, or by a citation exactly one act holds: one bare citation (type, number/year: 'legea 227/2015') or one known name ('codul de procedură penală'). A citation or name several acts hold (ordinul 1/2020: seven issuers; codul fiscal: the 2015 and the 2003 codes), or input with further words (issuer, a second citation, a title fragment), is an error that lists the candidates; pass actId (legalResolve(dim: act) lists them too)."
+    "An act by numeric act_id, or by a citation exactly one act holds: one bare citation (type, number/year: 'legea 227/2015') or, on legal_v2, the everyday name of a law ('codul fiscal', 'codul rutier'), which is the law that carries it today. A citation several acts hold (ordinul 1/2020: seven issuers), or input with further words (issuer, a second citation, a title fragment), is an error that lists the candidates; pass actId (legalResolve(dim: act) lists them too)."
     legalAct(actId: BigInt, citation: String): LegalAct
     "Acts directory. Cursor-only (223k acts); default sort in_degree desc."
     legalActs(

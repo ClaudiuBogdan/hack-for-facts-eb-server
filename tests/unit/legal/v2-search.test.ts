@@ -511,6 +511,60 @@ describe('searchLegalV2Engine', () => {
     expect(await find(2)).toEqual(['2', '3']);
   });
 
+  describe('a search that is the everyday name of a law', () => {
+    const law = (citation: string, status = 'in-vigoare') => ({
+      ...act('32323', status),
+      displayCitation: citation,
+    });
+    const find = async (
+      q: string,
+      named: ReturnType<typeof law>,
+      names: V2EngineHit[] = [hit('2')],
+      over: Partial<Parameters<typeof searchLegalV2Engine>[1]> = {}
+    ) =>
+      (
+        await searchLegalV2Engine(
+          {
+            engine: engine(names, [hit('3', 'art:4')]),
+            acts: repo([named, act('2', 'in-vigoare'), act('3', 'in-vigoare')]),
+            verifier: verifier(['77']),
+            passageActs: passageActs(),
+            clientBaseUrl: 'https://t',
+          },
+          { q, filter: {}, channel: 'auto', includeHistorical: false, limit: 20, ...over }
+        )
+      )
+        ._unsafeUnwrap()
+        .acts.map((h) => h.act.actId);
+    const served = law('Legea nr. 53/2003');
+
+    it('shows that law first, found by the index or not, and once', async () => {
+      expect(await find('Codul Muncii', served)).toEqual(['32323', '2', '3']);
+      expect(await find('codul muncii', served, [hit('2'), hit('32323')])).toEqual([
+        '32323',
+        '2',
+        '3',
+      ]);
+      expect(await find('codul muncii', served, undefined, { limit: 2 })).toEqual(['32323', '2']);
+    });
+
+    it('changes no other search', async () => {
+      expect(await find('codul muncii concediu', served)).toEqual(['2', '3']);
+      // a filter of any kind, also one that the law itself would pass
+      for (const filter of [{ year: { eq: 2020 } }, { status: { in: ['in-vigoare'] } }])
+        expect(await find('codul muncii', served, undefined, { filter })).toEqual(['2', '3']);
+      expect(await find('codul muncii', served, undefined, { channel: 'sections' })).toEqual([
+        '2',
+        '3',
+      ]);
+    });
+
+    it('does not show an act that is served under another citation, or that is repealed', async () => {
+      expect(await find('codul muncii', law('Legea nr. 1/2020'))).toEqual(['2', '3']);
+      expect(await find('codul muncii', law('Legea nr. 53/2003', 'abrogat'))).toEqual(['2', '3']);
+    });
+  });
+
   it('serves no wording it cannot verify, and drops an act reached only through it', async () => {
     const res = await searchLegalV2Engine(
       {
