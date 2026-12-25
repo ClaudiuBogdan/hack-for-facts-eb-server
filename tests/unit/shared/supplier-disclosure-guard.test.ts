@@ -4,7 +4,8 @@
  * builds them ONLY through `makeDisclosedReadRepos`, so this drives that
  * function over a capturing database that answers every read with
  * direct-acquisition rows. With D6 enforced, no such row reaches the caller
- * and the flow SQL excludes the flow type; with it off, nothing changes.
+ * and the flow SQL excludes the flow type; with it off, the documents change,
+ * the flows do not: that kind never comes from the flow table.
  * Wiring one of these into a surface later cannot bypass D6 without breaking
  * this test.
  */
@@ -98,9 +99,12 @@ describe('D6 guard on the latent kernel paths, enforced', () => {
 });
 
 describe('D6 guard off', () => {
-  it('passes direct-acquisition rows through unchanged', async () => {
+  it('passes the documents through, and still lists no direct-acquisition flow', async () => {
     const { repos } = build(false);
-    const page = await repos.flowsRepo.listFlows('4305857', { direction: 'out', limit: 10 });
-    expect(JSON.stringify(page)).toContain('SECRET');
+    const documents = await repos.documentRepo.listByCui('9920002', 10);
+    expect(JSON.stringify(documents)).toContain('SECRET');
+    // No read of the flow table returns the kind, whatever the gate says.
+    const page = await repos.flowsRepo.listFlows('9920002', { direction: 'out', limit: 10 });
+    expect(page._unsafeUnwrap().items).toEqual([]);
   });
 });

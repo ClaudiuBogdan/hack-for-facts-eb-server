@@ -39,6 +39,7 @@ import {
 
 import { PUBLISHED_SCOPE } from './registry-fixtures.js';
 import { stubFlows } from './repo-fixtures.js';
+import { directPurchasesOf } from '../../fixtures/flows/direct-purchases.js';
 
 import type { NaturalPersonFormRepo } from '@/modules/shared/core/ports.js';
 
@@ -410,6 +411,7 @@ describe('companies — the module hands the forms read it was given to both of 
         publicSupplierCodes: async () => ok(new FiscalCodeSet()),
         privacyAsOf: async () => ok(null),
       },
+      directPurchases: directPurchasesOf().port,
       meili: null,
     });
     try {

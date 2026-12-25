@@ -66,14 +66,22 @@ describe('a kind of flow without allocated amounts', () => {
     }
   );
 
+  it.each(Object.keys(CALLS) as (keyof FlowsRepo)[])(
+    'stands with the direct purchases of the table, which %s never returns either',
+    async (read) => {
+      const { froms, texts } = await reads(read);
+      expect(texts.match(/not in \([^)]*'direct_acquisition'[^)]*\)/gu)).toHaveLength(froms);
+    }
+  );
+
   it.each((Object.keys(CALLS) as (keyof FlowsRepo)[]).filter((read) => read !== 'aggregateFlows'))(
     'is left out of %s beside the kinds the caller leaves out',
     async (read) => {
       const { froms, rules, texts } = await reads(read, {
-        excludeFlowTypes: ['direct_acquisition'],
+        excludeFlowTypes: ['pnrr_payment'],
       });
       expect(rules).toBe(froms);
-      expect(texts.match(/not in \([^)]*'direct_acquisition'[^)]*\)/gu)).toHaveLength(froms);
+      expect(texts.match(/not in \([^)]*'pnrr_payment'[^)]*\)/gu)).toHaveLength(froms);
     }
   );
 });

@@ -327,6 +327,30 @@ export interface Counterparty {
 export interface IncomingMoney {
   readonly summary: FlowSummary;
   readonly topPayers: readonly Counterparty[];
+  /** The day of the newest direct purchase it could hold; null while the release counts none at all. */
+  readonly directPurchasesThrough: IsoDate | null;
+}
+
+/** One year of a party's direct purchases, by their finalization day; null for those without one. */
+export interface DirectPurchaseYear {
+  readonly year: number | null;
+  /** The purchases the release counts: accepted, with a confirmed value. */
+  readonly count: number;
+  /** Their sum. */
+  readonly totalAmountRon: Money;
+}
+
+/** A party's direct purchases by year, and how far the release they were read from goes. */
+export interface DirectPurchases {
+  readonly through: IsoDate;
+  readonly years: readonly DirectPurchaseYear[];
+}
+
+/** One buyer of a supplier, by the sum of its counted purchases. */
+export interface DirectPurchaseBuyer {
+  readonly cui: Cui;
+  readonly totalAmountRon: Money;
+  readonly count: number;
 }
 
 export interface FlowAggregateGroup {

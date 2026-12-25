@@ -370,12 +370,14 @@ describe('the flows repository every caller gets', () => {
               },
               { cui: ROOT, name: null, flowType: KIND, totalAmountRon: '1.00', flowCount: 1 },
             ],
+            directPurchasesThrough: '2026-11-30',
           }),
       }),
       f.repo
     );
     const served = (await repo.getIncomingMoney(ROOT, 50))._unsafeUnwrap();
     expect(served.summary).toEqual(summary);
+    expect(served.directPurchasesThrough).toBe('2026-11-30');
     expect(served.topPayers.map((party) => party.name)).toEqual([
       PERSON_MASKED,
       'ALFA TEST SRL',
@@ -408,6 +410,7 @@ describe('the flows repository every caller gets', () => {
                 flowCount: 1,
               },
             ],
+            directPurchasesThrough: null,
           }),
       }),
       forms('fails').repo

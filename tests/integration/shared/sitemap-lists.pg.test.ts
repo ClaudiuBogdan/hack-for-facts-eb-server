@@ -32,6 +32,10 @@ import { serviceUnavailable } from '@/modules/shared/core/errors.js';
 import { maskedIdentityRepo } from '@/modules/shared/core/name-masked-repos.js';
 import { sitemapType, type SitemapTypeSpec } from '@/modules/shared/core/sitemap.js';
 import { FiscalCodeSet } from '@/modules/shared/core/types.js';
+import {
+  makeDirectPurchasesRepo,
+  withDirectPurchases,
+} from '@/modules/shared/shell/repo/direct-purchases-repo.js';
 import { makeFlowsRepo } from '@/modules/shared/shell/repo/flows-repo.js';
 import { makeIdentityRepo } from '@/modules/shared/shell/repo/identity-repo.js';
 import { makeNaturalPersonFormRepo } from '@/modules/shared/shell/repo/natural-person-form-repo.js';
@@ -85,10 +89,13 @@ const COMPANY = {
   typed: inventedCode(993_101), // a typed year with turnover reported
   employeesOnly: inventedCode(993_102), // a typed year with employees reported, no turnover
   held: inventedCode(993_103), // a typed year of a statement profile the policy does not admit
-  money: inventedCode(993_104), // a valued receipt, no year
+  money: inventedCode(993_104), // counted purchases of the release, no year
   moneyZero: inventedCode(993_105), // receipts that sum to zero
   commitment: inventedCode(993_106), // a PNRR commitment only: not money received
   unallocated: inventedCode(993_119), // only a kind without allocated amounts: not served
+  oldPurchase: inventedCode(993_114), // a direct purchase of the flow table only: not served
+  hiddenSupplier: inventedCode(993_115), // purchases of a supplier that is not disclosed
+  unclearedSupplier: inventedCode(993_116), // disclosed, without a row in the names view
   excluded: inventedCode(993_107), // a sole trader of the edition, with a reported year
   noOrg: inventedCode(993_108), // no directory row: the page does not open
   marked: inventedCode(993_109), // 'TESTARE ION AF', a reported year
@@ -175,9 +182,74 @@ const MANIFEST = JSON.stringify({
 let pool: Pool;
 let db: Kysely<ProdDatabase>;
 
+const purchases = () => makeDirectPurchasesRepo(db);
+/** The flow answers as the kernel gives them, before the disclosure gate. */
+const pageFlows = () =>
+  withDirectPurchases(makeFlowsRepo(db), purchases(), async () => new Map<string, string>());
+
 /** The identity read the kernel's resolvers use: the directory, with every name as served. */
 const identityOf = (database: Kysely<ProdDatabase>) =>
   maskedIdentityRepo(makeIdentityRepo(database), makeNaturalPersonFormRepo(database));
+
+/**
+ * The purchase release on its real tables. The classification admits only a code whose control digit
+ * is right, and every code here is invented with a wrong one: this throwaway database drops that check.
+ */
+const seedPurchases = async (
+  q: (text: string, values?: unknown[]) => Promise<unknown>
+): Promise<void> => {
+  await q(
+    'alter table procurement_v3.supplier_privacy drop constraint supplier_privacy_code_check'
+  );
+  const sellers = [COMPANY.typed, COMPANY.money, COMPANY.hiddenSupplier, COMPANY.unclearedSupplier];
+  for (const cui of sellers) {
+    const isPublic = cui !== COMPANY.hiddenSupplier;
+    await q(
+      `insert into procurement_v3.supplier_privacy (fiscal_code_clean, supplier_kind, public, method)
+       values ($1, $2, $3, 'fixture')`,
+      [cui, isPublic ? 'company' : 'sole_trader', isPublic]
+    );
+    if (cui !== COMPANY.unclearedSupplier) {
+      await q(
+        `insert into procurement_v3.supplier_naming
+           (fiscal_code_clean, lanes, in_onrc, naming, policy_version, built_at)
+         values ($1, array['da'], true, 'code_only', 'fixture', now())`,
+        [cui]
+      );
+    }
+    await q(
+      `insert into procurement_v3.da_rollup_supplier_month
+         (supplier_ref, month, purchases, counted_purchases, counted_value, symbolic_purchases)
+       select supplier_id, '2024-05-01', 3, 2, 50, 0
+         from procurement_v3.supplier_privacy where fiscal_code_clean = $1`,
+      [cui]
+    );
+  }
+  await q(
+    `insert into procurement_v3.da_purchases
+     select r.* from jsonb_populate_record(null::procurement_v3.da_purchases, $1::jsonb) r`,
+    [PURCHASE]
+  );
+};
+
+/** One counted purchase, as the table's checks want it: only its day is read. */
+const PURCHASE = JSON.stringify({
+  ...{ purchase_id: 'fixture', source_key: 'fixture', native_id: '1', raw_item_ref: 1 },
+  ...{ source_name: 'elicitatie_api_pub', source_url: 'https://example.invalid/da/1' },
+  ...{ in_scope: true, outcome: 'accepted', finalization_day: '2024-05-31' },
+  ...{ value_status: 'numeric', value_disagreement: false, measure_state: 'accepted' },
+  ...{ amount: 50, currency: 'RON', vat_basis: 'excluded', counted: true, counted_value: 50 },
+  ...{ value_corrected: false, counting_rule_version: 'fixture', disposition: 'counted' },
+  ...{ closing_currency: 'RON', closing_vat_basis: 'excluded', closing_rule_version: 'fixture' },
+  ...{ cond_not_accepted: false, cond_closing_value_missing: false, cond_detail_unusable: false },
+  ...{ cond_state_disagrees: false, cond_finalization_day_disagrees: false },
+  ...{ cond_value_disagrees: false, cond_reviewed_entry_error: false },
+  ...{ cond_value_not_qualified: false, item_sum_differs: false, symbolic_price: false },
+  ...{ cancelled_after_acceptance: false, correction_recorded: false, open_for_correction: false },
+  ...{ value_under_review: false, detail_quality: 'complete', children_state: 'none' },
+  ...{ detail_pending: false, source_flags: {}, supplier_text_kind: 'company' },
+  ...{ supplier_kind: 'company', title_public: false, description_public: false },
+});
 
 const seed = async (): Promise<void> => {
   const existing = await pool.query<{ n: string }>(
@@ -367,6 +439,9 @@ const seed = async (): Promise<void> => {
       [COMPANY.moneyZero, 'TESTARE EPSILON SRL'],
       [COMPANY.commitment, 'TESTARE ZETA SRL'],
       [COMPANY.unallocated, 'TESTARE KAPPA SRL'],
+      [COMPANY.oldPurchase, 'TESTARE LAMBDA SRL'],
+      [COMPANY.hiddenSupplier, 'TESTARE MIU SRL'],
+      [COMPANY.unclearedSupplier, 'TESTARE NIU SRL'],
       [COMPANY.noOrg, 'TESTARE ETA SRL'],
       [COMPANY.marked, 'TESTARE ION AF'],
       [COMPANY.coreName, null],
@@ -404,10 +479,10 @@ const seed = async (): Promise<void> => {
     // A sole-trader profile in the sealed edition: the natural-person forms (G2) give the code.
     await profile(sealed, COMPANY.sealedSoleTrader, 'PFA', 'excluded');
     // Direct-acquisition money beside a reported year: D6 never takes the year away.
-    await receipt(COMPANY.typed, 'direct_acquisition', '20');
+    await seedPurchases(q);
+    await receipt(COMPANY.oldPurchase, 'direct_acquisition', '20');
     await year(COMPANY.employeesOnly, null, '5');
     await year(COMPANY.held, '1000', '5', NOT_ADMITTED);
-    await receipt(COMPANY.money, 'direct_acquisition', '50');
     await receipt(COMPANY.moneyZero, 'procurement_contract', '50');
     await receipt(COMPANY.moneyZero, 'procurement_contract', '-50');
     await receipt(COMPANY.commitment, 'pnrr_commitment', '100');
@@ -646,6 +721,7 @@ d('sitemap lists on the real schema', () => {
         db,
         share,
         supplierDisclosure: D6_OFF,
+        directPurchases: purchases(),
         ifrsReadable: IFRS_READABLE,
       });
       if (source === undefined) throw new Error('no source');
@@ -658,13 +734,15 @@ d('sitemap lists on the real schema', () => {
         facts: Record<string, unknown>;
       };
       expect([...answer.keys].sort()).toEqual(LISTED);
-      // Eight have substance and open; the marked name and the two pages named by the code alone
-      // (a blank directory name, and the code behind an invisible character) are left out.
+      // Nine have substance and open; the marked name, the two pages named by the code alone
+      // (a blank directory name, and the code behind an invisible character) and the supplier whose
+      // code the names view does not clear are left out. A supplier that is not disclosed, and a
+      // purchase of the flow table, are no substance at all.
       expect(answer.facts).toEqual({
-        withSubstance: 8,
+        withSubstance: 9,
         droppedShownNameMarker: 1,
         droppedNameless: 2,
-        droppedWithheldMoney: 0,
+        droppedWithheldMoney: 1,
         listPath: 'built',
         shareRead: 'share-off',
         share: 'share-off',
@@ -695,6 +773,7 @@ d('sitemap lists on the real schema', () => {
         db: recorded,
         share: null,
         supplierDisclosure: D6_OFF,
+        directPurchases: purchases(),
         ifrsReadable: IFRS_READABLE,
       });
       expect((await source?.listKeys(new AbortController().signal))?.isOk()).toBe(true);
@@ -731,6 +810,7 @@ d('sitemap lists on the real schema', () => {
         db: recorded,
         share: abandoning,
         supplierDisclosure: D6_OFF,
+        directPurchases: purchases(),
         ifrsReadable: IFRS_READABLE,
       });
       expect((await source?.listKeys(abort.signal))?._unsafeUnwrapErr().message).toContain(
@@ -762,6 +842,7 @@ d('sitemap lists on the real schema', () => {
         db: recorded,
         share: counting,
         supplierDisclosure: D6_OFF,
+        directPurchases: purchases(),
         ifrsReadable: IFRS_READABLE,
       });
       expect((await source?.listKeys(abort.signal))?._unsafeUnwrapErr().message).toContain(
@@ -794,6 +875,7 @@ d('sitemap lists on the real schema', () => {
         db: recorded,
         share: counting,
         supplierDisclosure: D6_OFF,
+        directPurchases: purchases(),
         ifrsReadable: IFRS_READABLE,
       });
       expect((await source?.listKeys(abort.signal))?._unsafeUnwrapErr().message).toContain(
@@ -828,6 +910,7 @@ d('sitemap lists on the real schema', () => {
           },
           privacyAsOf: async () => ok(null),
         },
+        directPurchases: purchases(),
         ifrsReadable: IFRS_READABLE,
       });
       expect((await source?.listKeys(abort.signal))?._unsafeUnwrapErr().message).toContain(
@@ -849,6 +932,7 @@ d('sitemap lists on the real schema', () => {
           db: recorded,
           share: null,
           supplierDisclosure: D6_OFF,
+          directPurchases: purchases(),
           ifrsReadable: async () => ok(false),
         })[0];
         const listed = (
@@ -868,6 +952,7 @@ d('sitemap lists on the real schema', () => {
         db,
         share: null,
         supplierDisclosure: D6_OFF,
+        directPurchases: purchases(),
         ifrsReadable: async () => err(serviceUnavailable('the IFRS views could not be probed')),
       })[0];
       expect(
@@ -882,6 +967,7 @@ d('sitemap lists on the real schema', () => {
         db: recorded,
         share: null,
         supplierDisclosure: D6_OFF,
+        directPurchases: purchases(),
         ifrsReadable: async () => {
           abort.abort();
           return ok(true);
@@ -904,6 +990,7 @@ d('sitemap lists on the real schema', () => {
         db: recorded,
         share: null,
         supplierDisclosure: D6_OFF,
+        directPurchases: purchases(),
         ifrsReadable: IFRS_READABLE,
       });
       const answer = await source?.listKeys(abort.signal);
@@ -933,6 +1020,7 @@ d('sitemap lists on the real schema', () => {
         db: recorded,
         share: lateShare,
         supplierDisclosure: D6_OFF,
+        directPurchases: purchases(),
         ifrsReadable: IFRS_READABLE,
       });
       const answer = (await source?.listKeys(new AbortController().signal))?._unsafeUnwrap() as {
@@ -950,7 +1038,7 @@ d('sitemap lists on the real schema', () => {
 
     it('agrees with the page own reads, code by code: a reported year and a valued receipt', async () => {
       const repo = makeCompaniesRepo(db, makeNaturalPersonFormRepo(db));
-      const flows = makeFlowsRepo(db);
+      const flows = pageFlows();
       const answer = (await listOf(null))._unsafeUnwrap() as { keys: readonly string[] };
       for (const cui of [
         COMPANY.typed,
@@ -960,6 +1048,9 @@ d('sitemap lists on the real schema', () => {
         COMPANY.moneyZero,
         COMPANY.commitment,
         COMPANY.unallocated,
+        COMPANY.oldPurchase,
+        COMPANY.hiddenSupplier,
+        COMPANY.unclearedSupplier,
       ]) {
         const years = (await repo.getFinancials(cui))._unsafeUnwrap();
         const yearShows = years.some((y) =>
@@ -1053,6 +1144,7 @@ d('sitemap lists on the real schema', () => {
         db: recorded,
         share: null,
         supplierDisclosure: D6_OFF,
+        directPurchases: purchases(),
         ifrsReadable: IFRS_READABLE,
       });
       expect((await source?.listKeys(before.signal))?._unsafeUnwrapErr().message).toContain(
@@ -1072,6 +1164,7 @@ d('sitemap lists on the real schema', () => {
         db: recorded,
         share: abandoning,
         supplierDisclosure: D6_OFF,
+        directPurchases: purchases(),
         ifrsReadable: IFRS_READABLE,
       });
       expect((await late?.listKeys(during.signal))?._unsafeUnwrapErr().message).toContain(
@@ -1126,6 +1219,7 @@ d('sitemap lists on the real schema', () => {
         db: over,
         share: null,
         supplierDisclosure: port,
+        directPurchases: purchases(),
         ifrsReadable: IFRS_READABLE,
       })[0];
     const listUnder = async (port: SupplierDisclosurePort) =>
@@ -1137,9 +1231,9 @@ d('sitemap lists on the real schema', () => {
         facts: Record<string, unknown>;
       };
       expect([...answer.keys].sort()).toEqual(LISTED.filter((cui) => cui !== COMPANY.money));
-      expect(answer.facts).toMatchObject({ droppedWithheldMoney: 1 });
+      expect(answer.facts).toMatchObject({ droppedWithheldMoney: 2 });
       // The page agrees: under the same D6 its money shows nothing, and its year still shows.
-      const flows = withSupplierDisclosure(makeFlowsRepo(db), d6([[]]).port);
+      const flows = withSupplierDisclosure(pageFlows(), d6([[]]).port);
       const valued = async (cui: string) =>
         (await flows.getFlowSummary(cui, 'in', false))
           ._unsafeUnwrap()
@@ -1189,6 +1283,7 @@ d('sitemap lists on the real schema', () => {
             db,
             share: memory.share,
             supplierDisclosure: d6([[COMPANY.money]], undefined, publication).port,
+            directPurchases: purchases(),
             ifrsReadable: IFRS_READABLE,
           })[0]?.listKeys(new AbortController().signal)
         )?._unsafeUnwrap() as { facts: Record<string, unknown> };
@@ -1207,6 +1302,7 @@ d('sitemap lists on the real schema', () => {
           db,
           share: memory.share,
           supplierDisclosure: d6(answers).port,
+          directPurchases: purchases(),
           ifrsReadable: IFRS_READABLE,
         })[0]?.listKeys(new AbortController().signal);
       // Shared under the publication that makes the supplier public.
@@ -1249,6 +1345,7 @@ d('sitemap lists on the real schema', () => {
           db,
           share: moving,
           supplierDisclosure: D6_OFF,
+          directPurchases: purchases(),
           ifrsReadable: IFRS_READABLE,
         })[0]?.listKeys(new AbortController().signal);
         expect(answer?._unsafeUnwrapErr().message).toContain(
@@ -1276,6 +1373,7 @@ d('sitemap lists on the real schema', () => {
           db,
           share: hiding,
           supplierDisclosure: D6_OFF,
+          directPurchases: purchases(),
           ifrsReadable: IFRS_READABLE,
         })[0]?.listKeys(new AbortController().signal);
         expect(answer?._unsafeUnwrapErr().message).toBe(REGISTRY_UNAVAILABLE_REASON);
@@ -1294,6 +1392,7 @@ d('sitemap lists on the real schema', () => {
             db,
             share: memory.share,
             supplierDisclosure: D6_OFF,
+            directPurchases: purchases(),
             ifrsReadable: IFRS_READABLE,
           })[0]?.listKeys(new AbortController().signal)
         )?._unsafeUnwrap() as { facts: Record<string, unknown> };
@@ -1332,6 +1431,7 @@ d('sitemap lists on the real schema', () => {
           db,
           share: moving,
           supplierDisclosure: D6_OFF,
+          directPurchases: purchases(),
           ifrsReadable: IFRS_READABLE,
         })[0]?.listKeys(new AbortController().signal);
         expect(answer?._unsafeUnwrapErr().message).toContain(
@@ -1352,6 +1452,7 @@ d('sitemap lists on the real schema', () => {
           db,
           share: null,
           supplierDisclosure: D6_OFF,
+          directPurchases: purchases(),
           ifrsReadable: IFRS_READABLE,
         }),
         guards: makeSitemapGuards(db, makeNaturalPersonFormRepo(db), identityOf(db)),
@@ -1439,6 +1540,7 @@ d('sitemap lists on the real schema', () => {
           db,
           share: closedShare,
           supplierDisclosure: D6_OFF,
+          directPurchases: purchases(),
           ifrsReadable: IFRS_READABLE,
         })[0]?.listKeys(new AbortController().signal)
       )?._unsafeUnwrap();

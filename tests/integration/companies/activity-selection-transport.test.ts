@@ -609,6 +609,7 @@ describe('long-format-only statements and public-flow wording on the transports'
             byYear: [],
           },
           topPayers: [],
+          directPurchasesThrough: null,
         })
       ),
     };
@@ -650,6 +651,7 @@ describe('long-format-only statements and public-flow wording on the transports'
               ...{ minYear: 2022, maxYear: 2026, byFlowType: kinds, byYear: [] },
             },
             topPayers: [],
+            directPurchasesThrough: null,
           })
         ),
       },
@@ -683,6 +685,7 @@ describe('long-format-only statements and public-flow wording on the transports'
                 ...{ minYear: 2022, maxYear: 2026, byYear: [] },
               },
               topPayers: [],
+              directPurchasesThrough: null,
             })
           ),
         },
@@ -707,8 +710,42 @@ describe('long-format-only statements and public-flow wording on the transports'
     const none = (await makeCompaniesMcpTools({ ...deps(repo), clientBaseUrl: 'x' })
       .find((t) => t.name === 'get_company_snapshot')
       ?.handler({ cui: CUI })) as { summary?: string };
-    expect(none.summary).toContain('no indexed incoming public flow');
+    expect(none.summary).toContain('no incoming public flow shown');
     expect(none.summary).not.toContain('0 RON');
+    // The period of the direct acquisitions, said also where there is no flow at all.
+    const empty = (await stubFlows().getIncomingMoney(CUI, 50))._unsafeUnwrap();
+    const sold = {
+      ...{ flowType: 'direct_acquisition', count: 3, knownAmountCount: 3, totalAmountRon: '7.00' },
+    };
+    const period = async (byFlowType: readonly (typeof sold)[]) =>
+      (await makeCompaniesMcpTools({
+        ...deps(repo),
+        flowsRepo: {
+          ...stubFlows(),
+          getIncomingMoney: vi.fn(async () =>
+            ok({
+              ...empty,
+              summary: { ...empty.summary, byFlowType },
+              directPurchasesThrough: '2026-11-28',
+            })
+          ),
+        },
+        clientBaseUrl: 'x',
+      })
+        .find((t) => t.name === 'get_company_snapshot')
+        ?.handler({ cui: CUI })) as { summary?: string; item?: Record<string, unknown> };
+    const shown = await period([sold]);
+    expect(shown.summary).toContain(
+      '; direct acquisitions from 2018-01-01 to 2026-11-28, earlier ones not included. '
+    );
+    const without = await period([]);
+    expect(without.summary).toContain(
+      '; no direct acquisition shown from 2018-01-01 to 2026-11-28, earlier ones not included. '
+    );
+    expect(without.item?.['directPurchaseCoverage']).toEqual({
+      ...{ from: '2018-01-01', through: '2026-11-28', state: 'NONE_SHOWN' },
+    });
+    expect(none.summary).not.toContain('direct acquisition');
   });
 });
 

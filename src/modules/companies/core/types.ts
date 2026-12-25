@@ -703,6 +703,17 @@ export interface CompanyPublicMoney {
   readonly topPayers: readonly CompanyPublicMoneyPayer[];
 }
 
+/**
+ * The period the company's direct purchases are read from. `NONE_SHOWN` says only that none is shown:
+ * the same state for a company without purchases and for one whose purchases are not shown.
+ */
+export interface CompanyDirectPurchaseCoverage {
+  readonly from: IsoDate;
+  /** The finalization day of the newest counted purchase, of any supplier. */
+  readonly through: IsoDate;
+  readonly state: 'COVERED' | 'NONE_SHOWN';
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Profile (the full per-CUI assembly) + list row + aggregates
 // ─────────────────────────────────────────────────────────────────────────────
@@ -741,6 +752,8 @@ export interface CompanyProfile {
   readonly registry: CompanyRegistryEvidence;
   /** Injected by the usecase from the kernel FlowsRepo (payee), never the repo. */
   readonly publicMoney: CompanyPublicMoney | null;
+  /** Null while the release counts no purchase at all. */
+  readonly directPurchaseCoverage: CompanyDirectPurchaseCoverage | null;
   readonly asOf: CompanyAsOf;
 }
 
