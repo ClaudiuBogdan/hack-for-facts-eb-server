@@ -35,6 +35,7 @@ import {
   type FilterInput,
 } from '@/modules/shared/index.js';
 
+import { lawNamed } from './law-names.js';
 import { asksForPerson, passageOf, type Passage, type PassageAct } from './search-passages.js';
 import { foldDiacritics } from './seo.js';
 import { LEGAL_LIVE_STATUSES, toEngineFilter } from '../legal-engine-filter.js';
@@ -502,9 +503,18 @@ export const searchLegalV2Engine = async (
     if (passage !== 'none') kept.set(h, { use, passage });
   }
 
+  // The law that the whole search names. A search with a filter, or for places alone, stays as it is.
+  const plain =
+    query.channel !== 'sections' && Object.values(query.filter).every((v) => v === undefined);
+  const named = plain ? lawNamed(query.q) : undefined;
   const nameHits = actsRes.value.hits;
   const fullNameHits = fullRes?.isOk() === true ? fullRes.value.hits : [];
-  const wanted = [...new Set([...nameHits, ...fullNameHits, ...kept.keys()].map((h) => h.actId))];
+  const wanted = [
+    ...new Set([
+      ...(named === undefined ? [] : [named.actId]),
+      ...[...nameHits, ...fullNameHits, ...kept.keys()].map((h) => h.actId),
+    ]),
+  ];
   const [found, provRes] = await Promise.all([
     deps.acts.findActsByIds(wanted),
     deps.acts.versionProvenanceForActs(wanted),
@@ -536,8 +546,14 @@ export const searchLegalV2Engine = async (
     [...kept.keys()].filter(isEligible)
   );
 
+  const leads =
+    named !== undefined && eligible.get(named.actId)?.displayCitation === named.servedAs;
+  const order = leads
+    ? [named.actId, ...ranked.order.filter((actId) => actId !== named.actId)]
+    : ranked.order;
+
   const wantSections = query.channel !== 'docs';
-  const page = ranked.order.slice(0, limit).flatMap((actId) => {
+  const page = order.slice(0, limit).flatMap((actId) => {
     const act = eligible.get(actId);
     return act === undefined ? [] : [act];
   });

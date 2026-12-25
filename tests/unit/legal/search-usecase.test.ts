@@ -149,7 +149,7 @@ describe('searchLegal — identifier router', () => {
   it('a clean citation short-circuits to the act card (no embed call)', async () => {
     const embed = vi.fn();
     const deps = makeDeps({
-      getActCard: async () => ok(card),
+      getActCard: async () => ok({ ...card, everydayName: 'Codul fiscal' }),
       findActsByCitationNumber: async () => ok([asAct(card)]),
       embed: embed,
     });
@@ -164,6 +164,7 @@ describe('searchLegal — identifier router', () => {
     const out = res._unsafeUnwrap();
     expect(out.acts).toHaveLength(1);
     expect(out.acts[0]?.act.actId).toBe('66150');
+    expect(out.acts[0]?.act.everydayName).toBe('Codul fiscal');
     expect(out.caveats[0]).toContain('295 de referințe de modificare/completare');
     expect(embed).not.toHaveBeenCalled();
   });
