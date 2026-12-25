@@ -247,6 +247,21 @@ describe('getIncomingMoney on real DDL: the pair figures, on one connection', ()
       const after = await single(BIG, options);
       expect(scalars(after.summary)).toEqual(scalars(before.summary));
       expect(byType(after.summary)).toEqual(byType(before.summary));
+      // Both reads share their totals statement, so the figures of the fixture stand here too.
+      expect(scalars(after.summary)).toEqual({
+        ...{ direction: 'in', count: 107, knownAmountCount: 103, totalAmountRon: null },
+        ...{ minYear: 2019, maxYear: 2024 },
+      });
+      expect(after.summary.byYear.map((row) => [row.year, row.count, row.totalAmountRon])).toEqual([
+        [2024, 18, '19096900.87'],
+        [2023, 22, '203012.00'],
+        [2022, 9, '7969785.77'],
+        [2021, 16, '184012.00'],
+        [2020, 16, '176012.00'],
+        [2019, 7, '168007.00'],
+        [null, 15, '7.50'],
+        [null, 4, '0'],
+      ]);
       // The pair ordered the per-year rows (year desc, then sum desc); the fixture has no
       // equal sums within a year, so the order must match too.
       expect(after.summary.byYear).toEqual(before.summary.byYear);
