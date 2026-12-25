@@ -59,7 +59,7 @@ export type ScopedReleaseBinding =
  * change what is shown. It begins with a dot, which no id of the ledger can hold (its own check
  * allows letters, digits, ':' and '-').
  */
-export const ANSWER_VERSION = '.a2';
+export const ANSWER_VERSION = '.a3';
 
 /**
  * The release id as the answers give it and take it back. The statements ask for the ledger's id; an

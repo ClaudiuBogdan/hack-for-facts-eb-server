@@ -214,6 +214,50 @@ describe('the PNRR repository every surface gets', () => {
     expect(await servedProject(row)).toMatchObject(row);
   });
 
+  describe('a name of several lines without a code', () => {
+    const TYPE = 'ASOCIATIE COMPOSESORALA';
+
+    it.each([
+      ['a person first', 'QARBINESCU QASTOR\nOBSTEA EXEMPLU', 'QA*******U QA***R\nOBSTEA EXEMPLU'],
+      ['a person last', 'OBSTEA EXEMPLU\nQARBINESCU QASTOR', 'OBSTEA EXEMPLU\nQA*******U QA***R'],
+      [
+        'empty lines',
+        ' QARBINESCU QASTOR \r\n\r\nOBSTEA EXEMPLU',
+        'QA*******U QA***R\nOBSTEA EXEMPLU',
+      ],
+      ['a line of short words', 'QA QO\nOBSTEA EXEMPLU', null],
+      ['a body in two lines', 'OBSTEA\nEXEMPLU', 'OBSTEA\nEX****U'],
+    ])('is read line by line, whatever the type says: %s', async (_what, name, shown) => {
+      expect(
+        await servedProject({
+          beneficiaryCui: null,
+          beneficiaryName: name,
+          beneficiaryType: TYPE,
+          contractTitle: 'Panouri',
+        })
+      ).toMatchObject({
+        beneficiaryName: shown,
+        beneficiaryType: TYPE,
+        contractTitle: null,
+        contractTitleWithheld: 'privacy',
+      });
+    });
+
+    it.each([
+      ['bodies only', null, 'OBSTEA EXEMPLU\nCOMUNA EXEMPLU'],
+      ['one line and its end', null, 'OBSTEA EXEMPLU\n'],
+      ['a code of no person', COMPANY, 'QARBINESCU QASTOR\nOBSTEA EXEMPLU'],
+    ])('stays as it is: %s', async (_what, beneficiaryCui, beneficiaryName) => {
+      const row = {
+        beneficiaryCui,
+        beneficiaryName,
+        beneficiaryType: null,
+        contractTitle: 'Panouri',
+      };
+      expect(await servedProject(row)).toMatchObject(row);
+    });
+  });
+
   it.each([
     [MIXED, MIXED],
     ['QARBINESCU QASTOR', null],
@@ -687,6 +731,34 @@ describe('the PNRR repository every surface gets', () => {
     ])('is served without a reason: %s', async (_, over) => {
       const { contractTitle } = { ...row, ...over };
       for (const one of await served(over))
+        expect(one).toMatchObject({ contractTitle, contractTitleWithheld: null });
+    });
+
+    const NAMING = 'Panouri pentru persoana fizica Testescu Fictiv';
+
+    it.each([
+      ['an organization by its name', { beneficiaryName: 'Asociatia Exemplu' }],
+      ['an organization by its type', { beneficiaryName: 'Exemplu', beneficiaryType: 'UAT' }],
+      ['no name and no type', { beneficiaryName: null, beneficiaryType: null }],
+    ])('is withheld when it goes on to name a person: %s', async (_, over) => {
+      for (const one of await served({ ...over, contractTitle: NAMING }))
+        expect(one).toMatchObject({
+          ...row,
+          ...over,
+          contractTitle: null,
+          contractTitleWithheld: 'privacy',
+        });
+    });
+
+    it.each([
+      [
+        'a kind of persons',
+        { beneficiaryName: 'Asociatia Exemplu' },
+        'Panouri pentru persoane fizice',
+      ],
+      ['a row with a code', { beneficiaryCui: COMPANY, beneficiaryName: COMPANY_NAME }, NAMING],
+    ])('is served otherwise: %s', async (_, over, contractTitle) => {
+      for (const one of await served({ ...over, contractTitle }))
         expect(one).toMatchObject({ contractTitle, contractTitleWithheld: null });
     });
 
