@@ -307,8 +307,8 @@ describe('MCP inputs — the kernel input schema z.object(tool.inputShape)', () 
   it('get_court_caseload accepts every DB level and binds them into the bounded aggregate', async () => {
     const f = fixture((q) =>
       q.sql.includes(' as named')
-        ? [{ total: '2', named: '2' }]
-        : [{ key: 'inalta_curte', label: null, cnt: '2' }]
+        ? [{ key: 'inalta_curte', label: null, cnt: '2', total: '2', named: '2', state: null }]
+        : []
     );
     const t = f.tool('get_court_caseload');
     const parsed = kernelToolInputSchema(t).safeParse({
@@ -319,10 +319,9 @@ describe('MCP inputs — the kernel input schema z.object(tool.inputShape)', () 
     if (!parsed.success) return;
     const out = await t.handler(parsed.data);
     expect(out).toMatchObject({ ok: true, items: [{ key: 'inalta_curte', caseCount: 2 }] });
+    // The first names the state of the cases.
     expect(f.executed).toHaveLength(2);
-    for (const q of f.executed) {
-      expect(q.parameters).toEqual(expect.arrayContaining([...DB_COURT_LEVELS]));
-    }
+    expect(f.executed[1]!.parameters).toEqual(expect.arrayContaining([...DB_COURT_LEVELS]));
   });
 
   it('get_company_litigation accepts every DB level and binds them', async () => {

@@ -57,6 +57,7 @@ const main = async (): Promise<void> => {
     trustProxy: config.trustProxy,
     procurement: config.procurement,
     parliamentSpeechCounts: true,
+    judicialUsualCounts: true,
     ngoRegistryEnabled: config.ngoRegistryEnabled ?? false,
     publicEnterprisesEnabled: config.publicEnterprisesEnabled ?? false,
     anafSecondaryLinksEnabled: config.anafSecondaryLinksEnabled ?? false,
