@@ -36,6 +36,7 @@ import { registerFunkyReadRoutes } from './funky-read-routes.js';
 import { registerInsDatasetRequestRoutes } from './ins-dataset-request-routes.js';
 import { makeInsGraphqlLifecycle } from './ins-graphql-session.js';
 import { mcpHttpOptions } from './mcp-http.js';
+import { startMcpShadow } from './mcp-shadow.js';
 import { makeMonthlyNewsletterReader } from './monthly-newsletter.js';
 import { registerNativeMapRoutes } from './native-map-routes.js';
 import {
@@ -1227,8 +1228,10 @@ ${DATASETS_LIST_TYPEDEFS}`,
   // Direct JSON-RPC dispatch (no SDK hono/socket bridge, which crashes under
   // Fastify with `socket.destroySoon is not a function`). Works under a real
   // listen and inject() alike.
+  const extraTools = [...moduleMcpTools, ...(deps.mcpTools ?? [])];
+  const shadow = startMcpShadow(app, [...kernel.mcpTools, ...extraTools]);
   const mcpDispatcher = kernel.buildMcpDispatcher(
-    [...moduleMcpTools, ...(deps.mcpTools ?? [])],
+    extraTools,
     moduleMcpResources,
     pagingRegistry === undefined ? {} : { gateFor: mcpGateFor(pagingRegistry) }
   );
@@ -1241,6 +1244,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
   // PROC-VDWQ: a tool result can carry a DA supplier name, so no MCP reply is ever cacheable,
   // including the ones sent before the handler runs (body parsing, a global rate limit).
   app.post('/api/v1/mcp', mcpHttpOptions, async (request, reply) => {
+    const observe = shadow?.(request, reply);
     const address = callerAddress(request);
     const limit = address === undefined ? undefined : kernel.rateLimiter.consume(`mcp:${address}`);
     if (limit?.allowed === false) {
@@ -1268,6 +1272,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
             },
           }
     );
+    observe?.(response);
     if (response === null) return reply.code(202).send();
     if (response.id === null) {
       return reply.code(response.error?.code === -32_600 ? 400 : 503).send(response);
