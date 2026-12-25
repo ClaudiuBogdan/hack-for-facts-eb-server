@@ -12,7 +12,8 @@
  *
  * The title of a financing contract is free text that can repeat the
  * beneficiary's name: projects and commitments mask it there too. Where the
- * beneficiary is a person without a code, the title is withheld whole and
+ * beneficiary is a person without a code, or the title of a row without a code
+ * goes on to name a person, the title is withheld whole and
  * `contractTitleWithheld` says so.
  */
 
@@ -34,6 +35,8 @@ import {
   isPnrrNaturalPersonType,
   isUncodedPerson,
   maskRepeatedBeneficiaryName,
+  namesPerson,
+  partiesOf,
   titleOfUncodedPerson,
   type RepeatedNameMask,
 } from './beneficiary-name.js';
@@ -56,6 +59,14 @@ const MASK: RepeatedNameMask = {
   word: maskPersonWord,
   kept: isKeptPersonWord,
   practice: isPracticeName,
+};
+
+/** The name of a beneficiary without a code: of several parties the organizations keep theirs. */
+const maskUncodedName = (name: string): string | null => {
+  const parties = partiesOf(name);
+  if (parties.length < 2) return maskPersonName(name);
+  const served = parties.map((one) => (hasPnrrOrganizationMarker(one) ? one : maskPersonName(one)));
+  return served.includes(null) ? null : served.join('\n');
 };
 
 /** A resolve hit whose value is a company code and whose label is that company's name. */
@@ -140,7 +151,7 @@ export const maskedPnrrRepo = (
     if (typeof name !== 'string') return { ...row, ...title };
     return {
       ...row,
-      beneficiaryName: maskPersonName(name),
+      beneficiaryName: row.beneficiaryCui === null ? maskUncodedName(name) : maskPersonName(name),
       contractTitle: maskRepeatedBeneficiaryName(row.contractTitle, name, MASK, [
         row.countyName,
         row.localityName,
@@ -163,6 +174,14 @@ export const maskedPnrrRepo = (
     if (typeof name !== 'string' || hasPnrrOrganizationMarker(name)) return false;
     return isPnrrNaturalPersonType(type) || (type === '' && hasPnrrNaturalPersonMarker(name));
   };
+  /** A row that the forms read left as it was. */
+  const serveContract = <T extends ContractName>(row: T): T => {
+    if (isPersonsRow(row)) return maskContract(row);
+    const { beneficiaryCui, contractTitle: title } = row;
+    return beneficiaryCui === null && typeof title === 'string' && namesPerson(title)
+      ? { ...row, ...titleOfUncodedPerson(title) }
+      : row;
+  };
   const maskContracts = async <T extends ContractName>(rows: readonly T[]) => {
     const masked = await withMaskedNames(
       forms,
@@ -172,9 +191,7 @@ export const maskedPnrrRepo = (
     );
     // The rows still as they were read, and only those: a title is masked once.
     return masked.map((served) =>
-      served.map((row, index) =>
-        row === rows[index] && isPersonsRow(row) ? maskContract(row) : row
-      )
+      served.map((row, index) => (row === rows[index] ? serveContract(row) : row))
     );
   };
   return {
