@@ -78,6 +78,7 @@ const fakeRepo = (
     currentKeysOf: unused,
     buyerProbe: unused,
     buyerRegistryNames: unused,
+    buyerPortalNames: unused,
   };
   return {
     enabled: true,

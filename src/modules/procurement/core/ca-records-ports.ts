@@ -152,6 +152,14 @@ export interface CaRecordsReader {
   buyerRegistryNames(
     codes: readonly string[]
   ): Promise<Result<ReadonlyMap<string, string>, ApiError>>;
+  /**
+   * The portal's name by code, from the buyers of direct purchases (`da_parties_public`): the main
+   * portal's row first. No entry for a code the view masks. Only for a code no registry names;
+   * never call for a person.
+   */
+  buyerPortalNames(
+    codes: readonly string[]
+  ): Promise<Result<ReadonlyMap<string, string>, ApiError>>;
 }
 
 /** How one snapshot runs. */

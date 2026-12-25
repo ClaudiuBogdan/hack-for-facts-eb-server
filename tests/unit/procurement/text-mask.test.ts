@@ -326,6 +326,7 @@ describe('contract awards', () => {
         ])
       ),
     buyerRegistryNames: () => Promise.resolve(ok(new Map())),
+    buyerPortalNames: () => Promise.resolve(ok(new Map())),
     buyerCounts: unused,
     buyerKeys: unused,
     currentKeyOf: unused,

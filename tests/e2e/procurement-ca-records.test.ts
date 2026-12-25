@@ -121,6 +121,12 @@ const TWO_SOURCE_WINNER = cui('5100009');
 /** PROC-4ZMQ: a gate code with dated records in both sources, a shared award day and a shared match id. */
 const MIXED_SOURCE_WINNER = cui('5100010');
 const SOURCES_BUYER = cui('4300006');
+/** Buyers no registry names (the shared table holds their code as the name): the portal names the first on purchases. */
+const PORTAL_BUYER = cui('4300007');
+const PORTAL_NAME = 'ASOCIATIA DE DEZVOLTARE A TESTULUI';
+/** The second one's purchase row is masked by the parties view: it gets no portal name. */
+const MASKED_PORTAL_BUYER = cui('4300008');
+const MAIN_PORTAL = 'elicitatie_api_pub';
 /** The archive host's source name on prod (release 2); it sorts before the fixtures' 'seap'. */
 const ARCHIVE = 'elicitatie_istoric_api_pub';
 const BUYER_NAME = 'PRIMARIA TESTULUI';
@@ -158,6 +164,9 @@ const API_SIDE_DDL = `
     display_name text, code_shown boolean);
   create table procurement_v3.party_public_names (fiscal_code_clean text primary key, registry_name text,
     buyer_name_public boolean, supplier_name_public boolean);
+  -- The purchases' parties view, with the columns the award reader takes from it.
+  create table procurement_v3.da_parties_public (source_name text, party_kind text, portal_party_id text,
+    fiscal_code_clean text, name_as_written text, name_masked boolean);
 `;
 
 const GRANTS = `
@@ -175,6 +184,8 @@ const GRANTS = `
   grant select on procurement_v3.supplier_names_public, procurement_v3.party_public_names
     to ca_api, ca_nogrant, ca_nod6;
   grant select on procurement_v3.party_public_names to ca_nonames;
+  -- The purchases' parties: the API login only.
+  grant select on procurement_v3.da_parties_public to ca_api;
   -- The D6 gate (SEC-GRANTS-PROC-2211): every login but ca_nod6.
   grant select on procurement_v3.supplier_disclosure to ca_api, ca_nogrant, ca_nonames;
 `;
@@ -276,10 +287,24 @@ const load = async (db: Kysely<ProdDatabase>): Promise<void> => {
 
   // Parties.
   await sql`insert into core.organizations values (1, ${BUYER}, ${BUYER_NAME}, null, 'public'),
-    (2, ${PERSON_BUYER}, ${PERSON_REGISTRY_NAME}, null, 'public')`.execute(db);
+    (2, ${PERSON_BUYER}, ${PERSON_REGISTRY_NAME}, null, 'public'),
+    (3, ${PORTAL_BUYER}, ${PORTAL_BUYER}, null, 'public'),
+    (4, ${MASKED_PORTAL_BUYER}, ${MASKED_PORTAL_BUYER}, null, 'public')`.execute(db);
   await sql`insert into procurement_v3.party_public_names values
     (${BUYER}, ${BUYER_NAME}, true, true),
-    (${PERSON_BUYER}, ${PERSON_REGISTRY_NAME}, true, true)`.execute(db);
+    (${PERSON_BUYER}, ${PERSON_REGISTRY_NAME}, true, true),
+    (${PORTAL_BUYER}, ${PORTAL_BUYER}, true, true),
+    (${MASKED_PORTAL_BUYER}, ${MASKED_PORTAL_BUYER}, true, true)`.execute(db);
+  // The archive's row is stored first; the main portal's must win. The second buyer's preferred row
+  // is plain and its archive row masked: any masked buyer row withholds the portal name. A
+  // registry-named buyer has a purchase row too, which is never read.
+  await sql`insert into procurement_v3.da_parties_public values
+    (${ARCHIVE}, 'buyer', 'a1', ${PORTAL_BUYER}, 'ASOCIATIA VECHE A TESTULUI', false),
+    (${MAIN_PORTAL}, 'buyer', 'm1', ${PORTAL_BUYER}, ${PORTAL_NAME}, false),
+    (${MAIN_PORTAL}, 'supplier', 'm2', ${PORTAL_BUYER}, 'FURNIZOR CU ACELASI COD', false),
+    (${MAIN_PORTAL}, 'buyer', 'm3', ${MASKED_PORTAL_BUYER}, 'CABINET NEMASCAT', false),
+    (${ARCHIVE}, 'buyer', 'a2', ${MASKED_PORTAL_BUYER}, 'Io*** Po*****', true),
+    (${MAIN_PORTAL}, 'buyer', 'm4', ${BUYER}, 'PRIMARIA SCRISA ALTFEL', false)`.execute(db);
   await sql`insert into procurement_v3.supplier_privacy (fiscal_code_clean, supplier_kind, public, method)
     values (${GATE_WINNER}, 'company', true, 'test'), (${PERSON_BUYER}, 'sole_trader', false, 'test'),
       (${GATE_MASKED_WINNER}, 'company', true, 'test'), (${TWO_SOURCE_WINNER}, 'company', true, 'test'),
@@ -352,6 +377,9 @@ const load = async (db: Kysely<ProdDatabase>): Promise<void> => {
     { pub: '1007', contract: '1', amount: null, day: '2022-02-02', buyer: BUYER },
     // A person buyer's record.
     { pub: '2001', contract: '1', amount: '10.00', day: '2024-04-04', buyer: PERSON_BUYER },
+    // Buyers no registry names, each with one record won by an unidentified party.
+    { pub: '5001', contract: '1', amount: '70.00', day: '2024-06-06', buyer: PORTAL_BUYER },
+    { pub: '5002', contract: '1', amount: '80.00', day: '2024-07-07', buyer: MASKED_PORTAL_BUYER },
     // Another buyer: 3001 won by the masked gate code alone (2023); 3002 a joint win of both gate codes
     // (2022); 3003 the masked gate code before the floor (2020).
     { pub: '3001', contract: '1', amount: '99.00', day: '2023-03-03', buyer: OTHER_BUYER },
@@ -383,6 +411,8 @@ const load = async (db: Kysely<ProdDatabase>): Promise<void> => {
     ['1007', 'Contact: ion@example.ro', '2022-02-02'],
     ['1008', 'Act aditional', '2025-09-09'],
     ['2001', 'Servicii PFA', '2024-04-04'],
+    ['5001', 'Colectare deseuri', '2024-06-06'],
+    ['5002', 'Servicii de apa', '2024-07-07'],
     ['900', 'Prima aparitie', '2025-05-05'],
     ['3001', 'Furnituri', '2023-03-03'],
     ['3002', 'Asociere', '2022-02-02'],
@@ -404,6 +434,8 @@ const load = async (db: Kysely<ProdDatabase>): Promise<void> => {
     winnerSql('1007', '1', 'w2', 2, NO_NAMES_ROW_WINNER),
     winnerSql('1007', '1', 'w3', 3, null),
     winnerSql('2001', '1', 'w1', 1, GATE_WINNER),
+    winnerSql('5001', '1', 'w1', 1, null),
+    winnerSql('5002', '1', 'w1', 1, null),
     winnerSql('901', '1', 'w1', 1, GATE_WINNER),
     winnerSql('3001', '1', 'w1', 1, GATE_MASKED_WINNER),
     winnerSql('3002', '1', 'w1', 1, GATE_MASKED_WINNER),
@@ -896,6 +928,40 @@ describe('a buyer’s contract awards', () => {
     const raw = JSON.stringify([summary, page]);
     expect(raw).not.toContain(PERSON_REGISTRY_NAME);
     expect(raw).not.toContain('POPESCU');
+  });
+
+  it('names a buyer no registry names as the portal writes it, and says so', async () => {
+    const summary = (await caBuyerSummary(deps, { buyerFiscalCode: PORTAL_BUYER }))._unsafeUnwrap();
+    // The main portal's buyer row, not the archive's and not a supplier's with the same code.
+    expect(summary.buyer).toMatchObject({
+      displayKind: 'authority',
+      name: PORTAL_NAME,
+      nameSource: 'portal',
+    });
+    const page = (
+      await listCaBuyerRecords(deps, { buyerFiscalCode: PORTAL_BUYER, page: 1, pageSize: 5 })
+    )._unsafeUnwrap();
+    expect(page.items[0]?.buyer).toMatchObject({ name: PORTAL_NAME, nameSource: 'portal' });
+    // A registry name stays, whatever the portal writes.
+    const named = (await caBuyerSummary(deps, { buyerFiscalCode: BUYER }))._unsafeUnwrap();
+    expect(named.buyer).toMatchObject({ name: BUYER_NAME, nameSource: 'registry' });
+  });
+
+  it('takes no portal name the parties view masks, and none without its grant', async () => {
+    const before = { displayKind: 'authority', name: MASKED_PORTAL_BUYER, nameSource: 'registry' };
+    const masked = (
+      await caBuyerSummary(deps, { buyerFiscalCode: MASKED_PORTAL_BUYER })
+    )._unsafeUnwrap();
+    expect(masked.buyer).toMatchObject(before);
+    expect(JSON.stringify(masked)).not.toContain('CABINET');
+    if (noNames === undefined) throw new Error('no database');
+    const withoutGrant = (
+      await caBuyerSummary(
+        { repo: makeCaRecordsRepo(noNames, true) },
+        { buyerFiscalCode: PORTAL_BUYER }
+      )
+    )._unsafeUnwrap();
+    expect(withoutGrant.buyer).toMatchObject({ ...before, name: PORTAL_BUYER });
   });
 
   it('names no buyer it has no record for', async () => {
