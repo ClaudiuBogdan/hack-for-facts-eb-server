@@ -64,6 +64,15 @@ describe('hidden names', () => {
     );
   });
 
+  it('finds a name behind an escaped line break that looks like the start of another', () => {
+    const list = [
+      { ...entry, name: 'Nhadasa Popescu' },
+      { ...entry, name: 'Hadasa Exemplescu' },
+    ];
+    const text = JSON.stringify('semnat\nHadasa Exemplescu');
+    expect(makeHiddenNames(list).mask(text).value).not.toMatch(/hadasa/iu);
+  });
+
   it('never writes the word of a search into an answer', () => {
     expect(HIDDEN_SEARCH_WORD).toMatch(/^[a-z]+$/u);
     expect(makeHiddenNames([entry]).mask(`/?q=${HIDDEN_SEARCH_WORD}`).value).toBe('/?q=[nume]');
