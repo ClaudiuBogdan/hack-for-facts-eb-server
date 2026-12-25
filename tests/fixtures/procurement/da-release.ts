@@ -435,3 +435,17 @@ export const makeFakeDaRepo = (options: FakeDaRepoOptions = {}): DaReleaseRepo =
     },
   };
 };
+
+/** The parties view of today: it lists a supplier whose code is shown, disclosed or not. */
+export const SHOWN_PARTIES_VIEW = `
+  create or replace view procurement_v3.da_parties_public with (security_barrier = true) as
+  select source_name, party_kind, portal_party_id, fiscal_code_clean, fiscal_code_status,
+         case when party_kind = 'buyer' then name_as_written end as name_as_written,
+         case when party_kind = 'supplier' then coalesce(fiscal_code_clean in (
+           select fiscal_code_clean from procurement_v3.supplier_disclosure), false) end
+           as supplier_disclosed
+  from procurement_v3.da_parties
+  where party_kind = 'buyer'
+     or fiscal_code_clean in (select fiscal_code_clean from procurement_v3.supplier_disclosure)
+     or (fiscal_code_status = 'valid' and fiscal_code_clean in (
+       select fiscal_code_clean from procurement_v3.supplier_names_public))`;

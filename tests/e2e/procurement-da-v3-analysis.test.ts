@@ -68,6 +68,7 @@ import {
   NATURAL_PERSON,
   PURCHASES,
   SECRET,
+  SHOWN_PARTIES_VIEW,
   SOLE_TRADER,
   UNVERIFIED,
 } from '../fixtures/procurement/da-release.js';
@@ -2819,6 +2820,114 @@ describe('DA party names of a natural-person form (PROC-DNZ3)', () => {
       await app.close();
       await api.destroy();
       await dropOnrcFormsRelations(admin);
+    }
+  });
+});
+
+/**
+ * The company page shows one sentence for a supplier that is not shown and for a company without
+ * purchases, so the analysis must give both the same answer, caveats included. Only the echo of the
+ * scope (`meta.canonicalScope`) may differ, and the page does not read it.
+ */
+describe('a withheld supplier against a company without purchases', () => {
+  it('gives both the same stats, breakdown and series, through the production wiring', async () => {
+    if (db === undefined || container === undefined) throw new Error('no database');
+    /** Public and cleared, without a purchase; and a code the platform has never seen. */
+    const WITHOUT = '9920001';
+    const UNKNOWN = '9920002';
+    await sql.raw(approvedAnalysisGrants(await columnsOf(db))).execute(db);
+    await sql`insert into procurement_v3.supplier_privacy (fiscal_code_clean, public, supplier_kind)
+      values (${WITHOUT}, true, 'company')`.execute(db);
+    // The state of today: a withheld supplier's code can be shown, and its purchases still are not.
+    await sql`insert into procurement_v3.supplier_names_public values
+      (${WITHOUT}, 'code_only', null, true), (${SOLE_TRADER.fiscalCode}, 'masked', 'EXEMPLU M*** PFA', true)
+      on conflict (fiscal_code_clean) do nothing`.execute(db);
+    await sql.raw(SHOWN_PARTIES_VIEW).execute(db);
+    const api = new Kysely<ProdDatabase>({
+      dialect: new PostgresDialect({
+        pool: new pg.Pool({
+          host: container.getHost(),
+          port: container.getPort(),
+          database: container.getDatabase(),
+          user: API_LOGIN,
+          password: API_LOGIN,
+          max: 2,
+        }),
+      }),
+    });
+    const module = makeProcurementModule({
+      naturalPersonForms: noNaturalPersonForms,
+      db: api,
+      warmCache: false,
+      legacyEnabled: false,
+      daV3Enabled: true,
+      supplierDisclosure: makeSupplierDisclosureRepo(api, true),
+    });
+    const { typeDefs } = mergeGraphqlSlices(baseTypeDefs, [module.graphqlSlice]);
+    const app = fastifyLib({ logger: false });
+    const META = `meta { answerability reason policyKey grain valueBasis dateBasis population buildId
+      counts { rows withValue } undatedInScope { count valueRon } provisional caveats
+      disclosureKey caAwardDayFrom }`;
+    const breakdown = (dimension: string) => (scope: string) =>
+      `procurementBreakdown(scope: ${scope}, dimension: ${dimension}, topN: 10) {
+        grain dimension rankedBy buckets { key kind recordCount withValueCount valueAwardedSum
+        valueSum shareOfScope displayKind displayName } valueWithheldAssociationSum ${META} }`;
+    const series = (bucket: string, measure: string) => (scope: string) =>
+      `procurementSeries(scope: ${scope}, bucket: ${bucket}, measure: ${measure}) {
+        grain measure bucket points { bucket value } ${META} }`;
+    /** Every read of the company page. */
+    const READS: Readonly<Record<string, (scope: string) => string>> = {
+      stats: (
+        scope
+      ) => `procurementStats(scope: ${scope}) { blocks { grain recordCount withValueCount
+        withEstimatedCount valueAwardedSum valueEstimatedSum valueCeilingSum valueModAdjustedSum
+        valueAwardedMatchedSum avgValueAwarded valueWithheldAssociationSum minMonth maxMonth
+        moneyVerdicts { measure answerability reason caveats } ${META} } }`,
+      buyers: breakdown('authority'),
+      divisions: breakdown('cpvDivision'),
+      moneyByYear: series('year', 'valueAwardedSum'),
+      moneyByMonth: series('month', 'valueAwardedSum'),
+      recordsByMonth: series('month', 'recordCount'),
+    };
+    /** The whole response with its status and cache header; the scope's echo is not asked for. */
+    const answerOf = async (read: (scope: string) => string, code: string) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/graphql',
+        headers: { 'content-type': 'application/json' },
+        payload: JSON.stringify({
+          query: `{ ${read(`{ grain: direct_acquisition, supplierCui: "${code}" }`)} }`,
+        }),
+      });
+      return {
+        status: res.statusCode,
+        cache: res.headers['cache-control'],
+        body: res.json<{ errors?: unknown }>(),
+      };
+    };
+    try {
+      await app.register(
+        makeGraphQLPlugin({
+          schema: [typeDefs],
+          resolvers: [{ ...scalarResolvers, ...module.graphqlResolvers }],
+          isProduction: false,
+          enableGraphiQL: false,
+        })
+      );
+      await app.ready();
+      for (const [name, read] of Object.entries(READS)) {
+        const without = await answerOf(read, WITHOUT);
+        expect(without.status, name).toBe(200);
+        expect(without.body.errors, name).toBeUndefined();
+        for (const code of [SOLE_TRADER.fiscalCode ?? '', UNVERIFIED.fiscalCode ?? '', UNKNOWN]) {
+          expect(await answerOf(read, code), `${name} ${code}`).toEqual(without);
+        }
+        // The comparison can tell answers apart: a company with purchases gives another one.
+        expect(await answerOf(read, COMPANY.fiscalCode ?? ''), name).not.toEqual(without);
+      }
+    } finally {
+      await app.close();
+      await api.destroy();
     }
   });
 });
