@@ -210,12 +210,12 @@ describe('getIncomingMoney', () => {
 
   it('applies a flow-type exclusion to both statements', async () => {
     const { captured, repo } = build();
-    await repo.getIncomingMoney(PAYEE, 50, { excludeFlowTypes: ['direct_acquisition'] });
+    await repo.getIncomingMoney(PAYEE, 50, { excludeFlowTypes: ['pnrr_payment'] });
     const statements = flowStatements(captured);
     expect(statements).toHaveLength(2);
     for (const statement of statements) {
       expect(statement.sql.match(/flow_type"? not in \(/gu)).toHaveLength(1);
-      expect(statement.parameters.filter((p) => p === 'direct_acquisition')).toHaveLength(1);
+      expect(statement.parameters.filter((p) => p === 'pnrr_payment')).toHaveLength(1);
     }
   });
 
@@ -224,9 +224,9 @@ describe('getIncomingMoney', () => {
     await repo.getIncomingMoney(PAYEE, 50, { excludeFlowTypes: [] });
     const statements = flowStatements(captured);
     expect(statements).toHaveLength(2);
-    // The one kind that no read returns (`flows-unallocated-types.test.ts`).
+    // The two kinds that no read of the table returns (`flows-unallocated-types.test.ts`).
     for (const statement of statements)
-      expect(statement.sql).toMatch(/flow_type"? not in \(\$\d+\)/u);
+      expect(statement.sql).toMatch(/flow_type"? not in \(\$\d+, \$\d+\)/u);
   });
 
   it('ranks payer and kind by sum, ties by payer code and kind, and leaves out codes it does not serve', async () => {

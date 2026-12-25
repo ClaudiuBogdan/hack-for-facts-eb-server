@@ -179,6 +179,17 @@ The cross-source money graph. Columns (live): `flow_type`, `source_id`,
 `amount_eur`, `currency`, `flow_date`, `flow_year`, `title`,
 `classification_system`, `classification_code`, `county_name`, `attrs`.
 
+Direct purchases (`direct_acquisition`) do not come from this table: no read returns
+its rows of that kind. They come from the reviewed purchase release, through the
+kernel's `DirectPurchasesPort` (`shell/repo/direct-purchases-repo.ts`, on the
+procurement grant): the monthly sums per supplier and per buyer of `procurement_v3`,
+from 2018 on. A record is a counted purchase (accepted, with a confirmed value). A
+supplier's purchases are read only while its code is disclosed and shown; for any
+other code the answer is the one of a code without purchases. `withDirectPurchases`
+puts the kind beside the others in the flow summary (both directions), the incoming
+money of a payee and its top payers; the payees of a buyer, the flow list, the
+network and the grouped aggregates have none. A failed read fails the whole answer.
+
 Kernel `FlowsRepo` (the **only** repo that reads `flows.money_flows`): flow
 summary by CUI+direction, top counterparties, paginated flow list (cursor),
 counterparty network (depth-bounded), grouped aggregates (`aggregateFlows`).
@@ -701,7 +712,8 @@ slot; no per-request gate logic.
   `procurement.procurement_flow_facts_v1`, `pnrr.payments`), owned by that module.
 - **Never mix grains in one answer.** A response that combines `flows.money_flows`
   with a source rollup must label both grains. Each plan declares, per flow
-  question, which source is authoritative.
+  question, which source is authoritative. Direct purchases stand beside the other
+  kinds from their own release (§4.3), as one `flow_type`, never added to another.
 - **Never add amounts of different `flow_type`s.** Each is its own kind of money,
   and the same money can stand in two of them (a commitment and its payments). A
   flow total is served for flows of one type only and is null otherwise

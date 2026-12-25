@@ -199,7 +199,7 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
         const financialFields = selectedSubfieldNames(info, 'financials');
         const composition = unwrap(
           await makeCompanyComposition(deps, args.cui, {
-            publicMoney: selected.has('publicMoney'),
+            publicMoney: selected.has('publicMoney') || selected.has('directPurchaseCoverage'),
             omitTopPayers: !selectedSubfieldNames(info, 'publicMoney').has('topPayers'),
             financialQualityAssessment: selected.has('financialQualityAssessment'),
             registrationDiff: selected.has('registrationDiff'),
@@ -478,6 +478,9 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
       // ~1.2s-on-a-high-degree-payee flows scan included). An ordinary part
       // failure stays this nullable field's error while access holds.
       publicMoney: (parent: object) => unwrap(partsOf(parent)?.publicMoney ?? notPrepared()),
+      // The same read as publicMoney, whichever of the two is selected.
+      directPurchaseCoverage: (parent: object) =>
+        unwrap(partsOf(parent)?.directPurchaseCoverage ?? notPrepared()),
       // Advisory quality flags — same pattern.
       financialQualityAssessment: (parent: object) =>
         unwrap(partsOf(parent)?.financialQualityAssessment ?? notPrepared()),

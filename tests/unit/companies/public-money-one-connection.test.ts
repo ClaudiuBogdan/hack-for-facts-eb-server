@@ -40,6 +40,8 @@ const PAYER = '9920002';
 const FLOWS = /flows"?\."?money_flows/u;
 const TOTALS = 'group by flow_year, flow_type';
 const PAYERS = 'group by payer_cui';
+/** The reviewed release's sums per supplier, and its buyers of one supplier. */
+const PURCHASES = /da_rollup_(?:authority_)?supplier_month/u;
 
 interface Meter {
   /** Connections checked out right now, and the most at once. */
@@ -80,6 +82,13 @@ const respond = (
     loads.n += 1;
     return [{ release: true, privacy: true }];
   }
+  if (text.includes('da_rollup_authority_supplier_month')) {
+    return [{ cui: PAYER, total: '12.00', count: '2' }];
+  }
+  if (text.includes('da_rollup_supplier_month')) {
+    return [{ through: '2026-11-30', year: 2025, count: '2', total: '12.00' }];
+  }
+  if (text.includes('as through')) return [{ through: '2026-11-30' }];
   const publication = publications[Math.min(loads.n - 1, publications.length - 1)];
   if (text.includes('max(data_as_of)')) return [{ as_of: publication?.asOf ?? null }];
   if (text.includes('supplier_disclosure')) {
@@ -204,13 +213,12 @@ const compose = async (db: Kysely<ProdDatabase>, omitTopPayers = false) => {
   )._unsafeUnwrap();
 };
 
-const publicMoney = async (db: Kysely<ProdDatabase>) =>
-  (await compose(db))?.publicMoney?._unsafeUnwrap();
-
 const PUBLISHED = '2026-12-09T03:00:00.000000Z';
 const REPUBLISHED = '2026-12-09T03:30:00.000000Z';
-/** Two kinds left out: the one no read returns, and direct acquisitions. */
+/** The two kinds no read of the flow table returns: unallocated amounts and direct purchases. */
 const DA_EXCLUSION = /flow_type"? not in \(\$\d+, \$\d+\)/u;
+const purchaseReads = (meter: Meter): number =>
+  meter.statements.filter((text) => PURCHASES.test(text)).length;
 
 describe('Company.publicMoney on the kernel pool', () => {
   it('reads only the totals for SSR and preserves the disclosure exclusion', async () => {
@@ -220,18 +228,27 @@ describe('Company.publicMoney on the kernel pool', () => {
     expect(meter.flowStatements).toHaveLength(1);
     expect(meter.flowStatements[0]).toContain(TOTALS);
     expect(meter.flowStatements[0]).toMatch(DA_EXCLUSION);
+    expect(purchaseReads(meter)).toBe(0);
     expect(meter.statements.some((text) => text.includes('organizations'))).toBe(false);
   });
 
   it('reads a public supplier on one connection at a time, with its DA money', async () => {
     const meter = newMeter();
-    const money = await publicMoney(meteredDb(meter, [{ asOf: PUBLISHED, codes: [PAYEE] }]));
-    expect(money?.flowCount).toBe(3);
-    expect(money?.topPayers.map((p) => p.cui)).toEqual([PAYER]);
+    const composition = await compose(meteredDb(meter, [{ asOf: PUBLISHED, codes: [PAYEE] }]));
+    const money = composition?.publicMoney?._unsafeUnwrap();
+    expect(money?.flowCount).toBe(5);
+    expect(money?.topPayers.map((p) => [p.cui, p.flowType, p.totalRon])).toEqual([
+      [PAYER, 'procurement_contract', '30.00'],
+      [PAYER, 'direct_acquisition', '12.00'],
+    ]);
+    expect(composition?.directPurchaseCoverage?._unsafeUnwrap()).toEqual({
+      ...{ from: '2018-01-01', through: '2026-11-30', state: 'COVERED' },
+    });
+    expect(purchaseReads(meter)).toBe(2);
     expect(meter.maxHeld).toBe(1);
     expect(meter.flowStatements).toHaveLength(2);
     expect(meter.maxFlowsInFlight).toBe(1);
-    expect(meter.flowStatements.some((text) => DA_EXCLUSION.test(text))).toBe(false);
+    expect(meter.flowStatements.every((text) => DA_EXCLUSION.test(text))).toBe(true);
     // The follow-up lookups ran (names, then the mask's forms), also one at a time.
     expect(meter.statements.some((text) => /core"?\."?organizations/u.test(text))).toBe(true);
     expect(meter.statements.some((text) => text.includes('onrc_current_publication'))).toBe(true);
@@ -239,8 +256,12 @@ describe('Company.publicMoney on the kernel pool', () => {
 
   it('reads a withheld supplier on one connection at a time, without its DA money', async () => {
     const meter = newMeter();
-    const money = await publicMoney(meteredDb(meter, [{ asOf: PUBLISHED, codes: [] }]));
-    expect(money?.flowCount).toBe(3);
+    const composition = await compose(meteredDb(meter, [{ asOf: PUBLISHED, codes: [] }]));
+    expect(composition?.publicMoney?._unsafeUnwrap()?.flowCount).toBe(3);
+    expect(composition?.directPurchaseCoverage?._unsafeUnwrap()).toEqual({
+      ...{ from: '2018-01-01', through: '2026-11-30', state: 'NONE_SHOWN' },
+    });
+    expect(purchaseReads(meter)).toBe(0);
     expect(meter.maxHeld).toBe(1);
     expect(meter.flowStatements).toHaveLength(2);
     expect(meter.maxFlowsInFlight).toBe(1);
@@ -249,21 +270,21 @@ describe('Company.publicMoney on the kernel pool', () => {
 
   it('re-reads without DA money, one connection at a time, when a publish withholds it mid-request', async () => {
     const meter = newMeter();
-    await publicMoney(
+    const composition = await compose(
       meteredDb(meter, [
         { asOf: PUBLISHED, codes: [PAYEE] },
         { asOf: REPUBLISHED, codes: [] },
       ])
     );
+    const kinds = composition?.publicMoney?._unsafeUnwrap()?.byFlowType;
+    expect(kinds?.map((kind) => kind.flowType)).toEqual(['procurement_contract']);
+    expect(composition?.directPurchaseCoverage?._unsafeUnwrap()?.state).toBe('NONE_SHOWN');
+    // Read once, while the first publication showed it, and not again.
+    expect(purchaseReads(meter)).toBe(2);
     expect(meter.maxHeld).toBe(1);
     expect(meter.maxFlowsInFlight).toBe(1);
     expect(meter.flowStatements).toHaveLength(4);
-    expect(meter.flowStatements.map((text) => DA_EXCLUSION.test(text))).toEqual([
-      false,
-      false,
-      true,
-      true,
-    ]);
+    expect(meter.flowStatements.every((text) => DA_EXCLUSION.test(text))).toBe(true);
   });
 
   it('releases the connection and stops when a statement fails, and serves the Company without it', async () => {

@@ -156,6 +156,7 @@ const gatedFlows = (events: string[]) => {
           byYear: [],
         },
         topPayers: [],
+        directPurchasesThrough: null,
       });
     }),
   };

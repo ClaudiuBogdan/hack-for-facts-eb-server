@@ -24,14 +24,17 @@
  */
 
 import { sql, type Kysely } from 'kysely';
-import { ok, type Result } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 
+import { makeDirectPurchasesRepo, withDirectPurchases } from './direct-purchases-repo.js';
 import { makeDocumentRepo } from './document-repo.js';
-import { makeFlowsRepo, withPartyCodeRefusal } from './flows-repo.js';
+import { canonicalNames, makeFlowsRepo, withPartyCodeRefusal } from './flows-repo.js';
+import { DIRECT_PURCHASE_FLOW } from '../../core/direct-purchases.js';
+import { serviceUnavailable, type ApiError } from '../../core/errors.js';
 import { FiscalCodeSet, type PublicSupplierCodes } from '../../core/types.js';
 
-import type { ApiError } from '../../core/errors.js';
 import type {
+  DirectPurchasesPort,
   DocumentRepo,
   FlowReadOptions,
   FlowsRepo,
@@ -42,7 +45,6 @@ import type { ProdDatabase } from '../db/types.js';
 const SCHEMA = 'procurement_v3';
 /** How long an ABSENT or unreadable source is trusted before it is probed again. */
 const ABSENT_TTL_MS = 60_000;
-const DIRECT_ACQUISITION_FLOW = 'direct_acquisition';
 
 /** The public codes, in the platform's form (no leading zeros). */
 const EMPTY: PublicSupplierCodes = new FiscalCodeSet([], null);
@@ -179,75 +181,60 @@ export const makeSupplierDisclosureRepo = (
 };
 
 /**
- * Withhold a non-public code's direct-acquisition money from its incoming flow
- * summaries and counterparties (counts, sums, years and the per-type rows).
- * Outgoing flows (the code as payer, e.g. a buyer) are unchanged.
+ * Withhold a non-public code's direct purchases from its incoming flows (counts, sums, years and the
+ * per-type rows). Outgoing flows (the code as payer, e.g. a buyer) name no supplier, and no other
+ * flow read has the kind (`withDirectPurchases`).
  */
 export const withSupplierDisclosure = (
   flows: FlowsRepo,
   disclosure: SupplierDisclosurePort
 ): FlowsRepo => {
-  const withDa = (options: FlowReadOptions | undefined): FlowReadOptions => ({
-    ...options,
-    excludeFlowTypes: [...(options?.excludeFlowTypes ?? []), DIRECT_ACQUISITION_FLOW],
-  });
-  const isPublic = async (cui: string, fresh = false): Promise<boolean> => {
+  /** An unreadable publication is an error here: withheld and none shown must not hide a failure. */
+  const isPublic = async (cui: string, fresh = false): Promise<Result<boolean, ApiError>> => {
     const codes = await disclosure.publicSupplierCodes({ fresh });
-    return codes.isOk() && codes.value.has(cui);
+    return codes.andThen((read) =>
+      read.asOf === null
+        ? err(serviceUnavailable('the public suppliers could not be read'))
+        : ok(read.has(cui))
+    );
   };
   /**
-   * A code's incoming flows carry its DA money only while it is public, checked
-   * before AND after the read (a nightly publish can withhold it mid-request).
+   * A code's incoming flows carry its direct purchases only while it is public, checked before AND
+   * after the read (a nightly publish can withhold it mid-request).
    */
   const incoming = async <T>(
     cui: string,
     options: FlowReadOptions | undefined,
-    read: (options: FlowReadOptions | undefined) => Promise<T>
-  ): Promise<T> => {
-    if (!(await isPublic(cui))) return read(withDa(options));
+    read: (options: FlowReadOptions | undefined) => Promise<Result<T, ApiError>>
+  ): Promise<Result<T, ApiError>> => {
+    const without = () =>
+      read({
+        ...options,
+        excludeFlowTypes: [...(options?.excludeFlowTypes ?? []), DIRECT_PURCHASE_FLOW],
+      });
+    const before = await isPublic(cui);
+    if (before.isErr()) return err(before.error);
+    if (!before.value) return without();
     const result = await read(options);
-    return (await isPublic(cui, true)) ? result : read(withDa(options));
+    const after = await isPublic(cui, true);
+    if (after.isErr()) return err(after.error);
+    return after.value ? result : without();
   };
+  if (!disclosure.enforced) return flows;
   return {
     ...flows,
     getFlowSummary: (cui, direction, includeYearBreakdown, options) =>
-      !disclosure.enforced || direction !== 'in'
-        ? flows.getFlowSummary(cui, direction, includeYearBreakdown, options)
-        : incoming(cui, options, (o) =>
+      direction === 'in'
+        ? incoming(cui, options, (o) =>
             flows.getFlowSummary(cui, direction, includeYearBreakdown, o)
-          ),
-    // Outgoing counterparties are payees, named and ranked: while D6 is enforced
-    // they carry no DA money at all (a payee may be a withheld supplier).
+          )
+        : flows.getFlowSummary(cui, direction, includeYearBreakdown, options),
     getTopCounterparties: (cui, direction, limit, options) =>
-      !disclosure.enforced
-        ? flows.getTopCounterparties(cui, direction, limit, options)
-        : direction === 'out'
-          ? flows.getTopCounterparties(cui, direction, limit, withDa(options))
-          : incoming(cui, options, (o) => flows.getTopCounterparties(cui, direction, limit, o)),
-    // A payee's incoming money (Company.publicMoney): gated as the incoming summary and
-    // counterparties are, by one check before and one after its single read.
+      direction === 'in'
+        ? incoming(cui, options, (o) => flows.getTopCounterparties(cui, direction, limit, o))
+        : flows.getTopCounterparties(cui, direction, limit, options),
     getIncomingMoney: (cui, limit, options) =>
-      !disclosure.enforced
-        ? flows.getIncomingMoney(cui, limit, options)
-        : incoming(cui, options, (o) => flows.getIncomingMoney(cui, limit, o)),
-    // Per-flow lists and the network name every counterparty: while D6 is enforced
-    // they carry no direct-acquisition flow at all (no caller today; gated so a
-    // future caller cannot bypass D6).
-    listFlows: async (cui, options) => {
-      if (!disclosure.enforced) return flows.listFlows(cui, options);
-      if (options.flowType === DIRECT_ACQUISITION_FLOW) return ok({ items: [], next: null });
-      return flows.listFlows(cui, {
-        ...options,
-        excludeFlowTypes: [...(options.excludeFlowTypes ?? []), DIRECT_ACQUISITION_FLOW],
-      });
-    },
-    getCounterpartyNetwork: (rootCui, depth, nodeLimit, options) =>
-      flows.getCounterpartyNetwork(
-        rootCui,
-        depth,
-        nodeLimit,
-        disclosure.enforced ? withDa(options) : options
-      ),
+      incoming(cui, options, (o) => flows.getIncomingMoney(cui, limit, o)),
   };
 };
 
@@ -290,15 +277,22 @@ export const makeDisclosedReadRepos = (
   disclosureDb: Kysely<ProdDatabase> = db
 ): {
   readonly supplierDisclosure: SupplierDisclosurePort;
+  readonly directPurchases: DirectPurchasesPort;
   readonly flowsRepo: FlowsRepo;
   readonly documentRepo: DocumentRepo;
 } => {
   const supplierDisclosure = makeSupplierDisclosureRepo(disclosureDb, enforced, Date.now, log);
+  // The purchase release is read with the same grant as the disclosure.
+  const directPurchases = makeDirectPurchasesRepo(disclosureDb);
+  const flows = withDirectPurchases(makeFlowsRepo(db), directPurchases, (cuis) =>
+    canonicalNames(db, cuis)
+  );
   return {
     supplierDisclosure,
+    directPurchases,
     // The gate reads for the queried code before the repository does, so the
     // identifier refusal is applied once more outside it.
-    flowsRepo: withPartyCodeRefusal(withSupplierDisclosure(makeFlowsRepo(db), supplierDisclosure)),
+    flowsRepo: withPartyCodeRefusal(withSupplierDisclosure(flows, supplierDisclosure)),
     documentRepo: withDocumentDisclosure(makeDocumentRepo(db), supplierDisclosure),
   };
 };

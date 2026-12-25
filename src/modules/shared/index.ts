@@ -53,6 +53,7 @@ import type {
   ContributorRegistry,
   DocumentRepo,
   FlowsRepo,
+  DirectPurchasesPort,
   SupplierDisclosurePort,
   IdentityRepo,
   LegalActByIdLoader,
@@ -127,6 +128,8 @@ export interface Kernel {
   readonly naturalPersonForms: NaturalPersonFormRepo;
   /** Site-wide D6: the public DA supplier codes (see `SupplierDisclosurePort`). */
   readonly supplierDisclosure: SupplierDisclosurePort;
+  /** Direct purchases from the reviewed release (see `DirectPurchasesPort`); the flows repo has them in. */
+  readonly directPurchases: DirectPurchasesPort;
   readonly documentRepo: DocumentRepo;
   readonly clients: KernelClients;
   readonly cache: KernelCache;
@@ -215,7 +218,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     config.logger ?? console,
     procurement.db
   );
-  const { supplierDisclosure, documentRepo } = disclosed;
+  const { supplierDisclosure, directPurchases, documentRepo } = disclosed;
   const flowsRepo = maskedFlowsRepo(disclosed.flowsRepo, naturalPersonForms);
 
   // Prefer the search-only key (read paths shouldn't carry the master key);
@@ -405,6 +408,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     flowsRepo,
     naturalPersonForms,
     supplierDisclosure,
+    directPurchases,
     documentRepo,
     clients,
     cache,
@@ -483,6 +487,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
 // Re-export the kernel public types modules depend on.
 export { makeOpenSearchClient };
 export * from './core/errors.js';
+export { DIRECT_PURCHASE_FLOW, DIRECT_PURCHASES_FROM } from './core/direct-purchases.js';
 export { describeKind, describeSum, listKinds } from './core/flow-totals.js';
 export * from './core/types.js';
 export * from './core/pagination.js';

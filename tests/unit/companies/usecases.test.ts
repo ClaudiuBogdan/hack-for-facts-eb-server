@@ -209,6 +209,7 @@ const stubFlows = (over: Partial<FlowsRepo> = {}): FlowsRepo => ({
         byYear: [],
       },
       topPayers: [],
+      directPurchasesThrough: null,
     })
   ),
   listFlows: vi.fn(async () => ok({ items: [], next: null })),
@@ -286,6 +287,7 @@ describe('makeCompanyProfile', () => {
             ...{ totalAmountRon: '1816445170.99', flowCount: 3 },
           },
         ],
+        directPurchasesThrough: '2026-11-30',
       })
     );
     const d = deps({ flows: { getIncomingMoney } });
@@ -334,6 +336,7 @@ describe('makeCompanyProfile', () => {
               byFlowType: [kind('pnrr_commitment', '512.30'), kind('pnrr_payment', '305.70')],
             },
             topPayers: [],
+            directPurchasesThrough: null,
           })
         ),
       },
@@ -375,6 +378,35 @@ describe('makeCompanyProfile', () => {
   it('returns null public money when the company is not a flows payee', async () => {
     const res = await makeCompanyProfile(deps(), '2816464');
     expect((res as { value: { publicMoney: unknown } }).value.publicMoney).toBeNull();
+  });
+
+  it('gives the period of the direct purchases, also without public money', async () => {
+    const empty = (await stubFlows().getIncomingMoney('9920001', 50))._unsafeUnwrap();
+    const kind = (flowType: string) => ({
+      ...{ flowType, count: 1, knownAmountCount: 1, totalAmountRon: '5.00' },
+    });
+    const snapshotOf = async (kinds: readonly string[]) => {
+      const byFlowType = kinds.map(kind);
+      const summary = { ...empty.summary, count: kinds.length, byFlowType };
+      const getIncomingMoney = vi.fn(async () =>
+        ok({ ...empty, summary, directPurchasesThrough: '2026-11-30' })
+      );
+      const d = deps({ flows: { getIncomingMoney } });
+      return (await makeCompanyProfile(d, '9920001'))._unsafeUnwrap();
+    };
+    const period = { from: '2018-01-01', through: '2026-11-30' };
+    const none = await snapshotOf([]);
+    expect(none?.publicMoney).toBeNull();
+    expect(none?.directPurchaseCoverage).toEqual({ ...period, state: 'NONE_SHOWN' });
+    const contracts = await snapshotOf(['procurement_contract']);
+    expect(contracts?.directPurchaseCoverage).toEqual({ ...period, state: 'NONE_SHOWN' });
+    const sold = await snapshotOf(['procurement_contract', 'direct_acquisition']);
+    expect(sold?.directPurchaseCoverage).toEqual({ ...period, state: 'COVERED' });
+  });
+
+  it('gives no period while the release counts no purchase at all', async () => {
+    const snapshot = (await makeCompanyProfile(deps(), '9920001'))._unsafeUnwrap();
+    expect(snapshot?.directPurchaseCoverage).toBeNull();
   });
 
   it('returns null when the company does not exist', async () => {
