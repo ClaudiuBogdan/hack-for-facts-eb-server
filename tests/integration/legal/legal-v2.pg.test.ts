@@ -1052,10 +1052,10 @@ run('legal_v2 on real DDL', () => {
       expect(servedSubject('OPEN', after?.get('f101') ?? nothing)).toBe('privind registrul public');
       expect(servedSubject('OPEN', after?.get('f106') ?? nothing)).toBe('privind Codul de test');
       expect([...(after?.keys() ?? [])].sort()).toEqual([...(forms7?.keys() ?? [])].sort());
-      // a person marker on ANY served form closes the act (owner, 2026-12-04)
+      // a form of address on ANY served form closes the act (owner, 2026-12-04)
       const firm = { group: 'rule-making', kind: 'new_rules', weak: false };
       expect(actIndexing(firm, [...(after?.values() ?? [])])).toBe('OPEN');
-      await sql`update legal_v2.unit_render set body = ${masthead('privind numirea unui membru')}
+      await sql`update legal_v2.unit_render set body = ${masthead('privind numirea domnului X')}
                  where unit_id = 6 and chunk_seq = 0`.execute(trx);
       const marked = (await read(trx, ['7']))?.get('7');
       expect(actIndexing(firm, [...(marked?.values() ?? [])])).toBe('CLOSED');
@@ -1068,7 +1068,7 @@ run('legal_v2 on real DDL', () => {
       };
       await sql`update legal_v2.unit_render set body = ${afterMasthead('privind registrul public')}
                  where unit_id = 2 and chunk_seq = 0`.execute(trx);
-      await sql`update legal_v2.unit_render set body = ${afterMasthead('privind numirea unui membru')}
+      await sql`update legal_v2.unit_render set body = ${afterMasthead('privind numirea domnului X')}
                  where unit_id = 6 and chunk_seq = 0`.execute(trx);
       const lenient = (await read(trx, ['7']))?.get('7');
       expect(servedSubject('OPEN', lenient?.get('f101') ?? nothing)).toBe(
@@ -1122,7 +1122,7 @@ run('legal_v2 on real DDL', () => {
       const title = ['titlu_act', 'LEGE'] as const;
       const issuer = ['emitent', 'EMITENT'] as const;
       const line = ['paragraf', 'privind ceva'] as const;
-      const person = ['paragraf', 'privind numirea unui membru'] as const;
+      const person = ['paragraf', 'privind numirea domnului X'] as const;
       expect(await readLines(title, line, issuer, person)).toEqual({
         lines: ['privind ceva'],
         subtitle: undefined,
@@ -1130,13 +1130,13 @@ run('legal_v2 on real DDL', () => {
         indexing: 'OPEN',
       });
       expect(await readLines(title, line, person, issuer)).toEqual({
-        lines: ['privind ceva', 'privind numirea unui membru'],
+        lines: ['privind ceva', 'privind numirea domnului X'],
         subtitle: undefined,
         subject: null,
         indexing: 'CLOSED',
       });
       expect(await readLines(title, ['subtitlu_act', 'privind ceva'], person, issuer)).toEqual({
-        lines: ['privind numirea unui membru'],
+        lines: ['privind numirea domnului X'],
         subtitle: 'privind ceva',
         subject: null,
         indexing: 'CLOSED',
@@ -1145,10 +1145,10 @@ run('legal_v2 on real DDL', () => {
       expect(await readLines(correction, line, issuer)).toMatchObject({ subject: null });
       // a line that breaks the stored-block contract hides nothing that stands before it
       for (const [kind, subtitle] of [
-        ['subtitlu_act', 'privind numirea unui membru'],
+        ['subtitlu_act', 'privind numirea domnului X'],
         ['paragraf', undefined],
       ] as const) {
-        const body = plain(title, [kind, 'privind numirea unui membru'], ['paragraf', 'Y'], issuer);
+        const body = plain(title, [kind, 'privind numirea domnului X'], ['paragraf', 'Y'], issuer);
         const cut = body.replace(
           '"id":"r2","kind":"paragraf"',
           '"id":"r2","kind":"paragraf","x":1'
@@ -1171,7 +1171,7 @@ run('legal_v2 on real DDL', () => {
       const seven = Array.from({ length: 7 }, () => person);
       expect(await readLines(title, ...seven, issuer)).toEqual(own);
       expect(await readLines(person, issuer)).toEqual(own);
-      await sql`update legal_v2.unit_render set body = ${afterMasthead('privind numirea unui membru')}
+      await sql`update legal_v2.unit_render set body = ${afterMasthead('privind numirea domnului X')}
                  where unit_id = 6 and chunk_seq = 0`.execute(trx);
       // a body off the tldf-unit shape keeps the old lax read of the first 8 blocks, so it never loses a
       // subtitle the old read found: a top-level array, and `blocks` as a single object
@@ -1183,7 +1183,7 @@ run('legal_v2 on real DDL', () => {
       expect(servedSubject('OPEN', asArray?.get('f101') ?? nothing)).toBe(
         'privind registrul public'
       );
-      const marker = 'privind numirea unui membru';
+      const marker = 'privind numirea domnului X';
       const single = JSON.stringify({
         format: 'tldf-unit',
         format_version: '1',
