@@ -131,6 +131,8 @@ const finder = (list: readonly HiddenName[]) => {
     let done = 0;
     first.lastIndex = 0;
     for (let at = first.exec(text)?.index; at !== undefined; at = first.exec(text)?.index) {
+      // One letter further, also when no name stands here: in "\nIna" the start of "Nina" would swallow "Ina".
+      first.lastIndex = at + 1;
       span.lastIndex = at;
       const found = span.exec(text)?.[0];
       if (found === undefined) continue;
