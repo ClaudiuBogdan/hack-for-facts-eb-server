@@ -267,7 +267,7 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
   const facts = {
     status: 'in-vigoare',
     statusStated: true,
-    statusEvidence: { signal: 'old' },
+    statusEvidence: { signal: 'old', contradicted_abrogations: 2 },
     entryIntoForce: '2020-02-01',
     inDegree: 12,
   } as const;
