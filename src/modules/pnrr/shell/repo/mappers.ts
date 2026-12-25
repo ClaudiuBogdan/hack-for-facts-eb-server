@@ -16,6 +16,7 @@ import {
   type PnrrCommitmentSnapshot,
   type PnrrComponent,
   type PnrrContractor,
+  type PnrrFirmContract,
   type PnrrContractorRole,
   type PnrrEntity,
   type PnrrHub,
@@ -340,6 +341,43 @@ export const mapAcquisition = (
     hasSubcontractor: r.has_subcontractor,
     contractorCount: Number(r.contractor_count),
     retrievedAt: r.retrieved_at,
+  };
+};
+
+export interface FirmContractRow {
+  contractor_key: string;
+  role: string;
+  acquisition_key: string;
+  signed_at: string | null;
+  procedure_type: string | null;
+  beneficiary_cui: string | null;
+  beneficiary_name: string | null;
+  full_contract_value: string | null;
+  currency: string | null;
+  winner_count: string;
+  helper_count: string;
+  /** The title of the buyer's project on the platform: read to find our project, never served. */
+  project_name: string | null;
+}
+
+export const mapFirmContract = (
+  r: FirmContractRow,
+  projectKey: string | null
+): PnrrFirmContract => {
+  const buyer = publicOrganizationIdentity(r.beneficiary_cui, r.beneficiary_name);
+  return {
+    contractorKey: r.contractor_key,
+    acquisitionKey: r.acquisition_key,
+    role: roleOf(r.role),
+    signedAt: r.signed_at,
+    procedureType: r.procedure_type,
+    beneficiaryCui: buyer.cui,
+    beneficiaryName: buyer.name,
+    fullContractValue: r.full_contract_value,
+    currency: r.currency,
+    winnerCount: Number(r.winner_count),
+    helperCount: Number(r.helper_count),
+    projectKey,
   };
 };
 

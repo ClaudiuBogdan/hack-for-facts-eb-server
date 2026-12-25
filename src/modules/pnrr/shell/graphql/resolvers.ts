@@ -62,6 +62,7 @@ import {
   listPnrrCatalogResources,
   listPnrrDocumentReferences,
   listPnrrContractors,
+  listPnrrFirmContracts,
   listPnrrEntities,
   listPnrrMeasures,
   listPnrrPayments,
@@ -580,6 +581,18 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
               : releaseConnectionFhash(pnrrContractorsFilterSpec, filter, releaseId)
           );
         }),
+      pnrrFirmContracts: async (
+        _r: unknown,
+        args: { cui: string; first?: number; after?: string }
+      ) => {
+        const page = unwrap(await listPnrrFirmContracts(repo, args.cui, pageReq(args)));
+        return {
+          nodes: page.items,
+          pageInfo: { hasNextPage: page.next !== null, endCursor: page.next },
+          totalCount: page.totalCount,
+          capturedAt: page.capturedAt,
+        };
+      },
       pnrrContractorRank: async (
         _r: unknown,
         args: {

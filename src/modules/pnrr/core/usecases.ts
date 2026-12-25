@@ -18,6 +18,7 @@ import type {
   PnrrContractorRankRow,
   PnrrEntity,
   PnrrEntityProfile,
+  PnrrFirmContractPage,
   PnrrFundingApplicationListing,
   PnrrFundingCall,
   PnrrCatalogResource,
@@ -200,6 +201,12 @@ export const listPnrrContractors = (
   filter: FilterInput,
   page: CursorPageRequest
 ): Promise<Result<CursorPage<PnrrContractor>, ApiError>> => repo.listContractors(filter, page);
+
+export const listPnrrFirmContracts = (
+  repo: PnrrRepository,
+  cui: string,
+  page: CursorPageRequest
+): Promise<Result<PnrrFirmContractPage, ApiError>> => repo.listFirmContracts(cui, page);
 
 export const rankPnrrContractors = (
   repo: PnrrRepository,

@@ -52,6 +52,7 @@ import {
   mapComponent,
   mapContractor,
   mapEntity,
+  mapFirmContract,
   mapLot,
   mapMeasure,
   mapPayment,
@@ -60,6 +61,7 @@ import {
   num,
   publicOrganizationIdentity,
   type CommitmentRow,
+  type FirmContractRow,
   type SnapshotRow,
 } from './mappers.js';
 import {
@@ -82,6 +84,7 @@ import {
   pnrrProjectsFilterSpec,
   normalizePnrrFilter,
 } from '../../core/filters.js';
+import { projectKeyOf, type BuyerProject } from '../../core/firm-contracts.js';
 import {
   PNRR_GRAIN_NOTE,
   type PnrrAcquisition,
@@ -94,6 +97,7 @@ import {
   type PnrrContractorRankRow,
   type PnrrEntity,
   type PnrrEntityProfile,
+  type PnrrFirmContractPage,
   type PnrrFundingApplicationListing,
   type PnrrFundingCall,
   type PnrrCatalogResource,
@@ -3400,6 +3404,103 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     }
   };
 
+  /**
+   * The purchases that name one firm, newest first. A purchase whose buyer is the firm itself is
+   * left out, as it always was in the rankings. The other firms of a purchase are counted, never
+   * named. The value is the whole contract's, as entered: it is listed and never added up.
+   */
+  const listFirmContracts = async (
+    binding: ReadBinding,
+    rawCui: string,
+    page: CursorPageRequest
+  ): Promise<Result<PnrrFirmContractPage, ApiError>> => {
+    const cui = normalizeCui(rawCui);
+    if (cui === null || isWithheldOrganizationIdentifier(cui)) {
+      return err(invalidInput('cui must be a fiscal code of at most 10 digits', 'cui'));
+    }
+    const limit = clampFirst(page.first);
+    const scopedId = scopedIdOf(binding);
+    // The project keys are of one release: a cursor does not outlive it.
+    const fhash = releaseBoundFhash(
+      filterHash(`firm:${cui}`),
+      scopedId === null ? undefined : servedReleaseId(scopedId)
+    );
+    const cursor = { sort: 'signed_at', dir: 'desc' as const, fhash };
+    let after: RawBuilder<unknown> = sql`true`;
+    if (page.after !== undefined) {
+      const decoded = decodeCursor(page.after, cursor);
+      if (decoded.isErr()) return err(decoded.error);
+      const [signedAt = '', key = ''] = decoded.value.keys;
+      after = descNullsLastCursor('a.signed_at', 'ct.contractor_key', signedAt, key);
+    }
+    const ofFirm = sql`
+      from pnrr.api_procurement_participants ct
+      join pnrr.api_procurement_acquisitions a on a.acquisition_key = ct.acquisition_key
+      where ct.contractor_cui = ${cui} and a.beneficiary_cui is distinct from ct.contractor_cui`;
+    try {
+      const [total, read] = await Promise.all([
+        sql<{ total: string; captured_at: string | null }>`
+          select count(*)::text as total, max(a.retrieved_at)::date::text as captured_at ${ofFirm}
+        `.execute(db),
+        sql<FirmContractRow>`
+          select ct.contractor_key, ct.role, a.acquisition_key, a.signed_at::text as signed_at,
+            a.procedure_type, a.beneficiary_cui, a.beneficiary_name,
+            a.reported_full_contract_value::text as full_contract_value, a.currency,
+            (select count(*) from pnrr.api_procurement_participants p
+              where p.acquisition_key = a.acquisition_key
+                and p.role in ('winning_bidder', 'foreign_winning_bidder', 'association_leader')
+            )::text as winner_count,
+            (select count(*) from pnrr.api_procurement_participants p
+              where p.acquisition_key = a.acquisition_key
+                and p.role in ('subcontractor', 'third_party_support')
+            )::text as helper_count,
+            (select an.project_name from pnrr.api_procurement_announcements an
+              where an.announcement_key = a.announcement_key) as project_name
+          ${ofFirm} and ${after}
+          order by a.signed_at desc nulls last, ct.contractor_key desc
+          limit ${limit + 1}
+        `.execute(db),
+      ]);
+      const hasMore = read.rows.length > limit;
+      const rows = hasMore ? read.rows.slice(0, limit) : read.rows;
+      const projects = await projectsOfBuyers(
+        scopedId,
+        rows.map((row) => row.beneficiary_cui)
+      );
+      const last = rows[rows.length - 1];
+      return ok({
+        items: rows.map((row) =>
+          mapFirmContract(row, projectKeyOf(row.beneficiary_cui, row.project_name, projects))
+        ),
+        next:
+          hasMore && last !== undefined
+            ? buildNextCursor({ ...cursor, lastKeys: [last.signed_at ?? '', last.contractor_key] })
+            : null,
+        totalCount: Number(total.rows[0]?.total ?? 0),
+        capturedAt: total.rows[0]?.captured_at ?? null,
+      });
+    } catch (error) {
+      return err(databaseError('listFirmContracts failed', error));
+    }
+  };
+
+  /** The projects of some buyers in a scoped release; none for a legacy release, whose keys differ. */
+  const projectsOfBuyers = async (
+    scopedReleaseId: string | null,
+    buyers: readonly (string | null)[]
+  ): Promise<readonly BuyerProject[]> => {
+    const codes = [...new Set(buyers.filter((code): code is string => code !== null))];
+    if (scopedReleaseId === null || codes.length === 0) return [];
+    const result = await sql<BuyerProject>`
+      select p.beneficiary_cui as "beneficiaryCui", p.project_key_v1 as "projectKey",
+        p.contract_title as "contractTitle"
+      from pnrr.api_projects_v1 p
+      where p.release_id = ${scopedReleaseId} and p.record_kind = 'project_progress'
+        and p.project_key_v1 is not null and p.beneficiary_cui in (${sql.join(codes)})
+    `.execute(db);
+    return result.rows;
+  };
+
   const rankContractors = async (
     rawFilter: FilterInput,
     by: PnrrContractorRankBy,
@@ -3686,6 +3787,8 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     getAcquisition: legacyOnly('procurement data', getAcquisition),
     listContractors: legacyOnly('procurement data', listContractors, pageRelease),
     rankContractors: legacyOnly('procurement data', rankContractors),
+    // Listed for a MIPE release too: the purchases are a capture of their own, with their date.
+    listFirmContracts: (cui, page) => readBound(undefined, (b) => listFirmContracts(b, cui, page)),
     contractorsForAcquisitions: legacyOnly('procurement data', contractorsForAcquisitions),
     listComponents,
     listMeasures,

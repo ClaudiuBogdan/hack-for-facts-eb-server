@@ -262,6 +262,7 @@ export const maskedPnrrRepo = (
     listAcquisitions: (f, page) => served(repo.listAcquisitions(f, page)),
     getAcquisition: (key) => served(repo.getAcquisition(key)),
     listContractors: (f, page) => served(repo.listContractors(f, page)),
+    listFirmContracts: (cui, page) => served(repo.listFirmContracts(cui, page)),
     rankContractors: (f, by, limit) => served(repo.rankContractors(f, by, limit)),
     contractorsForAcquisitions: (keys) => served(repo.contractorsForAcquisitions(keys)),
     listComponents: () => served(repo.listComponents()),
