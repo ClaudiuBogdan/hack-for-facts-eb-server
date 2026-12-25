@@ -202,7 +202,7 @@ export type CaBuyerKind = 'authority' | 'person_masked' | 'unknown';
 
 /**
  * Where a served buyer name comes from: the registry view (which gives the code itself where no
- * registry names it), or the portal's own wording, which no registry confirms.
+ * registry names it), or the portal's own wording, which is not checked against a registry.
  */
 export type CaBuyerNameSource = 'registry' | 'portal';
 
@@ -359,7 +359,7 @@ const foreignNameOf = (name: string | null): string | null => {
   return digits > FOREIGN_NAME_MAX_DIGITS ? null : servedName(trimmed);
 };
 
-/** No registry names the code: the registry gives no name, or only the code again. */
+/** The registry view names nothing for the code: no name, or only the code again. */
 export const lacksRegistryName = (code: string, registryName: string | null): boolean =>
   registryName === null || registryName.trim() === '' || registryName.trim() === code;
 
