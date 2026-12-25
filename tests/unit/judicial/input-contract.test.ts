@@ -393,15 +393,12 @@ describe('A3 year interval — intersected once, compiled once', () => {
       filter: { ...BOUND, year: { eq: 2024, gte: 2020 } },
     });
     expect(res.errors).toBeUndefined();
+    const [, q] = f.executed; // The first names the state of the cases.
     expect(f.executed).toHaveLength(2);
-    for (const q of f.executed) {
-      expect(q.parameters).toEqual(expect.arrayContaining([COURT, 2024, 2025]));
-      expect(q.parameters).not.toContain(2020);
-      expect(q.sql).toContain(
-        'when not isfinite(c.source_opened_at) then c.source_opened_at::text'
-      );
-      expect(q.sql).not.toContain('date_part');
-    }
+    expect(q!.parameters).toEqual(expect.arrayContaining([COURT, 2024, 2025]));
+    expect(q!.parameters).not.toContain(2020);
+    expect(q!.sql).toContain('when not isfinite(c.source_opened_at) then c.source_opened_at::text');
+    expect(q!.sql).not.toContain('date_part');
   });
 
   it('a contradictory interval is checked AFTER the cursor: a bad cursor still errors', async () => {

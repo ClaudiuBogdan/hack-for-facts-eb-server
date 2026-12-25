@@ -30,6 +30,8 @@ import { err, ok, type Result } from 'neverthrow';
 import { decodeOpaqueJson } from '@/common/canonical-json/index.js';
 import {
   buildNextCursor,
+  canonicalizeFilters,
+  createCache,
   databaseError,
   decodeCursor,
   fhashFor,
@@ -75,6 +77,27 @@ type Db = Kysely<ProdDatabase>;
 
 const MAX_LIST = 50;
 const AGG_GROUP_CAP = 500;
+
+/** How many counts each process keeps, and for how long at most. */
+const KEPT_COUNTS = 500;
+const KEPT_COUNTS_MS = 24 * 60 * 60_000;
+/**
+ * Names the state of `justice.cases`: a load commits its receipt together with its rows. A change
+ * to `justice.courts` leaves no receipt; the counts show it after the next load of cases, or
+ * after a day.
+ */
+const CASES_STATE = sql`(select max(r.run_id)::text from etl.load_runs r
+  where r.target_table = 'justice.cases' and r.status = 'succeeded')`;
+
+/** Null without a receipt, the log, or the right to read it: then no count is kept. */
+export const readCasesState = async (db: Db): Promise<string | null> => {
+  try {
+    const read = await sql<{ state: string | null }>`select ${CASES_STATE} as state`.execute(db);
+    return read.rows[0]?.state ?? null;
+  } catch {
+    return null;
+  }
+};
 
 /**
  * JUST-9Q9C: while `PARTY_NAMES_PUBLISHED` is false the stored object text is
@@ -458,6 +481,9 @@ export const makeJudicialCaseRepo = (db: Db): JudicialCaseRepo => {
     }
   };
 
+  const keptCounts = createCache({ ttlMs: KEPT_COUNTS_MS, maxEntries: KEPT_COUNTS });
+
+  /** Counts once per question and state of the cases; the answer is kept until the next load. */
   const aggregate = async (
     opts: CaseAggregateOptions
   ): Promise<Result<JudicialCaseAggregate, ApiError>> => {
@@ -480,8 +506,14 @@ export const makeJudicialCaseRepo = (db: Db): JudicialCaseRepo => {
     if (condsRes.isErr()) return err(condsRes.error);
     const where = composeWhere(condsRes.value);
 
+    const question = `${groupBy}|${canonicalizeFilters(judicialCasesSpec, prepared.filter)}`;
+    // A `modified` bound can be a word like `today`, whose meaning moves: not kept.
+    const state = prepared.filter['modified'] === undefined ? await readCasesState(db) : null;
+    const kept = state === null ? undefined : keptCounts.get(`${state}|${question}`);
+    if (kept !== undefined) return ok(kept as JudicialCaseAggregate);
+
     // The group key expression per dimension. courtLevel needs the courts join.
-    const needsCourtJoin = groupBy === 'court' || groupBy === 'courtLevel';
+    const needsCourtJoin = groupBy === 'courtLevel';
     const keyExpr = groupKeyExpr(groupBy);
     const labelExpr: RawBuilder<unknown> =
       groupBy === 'category' ? sql`max(c.category_name)` : sql`null::text`;
@@ -490,35 +522,45 @@ export const makeJudicialCaseRepo = (db: Db): JudicialCaseRepo => {
       : sql`justice.cases c`;
 
     try {
-      // Groups (top AGG_GROUP_CAP by count) AND the TRUE denominator/named totals
-      // over the WHOLE bounded set — computed independently of the group cap so a
-      // >500-group result still reports the correct denominator/coverage (codex P1).
-      const [result, totals] = await Promise.all([
-        sql<{ key: string | null; label: string | null; cnt: string }>`
-          select ${keyExpr} as key, ${labelExpr} as label, count(*)::text as cnt
+      // The totals are summed over ALL groups, before the cap: a >500-group result still
+      // reports the correct denominator/coverage (codex P1). One statement, so the groups,
+      // the totals and the state they are kept under come from the same moment.
+      const result = await sql<{
+        key: string | null;
+        label: string | null;
+        cnt: string;
+        total: string;
+        named: string | null;
+        state: string | null;
+      }>`
+        select g.key, g.label, g.cnt::text as cnt,
+               (sum(g.cnt) over ())::text as total,
+               (sum(g.cnt) filter (where g.key is not null) over ())::text as named,
+               ${state === null ? sql`null::text` : CASES_STATE} as state
+        from (
+          select ${keyExpr} as key, ${labelExpr} as label, count(*) as cnt
           from ${fromClause}
           where ${where}
           group by ${keyExpr}
-          order by count(*) desc
-          limit ${AGG_GROUP_CAP}
-        `.execute(db),
-        sql<{ total: string; named: string }>`
-          select count(*)::text as total,
-                 count(*) filter (where ${keyExpr} is not null)::text as named
-          from ${fromClause}
-          where ${where}
-        `.execute(db),
-      ]);
+        ) g
+        order by g.cnt desc
+        limit ${AGG_GROUP_CAP}
+      `.execute(db);
       const groups: JudicialAggregateGroup[] = result.rows.map((r) => ({
         key: r.key ?? '(none)',
         label: r.label,
         caseCount: Number(r.cnt),
       }));
-      const denominator = Number(totals.rows[0]?.total ?? 0);
-      const named = Number(totals.rows[0]?.named ?? 0);
+      const first = result.rows[0];
+      const denominator = Number(first?.total ?? 0);
+      const named = Number(first?.named ?? 0);
       // coverage = share of the bounded set carried by named (non-null-key) groups.
       const coverage = denominator === 0 ? 0 : named / denominator;
-      return ok({ groups, denominator, coverage });
+      const counted: JudicialCaseAggregate = { groups, denominator, coverage };
+      // Nothing found names no state; it is kept under the one read before the count.
+      const countedIn = first === undefined ? state : first.state;
+      if (countedIn !== null) keptCounts.set(`${countedIn}|${question}`, counted);
+      return ok(counted);
     } catch (error) {
       return err(databaseError('cases.aggregate failed', error));
     }
