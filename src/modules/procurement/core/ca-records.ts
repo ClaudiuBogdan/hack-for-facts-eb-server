@@ -14,7 +14,8 @@
  *   published window.
  * - A buyer that is a person (`buyer_person`) is served with its masked name only,
  *   never a name resolved by code (KR9T). Any other buyer is named by code from
- *   `party_public_names`, where its buyer name is public.
+ *   `party_public_names`, where its buyer name is public; where that view gives no name but the
+ *   code, by the name the portal writes for the code on direct purchases (`nameSource: portal`).
  * - A winner's code is shown only through `supplier_names_public` (`code_shown`):
  *   a disclosed (gate) code with its naming, an undisclosed one by code only or
  *   masked (naming step 2b), never a registry name; no row or an unreadable names
@@ -184,20 +185,33 @@ export interface CaBuyerRecord {
   readonly maskedName: string | null;
   /** `party_public_names.registry_name` where the buyer name is public; never read for a person. */
   readonly registryName: string | null;
+  /**
+   * The name the portal writes for the code on direct purchases (`da_parties_public`), read only
+   * where no registry names the code (`lacksRegistryName`); never read for a person.
+   */
+  readonly portalName: string | null;
 }
 
 // ── Served shapes ────────────────────────────────────────────────────────────
 
 /**
- * authority (named by its registry name, or no name) | person_masked (a person: a masked name or
- * none) | unknown (no record says which: no name).
+ * authority (named by its registry name, else as the portal writes it, or no name) | person_masked
+ * (a person: a masked name or none) | unknown (no record says which: no name).
  */
 export type CaBuyerKind = 'authority' | 'person_masked' | 'unknown';
+
+/**
+ * Where a served buyer name comes from: the registry view (which gives the code itself where no
+ * registry names it), or the portal's own wording, which is not checked against a registry.
+ */
+export type CaBuyerNameSource = 'registry' | 'portal';
 
 export interface CaBuyer {
   readonly fiscalCode: string;
   readonly displayKind: CaBuyerKind;
   readonly name: string | null;
+  /** An authority's name only: null with a null name and for a person's masked name. */
+  readonly nameSource: CaBuyerNameSource | null;
   readonly countyCode: string | null;
   readonly siruta: string | null;
   readonly region: string | null;
@@ -345,27 +359,44 @@ const foreignNameOf = (name: string | null): string | null => {
   return digits > FOREIGN_NAME_MAX_DIGITS ? null : servedName(trimmed);
 };
 
+/** The registry view names nothing for the code: no name, or only the code again. */
+export const lacksRegistryName = (code: string, registryName: string | null): boolean =>
+  registryName === null || registryName.trim() === '' || registryName.trim() === code;
+
 /**
  * The buyer as served. A person (or a buyer whose person flag is unknown) is never named by code:
- * only the masked name the view gives, screened.
+ * only the masked name the view gives, screened. An authority no registry names takes the portal's
+ * name for its code when there is one, through the same screen.
  */
 export const toCaBuyer = (
   buyer: CaBuyerRecord,
   place: Pick<CaBuyer, 'countyCode' | 'siruta' | 'region'>
-): CaBuyer =>
-  buyer.person === false
-    ? {
-        fiscalCode: buyer.code,
-        displayKind: 'authority',
-        name: servedName(buyer.registryName),
-        ...place,
-      }
-    : {
-        fiscalCode: buyer.code,
-        displayKind: buyer.person === true ? 'person_masked' : 'unknown',
-        name: buyer.person === true ? servedName(buyer.maskedName) : null,
-        ...place,
-      };
+): CaBuyer => {
+  const named = (
+    displayKind: CaBuyerKind,
+    name: string | null,
+    source: CaBuyerNameSource | null
+  ): CaBuyer => ({
+    fiscalCode: buyer.code,
+    displayKind,
+    name,
+    nameSource: name === null ? null : source,
+    ...place,
+  });
+  if (buyer.person !== false)
+    return named(
+      buyer.person === true ? 'person_masked' : 'unknown',
+      buyer.person === true ? servedName(buyer.maskedName) : null,
+      null
+    );
+  const portalName =
+    lacksRegistryName(buyer.code, buyer.registryName) && (buyer.portalName ?? '').trim() !== ''
+      ? servedName(buyer.portalName)
+      : null;
+  return portalName === null
+    ? named('authority', servedName(buyer.registryName), 'registry')
+    : named('authority', portalName, 'portal');
+};
 
 const WITHHELD: Omit<CaWinner, 'order'> = {
   displayKind: 'withheld',
@@ -511,6 +542,7 @@ export const toCaRecord = (
             person: row.buyerPerson,
             maskedName: row.buyerNameMasked,
             registryName: row.buyerPerson === false ? (buyer?.registryName ?? null) : null,
+            portalName: row.buyerPerson === false ? (buyer?.portalName ?? null) : null,
           },
           { countyCode: row.buyerCountyCode, siruta: row.buyerSiruta, region: row.buyerRegion }
         );

@@ -152,26 +152,77 @@ describe('contract-award winners', () => {
   });
 });
 
+/** A buyer record with no name from any side. */
+const NO_NAME = {
+  code: '4267117',
+  person: false,
+  maskedName: null,
+  registryName: null,
+  portalName: null,
+} as const;
+
 describe('contract-award buyers', () => {
   it('names an authority by its registry name and a person only by its masked name', () => {
     expect(
-      toCaBuyer({ code: '1', person: false, maskedName: null, registryName: 'PRIMARIA X' }, PLACE)
-    ).toMatchObject({ displayKind: 'authority', name: 'PRIMARIA X' });
+      toCaBuyer({ ...NO_NAME, person: false, registryName: 'PRIMARIA X' }, PLACE)
+    ).toMatchObject({ displayKind: 'authority', name: 'PRIMARIA X', nameSource: 'registry' });
     expect(
       toCaBuyer(
-        { code: '1', person: true, maskedName: 'Po****u', registryName: 'POPESCU PFA' },
+        { ...NO_NAME, person: true, maskedName: 'Po****u', registryName: 'POPESCU PFA' },
         PLACE
       )
-    ).toMatchObject({ displayKind: 'person_masked', name: 'Po****u' });
+    ).toMatchObject({ displayKind: 'person_masked', name: 'Po****u', nameSource: null });
     expect(
-      toCaBuyer({ code: '1', person: null, maskedName: 'x', registryName: 'POPESCU' }, PLACE)
-    ).toMatchObject({ displayKind: 'unknown', name: null });
+      toCaBuyer({ ...NO_NAME, person: null, maskedName: 'x', registryName: 'POPESCU' }, PLACE)
+    ).toMatchObject({ displayKind: 'unknown', name: null, nameSource: null });
+  });
+
+  it('names an authority no registry names as the portal writes it', () => {
+    const portalName = 'ASOCIATIA DE DEZVOLTARE X';
+    // No registry name, or the code again: the portal's name, marked as such.
+    for (const registryName of [null, ' ', '4267117'])
+      expect(
+        toCaBuyer({ ...NO_NAME, person: false, registryName, portalName }, PLACE)
+      ).toMatchObject({ displayKind: 'authority', name: portalName, nameSource: 'portal' });
+    // A registry name wins.
+    expect(
+      toCaBuyer({ ...NO_NAME, person: false, registryName: 'PRIMARIA X', portalName }, PLACE)
+    ).toMatchObject({ name: 'PRIMARIA X', nameSource: 'registry' });
+    // Without a portal name the answer is the one before: what the registry gives.
+    expect(toCaBuyer({ ...NO_NAME, person: false, registryName: '4267117' }, PLACE)).toEqual(
+      toCaBuyer({ ...NO_NAME, person: false, registryName: '4267117', portalName: ' ' }, PLACE)
+    );
+    expect(toCaBuyer({ ...NO_NAME, person: false }, PLACE)).toMatchObject({
+      name: null,
+      nameSource: null,
+    });
+  });
+
+  it('never takes the portal’s name for a person, an unknown buyer or a name with a long number', () => {
+    const portalName = 'ASOCIATIA DE DEZVOLTARE X';
+    expect(
+      toCaBuyer({ ...NO_NAME, person: true, maskedName: 'Po****u', portalName }, PLACE)
+    ).toMatchObject({ displayKind: 'person_masked', name: 'Po****u', nameSource: null });
+    expect(toCaBuyer({ ...NO_NAME, person: null, portalName }, PLACE)).toMatchObject({
+      displayKind: 'unknown',
+      name: null,
+      nameSource: null,
+    });
+    expect(
+      toCaBuyer({ ...NO_NAME, person: false, portalName: 'CABINET X 1234567890123' }, PLACE)
+    ).toMatchObject({ displayKind: 'authority', name: null, nameSource: null });
   });
 
   it('decides a record’s buyer by the row’s own person flag', () => {
     const record = toCaRecord(
       row({ buyerPerson: true, buyerNameMasked: 'Po****u' }),
-      { code: '4267117', person: false, maskedName: null, registryName: 'POPESCU PFA' },
+      {
+        code: '4267117',
+        person: false,
+        maskedName: null,
+        registryName: 'POPESCU PFA',
+        portalName: 'POPESCU PFA',
+      },
       [winner({})]
     )._unsafeUnwrap();
     expect(record.buyer).toMatchObject({ displayKind: 'person_masked', name: 'Po****u' });

@@ -26,6 +26,7 @@ import {
   isPublicCode,
   caRecordIdOf,
   parseCaRecordId,
+  lacksRegistryName,
   toCaBuyer,
   awardNames,
   toCaDescription,
@@ -216,6 +217,27 @@ const inSnapshot = async <T>(
   }, options);
 };
 
+interface BuyerNames {
+  readonly registry: ReadonlyMap<string, string>;
+  readonly portal: ReadonlyMap<string, string>;
+}
+
+/** The names of buyers that are not persons: by registry, and by the portal where no registry names the code. */
+const buyerNames = async (
+  reader: CaRecordsReader,
+  codes: readonly string[]
+): Promise<Result<BuyerNames, ApiError>> => {
+  const none = new Map<string, string>();
+  if (codes.length === 0) return ok({ registry: none, portal: none });
+  const registry = await reader.buyerRegistryNames(codes);
+  if (registry.isErr()) return err(registry.error);
+  const unnamed = codes.filter((code) => lacksRegistryName(code, registry.value.get(code) ?? null));
+  if (unnamed.length === 0) return ok({ registry: registry.value, portal: none });
+  const portal = await reader.buyerPortalNames(unnamed);
+  if (portal.isErr()) return err(portal.error);
+  return ok({ registry: registry.value, portal: portal.value });
+};
+
 /** Rows of these keys with their winners and buyers' public names, mapped. */
 const recordsOf = async (
   reader: CaRecordsReader,
@@ -234,8 +256,7 @@ const recordsOf = async (
       )
     ),
   ];
-  const names =
-    named.length === 0 ? ok(new Map<string, string>()) : await reader.buyerRegistryNames(named);
+  const names = await buyerNames(reader, named);
   if (names.isErr()) return err(names.error);
   const records: CaRecord[] = [];
   for (const row of rows) {
@@ -249,7 +270,8 @@ const recordsOf = async (
             code: row.buyerCode,
             person: row.buyerPerson,
             maskedName: row.buyerNameMasked,
-            registryName: names.value.get(row.buyerCode) ?? null,
+            registryName: names.value.registry.get(row.buyerCode) ?? null,
+            portalName: names.value.portal.get(row.buyerCode) ?? null,
           };
     const record = toCaRecord(row, buyer, own);
     if (record.isErr()) return err(record.error);
@@ -289,17 +311,15 @@ export const caBuyerSummary = async (
     const probe = await reader.buyerProbe(code.value);
     if (probe.isErr()) return err(probe.error);
     const person = probe.value?.person ?? null;
-    const names =
-      person === false
-        ? await reader.buyerRegistryNames([code.value])
-        : ok(new Map<string, string>());
+    const names = await buyerNames(reader, person === false ? [code.value] : []);
     if (names.isErr()) return err(names.error);
     const buyer = toCaBuyer(
       {
         code: code.value,
         person,
         maskedName: probe.value?.maskedName ?? null,
-        registryName: person === false ? (names.value.get(code.value) ?? null) : null,
+        registryName: names.value.registry.get(code.value) ?? null,
+        portalName: names.value.portal.get(code.value) ?? null,
       },
       // The place is a record's; the summary does not read one.
       { countyCode: null, siruta: null, region: null }
@@ -612,8 +632,11 @@ export const caMoneyRecordDetailOf = (record: CaRecord): CaMoneyRecordDetail => 
   return {
     title: record.title,
     authorityCui: buyer?.displayKind === 'authority' ? buyer.fiscalCode : null,
+    // This row has no place to say that a name is the portal's wording, so it keeps the answer
+    // from before for such a buyer: the code alone.
     authorityName:
-      buyer?.displayKind === 'authority' || buyer?.displayKind === 'person_masked'
+      (buyer?.displayKind === 'authority' && buyer.nameSource !== 'portal') ||
+      buyer?.displayKind === 'person_masked'
         ? buyer.name
         : null,
     supplierCui: shown?.fiscalCode ?? null,
