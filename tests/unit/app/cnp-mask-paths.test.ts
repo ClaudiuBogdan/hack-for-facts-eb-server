@@ -76,6 +76,18 @@ describe('MCP tool output', () => {
     expect(called).toBe(false);
     expect(out).toMatchObject({ ok: false, errorCode: 'BAD_USER_INPUT' });
   });
+
+  it('withCnpMaskedOutput runs the purchase tool for a purchase id, and no other tool', async () => {
+    // A made-up id: 64 hex characters around a synthetic code.
+    const id = `ab${A}cd`.padEnd(64, 'f');
+    const purchase = withCnpMaskedOutput({ ...tool, name: 'get_procurement_da_purchase' });
+    expect(await purchase.handler({ purchaseId: id })).toMatchObject({ ok: true });
+    expect(await purchase.handler({ purchaseId: id, note: A })).toMatchObject({ ok: false });
+    expect(await withCnpMaskedOutput(tool).handler({ purchaseId: id })).toMatchObject({
+      ok: false,
+      errorCode: 'BAD_USER_INPUT',
+    });
+  });
 });
 
 describe('a tool whose output serializes differently from its value', () => {

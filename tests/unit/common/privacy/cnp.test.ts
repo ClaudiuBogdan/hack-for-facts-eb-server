@@ -13,6 +13,8 @@ import {
   maskCnpForLog,
   maskCnpJson,
   maskCnpRuns,
+  purchaseInputHoldsCnp,
+  toolInputHoldsCnp,
 } from '@/common/privacy/cnp.js';
 
 /** Parses a body this test built or received (trusted test data). */
@@ -299,6 +301,53 @@ describe('inputHoldsCnp', () => {
     expect(inputHoldsCnp(wrongControl(A))).toBe(false);
     expect(inputHoldsCnp(`${A}0`)).toBe(false);
     expect(inputHoldsCnp(null)).toBe(false);
+  });
+});
+
+describe('a purchase id among named inputs', () => {
+  // Made-up ids: 64 hex characters around a synthetic code, or around a number that reads as one.
+  const withRun = `ab${A}cd`.padEnd(64, 'f');
+  const withNumber = 'a273103e7b'.padEnd(64, 'c');
+  const ids = [withRun, withNumber, 'a1430728e6b'.padEnd(64, 'd')];
+
+  it('is not read for digits when it is the value of purchaseId, and only then', () => {
+    for (const id of ids) {
+      expect(id).toHaveLength(64);
+      expect(inputHoldsCnp(id)).toBe(true);
+      expect(inputHoldsCnp({ purchaseId: id })).toBe(true);
+      expect(purchaseInputHoldsCnp({ purchaseId: id })).toBe(false);
+      expect(purchaseInputHoldsCnp({ purchaseId: id, page: 1, q: 'apa' })).toBe(false);
+    }
+  });
+
+  it('reads everything else as any input', () => {
+    const refused: unknown[] = [
+      { purchaseId: A },
+      { purchaseId: `see ${withRun}` },
+      { purchaseId: withRun.slice(1) },
+      { purchaseId: `${withRun}f` },
+      { purchaseId: withRun.toUpperCase() },
+      { purchaseId: withRun.replace('f', 'g') },
+      { purchaseId: withRun.replace('18', String.raw`\u00318`) },
+      { purchaseId: [withRun] },
+      { purchaseId: withRun, q: A },
+      { purchaseId: withRun, other: withNumber },
+      { filter: { purchaseId: withRun } },
+      { id: withRun },
+      [{ purchaseId: withRun }],
+      withRun,
+    ];
+    for (const input of refused) expect(purchaseInputHoldsCnp(input)).toBe(true);
+    for (const input of [undefined, null, {}, { purchaseId: 7 }, { purchaseId: 'DA12345678' }])
+      expect(purchaseInputHoldsCnp(input)).toBe(false);
+  });
+
+  it('for tools: the purchase tool alone', () => {
+    const tool = 'get_procurement_da_purchase';
+    expect(toolInputHoldsCnp(tool, { purchaseId: withRun })).toBe(false);
+    expect(toolInputHoldsCnp(tool, { purchaseId: withRun, note: A })).toBe(true);
+    expect(toolInputHoldsCnp('list_procurement_da_purchases', { purchaseId: withRun })).toBe(true);
+    expect(toolInputHoldsCnp(undefined, { purchaseId: withRun })).toBe(true);
   });
 });
 

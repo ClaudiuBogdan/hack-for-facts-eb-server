@@ -195,6 +195,32 @@ describe('enforcement in the adapter', () => {
     );
     expect(invoked).toEqual([]);
   });
+  it('runs the purchase tool for a purchase id, and no other tool', async () => {
+    const purchase = 'get_procurement_da_purchase';
+    // A made-up id: 64 hex characters around a synthetic code.
+    const id = `ab${syntheticCnp()}cd`.padEnd(64, 'f');
+    const invoked: string[] = [];
+    const router = makeToolRouter(
+      [
+        {
+          ...definition(purchase, async () => {
+            invoked.push(purchase);
+            return { ok: true, kind: 'test' };
+          }),
+          inputShape: { purchaseId: z.string() },
+        },
+        definition(first, async () => {
+          invoked.push(first);
+          return { ok: true, kind: 'test' };
+        }),
+      ],
+      false
+    );
+    const full = router.start('Ce s-a cumpărat?', []);
+    expect(await execute(full.tools, purchase, { purchaseId: id })).toMatchObject({ ok: true });
+    expect(await execute(full.tools, first, { q: id })).toMatchObject({ ok: false });
+    expect(invoked).toEqual([purchase]);
+  });
   it('combines SDK validation errors with failed reads before executing queued calls', async () => {
     const { turn, calls } = fixture({ ok: false, kind: 'error', errorType: 'InvalidInput' });
     turn.prepareStep?.({ stepNumber: 1, steps: [{ toolCalls: [{ invalid: true }] }] });
