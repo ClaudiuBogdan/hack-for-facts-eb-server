@@ -20,7 +20,7 @@ import {
 // eslint-disable-next-line import-x/no-unresolved -- SDK wildcard subpath exports
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import { inputHoldsCnp, maskCnpDeep } from '@/common/privacy/cnp.js';
+import { maskCnpDeep, toolInputHoldsCnp } from '@/common/privacy/cnp.js';
 
 import { registerExamples } from './guides.js';
 import { kernelToolInputSchema } from './input-schema.js';
@@ -59,13 +59,14 @@ export const withCnpMaskedOutput = (
   ...tool,
   handler: async (args) => {
     try {
-      if (inputHoldsCnp(args)) {
+      if (toolInputHoldsCnp(tool.name, args)) {
         return cnpRefusal();
       }
       const decision = options.gate?.(tool.name, args);
       if (decision?.kind === 'deny') return authRequiredToolOutput();
       const effectiveArgs = decision?.args ?? args;
-      if (effectiveArgs !== args && inputHoldsCnp(effectiveArgs)) return cnpRefusal();
+      if (effectiveArgs !== args && toolInputHoldsCnp(tool.name, effectiveArgs))
+        return cnpRefusal();
       const output = await tool.handler(effectiveArgs);
       if (!output.ok && (output.errorType === 'Database' || output.errorType === 'Upstream')) {
         options.onToolError?.(tool.name);

@@ -79,6 +79,7 @@ const probeRoutes = (app: FastifyInstance): void => {
   );
   app.get('/probe/items/:id', (request) => ({ id: (request.params as { id: string }).id }));
   app.get('/probe/search', () => ({ ok: true }));
+  app.get('/api/v1/procurement/da/purchases/lookup', () => ({ ok: true }));
   app.post('/api/v1/graphql', () => ({ data: { ok: true } }));
   app.post('/api/v1/mcp', () => ({ jsonrpc: '2.0', id: 1, result: {} }));
   app.post('/api/v1/webhooks/clerk', () => ({ received: true }));
@@ -341,6 +342,108 @@ describe('the input guard', () => {
       id: 7,
       error: { code: -32602, message: expect.not.stringMatching(/[0-9]/u) as unknown },
     });
+  });
+
+  it('reads a purchase id as an id where one is expected, and nowhere else', async () => {
+    const app = await bare({ maskFirst: true });
+    // A made-up id: 64 hex characters around a synthetic code.
+    const id = `ab${A}cd`.padEnd(64, 'f');
+    expect(inputHoldsCnp(id)).toBe(true);
+    const lookup = '/api/v1/procurement/da/purchases/lookup';
+    const read = 'procurementDaPurchase(purchaseId: $purchaseId) { purchase { purchaseId } }';
+    const query = `query($purchaseId: ID!) { ${read} }`;
+    const call = (name: string, args: unknown, method = 'tools/call') => ({
+      jsonrpc: '2.0',
+      id: 1,
+      method,
+      params: { name, arguments: args },
+    });
+    const get = async (url: string) => (await app.inject({ method: 'GET', url })).statusCode;
+    const post = async (url: string, payload: object | string) =>
+      (
+        await app.inject({
+          method: 'POST',
+          url,
+          payload,
+          headers: { 'content-type': 'application/json' },
+        })
+      ).statusCode;
+    const graphql = (payload: object | string) => post('/api/v1/graphql', payload);
+    const mcp = (payload: object) => post('/api/v1/mcp', payload);
+    const tool = 'get_procurement_da_purchase';
+
+    expect(await get(`${lookup}?purchaseId=${id}`)).toBe(200);
+    expect(await graphql({ query, variables: { purchaseId: id } })).toBe(200);
+    expect(
+      await graphql({
+        query: `query($purchaseId: ID!) { a: ${read} procurementDaRelease { enabled } }`,
+        variables: { purchaseId: id },
+      })
+    ).toBe(200);
+    expect(await mcp(call(tool, { purchaseId: id }))).toBe(200);
+    // A JSON escape is the same value once the body is parsed: still exactly the id.
+    expect(
+      await graphql(
+        JSON.stringify({ query, variables: { purchaseId: id } }).replace(
+          'ab1',
+          String.raw`ab\u0031`
+        )
+      )
+    ).toBe(200);
+
+    for (const url of [
+      `${lookup}?purchaseId=${A}`,
+      `${lookup}?purchaseId=see%20${id}`,
+      `${lookup}?purchaseId=${id.slice(1)}`,
+      `${lookup}?purchaseId=${id}f`,
+      `${lookup}?purchaseId=${id.toUpperCase()}`,
+      `${lookup}?purchaseId=${id}&purchaseId=${id}`,
+      `${lookup}?purchaseId=${id}&q=${A}`,
+      `${lookup}?q=${id}`,
+      `/probe/search?purchaseId=${id}`,
+      `/probe/search?q=${id}`,
+      `/probe/items/${id}`,
+      `/api/v1/graphql?variables=${encodeURIComponent(JSON.stringify({ purchaseId: id }))}`,
+    ])
+      expect(await get(url), url.replaceAll(id, 'ID')).toBe(400);
+
+    // The variable's name alone opens nothing: every use must be the purchase's own argument.
+    for (const text of [
+      'query($purchaseId: String!) { budgetEntitySummary(cui: $purchaseId) { name } }',
+      `query($purchaseId: ID!) { ${read} budgetEntitySummary(cui: $purchaseId) { name } }`,
+      `query($purchaseId: ID!) { ${read} ...more } fragment more on Query { company(cui: $purchaseId) { name } }`,
+      'query($purchaseId: ID!) { procurementDaPurchase(purchaseId: [$purchaseId]) { purchase { purchaseId } } }',
+      'query($purchaseId: ID!) { procurementDaPurchases(filter: { code: $purchaseId }) { total } }',
+      'query($purchaseId: ID!) { company(cui: "1") @include(purchaseId: $purchaseId) { name } }',
+      'query($purchaseId: ID!) { company(purchaseId: $purchaseId) { name } }',
+      'query($purchaseId: ID!) { procurementDaRelease { enabled } }',
+      `query($purchaseId: ID!) { ${read} staticChartAnalytics(seriesIds: [$purchaseId]) { __typename } }`,
+      `query($purchaseId: ID!) { ${read}`,
+    ])
+      expect(await graphql({ query: text, variables: { purchaseId: id } }), text).toBe(400);
+
+    for (const payload of [
+      { variables: { purchaseId: id } },
+      { query, variables: { id } },
+      { query, variables: { filter: { purchaseId: id } } },
+      { query, variables: { purchaseId: id, c: A } },
+      { query, variables: { purchaseId: [id] } },
+      { query, variables: { purchaseId: `${id}f` } },
+      { query: `{ procurementDaPurchase(purchaseId: "${id}") { purchase { purchaseId } } }` },
+      { query, purchaseId: id },
+      [{ query, variables: { purchaseId: id } }],
+    ])
+      expect(await graphql(payload)).toBe(400);
+
+    for (const payload of [
+      call('list_procurement_da_purchases', { purchaseId: id }),
+      call(tool, { purchaseId: id, note: A }),
+      call(tool, { filter: { purchaseId: id } }),
+      call(tool, { purchaseId: id }, 'prompts/get'),
+      { ...call(tool, { purchaseId: id }), purchaseId: id },
+      [call(tool, { purchaseId: id })],
+    ])
+      expect(await mcp(payload)).toBe(400);
   });
 
   it('leaves webhooks and other request bodies alone', async () => {

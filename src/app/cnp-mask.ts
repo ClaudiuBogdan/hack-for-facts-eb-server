@@ -9,7 +9,9 @@
  * - Inputs: a valid CNP in a URL (path or query), or in the body of a GraphQL, MCP or agent
  *   request (also through a unicode escape or an exponent literal), is refused with a 400 that says
  *   nothing about whether the code exists. Webhooks are not inputs a caller types and are left
- *   alone.
+ *   alone. A purchase id is a hash and is not read for digits where one is expected: the lookup
+ *   route's `purchaseId`, the GraphQL variable of that name when the request uses it for the
+ *   purchase alone, the purchase tool's argument.
  * - Logs: a per-route count of masked runs, never a value; a refused input is not logged.
  *
  * Paths `onSend` never sees (a hijacked reply) mask on their own: the CSV exports per written chunk
@@ -19,6 +21,8 @@
  * mounts on a child scope finds the decorator and skips.
  */
 
+import { Kind, parse, visit, type ASTNode } from 'graphql';
+
 import { maskBudgetGraphqlResponse } from '../common/privacy/budget-amounts.js';
 import {
   CNP_MASK_VERSION,
@@ -26,6 +30,8 @@ import {
   maskCnpForLog,
   maskCnpJson,
   maskCnpRuns,
+  purchaseInputHoldsCnp,
+  toolInputHoldsCnp,
 } from '../common/privacy/cnp.js';
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -37,6 +43,7 @@ const WEBHOOK_PREFIX = '/api/v1/webhooks/';
 const GRAPHQL_PATH = '/api/v1/graphql';
 const MCP_PATH = '/api/v1/mcp';
 const AGENT_PREFIX = '/api/v1/agent';
+const PURCHASE_LOOKUP_PATH = '/api/v1/procurement/da/purchases/lookup';
 
 const REFUSAL =
   'The request carries a personal numeric code (CNP), which this API does not accept.';
@@ -69,6 +76,67 @@ const isBodyChecked = (path: string): boolean =>
   path === MCP_PATH ||
   path === AGENT_PREFIX ||
   path.startsWith(`${AGENT_PREFIX}/`);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** One AST node, not a list of them (the visitor hands over either). */
+const nodeOf = (value: ASTNode | readonly ASTNode[] | undefined): ASTNode | undefined =>
+  value !== undefined && 'kind' in value ? value : undefined;
+
+/**
+ * Whether a GraphQL document uses `$purchaseId` only as the `purchaseId` argument of
+ * `procurementDaPurchase`, the field that compares it whole with stored ids. A variable's name
+ * alone does not say where its value goes, so every use is read from the parsed document.
+ */
+const namesPurchaseOnly = (query: unknown): boolean => {
+  if (typeof query !== 'string') return false;
+  let uses = 0;
+  let asPurchase = 0;
+  try {
+    visit(parse(query, { noLocation: true }), {
+      enter(node, _key, parent, _path, ancestors) {
+        if (node.kind !== Kind.VARIABLE || node.name.value !== 'purchaseId') return;
+        const holder = nodeOf(parent);
+        if (holder?.kind === Kind.VARIABLE_DEFINITION) return;
+        uses += 1;
+        const field = nodeOf(ancestors.at(-2));
+        if (
+          holder?.kind === Kind.ARGUMENT &&
+          holder.name.value === 'purchaseId' &&
+          field?.kind === Kind.FIELD &&
+          field.name.value === 'procurementDaPurchase'
+        )
+          asPurchase += 1;
+      },
+    });
+  } catch {
+    return false;
+  }
+  return uses > 0 && uses === asPurchase;
+};
+
+/**
+ * Whether a checked body holds a CNP. A purchase id named where one is expected (the `purchaseId`
+ * variable of a GraphQL request that uses it for the purchase alone, the purchase tool's
+ * arguments in one MCP call) is read by `purchaseInputHoldsCnp`; a batch, and everything else in
+ * the body, as any input. The document is parsed only for a request that this would let through.
+ */
+const bodyHoldsCnp = (route: string, body: unknown): boolean => {
+  if (!isRecord(body)) return inputHoldsCnp(body);
+  if (route === GRAPHQL_PATH) {
+    const { variables, ...rest } = body;
+    if (inputHoldsCnp(rest)) return true;
+    if (!inputHoldsCnp(variables)) return false;
+    return purchaseInputHoldsCnp(variables) || !namesPurchaseOnly(rest['query']);
+  }
+  if (route === MCP_PATH && body['method'] === 'tools/call' && isRecord(body['params'])) {
+    const { params, ...rest } = body;
+    const { arguments: args, ...call } = params;
+    return inputHoldsCnp(rest) || inputHoldsCnp(call) || toolInputHoldsCnp(call['name'], args);
+  }
+  return inputHoldsCnp(body);
+};
 
 const refuse = (request: FastifyRequest, reply: FastifyReply, id: unknown): FastifyReply => {
   void reply.code(400).header('cache-control', 'no-store');
@@ -291,11 +359,15 @@ export const registerCnpMask = (app: FastifyInstance): void => {
       isBodyChecked(route) && request.body !== undefined && request.body !== null
         ? request.body
         : undefined;
+    const queryHoldsCnp =
+      route === PURCHASE_LOOKUP_PATH
+        ? purchaseInputHoldsCnp(request.query)
+        : inputHoldsCnp(request.query);
     if (
       !inputHoldsCnp(decodedPath(pathOf(request.url))) &&
-      !inputHoldsCnp(request.query) &&
+      !queryHoldsCnp &&
       !inputHoldsCnp(request.params) &&
-      (body === undefined || !inputHoldsCnp(body))
+      (body === undefined || !bodyHoldsCnp(route, body))
     )
       return;
     const id = typeof body === 'object' ? (body as { id?: unknown }).id : undefined;
