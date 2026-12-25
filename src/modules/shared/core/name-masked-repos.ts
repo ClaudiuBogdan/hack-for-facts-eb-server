@@ -264,14 +264,13 @@ export const maskedFlowsRepo = (inner: FlowsRepo, forms: NaturalPersonFormRepo):
   getIncomingMoney: async (cui, limit, options) => {
     const read = await inner.getIncomingMoney(cui, limit, options);
     if (read.isErr()) return read;
-    const { summary, topPayers } = read.value;
     const served = await withMaskedNames(
       forms,
-      topPayers,
+      read.value.topPayers,
       (row) => [row.cui],
       (row, isPerson, mask) => (isPerson(row.cui) ? { ...row, name: mask(row.name) } : row)
     );
-    return served.map((payers) => ({ summary, topPayers: payers }));
+    return served.map((payers) => ({ ...read.value, topPayers: payers }));
   },
   listFlows: async (cui, options) => {
     const read = await inner.listFlows(cui, options);

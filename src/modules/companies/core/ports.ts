@@ -53,7 +53,7 @@ import type { ApiError, FilterInput, MeiliClient, OffsetParams } from '@/modules
 import type { Result } from 'neverthrow';
 
 /** The data half of a profile (no public-money — the usecase injects that). */
-export type CompanyProfileData = Omit<CompanyProfile, 'publicMoney'>;
+export type CompanyProfileData = Omit<CompanyProfile, 'publicMoney' | 'directPurchaseCoverage'>;
 
 export interface CompanyListResult {
   readonly rows: readonly CompanyListRow[];

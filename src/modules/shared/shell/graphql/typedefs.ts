@@ -125,7 +125,7 @@ export const baseTypeDefs = /* GraphQL */ `
 
   type FlowSummary {
     direction: String!
-    "Records of every kind; it counts records, not money."
+    "Records of every kind; it counts records, not money. Direct acquisitions start in 2018 and are the reviewed purchases only: accepted, with a confirmed value."
     count: Int!
     "The RON sum when all flows are of one kind (flowType); 0 can then also mean that no record has an amount. Null when they are of more than one: amounts of different kinds, such as a commitment and its payments, are never added here. byFlowType has the sum per kind. Whoever wants procurement in all can add two named sums, procurement_contract and direct_acquisition."
     totalAmountRon: Money

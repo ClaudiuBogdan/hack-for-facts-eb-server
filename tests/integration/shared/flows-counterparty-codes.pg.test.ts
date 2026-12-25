@@ -229,6 +229,13 @@ d('flows repository: party codes longer than 10 characters (real DDL)', () => {
           [cui, name, privacyClass]
         );
       }
+      // A published purchase release: while there is none, the supplier gate fails the incoming reads.
+      await client.query(
+        `insert into procurement_v3.da_release
+           (data_as_of, rows, dated, counted, accepted, with_cpv, with_geo, money, money_dated,
+            money_geo, free_text_rule)
+         values (now(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 'fixture')`
+      );
       await client.query('commit');
     } catch (error) {
       await client.query('rollback').catch(() => undefined);

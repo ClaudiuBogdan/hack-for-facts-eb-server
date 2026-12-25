@@ -332,7 +332,11 @@ const makeWorld = () => {
       events.push('flows-read');
       await pass(holds.flows);
       events.push('flows-done');
-      return ok({ summary: flowSummary, topPayers: [] });
+      return ok({
+        summary: flowSummary,
+        topPayers: [],
+        directPurchasesThrough: '2026-11-28',
+      });
     }),
   };
   return { state, holds, failures, events, hooks, repo, flows };
@@ -524,6 +528,7 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
             byFlowType: [kind('pnrr_commitment', '512.30'), kind('pnrr_payment', '305.70')],
           },
           topPayers: [payer('pnrr_commitment', '512.30'), payer('pnrr_payment', '305.70')],
+          directPurchasesThrough: null,
         }),
     };
     const { body } = await gql(
@@ -582,6 +587,7 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
             ],
           },
           topPayers: [],
+          directPurchasesThrough: null,
         }),
     };
     const { body } = await gql(
@@ -650,6 +656,52 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
       expect(args?.[2]?.omitTopPayers === true).toBe(!show);
     }
   );
+
+  it('gives the period of the direct purchases from the one read of the money', async () => {
+    const world = makeWorld();
+    const app = await buildApp(world);
+    const period = 'directPurchaseCoverage { from through state }';
+    const coverage = { from: '2018-01-01', through: '2026-11-28', state: 'NONE_SHOWN' };
+    const both = await gql(
+      app,
+      `{ company(cui: "${CUI}") { publicMoney { totalRon } ${period} } }`
+    );
+    expect(both.body).toEqual({
+      data: {
+        company: { publicMoney: { totalRon: '1500.00' }, directPurchaseCoverage: coverage },
+      },
+    });
+    expect(world.flows.getIncomingMoney).toHaveBeenCalledTimes(1);
+    // The other state, as the schema names it.
+    const shown = (await world.flows.getIncomingMoney(CUI, 50))._unsafeUnwrap();
+    vi.mocked(world.flows.getIncomingMoney).mockResolvedValueOnce(
+      ok({
+        ...shown,
+        summary: {
+          ...shown.summary,
+          byFlowType: [
+            {
+              flowType: 'direct_acquisition',
+              count: 3,
+              knownAmountCount: 3,
+              totalAmountRon: '1.00',
+            },
+          ],
+        },
+      })
+    );
+    const covered = await gql(app, `{ company(cui: "${CUI}") { ${period} } }`);
+    expect(covered.body).toEqual({
+      data: { company: { directPurchaseCoverage: { ...coverage, state: 'COVERED' } } },
+    });
+    vi.mocked(world.flows.getIncomingMoney).mockClear();
+    // Alone it asks for no payers.
+    const alone = await gql(app, `{ company(cui: "${CUI}") { ${period} } }`);
+    expect(alone.body.data).toEqual({ company: { directPurchaseCoverage: coverage } });
+    expect(vi.mocked(world.flows.getIncomingMoney).mock.calls[0]?.[2]).toEqual({
+      omitTopPayers: true,
+    });
+  });
 
   it('two Company roots are each refused on their own path', async () => {
     const world = makeWorld();

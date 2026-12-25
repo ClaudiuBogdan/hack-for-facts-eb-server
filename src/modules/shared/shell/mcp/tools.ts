@@ -179,7 +179,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
     title: 'Profil entitate Transparenta.eu',
     ui: { resourceUri: ENTITY_SNAPSHOT_WIDGET_URI },
     description:
-      'Cross-source entity profile by CUI with territory, confirmed source badges, inbound and outbound flows (fluxuri de bani) without a yearly split. Each flowType is its own kind of money: with several, totalAmountRon and knownAmountRon are null and byFlowType has the sum per kind. Never add different kinds; whoever wants procurement in all can add two named sums, procurement_contract and direct_acquisition. Missing amounts also make a total null, and knownAmountRon then sums recorded amounts only. totalNullReason says which.',
+      'Cross-source entity profile by CUI with territory, confirmed source badges, inbound and outbound flows (fluxuri de bani) without a yearly split. Direct acquisitions start in 2018 and are the reviewed purchases only (accepted, with a confirmed value); earlier ones are not in these flows; that none is shown does not say that there are none. Each flowType is its own kind of money: with several, totalAmountRon and knownAmountRon are null and byFlowType has the sum per kind. Never add different kinds; whoever wants procurement in all can add two named sums, procurement_contract and direct_acquisition. Missing amounts also make a total null, and knownAmountRon then sums recorded amounts only. totalNullReason says which.',
     inputShape: {
       cui: z
         .string()

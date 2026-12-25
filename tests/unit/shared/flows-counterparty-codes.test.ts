@@ -113,6 +113,9 @@ const build = (enforced: boolean) => {
     respond: (text) => {
       if (text.includes('money_flows')) return flowRows(text);
       if (text.includes('"core"."organizations"')) return organizationRows(text);
+      // A published disclosure that lists no one: an unreadable one would fail the incoming reads.
+      if (text.includes('to_regclass')) return [{ release: true, privacy: true }];
+      if (text.includes('max(data_as_of)')) return [{ as_of: '2026-12-01T03:00:00.000000Z' }];
       return [];
     },
   });

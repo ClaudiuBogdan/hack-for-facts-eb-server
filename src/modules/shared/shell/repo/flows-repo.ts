@@ -4,7 +4,8 @@
  * The ONLY repo that reads `flows.money_flows`. Authoritative for the unified
  * entity-360 flow summary / counterparty network / cross-source totals (the
  * grain gate, §14.6) — source-native top-N/HHI stays in source modules.
- * No read returns a kind whose amounts the source does not allocate (`UNALLOCATED_FLOW_TYPES`).
+ * No read returns a kind whose amounts the source does not allocate (`UNALLOCATED_FLOW_TYPES`), nor a
+ * direct purchase: those come from the reviewed release (`withDirectPurchases`).
  *
  * Money amounts are returned as strings (numeric → string), never floats.
  * Bigint ids are strings. List uses the kernel cursor envelope keyed on
@@ -18,6 +19,7 @@ import {
   organizationIdentifierIsServable,
   organizationRowIsPublic,
 } from './organization-privacy.js';
+import { DIRECT_PURCHASE_FLOW } from '../../core/direct-purchases.js';
 import { databaseError, invalidInput, type ApiError } from '../../core/errors.js';
 import { filterHash } from '../../core/filters/derive.js';
 import { oneKindTotal } from '../../core/flow-totals.js';
@@ -106,7 +108,7 @@ const flowFhash = (cui: string, o: FlowListOptions): string =>
  * fallback. Public rows only, as every identity read of the kernel. Bounded by the
  * ≤100 top-N, so it is one small extra lookup.
  */
-const canonicalNames = async (
+export const canonicalNames = async (
   db: Db,
   cuis: readonly string[]
 ): Promise<ReadonlyMap<string, string>> => {
@@ -152,10 +154,16 @@ interface IncomingPayerRow {
   readonly count: string;
 }
 
-/** The kinds a read leaves out: those without allocated amounts always, and those its caller names. */
+/**
+ * The kinds a read leaves out: always those without allocated amounts and the direct purchases of
+ * this table, and those its caller names.
+ */
 const leftOut = (options: Pick<FlowReadOptions, 'excludeFlowTypes'>): string[] => [
-  ...UNALLOCATED_FLOW_TYPES,
-  ...(options.excludeFlowTypes ?? []),
+  ...new Set([
+    ...UNALLOCATED_FLOW_TYPES,
+    DIRECT_PURCHASE_FLOW,
+    ...(options.excludeFlowTypes ?? []),
+  ]),
 ];
 
 const readFlows = (db: Db): FlowsRepo => ({
@@ -391,6 +399,7 @@ const readFlows = (db: Db): FlowsRepo => ({
             totalAmountRon: r.total,
             flowCount: Number(r.count),
           })),
+          directPurchasesThrough: null,
         });
       });
     } catch (error) {

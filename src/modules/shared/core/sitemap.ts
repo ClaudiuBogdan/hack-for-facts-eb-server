@@ -362,7 +362,7 @@ export const SITEMAP_SOURCE_FACTS: Readonly<Record<string, 'count' | 'month' | '
   withSubstance: 'count',
   droppedShownNameMarker: 'count',
   droppedNameless: 'count',
-  // Direct-acquisition money only, of a supplier D6 withholds: the page shows no money.
+  // Direct-acquisition money only, of a supplier that is not shown: the page shows no money.
   droppedWithheldMoney: 'count',
   // Which path gave the list (built here, or read from the other pod's share), why a pod that
   // built did not use the share, and what became of the share.

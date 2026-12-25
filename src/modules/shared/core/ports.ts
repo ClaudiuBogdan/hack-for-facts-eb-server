@@ -15,12 +15,15 @@ import type {
   CountyRef,
   Counterparty,
   Cui,
+  DirectPurchaseBuyer,
+  DirectPurchases,
   Document,
   EntityProfileSlice,
   FlowAggregateGroup,
   FlowDirection,
   FlowSummary,
   IncomingMoney,
+  IsoDate,
   MoneyFlow,
   OrgIdentifier,
   OrgNameMatch,
@@ -135,6 +138,24 @@ export interface SupplierDisclosurePort {
    * a publication committed before the call (no shared load that already read).
    */
   privacyAsOf(): Promise<Result<string | null, ApiError>>;
+}
+
+/**
+ * Direct purchases as the reviewed release has them, from `DIRECT_PURCHASES_FROM` on. A supplier's
+ * are read only while its code is disclosed and shown; any other code is answered like one without
+ * purchases.
+ */
+export interface DirectPurchasesPort {
+  /** A supplier's (`in`) or a buyer's (`out`) purchases; null while the release counts none at all. */
+  yearsOf(cui: Cui, direction: FlowDirection): Promise<Result<DirectPurchases | null, ApiError>>;
+  /** A supplier's buyers, largest sum first, then in code order. */
+  buyersOf(cui: Cui, limit: number): Promise<Result<readonly DirectPurchaseBuyer[], ApiError>>;
+  /** The finalization day of the release's newest counted purchase; null while it counts none. */
+  through(): Promise<Result<IsoDate | null, ApiError>>;
+  /** Every disclosed supplier code whose purchases have a sum other than 0. */
+  suppliersWithMoney(): Promise<Result<readonly Cui[], ApiError>>;
+  /** The codes among `cuis` that `yearsOf` answers for as suppliers. */
+  shownSuppliers(cuis: readonly Cui[]): Promise<Result<ReadonlySet<Cui>, ApiError>>;
 }
 
 export interface FlowsRepo {

@@ -938,6 +938,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
       flowsRepo: kernel.flowsRepo,
       naturalPersonForms: kernel.naturalPersonForms,
       supplierDisclosure: kernel.supplierDisclosure,
+      directPurchases: kernel.directPurchases,
       meili: kernel.clients.meiliClient,
       // Same resolution as the kernel's global search (global-search.ts):
       // first configured index, `entities` by default.
