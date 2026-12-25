@@ -758,6 +758,38 @@ const objectsAndQuery = /* GraphQL */ `
     node: PnrrAcquisition!
     cursor: String!
   }
+  """
+  A purchase by a PNRR beneficiary on which one firm stands, as the buyer entered it on the
+  ministry's platform. Listed, never added up: the source gives no part per firm.
+  """
+  type PnrrFirmContract {
+    contractorKey: ID!
+    acquisitionKey: ID!
+    "The firm's part in the purchase."
+    role: PnrrContractorRole!
+    signedAt: Date
+    procedureType: String
+    "The buyer: the PNRR beneficiary that ran the purchase."
+    beneficiaryCui: CUI
+    beneficiaryName: String
+    "The whole contract's value as the buyer entered it. Not this firm's part; the source does not say whether it includes VAT."
+    fullContractValue: Money
+    currency: String
+    "Winning firms named on the purchase, this firm included when it is one of them."
+    winnerCount: Int!
+    "Subcontractors and supporting third parties named on the purchase."
+    helperCount: Int!
+    "The buyer's project in the served release that has the purchase's project title, if exactly one."
+    projectKey: ID
+  }
+  type PnrrFirmContractPage {
+    nodes: [PnrrFirmContract!]!
+    pageInfo: PageInfo!
+    "How many purchases name the firm: a count of rows, never of money."
+    totalCount: Int!
+    "The day the newest of these rows was read from the ministry's platform."
+    capturedAt: Date
+  }
   type PnrrContractorConnection {
     edges: [PnrrContractorEdge!]!
     pageInfo: PageInfo!
@@ -848,6 +880,8 @@ const objectsAndQuery = /* GraphQL */ `
       after: String
       assertReleaseId: ID
     ): PnrrContractorConnection!
+    "The purchases by PNRR beneficiaries that name one firm, newest first."
+    pnrrFirmContracts(cui: CUI!, first: Int = 20, after: String): PnrrFirmContractPage!
     "PNRR organizations ranked by participant-relation count; role policy and money unavailable."
     pnrrContractorRank(
       filter: PnrrContractorsFilter

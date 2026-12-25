@@ -529,6 +529,7 @@ const OWNER_GATED: readonly string[] = [
   'graphql Query.pnrrContractors',
   'graphql Query.pnrrDocumentReferences',
   'graphql Query.pnrrEntities',
+  'graphql Query.pnrrFirmContracts',
   'graphql Query.pnrrFundingApplicationListings',
   'graphql Query.pnrrFundingCalls',
   'graphql Query.pnrrPayments',

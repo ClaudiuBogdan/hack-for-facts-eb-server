@@ -12,7 +12,14 @@
  * human-readable measure label, not internal provenance), no provenance ids.
  */
 
-import type { Cui, IsoDate, IsoDateTime, Money, Siruta } from '@/modules/shared/index.js';
+import type {
+  Cui,
+  CursorPage,
+  IsoDate,
+  IsoDateTime,
+  Money,
+  Siruta,
+} from '@/modules/shared/index.js';
 
 /** `pnrr.contractors.role` — DB-identical values (no value-mapping layer, §6). */
 export type PnrrContractorRole =
@@ -630,6 +637,39 @@ export interface PnrrContractor {
   readonly currency: string | null;
   readonly confidence: string | null;
   readonly validationStatus: string | null;
+}
+
+/**
+ * A purchase by a PNRR beneficiary on which one firm stands, as the buyer entered it on the
+ * ministry's platform. The source gives the value of the whole contract and no part per firm, so
+ * the value is a fact of the purchase and is never added up for a firm.
+ */
+export interface PnrrFirmContract {
+  readonly contractorKey: string;
+  readonly acquisitionKey: string;
+  /** The firm's part in the purchase. */
+  readonly role: PnrrContractorRole;
+  readonly signedAt: IsoDate | null;
+  readonly procedureType: string | null;
+  /** The buyer: the PNRR beneficiary that ran the purchase. */
+  readonly beneficiaryCui: Cui | null;
+  readonly beneficiaryName: string | null;
+  /** The whole contract's value as entered; the source does not say whether it includes VAT. */
+  readonly fullContractValue: Money | null;
+  readonly currency: string | null;
+  /** Winning firms named on the purchase, this firm included when it is one of them. */
+  readonly winnerCount: number;
+  /** Subcontractors and supporting third parties named on the purchase. */
+  readonly helperCount: number;
+  /** The buyer's project in the served release that has the purchase's project title, if one. */
+  readonly projectKey: string | null;
+}
+
+export interface PnrrFirmContractPage extends CursorPage<PnrrFirmContract> {
+  /** How many purchases name the firm: a count of rows, never of money. */
+  readonly totalCount: number;
+  /** The day the newest of these rows was read from the ministry's platform. */
+  readonly capturedAt: IsoDate | null;
 }
 
 export interface PnrrAcquisitionDetail {
