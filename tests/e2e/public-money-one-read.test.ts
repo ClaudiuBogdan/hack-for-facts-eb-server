@@ -58,6 +58,10 @@ const SMALL = '9940003';
 const TWO_KINDS = '9940004';
 /** Money of the left-out kind only, received and paid. */
 const LEFT_OUT = '9940005';
+/** Payment flows that stand for several records, beside a contract. */
+const RECORDS = '9940006';
+/** Payment flows whose number of records is none. */
+const NO_NUMBER = '9940007';
 /** Synthetic: 13 digits with month 99 (never served). */
 const LONG = '9999999999999';
 /** Exactly 10 characters (served). */
@@ -117,6 +121,18 @@ insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, paye
   ('pnrr_subcontract', 'test', 'u2', '${payer(9)}', 'PLATITOR 9', '${SMALL}', 'MIC', 4444444.44, '2031-01-01', 2031),
   ('pnrr_subcontract', 'test', 'u3', '${payer(1)}', 'PLATITOR 1', '${LEFT_OUT}', 'DOAR', 1000.00, '2031-01-01', 2031),
   ('pnrr_subcontract', 'test', 'u4', '${LEFT_OUT}', 'DOAR', '${payer(2)}', 'PLATITOR 2', 2000.00, '2031-01-01', 2031);
+-- payment flows: three records, one, and two that add up to nothing
+insert into flows.money_flows (flow_type, source_id, source_ref, payee_cui, payee_name, amount_ron, flow_year, attrs) values
+  ('pnrr_payment', 'test', 'r1', '${RECORDS}', 'RIND', 30.50, 2024, '{"record_count": 3}'),
+  ('pnrr_payment', 'test', 'r2', '${RECORDS}', 'RIND', 9.50, 2024, '{}'),
+  ('pnrr_payment', 'test', 'r3', '${RECORDS}', 'RIND', 0.00, 2023, '{"record_count": 2}'),
+  ('procurement_contract', 'test', 'r4', '${RECORDS}', 'RIND', 5.00, 2024, '{"record_count": 7}'),
+  ('pnrr_payment', 'test', 'n1', '${NO_NUMBER}', 'RIND', 1.00, 2024, '{"record_count": 0}'),
+  ('pnrr_payment', 'test', 'n2', '${NO_NUMBER}', 'RIND', 1.00, 2024, '{"record_count": -1}'),
+  ('pnrr_payment', 'test', 'n3', '${NO_NUMBER}', 'RIND', 1.00, 2024, '{"record_count": "x"}'),
+  ('pnrr_payment', 'test', 'n4', '${NO_NUMBER}', 'RIND', 1.00, 2024, '{"record_count": 2.5}'),
+  ('pnrr_payment', 'test', 'n5', '${NO_NUMBER}', 'RIND', 1.00, 2024, '{"record_count": null}'),
+  ('pnrr_payment', 'test', 'n6', '${NO_NUMBER}', 'RIND', 1.00, 2024, '{"record_count": 99999999999}');
 -- canonical names: a public row replaces the flows-side name, a restricted row never does,
 -- and a minted placeholder (name = own code) never does
 insert into core.organizations (cui, name, kind, privacy_class, first_seen_source) values
@@ -231,6 +247,21 @@ describe('getIncomingMoney on real DDL: the pair figures, on one connection', ()
       const after = await single(BIG, options);
       expect(scalars(after.summary)).toEqual(scalars(before.summary));
       expect(byType(after.summary)).toEqual(byType(before.summary));
+      // Both reads share their totals statement, so the figures of the fixture stand here too.
+      expect(scalars(after.summary)).toEqual({
+        ...{ direction: 'in', count: 107, knownAmountCount: 103, totalAmountRon: null },
+        ...{ minYear: 2019, maxYear: 2024 },
+      });
+      expect(after.summary.byYear.map((row) => [row.year, row.count, row.totalAmountRon])).toEqual([
+        [2024, 18, '19096900.87'],
+        [2023, 22, '203012.00'],
+        [2022, 9, '7969785.77'],
+        [2021, 16, '184012.00'],
+        [2020, 16, '176012.00'],
+        [2019, 7, '168007.00'],
+        [null, 15, '7.50'],
+        [null, 4, '0'],
+      ]);
       // The pair ordered the per-year rows (year desc, then sum desc); the fixture has no
       // equal sums within a year, so the order must match too.
       expect(after.summary.byYear).toEqual(before.summary.byYear);
@@ -348,6 +379,34 @@ describe('getIncomingMoney on real DDL: the pair figures, on one connection', ()
     expect((await repo().aggregateFlows('year', { flowType: KIND }))._unsafeUnwrap()).toEqual([]);
     const asked = await repo().listFlows(BIG, { direction: 'in', limit: 10, flowType: KIND });
     expect(asked._unsafeUnwrap().items).toEqual([]);
+  });
+
+  it('counts a payment flow as the records it stands for, and adds its amount once', async () => {
+    const row = (flowType: string, count: number, totalAmountRon: string) => ({
+      ...{ flowType, count, knownAmountCount: count, totalAmountRon },
+    });
+    const { summary } = await single(RECORDS);
+    expect(summary).toEqual({
+      ...{ direction: 'in', count: 7, knownAmountCount: 7, totalAmountRon: null },
+      ...{ minYear: 2023, maxYear: 2024 },
+      byFlowType: [row('pnrr_payment', 6, '40.00'), row('procurement_contract', 1, '5.00')],
+      byYear: [
+        { year: 2024, ...row('pnrr_payment', 4, '40.00') },
+        { year: 2024, ...row('procurement_contract', 1, '5.00') },
+        { year: 2023, ...row('pnrr_payment', 2, '0.00') },
+      ],
+    });
+    expect((await pair(RECORDS)).summary).toEqual(summary);
+    expect((await repo().getFlowSummary(RECORDS, 'in'))._unsafeUnwrap()).toEqual({
+      ...summary,
+      byYear: [],
+    });
+  });
+
+  it('counts a payment flow once where its number of records is none', async () => {
+    const { summary } = await single(NO_NUMBER);
+    expect(summary).toMatchObject({ count: 6, knownAmountCount: 6, totalAmountRon: '6.00' });
+    expect((await pair(NO_NUMBER)).summary).toEqual(summary);
   });
 
   it('a payee without flows answers as the pair: zeros, no breakdown, no payer', async () => {

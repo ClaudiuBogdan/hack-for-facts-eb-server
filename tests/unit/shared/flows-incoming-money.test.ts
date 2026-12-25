@@ -32,48 +32,19 @@ const PAYER_RULE = '("payer_cui" is null or length("payer_cui") <= 10)';
 const TOTALS = 'group by flow_year, flow_type';
 const PAYERS = 'group by payer_cui, flow_type';
 
-const total = (over: Record<string, unknown>) => ({
-  part: 1,
-  flow_year: null,
-  flow_type: null,
-  count: '0',
-  known: null,
-  total: '0',
-  sort_total: null,
-  min_year: null,
-  max_year: null,
-  ...over,
-});
+/** One row of the totals statement: a year and a kind. */
+const total = (
+  year: number | null,
+  flowType: string,
+  count: string,
+  known: string,
+  sum: string
+) => ({ flow_year: year, flow_type: flowType, count, known, total: sum });
 
-/** The totals statement's rows, in its own order: summary, per type, per (year, type). */
 const TOTAL_ROWS = [
-  total({ part: 1, count: '5', known: '4', total: null, min_year: 2019, max_year: 2024 }),
-  total({ part: 2, flow_type: 'procurement_contract', count: '3', known: '3', total: '600.00' }),
-  total({ part: 2, flow_type: 'direct_acquisition', count: '2', known: '1', total: '100.50' }),
-  total({
-    part: 3,
-    flow_year: 2024,
-    flow_type: 'procurement_contract',
-    count: '2',
-    known: '2',
-    total: '400.00',
-  }),
-  total({
-    part: 3,
-    flow_year: 2019,
-    flow_type: 'direct_acquisition',
-    count: '2',
-    known: '1',
-    total: '100.50',
-  }),
-  total({
-    part: 3,
-    flow_year: null,
-    flow_type: 'procurement_contract',
-    count: '1',
-    known: '1',
-    total: '200.00',
-  }),
+  total(null, 'procurement_contract', '1', '1', '200.00'),
+  total(2019, 'direct_acquisition', '2', '1', '100.50'),
+  total(2024, 'procurement_contract', '2', '2', '400.00'),
 ];
 
 /** The payers statement's rows, ranked: one per payer and flow type. */
@@ -180,22 +151,11 @@ describe('getIncomingMoney', () => {
 
   it('gives the total of flows that are all of one kind', async () => {
     const { repo } = build([
-      total({ part: 1, count: '3', known: '3', total: null, min_year: 2023, max_year: 2024 }),
-      total({ part: 2, flow_type: 'pnrr_payment', count: '3', known: '3', total: '600.00' }),
+      total(2023, 'pnrr_payment', '1', '1', '200.00'),
+      total(2024, 'pnrr_payment', '2', '2', '400.00'),
     ]);
     const money = (await repo.getIncomingMoney(PAYEE, 50))._unsafeUnwrap();
     expect(money.summary.totalAmountRon).toBe('600.00');
-  });
-
-  it('asks the database for no sum over several kinds', async () => {
-    const { captured, repo } = build();
-    await repo.getIncomingMoney(PAYEE, 50);
-    const totals = flowStatements(captured)[0]?.sql ?? '';
-    // The summary part (1) counts records; only the parts per type and per (year, type) sum.
-    expect(totals.slice(0, totals.indexOf('union all'))).toMatch(/select 1 as part/u);
-    expect(
-      totals.slice(totals.indexOf('select 1 as part'), totals.indexOf('union all'))
-    ).not.toMatch(/sum\(total\)/u);
   });
 
   it('binds the payee in both statements and reads it as payee only', async () => {
@@ -250,7 +210,7 @@ describe('getIncomingMoney', () => {
   });
 
   it('answers a payee without flows with zeros and empty lists, and names no one', async () => {
-    const { captured, repo } = build([total({ part: 1, count: '0', known: '0', total: '0' })], []);
+    const { captured, repo } = build([], []);
     const money = (await repo.getIncomingMoney(PAYEE, 50))._unsafeUnwrap();
     expect(money.summary).toMatchObject({
       count: 0,

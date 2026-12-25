@@ -26,7 +26,7 @@ describe('snapshot widget coverage across saved result versions', () => {
       })
     ).toMatchObject({
       label: 'Plăți · subtotal cunoscut',
-      detail: 'Valori cunoscute pentru 1 din 3 fluxuri',
+      detail: 'Valori cunoscute pentru 1 din 3 înregistrări',
       value: expect.stringMatching(/^0/),
     });
     expect(
@@ -61,7 +61,7 @@ describe('snapshot widget coverage across saved result versions', () => {
         'a_new_kind',
       ]);
       expect(figures[0]?.value).toMatch(/^512/u);
-      expect(figures[1]).toMatchObject({ detail: 'Valori cunoscute pentru 4 din 5 fluxuri' });
+      expect(figures[1]).toMatchObject({ detail: 'Valori cunoscute pentru 4 din 5 înregistrări' });
       expect(figures[2]?.value).toBe('N/A');
       expect(JSON.stringify(figures)).not.toContain('817');
     }
@@ -82,7 +82,7 @@ describe('snapshot widget coverage across saved result versions', () => {
     };
     const only = { ...flow, byFlowType: [{ flowType: 'pnrr_commitment', ...flow }] };
     expect(flowFigures(only)).toEqual([flowStat('angajamente PNRR', flow)]);
-    expect(flowFigures(only)[0]?.detail).toBe('1 fluxuri · 2024–2025');
+    expect(flowFigures(only)[0]?.detail).toBe('1 înregistrare · 2024–2025');
     for (const none of [flow, { ...flow, byFlowType: [] }]) {
       expect(flowFigures(none)).toEqual([flowStat('', flow)]);
     }

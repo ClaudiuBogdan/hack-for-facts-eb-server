@@ -278,7 +278,7 @@ describe.each([
     await flows.aggregateFlows('year', {});
 
     const statements = flowStatements();
-    expect(statements.length).toBeGreaterThanOrEqual(4);
+    expect(statements).toHaveLength(2);
     for (const { sql } of statements) expect(sql).not.toContain('length(');
   });
 });
