@@ -76,7 +76,7 @@ import {
   getParliamentVoteActivity,
   getParliamentSpeechContext,
   getParliamentStenogramSession,
-  getPersonCareer,
+  getPersonCareerTotals,
   normalizeSpeechQ,
   getVoteBallots,
   billStatusCounts,
@@ -93,6 +93,7 @@ import {
   listParliamentSpeeches,
   listParliamentStenogramSessions,
   listVotes,
+  promulgatedLaws,
   rankVoteCohesion,
   resolveFilters,
   type ParliamentStenogramUsecaseDeps,
@@ -103,7 +104,6 @@ import {
   memberSpeechesFhash,
   memberVotesFhash,
   parliamentSpeechesFhash,
-  stenogramSessionsFhash,
   COMMITTEES_FIRST_MAX,
   committeeCursor,
   normalizeCommitteeQ,
@@ -406,18 +406,10 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
       parliamentMember: async (_r: unknown, args: { mandateKey: string }) =>
         unwrap(await getMember(deps, args.mandateKey)),
 
-      parliamentPerson: async (_r: unknown, args: { personId: string }) => {
-        const career = unwrap(await getPersonCareer(deps, args.personId));
-        if (career === null) return null;
-        // Flatten the career into a ParliamentPerson; mandates / groupIntervals /
-        // careerTotals are carried so the field resolvers don't refetch.
-        return {
-          ...career.person,
-          mandates: career.mandates,
-          groupIntervals: career.groupIntervals,
-          careerTotals: career.careerTotals,
-        };
-      },
+      // The person only: mandates, group periods and career totals are read by their own
+      // fields, when a request names them.
+      parliamentPerson: async (_r: unknown, args: { personId: string }) =>
+        unwrap(await deps.repo.findPerson(args.personId)),
 
       parliamentGroups: async (
         _r: unknown,
@@ -459,6 +451,9 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
 
       parliamentBillStatusCounts: async (_r: unknown, args: { filter?: FilterInput }) =>
         unwrap(await billStatusCounts(deps, sansNull(args.filter))),
+
+      parliamentPromulgatedLaws: async (_r: unknown, args: { from: string; to: string }) =>
+        unwrap(await promulgatedLaws(deps, args.from, args.to)),
 
       parliamentBill: async (_r: unknown, args: { billKey: string }) => {
         const dossier = unwrap(await getBillDossier(deps, args.billKey));
@@ -662,20 +657,10 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
         };
         const res = await listParliamentStenogramSessions(deps, { filter, page, q: args.q });
         const value = unwrapStenogram(res);
-        const fhash = stenogramSessionsFhash(filter);
         return {
-          asOf: null,
-          stale: null,
-          edges: value.items.map((node) => ({
-            bestSpeech: null,
-            node,
-            cursor: buildNextCursor({
-              sort: 'sessionDate',
-              dir: 'desc',
-              fhash,
-              lastKeys: [node.sessionDate ?? '', node.sessionKey],
-            }),
-          })),
+          asOf: value.asOf,
+          stale: value.stale,
+          edges: value.edges,
           pageInfo: { hasNextPage: value.next !== null, endCursor: value.next },
           total: value.total,
           totalEstimated: value.totalEstimated,
@@ -819,11 +804,8 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
               name: parent.groupName ?? parent.groupId,
               memberCount: null,
             },
-      person: async (parent: { personId: string | null; person?: unknown }) => {
-        if (parent.person !== undefined) return parent.person; // eager (person career view)
-        if (parent.personId === null) return null;
-        return unwrap(await deps.repo.findPerson(parent.personId));
-      },
+      person: async (parent: { personId: string | null }) =>
+        parent.personId === null ? null : unwrap(await deps.repo.findPerson(parent.personId)),
       groupIntervals: async (parent: { mandateKey: string; groupIntervals?: unknown }) =>
         parent.groupIntervals !== undefined
           ? parent.groupIntervals
@@ -980,21 +962,12 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
     },
 
     ParliamentPerson: {
-      // Person career view: when resolved from getPersonCareer the parent already
-      // carries mandates/groupIntervals/careerTotals; lazily fill if reached bare.
-      mandates: async (parent: { personId: string; mandates?: unknown }) =>
-        parent.mandates !== undefined
-          ? parent.mandates
-          : unwrap(await deps.repo.listPersonMandates(parent.personId)),
-      groupIntervals: async (parent: { personId: string; groupIntervals?: unknown }) =>
-        parent.groupIntervals !== undefined
-          ? parent.groupIntervals
-          : unwrap(await deps.repo.listGroupIntervalsForPerson(parent.personId)),
-      careerTotals: async (parent: { personId: string; careerTotals?: unknown }) => {
-        if (parent.careerTotals !== undefined) return parent.careerTotals;
-        const career = unwrap(await getPersonCareer(deps, parent.personId));
-        return career?.careerTotals ?? { mandates: 0, votes: 0, initiatives: 0, speeches: 0 };
-      },
+      mandates: async (parent: { personId: string }) =>
+        unwrap(await deps.repo.listPersonMandates(parent.personId)),
+      groupIntervals: async (parent: { personId: string }) =>
+        unwrap(await deps.repo.listGroupIntervalsForPerson(parent.personId)),
+      careerTotals: async (parent: { personId: string }) =>
+        unwrap(await getPersonCareerTotals(deps, parent.personId)),
     },
 
     ParliamentBill: {

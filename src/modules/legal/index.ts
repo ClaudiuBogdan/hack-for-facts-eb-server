@@ -20,6 +20,7 @@
 import './shell/db/schema.js';
 
 import {
+  ACT_TEXTS,
   createCache,
   type CapabilityResolver,
   type ContributorRegistry,
@@ -33,6 +34,7 @@ import {
   type ProdDatabase,
   type SourceContributor,
   type SyntheticClient,
+  withTextMasked,
 } from '@/modules/shared/index.js';
 
 import {
@@ -45,6 +47,7 @@ import {
   type LegalSearchDeps,
   type ResolveLegalFiltersDeps,
 } from './core/usecases.js';
+import { makePassageActs } from './core/v2/passage-acts.js';
 import { makeMonitorulSurface } from './mo/index.js';
 import {
   legalAnalyticsTypeDefs,
@@ -67,7 +70,7 @@ import { makeLegalOutlineRepo } from './shell/repo/outline-repo.js';
 import { makeLegalRenderRepo } from './shell/repo/render-repo.js';
 import { makeLegalRetrievalRepo } from './shell/repo/retrieval-repo.js';
 import { makeLegalActsRepoV2 } from './shell/repo/v2/acts-repo-v2.js';
-import { V2_BRIDGE_GATE } from './shell/repo/v2/gate.js';
+import { makeV2BridgeGate } from './shell/repo/v2/held-status.js';
 import { makeV2OutlineReader } from './shell/repo/v2/outline-v2.js';
 import { makeLegalRenderRepoV2, makeLegalRenderSourceV2 } from './shell/repo/v2/render-v2.js';
 import { makeLegalV2SearchEngine } from './shell/repo/v2/search-engine-v2.js';
@@ -84,6 +87,7 @@ import type {
   LegalRetrievalRepo,
 } from './core/ports.js';
 import type { LegalRepoBase } from './core/repo-base.js';
+import type { LegalBridgeGate } from './shell/repo/v2/gate.js';
 import type { Kysely } from 'kysely';
 
 /** Minimal logger surface (Fastify's logger satisfies it). */
@@ -166,9 +170,15 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
   //    (links, anchors, timeline) and retrieval stay on `legal` — the bridge.
   const v2 = deps.source === 'v2';
   // The bridge reads the old corpus through the legal_v2 privacy gate.
-  const gate = v2 ? V2_BRIDGE_GATE : undefined;
+  const gate = v2 ? makeV2BridgeGate(deps.db) : undefined;
   const legacyActs = makeLegalActsRepo(deps.db, gate);
-  const acts = v2 ? makeLegalActsRepoV2({ db: deps.db, legacy: legacyActs }) : legacyActs;
+  const acts = v2
+    ? makeLegalActsRepoV2({
+        db: deps.db,
+        legacy: legacyActs,
+        ...(gate !== undefined && { gate }),
+      })
+    : legacyActs;
   const graph = makeLegalGraphRepo(deps.db, gate);
   // One outline reader on v2: search names a provision by the path the outline gives it.
   const v2Outline = v2 ? makeV2OutlineReader(deps.db) : undefined;
@@ -206,14 +216,19 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
       '[legal] LEGAL_SOURCE=v2 needs both the acts and the units index; v2 word search is off'
     );
   }
+  const v2PassageActs = v2 ? makePassageActs(acts, render) : undefined;
   const searchDeps: LegalSearchDeps = {
     retrieval,
     acts,
     ...(engine !== undefined && { engine }),
-    ...(v2Engine !== undefined && {
-      v2Engine,
-      v2Verifier: makeLegalV2HitVerifier(deps.db, v2Outline?.provisionPaths),
-    }),
+    ...(v2Engine !== undefined &&
+      v2PassageActs !== undefined && {
+        v2Search: {
+          engine: v2Engine,
+          verifier: makeLegalV2HitVerifier(deps.db, v2Outline?.provisionPaths),
+          passageActs: v2PassageActs,
+        },
+      }),
     ...(v2 && { v2Mode: true }),
     synthetic: deps.synthetic,
     capabilities: deps.capabilities,
@@ -249,6 +264,7 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
   //    there is still exactly ONE `legal` module to register.
   const mo = makeMonitorulSurface({
     db: deps.db,
+    ...(gate !== undefined && { gate }),
     base: acts,
     identity: deps.identity,
     registry: deps.registry,
@@ -262,7 +278,7 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
   //    names must have a public legal_v2 identity, tested in SQL in the view's own
   //    transaction; the old corpus's title is optional decoration.
   //    A database without the layer answers 503.
-  const analytics = makeLegalAnalyticsDeps(deps.db);
+  const analytics = makeLegalAnalyticsDeps(deps.db, gate);
 
   const graphqlResolvers = deepMergeResolvers(
     deepMergeResolvers(actsResolvers, mo.resolvers),
@@ -272,7 +288,7 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
     ...actsMcpTools,
     ...mo.mcpTools,
     makeLegalAnalyticsMcpTool(analytics, clientBaseUrl),
-  ];
+  ].map((tool) => withTextMasked(tool, ACT_TEXTS));
   const renderRoutes = makeLegalRoutes({
     render,
     ...(renderSource !== undefined && { source: renderSource }),
@@ -303,8 +319,11 @@ const ANALYTICS_ANSWER_TTL_MS = 6 * 60 * 60_000;
 const ANALYTICS_ANSWER_ENTRIES = 2_000;
 
 /** The analytics usecase's deps as the module wires them (exported for the real-DDL proof). */
-export const makeLegalAnalyticsDeps = (db: Kysely<ProdDatabase>): LegalAnalyticsDeps => ({
-  repo: makeLegalAnalyticsRepo({ db }),
+export const makeLegalAnalyticsDeps = (
+  db: Kysely<ProdDatabase>,
+  gate?: LegalBridgeGate
+): LegalAnalyticsDeps => ({
+  repo: makeLegalAnalyticsRepo({ db, ...(gate !== undefined && { gate }) }),
   gate: makeLegalAnalyticsGate(ANALYTICS_SLOTS),
   inflight: new Map(),
   heads: createCache({ ttlMs: ANALYTICS_HEAD_TTL_MS, maxEntries: 4 }),

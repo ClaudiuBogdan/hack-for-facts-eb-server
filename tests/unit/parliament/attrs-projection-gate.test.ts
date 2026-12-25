@@ -140,12 +140,13 @@ describe('the attrs bag never crosses the wire — source-level', () => {
 
   it('pins the known-safe .selectAll() sites so a new one must be justified', () => {
     // `.selectAll()` on a BASE table would ship every jsonb column with no `attrs`
-    // token in the SQL, so nothing else here would notice. The two present sites
-    // both target a DERIVED table (`ranked.as('t')`) whose inner select is already
-    // MEMBER_SELECT / VOTE_SELECT, so they only propagate a named projection.
+    // token in the SQL, so nothing else here would notice. The four present sites
+    // all target a DERIVED table: `ranked.as('t')`, whose inner select is already
+    // MEMBER_SELECT / VOTE_SELECT, and `newest` of the two AI metadata reads, whose
+    // inner select names each column. So they only propagate a named projection.
     // If this count changes, check what the new one targets before raising it.
     const sites = repoSource.match(/\.selectAll\(\)/gu) ?? [];
-    expect(sites).toHaveLength(2);
+    expect(sites).toHaveLength(4);
   });
 });
 

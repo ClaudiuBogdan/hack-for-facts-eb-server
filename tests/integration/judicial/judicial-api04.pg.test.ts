@@ -24,9 +24,9 @@
  * with NODE_ENV=production so the production GraphQL formatter is the one
  * exercised) driven through Fastify.inject over REST, HTTP GraphQL and the real
  * `/api/v1/mcp` JSON-RPC path; and (b) a directly built module for the
- * old-compatible witnesses. The per-IP MCP token bucket (30/min) is a property
- * of the route, not of the data: each injected MCP call uses its own synthetic
- * remote address so a deterministic suite is never throttled.
+ * old-compatible witnesses. The per-caller MCP token bucket (30/min) is a property
+ * of the route, not of the data: the injected MCP calls carry no connecting
+ * address, so a deterministic suite is never throttled.
  *
  * EXPECTATIONS are hand-written literals (IDs as text, dates, timestamps, JSON
  * values, memberships, orders) plus independent PostgreSQL witnesses; never the
@@ -1009,6 +1009,7 @@ const openReader = async (session: Session): Promise<Reader> => {
     db: prod.db,
     registry: createContributorRegistry(),
     legalActLoader: () => undefined,
+    casesByActEnabled: true,
   });
   const schema = makeExecutableSchema({
     typeDefs: GLUE_TYPEDEFS + module.graphqlSlice.typeDefs,
@@ -1022,8 +1023,10 @@ const openReader = async (session: Session): Promise<Reader> => {
     built = await buildRedesignApp({
       logLevel: 'silent',
       modules: ['legal', 'judicial'],
+      judicialCasesByActEnabled: true,
       procurementWarmCache: false,
       kernelConfig: {
+        loadHiddenNames: () => Promise.resolve([]),
         prodDatabaseUrl: readerUrl(session),
         poolMax: READER_POOL_MAX,
         meiliHost: '',

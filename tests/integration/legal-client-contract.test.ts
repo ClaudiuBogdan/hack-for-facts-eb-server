@@ -43,6 +43,7 @@ describe.each(['legacy', 'v2'] as const)(
           // Fast-fail endpoints: resolver-time DB errors are expected and fine;
           // only schema VALIDATION failures matter here.
           redesignKernelConfig: {
+            loadHiddenNames: () => Promise.resolve([]),
             prodDatabaseUrl: 'postgres://test:test@127.0.0.1:1/test',
             meiliHost: '',
             meiliApiKey: '',

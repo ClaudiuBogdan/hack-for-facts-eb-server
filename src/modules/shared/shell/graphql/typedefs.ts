@@ -119,13 +119,16 @@ export const baseTypeDefs = /* GraphQL */ `
   type FlowTypeBreakdown {
     flowType: String!
     count: Int!
+    "The RON sum of the records that have an amount. It is also 0 when no record has one: the amount is then unknown, not zero."
     totalAmountRon: Money!
   }
 
   type FlowSummary {
     direction: String!
+    "Records of every kind; it counts records, not money. Direct acquisitions start in 2018 and are the reviewed purchases only: accepted, with a confirmed value."
     count: Int!
-    totalAmountRon: Money!
+    "The RON sum when all flows are of one kind (flowType); 0 can then also mean that no record has an amount. Null when they are of more than one: amounts of different kinds, such as a commitment and its payments, are never added here. byFlowType has the sum per kind. Whoever wants procurement in all can add two named sums, procurement_contract and direct_acquisition."
+    totalAmountRon: Money
     minYear: Int
     maxYear: Int
     byFlowType: [FlowTypeBreakdown!]!
@@ -264,7 +267,6 @@ export const baseTypeDefs = /* GraphQL */ `
     territory: Territory
     flowsIn: FlowSummary!
     flowsOut: FlowSummary!
-    documentCount: Int!
     presence: [SourcePresence!]!
   }
 
@@ -292,6 +294,8 @@ export const baseTypeDefs = /* GraphQL */ `
     companyContribution: SearchCompanyContribution!
     "Why the company contribution is not CURRENT (a code: no_search, engine_unavailable, control_missing, control_unreadable, control_unsupported, control_malformed, control_incoherent, company_check_unavailable, registry_not_published, generation_scope_stale); null when CURRENT."
     companyContributionReason: String
+    "Operational: true when a due rebuild of the search index has waited for more than 90 minutes; null when this could not be checked. It says nothing about this query or its hits."
+    refreshOverdue: Boolean
     continuation: SearchContinuation!
   }
 

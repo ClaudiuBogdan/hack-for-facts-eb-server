@@ -362,14 +362,22 @@ describe('kernel flows across a publish, and outgoing counterparties', () => {
     expect(seen).toEqual([undefined]);
   });
 
-  it('leaves DA money out of outgoing counterparties while D6 is enforced', async () => {
-    const { flows, seen } = recording();
-    await withSupplierDisclosure(flows, port([[COMPANY]])).getTopCounterparties(
-      '4305857',
-      'out',
-      10
-    );
-    expect(seen).toEqual([['direct_acquisition']]);
+  it('fails while the public suppliers cannot be read, before or after the read', async () => {
+    const unreadable = new FiscalCodeSet([], null);
+    for (const answers of [[unreadable], [new FiscalCodeSet([COMPANY], 'p'), unreadable]]) {
+      let call = 0;
+      const gate: SupplierDisclosurePort = {
+        enforced: true,
+        publicSupplierCodes: async () =>
+          ok(answers[Math.min(call++, answers.length - 1)] ?? unreadable),
+        privacyAsOf: async () => ok(null),
+      };
+      const read = await withSupplierDisclosure(recording().flows, gate).getIncomingMoney(
+        COMPANY,
+        50
+      );
+      expect(read._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+    }
   });
 });
 

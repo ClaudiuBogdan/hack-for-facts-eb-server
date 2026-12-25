@@ -151,6 +151,13 @@ export const FLOW_TYPES = [
 ] as const;
 export type FlowType = (typeof FLOW_TYPES)[number];
 
+/**
+ * Kinds of flow that no read of the flows repository returns, in no amount and no count: the source
+ * gives the value of the whole contract and does not say how it divides among the parties, so the
+ * value of one party is not known.
+ */
+export const UNALLOCATED_FLOW_TYPES: readonly FlowType[] = ['pnrr_subcontract'];
+
 /** `search.documents.doc_type` values (live + planned, foundation §4.5/§15.1). */
 export const DOC_TYPES = [
   'legal_act',
@@ -284,6 +291,8 @@ export interface FlowYearBreakdown {
   readonly year: number | null;
   readonly flowType: string;
   readonly count: number;
+  /** Rows with a RON amount; with none, `totalAmountRon` is `'0'` and no zero. */
+  readonly knownAmountCount: number;
   readonly totalAmountRon: Money;
 }
 
@@ -291,9 +300,10 @@ export interface FlowYearBreakdown {
 export interface FlowSummary {
   readonly direction: FlowDirection;
   readonly count: number;
-  /** Rows included in the RON sum. Other rows have no RON amount. */
+  /** Rows with a RON amount. The other rows have none. */
   readonly knownAmountCount: number;
-  readonly totalAmountRon: Money;
+  /** Null for flows of more than one kind (`flowType`): their sums are never added (`oneKindTotal`). */
+  readonly totalAmountRon: Money | null;
   readonly minYear: number | null;
   readonly maxYear: number | null;
   readonly byFlowType: readonly FlowTypeBreakdown[];
@@ -301,21 +311,46 @@ export interface FlowSummary {
   readonly byYear: readonly FlowYearBreakdown[];
 }
 
-/** A counterparty rollup (top payers/payees). */
+/** A counterparty rollup (top payers/payees): one per party and kind of money. */
 export interface Counterparty {
   readonly cui: Cui;
   readonly name: string | null;
+  readonly flowType: string;
   readonly totalAmountRon: Money;
   readonly flowCount: number;
 }
 
 /**
  * A payee's incoming money, read on one pool connection (Company.publicMoney): the summary
- * with its per-(year, flow_type) breakdown, and the top payers by sum.
+ * with its per-(year, flow_type) breakdown, and the top (payer, flow_type) pairs by sum.
  */
 export interface IncomingMoney {
   readonly summary: FlowSummary;
   readonly topPayers: readonly Counterparty[];
+  /** The day of the newest direct purchase it could hold; null while the release counts none at all. */
+  readonly directPurchasesThrough: IsoDate | null;
+}
+
+/** One year of a party's direct purchases, by their finalization day; null for those without one. */
+export interface DirectPurchaseYear {
+  readonly year: number | null;
+  /** The purchases the release counts: accepted, with a confirmed value. */
+  readonly count: number;
+  /** Their sum. */
+  readonly totalAmountRon: Money;
+}
+
+/** A party's direct purchases by year, and how far the release they were read from goes. */
+export interface DirectPurchases {
+  readonly through: IsoDate;
+  readonly years: readonly DirectPurchaseYear[];
+}
+
+/** One buyer of a supplier, by the sum of its counted purchases. */
+export interface DirectPurchaseBuyer {
+  readonly cui: Cui;
+  readonly totalAmountRon: Money;
+  readonly count: number;
 }
 
 export interface FlowAggregateGroup {

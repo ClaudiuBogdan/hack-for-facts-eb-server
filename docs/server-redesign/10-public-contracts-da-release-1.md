@@ -277,7 +277,7 @@ With the flag off:
   - an unreadable v3 publication makes only the DA grain abstain.
 - **Kernel:**
   - entity-360's procurement presence has no DA supplier leg for a withheld code;
-  - the document count and the document list exclude DA documents in SQL;
+  - the document repository excludes DA documents in SQL;
   - outgoing top counterparties carry no DA money.
 
 ## Rollout order (root, 18 Nov), on every environment

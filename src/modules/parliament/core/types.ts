@@ -9,6 +9,7 @@
  * the exclusion is enforced at two layers.
  */
 
+import { maskActTextDeep } from '@/common/privacy/act-text.js';
 import { GRAPHQL_ERROR_CODE, HTTP_STATUS, type ApiError } from '@/modules/shared/index.js';
 
 // ── members / groups / persons ───────────────────────────────────────────────
@@ -142,14 +143,6 @@ export interface ParliamentCareerTotals {
   readonly speeches: number;
 }
 
-/** A full cross-mandate career: identity + every mandate + intervals + totals. */
-export interface ParliamentPersonCareer {
-  readonly person: ParliamentPerson;
-  readonly mandates: readonly ParliamentMember[];
-  readonly groupIntervals: readonly ParliamentGroupInterval[];
-  readonly careerTotals: ParliamentCareerTotals;
-}
-
 // ── bills / timeline ─────────────────────────────────────────────────────────
 
 export interface ParliamentBill {
@@ -253,8 +246,18 @@ export interface ParliamentBill {
   // government | parliamentary | unknown, and the rule that produced it.
   readonly initiativeKind: string | null;
   readonly initiativeKindMethod: string | null;
+  /** The date of the promulgation decree; null when no date is known, or the bill is not a law. */
+  readonly promulgatedAt: string | null;
+  /** Where the date comes from, or why there is none; an open vocabulary. */
+  readonly promulgatedAtBasis: string | null;
   readonly sourceUpdatedAt: string | null; // timestamptz ISO
   readonly updatedAt: string | null;
+}
+
+/** Distinct laws of a period, and the laws without a known date that can belong to it. */
+export interface ParliamentPromulgatedLaws {
+  readonly laws: number;
+  readonly withoutDate: number;
 }
 
 /** Exact bill counts per stage (see `ParliamentBill.status`); `total` is their sum. */
@@ -663,6 +666,13 @@ export interface ParliamentSpeechActivity {
   readonly searchDepth: ParliamentSpeechSearchDepth | null;
 }
 
+/** Speeches of one day in one chamber: the served population, all years. */
+export interface ParliamentSpeechDayCount {
+  readonly date: string; // YYYY-MM-DD
+  readonly chamber: string | null;
+  readonly total: number;
+}
+
 /**
  * One calendar day of CHAMBER voting activity — the votes-hub heatmap cell.
  *
@@ -891,10 +901,11 @@ export interface ParliamentResolveHit {
 
 // ── data freshness (B4) ──────────────────────────────────────────────────────
 
-/** Loader/data freshness signals: the newest vote date and the last load stamp. */
+/** The newest vote date, and when the main Parliament data was last loaded. */
 export interface ParliamentDataFreshness {
   readonly latestVoteDate: string | null; // max(vote_date)::text
-  readonly lastLoadedAt: string | null; // max(updated_at)::text (timestamptz ISO)
+  /** Every main table was loaded at this time or later, in the last complete refresh (without the bill timelines of the Senate); null when not known. */
+  readonly lastLoadedAt: string | null; // timestamptz ::text
 }
 
 // ── AI metadata (B1 — inference-only, NON-AUTHORITATIVE) ──────────────────────
@@ -935,8 +946,8 @@ export interface ParliamentAiBillMetadata {
 
 /**
  * AI-generated control-item metadata (parliament.control_item_metadata).
- * NON-AUTHORITATIVE. Restricted rows are filtered out at the repo (privacy_class
- * = 'public' only); geographic/institution/PII columns are never carried.
+ * NON-AUTHORITATIVE. The repo serves the newest valid row, and only when it is
+ * public; geographic/institution/PII columns are never carried.
  */
 export interface ParliamentAiControlItemMetadata {
   readonly summary: string | null;
@@ -1323,6 +1334,7 @@ export interface ParliamentSearchUnavailableError {
 export type ParliamentStenogramError =
   ApiError | ParliamentTranscriptUnavailableError | ParliamentSearchUnavailableError;
 
+/** The sitting goes out in the error, so its title is masked here, once for every surface. */
 export const transcriptUnavailable = (
   message: string,
   sessionKey: string | null,
@@ -1333,11 +1345,11 @@ export const transcriptUnavailable = (
   message,
   sessionKey,
   reason,
-  session,
+  session: maskActTextDeep(session, { cardsOnly: true }),
 });
 
 export const searchUnavailable = (
-  cause: 'not configured' | 'index refused' | 'engine failed' | 'sittings not searchable yet'
+  cause: 'not configured' | 'index refused' | 'engine failed' | 'too many searches'
 ): ParliamentSearchUnavailableError => ({
   type: 'SearchUnavailable',
   message: `parliamentary speech search is unavailable: ${cause}`,

@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 
 import { err, ok, type Result } from 'neverthrow';
 
+import { ACT_TEXT_MASK_VERSION, maskActTextDeep } from '@/common/privacy/act-text.js';
 import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
 import { httpStatusFor, invalidInput, type ApiError } from '@/modules/shared/index.js';
 
@@ -96,13 +97,13 @@ export const decodeAnalyticsQuery = (raw: unknown): Result<LegalAnalyticsArgs, A
 };
 
 /**
- * The validator of an answer: its layer id and canonical arguments, plus the CNP mask's version.
- * The app-wide hook masks CNPs in the body after this handler (owner decision 2026-11-30), so a
- * copy served under another mask rule, or before the mask, is another representation: it must
- * not revalidate with a 304.
+ * The validator of an answer: its layer id and canonical arguments, plus the versions of the
+ * masks. The app-wide hook masks CNPs in the body after this handler (owner decision 2026-11-30)
+ * and the handler masks legislation text (`common/privacy/act-text.ts`), so a copy served under
+ * another mask version is another representation: it must not revalidate with a 304.
  */
-export const legalAnalyticsEtag = (layerId: string, cacheKey: string): string =>
-  `W/"legal-analytics-${layerId}-${createHash('sha256').update(cacheKey).digest('hex').slice(0, 20)}-m${CNP_MASK_VERSION}"`;
+export const legalAnalyticsEtag = (layerId: string, cacheKey: string, version?: string): string =>
+  `W/"legal-analytics-${layerId}-${createHash('sha256').update(cacheKey).digest('hex').slice(0, 20)}-m${CNP_MASK_VERSION}.${ACT_TEXT_MASK_VERSION}${version === undefined ? '' : '.' + version}"`;
 
 export const makeLegalAnalyticsRoutes =
   (deps: LegalAnalyticsDeps): FastifyPluginAsync =>
@@ -148,7 +149,11 @@ export const makeLegalAnalyticsRoutes =
       // Views that name acts are read afresh every time (the privacy gate is read in the view's own
       // transaction): no-store, no validator, never 304.
       const names = NAMING_VIEWS.has(request.params.view);
-      const early = legalAnalyticsEtag(prepared.value.head.layer.layerId, prepared.value.cacheKey);
+      const early = legalAnalyticsEtag(
+        prepared.value.head.layer.layerId,
+        prepared.value.cacheKey,
+        request.hiddenNames?.version
+      );
       if (!names && ifNoneMatchSatisfied(request.headers['if-none-match'], early)) {
         return reply
           .status(304)
@@ -165,14 +170,25 @@ export const makeLegalAnalyticsRoutes =
       if (answer.isErr()) return sendError(request, reply, answer.error);
       const body = {
         ok: true as const,
-        data: answer.value.data,
-        meta: { view: answer.value.view, layer: answer.value.layer, args: answer.value.args },
+        data: maskActTextDeep(answer.value.data),
+        meta: maskActTextDeep({
+          view: answer.value.view,
+          layer: answer.value.layer,
+          args: answer.value.args,
+        }),
       };
       if (names) return reply.status(200).header('cache-control', 'no-store').send(body);
       // A retried answer (a newer layer appeared meanwhile) carries its own validator.
       return reply
         .status(200)
-        .header('etag', legalAnalyticsEtag(answer.value.layer.layerId, answer.value.cacheKey))
+        .header(
+          'etag',
+          legalAnalyticsEtag(
+            answer.value.layer.layerId,
+            answer.value.cacheKey,
+            request.hiddenNames?.version
+          )
+        )
         .header('cache-control', CACHE_CONTROL)
         .send(body);
     });

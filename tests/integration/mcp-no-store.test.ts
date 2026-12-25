@@ -25,6 +25,7 @@ describe('MCP replies are never cacheable', () => {
       logLevel: 'silent',
       modules: [],
       kernelConfig: {
+        loadHiddenNames: () => Promise.resolve([]),
         prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
         meiliHost: '',
         meiliApiKey: '',
@@ -61,6 +62,44 @@ describe('MCP replies are never cacheable', () => {
     expect(invalid.statusCode).toBe(400);
     expect(invalid.json()).toMatchObject({ jsonrpc: '2.0', error: { code: -32600 } });
     expect(invalid.headers['cache-control']).toBe('no-store');
+  });
+
+  it('takes a message up to its two limits and refuses a larger one with a JSON-RPC error', async () => {
+    const LIMIT = 128 * 1024;
+    const ofSize = (bytes: number): string => {
+      const call = (text: string): string =>
+        JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: { text } });
+      return call('x'.repeat(bytes - call('').length));
+    };
+    const send = (payload: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/mcp',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload,
+      });
+    expect((await send(ofSize(LIMIT))).statusCode).toBe(200);
+    const larger = await send(ofSize(LIMIT + 1));
+    expect(larger.statusCode).toBe(413);
+    expect(larger.json()).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32_600, message: 'Request body too large' },
+    });
+    expect(larger.headers['cache-control']).toBe('no-store');
+
+    // Too many list elements: refused with the id of the message, or as a bad request without one.
+    const codes = Array.from({ length: 1001 }, () => '1');
+    const listed = { jsonrpc: '2.0', id: 4, method: 'initialize', params: { codes } };
+    const answered = await send(JSON.stringify(listed));
+    expect(answered.statusCode).toBe(200);
+    expect(answered.json()).toMatchObject({ id: 4, error: { code: -32_600 } });
+    const unanswerable = await send(JSON.stringify({ ...listed, id: undefined }));
+    expect(unanswerable.statusCode).toBe(400);
+    expect(unanswerable.json()).toMatchObject({ id: null, error: { code: -32_600 } });
   });
 
   it('marks replies sent before the handler runs no-store: a body Fastify cannot parse', async () => {

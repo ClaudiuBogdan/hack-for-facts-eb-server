@@ -584,8 +584,8 @@ export interface ParliamentBillMetadataTable {
  * `geographic_scope`, `target_institutions`, `mentioned_institutions`,
  * `organizations`, `localities`, `counties`, `law_references`, `years`,
  * `personal_data_present`, `redaction_applied`, `omitted_personal_data_types`)
- * are OMITTED. 4,706 of 9,345 rows are privacy_class='restricted' — the repo query
- * MUST filter privacy_class='public'. NO value_class column on this table.
+ * are OMITTED. Many rows are privacy_class='restricted' — the repo picks the newest
+ * valid row and serves it only when it is public. NO value_class column on this table.
  */
 export interface ParliamentControlItemMetadataTable {
   item_key: string;

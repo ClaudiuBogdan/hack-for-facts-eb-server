@@ -87,6 +87,8 @@ import { normalizeCompanyLitigationFilter } from '../repo/company-link-repo.js';
 export interface JudicialMcpDeps {
   readonly repos: JudicialRepos;
   readonly clientBaseUrl: string;
+  /** Whether the case list by legal act is offered; without it there is no such tool. */
+  readonly casesByActEnabled?: boolean;
 }
 
 /** An optional argument: null and omitted are both absent; anything else as received. */
@@ -224,7 +226,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
     name: 'get_judicial_case',
     title: 'Court case details',
     description:
-      'One case (dosar) by ID or court code and case number, with hearings, appeals, party roles, legal references and possible links. No party names, legal forms or hearing outcomes. sourceOpenedAt depends on the source. asOf is the latest modification stored for that source. It cannot date an individual case or establish freshness. personPartyCount includes unknown parties.',
+      'One case (dosar) by ID or court code and case number, with hearings, appeals, party roles, legal references and possible links. Empty lineage means no match in the files held. No party names, legal forms or hearing outcomes. sourceOpenedAt depends on the source. asOf is the latest modification stored for that source. It cannot date an individual case or establish freshness. personPartyCount includes unknown parties.',
     inputShape: getJudicialCaseInput,
     async handler(args): Promise<McpToolOutput> {
       const caseIdArg = optionalDirectId(args, 'caseId');
@@ -490,7 +492,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
     name: 'get_case_lineage',
     title: 'Possible links between court cases',
     description:
-      'Candidate links (dosare conexe) in either direction for one case. A null toCaseId means unresolved. These links are unconfirmed.',
+      'Candidate links (dosare conexe) in either direction for one case. A null toCaseId means unresolved. These links are unconfirmed. An empty list means no match in the files held. Other courts may have the case.',
     inputShape: getCaseLineageInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -736,7 +738,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
     listCasesTool,
     getCaseLineageTool,
     listCompanyCasesTool,
-    listCasesCitingActTool,
+    ...(deps.casesByActEnabled === true ? [listCasesCitingActTool] : []),
     listIssuingBodiesTool,
     listDecisionsTool,
     getDecisionTool,

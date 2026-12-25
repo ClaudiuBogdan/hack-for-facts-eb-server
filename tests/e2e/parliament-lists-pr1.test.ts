@@ -19,10 +19,14 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { Kysely, PostgresDialect } from 'kysely';
+import { Kysely, PostgresDialect, sql } from 'kysely';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 
+import {
+  countedChambers,
+  speechActivityFromCounts,
+} from '@/modules/parliament/core/speech-day-counts.js';
 import {
   getAgenda,
   listConstituencies,
@@ -207,6 +211,63 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await teardownDisposablePostgres(container, () => db?.destroy());
+});
+
+describe('kept speech counts on Postgres', () => {
+  it('give the same calendar as the database read, for several years and chamber choices', async () => {
+    const keys = sql`('count-a', 'count-b', 'count-c', 'count-d', 'count-hidden', 'count-quarantined', 'count-undated', 'count-nochamber', 'count-replaced')`;
+    await sql`insert into parliament.speeches
+        (speech_key, chamber, spoken_at, title, privacy_class, quarantined)
+      values
+        ('count-a', 'senat', '2026-01-02', 'a', 'public', false),
+        ('count-b', 'comun', '2026-01-02', 'b', 'public', false),
+        ('count-c', 'camera_deputatilor', '2026-02-05', 'c', 'public', false),
+        ('count-d', 'comun', '1997-03-04', 'd', 'public', false),
+        ('count-hidden', 'senat', '1998-01-01', 'e', 'restricted', false),
+        ('count-quarantined', 'senat', '1999-01-01', 'f', 'public', true),
+        ('count-undated', 'senat', null, 'g', 'public', false),
+        ('count-nochamber', null, '2026-03-01', 'h', 'public', false),
+        ('count-replaced', 'senat', '2000-01-01', 'i', 'public', false)`.execute(db!);
+    // An older row that a canonical one replaced: neither read may count it.
+    const session = sql`(select session_key from parliament.stenogram_sessions
+      where privacy_class = 'public' order by session_key limit 1)`;
+    await sql`update parliament.speeches set is_canonical = false where speech_key = 'count-replaced'`.execute(
+      db!
+    );
+    await sql`insert into parliament.speech_redirects values ('count-replaced', ${session}, 'public')`.execute(
+      db!
+    );
+    try {
+      const counts = (await repo!.speechDayCounts())._unsafeUnwrap();
+      const filters: readonly FilterInput[] = [
+        {},
+        { chamber: { eq: 'senat' } },
+        { chamber: { eq: 'comun' } },
+        { chamber: { in: ['camera_deputatilor', 'comun'] } },
+      ];
+      for (const filter of filters) {
+        const chambers = countedChambers(filter);
+        if (chambers === undefined) throw new Error('the kept counts must answer this filter');
+        for (const year of [1997, 1998, 1999, 2000, 2026, 2027]) {
+          expect(
+            speechActivityFromCounts(year, chambers, counts),
+            `${String(year)} ${JSON.stringify(filter)}`
+          ).toEqual((await repo!.speechActivity(year, filter, undefined, false))._unsafeUnwrap());
+        }
+      }
+      const all = speechActivityFromCounts(2026, 'all', counts);
+      expect(all.availableYears).toContain(1997);
+      expect(all.availableYears).not.toContain(1998);
+      expect(all.availableYears).not.toContain(1999);
+      expect(all.availableYears).not.toContain(2000);
+      expect(all.days.length).toBeGreaterThan(1);
+    } finally {
+      await sql`delete from parliament.speech_redirects where legacy_speech_key = 'count-replaced'`.execute(
+        db!
+      );
+      await sql`delete from parliament.speeches where speech_key in ${keys}`.execute(db!);
+    }
+  });
 });
 
 describe('speech search privacy on Postgres', () => {
@@ -536,5 +597,54 @@ describe('agenda points on real DDL', () => {
     expect(debate.items.map((i) => i.agendaItemKey)).toEqual(['t:ai:2', 't:ai:3']);
     const all = (await getAgenda(deps(), 't:agenda:1', undefined, undefined))._unsafeUnwrap()!;
     expect(all.items).toHaveLength(4);
+  });
+});
+
+// ── names and titles with any accent ──────────────────────────────────────────
+
+describe('accents in names and titles on real DDL', () => {
+  beforeAll(async () => {
+    if (db === undefined) return;
+    await sql`insert into parliament.members
+        (mandate_key, chamber, legislature, full_name, constituency_name, is_current, privacy_class)
+      values
+        ('t:1990:1', 'senat', '1990', 'Synthetic Sándor', 'Mureș',    false, 'public'),
+        ('t:1990:2', 'senat', '1990', 'SYNTHETIC SZŐKE',  'MUREŞ',    false, 'public'),
+        ('t:1990:3', 'senat', '1990', 'Synthetic Sandru', 'Mureșeni', false, 'public')`.execute(db);
+    await sql`insert into parliament.bills (bill_key, title, is_canonical)
+      values ('t:bill:a1', 'Obiecţie sesizatã (art. 5)', true),
+             ('t:bill:a2', 'Obiecție sesizată [art. 6]', true)`.execute(db);
+  });
+
+  const members = async (filter: FilterInput) =>
+    (await repo!.listMembers(filter, 'name', { page: 1, pageSize: 50 }))
+      ._unsafeUnwrap()
+      .rows.map((m) => m.mandateKey)
+      .sort();
+  const bills = async (q: string) =>
+    (await repo!.listBills({ q: { contains: q } }, 'title_asc', { page: 1, pageSize: 50 }))
+      ._unsafeUnwrap()
+      .rows.map((b) => b.billKey)
+      .sort();
+
+  it('finds a member by name, typed with or without the accent', async () => {
+    for (const q of ['sandor', 'Sándor', 'SÁNDOR synthetic']) {
+      expect(await members({ q: { contains: q } }), q).toEqual(['t:1990:1']);
+    }
+    expect(await members({ q: { contains: 'szoke' } })).toEqual(['t:1990:2']);
+  });
+
+  it('keeps the county filter an exact, accent-blind match', async () => {
+    expect(await members({ judet: { eq: 'mures' } })).toEqual(['t:1990:1', 't:1990:2']);
+    expect(await members({ judet: { in: ['Mureșeni', 'none'] } })).toEqual(['t:1990:3']);
+  });
+
+  it('finds a title in either spelling and takes punctuation literally', async () => {
+    for (const q of ['sesizata', 'sesizată', 'sesizatã']) {
+      expect(await bills(q), q).toEqual(['t:bill:a1', 't:bill:a2']);
+    }
+    expect(await bills('(art. 5)')).toEqual(['t:bill:a1']);
+    expect(await bills('[art. 6]')).toEqual(['t:bill:a2']);
+    expect(await bills('art. .')).toEqual([]);
   });
 });

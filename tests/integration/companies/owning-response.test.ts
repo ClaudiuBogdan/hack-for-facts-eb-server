@@ -72,6 +72,7 @@ const EARLIER_LEAN = 'EARLIER_LEAN_COMPANY_NAME';
 const ORG_NAME = 'EARLIER_CORE_ORGANIZATION_NAME';
 
 const KERNEL_CONFIG = {
+  loadHiddenNames: () => Promise.resolve([]),
   prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
   meiliHost: '',
   meiliApiKey: '',
@@ -331,7 +332,11 @@ const makeWorld = () => {
       events.push('flows-read');
       await pass(holds.flows);
       events.push('flows-done');
-      return ok({ summary: flowSummary, topPayers: [] });
+      return ok({
+        summary: flowSummary,
+        topPayers: [],
+        directPurchasesThrough: '2026-11-28',
+      });
     }),
   };
   return { state, holds, failures, events, hooks, repo, flows };
@@ -504,6 +509,112 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
     expect(text).not.toContain(EARLIER_NAME);
   });
 
+  it('public money of several kinds: no total, no error, the sum of each kind and payer', async () => {
+    const world = makeWorld();
+    const kind = (flowType: string, totalAmountRon: string) => ({
+      ...{ flowType, count: 1, knownAmountCount: 1, totalAmountRon },
+    });
+    const payer = (flowType: string, totalAmountRon: string) => ({
+      ...{ cui: '9920002', name: 'PLATITOR', flowType, totalAmountRon, flowCount: 1 },
+    });
+    const flows: FlowsRepo = {
+      ...world.flows,
+      getIncomingMoney: async () =>
+        ok({
+          summary: {
+            direction: 'in',
+            ...{ count: 2, knownAmountCount: 2, totalAmountRon: null },
+            ...{ minYear: 2024, maxYear: 2024, byYear: [] },
+            byFlowType: [kind('pnrr_commitment', '512.30'), kind('pnrr_payment', '305.70')],
+          },
+          topPayers: [payer('pnrr_commitment', '512.30'), payer('pnrr_payment', '305.70')],
+          directPurchasesThrough: null,
+        }),
+    };
+    const { body } = await gql(
+      await buildApp({ ...world, flows }),
+      `{ company(cui: "${CUI}") { publicMoney { totalRon flowCount
+         byFlowType { flowType totalRon } topPayers { cui flowType totalRon } } } }`
+    );
+    expect(body.errors).toBeUndefined();
+    const sums = [
+      { flowType: 'pnrr_commitment', totalRon: '512.30' },
+      { flowType: 'pnrr_payment', totalRon: '305.70' },
+    ];
+    expect(body.data).toEqual({
+      company: {
+        publicMoney: {
+          ...{ totalRon: null, flowCount: 2, byFlowType: sums },
+          topPayers: sums.map((sum) => ({ cui: '9920002', ...sum })),
+        },
+      },
+    });
+  });
+
+  it('says how many records of each kind and year have an amount', async () => {
+    const world = makeWorld();
+    const flows: FlowsRepo = {
+      ...world.flows,
+      getIncomingMoney: async () =>
+        ok({
+          summary: {
+            direction: 'in',
+            ...{ count: 5, knownAmountCount: 2, totalAmountRon: null },
+            ...{ minYear: 2023, maxYear: 2024 },
+            byFlowType: [
+              {
+                ...{ flowType: 'direct_acquisition', count: 3, knownAmountCount: 2 },
+                totalAmountRon: '0',
+              },
+              {
+                ...{ flowType: 'procurement_contract', count: 2, knownAmountCount: 0 },
+                totalAmountRon: '0',
+              },
+            ],
+            byYear: [
+              {
+                ...{ year: 2024, flowType: 'direct_acquisition', count: 2, knownAmountCount: 1 },
+                totalAmountRon: '7.00',
+              },
+              {
+                ...{ year: 2023, flowType: 'direct_acquisition', count: 1, knownAmountCount: 1 },
+                totalAmountRon: '-7.00',
+              },
+              {
+                ...{ year: null, flowType: 'procurement_contract', count: 2, knownAmountCount: 0 },
+                totalAmountRon: '0',
+              },
+            ],
+          },
+          topPayers: [],
+          directPurchasesThrough: null,
+        }),
+    };
+    const { body } = await gql(
+      await buildApp({ ...world, flows }),
+      `{ company(cui: "${CUI}") { publicMoney {
+         byFlowType { flowType count knownAmountCount totalRon }
+         byYear { year count knownAmountCount totalRon } } } }`
+    );
+    expect(body.errors).toBeUndefined();
+    // Two sums of 0: one of two known amounts, the other of none.
+    expect(body.data).toEqual({
+      company: {
+        publicMoney: {
+          byFlowType: [
+            { flowType: 'direct_acquisition', count: 3, knownAmountCount: 2, totalRon: '0' },
+            { flowType: 'procurement_contract', count: 2, knownAmountCount: 0, totalRon: '0' },
+          ],
+          byYear: [
+            { year: 2024, count: 2, knownAmountCount: 1, totalRon: '7.00' },
+            { year: 2023, count: 1, knownAmountCount: 1, totalRon: '-7.00' },
+            { year: null, count: 2, knownAmountCount: 0, totalRon: '0' },
+          ],
+        },
+      },
+    });
+  });
+
   it('a scope that keeps moving is refused: the aliased Company is withheld with ONE error at its path', async () => {
     const world = makeWorld();
     world.holds.diff = gate();
@@ -545,6 +656,52 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
       expect(args?.[2]?.omitTopPayers === true).toBe(!show);
     }
   );
+
+  it('gives the period of the direct purchases from the one read of the money', async () => {
+    const world = makeWorld();
+    const app = await buildApp(world);
+    const period = 'directPurchaseCoverage { from through state }';
+    const coverage = { from: '2018-01-01', through: '2026-11-28', state: 'NONE_SHOWN' };
+    const both = await gql(
+      app,
+      `{ company(cui: "${CUI}") { publicMoney { totalRon } ${period} } }`
+    );
+    expect(both.body).toEqual({
+      data: {
+        company: { publicMoney: { totalRon: '1500.00' }, directPurchaseCoverage: coverage },
+      },
+    });
+    expect(world.flows.getIncomingMoney).toHaveBeenCalledTimes(1);
+    // The other state, as the schema names it.
+    const shown = (await world.flows.getIncomingMoney(CUI, 50))._unsafeUnwrap();
+    vi.mocked(world.flows.getIncomingMoney).mockResolvedValueOnce(
+      ok({
+        ...shown,
+        summary: {
+          ...shown.summary,
+          byFlowType: [
+            {
+              flowType: 'direct_acquisition',
+              count: 3,
+              knownAmountCount: 3,
+              totalAmountRon: '1.00',
+            },
+          ],
+        },
+      })
+    );
+    const covered = await gql(app, `{ company(cui: "${CUI}") { ${period} } }`);
+    expect(covered.body).toEqual({
+      data: { company: { directPurchaseCoverage: { ...coverage, state: 'COVERED' } } },
+    });
+    vi.mocked(world.flows.getIncomingMoney).mockClear();
+    // Alone it asks for no payers.
+    const alone = await gql(app, `{ company(cui: "${CUI}") { ${period} } }`);
+    expect(alone.body.data).toEqual({ company: { directPurchaseCoverage: coverage } });
+    expect(vi.mocked(world.flows.getIncomingMoney).mock.calls[0]?.[2]).toEqual({
+      omitTopPayers: true,
+    });
+  });
 
   it('two Company roots are each refused on their own path', async () => {
     const world = makeWorld();
@@ -1015,7 +1172,6 @@ const snapshotTool = (world: World) => {
   const entity360Deps = {
     identityRepo,
     flowsRepo: world.flows,
-    searchRepo: { countByCui: vi.fn(async () => ok(0)) },
     registry,
   } as unknown as Entity360Deps;
   const tool = makeKernelMcpTools({

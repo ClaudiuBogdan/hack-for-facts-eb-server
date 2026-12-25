@@ -1,7 +1,7 @@
 /**
  * Integration — kernel `searchEntities` GraphQL resolver (foundation §6.2, T3).
  *
- * The kernel search deps (meiliClient / searchRepo / identityRepo / cache /
+ * The kernel search deps (meiliClient / identityRepo / cache /
  * rateLimiter) are wired INSIDE `makeKernel` from config, not through the
  * `createApp` deps seam — so this drives the resolver via `makeKernelResolvers`
  * with fakes (the same seam the kernel uses), exercising the resolver-level
@@ -37,6 +37,7 @@ import {
   type KernelResolverDeps,
 } from '@/modules/shared/shell/graphql/resolvers.js';
 import { baseTypeDefs } from '@/modules/shared/shell/graphql/typedefs.js';
+import { createCache, type KernelCache } from '@/modules/shared/shell/middleware/cache.js';
 
 import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
 import {
@@ -56,7 +57,6 @@ import type {
   SearchHit,
 } from '@/modules/shared/core/types.js';
 import type { GlobalSearchDeps } from '@/modules/shared/core/usecases/global-search.js';
-import type { KernelCache } from '@/modules/shared/shell/middleware/cache.js';
 import type {
   RateLimiter,
   RateLimitResult,
@@ -114,6 +114,7 @@ const makeDeps = (opts: {
   searchSpy?: ReturnType<typeof vi.fn>;
   companies?: ReturnType<typeof recordingCompanies>;
   naturalPersonForms?: GlobalSearchDeps['naturalPersonForms'];
+  readSearchRefreshOverdue?: KernelResolverDeps['readSearchRefreshOverdue'];
 }): { deps: KernelResolverDeps; cache: KernelCache } => {
   const searchEntities =
     opts.searchSpy ??
@@ -139,11 +140,11 @@ const makeDeps = (opts: {
     globalSearchDeps,
     identityRepo: {} as never,
     flowsRepo: {} as never,
-    searchRepo: {} as never,
     registry: {} as never,
     health: async () => 'ok',
     cache,
     rateLimiter,
+    readSearchRefreshOverdue: opts.readSearchRefreshOverdue ?? (async () => false),
   } as KernelResolverDeps;
   return { deps, cache };
 };
@@ -168,7 +169,9 @@ interface SearchResolvers {
 const resolver = (deps: KernelResolverDeps): SearchResolvers['Query']['searchEntities'] =>
   (makeKernelResolvers(deps) as unknown as SearchResolvers).Query.searchEntities;
 
-const ctx = (ip = '1.2.3.4'): unknown => ({ reply: { request: { ip } } });
+const ctx = (address = '1.2.3.4'): unknown => ({
+  reply: { request: { headers: { 'cf-connecting-ip': address } } },
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Happy path
@@ -523,7 +526,7 @@ describe('searchEntities resolver — rate limiting', () => {
     expect(cache.wrapCalls).toEqual([]);
   });
 
-  it('rate-limits per caller IP (distinct buckets per IP)', async () => {
+  it('rate-limits per caller (distinct buckets per address)', async () => {
     const seen: string[] = [];
     const rateLimiter: RateLimiter = {
       consume: (key) => {
@@ -537,7 +540,7 @@ describe('searchEntities resolver — rate limiting', () => {
     expect(seen).toEqual(['searchEntities:10.0.0.1', 'searchEntities:10.0.0.2']);
   });
 
-  it('falls back to an "anon" bucket when no IP is present', async () => {
+  it('counts a request without the address header against nobody', async () => {
     const seen: string[] = [];
     const rateLimiter: RateLimiter = {
       consume: (key) => {
@@ -547,7 +550,12 @@ describe('searchEntities resolver — rate limiting', () => {
     };
     const { deps } = makeDeps({ rateLimiter });
     await resolver(deps)(null, { q: 'acme' }, {});
-    expect(seen).toEqual(['searchEntities:anon']);
+    await resolver(deps)(
+      null,
+      { q: 'acme' },
+      { reply: { request: { ip: '10.0.0.1', headers: { 'x-forwarded-for': '10.0.0.1' } } } }
+    );
+    expect(seen).toEqual([]);
   });
 });
 
@@ -698,6 +706,53 @@ describe('kernel base SDL — search types', () => {
   });
 });
 
+describe('searchEntities — an overdue rebuild of the index', () => {
+  const ask = (deps: KernelResolverDeps, q: string, fields: string) =>
+    graphql({
+      schema: makeExecutableSchema({
+        typeDefs: baseTypeDefs,
+        resolvers: makeKernelResolvers(deps) as never,
+        resolverValidationOptions: { requireResolversToMatchSchema: 'ignore' },
+      }),
+      source: `{ searchEntities(q: ${JSON.stringify(q)}) { ${fields} } }`,
+      contextValue: ctx(),
+    });
+
+  it('is read only when it is selected, and then at most once a minute', async () => {
+    const read = vi.fn(async (): Promise<boolean | null> => false);
+    const { deps } = makeDeps({
+      readSearchRefreshOverdue: read,
+      cache: createCache({ ttlMs: 60_000, maxEntries: 20 }),
+    });
+    await ask(deps, 'testescu', 'degraded');
+    expect(read).not.toHaveBeenCalled();
+    for (const q of ['testescu', 'altceva', '']) {
+      const { data, errors } = await ask(deps, q, 'refreshOverdue');
+      expect(errors).toBeUndefined();
+      expect(data).toEqual({ searchEntities: { refreshOverdue: false } });
+    }
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers while the engine is down, and asks again after an unreadable answer', async () => {
+    const answers = [null, true, false];
+    const { deps } = makeDeps({
+      searchSpy: vi.fn(async () => err(upstreamError('down', 'meilisearch'))),
+      readSearchRefreshOverdue: async () => answers.shift() ?? null,
+      cache: createCache({ ttlMs: 60_000, maxEntries: 20 }),
+    });
+    const seen: unknown[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      seen.push((await ask(deps, 'testescu', 'degraded refreshOverdue')).data?.['searchEntities']);
+    }
+    expect(seen).toEqual([
+      { degraded: true, refreshOverdue: null },
+      { degraded: true, refreshOverdue: true },
+      { degraded: true, refreshOverdue: true },
+    ]);
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // The owning-result final decision (company scope / served identity access)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -834,22 +889,21 @@ const makeEntityDeps = (orgOrNull: Organization | null): KernelResolverDeps => {
   const flowsRepo = {
     getFlowSummary: vi.fn(async (_cui: string, dir: 'in' | 'out') => ok(flowSummary(dir))),
   } as never;
-  const searchRepo = { countByCui: vi.fn(async () => ok(7)) } as never;
   const budgetPresence: SourcePresence = { source: 'budget', present: true, label: 'budget' };
   const registry = {
     list: () => [{ source: 'budget', presenceFor: async () => ok(budgetPresence) }],
   } as never;
 
   return {
-    entity360Deps: { identityRepo, flowsRepo, searchRepo, registry },
+    entity360Deps: { identityRepo, flowsRepo, registry },
     globalSearchDeps: {} as never,
     identityRepo,
     flowsRepo,
-    searchRepo,
     registry,
     health: async () => ({ overall: 'healthy' }),
     cache: makeRecordingCache(),
     rateLimiter: { consume: () => allow },
+    readSearchRefreshOverdue: async () => false,
   };
 };
 
@@ -862,7 +916,6 @@ interface KernelMap {
     flowsIn: (p: { cui: string }) => Promise<FlowSummary>;
     flowsOut: (p: { cui: string }) => Promise<FlowSummary>;
     territory: (p: { cui: string }) => Promise<Territory | null>;
-    documentCount: (p: { cui: string }) => Promise<number>;
     presence: (p: { cui: string }) => Promise<readonly SourcePresence[]>;
   };
 }
@@ -887,17 +940,49 @@ describe('entity resolver', () => {
 });
 
 describe('Entity field resolvers', () => {
-  it('lazily resolves flowsIn / flowsOut / territory / documentCount / presence', async () => {
+  it('lazily resolves flowsIn / flowsOut / territory / presence', async () => {
     const map = makeKernelResolvers(makeEntityDeps(ORG)) as unknown as KernelMap;
     const parent = { cui: '4305857' };
 
     expect((await map.Entity.flowsIn(parent)).direction).toBe('in');
     expect((await map.Entity.flowsOut(parent)).direction).toBe('out');
     expect(await map.Entity.territory(parent)).toMatchObject({ name: 'Cluj-Napoca' });
-    expect(await map.Entity.documentCount(parent)).toBe(7);
     expect(await map.Entity.presence(parent)).toEqual([
       { source: 'budget', present: true, label: 'budget' },
     ]);
+  });
+});
+
+it('answers an entity with several kinds of money: no total, no error, the sum of each kind', async () => {
+  const kinds = [
+    { flowType: 'pnrr_commitment', count: 1, knownAmountCount: 1, totalAmountRon: '512.30' },
+    { flowType: 'pnrr_payment', count: 2, knownAmountCount: 2, totalAmountRon: '305.70' },
+  ];
+  const deps = makeEntityDeps(ORG);
+  const schema = makeExecutableSchema({
+    typeDefs: baseTypeDefs,
+    resolvers: makeKernelResolvers({
+      ...deps,
+      flowsRepo: {
+        getFlowSummary: async (_cui: string, direction: 'in' | 'out') =>
+          ok({ ...flowSummary(direction), count: 3, totalAmountRon: null, byFlowType: kinds }),
+      } as never,
+    }) as never,
+    resolverValidationOptions: { requireResolversToMatchSchema: 'ignore' },
+  });
+  const flows = '{ count totalAmountRon byFlowType { flowType totalAmountRon } }';
+  const response = await graphql({
+    schema,
+    source: `{ entity(cui: "${ORG.cui ?? ''}") { flowsIn ${flows} flowsOut ${flows} } }`,
+    contextValue: ctx(),
+  });
+  expect(response.errors).toBeUndefined();
+  const served = {
+    ...{ count: 3, totalAmountRon: null },
+    byFlowType: kinds.map(({ flowType, totalAmountRon }) => ({ flowType, totalAmountRon })),
+  };
+  expect(response.data).toEqual({
+    entity: { flowsIn: served, flowsOut: served },
   });
 });
 

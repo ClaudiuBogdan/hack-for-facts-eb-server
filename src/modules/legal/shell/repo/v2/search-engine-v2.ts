@@ -18,6 +18,7 @@ import { upstreamError, type ApiError } from '@/modules/shared/index.js';
 import {
   V2_INDEX_CONTRACT_ACTS,
   V2_INDEX_CONTRACT_UNITS,
+  V2_CHARACTERS_BEFORE,
   buildV2ActsBody,
   buildV2UnitsBody,
   type LegalV2SearchEngine,
@@ -58,6 +59,13 @@ const idOf = (v: unknown): string | null =>
       ? v
       : null;
 
+/** The text before a highlighted passage; null when the entry's text does not hold the passage. */
+const textBefore = (passage: string, text: unknown): string | null => {
+  const at = typeof text === 'string' ? text.indexOf(passage.replace(/<\/?em>/gu, '')) : -1;
+  if (typeof text !== 'string' || at < 0) return null;
+  return text.slice(Math.max(0, at - V2_CHARACTERS_BEFORE), at);
+};
+
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
 /** Parse one search answer; null when malformed (refused upstream). */
@@ -95,6 +103,9 @@ export const parseV2Hits = (
         break;
       }
     }
+    // a passage whose place in the text is not known is not shown
+    const before = snippet === null ? null : textBefore(snippet, source['text']);
+    if (before === null) snippet = null;
     const score = hit['_score'];
     const rawUses = source['uses'];
     const uses: V2HitUse[] = [];
@@ -120,6 +131,10 @@ export const parseV2Hits = (
       citationPath: strOrNull(source['citation_path']),
       headingPath: strOrNull(source['heading_path']),
       snippet,
+      ...(before !== null && before !== '' && { before }),
+      ...((source['level'] === 'article' || source['level'] === 'article_part') && {
+        inArticle: true,
+      }),
       uses,
     });
   }
@@ -201,8 +216,8 @@ export const makeLegalV2SearchEngine = (
   };
 
   return {
-    searchActs: (q, f, size) =>
-      run(config.actsIndex, V2_INDEX_CONTRACT_ACTS, 'acts', buildV2ActsBody(q, f, size)),
+    searchActs: (q, f, size, everyWord) =>
+      run(config.actsIndex, V2_INDEX_CONTRACT_ACTS, 'acts', buildV2ActsBody(q, f, size, everyWord)),
     searchUnits: (q, f, size, countTotal) =>
       run(
         config.unitsIndex,

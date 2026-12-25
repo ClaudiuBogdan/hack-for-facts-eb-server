@@ -40,6 +40,7 @@ import type { CompanyAnalysisContext } from './core/analytics-usecases.js';
 import type { CompaniesRepository } from './core/ports.js';
 import type {
   ContributorRegistry,
+  DirectPurchasesPort,
   FlowsRepo,
   NaturalPersonFormRepo,
   GraphqlSlice,
@@ -75,6 +76,8 @@ export interface CompaniesModuleDeps {
    * money only where the page shows it.
    */
   readonly supplierDisclosure: SupplierDisclosurePort;
+  /** The kernel's direct purchases: the sitemap lists a company whose page shows some. */
+  readonly directPurchases: DirectPurchasesPort;
   /** Kernel Meili client for name resolution (null → pg fallback only). */
   readonly meili: MeiliClient | null;
   /** Palette index for name resolution (kernel `PROD_MEILI_INDEXES[0]`). */
@@ -185,6 +188,7 @@ export const makeCompaniesModule = (deps: CompaniesModuleDeps): CompaniesModule 
       db: deps.db,
       share: deps.sitemapShare ?? null,
       supplierDisclosure: deps.supplierDisclosure,
+      directPurchases: deps.directPurchases,
       // The page's own probe: the series is null while the runtime cannot read both IFRS views.
       // '0' is the repo's probe code, which no company holds.
       ifrsReadable: async () =>

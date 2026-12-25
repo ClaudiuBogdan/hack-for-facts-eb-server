@@ -64,7 +64,7 @@ export const makeNgoOrganizationMcpTools = (
     name: 'get_ngo_organization_profile',
     title: 'NGO profile by tax ID',
     description:
-      'Association or foundation profile (asociație, fundație) by admitted NGO tax ID (CUI). Identity links can be declared, corroborated, inferred or documentary. Identity links provide no legal verification. ANAF registration state and fiscal inactivity cannot establish dissolution. A null profile is inconclusive. Includes published purpose, conflicts, dated fiscal status, services and accreditations. Sensitive or unclassified services show county only. Empty source lists apply to one snapshot. Unloaded sources remain unknown. Optional MFP statements cover up to three years, with indicator codes that can change meaning across years. A blank cell or absent year differs from zero. Quality flags are advisory. No totals or addresses.',
+      'Association or foundation profile (asociație, fundație) by admitted NGO tax ID (CUI). Identity links can be declared, corroborated, inferred or documentary. Identity links provide no legal verification. ANAF registration state and fiscal inactivity cannot establish dissolution. A null profile is inconclusive. Purpose can be withheld without a conflict. Includes published purpose, conflicts, dated fiscal status, services and accreditations. Sensitive or unclassified services show county only. Empty source lists apply to one snapshot. Unloaded sources remain unknown. Optional MFP statements cover up to three years, with indicator codes that can change meaning across years. A blank cell or absent year differs from zero. Quality flags are advisory. No totals or addresses.',
     inputShape: {
       cui: z.string().regex(/^[1-9][0-9]{1,9}$/),
       financialYears: z

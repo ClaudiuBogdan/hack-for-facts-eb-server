@@ -89,6 +89,7 @@ export const stubFlows = (): FlowsRepo => ({
         byYear: [],
       },
       topPayers: [],
+      directPurchasesThrough: null,
     })
   ),
   listFlows: vi.fn(async () => ok({ items: [], next: null })),

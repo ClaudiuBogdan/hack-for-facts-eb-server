@@ -57,6 +57,7 @@ const build = (procurementDatabaseUrl?: string) =>
     procurementWarmCache: false,
     procurement: { supplierDisclosureEnforced: true, daV3Enabled: true, legacyEnabled: false },
     kernelConfig: {
+      loadHiddenNames: () => Promise.resolve([]),
       prodDatabaseUrl: kernelLogin.url,
       ...(procurementDatabaseUrl !== undefined && { procurementDatabaseUrl }),
       meiliHost: '',

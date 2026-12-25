@@ -54,6 +54,10 @@ const BIG = '9940001';
 const EMPTY = '9940002';
 /** Fewer than 50 payers: no cut, so the lists must be identical. */
 const SMALL = '9940003';
+/** One payer with the same sum in two kinds. */
+const TWO_KINDS = '9940004';
+/** Money of the left-out kind only, received and paid. */
+const LEFT_OUT = '9940005';
 /** Synthetic: 13 digits with month 99 (never served). */
 const LONG = '9999999999999';
 /** Exactly 10 characters (served). */
@@ -85,7 +89,7 @@ insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, paye
 select 'pnrr_payment', 'test', 'n' || i, (9950000 + i)::text, 'NECUNOSCUT ' || i, '${BIG}',
        'BENEFICIAR', null, null
   from generate_series(54, 57) i;
--- direct acquisitions (excluded under D6 for a withheld supplier), from a few payers
+-- direct acquisitions of the old source: no read of this table returns them
 insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, payer_name, payee_cui,
                                payee_name, amount_ron, flow_year)
 select 'direct_acquisition', 'test', 'd' || g, (9950000 + (g % 5) + 1)::text, 'PLATITOR DA',
@@ -103,7 +107,16 @@ insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, paye
   ('procurement_contract', 'test', 's1', '${payer(1)}', 'PLATITOR 1', '${SMALL}', 'MIC', 120.00, 2024),
   ('procurement_contract', 'test', 's2', '${payer(2)}', 'PLATITOR 2', '${SMALL}', 'MIC', 80.25, 2023),
   ('direct_acquisition', 'test', 's3', '${payer(2)}', 'PLATITOR 2', '${SMALL}', 'MIC', 10.00, 2023),
-  ('pnrr_commitment', 'test', 's4', '${payer(3)}', 'PLATITOR 3', '${SMALL}', 'MIC', null, null);
+  ('pnrr_commitment', 'test', 's4', '${payer(3)}', 'PLATITOR 3', '${SMALL}', 'MIC', null, null),
+  ('procurement_contract', 'test', 'k1', '${payer(4)}', 'PLATITOR 4', '${TWO_KINDS}', 'DOI', 25.00, 2024),
+  ('pnrr_payment', 'test', 'k2', '${payer(4)}', 'PLATITOR 4', '${TWO_KINDS}', 'DOI', 25.00, 2024);
+-- a kind without allocated amounts: beside the others, and alone. It changes no figure below.
+insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, payer_name, payee_cui,
+                               payee_name, amount_ron, flow_date, flow_year) values
+  ('pnrr_subcontract', 'test', 'u1', '${payer(1)}', 'PLATITOR 1', '${BIG}', 'BENEFICIAR', 5555555.55, '2031-01-01', 2031),
+  ('pnrr_subcontract', 'test', 'u2', '${payer(9)}', 'PLATITOR 9', '${SMALL}', 'MIC', 4444444.44, '2031-01-01', 2031),
+  ('pnrr_subcontract', 'test', 'u3', '${payer(1)}', 'PLATITOR 1', '${LEFT_OUT}', 'DOAR', 1000.00, '2031-01-01', 2031),
+  ('pnrr_subcontract', 'test', 'u4', '${LEFT_OUT}', 'DOAR', '${payer(2)}', 'PLATITOR 2', 2000.00, '2031-01-01', 2031);
 -- canonical names: a public row replaces the flows-side name, a restricted row never does,
 -- and a minted placeholder (name = own code) never does
 insert into core.organizations (cui, name, kind, privacy_class, first_seen_source) values
@@ -203,6 +216,7 @@ const scalars = (summary: FlowSummary) => ({
   maxYear: summary.maxYear,
 });
 
+/** Direct acquisitions stand in the table, and in no answer: left out or not, all is the same. */
 const OPTIONS: readonly [string, FlowReadOptions | undefined][] = [
   ['every flow type', undefined],
   ['the D6 exclusion', { excludeFlowTypes: ['direct_acquisition'] }],
@@ -221,13 +235,16 @@ describe('getIncomingMoney on real DDL: the pair figures, on one connection', ()
       // equal sums within a year, so the order must match too.
       expect(after.summary.byYear).toEqual(before.summary.byYear);
       expect(after.summary.knownAmountCount).toBeLessThan(after.summary.count);
+      // The years hold every record once, with its amount or without one.
+      const inYears = (field: 'count' | 'knownAmountCount') =>
+        after.summary.byYear.reduce((sum, row) => sum + row[field], 0);
+      expect(inYears('count')).toBe(after.summary.count);
+      expect(inYears('knownAmountCount')).toBe(after.summary.knownAmountCount);
       // The per-type rows come largest total first; a type with no known amount (a null
       // sum, served as '0') comes last. The pair had no order here.
-      expect(after.summary.byFlowType.map((row) => row.flowType)).toEqual(
-        options === undefined
-          ? ['procurement_contract', 'direct_acquisition', 'pnrr_payment']
-          : ['procurement_contract', 'pnrr_payment']
-      );
+      expect(after.summary.byFlowType.map((row) => row.flowType)).toEqual([
+        ...['procurement_contract', 'pnrr_payment'],
+      ]);
       expect(after.summary.byYear.some((row) => row.year === null)).toBe(true);
     });
 
@@ -249,6 +266,28 @@ describe('getIncomingMoney on real DDL: the pair figures, on one connection', ()
       expect(new Set(tiedAfter.map((p) => p.totalAmountRon))).toEqual(new Set(['500.00']));
     });
   }
+
+  it('has no total over several kinds of money, and the sum of the only one', async () => {
+    expect((await single(SMALL)).summary.totalAmountRon).toBeNull();
+    const oneKind = { excludeFlowTypes: ['pnrr_commitment'] };
+    const after = (await single(SMALL, oneKind)).summary;
+    expect(after.byFlowType.map((row) => row.flowType)).toEqual(['procurement_contract']);
+    expect(after.totalAmountRon).toBe('200.25');
+    expect((await pair(SMALL, oneKind)).summary.totalAmountRon).toBe('200.25');
+  });
+
+  it('ranks a payer once per kind of money, never with a sum over its kinds', async () => {
+    const rows = (await single(SMALL)).topPayers;
+    expect(rows.map((row) => [row.cui, row.flowType, row.totalAmountRon])).toEqual([
+      [payer(1), 'procurement_contract', '120.00'],
+      [payer(2), 'procurement_contract', '80.25'],
+      [payer(3), 'pnrr_commitment', '0'],
+    ]);
+    // Equal sums of one payer: by the name of the kind.
+    expect((await single(TWO_KINDS)).topPayers.map((row) => row.flowType)).toEqual([
+      ...['pnrr_payment', 'procurement_contract'],
+    ]);
+  });
 
   it('leaves out a party without a code or with a 13-digit code, keeps a 10-character one', async () => {
     const after = (await single(BIG)).topPayers.map((party) => party.cui);
@@ -277,10 +316,45 @@ describe('getIncomingMoney on real DDL: the pair figures, on one connection', ()
     });
   }
 
+  it('a kind without allocated amounts stands in no read, alone or beside others', async () => {
+    const KIND = 'pnrr_subcontract';
+    const stored = await sql<{ n: string }>`select count(*) as n from flows.money_flows
+      where flow_type = ${KIND}`.execute(db!);
+    expect(Number(stored.rows[0]?.n)).toBe(4);
+    // Alone: as a code without any flow, in both directions.
+    expect(await single(LEFT_OUT)).toEqual(await single(EMPTY));
+    for (const direction of ['in', 'out'] as const) {
+      const summary = (await repo().getFlowSummary(LEFT_OUT, direction, true))._unsafeUnwrap();
+      expect(summary).toEqual(
+        (await repo().getFlowSummary(EMPTY, direction, true))._unsafeUnwrap()
+      );
+      expect((await repo().getTopCounterparties(LEFT_OUT, direction, 10))._unsafeUnwrap()).toEqual(
+        []
+      );
+      const listed = await repo().listFlows(LEFT_OUT, { direction, limit: 10 });
+      expect(listed._unsafeUnwrap().items).toEqual([]);
+    }
+    expect((await repo().getCounterpartyNetwork(LEFT_OUT, 2, 10))._unsafeUnwrap().edges).toEqual(
+      []
+    );
+    // Beside others: no year of it, no amount of it, also when it is asked for.
+    for (const cui of [BIG, SMALL]) {
+      const { summary, topPayers } = await single(cui);
+      expect(summary.maxYear).toBe(2024);
+      expect(JSON.stringify([summary, topPayers])).not.toMatch(/pnrr_subcontract|5555555|4444444/u);
+    }
+    const kinds = (await repo().aggregateFlows('flow_type', {}))._unsafeUnwrap();
+    expect(kinds.map(({ key }) => key)).not.toContain(KIND);
+    expect((await repo().aggregateFlows('year', { flowType: KIND }))._unsafeUnwrap()).toEqual([]);
+    const asked = await repo().listFlows(BIG, { direction: 'in', limit: 10, flowType: KIND });
+    expect(asked._unsafeUnwrap().items).toEqual([]);
+  });
+
   it('a payee without flows answers as the pair: zeros, no breakdown, no payer', async () => {
     const before = await pair(EMPTY);
     const after = await single(EMPTY);
-    expect(after).toEqual(before);
+    // The table alone knows nothing of the direct purchases (`withDirectPurchases`).
+    expect(after).toEqual({ ...before, directPurchasesThrough: null });
     expect(after.summary.count).toBe(0);
     expect(after.summary.totalAmountRon).toBe('0');
   });

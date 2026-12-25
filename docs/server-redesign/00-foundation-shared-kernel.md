@@ -43,7 +43,7 @@ src/modules/
       usecases/                   # cross-source: entity-360, global search, ask, compare
     shell/
       db/                         # Kysely instance(s), generated DB types, pool wiring
-      repo/                       # identity-repo, territory-repo, flows-repo, search-repo, document-repo
+      repo/                       # identity-repo, territory-repo, flows-repo, document-repo
       clients/                    # meili-client, opensearch-client, synthetic-client
       middleware/                 # cache, rate-limiter, auth-bypass, error-handler
       rest/                       # shared REST helpers: envelope, validation, openapi merge
@@ -179,6 +179,17 @@ The cross-source money graph. Columns (live): `flow_type`, `source_id`,
 `amount_eur`, `currency`, `flow_date`, `flow_year`, `title`,
 `classification_system`, `classification_code`, `county_name`, `attrs`.
 
+Direct purchases (`direct_acquisition`) do not come from this table: no read returns
+its rows of that kind. They come from the reviewed purchase release, through the
+kernel's `DirectPurchasesPort` (`shell/repo/direct-purchases-repo.ts`, on the
+procurement grant): the monthly sums per supplier and per buyer of `procurement_v3`,
+from 2018 on. A record is a counted purchase (accepted, with a confirmed value). A
+supplier's purchases are read only while its code is disclosed and shown; for any
+other code the answer is the one of a code without purchases. `withDirectPurchases`
+puts the kind beside the others in the flow summary (both directions), the incoming
+money of a payee and its top payers; the payees of a buyer, the flow list, the
+network and the grouped aggregates have none. A failed read fails the whole answer.
+
 Kernel `FlowsRepo` (the **only** repo that reads `flows.money_flows`): flow
 summary by CUI+direction, top counterparties, paginated flow list (cursor),
 counterparty network (depth-bounded), grouped aggregates (`aggregateFlows`).
@@ -259,7 +270,7 @@ prod, see §15.1)**: `legal_act`, `portal_section`, `mo_act` (+ deferred
 - `clients/`: `meili-client`, `opensearch-client`, `synthetic-client` (embeddings
   - chat for `ask`). Same interfaces as the old unified module; config via env.
 - `middleware/`: in-process `cache` (TTL+LRU, `invalidateByPrefix`), token-bucket
-  `rate-limiter` (per-IP, for AI/expensive endpoints), `auth-bypass` (data API is
+  `rate-limiter` (per caller, keyed by `callerAddress`, for AI/expensive endpoints), `auth-bypass` (data API is
   public-read; see §8), centralized `error-handler` (maps `ApiError` → HTTP).
 
 ---
@@ -701,7 +712,13 @@ slot; no per-request gate logic.
   `procurement.procurement_flow_facts_v1`, `pnrr.payments`), owned by that module.
 - **Never mix grains in one answer.** A response that combines `flows.money_flows`
   with a source rollup must label both grains. Each plan declares, per flow
-  question, which source is authoritative.
+  question, which source is authoritative. Direct purchases stand beside the other
+  kinds from their own release (§4.3), as one `flow_type`, never added to another.
+- **Never add amounts of different `flow_type`s.** Each is its own kind of money,
+  and the same money can stand in two of them (a commitment and its payments). A
+  flow total is served for flows of one type only and is null otherwise
+  (`core/flow-totals.ts`); the sums per type stand beside it, and top
+  counterparties are ranked per party and type.
 
 ### 14.7 Contributor registry is the single cross-source mechanism (amends §4.4/§6.2)
 
@@ -837,8 +854,9 @@ fold diacritics **in TS** (or read a loader-normalized column) — never call
 ### 15.8 Names of natural-person forms — served masked (kernel standard)
 
 A company registered in a natural-person form (a sole trader, an individual or a
-family enterprise) is named after a person. Its profile is public; **its name is
-served masked on every surface** — GraphQL, REST, MCP and search hits.
+family enterprise) is named after a person, and so is an individual practice (a
+doctor's, a notary's, a lawyer's). Its profile is public; **its name is served
+masked on every surface** — GraphQL, REST, MCP and search hits.
 
 - **The rule** (`shared/core/person-name-mask.ts`, `isNaturalPersonCode`): in
   the published registry edition, or in any sealed one (published or not), the
@@ -850,16 +868,20 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   person's too: in the published edition, or in another sealed one when the
   published one does not have the code. A code recorded under two forms of
   companies is named in full. An edition still being built says nothing.
-  Nothing else decides it: no reading of the name itself.
+- **The list** (`core.person_codes`, `code`): the platform's codes that are a
+  person's, practices among them. A code of it is masked whatever the registry
+  records, also when the registry does not have it. Either the rule or the list
+  is enough. Nothing else decides it: no reading of the name itself.
 - **The mask** (`maskPersonName`): per word, the first two letters and the last,
-  one `*` for each letter between; a word of up to three characters and a
-  legal-form word (`PFA`, `INTREPRINDERE INDIVIDUALA`, …) are kept whole. Per
-  word it is the form the procurement module serves a masked name in. Every
-  digit is removed first, as `procurement_v3.mask_supplier_text` does for a
-  supplier's name: `AB12CD` is served `AB*D`. When the mask would hide no letter
-  of the name (only short words and legal-form words), or leaves nothing, no name
-  is served, and the code stands in where one is required. Procurement decides it
-  the same way for a supplier.
+  one `*` for each letter between; a word of three letters shows its first and
+  last (`QAB` is served `Q*B`); a shorter word and a legal-form word (`PFA`,
+  `INTREPRINDERE INDIVIDUALA`, `SRL`, …) are kept whole, and so is a word that
+  says what a practice is (`CABINET MEDICAL`, `BIROU NOTARIAL`, …); one of these
+  that can be a surname (`NOTAR`, `AVOCAT`, …) only beside another. Every digit
+  is removed first: `AB12CD` is served `AB*D`. When no word of more than three
+  letters is masked by that, or nothing is left, no name is served, and the code
+  stands in where one is required. Procurement's views have a mask of their own in the
+  database (`procurement_v3.mask_person_name`).
 - **The read** (`NaturalPersonFormRepo.naturalPersonCodes`): the forms of the
   codes of one answer, in one statement, by code: the one row of
   `companies_v2.onrc_current_publication`, then
@@ -869,10 +891,10 @@ served masked on every surface** — GraphQL, REST, MCP and search hits.
   `state`) in state `verified`, then the recorded rows
   (`companies_v2.onrc_identity_observations`: `edition_id`, `cui`,
   `legal_form_token`) of the few profiles that show no form or whose basis says
-  that their rows do not all agree. It needs SELECT on those ten columns and on
-  the publication view, and on nothing else of the three tables. It **fails
-  closed**: when no published edition can be read, or the profiles or the rows
-  cannot, the result is an error, and a read that serves names answers that error. Global search withholds its hits
+  that their rows do not all agree, and the codes the list has. It needs SELECT on
+  those ten columns, on the publication view and on the list, and on nothing else
+  of the three tables. It **fails closed**: when no published edition can be read,
+  or the profiles, the rows or the list cannot, the result is an error, and a read that serves names answers that error. Global search withholds its hits
   keyed by a company code instead, as it does for a missing company check.
 - **Where it is applied.** The kernel hands out only the wrapped identity and
   flows repositories (`maskedIdentityRepo`, `maskedFlowsRepo`), so a module that
@@ -972,7 +994,7 @@ anonymous and never rejects a first page.
   replaces the design review's decision 5 (a private channel).
 - **Before the switch can be turned on:**
   - the client paging foundation is live on dev;
-  - the per-IP rate limit has shipped;
+  - the per-caller rate limit has shipped;
   - root has the owner's go at switch-on time.
 
 ### 15.10 Sitemap key lists — the ids behind the client's child sitemaps (owner, 1 Dec 2026)
@@ -990,7 +1012,7 @@ sitemap files.
   - `GET /api/v1/sitemap/{type}?part=n` returns `{ type, part, parts, total, keys }`, at most
     50,000 keys a part, in a stable order. A ready type serves on its own.
   - 404 for an unknown or disabled type, a malformed part or a part out of range; 503 while a
-    type's list is missing or expired; 429 from the routes' own per-IP bucket (60 a minute).
+    type's list is missing or expired; 429 from the routes' own per-caller bucket (60 a minute).
   - A 200 is `public, max-age` of at most an hour and never past the list's expiry. Every error
     is `no-store`; the paging hook keeps a request with credentials `private, no-store`. The
     route is declared `open` in the paging registry, with `query.part`.

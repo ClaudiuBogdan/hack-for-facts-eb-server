@@ -293,6 +293,8 @@ export interface FakeDaRepoOptions {
   /** False: `supplier_disclosure` is unreadable, so every supplier is withheld. */
   readonly supplierPrivacyTable?: boolean;
   readonly purchases?: readonly DaPurchaseRecord[];
+  /** The lines by purchase id; the fixture's when left out. */
+  readonly items?: Readonly<Record<string, readonly DaItemRecord[]>>;
   readonly dataAsOf?: string | null;
   readonly log?: SnapshotLog;
 }
@@ -355,7 +357,7 @@ export const makeFakeDaRepo = (options: FakeDaRepoOptions = {}): DaReleaseRepo =
         },
         itemsOf: (purchaseId) => {
           note('itemsOf');
-          return Promise.resolve(ok(ITEMS[purchaseId] ?? []));
+          return Promise.resolve(ok((options.items ?? ITEMS)[purchaseId] ?? []));
         },
         totals: (query) => {
           note('totals');

@@ -1,6 +1,6 @@
 /**
  * Legal module — citation parsing (the identifier router, §9). Pure. Parses a
- * free-text citation like "legea 227/2015", "L 227/2015", "oug 57/2019",
+ * free-text citation like "legea 227/2015", "legea 227 din 2015", "oug 57/2019",
  * "hg 1/2016" into a partial `LegalCitationKey` (no issuer_slug — that is
  * cross-checked against `act_citation_keys`). Returns null when the text is not a
  * recognizable numbered citation (then the alias/trigram path runs).
@@ -42,12 +42,17 @@ const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/gu, '').
  */
 export const normalizeAlias = (raw: string): string => fold(raw).replace(/\s+/gu, ' ').trim();
 
+const DIN_YEAR =
+  /(\d) din (?:\d{1,2} (?:ianuarie|februarie|martie|aprilie|mai|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie) )?(\d{4})\b/u;
+
 /**
  * One spelling per citation: folded, "nr." dropped with or without a space
  * before its dot, and a dotted type abbreviation ("O.U.G.", "H.G.", "L.") joined
  * into its word. Read letter by letter, "O.U.G. 57/2019" was an ordin (`o`). An
  * abbreviation that is no known type word ("H.G.R.") stays as written, so the
- * permissive reading keeps its first letter, as before.
+ * permissive reading keeps its first letter, as before. "227 din 2015" and
+ * "227 din 8 septembrie 2015" are written "227/2015": the year of the act's date
+ * is its year.
  */
 const normalize = (raw: string): string => {
   const text = fold(raw).trim();
@@ -60,6 +65,7 @@ const normalize = (raw: string): string => {
   return head
     .replace(/\bnr *\.?/gu, ' ')
     .replace(/\s+/gu, ' ')
+    .replace(DIN_YEAR, '$1/$2')
     .trim();
 };
 
@@ -91,7 +97,11 @@ export const parseCitation = (raw: string): (LegalCitationKey & { issuerSlug: st
  * not answer such a query with the key's acts as if it were exact (I-21).
  */
 export const parseExactCitation = (raw: string): LegalCitationKey | null => {
-  const text = normalize(raw).replace(/ ?[,;.:?!]+$/u, '');
+  // English law numbers use the same key. Keep issuer and provision queries on
+  // the normal retrieval path and leave the loose citation parser unchanged.
+  const text = normalize(raw)
+    .replace(/ ?[,;.:?!]+$/u, '')
+    .replace(/^law (?:no\.? )?(?=\d)/u, 'legea ');
   const m = /^([a-z]+) ?(\d{1,5}) ?\/ ?(\d{4})$/u.exec(text);
   if (m === null) return null;
   const [, typeWord, num, year] = m;

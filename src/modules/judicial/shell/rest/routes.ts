@@ -92,7 +92,11 @@ export interface JudicialRestDeps {
   readonly repos: JudicialRepos;
 }
 
-/** The fixed 5xx message: no cause, SQL, driver or source text ever reaches a client. */
+/**
+ * The fixed 5xx message: no cause, SQL, driver or source text ever reaches a client. A read this
+ * server does not offer (`not_enabled`) is no failed read: it keeps its own fixed text, and this
+ * module does not log it as one.
+ */
 const INTERNAL_MESSAGE = 'judicial read failed; quote the requestId to report it';
 
 // ── parameter tables ───────────────────────────────────────────────────────────
@@ -178,7 +182,8 @@ export const makeJudicialRestPlugin =
 
     const sendError = (request: FastifyRequest, reply: FastifyReply, error: ApiError) => {
       const status = httpStatusFor(error);
-      if (status >= 500) {
+      const notOffered = error.type === 'ServiceUnavailable' && error.reason === 'not_enabled';
+      if (status >= 500 && !notOffered) {
         request.log.error({ err: error }, '[judicial] REST read failed');
         return reply.status(status).send({
           ok: false as const,

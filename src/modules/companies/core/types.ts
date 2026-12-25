@@ -144,7 +144,8 @@ export interface CompanyFiscal {
   readonly declaredFiscallyInactive: boolean | null;
   readonly mainCaenCode: string | null;
   readonly mainCaenRev: string | null;
-  readonly registeredName: string | null;
+  /** No longer served; always null. */
+  readonly registeredName: null;
   /** ANAF's state date for this answer (`status_date`); never the retrieval time. Null = unknown. */
   readonly asOf: IsoDate | null;
 }
@@ -663,6 +664,8 @@ export interface CompanyPublicMoneyYear {
   readonly flowType: string;
   readonly totalRon: Money;
   readonly count: number;
+  /** Records with a RON amount: with none, `totalRon` is `'0'` and no zero. */
+  readonly knownAmountCount: number;
 }
 
 /** Per-flowType bucket (year-agnostic rollup). */
@@ -670,30 +673,45 @@ export interface CompanyPublicMoneyFlowType {
   readonly flowType: string;
   readonly totalRon: Money;
   readonly count: number;
+  /** Records with a RON amount: with none, `totalRon` is `'0'` and no zero. */
+  readonly knownAmountCount: number;
 }
 
+/** What one payer's flows of one kind sum to; a payer with two kinds stands in two rows. */
 export interface CompanyPublicMoneyPayer {
   readonly cui: Cui | null;
   readonly name: string | null;
+  readonly flowType: string;
   readonly totalRon: Money;
   readonly count: number;
 }
 
 /**
  * Incoming public flows naming the company as payee (awards, direct
- * acquisitions, PNRR payments, commitments, subcontracts — one flowType per
- * instrument). `totalRon` adds the native amounts of these unlike instruments:
- * it is not money received and not proof of payment. The only flow answer
- * companies gives.
+ * acquisitions, PNRR payments, commitments — one flowType per
+ * instrument). Unlike instruments are never added: `totalRon` is null when there
+ * is more than one. No sum is money received or proof of payment. The only flow
+ * answer companies gives.
  */
 export interface CompanyPublicMoney {
-  readonly totalRon: Money;
+  readonly totalRon: Money | null;
   readonly flowCount: number;
   /** Per-(year, flowType) breakdown — `year` is populated (was always null; audit H4). */
   readonly byYear: readonly CompanyPublicMoneyYear[];
   /** Per-flowType rollup (the year-agnostic view the old `byYear` actually held). */
   readonly byFlowType: readonly CompanyPublicMoneyFlowType[];
   readonly topPayers: readonly CompanyPublicMoneyPayer[];
+}
+
+/**
+ * The period the company's direct purchases are read from. `NONE_SHOWN` says only that none is shown:
+ * the same state for a company without purchases and for one whose purchases are not shown.
+ */
+export interface CompanyDirectPurchaseCoverage {
+  readonly from: IsoDate;
+  /** The finalization day of the newest counted purchase, of any supplier. */
+  readonly through: IsoDate;
+  readonly state: 'COVERED' | 'NONE_SHOWN';
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -734,6 +752,8 @@ export interface CompanyProfile {
   readonly registry: CompanyRegistryEvidence;
   /** Injected by the usecase from the kernel FlowsRepo (payee), never the repo. */
   readonly publicMoney: CompanyPublicMoney | null;
+  /** Null while the release counts no purchase at all. */
+  readonly directPurchaseCoverage: CompanyDirectPurchaseCoverage | null;
   readonly asOf: CompanyAsOf;
 }
 

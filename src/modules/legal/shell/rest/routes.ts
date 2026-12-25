@@ -18,7 +18,7 @@
  * time by index; the manifest declares the extent up front.
  *
  * GENERATION-IDENTITY ETag — deliberately NOT a payload hash. The tag is
- * `W/"<generation token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>"` (`core/generation-token.ts`), read from
+ * `W/"<generation token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>.<list version>"` (`core/generation-token.ts`), read from
  * `document_generations`: the generation row and the payload rows are bound
  * structurally (composite FK + jsonb CHECKs) and replaced in one transaction,
  * so the identity IS a validator for the bytes — hashing multi-MB payloads
@@ -29,9 +29,10 @@
  * its URL.
  *
  * CNP MASK (owner decision 2026-11-30, docs/project/decisions/20261130-mask-cnps-at-the-api-
- * and-serve-sole-traders-masked.md in the scrapper repo). The app-wide response hook replaces
- * every valid CNP in the body with a same-length placeholder AFTER this handler, so spans and
- * char offsets stay valid. The served bytes are therefore the generation's bytes passed through
+ * and-serve-sole-traders-masked.md in the scrapper repo). This handler applies the digit mask of
+ * legislation texts to the body (`core/mask-runs.ts`), and the app-wide response hook replaces
+ * every valid CNP left AFTER it, both with a same-length placeholder, so spans and char offsets
+ * stay valid. The served bytes are therefore the generation's bytes passed through
  * one mask rule: the ETag names the rule's version, so a rule change (or the first masked
  * deploy) never answers 304 to a client holding a body served under another rule.
  * No hash of the source text leaves this route: a public hash of the unmasked text would
@@ -48,6 +49,7 @@
  * shared cache.
  */
 
+import { maskActTextDeep } from '@/common/privacy/act-text.js';
 import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
 import { httpStatusFor, type ApiError } from '@/modules/shared/index.js';
 
@@ -100,11 +102,11 @@ export const LEGAL_RENDER_BODY_MASK = `cnp/${CNP_MASK_VERSION}+tldf-fold/${LEGAL
 const MASK_TAG = `m${CNP_MASK_VERSION}.${LEGAL_FOLD_MASK_VERSION}`;
 
 /**
- * `W/"<generation token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>"`: the generation identity
+ * `W/"<generation token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>.<list version>"`: the generation identity
  * (derived from no text) plus the versions of the masks applied to the served body.
  */
-export const legalRenderEtag = (info: LegalRenderInfo): string =>
-  `W/"${legalGenerationToken(info)}-${MASK_TAG}"`;
+export const legalRenderEtag = (info: LegalRenderInfo, version?: string): string =>
+  `W/"${legalGenerationToken(info)}-${MASK_TAG}${version === undefined ? '' : '.' + version}"`;
 
 /**
  * RFC 9110 `If-None-Match`: a comma-separated list of entity tags, or `*`.
@@ -220,7 +222,7 @@ export const makeLegalRoutes = (deps: MakeLegalRoutesDeps): FastifyPluginAsync =
         // (link targets, custody); never cached, never revalidated.
         void reply.header('cache-control', 'no-store');
       } else {
-        const etag = legalRenderEtag(payload.info);
+        const etag = legalRenderEtag(payload.info, request.hiddenNames?.version);
         setCacheHeaders(reply, etag);
         if (ifNoneMatchSatisfied(request.headers['if-none-match'], etag)) {
           return reply.status(304).send();
@@ -233,8 +235,8 @@ export const makeLegalRoutes = (deps: MakeLegalRoutesDeps): FastifyPluginAsync =
           kind: payload.kind,
           chunkIndex: payload.chunkIndex,
           chunkCount: payload.info.chunkCount ?? 1,
-          // A CNP split across runs of one block is masked here; the app-wide hook masks the
-          // rest of the body (core/mask-runs.ts).
+          // Legislation text goes through its own digit mask here (core/mask-runs.ts); the
+          // app-wide hook masks the rest of the body.
           tldf: withPublicGenerationToken(maskCnpAcrossRuns(payload.tldf), generationToken),
         },
         meta: {
@@ -247,7 +249,7 @@ export const makeLegalRoutes = (deps: MakeLegalRoutesDeps): FastifyPluginAsync =
           compiledAt: payload.info.compiledAt,
           bodyMask: LEGAL_RENDER_BODY_MASK,
           ...(payload.renderSource !== undefined && { renderSource: payload.renderSource }),
-          ...payload.extraMeta,
+          ...maskActTextDeep(payload.extraMeta),
         },
       });
     };

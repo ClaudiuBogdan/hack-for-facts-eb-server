@@ -51,6 +51,7 @@ const probeResolvers = {
 const IN_ONE_HOUR = Math.floor(Date.now() / 1000) + 3600;
 
 const kernelConfig = {
+  loadHiddenNames: () => Promise.resolve([]),
   prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
   meiliHost: '',
   meiliApiKey: '',

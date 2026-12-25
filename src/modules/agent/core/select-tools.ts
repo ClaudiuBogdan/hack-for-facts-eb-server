@@ -35,8 +35,7 @@ const core = [
 const cues: Readonly<Record<string, string>> = {
   search_entities:
     'ambiguous disambiguate candidates names which locality town hall primarie primarii municipiu localitati',
-  get_entity_snapshot:
-    'inbound outbound indexed documents money funds bani fonduri fluxuri intrari iesiri documente indexate',
+  get_entity_snapshot: 'inbound outbound money funds bani fonduri fluxuri intrari iesiri',
   resolve_entity: 'exact lookup CIF fiscal',
   resolve_reference_filter:
     'council authorities municipality identity consiliului consiliu judetean municipiului autoritatea',

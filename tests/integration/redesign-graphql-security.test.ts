@@ -28,6 +28,7 @@ describe('redesign GraphQL security policy', () => {
       logLevel: 'silent',
       modules: [],
       kernelConfig: {
+        loadHiddenNames: () => Promise.resolve([]),
         prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
         meiliHost: '',
         meiliApiKey: '',
@@ -173,22 +174,26 @@ describe('redesign GraphQL security policy', () => {
     expect(response.errors?.[0]?.extensions).toBeUndefined();
   });
 
-  it.each(['electionUatTable', 'parliamentSpeechSearch'])(
-    'allows four reads of %s in one operation, and other fields beside them',
-    (field) => {
-      const schema = buildSchema(
-        'type Query { electionUatTable: Int, parliamentSpeechSearch: Int, other: Int }'
-      );
-      const reads = (count: number) =>
-        Array.from({ length: count }, (_, i) => `r${String(i)}: ${field}`).join(' ');
-      const errors = (query: string) =>
-        validate(schema, parse(query), makeGraphQLValidationRules(false)).map((e) => e.message);
-      expect(errors(`{ ${reads(4)} a: other b: other c: other }`)).toEqual([]);
-      expect(
-        errors(`{ ${reads(3)} ...F } fragment F on Query { x: ${field} y: ${field} }`)
-      ).toEqual([`${field} allows at most 4 reads per operation.`]);
-    }
-  );
+  it.each([
+    ['electionUatTable', 'electionUatTable'],
+    ['parliamentSpeechSearch', 'parliamentSpeechSearch'],
+    ['parliamentStenogramSessions', 'parliamentStenogramSessions(q: "a")'],
+  ])('allows four reads of %s in one operation, and other fields beside them', (name, field) => {
+    const schema = buildSchema(
+      'type Query { electionUatTable: Int, parliamentSpeechSearch: Int, parliamentStenogramSessions(q: String): Int, other: Int }'
+    );
+    const reads = (count: number) =>
+      Array.from({ length: count }, (_, i) => `r${String(i)}: ${field}`).join(' ');
+    const errors = (query: string) =>
+      validate(schema, parse(query), makeGraphQLValidationRules(false)).map((e) => e.message);
+    expect(errors(`{ ${reads(4)} a: other b: other c: other }`)).toEqual([]);
+    expect(errors(`{ ${reads(3)} ...F } fragment F on Query { x: ${field} y: ${field} }`)).toEqual([
+      `${name} allows at most 4 reads per operation.`,
+    ]);
+    // The list without a search is not limited, beside searches or alone.
+    const lists = Array.from({ length: 9 }, (_, i) => `l${String(i)}: parliamentStenogramSessions`);
+    expect(errors(`{ ${reads(4)} ${lists.join(' ')} }`)).toEqual([]);
+  });
 
   it('blocks shallow alias fan-out before resolvers execute', async () => {
     const aliases = Array.from(

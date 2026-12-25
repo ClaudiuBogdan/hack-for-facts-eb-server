@@ -135,6 +135,9 @@ export interface LegalActCountsResult {
 // Acts (the spine — 05-owned base type)
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Why an act's facts are withheld; an open vocabulary for the clients. */
+export type LegalActWithheldReason = 'several_acts';
+
 /** `legal.acts` — the logical act. This is the `LegalAct` GraphQL base type (§9). */
 export interface LegalAct {
   readonly actId: string; // bigint → string
@@ -151,12 +154,26 @@ export interface LegalAct {
   readonly inDegree: number; // incoming citation count
   /**
    * legal_v2 source only (absent on the legacy source). False when the act is
-   * not in the old `legal` corpus: status, statusEvidence and inDegree then
-   * hold neutral placeholders internally and GraphQL serves them as null.
+   * not in the old `legal` corpus: inDegree then holds a neutral placeholder
+   * internally and GraphQL serves it as null (for the status see statusStated).
    */
   readonly bridged?: boolean;
+  /**
+   * legal_v2 source only. False when nothing evaluated the act's status (no held
+   * text says it, and the old corpus lacks the act or read it before it was in
+   * force): the status is then a placeholder, served as null and counted and
+   * filtered as `necunoscut`. True with `necunoscut`: evaluated,
+   * and the evidence does not settle it.
+   */
+  readonly statusStated?: boolean;
   /** legal_v2 source only: which fields were read from the old `legal` corpus. */
   readonly bridgedFields?: readonly string[];
+  /**
+   * legal_v2 source only. Why the old corpus's facts are withheld although it holds
+   * the act (`bridged` is false): its record holds several acts under one number, so
+   * a summary, a day or a status could be another act's (several-acts.ts).
+   */
+  readonly withheldReason?: LegalActWithheldReason;
   /** legal_v2 source only: the act was ended (absorbed or reviewed). */
   readonly ended?: boolean;
 }
@@ -429,7 +446,8 @@ export interface LegalSectionHit {
   readonly nodePath: string | null;
   readonly charStart: number | null; // forward-compat locator (NOT served text — §3.4)
   readonly charEnd: number | null;
-  readonly snippet: string | null; // grounded snippet from document_summaries
+  /** The passage; null where the result list does not show it (v2/search-passages.ts). */
+  readonly snippet: string | null;
   readonly portalDeepLink: string | null; // deep link to the portal node
   readonly score: number; // fused/cosine
   /** Which version this text is (§5.2-C); attached by the usecase, batched per result set. */

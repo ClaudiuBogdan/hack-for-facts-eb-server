@@ -4,6 +4,7 @@ import { makeClickhouseAnalysisRepo } from '@/modules/procurement/shell/repo/cli
 import { clickhouseFreeTextHit } from '@/modules/procurement/shell/repo/clickhouse-free-text.js';
 
 import { compactResponse, generationWithoutFrameworkRole as GEN } from './clickhouse-response.js';
+import { SERVED, TEXT } from '../../fixtures/procurement/text-mask.js';
 
 import type { AnalysisRoute } from '@/modules/procurement/core/combinations.js';
 import type { AnalysisRepo } from '@/modules/procurement/core/ports.js';
@@ -544,6 +545,7 @@ describe('analysis records read', () => {
               { ...recordRow, id: '2', title: 'Furnizare hartie A4 500 coli' },
               // Blank to String.trim, but outside the rule's stable ranges.
               { ...recordRow, id: '3', title: '\u3000' },
+              { ...recordRow, id: '4', title: TEXT },
             ])
       )
     );
@@ -559,6 +561,7 @@ describe('analysis records read', () => {
     expect(served).not.toHaveProperty('titleWithheld');
     // The rule reads the raw text before the blank check: the flag stays.
     expect(result._unsafeUnwrap().rows[2]).toMatchObject({ title: null, titleWithheld: true });
+    expect(result._unsafeUnwrap().rows[3]).toMatchObject({ title: SERVED });
     // In the SELECT, ClickHouse evaluates the rule on every row it reads (11 s
     // on a q page): the page selects the raw title, and the rule sits in WHERE only.
     const page = bodies(fetchSpy)[0] ?? '';

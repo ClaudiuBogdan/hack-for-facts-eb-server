@@ -12,13 +12,20 @@ import { err, ok, type Result } from 'neverthrow';
 
 import { databaseError, type ApiError, type ProdDatabase } from '@/modules/shared/index.js';
 
-import { legacyDocumentRenderPublic } from './gate.js';
+import {
+  legacyDocumentRenderPublic,
+  linkOnlyRepeal,
+  oldStatus,
+  type BridgeRead,
+  type LegalBridgeGate,
+} from './gate.js';
+import { HELD_COLUMNS } from './held-status.js';
 import { v2DisplayCitation } from '../../../core/v2/display-citation.js';
 import { parseDocumentRef, type V2DocumentRef, type V2FormState } from '../../../core/v2/forms.js';
 import { asObject, toStatus } from '../mappers.js';
 
 import type { LegalActSummary } from '../../../core/types.js';
-import type { V2ActIdentity, V2LegacyFacts } from '../../../core/v2/bridge.js';
+import type { V2ActIdentity, V2LegacyFacts, V2HeldStatus } from '../../../core/v2/bridge.js';
 
 type Db = Kysely<ProdDatabase>;
 
@@ -234,39 +241,50 @@ interface ActIdentityRow {
   display_citation: string;
   ended: boolean;
   bridged: boolean;
+  /** The old record holds several acts: `bridged` is then false. */
+  several_acts: boolean;
   status: string | null;
+  /** The status is not known because only a link calls the act repealed. */
+  link_only: boolean | null;
   status_evidence: unknown;
   entry_into_force: string | null;
   in_degree: number | null;
+  held_status: string | null;
+  held_signal: string | null;
+  held_repealed_from: string | null;
+  held_by_act_id: string | null;
 }
 
-export const V2_ACT_SELECT = sql`
+/** The act row, from `v2ActFrom`. */
+export const v2ActSelect = (bridge: BridgeRead) => sql`
   v.act_id::text as act_id, v.act_natural_key, v.act_type, v.act_number,
   v.act_year::int as act_year, v.issuer_slug, v.display_citation, v.ended,
-  (l.act_id is not null) as bridged, l.status,
+  (l.act_id is not null) as bridged, ${bridge.several(sql.ref('v.act_id'))} as several_acts,
+  ${oldStatus('l')} as status,
+  ${linkOnlyRepeal('l')} as link_only,
   -- status_evidence names acts only in abrogated_by (prod/status.ts): keep
-  -- the ones public in legal_v2, so the evidence never names a hidden act
+  -- the ones the bridge names, so the evidence never names a hidden act
   case when jsonb_typeof(l.status_evidence -> 'abrogated_by') = 'array'
        then jsonb_set(l.status_evidence, '{abrogated_by}', coalesce((
               select jsonb_agg(x.v order by x.o)
                 from jsonb_array_elements(l.status_evidence -> 'abrogated_by')
                      with ordinality x(v, o)
                where jsonb_typeof(x.v) = 'number'
-                 and exists (select 1 from legal_v2.acts gv
-                              where gv.act_id = (x.v #>> '{}')::numeric::bigint
-                                and gv.privacy_class = 'public')), '[]'::jsonb))
+                 and ${bridge.act(sql`(x.v #>> '{}')::numeric::bigint`)}), '[]'::jsonb))
        else l.status_evidence end as status_evidence,
-  l.entry_into_force::text as entry_into_force, l.in_degree
+  l.entry_into_force::text as entry_into_force, l.in_degree,
+  ${HELD_COLUMNS}
 `;
 
-export const V2_ACT_FROM = sql`
+export const v2ActFrom = (bridge: BridgeRead) => sql`
   legal_v2.acts v
-  left join legal.acts l on l.act_id = v.act_id
+  ${bridge.oldAct('l', sql.ref('v.act_id'))}
+  ${bridge.stated.join(sql.ref('v.act_id'))}
 `;
 
 export const splitActRow = (
   r: ActIdentityRow
-): { identity: V2ActIdentity; facts: V2LegacyFacts | null } => ({
+): { identity: V2ActIdentity; facts: V2LegacyFacts | null; held: V2HeldStatus | null } => ({
   identity: {
     actId: r.act_id,
     actNaturalKey: r.act_natural_key,
@@ -284,15 +302,31 @@ export const splitActRow = (
       storedCitation: r.display_citation,
     }),
     ended: r.ended,
+    ...(r.several_acts && { withheldReason: 'several_acts' }),
   },
   facts: r.bridged
     ? {
         status: toStatus(r.status),
-        statusEvidence: asObject(r.status_evidence),
+        // The old corpus says `necunoscut` of an act it had not evaluated (most were
+        // not in force yet). Only a link-only repeal is evaluated and not known.
+        statusStated: r.link_only === true || toStatus(r.status) !== 'necunoscut',
+        statusEvidence: {
+          ...asObject(r.status_evidence),
+          ...(r.link_only === true && { reason: 'link_only' }),
+        },
         entryIntoForce: r.entry_into_force,
         inDegree: r.in_degree ?? 0,
       }
     : null,
+  held:
+    typeof r.held_status === 'string'
+      ? {
+          status: toStatus(r.held_status),
+          signal: r.held_signal ?? '',
+          repealedFrom: r.held_repealed_from,
+          byActId: r.held_by_act_id,
+        }
+      : null,
 });
 
 export type { ActIdentityRow };
@@ -325,23 +359,24 @@ interface BridgedDocRow {
 
 export const readBridgedDocFacts = async (
   db: Db,
+  gate: LegalBridgeGate,
   actIds: readonly string[]
 ): Promise<Result<ReadonlyMap<string, V2BridgedDocFacts>, ApiError>> => {
   const ids = [...new Set(actIds.filter((id) => ID_RE.test(id)))];
   if (ids.length === 0) return ok(new Map());
   try {
+    const bridge = await gate.read();
     const result = await sql<BridgedDocRow>`
       select a.act_id::text as act_id, d.title, d.den, s.document_id, s.description, s.summary,
              s.plain_language_summary, s.document_category, s.domains, s.affected_audiences,
              s.keywords, s.key_dates, s.penalties_mentioned, s.fiscal_impact, s.confidence,
              s.source_extraction_status
         from legal.acts a
-        join legal_v2.acts gv on gv.act_id = a.act_id and gv.privacy_class = 'public'
         left join legal.act_documents d
           on d.act_id = a.act_id and d.is_canonical
          and ${legacyDocumentRenderPublic(sql.ref('d.document_id'))}
         left join legal.document_summaries s on s.document_id = d.document_id
-       where a.act_id = any(${ids}::bigint[])
+       where a.act_id = any(${ids}::bigint[]) and ${bridge.act(sql.ref('a.act_id'))}
     `.execute(db);
     const map = new Map<string, V2BridgedDocFacts>();
     for (const r of result.rows) {

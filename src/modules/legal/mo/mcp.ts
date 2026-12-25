@@ -30,12 +30,15 @@ import {
   wherePublished,
   type MoCoverageDeps,
 } from './usecases.js';
+import { unknownWhy } from '../core/v2/bridge.js';
 
 import type { MonitorulRepo, MoAggGroupBy } from './ports.js';
 import type { MoActPublication } from './types.js';
+import type { LegalRepoBase } from '../core/repo-base.js';
 
 export interface MonitorulMcpDeps {
   readonly repo: MonitorulRepo;
+  readonly base: Pick<LegalRepoBase, 'findActById'>;
   readonly coverage: MoCoverageDeps;
   readonly clientBaseUrl: string;
 }
@@ -94,7 +97,7 @@ const publicationIssue = async (
 };
 
 export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMcpTool[] => {
-  const { repo, coverage, clientBaseUrl } = deps;
+  const { repo, base, coverage, clientBaseUrl } = deps;
   // The client's act page and its section anchors (I-23: `/legal/...` is not a
   // client route).
   const actGazetteLink = (actId: string, frag: string): string =>
@@ -166,7 +169,7 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
         },
         summary:
           `Act ${actId} has ${atLeast(publications.length)} publication record${publications.length === 1 ? '' : 's'} in MO.` +
-          (publications.length === 1 && issue === null
+          (publications.length > 0 && issue === null
             ? " Printed issue number and publication date unavailable. actDate is the act's date. moIssueId is an internal key."
             : ''),
       };
@@ -185,6 +188,19 @@ export const makeMonitorulMcpTools = (deps: MonitorulMcpDeps): readonly KernelMc
       const actId = str(args, 'actId');
       if (actId === undefined)
         return mcpToolError(MO_MCP_KINDS.timeline, invalidInput('actId is required'));
+      const act = await base.findActById(actId);
+      if (act.isErr()) return mcpToolError(MO_MCP_KINDS.timeline, act.error);
+      if (act.value?.withheldReason !== undefined) {
+        // Not known, never a count of 0: the events may belong to any of the acts.
+        return {
+          ok: true,
+          kind: MO_MCP_KINDS.timeline,
+          query: { actId },
+          items: [],
+          meta: { known: false },
+          summary: `${act.value.displayCitation}: gazette events unknown (${unknownWhy(act.value)}).`,
+        };
+      }
       const res = await actLifecycle(repo, coverage, actId);
       if (res.isErr()) return mcpToolError(MO_MCP_KINDS.timeline, res.error);
       const { statusEvents, inEdges, coverage: cov } = res.value;

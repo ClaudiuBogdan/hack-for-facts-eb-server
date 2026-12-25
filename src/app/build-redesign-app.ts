@@ -94,7 +94,7 @@ import { makeJudicialModule } from '../modules/judicial/index.js';
 import { makeLegalModule } from '../modules/legal/index.js';
 import { makeNgosModule } from '../modules/ngos/index.js';
 import { makeFactorSetReader } from '../modules/normalization/index.js';
-import { makeParliamentModule } from '../modules/parliament/index.js';
+import { makeParliamentModule, type SpeechDayCountFailure } from '../modules/parliament/index.js';
 import { makePnrrModule } from '../modules/pnrr/index.js';
 import { makePrimariiTransparencyModule } from '../modules/primarii-transparency/index.js';
 import { makeProcurementModule } from '../modules/procurement/index.js';
@@ -113,11 +113,16 @@ import {
   type AnnualPopulationPort,
   type RateLimiter,
   type SitemapListSource,
+  ACT_TEXTS,
+  callerAddress,
   createRateLimiter,
   makeOpenSearchClient,
   makeRedisSitemapShare,
   makeSitemapGuards,
   makeSitemapStore,
+  maskTextFields,
+  PARLIAMENT_TEXTS,
+  refuseMaskedNumbers,
   registerSitemapRoutes,
   SITEMAP_RATE_LIMIT,
   withCnpMaskedOutput,
@@ -194,6 +199,8 @@ export interface BuildRedesignAppDeps {
   )[];
   /** Disable procurement's fire-and-forget preload for isolated cold benchmarks. */
   readonly procurementWarmCache?: boolean;
+  /** Keep the parliament speech counts in this process (a full table pass every hour). */
+  readonly parliamentSpeechCounts?: boolean;
   /** Enabled only after RNONG privacy, role-isolation and data release gates. */
   readonly ngoRegistryEnabled?: boolean;
   /** Enabled only after the public-enterprise views are applied and the data qualified. */
@@ -201,6 +208,8 @@ export interface BuildRedesignAppDeps {
   readonly anafSecondaryLinksEnabled?: boolean;
   /** Enabled only after the Elections catalog reads are plan-qualified on the serving DB. */
   readonly electionsEnabled?: boolean;
+  /** Offer the judicial case list by legal act (GraphQL, REST, MCP). Off by default. */
+  readonly judicialCasesByActEnabled?: boolean;
   /** Procurement composition (ClickHouse, record-list search, DA window), validated by the entrypoint. */
   readonly procurement?: ProcurementComposition;
   /** Legal search engine connection, validated by the entrypoint. */
@@ -340,8 +349,9 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
     // and it carries the usage signals like every other answer.
     frameworkErrors: usageSignalFrameworkErrors,
     routerOptions: { maxParamLength: 512 },
-    // Rate limits and logs key on the client IP; behind the gateway that means
-    // trusting X-Forwarded-For (X/F15). Off only for a directly exposed process.
+    // Decides `request.ip`; behind the gateway that means trusting X-Forwarded-For
+    // (X/F15). Off only for a directly exposed process. The per-caller limits count
+    // by `callerAddress`.
     trustProxy: fastifyTrustProxy(deps.trustProxy),
   });
   // Paging access (PAGING_AUTH_ENFORCED): the REST gates and the cache headers go on every route,
@@ -546,7 +556,7 @@ export const registerRedesignSurface = async (
   // before compression, so the compressed or cached body is the masked one (an instance hook runs
   // before the plugin's per-route one in any case). A legacy parent that already added it at its
   // root is found by its decorator.
-  registerCnpMask(app);
+  const mask = registerCnpMask(app);
   // Registered FIRST (after the mask) so its onSend hook wraps every route declared below
   // (Fastify hooks are inherited by routes registered after the plugin, not before).
   await registerCompression(app);
@@ -564,6 +574,8 @@ export const registerRedesignSurface = async (
     // Site-wide D6 has its own switch, independent of the DA release flag.
     supplierDisclosureEnforced: deps.procurement?.supplierDisclosureEnforced === true,
   });
+
+  mask.read = kernel.hiddenNames.read;
 
   // Release the kernel (pg pool + clients) when the owning scope closes.
   // Registered right after creation — BEFORE the wiring below — so that if any
@@ -926,6 +938,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
       flowsRepo: kernel.flowsRepo,
       naturalPersonForms: kernel.naturalPersonForms,
       supplierDisclosure: kernel.supplierDisclosure,
+      directPurchases: kernel.directPurchases,
       meili: kernel.clients.meiliClient,
       // Same resolution as the kernel's global search (global-search.ts):
       // first configured index, `entities` by default.
@@ -1025,7 +1038,26 @@ ${DATASETS_LIST_TYPEDEFS}`,
       searchEngineUp:
         kernel.searchCapabilities.engines.meili || kernel.searchCapabilities.engines.opensearch,
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
+      ...(deps.parliamentSpeechCounts === true && {
+        onSpeechDayCountFailure: (failure: SpeechDayCountFailure) => {
+          app.log.warn(
+            { failure },
+            'parliament speech counts fail; kept ones or the database answer'
+          );
+        },
+      }),
     });
+    const { speechDayCounts } = parliament;
+    if (speechDayCounts !== undefined) {
+      app.addHook('onReady', (done) => {
+        speechDayCounts.start();
+        done();
+      });
+      app.addHook('onClose', (_instance, done) => {
+        speechDayCounts.close();
+        done();
+      });
+    }
     kernel.contributors.register(parliament.contributor);
     moduleSlices.push(parliament.graphqlSlice);
     moduleResolvers.push(parliament.graphqlResolvers);
@@ -1047,6 +1079,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
       db: kernel.db,
       registry: kernel.contributors,
       legalActLoader: () => kernel.legalActLoader(),
+      casesByActEnabled: deps.judicialCasesByActEnabled ?? false,
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
     });
     kernel.contributors.register(judicial.contributor);
@@ -1076,6 +1109,11 @@ ${DATASETS_LIST_TYPEDEFS}`,
     typeDefs,
     resolvers: mergedResolvers as unknown as Record<string, never>,
   });
+  // Source texts: every text field of the two modules' types, whichever module returns them.
+  for (const texts of [ACT_TEXTS, PARLIAMENT_TEXTS]) {
+    maskTextFields(executableSchema, texts);
+    refuseMaskedNumbers(executableSchema, texts);
+  }
   // Paging access: every gated field of the final schema, root or nested, wrapped once.
   const schema =
     pagingRegistry === undefined
@@ -1177,15 +1215,16 @@ ${DATASETS_LIST_TYPEDEFS}`,
   );
 
   // The route is anonymous until per-user MCP auth lands, so it gets the same
-  // per-IP token bucket the searchEntities resolver uses (namespaced key, so
+  // per-caller token bucket the searchEntities resolver uses (namespaced key, so
   // the budgets don't collide). One host turn is a handful of requests
   // (initialize, tools/list, tools/call, resources/read), well inside the
   // bucket; shared egress IPs (ChatGPT) may need tuning under real traffic.
   // PROC-VDWQ: a tool result can carry a DA supplier name, so no MCP reply is ever cacheable,
   // including the ones sent before the handler runs (body parsing, a global rate limit).
   app.post('/api/v1/mcp', mcpHttpOptions, async (request, reply) => {
-    const limit = kernel.rateLimiter.consume(`mcp:${request.ip}`);
-    if (!limit.allowed) {
+    const address = callerAddress(request);
+    const limit = address === undefined ? undefined : kernel.rateLimiter.consume(`mcp:${address}`);
+    if (limit?.allowed === false) {
       return reply
         .code(429)
         .header('retry-after', String(Math.max(1, Math.ceil(limit.retryAfterMs / 1000))))
@@ -1237,6 +1276,10 @@ ${DATASETS_LIST_TYPEDEFS}`,
       // In-process tool calls never pass the response hook: their output is CNP-masked here.
       tools: [...kernel.mcpTools, ...moduleMcpTools].map((tool) =>
         withCnpMaskedOutput(tool, {
+          hiddenNames: kernel.hiddenNames.read,
+          onNamesHidden: (hits) => {
+            app.log.info(hits, 'Names hidden');
+          },
           onToolError: (toolName) => {
             app.log.error({ toolName }, 'Agent tool failed');
           },

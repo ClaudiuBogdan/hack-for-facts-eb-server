@@ -126,7 +126,7 @@ Module domain types live in `src/modules/companies/core/types.ts`. All money is
 | `…is_inactive` | `declaredFiscallyInactive: bool` | ANAF _declared-fiscally-inactive list_ flag — the single fiscal-inactivity boolean exposed. NOT an operating/lifecycle state |
 | `…is_vat_payer` | `vatPayer: bool` | |
 | `…main_caen_code` | `fiscal.mainCaenCode` | ANAF's main CAEN; **1,012,993 companies have no ONRC CAEN at all** — coverage gap, not mismatch |
-| `…registered_name` | `fiscal.registeredName` | fallback name when org name absent |
+| `…registered_name` | not read | `fiscal.registeredName` stays in the schema and is always null |
 | `…snapshot_at` | `sources[anaf].snapshotDate` | ANAF (TVA endpoint) watermark; ~3.5wk stale |
 | `companies.financials.*` (20 typed cols) | `FinancialYear.summary` | typed columns: `turnover, net_profit, net_loss, employees, total_revenue, total_expenses, gross_profit, gross_loss, receivables, current_assets, fixed_assets, cash_and_bank, prepaid_expenses, deferred_income, subscribed_capital, inventories, debts, provisions, total_equity, patrimony_regie` |
 | `companies.financials.employees` | `employees: string` (bigint) | **bigint** — source garbage outliers (max 5,009,387,154) overflow int4. Gate flags absurd; API never coerces to JS number |
@@ -265,10 +265,15 @@ profileSlice(cui): CompanyEntitySlice  // the same object Entity.company resolve
 
 - **`flow_type` registered: NONE.** Companies do not _originate_ a flow type.
   In `flows.money_flows`, a company appears only as a **payee** (`payee_cui`) of
-  `direct_acquisition` / `procurement_contract` / `pnrr_payment` / `pnrr_commitment`
-  / `pnrr_subcontract` flows owned by procurement/pnrr. The companies contributor
+  `procurement_contract` / `pnrr_payment` / `pnrr_commitment` / `pnrr_subcontract`
+  flows owned by procurement/pnrr (the kernel returns none of the
+  last kind, `UNALLOCATED_FLOW_TYPES`). The companies contributor
   therefore reads the flow summary **as payee** via the kernel and labels it
-  "public money received" — it adds nothing to `FLOW_TYPES`.
+  "public money received" — it adds nothing to `FLOW_TYPES`. Its
+  `direct_acquisition` rows come from the reviewed purchase release (foundation §4.3),
+  and `directPurchaseCoverage` says from when to when: `COVERED`, or `NONE_SHOWN`,
+  the same state for a company without purchases and for one whose purchases are not
+  shown. It is there also when `publicMoney` is null.
 - **`doc_type` registered:** `company` (§9). The scrapper `search` lane projects
   one `search.documents` row per company; the server only reads.
 
@@ -415,7 +420,7 @@ type CompanyAddress {
   locality: String
 }
 type CompanyPublicMoney {
-  totalRon: Money!
+  totalRon: Money # null with more than one flowType: unlike instruments are never added
   flowCount: Int!
   byYear: [CompanyPublicMoneyYear!]!
   topPayers: [CompanyPublicMoneyPayer!]!
@@ -426,9 +431,10 @@ type CompanyPublicMoneyYear {
   totalRon: Money!
   count: Int!
 }
-type CompanyPublicMoneyPayer {
+type CompanyPublicMoneyPayer { # one row per payer and flowType
   cui: CUI
   name: String
+  flowType: String!
   totalRon: Money!
   count: Int!
 }
@@ -675,8 +681,9 @@ output: { ok, kind:'resolution', query, matches: [{ value, label, cui?, confiden
   scope, as every request does):
 
   - The filter must name its companies: a `cui` eq, or a `cui` in list of at most 10,000
-    entries (`CAEN_DIVISION_MAX_COMPANIES`; counted as given, and beside an eq too). Other
-    predicates (a county, a status, a legal form) only narrow the named companies.
+    entries (`CAEN_DIVISION_MAX_COMPANIES`; counted as given, and beside an eq too). Over MCP a
+    message takes at most 1,000 list elements in all (`http-dispatch.ts`). Other predicates (a
+    county, a status, a legal form) only narrow the named companies.
   - Without a `cui` inclusion (no filter, a county, a status, an exclusion alone) it is refused.
   - With a CAEN-code predicate (`caenCode`, `onrcCaen`, also under `exclude`) it is refused.
   - A refusal is `INVALID_INPUT` with a message that names the rule (neither transport carries

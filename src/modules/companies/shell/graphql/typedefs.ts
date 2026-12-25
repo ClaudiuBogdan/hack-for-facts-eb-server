@@ -319,6 +319,7 @@ const objectsAndQuery = /* GraphQL */ `
     mainCaenCode: String
     "Source-reported CAEN revision; ANAF TVA publishes none, so it is null (never inferred)."
     mainCaenRev: String
+    "No longer served; always null."
     registeredName: String
     "ANAF's state date for this answer (status_date), never the retrieval time; null when unknown."
     asOf: Date
@@ -645,31 +646,54 @@ const objectsAndQuery = /* GraphQL */ `
     anaf: Date
   }
 
-  "Incoming public flows naming the company as payee (kernel FlowsRepo, grain-gated; never mixes registry + flow grains): awards, direct acquisitions, PNRR payments, commitments and subcontracts, one flowType per instrument. totalRon adds the native amounts of these unlike instruments: not money received and not proof of payment; quote instrument totals from byFlowType."
+  "Incoming public flows naming the company as payee (kernel FlowsRepo, grain-gated; never mixes registry + flow grains): awards, direct acquisitions, PNRR payments and commitments, one flowType per instrument. Direct acquisitions start in 2018 and are the reviewed purchases only: accepted, with a confirmed value (directPurchaseCoverage has their period). No sum here is money received or proof of payment."
   type CompanyPublicMoney {
-    totalRon: Money!
+    "The RON sum when all flows are of one flowType; 0 can then also mean that no record has an amount. Null when they are of more than one: unlike instruments, such as a commitment and its payments, are never added here. byFlowType has the sum per instrument. Whoever wants procurement in all can add two named sums, procurement_contract and direct_acquisition."
+    totalRon: Money
+    "Records of every flowType; it counts records, not money."
     flowCount: Int!
-    "Per-(year, flowType) breakdown; year is populated (flow_year)."
+    "Per-(year, flowType) breakdown; year is null for records without a date."
     byYear: [CompanyPublicMoneyYear!]!
     "Per-flowType rollup (year-agnostic), largest total first."
     byFlowType: [CompanyPublicMoneyFlowType!]!
-    "Up to 50 payers by total, largest first; payers with equal totals (or none known) in payer-code text order."
+    "Up to 50 rows, one per payer and flowType (a payer with two instruments stands in two), largest total first; rows with equal totals (or none known) in payer-code text order, then by flowType."
     topPayers: [CompanyPublicMoneyPayer!]!
+  }
+  enum CompanyDirectPurchaseState {
+    "publicMoney has direct acquisitions of this company."
+    COVERED
+    "No direct acquisition of this company is shown in the period. This does not say that it has none."
+    NONE_SHOWN
+  }
+  "The period direct acquisitions are read from, by the day they were concluded. Until March 2018 the portal recorded each product as an acquisition of its own: the numbers of acquisitions before and after are not comparable, their sums are."
+  type CompanyDirectPurchaseCoverage {
+    from: Date!
+    "The day of the newest counted purchase, of any supplier. The last days can still lack purchases whose value is not confirmed yet."
+    through: Date!
+    state: CompanyDirectPurchaseState!
   }
   type CompanyPublicMoneyYear {
     year: Int
     flowType: String!
+    "The RON sum of the records that have an amount. It is also 0 when no record has one: the amount is then unknown, not zero."
     totalRon: Money!
     count: Int!
+    "Records that have an amount. 0 beside a count above 0: no amount is known, and totalRon says nothing. An amount can be missing in the source or left out by the platform's rules; this does not tell which."
+    knownAmountCount: Int!
   }
   type CompanyPublicMoneyFlowType {
     flowType: String!
+    "The RON sum of the records that have an amount. It is also 0 when no record has one: the amount is then unknown, not zero."
     totalRon: Money!
     count: Int!
+    "Records that have an amount. 0 beside a count above 0: no amount is known, and totalRon says nothing. An amount can be missing in the source or left out by the platform's rules; this does not tell which."
+    knownAmountCount: Int!
   }
   type CompanyPublicMoneyPayer {
     cui: CUI
     name: String
+    flowType: String!
+    "The RON sum of the records that have an amount. It is also 0 when no record has one: the amount is then unknown, not zero."
     totalRon: Money!
     count: Int!
   }
@@ -1058,8 +1082,10 @@ const objectsAndQuery = /* GraphQL */ `
     registry: CompanyRegistryEvidence!
     "The derived activity selection (never 'principal' or 'main activity'), read only when selected, under the SAME pin and final recheck as this Company. Null when the ONRC edition is not published or the CUI has no profile in it. A company with more than 2000 distinct observation groups is refused on this field (never a truncated selection)."
     activitySelection: CompanyActivitySelection
-    "Incoming public flows naming the company as payee (awards, acquisitions, commitments), via the kernel FlowsRepo; not proof of payment. Null when no indexed flow names it."
+    "Incoming public flows naming the company as payee (awards, acquisitions, commitments), via the kernel FlowsRepo; not proof of payment. Null when none is shown. Direct acquisitions before 2018 are not in it: see directPurchaseCoverage."
     publicMoney: CompanyPublicMoney
+    "The period of the direct acquisitions in publicMoney, also when publicMoney is null. Read with publicMoney: when one fails, so does the other."
+    directPurchaseCoverage: CompanyDirectPurchaseCoverage
     "The ANAF-ASSUMED main activity (never an ONRC principal flag), read only when selected (or when caenActivities selects isMainCaen / matchesAssumedMainCode), under the SAME pin, then rechecked fresh after every other part of this Company settled and once more when the whole operation settled. Unreadable surfaces are availability UNAVAILABLE, never an error of this Company. Nullable: a part refused (e.g. the main activity changed twice during the request) is this field's error."
     mainActivity: CompanyMainActivityRead
     asOf: CompanyAsOf!

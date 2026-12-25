@@ -22,6 +22,8 @@
 import { err, ok, type Result } from 'neverthrow';
 
 import {
+  DIRECT_PURCHASE_FLOW,
+  DIRECT_PURCHASES_FROM,
   MAX_SERVED_CUI_DIGITS,
   filterHash,
   invalidInput,
@@ -31,6 +33,7 @@ import {
   type Counterparty,
   type FilterInput,
   type FlowsRepo,
+  type IncomingMoney,
   type FlowSummary,
   type MeiliClient,
   type OffsetParams,
@@ -96,6 +99,7 @@ import {
   type CompanyRegistrationEditionSide,
   type CompanyRegistrationField,
   type CompanyRegistryCapabilities,
+  type CompanyDirectPurchaseCoverage,
   type CompanyPublicMoney,
   type CompanyResolveDim,
   type CompanySort,
@@ -302,7 +306,7 @@ export const makeCompanyPublicMoney = async (
   const cui = normalizeCui(rawCui);
   if (cui === null) return err(invalidCui());
   if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
-  return buildPublicMoney(deps.flowsRepo, cui);
+  return (await readIncomingMoney(deps.flowsRepo, cui)).map((read) => read.publicMoney);
 };
 
 const REGISTRATION_DIFF_FIELDS: readonly CompanyRegistrationField[] = [
@@ -407,11 +411,31 @@ export const makeCompanyRegistrationDiff = async (
   return pinned.map((p) => diffRegistryEditions(p.value));
 };
 
-const buildPublicMoney = async (
+/** What one read of the payee's money gives a company. */
+interface CompanyIncomingMoney {
+  readonly publicMoney: CompanyPublicMoney | null;
+  readonly directPurchaseCoverage: CompanyDirectPurchaseCoverage | null;
+}
+
+const coverageOf = ({
+  summary,
+  directPurchasesThrough,
+}: IncomingMoney): CompanyDirectPurchaseCoverage | null =>
+  directPurchasesThrough === null
+    ? null
+    : {
+        from: DIRECT_PURCHASES_FROM,
+        through: directPurchasesThrough,
+        state: summary.byFlowType.some((kind) => kind.flowType === DIRECT_PURCHASE_FLOW)
+          ? 'COVERED'
+          : 'NONE_SHOWN',
+      };
+
+const readIncomingMoney = async (
   flowsRepo: FlowsRepo,
   cui: string,
   omitTopPayers = false
-): Promise<Result<CompanyPublicMoney | null, ApiError>> => {
+): Promise<Result<CompanyIncomingMoney, ApiError>> => {
   // One kernel read on one pool connection, its statements one after the other. The
   // summary + counterparty pair it replaces ran four statements over the same flows at
   // once, each on its own pool connection.
@@ -420,7 +444,8 @@ const buildPublicMoney = async (
     : await flowsRepo.getIncomingMoney(cui, TOP_PAYERS_CAP);
   if (read.isErr()) return err(read.error);
   const summary: FlowSummary = read.value.summary;
-  if (summary.count === 0) return ok(null);
+  const directPurchaseCoverage = coverageOf(read.value);
+  if (summary.count === 0) return ok({ publicMoney: null, directPurchaseCoverage });
 
   // byYear is now a real per-(year, flowType) breakdown (audit H4 — `year` was
   // always null because the kernel only grouped by flow_type). byFlowType keeps
@@ -430,24 +455,30 @@ const buildPublicMoney = async (
     flowType: b.flowType,
     totalRon: b.totalAmountRon,
     count: b.count,
+    knownAmountCount: b.knownAmountCount,
   }));
   const byFlowType = summary.byFlowType.map((b) => ({
     flowType: b.flowType,
     totalRon: b.totalAmountRon,
     count: b.count,
+    knownAmountCount: b.knownAmountCount,
   }));
   const topPayers = read.value.topPayers.map((c: Counterparty) => ({
     cui: c.cui,
     name: c.name,
+    flowType: c.flowType,
     totalRon: c.totalAmountRon,
     count: c.flowCount,
   }));
   return ok({
-    totalRon: summary.totalAmountRon,
-    flowCount: summary.count,
-    byYear,
-    byFlowType,
-    topPayers,
+    publicMoney: {
+      totalRon: summary.totalAmountRon,
+      flowCount: summary.count,
+      byYear,
+      byFlowType,
+      topPayers,
+    },
+    directPurchaseCoverage,
   });
 };
 
@@ -479,6 +510,7 @@ export const makeCompanyProfileData = async (
 
 /** The Company parts a response may compose beyond the profile data. */
 export interface CompanyCompositionParts {
+  /** The payee's money and the period of its direct purchases: one read. */
   readonly publicMoney?: boolean;
   readonly omitTopPayers?: boolean;
   readonly financialQualityAssessment?: boolean;
@@ -519,6 +551,7 @@ export interface CompanyMainActivityPart {
 export interface CompanyComposition {
   readonly profile: CompanyProfileData;
   readonly publicMoney?: Result<CompanyPublicMoney | null, ApiError>;
+  readonly directPurchaseCoverage?: Result<CompanyDirectPurchaseCoverage | null, ApiError>;
   readonly financialQualityAssessment?: Result<CompanyFinancialQualityAssessment, ApiError>;
   readonly registrationDiff?: Result<CompanyRegistrationDiff, ApiError>;
   /** Null without a published edition or a profile of the CUI in it. */
@@ -629,9 +662,9 @@ export const makeCompanyComposition = async (
     if (dataRes.isErr()) return err(dataRes.error);
     const profile = dataRes.value;
     if (profile === null) return ok(null);
-    const [publicMoney, financialQualityAssessment, diffData, activity, main] = await Promise.all([
+    const [money, financialQualityAssessment, diffData, activity, main] = await Promise.all([
       parts.publicMoney === true
-        ? buildPublicMoney(deps.flowsRepo, cui, parts.omitTopPayers)
+        ? readIncomingMoney(deps.flowsRepo, cui, parts.omitTopPayers)
         : undefined,
       parts.financialQualityAssessment === true
         ? deps.repo.getFinancialQualityAssessment(cui)
@@ -659,7 +692,10 @@ export const makeCompanyComposition = async (
           });
     return ok({
       profile,
-      ...(publicMoney !== undefined && { publicMoney }),
+      ...(money !== undefined && {
+        publicMoney: money.map((read) => read.publicMoney),
+        directPurchaseCoverage: money.map((read) => read.directPurchaseCoverage),
+      }),
       ...(financialQualityAssessment !== undefined && { financialQualityAssessment }),
       ...(diffData !== undefined && { registrationDiff: diffData.map(diffRegistryEditions) }),
       ...(activity !== undefined && { activitySelection: activity }),
@@ -711,6 +747,7 @@ export const makeCompanyProfile = async (
             matchesAssumedMainCode: null,
           })),
     publicMoney: money.value,
+    directPurchaseCoverage: composition.directPurchaseCoverage?.unwrapOr(null) ?? null,
     registrationDiff: composition.registrationDiff?.unwrapOr(null) ?? null,
     // Advisory like the diff: a refused or failed selection is null with its reason.
     activitySelection: activity.unwrapOr(null),

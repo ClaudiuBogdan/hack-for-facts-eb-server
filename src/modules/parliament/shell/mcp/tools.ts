@@ -434,7 +434,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     name: 'search_parliament_stenogram_sessions',
     title: 'Parliamentary sittings and transcripts',
     description:
-      'Index of parliamentary sittings (ședințe și stenograme) by chamber, dates, year, availability or speaker mandate. Includes session keys, official links and counts with source precision. No date bound required. Free-text q returns SEARCH_UNAVAILABLE.' +
+      'Index of parliamentary sittings (ședințe și stenograme) by chamber, dates, year, availability or speaker mandate. Includes session keys, official links and counts with source precision. No date bound required. Free-text q ranks sittings by their best speech. Any matching word counts. Total covers up to 100 sittings. Incomplete searches return SEARCH_UNAVAILABLE.' +
       versionDescription,
     strictInput: true,
     inputShape: searchParliamentStenogramSessionsInput,
@@ -471,12 +471,13 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
       });
       if (res.isErr()) return stenogramErrorOut(PARLIAMENT_MCP_KINDS.stenogramSessions, res.error);
       const page = res.value;
+      const ranked = page.asOf !== null;
       const count = page.totalEstimated ? `≥${n(page.total)}` : n(page.total);
       return {
         ok: true,
         kind: PARLIAMENT_MCP_KINDS.stenogramSessions,
         query: {
-          q,
+          ...(!ranked && { q }),
           chamber,
           from,
           to,
@@ -487,17 +488,20 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           limit,
         },
         link: `${clientBaseUrl}/parlament/stenograme`,
-        items: page.items,
+        items: ranked
+          ? page.edges.map(({ node, bestSpeech }) => ({ ...node, bestSpeech }))
+          : page.items,
         meta: {
           total: page.total,
           totalEstimated: page.totalEstimated,
           hasNextPage: page.next !== null,
           nextCursor: page.next,
-          searchScope: q === undefined ? null : 'full_history_canonical_blocks',
+          searchScope: ranked ? 'full_history_canonical_blocks' : null,
+          ...(ranked && { sort: 'best_match', asOf: page.asOf, stale: page.stale }),
         },
-        summary: `${count} sitting(s); showing ${n(page.items.length)}${
-          q === undefined ? '' : ' matched across the full canonical transcript history'
-        }.`,
+        summary: ranked
+          ? `${n(page.items.length)} sitting(s), best match first; index as of ${page.asOf}.`
+          : `${count} sitting(s); showing ${n(page.items.length)}.`,
       };
     },
   };

@@ -9,6 +9,7 @@
  */
 
 import createFastify, { type FastifyInstance } from 'fastify';
+import { GraphQLError } from 'graphql';
 import {
   DummyDriver,
   Kysely,
@@ -19,6 +20,7 @@ import {
 } from 'kysely';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { pnrrProjectsFilterSpec } from '@/modules/pnrr/core/filters.js';
 import {
   PNRR_DASHBOARD_OBSERVATION_FIELDS,
   type PnrrAnalysisScope,
@@ -32,21 +34,30 @@ import { makePnrrMcpTools } from '@/modules/pnrr/shell/mcp/tools.js';
 import {
   bindScopedMipeRelease,
   hasScopedLane,
+  servedReleaseId,
   type ActiveReleaseRow,
   type LedgerLaneRow,
 } from '@/modules/pnrr/shell/repo/mipe-release-binding.js';
 import { makePnrrRepo } from '@/modules/pnrr/shell/repo/pnrr-repo.js';
 import { makePnrrRestRoutes } from '@/modules/pnrr/shell/rest/routes.js';
 import { createContributorRegistry } from '@/modules/shared/core/usecases/registry.js';
+import {
+  buildNextCursor,
+  fhashFor,
+  filterHash,
+  type ApiError,
+  type ProdDatabase,
+} from '@/modules/shared/index.js';
 
 import type { PnrrRepository } from '@/modules/pnrr/core/ports.js';
-import type { ApiError, ProdDatabase } from '@/modules/shared/index.js';
 import type { Result } from 'neverthrow';
 
 // ── fixtures ──────────────────────────────────────────────────────────────────
 
 const MIPE_RELEASE_ID = 'pnrr-release-v1:pnrr-v2-20261115T090000Z-0a1b2c3d4e5f';
 const NEXT_RELEASE_ID = 'pnrr-release-v1:pnrr-v2-20261116T090000Z-1b2c3d4e5f6a';
+/** A release id as the answers give it: the ledger's, then the version of the answers. */
+const served = (releaseId: string): string => `${releaseId}.a3`;
 const MIPE_SOURCE_AS_OF = '2026-10-15 00:00:00+00';
 const ORDS_CAPTURE_AS_OF = '2026-11-02 07:41:12.5+00';
 const OPAQUE_KEY = 'pnrr-project-v1:5b0f9c1e2d3a4b5c8d9e0f1a2b3c4d5e';
@@ -243,6 +254,7 @@ interface Script extends LedgerState {
   readonly snapshot?: readonly unknown[];
   readonly releaseProgress?: readonly Record<string, unknown>[];
   readonly entities?: readonly Record<string, unknown>[];
+  readonly fundingCalls?: readonly Record<string, unknown>[];
   readonly capabilities?: readonly Record<string, unknown>[];
   /** After the first fact statement mentioning `on`, the ledger becomes `to` (an activation). */
   readonly flip?: { readonly on: string; readonly to: LedgerState };
@@ -317,6 +329,7 @@ const scriptedRepo = (script: Script) => {
       );
     }
     if (s.includes('"pnrr"."entities"')) return script.entities ?? [];
+    if (s.includes('from pnrr.api_funding_calls')) return script.fundingCalls ?? [];
     return [];
   };
   const rowsFor = (raw: string, params: readonly unknown[]): readonly unknown[] => {
@@ -570,7 +583,7 @@ describe('PNRR repo without a scoped active release', () => {
   it('keeps the legacy no-active-release state and readers', async () => {
     const { repo, statements } = scriptedRepo({});
     expect((await repo.getCurrentRelease())._unsafeUnwrap()).toMatchObject({
-      releaseId: 'pnrr-no-active-release',
+      releaseId: served('pnrr-no-active-release'),
       state: 'abstained',
     });
     expect((await repo.listProjects({}, { first: 5 })).isOk()).toBe(true);
@@ -581,7 +594,7 @@ describe('PNRR repo without a scoped active release', () => {
   it('keeps an old legacy active release on the promoted-projection path', async () => {
     const { repo, statements } = scriptedRepo(LEGACY_SCRIPT);
     expect((await repo.getCurrentRelease())._unsafeUnwrap()).toMatchObject({
-      releaseId: LEGACY_ACTIVE.release_id,
+      releaseId: served(LEGACY_ACTIVE.release_id),
       state: 'served',
       lanes: [expect.objectContaining({ lane: 'projection-v2', state: 'served' })],
     });
@@ -615,7 +628,7 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
     const { repo, statements } = scriptedRepo(READY_MIPE);
     const release = (await repo.getCurrentRelease())._unsafeUnwrap();
     expect(release).toMatchObject({
-      releaseId: MIPE_RELEASE_ID,
+      releaseId: served(MIPE_RELEASE_ID),
       state: 'degraded',
       sourceSnapshotAt: MIPE_SOURCE_AS_OF,
     });
@@ -645,7 +658,7 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
         .map((capability) => [capability.id, capability])
     );
     expect(byId.get('overview')).toMatchObject({
-      releaseId: MIPE_RELEASE_ID,
+      releaseId: served(MIPE_RELEASE_ID),
       state: 'degraded',
       reasonCodes: ['derived_from_indicators', 'ords_payment_amounts_withheld'],
     });
@@ -686,7 +699,11 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
       ],
     });
     const page = (
-      await repo.listProjects({}, { first: 1, releaseId: MIPE_RELEASE_ID }, MIPE_RELEASE_ID)
+      await repo.listProjects(
+        {},
+        { first: 1, releaseId: served(MIPE_RELEASE_ID) },
+        served(MIPE_RELEASE_ID)
+      )
     )._unsafeUnwrap();
     expect(page.items.map((item) => item.projectKey)).toEqual([OPAQUE_KEY]);
     expect(page.items[0]).toMatchObject({
@@ -697,17 +714,19 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
     expect(page.next).not.toBeNull();
 
     const index = statements.findIndex(
-      (s) => !isLedgerStatement(s) && s.includes('"pnrr"."api_projects_v1" as "p"')
+      (s) =>
+        !isLedgerStatement(s) && s.includes('from ( select p.* from "pnrr"."api_projects_v1" p')
     );
     expect(statements[index]).toContain('left join "pnrr"."api_commitments" as "c" on false');
-    expect(statements[index]).toContain('p.release_id = $2');
-    expect(parameters[index]?.[1]).toBe(MIPE_RELEASE_ID);
+    // The page is pinned to the release, and so is the select over it.
+    expect(statements[index]).toContain("p.record_kind = 'project_progress' and p.release_id = $1");
+    expect(parameters[index]).toEqual([MIPE_RELEASE_ID, 2, 'project_progress', MIPE_RELEASE_ID, 2]);
     expect(legacyOrPrivateReads(statements)).toEqual([]);
 
     const resumed = await repo.listProjects(
       {},
-      { first: 1, after: page.next ?? '', releaseId: MIPE_RELEASE_ID },
-      MIPE_RELEASE_ID
+      { first: 1, after: page.next ?? '', releaseId: served(MIPE_RELEASE_ID) },
+      served(MIPE_RELEASE_ID)
     );
     expect(resumed.isOk()).toBe(true);
   });
@@ -873,7 +892,7 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
     await repo.listProjects({}, { first: 5 });
     expect(statements.slice(warm)).toEqual([
       expect.stringContaining('serving_views_present'),
-      expect.stringContaining('"pnrr"."api_projects_v1" as "p"'),
+      expect.stringContaining('from ( select p.* from "pnrr"."api_projects_v1" p'),
       "select release_id from etl.pnrr_releases where release_state = 'active'",
     ]);
     const beforeStatus = statements.length;
@@ -936,7 +955,7 @@ describe('scoped release fail-closed paths', () => {
       projects: [projectRow()],
     });
     const release = (await repo.getCurrentRelease())._unsafeUnwrap();
-    expect(release).toMatchObject({ releaseId: MIPE_RELEASE_ID, state: 'abstained' });
+    expect(release).toMatchObject({ releaseId: served(MIPE_RELEASE_ID), state: 'abstained' });
     expect(release.lanes[0]?.reasonCodes).toContain('scoped_release_manifest_incomplete');
     const results: readonly Result<unknown, ApiError>[] = [
       await repo.listProjects({}, { first: 5 }),
@@ -1056,7 +1075,9 @@ describe('scoped MIPE release through GraphQL, REST and MCP', () => {
         pnrrPayments: (r: unknown, a: { first?: number }) => Promise<unknown>;
       };
     };
-    const graphql = await resolvers.Query.pnrrOverview(null, { assertReleaseId: MIPE_RELEASE_ID });
+    const graphql = await resolvers.Query.pnrrOverview(null, {
+      assertReleaseId: served(MIPE_RELEASE_ID),
+    });
     expect(graphql.beneficiaryPayments.count).toBeNull();
     expect(graphql.beneficiaryPayments.netRon.aggregationState).toBe('unavailable');
     expect(graphql.commitments.additiveRon.amount).toBeNull();
@@ -1070,14 +1091,14 @@ describe('scoped MIPE release through GraphQL, REST and MCP', () => {
     await app.register(makePnrrRestRoutes({ repo }), { prefix: '/api/v1/pnrr' });
     const response = await app.inject({
       method: 'GET',
-      url: `/api/v1/pnrr/overview?assertReleaseId=${encodeURIComponent(MIPE_RELEASE_ID)}`,
+      url: `/api/v1/pnrr/overview?assertReleaseId=${encodeURIComponent(served(MIPE_RELEASE_ID))}`,
     });
     expect(response.statusCode).toBe(200);
     expect(response.json().data).toEqual(graphql);
 
     const tools = makePnrrMcpTools({ repo, clientBaseUrl: 'https://transparenta.eu' });
     const overviewTool = tools.find((tool) => tool.name === 'get_pnrr_overview');
-    const mcp = await overviewTool!.handler({ assertReleaseId: MIPE_RELEASE_ID });
+    const mcp = await overviewTool!.handler({ assertReleaseId: served(MIPE_RELEASE_ID) });
     expect(mcp.ok).toBe(true);
     expect(mcp.item).toEqual(graphql);
     const aggregateTool = tools.find((tool) => tool.name === 'aggregate_pnrr_payments');
@@ -1103,6 +1124,7 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
     'snapshotDate',
     'commitmentBusinessId',
     'contractTitle',
+    'contractTitleWithheld',
     'beneficiaryName',
     'beneficiaryCui',
     'countyName',
@@ -1242,13 +1264,13 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
 
   it('serves the bound release, national program and every current observation', async () => {
     const { repo, statements, parameters } = scriptedRepo(ready);
-    const read = (await repo.getDashboardSnapshot(MIPE_RELEASE_ID))._unsafeUnwrap();
+    const read = (await repo.getDashboardSnapshot(served(MIPE_RELEASE_ID)))._unsafeUnwrap();
     if (read.kind !== 'snapshot') throw new Error(`expected a snapshot, got ${read.kind}`);
     const { release, program, observations } = read.snapshot;
 
     expect(release).toEqual((await repo.getCurrentRelease())._unsafeUnwrap());
     expect(release).toMatchObject({
-      releaseId: MIPE_RELEASE_ID,
+      releaseId: served(MIPE_RELEASE_ID),
       state: 'degraded',
       sourceSnapshotAt: MIPE_SOURCE_AS_OF,
       completedAt: '2026-11-15 10:00:00+00',
@@ -1277,7 +1299,10 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
     });
 
     // Every current observation, canonical or not, in the agreed fields only.
-    expect(PNRR_DASHBOARD_OBSERVATION_FIELDS).toEqual(AGREED_FIELDS);
+    // One key is no column: why the title is withheld, beside the title.
+    expect(PNRR_DASHBOARD_OBSERVATION_FIELDS).toEqual(
+      AGREED_FIELDS.filter((field) => field !== 'contractTitleWithheld')
+    );
     for (const observation of observations) {
       expect(Object.keys(observation)).toEqual(AGREED_FIELDS);
     }
@@ -1288,6 +1313,7 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
       snapshotDate: '2026-10-15',
       commitmentBusinessId: null,
       contractTitle: 'Reabilitare scoala',
+      contractTitleWithheld: null,
       beneficiaryName: 'Beneficiar retinut',
       beneficiaryCui: null,
       countyName: 'BUZAU',
@@ -1357,7 +1383,7 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
 
     const response = await app.inject({
       method: 'GET',
-      url: `${SNAPSHOT_URL}?assertReleaseId=${encodeURIComponent(MIPE_RELEASE_ID)}`,
+      url: `${SNAPSHOT_URL}?assertReleaseId=${encodeURIComponent(served(MIPE_RELEASE_ID))}`,
     });
     expect(response.statusCode).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
@@ -1451,7 +1477,7 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
       error: 'RELEASE_MISMATCH',
       message: 'PNRR release changed; restart the query.',
       expectedReleaseId: NEXT_RELEASE_ID,
-      currentReleaseId: MIPE_RELEASE_ID,
+      currentReleaseId: served(MIPE_RELEASE_ID),
     });
     expect(snapshotReads(statements)).toEqual([]);
     expect(factReads(statements, 'api_release_progress_v1')).toEqual([]);
@@ -1513,7 +1539,7 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
     const app = await restApp(repo);
     const response = await app.inject({
       method: 'GET',
-      url: `${SNAPSHOT_URL}?assertReleaseId=${encodeURIComponent(MIPE_RELEASE_ID)}`,
+      url: `${SNAPSHOT_URL}?assertReleaseId=${encodeURIComponent(served(MIPE_RELEASE_ID))}`,
     });
     expect(response.statusCode).toBe(503);
     expect(response.json()).toEqual({
@@ -1522,4 +1548,385 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
       message: 'PNRR release changed during the read; restart the query.',
     });
   });
+});
+
+// ── one release id in every answer ───────────────────────────────────────────
+
+/** What answers in each state; everything else is withheld there, or the script has no rows for it. */
+const ANSWERED = {
+  'a scoped release': {
+    rest: [
+      '/capabilities',
+      '/counties',
+      '/counties/:siruta',
+      '/dashboard-snapshot',
+      '/overview',
+      '/projects',
+      '/projects/:key',
+      '/projects/:key/history',
+      '/projects/facets',
+      '/release',
+    ],
+    graphql: [
+      'pnrrCapabilities',
+      'pnrrComponents',
+      'pnrrCurrentRelease',
+      'pnrrMeasures',
+      'pnrrOverview',
+      'pnrrPlace',
+      'pnrrPlaces',
+      'pnrrProgramIndicators',
+      'pnrrProject',
+      'pnrrProjectFacets',
+      'pnrrProjectHistory',
+      'pnrrProjects',
+      'pnrrResolve',
+    ],
+    tools: [
+      'get_pnrr_county',
+      'get_pnrr_overview',
+      'get_pnrr_project',
+      'get_pnrr_project_facets',
+      'get_pnrr_project_history',
+      'get_pnrr_status',
+      'list_pnrr_counties',
+      'list_pnrr_projects',
+      'resolve_pnrr_filters',
+    ],
+    /** Refused before the id is read. */
+    unread: [],
+  },
+  'a release of the older readers': {
+    rest: [
+      '/applications',
+      '/calls',
+      '/capabilities',
+      '/catalog-resources',
+      '/counties',
+      '/documents',
+      '/organizations',
+      '/organizations/:cui',
+      '/program-revisions',
+      '/projects',
+      '/projects/:key',
+      '/projects/facets',
+      '/release',
+      '/verification',
+    ],
+    graphql: [
+      'pnrrAcquisition',
+      'pnrrCapabilities',
+      'pnrrCatalogResources',
+      'pnrrCommitment',
+      'pnrrCommitments',
+      'pnrrComponents',
+      'pnrrContractorRank',
+      'pnrrCurrentRelease',
+      'pnrrDocumentReferences',
+      'pnrrEntities',
+      'pnrrEntity',
+      'pnrrEntityProfile',
+      'pnrrFundingApplicationListings',
+      'pnrrFundingCalls',
+      'pnrrMeasures',
+      'pnrrPlace',
+      'pnrrPlaces',
+      'pnrrProgramIndicators',
+      'pnrrProgramRevisions',
+      'pnrrProject',
+      'pnrrProjectFacets',
+      'pnrrProjectHistory',
+      'pnrrProjects',
+      'pnrrResolve',
+      'pnrrVerification',
+    ],
+    tools: [
+      'get_pnrr_county',
+      'get_pnrr_entity',
+      'get_pnrr_project',
+      'get_pnrr_project_facets',
+      'get_pnrr_project_history',
+      'get_pnrr_status',
+      'list_pnrr_counties',
+      'list_pnrr_projects',
+      'list_pnrr_source_records',
+      'list_pnrr_verification_signals',
+      'rank_pnrr_contractors',
+      'resolve_pnrr_filters',
+    ],
+    unread: ['/dashboard-snapshot'],
+  },
+} as const;
+
+describe('the version in the served release id', () => {
+  const capability = (name: string) => ({
+    capability: name,
+    capability_state: 'served',
+    reason_codes: [],
+    limitation: null,
+  });
+  const call = (id: string) => ({
+    call_id: id,
+    call_title: 'Apel',
+    budget_ron: null,
+    total_eligible_value_ron: null,
+    source_system: 'mfe',
+    source_url: 'https://example.ro/apel',
+    retrieved_at: '2026-07-26 00:00:00+00',
+  });
+  const facts: Script = {
+    releaseProgress: [OVERVIEW_ROW],
+    projects: [
+      projectRow(),
+      projectRow({ project_key_v1: PUBLIC_KEY, observation_id: 'mipe-obs-2026-10-15-0000' }),
+    ],
+    history: [projectRow()],
+    snapshot: [],
+    entities: [ENTITY_ROW],
+    fundingCalls: [call('apel-1'), call('apel-2')],
+    capabilities: [capability('indicators'), capability('projects')],
+  };
+  /** A scoped release and one of the older readers: each serves what the other withholds. */
+  const STATES = [
+    ['a scoped release', { ...READY_MIPE, ...facts }, MIPE_RELEASE_ID],
+    ['a release of the older readers', { ...LEGACY_SCRIPT, ...facts }, LEGACY_ACTIVE.release_id],
+  ] as const;
+  const wrongIds = (ledgerId: string): readonly string[] => [
+    ledgerId,
+    `${ledgerId}.a2`,
+    `${served(ledgerId)}.a3`,
+  ];
+
+  /** Every release id of an answer, at any depth. */
+  const releaseIds = (value: unknown): readonly unknown[] =>
+    typeof value !== 'object' || value === null
+      ? []
+      : Object.entries(value).flatMap(([key, child]: [string, unknown]): readonly unknown[] =>
+          /^(?:release|expectedRelease|currentRelease)Id$/u.test(key) ? [child] : releaseIds(child)
+        );
+  /** An answer names the one served id only, wherever the ledger's id stands in its text. */
+  const expectOneId = (answer: unknown, ledgerId: string): void => {
+    for (const rest of JSON.stringify(answer).split(ledgerId).slice(1))
+      expect(rest).toMatch(/^\.a3(?!\.a)/u);
+    for (const id of releaseIds(answer)) expect(id).toBe(served(ledgerId));
+  };
+  const ARGS = {
+    key: OPAQUE_KEY,
+    cui: CUI,
+    siruta: '100',
+    countySiruta: '100',
+    first: 1,
+    dim: 'county',
+    q: 'Buzau',
+    source: 'calls',
+    groupBy: 'component',
+    by: 'component',
+  };
+  /** The statements ask for the ledger's id. */
+  const expectLedgerIds = (parameters: readonly (readonly unknown[])[]): void => {
+    expect(JSON.stringify(parameters)).not.toContain('.a3');
+  };
+
+  const rest = async (repo: PnrrRepository) => {
+    const app = createFastify({ logger: false });
+    const paths: string[] = [];
+    app.addHook('onRoute', ({ method, path }) => {
+      if (method === 'GET') paths.push(path);
+    });
+    apps.push(app);
+    await app.register(makePnrrRestRoutes({ repo }), { prefix: '/api/v1/pnrr' });
+    const get = async (path: string, query: Record<string, string> = {}) =>
+      app.inject({
+        method: 'GET',
+        url: path
+          .replace(':key', encodeURIComponent(OPAQUE_KEY))
+          .replace(':cui', CUI)
+          .replace(':siruta', '100'),
+        query,
+      });
+    return { paths, get, name: (path: string) => path.replace('/api/v1/pnrr', '') };
+  };
+  const queries = (repo: PnrrRepository) =>
+    new Map(
+      Object.entries(
+        (
+          makePnrrResolvers({ repo, registry: createContributorRegistry() }) as {
+            Query: Record<string, (root: unknown, args: object) => Promise<unknown>>;
+          }
+        ).Query
+      )
+    );
+  /** The fields whose arguments hold the id, by the schema. */
+  const ASSERTING = [...pnrrTypeDefs.matchAll(/^ +(pnrr\w+)\([^)]*assertReleaseId/gmu)].map(
+    ([, name]) => name ?? ''
+  );
+  const tools = (repo: PnrrRepository) =>
+    makePnrrMcpTools({ repo, clientBaseUrl: 'https://transparenta.eu' });
+
+  it('is a part that no id of the ledger can hold', () => {
+    // The check of the ledger on its own ids.
+    const LEDGER_ID = /^pnrr-release-v1:pnrr-v2-[0-9]{8}T[0-9]{6}Z-[a-z0-9]+$/u;
+    expect(MIPE_RELEASE_ID).toMatch(LEDGER_ID);
+    expect(servedReleaseId(MIPE_RELEASE_ID)).toBe(served(MIPE_RELEASE_ID));
+    expect(served(MIPE_RELEASE_ID)).not.toMatch(LEDGER_ID);
+  });
+
+  describe.each(STATES)('under %s', (state, script, ledgerId) => {
+    const SERVED = served(ledgerId);
+    const EXPECTED = ANSWERED[state];
+
+    it('stands in every answer of REST, and each takes the id it gave', async () => {
+      const { repo, parameters } = scriptedRepo(script);
+      const { paths, get, name } = await rest(repo);
+      const answered: string[] = [];
+      for (const path of paths) {
+        const free = await get(path);
+        const asserted = await get(path, { assertReleaseId: SERVED });
+        expect([path, asserted.statusCode]).toEqual([path, free.statusCode]);
+        expectOneId(free.json(), ledgerId);
+        expectOneId(asserted.json(), ledgerId);
+        if (asserted.statusCode === 200) answered.push(name(path));
+      }
+      expect(answered.sort()).toEqual(EXPECTED.rest);
+      expectLedgerIds(parameters);
+    });
+
+    it('stands in every answer of GraphQL, and each takes the id it gave', async () => {
+      const { repo, parameters } = scriptedRepo(script);
+      const answered: string[] = [];
+      for (const [name, query] of queries(repo)) {
+        try {
+          expectOneId(await query(null, { ...ARGS, assertReleaseId: SERVED }), ledgerId);
+          answered.push(name);
+        } catch (error) {
+          expect([name, error]).toEqual([name, expect.any(GraphQLError)]);
+          const { message, extensions } = error as GraphQLError;
+          expectOneId({ message, extensions }, ledgerId);
+          expect([name, extensions['code']]).not.toEqual([name, 'RELEASE_MISMATCH']);
+        }
+      }
+      expect(answered.sort()).toEqual(EXPECTED.graphql);
+      expectLedgerIds(parameters);
+    });
+
+    it('stands in every answer of the tools, and each takes the id it gave', async () => {
+      const { repo, parameters } = scriptedRepo(script);
+      const answered: string[] = [];
+      for (const tool of tools(repo)) {
+        const free = await tool.handler(ARGS);
+        const asserted = await tool.handler({ ...ARGS, assertReleaseId: SERVED });
+        expect([tool.name, asserted.ok]).toEqual([tool.name, free.ok]);
+        expectOneId(free, ledgerId);
+        expectOneId(asserted, ledgerId);
+        if (asserted.ok) answered.push(tool.name);
+      }
+      expect(answered.sort()).toEqual(EXPECTED.tools);
+      expectLedgerIds(parameters);
+    });
+
+    it('is asked for everywhere: any other id is a changed release', async () => {
+      const { repo } = scriptedRepo(script);
+      const { paths, get } = await rest(repo);
+      const all = queries(repo);
+      expect(ASSERTING.length).toBeGreaterThan(20);
+      for (const id of wrongIds(ledgerId)) {
+        const mismatch = { expectedReleaseId: id, currentReleaseId: SERVED };
+        for (const path of paths) {
+          if (path.endsWith('/release')) continue;
+          const response = await get(path, { assertReleaseId: id });
+          const unread = EXPECTED.unread.some((one) => path.endsWith(one));
+          expect([path, response.statusCode]).toEqual([path, unread ? 503 : 409]);
+          if (unread) continue;
+          expect(response.json()).toMatchObject({ error: 'RELEASE_MISMATCH', ...mismatch });
+        }
+        for (const name of ASSERTING)
+          await expect(
+            all.get(name)?.(null, { ...ARGS, assertReleaseId: id }),
+            name
+          ).rejects.toMatchObject({
+            message: `PNRR release changed from ${id} to ${SERVED}; restart the query.`,
+            extensions: { code: 'RELEASE_MISMATCH', ...mismatch },
+          });
+        for (const tool of tools(repo)) {
+          if (!('assertReleaseId' in tool.inputShape)) continue;
+          const answer = await tool.handler({ ...ARGS, assertReleaseId: id });
+          expect([tool.name, answer.errorCode]).toEqual([tool.name, 'RELEASE_MISMATCH']);
+          expect(answer.error).toBe(`RELEASE_MISMATCH: expected ${id}, current ${SERVED}`);
+        }
+      }
+      // An empty id is an id too, for GraphQL and REST.
+      expect((await get('/api/v1/pnrr/overview', { assertReleaseId: '' })).statusCode).toBe(409);
+      await expect(all.get('pnrrOverview')?.(null, { assertReleaseId: '' })).rejects.toMatchObject({
+        extensions: { code: 'RELEASE_MISMATCH' },
+      });
+    });
+  });
+
+  it('is asked for by the repository itself, whatever a surface let through', async () => {
+    const { repo, statements } = scriptedRepo(STATES[0][1]);
+    for (const id of wrongIds(MIPE_RELEASE_ID)) {
+      const listed = await repo.listProjects({}, { first: 1, releaseId: id }, id);
+      expect(listed._unsafeUnwrapErr().message).toContain('changed during the read');
+    }
+    expect(factReads(statements, 'api_projects_v1')).toEqual([]);
+  });
+
+  it('ends the id of a database without a release too, which is still told apart', async () => {
+    const { repo } = scriptedRepo({ ledger: false, releaseProgress: [], projects: [] });
+    const release = (await repo.getCurrentRelease())._unsafeUnwrap();
+    expect(release).toMatchObject({
+      releaseId: served('pnrr-no-successful-release'),
+      state: 'abstained',
+    });
+    const verification = (
+      await repo.getVerification({ ...SCOPE, grain: 'verification' })
+    )._unsafeUnwrap();
+    expect(verification.meta.reasonCodes).toContain('no_successful_projection_release');
+  });
+
+  it.each([
+    [
+      'projects',
+      STATES[0],
+      'pnrrProjects',
+      '/api/v1/pnrr/projects',
+      { base: fhashFor(pnrrProjectsFilterSpec, {}), sort: 'snapshot_date', dir: 'desc' },
+      ['2026-10-15', 'mipe-obs-2026-10-15-0001'],
+    ],
+    [
+      'a source collection',
+      STATES[1],
+      'pnrrFundingCalls',
+      '/api/v1/pnrr/calls',
+      { base: filterHash('funding_calls'), sort: 'source_key', dir: 'asc' },
+      ['apel-1'],
+    ],
+  ] as const)(
+    'is a part of the cursors of %s: one without it is refused',
+    async (_name, [, script, ledgerId], field, path, { base, sort, dir }, lastKeys) => {
+      const { repo } = scriptedRepo(script);
+      const list = queries(repo).get(field);
+      const { get } = await rest(repo);
+      const page = (await list?.(null, { first: 1 })) as {
+        edges: { cursor: string }[];
+        pageInfo: { endCursor: string };
+      };
+      const { next } = (await get(path, { first: '1' })).json<{ data: { next: string } }>().data;
+      for (const after of [page.edges[0]?.cursor ?? '', page.pageInfo.endCursor, next]) {
+        await expect(list?.(null, { first: 1, after })).resolves.toHaveProperty('edges');
+        expect((await get(path, { first: '1', after })).statusCode).toBe(200);
+      }
+      const after = buildNextCursor({
+        sort,
+        dir,
+        fhash: filterHash(JSON.stringify({ base, releaseId: ledgerId })),
+        lastKeys,
+      });
+      await expect(list?.(null, { first: 1, after })).rejects.toMatchObject({
+        message: expect.stringMatching(/cursor/iu),
+        extensions: { code: 'INVALID_INPUT' },
+      });
+      expect((await get(path, { first: '1', after })).statusCode).toBe(400);
+    }
+  );
 });

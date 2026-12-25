@@ -13,7 +13,6 @@
 import { toGraphQLInput } from '@/modules/shared/index.js';
 
 import {
-  budgetApprovedFactFilterSpec,
   budgetCommitmentFactFilterSpec,
   budgetFactFilterSpec,
   budgetRankingFilterSpec,
@@ -25,7 +24,6 @@ const filterInputs = [
   budgetCommitmentFactFilterSpec,
   budgetRankingFilterSpec,
   budgetReportFilterSpec,
-  budgetApprovedFactFilterSpec,
 ]
   .map((spec) => toGraphQLInput(spec))
   .join('\n\n');
@@ -319,20 +317,6 @@ const objectsAndQuery = /* GraphQL */ `
     sourceDescription: String
   }
 
-  type BudgetApprovedFact {
-    factId: ID!
-    budgetYear: Int!
-    measureYear: Int
-    budgetComponent: String
-    functionalCode: String
-    economicCode: String
-    programCode: String
-    label: String
-    measureKind: String
-    amountValue: Money
-    unit: String
-  }
-
   type BudgetVsExecutionRow {
     componentKey: String
     section: String
@@ -390,12 +374,6 @@ const objectsAndQuery = /* GraphQL */ `
   }
   type BudgetClassificationGated {
     items: [BudgetClassification!]!
-    total: Int
-    estimated: Boolean!
-    caveats: [String!]!
-  }
-  type BudgetApprovedFactGated {
-    items: [BudgetApprovedFact!]!
     total: Int
     estimated: Boolean!
     caveats: [String!]!
@@ -579,12 +557,6 @@ const objectsAndQuery = /* GraphQL */ `
     "Budget-sector catalog (renamed from budgetSectors: the legacy root keeps that name, design 13 §3)."
     budgetSectorCatalog(search: String, ids: [Int!]): [BudgetSectorCatalogEntry!]!
     budgetFundingSources(search: String, ids: [Int!]): [BudgetFundingSource!]!
-    "Approved (planned) budget facts (budget-official; works on its own data)."
-    budgetApprovedFacts(
-      filter: BudgetApprovedFactFilter
-      page: Int
-      pageSize: Int
-    ): BudgetApprovedFactGated!
     "Planned vs actual (capability-gated: execution bulletins not yet loaded → caveat)."
     budgetVsExecution(budgetYear: Int, page: Int, pageSize: Int): BudgetVsExecutionGated!
     "Resolve a free-text query to a budget filter value (name→CUI/SIRUTA/code)."

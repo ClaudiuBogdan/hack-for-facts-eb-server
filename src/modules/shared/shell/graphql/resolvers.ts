@@ -25,6 +25,7 @@ import {
   type GlobalSearchResult,
 } from '../../core/usecases/global-search.js';
 import { makeOrganizationLabels } from '../../core/usecases/organization-labels.js';
+import { callerAddress } from '../middleware/caller-address.js';
 
 import type {
   ContributorRegistry,
@@ -32,7 +33,6 @@ import type {
   IdentityRepo,
   OwningResultGuard,
   ResponsePath,
-  SearchRepo,
   ServedFactsCheck,
 } from '../../core/ports.js';
 import type {
@@ -44,6 +44,7 @@ import type {
 } from '../../core/types.js';
 import type { KernelCache } from '../middleware/cache.js';
 import type { RateLimiter } from '../middleware/rate-limiter.js';
+import type { ReadSearchRefreshOverdue } from '../repo/search-refresh-repo.js';
 import type { Result } from 'neverthrow';
 
 const toGraphqlError = (error: ApiError): GraphQLError =>
@@ -105,13 +106,14 @@ export interface KernelResolverDeps {
   readonly globalSearchDeps: GlobalSearchDeps;
   readonly identityRepo: IdentityRepo;
   readonly flowsRepo: FlowsRepo;
-  readonly searchRepo: SearchRepo;
   readonly registry: ContributorRegistry;
   readonly health: () => Promise<unknown>;
   /** Kernel cache — the searchEntities resolver caches CANDIDATE answers only (T3). */
   readonly cache: KernelCache;
   /** Kernel rate limiter — the searchEntities resolver guards the palette (T3). */
   readonly rateLimiter: RateLimiter;
+  /** Read only when an answer's `refreshOverdue` is selected. */
+  readonly readSearchRefreshOverdue: ReadSearchRefreshOverdue;
 }
 
 interface EntityArgs {
@@ -137,16 +139,11 @@ interface SearchArgs {
 
 /**
  * The slice of the Mercurius GraphQL context the kernel resolvers read. Mercurius
- * exposes `{ app, reply }`; `reply.request.ip` is the caller IP (Fastify honors
- * `X-Forwarded-For` because the app is built with `trustProxy: true`).
+ * exposes `{ app, reply }`; the request's headers name the caller (`callerAddress`).
  */
 interface KernelGraphqlContext {
-  reply?: { request?: { ip?: string } };
+  reply?: { request?: { headers?: Readonly<Record<string, unknown>> } };
 }
-
-/** Best-effort caller IP for the per-IP rate-limit bucket; falls back to a constant. */
-const callerIp = (context: KernelGraphqlContext | undefined): string =>
-  context?.reply?.request?.ip ?? 'anon';
 
 export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, unknown> => ({
   ...scalarResolvers,
@@ -172,14 +169,15 @@ export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, un
     searchEntities: async (
       _root: unknown,
       args: SearchArgs,
-      context: KernelGraphqlContext,
+      context: KernelGraphqlContext | undefined,
       info?: GraphQLResolveInfo
     ): Promise<GlobalSearchResult> => {
-      // Rate-limit the palette per caller IP (it has no other guard). On exhaustion,
+      // Rate-limit the palette per caller (it has no other guard). On exhaustion,
       // surface a structured GraphQLError the client can detect (extensions.code).
-      const ip = callerIp(context);
-      const limit = deps.rateLimiter.consume(`searchEntities:${ip}`);
-      if (!limit.allowed) {
+      const address = callerAddress(context?.reply?.request ?? {});
+      const limit =
+        address === undefined ? undefined : deps.rateLimiter.consume(`searchEntities:${address}`);
+      if (limit?.allowed === false) {
         throw new GraphQLError('Rate limit exceeded for searchEntities.', {
           extensions: { code: 'RATE_LIMITED', retryAfterMs: limit.retryAfterMs },
         });
@@ -224,6 +222,13 @@ export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, un
   GlobalSearchResult: {
     companyContribution: (result: GlobalSearchResult): string =>
       result.companyContribution.toUpperCase(),
+    // Cached as the candidates are; an unreadable answer is asked again.
+    refreshOverdue: (): Promise<boolean | null> =>
+      deps.cache.wrap(
+        'search-refresh-overdue',
+        deps.readSearchRefreshOverdue,
+        (overdue) => overdue !== null
+      ),
   },
   SearchHitCompany: {
     registryState: (company: SearchHitCompany): string => company.registryState.toUpperCase(),
@@ -231,8 +236,8 @@ export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, un
 
   // Field-level resolvers — each computed lazily per-request, so a query pays
   // only for what it selects. flowsIn/flowsOut hit the 19GB flow graph;
-  // documentCount is a ~7s any(cuis) scan over 6.1M docs; territory + presence
-  // are their own joins/fan-out. `entity(cui){ pnrr }` touches NONE of these.
+  // territory + presence are their own joins/fan-out. `entity(cui){ pnrr }`
+  // touches NONE of these.
   Entity: {
     identifiers: async (parent: { cui: string }): Promise<readonly OrgIdentifier[]> => {
       // Cross-source joins can provide only { cui }. Resolve through the same
@@ -247,8 +252,6 @@ export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, un
       unwrap(await deps.flowsRepo.getFlowSummary(parent.cui, 'out')),
     territory: async (parent: { cui: string }): Promise<Territory | null> =>
       unwrap(await deps.identityRepo.territoryForCui(parent.cui)),
-    documentCount: async (parent: { cui: string }): Promise<number> =>
-      unwrap(await deps.searchRepo.countByCui(parent.cui)),
     presence: async (
       parent: { cui: string },
       _args: unknown,

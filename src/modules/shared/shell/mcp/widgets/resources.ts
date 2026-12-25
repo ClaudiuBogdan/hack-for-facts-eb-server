@@ -54,11 +54,15 @@ export const makeKernelMcpResources = (
   {
     name: 'entity-snapshot-widget',
     uri: ENTITY_SNAPSHOT_WIDGET_URI,
-    previousUris: ['ui://transparenta/entity-snapshot.5fbd08633c62.html'],
+    previousUris: [
+      'ui://transparenta/entity-snapshot.5fbd08633c62.html',
+      'ui://transparenta/entity-snapshot.17f45419cdd3.html',
+      'ui://transparenta/entity-snapshot.98fdcb08e17e.html',
+    ],
     title: 'Profil entitate — Transparenta.eu',
     description: 'Entity card for the get_entity_snapshot tool.',
     meta: widgetMetadata(
-      'Shows the entity identity, inbound and outbound money flows, document count and reported sources.',
+      'Shows the entity identity, inbound and outbound money flows, one figure per kind of money, and reported sources.',
       clientBaseUrl
     ),
     text: entitySnapshotWidgetHtml,

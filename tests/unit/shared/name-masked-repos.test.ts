@@ -85,6 +85,8 @@ const flowsRepo = (over: Partial<FlowsRepo>): FlowsRepo => ({
   ...over,
 });
 
+const KIND = 'direct_acquisition';
+
 describe('withMaskedNames', () => {
   it('asks once for the codes of the page and maps the rows the answer takes', async () => {
     const f = forms();
@@ -288,9 +290,21 @@ describe('the flows repository every caller gets', () => {
       flowsRepo({
         getTopCounterparties: async () =>
           ok([
-            { cui: PERSON, name: PERSON_NAME, totalAmountRon: '10.00', flowCount: 1 },
-            { cui: COMPANY, name: 'ALFA TEST SRL', totalAmountRon: '5.00', flowCount: 1 },
-            { cui: ROOT, name: null, totalAmountRon: '1.00', flowCount: 1 },
+            {
+              cui: PERSON,
+              name: PERSON_NAME,
+              flowType: KIND,
+              totalAmountRon: '10.00',
+              flowCount: 1,
+            },
+            {
+              cui: COMPANY,
+              name: 'ALFA TEST SRL',
+              flowType: KIND,
+              totalAmountRon: '5.00',
+              flowCount: 1,
+            },
+            { cui: ROOT, name: null, flowType: KIND, totalAmountRon: '1.00', flowCount: 1 },
           ]),
       }),
       f.repo
@@ -318,8 +332,20 @@ describe('the flows repository every caller gets', () => {
         },
       ],
       byYear: [
-        { year: 2025, flowType: 'direct_acquisition', count: 2, totalAmountRon: '15.00' },
-        { year: 2024, flowType: 'direct_acquisition', count: 1, totalAmountRon: '1.00' },
+        {
+          year: 2025,
+          flowType: 'direct_acquisition',
+          count: 2,
+          knownAmountCount: 2,
+          totalAmountRon: '15.00',
+        },
+        {
+          year: 2024,
+          flowType: 'direct_acquisition',
+          count: 1,
+          knownAmountCount: 1,
+          totalAmountRon: '1.00',
+        },
       ],
     };
     const repo = maskedFlowsRepo(
@@ -328,16 +354,30 @@ describe('the flows repository every caller gets', () => {
           ok({
             summary,
             topPayers: [
-              { cui: PERSON, name: PERSON_NAME, totalAmountRon: '10.00', flowCount: 1 },
-              { cui: COMPANY, name: 'ALFA TEST SRL', totalAmountRon: '5.00', flowCount: 1 },
-              { cui: ROOT, name: null, totalAmountRon: '1.00', flowCount: 1 },
+              {
+                cui: PERSON,
+                name: PERSON_NAME,
+                flowType: KIND,
+                totalAmountRon: '10.00',
+                flowCount: 1,
+              },
+              {
+                cui: COMPANY,
+                name: 'ALFA TEST SRL',
+                flowType: KIND,
+                totalAmountRon: '5.00',
+                flowCount: 1,
+              },
+              { cui: ROOT, name: null, flowType: KIND, totalAmountRon: '1.00', flowCount: 1 },
             ],
+            directPurchasesThrough: '2026-11-30',
           }),
       }),
       f.repo
     );
     const served = (await repo.getIncomingMoney(ROOT, 50))._unsafeUnwrap();
     expect(served.summary).toEqual(summary);
+    expect(served.directPurchasesThrough).toBe('2026-11-30');
     expect(served.topPayers.map((party) => party.name)).toEqual([
       PERSON_MASKED,
       'ALFA TEST SRL',
@@ -361,7 +401,16 @@ describe('the flows repository every caller gets', () => {
               byFlowType: [],
               byYear: [],
             },
-            topPayers: [{ cui: PERSON, name: PERSON_NAME, totalAmountRon: '10.00', flowCount: 1 }],
+            topPayers: [
+              {
+                cui: PERSON,
+                name: PERSON_NAME,
+                flowType: KIND,
+                totalAmountRon: '10.00',
+                flowCount: 1,
+              },
+            ],
+            directPurchasesThrough: null,
           }),
       }),
       forms('fails').repo
@@ -421,7 +470,15 @@ describe('the flows repository every caller gets', () => {
     const failing = maskedFlowsRepo(
       flowsRepo({
         getTopCounterparties: async () =>
-          ok([{ cui: PERSON, name: PERSON_NAME, totalAmountRon: '1.00', flowCount: 1 }]),
+          ok([
+            {
+              cui: PERSON,
+              name: PERSON_NAME,
+              flowType: KIND,
+              totalAmountRon: '1.00',
+              flowCount: 1,
+            },
+          ]),
       }),
       forms('fails').repo
     );

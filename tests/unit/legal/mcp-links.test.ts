@@ -62,6 +62,7 @@ const moRepo = {
 } as unknown as MonitorulRepo;
 const moTools = makeMonitorulMcpTools({
   repo: moRepo,
+  base: { findActById: async () => ok(null) },
   coverage: { yearRange: async () => ok({ min: 1990, max: 2026 }) },
   clientBaseUrl: BASE,
 });
@@ -251,6 +252,7 @@ describe('Monitorul MCP links open client pages', () => {
           return lookup(id);
         },
       },
+      base: { findActById: async () => ok(null) },
       coverage: { yearRange: async () => ok({ min: 2000, max: 2020 }) },
       clientBaseUrl: BASE,
     });
@@ -314,6 +316,7 @@ describe('Monitorul MCP links open client pages', () => {
     for (const rows of groups) {
       const { output, ids } = await publications(rows, async () => ok(issue));
       expect(ids).toEqual([]);
+      expect(output.summary).toContain("actDate is the act's date. moIssueId is an internal key.");
       if (rows.length === 1) expect(output.item).toHaveProperty('issue', null);
       else expect(output.item).not.toHaveProperty('issue');
     }
@@ -335,6 +338,7 @@ describe('Monitorul MCP links open client pages', () => {
             },
           ]),
       },
+      base: { findActById: async () => ok(null) },
       coverage: { yearRange: async () => ok({ min: 1990, max: 2026 }) },
       clientBaseUrl: BASE,
     });
@@ -360,6 +364,7 @@ describe('Monitorul MCP links open client pages', () => {
           return ok({ rows, total: 5, rates: { unique: 4, ambiguous: 0, unmatched: 1 } });
         },
       },
+      base: { findActById: async () => ok(null) },
       coverage: { yearRange: async () => ok({ min: 1990, max: 2026 }) },
       clientBaseUrl: BASE,
     });

@@ -36,7 +36,7 @@ import {
   type FrameworkRoleFilter,
   type RecordKind,
 } from './constants.js';
-import { carriesPersonalCode, hasPersonCodeRun } from './free-text-rule.js';
+import { carriesPersonalCode, hasPersonCodeRun, searchTextRefusal } from './free-text-rule.js';
 
 export interface AnalysisScope {
   readonly authorityCui?: string;
@@ -311,6 +311,8 @@ export const parseAnalysisScope = (raw: RawAnalysisScope): Result<AnalysisScope,
   if (out.q !== undefined && (carriesPersonalCode(out.q) || hasPersonCodeRun(out.q))) {
     return err(invalidInput('q must not contain a personal numeric code', 'q'));
   }
+  const refusal = out.q === undefined ? null : searchTextRefusal(out.q);
+  if (refusal !== null) return err(invalidInput(refusal, 'q'));
 
   for (const field of ['valueMin', 'valueMax'] as const) {
     const value = raw[field];

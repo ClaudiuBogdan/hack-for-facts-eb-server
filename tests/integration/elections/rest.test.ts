@@ -323,6 +323,7 @@ describe('elections REST mounts with the module', () => {
       ...(electionsEnabled === undefined ? {} : { electionsEnabled }),
       procurementWarmCache: false,
       kernelConfig: {
+        loadHiddenNames: () => Promise.resolve([]),
         prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
         meiliHost: '',
         meiliApiKey: '',

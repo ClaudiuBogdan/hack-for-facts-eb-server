@@ -76,6 +76,14 @@ describe('parseCitation — identifier router', () => {
 });
 
 describe('parseExactCitation (I-21)', () => {
+  it.each(['Law 143/2012', 'Law No. 143/2012', 'LAW 143 / 2012'])(
+    'accepts the exact English law number %s without broadening the loose parser',
+    (q) => {
+      expect(parseExactCitation(q)).toEqual(parseExactCitation('Legea 143/2012'));
+      expect(parseCitation(q)).toBeNull();
+    }
+  );
+
   it.each([
     ['legea 227/2015', 'lege', '227', 2015],
     ['Legea nr. 227/2015', 'lege', '227', 2015],
@@ -87,8 +95,13 @@ describe('parseExactCitation (I-21)', () => {
     ['O.U.G. nr. 57/2019', 'oug', '57', 2019],
     ['O. G. 2/2001', 'og', '2', 2001],
     ['H.G. 1/2016', 'hotarare', '1', 2016],
+    ['legea 227 din 2015', 'lege', '227', 2015],
+    ['Legea nr. 227 din 8 septembrie 2015', 'lege', '227', 2015],
+    ['OUG nr. 57 din 03 iulie 2019', 'oug', '57', 2019],
+    ['Hotărârea 1 din 11 ianuarie 2016.', 'hotarare', '1', 2016],
   ])('"%s" is one citation', (q, actType, actNumber, actYear) => {
     expect(parseExactCitation(q)).toEqual({ actType, actNumber, actYear, issuerSlug: '' });
+    expect(parseCitation(q)).toEqual({ actType, actNumber, actYear, issuerSlug: '' });
   });
 
   it.each([
@@ -96,6 +109,14 @@ describe('parseExactCitation (I-21)', () => {
     'legea 227/2015 și legea 95/2006',
     'legea 227/2015 art. 5',
     'cota de tva 19/2020',
+    'art. 5 din legea 227/2015',
+    'legea 227 din 8 brumar 2015',
+    'legea 227 din 2015 privind Codul fiscal',
+    'Law 143/2012 art. 9',
+    'Law 300/2013 and Law 267/2006',
+    'Law 143/2012 of another country',
+    'Law on taxes 143/2012',
+    '50/1991',
   ])('"%s" is not one citation', (q) => {
     expect(parseExactCitation(q)).toBeNull();
   });

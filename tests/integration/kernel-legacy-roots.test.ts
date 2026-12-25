@@ -311,6 +311,7 @@ describe('legacy client roots on the kernel endpoint (corpus replay over fakes)'
       logLevel: 'silent',
       modules: [],
       kernelConfig: {
+        loadHiddenNames: () => Promise.resolve([]),
         prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
         meiliHost: '',
         meiliApiKey: '',

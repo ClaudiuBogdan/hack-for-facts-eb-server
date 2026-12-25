@@ -1,6 +1,6 @@
 /**
  * The sitemap key lists over HTTP (`GET /api/v1/sitemap`, `GET /api/v1/sitemap/:type?part=n`):
- * the answers, their status codes and cache headers, the routes' own per-IP bucket, a full part
+ * the answers, their status codes and cache headers, the routes' own per-caller bucket, a full part
  * through the response hooks, a request with credentials, and both composed apps.
  *
  * A bare app wired as the composed one is (the CNP mask, the paging hooks, the routes), over the
@@ -287,30 +287,36 @@ describe('sitemap routes: credentials and rate', () => {
 
   it('answers 429 no-store with Retry-After past 60 requests a minute from one client', async () => {
     const { app } = await bare([COURTS]);
+    const client = { 'cf-connecting-ip': '203.0.113.7' };
     for (let i = 0; i < 60; i += 1) {
-      expect((await get(app, '/api/v1/sitemap/nope')).statusCode).toBe(404);
+      expect((await get(app, '/api/v1/sitemap/nope', client)).statusCode).toBe(404);
     }
-    const limited = await get(app, '/api/v1/sitemap');
+    const limited = await get(app, '/api/v1/sitemap', client);
     expect(limited.statusCode).toBe(429);
     expect(limited.headers['cache-control']).toBe('no-store');
     expect(Number(limited.headers['retry-after'])).toBeGreaterThanOrEqual(1);
   });
 
-  it('keys the bucket on the client address the trusted proxy gives', async () => {
+  it('counts by the connecting address, whatever was forwarded', async () => {
     const { app } = await bare([COURTS], { trustProxy: true });
+    const ask = async (address: string | undefined, forwarded: string) =>
+      (
+        await get(app, '/api/v1/sitemap/nope', {
+          'x-forwarded-for': forwarded,
+          ...(address !== undefined && { 'cf-connecting-ip': address }),
+        })
+      ).statusCode;
     for (let i = 0; i < 60; i += 1) {
-      await get(app, '/api/v1/sitemap/nope', { 'x-forwarded-for': '203.0.113.7' });
+      expect(await ask('203.0.113.7', `198.51.100.${String(i)}`)).toBe(404);
     }
-    expect(
-      (await get(app, '/api/v1/sitemap/nope', { 'x-forwarded-for': '203.0.113.7' })).statusCode
-    ).toBe(429);
-    expect(
-      (await get(app, '/api/v1/sitemap/nope', { 'x-forwarded-for': '203.0.113.8' })).statusCode
-    ).toBe(404);
+    expect(await ask('203.0.113.7', '198.51.100.200')).toBe(429);
+    expect(await ask('203.0.113.8', '198.51.100.200')).toBe(404);
+    expect(await ask(undefined, '203.0.113.7')).toBe(404);
   });
 });
 
 const kernelConfig = {
+  loadHiddenNames: () => Promise.resolve([]),
   prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
   meiliHost: '',
   meiliApiKey: '',

@@ -1522,6 +1522,76 @@ describe('foreign contract-award winners (PROC-7MDE)', () => {
   });
 });
 
+describe('the number of offers (ca_records_public.offers_received)', () => {
+  const ownerDb = (): Kysely<ProdDatabase> => {
+    if (owner === undefined) throw new Error('no owner connection');
+    return owner;
+  };
+  // The fixture's own records view, with the trailing column the data side adds (its 20261224T140000).
+  const start = CA_PUBLIC_VIEWS_DDL.indexOf('create view procurement_v3.ca_records_public');
+  const end = CA_PUBLIC_VIEWS_DDL.indexOf(';', start);
+  const view = CA_PUBLIC_VIEWS_DDL.slice(start, end);
+  const withOffers = view.replace('create view', 'create or replace view').replace(
+    /::integer as lot_count\n +from procurement_v3\.ca_money_facts f\n/u,
+    `::integer as lot_count,
+      (select nullif(o.view_offers_received, 0) from procurement_v3.ca_contracts o
+        where o.source_name = f.source_name and o.publication_id = f.current_publication_id
+          and o.contract_id = f.current_contract_id and o.superseded_at is null) as offers_received
+      from procurement_v3.ca_money_facts f\n`
+  );
+  const RECORD = 'seap:ca:1007:1';
+  /** The offers of 1007 in the detail and in the buyer's list, over the API's own login. */
+  const served = async () => {
+    const detail = (await getCaRecord(deps, RECORD))._unsafeUnwrap().record;
+    const page = (
+      await listCaBuyerRecords(deps, { buyerFiscalCode: BUYER, page: 1, pageSize: 50 })
+    )._unsafeUnwrap();
+    const listed = page.items.find((item) => item.recordId === RECORD);
+    expect(page.items.length).toBeGreaterThan(1);
+    expect(listed).toEqual(detail);
+    return [detail.offersReceived, detail.offersReceivedNote];
+  };
+
+  it('serves lists and details without the column, and the published number once the view has it', async () => {
+    expect(await served()).toEqual([null, null]);
+    expect(withOffers).toContain('as offers_received');
+    await sql`create table procurement_v3.ca_contracts (source_name text, publication_id text,
+      contract_id text, view_offers_received integer, superseded_at timestamptz)`.execute(
+      ownerDb()
+    );
+    try {
+      await sql.raw(withOffers).execute(ownerDb());
+      // The column is there; the contract has no number.
+      expect(await served()).toEqual([null, null]);
+      await sql`insert into procurement_v3.ca_contracts values
+        ('seap', '1007', '1', 9, now()), ('seap', '1007', '1', 3, null), ('seap', '1007', '2', 7, null)`.execute(
+        ownerDb()
+      );
+      expect(await served()).toEqual([3, null]);
+      const setTo = (kind: string, offers: number) =>
+        Promise.all([
+          sql`update procurement_v3.ca_money_facts set contract_kind = ${kind}
+            where match_id = 'ca:1007:1'`.execute(ownerDb()),
+          sql`update procurement_v3.ca_contracts set view_offers_received = ${offers}
+            where contract_id = '1' and superseded_at is null`.execute(ownerDb()),
+        ]);
+      await setTo('subsequent_contract', 4);
+      expect(await served()).toEqual([4, 'often_framework_number']);
+      await setTo('plain_contract', 0);
+      expect(await served()).toEqual([null, null]);
+    } finally {
+      // A view cannot lose a column in place: drop and recreate it, with its rights.
+      await sql`drop view procurement_v3.ca_records_public`.execute(ownerDb());
+      await sql.raw(view).execute(ownerDb());
+      await sql`grant select on procurement_v3.ca_records_public to ca_api, ca_nonames, ca_nod6`.execute(
+        ownerDb()
+      );
+      await sql`drop table procurement_v3.ca_contracts`.execute(ownerDb());
+    }
+    expect(await served()).toEqual([null, null]);
+  });
+});
+
 describe('the floor a release publishes (da_release.ca_award_day_from)', () => {
   const ownerDb = (): Kysely<ProdDatabase> => {
     if (owner === undefined) throw new Error('no owner connection');

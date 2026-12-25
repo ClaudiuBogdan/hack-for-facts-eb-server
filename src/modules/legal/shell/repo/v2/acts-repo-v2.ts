@@ -31,18 +31,19 @@ import {
   invalidInput,
 } from '@/modules/shared/index.js';
 
-import { legacyDocumentRenderPublic } from './gate.js';
+import { legacyDocumentRenderPublic, type BridgeRead, type LegalBridgeGate } from './gate.js';
+import { makeV2BridgeGate } from './held-status.js';
 import {
   ID_RE,
   ROUTE_ORDER_SQL,
-  V2_ACT_FROM,
-  V2_ACT_SELECT,
   FORM_READABLE_SQL,
   readBridgedDocFacts,
   readFormsForActs,
   resolveFormRef,
   splitActRow,
   toFormState,
+  v2ActFrom,
+  v2ActSelect,
   type ActIdentityRow,
   type V2BridgedDocFacts,
   type V2FormRow,
@@ -88,6 +89,8 @@ export interface MakeLegalActsRepoV2Deps {
   readonly db: Db;
   /** The legacy repo: the bridge for status events, the feed and amendment counts. */
   readonly legacy: LegalActsRepo;
+  /** The gate the other repos of the bridge read through; by default its own. */
+  readonly gate?: LegalBridgeGate;
   /** The day the default form is computed for (tests pin it). */
   /**
    * The day the default form reads the act as of. Default null: every known
@@ -110,26 +113,31 @@ const filterUses = (filter: FilterInput, fields: ReadonlySet<string>): boolean =
 /**
  * The directory FROM: the kernel spec's aliases (`a`, `d`, `s`) over public,
  * current legal_v2 acts, joining the old corpus ONLY when the filter, sort or
- * grouping reads it (15 s statement limit). An act the old corpus lacks has
- * an unknown status: it filters and groups as `necunoscut`, and sorts with
- * in-degree 0.
+ * grouping reads it (15 s statement limit). The status is the act page's own
+ * (held-status.ts). An act with no status filters and groups as `necunoscut`, and
+ * one the old corpus lacks sorts with in-degree 0.
  */
-export const v2ActsFrom = (o: { readonly legacy: boolean; readonly summary: boolean }) => sql`
+export const v2ActsFrom = (o: {
+  readonly legacy: boolean;
+  readonly summary: boolean;
+  readonly bridge: BridgeRead;
+}) => sql`
   (select v.act_id, v.act_natural_key, v.act_type, v.act_number, v.act_year, v.issuer_slug,
           v.display_citation,
           ${
             o.legacy
-              ? sql`coalesce(l.status, 'necunoscut') as status, coalesce(l.in_degree, 0) as in_degree,
+              ? sql`coalesce(${o.bridge.stated.of('l')}, 'necunoscut') as status, coalesce(l.in_degree, 0) as in_degree,
                     l.entry_into_force`
               : sql`null::text as status, 0 as in_degree, null::date as entry_into_force`
           }
      from legal_v2.acts v
-     ${o.legacy ? sql`left join legal.acts l on l.act_id = v.act_id` : sql``}
+     ${o.legacy ? o.bridge.oldAct('l', sql.ref('v.act_id')) : sql``}
+     ${o.legacy ? o.bridge.stated.join(sql.ref('v.act_id')) : sql``}
     where v.privacy_class = 'public' and not v.ended) a
   ${
     o.summary
       ? sql`left join legal.act_documents d
-              on d.act_id = a.act_id and d.is_canonical
+              on d.act_id = a.act_id and d.is_canonical and not ${o.bridge.several(sql.ref('a.act_id'))}
              and ${legacyDocumentRenderPublic(sql.ref('d.document_id'))}
             left join legal.document_summaries s on s.document_id = d.document_id`
       : sql``
@@ -203,6 +211,8 @@ interface ActForms {
 export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRepo => {
   const { db, legacy } = deps;
   const today = deps.today ?? ((): string | null => null);
+
+  const gate = deps.gate ?? makeV2BridgeGate(db);
 
   // ── act notices (migration 20261201T100000; owner, 2026-11-29) ───────────────
 
@@ -307,8 +317,8 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
   // ── identity ────────────────────────────────────────────────────────────────
 
   const toAct = (r: ActIdentityRow, canonical: string | null = null): LegalAct => {
-    const { identity, facts } = splitActRow(r);
-    return mergeBridgedAct(identity, facts, canonical);
+    const { identity, facts, held } = splitActRow(r);
+    return mergeBridgedAct(identity, facts, canonical, held);
   };
 
   const selectActs = async (
@@ -317,9 +327,10 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     label: string
   ): Promise<Result<readonly LegalAct[], ApiError>> => {
     try {
+      const bridge = await gate.read();
       const result = await sql<ActIdentityRow>`
-        select ${V2_ACT_SELECT}
-          from ${V2_ACT_FROM}
+        select ${v2ActSelect(bridge)}
+          from ${v2ActFrom(bridge)}
          where v.privacy_class = 'public' and ${where}
          order by coalesce(l.in_degree, 0) desc, v.act_id asc
          limit ${limit}
@@ -480,7 +491,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
   ): Promise<Result<ReadonlyMap<string, V2ActSelection>, ApiError>> => {
     const [formsRes, bridgedRes] = await Promise.all([
       formsForActs(actIds),
-      readBridgedDocFacts(db, actIds),
+      readBridgedDocFacts(db, gate, actIds),
     ]);
     if (formsRes.isErr()) return err(formsRes.error);
     if (bridgedRes.isErr()) return err(bridgedRes.error);
@@ -519,7 +530,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     if (!ID_RE.test(actId)) return ok([]);
     const [formsRes, bridgedRes] = await Promise.all([
       formsForActs([actId]),
-      readBridgedDocFacts(db, [actId]),
+      readBridgedDocFacts(db, gate, [actId]),
     ]);
     if (formsRes.isErr()) return err(formsRes.error);
     if (bridgedRes.isErr()) return err(bridgedRes.error);
@@ -657,7 +668,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
       if (r.isErr()) return err(r.error);
       if (r.value !== null) actOf.set(id, r.value.actId);
     }
-    const bridged = await readBridgedDocFacts(db, [...actOf.values()]);
+    const bridged = await readBridgedDocFacts(db, gate, [...actOf.values()]);
     if (bridged.isErr()) return err(bridged.error);
     const map = new Map<string, LegalActSummary>();
     for (const [docId, actId] of actOf) {
@@ -671,7 +682,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
   const summariesForActs = async (
     actIds: readonly string[]
   ): Promise<Result<ReadonlyMap<string, LegalActSummary>, ApiError>> => {
-    const bridged = await readBridgedDocFacts(db, actIds);
+    const bridged = await readBridgedDocFacts(db, gate, actIds);
     if (bridged.isErr()) return err(bridged.error);
     const map = new Map<string, LegalActSummary>();
     for (const [actId, facts] of bridged.value) {
@@ -692,6 +703,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     const ids = [...new Set(actIds.filter((id) => ID_RE.test(id)))];
     if (ids.length === 0) return ok(new Map());
     try {
+      const bridge = await gate.read();
       const result = await sql<{
         act_id: string;
         felul_group: string;
@@ -708,6 +720,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
             on l.layer_id = p.layer_id and l.published_at is not null
           join legal_v2_analytics.insight_act a on a.layer_id = l.layer_id
          where p.singleton and a.act_id = any(${ids}::bigint[])
+           and not ${bridge.several(sql.ref('a.act_id'))}
       `.execute(db);
       return ok(
         new Map(
@@ -810,7 +823,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     try {
       const [formsRes, bridgedRes, amendedRes, aliasRows, keyRows] = await Promise.all([
         formsForActs([act.actId]),
-        readBridgedDocFacts(db, [act.actId]),
+        readBridgedDocFacts(db, gate, [act.actId]),
         act.bridged === false
           ? Promise.resolve(ok<number | null, ApiError>(null))
           : legacy.countAmendmentsAfter(act.actId),
@@ -883,11 +896,12 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
       o.dir === 'desc'
         ? sql`order by ${sortInfo.expr} desc nulls last, a.act_id desc`
         : sql`order by ${sortInfo.expr} asc nulls last, a.act_id asc`;
-    const from = v2ActsFrom({
-      legacy: sortInfo.legacy || filterUses(o.filter, LEGACY_FIELDS),
-      summary: filterUses(o.filter, SUMMARY_FIELDS),
-    });
     try {
+      const from = v2ActsFrom({
+        legacy: sortInfo.legacy || filterUses(o.filter, LEGACY_FIELDS),
+        summary: filterUses(o.filter, SUMMARY_FIELDS),
+        bridge: await gate.read(),
+      });
       // The page of ids first, over only the joins it needs; the acts after.
       const page = await sql<{ act_id: string; sort_key: string | null }>`
         select a.act_id::text as act_id, ${sortInfo.expr}::text as sort_key
@@ -922,11 +936,12 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
   const countActs = async (filter: FilterInput): Promise<Result<number, ApiError>> => {
     const kernel = kernelConditions(legalActsSpec, filter);
     if (kernel.isErr()) return err(kernel.error);
-    const from = v2ActsFrom({
-      legacy: filterUses(filter, LEGACY_FIELDS),
-      summary: filterUses(filter, SUMMARY_FIELDS),
-    });
     try {
+      const from = v2ActsFrom({
+        legacy: filterUses(filter, LEGACY_FIELDS),
+        summary: filterUses(filter, SUMMARY_FIELDS),
+        bridge: await gate.read(),
+      });
       const result = await sql<{ cnt: string }>`
         select count(*) as cnt from ${from} where ${kernel.value}
       `.execute(db);
@@ -944,12 +959,13 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
     if (dimSql === undefined) return err(invalidInput(`invalid dimension '${dim}'`, 'groupBy'));
     const kernel = kernelConditions(legalActsSpec, filter);
     if (kernel.isErr()) return err(kernel.error);
-    const base = v2ActsFrom({
-      legacy: dimSql.legacy === true || filterUses(filter, LEGACY_FIELDS),
-      summary: dimSql.lateral !== undefined || filterUses(filter, SUMMARY_FIELDS),
-    });
-    const from = dimSql.lateral === undefined ? base : sql`${base} ${dimSql.lateral}`;
     try {
+      const base = v2ActsFrom({
+        legacy: dimSql.legacy === true || filterUses(filter, LEGACY_FIELDS),
+        summary: dimSql.lateral !== undefined || filterUses(filter, SUMMARY_FIELDS),
+        bridge: await gate.read(),
+      });
+      const from = dimSql.lateral === undefined ? base : sql`${base} ${dimSql.lateral}`;
       const result = await sql<{ key: string | null; cnt: string }>`
         select ${dimSql.key} as key, ${dimSql.count} as cnt
           from ${from}

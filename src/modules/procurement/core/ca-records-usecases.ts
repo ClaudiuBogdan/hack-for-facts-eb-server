@@ -27,6 +27,8 @@ import {
   caRecordIdOf,
   parseCaRecordId,
   toCaBuyer,
+  awardNames,
+  toCaDescription,
   toCaLot,
   toCaRecord,
   servedFloor,
@@ -40,6 +42,7 @@ import {
   type CaRecordRow,
   type CaWinner,
 } from './ca-records.js';
+import { publicFreeText } from './free-text-rule.js';
 
 import type { CaMoneyRecordDetail } from './ca-money-analysis.js';
 import type {
@@ -568,16 +571,23 @@ export const getCaRecord = async (
     const lotRows = await reader.lotsOf(key);
     if (lotRows.isErr()) return err(lotRows.error);
     if (lotRows.value.length !== row.lotCount) return err(contractBreak('lot count'));
-    const lots: CaLot[] = [];
-    for (const lotRow of lotRows.value) {
-      const lot = toCaLot(lotRow);
-      if (lot.isErr()) return err(lot.error);
-      lots.push(lot.value);
-    }
     const descriptions =
       reader.descriptionsOf !== undefined ? await reader.descriptionsOf(key) : ok([]);
     if (descriptions.isErr()) return err(descriptions.error);
-    return ok({ ...envelope, record, lots, descriptions: descriptions.value, reanchored });
+    const names = awardNames(row.title, lotRows.value, descriptions.value);
+    const lots: CaLot[] = [];
+    for (const lotRow of lotRows.value) {
+      const lot = toCaLot(lotRow, names);
+      if (lot.isErr()) return err(lot.error);
+      lots.push(lot.value);
+    }
+    return ok({
+      ...envelope,
+      record: { ...record, title: publicFreeText(row.title, names) },
+      lots,
+      descriptions: descriptions.value.map((text) => toCaDescription(text, names)),
+      reanchored,
+    });
   });
 };
 

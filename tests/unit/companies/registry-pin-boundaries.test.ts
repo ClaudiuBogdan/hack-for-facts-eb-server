@@ -156,6 +156,7 @@ const gatedFlows = (events: string[]) => {
           byYear: [],
         },
         topPayers: [],
+        directPurchasesThrough: null,
       });
     }),
   };
@@ -320,7 +321,6 @@ const defaultRows = (kind: string): readonly unknown[] => {
           main_caen_code: '4752',
           main_caen_rev: '',
           main_caen_label: null,
-          registered_name: null,
           status_date: '2026-06-15',
         },
       ];
@@ -1425,7 +1425,6 @@ const catalogRows =
           main_caen_code: '4752',
           main_caen_rev: 'rev2',
           main_caen_label: text.includes(CATALOG) ? 'Comerț cu amănuntul (rev2 4752)' : null,
-          registered_name: null,
           status_date: '2026-06-15',
         },
       ];

@@ -34,8 +34,9 @@ import {
   type FilterInput,
   type OffsetParams,
   offsetFor,
+  serviceUnavailable,
 } from '@/modules/shared/index.js';
-import { foldDiacritics } from '@/modules/shared/shell/repo/fold.js';
+import { foldDiacritics, foldedPattern } from '@/modules/shared/shell/repo/fold.js';
 
 import {
   mapAiBillMetadata,
@@ -103,8 +104,10 @@ import {
   type ParliamentMemberVoteActivity,
   type ParliamentPerson,
   type ParliamentPersonCandidate,
+  type ParliamentPromulgatedLaws,
   type ParliamentSpeech,
   type ParliamentSpeechActivity,
+  type ParliamentSpeechDayCount,
   type ParliamentVoteActivity,
   type ParliamentVoteGapStatus,
   type ParliamentSpeechPopulation,
@@ -150,13 +153,16 @@ import type {
 type Db = Kysely<import('@/modules/shared/index.js').ProdDatabase>;
 
 const LIST_TOTAL_CAP = 10_000;
-/** C-locale diacritic fold for SQL translate() — mirrors kernel `foldDiacritics`. */
+/**
+ * The Romanian letters, for the vote-kind rules (a wider fold could move a vote to another kind)
+ * and the exact county filter. Searches match any accent, through `foldedMatch`.
+ */
 const FOLD_FROM = 'ăâîșşțţĂÂÎȘŞȚŢ';
 const FOLD_TO = 'aaissttaaisstt';
 
 /**
  * The folded vote title the kind rules are matched against — lower + diacritics,
- * exactly like the `q` fallback, so `Prezenţa` and `prezenta` are one needle.
+ * so `Prezenţa` and `prezenta` are one needle.
  *
  * ONE definition, two embeddings: the WHERE form binds the fold strings as
  * parameters, the SELECT form inlines them (see `voteKindExpr`). Splitting it
@@ -219,6 +225,21 @@ const voteKindExpr: RawBuilder<string> = sql<string>`(case
 
 const composeWhere = (conds: readonly RawBuilder<unknown>[]): RawBuilder<SqlBool> =>
   conds.length === 0 ? sql<SqlBool>`true` : sql<SqlBool>`${sql.join(conds, sql` and `)}`;
+
+/**
+ * True where `column` contains `text`, whatever the accents of either. A text with nothing to match
+ * (blank, or only accents) asks for nothing, so it keeps every row, those without a value included.
+ */
+const foldedMatch = (column: RawBuilder<unknown>, text: string): RawBuilder<SqlBool> => {
+  const pattern = foldedPattern(text);
+  return pattern === '' ? sql<SqlBool>`true` : sql<SqlBool>`${column} ~ ${pattern}`;
+};
+
+/** The words of a name search that are matched; each is a condition of its own. */
+const NAME_WORDS_MAX = 20;
+
+/** `person_id` is a bigint: any other text names no person, and would fail inside the query. */
+const isPersonId = (id: string): boolean => /^[0-9]{1,18}$/u.test(id);
 
 const escapeLike = (s: string): string => s.replace(/[\\%_]/gu, (m) => `\\${m}`);
 
@@ -637,6 +658,17 @@ const billStatusFilter = (values: readonly string[]): RawBuilder<unknown> => {
   return parts.length === 0 ? sql`false` : sql`(${sql.join(parts, sql` or `)})`;
 };
 
+/**
+ * A promulgation column of the bill's lifecycle row, read by name from the row's JSON: null where a
+ * database does not have the column yet, where naming it would fail every bill read.
+ */
+const promulgationColumn = (
+  column: 'promulgated_on' | 'promulgated_on_basis'
+): RawBuilder<string | null> =>
+  sql<string | null>`(select to_jsonb(l)->>${sql.lit(column)}
+    from parliament.bill_lifecycle_current l
+   where l.bill_key = b.bill_key and l.privacy_class = 'public')`;
+
 const BILL_SELECT = [
   'b.bill_key',
   'b.plx_number',
@@ -706,6 +738,8 @@ const BILL_SELECT = [
     where k.bill_key = b.bill_key and k.privacy_class = 'public')`.as('initiative_kind'),
   sql<string | null>`(select k.classification_method from parliament.bill_initiative_kind k
     where k.bill_key = b.bill_key and k.privacy_class = 'public')`.as('initiative_kind_method'),
+  promulgationColumn('promulgated_on').as('promulgated_on'),
+  promulgationColumn('promulgated_on_basis').as('promulgated_on_basis'),
   sql<string | null>`b.source_updated_at::text`.as('source_updated_at'),
   sql<string | null>`b.updated_at::text`.as('updated_at'),
 ] as const;
@@ -779,6 +813,7 @@ const containsValue = (f: Record<string, unknown> | undefined): string | undefin
 /** A real calendar day, not merely a string matching the ISO date shape. */
 const isValidIsoDay = (value: unknown): value is string => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+  if (value.startsWith('0000')) return false; // PostgreSQL has no year 0.
   const parsed = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
@@ -944,7 +979,7 @@ export const buildGroupVoteCondition = (
  *                          corpus has no usable title signal and a citizen
  *                          filtering the list must be able to see that set.
  *
- * The title is folded (lower + diacritics) exactly like the `q` fallback, so
+ * The title is folded (lower + Romanian diacritics), so
  * `Prezenţa` and `prezenta` are one needle. No title index exists — this is a
  * sequential scan of a 20,745-row table (~65ms measured, count included), which
  * is why it needs no bound guard, unlike `groupVote`.
@@ -998,6 +1033,31 @@ export const buildVoteKindCondition = (
   // The buckets are disjoint, so a multi-value `in` is a plain OR of them.
   return ok(sql`(${sql.join(kinds.map(voteKindPredicate), sql` or `)})`);
 };
+
+/**
+ * The main tables of the Parliament pages, for "last loaded"; the field's description
+ * names them. Every refresh writes entries for each of them, also when no row changed;
+ * a table without that rule would hold the date back. For `bill_events` the refresh
+ * loads only the timelines of the Chamber of Deputies at present; the description says so.
+ */
+const MAIN_TABLES: readonly string[] = [
+  'parliament.parliamentary_groups',
+  'parliament.members',
+  'parliament.votes',
+  'parliament.bills',
+  'parliament.bill_events',
+  'parliament.speeches',
+  'parliament.stenogram_sessions',
+  'parliament.sittings',
+  'parliament.committees',
+  'parliament.control_items',
+];
+
+/** The entry that closes a refresh in the log of the loads; its status does not matter here. */
+const REFRESH_CLOSED = 'parliament:gate';
+
+/** No such table, column or schema, or no right to read it. */
+const LOAD_LOG_UNAVAILABLE: ReadonlySet<unknown> = new Set(['42P01', '42703', '3F000', '42501']);
 
 export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   // The canonical-stenogram slice (scrapper migration 20260726T140000). Built first
@@ -1180,10 +1240,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
 
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
-      const name = sql`lower(translate(coalesce(m.full_name, ''), ${FOLD_FROM}, ${FOLD_TO}))`;
-      for (const word of foldDiacritics(q.trim()).split(/\s+/u)) {
-        const needle = '%' + escapeLike(word) + '%';
-        conds.push(sql`${name} like ${needle} escape '\\'`);
+      for (const word of foldDiacritics(q).split(/\s+/u).slice(0, NAME_WORDS_MAX)) {
+        conds.push(foldedMatch(sql`m.full_name`, word));
       }
     }
     return ok(conds);
@@ -1453,6 +1511,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   const findPerson = async (
     personId: string
   ): Promise<Result<ParliamentPerson | null, ApiError>> => {
+    if (!isPersonId(personId)) return ok(null);
     try {
       const row = await db
         .selectFrom('parliament.persons as p')
@@ -1469,6 +1528,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   const listPersonMandates = async (
     personId: string
   ): Promise<Result<readonly ParliamentMember[], ApiError>> => {
+    if (!isPersonId(personId)) return ok([]);
     try {
       const rows = await db
         .selectFrom('parliament.members as m')
@@ -1510,6 +1570,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   const listGroupIntervalsForPerson = async (
     personId: string
   ): Promise<Result<readonly ParliamentGroupInterval[], ApiError>> => {
+    if (!isPersonId(personId)) return ok([]);
     try {
       const rows = await db
         .selectFrom('parliament.group_membership_intervals as gi')
@@ -1561,10 +1622,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .where('m.group_name', 'is not', null);
       if (legislature !== null) qb = qb.where('m.legislature', '=', legislature);
       if (qFolded.trim() !== '') {
-        const needle = '%' + escapeLike(qFolded) + '%';
-        qb = qb.where(
-          sql<boolean>`lower(translate(m.group_name, ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-        );
+        qb = qb.where(foldedMatch(sql`m.group_name`, qFolded));
       }
       const rows = await qb
         .groupBy('m.group_name')
@@ -1592,10 +1650,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .select(['m.constituency_name'])
         .where('m.constituency_name', 'is not', null);
       if (qFolded.trim() !== '') {
-        const needle = '%' + escapeLike(qFolded) + '%';
-        qb = qb.where(
-          sql<boolean>`lower(translate(m.constituency_name, ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-        );
+        qb = qb.where(foldedMatch(sql`m.constituency_name`, qFolded));
       }
       const rows = await qb
         .groupBy('m.constituency_name')
@@ -1615,16 +1670,13 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     const capped = Math.min(Math.max(Math.floor(limit), 1), 50);
     if (qFolded.trim() === '') return ok([]);
     try {
-      const needle = '%' + escapeLike(qFolded) + '%';
       const rows = await db
         .selectFrom('parliament.control_items as c')
         .select(['c.recipient'])
         .where('c.recipient', 'is not', null)
         .where(sql<SqlBool>`${CONTROL_NO_MOTION}`)
         .where(sql<SqlBool>`${CONTROL_PUBLIC}`)
-        .where(
-          sql<boolean>`lower(translate(c.recipient, ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-        )
+        .where(foldedMatch(sql`c.recipient`, qFolded))
         .groupBy('c.recipient')
         .orderBy(sql`count(*) desc`)
         .limit(capped)
@@ -1636,6 +1688,58 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   };
 
   // ── bills ─────────────────────────────────────────────────────────────────────
+  const promulgationDatesMissing = (): ApiError =>
+    serviceUnavailable('Promulgation dates are not available yet', 'no_data');
+  let promulgationCheck: { readonly ready: boolean; readonly until: number } | undefined;
+  let promulgationProbe: Promise<boolean> | undefined;
+  /**
+   * True while some law carries a basis. Without one (no columns, or not filled) a date filter would
+   * find nothing, and an empty list or a zero would read as an answer. A yes is kept 5 minutes, in
+   * case a reload empties the dates, and a no 1 minute.
+   */
+  const promulgationDatesReady = (): Promise<boolean> => {
+    if (promulgationCheck !== undefined && Date.now() < promulgationCheck.until) {
+      return Promise.resolve(promulgationCheck.ready);
+    }
+    promulgationProbe ??= sql<{ ready: boolean }>`select exists (
+        select 1 from parliament.bill_lifecycle_current l
+         where to_jsonb(l)->>'promulgated_on_basis' is not null) as ready`
+      .execute(db)
+      .then(({ rows }) => {
+        const ready = rows[0]?.ready === true;
+        promulgationCheck = { ready, until: Date.now() + (ready ? 300_000 : 60_000) };
+        return ready;
+      })
+      .finally(() => {
+        promulgationProbe = undefined;
+      });
+    return promulgationProbe;
+  };
+  const requirePromulgationDates = async (): Promise<Result<true, ApiError>> => {
+    try {
+      return (await promulgationDatesReady()) ? ok(true) : err(promulgationDatesMissing());
+    } catch (e) {
+      return err(databaseError('promulgation dates check failed', e));
+    }
+  };
+
+  const promulgatedRange = (filter: FilterInput): Result<RawBuilder<unknown>[], ApiError> =>
+    virtualDateRangeConditions(
+      fieldFilter(filter, 'promulgatedAt'),
+      sql`l.promulgated_on`,
+      'promulgatedAt'
+    );
+
+  /** `buildBillConditions` for a read; a promulgation date needs the dates to be there. */
+  const billConditions = async (
+    filter: FilterInput
+  ): Promise<Result<RawBuilder<unknown>[], ApiError>> => {
+    const built = buildBillConditions(filter);
+    if (built.isErr() || promulgatedRange(filter).unwrapOr([]).length === 0) return built;
+    const ready = await requirePromulgationDates();
+    return ready.isErr() ? err(ready.error) : built;
+  };
+
   const buildBillConditions = (filter: FilterInput): Result<RawBuilder<unknown>[], ApiError> => {
     const physical: Record<string, unknown> = {};
     if (filter['finalized'] !== undefined) physical['finalized'] = filter['finalized'];
@@ -1671,6 +1775,14 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     if (lastEventRange.value.length > 0) {
       conds.push(sql`${lastEvent} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`);
       conds.push(...lastEventRange.value);
+    }
+
+    // promulgatedAt (virtual): the law's date on the lifecycle row; a law without one never matches.
+    const promulgated = promulgatedRange(filter);
+    if (promulgated.isErr()) return err(promulgated.error);
+    if (promulgated.value.length > 0) {
+      conds.push(sql`exists (select 1 from parliament.bill_lifecycle_current l
+        where l.bill_key = b.bill_key and ${composeWhere([sql`l.privacy_class = 'public' and l.lifecycle_status = 'enacted'`, ...promulgated.value])})`);
     }
 
     // hasLaw (virtual): EXISTS a linked (consolidated act) bill_act_links row.
@@ -1741,10 +1853,9 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       conds.push(billStatusFilter(statusVals.value.values));
     }
 
-    // q (virtual): title / plx-number / senate-number ILIKE (diacritic-folded title).
+    // q (virtual): title (any accent) / plx-number / senate-number.
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
-      const folded = '%' + escapeLike(foldDiacritics(q)) + '%';
       const raw = '%' + escapeLike(q) + '%';
       // A register reference as people type it: "PL-x 785/2026", "PLx 785/2026",
       // "L 609/2026", a bare "785/2026", and "PL 785/2026" / "PL-785/2026" — the
@@ -1761,7 +1872,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         else conds.push(family === 'l' ? senate : plx);
       } else {
         conds.push(
-          sql`(lower(translate(coalesce(b.title, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${folded} escape '\\'
+          sql`(${foldedMatch(sql`b.title`, q)}
                or coalesce(b.plx_number, '') like ${raw} escape '\\'
                or coalesce(b.senate_number, '') like ${raw} escape '\\')`
         );
@@ -1794,7 +1905,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     sort: string,
     page: OffsetParams
   ): Promise<Result<OffsetResult<ParliamentBill>, ApiError>> => {
-    const condsRes = buildBillConditions(filter);
+    const condsRes = await billConditions(filter);
     if (condsRes.isErr()) return err(condsRes.error);
     // PARLIAMENT_CONTRACT §3 (LOCKED): the default-visible bill list is the B1 CANONICAL
     // set only. Without this the list double-surfaces bicameral bills (22,248 suppressed
@@ -1846,7 +1957,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   ): Promise<Result<ParliamentBillStatusCounts, ApiError>> => {
     // Validate the WHOLE filter first, so an invalid status is refused here
     // exactly as parliamentBills refuses it, before it is dropped for the tiles.
-    const validated = buildBillConditions(filter);
+    const validated = await billConditions(filter);
     if (validated.isErr()) return err(validated.error);
     const sansStatus: FilterInput = Object.fromEntries(
       Object.entries(filter).filter(([field]) => field !== 'status')
@@ -2106,10 +2217,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
     const q = (filter?.q ?? '').trim();
     if (q !== '') {
-      const needle = `%${escapeLike(foldDiacritics(q).toLowerCase())}%`;
-      conds.push(
-        sql`translate(lower(coalesce(a.title, '')), ${FOLD_FROM}, ${FOLD_TO}) like ${needle}`
-      );
+      conds.push(foldedMatch(sql`a.title`, q));
     }
     return composeWhere(conds);
   };
@@ -2494,10 +2602,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
 
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
-      const folded = '%' + escapeLike(foldDiacritics(q)) + '%';
       conds.push(
-        sql`(lower(translate(coalesce(v.title, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${folded} escape '\\'
-             or lower(translate(coalesce(v.attrs->>'source_title', ''), ${FOLD_FROM}, ${FOLD_TO})) like ${folded} escape '\\')`
+        sql`(${foldedMatch(sql`v.title`, q)} or ${foldedMatch(sql`(v.attrs->>'source_title')`, q)})`
       );
     }
 
@@ -2778,11 +2884,70 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
+  /**
+   * Laws, not bills: one law can be carried by several canonical bills. A law counts in the period
+   * when any of its bills has its date there, so the count and the filtered list agree.
+   *
+   * A law with no date on any bill is counted apart when it can belong to the period. Laws are
+   * numbered as they are promulgated (since 2020, 5 of 2,093 dated laws are out of order, by 30 days
+   * at most; production, 22 Dec 2026), so it lies between the nearest dated laws of its year,
+   * whichever of the two is later. One without a number can lie anywhere in its year.
+   */
+  const promulgatedLaws = async (
+    from: string,
+    to: string
+  ): Promise<Result<ParliamentPromulgatedLaws, ApiError>> => {
+    const ready = await requirePromulgationDates();
+    if (ready.isErr()) return err(ready.error);
+    try {
+      const { rows } = await sql<{ laws: number; without_date: number; any_date: boolean }>`
+        with laws as (
+          select b.final_law_year as law_year,
+                 case when b.final_law_number ~ '^[0-9]{1,9}$'
+                      then b.final_law_number::int end as law_number,
+                 min(l.promulgated_on) as dated, max(l.promulgated_on) as redated,
+                 bool_or(l.promulgated_on between ${from}::date and ${to}::date) as inside
+            from parliament.bills b
+            join parliament.bill_lifecycle_current l on l.bill_key = b.bill_key
+           where b.is_canonical and b.privacy_class = 'public' and l.privacy_class = 'public'
+             and l.lifecycle_status = 'enacted'
+           group by b.final_law_year, b.final_law_number,
+                    case when b.final_law_number is null or b.final_law_year is null
+                         then b.bill_key end
+        ), numbered as (
+          select *, law_number is null as unplaced,
+                 count(dated) over (partition by law_year, law_number is null order by law_number) as below,
+                 count(dated) over (partition by law_year, law_number is null order by law_number desc) as above
+            from laws
+        ), placed as (
+          select *, max(dated) over (partition by law_year, unplaced, below) as earliest,
+                 max(redated) over (partition by law_year, unplaced, above) as latest
+            from numbered
+        )
+        select count(*) filter (where inside)::int as laws,
+               count(*) filter (where dated is null
+                 and law_year between extract(year from ${from}::date) and extract(year from ${to}::date)
+                 and (unplaced or (
+                   greatest(earliest, coalesce(latest, 'infinity')) >= ${from}::date
+                   and least(latest, coalesce(earliest, '-infinity')) <= ${to}::date)))::int
+                 as without_date,
+               count(dated) > 0 as any_date
+          from placed`.execute(db);
+      // The check may be some minutes old; without any date a zero would be no answer.
+      const row = rows[0];
+      return row?.any_date === true
+        ? ok({ laws: row.laws, withoutDate: row.without_date })
+        : err(promulgationDatesMissing());
+    } catch (e) {
+      return err(databaseError('promulgatedLaws failed', e));
+    }
+  };
+
   const billActivity = async (
     year: number,
     filter: FilterInput
   ): Promise<Result<ParliamentBillActivity, ApiError>> => {
-    const condsRes = buildBillConditions(filter);
+    const condsRes = await billConditions(filter);
     if (condsRes.isErr()) return err(condsRes.error);
     // The SAME rows parliamentBills pages: caller's filter + canonical-only.
     // The day key is attrs.last_event_date — the key the default updated_desc
@@ -3807,6 +3972,33 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
+  const speechDayCounts = async (): Promise<
+    Result<readonly ParliamentSpeechDayCount[], ApiError>
+  > => {
+    try {
+      // A failed probe reads as LEGACY for a minute; a count kept for an hour must not rest on it.
+      const population = await speechPopulation();
+      if (population === 'LEGACY')
+        return err(databaseError('canonical speeches are not readable', { code: 'NOT_CANONICAL' }));
+      // The conditions of speechActivity without a filter, so both describe the same speeches.
+      const conds = buildGlobalSpeechConditions({}, population);
+      if (conds.isErr()) return err(conds.error);
+      const rows = await db
+        .selectFrom('parliament.speeches as s')
+        .select([
+          sql<string>`s.spoken_at::text`.as('date'),
+          sql<string | null>`s.chamber`.as('chamber'),
+          sql<string>`count(*)`.as('total'),
+        ])
+        .where(composeWhere([...conds.value, sql`s.spoken_at is not null`]))
+        .groupBy(['s.spoken_at', 's.chamber'])
+        .execute();
+      return ok(rows.map((r) => ({ date: r.date, chamber: r.chamber, total: Number(r.total) })));
+    } catch (e) {
+      return err(databaseError('speechDayCounts failed', e));
+    }
+  };
+
   const findSpeech = async (
     speechKey: string
   ): Promise<Result<ParliamentSpeech | null, ApiError>> => {
@@ -3936,25 +4128,16 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       if (typeof recipient['eq'] === 'string') conds.push(sql`c.recipient = ${recipient['eq']}`);
       const rc = containsValue(recipient);
       if (rc !== undefined) {
-        const needle = '%' + escapeLike(foldDiacritics(rc)) + '%';
-        conds.push(
-          sql`lower(translate(coalesce(c.recipient, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-        );
+        conds.push(foldedMatch(sql`c.recipient`, rc));
       }
     }
     const author = containsValue(fieldFilter(filter, 'author'));
     if (author !== undefined) {
-      const needle = '%' + escapeLike(foldDiacritics(author)) + '%';
-      conds.push(
-        sql`lower(translate(coalesce(c.author_name, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-      );
+      conds.push(foldedMatch(sql`c.author_name`, author));
     }
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
-      const needle = '%' + escapeLike(foldDiacritics(q)) + '%';
-      conds.push(
-        sql`lower(translate(coalesce(c.title, ''), ${FOLD_FROM}, ${FOLD_TO})) like ${needle} escape '\\'`
-      );
+      conds.push(foldedMatch(sql`c.title`, q));
     }
     return { conds };
   };
@@ -4281,35 +4464,71 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   };
 
   // ── data freshness (B4) ─────────────────────────────────────────────────────────
+  /**
+   * From the last closed refresh that loaded each of `MAIN_TABLES` and in which no load
+   * of them failed or was left unfinished: the earliest of the tables' newest loads.
+   * A refresh goes on after a failed load, and a table can load in parts, so one
+   * successful entry does not vouch for its table. The closing entries separate the
+   * refreshes; a load between two of them counts with the later one, so one that fails
+   * there rules that refresh out. The log does not say whether a load covered the whole
+   * table. null when there is no such refresh, or without the log or the right to read it.
+   */
+  const lastLoadedAt = async (): Promise<string | null> => {
+    try {
+      const { rows } = await sql<{ readonly last_loaded_at: string | null }>`
+        with entries as (
+          select target_table, status, finished_at,
+                 count(*) filter (where target_table = ${REFRESH_CLOSED})
+                   over (order by run_id desc) as refreshes_ago
+          from etl.load_runs
+          where source_id = 'parliament'
+            and target_table = any(${[...MAIN_TABLES, REFRESH_CLOSED]}::text[])
+        ), loads as (
+          select refreshes_ago, target_table,
+                 max(finished_at) filter (where status = 'succeeded') as loaded_at,
+                 bool_or(status <> 'succeeded') as incomplete
+          from entries
+          where target_table <> ${REFRESH_CLOSED} and refreshes_ago > 0
+          group by refreshes_ago, target_table
+        )
+        select min(loaded_at)::text as last_loaded_at
+        from loads
+        group by refreshes_ago
+        having count(loaded_at) = ${MAIN_TABLES.length} and not bool_or(incomplete)
+        order by refreshes_ago
+        limit 1`.execute(db);
+      return rows[0]?.last_loaded_at ?? null;
+    } catch (e) {
+      if (LOAD_LOG_UNAVAILABLE.has((e as { code?: unknown } | null)?.code)) return null;
+      throw e;
+    }
+  };
+
   const dataFreshness = async (): Promise<Result<ParliamentDataFreshness, ApiError>> => {
     try {
+      // First, so that a load ending in between cannot make the date newer than the votes;
+      // in a statement of its own, so that a missing log does not take the vote date along.
+      const loadedAt = await lastLoadedAt();
       const row = await db
         .selectFrom('parliament.votes')
-        .select([
-          sql<string | null>`max(vote_date)::text`.as('latest_vote_date'),
-          sql<string | null>`max(updated_at)::text`.as('last_loaded_at'),
-        ])
+        .select(sql<string | null>`max(vote_date)::text`.as('latest_vote_date'))
         .where('privacy_class', '=', 'public')
         .executeTakeFirst();
-      return ok({
-        latestVoteDate: row?.latest_vote_date ?? null,
-        lastLoadedAt: row?.last_loaded_at ?? null,
-      });
+      return ok({ latestVoteDate: row?.latest_vote_date ?? null, lastLoadedAt: loadedAt });
     } catch (e) {
       return err(databaseError('dataFreshness failed', e));
     }
   };
 
   // ── AI enrichment metadata (B1 — inference-only; NON-AUTHORITATIVE) ──────────────
-  // Latest deterministic pick per key (loaded_at desc, schema_version desc). Only
-  // valid + public rows are served (control has 4,706 restricted rows that MUST be
-  // filtered; bill is all-public today but the filter is future-proof). confidence
-  // is numeric → ::text (precision-safe).
+  // One row per key decides: the newest valid one, by the time of its source. The
+  // privacy condition applies to that row. confidence is numeric → ::text (precision-safe).
   const findBillAiMetadata = async (
     billKey: string
   ): Promise<Result<ParliamentAiBillMetadata | null, ApiError>> => {
     try {
-      const row = await db
+      // The newest valid row decides; it is served only when it is public.
+      const newest = db
         .selectFrom('parliament.bill_metadata as bm')
         .select([
           'bm.summary',
@@ -4329,15 +4548,22 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         ])
         .where('bm.bill_key', '=', billKey)
         .where('bm.validation_status', '=', 'valid')
-        .where('bm.privacy_class', '=', 'public')
+        .orderBy(sql`bm.source_updated_at desc nulls last`)
         .orderBy('bm.loaded_at', 'desc')
+        // Of equally new rows, one that is not public decides.
+        .orderBy(sql`bm.privacy_class = 'public'`)
         .orderBy('bm.schema_version', 'desc')
-        // Final stable tiebreakers so the served summary is deterministic when two
-        // rows share (loaded_at, schema_version) — the versioned PK guarantees these
-        // fully disambiguate.
+        // The rest of the primary key, so that the pick never depends on where a row lies.
         .orderBy('bm.config_key', 'desc')
         .orderBy('bm.prompt_version', 'desc')
+        .orderBy('bm.model', 'desc')
+        .orderBy(sql`bm.input_text_sha256 desc`)
         .limit(1)
+        .as('newest');
+      const row = await db
+        .selectFrom(newest)
+        .selectAll()
+        .where('newest.privacy_class', '=', 'public')
         .executeTakeFirst();
       return ok(row === undefined ? null : mapAiBillMetadata(row as AiBillMetadataRow));
     } catch (e) {
@@ -4349,7 +4575,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     itemKey: string
   ): Promise<Result<ParliamentAiControlItemMetadata | null, ApiError>> => {
     try {
-      const row = await db
+      // The newest valid row decides; it is served only when it is public.
+      const newest = db
         .selectFrom('parliament.control_item_metadata as cm')
         .select([
           'cm.summary',
@@ -4369,14 +4596,22 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         ])
         .where('cm.item_key', '=', itemKey)
         .where('cm.validation_status', '=', 'valid')
-        // CRITICAL (B1): 4,706 of 9,345 rows are restricted — serve public only.
-        .where('cm.privacy_class', '=', 'public')
+        .orderBy(sql`cm.source_updated_at desc nulls last`)
         .orderBy('cm.loaded_at', 'desc')
+        // Of equally new rows, one that is not public decides.
+        .orderBy(sql`cm.privacy_class = 'public'`)
         .orderBy('cm.schema_version', 'desc')
-        // Final stable tiebreakers (deterministic summary when loaded_at/schema_version tie).
+        // The rest of the primary key, so that the pick never depends on where a row lies.
         .orderBy('cm.config_key', 'desc')
         .orderBy('cm.prompt_version', 'desc')
+        .orderBy('cm.model', 'desc')
+        .orderBy(sql`cm.input_text_sha256 desc`)
         .limit(1)
+        .as('newest');
+      const row = await db
+        .selectFrom(newest)
+        .selectAll()
+        .where('newest.privacy_class', '=', 'public')
         .executeTakeFirst();
       return ok(
         row === undefined ? null : mapAiControlItemMetadata(row as AiControlItemMetadataRow)
@@ -4433,10 +4668,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     if (legislature !== undefined) conds.push(sql`co.legislature = ${legislature}`);
     if (scope.q !== undefined) {
       // Every word must appear in the folded name (AND), as the members `q`.
-      const name = sql`lower(translate(co.name, ${FOLD_FROM}, ${FOLD_TO}))`;
-      for (const word of scope.q.split(' ')) {
-        conds.push(sql`${name} like ${'%' + escapeLike(word) + '%'} escape '\\'`);
-      }
+      for (const word of scope.q.split(' ').slice(0, NAME_WORDS_MAX))
+        conds.push(foldedMatch(sql`co.name`, word));
     }
     if (page.after !== undefined) {
       // Cursors minted under another sort/scope fail this check and surface as
@@ -4891,6 +5124,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     resolveRecipients,
     listBills,
     billStatusCounts,
+    promulgatedLaws,
     findBill,
     getBillDossierViewKeys,
     getBillEvents,
@@ -4920,6 +5154,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     getSpeechFullText,
     listSpeeches,
     speechActivity,
+    speechDayCounts,
     findSpeech,
     listMemberInitiatives,
     listMemberDeclarations,

@@ -11,7 +11,6 @@ import type { BudgetDiscoveryRepo, BudgetRepo } from './ports.js';
 import type {
   AggregatedBudgetRow,
   AggregateTimeseriesQuery,
-  ApprovedBudgetFact,
   BudgetAsOf,
   BudgetClassification,
   BudgetCommitmentFactQuery,
@@ -163,12 +162,6 @@ export const listFundingSources = (
 ): Promise<Result<readonly BudgetFundingSource[], ApiError>> => repo.listFundingSources(q);
 
 // ── budget-official (capability-gated) ────────────────────────────────────────
-
-export const listApprovedBudgetFacts = (
-  repo: BudgetRepo,
-  q: { filter: FilterInput; page: number; pageSize: number }
-): Promise<Result<GatedOffsetPage<ApprovedBudgetFact>, ApiError>> =>
-  repo.listApprovedBudgetFacts(q);
 
 export const budgetVsExecution = (
   repo: BudgetRepo,

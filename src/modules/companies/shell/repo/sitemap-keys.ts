@@ -17,10 +17,12 @@
  *    (`getIfrsFormSeries` not null); its parent rule (no non-public directory row of the code)
  *    is the kernel's directory rule, which every listed code passes;
  *  - public money: `money_flows` as payee, a receipt type (the client's `isReceiptFlow`), with a
- *    non-zero per-type sum (`getFlowSummary` and the client's `valued`). While D6 is enforced the
- *    page withholds a supplier's direct-acquisition money unless the supplier is public, checked
- *    before and after its read (`withSupplierDisclosure`): the list reads D6 before its read and
- *    again after it, and is used only under the same D6 publication.
+ *    non-zero per-type sum (`getFlowSummary` and the client's `valued`);
+ *  - direct purchases of a shown supplier with a non-zero sum in the reviewed release
+ *    (`DirectPurchasesPort`). It is read with another grant, so the companies that nothing else
+ *    holds up are read by their codes, after the cursor. While D6 is enforced the page checks it before
+ *    and after its read (`withSupplierDisclosure`): the list reads D6 before its read and again
+ *    after it, and is used only under the same D6 publication, which moves with every release.
  *
  * The page's name is the module's own (`profileFromRow` then `displayName`); a name that carries
  * a natural person's legal-form marker (the kernel's `hasNaturalPersonFormMarker`, in code) or
@@ -48,6 +50,7 @@ import {
   isOnlyTheCode,
   serviceUnavailable,
   type ApiError,
+  type DirectPurchasesPort,
   type ProdDatabase,
   type PublicSupplierCodes,
   type SitemapCandidates,
@@ -73,16 +76,13 @@ const FETCH_ROWS = 20_000;
  * hand an old list to the next refresh and keep it about 40 hours (codex review, 3 Dec).
  */
 const SHARE_TTL_SECONDS = 2 * 60 * 60;
-/** The receipt flows a company page shows as money received (the client's `FLOW_META`). */
-const RECEIPT_FLOWS = [
-  'direct_acquisition',
-  'procurement_contract',
-  'pnrr_payment',
-  'pnrr_subcontract',
-  'budget_execution',
-] as const;
-/** The flow D6 withholds from a supplier that is not public. */
-const DIRECT_ACQUISITION = 'direct_acquisition';
+/** Codes read at a time for the companies held up by direct purchases alone. */
+const CODES_PER_READ = 10_000;
+/**
+ * The receipt flows a company page shows as money received (the client's `FLOW_META`), without the
+ * kinds the kernel never returns from this table (`UNALLOCATED_FLOW_TYPES`, direct purchases).
+ */
+const RECEIPT_FLOWS = ['procurement_contract', 'pnrr_payment', 'budget_execution'] as const;
 
 const BUSY = 'another pod is building the companies list';
 const MALFORMED = 'a companies sitemap row is malformed';
@@ -90,10 +90,13 @@ const SCOPE_CHANGED =
   'the company registry or the supplier disclosure changed while the sitemap list was read';
 const FAILED = 'the companies sitemap could not be read';
 
-/** The key of a shared list: the module's own registry scope key. */
-export const companiesShareKey = (scopeKey: string): string => `sitemap:companies:${scopeKey}`;
+/**
+ * The key of a shared list: the module's own registry scope key. Its version moves when the rule of
+ * the list does: a list built under another rule is never read.
+ */
+export const companiesShareKey = (scopeKey: string): string => `sitemap:companies:v2:${scopeKey}`;
 
-/** One streamed row: the code, the fields the page names it by, and what holds it up. */
+/** One streamed row: the code and the fields the page names it by. */
 interface CompanyRow {
   readonly cui: unknown;
   readonly p_name: unknown;
@@ -101,10 +104,6 @@ interface CompanyRow {
   readonly p_legal_form: unknown;
   readonly p_eligibility_reason: unknown;
   readonly core_name: unknown;
-  /** A typed year, an IFRS-file year, or money other than direct acquisitions. */
-  readonly held_up: unknown;
-  /** Direct-acquisition money (D6 decides whether the page shows it). */
-  readonly da_money: unknown;
 }
 
 const textOrNull = (value: unknown): value is string | null =>
@@ -169,9 +168,24 @@ const ifrsLeg = sql`
  */
 const noIfrsLeg = sql`select p0.cui from companies_v2.onrc_published_profiles p0 where false`;
 
+/** The columns of a listed company, and the profiles that open: the page's own conditions. */
+const listedColumns = sql`p.cui, p.name as p_name, p.name_basis as p_name_basis,
+         p.legal_form as p_legal_form, p.eligibility_reason as p_eligibility_reason,
+         o.name as core_name`;
+const openProfiles = sql`companies_v2.onrc_published_profiles p
+    join core.organizations o on o.cui = p.cui and o.kind = 'company' and o.privacy_class = 'public'`;
+const eligibleIn = (editionId: string) => sql`p.edition_id = ${sql.lit(editionId)}::bigint
+     and p.legal_person_eligibility = 'eligible'`;
+
+/** The open, eligible profiles among `codes`, with their names. */
+const companiesByCode = (editionId: string, codes: readonly string[]) => sql<CompanyRow>`
+  select ${listedColumns}
+    from ${openProfiles}
+   where ${eligibleIn(editionId)} and p.cui = any(${codes}::text[])`;
+
 /**
- * The whole-edition statement: the open, eligible profiles with substance, their names, and
- * what holds each up. Its values are literals (a cursor's statement takes no parameters): the
+ * The whole-edition statement: the open, eligible profiles with substance other than direct
+ * purchases, and their names. Its values are literals (a cursor's statement takes no parameters): the
  * edition id is checked digits, the rest are this module's constants. The IFRS-file leg is read
  * only while the page's own probe can read both IFRS views; otherwise the statement names
  * neither. Exported for its test.
@@ -194,28 +208,20 @@ export const companiesStatement = (editionId: string, options: { readonly ifrs: 
   ), ifrs as (
     ${options.ifrs ? ifrsLeg : noIfrsLeg}
   ), money as (
-    select m.cui,
-           bool_or(m.flow_type <> ${sql.lit(DIRECT_ACQUISITION)}) as other,
-           bool_or(m.flow_type = ${sql.lit(DIRECT_ACQUISITION)}) as da
+    select distinct m.cui
       from (select mf.payee_cui as cui, mf.flow_type
               from flows.money_flows mf
              where mf.payee_cui is not null
                and mf.flow_type in (${sql.join(RECEIPT_FLOWS.map((flow) => sql.lit(flow)))})
              group by mf.payee_cui, mf.flow_type
             having coalesce(sum(mf.amount_ron), 0) <> 0) m
-     group by m.cui
   )
-  select p.cui, p.name as p_name, p.name_basis as p_name_basis, p.legal_form as p_legal_form,
-         p.eligibility_reason as p_eligibility_reason, o.name as core_name,
-         (t.cui is not null or i.cui is not null or coalesce(mo.other, false)) as held_up,
-         coalesce(mo.da, false) as da_money
-    from companies_v2.onrc_published_profiles p
-    join core.organizations o on o.cui = p.cui and o.kind = 'company' and o.privacy_class = 'public'
+  select ${listedColumns}
+    from ${openProfiles}
     left join typed t on t.cui = p.cui
     left join ifrs i on i.cui = p.cui
     left join money mo on mo.cui = p.cui
-   where p.edition_id = ${sql.lit(editionId)}::bigint
-     and p.legal_person_eligibility = 'eligible'
+   where ${eligibleIn(editionId)}
      and (t.cui is not null or i.cui is not null or mo.cui is not null)`;
 
 type Listed =
@@ -250,6 +256,8 @@ export interface CompaniesSitemapDeps {
   readonly share: SitemapShare | null;
   /** Site-wide D6: whether a supplier's direct-acquisition money shows on its page. */
   readonly supplierDisclosure: SupplierDisclosurePort;
+  /** The direct purchases of the page, from the reviewed release. */
+  readonly directPurchases: Pick<DirectPurchasesPort, 'suppliersWithMoney' | 'shownSuppliers'>;
   /** Whether the page can read the IFRS views now (the module's own probe; an error fails). */
   readonly ifrsReadable: () => Promise<Result<boolean, ApiError>>;
 }
@@ -349,6 +357,11 @@ export const makeCompaniesSitemapSources = (
           const after = await readShare();
           if ('codes' in after) return { kind: 'shared', codes: after.codes };
           if (isAbandoned()) throw new AbandonedError();
+          const purchases = await deps.directPurchases.suppliersWithMoney();
+          if (purchases.isErr()) throw new ScopeReadError(purchases.error);
+          /** The suppliers with money that nothing else has held up so far. */
+          const byPurchases = new Set(purchases.value);
+          if (isAbandoned()) throw new AbandonedError();
           await sql`declare sitemap_companies no scroll cursor for ${companiesStatement(editionId, {
             ifrs: ifrs.value,
           })}`.execute(trx);
@@ -357,6 +370,32 @@ export const makeCompaniesSitemapSources = (
           let droppedShownNameMarker = 0;
           let droppedNameless = 0;
           let droppedWithheldMoney = 0;
+          /** Lists a company by the name its page shows; `shows`: whether its page has substance. */
+          const consider = (row: CompanyRow, shows: (cui: string) => boolean): void => {
+            if (
+              typeof row.cui !== 'string' ||
+              !textOrNull(row.p_name) ||
+              !textOrNull(row.p_name_basis) ||
+              !textOrNull(row.p_legal_form) ||
+              !textOrNull(row.p_eligibility_reason) ||
+              !textOrNull(row.core_name)
+            ) {
+              throw new MalformedError();
+            }
+            withSubstance += 1;
+            const cui = row.cui;
+            const profile = profileFromRow(nameRow({ ...row, cui }), false);
+            const shown = displayName(row.core_name ?? '', profile, cui, false).name;
+            if (isOnlyTheCode(shown, cui) || isBlankName(shown)) {
+              droppedNameless += 1;
+            } else if (hasNaturalPersonFormMarker(shown)) {
+              droppedShownNameMarker += 1;
+            } else if (shows(cui)) {
+              codes.push(cui);
+            } else {
+              droppedWithheldMoney += 1;
+            }
+          };
           for (;;) {
             if (isAbandoned()) throw new AbandonedError();
             const page =
@@ -365,32 +404,25 @@ export const makeCompaniesSitemapSources = (
               );
             if (page.rows.length === 0) break;
             for (const row of page.rows) {
-              if (
-                typeof row.cui !== 'string' ||
-                !textOrNull(row.p_name) ||
-                !textOrNull(row.p_name_basis) ||
-                !textOrNull(row.p_legal_form) ||
-                !textOrNull(row.p_eligibility_reason) ||
-                !textOrNull(row.core_name) ||
-                typeof row.held_up !== 'boolean' ||
-                typeof row.da_money !== 'boolean'
-              ) {
-                throw new MalformedError();
-              }
-              withSubstance += 1;
-              const cui = row.cui;
-              const profile = profileFromRow(nameRow({ ...row, cui }), false);
-              const shown = displayName(row.core_name ?? '', profile, cui, false).name;
-              if (isOnlyTheCode(shown, cui) || isBlankName(shown)) {
-                droppedNameless += 1;
-              } else if (hasNaturalPersonFormMarker(shown)) {
-                droppedShownNameMarker += 1;
-              } else if (row.held_up || suppliers === null || suppliers.has(cui)) {
-                // Held up by more than direct acquisitions, D6 off, or a public supplier.
-                codes.push(cui);
-              } else {
-                droppedWithheldMoney += 1;
-              }
+              consider(row, () => true);
+              byPurchases.delete(row.cui as string);
+            }
+          }
+          // The companies direct purchases alone hold up: under the page's own two gates.
+          const rest = [...byPurchases];
+          const cleared = await deps.directPurchases.shownSuppliers(rest);
+          if (cleared.isErr()) throw new ScopeReadError(cleared.error);
+          for (let start = 0; start < rest.length; start += CODES_PER_READ) {
+            if (isAbandoned()) throw new AbandonedError();
+            const page = await companiesByCode(
+              editionId,
+              rest.slice(start, start + CODES_PER_READ)
+            ).execute(trx);
+            for (const row of page.rows) {
+              consider(
+                row,
+                (cui) => cleared.value.has(cui) && (suppliers === null || suppliers.has(cui))
+              );
             }
           }
           if (isAbandoned()) throw new AbandonedError();

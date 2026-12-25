@@ -26,6 +26,7 @@ import {
   DA_OUTCOMES,
   DA_TOTALS_GROUPS,
   DA_COUNTED_VALUE_BASIS,
+  purchaseNames,
   toItem,
   toPurchase,
   toTotals,
@@ -303,11 +304,12 @@ export const getDaPurchase = async (
     const record = await reader.purchaseById(purchaseId);
     if (record.isErr()) return err(record.error);
     if (record.value === null) return err(notFound('Direct acquisition not found.', 'purchase'));
-    const purchase = toPurchase(record.value);
-    if (purchase.isErr()) return err(purchase.error);
     const itemRecords = await reader.itemsOf(purchaseId);
     if (itemRecords.isErr()) return err(itemRecords.error);
-    const items = mapAll(itemRecords.value, toItem);
+    const names = purchaseNames(record.value, itemRecords.value);
+    const purchase = toPurchase(record.value, names);
+    if (purchase.isErr()) return err(purchase.error);
+    const items = mapAll(itemRecords.value, (item) => toItem(item, names));
     if (items.isErr()) return err(items.error);
     return ok({ ...envelope, purchase: purchase.value, items: items.value });
   });

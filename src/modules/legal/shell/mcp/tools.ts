@@ -50,7 +50,7 @@ import {
   type LegalSearchDeps,
   type ResolveLegalFiltersDeps,
 } from '../../core/usecases.js';
-import { exposeBridged } from '../../core/v2/bridge.js';
+import { exposeBridged, unknownWhy } from '../../core/v2/bridge.js';
 import { noticesShown } from '../../core/v2/notices.js';
 import { V2_CONSOLIDATION_CAVEAT } from '../../core/v2/search.js';
 
@@ -68,6 +68,10 @@ import type { V2DefaultForm } from '../../core/v2/forms.js';
 
 /** The client search page's `q` bound (`legalFinderSearchSchema`). */
 const CLIENT_SEARCH_Q_MAX = 400;
+
+/** An assistant cannot see what the default leaves out, so it is told. */
+const REPEALED_LEFT_OUT =
+  'O căutare după cuvinte nu include actele abrogate sau ieșite din vigoare; ca să le incluzi, folosește includeHistorical: true.';
 
 export interface LegalMcpDeps {
   readonly acts: LegalActsRepo;
@@ -164,7 +168,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     name: 'get_legal_act',
     title: 'Legal act details',
     description:
-      'One act by numeric ID or exact, unique citation. Includes status evidence, canonical document, AI summary, aliases and incoming amendment references. Several references can come from one act. Ambiguous citations return candidate IDs.',
+      'One act by numeric ID, exact unique citation (Legea 143/2012 or Law 143/2012), or common name such as codul rutier. Includes status evidence, canonical document, AI summary, aliases and incoming amendment references. Several references can come from one act. Ambiguous citations return candidate IDs.',
     inputShape: getLegalActInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);
@@ -192,9 +196,13 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         item: exposeBridged(shownCard),
         meta: provenanceMeta(provenance, note),
         summary:
-          (card.bridged === false
-            ? `${card.displayCitation} — status unknown (not in the previous corpus); ${amendmentCountPhrase(null)}.`
-            : `${card.displayCitation} — status: ${card.status}; ${amendmentCountPhrase(card.amendedAfterPublication)}.`) +
+          `${card.displayCitation} — ${
+            card.statusStated !== false
+              ? `status: ${card.status}`
+              : card.bridged === false
+                ? `status unknown (${unknownWhy(card)})`
+                : 'status unknown (not evaluated)'
+          }; ${amendmentCountPhrase(card.bridged === false ? null : card.amendedAfterPublication)}.` +
           (note === null ? '' : ` ${note}`),
       };
     },
@@ -204,7 +212,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     name: 'search_legal_acts',
     title: 'Legislation and provision search',
     description:
-      'Romanian legal acts and article excerpts from canonical text, with citations and reading links. Matches identifiers, then meaning where available or bounded text search. Supports status, subject, category, type and year filters.',
+      'Romanian legal acts and article excerpts from canonical text, with citations and reading links. Matches identifiers including repealed acts, then meaning where available or bounded text search. Supports status, subject, category, type and year filters.',
     inputShape: searchLegalActsInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -226,7 +234,10 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         limit: intArg(args, 'limit', 20),
       });
       if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.search, res.error);
-      const { acts: actHits, sections, caveats } = res.value;
+      const { acts: actHits, sections } = res.value;
+      const caveats = boolArg(args, 'includeHistorical')
+        ? res.value.caveats
+        : [...res.value.caveats, REPEALED_LEFT_OUT];
       // What answered and how complete it is (I-23: these were dropped here).
       const completeness = {
         engine: res.value.engine,
@@ -239,8 +250,8 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       };
       // Stamp each hit with its own version note: an agent quoting one act must
       // not have to infer provenance from a set-level caveat.
-      const unbridged = new Set(
-        actHits.filter((h) => h.act.bridged === false).map((h) => h.act.actId)
+      const unstated = new Set(
+        actHits.filter((h) => h.act.statusStated === false).map((h) => h.act.actId)
       );
       const stampedActs = actHits.map((h) => ({
         ...h,
@@ -249,7 +260,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       }));
       const stampedSections = sections.map((s) => ({
         ...s,
-        ...(unbridged.has(s.actId) && { status: null }),
+        ...(unstated.has(s.actId) && { status: null }),
         textProvenance: noteFor(s.provenance),
       }));
       return {
@@ -297,7 +308,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
           link: actLink(act.actId),
           items: [],
           meta: { next: null, known: false },
-          summary: `${act.displayCitation}: references unknown (the act is not in the previous corpus).`,
+          summary: `${act.displayCitation}: references unknown (${unknownWhy(act)}).`,
         };
       }
       if (direction === 'out') {
@@ -378,7 +389,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     name: 'get_legal_act_timeline',
     title: 'Legal act timeline',
     description:
-      'Chronological status and amendment history from the portal and Monitorul Oficial. Excludes judicial decisions that merely cite amendments to non-court acts. Administrative court, court-to-court and repeal references remain in scope.',
+      'Chronological status and amendment history from the portal and Monitorul Oficial. Excludes judicial decisions that merely cite amendments to non-court acts. Administrative court, court-to-court and repeal references remain in scope. Repeals may be partial.',
     inputShape: getLegalActTimelineInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);
@@ -406,7 +417,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
           link: `${actLink(act.actId)}#act-timeline-heading`,
           items: [],
           meta: { complete: null, known: false },
-          summary: `${act.displayCitation}: timeline unknown (the act is not in the previous corpus).`,
+          summary: `${act.displayCitation}: timeline unknown (${unknownWhy(act)}).`,
         };
       }
       const res = await getActTimeline(acts, graph, act.actId);

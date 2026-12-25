@@ -399,7 +399,8 @@ entity-360/global-search/compare pick PNRR up without kernel edits.
   flow), `pnrr_commitment` (obligation; `amount_eur` NULL; **never summed with
   payments**), `pnrr_subcontract` (procurement award; ONE per acquisition;
   `amount_eur` NULL). Added to `shared/core/types.ts` `FLOW_TYPES` so GraphQL/MCP
-  enums stay in sync.
+  enums stay in sync. Since 2026-12-24 no kernel read returns `pnrr_subcontract`
+  (`UNALLOCATED_FLOW_TYPES`): the source does not divide its values among the parties.
 - **Authority split (declared per question):**
   - Unified **entity-360 flow summary / counterparty network / cross-source
     totals** → kernel `FlowsRepo` over `flows.money_flows` (`/api/v1/entities/:cui/flows`).

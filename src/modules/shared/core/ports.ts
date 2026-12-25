@@ -15,12 +15,15 @@ import type {
   CountyRef,
   Counterparty,
   Cui,
+  DirectPurchaseBuyer,
+  DirectPurchases,
   Document,
   EntityProfileSlice,
   FlowAggregateGroup,
   FlowDirection,
   FlowSummary,
   IncomingMoney,
+  IsoDate,
   MoneyFlow,
   OrgIdentifier,
   OrgNameMatch,
@@ -137,6 +140,24 @@ export interface SupplierDisclosurePort {
   privacyAsOf(): Promise<Result<string | null, ApiError>>;
 }
 
+/**
+ * Direct purchases as the reviewed release has them, from `DIRECT_PURCHASES_FROM` on. A supplier's
+ * are read only while its code is disclosed and shown; any other code is answered like one without
+ * purchases.
+ */
+export interface DirectPurchasesPort {
+  /** A supplier's (`in`) or a buyer's (`out`) purchases; null while the release counts none at all. */
+  yearsOf(cui: Cui, direction: FlowDirection): Promise<Result<DirectPurchases | null, ApiError>>;
+  /** A supplier's buyers, largest sum first, then in code order. */
+  buyersOf(cui: Cui, limit: number): Promise<Result<readonly DirectPurchaseBuyer[], ApiError>>;
+  /** The finalization day of the release's newest counted purchase; null while it counts none. */
+  through(): Promise<Result<IsoDate | null, ApiError>>;
+  /** Every disclosed supplier code whose purchases have a sum other than 0. */
+  suppliersWithMoney(): Promise<Result<readonly Cui[], ApiError>>;
+  /** The codes among `cuis` that `yearsOf` answers for as suppliers. */
+  shownSuppliers(cuis: readonly Cui[]): Promise<Result<ReadonlySet<Cui>, ApiError>>;
+}
+
 export interface FlowsRepo {
   /**
    * Aggregated flow summary. `byYear` (per-(year, flow_type)) is computed ONLY when
@@ -160,8 +181,8 @@ export interface FlowsRepo {
    * A payee's incoming money (Company.publicMoney), read one statement after the other
    * on ONE held pool connection: the same figures as `getFlowSummary(cui, 'in', true)`
    * and `getTopCounterparties(cui, 'in', limit)` with the same options. Two orders the
-   * pair left open are fixed: payers with equal sums are taken in payer-code text order
-   * (so which of them fill the last places is fixed), and the per-type rows come largest
+   * pair left open are fixed: payers with equal sums are taken in payer-code text order,
+   * then by flow type (so which of them fill the last places is fixed), and the per-type rows come largest
    * total first. The pair ran four statements over the same flows at once, each on its
    * own pool connection, for seconds on a high-degree payee.
    */
@@ -171,44 +192,18 @@ export interface FlowsRepo {
     options?: FlowReadOptions
   ): Promise<Result<IncomingMoney, ApiError>>;
   listFlows(cui: Cui, options: FlowListOptions): Promise<Result<CursorPage<MoneyFlow>, ApiError>>;
+  /** Not served today. An edge adds every flow type: split it by type before serving it (§14.6). */
   getCounterpartyNetwork(
     rootCui: Cui,
     depth: number,
     nodeLimit: number,
     options?: FlowReadOptions
   ): Promise<Result<CounterpartyNetwork, ApiError>>;
+  /** Not served today. Without a `flowType` filter a group adds every flow type, except by `flow_type`. */
   aggregateFlows(
     groupBy: 'year' | 'flow_type' | 'county' | 'cpv',
     filters: { flowType?: string; yearFrom?: number; yearTo?: number }
   ): Promise<Result<readonly FlowAggregateGroup[], ApiError>>;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Search — hybrid contract (§4.5)
-// ─────────────────────────────────────────────────────────────────────────────
-
-export interface SearchRepo {
-  /**
-   * Count search.documents whose `cuis` array contains the CUI.
-   *
-   * KNOWN WRONG, KEPT DELIBERATELY (user decision 2026-08-26: leave
-   * `search.documents` alone). The projection behind this count is only
-   * partially maintained, so `Entity.documentCount` under-reports for several
-   * doc types. Retiring it is D6 in SEARCH_LAYER_REVIEW_2026-08-25.md, which was
-   * considered and explicitly deferred — do not "fix" the count here; the fix is
-   * to re-point the surface at domain tables or at SourcePresence.
-   */
-  countByCui(cui: Cui, options?: DocumentReadOptions): Promise<Result<number, ApiError>>;
-  // `fallbackTextSearch` was removed 2026-08-25: it had NO production caller
-  // (tests only) and did not pin visibility — dead code with weaker privacy
-  // than its live sibling (SEARCH_LAYER_REVIEW_2026-08-25.md D9).
-  //
-  // `searchEntities` followed it 2026-08-26 (D5). It was the global search's
-  // degrade path: `title/body/doc_id ILIKE '%q%'` over 13.8M rows with no
-  // trigram index — a sequential scan that turned a search outage into a
-  // database incident while looking like a working fallback. The outage path is
-  // now an exact-CUI lookup over the indexed identity spine, in the usecase, so
-  // this port keeps exactly one method and one reader of `search.documents`.
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -219,10 +214,11 @@ export interface NaturalPersonFormRepo {
   /**
    * The codes among `cuis` for which the published registry edition, or any
    * sealed one, records what can be a natural person's form
-   * (`isNaturalPersonCode`): a name served for one of them is served
-   * masked. One read per page of codes; none when no code is given.
+   * (`isNaturalPersonCode`), and those the platform lists as a person's
+   * (`core.person_codes`): a name served for one of them is served masked. One
+   * read per page of codes; none when no code is given.
    *
-   * Err: the forms could not be read, or no edition is published. A caller
+   * Err: the forms or the list could not be read, or no edition is published. A caller
    * then serves no name: an answer without this read is never a masked one.
    */
   naturalPersonCodes(

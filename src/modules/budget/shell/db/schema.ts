@@ -18,11 +18,6 @@
  * here so the repo cannot select them by accident.
  */
 
-import type { ColumnType } from 'kysely';
-
-/** A read-only timestamptz returned as an ISO string. */
-type Tstz = ColumnType<string, never, never>;
-
 // ── execution facts (RANGE year → LIST report_type → LIST account_category) ────
 
 export interface BudgetExecutionLineItemsTable {
@@ -254,23 +249,6 @@ export interface BudgetFundingSourcesCompatView {
 
 // ── budget-official (un-partitioned; capability-gated on row presence) ────────
 
-export interface BudgetApprovedBudgetFactsTable {
-  fact_id: string;
-  budget_year: number;
-  measure_year: number | null;
-  budget_component: string | null;
-  functional_code: string | null;
-  economic_code: string | null;
-  funding_source: string | null;
-  program_code: string | null;
-  ordonator_code: string | null;
-  label: string | null;
-  measure_kind: string | null;
-  amount_value: string | null; // numeric → string
-  unit: string | null;
-  loaded_at: Tstz | null;
-}
-
 export interface BudgetExecutionVsBudgetView {
   bgc_fact_id: string | null;
   period_year: number | null;
@@ -427,7 +405,6 @@ declare module '@/modules/shared/shell/db/types.js' {
     'budget.budget_sectors': BudgetSectorsTable;
     'budget.funding_sources': BudgetFundingSourcesTable;
     'budget.v_funding_sources_compat': BudgetFundingSourcesCompatView;
-    'budget.approved_budget_facts': BudgetApprovedBudgetFactsTable;
     'budget.execution_vs_budget': BudgetExecutionVsBudgetView;
     'budget.bgc_official_facts': BudgetBgcOfficialFactsTable;
     'budget.approved_budget_lines': BudgetApprovedBudgetLinesTable;

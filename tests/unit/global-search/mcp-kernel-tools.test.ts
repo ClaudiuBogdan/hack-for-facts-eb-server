@@ -79,7 +79,6 @@ const build = (opts: {
   resolve?: Parameters<typeof ok>[0] | 'err' | 'null';
   territory?: Territory | null;
   entityOrg?: Organization | null;
-  count?: number | 'err';
   flowsRepo?: Entity360Deps['flowsRepo'];
   presenceUnavailable?: boolean;
 }): readonly KernelMcpTool[] => {
@@ -93,9 +92,6 @@ const build = (opts: {
   const getIdentifiers = vi.fn(async () => ok([]));
   const getFlowSummary = vi.fn(async (_cui: string, dir: 'in' | 'out') =>
     ok(flow(dir, dir === 'in' ? 3 : 1))
-  );
-  const countByCui = vi.fn(async () =>
-    opts.count === 'err' ? err(databaseError('unavailable')) : ok(opts.count ?? 7)
   );
   const registry = {
     list: () => [
@@ -113,7 +109,6 @@ const build = (opts: {
   const entity360Deps = {
     identityRepo,
     flowsRepo: opts.flowsRepo ?? { getFlowSummary },
-    searchRepo: { countByCui } as never,
     registry,
   } as unknown as Entity360Deps;
 
@@ -163,20 +158,21 @@ describe('get_entity_snapshot', () => {
     expect(res.link).toBe('https://transparenta.eu/entities/4305857');
     const item = res.item as Record<string, unknown>;
     expect(item['cui']).toBe('4305857');
-    expect(item['documentCount']).toBe(7);
+    // Pinned whole: a field of the snapshot is part of the tool's contract.
+    expect(Object.keys(item)).toEqual([
+      ...['cui', 'organization', 'territory', 'flowsIn', 'flowsOut', 'presence'],
+    ]);
+    expect(res.meta).toEqual({ unavailableSources: [] });
     expect(res.summary).toContain('Municipiul Cluj-Napoca');
     expect(res.summary).toContain('inbound');
   });
 
-  it('distinguishes missing source and count reads from an observed zero', async () => {
-    const snapshot = (count: number | 'err') =>
-      tool(build({ count, presenceUnavailable: true }), 'get_entity_snapshot').handler({
-        cui: '4305857',
-      });
-    const unavailable = await snapshot('err');
-    expect(unavailable.item).toMatchObject({ documentCount: null, presence: [] });
-    expect(unavailable.meta).toMatchObject({ unavailableSources: ['budget'] });
-    expect((await snapshot(0)).item).toMatchObject({ documentCount: 0 });
+  it('names a source that could not be read instead of reporting it absent', async () => {
+    const res = await tool(build({ presenceUnavailable: true }), 'get_entity_snapshot').handler({
+      cui: '4305857',
+    });
+    expect(res.item).toMatchObject({ presence: [] });
+    expect(res.meta).toEqual({ unavailableSources: ['budget'] });
   });
 
   it('reports known subtotals and unavailable totals for each direction and flow type', async () => {
@@ -199,11 +195,10 @@ describe('get_entity_snapshot', () => {
               ? {
                   count: '6',
                   known_amount_count: '3',
-                  total: '10.25',
                   min_year: 2024,
                   max_year: 2025,
                 }
-              : { count: '2', known_amount_count: '0', total: '0', min_year: 2024, max_year: 2024 },
+              : { count: '2', known_amount_count: '0', min_year: 2024, max_year: 2024 },
           ];
         },
       })
@@ -215,23 +210,33 @@ describe('get_entity_snapshot', () => {
       flowsIn: {
         count: 6,
         knownAmountCount: 3,
-        knownAmountRon: '10.25',
+        // Three kinds: neither a total nor a subtotal over them.
+        knownAmountRon: null,
         totalAmountRon: null,
+        totalNullReason: 'different_kinds',
         byYear: null,
         byFlowType: [
           { flowType: 'mixed', knownAmountCount: 2, knownAmountRon: '10.25', totalAmountRon: null },
-          { flowType: 'unknown', knownAmountCount: 0, knownAmountRon: null, totalAmountRon: null },
           {
             flowType: 'known_zero',
             knownAmountCount: 1,
             knownAmountRon: '0.00',
             totalAmountRon: '0.00',
           },
+          { flowType: 'unknown', knownAmountCount: 0, knownAmountRon: null, totalAmountRon: null },
         ],
       },
-      flowsOut: { count: 2, knownAmountCount: 0, knownAmountRon: null, totalAmountRon: null },
+      flowsOut: {
+        count: 2,
+        knownAmountCount: 0,
+        knownAmountRon: null,
+        totalAmountRon: null,
+        totalNullReason: 'missing_amounts',
+      },
     });
-    expect(res.summary).toContain('known subtotal 10.25 RON for 3 of 6');
+    expect(res.summary).toContain(
+      '6 inbound flows of 3 kinds, not added together: mixed: known subtotal 10.25 RON for 2 of 3, known_zero: 0.00 RON, unknown: RON amounts unavailable; 2 outbound flows'
+    );
     expect(res.summary).toContain('2 outbound flows (RON amounts unavailable)');
   });
 
@@ -241,7 +246,7 @@ describe('get_entity_snapshot', () => {
         respond: (sql) =>
           sql.includes('group by')
             ? []
-            : [{ count: '0', known_amount_count: '0', total: '0', min_year: null, max_year: null }],
+            : [{ count: '0', known_amount_count: '0', min_year: null, max_year: null }],
       })
     );
     const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
@@ -251,11 +256,64 @@ describe('get_entity_snapshot', () => {
         knownAmountCount: 0,
         knownAmountRon: '0',
         totalAmountRon: '0',
+        totalNullReason: null,
         byFlowType: [],
         byYear: null,
       },
     });
     expect(res.summary).toContain('0 inbound flows (0 RON)');
+  });
+
+  it('never adds a commitment to its payments, inbound or outbound, and names three kinds at most', async () => {
+    const kinds = [
+      { flow_type: 'procurement_contract', count: '2', known_amount_count: '2', total: '4.25' },
+      { flow_type: 'pnrr_payment', count: '5', known_amount_count: '5', total: '305.70' },
+      { flow_type: 'direct_acquisition', count: '1', known_amount_count: '1', total: '1.15' },
+      { flow_type: 'pnrr_commitment', count: '3', known_amount_count: '3', total: '512.30' },
+    ];
+    const flowsRepo = makeFlowsRepo(
+      makeCapturingDb([], {
+        respond: (sql) =>
+          sql.includes('group by')
+            ? kinds
+            : [{ count: '11', known_amount_count: '11', min_year: 2022, max_year: 2026 }],
+      })
+    );
+    const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
+    const text = JSON.stringify(res);
+    for (const mixed of ['823.40', '818.00', '5.40', '309.95']) expect(text).not.toContain(mixed);
+    for (const direction of ['inbound', 'outbound']) {
+      expect(res.summary).toContain(
+        `11 ${direction} flows of 4 kinds, not added together: pnrr_commitment: 512.30 RON, pnrr_payment: 305.70 RON, procurement_contract: 4.25 RON and 1 more kind`
+      );
+    }
+    const item = res.item as Record<'flowsIn' | 'flowsOut', Record<string, unknown>>;
+    for (const flows of [item.flowsIn, item.flowsOut]) {
+      expect(flows).toMatchObject({
+        ...{ count: 11, totalAmountRon: null, knownAmountRon: null },
+        totalNullReason: 'different_kinds',
+      });
+      expect(flows['byFlowType']).toHaveLength(4);
+    }
+  });
+
+  it('keeps the total of flows that are all of one kind, also with missing amounts', async () => {
+    const flowsRepo = makeFlowsRepo(
+      makeCapturingDb([], {
+        respond: (sql) =>
+          sql.includes('group by')
+            ? [{ flow_type: 'pnrr_payment', count: '6', known_amount_count: '3', total: '10.25' }]
+            : [{ count: '6', known_amount_count: '3', min_year: 2024, max_year: 2025 }],
+      })
+    );
+    const res = await tool(build({ flowsRepo }), 'get_entity_snapshot').handler({ cui: ORG.cui });
+    expect(res.item).toMatchObject({
+      flowsIn: {
+        ...{ totalAmountRon: null, knownAmountRon: '10.25' },
+        totalNullReason: 'missing_amounts',
+      },
+    });
+    expect(res.summary).toContain('known subtotal 10.25 RON for 3 of 6');
   });
 
   it('summarizes a CUI with no organization record', async () => {

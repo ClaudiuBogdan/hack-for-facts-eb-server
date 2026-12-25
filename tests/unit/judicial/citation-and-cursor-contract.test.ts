@@ -95,6 +95,7 @@ const fixture = (respond: Respond = () => []) => {
     db,
     registry: createContributorRegistry(),
     legalActLoader: () => undefined,
+    casesByActEnabled: true,
   });
   const schema = makeExecutableSchema({
     typeDefs: GLUE_TYPEDEFS + module.graphqlSlice.typeDefs,

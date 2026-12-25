@@ -14,7 +14,7 @@ import type { NgoOrganizationProfile, NgoRegistryProfile } from '../../core/orga
 import type { Result } from 'neverthrow';
 
 export const ngoOrganizationTypeDefs = `
-  "not_loaded is missing coverage, never a negative fact. not_released is emitted only by purpose, when the organization's observations disagree."
+  "not_loaded is missing coverage, never a negative fact. not_released is emitted only by purpose, when the organization's observations disagree or the text is withheld."
   enum NgoSectionAvailability {
     available
     not_loaded
@@ -24,10 +24,10 @@ export const ngoOrganizationTypeDefs = `
     cui: CUI!
     method: NgoIdentityMethod!
   }
-  "RNONG purpose (Scop) of the organization's registry observations; provenance is the profile's snapshot. available with null text: blank source cell. not_loaded: purposes are not loaded for every observation. not_released: the observations disagree (conflicts lists purpose)."
+  "RNONG purpose (Scop) of the organization's registry observations; provenance is the profile's snapshot. available with null text: blank source cell. not_loaded: purposes are not loaded for every observation. not_released: the observations disagree (conflicts lists purpose), or the text is withheld (conflicts does not list it)."
   type NgoPurposeSection {
     availability: NgoSectionAvailability!
-    "Full source text as published, trimmed at the ends; source masking tokens such as <PERSON> are kept."
+    "Full source text as published, trimmed at the ends; source masking tokens such as <PERSON> are kept, and the series and number of an identity card are replaced by a mark."
     text: String
   }
   "ANAF registration assertions of the admitted observation. Registration state, fiscal inactivity and inactive-register removal are not legal dissolution."

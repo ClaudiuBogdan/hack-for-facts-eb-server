@@ -263,20 +263,6 @@ export interface BudgetFundingSource {
 
 // ── budget-official (capability-gated) ────────────────────────────────────────
 
-export interface ApprovedBudgetFact {
-  readonly factId: string;
-  readonly budgetYear: number;
-  readonly measureYear: number | null;
-  readonly budgetComponent: string | null;
-  readonly functionalCode: string | null;
-  readonly economicCode: string | null;
-  readonly programCode: string | null;
-  readonly label: string | null;
-  readonly measureKind: string | null;
-  readonly amountValue: Money | null;
-  readonly unit: string | null;
-}
-
 export interface BudgetVsExecutionRow {
   readonly componentKey: string | null;
   readonly section: string | null;

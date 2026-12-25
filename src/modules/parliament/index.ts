@@ -17,6 +17,18 @@
 
 import './shell/db/schema.js';
 
+import {
+  PARLIAMENT_TEXTS,
+  withTextMasked,
+  type ContributorRegistry,
+  type GraphqlSlice,
+  type KernelMcpTool,
+  type LegalActByIdLoader,
+  type MeiliClient,
+  type ProdDatabase,
+  type SourceContributor,
+} from '@/modules/shared/index.js';
+
 import { makeParliamentContributor } from './shell/contributor.js';
 import { makeParliamentResolvers } from './shell/graphql/resolvers.js';
 import { parliamentTypeDefs } from './shell/graphql/typedefs.js';
@@ -24,17 +36,13 @@ import { makeParliamentMcpTools } from './shell/mcp/tools.js';
 import { makeParliamentRepo } from './shell/repo/parliament-repo.js';
 import { makeParliamentRoutes } from './shell/rest/routes.js';
 import { makeSpeechSearch, type SpeechSearchConfig } from './shell/search/speech-search.js';
+import {
+  makeSpeechDayCounts,
+  type SpeechDayCountFailure,
+  type SpeechDayCounts,
+} from './shell/speech-day-counts.js';
 
 import type { ParliamentRepo } from './core/ports.js';
-import type {
-  ContributorRegistry,
-  GraphqlSlice,
-  KernelMcpTool,
-  LegalActByIdLoader,
-  MeiliClient,
-  ProdDatabase,
-  SourceContributor,
-} from '@/modules/shared/index.js';
 import type { FastifyPluginAsync } from 'fastify';
 import type { Kysely } from 'kysely';
 
@@ -57,9 +65,13 @@ export interface ParliamentModuleDeps {
    * ETag keeps revalidation cheap after it expires.
    */
   readonly transcriptCacheTtlSeconds?: number;
+  /** Keep the speech counts in this process; told once when counts begin to fail. Off without it. */
+  readonly onSpeechDayCountFailure?: (failure: SpeechDayCountFailure) => void;
 }
 
 export interface ParliamentModule {
+  /** The kept speech counts; the app starts and closes them. */
+  readonly speechDayCounts?: SpeechDayCounts;
   readonly repo: ParliamentRepo;
   readonly graphqlSlice: GraphqlSlice;
   readonly graphqlResolvers: Record<string, unknown>;
@@ -82,17 +94,29 @@ export const makeParliamentModule = (deps: ParliamentModuleDeps): ParliamentModu
     ...(deps.search !== undefined && { speechSearch: makeSpeechSearch(deps.search) }),
   };
 
+  const speechDayCounts =
+    deps.onSpeechDayCountFailure === undefined
+      ? undefined
+      : makeSpeechDayCounts({
+          count: () => repo.speechDayCounts(),
+          onFailure: deps.onSpeechDayCountFailure,
+        });
+
   return {
     repo,
+    ...(speechDayCounts !== undefined && { speechDayCounts }),
     graphqlSlice: { source: 'parliament', typeDefs: parliamentTypeDefs },
     graphqlResolvers: makeParliamentResolvers({
       ...stenogramDeps,
+      ...(speechDayCounts !== undefined && { speechDayCounts }),
       legalActLoader: deps.legalActLoader,
       searchEngineUp: deps.searchEngineUp ?? false,
       // Default deny: the data-quality surface is closed unless the app wires a guard.
       isApiKeyAuthorized: deps.isApiKeyAuthorized ?? ((): boolean => false),
     }),
-    mcpTools: makeParliamentMcpTools({ ...stenogramDeps, clientBaseUrl }),
+    mcpTools: makeParliamentMcpTools({ ...stenogramDeps, clientBaseUrl }).map((tool) =>
+      withTextMasked(tool, PARLIAMENT_TEXTS)
+    ),
     contributor,
     routesPlugin: makeParliamentRoutes({
       ...stenogramDeps,
@@ -109,6 +133,7 @@ export type {
   ParliamentSpeechSearchPort,
 } from './core/ports.js';
 export * from './core/types.js';
+export type { SpeechDayCountFailure } from './shell/speech-day-counts.js';
 export { makeParliamentContributor } from './shell/contributor.js';
 export { makeParliamentRepo } from './shell/repo/parliament-repo.js';
 export { makeParliamentStenogramRepo } from './shell/repo/stenogram-repo.js';

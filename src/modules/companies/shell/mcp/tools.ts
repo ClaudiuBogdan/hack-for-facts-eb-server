@@ -14,7 +14,10 @@ import { z } from 'zod';
 import {
   normalizeOffset,
   normalizeCui,
+  describeKind,
+  describeSum,
   invalidInput,
+  listKinds,
   mcpToolError,
   type FilterInput,
   type KernelMcpTool,
@@ -27,6 +30,8 @@ import {
   COMPANY_SORTS,
   type CompanyFinancialYear,
   type CompanyGroupBy,
+  type CompanyDirectPurchaseCoverage,
+  type CompanyPublicMoney,
   type CompanyResolveDim,
   type CompanySort,
   type CompanySnapshot,
@@ -173,6 +178,24 @@ const snapshotNotes = (company: CompanySnapshot): string => {
   return notes.join(' ');
 };
 
+/** The public money of a company: one sum, or the sum of each instrument when there are several. */
+const publicMoneySentence = (money: CompanyPublicMoney): string => {
+  const records = `${String(money.flowCount)} record(s)`;
+  const kinds = money.byFlowType.map((kind) => ({ ...kind, totalAmountRon: kind.totalRon }));
+  if (money.totalRon === null) {
+    return `${records} of ${String(kinds.length)} kinds, not added together: ${listKinds(kinds.map(describeKind))}`;
+  }
+  const { count, knownAmountCount } = kinds[0] ?? { count: 0, knownAmountCount: 0 };
+  const sum = describeSum({ count, knownAmountCount, totalAmountRon: money.totalRon });
+  return knownAmountCount === count ? `${sum} over ${records}` : `${records}: ${sum}`;
+};
+
+/** The period of the direct acquisitions, said whenever they could be read. */
+const purchasePeriodSentence = (coverage: CompanyDirectPurchaseCoverage | null): string =>
+  coverage === null
+    ? ''
+    : `; ${coverage.state === 'COVERED' ? 'direct acquisitions' : 'no direct acquisition shown'} from ${coverage.from} to ${coverage.through}, earlier ones not included`;
+
 export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMcpTool[] => {
   const { clientBaseUrl } = deps;
   const companyLink = (cui: string): string =>
@@ -248,7 +271,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
     name: 'get_company_snapshot',
     title: 'Company profile and public flows',
     description:
-      "Company profile by CUI (firmă). ONRC registry edition and status, ANAF tax flags, CAEN codes, latest financial year and public flows as payee. The full series is separate. Totals mix instruments and are not proof of payment. Only reported metrics qualify. A null reportingForm means not marked or not readable here, never the ordinary form. activitySelection is derived, never the 'principal' or 'main' activity. mainActivity is a separate ANAF-based assumption.",
+      "Company profile by CUI (firmă). ONRC registry edition and status, ANAF tax flags, CAEN codes, latest financial year and public flows as payee. The full series is separate. Separate instrument totals in byFlowType. Mixed totalRon is null. Check knownAmountCount: a sum of 0 can also mean that no record has an amount. Flows are not proof of payment. directPurchaseCoverage starts in 2018 with reviewed purchases only. Early 2018 counts include product rows. NONE_SHOWN is inconclusive. Only reported metrics qualify. A null reportingForm means not marked or not readable here, never the ordinary form. activitySelection is derived, never the 'principal' or 'main' activity. mainActivity is a separate ANAF-based assumption.",
     inputShape: { cui: z.string().describe('CUI/CIF (digits only).') },
     async handler(args): Promise<McpToolOutput> {
       const cui = strArg(args, 'cui');
@@ -271,8 +294,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
           ? `; ${String(latest.year)} turnover ${qualifiedFigure(latest, 'turnover', ' RON')}, employees ${qualifiedFigure(latest, 'employees', '')}`
           : '') +
         (pm === null
-          ? '; no indexed incoming public flow (amount unknown)'
-          : `; incoming public flows as payee: ${pm.totalRon} RON over ${String(pm.flowCount)} record(s), not proof of payment`) +
+          ? '; no incoming public flow shown (amount unknown)'
+          : `; incoming public flows as payee (not proof of payment): ${publicMoneySentence(pm)}`) +
+        purchasePeriodSentence(p.directPurchaseCoverage) +
         `. ${registrySentence(evidence.registry)}; CUI ${evidence.cuiState.replace(/_/gu, ' ')}. ${snapshotNotes(p)}`;
       // The diff was read inside the snapshot's pin and covered by its single
       // recheck: an access or scope move refused the whole snapshot above.
@@ -293,6 +317,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
           territory: mcpTerritory(p.territory),
           latestFinancial: latest ?? null,
           publicMoney: pm,
+          directPurchaseCoverage: p.directPurchaseCoverage,
           registry: {
             registry: mcpRegistry(evidence.registry),
             cuiState: evidence.cuiState.toUpperCase(),
@@ -488,7 +513,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
       groupBy: z
         .enum(['county', 'status', 'caenDivision'])
         .describe(
-          'Grouping dimension. county requires a selective filter; caenDivision a cui eq or a cui in list of at most 10,000 CUIs, and no caenCode or onrcCaen.'
+          'Grouping dimension. county requires a selective filter; caenDivision a cui eq or a cui in list, and no caenCode or onrcCaen. One request takes at most 1,000 list elements in all.'
         ),
     },
     async handler(args): Promise<McpToolOutput> {

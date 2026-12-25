@@ -36,8 +36,14 @@ import { makeKernelMcpTools } from './shell/mcp/tools.js';
 import { makeKernelMcpResources } from './shell/mcp/widgets/resources.js';
 import { createCache, type KernelCache } from './shell/middleware/cache.js';
 import { createRateLimiter, type RateLimiter } from './shell/middleware/rate-limiter.js';
+import {
+  makeHiddenNamesReader,
+  readHiddenNames,
+  type LoadHiddenNames,
+} from './shell/repo/hidden-names-reader.js';
 import { makeIdentityRepo } from './shell/repo/identity-repo.js';
 import { makeNaturalPersonFormRepo } from './shell/repo/natural-person-form-repo.js';
+import { makeReadSearchRefreshOverdue } from './shell/repo/search-refresh-repo.js';
 import { makeDisclosedReadRepos } from './shell/repo/supplier-disclosure-repo.js';
 import { makeTerritoryRepo } from './shell/repo/territory-repo.js';
 
@@ -47,6 +53,7 @@ import type {
   ContributorRegistry,
   DocumentRepo,
   FlowsRepo,
+  DirectPurchasesPort,
   SupplierDisclosurePort,
   IdentityRepo,
   LegalActByIdLoader,
@@ -54,14 +61,15 @@ import type {
   NaturalPersonFormRepo,
   OpenSearchClient,
   SearchCompanyContributionPort,
-  SearchRepo,
   SyntheticClient,
   TerritoryRepo,
 } from './core/ports.js';
 import type { HealthReport, ServiceStatus } from './core/types.js';
 import type { KernelMcpResource, KernelMcpTool } from './shell/mcp/types.js';
+import type { NameHits } from '@/common/privacy/hidden-names.js';
 
 export interface KernelConfig {
+  readonly loadHiddenNames?: LoadHiddenNames;
   readonly searchPolicy?: SearchPolicy;
   readonly prodDatabaseUrl: string;
   /**
@@ -106,6 +114,7 @@ export interface KernelClients {
 }
 
 export interface Kernel {
+  readonly hiddenNames: Awaited<ReturnType<typeof makeHiddenNamesReader>>;
   readonly db: ProdDb['db'];
   readonly pool: ProdDb['pool'];
   /** The procurement module's database: its own pool when configured, else `db` itself. */
@@ -119,7 +128,8 @@ export interface Kernel {
   readonly naturalPersonForms: NaturalPersonFormRepo;
   /** Site-wide D6: the public DA supplier codes (see `SupplierDisclosurePort`). */
   readonly supplierDisclosure: SupplierDisclosurePort;
-  readonly searchRepo: SearchRepo;
+  /** Direct purchases from the reviewed release (see `DirectPurchasesPort`); the flows repo has them in. */
+  readonly directPurchases: DirectPurchasesPort;
   readonly documentRepo: DocumentRepo;
   readonly clients: KernelClients;
   readonly cache: KernelCache;
@@ -208,7 +218,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     config.logger ?? console,
     procurement.db
   );
-  const { supplierDisclosure, documentRepo, searchRepo } = disclosed;
+  const { supplierDisclosure, directPurchases, documentRepo } = disclosed;
   const flowsRepo = maskedFlowsRepo(disclosed.flowsRepo, naturalPersonForms);
 
   // Prefer the search-only key (read paths shouldn't carry the master key);
@@ -271,7 +281,6 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
   const entity360Deps: Entity360Deps = {
     identityRepo,
     flowsRepo,
-    searchRepo,
     registry: contributors,
   };
   const globalSearchDeps: GlobalSearchDeps = {
@@ -371,7 +380,26 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     return { overall, postgres, meilisearch, opensearch, synthetic };
   };
 
+  const logger = config.logger ?? console;
+  const hiddenNames = await makeHiddenNamesReader(
+    config.loadHiddenNames ?? readHiddenNames(db),
+    () => {
+      logger.error('Failed to read the list of hidden names');
+    }
+  ).catch(async (error: unknown) => {
+    await procurement.close();
+    await db.destroy();
+    throw error;
+  });
+  const toolPrivacy = {
+    hiddenNames: hiddenNames.read,
+    onNamesHidden: (hits: NameHits) => {
+      logger.info(hits, 'Names hidden');
+    },
+  };
+
   return {
+    hiddenNames,
     db,
     pool,
     procurementDb: procurement.db,
@@ -380,7 +408,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     flowsRepo,
     naturalPersonForms,
     supplierDisclosure,
-    searchRepo,
+    directPurchases,
     documentRepo,
     clients,
     cache,
@@ -409,11 +437,11 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
         globalSearchDeps,
         identityRepo,
         flowsRepo,
-        searchRepo,
         registry: contributors,
         health,
         cache,
         rateLimiter,
+        readSearchRefreshOverdue: makeReadSearchRefreshOverdue(db),
       });
       return { typeDefs: merged.typeDefs, resolvers };
     },
@@ -430,7 +458,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
           [...mcpTools, ...moduleTools],
           mcpConfig,
           [...mcpResources, ...moduleResources],
-          { onToolError, ...(gate === undefined ? {} : { gate }) }
+          { ...toolPrivacy, onToolError, ...(gate === undefined ? {} : { gate }) }
         );
       });
     },
@@ -442,13 +470,14 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
         [...mcpTools, ...moduleTools],
         mcpConfig,
         [...mcpResources, ...moduleResources],
-        { onToolError }
+        { ...toolPrivacy, onToolError }
       );
     },
     mcpTools,
     health,
     servingDatabaseHealth,
     async close(): Promise<void> {
+      hiddenNames.close();
       await procurement.close();
       await db.destroy();
     },
@@ -458,6 +487,8 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
 // Re-export the kernel public types modules depend on.
 export { makeOpenSearchClient };
 export * from './core/errors.js';
+export { DIRECT_PURCHASE_FLOW, DIRECT_PURCHASES_FROM } from './core/direct-purchases.js';
+export { describeKind, describeSum, listKinds } from './core/flow-totals.js';
 export * from './core/types.js';
 export * from './core/pagination.js';
 export * from './core/paging-access.js';
@@ -469,7 +500,10 @@ export { createContributorRegistry } from './core/usecases/registry.js';
 export { withMaskedNamePairs, withMaskedNames, type NamePair } from './core/name-masked-repos.js';
 export {
   isNaturalPersonForm,
+  isKeptPersonWord,
+  isPracticeName,
   maskPersonName,
+  maskPersonWord,
   NATURAL_PERSON_LEGAL_FORMS,
   type RegistryForm,
 } from './core/person-name-mask.js';
@@ -517,6 +551,14 @@ export type {
 } from './shell/mcp/types.js';
 export { widgetMetadata } from './shell/mcp/widgets/resources.js';
 export { mcpToolError } from './shell/mcp/tool-error.js';
+export {
+  ACT_TEXTS,
+  maskTextFields,
+  PARLIAMENT_TEXTS,
+  refuseMaskedNumbers,
+  withTextMasked,
+  type MaskedTexts,
+} from './shell/text-mask.js';
 export { mcpFilterSchema } from './shell/mcp/filter-schema.js';
 export { kernelToolInputSchema } from './shell/mcp/input-schema.js';
 export {
@@ -549,13 +591,14 @@ export {
   annualPopulationGraphql,
   annualPopulationResolvers,
 } from './shell/population/population-graphql.js';
+export { callerAddress, plainAddress } from './shell/middleware/caller-address.js';
 export {
   createRateLimiter,
   type RateLimiter,
   type RateLimiterConfig,
 } from './shell/middleware/rate-limiter.js';
 // Diacritic folding (§15.7) — re-exported so modules don't reach into shell/repo.
-export { foldDiacritics } from './shell/repo/fold.js';
+export { foldDiacritics, foldedPattern } from './shell/repo/fold.js';
 /**
  * The canonical "this `search.documents` row may be served" predicate —
  * visibility + tombstone + the canonical `privacy_class` column. Exported so

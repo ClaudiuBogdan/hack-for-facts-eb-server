@@ -50,10 +50,16 @@ const both = (code: string, name: string) => [
   { [code]: COMPANY, [name]: COMPANY_NAME, amount: '2.00' },
   { [code]: null, [name]: 'NO CODE NAME', amount: '3.00' },
 ];
-const servedBoth = (code: string, name: string) => [
+/** A contract without a code says nothing of who its beneficiary is: its name is masked. */
+const CONTRACTS: readonly string[] = ['listCommitments', 'listProjects'];
+const servedBoth = (code: string, name: string, method = '') => [
   { [code]: PERSON, [name]: MASKED, amount: '1.00' },
   { [code]: COMPANY, [name]: COMPANY_NAME, amount: '2.00' },
-  { [code]: null, [name]: 'NO CODE NAME', amount: '3.00' },
+  {
+    [code]: null,
+    [name]: CONTRACTS.includes(method) ? 'NO CO*E NA*E' : 'NO CODE NAME',
+    amount: '3.00',
+  },
 ];
 
 const NO_PAGE = { first: 10, after: null } as never;
@@ -78,7 +84,7 @@ describe('the PNRR repository every surface gets', () => {
       ...args: unknown[]
     ) => Promise<Result<{ items: unknown[]; next: string | null }, ApiError>>;
     const served = (await read(NO_FILTER, NO_PAGE))._unsafeUnwrap();
-    expect(served).toEqual({ items: servedBoth(code, name), next: 'cursor-1' });
+    expect(served).toEqual({ items: servedBoth(code, name, method), next: 'cursor-1' });
     expect(f.asked).toEqual([[PERSON, COMPANY]]);
   });
 
@@ -105,7 +111,8 @@ describe('the PNRR repository every surface gets', () => {
     const maskedPerson = {
       ...person,
       beneficiaryName: 'Șe***n Fi***v',
-      contractTitle: 'Împădurire pentru FI***V, în cererea lui Se***n',
+      contractTitle: null,
+      contractTitleWithheld: 'privacy',
     };
     const f = forms();
     const repo = maskedPnrrRepo(
@@ -132,6 +139,139 @@ describe('the PNRR repository every surface gets', () => {
       },
     });
     expect(f.asked).toEqual([[COMPANY], [COMPANY]]);
+  });
+
+  /** A row through every read of a project, and what the reads make of it. */
+  const servedProject = async (row: Record<string, unknown>) => {
+    const source = { sourceObservationId: 'obs-1', ...row };
+    const repo = maskedPnrrRepo(
+      answering({
+        listProjects: async () => ok(page([source])),
+        getProject: async () => ok(source),
+        getProjectHistory: async () => ok([source]),
+        getDashboardSnapshot: async () =>
+          ok({ kind: 'snapshot', snapshot: { observations: [source] } }),
+      }),
+      forms().repo
+    );
+    const project = (await repo.getProject('project'))._unsafeUnwrap();
+    expect((await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(page([project]));
+    expect((await repo.getProjectHistory('project'))._unsafeUnwrap()).toEqual([project]);
+    const dashboard = (await repo.getDashboardSnapshot())._unsafeUnwrap();
+    if (dashboard.kind !== 'snapshot') throw new Error('no snapshot');
+    expect(dashboard.snapshot.observations).toEqual([expect.objectContaining({ ...project })]);
+    return project;
+  };
+  const MIXED = 'QARBINESCU QASTOR REGIA NATIONALA A PADURILOR';
+
+  it('masks a name without a code when a person and a body share its cell, in the type too', async () => {
+    const served = await servedProject({
+      beneficiaryCui: null,
+      beneficiaryName: MIXED,
+      beneficiaryType: MIXED,
+      contractTitle: 'Împădurire pentru Qastor Qarbinescu',
+    });
+    expect(served?.beneficiaryName).toBe('QA*******U QA***R RE**A NA******A A PA******R');
+    expect(served?.beneficiaryType).toBe('QA*******U QA***R RE**A NA******A A PA******R');
+    expect(served).toMatchObject({ contractTitle: null, contractTitleWithheld: 'privacy' });
+    expect(JSON.stringify(served)).not.toMatch(/qarbinescu|qastor/iu);
+  });
+
+  it.each([
+    ['no type', null],
+    ['an empty type', ''],
+    ['a type nobody knows', 'ALTA CATEGORIE'],
+    ['a type that only holds a known one', 'UAT SI ALTII'],
+  ])('masks a name without a code and with %s', async (_what, beneficiaryType) => {
+    const served = await servedProject({
+      beneficiaryCui: null,
+      beneficiaryName: 'QARBINESCU QASTOR',
+      beneficiaryType,
+      contractTitle: null,
+    });
+    expect(served).toMatchObject({ beneficiaryName: 'QA*******U QA***R', beneficiaryType });
+  });
+
+  it.each([
+    ['COMUNA EXEMPLU', 'UAT'],
+    ['EXEMPLU', 'U.A.T.'],
+    ['EXEMPLU ALFA', 'S.R.L.'],
+    ['EXEMPLU ALFA', 'srl'],
+    ['OBSTEA EXEMPLU', 'ASOCIATIE COMPOSESORALA'],
+    ['EXEMPLU DE SUS', 'Asociație composesorală'],
+    ['EXEMPLU VERDE', 'COOPERATIVA AGRICOLA'],
+    // The name begins with what an organisation is, whatever the type says.
+    ['OBSTEA EXEMPLU', null],
+    ['COMUNA EXEMPLU', 'ALTA CATEGORIE'],
+    ['COMUNA EXEMPLU', 'PF'],
+  ])('serves %s in full without a code when its type is %s', async (name, beneficiaryType) => {
+    const row = {
+      beneficiaryCui: null,
+      beneficiaryName: name,
+      beneficiaryType,
+      contractTitle: `Lucrări pentru ${name}`,
+    };
+    expect(await servedProject(row)).toMatchObject(row);
+  });
+
+  describe('a name of several lines without a code', () => {
+    const TYPE = 'ASOCIATIE COMPOSESORALA';
+
+    it.each([
+      ['a person first', 'QARBINESCU QASTOR\nOBSTEA EXEMPLU', 'QA*******U QA***R\nOBSTEA EXEMPLU'],
+      ['a person last', 'OBSTEA EXEMPLU\nQARBINESCU QASTOR', 'OBSTEA EXEMPLU\nQA*******U QA***R'],
+      [
+        'empty lines',
+        ' QARBINESCU QASTOR \r\n\r\nOBSTEA EXEMPLU',
+        'QA*******U QA***R\nOBSTEA EXEMPLU',
+      ],
+      ['a line of short words', 'QA QO\nOBSTEA EXEMPLU', null],
+      ['a body in two lines', 'OBSTEA\nEXEMPLU', 'OBSTEA\nEX****U'],
+    ])('is read line by line, whatever the type says: %s', async (_what, name, shown) => {
+      expect(
+        await servedProject({
+          beneficiaryCui: null,
+          beneficiaryName: name,
+          beneficiaryType: TYPE,
+          contractTitle: 'Panouri',
+        })
+      ).toMatchObject({
+        beneficiaryName: shown,
+        beneficiaryType: TYPE,
+        contractTitle: null,
+        contractTitleWithheld: 'privacy',
+      });
+    });
+
+    it.each([
+      ['bodies only', null, 'OBSTEA EXEMPLU\nCOMUNA EXEMPLU'],
+      ['one line and its end', null, 'OBSTEA EXEMPLU\n'],
+      ['a code of no person', COMPANY, 'QARBINESCU QASTOR\nOBSTEA EXEMPLU'],
+    ])('stays as it is: %s', async (_what, beneficiaryCui, beneficiaryName) => {
+      const row = {
+        beneficiaryCui,
+        beneficiaryName,
+        beneficiaryType: null,
+        contractTitle: 'Panouri',
+      };
+      expect(await servedProject(row)).toMatchObject(row);
+    });
+  });
+
+  it.each([
+    [MIXED, MIXED],
+    ['QARBINESCU QASTOR', null],
+    ['QARBINESCU QASTOR', 'ALTA CATEGORIE'],
+    ['COMUNA EXEMPLU', 'UAT'],
+    ['OBSTEA EXEMPLU', 'ASOCIATIE COMPOSESORALA'],
+  ])('leaves %s as it is with a code of no person', async (name, beneficiaryType) => {
+    const row = {
+      beneficiaryCui: COMPANY,
+      beneficiaryName: name,
+      beneficiaryType,
+      contractTitle: `Lucrări pentru ${name}`,
+    };
+    expect(await servedProject(row)).toMatchObject(row);
   });
 
   it('preserves groups when different no-code names have the same masked label', async () => {
@@ -168,7 +308,7 @@ describe('the PNRR repository every surface gets', () => {
       answering({
         getProject: async () =>
           ok({
-            beneficiaryCui: null,
+            beneficiaryCui: PERSON,
             beneficiaryName: 'Fictiv Exemplu Altcineva',
             beneficiaryType: 'PF',
             contractTitle: 'Lucrări pentru Exemplu Fictiv',
@@ -221,6 +361,11 @@ describe('the PNRR repository every surface gets', () => {
       beneficiaryName: MASKED,
       contractTitle: 'Lucrări cu FI***V TE*****U, în zona centrală',
     };
+    const withheld = {
+      beneficiaryName: MASKED,
+      contractTitle: null,
+      contractTitleWithheld: 'privacy',
+    };
     const repo = maskedPnrrRepo(
       answering({
         listCommitments: async () => ok(page([row, company, uncoded])),
@@ -229,7 +374,7 @@ describe('the PNRR repository every surface gets', () => {
       forms().repo
     );
     expect((await repo.listCommitments(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(
-      page([{ ...row, ...served }, company, { ...uncoded, ...served }])
+      page([{ ...row, ...served }, company, { ...uncoded, ...withheld }])
     );
     expect((await repo.getCommitment('c1'))._unsafeUnwrap()).toEqual({ ...row, ...served });
 
@@ -243,6 +388,227 @@ describe('the PNRR repository every surface gets', () => {
       forms('fails').repo
     );
     expect((await refused.getCommitment('c1')).isErr()).toBe(true);
+  });
+
+  it('shows a short word of a longer name with its star, in the name and where the title repeats it', async () => {
+    const row = {
+      beneficiaryCui: PERSON,
+      beneficiaryName: 'QAB TESTESCU PFA',
+      beneficiaryType: null,
+      contractTitle: 'Lucrări pentru Testescu QAB, în zona ABC',
+    };
+    const served = {
+      ...row,
+      beneficiaryName: 'Q*B TE*****U PFA',
+      contractTitle: 'Lucrări pentru Te*****u Q*B, în zona ABC',
+    };
+    const repo = maskedPnrrRepo(
+      answering({
+        listProjects: async () => ok(page([row])),
+        getCommitment: async () => ok(row),
+      }),
+      forms().repo
+    );
+    expect((await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(page([served]));
+    expect((await repo.getCommitment('c1'))._unsafeUnwrap()).toEqual(served);
+  });
+
+  /** A name and the title beside it, as served for a natural person's code. */
+  const servedTitle = async (beneficiaryName: string, contractTitle: string) => {
+    const row = { beneficiaryCui: PERSON, beneficiaryName, beneficiaryType: null, contractTitle };
+    const repo = maskedPnrrRepo(
+      answering({ listProjects: async () => ok(page([row])) }),
+      forms().repo
+    );
+    const read = (await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap();
+    return [read.items[0]?.beneficiaryName, read.items[0]?.contractTitle];
+  };
+
+  it('keeps the words of a practice in a title that does not name the person', async () => {
+    expect(
+      await servedTitle(
+        'CABINET MEDICAL INDIVIDUAL QARBIN TESTA',
+        'Dotarea unui cabinet medical individual, etapa I'
+      )
+    ).toEqual([
+      'CABINET MEDICAL INDIVIDUAL QA***N TE**A',
+      'Dotarea unui cabinet medical individual, etapa I',
+    ]);
+  });
+
+  it.each([
+    // The title leaves the words of the practice out, shortens them, or has all of them.
+    ['CABINET MEDICAL INDIVIDUAL TESTESCU QAB', 'Dotare spatiu Testescu Qab', 'Te*****u Q*b'],
+    ['CABINET MEDICAL INDIVIDUAL TESTESCU QAB', 'Dotare CMI Qab Testescu', 'CMI Q*b Te*****u'],
+    ['C.M.I. TESTESCU QAB', 'Dotare cabinet medical Testescu Qab', 'medical Te*****u Q*b'],
+    ['CMI QARBIN TESTA', 'Cabinet medical individual Qarbin Testa', 'individual Qa***n Te**a'],
+    // One surname, an academic title, a word of a trade that is on no list.
+    ['CABINET MEDICAL TESTESCU', 'Dotare CMI Testescu', 'CMI Te*****u'],
+    ['CMI DR. TESTESCU QAB', 'Dotare spatiu Testescu Qab', 'spatiu Te*****u Q*b'],
+    ['CABINET CHIRURGICAL QARBIN', 'Dotare cabinet Qarbin', 'cabinet Qa***n'],
+    ['CABINET CHIRURGICAL QARBIN', 'Dotare spatiu Qarbin', 'spatiu Qa***n'],
+    // The words of a form beside the name, also where the form is written in an unusual way.
+    [
+      'ASOCIATIE FAMILIALA TESTESCU QARBIN',
+      'Dotare asociatia familiala Testescu',
+      'familiala Te*****u',
+    ],
+    ['ASOCIATIA FAMILIALA TESTESCU QARBIN AF', 'Dotare familiala Testescu', 'familiala Te*****u'],
+    [
+      'INTREPRINDEREA TESTESCU QARBIN II',
+      'Dotare intreprinderea Testescu',
+      'intreprinderea Te*****u',
+    ],
+    ['TESTESCU QARBIN PERSOANA AUTORIZATA', 'Persoana autorizata Testescu', 'autorizata Te*****u'],
+    // A form that is written against the name.
+    ['INTREPRINDERE INDIVIDUALA-TESTESCU', 'Dotare Testescu', 'Dotare Te*****u'],
+    ['TESTESCU-INTREPRINDERE INDIVIDUALA', 'Dotare Testescu', 'Dotare Te*****u'],
+    ['TESTESCU QAB,PERSOANA FIZICA', 'Dotare Qab, sat, Testescu', 'Q*b, sat, Te*****u'],
+    ['PERSOANA FIZICA AUTORIZATA/TESTESCU QARBIN', 'Testescu pentru Qarbin', 'pentru Qa***n'],
+    // One short surname of a practice, beside a word that says what it is.
+    ['CMI QAB TESTESCU', 'Dotare C.M.I. Qab', 'C.M.I. Q*b'],
+    ['C.M.I. DR. QAB TESTESCU', 'Dotare P.F.I. Dr. Qab', 'P.F.I. Dr. Q*b'],
+    // Words of a practice that hide no other word by its place.
+    ['CMI QAB TESTESCU', 'Dotare P.F.I. Qab', 'P.F.I. Q*b'],
+    ['CMI QAB TESTESCU', 'Dotare birou Qab', 'birou Q*b'],
+    ['CMI QAB TESTESCU', 'Dotare doctor Qab', 'doctor Q*b'],
+    ['CMI QAB TESTESCU', 'Dotare spatiu dr. Qab', 'dr. Q*b'],
+    ['CMI DR. QAB TESTESCU', 'Dotare spatiu Dr. Qab', 'Dr. Q*b'],
+    ['CMI DR. QAB XIW', 'Dotare cabinet Dr. Qab Xiw', 'cabinet Dr. *** ***'],
+    ['C M I QAB XIW', 'Dotare C M I Qab Xiw, etapa I', 'C M I *** ***, etapa I'],
+    ['C M I,QAB', 'Spatiu doctor Qab', 'doctor Q*b'],
+    ['C M I/QAB TESTESCU', 'Qab, sat, Testescu', 'sat, Te*****u'],
+    ['C. M. I. TESTESCU', 'Dotare spatiu Testescu, etapa I', 'Te*****u, etapa I'],
+    ['CABINET VETERINAR-CHIRURG QAB', 'Dotare cabinet Qab', 'cabinet Q*b'],
+    ['CMI DR. QAB TESTESCU', 'Dotare cabinet Dr. Qab', 'Dr. Q*b'],
+    ['CMI QAB TESTESCU', 'Dotare cabinet Qab T.', 'cabinet Q*b T.'],
+    ['CMI QAB XIW', 'Dotare cabinet Dr. Qab', 'Dr. ***'],
+    // Another spelling: with or without the Romanian letters, a hyphen, capitals, the other order.
+    ['CABINET MEDICAL SUTESCU-QARBIN', 'Dotare cabinet Șuțescu Qarbin', 'Șu****u Qa***n'],
+    ['CMI ȘUTESCU QAB', 'Dotare CMI QAB SUTESCU', 'CMI Q*B SU****U'],
+    // Only short words: the code stands in for the name, and stars for its words.
+    ['CMI QAB XIW', 'Dotare cabinet Qab Xiw', 'cabinet *** ***'],
+    ['C.M.I. QAB XIW', 'Dotare C.M.I. Qab Xiw, etapa I', 'C.M.I. *** ***, etapa I'],
+    ['CABINET MEDICAL DE FAMILIE QAB XIW', 'Medicina de familie Qab Xiw', 'de familie *** ***'],
+    // A sole trader with an initial, whose title leaves it out.
+    ['TESTESCU A QAB PFA', 'Dotare spatiu Testescu Qab', 'spatiu Te*****u Q*b'],
+    ['TESTESCU A QAB PFA', 'Testescu pentru Qab', 'pentru Q*b'],
+    // A part of a compound name, with an initial between.
+    ['QARBIN TESTESCU A QAB PFA', 'Dotare spatiu Testescu A Qab', 'spatiu Te*****u A Q*b'],
+  ])('hides the person of %s in the title "%s"', async (name, title, end) => {
+    const [, served] = await servedTitle(name, title);
+    expect(served?.endsWith(end)).toBe(true);
+    expect(served).not.toMatch(/Testescu|Qarbin|Testa\b|Qab|Xiw|[SȘ]u[tț]escu/iu);
+  });
+
+  describe('the place of a word in a title', () => {
+    const PLACE = { countyName: 'QLUJ', localityName: 'MUNICIPIUL QLUJ-NAPOTA' };
+    const title = async (name: string, contractTitle: string, place: object = PLACE) => {
+      const row = { beneficiaryCui: PERSON, beneficiaryName: name, contractTitle, ...place };
+      const repo = maskedPnrrRepo(
+        answering({ getProject: async () => ok({ ...row, beneficiaryType: 'Cabinet Privat' }) }),
+        forms().repo
+      );
+      const served = (await repo.getProject('p1'))._unsafeUnwrap();
+      // The type is no title: the place of a word in it says nothing.
+      expect(served?.beneficiaryType).toBe('Cabinet Privat');
+      return served?.contractTitle;
+    };
+
+    it.each([
+      // One marker, or two.
+      ['CMI DR QASTOR ANA digitalizare', 'CMI DR QA***R A*A digitalizare'],
+      ['Dotare CMI Qastor Elena și CMI Qarbin', 'Dotare CMI Qa***r El**a și CMI Qa***n'],
+      ['MODERNIZAREA CABINETELOR DR. QARBIN SI DR. QOPA', 'DR. QA***N SI DR. QO*A'],
+      ['CABINET MEDICAL Q.T. QARBIN - TESTA ȘI DR. QOPA X. QASTOR-QU', 'ȘI DR. QO*A X. QA***R-QU'],
+      ['ACHIZIȚIE ECHIPAMENTE MEDICALE DR QOP', 'MEDICALE DR Q*P'],
+      // The marker in any case and form, and against the name.
+      ['Renovare cabinet medical în sat, dr.Qastor Elena', 'în sat, dr.Qa***r El**a'],
+      ['Reabilitarea cabinetelor dr Qarbin si dr Qastor din Qurtea', 'dr Qa***r din Qurtea'],
+      ['Dotarea cabinetului Qastor', 'cabinetului Qa***r'],
+      ['Dotare C.M.I. Qastor', 'C.M.I. Qa***r'],
+      ['Dotare C M I Qastor', 'C M I Qa***r'],
+      // What a practice is stands between.
+      ['Dotare cabinet medical individual de familie', 'cabinet medical individual de familie'],
+      ['Dotare cabinet medical individual Qastor', 'medical individual Qa***r'],
+      ['Dotare cabinet stomatologic Dr. Qastor', 'cabinet stomatologic Dr. Qa***r'],
+      // It ends at a comma, a bracket, a joining word in any case, and after four words.
+      ['Dotare cabinet Qastor, Etapa Finala', 'cabinet Qa***r, Etapa Finala'],
+      ['Dotare cabinet Qastor (Etapa Finala)', 'cabinet Qa***r (Etapa Finala)'],
+      ['DOTARE CMI QASTOR CU ECHIPAMENTE MEDICALE', 'CMI QA***R CU ECHIPAMENTE MEDICALE'],
+      ['DOTARE CMI QASTOR PRIN ACHIZITIE', 'CMI QA***R PRIN ACHIZITIE'],
+      ['DOTARE CMI QASTOR ELENA ANA MARIA ECHIPAMENTE', 'QA***R EL**A A*A MA**A ECHIPAMENTE'],
+    ])('hides it after its marker: "%s"', async (text, end) => {
+      expect((await title('CMI DR. QARBIN TESTA', text))?.endsWith(end)).toBe(true);
+    });
+
+    it.each([
+      'Dotare cabinet - PNRR',
+      'Dotare cabinet Qluj',
+      'RENOVARE CABINET MEDICAL QLUJ-NAPOTA',
+      'Dotare spatiu medical Qastor',
+      'Modernizare spital Qastor, etapa II',
+    ])('leaves "%s" as it is: the row\'s own place, the programme, or no marker', async (text) => {
+      expect(await title('CMI DR. QARBIN TESTA', text)).toBe(text);
+    });
+
+    it.each([
+      ...['CMI', 'Dr', 'doctor'],
+      ...['cabinet', 'cabinetul', 'cabinetului', 'cabinete', 'cabinetele', 'cabinetelor'],
+    ])('knows the marker "%s"', async (marker) => {
+      expect(await title('CMI QARBIN', `Dotare ${marker} Qastor`)).toBe(`Dotare ${marker} Qa***r`);
+    });
+
+    it('needs no word of a practice in the name, and hides whole where the name has no mask', async () => {
+      expect(await title('QADU I. DANA', 'Cabinet Qadu')).toBe('Cabinet Qa*u');
+      expect(await title('CMI QAB XIW', 'Cabinet Qastor')).toBe('Cabinet ***');
+      expect(await title('CABINET MEDICAL INDIVIDUAL', 'Cabinet Qastor')).toBe('Cabinet ***');
+    });
+
+    it('hides the same words in a row whose type says a person too', async () => {
+      const contractTitle = 'DOTARE CMI QASTOR ELENA ANA MARIA ECHIPAMENTE';
+      const row = {
+        beneficiaryCui: PERSON,
+        beneficiaryName: 'CMI QARBIN',
+        ...PLACE,
+        contractTitle,
+      };
+      const typed = [null, 'PF', 'PFA'].map((beneficiaryType) => ({ ...row, beneficiaryType }));
+      const repo = maskedPnrrRepo(
+        answering({ listProjects: async () => ok(page(typed)) }),
+        forms().repo
+      );
+      const read = (await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap();
+      expect(new Set(read.items.map((item) => item.contractTitle))).toEqual(
+        new Set(['DOTARE CMI QA***R EL**A A*A MA**A ECHIPAMENTE'])
+      );
+    });
+
+    it('does not need a place, and leaves the title of a company alone', async () => {
+      const none = { countyName: null, localityName: null };
+      expect(await title('CMI QARBIN', 'Dotare cabinet Qluj', none)).toBe('Dotare cabinet Ql*j');
+      const row = {
+        beneficiaryCui: COMPANY,
+        beneficiaryName: COMPANY_NAME,
+        beneficiaryType: 'SRL',
+      };
+      const company = { ...row, contractTitle: 'Dotare cabinet Dr. Qastor' };
+      const repo = maskedPnrrRepo(answering({ getProject: async () => ok(company) }), forms().repo);
+      expect((await repo.getProject('p1'))._unsafeUnwrap()).toEqual(company);
+    });
+  });
+
+  it('leaves one word of a sole trader alone, as before: it can be an ordinary word', async () => {
+    for (const [name, title] of [
+      ['TESTESCU QARBIN PFA', 'Drumul Qarbin'],
+      // Also beside an initial of the name, and beside a word that only joins others.
+      ['QARBIN A PFA', 'Reabilitare drum in Qarbin'],
+      ['QARBIN A. PFA', 'Reabilitare drum in Qarbin'],
+      ['TESTESCU QARBIN CASA DIN VALE II', 'Modernizare drum din vale'],
+      ['TESTESCU VALE DE MUNTE PFA', 'Drum vale de munte'],
+    ] as const) {
+      expect((await servedTitle(name, title))[1]).toBe(title);
+    }
   });
 
   it('leaves a title that does not repeat the name, and one that repeats a single word of it', async () => {
@@ -295,6 +661,114 @@ describe('the PNRR repository every surface gets', () => {
       ])
     );
     expect((await repo.getCommitment('c1'))._unsafeUnwrap()).toEqual({ ...row, ...hidden });
+  });
+
+  describe('the title of a beneficiary without a code', () => {
+    const row = {
+      projectKey: 'p1',
+      sourceObservationId: 'obs-1',
+      beneficiaryCui: null as string | null,
+      beneficiaryName: 'Testescu Fictiv' as string | null,
+      beneficiaryType: 'Persoană fizică' as string | null,
+      contractTitle: 'Panouri pentru o locuință' as string | null,
+      contractTitleWithheld: null,
+      totalValueRon: '10400.25',
+      commitmentDate: '2026-02-03',
+      countyName: 'BUZAU',
+      localityName: 'Localitate',
+    };
+    /** The row through every read that serves a title. */
+    const served = async (over: Partial<typeof row>) => {
+      const one = { ...row, ...over };
+      const repo = maskedPnrrRepo(
+        answering({
+          listProjects: async () => ok(page([one])),
+          getProject: async () => ok(one),
+          getProjectHistory: async () => ok([one]),
+          listCommitments: async () => ok(page([one])),
+          getCommitment: async () => ok(one),
+          getDashboardSnapshot: async () =>
+            ok({ kind: 'snapshot', snapshot: { observations: [one] } }),
+        }),
+        forms().repo
+      );
+      const snapshot = (await repo.getDashboardSnapshot())._unsafeUnwrap();
+      return [
+        (await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap().items[0],
+        (await repo.getProject('p1'))._unsafeUnwrap(),
+        (await repo.getProjectHistory('p1'))._unsafeUnwrap()[0],
+        (await repo.listCommitments(NO_FILTER, NO_PAGE))._unsafeUnwrap().items[0],
+        (await repo.getCommitment('c1'))._unsafeUnwrap(),
+        snapshot.kind === 'snapshot' ? snapshot.snapshot.observations[0] : null,
+      ];
+    };
+
+    it.each([
+      ['a title that does not repeat the name', {}],
+      ['a title that repeats one word of it', { contractTitle: 'Panouri Testescu' }],
+      ['a row without a type', { beneficiaryType: null }],
+    ])('is withheld with its reason, and nothing else of the row changes: %s', async (_, over) => {
+      const rows = await served(over);
+      expect(rows).toHaveLength(6);
+      for (const one of rows)
+        expect(one).toMatchObject({
+          ...row,
+          ...over,
+          beneficiaryName: 'Te*****u Fi***v',
+          contractTitle: null,
+          contractTitleWithheld: 'privacy',
+        });
+    });
+
+    it.each([
+      ['no title in the source', { contractTitle: null }],
+      ['an empty title in the source', { contractTitle: '' }],
+      ['an organization by its type', { beneficiaryType: 'UAT' }],
+      ['an organization by its name', { beneficiaryName: 'Asociatia Exemplu' }],
+      ['no name and no type in the source', { beneficiaryName: null, beneficiaryType: null }],
+      ['a company with a code', { beneficiaryCui: COMPANY, beneficiaryName: COMPANY_NAME }],
+      ['a sole trader with a code', { beneficiaryCui: PERSON, beneficiaryName: NAME }],
+    ])('is served without a reason: %s', async (_, over) => {
+      const { contractTitle } = { ...row, ...over };
+      for (const one of await served(over))
+        expect(one).toMatchObject({ contractTitle, contractTitleWithheld: null });
+    });
+
+    const NAMING = 'Panouri pentru persoana fizica Testescu Fictiv';
+
+    it.each([
+      ['an organization by its name', { beneficiaryName: 'Asociatia Exemplu' }],
+      ['an organization by its type', { beneficiaryName: 'Exemplu', beneficiaryType: 'UAT' }],
+      ['no name and no type', { beneficiaryName: null, beneficiaryType: null }],
+    ])('is withheld when it goes on to name a person: %s', async (_, over) => {
+      for (const one of await served({ ...over, contractTitle: NAMING }))
+        expect(one).toMatchObject({
+          ...row,
+          ...over,
+          contractTitle: null,
+          contractTitleWithheld: 'privacy',
+        });
+    });
+
+    it.each([
+      [
+        'a kind of persons',
+        { beneficiaryName: 'Asociatia Exemplu' },
+        'Panouri pentru persoane fizice',
+      ],
+      ['a row with a code', { beneficiaryCui: COMPANY, beneficiaryName: COMPANY_NAME }, NAMING],
+    ])('is served otherwise: %s', async (_, over, contractTitle) => {
+      for (const one of await served({ ...over, contractTitle }))
+        expect(one).toMatchObject({ contractTitle, contractTitleWithheld: null });
+    });
+
+    it('is no title at all when the forms cannot be read', async () => {
+      const repo = maskedPnrrRepo(
+        answering({ listProjects: async () => ok(page([{ ...row, beneficiaryCui: PERSON }])) }),
+        forms('fails').repo
+      );
+      expect((await repo.listProjects(NO_FILTER, NO_PAGE)).isErr()).toBe(true);
+    });
   });
 
   it('one record and its history', async () => {

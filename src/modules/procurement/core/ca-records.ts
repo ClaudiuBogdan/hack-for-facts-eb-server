@@ -26,8 +26,17 @@ import { err, ok, type Result } from 'neverthrow';
 
 import { databaseError, type ApiError } from '@/modules/shared/index.js';
 
-import { hasPersonCodeRun, publicFreeText, publicPartyName } from './free-text-rule.js';
+import {
+  hasPersonCodeRun,
+  NO_NAMES,
+  privateNamesIn,
+  publicFreeText,
+  publicPartyName,
+  servedFreeText,
+} from './free-text-rule.js';
 import { servedSupplierName, undisclosedNaming, type SupplierNaming } from './supplier-naming.js';
+
+import type { KnownNames } from '@/common/privacy/private-person.js';
 
 /**
  * The published window's first award day when the release names none (owner, 24 Nov: contracts
@@ -137,6 +146,8 @@ export interface CaRecordRow extends CaKey {
   readonly sourceUrl: string | null;
   readonly winnerCount: number;
   readonly lotCount: number;
+  /** The offers the portal reports for the contract; null: not known, or the view lacks the column. */
+  readonly offersReceived: number | null;
 }
 
 /** One `ca_record_winners_public` row, with the naming its code was read with. */
@@ -256,8 +267,17 @@ export interface CaRecord {
   readonly sourceUrl: string | null;
   readonly winnerCount: number;
   readonly lotCount: number;
+  /** As the portal reports it, one number for the whole contract; null: not known. */
+  readonly offersReceived: number | null;
+  readonly offersReceivedNote: CaOffersNote | null;
   readonly winners: readonly CaWinner[];
 }
+
+/**
+ * On every call-off with a number: the portal often repeats the number of its framework agreement
+ * there, and does not say when.
+ */
+export type CaOffersNote = 'often_framework_number';
 
 // ── Mapping with invariants ──────────────────────────────────────────────────
 
@@ -415,14 +435,22 @@ export const toCaWinner = (row: CaWinnerRow): CaWinner => {
   };
 };
 
-export const toCaLot = (row: CaLotRow): Result<CaLot, ApiError> => {
+/** The private people that the texts of an award, its lots and its descriptions name. */
+export const awardNames = (
+  title: string | null,
+  lots: readonly CaLotRow[],
+  descriptions: readonly CaDescription[]
+): KnownNames =>
+  privateNamesIn([title, ...lots.map((lot) => lot.title), ...descriptions.map((d) => d.text)]);
+
+export const toCaLot = (row: CaLotRow, names: KnownNames = NO_NAMES): Result<CaLot, ApiError> => {
   if (!Number.isSafeInteger(row.lotOrder)) return err(refused('lot order'));
   if (row.estimatedValue !== null && !/^-?[0-9]+(\.[0-9]+)?$/u.test(row.estimatedValue))
     return err(refused('lot estimate'));
   return ok({
     lotOrder: row.lotOrder,
-    lotNumber: publicFreeText(row.lotNumber),
-    title: publicFreeText(row.title),
+    lotNumber: publicFreeText(row.lotNumber, names),
+    title: publicFreeText(row.title, names),
     cpvCode: row.cpvCode,
     estimatedValue: row.estimatedValue,
     currency: row.currency,
@@ -430,6 +458,12 @@ export const toCaLot = (row: CaLotRow): Result<CaLot, ApiError> => {
     cancelledStatus: row.cancelledStatus,
   });
 };
+
+/** A labelled description as served. */
+export const toCaDescription = (row: CaDescription, names: KnownNames): CaDescription => ({
+  ...row,
+  text: servedFreeText(row.text, names),
+});
 
 /** Winners by their order, unordered rows last (stable: the read order breaks ties). */
 const byWinnerOrder = (a: CaWinnerRow, b: CaWinnerRow): number => {
@@ -442,6 +476,10 @@ const byWinnerOrder = (a: CaWinnerRow, b: CaWinnerRow): number => {
 /** Whether an award day is before the floor (a null day is undated, not outside). */
 export const isBeforeFloor = (awardDay: string | null, floor: string): boolean =>
   awardDay !== null && awardDay < floor;
+
+/** The offers as served: an award has at least one, so any lower number is not known. */
+const servedOffers = (received: number | null): number | null =>
+  received !== null && Number.isSafeInteger(received) && received > 0 ? received : null;
 
 export const toCaRecord = (
   row: CaRecordRow,
@@ -476,6 +514,7 @@ export const toCaRecord = (
           },
           { countyCode: row.buyerCountyCode, siruta: row.buyerSiruta, region: row.buyerRegion }
         );
+  const offersReceived = servedOffers(row.offersReceived);
   return ok({
     recordId: caRecordIdOf(row),
     contractKind: row.contractKind,
@@ -505,6 +544,9 @@ export const toCaRecord = (
     sourceUrl: row.sourceUrl,
     winnerCount: row.winnerCount,
     lotCount: row.lotCount,
+    offersReceived,
+    offersReceivedNote:
+      offersReceived !== null && row.contractKind === 'call_off' ? 'often_framework_number' : null,
     winners: [...winners].sort(byWinnerOrder).map(toCaWinner),
   });
 };

@@ -32,7 +32,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { CA_FLOOR_DAY } from './ca-records.js';
-import { carriesPersonalCode, hasPersonCodeRun } from './free-text-rule.js';
+import { carriesPersonalCode, hasPersonCodeRun, searchTextRefusal } from './free-text-rule.js';
 
 import type { SupplierClearancePort } from './supplier-naming.js';
 
@@ -221,6 +221,8 @@ export const parseTotalsRequest = (input: TotalsRequestInput): Result<TotalsRequ
   if (q !== null && (carriesPersonalCode(q) || hasPersonCodeRun(q))) {
     return err(invalidInput('q must not contain a personal numeric code', 'q'));
   }
+  const refusal = q === null ? null : searchTextRefusal(q);
+  if (refusal !== null) return err(invalidInput(refusal, 'q'));
   return ok({
     id: input.id,
     filters: {

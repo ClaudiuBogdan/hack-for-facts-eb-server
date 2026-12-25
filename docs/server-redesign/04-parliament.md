@@ -519,7 +519,7 @@ spoken_at desc)` with a `top-N` sort tail — **no new index** (worst-mandate
 | ----------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `listMembers`           | `(input: MembersFilter) → Page<MemberView>`        | default legislature = latest                                                                                 |
 | `getMember`             | `(mandateKey) → MemberDetailView`                  | mandate + person + group intervals + activity counts                                                         |
-| `getPerson`             | `(personId) → PersonCareerView`                    | cross-mandate: all mandates, chambers, group history, career totals                                          |
+| `getPersonCareerTotals` | `(personId) → CareerTotals`                        | summed over all mandates; read only when a request names them                                                |
 | `listGroups`            | `(legislature, chamber?) → GroupView[]`            | counts aggregated; Neafiliaţi bucket                                                                         |
 | `listBills`             | `(input: BillsFilter) → Page<BillView>`            | default sort `updated_desc`                                                                                  |
 | `getBill`               | `(billKey) → BillDossierView`                      | events + documents + initiators + related votes + **act links + vote links** (improvement: lineage attached) |
@@ -930,7 +930,7 @@ column/index. `q` engine declared per field.
 | `chamber`     | enum   | `eq`       | `members.chamber`                        | `chamber`      | `chamber`      | client `camera`/`senat` → DB value (resolver)          |
 | `group`       | string | `eq`       | `members.group_name`/`group_id`          | `group` (slug) | `group`        | resolved via `/filters/resolve?dim=group`              |
 | `judet`       | string | `eq`       | `members.constituency_name`              | `judet` (slug) | `constituency` | slug→exact name                                        |
-| `q`           | string | `contains` | `members.full_name` (unaccent ILIKE)     | `q`            | `q`            | trigram/ILIKE; bounded by legislature                  |
+| `q`           | string | `contains` | `members.full_name` (any accent)         | `q`            | `q`            | every word; bounded by legislature                     |
 | sort          | —      | —          | default `full_name asc, mandate_key asc` |                |                |                                                        |
 
 ### 7.3 `bills` collection (offset+total)
@@ -1062,7 +1062,12 @@ lane writes `search.documents`, the server only reads/queries):
   their privacy rules and the same filters, and dropped when its text has changed since. No
   fallback: without the index, or when the engine fails, the answer is `SEARCH_UNAVAILABLE`.
   Settings: `PARLIAMENT_SEARCH_OPENSEARCH_INDEX` (unset = off), `PARLIAMENT_SEARCH_STALE_HOURS`.
-  A `q` on `parliamentStenogramSessions` is refused until its ranked form is built.
+- **Ranked sittings** — with `q` (up to 300 characters), `parliamentStenogramSessions` and
+  `search_parliament_stenogram_sessions` search the same speeches. Any word counts, best match
+  first. All filters apply before grouping by sitting, so only the selected speakers (up to 20
+  mandates) compete for `bestSpeech`. The list ends at 100 sittings. `total` counts this list
+  after the database checks and may be smaller than the number of matches. `totalEstimated`
+  is true when the index returned 100. Without a search, sittings remain newest first.
 - **Postgres fallback** — `search.documents` ILIKE/trigram + the in-schema
   ILIKE on `bills`/`votes`/`members` when both engines are down (the old
   surface's only mode). Bounded as in §7 (`q`-only requires a bound on the

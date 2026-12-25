@@ -79,6 +79,9 @@ const R1 = '9930009';
 const R2 = '9930008';
 const ROOT2_NAME = 'CANONICAL ROOT TWO';
 
+/** Every seeded flow is of this kind. */
+const KIND = 'procurement_contract';
+
 interface SeedFlow {
   readonly ref: string;
   readonly payer: string;
@@ -226,6 +229,13 @@ d('flows repository: party codes longer than 10 characters (real DDL)', () => {
           [cui, name, privacyClass]
         );
       }
+      // A published purchase release: while there is none, the supplier gate fails the incoming reads.
+      await client.query(
+        `insert into procurement_v3.da_release
+           (data_as_of, rows, dated, counted, accepted, with_cpv, with_geo, money, money_dated,
+            money_geo, free_text_rule)
+         values (now(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 'fixture')`
+      );
       await client.query('commit');
     } catch (error) {
       await client.query('rollback').catch(() => undefined);
@@ -248,22 +258,22 @@ d('flows repository: party codes longer than 10 characters (real DDL)', () => {
     it('the counterparty list ranks by sum without the long codes, which would rank first', async () => {
       const first = await flows().getTopCounterparties(ROOT, 'out', 1);
       expect(first._unsafeUnwrap()).toEqual([
-        { cui: A, name: 'CANONICAL A', totalAmountRon: '800.00', flowCount: 2 },
+        { cui: A, name: 'CANONICAL A', flowType: KIND, totalAmountRon: '800.00', flowCount: 2 },
       ]);
 
       const all = await flows().getTopCounterparties(ROOT, 'out', 10);
       expect(all._unsafeUnwrap()).toEqual([
-        { cui: A, name: 'CANONICAL A', totalAmountRon: '800.00', flowCount: 2 },
-        { cui: F, name: 'PARTE F', totalAmountRon: '120.00', flowCount: 2 },
-        { cui: C, name: 'PARTE C', totalAmountRon: '100.00', flowCount: 1 },
-        { cui: TEN, name: 'PARTE ZECE', totalAmountRon: '5.00', flowCount: 1 },
+        { cui: A, name: 'CANONICAL A', flowType: KIND, totalAmountRon: '800.00', flowCount: 2 },
+        { cui: F, name: 'PARTE F', flowType: KIND, totalAmountRon: '120.00', flowCount: 2 },
+        { cui: C, name: 'PARTE C', flowType: KIND, totalAmountRon: '100.00', flowCount: 1 },
+        { cui: TEN, name: 'PARTE ZECE', flowType: KIND, totalAmountRon: '5.00', flowCount: 1 },
       ]);
     });
 
     it('a payer keeps its flows-side name when its organization row is not public', async () => {
       const payers = await flows().getTopCounterparties(ROOT, 'in', 1);
       expect(payers._unsafeUnwrap()).toEqual([
-        { cui: B, name: 'PLATITOR', totalAmountRon: '50.00', flowCount: 1 },
+        { cui: B, name: 'PLATITOR', flowType: KIND, totalAmountRon: '50.00', flowCount: 1 },
       ]);
       expect(JSON.stringify(payers)).not.toContain(RESTRICTED_NAME);
     });

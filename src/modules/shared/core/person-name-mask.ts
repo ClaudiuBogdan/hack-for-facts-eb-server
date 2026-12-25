@@ -1,8 +1,8 @@
 /**
  * Shared Kernel — the served name of a natural-person form.
  *
- * A sole trader, an individual enterprise or a family enterprise is registered
- * under a person's own name. Its profile stays public and its name is served
+ * A sole trader, an individual enterprise, a family enterprise or an individual
+ * practice is registered under a person's own name. Its profile stays public and its name is served
  * masked on every surface. Three pure functions hold the whole rule:
  *
  *  - `isNaturalPersonCode`: whether what the editions record for a code can be
@@ -11,8 +11,9 @@
  *  - `maskPersonName`: how such a name is written.
  *
  * Nothing here reads or logs. The facts the rule takes come from the registry
- * editions: the published one and every sealed one
- * (`shell/repo/natural-person-form-repo`).
+ * editions: the published one and every sealed one. A code of the platform's
+ * list of persons' codes needs no rule: the list says it
+ * (`shell/repo/natural-person-form-repo` reads both).
  */
 
 /** What the profile of one code in one registry edition shows. */
@@ -115,63 +116,171 @@ const romanianBase = (value: string): string =>
 const WHITE_SPACE = /\p{White_Space}+/gu;
 /** A word as what is before its first letter or digit, its core, and what is after its last. */
 const WORD_PARTS = /^([^\p{Alphabetic}0-9]*)(.*?)([^\p{Alphabetic}0-9]*)$/su;
+/** The words of a natural person's form, and the companies' forms of three letters. */
 const LEGAL_FORM =
-  /^(?:INTREPRINDEREA?|INDIVIDUALA|FAMILIALA|P\.?F\.?A\.?|I\.?I\.?|I\.?F\.?|PERSOANA|FIZICA|AUTORIZATA)$/u;
+  /^(?:INTREPRINDEREA?|INDIVIDUALA|FAMILIALA|P\.?F\.?A\.?|I\.?I\.?|I\.?F\.?|PERSOANA|FIZICA|AUTORIZATA|S\.?(?:R\.?L|N\.?C|C\.?S|C\.?A)\.?)$/u;
 
-/** A legal-form word: only ASCII letters and dots once the Romanian letters are read as their base. */
-const isLegalFormWord = (core: string): boolean => {
+/**
+ * The words that say what an individual practice is (a doctor's, a notary's, an
+ * architect's) or its trade, as `listedAs` writes them.
+ */
+const PRACTICE_WORDS: ReadonlySet<string> = new Set([
+  ...['CABINET', 'CABINETUL', 'BIROU', 'BIROUL', 'INDIVIDUAL', 'CMI', 'PFI'],
+  ...['MEDICAL', 'MEDICALA', 'MEDICINA', 'FAMILIEI', 'GENERALA', 'INTERNA', 'MUNCII', 'SANATATE'],
+  ...['SPECIALIST', 'SPECIALITATE', 'SPECIALITATEA', 'PSIHIATRIE'],
+  ...['STOMATOLOGIC', 'STOMATOLOGICA', 'STOMATOLOGIE', 'DENTAR', 'DENTARA'],
+  ...['PSIHOLOG', 'PSIHOLOGIC', 'PSIHOLOGIE', 'LOGOPED', 'KINETOTERAPIE', 'RADIOLOGIE'],
+  ...['VETERINAR', 'VETERINARA', 'ASISTENTA', 'SOCIALA'],
+  ...['NOTARIAL', 'JUDECATORESC', 'AVOCATURA', 'MEDIATOR', 'INSOLVENTA'],
+  ...['ARHITECTURA', 'CADASTRU', 'EXPERTIZA', 'EVALUATOR', 'EVALUARE'],
+  ...['CONTABIL', 'CONTABILA', 'CONTABILITATE'],
+]);
+/** A trade by its ending, from eight letters on: also one no list has, or a misspelled one. */
+const TRADE = /^(?=[A-Z]{8})[A-Z]*(?:LOGIE|IATRIE|TERAPIE|GRAFIE|PATIE)$/u;
+/** Such words that can be a surname too: they say it only beside another word of a practice. */
+const PRACTICE_WORDS_OR_SURNAMES: ReadonlySet<string> = new Set([
+  ...[
+    'NOTAR',
+    'PUBLIC',
+    'EXECUTOR',
+    'AVOCAT',
+    'FAMILIE',
+    'EXPERT',
+    'MEDIC',
+    'MEDICA',
+    'DOCTOR',
+    'PRIMAR',
+  ],
+]);
+const withoutDots = (listed: string): string => listed.replace(/\./gu, '');
+const saysPractice = (listed: string): boolean => {
+  const word = withoutDots(listed);
+  return PRACTICE_WORDS.has(word) || TRADE.test(word);
+};
+const saysPracticeOrSurname = (listed: string): boolean =>
+  PRACTICE_WORDS_OR_SURNAMES.has(withoutDots(listed));
+/** The short words between them. */
+const PRACTICE_LINK = /^(?:DE|SI)$/u;
+
+/** A core as the word lists write it; empty when it has more than ASCII letters and dots then. */
+const listedAs = (core: string): string => {
   const base = romanianBase(core);
-  return /^[A-Za-z.]+$/u.test(base) && LEGAL_FORM.test(base.toUpperCase());
+  return /^[A-Za-z.]+$/u.test(base) ? base.toUpperCase() : '';
 };
 
-const maskWord = (word: string): string => {
+const coreOf = (word: string): string => WORD_PARTS.exec(word)?.[2] ?? word;
+
+/** Which words of one name say what it is, and so name no one. */
+interface NameWords {
+  /** The name is a practice's: it has a word that says so. */
+  readonly practice: boolean;
+  /** It has two of them, so one that can be a surname is none here. */
+  readonly practiceTwice: boolean;
+}
+
+/** A name without its digits, in one spelling of letters and white space. */
+const plainOf = (name: string): string =>
+  translateDigits(name.normalize('NFC'))
+    .replace(/\p{Nd}/gu, '')
+    .replace(WHITE_SPACE, ' ')
+    .replace(/^ +| +$/gu, '');
+
+/** The abbreviations of a practice (`CMI`, `PFI`) written with spaces. */
+const SPACED_ABBREVIATION =
+  /(?<![\p{Alphabetic}0-9])(?:(C)\.? (M)|(P)\.? (F))\.? (I)(?![\p{Alphabetic}0-9])/giu;
+
+const wordsOf = (name: string): NameWords => {
+  const cores = plainOf(name)
+    .replace(SPACED_ABBREVIATION, '$1$2$3$4$5')
+    .split(' ')
+    .map((word) => listedAs(coreOf(word)));
+  const sure = cores.filter((core) => saysPractice(core)).length;
+  const all = sure + cores.filter((core) => saysPracticeOrSurname(core)).length;
+  return { practice: sure > 0 || all > 1, practiceTwice: all > 1 };
+};
+
+const isKept = (core: string, name: NameWords): boolean => {
+  const listed = listedAs(core);
+  return (
+    LEGAL_FORM.test(listed) ||
+    saysPractice(listed) ||
+    (name.practiceTwice && saysPracticeOrSurname(listed))
+  );
+};
+
+const LETTER = /^\p{Alphabetic}$/u;
+const NOT_A_LETTER = /\P{Alphabetic}+/gu;
+const lettersOf = (text: string): string => text.replace(NOT_A_LETTER, '');
+/** A longer word that is masked already: its first two characters, its stars, its last one. */
+const MASKED_LONGER_WORD = /^[^*]{2}\*+[^*]$/u;
+
+interface ServedWord {
+  readonly text: string;
+  /** It has more than three characters, and letters of it are hidden. */
+  readonly hidesLonger: boolean;
+}
+
+const serveWord = (word: string, name: NameWords): ServedWord => {
   const parts = WORD_PARTS.exec(word);
   const before = parts?.[1] ?? '';
   const core = parts?.[2] ?? word;
   const after = parts?.[3] ?? '';
   const characters = Array.from(core);
-  if (characters.length <= 3 || isLegalFormWord(core)) return word;
-  const hidden = '*'.repeat(characters.length - 3);
-  return `${before}${characters.slice(0, 2).join('')}${hidden}${characters.at(-1) ?? ''}${after}`;
+  const [first = '', second = '', last = ''] = characters;
+  if (characters.length < 3 || isKept(core, name)) return { text: word, hidesLonger: false };
+  if (characters.length === 3) {
+    // A star for a character that is no letter would hide nothing.
+    const text = LETTER.test(second) ? `${before}${first}*${last}${after}` : word;
+    return { text, hidesLonger: false };
+  }
+  const served = `${first}${second}${'*'.repeat(characters.length - 3)}${characters.at(-1) ?? ''}`;
+  return {
+    text: `${before}${served}${after}`,
+    hidesLonger: lettersOf(core) !== lettersOf(served) || MASKED_LONGER_WORD.test(core),
+  };
 };
 
-const NOT_A_LETTER = /\P{Alphabetic}+/gu;
-/** A hidden part of a word that is masked already: two characters, its stars, its last one. */
-const MASKED_ALREADY = /[^*]{2}\*+[^*]/u;
+/** One word as the mask shows it in the given name. */
+export const maskPersonWord = (word: string, name: string): string =>
+  serveWord(word.normalize('NFC'), wordsOf(name)).text;
 
-/** The word as served hides a letter of it, or it came with letters hidden. */
-const hidesLetters = (word: string, served: string): boolean =>
-  word.replace(NOT_A_LETTER, '') !== served.replace(NOT_A_LETTER, '') || MASKED_ALREADY.test(word);
+/** The name is an individual practice's, by the words that say so. */
+export const isPracticeName = (name: string): boolean => wordsOf(name).practice;
+
+/** A word of the given name that names no one: of a legal form, or of what a practice is. */
+export const isKeptPersonWord = (word: string, name: string): boolean => {
+  const core = coreOf(plainOf(word));
+  const words = wordsOf(name);
+  return isKept(core, words) || (words.practice && PRACTICE_LINK.test(listedAs(core)));
+};
 
 /**
- * A person's name as served. Per word it is the form the procurement surfaces
- * serve a masked name in (`procurement_v3.mask_person_name`), written here so
- * a name reads the same on every surface. Every digit is removed first, as
- * `procurement_v3.mask_supplier_text` does for a supplier's name: a number
- * written into a name is no part of it.
+ * A person's name as served. Procurement's views mask names in the database
+ * (`procurement_v3.mask_person_name`); this is the API's mask, for every name
+ * it serves itself.
  *
  *  - in Unicode NFC, every decimal digit is removed, every run of white space
  *    is read as one space, and the text is trimmed; an empty result is null;
  *  - per word, the characters before its first and after its last letter or
- *    digit are kept; a core of up to 3 characters is shown whole, and so is a
+ *    digit are kept; a core of 1 or 2 characters is shown whole, and so is a
  *    legal-form word (intreprindere(a), individuala, familiala, PFA, II, IF,
- *    persoana, fizica, autorizata; any case, with or without Romanian
- *    diacritics or dots); any other core shows its first 2 characters, one `*`
- *    per hidden character, and its last character;
- *  - when that hides no letter of the whole name (it has only short words and
- *    legal-form words), the name would be readable in full: the result is null,
- *    as `procurement_v3.mask_supplier_text` gives none for a supplier.
+ *    persoana, fizica, autorizata, SRL, SNC, SCS, SCA; any case, with or
+ *    without Romanian diacritics or dots) or a word that says what an
+ *    individual practice is (`PRACTICE_WORDS`, `TRADE`; one that can be a surname only
+ *    beside another of them); a core of 3 shows its first and last
+ *    letter with a `*` between them; any other core shows its first 2
+ *    characters, one `*` per hidden character, and its last character;
+ *  - when no word of more than 3 characters is masked by that (the name has
+ *    only short words and words kept whole), the name is easy to read or to
+ *    guess: the result is null.
  *
  * Characters are code points. Masking a masked name changes nothing.
  */
 export const maskPersonName = (name: string | null): string | null => {
   if (name === null) return null;
-  const plain = translateDigits(name.normalize('NFC'))
-    .replace(/\p{Nd}/gu, '')
-    .replace(WHITE_SPACE, ' ')
-    .replace(/^ +| +$/gu, '');
+  const plain = plainOf(name);
   if (plain === '') return null;
-  const words = plain.split(' ').map((word) => ({ word, served: maskWord(word) }));
-  if (!words.some(({ word, served }) => hidesLetters(word, served))) return null;
-  return words.map(({ served }) => served).join(' ');
+  const kinds = wordsOf(plain);
+  const words = plain.split(' ').map((word) => serveWord(word, kinds));
+  return words.some((word) => word.hidesLonger) ? words.map((word) => word.text).join(' ') : null;
 };

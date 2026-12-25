@@ -186,6 +186,7 @@ export interface PnrrOverview {
 /**
  * The `PnrrProject` fields the dashboard server consumes, in wire order (the
  * order of each observation's keys). Agreed with the client; change both together.
+ * `contractTitleWithheld` stands beside the title too: it is no column, the mask sets it.
  */
 export const PNRR_DASHBOARD_OBSERVATION_FIELDS = [
   'projectKey',
@@ -223,7 +224,10 @@ export const PNRR_DASHBOARD_OBSERVATION_FIELDS = [
 export type PnrrDashboardObservationField = (typeof PNRR_DASHBOARD_OBSERVATION_FIELDS)[number];
 
 /** One compact dashboard observation: the same values and formats as in `PnrrProject`. */
-export type PnrrDashboardObservation = Pick<PnrrProject, PnrrDashboardObservationField> & {
+export type PnrrDashboardObservation = Pick<
+  PnrrProject,
+  PnrrDashboardObservationField | 'contractTitleWithheld'
+> & {
   /** An existing observation ID used to keep uncoded masked labels distinct within this release. */
   readonly beneficiaryGroupKey?: string;
   /** When aliases of the unmasked label shared the dashboard's normalized grouping. */
@@ -349,6 +353,9 @@ export interface PnrrPayment {
   readonly retrievedAt: IsoDateTime | null;
 }
 
+/** Why an answer has no contract title although the source has one. */
+export type PnrrTitleWithheld = 'privacy';
+
 export interface PnrrCommitment {
   readonly commitmentKey: string;
   readonly beneficiaryCui: Cui | null;
@@ -356,6 +363,7 @@ export interface PnrrCommitment {
   readonly idAngajament: string | null;
   readonly contractNumber: string | null;
   readonly contractTitle: string | null;
+  readonly contractTitleWithheld: PnrrTitleWithheld | null;
   readonly componentCode: string | null;
   readonly measureCode: string | null;
   readonly totalValue: Money | null;
@@ -417,6 +425,7 @@ export interface PnrrProject {
   readonly commitmentBusinessId: string | null;
   readonly contractNumber: string | null;
   readonly contractTitle: string | null;
+  readonly contractTitleWithheld: PnrrTitleWithheld | null;
   readonly beneficiaryCui: Cui | null;
   readonly beneficiaryName: string | null;
   readonly beneficiaryType: string | null;

@@ -761,6 +761,7 @@ describe('elections results — real DDL, real app, external fixture', () => {
       electionsEnabled: true,
       procurementWarmCache: false,
       kernelConfig: {
+        loadHiddenNames: () => Promise.resolve([]),
         prodDatabaseUrl: TARGET_URL,
         poolMax: 1,
         meiliHost: '',

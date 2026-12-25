@@ -1,5 +1,10 @@
 # Golden Master harness
 
+> **The cutover replay is retired (24 December 2026).** The move to the kernel API is finished, and the
+> legacy deployment it compared with is gone, so `pnpm test:gm:cutover` has no baseline and no workflow
+> runs it any more. The text below describes it as it was. `pnpm test:gm` stays as a local
+> diagnostic.
+
 End-to-end replay of GraphQL documents against a running server (HTTP only:
 the in-process `TEST_GM_DATABASE_URL` mode went with the legacy `/graphql`
 endpoint in slice 1, 2026-09-09, and now fails fast). Two switches:

@@ -31,6 +31,8 @@ import {
 } from '@/modules/ngos/shell/repo/organization-repo.js';
 import { mapPublicRegistryRecord } from '@/modules/ngos/shell/repo/registry-repo.js';
 
+import { CARD, cardStars } from '../../fixtures/legal/digits.js';
+
 import type {
   NgoFinancialStatement,
   NgoOrganizationProfile,
@@ -178,7 +180,7 @@ const shelterRow = serviceRow({
 const PURPOSE = 'Sprijin pentru "copii",\nlinia a doua <PERSON>.';
 // Licences and ANOFM listed; RUEIS loaded without this CUI; providers not loaded.
 const sectionRows = (overrides: Partial<NgoProfileSectionRows> = {}): NgoProfileSectionRows => ({
-  purposes: [{ legal_record_id: RECORD_ID, purpose: PURPOSE }],
+  purposes: [{ legal_record_id: RECORD_ID, purpose: PURPOSE, withheld: false }],
   snapshots: [
     snapshotRow('social_service_licenses'),
     snapshotRow('anofm_rueis'),
@@ -293,7 +295,9 @@ describe('NGO organization profile mapping', () => {
         sectionRows({ purposes })
       )._unsafeUnwrap();
     };
-    expect(purposeOf([{ legal_record_id: RECORD_ID, purpose: null }]).purpose).toMatchObject({
+    expect(
+      purposeOf([{ legal_record_id: RECORD_ID, purpose: null, withheld: false }]).purpose
+    ).toMatchObject({
       availability: 'available',
       text: null,
     });
@@ -301,16 +305,16 @@ describe('NGO organization profile mapping', () => {
     const second = 'mj_rnong:snapshot:row:11';
     const same = purposeOf(
       [
-        { legal_record_id: RECORD_ID, purpose: PURPOSE },
-        { legal_record_id: second, purpose: PURPOSE },
+        { legal_record_id: RECORD_ID, purpose: PURPOSE, withheld: false },
+        { legal_record_id: second, purpose: PURPOSE, withheld: false },
       ],
       [RECORD_ID, second]
     );
     expect(same.purpose).toMatchObject({ availability: 'available', text: PURPOSE });
     const differing = purposeOf(
       [
-        { legal_record_id: RECORD_ID, purpose: PURPOSE },
-        { legal_record_id: second, purpose: null },
+        { legal_record_id: RECORD_ID, purpose: PURPOSE, withheld: false },
+        { legal_record_id: second, purpose: null, withheld: false },
       ],
       [RECORD_ID, second]
     );
@@ -318,9 +322,42 @@ describe('NGO organization profile mapping', () => {
     expect(differing.conflicts).toEqual(['status', 'purpose']);
     // One observation without a loaded purpose makes the whole purpose not loaded.
     expect(
-      purposeOf([{ legal_record_id: RECORD_ID, purpose: PURPOSE }], [RECORD_ID, second]).purpose
+      purposeOf(
+        [{ legal_record_id: RECORD_ID, purpose: PURPOSE, withheld: false }],
+        [RECORD_ID, second]
+      ).purpose
     ).toMatchObject({ availability: 'not_loaded' });
   });
+
+  it.each([
+    ['one of one observation', [true], [PURPOSE]],
+    ['one of two that agree', [false, true], [PURPOSE, PURPOSE]],
+    ['one of two that differ', [true, false], [PURPOSE, 'Alt scop']],
+    ['an observation without a text', [true], [null]],
+    ['one observation, the other not loaded', [true], [PURPOSE, null], 1],
+  ] as const)(
+    'releases no purpose, and names no conflict, when it is withheld for %s',
+    (_name, withheld, texts, loaded?: number) => {
+      const ids = [RECORD_ID, 'mj_rnong:snapshot:row:11'].slice(0, texts.length);
+      const purposes = texts.slice(0, loaded).map((purpose, i) => ({
+        legal_record_id: ids[i] ?? '',
+        purpose,
+        withheld: withheld[i] ?? false,
+      }));
+      const records = ids.map((id) =>
+        mapPublicRegistryRecord({ ...recordRow, legal_record_id: id })
+      );
+      const row = profileRow({ legal_record_ids: ids, observation_count: ids.length });
+      const profile = mapOrganizationProfile(
+        CUI,
+        row,
+        records,
+        sectionRows({ purposes })
+      )._unsafeUnwrap();
+      expect(profile.purpose).toEqual({ availability: 'not_released', text: null });
+      expect(profile.conflicts).toEqual(['status']);
+    }
+  );
 
   it('never carries office, custody or hash values, or purpose text from the profile row', () => {
     const leakyRow = {
@@ -790,6 +827,51 @@ describe('NGO organization repository', () => {
     for (const result of [await repo.profile(CUI), await repo.financialStatements(CUI, [2025])])
       expect(result.isErr() && result.error.type).toBe(type);
   });
+
+  it.each([
+    ['with a CUI', CUI, 'fiscal_exact_name_county'],
+    ['without a CUI', null, null],
+  ] as const)(
+    'serves the purpose of an organization %s through the shared text mask',
+    async (_name, cui, identityMethod) => {
+      const text = (card: string) =>
+        `Fondator Popescu Hadasa, C.I. seria ${card}, str. Exemplu 123456`;
+      const row = profileRow({ organization_cui: cui, identity_method: identityMethod });
+      const { db } = scripted((sql) =>
+        sql.includes('ngo.public_registry_profile') ||
+        sql.includes('ngo.public_organization_profile')
+          ? [row]
+          : sql.includes('rnong_public_records')
+            ? [recordRow]
+            : sql.includes('rnong_public_purposes')
+              ? [{ legal_record_id: RECORD_ID, purpose: text(CARD), withheld: false }]
+              : []
+      );
+      const module = makeNgosModule({ db, enabled: true });
+      const served = text(cardStars(CARD.length));
+      const query = await graphql({
+        schema: schemaFor(module.organizationRepo),
+        source: `{ ngoRegistryProfile(registryNumber: "1/A/2001") { profiles { cui purpose { availability text } } } }`,
+      });
+      expect(query).toMatchObject({
+        data: {
+          ngoRegistryProfile: {
+            profiles: [{ cui, purpose: { availability: 'available', text: served } }],
+          },
+        },
+      });
+      const calls: readonly (readonly [string, Record<string, unknown>])[] = [
+        ['get_ngo_registry_profile', { registryNumber: '1/A/2001' }],
+        ...(cui === null ? [] : [['get_ngo_organization_profile', { cui }] as const]),
+      ];
+      for (const [name, args] of calls) {
+        const answer = await module.mcpTools.find((t) => t.name === name)?.handler(args);
+        expect(answer?.ok, name).toBe(true);
+        expect(JSON.stringify(answer), name).toContain(served);
+        expect(JSON.stringify(answer), name).not.toContain(CARD);
+      }
+    }
+  );
 
   it('composes registry financial statements with the admitted parent CUI', async () => {
     const rows = sectionRows();

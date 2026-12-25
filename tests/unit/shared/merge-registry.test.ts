@@ -158,14 +158,14 @@ const makeDeps = (presences: (SourcePresence | null)[]): Entity360Deps => {
     flowsRepo: {
       getFlowSummary: (_cui, direction) => Promise.resolve(ok(emptySummary(direction))),
       getTopCounterparties: () => Promise.resolve(ok([])),
-      getIncomingMoney: () => Promise.resolve(ok({ summary: emptySummary('in'), topPayers: [] })),
+      getIncomingMoney: () =>
+        Promise.resolve(
+          ok({ summary: emptySummary('in'), topPayers: [], directPurchasesThrough: null })
+        ),
       listFlows: () => Promise.resolve(ok({ items: [], next: null })),
       getCounterpartyNetwork: () =>
         Promise.resolve(ok({ rootCui: '', depth: 1, nodes: [], edges: [] })),
       aggregateFlows: () => Promise.resolve(ok([])),
-    },
-    searchRepo: {
-      countByCui: () => Promise.resolve(ok(7)),
     },
     registry,
   };
@@ -180,7 +180,6 @@ describe('makeEntity360 over the contributor registry', () => {
     const e = result._unsafeUnwrap();
     expect(e.cui).toBe('16054368');
     expect(e.organization?.name).toBe('CNAIR');
-    expect(e.documentCount).toBe(7);
     expect(e.identifiers).toHaveLength(1);
     // null presences are dropped.
     expect(e.presence).toHaveLength(1);

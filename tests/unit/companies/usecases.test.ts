@@ -209,6 +209,7 @@ const stubFlows = (over: Partial<FlowsRepo> = {}): FlowsRepo => ({
         byYear: [],
       },
       topPayers: [],
+      directPurchasesThrough: null,
     })
   ),
   listFlows: vi.fn(async () => ok({ items: [], next: null })),
@@ -268,19 +269,25 @@ describe('makeCompanyProfile', () => {
               year: 2024,
               flowType: 'direct_acquisition',
               count: 2,
+              knownAmountCount: 2,
               totalAmountRon: '1000000000.00',
             },
             {
               year: 2019,
               flowType: 'direct_acquisition',
               count: 1,
+              knownAmountCount: 1,
               totalAmountRon: '816445170.99',
             },
           ],
         },
         topPayers: [
-          { cui: '9930002', name: 'PAYER TEST', totalAmountRon: '1816445170.99', flowCount: 3 },
+          {
+            ...{ cui: '9930002', name: 'PAYER TEST', flowType: 'direct_acquisition' },
+            ...{ totalAmountRon: '1816445170.99', flowCount: 3 },
+          },
         ],
+        directPurchasesThrough: '2026-11-30',
       })
     );
     const d = deps({ flows: { getIncomingMoney } });
@@ -292,9 +299,9 @@ describe('makeCompanyProfile', () => {
           publicMoney: {
             totalRon: string;
             flowCount: number;
-            byYear: { year: number | null }[];
+            byYear: { year: number | null; knownAmountCount: number }[];
             byFlowType: { flowType: string }[];
-            topPayers: { cui: string; name: string | null; totalRon: string; count: number }[];
+            topPayers: Record<string, unknown>[];
           } | null;
         };
       }
@@ -303,11 +310,45 @@ describe('makeCompanyProfile', () => {
     expect(pm?.totalRon).toBe('1816445170.99');
     // H4: byYear carries a populated year (was always null); byFlowType is the rollup.
     expect(pm?.byYear[0]?.year).toBe(2024);
+    expect(pm?.byYear.map((bucket) => bucket.knownAmountCount)).toEqual([2, 1]);
     expect(pm?.byFlowType[0]?.flowType).toBe('direct_acquisition');
     expect(pm?.topPayers).toEqual([
-      { cui: '9930002', name: 'PAYER TEST', totalRon: '1816445170.99', count: 3 },
+      {
+        ...{ cui: '9930002', name: 'PAYER TEST', flowType: 'direct_acquisition' },
+        ...{ totalRon: '1816445170.99', count: 3 },
+      },
     ]);
     expect(getIncomingMoney).toHaveBeenCalledWith('2816464', 50);
+  });
+
+  it('has no total for public money of more than one kind, and keeps the sum of each', async () => {
+    const kind = (flowType: string, totalAmountRon: string) => ({
+      ...{ flowType, count: 1, knownAmountCount: 1, totalAmountRon },
+    });
+    const d = deps({
+      flows: {
+        getIncomingMoney: vi.fn(async () =>
+          ok({
+            summary: {
+              direction: 'in' as const,
+              ...{ count: 2, knownAmountCount: 2, totalAmountRon: null },
+              ...{ minYear: 2024, maxYear: 2024, byYear: [] },
+              byFlowType: [kind('pnrr_commitment', '512.30'), kind('pnrr_payment', '305.70')],
+            },
+            topPayers: [],
+            directPurchasesThrough: null,
+          })
+        ),
+      },
+    });
+    const money = (await makeCompanyPublicMoney(d, '2816464'))._unsafeUnwrap();
+    expect(money).toMatchObject({
+      ...{ totalRon: null, flowCount: 2 },
+      byFlowType: [
+        { flowType: 'pnrr_commitment', totalRon: '512.30' },
+        { flowType: 'pnrr_payment', totalRon: '305.70' },
+      ],
+    });
   });
 
   it('reads public money in one kernel read, never the summary and counterparty pair', async () => {
@@ -337,6 +378,35 @@ describe('makeCompanyProfile', () => {
   it('returns null public money when the company is not a flows payee', async () => {
     const res = await makeCompanyProfile(deps(), '2816464');
     expect((res as { value: { publicMoney: unknown } }).value.publicMoney).toBeNull();
+  });
+
+  it('gives the period of the direct purchases, also without public money', async () => {
+    const empty = (await stubFlows().getIncomingMoney('9920001', 50))._unsafeUnwrap();
+    const kind = (flowType: string) => ({
+      ...{ flowType, count: 1, knownAmountCount: 1, totalAmountRon: '5.00' },
+    });
+    const snapshotOf = async (kinds: readonly string[]) => {
+      const byFlowType = kinds.map(kind);
+      const summary = { ...empty.summary, count: kinds.length, byFlowType };
+      const getIncomingMoney = vi.fn(async () =>
+        ok({ ...empty, summary, directPurchasesThrough: '2026-11-30' })
+      );
+      const d = deps({ flows: { getIncomingMoney } });
+      return (await makeCompanyProfile(d, '9920001'))._unsafeUnwrap();
+    };
+    const period = { from: '2018-01-01', through: '2026-11-30' };
+    const none = await snapshotOf([]);
+    expect(none?.publicMoney).toBeNull();
+    expect(none?.directPurchaseCoverage).toEqual({ ...period, state: 'NONE_SHOWN' });
+    const contracts = await snapshotOf(['procurement_contract']);
+    expect(contracts?.directPurchaseCoverage).toEqual({ ...period, state: 'NONE_SHOWN' });
+    const sold = await snapshotOf(['procurement_contract', 'direct_acquisition']);
+    expect(sold?.directPurchaseCoverage).toEqual({ ...period, state: 'COVERED' });
+  });
+
+  it('gives no period while the release counts no purchase at all', async () => {
+    const snapshot = (await makeCompanyProfile(deps(), '9920001'))._unsafeUnwrap();
+    expect(snapshot?.directPurchaseCoverage).toBeNull();
   });
 
   it('returns null when the company does not exist', async () => {

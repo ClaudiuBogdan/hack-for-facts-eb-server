@@ -42,9 +42,11 @@ import type {
   ParliamentMemberVoteActivity,
   ParliamentPerson,
   ParliamentPersonCandidate,
+  ParliamentPromulgatedLaws,
   ParliamentResolveDim,
   ParliamentSpeech,
   ParliamentSpeechActivity,
+  ParliamentSpeechDayCount,
   ParliamentVoteActivity,
   ParliamentSittingNavigation,
   ParliamentSpeechPopulation,
@@ -62,9 +64,23 @@ import type {
   CursorPage,
   CursorPageRequest,
   FilterInput,
+  MeiliClient,
   OffsetParams,
 } from '@/modules/shared/index.js';
 import type { Result } from 'neverthrow';
+
+export interface ParliamentUsecaseDeps {
+  readonly repo: ParliamentRepo;
+  /** Kernel Meili client for name resolution (null → pg fallback only). */
+  readonly meili: MeiliClient | null;
+  /** Speech counts kept by this process; without them the calendar reads the database. */
+  readonly speechDayCounts?: ParliamentSpeechDayCountsPort;
+}
+
+/** Without `speechSearch` a ranked search is refused; it is never replaced by another match. */
+export interface ParliamentStenogramUsecaseDeps extends ParliamentUsecaseDeps {
+  readonly speechSearch?: ParliamentSpeechSearchPort;
+}
 
 /** An offset page result (rows + bounded total). */
 export interface OffsetResult<T> {
@@ -182,6 +198,8 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
   ): Promise<Result<OffsetResult<ParliamentBill>, ApiError>>;
   /** Exact stage counts under the list's filters minus `status` (one grouped statement). */
   billStatusCounts(filter: FilterInput): Promise<Result<ParliamentBillStatusCounts, ApiError>>;
+  /** Distinct laws promulgated between two days, both included. */
+  promulgatedLaws(from: string, to: string): Promise<Result<ParliamentPromulgatedLaws, ApiError>>;
   findBill(billKey: string): Promise<Result<ParliamentBill | null, ApiError>>; // bills_pkey
   /**
    * Dossier view set: [billKey] plus its resolved-pair dup-group sibling (the
@@ -465,6 +483,11 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
     wantFullText: boolean
   ): Promise<Result<ParliamentSpeechActivity, ApiError>>;
   /**
+   * Every day of every year, per chamber, for the same speeches: one full pass over the table. An
+   * error where the canonical speeches cannot be read: those counts must not be kept.
+   */
+  speechDayCounts(): Promise<Result<readonly ParliamentSpeechDayCount[], ApiError>>;
+  /**
    * One speech by PK (speeches_pkey). Applies the SAME global-surface privacy
    * predicates as the list (quarantined = false, privacy_class public) — a
    * quarantined/non-public row resolves null, never leaks via deep link.
@@ -526,13 +549,13 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
 
   // ── freshness watermark ───────────────────────────────────────────────────────
   loaderWatermark(): Promise<Result<string | null, ApiError>>;
-  /** B4: newest vote date + last load stamp over parliament.votes (cheap; 20.7k rows). */
+  /** B4: the newest vote date, and when the main tables were last loaded. */
   dataFreshness(): Promise<Result<ParliamentDataFreshness, ApiError>>;
 
   // ── AI enrichment metadata (B1 — inference-only, NON-AUTHORITATIVE) ────────────
-  /** Latest valid, public AI metadata for a bill (parliament_bill_metadata_bill_idx). */
+  /** The newest valid AI metadata of a bill; null when that one is not public. */
   findBillAiMetadata(billKey: string): Promise<Result<ParliamentAiBillMetadata | null, ApiError>>;
-  /** Latest valid, PUBLIC-only AI metadata for a control item (restricted rows filtered). */
+  /** The newest valid AI metadata of a control item; null when that one is not public. */
   findControlItemAiMetadata(
     itemKey: string
   ): Promise<Result<ParliamentAiControlItemMetadata | null, ApiError>>;
@@ -623,7 +646,8 @@ export interface ParliamentStenogramRepo {
   >;
   readSpeechSearchRows(
     keys: readonly string[],
-    filter: SpeechSearchFilter
+    filter: SpeechSearchFilter,
+    target?: SpeechSearchTarget
   ): Promise<Result<readonly SpeechSearchRow[], ParliamentStenogramError>>;
   /** One session by PK. Resolves null for an unknown OR non-public row (no deep-link leak). */
   findStenogramSession(
@@ -698,7 +722,12 @@ export interface ParliamentStenogramRepo {
   >;
 }
 
+export type SpeechSearchTarget = 'speeches' | 'sittings';
+
 export interface SpeechSearchFilter extends FilterInput {
+  availability?: { in: string[] };
+  sourceSystem?: { in: string[] };
+  includeAlternateCaptures?: { eq: true };
   chamber?: { in: string[] };
   year?: { in: number[] };
   mandateKey?: { in: string[] };
@@ -720,7 +749,8 @@ export interface RankedSpeech {
 export interface ParliamentSpeechSearchPort {
   rank(
     q: string,
-    filter: SpeechSearchFilter
+    filter: SpeechSearchFilter,
+    target?: SpeechSearchTarget
   ): Promise<
     Result<
       {
@@ -743,3 +773,8 @@ export interface ParliamentControlSummaryCount {
 
 /** The dimensions `resolveFilters` accepts (mirrors ParliamentResolveDim). */
 export type ResolveDim = ParliamentResolveDim;
+
+/** The kept speech counts; null when there are none to use, and then the database is read. */
+export interface ParliamentSpeechDayCountsPort {
+  get(): readonly ParliamentSpeechDayCount[] | null;
+}

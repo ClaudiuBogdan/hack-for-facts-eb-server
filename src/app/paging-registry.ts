@@ -155,16 +155,6 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'graphql',
-    name: 'Query.budgetApprovedFacts',
-    access: 'open',
-    args: [
-      { kind: 'page', path: 'page' },
-      { kind: 'size', path: 'pageSize' },
-    ],
-    reason: 'Budget catalog or national budget reading, not an index list.',
-  },
-  {
-    transport: 'graphql',
     name: 'Query.budgetApprovedRecords',
     access: 'open',
     args: [

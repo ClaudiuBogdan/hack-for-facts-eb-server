@@ -67,6 +67,7 @@ import {
   MIPE_PROJECTS_LANE,
   bindScopedMipeRelease,
   hasScopedLane,
+  servedReleaseId,
   type ActiveReleaseRow,
   type LedgerLaneRow,
   type ScopedReleaseBinding,
@@ -191,6 +192,25 @@ const composeWhere = (conds: readonly RawBuilder<unknown>[]): RawBuilder<SqlBool
 const projectSource = (relation: string) =>
   sql<PnrrProgressObservationsTable>`${sql.table(relation)}`.as('p');
 
+/** The order of the project list, for a source aliased `p`. */
+const PROJECT_LIST_ORDER = sql`p.snapshot_date desc, p.observation_id desc`;
+
+/**
+ * One page of the project list, as whole rows. The select over it reads some columns through the
+ * JSON of the row, which is dear: over the page it does so for the rows of the page only.
+ */
+const projectPageSource = (
+  relation: string,
+  conds: readonly RawBuilder<unknown>[],
+  limit: number
+) =>
+  sql<PnrrProgressObservationsTable>`(
+    select p.* from ${sql.table(relation)} p
+    where ${composeWhere(conds)}
+    order by ${PROJECT_LIST_ORDER}
+    limit ${limit}
+  )`.as('p');
+
 /** The served beneficiary CUI of an observation aliased `p`: 1–10 digits, else null. */
 const servedBeneficiaryCui = sql<
   string | null
@@ -273,6 +293,7 @@ const decodeDashboardObservation = (item: unknown): PnrrDashboardObservation | n
     snapshotDate,
     commitmentBusinessId: text('commitmentBusinessId'),
     contractTitle: text('contractTitle'),
+    contractTitleWithheld: null,
     beneficiaryName: text('beneficiaryName'),
     beneficiaryCui: publicOrganizationIdentity(text('beneficiaryCui'), null).cui,
     countyName: text('countyName'),
@@ -331,6 +352,15 @@ const activeIdOf = (binding: ServingBinding): string | null =>
 /** The pinned scoped release id, or null for legacy readers. */
 const scopedIdOf = (binding: ReadBinding): string | null =>
   binding.kind === 'mipe' ? binding.releaseId : null;
+
+/** A release as the answers give it: its id carries their version. */
+const servedRelease = (release: PnrrRelease): PnrrRelease => ({
+  ...release,
+  releaseId: servedReleaseId(release.releaseId),
+});
+
+/** The id of the answers where no projection has run. */
+const NO_SUCCESSFUL_RELEASE = 'pnrr-no-successful-release';
 
 const servingReleaseUnavailable = (): ApiError =>
   serviceUnavailable('PNRR serving release is unavailable.');
@@ -615,7 +645,9 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     const binding = resolved.value;
     if (binding.kind === 'withheld') return err(servingReleaseUnavailable());
     if (binding.kind === 'mipe' && expectedReleaseId !== undefined) {
-      if (expectedReleaseId !== binding.releaseId) return err(releaseChangedDuringRead());
+      if (expectedReleaseId !== servedReleaseId(binding.releaseId)) {
+        return err(releaseChangedDuringRead());
+      }
     }
     const result = await read(binding);
     if (result.isErr()) return result;
@@ -1458,6 +1490,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       commitmentBusinessId: row.commitment_business_id,
       contractNumber: row.contract_number,
       contractTitle: row.contract_title,
+      contractTitleWithheld: null,
       beneficiaryCui: publicOrganizationIdentity(row.beneficiary_cui, null).cui,
       beneficiaryName: row.beneficiary_name,
       beneficiaryType: row.beneficiary_type,
@@ -1514,9 +1547,12 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
    * masked). Legacy readers keep the ORDS commitment link. A scoped release
    * pins its id and joins no link (`on false`: no commitment row is read).
    */
-  const projectRows = (relation: string, scopedReleaseId: string | null) => {
+  const projectRows = (
+    source: ReturnType<typeof projectSource>,
+    scopedReleaseId: string | null
+  ) => {
     const query = db
-      .selectFrom(projectSource(relation))
+      .selectFrom(source)
       .leftJoin('pnrr.api_commitments as c', (join) =>
         scopedReleaseId === null
           ? join.onRef('c.envelope_candidate_key_v1', '=', 'p.commitment_envelope_key_v1')
@@ -1559,9 +1595,10 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     if (normalized.isErr()) return err(normalized.error);
     const f = normalized.value;
     const limit = clampFirst(page.first);
+    const scopedId = scopedIdOf(binding);
     const fhash = releaseBoundFhash(
       fhashFor(pnrrProjectsFilterSpec, f),
-      scopedIdOf(binding) ?? page.releaseId ?? releaseId
+      scopedId === null ? (page.releaseId ?? releaseId) : servedReleaseId(scopedId)
     );
     let cursorKeys: readonly string[] | undefined;
     if (page.after !== undefined) {
@@ -1583,10 +1620,12 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       );
     }
     try {
-      const rows = (await projectRows(await currentProjectRelation(binding), scopedIdOf(binding))
-        .where(composeWhere(conds))
-        .orderBy('p.snapshot_date', 'desc')
-        .orderBy('p.observation_id', 'desc')
+      conds.push(sql`p.record_kind = 'project_progress'`);
+      if (scopedId !== null) conds.push(sql`p.release_id = ${scopedId}`);
+      const source = projectPageSource(await currentProjectRelation(binding), conds, limit + 1);
+      // The limit again: the join can give a row of the page more than once.
+      const rows = (await projectRows(source, scopedId)
+        .orderBy(PROJECT_LIST_ORDER)
         .limit(limit + 1)
         .execute()) as readonly ProjectRow[];
       const hasMore = rows.length > limit;
@@ -1615,7 +1654,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
   ): Promise<Result<PnrrProject | null, ApiError>> => {
     try {
       const relation = await currentProjectRelation(binding);
-      const row = (await projectRows(relation, scopedIdOf(binding))
+      const row = (await projectRows(projectSource(relation), scopedIdOf(binding))
         .where(projectKeyMatch(key, relation, binding))
         .orderBy('p.snapshot_date', 'desc')
         .orderBy('p.observation_id', 'asc')
@@ -1721,7 +1760,10 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           if (current.value === null) return ok([]);
           servedKey = current.value.projectKey;
         }
-        const rows = (await projectRows('pnrr.api_release_project_history_v1', binding.releaseId)
+        const rows = (await projectRows(
+          projectSource('pnrr.api_release_project_history_v1'),
+          binding.releaseId
+        )
           .where(sql<boolean>`p.project_key_v1 = ${servedKey}`)
           .orderBy('p.snapshot_date', 'asc')
           .orderBy('p.observation_id', 'asc')
@@ -2132,11 +2174,13 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
   };
 
   /**
-   * The release a binding serves. A scoped release is recognized by its own
+   * The release of a binding, by the ledger's id. A scoped release is recognized by its own
    * lanes and never takes the promoted-projection path, which would refuse
    * it. Legacy status reuses the ledger rows the binding already read.
    */
-  const releaseOf = async (binding: ServingBinding): Promise<Result<PnrrRelease, ApiError>> => {
+  const ledgerReleaseOf = async (
+    binding: ServingBinding
+  ): Promise<Result<PnrrRelease, ApiError>> => {
     if (binding.kind !== 'legacy') return ok(binding.release);
     try {
       if (binding.ledger !== null) {
@@ -2323,7 +2367,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       ];
 
       return ok({
-        releaseId: run?.run_id ?? 'pnrr-no-successful-release',
+        releaseId: run?.run_id ?? NO_SUCCESSFUL_RELEASE,
         releaseKind: 'operational_snapshot',
         state: noRelease || unsafePromotedGeneration ? 'abstained' : 'degraded',
         sourceSnapshotAt: run?.source_snapshot_at ?? null,
@@ -2337,6 +2381,10 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       return err(databaseError('getCurrentRelease failed', error));
     }
   };
+
+  /** The release a binding serves, as the answers give it. */
+  const releaseOf = async (binding: ServingBinding): Promise<Result<PnrrRelease, ApiError>> =>
+    (await ledgerReleaseOf(binding)).map(servedRelease);
 
   const getCurrentRelease = async (): Promise<Result<PnrrRelease, ApiError>> => {
     const binding = await resolveBinding();
@@ -2377,7 +2425,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
         }>`
           select capability, capability_state, reason_codes, limitation
           from etl.pnrr_release_capabilities
-          where release_id = ${release.value.releaseId}
+          where release_id = ${activeIdOf(binding.value)}
           order by capability
         `.execute(db);
         const byId = new Map(result.rows.map((row) => [row.capability, row]));
@@ -2510,7 +2558,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     state: release.state,
     reasonCodes: scoped
       ? ['ords_payment_amounts_withheld', 'ords_commitments_not_loaded', ...reasonCodes]
-      : release.releaseId === 'pnrr-no-successful-release'
+      : release.releaseId === servedReleaseId(NO_SUCCESSFUL_RELEASE)
         ? ['no_successful_projection_release', ...reasonCodes]
         : release.releaseId.startsWith('pnrr-release-v1:')
           ? reasonCodes
@@ -2779,11 +2827,12 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
         )
       );
     }
-    if (assertReleaseId !== undefined && assertReleaseId !== binding.releaseId) {
+    const release = servedRelease(binding.release);
+    if (assertReleaseId !== undefined && assertReleaseId !== release.releaseId) {
       return ok({
         kind: 'release_mismatch',
         expectedReleaseId: assertReleaseId,
-        currentReleaseId: binding.releaseId,
+        currentReleaseId: release.releaseId,
       });
     }
     const sourceDate =
@@ -2835,7 +2884,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       }
       return ok({
         kind: 'snapshot',
-        snapshot: { release: binding.release, program: programOf(program), observations },
+        snapshot: { release, program: programOf(program), observations },
       });
     } catch (error) {
       return err(databaseError('getDashboardSnapshot failed', error));

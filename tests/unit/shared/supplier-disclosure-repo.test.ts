@@ -9,12 +9,15 @@
 import { ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
+import { withDirectPurchases } from '@/modules/shared/shell/repo/direct-purchases-repo.js';
+import { makeFlowsRepo } from '@/modules/shared/shell/repo/flows-repo.js';
 import {
   makeSupplierDisclosureRepo,
   withSupplierDisclosure,
 } from '@/modules/shared/shell/repo/supplier-disclosure-repo.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
+import { directPurchasesOf } from '../../fixtures/flows/direct-purchases.js';
 
 import type { FlowReadOptions, FlowsRepo, SupplierDisclosurePort } from '@/modules/shared/index.js';
 
@@ -302,6 +305,51 @@ describe('flows decorator', () => {
     expect(calls).toEqual([
       { method: 'incoming', options: { excludeFlowTypes: ['direct_acquisition'] } },
     ]);
+  });
+
+  it('gives a withheld supplier the total of its other kind, with no sign of the withheld one', async () => {
+    const CONTRACTS = { flow_type: 'procurement_contract', count: '2', total: '4.25' };
+    const table = makeFlowsRepo(
+      makeCapturingDb([], {
+        respond: (text) => {
+          const count = CONTRACTS.count;
+          const years = { min_year: 2024, max_year: 2024 };
+          if (text.includes('select 1 as part')) {
+            return [
+              { part: 1, count, known: count, total: null, ...years },
+              { part: 2, known: count, ...CONTRACTS },
+            ];
+          }
+          if (!text.includes('group by')) return [{ count, known_amount_count: count, ...years }];
+          return [{ known_amount_count: count, ...CONTRACTS }];
+        },
+      })
+    );
+    const read = async (codes: string[], sold: boolean) => {
+      const years = [{ year: 2023, count: 1, totalAmountRon: '1.15' }];
+      const { port, asked } = directPurchasesOf(sold ? { received: { '30254716': years } } : {});
+      const flows = withDirectPurchases(table, port, async () => new Map());
+      const gated = withSupplierDisclosure(flows, disclosure(true, codes));
+      const money = await gated.getIncomingMoney('30254716', 50, { omitTopPayers: true });
+      const summary = await gated.getFlowSummary('30254716', 'in');
+      return { asked, money: money._unsafeUnwrap(), summary: summary._unsafeUnwrap() };
+    };
+    const withheld = await read([], true);
+    for (const answer of [withheld.money.summary, withheld.summary]) {
+      expect(answer).toMatchObject({ count: 2, knownAmountCount: 2, totalAmountRon: '4.25' });
+      expect(answer).toMatchObject({ minYear: 2024 });
+      expect(answer.byFlowType.map((row) => row.flowType)).toEqual(['procurement_contract']);
+    }
+    // Its purchases are not even read, and the whole answer is the one of a code without any.
+    expect(withheld.asked).toEqual(['through']);
+    const neverSold = await read(['30254716'], false);
+    expect(withheld.money).toEqual(neverSold.money);
+    expect(withheld.summary).toEqual(neverSold.summary);
+    const shown = await read(['30254716'], true);
+    for (const answer of [shown.money.summary, shown.summary]) {
+      expect(answer).toMatchObject({ count: 3, totalAmountRon: null, minYear: 2023 });
+      expect(answer.byFlowType).toHaveLength(2);
+    }
   });
 
   it('reads a public code, or any code with the rule disabled, unchanged', async () => {

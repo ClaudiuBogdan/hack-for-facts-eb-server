@@ -11,11 +11,17 @@
  * answer is the error.
  *
  * The title of a financing contract is free text that can repeat the
- * beneficiary's name: projects and commitments mask it there too.
+ * beneficiary's name: projects and commitments mask it there too. Where the
+ * beneficiary is a person without a code, or the title of a row without a code
+ * goes on to name a person, the title is withheld whole and
+ * `contractTitleWithheld` says so.
  */
 
 import {
+  isKeptPersonWord,
+  isPracticeName,
   maskPersonName,
+  maskPersonWord,
   withMaskedNamePairs,
   withMaskedNames,
   type ApiError,
@@ -27,7 +33,12 @@ import {
   hasPnrrNaturalPersonMarker,
   hasPnrrOrganizationMarker,
   isPnrrNaturalPersonType,
+  isUncodedPerson,
   maskRepeatedBeneficiaryName,
+  namesPerson,
+  partiesOf,
+  titleOfUncodedPerson,
+  type RepeatedNameMask,
 } from './beneficiary-name.js';
 
 import type { PnrrRepository } from './ports.js';
@@ -41,6 +52,22 @@ export const PNRR_NAME_PAIRS: readonly NamePair[] = [
   { code: 'applicantCui', name: 'applicantName' },
   { code: 'contractorCui', name: 'contractorName' },
 ];
+
+/** The kernel's mask, for a whole name and for one word that repeats a part of it. */
+const MASK: RepeatedNameMask = {
+  name: maskPersonName,
+  word: maskPersonWord,
+  kept: isKeptPersonWord,
+  practice: isPracticeName,
+};
+
+/** The name of a beneficiary without a code: of several parties the organizations keep theirs. */
+const maskUncodedName = (name: string): string | null => {
+  const parties = partiesOf(name);
+  if (parties.length < 2) return maskPersonName(name);
+  const served = parties.map((one) => (hasPnrrOrganizationMarker(one) ? one : maskPersonName(one)));
+  return served.includes(null) ? null : served.join('\n');
+};
 
 /** A resolve hit whose value is a company code and whose label is that company's name. */
 const namesAParty = (hit: PnrrResolveHit): boolean =>
@@ -106,35 +133,65 @@ export const maskedPnrrRepo = (
     return result.isErr() ? result : withMaskedNamePairs(forms, result.value, PNRR_NAME_PAIRS);
   };
   /** A project, or a commitment, whose answer has no beneficiary type. */
-  type ContractName = Pick<PnrrProject, 'beneficiaryCui' | 'beneficiaryName' | 'contractTitle'> &
+  type ContractName = Pick<
+    PnrrProject,
+    | 'beneficiaryCui'
+    | 'beneficiaryName'
+    | 'contractTitle'
+    | 'contractTitleWithheld'
+    | 'countyName'
+    | 'localityName'
+  > &
     Partial<Pick<PnrrProject, 'beneficiaryType'>>;
+  /** The beneficiary's name, masked, and the title: withheld whole where the row has no code. */
   const maskContract = <T extends ContractName>(row: T): T => {
     const name = row.beneficiaryName;
-    if (typeof name !== 'string') return row;
+    const uncoded = row.beneficiaryCui === null && typeof row.contractTitle === 'string';
+    const title = uncoded ? titleOfUncodedPerson(row.contractTitle) : {};
+    if (typeof name !== 'string') return { ...row, ...title };
     return {
       ...row,
-      beneficiaryName: maskPersonName(name),
-      contractTitle: maskRepeatedBeneficiaryName(row.contractTitle, name, maskPersonName),
+      beneficiaryName: row.beneficiaryCui === null ? maskUncodedName(name) : maskPersonName(name),
+      contractTitle: maskRepeatedBeneficiaryName(row.contractTitle, name, MASK, [
+        row.countyName,
+        row.localityName,
+      ]),
+      ...title,
       ...(row.beneficiaryType !== undefined && {
-        beneficiaryType: maskRepeatedBeneficiaryName(row.beneficiaryType, name, maskPersonName),
+        beneficiaryType: maskRepeatedBeneficiaryName(row.beneficiaryType, name, MASK),
       }),
     };
   };
+  /**
+   * What the row itself says of its beneficiary. With a code, the forms read says the rest. Without
+   * one nothing else does, so the name is served in full only when it, or its type, is an
+   * organization's.
+   */
+  const isPersonsRow = (row: ContractName): boolean => {
+    const name = row.beneficiaryName;
+    const type = row.beneficiaryType ?? '';
+    if (row.beneficiaryCui === null) return isUncodedPerson(name, type);
+    if (typeof name !== 'string' || hasPnrrOrganizationMarker(name)) return false;
+    return isPnrrNaturalPersonType(type) || (type === '' && hasPnrrNaturalPersonMarker(name));
+  };
+  /** A row that the forms read left as it was. */
+  const serveContract = <T extends ContractName>(row: T): T => {
+    if (isPersonsRow(row)) return maskContract(row);
+    const { beneficiaryCui, contractTitle: title } = row;
+    return beneficiaryCui === null && typeof title === 'string' && namesPerson(title)
+      ? { ...row, ...titleOfUncodedPerson(title) }
+      : row;
+  };
   const maskContracts = async <T extends ContractName>(rows: readonly T[]) => {
-    const declared = rows.map((row) => {
-      const type = row.beneficiaryType ?? '';
-      return typeof row.beneficiaryName === 'string' &&
-        (isPnrrNaturalPersonType(type) ||
-          (type === '' && hasPnrrNaturalPersonMarker(row.beneficiaryName))) &&
-        !hasPnrrOrganizationMarker(row.beneficiaryName)
-        ? maskContract(row)
-        : row;
-    });
-    return withMaskedNames(
+    const masked = await withMaskedNames(
       forms,
-      declared,
+      rows,
       (row) => (typeof row.beneficiaryName === 'string' ? [row.beneficiaryCui] : []),
       (row, isPerson) => (isPerson(row.beneficiaryCui) ? maskContract(row) : row)
+    );
+    // The rows still as they were read, and only those: a title is masked once.
+    return masked.map((served) =>
+      served.map((row, index) => (row === rows[index] ? serveContract(row) : row))
     );
   };
   return {

@@ -456,12 +456,12 @@ const objectsAndQuery = /* GraphQL */ `
       first: Int = 20
       after: String
     ): JudicialCaseLinkConnection!
-    "Stored citation rows linking cases to the requested act, ordered by reference ID (one edge per reference); solution_summary references are excluded. targetActId is decimal digits up to 9223372036854775807 (otherwise INVALID_INPUT)."
+    "Stored citation rows linking cases to the requested act, ordered by reference ID (one edge per reference); solution_summary references are excluded. targetActId is decimal digits up to 9223372036854775807 (otherwise INVALID_INPUT). Offered only when the server is configured for it: otherwise SERVICE_UNAVAILABLE for every act, which says nothing about whether a case cites it. Nullable: the refusal isolates to this field."
     judicialCasesCitingAct(
       targetActId: BigInt!
       first: Int = 20
       after: String
-    ): JudicialCaseCitationConnection!
+    ): JudicialCaseCitationConnection
     "Resolve a free-text query to a filter value (court→code, ...; companyName returns zero rows at present, no party name is published). dim is one of court, courtLevel, companyName, category; limit is an integer 1 to 50 (null means 10). Invalid input is INVALID_INPUT and is never echoed."
     judicialResolve(dim: String!, q: String!, limit: Int = 10): [JudicialResolveHit!]!
     "The legal-act citations of one case (the same projection as JudicialCaseDetail.legalReferences). caseId is decimal digits up to 9223372036854775807 (otherwise INVALID_INPUT)."

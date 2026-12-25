@@ -107,6 +107,7 @@ export interface AppDeps {
     readonly publicEnterprisesEnabled?: boolean;
     readonly anafSecondaryLinksEnabled?: boolean;
     readonly electionsEnabled?: boolean;
+    readonly judicialCasesByActEnabled?: boolean;
     readonly legalSearch?: LegalSearchComposition;
     readonly parliamentSearch?: ParliamentSearchComposition;
     readonly legalSource?: 'legacy' | 'v2';

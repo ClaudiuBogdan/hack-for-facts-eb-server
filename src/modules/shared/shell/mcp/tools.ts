@@ -16,6 +16,7 @@ import { currentSearchHitUrl, landingSearchUrl } from '@/common/utils/landing-se
 
 import { mcpToolError } from './tool-error.js';
 import { ENTITY_SEARCH_WIDGET_URI, ENTITY_SNAPSHOT_WIDGET_URI } from './widgets/resources.js';
+import { describeKind, describeSum, kindsByAmount, listKinds } from '../../core/flow-totals.js';
 import {
   SEARCH_ENTITY_DOC_TYPES,
   SEARCH_ENTITY_ROLES,
@@ -52,22 +53,36 @@ const snapshotAmounts = ({
   knownAmountRon: knownAmountCount > 0 || count === 0 ? totalAmountRon : null,
 });
 
+/** Why flows have no total: their kinds are never added, or records have no amount. */
+const totalNullReason = (flow: FlowSummary): 'different_kinds' | 'missing_amounts' | null => {
+  if (flow.totalAmountRon === null) return 'different_kinds';
+  return flow.knownAmountCount === flow.count ? null : 'missing_amounts';
+};
+
 const snapshotFlows = (flow: FlowSummary) => ({
   direction: flow.direction,
   ...snapshotAmounts(flow),
+  totalNullReason: totalNullReason(flow),
   minYear: flow.minYear,
   maxYear: flow.maxYear,
-  byFlowType: flow.byFlowType.map((row) => ({ flowType: row.flowType, ...snapshotAmounts(row) })),
+  byFlowType: kindsByAmount(flow.byFlowType).map((row) => ({
+    flowType: row.flowType,
+    ...snapshotAmounts(row),
+  })),
   // Entity-360 does not request the additional yearly aggregate.
   byYear: null,
 });
 
-const describeSnapshotFlows = (flow: ReturnType<typeof snapshotFlows>): string => {
+const describeSnapshotFlows = (flow: FlowSummary): string => {
   const direction = flow.direction === 'in' ? 'inbound' : 'outbound';
   const label = `${String(flow.count)} ${direction} ${flow.count === 1 ? 'flow' : 'flows'}`;
-  if (flow.totalAmountRon !== null) return `${label} (${flow.totalAmountRon} RON)`;
-  if (flow.knownAmountRon === null) return `${label} (RON amounts unavailable)`;
-  return `${label} (known subtotal ${flow.knownAmountRon} RON for ${String(flow.knownAmountCount)} of ${String(flow.count)}, total unavailable)`;
+  const { count, knownAmountCount, totalAmountRon } = flow;
+  if (totalAmountRon === null) {
+    const kinds = listKinds(kindsByAmount(flow.byFlowType).map(describeKind));
+    return `${label} of ${String(flow.byFlowType.length)} kinds, not added together: ${kinds}`;
+  }
+  const partial = knownAmountCount > 0 && knownAmountCount < count ? ', total unavailable' : '';
+  return `${label} (${describeSum({ count, knownAmountCount, totalAmountRon })}${partial})`;
 };
 
 /**
@@ -165,7 +180,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
     title: 'Profil entitate Transparenta.eu',
     ui: { resourceUri: ENTITY_SNAPSHOT_WIDGET_URI },
     description:
-      'Cross-source profile by CUI with territory, confirmed source badges and inbound and outbound flows (fluxuri de bani). No yearly split. Missing amounts make totals null. knownAmountRon sums only recorded amounts. Public document counts can be partial or unknown.',
+      'Cross-source profile by CUI with territory, confirmed source badges and inbound and outbound flows (fluxuri de bani). No yearly split. Reviewed direct acquisitions start in 2018. None shown is inconclusive. Mixed instruments have separate sums in byFlowType. totalNullReason distinguishes mixed kinds from missing amounts. For one kind, knownAmountRon sums recorded amounts. Public document counts can be partial or unknown.',
     inputShape: {
       cui: z
         .string()
@@ -181,7 +196,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
       const presenceLabels = e.presence.filter((p) => p.present).map((p) => p.label ?? p.source);
       const flowsIn = snapshotFlows(e.flowsIn);
       const flowsOut = snapshotFlows(e.flowsOut);
-      const flowSummary = `${describeSnapshotFlows(flowsIn)}, ${describeSnapshotFlows(flowsOut)}.`;
+      const flowSummary = `${describeSnapshotFlows(e.flowsIn)}; ${describeSnapshotFlows(e.flowsOut)}.`;
       const present =
         presenceLabels.length > 0 ? presenceLabels.join(', ') : 'no source reported presence';
       return {
@@ -208,13 +223,9 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
           territory: e.territory,
           flowsIn,
           flowsOut,
-          documentCount: e.documentCount,
           presence: e.presence,
         },
-        meta: {
-          documentCountScope: 'Partial public search index',
-          unavailableSources: e.unavailableSources,
-        },
+        meta: { unavailableSources: e.unavailableSources },
         summary:
           e.organization !== null
             ? `${e.organization.name}: ${flowSummary} Present in: ${present}.`

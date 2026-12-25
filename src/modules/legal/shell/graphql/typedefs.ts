@@ -82,6 +82,14 @@ const objectsAndQuery = /* GraphQL */ `
     otherCount: Int!
   }
 
+  "A whole repeal that a held text states."
+  type LegalRepeal {
+    "The first day without the act; it can be ahead."
+    from: Date!
+    "The act that makes the repeal; null when it is not public. An act without a citation of its own ('Doc nr. …') is better named by canonical.den."
+    by: LegalAct
+  }
+
   "The shared legal-act base type (§9). 06 EXTENDS this with Mo*-typed gazette fields; it never redeclares it."
   type LegalAct {
     actId: BigInt!
@@ -92,10 +100,12 @@ const objectsAndQuery = /* GraphQL */ `
     issuerSlug: String
     canonicalDocumentId: String
     displayCitation: String!
-    "The act's status. On the legal_v2 source it is BRIDGED from the previous corpus (see bridgedFields) and null when that corpus does not hold the act."
+    "The act's status as of today. On the legal_v2 source the held texts come first (see statusEvidence.signal); otherwise it is BRIDGED from the previous corpus (see bridgedFields). Null when neither evaluated the act (counted and filtered as necunoscut). NECUNOSCUT when only a link from another act calls the act repealed, without the Portal's own mark."
     status: LegalActStatus
-    "Which signals decided the status; bridged and nullable like status."
+    "Which signals decided the status; null when neither source holds any. From the held texts: signal 'held_text' (a whole repeal) or 'reviewed_text' (a reviewed status), with effective_date and abrogated_by (act ids) for a repealed act, or repealed_from and repealed_by for a repeal whose day is ahead."
     statusEvidence: JSON
+    "The whole repeal, when a held text states it: with status ABROGAT its day has come, with any other status it is ahead. Null when only the Portal's mark or a link says that the act is repealed: neither gives a day."
+    repeal: LegalRepeal
     entryIntoForce: Date
     "Incoming citation count; bridged and nullable like status."
     inDegree: Int
@@ -103,6 +113,8 @@ const objectsAndQuery = /* GraphQL */ `
     dataSource: String!
     "legal_v2 only: the fields read from the previous corpus by act_id (status, statusEvidence, inDegree, entryIntoForce, amendedAfterPublication, links, incomingAnchors, timeline, summary, domains, categories, title). Empty when the previous corpus does not hold the act, and on the legacy source."
     bridgedFields: [String!]!
+    "legal_v2 only: why the previous corpus's facts are withheld for this act. 'several_acts': under this number it had mixed two or more different acts, so its summary, status, day, links and history could be another act's; they are null, whatever source states them, and links between it and other acts are left out on both sides. The documents stay, without a name: they belong to all of these acts. Null for every other act. Treat a value you do not know as withheld."
+    withheldReason: String
     "legal_v2 only: known forms of ANY kind (original, republication, consolidation) that cannot be shown (not accepted, no text, or held), dated on or after the DATE of the latest readable form. It counts a lower-ranked form of that same day too, so it can be non-zero while defaultBasis is 'current'; with no readable form it counts every dated form. Forms without a Portal date are not counted. Null on the legacy source."
     newerNotAvailable: Int
     "legal_v2 only: the default form's posture under the owner's policy latest_any_kind (2026-11-12): 'current' (canonical is the latest form of any kind, and available), 'latest_not_available' (the latest form is known but has no text: canonical is null; see latestAvailableDocumentId), or 'no_known_form'. Null on the legacy source."
@@ -120,11 +132,11 @@ const objectsAndQuery = /* GraphQL */ `
     citationKeys: [LegalCitationKey!]!
     "legal_v2 only: the warnings the act page shows, each with its official Portal link (owner, 2026-11-29: public with warnings). Only what the other fields cannot express: newer_version_not_served (only when newerNotAvailable is 0), text_may_differ, annex_not_served. Empty when none, and on the legacy source."
     notices: [LegalActNotice!]!
-    "legal_v2 only: the act's Felul placement in the current published insights layer. Null on the legacy source and for an act that layer does not place."
+    "legal_v2 only: the act's Felul placement in the current published insights layer. Null on the legacy source, for an act that layer does not place and for one with a withheldReason."
     felul: LegalActFelul
     "Whether the act page may be indexed (owner, 2026-12-04). Fails closed: OPEN only for a firm (not weak) placement in rule-making, budget-property-organisation, procedure or reports-notices in the current insights layer; CLOSED for every other group (individual and court included), a weak or missing placement, the legacy source, and an act whose masthead subtitle holds a person marker on any of its served forms. OPEN means only that these rules passed: it does not check the act's text for masked CNPs. Null only when the placement could not be read (an errors entry says why): read null as CLOSED."
     indexing: LegalActIndexing
-    "Why indexing is OPEN or CLOSED, decided with it (owner, 2026-12-04): OPEN for an OPEN act; PERSON_MARKER when a served form's masthead subtitle holds a person marker (the acts the client noindexes); else the category's reason: INDIVIDUAL, COURT, WEAK (any group placed on a weak basis), UNPLACED, OTHER_GROUP (a group not allowlisted), NOT_PLACED (not in the current insights layer), LEGACY_SOURCE. The masthead is read only for a category-open act, so a category-closed act keeps its category reason. Null only when a read failed (an errors entry says why): fail closed. Treat a value you do not know as closed."
+    "Why indexing is OPEN or CLOSED, decided with it (owner, 2026-12-04): OPEN for an OPEN act; PERSON_MARKER when a served form's masthead subtitle holds a person marker (the acts the client noindexes); else the category's reason: INDIVIDUAL, COURT, WEAK (any group placed on a weak basis), UNPLACED, OTHER_GROUP (a group not allowlisted), NOT_PLACED (not in the current insights layer), LEGACY_SOURCE; or SEVERAL_ACTS (see withheldReason), before any other. The masthead is read only for a category-open act, so a category-closed act keeps its category reason. Null only when a read failed (an errors entry says why): fail closed. Treat a value you do not know as closed."
     indexingReason: LegalActIndexingReason
     "Exact number of the act's document expressions (act_documents rows)."
     versionCount: Int!
@@ -145,7 +157,7 @@ const objectsAndQuery = /* GraphQL */ `
     ): LegalReferenceConnection
     "Incoming ANCHORS — links the portal itself asserts in citing documents' text (document_link_edges). A DIFFERENT graph from links: anchors are source assertions at mark grain, links are LLM-inferred normative relations; they disagree by construction and both disagreements are informative. Real totalCount; keyset-paged."
     incomingAnchors(first: Int = 50, after: String): LegalIncomingAnchorConnection
-    "The act's stored status events merged with its incoming modifica/completeaza/abroga references. A judicial court decision's modifica/completeaza reference to an act that is not itself a court decision is omitted: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay; every reference stays in links(direction: IN)."
+    "The act's stored status events merged with its incoming modifica/completeaza/abroga references. A repeal reference is labelled 'abrogare, posibil parțială, prin …' unless a held text names its act as the whole repeal, or the Portal marks the act as repealed and this is the only act linked as repealing it (not counting court decisions and references to a fragment). A total repeal event read from a link is served by the same rule. A judicial court decision's modifica/completeaza reference to an act that is not itself a court decision is omitted: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay; every reference stays in links(direction: IN)."
     timeline: [LegalTimelineEntry!]
     "False when the timeline reached its bound (10,000 amendment references or status events) and is incomplete; every act is complete today (largest 3,200)."
     timelineComplete: Boolean
@@ -216,7 +228,7 @@ const objectsAndQuery = /* GraphQL */ `
     sourceUrl: String
     "Render availability (null = never compiled). The artifact BODY travels only over the cacheable REST route GET /api/v1/legal/documents/{documentId}/render."
     render: LegalRenderInfo
-    "legal_v2 only: the masthead subtitle of this form's served text as written (often the 'privind ...' line; for some acts a bracketed reference), CNPs masked, whitespace collapsed. Null unless the act's indexing is OPEN (decision 2026-12-04, personal-data's ruling), and on an OPEN act null when 11 or more digits in a row remain, the line holds a person marker, or a given name sits next to another name word. Also null when the form serves no text, its first component is text-only, or its masthead has no subtitle."
+    "legal_v2 only: the line under the title of this form's served text that says what the act is about (often 'privind ...'), CNPs masked, on one line, without the footnote signs at its end. Null unless the act's indexing is OPEN (decision 2026-12-04, personal-data's ruling), and on an OPEN act null when a line under the title holds 11 or more digits in a row, a person marker, a word that stands before a name, a given name next to another name word, or a name after words such as 'persoanei fizice'. Also null when the form serves no text, its first component is text-only, or no single line there says it (none, only a note on the version, only the citation of an act, several, or the plain line of a correction)."
     subject: String
   }
 
@@ -262,6 +274,7 @@ const objectsAndQuery = /* GraphQL */ `
     OTHER_GROUP
     NOT_PLACED
     LEGACY_SOURCE
+    SEVERAL_ACTS
   }
 
   "Version provenance for a served text (§5.2-C). The corpus is published-form text only: version_kind is original|corp|stub-header|republicare and consolidare rows do not exist yet, so latestConsolidation* reads null/false until the consolidation-timeline lane loads them."
@@ -426,7 +439,7 @@ const objectsAndQuery = /* GraphQL */ `
     kind: String!
   }
 
-  "A provision-level retrieval hit. snippet is grounded from document_summaries; charStart/charEnd locate the provision in the document's rendered clean text (REST render endpoint)."
+  "A passage a search found; charStart/charEnd locate it in the document's rendered clean text (REST render route). legal_v2: checked against the text served now. snippet is null where a result list does not carry the passage: open the document at the range instead. nodePath and nodeLabel are null for text that stands in no provision."
   type LegalSectionHit {
     act: LegalAct!
     documentId: String!
@@ -517,7 +530,7 @@ const objectsAndQuery = /* GraphQL */ `
       first: Int = 20
       after: String
     ): LegalRecentChangeConnection!
-    "Retrieval: identifier router first — a q that is exactly one citation (type, number/year, nothing else) answers with every act holding that citation number that passes the historical gate, up to limit, ambiguity named in caveats; actsTotal counts those holders exactly (null and totalsExhaustive false when more than 25 hold the number); then the OpenSearch engine when this deployment has an index — BM25 over legal-acts/legal-sections fused with the section kNN leg by app-layer RRF, keys-only, hydrated from Postgres. Without an index the bounded Postgres path answers and says so via the engine field. An engine that FAILS errors; it is never silently replaced by a lexical scan. A filter the engine cannot express is refused, not widened."
+    "Retrieval: identifier router first — a q that is exactly one citation (type, number/year, nothing else), with no filter and not on the sections channel, answers with every act holding that citation number, repealed ones too whatever includeHistorical says (known to be in force first, repealed last, the status in caveats), up to limit, ambiguity named in caveats; actsTotal counts those holders exactly (null and totalsExhaustive false when more than 25 hold the number); then the OpenSearch engine when this deployment has an index — BM25 over legal-acts/legal-sections fused with the section kNN leg by app-layer RRF, keys-only, hydrated from Postgres. Without an index the bounded Postgres path answers and says so via the engine field. An engine that FAILS errors; it is never silently replaced by a lexical scan. A filter the engine cannot express is refused, not widened."
     legalSearch(
       q: String!
       filter: LegalActsFilter

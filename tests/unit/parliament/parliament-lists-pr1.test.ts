@@ -5,13 +5,14 @@
  * Execution against real DDL is the Testcontainers suite
  * `tests/e2e/parliament-lists-pr1.test.ts`.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   getAgenda,
   listConstituencies,
   listSeats,
   type ParliamentUsecaseDeps,
+  promulgatedLaws,
 } from '@/modules/parliament/core/usecases.js';
 import {
   committeeCursor,
@@ -21,7 +22,12 @@ import {
 import { makeParliamentResolvers } from '@/modules/parliament/shell/graphql/resolvers.js';
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
 import { makeParliamentStenogramRepo } from '@/modules/parliament/shell/repo/stenogram-repo.js';
-import { decodeCursor, filterHash } from '@/modules/shared/index.js';
+import {
+  decodeCursor,
+  filterHash,
+  foldedPattern,
+  type FilterInput,
+} from '@/modules/shared/index.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 
@@ -445,9 +451,9 @@ describe('parliamentCommittees — q, sort and page size', () => {
       }
     );
     const text = flat(captured[0]!.sql);
-    expect(count(text, 'lower(translate(co.name,')).toBe(3);
+    expect(count(text, 'co.name ~ $')).toBe(3);
     expect(captured[0]!.parameters).toEqual(
-      expect.arrayContaining(['%comisia%', '%pentru%', '%invatamant%'])
+      expect.arrayContaining(['comisia', 'pentru', 'invatamant'].map(foldedPattern))
     );
   });
 
@@ -556,5 +562,223 @@ describe('parliamentCommittees — q, sort and page size', () => {
     expect(captured[0]!.parameters).toEqual(
       expect.arrayContaining(['2024', 'Comisia A', 'cdep:a'])
     );
+  });
+});
+
+// ── names and titles with any accent ──────────────────────────────────────────
+
+describe('every name and title search', () => {
+  type Repo = ReturnType<typeof repoOver>;
+  const offset = { page: 1, pageSize: 5 };
+  const window = { itemDate: { gte: '2026-01-01', lte: '2026-01-31' } };
+  const searches: readonly [column: string, run: (repo: Repo, q: string) => Promise<unknown>][] = [
+    ['m.full_name', (r, q) => r.listMembers({ q: { contains: q } }, 'name', offset)],
+    ['m.group_name', (r, q) => r.resolveGroups(q, null, 5)],
+    ['m.constituency_name', (r, q) => r.resolveConstituencies(q, 5)],
+    ['c.recipient', (r, q) => r.resolveRecipients(q, 5)],
+    ['b.title', (r, q) => r.listBills({ q: { contains: q } }, 'title_asc', offset)],
+    ['a.title', (r, q) => r.listAgendas({ q }, 0, 5)],
+    ['v.title', (r, q) => r.listVotes({ q: { contains: q } }, 'voteDate', 'desc', { first: 5 })],
+    [
+      "(v.attrs->>'source_title')",
+      (r, q) => r.listVotes({ q: { contains: q } }, 'voteDate', 'desc', { first: 5 }),
+    ],
+    [
+      'c.recipient',
+      (r, q) => r.listControlItems({ ...window, recipient: { contains: q } }, { first: 5 }),
+    ],
+    [
+      'c.author_name',
+      (r, q) => r.listControlItems({ ...window, author: { contains: q } }, { first: 5 }),
+    ],
+    ['c.title', (r, q) => r.listControlItems({ ...window, q: { contains: q } }, { first: 5 })],
+    ['co.name', (r, q) => r.listCommittees(undefined, undefined, { first: 5 }, { q })],
+  ];
+
+  it.each(searches)('matches %s with every accent spelled out', async (column, run) => {
+    const captured: CapturedQuery[] = [];
+    await run(repoOver(captured), 'zoo');
+    const query = captured.find((c) => flat(c.sql).includes(`${column} ~ $`));
+    expect(query, column).toBeDefined();
+    const at = Number(/^\d+/u.exec(flat(query!.sql).split(`${column} ~ $`)[1]!)![0]);
+    expect(String(query!.parameters[at - 1])).toMatch(/^\[zZ.*ž.*\]\[oO.*ő.*\]\[oO.*ő.*\]$/u);
+  });
+
+  it('matches at most twenty words of a name', async () => {
+    const q = Array.from({ length: 500 }, (_, i) => `w${String(i)}`).join(' ');
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listMembers({ q: { contains: q } }, 'name', offset);
+    await repoOver(captured).listCommittees(undefined, undefined, { first: 5 }, { q });
+    for (const column of ['m.full_name', 'co.name']) {
+      const query = captured.find((c) => c.sql.includes(`${column} ~ `));
+      expect(count(query!.sql, `${column} ~ `), column).toBe(20);
+    }
+  });
+
+  it.each(['', ' ', '´'])('an author or recipient of %j keeps the items without one', async (q) => {
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listControlItems(
+      { ...window, author: { contains: q }, recipient: { contains: q } },
+      { first: 5 }
+    );
+    expect(captured).not.toHaveLength(0);
+    for (const query of captured) expect(query.sql).not.toContain(' ~ ');
+  });
+});
+
+// ── person ids ────────────────────────────────────────────────────────────────
+
+describe('person ids', () => {
+  it.each(['abc', 'p-12', '', '-1', '1.5', ' 12', '1'.repeat(19)])(
+    'answers %j as an unknown person, without a query',
+    async (id) => {
+      const captured: CapturedQuery[] = [];
+      const repo = repoOver(captured);
+      expect((await repo.findPerson(id))._unsafeUnwrap()).toBeNull();
+      expect((await repo.listPersonMandates(id))._unsafeUnwrap()).toEqual([]);
+      expect((await repo.listGroupIntervalsForPerson(id))._unsafeUnwrap()).toEqual([]);
+      expect(captured).toHaveLength(0);
+    }
+  );
+
+  it.each(['7', '1'.repeat(18)])('still reads %s', async (id) => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(captured);
+    await repo.findPerson(id);
+    await repo.listPersonMandates(id);
+    await repo.listGroupIntervalsForPerson(id);
+    expect(captured).toHaveLength(3);
+    for (const query of captured) expect(query.parameters).toContain(id);
+  });
+});
+
+// ── promulgation dates ────────────────────────────────────────────────────────
+
+describe('promulgation dates', () => {
+  const answering =
+    (ready: boolean): Respond =>
+    (sql) =>
+      sql.includes('as ready') ? [{ ready }] : [];
+  const offset = { page: 1, pageSize: 5 };
+  const filter = { promulgatedAt: { gte: '2025-01-01', lte: '2025-12-31' } };
+
+  it('reads the columns by name from the row, so a database without them still serves bills', async () => {
+    const captured: CapturedQuery[] = [];
+    await repoOver(captured).listBills({}, 'title_asc', offset);
+    const text = flat(captured[0]!.sql);
+    expect(text).toContain("select to_jsonb(l)->>'promulgated_on' from");
+    expect(text).not.toMatch(/l\.promulgated_on/u);
+    // Without a date filter nothing asks whether the dates are there.
+    expect(captured.some((q) => q.sql.includes('as ready'))).toBe(false);
+  });
+
+  it('refuses the count, not answers zero, when the dates are gone since the check', async () => {
+    const counted =
+      (anyDate: boolean): Respond =>
+      (sql) =>
+        sql.includes('as ready')
+          ? [{ ready: true }]
+          : [{ laws: anyDate ? 3 : 0, without_date: 1, any_date: anyDate }];
+    const read = (respond: Respond) =>
+      promulgatedLaws(depsOver([], respond), '2025-01-01', '2025-12-31');
+    expect((await read(counted(true)))._unsafeUnwrap()).toEqual({ laws: 3, withoutDate: 1 });
+    expect((await read(counted(false)))._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+  });
+
+  it('asks again: a no after a minute, a yes after five, and a failed check at once', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: boolean | Error = new Error('test');
+      let asked = 0;
+      const repo = repoOver([], (sql) => {
+        if (!sql.includes('as ready')) return [];
+        asked += 1;
+        if (answer instanceof Error) throw answer;
+        return [{ ready: answer }];
+      });
+      const read = async () => {
+        const result = await repo.listBills(filter, 'title_asc', offset);
+        return result.isOk() ? 'ok' : result.error.type;
+      };
+      expect(await read()).toBe('Database');
+      answer = false;
+      expect(await read()).toBe('ServiceUnavailable');
+      answer = true;
+      vi.advanceTimersByTime(59_999);
+      expect(await read()).toBe('ServiceUnavailable');
+      vi.advanceTimersByTime(1);
+      expect(await read()).toBe('ok');
+      answer = false;
+      vi.advanceTimersByTime(299_999);
+      expect(await read()).toBe('ok');
+      vi.advanceTimersByTime(1);
+      expect(await read()).toBe('ServiceUnavailable');
+      expect(asked).toBe(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([[{}], [{ gte: null, lte: null }]])(
+    'treats the empty range %j as no filter',
+    async (range) => {
+      const captured: CapturedQuery[] = [];
+      const empty = { promulgatedAt: range } as unknown as FilterInput;
+      const listed = await repoOver(captured, answering(false)).listBills(
+        empty,
+        'title_asc',
+        offset
+      );
+      expect(listed.isOk()).toBe(true);
+      expect(captured.some((q) => q.sql.includes('as ready'))).toBe(false);
+    }
+  );
+
+  it.each(['0000-01-01', '2025-02-30', 'x'])('refuses the date %j', async (gte) => {
+    const captured: CapturedQuery[] = [];
+    const refused = await repoOver(captured).listBills(
+      { promulgatedAt: { gte } },
+      'title_asc',
+      offset
+    );
+    expect(refused._unsafeUnwrapErr().type).toBe('InvalidInput');
+    expect(captured).toHaveLength(0);
+  });
+
+  it('refuses a date filter until the dates are loaded, and asks once a minute at most', async () => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(captured, answering(false));
+    for (let i = 0; i < 2; i += 1) {
+      const refused = await repo.listBills(filter, 'title_asc', offset);
+      expect(refused._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    }
+    expect(captured).toHaveLength(1);
+  });
+
+  it('filters by the date on a public row, and asks only once when the dates are there', async () => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(captured, answering(true));
+    await Promise.all([
+      repo.listBills(filter, 'title_asc', offset),
+      repo.listBills(filter, 'title_asc', offset),
+    ]);
+    await repo.listBills(filter, 'title_asc', offset);
+    expect(captured.filter((q) => q.sql.includes('as ready'))).toHaveLength(1);
+    const read = captured.find((q) => q.sql.includes('l.promulgated_on >='))!;
+    expect(flat(read.sql)).toContain(
+      "l.bill_key = b.bill_key and l.privacy_class = 'public' and l.lifecycle_status = 'enacted' and l.promulgated_on >= $"
+    );
+    expect(read.parameters).toEqual(expect.arrayContaining(['2025-01-01', '2025-12-31']));
+  });
+
+  it.each([
+    [{ from: '2025-02-30', to: '2025-03-01' }],
+    [{ from: '2025-03-01', to: 'x' }],
+    [{ from: '2025-03-02', to: '2025-03-01' }],
+  ])('refuses the period %j before any query', async ({ from, to }) => {
+    const captured: CapturedQuery[] = [];
+    const refused = await promulgatedLaws(depsOver(captured), from, to);
+    expect(refused._unsafeUnwrapErr().type).toBe('InvalidInput');
+    expect(captured).toHaveLength(0);
   });
 });

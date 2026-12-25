@@ -4,7 +4,8 @@
  * builds them ONLY through `makeDisclosedReadRepos`, so this drives that
  * function over a capturing database that answers every read with
  * direct-acquisition rows. With D6 enforced, no such row reaches the caller
- * and the flow SQL excludes the flow type; with it off, nothing changes.
+ * and the flow SQL excludes the flow type; with it off, the documents change,
+ * the flows do not: that kind never comes from the flow table.
  * Wiring one of these into a surface later cannot bypass D6 without breaking
  * this test.
  */
@@ -46,16 +47,14 @@ const docRow = {
 const build = (enforced: boolean) => {
   const captured: CapturedQuery[] = [];
   const db = makeCapturingDb(captured, {
-    respond: (text) => {
+    respond: (text, parameters) => {
       if (text.includes('money_flows')) {
         // Answer only reads that do NOT exclude the DA flow type, as Postgres would.
-        return /"?flow_type"? not in/u.test(text) ? [] : [flowRow];
+        return parameters.includes('direct_acquisition') ? [] : [flowRow];
       }
       if (text.includes('search.documents') || text.includes('"search"."documents"')) {
         // As Postgres would: a statement that excludes the DA doc type returns no DA row.
-        if (/"?doc_type"? not in/u.test(text))
-          return text.includes('count(*)') ? [{ total: '0' }] : [];
-        return text.includes('count(*)') ? [{ total: '1' }] : [docRow];
+        return /"?doc_type"? not in/u.test(text) ? [] : [docRow];
       }
       return [];
     },
@@ -74,9 +73,12 @@ describe('D6 guard on the latent kernel paths, enforced', () => {
       flowType: 'direct_acquisition',
     });
     expect(typed._unsafeUnwrap().items).toEqual([]);
-    expect(captured.some((q) => q.sql.includes('money_flows') && q.sql.includes('not in'))).toBe(
-      true
-    );
+    const flowReads = captured.filter((q) => q.sql.includes('money_flows'));
+    expect(flowReads.length).toBeGreaterThan(0);
+    for (const { sql, parameters } of flowReads) {
+      expect(sql).toMatch(/"?flow_type"? not in/u);
+      expect(parameters).toContain('direct_acquisition');
+    }
   });
 
   it('the counterparty network names no direct-acquisition counterparty', async () => {
@@ -96,19 +98,13 @@ describe('D6 guard on the latent kernel paths, enforced', () => {
   });
 });
 
-describe('D6 guard on the document count', () => {
-  it('never counts a direct-acquisition document while enforced', async () => {
-    const on = build(true);
-    expect((await on.repos.searchRepo.countByCui('30254716'))._unsafeUnwrap()).toBe(0);
-    const off = build(false);
-    expect((await off.repos.searchRepo.countByCui('30254716'))._unsafeUnwrap()).toBe(1);
-  });
-});
-
 describe('D6 guard off', () => {
-  it('passes direct-acquisition rows through unchanged', async () => {
+  it('passes the documents through, and still lists no direct-acquisition flow', async () => {
     const { repos } = build(false);
-    const page = await repos.flowsRepo.listFlows('4305857', { direction: 'out', limit: 10 });
-    expect(JSON.stringify(page)).toContain('SECRET');
+    const documents = await repos.documentRepo.listByCui('9920002', 10);
+    expect(JSON.stringify(documents)).toContain('SECRET');
+    // No read of the flow table returns the kind, whatever the gate says.
+    const page = await repos.flowsRepo.listFlows('9920002', { direction: 'out', limit: 10 });
+    expect(page._unsafeUnwrap().items).toEqual([]);
   });
 });

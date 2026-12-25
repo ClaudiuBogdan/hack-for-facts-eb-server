@@ -1,7 +1,7 @@
 /**
  * Shared Kernel — token-bucket rate limiter (foundation §4.6).
  *
- * In-process, per-key (per-IP) token bucket for AI/expensive endpoints. No
+ * In-process, per-key (`callerAddress`) token bucket for AI/expensive endpoints. No
  * external dependency. Stale buckets are reaped periodically.
  */
 

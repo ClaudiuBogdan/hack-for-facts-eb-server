@@ -58,6 +58,7 @@ declare module '@/modules/shared/shell/db/types.js' {
 export interface NgoPublicPurposeRow {
   legal_record_id: string;
   purpose: string | null;
+  withheld: boolean;
 }
 declare module '@/modules/shared/shell/db/types.js' {
   interface ProdDatabase {

@@ -10,7 +10,7 @@
  *   `c`  parliament.control_items
  *
  * VIRTUAL fields (repo-intercepted; the kernel composer SKIPS them, §15.6 / #60b):
- *   - votes.q / bills.q          → Meili-primary; ILIKE fallback needs a bound
+ *   - votes.q / bills.q          → the title, any accent; votes.q may need a bound
  *   - votes.groupVote            → per-vote group PLURALITY, or bare PARTICIPATION
  *                                  when `choice` is omitted (vote_positions EXISTS;
  *                                  COMPOSITE input — `group` required, `choice` not)
@@ -18,7 +18,7 @@
  *                                  (VOTE_KIND_TITLE_RULES; partition incl. a
  *                                  real `unclassified` bucket)
  *   - members.group / members.judet → slug→exact match (resolved in TS)
- *   - members.q                  → unaccent-free ILIKE on full_name (bounded by legislature)
+ *   - members.q                  → every word in full_name, any accent (bounded by legislature)
  *   - bills.hasLaw / bills.actId → join to bill_act_links (cross-table EXISTS)
  *   - control_items.recipient    → slug/contains, resolved value
  *
@@ -44,10 +44,12 @@ import { foldDiacritics } from '@/modules/shared/shell/repo/fold.js';
 
 import { speechSearchFilterSpec } from '../../core/speech-search-query.js';
 import {
-  STENOGRAM_AVAILABILITIES,
-  STENOGRAM_SOURCE_SYSTEMS,
-  VOTE_CHAMBERS_OK,
-} from '../../core/types.js';
+  stenogramSessionsFhash,
+  stenogramSessionsFilterSpec,
+} from '../../core/stenogram-filters.js';
+import { VOTE_CHAMBERS_OK } from '../../core/types.js';
+
+export { stenogramSessionsFhash, stenogramSessionsFilterSpec };
 
 /** Live enum domains (verified against transparenta_prod 2026-06-17). */
 export const VOTE_CHAMBERS = VOTE_CHAMBERS_OK;
@@ -265,6 +267,7 @@ export const BILLS_VIRTUAL_FIELDS = [
   'year',
   'billType',
   'status',
+  'promulgatedAt',
 ] as const;
 export const CONTROL_VIRTUAL_FIELDS = ['recipient', 'author', 'q'] as const;
 
@@ -311,7 +314,7 @@ export const votesFilterSpec: CollectionFilterSpec = {
       column: { alias: 'v', column: 'title' },
       virtual: true,
       description:
-        'Title search. Meili-backed when up; ILIKE fallback REQUIRES chamber and/or a vote-date bound (no FTS index; repo-intercepted).',
+        'Title search, with or without accents. Needs a chamber or vote-date bound when the search service is down. Only the first 200 characters are compared. Repo-intercepted.',
     },
     // VIRTUAL: `legislative` is a column test and the other buckets are title
     // regexes with an ordering — neither is an `{op: value}` on one column, so the
@@ -600,7 +603,7 @@ export const membersFilterSpec: CollectionFilterSpec = {
       column: { alias: 'm', column: 'full_name' },
       virtual: true,
       description:
-        'Member-name search (unaccent-free ILIKE, bounded by legislature). Repo-intercepted.',
+        'Member-name search: every word, with or without its accents (bounded by legislature). Repo-intercepted.',
     },
   ],
   sort: { default: 'name', allowed: ['name', 'mandateKey'] },
@@ -678,6 +681,15 @@ export const billsFilterSpec: CollectionFilterSpec = {
         'Stage from the data-side lifecycle projection (bill_lifecycle_current): promulgated (became law), rejected, withdrawn, lapsed, in_progress, and unknown (no projection row yet). The same value ParliamentBill.status serves and parliamentBillStatusCounts groups by. Repo-intercepted.',
     },
     {
+      name: 'promulgatedAt',
+      type: 'date',
+      ops: ['gte', 'lte', 'between'],
+      column: { alias: 'b', column: 'bill_key' },
+      virtual: true,
+      description:
+        'Promulgation date range, bounds included. Matches laws with a known date only; parliamentPromulgatedLaws counts the ones without. Fails with SERVICE_UNAVAILABLE where the dates are not loaded. Repo-intercepted.',
+    },
+    {
       name: 'lastEventDate',
       type: 'date',
       ops: ['gte', 'lte', 'between'],
@@ -693,7 +705,7 @@ export const billsFilterSpec: CollectionFilterSpec = {
       column: { alias: 'b', column: 'title' },
       virtual: true,
       description:
-        'Title / plx-number / senate-number search. Meili-backed; ILIKE fallback. Repo-intercepted.',
+        'Title (with or without its accents) / plx-number / senate-number search. Only the first 200 characters are compared. Repo-intercepted.',
     },
   ],
   sort: {
@@ -766,7 +778,8 @@ export const controlItemsFilterSpec: CollectionFilterSpec = {
       ops: ['contains'],
       column: { alias: 'c', column: 'author_name' },
       virtual: true,
-      description: 'Author MP name (ILIKE). Bounds the scan. Repo-intercepted.',
+      description:
+        'Author MP name, with or without its accents. Bounds the scan. Repo-intercepted.',
     },
     {
       name: 'q',
@@ -775,102 +788,11 @@ export const controlItemsFilterSpec: CollectionFilterSpec = {
       column: { alias: 'c', column: 'title' },
       virtual: true,
       description:
-        'Title search (ILIKE). Does NOT by itself bound the scan — pair with itemDate/recipient/author. Repo-intercepted.',
+        'Title search, with or without accents. Does NOT by itself bound the scan — pair with itemDate/recipient/author. Only the first 200 characters are compared. Repo-intercepted.',
     },
   ],
   sort: { default: 'itemDate', allowed: ['itemDate', 'itemKey'] },
 };
-
-// ── canonical stenogram sessions (cursor; UNBOUNDED IS SAFE HERE) ─────────────
-//
-// Unlike `parliamentSpeeches`, this list needs NO boundedness guard: the driving
-// index `parliament_stenogram_sessions_date_idx (session_date desc)` exists, and the
-// table is one row per captured sitting (thousands), not 1.4M turns. Stated here so
-// the asymmetry with the speeches guard is deliberate and visible.
-//
-// VIRTUAL fields (repo-intercepted; the kernel composer SKIPS them):
-//   - `year`       → a session_date range (there is no year column, and wrapping the
-//                    indexed column in extract() would forfeit the index)
-//   - `mandateKey` → an EXISTS over stenogram_segments (cross-table; a speaker is a
-//                    property of the READING, not of the session row)
-// Alias `ss` = parliament.stenogram_sessions (matches the repo FROM clause).
-export const stenogramSessionsFilterSpec: CollectionFilterSpec = {
-  collection: 'parliamentStenogramSessions',
-  fields: [
-    {
-      name: 'chamber',
-      type: 'enum',
-      ops: ['eq', 'in'],
-      column: { alias: 'ss', column: 'chamber' },
-      enumValues: [...VOTE_CHAMBERS],
-      array: true,
-      description: 'Assembly of the sitting: camera_deputatilor | senat | comun (a joint sitting).',
-    },
-    {
-      name: 'sessionDate',
-      type: 'date',
-      ops: ['gte', 'lte', 'between'],
-      column: { alias: 'ss', column: 'session_date' },
-      description:
-        'Sitting-date range (valid YYYY-MM-DD only). Rides parliament_stenogram_sessions_date_idx. A capture whose source carries no trustworthy date has a NULL date and matches NO date filter (it is never dated by inference).',
-    },
-    {
-      name: 'year',
-      type: 'int',
-      ops: ['eq', 'in'],
-      column: { alias: 'ss', column: 'session_date' },
-      array: true,
-      virtual: true,
-      description:
-        'Calendar year(s) of the sitting. Repo-intercepted into a session_date range per year so the date index still drives the scan (extract(year …) would not). Dateless captures never match.',
-    },
-    {
-      name: 'availability',
-      type: 'enum',
-      ops: ['eq', 'in'],
-      column: { alias: 'ss', column: 'availability' },
-      enumValues: [...STENOGRAM_AVAILABILITIES],
-      array: true,
-      description:
-        'How much reading the capture yields: COMPLETE (has speech blocks) | PARTIAL (readable, no printed speaker heading) | SOURCE_ONLY (blank/navigation-only capture — held with its official URL, no reading served).',
-    },
-    {
-      name: 'sourceSystem',
-      type: 'enum',
-      ops: ['eq', 'in'],
-      column: { alias: 'ss', column: 'source_system' },
-      enumValues: [...STENOGRAM_SOURCE_SYSTEMS],
-      array: true,
-      description: 'Official system the capture came from: cdep_stenogram | senat_stenogram.',
-    },
-    {
-      name: 'mandateKey',
-      type: 'string',
-      ops: ['eq', 'in'],
-      column: { alias: 'ss', column: 'session_key' },
-      array: true,
-      virtual: true,
-      description:
-        'Sittings in which the given speaker mandate key(s) hold at least one PUBLIC contribution. Repo-intercepted into an EXISTS over stenogram_segments (segment_kind=SPEECH). Blocks whose speaker could not be roster-resolved carry a null mandate_key and never match.',
-    },
-    {
-      name: 'includeAlternateCaptures',
-      type: 'bool',
-      ops: ['eq'],
-      column: { alias: 'ss', column: 'is_preferred_capture' },
-      virtual: true,
-      description:
-        'eq:true lists EVERY capture of a joint sitting. By default a sitting held twice or three times (both houses publish a joint sitting) lists once, as its preferred capture (isPreferredCapture); under a mandateKey filter a non-preferred capture still lists when it holds a listed speaker its preferred capture does not. Repo-intercepted.',
-    },
-  ],
-  sort: { default: 'sessionDate', allowed: ['sessionDate'] },
-};
-
-/** Keep the original cursor seed for unsearched sittings. */
-export const stenogramSessionsFhash = (filter: FilterInput): string =>
-  filterHash(
-    `parliamentStenogramSessions:${canonicalizeFilters(stenogramSessionsFilterSpec, filter)}:`
-  );
 
 // ── committees list: scope + the ONE cursor rule (repo `next` and resolver edges) ──
 

@@ -43,7 +43,6 @@ import {
   getEntityBudget,
   getEntityCommitments,
   getExecutionLineItem,
-  listApprovedBudgetFacts,
   listBudgetSectors,
   listCommitmentLineItems,
   listEconomicClassifications,
@@ -525,17 +524,6 @@ export const makeBudgetResolvers = (deps: BudgetResolverDeps): Record<string, un
           })
         ),
 
-      budgetApprovedFacts: async (
-        _r: unknown,
-        args: { filter?: FilterInput; page?: number; pageSize?: number }
-      ) =>
-        unwrap(
-          await listApprovedBudgetFacts(repo, {
-            filter: args.filter ?? {},
-            page: args.page ?? 1,
-            pageSize: args.pageSize ?? 20,
-          })
-        ),
       budgetVsExecution: async (
         _r: unknown,
         args: { budgetYear?: number; page?: number; pageSize?: number }
