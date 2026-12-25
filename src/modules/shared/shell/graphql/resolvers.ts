@@ -44,6 +44,7 @@ import type {
 } from '../../core/types.js';
 import type { KernelCache } from '../middleware/cache.js';
 import type { RateLimiter } from '../middleware/rate-limiter.js';
+import type { ReadSearchRefreshOverdue } from '../repo/search-refresh-repo.js';
 import type { Result } from 'neverthrow';
 
 const toGraphqlError = (error: ApiError): GraphQLError =>
@@ -111,6 +112,8 @@ export interface KernelResolverDeps {
   readonly cache: KernelCache;
   /** Kernel rate limiter — the searchEntities resolver guards the palette (T3). */
   readonly rateLimiter: RateLimiter;
+  /** Read only when an answer's `refreshOverdue` is selected. */
+  readonly readSearchRefreshOverdue: ReadSearchRefreshOverdue;
 }
 
 interface EntityArgs {
@@ -219,6 +222,13 @@ export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, un
   GlobalSearchResult: {
     companyContribution: (result: GlobalSearchResult): string =>
       result.companyContribution.toUpperCase(),
+    // Cached as the candidates are; an unreadable answer is asked again.
+    refreshOverdue: (): Promise<boolean | null> =>
+      deps.cache.wrap(
+        'search-refresh-overdue',
+        deps.readSearchRefreshOverdue,
+        (overdue) => overdue !== null
+      ),
   },
   SearchHitCompany: {
     registryState: (company: SearchHitCompany): string => company.registryState.toUpperCase(),
