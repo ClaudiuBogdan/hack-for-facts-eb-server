@@ -1,7 +1,7 @@
 import { tool, type ToolSet, type UIMessage } from 'ai';
 import { z } from 'zod';
 
-import { inputHoldsCnp } from '@/common/privacy/cnp.js';
+import { toolInputHoldsCnp } from '@/common/privacy/cnp.js';
 
 import { kernelToolsToAiTools } from './kernel-tools.js';
 import { buildToolIndex, type Selection } from '../../core/select-tools.js';
@@ -69,7 +69,7 @@ export function makeToolRouter(registry: readonly KernelMcpTool[], adaptive: boo
   const index = buildToolIndex(permitted.map((t) => t.name));
   const full = kernelToolsToAiTools(permitted, async (definition, args, signal) => {
     signal?.throwIfAborted();
-    if (inputHoldsCnp(args)) return STOP;
+    if (toolInputHoldsCnp(definition.name, args)) return STOP;
     return definition.handler(args);
   });
   const start = (question: string, history: readonly UIMessage[], dataset?: DatasetId) => {
@@ -125,7 +125,7 @@ function bindTurn(registry: readonly KernelMcpTool[], selection: Selection) {
       serial(async (): Promise<McpToolOutput> => {
         signal?.throwIfAborted();
         if (stop || !active.has(t.name) || reads >= MAX_READS) return STOP;
-        if (inputHoldsCnp(args)) {
+        if (toolInputHoldsCnp(t.name, args)) {
           stop = true;
           return STOP;
         }
