@@ -31,7 +31,7 @@ export const makePublicDebateTemplateRenderer = (): CorrespondenceTemplateRender
         '',
         'Membrii comunității locale își doresc o administrație publică deschisă și transparentă, care să mizeze pe implicarea cetățenilor și care să demonstreze constant responsabilitatea față de comunitate. Considerăm că autoritatea publică locală aderă la aceleași principii, de unde și inițiativa de a solicita organizarea de evenimente publice, deschise cetățenilor și societății civile, pentru a dezbate proiecte cu impact asupra comunității.',
         '',
-        'Proiectul de buget a fost publicat pe site-ul primăriei, iar cetățenii au posibilitatea de a trimite sesizările, observațiile și punctele de vedere la adresa de corespondență electronică dedicată, însă considerăm că este necesară organizarea unei dezbateri publice pe acest subiect. Ținând cont de faptul că bugetul este fundamental pentru funcționarea comunității, găsim extrem de important ca un proces cât mai amplu de deliberare, cu concursul a cât mai mulți factori sociali, să aibă loc.',
+        'Proiectul de buget urmează să fie supus aprobării consiliului local. Considerăm că este necesară organizarea unei dezbateri publice pe acest subiect. Ținând cont de faptul că bugetul este fundamental pentru funcționarea comunității, găsim extrem de important ca un proces cât mai amplu de deliberare, cu concursul a cât mai mulți factori sociali, să aibă loc.',
         '',
         'Având în vedere cele expuse anterior, în temeiul:',
         'Art. 8 lit. b) din Legea nr. 273/2006 privind finanțele publice locale, referitor la obligativitatea dezbaterii publice a proiectului de buget local cu prilejul aprobării acestuia;',
