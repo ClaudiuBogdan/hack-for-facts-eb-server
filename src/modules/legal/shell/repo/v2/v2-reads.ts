@@ -252,6 +252,7 @@ interface ActIdentityRow {
   held_status: string | null;
   held_signal: string | null;
   held_repealed_from: string | null;
+  held_rejected: boolean | null;
   held_by_act_id: string | null;
 }
 
@@ -325,6 +326,7 @@ export const splitActRow = (
           signal: r.held_signal ?? '',
           repealedFrom: r.held_repealed_from,
           byActId: r.held_by_act_id,
+          rejected: r.held_rejected === true,
         }
       : null,
 });

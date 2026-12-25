@@ -8,6 +8,7 @@
 import { ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
+import { rejectingLaw, statedRepeal } from '@/modules/legal/core/usecases.js';
 import {
   V2_BRIDGED_ACT_FIELDS,
   exposeBridged,
@@ -275,6 +276,7 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
     signal: 'held_text',
     repealedFrom: '2026-08-25',
     byActId: '99',
+    rejected: false,
   } as const;
   const row = {
     act_id: '7',
@@ -346,6 +348,22 @@ describe('the status the held texts give (LEG-N168, LEG-70J5)', () => {
     expect(
       mergeBridgedAct(identity, null, null, { ...held, byActId: null }).statusEvidence
     ).toMatchObject({ abrogated_by: [] });
+  });
+
+  it('says of a rejected ordinance that it was rejected, never that it was repealed', () => {
+    const rejected = {
+      ...held,
+      status: 'iesit-din-vigoare',
+      signal: 'reviewed_text',
+      rejected: true,
+    } as const;
+    const act = mergeBridgedAct(identity, facts, null, rejected);
+    expect(act).toMatchObject({ status: 'iesit-din-vigoare', statusStated: true });
+    // no day: another act may have ended the ordinance before the law rejected it
+    expect(act.statusEvidence).toEqual({ signal: 'reviewed_text', rejected_by: [99] });
+    expect(statedRepeal(act)).toBeNull();
+    expect(rejectingLaw(act)).toBe('99');
+    expect(rejectingLaw(mergeBridgedAct(identity, facts, null, held))).toBeNull();
   });
 
   it('states an act the old corpus lacks only when a text does', () => {
