@@ -50,8 +50,8 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     name: String
     """
     Where the name comes from. registry: the registry view (for a code no registry names it gives
-    the code itself). portal: the portal's own wording for this code, which no registry confirms;
-    say so beside the name. Null with a null name and for a person's masked name.
+    the code itself). portal: the portal's own wording for this code, not checked against a
+    registry; say so beside the name. Null with a null name and for a person's masked name.
     """
     nameSource: String
     countyCode: String
