@@ -43,6 +43,7 @@ import {
 } from './shell/repo/hidden-names-reader.js';
 import { makeIdentityRepo } from './shell/repo/identity-repo.js';
 import { makeNaturalPersonFormRepo } from './shell/repo/natural-person-form-repo.js';
+import { makeReadSearchRefreshOverdue } from './shell/repo/search-refresh-repo.js';
 import { makeDisclosedReadRepos } from './shell/repo/supplier-disclosure-repo.js';
 import { makeTerritoryRepo } from './shell/repo/territory-repo.js';
 
@@ -436,6 +437,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
         health,
         cache,
         rateLimiter,
+        readSearchRefreshOverdue: makeReadSearchRefreshOverdue(db),
       });
       return { typeDefs: merged.typeDefs, resolvers };
     },

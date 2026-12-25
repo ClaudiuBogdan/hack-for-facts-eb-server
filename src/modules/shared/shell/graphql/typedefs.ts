@@ -294,6 +294,8 @@ export const baseTypeDefs = /* GraphQL */ `
     companyContribution: SearchCompanyContribution!
     "Why the company contribution is not CURRENT (a code: no_search, engine_unavailable, control_missing, control_unreadable, control_unsupported, control_malformed, control_incoherent, company_check_unavailable, registry_not_published, generation_scope_stale); null when CURRENT."
     companyContributionReason: String
+    "Operational: true when a due rebuild of the search index has waited for more than 90 minutes; null when this could not be checked. It says nothing about this query or its hits."
+    refreshOverdue: Boolean
     continuation: SearchContinuation!
   }
 

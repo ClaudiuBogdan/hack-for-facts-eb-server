@@ -57,7 +57,7 @@ import type { Result } from 'neverthrow';
 const MIPE_RELEASE_ID = 'pnrr-release-v1:pnrr-v2-20261115T090000Z-0a1b2c3d4e5f';
 const NEXT_RELEASE_ID = 'pnrr-release-v1:pnrr-v2-20261116T090000Z-1b2c3d4e5f6a';
 /** A release id as the answers give it: the ledger's, then the version of the answers. */
-const served = (releaseId: string): string => `${releaseId}.a2`;
+const served = (releaseId: string): string => `${releaseId}.a3`;
 const MIPE_SOURCE_AS_OF = '2026-10-15 00:00:00+00';
 const ORDS_CAPTURE_AS_OF = '2026-11-02 07:41:12.5+00';
 const OPAQUE_KEY = 'pnrr-project-v1:5b0f9c1e2d3a4b5c8d9e0f1a2b3c4d5e';
@@ -1693,8 +1693,8 @@ describe('the version in the served release id', () => {
   ] as const;
   const wrongIds = (ledgerId: string): readonly string[] => [
     ledgerId,
-    `${ledgerId}.a1`,
-    `${served(ledgerId)}.a2`,
+    `${ledgerId}.a2`,
+    `${served(ledgerId)}.a3`,
   ];
 
   /** Every release id of an answer, at any depth. */
@@ -1707,7 +1707,7 @@ describe('the version in the served release id', () => {
   /** An answer names the one served id only, wherever the ledger's id stands in its text. */
   const expectOneId = (answer: unknown, ledgerId: string): void => {
     for (const rest of JSON.stringify(answer).split(ledgerId).slice(1))
-      expect(rest).toMatch(/^\.a2(?!\.a)/u);
+      expect(rest).toMatch(/^\.a3(?!\.a)/u);
     for (const id of releaseIds(answer)) expect(id).toBe(served(ledgerId));
   };
   const ARGS = {
@@ -1724,7 +1724,7 @@ describe('the version in the served release id', () => {
   };
   /** The statements ask for the ledger's id. */
   const expectLedgerIds = (parameters: readonly (readonly unknown[])[]): void => {
-    expect(JSON.stringify(parameters)).not.toContain('.a2');
+    expect(JSON.stringify(parameters)).not.toContain('.a3');
   };
 
   const rest = async (repo: PnrrRepository) => {

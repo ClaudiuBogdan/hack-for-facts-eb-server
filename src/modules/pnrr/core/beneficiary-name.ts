@@ -54,14 +54,25 @@ const NAMED_PERSON =
 export const namesPerson = (text: string): boolean =>
   NAMED_PERSON.test(text.normalize('NFD').replace(/\p{M}/gu, ''));
 
+/** The parties of a name field: a cell of the source can hold one on each line. */
+export const partiesOf = (name: string): readonly string[] =>
+  name
+    .split(/[\r\n\v\f\u0085\u2028\u2029]+/u)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+
 /**
  * Whether a beneficiary without a served code is a person: it is, unless its name or its type is an
- * organization's. Without a name only the type can say so.
+ * organization's. Without a name only the type can say so. Of several parties each one's own name
+ * must say so: the type is that of one of them.
  */
-export const isUncodedPerson = (name: string | null, type: string | null): boolean =>
-  name === null
-    ? isPnrrNaturalPersonType(type)
+export const isUncodedPerson = (name: string | null, type: string | null): boolean => {
+  if (name === null) return isPnrrNaturalPersonType(type);
+  const parties = partiesOf(name);
+  return parties.length > 1
+    ? !parties.every(hasPnrrOrganizationMarker)
     : !hasPnrrOrganizationMarker(name) && !isPnrrOrganizationType(type);
+};
 
 /**
  * The title of a contract as served when its beneficiary is a person without a code: withheld whole,

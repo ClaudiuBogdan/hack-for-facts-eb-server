@@ -37,6 +37,7 @@ import {
   type KernelResolverDeps,
 } from '@/modules/shared/shell/graphql/resolvers.js';
 import { baseTypeDefs } from '@/modules/shared/shell/graphql/typedefs.js';
+import { createCache, type KernelCache } from '@/modules/shared/shell/middleware/cache.js';
 
 import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
 import {
@@ -56,7 +57,6 @@ import type {
   SearchHit,
 } from '@/modules/shared/core/types.js';
 import type { GlobalSearchDeps } from '@/modules/shared/core/usecases/global-search.js';
-import type { KernelCache } from '@/modules/shared/shell/middleware/cache.js';
 import type {
   RateLimiter,
   RateLimitResult,
@@ -114,6 +114,7 @@ const makeDeps = (opts: {
   searchSpy?: ReturnType<typeof vi.fn>;
   companies?: ReturnType<typeof recordingCompanies>;
   naturalPersonForms?: GlobalSearchDeps['naturalPersonForms'];
+  readSearchRefreshOverdue?: KernelResolverDeps['readSearchRefreshOverdue'];
 }): { deps: KernelResolverDeps; cache: KernelCache } => {
   const searchEntities =
     opts.searchSpy ??
@@ -143,6 +144,7 @@ const makeDeps = (opts: {
     health: async () => 'ok',
     cache,
     rateLimiter,
+    readSearchRefreshOverdue: opts.readSearchRefreshOverdue ?? (async () => false),
   } as KernelResolverDeps;
   return { deps, cache };
 };
@@ -704,6 +706,53 @@ describe('kernel base SDL — search types', () => {
   });
 });
 
+describe('searchEntities — an overdue rebuild of the index', () => {
+  const ask = (deps: KernelResolverDeps, q: string, fields: string) =>
+    graphql({
+      schema: makeExecutableSchema({
+        typeDefs: baseTypeDefs,
+        resolvers: makeKernelResolvers(deps) as never,
+        resolverValidationOptions: { requireResolversToMatchSchema: 'ignore' },
+      }),
+      source: `{ searchEntities(q: ${JSON.stringify(q)}) { ${fields} } }`,
+      contextValue: ctx(),
+    });
+
+  it('is read only when it is selected, and then at most once a minute', async () => {
+    const read = vi.fn(async (): Promise<boolean | null> => false);
+    const { deps } = makeDeps({
+      readSearchRefreshOverdue: read,
+      cache: createCache({ ttlMs: 60_000, maxEntries: 20 }),
+    });
+    await ask(deps, 'testescu', 'degraded');
+    expect(read).not.toHaveBeenCalled();
+    for (const q of ['testescu', 'altceva', '']) {
+      const { data, errors } = await ask(deps, q, 'refreshOverdue');
+      expect(errors).toBeUndefined();
+      expect(data).toEqual({ searchEntities: { refreshOverdue: false } });
+    }
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers while the engine is down, and asks again after an unreadable answer', async () => {
+    const answers = [null, true, false];
+    const { deps } = makeDeps({
+      searchSpy: vi.fn(async () => err(upstreamError('down', 'meilisearch'))),
+      readSearchRefreshOverdue: async () => answers.shift() ?? null,
+      cache: createCache({ ttlMs: 60_000, maxEntries: 20 }),
+    });
+    const seen: unknown[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      seen.push((await ask(deps, 'testescu', 'degraded refreshOverdue')).data?.['searchEntities']);
+    }
+    expect(seen).toEqual([
+      { degraded: true, refreshOverdue: null },
+      { degraded: true, refreshOverdue: true },
+      { degraded: true, refreshOverdue: true },
+    ]);
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // The owning-result final decision (company scope / served identity access)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -854,6 +903,7 @@ const makeEntityDeps = (orgOrNull: Organization | null): KernelResolverDeps => {
     health: async () => ({ overall: 'healthy' }),
     cache: makeRecordingCache(),
     rateLimiter: { consume: () => allow },
+    readSearchRefreshOverdue: async () => false,
   };
 };
 

@@ -237,6 +237,14 @@ describe('the title of a contract, from the row of the database to every surface
       { beneficiary_cui: '0000000000000', beneficiary_name: 'Testescu Fictiv' },
     ],
     ['a malformed code', { beneficiary_cui: 'RO-1', beneficiary_name: 'Testescu Fictiv' }],
+    [
+      'a body on the next line',
+      { beneficiary_cui: null, beneficiary_name: 'Testescu Fictiv\nAsociatia Exemplu' },
+    ],
+    [
+      'a body on the line before',
+      { beneficiary_cui: null, beneficiary_name: 'Asociatia Exemplu\nTestescu Fictiv' },
+    ],
   ])('is withheld for a person with %s', async (_name, who) => {
     const rows = await servedRows({ ...who, contract_title: TITLE });
     expect(rows.size).toBe(21);
@@ -275,6 +283,18 @@ describe('the title of a contract, from the row of the database to every surface
         where,
         expect.objectContaining({ contractTitle: title, contractTitleWithheld: null }),
       ]);
+  });
+
+  it('is withheld for an organization without a code when it goes on to name a person', async () => {
+    const who = { beneficiary_cui: null, beneficiary_name: 'Comuna Exemplu' };
+    const title = 'Panouri pentru persoana fizica Testescu Fictiv';
+    for (const [where, row] of await servedRows({ ...who, contract_title: title })) {
+      expect([where, row]).toEqual([
+        where,
+        expect.objectContaining({ contractTitle: null, contractTitleWithheld: 'privacy' }),
+      ]);
+      expect(JSON.stringify(row), where).not.toMatch(/testescu/iu);
+    }
   });
 
   it('is withheld for a commitment without a name whose code is a person’s', async () => {
