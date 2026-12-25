@@ -50,6 +50,7 @@ const BETA_ONRC = 'EARLIER_BETA_QUALIFIED_NAME';
 const DIRECTORY = 'PUBLIC DIRECTORY NAME SA';
 
 const KERNEL_CONFIG = {
+  loadHiddenNames: () => Promise.resolve([]),
   prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
   meiliHost: '',
   meiliApiKey: '',

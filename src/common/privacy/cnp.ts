@@ -226,6 +226,8 @@ const closingQuote = (text: string, from: number): number => {
  * Text that is not well-formed JSON is still masked everywhere (only its quoting may differ).
  */
 export const maskCnpJson = (text: string): CnpMaskResult => {
+  // Both string and number masking require a contiguous run in the serialized text.
+  if (!/[0-9]{13}/u.test(text)) return { text, count: 0 };
   const out: string[] = [];
   const state = { last: 0, count: 0 };
   const n = text.length;

@@ -556,7 +556,7 @@ export const registerRedesignSurface = async (
   // before compression, so the compressed or cached body is the masked one (an instance hook runs
   // before the plugin's per-route one in any case). A legacy parent that already added it at its
   // root is found by its decorator.
-  registerCnpMask(app);
+  const mask = registerCnpMask(app);
   // Registered FIRST (after the mask) so its onSend hook wraps every route declared below
   // (Fastify hooks are inherited by routes registered after the plugin, not before).
   await registerCompression(app);
@@ -574,6 +574,8 @@ export const registerRedesignSurface = async (
     // Site-wide D6 has its own switch, independent of the DA release flag.
     supplierDisclosureEnforced: deps.procurement?.supplierDisclosureEnforced === true,
   });
+
+  mask.read = kernel.hiddenNames.read;
 
   // Release the kernel (pg pool + clients) when the owning scope closes.
   // Registered right after creation — BEFORE the wiring below — so that if any
@@ -1274,6 +1276,10 @@ ${DATASETS_LIST_TYPEDEFS}`,
       // In-process tool calls never pass the response hook: their output is CNP-masked here.
       tools: [...kernel.mcpTools, ...moduleMcpTools].map((tool) =>
         withCnpMaskedOutput(tool, {
+          hiddenNames: kernel.hiddenNames.read,
+          onNamesHidden: (hits) => {
+            app.log.info(hits, 'Names hidden');
+          },
           onToolError: (toolName) => {
             app.log.error({ toolName }, 'Agent tool failed');
           },

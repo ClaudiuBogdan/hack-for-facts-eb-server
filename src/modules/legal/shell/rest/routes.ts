@@ -18,7 +18,7 @@
  * time by index; the manifest declares the extent up front.
  *
  * GENERATION-IDENTITY ETag — deliberately NOT a payload hash. The tag is
- * `W/"<generation token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>"` (`core/generation-token.ts`), read from
+ * `W/"<generation token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>.<list version>"` (`core/generation-token.ts`), read from
  * `document_generations`: the generation row and the payload rows are bound
  * structurally (composite FK + jsonb CHECKs) and replaced in one transaction,
  * so the identity IS a validator for the bytes — hashing multi-MB payloads
@@ -102,11 +102,11 @@ export const LEGAL_RENDER_BODY_MASK = `cnp/${CNP_MASK_VERSION}+tldf-fold/${LEGAL
 const MASK_TAG = `m${CNP_MASK_VERSION}.${LEGAL_FOLD_MASK_VERSION}`;
 
 /**
- * `W/"<generation token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>"`: the generation identity
+ * `W/"<generation token>-m<CNP_MASK_VERSION>.<LEGAL_FOLD_MASK_VERSION>.<list version>"`: the generation identity
  * (derived from no text) plus the versions of the masks applied to the served body.
  */
-export const legalRenderEtag = (info: LegalRenderInfo): string =>
-  `W/"${legalGenerationToken(info)}-${MASK_TAG}"`;
+export const legalRenderEtag = (info: LegalRenderInfo, version?: string): string =>
+  `W/"${legalGenerationToken(info)}-${MASK_TAG}${version === undefined ? '' : '.' + version}"`;
 
 /**
  * RFC 9110 `If-None-Match`: a comma-separated list of entity tags, or `*`.
@@ -222,7 +222,7 @@ export const makeLegalRoutes = (deps: MakeLegalRoutesDeps): FastifyPluginAsync =
         // (link targets, custody); never cached, never revalidated.
         void reply.header('cache-control', 'no-store');
       } else {
-        const etag = legalRenderEtag(payload.info);
+        const etag = legalRenderEtag(payload.info, request.hiddenNames?.version);
         setCacheHeaders(reply, etag);
         if (ifNoneMatchSatisfied(request.headers['if-none-match'], etag)) {
           return reply.status(304).send();

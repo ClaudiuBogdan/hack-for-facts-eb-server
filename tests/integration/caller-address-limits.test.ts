@@ -102,7 +102,7 @@ const build = async (): Promise<FastifyInstance> => {
   });
   expect(config.trustProxy).toBe(true);
   ({ app } = await buildRedesignApp({
-    kernelConfig: config.kernel,
+    kernelConfig: { ...config.kernel, loadHiddenNames: () => Promise.resolve([]) },
     trustProxy: config.trustProxy,
     logLevel: 'silent',
     modules: ['budget', 'ins-native'],

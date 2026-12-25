@@ -1,0 +1,653 @@
+{
+  "texts": [
+    {
+      "what": "as written",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Se aprobă cererea doamnei Exemplescu Hadasa, din orașul Q.",
+      "out": "Se aprobă cererea doamnei [nume***********], din orașul Q."
+    },
+    {
+      "what": "first name first",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Cererea a fost depusă de Hadasa Exemplescu.",
+      "out": "Cererea a fost depusă de [nume***********]."
+    },
+    {
+      "what": "capitals",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "EXEMPLESCU HADASA",
+      "out": "[nume***********]"
+    },
+    {
+      "what": "small letters",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "exemplescu hadasa",
+      "out": "[nume***********]"
+    },
+    {
+      "what": "twice in a text",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu Hadasa și soțul; Hadasa Exemplescu semnează.",
+      "out": "[nume***********] și soțul; [nume***********] semnează."
+    },
+    {
+      "what": "marks of the search",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "cererea <em>Exemplescu</em> <em>Hadasa</em> aprobată",
+      "out": "cererea <em>[nume***********]</em> aprobată"
+    },
+    {
+      "what": "a mark on the last word only",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "cererea Exemplescu <em>Hadasa</em> aprobată",
+      "out": "cererea <em>[nume***********]</em> aprobată"
+    },
+    {
+      "what": "a mark on the first word only",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "cererea <em>Exemplescu</em> Hadasa aprobată",
+      "out": "cererea <em>[nume***********]</em> aprobată"
+    },
+    {
+      "what": "a line break",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu\nHadasa",
+      "out": "[nume***********]"
+    },
+    {
+      "what": "a hard space",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu Hadasa",
+      "out": "[nume***********]"
+    },
+    {
+      "what": "a comma between",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu, Hadasa",
+      "out": "[nume************]"
+    },
+    {
+      "what": "a table line between",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "│Exemplescu │ Hadasa │",
+      "out": "│[nume*************] │"
+    },
+    {
+      "what": "in a web address",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "https://exemplu.ro/doc/exemplescu-hadasa.pdf",
+      "out": "https://exemplu.ro/doc/[nume***********].pdf"
+    },
+    {
+      "what": "quotes around it",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "numită \"Exemplescu Hadasa\"",
+      "out": "numită \"[nume***********]\""
+    },
+    {
+      "what": "another first name stays",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu Gigica și Popescu Hadasa",
+      "out": "Exemplescu Gigica și Popescu Hadasa"
+    },
+    {
+      "what": "one word alone stays",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "doamna Exemplescu; Hadasa",
+      "out": "doamna Exemplescu; Hadasa"
+    },
+    {
+      "what": "a longer surname stays",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescului Hadasa, Neexemplescu Hadasa",
+      "out": "Exemplescului Hadasa, Neexemplescu Hadasa"
+    },
+    {
+      "what": "a longer first name stays",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu Hadasana",
+      "out": "Exemplescu Hadasana"
+    },
+    {
+      "what": "a double first name is another name",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu Hadasa-Iboya",
+      "out": "Exemplescu Hadasa-Iboya"
+    },
+    {
+      "what": "a number between stays",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu 12 Hadasa",
+      "out": "Exemplescu 12 Hadasa"
+    },
+    {
+      "what": "a sentence between stays",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu a semnat. Hadasa a plecat.",
+      "out": "Exemplescu a semnat. Hadasa a plecat."
+    },
+    {
+      "what": "already hidden stays",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "EX******CU HA***A [nume***********]",
+      "out": "EX******CU HA***A [nume***********]"
+    },
+    {
+      "what": "accents: comma below",
+      "list": [
+        {
+          "requestNo": "2027-002",
+          "name": "Mureșulescu Iboya-Țina",
+          "context": null
+        }
+      ],
+      "in": "Lista: Mureșulescu Iboya-Țina, Q.",
+      "out": "Lista: [nume****************], Q."
+    },
+    {
+      "what": "accents: cedilla",
+      "list": [
+        {
+          "requestNo": "2027-002",
+          "name": "Mureșulescu Iboya-Țina",
+          "context": null
+        }
+      ],
+      "in": "Lista: Mureşulescu Iboya-Ţina, Q.",
+      "out": "Lista: [nume****************], Q."
+    },
+    {
+      "what": "accents: no accents",
+      "list": [
+        {
+          "requestNo": "2027-002",
+          "name": "Mureșulescu Iboya-Țina",
+          "context": null
+        }
+      ],
+      "in": "Lista: Muresulescu Iboya-Tina, Q.",
+      "out": "Lista: [nume****************], Q."
+    },
+    {
+      "what": "accents: capitals with accents",
+      "list": [
+        {
+          "requestNo": "2027-002",
+          "name": "Mureșulescu Iboya-Țina",
+          "context": null
+        }
+      ],
+      "in": "Lista: MUREȘULESCU IBOYA-ȚINA, Q.",
+      "out": "Lista: [nume****************], Q."
+    },
+    {
+      "what": "accents: a space for the hyphen",
+      "list": [
+        {
+          "requestNo": "2027-002",
+          "name": "Mureșulescu Iboya-Țina",
+          "context": null
+        }
+      ],
+      "in": "Lista: Mureșulescu Iboya Țina, Q.",
+      "out": "Lista: [nume****************], Q."
+    },
+    {
+      "what": "three words as written",
+      "list": [
+        {
+          "requestNo": "2027-003",
+          "name": "Dasulescu Petroneta Eusebia",
+          "context": null
+        }
+      ],
+      "in": "Dasulescu Petroneta Eusebia",
+      "out": "[nume*********************]"
+    },
+    {
+      "what": "three words, surname last",
+      "list": [
+        {
+          "requestNo": "2027-003",
+          "name": "Dasulescu Petroneta Eusebia",
+          "context": null
+        }
+      ],
+      "in": "Petroneta Eusebia Dasulescu",
+      "out": "[nume*********************]"
+    },
+    {
+      "what": "three words, one missing stays",
+      "list": [
+        {
+          "requestNo": "2027-003",
+          "name": "Dasulescu Petroneta Eusebia",
+          "context": null
+        }
+      ],
+      "in": "Dasulescu Petroneta",
+      "out": "Dasulescu Petroneta"
+    },
+    {
+      "what": "in its text only",
+      "list": [
+        {
+          "requestNo": "2027-004",
+          "name": "Popescu Vilian",
+          "context": "lui Popescu Vilian, domiciliat în satul Q"
+        }
+      ],
+      "in": "cererea lui Popescu Vilian, domiciliat în satul Q, se respinge",
+      "out": "cererea lui [nume********], domiciliat în satul Q, se respinge"
+    },
+    {
+      "what": "the namesake stays",
+      "list": [
+        {
+          "requestNo": "2027-004",
+          "name": "Popescu Vilian",
+          "context": "lui Popescu Vilian, domiciliat în satul Q"
+        }
+      ],
+      "in": "Popescu Vilian, deputat; raportul lui Popescu Vilian, ministru",
+      "out": "Popescu Vilian, deputat; raportul lui Popescu Vilian, ministru"
+    },
+    {
+      "what": "both in one text",
+      "list": [
+        {
+          "requestNo": "2027-004",
+          "name": "Popescu Vilian",
+          "context": "lui Popescu Vilian, domiciliat în satul Q"
+        }
+      ],
+      "in": "lui Popescu Vilian, domiciliat în satul Q; domnul Popescu Vilian, deputat",
+      "out": "lui [nume********], domiciliat în satul Q; domnul Popescu Vilian, deputat"
+    },
+    {
+      "what": "capitals and marks around it",
+      "list": [
+        {
+          "requestNo": "2027-004",
+          "name": "Popescu Vilian",
+          "context": "lui Popescu Vilian, domiciliat în satul Q"
+        }
+      ],
+      "in": "LUI <em>POPESCU</em> <em>VILIAN</em>, DOMICILIAT ÎN SATUL Q",
+      "out": "LUI <em>[nume********]</em>, DOMICILIAT ÎN SATUL Q"
+    },
+    {
+      "what": "a passage cut behind the name",
+      "list": [
+        {
+          "requestNo": "2027-004",
+          "name": "Popescu Vilian",
+          "context": "lui Popescu Vilian, domiciliat în satul Q"
+        }
+      ],
+      "in": "cererea lui Popescu Vilian",
+      "out": "cererea lui [nume********]"
+    },
+    {
+      "what": "a passage cut inside the words around it",
+      "list": [
+        {
+          "requestNo": "2027-004",
+          "name": "Popescu Vilian",
+          "context": "lui Popescu Vilian, domiciliat în satul Q"
+        }
+      ],
+      "in": "Popescu Vilian, domiciliat în",
+      "out": "[nume********], domiciliat în"
+    },
+    {
+      "what": "a passage of the bare name stays",
+      "list": [
+        {
+          "requestNo": "2027-004",
+          "name": "Popescu Vilian",
+          "context": "lui Popescu Vilian, domiciliat în satul Q"
+        }
+      ],
+      "in": "Popescu Vilian",
+      "out": "Popescu Vilian"
+    },
+    {
+      "what": "other words follow: stays",
+      "list": [
+        {
+          "requestNo": "2027-004",
+          "name": "Popescu Vilian",
+          "context": "lui Popescu Vilian, domiciliat în satul Q"
+        }
+      ],
+      "in": "lui Popescu Vilian, domiciliat în orașul R",
+      "out": "lui Popescu Vilian, domiciliat în orașul R"
+    },
+    {
+      "what": "a text without a name",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        },
+        {
+          "requestNo": "2027-002",
+          "name": "Mureșulescu Iboya-Țina",
+          "context": null
+        },
+        {
+          "requestNo": "2027-003",
+          "name": "Dasulescu Petroneta Eusebia",
+          "context": null
+        },
+        {
+          "requestNo": "2027-004",
+          "name": "Popescu Vilian",
+          "context": "lui Popescu Vilian, domiciliat în satul Q"
+        }
+      ],
+      "in": "Legea nr. 1/2000, art. 5 alin. (2), suma de 1.250.000 lei",
+      "out": "Legea nr. 1/2000, art. 5 alin. (2), suma de 1.250.000 lei"
+    },
+    {
+      "what": "no list",
+      "list": [],
+      "in": "Exemplescu Hadasa",
+      "out": "Exemplescu Hadasa"
+    }
+  ],
+  "bodies": [
+    {
+      "what": "a value",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "body": "{\"title\":\"Cererea Exemplescu Hadasa\",\"id\":7}",
+      "out": "{\"title\":\"Cererea [nume***********]\",\"id\":7}"
+    },
+    {
+      "what": "two values side by side are no name",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "body": "{\"list\":[\"Exemplescu\",\"Hadasa\"]}",
+      "out": "{\"list\":[\"Exemplescu\",\"Hadasa\"]}"
+    },
+    {
+      "what": "two fields are no name",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "body": "{\"last\":\"Exemplescu\",\"first\":\"Hadasa\"}",
+      "out": "{\"last\":\"Exemplescu\",\"first\":\"Hadasa\"}"
+    },
+    {
+      "what": "an escaped quote",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "body": "{\"t\":\"\\\"Exemplescu Hadasa\\\"\"}",
+      "out": "{\"t\":\"\\\"[nume***********]\\\"\"}"
+    },
+    {
+      "what": "a line break counts one",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "body": "{\"t\":\"Exemplescu\\nHadasa\"}",
+      "out": "{\"t\":\"[nume***********]\"}"
+    },
+    {
+      "what": "JSON inside JSON",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "body": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"t\\\":\\\"lista: Exemplescu Hadasa\\\\nsfârșit\\\"}\"}]}",
+      "out": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"t\\\":\\\"lista: [nume***********]\\\\nsfârșit\\\"}\"}]}"
+    },
+    {
+      "what": "positions stay",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "body": "{\"text\":\"ăîș Exemplescu Hadasa, art. 5\",\"start\":4,\"end\":21}",
+      "out": "{\"text\":\"ăîș [nume***********], art. 5\",\"start\":4,\"end\":21}"
+    }
+  ],
+  "searches": [
+    {
+      "what": "the name",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu Hadasa",
+      "out": "{T}"
+    },
+    {
+      "what": "the other order, small letters",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "hadasa exemplescu",
+      "out": "{T}"
+    },
+    {
+      "what": "with other words",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "cerere Exemplescu Hadasa 2020",
+      "out": "cerere {T} 2020"
+    },
+    {
+      "what": "one word is searched",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu",
+      "out": "Exemplescu"
+    },
+    {
+      "what": "a common name is searched",
+      "list": [
+        {
+          "requestNo": "2027-004",
+          "name": "Popescu Vilian",
+          "context": "lui Popescu Vilian, domiciliat în satul Q"
+        }
+      ],
+      "in": "Popescu Vilian",
+      "out": "Popescu Vilian"
+    },
+    {
+      "what": "a namesake is searched",
+      "list": [
+        {
+          "requestNo": "2027-001",
+          "name": "Exemplescu Hadasa",
+          "context": null
+        }
+      ],
+      "in": "Exemplescu Gigica",
+      "out": "Exemplescu Gigica"
+    }
+  ]
+}

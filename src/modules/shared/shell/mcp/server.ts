@@ -33,6 +33,7 @@ import {
 } from '../../core/paging-access.js';
 
 import type { KernelMcpResource, KernelMcpTool, McpToolOutput } from './types.js';
+import type { HiddenNames, NameHits } from '@/common/privacy/hidden-names.js';
 import type { Implementation } from '@modelcontextprotocol/sdk/types.js';
 
 /**
@@ -66,19 +67,29 @@ export const withCnpMaskedOutput = (
       if (decision?.kind === 'deny') return authRequiredToolOutput();
       const effectiveArgs = decision?.args ?? args;
       if (effectiveArgs !== args && inputHoldsCnp(effectiveArgs)) return cnpRefusal();
-      const output = await tool.handler(effectiveArgs);
+      const names = options.hiddenNames?.();
+      const mask = (value: McpToolOutput) => {
+        const safe = maskCnpDeep(value).value;
+        if (names?.hasNames !== true) return safe;
+        const { value: masked, count, requestNos } = names.maskDeep(safe);
+        if (count > 0) options.onNamesHidden?.({ count, requestNos });
+        return masked;
+      };
+      const output = await tool.handler(
+        names?.hasSearchNames === true ? names.rewriteSearch(effectiveArgs) : effectiveArgs
+      );
       if (!output.ok && (output.errorType === 'Database' || output.errorType === 'Upstream')) {
         options.onToolError?.(tool.name);
-        return {
+        return mask({
           ok: false,
-          kind: maskCnpDeep(output.kind).value,
+          kind: output.kind,
           errorType: output.errorType,
           errorCode: GRAPHQL_ERROR_CODE[output.errorType],
           error:
             output.errorType === 'Database' ? 'Internal server error' : 'Upstream service failed',
-        };
+        });
       }
-      return maskCnpDeep(asSerialized(output)).value;
+      return mask(asSerialized(output));
     } catch {
       // The SDK otherwise returns the thrown message verbatim, including driver details.
       options.onToolError?.(tool.name);
@@ -113,6 +124,8 @@ const READ_ONLY_ANNOTATIONS = {
 export type McpToolGate = (toolName: string, args: Record<string, unknown>) => PagingDecision;
 
 export interface KernelMcpServerOptions {
+  readonly hiddenNames?: () => HiddenNames;
+  readonly onNamesHidden?: (hits: NameHits) => void;
   readonly gate?: McpToolGate;
   readonly onToolError?: (toolName: string) => void;
 }

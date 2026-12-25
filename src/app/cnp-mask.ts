@@ -1,6 +1,5 @@
 /**
- * The API's CNP mask on every route (owner decision of 30 Nov 2026; `common/privacy/cnp.ts` holds
- * the rule).
+ * The API's CNP mask and list of hidden names. The matching rules live in common/privacy.
  *
  * - Responses: one `onSend` hook masks the serialized body (REST, GraphQL, MCP). It is added before
  *   any compression, ETag or cache header logic, so a cached or compressed body is the masked one.
@@ -9,11 +8,11 @@
  * - Inputs: a valid CNP in a URL (path or query), or in the body of a GraphQL, MCP or agent
  *   request (also through a unicode escape or an exponent literal), is refused with a 400 that says
  *   nothing about whether the code exists. Webhooks are not inputs a caller types and are left
- *   alone.
- * - Logs: a per-route count of masked runs, never a value; a refused input is not logged.
+ *   alone. REST GET values and GraphQL queries use the list before validation.
+ * - Logs: only counts and request numbers for hidden names.
  *
- * Paths `onSend` never sees (a hijacked reply) mask on their own: the CSV exports per written chunk
- * (`campaign-admin/shell/rest/csv.ts`) and the agent through its tools' output (the kernel MCP).
+ * Hijacked replies bypass this hook. The CSV exports mask CNPs per written chunk
+ * (`campaign-admin/shell/rest/csv.ts`). Agent tool results go through the kernel MCP.
  *
  * Registered once per process: the legacy app adds it at its root, and the redesign surface it
  * mounts on a child scope finds the decorator and skips.
@@ -28,7 +27,19 @@ import {
   maskCnpRuns,
 } from '../common/privacy/cnp.js';
 
+import type { HiddenNames } from '../common/privacy/hidden-names.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+
+type NameSnapshot = HiddenNames & { readonly version: string };
+interface NameSource {
+  read?: () => NameSnapshot;
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    hiddenNames?: NameSnapshot;
+  }
+}
 
 const REGISTERED = 'cnpMaskRegistered';
 /** The largest stream body the hook buffers to mask; a larger one fails closed. */
@@ -237,17 +248,26 @@ export const maskPayload = async (
     mode === 'json' && request.routeOptions.url === GRAPHQL_PATH
       ? maskBudgetGraphqlResponse(text, reply)
       : maskText(mode, text);
-  if (masked.count === 0) return body;
-  request.log.info(
-    {
-      route: request.routeOptions.url ?? 'unmatched',
-      cnpMasked: masked.count,
-      cnpMaskVersion: CNP_MASK_VERSION,
-    },
-    'cnp mask: runs masked'
-  );
-  reply.removeHeader('content-length');
-  return typeof body === 'string' ? masked.text : Buffer.from(masked.text, 'latin1');
+  let result = body;
+  if (masked.count > 0) {
+    request.log.info(
+      {
+        route: request.routeOptions.url ?? 'unmatched',
+        cnpMasked: masked.count,
+        cnpMaskVersion: CNP_MASK_VERSION,
+      },
+      'cnp mask: runs masked'
+    );
+    result = typeof body === 'string' ? masked.text : Buffer.from(masked.text, 'latin1');
+  }
+  if (request.hiddenNames?.hasNames === true) {
+    const whole = typeof result === 'string' ? result : result.toString('utf8');
+    const { value, count, requestNos } = request.hiddenNames.mask(whole);
+    if (count > 0) request.log.info({ count, requestNos }, 'Names hidden');
+    if (value !== whole) result = typeof result === 'string' ? value : Buffer.from(value, 'utf8');
+  }
+  if (result !== body) reply.removeHeader('content-length');
+  return result;
 };
 
 /**
@@ -277,9 +297,15 @@ export const cnpSafeFrameworkErrors = (
  * @fastify/compress attaches its `onSend` to each route, and Fastify runs instance hooks before
  * route hooks (pinned in tests/integration/cnp-mask.test.ts). Call it first anyway.
  */
-export const registerCnpMask = (app: FastifyInstance): void => {
-  if (app.hasDecorator(REGISTERED)) return;
-  app.decorate(REGISTERED, true);
+export const registerCnpMask = (app: FastifyInstance): NameSource => {
+  if (app.hasDecorator(REGISTERED)) return app.getDecorator<NameSource>(REGISTERED);
+  const names: NameSource = {};
+  app.decorate(REGISTERED, names);
+  // Pin the same snapshot for the request, its validators and its response.
+  app.addHook('onRequest', (request, _reply, done) => {
+    if (names.read !== undefined) request.hiddenNames = names.read();
+    done();
+  });
 
   // preValidation, after every onRequest hook: CORS has set its headers, so a browser reads the
   // refusal; schema validation (whose messages could echo a value) has not run yet. The route is
@@ -296,17 +322,27 @@ export const registerCnpMask = (app: FastifyInstance): void => {
       !inputHoldsCnp(request.query) &&
       !inputHoldsCnp(request.params) &&
       (body === undefined || !inputHoldsCnp(body))
-    )
+    ) {
+      // GraphQL has no mutations here, so all of its strings may be read as a search.
+      const names = request.hiddenNames;
+      if (names?.hasSearchNames === true) {
+        if (request.method === 'GET') request.query = names.rewriteSearch(request.query);
+        else if (route === GRAPHQL_PATH) request.body = names.rewriteSearch(request.body);
+      }
       return;
+    }
     const id = typeof body === 'object' ? (body as { id?: unknown }).id : undefined;
     return refuse(request, reply, id);
   });
 
   app.addHook('onSend', async (request, reply, payload) => {
     try {
+      if (request.hiddenNames === undefined && names.read !== undefined)
+        request.hiddenNames = names.read();
       return await maskPayload(request, reply, payload);
     } catch {
       return failClosed(request, reply, 'error');
     }
   });
+  return names;
 };
