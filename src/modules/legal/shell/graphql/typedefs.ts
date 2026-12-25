@@ -100,6 +100,8 @@ const objectsAndQuery = /* GraphQL */ `
     issuerSlug: String
     canonicalDocumentId: String
     displayCitation: String!
+    "The everyday name of a law that has one ('Codul rutier'), from a short reviewed list; null for every other act."
+    everydayName: String
     "The act's status as of today. On the legal_v2 source the held texts come first (see statusEvidence.signal); otherwise it is BRIDGED from the previous corpus (see bridgedFields). Null when neither evaluated the act (counted and filtered as necunoscut). NECUNOSCUT when only a link from another act calls the act repealed, without the Portal's own mark."
     status: LegalActStatus
     "Which signals decided the status; null when neither source holds any. From the held texts: signal 'held_text' (a whole repeal) or 'reviewed_text' (a reviewed status), with effective_date and abrogated_by (act ids) for a repealed act, or repealed_from and repealed_by for a repeal whose day is ahead."
@@ -134,9 +136,9 @@ const objectsAndQuery = /* GraphQL */ `
     notices: [LegalActNotice!]!
     "legal_v2 only: the act's Felul placement in the current published insights layer. Null on the legacy source, for an act that layer does not place and for one with a withheldReason."
     felul: LegalActFelul
-    "Whether the act page may be indexed (owner, 2026-12-04). Fails closed: OPEN only for a firm (not weak) placement in rule-making, budget-property-organisation, procedure or reports-notices in the current insights layer; CLOSED for every other group (individual and court included), a weak or missing placement, the legacy source, and an act whose masthead subtitle holds a person marker on any of its served forms. OPEN means only that these rules passed: it does not check the act's text for masked CNPs. Null only when the placement could not be read (an errors entry says why): read null as CLOSED."
+    "Whether the act page may be indexed (owner, 2026-12-04). Fails closed: OPEN only for a firm (not weak) placement in rule-making, budget-property-organisation, procedure or reports-notices in the current insights layer; CLOSED for every other group (individual and court included), a weak or missing placement, the legacy source, and an act whose masthead (the subtitle or a plain line under the title) holds a form of address, a citizenship decision or the correction of an award on any of its served forms (owner, 2026-12-25). OPEN means only that these rules passed: it does not check the act's text for masked CNPs. Null only when the placement could not be read (an errors entry says why): read null as CLOSED."
     indexing: LegalActIndexing
-    "Why indexing is OPEN or CLOSED, decided with it (owner, 2026-12-04): OPEN for an OPEN act; PERSON_MARKER when a served form's masthead subtitle holds a person marker (the acts the client noindexes); else the category's reason: INDIVIDUAL, COURT, WEAK (any group placed on a weak basis), UNPLACED, OTHER_GROUP (a group not allowlisted), NOT_PLACED (not in the current insights layer), LEGACY_SOURCE; or SEVERAL_ACTS (see withheldReason), before any other. The masthead is read only for a category-open act, so a category-closed act keeps its category reason. Null only when a read failed (an errors entry says why): fail closed. Treat a value you do not know as closed."
+    "Why indexing is OPEN or CLOSED, decided with it (owner, 2026-12-04): OPEN for an OPEN act; PERSON_MARKER when a served form's masthead holds a form of address, a citizenship decision or the correction of an award (the acts the client noindexes); else the category's reason: INDIVIDUAL, COURT, WEAK (any group placed on a weak basis), UNPLACED, OTHER_GROUP (a group not allowlisted), NOT_PLACED (not in the current insights layer), LEGACY_SOURCE; or SEVERAL_ACTS (see withheldReason), before any other. The masthead is read only for a category-open act, so a category-closed act keeps its category reason. Null only when a read failed (an errors entry says why): fail closed. Treat a value you do not know as closed."
     indexingReason: LegalActIndexingReason
     "Exact number of the act's document expressions (act_documents rows)."
     versionCount: Int!
@@ -504,7 +506,7 @@ const objectsAndQuery = /* GraphQL */ `
   }
 
   extend type Query {
-    "An act by numeric act_id, or by a citation exactly one act holds: one bare citation (type, number/year: 'legea 227/2015') or one known name ('codul de procedură penală'). A citation or name several acts hold (ordinul 1/2020: seven issuers; codul fiscal: the 2015 and the 2003 codes), or input with further words (issuer, a second citation, a title fragment), is an error that lists the candidates; pass actId (legalResolve(dim: act) lists them too)."
+    "An act by numeric act_id, or by a citation exactly one act holds: one bare citation (type, number/year: 'legea 227/2015') or the everyday name of a law ('codul fiscal', 'codul rutier'), which is the law that carries it today. A citation several acts hold (ordinul 1/2020: seven issuers), or input with further words (issuer, a second citation, a title fragment), is an error that lists the candidates; pass actId (legalResolve(dim: act) lists them too)."
     legalAct(actId: BigInt, citation: String): LegalAct
     "Acts directory. Cursor-only (223k acts); default sort in_degree desc."
     legalActs(

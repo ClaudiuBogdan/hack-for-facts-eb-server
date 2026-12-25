@@ -176,6 +176,8 @@ export interface LegalAct {
   readonly withheldReason?: LegalActWithheldReason;
   /** legal_v2 source only: the act was ended (absorbed or reviewed). */
   readonly ended?: boolean;
+  /** legal_v2 source only: the everyday name of a law that has one (`core/v2/law-names.ts`). */
+  readonly everydayName?: string;
 }
 
 /** `legal.act_documents` — a document expression of an act (versions). */

@@ -168,7 +168,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     name: 'get_legal_act',
     title: 'Legal act details',
     description:
-      'One act by numeric ID, exact unique citation (Legea 143/2012 or Law 143/2012), or common name such as codul rutier. Includes status evidence, canonical document, AI summary, aliases and incoming amendment references. Several references can come from one act. Ambiguous citations return candidate IDs.',
+      'One act by numeric ID, exact unique citation (Legea 227/2015 or Law 227/2015), or common name such as codul rutier. Includes status evidence, canonical document, AI summary, aliases and incoming amendment references. Several references can come from one act. Ambiguous citations return candidate IDs.',
     inputShape: getLegalActInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);

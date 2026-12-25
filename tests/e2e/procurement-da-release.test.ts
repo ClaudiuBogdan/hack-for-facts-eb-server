@@ -44,6 +44,7 @@ import {
   NATURAL_PERSON,
   PURCHASES,
   SECRET,
+  SHOWN_PARTIES_VIEW,
   SOLE_TRADER,
   UNVERIFIED,
 } from '../fixtures/procurement/da-release.js';
@@ -1875,5 +1876,29 @@ describe('PROC-DNZ3: party names of a natural-person form', () => {
     } finally {
       await dropOnrcFormsRelations(admin);
     }
+  });
+});
+
+/** The company page shows one sentence for both, so nothing in the answers may tell them apart. */
+describe('a withheld supplier against a company without purchases', () => {
+  it('answers a list by a withheld supplier as one by a company without purchases', async () => {
+    if (db === undefined) throw new Error('no database');
+    /** Public and cleared, without a purchase; and a code the platform has never seen. */
+    const WITHOUT = '9920001';
+    const UNKNOWN = '9920002';
+    await sql`insert into procurement_v3.supplier_privacy (fiscal_code_clean, supplier_id, public, supplier_kind)
+      values (${WITHOUT}, 990001, true, 'company')`.execute(db);
+    // The state of today: a withheld supplier's code can be shown, and its purchases still are not.
+    await sql`insert into procurement_v3.supplier_names_public values
+      (${WITHOUT}, 'code_only', null, true), (${SOLE_TRADER.fiscalCode}, 'masked', 'EXEMPLU M*** PFA', true)
+      on conflict (fiscal_code_clean) do nothing`.execute(db);
+    await sql.raw(SHOWN_PARTIES_VIEW).execute(db);
+    const answerOf = (supplierFiscalCode: string) =>
+      listDaPurchases(deps(), { filter: { supplierFiscalCode }, ...ALL });
+    const without = await answerOf(WITHOUT);
+    expect(without._unsafeUnwrap()).toMatchObject({ items: [], total: 0 });
+    for (const code of [SOLE_TRADER.fiscalCode ?? '', UNVERIFIED.fiscalCode ?? '', UNKNOWN])
+      expect(await answerOf(code), code).toEqual(without);
+    expect(await answerOf(COMPANY.fiscalCode ?? '')).not.toEqual(without);
   });
 });

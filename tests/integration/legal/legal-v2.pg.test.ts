@@ -40,6 +40,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { legalGenerationToken } from '@/modules/legal/core/generation-token.js';
 import { provenFold } from '@/modules/legal/core/tldf/fold.js';
 import { reassembleTldf } from '@/modules/legal/core/tldf/reassemble.js';
+import { resolveCitedAct } from '@/modules/legal/core/usecases.js';
 import { computeDefaultForm } from '@/modules/legal/core/v2/forms.js';
 import { makePassageActs } from '@/modules/legal/core/v2/passage-acts.js';
 import {
@@ -1052,10 +1053,10 @@ run('legal_v2 on real DDL', () => {
       expect(servedSubject('OPEN', after?.get('f101') ?? nothing)).toBe('privind registrul public');
       expect(servedSubject('OPEN', after?.get('f106') ?? nothing)).toBe('privind Codul de test');
       expect([...(after?.keys() ?? [])].sort()).toEqual([...(forms7?.keys() ?? [])].sort());
-      // a person marker on ANY served form closes the act (owner, 2026-12-04)
+      // a form of address on ANY served form closes the act (owner, 2026-12-04)
       const firm = { group: 'rule-making', kind: 'new_rules', weak: false };
       expect(actIndexing(firm, [...(after?.values() ?? [])])).toBe('OPEN');
-      await sql`update legal_v2.unit_render set body = ${masthead('privind numirea unui membru')}
+      await sql`update legal_v2.unit_render set body = ${masthead('privind numirea domnului X')}
                  where unit_id = 6 and chunk_seq = 0`.execute(trx);
       const marked = (await read(trx, ['7']))?.get('7');
       expect(actIndexing(firm, [...(marked?.values() ?? [])])).toBe('CLOSED');
@@ -1068,7 +1069,7 @@ run('legal_v2 on real DDL', () => {
       };
       await sql`update legal_v2.unit_render set body = ${afterMasthead('privind registrul public')}
                  where unit_id = 2 and chunk_seq = 0`.execute(trx);
-      await sql`update legal_v2.unit_render set body = ${afterMasthead('privind numirea unui membru')}
+      await sql`update legal_v2.unit_render set body = ${afterMasthead('privind numirea domnului X')}
                  where unit_id = 6 and chunk_seq = 0`.execute(trx);
       const lenient = (await read(trx, ['7']))?.get('7');
       expect(servedSubject('OPEN', lenient?.get('f101') ?? nothing)).toBe(
@@ -1122,7 +1123,7 @@ run('legal_v2 on real DDL', () => {
       const title = ['titlu_act', 'LEGE'] as const;
       const issuer = ['emitent', 'EMITENT'] as const;
       const line = ['paragraf', 'privind ceva'] as const;
-      const person = ['paragraf', 'privind numirea unui membru'] as const;
+      const person = ['paragraf', 'privind numirea domnului X'] as const;
       expect(await readLines(title, line, issuer, person)).toEqual({
         lines: ['privind ceva'],
         subtitle: undefined,
@@ -1130,13 +1131,13 @@ run('legal_v2 on real DDL', () => {
         indexing: 'OPEN',
       });
       expect(await readLines(title, line, person, issuer)).toEqual({
-        lines: ['privind ceva', 'privind numirea unui membru'],
+        lines: ['privind ceva', 'privind numirea domnului X'],
         subtitle: undefined,
         subject: null,
         indexing: 'CLOSED',
       });
       expect(await readLines(title, ['subtitlu_act', 'privind ceva'], person, issuer)).toEqual({
-        lines: ['privind numirea unui membru'],
+        lines: ['privind numirea domnului X'],
         subtitle: 'privind ceva',
         subject: null,
         indexing: 'CLOSED',
@@ -1145,10 +1146,10 @@ run('legal_v2 on real DDL', () => {
       expect(await readLines(correction, line, issuer)).toMatchObject({ subject: null });
       // a line that breaks the stored-block contract hides nothing that stands before it
       for (const [kind, subtitle] of [
-        ['subtitlu_act', 'privind numirea unui membru'],
+        ['subtitlu_act', 'privind numirea domnului X'],
         ['paragraf', undefined],
       ] as const) {
-        const body = plain(title, [kind, 'privind numirea unui membru'], ['paragraf', 'Y'], issuer);
+        const body = plain(title, [kind, 'privind numirea domnului X'], ['paragraf', 'Y'], issuer);
         const cut = body.replace(
           '"id":"r2","kind":"paragraf"',
           '"id":"r2","kind":"paragraf","x":1'
@@ -1171,7 +1172,7 @@ run('legal_v2 on real DDL', () => {
       const seven = Array.from({ length: 7 }, () => person);
       expect(await readLines(title, ...seven, issuer)).toEqual(own);
       expect(await readLines(person, issuer)).toEqual(own);
-      await sql`update legal_v2.unit_render set body = ${afterMasthead('privind numirea unui membru')}
+      await sql`update legal_v2.unit_render set body = ${afterMasthead('privind numirea domnului X')}
                  where unit_id = 6 and chunk_seq = 0`.execute(trx);
       // a body off the tldf-unit shape keeps the old lax read of the first 8 blocks, so it never loses a
       // subtitle the old read found: a top-level array, and `blocks` as a single object
@@ -1183,7 +1184,7 @@ run('legal_v2 on real DDL', () => {
       expect(servedSubject('OPEN', asArray?.get('f101') ?? nothing)).toBe(
         'privind registrul public'
       );
-      const marker = 'privind numirea unui membru';
+      const marker = 'privind numirea domnului X';
       const single = JSON.stringify({
         format: 'tldf-unit',
         format_version: '1',
@@ -1543,6 +1544,34 @@ run('legal_v2 on real DDL', () => {
       await run(ACT_DETAIL_QUERY, { actId, outFirst: 60, inFirst: 12, anchorsFirst: 12 });
     }
     await run(OUTLINE_QUERY, { documentId: 'f101', maxDepth: 7, first: 200, after: null });
+  });
+
+  it('finds a law by its everyday name, only under the citation the list was read with', async () => {
+    const trx = await db.startTransaction().execute();
+    try {
+      await sql`insert into legal_v2.acts (act_id, act_natural_key, act_type, act_number, act_year,
+                  issuer_slug, display_citation, identity_generation_seq, privacy_class) values
+                (32323, 'lege:53:2003:', 'lege', '53', 2003, null, 'lege:53:2003:', 4, 'public'),
+                (66150, 'lege:1:2001:', 'lege', '1', 2001, null, 'lege:1:2001:', 4, 'public'),
+                (6753, 'lege:286:2009:', 'lege', '286', 2009, null, 'lege:286:2009:', 4, 'restricted')`.execute(
+        trx
+      );
+      const acts = makeLegalActsRepoV2({
+        db: trx,
+        legacy: makeLegalActsRepo(trx, makeV2BridgeGate(trx)),
+        today: () => '2026-11-20',
+      });
+      const named = async (name: string) =>
+        (await resolveCitedAct(acts, { citation: name }))._unsafeUnwrap();
+      expect(await named('CODUL MUNCII')).toMatchObject({
+        displayCitation: 'Legea nr. 53/2003',
+        everydayName: 'Codul muncii',
+      });
+      expect(await named('codul fiscal')).toBeNull();
+      expect(await named('codul penal')).toBeNull();
+    } finally {
+      await trx.rollback().execute();
+    }
   });
 
   it('names the citing act of a non-canonical document in the timeline', async () => {

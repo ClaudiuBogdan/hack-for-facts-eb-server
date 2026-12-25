@@ -1,0 +1,554 @@
+[
+  {
+    "card": {
+      "actId": "42008",
+      "actType": "lege",
+      "actNumber": "143",
+      "actYear": 2012,
+      "displayCitation": "Legea nr. 143/2012",
+      "canonicalDocumentId": "f1277",
+      "status": "in-vigoare",
+      "notices": [],
+      "newerNotAvailable": 0,
+      "amendedAfterPublication": 0,
+      "canonical": {
+        "documentId": "f1277",
+        "actId": "42008",
+        "versionKind": "original",
+        "versionDate": "2012-07-26",
+        "den": "LEGE nr. 143 din 23 iulie 2012",
+        "publicationRaw": "MONITORUL OFICIAL nr. 517 din 26 iulie 2012",
+        "firstPublicationDate": "2012-07-26",
+        "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/139986"
+      }
+    },
+    "provenance": {
+      "versionKind": "original",
+      "versionDate": "2012-07-26",
+      "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/139986",
+      "amendedAfterPublication": 0,
+      "latestConsolidationDate": null,
+      "latestConsolidationLoaded": false,
+      "documentId": "f1277",
+      "caveat": null,
+      "portalLabelRaw": null,
+      "portalLabelDate": null
+    },
+    "bills": [
+      {
+        "billKey": "12643",
+        "plxNumber": "55",
+        "plxYear": 2012,
+        "senateNumber": null,
+        "senateYear": null,
+        "finalLawNumber": "143",
+        "finalLawYear": 2012,
+        "statusText": "Lege 143/2012",
+        "cdepProjectUrl": null,
+        "senateDetailUrl": null
+      },
+      {
+        "billKey": "senat:5-2012",
+        "plxNumber": null,
+        "plxYear": null,
+        "senateNumber": "5",
+        "senateYear": 2012,
+        "finalLawNumber": "143",
+        "finalLawYear": 2012,
+        "statusText": "A devenit Legea nr.143/23.07.2012 publicatã în M.O. nr.517/26.07.2012",
+        "cdepProjectUrl": "https://www.cdep.ro/ords/pls/proiecte/upl_pck2015.proiect?nr=55&an=2012",
+        "senateDetailUrl": "https://www.senat.ro/legis/lista.aspx?an_cls=2012&nr_cls=L5"
+      }
+    ],
+    "votes": [],
+    "publication": {
+      "actId": "42008",
+      "moIssueId": "41332",
+      "issueYear": 2012,
+      "resolution": "unique",
+      "actDate": "2012-07-23"
+    },
+    "nodes": [
+      {
+        "documentId": "f1277",
+        "path": "r41",
+        "nodeKind": "anexa",
+        "label": "Anexa",
+        "numberKey": "anexa",
+        "numberSystem": null,
+        "numberStatus": "parsed",
+        "depth": 1,
+        "orderIndex": 1,
+        "charStart": 3532,
+        "charEnd": 4436
+      },
+      {
+        "documentId": "f1277",
+        "path": "r9",
+        "nodeKind": "articol",
+        "label": "Articolul UNIC",
+        "numberKey": "UNIC",
+        "numberSystem": null,
+        "numberStatus": "parsed",
+        "depth": 7,
+        "orderIndex": 0,
+        "charStart": 456,
+        "charEnd": 3531
+      }
+    ],
+    "refs": [
+      {
+        "sourceDocumentId": "139986",
+        "refIndex": 0,
+        "relation": "aproba",
+        "targetActId": "37223",
+        "resolution": "unique"
+      },
+      {
+        "sourceDocumentId": "139986",
+        "refIndex": 1,
+        "relation": "face-referire",
+        "targetActId": "35241",
+        "resolution": "unique"
+      },
+      {
+        "sourceDocumentId": "139986",
+        "refIndex": 2,
+        "relation": "face-referire",
+        "targetActId": "213612",
+        "resolution": "unique"
+      }
+    ],
+    "next": null
+  },
+  {
+    "card": {
+      "actId": "52342",
+      "actType": "lege",
+      "actNumber": "300",
+      "actYear": 2013,
+      "displayCitation": "Legea nr. 300/2013",
+      "canonicalDocumentId": "f216239",
+      "status": "modificat",
+      "notices": [],
+      "newerNotAvailable": 0,
+      "amendedAfterPublication": 1,
+      "canonical": {
+        "documentId": "f216239",
+        "actId": "52342",
+        "versionKind": "original",
+        "versionDate": "2013-12-11",
+        "den": "LEGE nr. 300 din 15 noiembrie 2013",
+        "publicationRaw": "MONITORUL OFICIAL nr. 772 din 11 decembrie 2013",
+        "firstPublicationDate": "2013-12-11",
+        "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/153510"
+      }
+    },
+    "provenance": {
+      "versionKind": "original",
+      "versionDate": "2013-12-11",
+      "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/153510",
+      "amendedAfterPublication": 1,
+      "latestConsolidationDate": null,
+      "latestConsolidationLoaded": false,
+      "documentId": "f216239",
+      "caveat": null,
+      "portalLabelRaw": null,
+      "portalLabelDate": null
+    },
+    "bills": [
+      {
+        "billKey": "13594",
+        "plxNumber": "335",
+        "plxYear": 2013,
+        "senateNumber": null,
+        "senateYear": null,
+        "finalLawNumber": "300",
+        "finalLawYear": 2013,
+        "statusText": "Lege 300/2013",
+        "cdepProjectUrl": null,
+        "senateDetailUrl": null
+      },
+      {
+        "billKey": "senat:308-2013",
+        "plxNumber": null,
+        "plxYear": null,
+        "senateNumber": "308",
+        "senateYear": 2013,
+        "finalLawNumber": "300",
+        "finalLawYear": 2013,
+        "statusText": "A devenit Legea nr.300/15.11.2013 publicatã în M.O. nr.772/11.12.2013",
+        "cdepProjectUrl": "https://www.cdep.ro/ords/pls/proiecte/upl_pck2015.proiect?nr=335&an=2013",
+        "senateDetailUrl": "https://www.senat.ro/legis/lista.aspx?an_cls=2013&nr_cls=L308"
+      }
+    ],
+    "votes": [
+      {
+        "voteKey": "senat:4415C253-62A3-498B-979D-C8179D57EDFC",
+        "billKey": "13594",
+        "chamber": "senat",
+        "voteDate": "2013-09-30",
+        "role": "final_adoption",
+        "outcome": "adoptat",
+        "resolutionStatus": "linked",
+        "confidenceLabel": "high",
+        "tally": {
+          "pentru": 109,
+          "impotriva": 3,
+          "abtinere": 0,
+          "nuAVotat": 0,
+          "present": 112
+        },
+        "ballotsTotal": 112,
+        "ballotsResolved": 112
+      }
+    ],
+    "publication": {
+      "actId": "52342",
+      "moIssueId": "42950",
+      "issueYear": 2013,
+      "resolution": "unique",
+      "actDate": "2013-11-15"
+    },
+    "nodes": [
+      {
+        "documentId": "f216239",
+        "path": "r4796",
+        "nodeKind": "articol",
+        "label": "Articolul IV",
+        "numberKey": "IV",
+        "numberSystem": null,
+        "numberStatus": "parsed",
+        "depth": 7,
+        "orderIndex": 123,
+        "charStart": 335376,
+        "charEnd": 335745
+      },
+      {
+        "documentId": "f216239",
+        "path": "r4999",
+        "nodeKind": "anexa",
+        "label": "Anexa nr. 6",
+        "numberKey": "6",
+        "numberSystem": null,
+        "numberStatus": "parsed",
+        "depth": 1,
+        "orderIndex": 140,
+        "charStart": 399417,
+        "charEnd": 406552
+      },
+      {
+        "documentId": "f216239",
+        "path": "r9",
+        "nodeKind": "articol",
+        "label": "Articolul I",
+        "numberKey": "I",
+        "numberSystem": null,
+        "numberStatus": "parsed",
+        "depth": 7,
+        "orderIndex": 0,
+        "charStart": 273,
+        "charEnd": 299249
+      }
+    ],
+    "refs": [
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 0,
+        "relation": "modifica",
+        "targetActId": "32557",
+        "resolution": "cluster"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 1,
+        "relation": "abroga",
+        "targetActId": "32557",
+        "resolution": "cluster"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 2,
+        "relation": "abroga",
+        "targetActId": "32557",
+        "resolution": "cluster"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 3,
+        "relation": "abroga",
+        "targetActId": "32557",
+        "resolution": "cluster"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 4,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "unresolved"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 5,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "unresolved"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 6,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "unresolved"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 7,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "unresolved"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 8,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "unresolved"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 9,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "unresolved"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 10,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "unresolved"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 11,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "unresolved"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 12,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "unresolved"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 13,
+        "relation": "face-referire",
+        "targetActId": "6753",
+        "resolution": "unique"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 14,
+        "relation": "face-referire",
+        "targetActId": "25374",
+        "resolution": "unique"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 15,
+        "relation": "face-referire",
+        "targetActId": "35863",
+        "resolution": "cluster"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 16,
+        "relation": "face-referire",
+        "targetActId": "179880",
+        "resolution": "cluster"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 17,
+        "relation": "face-referire",
+        "targetActId": "25485",
+        "resolution": "cluster"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 18,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "external"
+      },
+      {
+        "sourceDocumentId": "153510",
+        "refIndex": 19,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "external"
+      }
+    ],
+    "next": null
+  },
+  {
+    "card": {
+      "actId": "209228",
+      "actType": "lege",
+      "actNumber": "267",
+      "actYear": 2006,
+      "displayCitation": "Legea nr. 267/2006",
+      "canonicalDocumentId": "f46143",
+      "status": "in-vigoare",
+      "notices": [],
+      "newerNotAvailable": 0,
+      "amendedAfterPublication": 0,
+      "canonical": {
+        "documentId": "f46143",
+        "actId": "209228",
+        "versionKind": "original",
+        "versionDate": "2006-07-10",
+        "den": "LEGE nr. 267 din 29 iunie 2006",
+        "publicationRaw": "MONITORUL OFICIAL nr. 595 din 10 iulie 2006",
+        "firstPublicationDate": "2006-07-10",
+        "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/73312"
+      }
+    },
+    "provenance": {
+      "versionKind": "original",
+      "versionDate": "2006-07-10",
+      "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/73312",
+      "amendedAfterPublication": 0,
+      "latestConsolidationDate": null,
+      "latestConsolidationLoaded": false,
+      "documentId": "f46143",
+      "caveat": null,
+      "portalLabelRaw": null,
+      "portalLabelDate": null
+    },
+    "bills": [
+      {
+        "billKey": "7372",
+        "plxNumber": "401",
+        "plxYear": 2006,
+        "senateNumber": null,
+        "senateYear": null,
+        "finalLawNumber": "267",
+        "finalLawYear": 2006,
+        "statusText": "Lege 267/2006",
+        "cdepProjectUrl": null,
+        "senateDetailUrl": null
+      },
+      {
+        "billKey": "senat:472-2006",
+        "plxNumber": null,
+        "plxYear": null,
+        "senateNumber": "472",
+        "senateYear": 2006,
+        "finalLawNumber": "267",
+        "finalLawYear": 2006,
+        "statusText": "A devenit Legea nr.267/29.06.2006 publicatã în M.O. nr.595/10.07.2006",
+        "cdepProjectUrl": "https://www.cdep.ro/ords/pls/proiecte/upl_pck2015.proiect?nr=401&an=2006",
+        "senateDetailUrl": "https://www.senat.ro/legis/lista.aspx?an_cls=2006&nr_cls=L472"
+      }
+    ],
+    "votes": [],
+    "publication": {
+      "actId": "209228",
+      "moIssueId": "10208",
+      "issueYear": 2006,
+      "resolution": "unique",
+      "actDate": "2006-06-29"
+    },
+    "nodes": [
+      {
+        "documentId": "f46143",
+        "path": "r23",
+        "nodeKind": "anexa",
+        "label": "Anexă",
+        "numberKey": "anexa",
+        "numberSystem": null,
+        "numberStatus": "parsed",
+        "depth": 1,
+        "orderIndex": 1,
+        "charStart": 944,
+        "charEnd": 17692
+      },
+      {
+        "documentId": "f46143",
+        "path": "r41",
+        "nodeKind": "anexa",
+        "label": "Anexa *)",
+        "numberKey": null,
+        "numberSystem": null,
+        "numberStatus": null,
+        "depth": 1,
+        "orderIndex": 2,
+        "charStart": 2388,
+        "charEnd": 8848
+      },
+      {
+        "documentId": "f46143",
+        "path": "r9",
+        "nodeKind": "articol",
+        "label": "Articolul UNIC",
+        "numberKey": "UNIC",
+        "numberSystem": null,
+        "numberStatus": "parsed",
+        "depth": 7,
+        "orderIndex": 0,
+        "charStart": 405,
+        "charEnd": 943
+      }
+    ],
+    "refs": [
+      {
+        "sourceDocumentId": "73312",
+        "refIndex": 0,
+        "relation": "aproba",
+        "targetActId": null,
+        "resolution": "external"
+      },
+      {
+        "sourceDocumentId": "73312",
+        "refIndex": 1,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "external"
+      },
+      {
+        "sourceDocumentId": "73312",
+        "refIndex": 2,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "external"
+      },
+      {
+        "sourceDocumentId": "73312",
+        "refIndex": 3,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "external"
+      },
+      {
+        "sourceDocumentId": "73312",
+        "refIndex": 4,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "external"
+      },
+      {
+        "sourceDocumentId": "73312",
+        "refIndex": 5,
+        "relation": "face-referire",
+        "targetActId": null,
+        "resolution": "unresolved"
+      }
+    ],
+    "next": null
+  }
+]

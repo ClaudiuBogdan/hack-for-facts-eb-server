@@ -148,7 +148,7 @@ A search hit can cite its own returned search page. After the run we verified ex
 
 To repeat after provider approval, add `--panel law-control` or `--panel law-paths` to the [runner](../../scripts/mcp-eval/law_evidence.py). Use `article` and `combined` for each language and model. Keep the panel name alongside the bundle hash because both arms use the same bundle. Omitting the flag preserves the original fixture. Run `python3 -B -m unittest discover -s scripts/mcp-eval -p 'test_law*.py'` offline.
 
-Next, test independent laws with a different paragraph structure and repeated article numbers in annexes. For multi-source questions, compare a user-requested follow-up with the single-turn approach. This trial establishes no live API limitation.
+The [held-out investigations](mcp-law-holdout.md) use independent laws with different provision structures and a repeated annex definition. They prepare a comparison between a user-requested follow-up and a single turn. This trial establishes no live API limitation.
 
 ## Host compatibility
 

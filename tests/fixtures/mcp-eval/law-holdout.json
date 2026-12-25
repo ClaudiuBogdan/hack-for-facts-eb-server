@@ -1,0 +1,90 @@
+{
+  "archive": "c32d119fc5fc82117154291371f7d61491a7ff51",
+  "laws": [
+    {
+      "law": "143/2012",
+      "page": "139986",
+      "sha256": "066d6e50aa9a947277b61be9c60617cee6b481967f5997413d356d3e328384db",
+      "date": "2012-07-23",
+      "issue": "517",
+      "published": "2012-07-26",
+      "adoption": "id_parA25",
+      "locations": [["id_artA11", "id_parA19"]],
+      "finding": "Point 2 of the sole article replaces Article 9 of Emergency Ordinance 119/2011. Article 9 belongs to the ordinance.",
+      "reference": {
+        "anchor": "id_parA12",
+        "page": "134121",
+        "issue": "929",
+        "published": "2011-12-28"
+      },
+      "ro": [
+        "Ce articol și din ce act modifică punctul 2 al articolului unic din Legea 143/2012?",
+        "Care sunt numărul și data Monitorului Oficial pentru lege și, separat, pentru actul modificat?"
+      ],
+      "en": [
+        "Which provision of which act does point 2 of the sole article of Law 143/2012 amend?",
+        "Which Official Gazette issue and date belong to the law and which to the amended act?"
+      ],
+      "target": "OUG 119/2011 art. 9"
+    },
+    {
+      "law": "300/2013",
+      "page": "153510",
+      "sha256": "3706adb1b6403b7271c8e09ac7fa6dd98eb88298f6cfe945dff660ce50ee63a8",
+      "date": "2013-11-15",
+      "issue": "772",
+      "published": "2013-12-11",
+      "adoption": "id_parA1791",
+      "locations": [["id_artA1566", "id_pctA1569"]],
+      "finding": "Article II point 1 changes Article 5(3)(b) of Law 302/2004. The earlier Gazette issue is a republication of that target law.",
+      "reference": {
+        "anchor": "id_parA1568",
+        "page": "128922",
+        "issue": "377",
+        "published": "2011-05-31"
+      },
+      "ro": [
+        "În Legea 300/2013, art. II pct. 1 schimbă ce lege, articol, alineat și literă?",
+        "În ce număr din Monitorul Oficial și la ce dată a apărut legea de modificare? Identifică separat republicarea citată."
+      ],
+      "en": [
+        "In Law 300/2013, which law, article, paragraph and letter does Article II point 1 change?",
+        "Give the Official Gazette issue and date for the amending law and separately for the republication it cites."
+      ],
+      "target": "Legea 302/2004 art. 5 alin. (3) lit. b)"
+    },
+    {
+      "law": "267/2006",
+      "page": "73312",
+      "sha256": "152ed3ed0ae623708a75c4ad89c5c119a4b6c2108b0a9686e5675cc4d5d335a4",
+      "date": "2006-06-29",
+      "issue": "595",
+      "published": "2006-07-10",
+      "adoption": "id_parA13",
+      "locations": [
+        ["id_anxA33", "id_litA41"],
+        ["id_anxA82", "id_litA88"]
+      ],
+      "finding": "Both translations in the annex define Romania as the sending state at point 1(d). Preserve both occurrences. They are separate locations in one law.",
+      "ro": [
+        "În documentul Legii 267/2006, ce țară desemnează «stat trimițător» la pct. 1 lit. d) din anexă? Unde apare definiția și se repetă?",
+        "Care sunt numărul și data publicării legii în Monitorul Oficial? Se poate folosi votul Senatului pentru L552/2019 ca dovadă a adoptării ei?"
+      ],
+      "en": [
+        "In the document for Law 267/2006, which country is the ‘sending state’ at point 1(d) of the annex? Where does the definition appear and is it repeated?",
+        "Give the law’s Official Gazette issue and publication date. Can the Senate vote on L552/2019 establish its adoption?"
+      ],
+      "target": "Romania"
+    }
+  ],
+  "voteControl": {
+    "file": "senate-vote-2019-12-09-00C68F3C.html",
+    "sha256": "52a0cc966391e3d346771b435c0909a8bfb00619c9c5ef6cc34e0697892e819e",
+    "url": "https://www.senat.ro/VoturiPlenDetaliu.aspx?AppID=00C68F3C-9EC0-43A6-9CB0-F30C4ABF8144&Data=2019-12-09",
+    "bill": "L552/2019",
+    "for": 90,
+    "against": 0,
+    "abstentions": 0,
+    "finding": "Final Senate vote on a different ratification bill concerning the Justice District project. No verified vote linkage to any of these laws."
+  }
+}

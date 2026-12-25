@@ -57,6 +57,7 @@ import {
   versionKindOf,
   type V2DefaultForm,
 } from '../../../core/v2/forms.js';
+import { lawNamed } from '../../../core/v2/law-names.js';
 import { noticesStillNewer } from '../../../core/v2/notices.js';
 import { type LegalActFelul } from '../../../core/v2/seo.js';
 import { legalActsSpec } from '../../filters/legal-acts.spec.js';
@@ -378,8 +379,17 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
       'findActsByCitationNumber'
     );
 
-  const findActsByAlias = (alias: string, limit: number) =>
-    selectActs(
+  /** The law that carries the text as its everyday name, else the acts that once had it as their key. */
+  const findActsByAlias = async (alias: string, limit: number) => {
+    const named = lawNamed(alias);
+    if (named !== undefined) {
+      const act = await findActById(named.actId);
+      if (act.isErr()) return err(act.error);
+      if (act.value?.displayCitation === named.servedAs && act.value.ended !== true) {
+        return ok([act.value]);
+      }
+    }
+    return selectActs(
       sql`not v.ended and exists (
         select 1 from legal_v2.act_aliases al
          where al.act_id = v.act_id and al.privacy_class = 'public'
@@ -387,6 +397,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
       limit + 1,
       'findActsByAlias'
     );
+  };
 
   const searchActsByName = async (q: string, limit: number) => {
     const trimmed = q.trim();

@@ -1,4 +1,4 @@
-/** A four-call local harness for synthetic MCP trials. */
+/** Local MCP trials default to four calls. */
 import { appendFileSync, writeFileSync } from 'node:fs';
 
 // eslint-disable-next-line import-x/no-unresolved -- SDK wildcard export
@@ -9,7 +9,8 @@ import { createKernelMcpServer } from '../../src/modules/shared/shell/mcp/server
 
 export const serveTrial = async (
   tools: readonly KernelMcpTool[],
-  describe: (result: unknown, args: unknown, name: string, overBudget: boolean) => unknown
+  describe: (result: unknown, args: unknown, name: string, overBudget: boolean) => unknown,
+  limit: 2 | 4 = 4
 ): Promise<void> => {
   const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer(tools));
   const transport = new StdioServerTransport();
@@ -18,7 +19,7 @@ export const serveTrial = async (
     if (!('method' in message && 'id' in message)) return;
     const call = message.method === 'tools/call';
     const response =
-      call && ++calls > 4
+      call && ++calls > limit
         ? {
             jsonrpc: '2.0' as const,
             id: message.id,
@@ -29,7 +30,7 @@ export const serveTrial = async (
     if (message.method === 'tools/list') writeFileSync('listed', String(tools.length));
     if (call) {
       const name = tools.find((t) => t.name === message.params?.['name'])?.name ?? 'invalid';
-      const label = describe(response.result, message.params?.['arguments'], name, calls > 4);
+      const label = describe(response.result, message.params?.['arguments'], name, calls > limit);
       appendFileSync('events.jsonl', JSON.stringify([name, label]) + '\n');
     }
     await transport.send(response as Parameters<typeof transport.send>[0]);

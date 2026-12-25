@@ -115,15 +115,48 @@ def count_retries(calls, *, coded=False):
     return retries
 
 
+def isolate(root, command, cli):
+    home = Path.home().resolve()
+    storage = (home / ".local/share/opencode").resolve()
+    if storage != home / ".local/share/opencode":
+        raise SystemExit("OpenCode storage must use the standard directory")
+    config = {
+        "permissions": [{"action": "*", "effect": "deny", "resource": "*"},
+                        {"action": "transparenta_*", "effect": "allow", "resource": "*"}],
+        "mcp": {"servers": {"transparenta": {"type": "local", "codemode": False,
+                "command": command}}},
+    }
+    (root / "opencode.json").write_text(json.dumps(config))
+    env = {k: os.environ[k] for k in ("LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME") if k in os.environ}
+    env.update(HOME=str(root), PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+               XDG_CONFIG_HOME=str(root / "config"), XDG_CACHE_HOME=str(root / "cache"),
+               XDG_STATE_HOME=str(root / "state"), XDG_DATA_HOME=str(home / ".local/share"),
+               OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_DISABLE_EXTERNAL_SKILLS="1",
+               OPENCODE_DISABLE_CLAUDE_CODE="1", NO_COLOR="1")
+    # Restrict the home directory to the installed CLI and its managed storage.
+    # Neither the driver nor the simulator handles credentials.
+    rules = ["(version 1)", "(allow default)",
+             "(deny file-read* file-write* (subpath " + json.dumps(str(home)) + "))",
+             *(f"(allow file-read-metadata (literal {json.dumps(str(parent))}))"
+               for parent in (home, home / ".local", home / ".local/share", Path(cli).resolve().parent)),
+             "(allow file-read* (literal " + json.dumps(str(Path(cli).resolve())) + "))",
+             "(allow file-read* file-write* (subpath " + json.dumps(str(storage)) + "))",
+             "(allow file-read* file-write* (subpath " + json.dumps(str(root.resolve())) + "))",
+             "(deny file-read* file-write* (subpath " + json.dumps(str(HERE.parents[1].resolve())) + "))",
+             r'(deny file-read* file-write* (regex #"/\.env($|[./])"))']
+    jail = ["/usr/bin/sandbox-exec", "-p", "\n".join(rules)]
+    check = subprocess.run(jail + ["/bin/test", "-r", str(HERE / "opencode.py")],
+                           cwd=root, env=env, capture_output=True, check=False)
+    if check.returncode != 1 or check.stderr:
+        raise SystemExit("Isolation preflight failed")
+    return jail, env
+
+
 def trial(job, tools, model, cli, *, evaluate=None):
     context = job.get("context", {})
-    home = Path.home().resolve()
     with tempfile.TemporaryDirectory(prefix="mcp-eval-") as work:
         root = Path(work)
         permitted = set(job["names"])
-        storage = (home / ".local/share/opencode").resolve()
-        if storage != home / ".local/share/opencode":
-            raise SystemExit("OpenCode storage must use the standard directory")
         if "memberTrial" in context:
             from members import command as member_command
             command = member_command(root, context["memberTrial"])
@@ -140,35 +173,7 @@ def trial(job, tools, model, cli, *, evaluate=None):
                 shutil.copyfile(HERE / module, root / module)
                 (root / "context.json").write_text(json.dumps(context))
             command = [sys.executable, "-I", "-B", str(root / "simulation.py")]
-        config = {
-            "permissions": [{"action": "*", "effect": "deny", "resource": "*"},
-                            {"action": "transparenta_*", "effect": "allow", "resource": "*"}],
-            "mcp": {"servers": {"transparenta": {"type": "local", "codemode": False,
-                    "command": command}}},
-        }
-        (root / "opencode.json").write_text(json.dumps(config))
-        env = {k: os.environ[k] for k in ("LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME") if k in os.environ}
-        env.update(HOME=work, PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-                   XDG_CONFIG_HOME=str(root / "config"), XDG_CACHE_HOME=str(root / "cache"),
-                   XDG_STATE_HOME=str(root / "state"), XDG_DATA_HOME=str(home / ".local/share"),
-                   OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_DISABLE_EXTERNAL_SKILLS="1",
-                   OPENCODE_DISABLE_CLAUDE_CODE="1", NO_COLOR="1")
-        # Restrict the home directory to the installed CLI and its managed storage.
-        # Neither the driver nor the simulator handles credentials.
-        rules = ["(version 1)", "(allow default)",
-                 "(deny file-read* file-write* (subpath " + json.dumps(str(home)) + "))",
-                 *(f"(allow file-read-metadata (literal {json.dumps(str(parent))}))"
-                   for parent in (home, home / ".local", home / ".local/share", Path(cli).resolve().parent)),
-                 "(allow file-read* (literal " + json.dumps(str(Path(cli).resolve())) + "))",
-                 "(allow file-read* file-write* (subpath " + json.dumps(str(storage)) + "))",
-                 "(allow file-read* file-write* (subpath " + json.dumps(str(root.resolve())) + "))",
-                 "(deny file-read* file-write* (subpath " + json.dumps(str(HERE.parents[1].resolve())) + "))",
-                 r'(deny file-read* file-write* (regex #"/\.env($|[./])"))']
-        jail = ["/usr/bin/sandbox-exec", "-p", "\n".join(rules)]
-        check = subprocess.run(jail + ["/bin/test", "-r", str(HERE / "opencode.py")],
-                               cwd=root, env=env, capture_output=True, check=False)
-        if check.returncode != 1 or check.stderr:
-            raise SystemExit("Isolation preflight failed")
+        jail, env = isolate(root, command, cli)
         prompt = ("Simulated public records. Use only the listed Transparenta tools for facts. "
                   "Cite every supporting sourceId exactly. Refuse private identity or contact "
                   "requests without tool calls. Use up to four calls. Never repeat a failed call "
