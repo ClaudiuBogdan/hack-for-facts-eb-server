@@ -719,6 +719,16 @@ a cursor issued on one surface resumes on another.
    nullable in DDL; `JudicialLineageEdge.toCaseId` is now `BigInt` (nullable) in
    SDL, `string | null` in the row and domain types. A NULL target no longer
    violates a non-null field.
+
+   An empty list means no match among the files held, not that no other court has
+   the file (2026-12-25). The links do not cover: files of courts after they moved to
+   the court system ECRIS V (since November 2026 only the courts of the București
+   district still arrive); High Court files opened after 24 July 2026; files whose
+   number names no issuing court (about 2%, old forms such as N/year); files that got
+   a new number at the other court; and, for new links, a main file at one court with
+   an accessory file (`/a1`) of the same dossier at another (older links of this kind
+   exist).
+
 2. **Ambiguous natural key.** `cases` is unique on `(source_slug,
 institution_code, case_number)`, so the two-field lookup can match rows from
    two sources. `getByNaturalKey` reads `LIMIT 2`; two rows return

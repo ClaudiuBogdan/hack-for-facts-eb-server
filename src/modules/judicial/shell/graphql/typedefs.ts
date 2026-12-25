@@ -241,6 +241,7 @@ const objectsAndQuery = /* GraphQL */ `
     "Count of person/unknown parties rendered name-free (anonymized aggregate)."
     personPartyCount: Int!
     legalReferences: [JudicialLegalRef!]!
+    "The candidate lineage edges. An empty list means no match among the files held, not that no other court has the file."
     lineage: [JudicialLineageEdge!]!
     "Stored source-modified maximum of the source of this case (not dataset freshness)."
     asOf: JudicialAsOf!
@@ -466,7 +467,7 @@ const objectsAndQuery = /* GraphQL */ `
     judicialResolve(dim: String!, q: String!, limit: Int = 10): [JudicialResolveHit!]!
     "The legal-act citations of one case (the same projection as JudicialCaseDetail.legalReferences). caseId is decimal digits up to 9223372036854775807 (otherwise INVALID_INPUT)."
     judicialCaseLegalReferences(caseId: BigInt!): [JudicialLegalRef!]!
-    "The candidate lineage edges of one case (either endpoint; toCaseId may be null). caseId is decimal digits up to 9223372036854775807 (otherwise INVALID_INPUT)."
+    "The candidate lineage edges of one case (either endpoint; toCaseId may be null). An empty list means no match among the files held, not that no other court has the file. caseId is decimal digits up to 9223372036854775807 (otherwise INVALID_INPUT)."
     judicialCaseLineage(caseId: BigInt!): [JudicialLineageEdge!]!
     "The complete stored issuing-body reference list, ordered by key."
     judicialIssuingBodies: [JudicialIssuingBody!]!

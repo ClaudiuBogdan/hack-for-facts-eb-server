@@ -224,7 +224,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
   const getJudicialCase: KernelMcpTool = {
     name: 'get_judicial_case',
     description:
-      'Get a case by numeric caseId OR natural key (institutionCode + caseNumber): the case (sourceOpenedAt is a source-dependent date, explained by sourceOpenedAtBasis), hearings (NO solution/solution_summary), appeals, parties by kind and role (no party name, name key or legal form is published at present, JUST-9Q9C; person and unknown parties are counted in personPartyCount), legal references, lineage candidates, and asOf: the stored source-modified maximum of the source of that case (null when that source stores none), not dataset freshness.',
+      'Get a case by numeric caseId OR natural key (institutionCode + caseNumber): the case (sourceOpenedAt is a source-dependent date, explained by sourceOpenedAtBasis), hearings (NO solution/solution_summary), appeals, parties by kind and role (no party name, name key or legal form is published at present, JUST-9Q9C; person and unknown parties are counted in personPartyCount), legal references, lineage candidates (none means no match among the files held), and asOf: the stored source-modified maximum of the source of that case (null when that source stores none), not dataset freshness.',
     inputShape: getJudicialCaseInput,
     async handler(args): Promise<McpToolOutput> {
       const caseIdArg = optionalDirectId(args, 'caseId');
@@ -483,7 +483,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
   const getCaseLineageTool: KernelMcpTool = {
     name: 'get_case_lineage',
     description:
-      'Candidate lineage edges of one case (either endpoint), as stored: candidates, never facts; toCaseId is null for an unresolved candidate.',
+      'Candidate lineage edges of one case (either endpoint), as stored: candidates, never facts; toCaseId is null for an unresolved candidate. An empty list means no match among the files held, not that no other court has the file.',
     inputShape: getCaseLineageInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
