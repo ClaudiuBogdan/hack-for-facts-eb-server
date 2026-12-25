@@ -684,6 +684,7 @@ describe('kernel base SDL — search types', () => {
         Object.entries(result.getFields())
           .filter(([name]) =>
             [
+              'searchedFor',
               'generation',
               'companyScope',
               'companyContribution',
@@ -694,6 +695,7 @@ describe('kernel base SDL — search types', () => {
           .map(([name, field]) => [name, String(field.type)])
       )
     ).toEqual({
+      searchedFor: 'String',
       generation: 'SearchGeneration',
       companyScope: 'String',
       companyContribution: 'SearchCompanyContribution!',

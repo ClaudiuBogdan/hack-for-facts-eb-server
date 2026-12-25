@@ -272,6 +272,8 @@ export const baseTypeDefs = /* GraphQL */ `
 
   type GlobalSearchResult {
     query: String!
+    "The words these hits were searched with, when \`query\` itself found nothing or was too long: without SC and the legal form, a tax code's number alone, a trade register number in its other format, or the first ten words. Tell the reader. Null when \`query\` was searched as typed."
+    searchedFor: String
     engine: String!
     """
     True when the search engine was unreachable. No lookup runs on that path

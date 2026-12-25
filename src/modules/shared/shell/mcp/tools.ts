@@ -332,6 +332,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
       }
 
       const {
+        searchedFor,
         engine,
         degraded,
         hits,
@@ -398,6 +399,10 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
         companyContribution === 'current'
           ? ''
           : ` The company part of this search is ${companyContribution.toUpperCase()} (${companyContributionReason ?? 'unknown'}): company results may be missing, so this is NOT evidence that no such company exists.`;
+      const secondTryNote =
+        searchedFor === undefined
+          ? ''
+          : ` The text as typed found nothing or was too long, so "${searchedFor}" was searched instead: check that a result is the one meant.`;
       const moreNote =
         continuation.nextOffset === null
           ? ''
@@ -421,6 +426,7 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
         link: landingSearchUrl(deps.clientBaseUrl, query),
         items,
         meta: {
+          ...(searchedFor !== undefined && { searchedFor }),
           engine,
           degraded,
           estimatedTotalHits,
@@ -444,10 +450,10 @@ export const makeKernelMcpTools = (deps: KernelMcpDeps): readonly KernelMcpTool[
         // and for an exhausted later page (only the initial page can establish
         // that the query matched nothing).
         summary: degraded
-          ? `Search is DEGRADED: the search engine is unavailable, so "${query}" was not looked up at all. This is NOT evidence that no such entity exists. Retry later for a real answer, or resolve the entity by CUI through the entity tools.`
+          ? `Search is DEGRADED: the search engine is unavailable, so "${searchedFor ?? query}" was not looked up at all. This is NOT evidence that no such entity exists. Retry later for a real answer, or resolve the entity by CUI through the entity tools.`
           : items.length === 0
-            ? emptySummary
-            : `${String(items.length)} of ~${String(estimatedTotalHits)} matches for "${query}" (engine: ${engine}).${companyNote}${moreNote}`,
+            ? `${emptySummary}${secondTryNote}`
+            : `${String(items.length)} of ~${String(estimatedTotalHits)} matches for "${searchedFor ?? query}" (engine: ${engine}).${secondTryNote}${companyNote}${moreNote}`,
       };
     },
   };
