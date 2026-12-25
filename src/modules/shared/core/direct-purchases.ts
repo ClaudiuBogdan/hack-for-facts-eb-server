@@ -11,15 +11,9 @@
 
 import { Decimal } from 'decimal.js';
 
-import { kindsByAmount, oneKindTotal } from './flow-totals.js';
+import { byYearThenAmount, kindsByAmount, oneKindTotal, summaryOfYears } from './flow-totals.js';
 
-import type {
-  Counterparty,
-  DirectPurchaseYear,
-  FlowSummary,
-  FlowTypeBreakdown,
-  FlowYearBreakdown,
-} from './types.js';
+import type { Counterparty, DirectPurchaseYear, FlowSummary, FlowYearBreakdown } from './types.js';
 
 /** The flow kind of a direct purchase. */
 export const DIRECT_PURCHASE_FLOW = 'direct_acquisition';
@@ -36,27 +30,6 @@ const yearRowOf = ({ year, count, totalAmountRon }: DirectPurchaseYear): FlowYea
   totalAmountRon,
 });
 
-/** The years of one party's purchases as one kind; null without a purchase. */
-const kindOf = (years: readonly DirectPurchaseYear[]): FlowTypeBreakdown | null => {
-  const count = years.reduce((sum, year) => sum + year.count, 0);
-  if (count === 0) return null;
-  const total = years.reduce((sum, year) => sum.plus(year.totalAmountRon), new Decimal(0));
-  return {
-    flowType: DIRECT_PURCHASE_FLOW,
-    count,
-    knownAmountCount: count,
-    totalAmountRon: total.toFixed(2),
-  };
-};
-
-/** Newest year first, records without a year last; in a year as the kinds themselves. */
-const byYearThenAmount = (rows: readonly FlowYearBreakdown[]): readonly FlowYearBreakdown[] => {
-  const years = [...new Set(rows.map((row) => row.year))].sort(
-    (a, b) => (b ?? -Infinity) - (a ?? -Infinity)
-  );
-  return years.flatMap((year) => kindsByAmount(rows.filter((row) => row.year === year)));
-};
-
 const least = (a: number | null, b: number | null): number | null =>
   a === null ? b : b === null ? a : Math.min(a, b);
 const most = (a: number | null, b: number | null): number | null =>
@@ -71,21 +44,18 @@ export const withPurchaseYears = (
   purchases: readonly DirectPurchaseYear[],
   withYears: boolean
 ): FlowSummary => {
-  const kind = kindOf(purchases);
-  if (kind === null) return summary;
-  const byFlowType = kindsByAmount([...summary.byFlowType, kind]);
-  const dated = purchases.flatMap((row) => (row.year === null ? [] : [row.year]));
+  if (purchases.length === 0) return summary;
+  const own = summaryOfYears(summary.direction, purchases.map(yearRowOf), withYears);
+  const byFlowType = kindsByAmount([...summary.byFlowType, ...own.byFlowType]);
   return {
     direction: summary.direction,
-    count: summary.count + kind.count,
-    knownAmountCount: summary.knownAmountCount + kind.knownAmountCount,
+    count: summary.count + own.count,
+    knownAmountCount: summary.knownAmountCount + own.knownAmountCount,
     totalAmountRon: oneKindTotal(byFlowType),
-    minYear: least(summary.minYear, dated.length === 0 ? null : Math.min(...dated)),
-    maxYear: most(summary.maxYear, dated.length === 0 ? null : Math.max(...dated)),
+    minYear: least(summary.minYear, own.minYear),
+    maxYear: most(summary.maxYear, own.maxYear),
     byFlowType,
-    byYear: withYears
-      ? byYearThenAmount([...summary.byYear, ...purchases.map(yearRowOf)])
-      : summary.byYear,
+    byYear: byYearThenAmount([...summary.byYear, ...own.byYear]),
   };
 };
 
