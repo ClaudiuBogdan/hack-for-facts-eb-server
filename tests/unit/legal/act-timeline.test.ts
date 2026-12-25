@@ -12,6 +12,7 @@ import {
   LEGAL_TIMELINE_EDGE_BOUND,
   type LegalIncomingEdge,
   type LegalStatusEvent,
+  type LegalRelation,
 } from '@/modules/legal/core/types.js';
 import { getActTimeline } from '@/modules/legal/core/usecases.js';
 import { makeLegalResolvers } from '@/modules/legal/shell/graphql/resolvers.js';
@@ -391,7 +392,9 @@ describe('getActTimeline — a repeal that only a link claims', () => {
     sources: readonly Source[] = ['126', '7'],
     events: Partial<LegalStatusEvent>[] = [],
     /** The fragment that the references of an act name, or `null` for an act not found. */
-    of: Partial<Record<Source, string | null>> = {}
+    of: Partial<Record<Source, string | null>> = {},
+    /** The relation of each reference, a repeal where none is given. */
+    relations: readonly LegalRelation[] = []
   ): Promise<string[]> => {
     const base = {
       findActById: async () => ok({ ...LAW, ...target }),
@@ -401,7 +404,11 @@ describe('getActTimeline — a repeal that only a link claims', () => {
       const id = sources[i] ?? '7';
       const [actType, issuerSlug, displayCitation] = SOURCES[id];
       return {
-        edge: { relation: 'abroga', targetRaw: displayCitation, targetFragment: of[id] ?? null },
+        edge: {
+          relation: relations[i] ?? 'abroga',
+          targetRaw: displayCitation,
+          targetFragment: of[id] ?? null,
+        },
         sourceAct:
           of[id] === null
             ? null
@@ -440,6 +447,19 @@ describe('getActTimeline — a repeal that only a link claims', () => {
       open('126'),
       whole('7'),
     ]);
+  });
+
+  it('calls the law that rejected an ordinance by that name', async () => {
+    const rejected = { signal: 'reviewed_text', rejected_by: [126] };
+    expect(
+      await labels(
+        { status: 'iesit-din-vigoare', statusEvidence: rejected },
+        ['126', '7'],
+        [],
+        {},
+        ['respinge', 'abroga']
+      )
+    ).toEqual([`respinsă prin ${SOURCES['126'][2]}`, open('7')]);
   });
 
   it("takes the only act that is said to repeal an act with the Portal's mark", async () => {

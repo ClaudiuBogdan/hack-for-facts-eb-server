@@ -42,6 +42,7 @@ import {
   normalizeRecentChangesFilter,
   resolveLegalFilters,
   searchLegal,
+  rejectingLaw,
   statedRepeal,
   type LegalSearchDeps,
   type ResolveLegalFiltersDeps,
@@ -609,6 +610,10 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       status: (parent: LegalAct) => statusOrNull(parent, parent.status),
       statusEvidence: (parent: LegalAct) => evidenceOrNull(parent, parent.statusEvidence),
       repeal: (parent: LegalAct) => statedRepeal(parent),
+      rejectedBy: (parent: LegalAct) => {
+        const law = rejectingLaw(parent);
+        return law === null ? null : actLoader.load(law);
+      },
       inDegree: (parent: LegalAct) => bridgedOrNull(parent, parent.inDegree),
       dataSource: (parent: LegalAct) => (isV2(parent) ? 'legal_v2' : 'legal'),
       bridgedFields: (parent: LegalAct) => parent.bridgedFields ?? [],

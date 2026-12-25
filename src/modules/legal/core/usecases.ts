@@ -236,6 +236,14 @@ export const statedRepeal = (act: LegalAct): { from: string; by: string | null }
 };
 
 /**
+ * The law by which Parliament rejected this ordinance, read in its text (I-29). No day goes with
+ * it: another act had ended some of these ordinances before, so the law's own first day is not
+ * always the first day without the ordinance.
+ */
+export const rejectingLaw = (act: LegalAct): string | null =>
+  evidenceIds(act.statusEvidence, 'rejected_by')[0] ?? null;
+
+/**
  * The acts known to repeal the act as a whole. A repeal reference alone does not
  * say whether an article or the act is repealed, and the Portal's mark says that
  * the act is repealed, not by whom:
@@ -297,10 +305,14 @@ export const getActTimeline = async (
   for (;;) {
     // Ask only for what the bound still allows, so it is enforced exactly.
     const remaining = LEGAL_TIMELINE_EDGE_BOUND - edges.length;
-    const pageRes = await graph.incomingRefs(actId, ['modifica', 'completeaza', 'abroga'], {
-      first: Math.min(199, remaining),
-      ...(after !== undefined && { after }),
-    });
+    const pageRes = await graph.incomingRefs(
+      actId,
+      ['modifica', 'completeaza', 'abroga', 'respinge'],
+      {
+        first: Math.min(199, remaining),
+        ...(after !== undefined && { after }),
+      }
+    );
     if (pageRes.isErr()) return err(pageRes.error);
     edges.push(...pageRes.value.items);
     if (pageRes.value.next === null) break;
@@ -334,9 +346,11 @@ export const getActTimeline = async (
       kind: 'amendment',
       effectiveDate: sourceAct?.entryIntoForce ?? null,
       label:
-        edge.relation === 'abroga' && !wholeRepeals.has(sourceAct?.actId ?? '')
-          ? `abrogare, posibil parțială, prin ${citation}`
-          : `${edge.relation} de ${citation}`,
+        edge.relation === 'respinge'
+          ? `respinsă prin ${citation}`
+          : edge.relation === 'abroga' && !wholeRepeals.has(sourceAct?.actId ?? '')
+            ? `abrogare, posibil parțială, prin ${citation}`
+            : `${edge.relation} de ${citation}`,
       eventSource: null,
       relatedActId: sourceAct?.actId ?? null,
       evidence: null,
@@ -776,7 +790,9 @@ export const searchLegal = async (
             : `Numărul ${exact.actNumber}/${String(exact.actYear)} desemnează cel puțin ${String(holders.length)} acte diferite (lista este limitată); precizați emitentul.`
         );
       }
-      const repealerIds = [...new Set(cards.flatMap((card) => pastRepeal(card)?.by ?? []))];
+      const repealerIds = [
+        ...new Set(cards.flatMap((card) => rejectingLaw(card) ?? pastRepeal(card)?.by ?? [])),
+      ];
       const repealers = new Map<string, string>();
       for (const repealer of await Promise.all(
         repealerIds.map((actId) => deps.acts.getActCard({ actId }))
@@ -1003,12 +1019,13 @@ const pastRepeal = (card: LegalActCard): ReturnType<typeof statedRepeal> =>
 
 const honestyCaveat = (card: LegalActCard, names: ReadonlyMap<string, string>): string => {
   const repeal = pastRepeal(card);
-  const by = names.get(repeal?.by ?? '') ?? '';
+  const rejectedBy = rejectingLaw(card);
+  const by = names.get(rejectedBy ?? repeal?.by ?? '') ?? '';
   const since = repeal === null ? '' : ` din ${RO_DAY.format(new Date(repeal.from))}`;
   const status =
     card.statusStated === false
       ? 'status neevaluat'
-      : `status ${card.status}${since}${by === '' ? '' : ` prin ${by}`}`;
+      : `status ${card.status}${rejectedBy === null ? '' : ', respinsă'}${since}${by === '' ? '' : ` prin ${by}`}`;
   return `${card.displayCitation}: ${status}; ${amendmentCountPhrase(card.bridged === false ? null : card.amendedAfterPublication)}.`;
 };
 
