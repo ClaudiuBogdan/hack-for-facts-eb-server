@@ -1035,6 +1035,7 @@ const stripCard = (card: LegalActCard): LegalAct => ({
   ...(card.bridgedFields !== undefined && { bridgedFields: card.bridgedFields }),
   ...(card.ended !== undefined && { ended: card.ended }),
   ...(card.withheldReason !== undefined && { withheldReason: card.withheldReason }),
+  ...(card.everydayName !== undefined && { everydayName: card.everydayName }),
 });
 
 // ── discovery / resolve ─────────────────────────────────────────────────────────
