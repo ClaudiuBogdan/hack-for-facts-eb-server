@@ -30,9 +30,9 @@ entityExtension }` that portal's `makeLegalModule` composes into the single
   slice, one MCP namespace — MO does not register a second module.)
 - **A2 — `LegalAct` base type + `act_id` scalar.** Portal owns `type LegalAct`
   keyed on `legal.acts.act_id` (`BigInt`→string). MO **references** it
-  (`MoActPublication.act: LegalAct`) and **extends** it with the 3-field gazette
+  (`MoActPublication.act: LegalAct`) and **extends** it with the gazette field
   set (`extend type LegalAct { gazettePublications: [MoActPublication!]!
-gazetteStatusEvents: [MoStatusEvent!]!  gazetteInEdges: [MoLifecycleEdge!]! }`,
+gazetteLink: MoGazetteLink  gazetteStatusEvents: [MoStatusEvent!]!  gazetteInEdges: [MoLifecycleEdge!]! }`,
   the authoritative naming — see §6 and foundation §9). MO never declares
   `type LegalAct`.
 - **A3 — shared legal repo base.** Portal defines a `LegalRepoBase` (the typed
@@ -94,7 +94,7 @@ the `monitorul_oficial_extracted` raw layer (4 tables: `extractor_versions`,
 cluster, not `transparenta_prod`. The server reads it only **indirectly** via the
 scrapper `search` lane's `mo_section` / `mo_section_metadata` projection into
 `search.documents` (§9). MO's serving repo touches **only** `legal.mo_*`,
-`legal.act_status_events`, `legal.acts` (read), `search.documents` (read via
+`legal.act_gazette_links`, `legal.act_status_events`, `legal.acts` (read), `search.documents` (read via
 kernel), and the kernel `core`/`flows` schemas. **No full-text-section repo in
 v1** — full-text MO retrieval is search-engine-backed (§9), capability-gated.
 
@@ -236,7 +236,7 @@ export interface MoStatusEvent {
 
 `legal/core/ports.ts` — MO contributes one repo interface (composed alongside
 portal's). All methods return `Result<T, ApiError>` (neverthrow). It touches
-**only** `legal.mo_*` + `legal.act_status_events` + `legal.acts` (read) + the
+**only** `legal.mo_*` + `legal.act_gazette_links` + `legal.act_status_events` + `legal.acts` (read) + the
 kernel SearchRepo (injected, not a direct `search.*` read).
 
 ```ts
@@ -579,6 +579,7 @@ extend type Entity {
 }
 extend type LegalAct { # MO consumer side of the correlation
   gazettePublications: [MoActPublication!]! # DataLoader by act_id → getPublicationsForAct
+  gazetteLink: MoGazetteLink # the one proven issue { issue: MoIssue!, proof: archive | portal_line }; DataLoader by act_id over legal.act_gazette_links + mo_issues (added 2026-12-25)
   gazetteStatusEvents: [MoStatusEvent!]! # DataLoader by act_id (event_source='monitorul-oficial')
   gazetteInEdges: [MoLifecycleEdge!]! # DataLoader by target_act_id
 }
@@ -848,7 +849,7 @@ Serving impact:
   `deps = { db: Kysely<ProdDatabase>, search: SearchRepo, identity: IdentityRepo,
 cache, legalActMapper (from portal A3) }`. Returns `{ restRoutes, typeDefs,
 resolvers, mcpTools, entityExtension, contributor }`.
-- **Repos:** `MonitorulRepo` (Kysely over `legal.mo_*` + `legal.act_status_events`
+- **Repos:** `MonitorulRepo` (Kysely over `legal.mo_*` + `legal.act_gazette_links` + `legal.act_status_events`
   - read `legal.acts`). No new clients (reuses kernel Meili/OS via SearchRepo).
 - **Env additions:** **none** — MO reuses kernel env (`PROD_DATABASE_URL`,
   `MEILI_*`, `OPENSEARCH_URL`). New Meili/OS index names (`mo_acts`) are constants,
