@@ -54,6 +54,7 @@ const RedesignEnvSchema = Type.Object({
   JUDICIAL_CASES_BY_ACT_ENABLED: Type.Optional(Type.String()),
   /** Paging access (owner, 1 Dec 2026): 'true' gates later pages of index lists. Off by default. */
   PAGING_AUTH_ENFORCED: Type.Optional(Type.String()),
+  TRANSPARENTA_MCP_OAUTH_RESOURCE: Type.Optional(Type.String({ minLength: 1 })),
   OPENAI_APPS_CHALLENGE: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9_-]+$' })),
   LOG_LEVEL: Type.Optional(Type.String()),
   USER_DATA_DATABASE_URL: Type.Optional(Type.String({ minLength: 1 })),
@@ -223,6 +224,7 @@ export interface RedesignConfig {
   readonly judicialCasesByActEnabled?: boolean;
   /** PAGING_AUTH_ENFORCED: anonymous callers read only the first page of gated lists. */
   readonly pagingAuthEnforced: boolean;
+  readonly mcpOAuthResource?: string;
   readonly openaiAppsChallenge?: string;
   readonly legalSearch?: LegalSearchComposition;
   readonly parliamentSearch?: ParliamentSearchComposition;
@@ -293,6 +295,7 @@ const STANDALONE_ONLY_KEYS = [
   'LOG_LEVEL',
   'TRUST_PROXY',
   'PROD_ALLOWED_ORIGINS',
+  'TRANSPARENTA_MCP_OAUTH_RESOURCE',
   'OPENAI_APPS_CHALLENGE',
   'USER_DATA_DATABASE_URL',
   'USER_DATA_DB_CA_FILE',
@@ -767,6 +770,21 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
     };
   }
 
+  const mcpOAuthResource = e.TRANSPARENTA_MCP_OAUTH_RESOURCE;
+  if (mcpOAuthResource !== undefined) {
+    const resource = URL.parse(mcpOAuthResource);
+    if (
+      auth === undefined ||
+      !new URL(auth.issuer).hostname.endsWith('.clerk.accounts.dev') ||
+      resource?.protocol !== 'https:' ||
+      mcpOAuthResource !== resource.origin + '/api/v1/mcp'
+    ) {
+      throw new Error(
+        'MCP OAuth requires a development Clerk issuer and an exact HTTPS /api/v1/mcp URL'
+      );
+    }
+  }
+
   let userData: RedesignConfig['userData'];
   if (
     [
@@ -806,6 +824,7 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
   return {
     ...composeEmbeddedKernel(e),
     pagingAuthEnforced: e.PAGING_AUTH_ENFORCED === 'true',
+    ...(mcpOAuthResource !== undefined && { mcpOAuthResource }),
     ...(e.OPENAI_APPS_CHALLENGE !== undefined && { openaiAppsChallenge: e.OPENAI_APPS_CHALLENGE }),
     ...(companiesAnalytics !== undefined && { companiesAnalytics }),
     ...(queueRedis !== undefined && { queueRedis }),

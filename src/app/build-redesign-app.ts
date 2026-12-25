@@ -36,6 +36,7 @@ import { registerFunkyReadRoutes } from './funky-read-routes.js';
 import { registerInsDatasetRequestRoutes } from './ins-dataset-request-routes.js';
 import { makeInsGraphqlLifecycle } from './ins-graphql-session.js';
 import { mcpHttpOptions } from './mcp-http.js';
+import { connectionCheck, registerMcpMetadata, type McpOAuth } from './mcp-oauth.js';
 import { startMcpShadow } from './mcp-shadow.js';
 import { makeMonthlyNewsletterReader } from './monthly-newsletter.js';
 import { registerNativeMapRoutes } from './native-map-routes.js';
@@ -239,6 +240,7 @@ export interface BuildRedesignAppDeps {
    * where every caller is anonymous.
    */
   readonly authProvider?: AuthProvider;
+  readonly mcpOAuth?: McpOAuth;
   /**
    * Paging access (owner decision, 1 Dec 2026; env PAGING_AUTH_ENFORCED, off by default): an
    * anonymous caller reads only the first page of a gated list, at most 100 rows. Needs
@@ -409,7 +411,12 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
       'mcp-session-id',
       'last-event-id',
     ],
-    exposedHeaders: ['content-type', 'mcp-session-id', 'Mcp-Session-Id'],
+    exposedHeaders: [
+      'content-type',
+      'mcp-session-id',
+      'Mcp-Session-Id',
+      ...(deps.mcpOAuth === undefined ? [] : ['WWW-Authenticate']),
+    ],
     credentials: true,
   });
 
@@ -1236,7 +1243,9 @@ ${DATASETS_LIST_TYPEDEFS}`,
     pagingRegistry === undefined ? {} : { gateFor: mcpGateFor(pagingRegistry) }
   );
 
-  // The route is anonymous until per-user MCP auth lands, so it gets the same
+  if (deps.mcpOAuth !== undefined) registerMcpMetadata(app, deps.mcpOAuth);
+
+  // All callers, including linked accounts, get the same
   // per-caller token bucket the searchEntities resolver uses (namespaced key, so
   // the budgets don't collide). One host turn is a handful of requests
   // (initialize, tools/list, tools/call, resources/read), well inside the
@@ -1257,22 +1266,31 @@ ${DATASETS_LIST_TYPEDEFS}`,
           error: { code: -32000, message: 'Rate limit exceeded — retry later' },
         });
     }
-    const response = await mcpDispatcher.dispatch(
-      request.body,
-      pagingRegistry === undefined
-        ? undefined
-        : {
-            pagingIdentity: pagingIdentityOf(request),
-            onDenied: () => {
-              markPagingDenied(request);
-            },
-            // The access log's paging fields: the decision the gate applies, on the validated args.
-            onPagingDecision: (surface, args, decision) => {
-              recordPagingDecision(request, surface, args, decision);
-            },
+    let denial: { status: 401 | 403; challenge: string } | undefined;
+    const response = await mcpDispatcher.dispatch(request.body, {
+      ...(deps.mcpOAuth !== undefined && {
+        checkConnection: connectionCheck(
+          deps.mcpOAuth,
+          request.headers.authorization,
+          (status, challenge) => {
+            denial = { status, challenge };
           }
-    );
+        ),
+      }),
+      ...(pagingRegistry !== undefined && {
+        pagingIdentity: pagingIdentityOf(request),
+        onDenied: () => {
+          markPagingDenied(request);
+        },
+        // The access log's paging fields: the decision the gate applies, on the validated args.
+        onPagingDecision: (surface, args, decision) => {
+          recordPagingDecision(request, surface, args, decision);
+        },
+      }),
+    });
     observe?.(response);
+    if (denial !== undefined)
+      return reply.code(denial.status).header('www-authenticate', denial.challenge).send(response);
     if (response === null) return reply.code(202).send();
     if (response.id === null) {
       return reply.code(response.error?.code === -32_600 ? 400 : 503).send(response);

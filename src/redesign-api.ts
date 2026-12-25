@@ -8,6 +8,7 @@
 
 import { buildRedesignApp } from './app/build-redesign-app.js';
 import { loadChronosDevEmailConfig } from './app/chronos-dev-notification-delivery.js';
+import { makeMcpOAuth } from './app/mcp-oauth.js';
 import { loadRedesignConfig } from './infra/config/redesign-env.js';
 import { makeUserDataClient } from './infra/database/user-client.js';
 import { clerkCookieScope, makeConfiguredJWTProvider } from './modules/auth/index.js';
@@ -48,6 +49,10 @@ const main = async (): Promise<void> => {
         },
       }),
     ...(authProvider !== undefined && { authProvider }),
+    ...(config.mcpOAuthResource !== undefined &&
+      config.auth !== undefined && {
+        mcpOAuth: await makeMcpOAuth(config.mcpOAuthResource, config.auth),
+      }),
     ...(authCookieScope !== undefined && { authCookieScope }),
     logLevel: config.logLevel,
     corsAllowedOrigins: config.corsAllowedOrigins,

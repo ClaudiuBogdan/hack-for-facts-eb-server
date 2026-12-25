@@ -16,6 +16,7 @@
 
 // eslint-disable-next-line import-x/no-unresolved -- SDK wildcard subpath exports
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
 
 import type { PagedSurface, PagingDecision, PagingIdentity } from '../../core/paging-access.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -30,6 +31,8 @@ interface JsonRpcResponse {
 
 /** What one HTTP request tells the server it builds: the caller's paging identity. */
 export interface McpDispatchContext {
+  /** Absent on the agent path. Only the explicit account check can ask for sign-in. */
+  readonly checkConnection?: () => Promise<string | undefined>;
   readonly pagingIdentity?: PagingIdentity;
   /** Called when the paging gate refuses a tool call of this request. */
   readonly onDenied?: () => void;
@@ -121,6 +124,8 @@ export const createMcpHttpDispatcher = (makeServer: McpServerFactory): McpHttpDi
       if (!('method' in message) || !('id' in message)) return null;
       const clientId = message.id;
       const server = makeServer(context);
+      if (context?.checkConnection !== undefined)
+        registerConnectionCheck(server, context.checkConnection);
 
       let resolveOnce: ((m: JsonRpcResponse | null) => void) | undefined;
       let responseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -178,3 +183,47 @@ export const createMcpHttpDispatcher = (makeServer: McpServerFactory): McpHttpDi
     },
   };
 };
+
+// No tool arguments, user data or account identifiers. The HTTP challenge is also
+// carried in the tool error for hosts that understand Apps SDK metadata.
+function registerConnectionCheck(
+  server: McpServer,
+  check: () => Promise<string | undefined>
+): void {
+  server.registerTool(
+    'check_mcp_connection',
+    {
+      title: 'Check Transparenta.eu connection',
+      description:
+        'Verifies an optional Transparenta.eu account connection. Public searches need no sign-in.',
+      inputSchema: z.object({}).strict(),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['profile'] }] },
+    },
+    async () => {
+      try {
+        const challenge = await check();
+        if (challenge !== undefined)
+          return {
+            isError: true,
+            content: [
+              {
+                type: 'text' as const,
+                text: 'Connect your Transparenta.eu account to verify sign-in.',
+              },
+            ],
+            _meta: { 'mcp/www_authenticate': [challenge] },
+          };
+        return {
+          content: [{ type: 'text' as const, text: 'Connected to Transparenta.eu.' }],
+          structuredContent: { connected: true },
+        };
+      } catch {
+        return {
+          isError: true,
+          content: [{ type: 'text' as const, text: 'Connection check unavailable.' }],
+        };
+      }
+    }
+  );
+}

@@ -32,6 +32,28 @@ describe('native Clerk configuration', () => {
     CLERK_ISSUER: 'https://example.clerk.accounts.dev',
     CLERK_AUTHORIZED_PARTIES: 'https://dev.example.test,http://localhost:60509',
   };
+  it('enables MCP OAuth only with an exact HTTPS resource and development Clerk instance', () => {
+    const resource = 'https://dev-api.example.test/api/v1/mcp';
+    const env = { ...base, ...auth, TRANSPARENTA_MCP_OAUTH_RESOURCE: resource };
+    expect(loadRedesignConfig({ ...base, ...auth }).mcpOAuthResource).toBeUndefined();
+    expect(loadRedesignConfig(env).mcpOAuthResource).toBe(resource);
+    expect(() =>
+      loadRedesignConfig({ ...base, TRANSPARENTA_MCP_OAUTH_RESOURCE: resource })
+    ).toThrow(/MCP OAuth/);
+    expect(() =>
+      loadRedesignConfig({ ...env, CLERK_ISSUER: 'https://clerk.example.test' })
+    ).toThrow(/MCP OAuth/);
+    for (const value of [
+      'http://example.test/api/v1/mcp',
+      resource + '?other',
+      resource + '/',
+      resource + '#fragment',
+      'https://user@example.test/api/v1/mcp',
+    ])
+      expect(() => loadRedesignConfig({ ...env, TRANSPARENTA_MCP_OAUTH_RESOURCE: value })).toThrow(
+        /MCP OAuth/
+      );
+  });
   it('keeps anonymous native boot available when auth is absent', () => {
     expect(loadRedesignConfig(base).auth).toBeUndefined();
   });

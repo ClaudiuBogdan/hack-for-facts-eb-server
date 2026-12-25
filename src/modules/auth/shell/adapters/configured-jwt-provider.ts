@@ -16,6 +16,10 @@ export const makeConfiguredJWTProvider = async (config: {
   return makeJWTAdapter({
     jwtVerify: async (token, _key, options) => {
       const verified = await jwtVerify(token, key, { ...options, algorithms: ['RS256'] });
+      // An OAuth access token never establishes a website session, even with a matching azp.
+      const type = verified.protectedHeader.typ?.toLowerCase();
+      if (type === 'at+jwt' || type === 'application/at+jwt')
+        throw new Error('Expected a Clerk session');
       // Clerk browser origin is azp. An audience is not an alternate origin.
       const origin = verified.payload['azp'];
       if (
