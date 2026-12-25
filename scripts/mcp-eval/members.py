@@ -30,8 +30,8 @@ QUESTIONS = {
 
 @lru_cache(maxsize=1)
 def bundle(entry="members"):
-    if entry not in ("members", "speeches", "lineage", "cohesion"):
-        raise ValueError("Unknown Parliament trial")
+    if entry not in ("members", "speeches", "lineage", "cohesion", "law-evidence"):
+        raise ValueError("Unknown handler trial")
     return subprocess.check_output([
         "node_modules/.bin/esbuild", f"scripts/mcp-eval/{entry}.ts", "--bundle", "--platform=node",
         "--format=esm", '--banner:js=import {createRequire} from "node:module";const require=createRequire(import.meta.url)',

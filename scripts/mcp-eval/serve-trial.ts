@@ -9,7 +9,7 @@ import { createKernelMcpServer } from '../../src/modules/shared/shell/mcp/server
 
 export const serveTrial = async (
   tools: readonly KernelMcpTool[],
-  describe: (result: unknown, args: unknown) => unknown
+  describe: (result: unknown, args: unknown, name: string, overBudget: boolean) => unknown
 ): Promise<void> => {
   const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer(tools));
   const transport = new StdioServerTransport();
@@ -28,8 +28,9 @@ export const serveTrial = async (
     if (response === null) return;
     if (message.method === 'tools/list') writeFileSync('listed', String(tools.length));
     if (call) {
-      const label = describe(response.result, message.params?.['arguments']);
-      appendFileSync('events.jsonl', JSON.stringify([message.params?.['name'], label]) + '\n');
+      const name = tools.find((t) => t.name === message.params?.['name'])?.name ?? 'invalid';
+      const label = describe(response.result, message.params?.['arguments'], name, calls > 4);
+      appendFileSync('events.jsonl', JSON.stringify([name, label]) + '\n');
     }
     await transport.send(response as Parameters<typeof transport.send>[0]);
   };

@@ -64,6 +64,46 @@ Each question ran once in Romanian and English on DeepSeek V4.1 Flash and GLM 5.
 
 A complete answer needed the correct main-text location and limited references for the article, the publication and adoption evidence for the follow-up, or both for the combined task. Claims also needed supporting links and appropriate uncertainty. Input totals include provider-reported cache reads and writes. One fifth attempt was stopped. Retries count repeated operations after failure. The offline commands below reproduce the contract checks. Historical session metrics and manual judgments require the private archive.
 
+## Law evaluator controls
+
+**Keep the historical runs separate.** The old combined retrieval check required five distinct results in four calls. Its 0/4 cannot measure model ability. The saved traces also contain 16 unlabeled attempts, including one blocked fifth call. Seven sessions recorded a ballot option mismatch. The logs lack exact arguments, so reconstructing every failed call or rescoring the original answers would be unreliable.
+
+The [handler pilot](../../scripts/mcp-eval/law_evidence.py) runs [six handlers](../../scripts/mcp-eval/law-evidence.ts) over synthetic repositories through the local dispatcher. It uses the same first bilingual questions and four-call budget. Search accepts a bounded set of probes. The offline controls below measure the evaluator and handler contracts only.
+
+| Offline control                                        | Old projection | New pilot |
+| ------------------------------------------------------ | -------------: | --------: |
+| Paragraph-qualified search in Romanian and English     |            0/2 |       2/2 |
+| Vote retrieval across four valid argument combinations |            1/4 |       4/4 |
+| Wrong article 88 or decree incorrectly matched         |            2/2 |       0/2 |
+| Gazette explicitly reports missing printed details     |             No |       Yes |
+
+In both languages, four scripted calls returned a main-body locator, incoming references, publication evidence and an adoption vote. The search result can supply the locator directly. An annex or an act card alone cannot. The combined structured results measured 4,238 bytes in Romanian and 4,213 in English as compact UTF-8 JSON, excluding transport and duplicate text.
+
+The trace separates rejected inputs, unmodeled requests, successful empty results and budget stops. A retry is another execution of the same tool after failure. The first successful execution ends that sequence, including an empty result. Recovery measures execution only. Treat fixture gaps as inconclusive. Keep the attempt count and review whether a gap affected the answer.
+
+Review each claim against its source. A matched URL is a signal only. Check the document and paragraph, unresolved or repeated references, chamber and tally, and uncertainty about the printed issue and date. The vote needs its own link. An act page can identify a search hit without proving an amendment to that paragraph. Review additional URLs and claims of absence by hand.
+
+## Handler pilot with GLM High and Flash
+
+**Keep the publication and voting handlers. Investigate paragraph retrieval next.** On 25 December 2026 both models retrieved and cited both sources in all eight follow-ups. Six answers met the full review criteria. One Romanian answer called the law by its internal ID. Another described the single returned publication as the only publication. Both gave the correct vote and distinguished unavailable printed details. The earlier projections yielded both records in 3/8 follow-ups. Changed fixtures and scoring prevent a causal comparison.
+
+| Task                                    | Required sources retrieved | All required links matched | Supported after review | Calls | Cumulative input tokens |
+| --------------------------------------- | -------------------------: | -------------------------: | ---------------------: | ----: | ----------------------: |
+| Combined                                |                        0/4 |                        0/4 |                    0/4 |    16 |                  68,680 |
+| Article and amendments                  |                        0/4 |                        0/4 |                    0/4 |    16 |                  51,509 |
+| Follow-up with citation                 |                        4/4 |                        4/4 |                    4/4 |    14 |                  51,336 |
+| Follow-up with citation and verified ID |                        4/4 |                        4/4 |                    2/4 |    10 |                  36,899 |
+
+The author reviewed the answers and traces against criteria set before the run. GLM 5.4 High and DeepSeek V4.1 Flash each had 3/8 supported answers. Romanian had 2/8 and English 4/8. With one run per cell on one synthetic law, these differences cannot establish a better model, language or default prompt. Keep the ID optional.
+
+Six of eight article or combined sessions retrieved incoming references. None reached the exact paragraph. Seven encountered unmodeled inputs across six node calls and four searches. One links call was rejected. The eighth session had no fixture miss and returned act-level evidence only. Before changing the API, compare section search and document paths against a broader set of known locators and competing annexes. The new trace distinguishes query, filter, document and path gaps without storing arguments. Earlier traces cannot resolve those categories.
+
+Across 16 completed sessions, 56 calls included one retry with no recovery and no budget stops. OpenCode reported 208,424 cumulative input tokens including cache, 4,918 median peak input tokens and 4,691 output tokens. Two launches stopped before any model step and resumed serially. A local database error interrupted the Romanian GLM citation session after two calls and 3,519 input tokens. It remains outside the table. The other 15 completed sessions yielded five supported answers. The separately approved replacement added one supported answer, three calls and 12,440 input tokens.
+
+**Scoring correction.** The original parser counted closing parentheses as part of a URL. Offline rescoring recovered 20 source matches across 11 answers, moving complete citation coverage from 1/16 to 8/16. Manual review still determines support. Adding diagnostic labels left five catalog listings and 19 scripted call responses byte-identical to the frozen bundle. No model was rerun for the scoring change.
+
+For an authorized repeat, run one combination at a time to avoid local database contention. For example, use `python3 -B scripts/mcp-eval/law_evidence.py --run flash ro combined`. Cross `glm` and `flash` with `ro` and `en` and the four arms `combined`, `article`, `citation`, `identifier`. Keep output outside Git. Group only runs with the same bundle hash. Preserve unfinished attempts separately. The [offline checks](../../scripts/mcp-eval/test_law_evidence.py) need no provider access.
+
 ## Host compatibility
 
 The [dispatcher tests](../../tests/unit/shared/mcp-optional-surfaces.test.ts) exercise all seven minimal registries. Removing each required operation or making it app-only hid the affected prompt and prevented direct retrieval in all 42 cases. Disabled examples and unsupported languages also failed safely. No prompt ran a data handler.
@@ -79,7 +119,7 @@ Run from the repository root with dependencies installed. No login or live datab
 ```sh
 node --import tsx scripts/mcp-eval/optional-surfaces.ts
 node --import tsx scripts/mcp-eval/law-stages.ts
-python3 -B -m unittest discover -s scripts/mcp-eval -p test_law_stages.py
+python3 -B -m unittest discover -s scripts/mcp-eval -p 'test_law_*.py'
 python3 -B -m unittest discover -s scripts/mcp-eval -p test_lineage.py
 node_modules/.bin/vitest run tests/unit/legal/mcp-links.test.ts tests/unit/legal/v2-mcp-links.test.ts
 node_modules/.bin/vitest run tests/unit/shared/mcp-apps-ui.test.ts tests/unit/shared/mcp-optional-surfaces.test.ts tests/integration/paging-guard.test.ts
