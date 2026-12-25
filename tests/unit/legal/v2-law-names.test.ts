@@ -16,7 +16,7 @@ describe('the names of laws', () => {
     ['Codul rutier', 'OUG nr. 195/2002'],
     ['CODUL  RUTIER ', 'OUG nr. 195/2002'],
     ['codul de procedura fiscala', 'Legea nr. 207/2015'],
-    ['Codul de procedurã penalã'.normalize('NFC').replaceAll('ã', 'ă'), 'Legea nr. 135/2010'],
+    ['Codul de procedură penală', 'Legea nr. 135/2010'],
     ['noul cod penal', 'Legea nr. 286/2009'],
     ['legea salarizarii', 'Legea nr. 153/2017'],
     ['constituţia româniei', 'Doc nr. 47355'],
