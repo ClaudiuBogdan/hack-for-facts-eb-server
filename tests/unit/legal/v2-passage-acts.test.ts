@@ -112,7 +112,7 @@ describe('makePassageActs', () => {
       // no kind yet: a decree may be about single persons, an order goes by its text
       3: { open: false, sanctions: false, individual: false, strict: false },
       12: { open: false, sanctions: false, individual: true, strict: false },
-      // a person marker in the title lines
+      // a person marker in the title lines: not open here, although the act page may be indexed
       4: { open: false, sanctions: false, individual: true, strict: false },
       // no readable version: nothing of it is shown
       5: { open: false, sanctions: true, individual: false, strict: false },
