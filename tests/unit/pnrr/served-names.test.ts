@@ -73,6 +73,7 @@ describe('the PNRR repository every surface gets', () => {
     ['listAcquisitions', 'beneficiaryCui', 'beneficiaryName'],
     ['listFundingApplicationListings', 'applicantCui', 'applicantName'],
     ['listContractors', 'contractorCui', 'contractorName'],
+    ['listFirmContracts', 'beneficiaryCui', 'beneficiaryName'],
     ['listEntities', 'cui', 'name'],
   ] as const)('%s: a page with both forms, the cursor kept', async (method, code, name) => {
     const f = forms();

@@ -1597,6 +1597,7 @@ const CASES: readonly SweepCase[] = [
  */
 const GRAPHQL_FIELDS_ANSWERING_BY_CODE: readonly string[] = [
   'entity',
+  'pnrrFirmContracts',
   'referenceOrganization',
   'primariiEntitySnapshots',
   'primariiEntitySalaryClaims',
@@ -1635,6 +1636,7 @@ const REST_LISTS_NAMING_A_SOLE_TRADER: readonly string[] = [];
  * refused in that state, since the edition is what says whose name is a person's.
  */
 const GRAPHQL_FIELDS_ANSWERING_WITHOUT_AN_EDITION: readonly string[] = [
+  'pnrrFirmContracts',
   'primariiEntitySnapshots',
   'primariiEntitySalaryClaims',
   'companyMainActivityHistory',

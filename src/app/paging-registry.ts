@@ -822,6 +822,15 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'graphql',
+    name: 'Query.pnrrFirmContracts',
+    access: 'gated',
+    args: [
+      { kind: 'size', path: 'first' },
+      { kind: 'cursor', path: 'after' },
+    ],
+  },
+  {
+    transport: 'graphql',
     name: 'Query.pnrrFundingApplicationListings',
     access: 'gated',
     args: [

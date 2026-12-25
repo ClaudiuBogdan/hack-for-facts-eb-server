@@ -20,6 +20,7 @@ import type {
   PnrrContractorRankRow,
   PnrrEntity,
   PnrrEntityProfile,
+  PnrrFirmContractPage,
   PnrrFundingApplicationListing,
   PnrrFundingCall,
   PnrrCatalogResource,
@@ -141,6 +142,11 @@ export interface PnrrRepository {
     by: PnrrContractorRankBy,
     limit: number
   ): Promise<Result<readonly PnrrContractorRankRow[], ApiError>>;
+  /** The purchases that name one firm, newest first. Served for a MIPE release too. */
+  listFirmContracts(
+    cui: string,
+    page: CursorPageRequest
+  ): Promise<Result<PnrrFirmContractPage, ApiError>>;
 
   // ── batched lazy resolvers (GraphQL fan-out; avoid N+1) ──
   contractorsForAcquisitions(
