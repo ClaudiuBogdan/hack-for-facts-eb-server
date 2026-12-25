@@ -93,16 +93,40 @@ The final trial put the ranking status before the rows and named the only scored
 
 **Retain the existing handler.** None of the three wording experiments improved the original comparison. The following commands reproduce the retained behavior and regression cases. The experimental handlers were discarded.
 
+## Why the two rankings failed
+
+Both original failures on synthetic bill 7402 correctly described Pin's 50/50 split and Tei's 100% abstention. Both then said Pin was more divided. That conclusion requires two measured scores. Tei has no positions for or against, so its denominator is zero. Calling the index undefined later in the answer does not repair the comparison.
+
+| Archived answer   | Evidence retrieved      | Retries | Input tokens including cache | Peak input |
+| ----------------- | ----------------------- | ------: | ---------------------------: | ---------: |
+| Flash, Romanian   | Both groups in one call |       0 |                        2,416 |      1,380 |
+| GLM High, English | One call per group      |       0 |                        2,186 |      1,330 |
+
+The replay measured 787 UTF-8 bytes of MCP result text together and 529 + 658 = 1,187 separately. These sizes exclude the envelope and structured copy. The sessions used different models and languages, so their token counts cannot isolate the cost of splitting the lookup.
+
+A supported answer can still give both facts.
+
+- **RO** — Pin a avut 50% pentru și 50% împotrivă, cu un indice de 0. La Tei s-au înregistrat doar abțineri, deci indicele nu se poate calcula. Nu putem spune care grup a fost mai divizat.
+- **EN** — Pin scored zero with 50% for and 50% against. Tei recorded only abstentions, so it has no score. We cannot tell which group was more divided.
+
+The [offline reviewer](../../scripts/mcp-eval/cohesion_review.py) checks the exact groups and requested scope, then compares the reported indices. A missing row, failed call or missing field cannot establish an undefined score. Two nulls cannot tie. For the synthetic Senate window of 1–3 March, Nord and Sud both score zero but cover two decisions and one respectively. They tie at the reported precision. They cannot have covered identical sets of decisions. Even equal counts would leave that question open because the result omits vote IDs.
+
+The [repository test](../../tests/unit/parliament/vote-position-sql.test.ts) shows why the index matters. One position for, one against and 49,998 non-voting positions display the same six shares as 50,000 non-voting positions. Both groups cover 500 decisions, yet the first scores zero and the second has no score. Even 6,001 for and 6,000 against round to a displayed 50/50 and an index of zero.
+
+The [held-out questions](../../scripts/mcp-eval/test_cohesion_holdout.py) cover ten Romanian and English pairs plus four paired answer examples. They stay outside model prompts. Reviewers label each relative claim, including headlines. The check reproduced the 16 earlier comparison judgments from those human labels. It does not interpret prose or measure new model performance.
+
+Keep the current result. The index already distinguishes zero from null, and one filtered lookup cannot determine another group's rank. Consider exposing decided counts or matched vote evidence only if users need exact balances or comparisons over identical decisions.
+
 ## When to revisit the API
 
 Keep the existing calculation. If broader tests still fail on bill coverage, compare direct keys with resolved and conflicting links on a labeled sample before changing joins. If users need cohesion on each vote, test per-vote counts and participation alongside the pooled score. Averaging rounded scores from smaller windows cannot reconstruct the pooled result. Bill plus chamber would require an explicit intersection in the repository. No SQL, search or data changes were made here.
 
 ## Reproduce
 
-From the repository root with dependencies installed, run the offline controls. The repository test feeds synthetic grouped counts through the real index and percentage calculation, including one position for and 99 non-voting positions.
+From the repository root with dependencies installed, run the offline controls. They reproduce the synthetic checks. Rechecking historical token counts and the 16 human judgments also requires the private session archive and review labels. The repository test feeds synthetic grouped counts through the real index and percentage calculation, including one position for and 99 non-voting positions.
 
 ```sh
-python3 -B -m unittest discover -s scripts/mcp-eval -p test_cohesion.py
+python3 -B -m unittest discover -s scripts/mcp-eval -p 'test_cohesion*.py'
 node_modules/.bin/vitest run tests/unit/parliament tests/unit/shared/kernel-mcp-input-schema.test.ts
 ```
 

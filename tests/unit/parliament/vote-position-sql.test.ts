@@ -83,6 +83,34 @@ describe('canonical vote-position SQL', () => {
     ]);
   });
 
+  it('keeps zero distinct from null even when all six displayed shares coincide', async () => {
+    const common = { abtinere: '0', conflicting: '0', unknown: '0', vote_count: '500' };
+    const db = makeCapturingDb([], {
+      respond: () => [
+        { ...common, group_name: 'A', pentru: '1', impotriva: '1', nu_a_votat: '49998' },
+        { ...common, group_name: 'B', pentru: '0', impotriva: '0', nu_a_votat: '50000' },
+        { ...common, group_name: 'C', pentru: '6001', impotriva: '6000', nu_a_votat: '0' },
+      ],
+    });
+    const keys = Array.from({ length: 500 }, (_, i) => `senat:${String(i)}`);
+    const result = await makeParliamentRepo(db).cohesionForVoteKeys(keys);
+    const shares = {
+      forPct: 0,
+      againstPct: 0,
+      abstainPct: 0,
+      absentPct: 100,
+      conflictingPct: 0,
+      unknownPct: 0,
+      voteCount: 500,
+    };
+    expect(result._unsafeUnwrap()).toMatchObject([
+      { ...shares, groupName: 'A', cohesionIndex: 0 },
+      { ...shares, groupName: 'B', cohesionIndex: null },
+      // Even the reported zero alone cannot prove exact equality of the raw counts.
+      { groupName: 'C', forPct: 50, againstPct: 50, cohesionIndex: 0 },
+    ]);
+  });
+
   it('includes non-choice participation in cohesion percentages', async () => {
     const captured: Captured[] = [];
     const repo = makeParliamentRepo(makeCapturingDb(captured));
