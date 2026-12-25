@@ -104,6 +104,52 @@ Across 16 completed sessions, 56 calls included one retry with no recovery and n
 
 For an authorized repeat, run one combination at a time to avoid local database contention. For example, use `python3 -B scripts/mcp-eval/law_evidence.py --run flash ro combined`. Cross `glm` and `flash` with `ro` and `en` and the four arms `combined`, `article`, `citation`, `identifier`. Keep output outside Git. Group only runs with the same bundle hash. Preserve unfinished attempts separately. The [offline checks](../../scripts/mcp-eval/test_law_evidence.py) need no provider access.
 
+## Paragraph lookup investigation
+
+The original evaluator recorded operation names and outcomes. The local OpenCode archive retained the inputs for the eight article and combined sessions. Matching the synthetic title, pilot interval and frozen questions recovered 32 calls. Replaying them with the original fixture reproduced the original outcomes. The archive and raw arguments remain outside Git.
+
+| Observed input                                | Calls | What the original fixture did                          |
+| --------------------------------------------- | ----: | ------------------------------------------------------ |
+| Display label supplied as a node path         |     6 | Missed despite the right document ID                   |
+| Citation followed by the article or paragraph |     3 | Accepted only the reverse word order                   |
+| Citation alone with a matching year filter    |     1 | Missed after the filter bypassed the citation shortcut |
+| Citation alone without a filter               |     2 | Returned the act without a paragraph                   |
+
+The [search use case](../../src/modules/legal/core/usecases.ts) can answer a bare citation directly. A section hit can supply both a document ID and a node path. Both [original](../../src/modules/legal/shell/repo/outline-repo.ts) and [v2](../../src/modules/legal/shell/repo/v2/outline-v2.ts) outline readers look up the exact path. Five sessions used a display label instead. Separately, one incoming-reference request omitted both the act ID and the citation.
+
+The expanded fixture accepts either word order for the same law, keeps searches for the law alone at act level and models the two known outline entries for D57. A label with no matching path returns an empty result. It cannot establish that the provision is absent. Contradictory filters, other years and competing annexes cannot supply the requested paragraph.
+
+Replaying the **same calls** against the expanded fixture yielded a main-body hit in 3/8 sessions and both a hit and incoming references in 2/8. All 32 responses were identical across the two description variants. This replay holds later calls fixed, so it cannot show how a model would respond to a different first result.
+
+### Paired description trial
+
+**Keep the current public descriptions.** The candidate explains that search can return `documentId` and `nodePath` and that the node tool reads that exact path. It found more paragraphs in English, but the preselected criterion required gains in both languages and both models without losing a supported answer.
+
+On 25 December 2026 we ran the same article and combined questions on GLM 5.4 High and DeepSeek V4.1 Flash in Romanian and English. Each of the eight matched pairs used the expanded fixture. The arms differed only in two descriptions. We alternated order across pairs. Each session used four calls. There were no retries after errors or budget stops.
+
+| Metric                                        |   Current | Candidate |
+| --------------------------------------------- | --------: | --------: |
+| Exact main-body hit                           |       4/8 |       7/8 |
+| English / Romanian hits                       | 1/4 · 3/4 | 4/4 · 3/4 |
+| Flash / GLM hits                              | 2/4 · 2/4 | 4/4 · 3/4 |
+| Hit on the first call                         |       2/8 |       4/8 |
+| Article tasks with all required sources cited |       2/4 |       4/4 |
+| Fully supported article answers               |       2/4 |       3/4 |
+| Fully supported combined answers              |       0/4 |       0/4 |
+| Sessions with unmodeled calls                 |       2/8 |       1/8 |
+| Serialized six-tool list, UTF-8 bytes         |    10,563 |    10,507 |
+| Cumulative input tokens including cache       |   127,895 |   121,858 |
+| Median peak input tokens                      |     5,878 |   5,719.5 |
+| Output tokens                                 |     2,840 |     2,900 |
+
+Four pairs gained a hit and one lost it. Two gained a supported answer and one lost it. In the Romanian Flash article pair, both answers found the paragraph but only the control explicitly addressed the version limit. The author reviewed the answers with model and arm labels hidden. We required a scoped body location, version limits, grounded amendment references and exact links. Combined answers also needed publication and vote evidence. These judgments are specific to one fictional law. Token use rose in four pairs and fell in four.
+
+A search hit can cite its own returned search page. After the run we verified exact URLs from the local archive and credited two additional locator citations. Complete article citations rose from 3/4 to 4/4 for the candidate and stayed at 2/4 for the control. The evaluator now compares a digest of that URL instead of storing its query in the trace. Adding the digest changed the bundle hash after the trial. Twelve listings and 46 scripted calls gave identical responses before and after the scoring change.
+
+To repeat after provider approval, add `--panel law-control` or `--panel law-paths` to the [runner](../../scripts/mcp-eval/law_evidence.py). Use `article` and `combined` for each language and model. Keep the panel name alongside the bundle hash because both arms use the same bundle. Omitting the flag preserves the original fixture. Run `python3 -B -m unittest discover -s scripts/mcp-eval -p 'test_law*.py'` offline.
+
+Next, test independent laws with a different paragraph structure and repeated article numbers in annexes. For multi-source questions, compare a user-requested follow-up with the single-turn approach. This trial establishes no live API limitation.
+
 ## Host compatibility
 
 The [dispatcher tests](../../tests/unit/shared/mcp-optional-surfaces.test.ts) exercise all seven minimal registries. Removing each required operation or making it app-only hid the affected prompt and prevented direct retrieval in all 42 cases. Disabled examples and unsupported languages also failed safely. No prompt ran a data handler.

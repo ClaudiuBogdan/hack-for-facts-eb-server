@@ -1,4 +1,5 @@
 /** Six production handlers, a single synthetic law, and no search service or live data. */
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual as same } from 'node:util';
 
 import { err, ok } from 'neverthrow';
@@ -13,6 +14,9 @@ import {
 import { invalidInput } from '../../src/modules/shared/index.js';
 import plan from '../../tests/fixtures/mcp-eval/law-stages.json' with { type: 'json' };
 
+// Both comparison arms share one expanded repository. The original pilot remains the default.
+const panel = process.argv[2];
+const expanded = panel === 'law-control' || panel === 'law-paths';
 const clientBaseUrl = 'https://example.test';
 const actId = '991057';
 const documentId = 'D57';
@@ -74,12 +78,15 @@ const outline = {
   entryByPath: (doc: string, path: string) => {
     if (doc !== documentId) return miss('document');
     const entry = [body, annex].find((e) => e.path === path);
+    // In the expanded fixture D57 has exactly two entries. A display label is not a path.
+    if (expanded) return ok(entry ?? null);
     return entry === undefined ? miss('path') : ok(entry);
   },
 };
 // Finite, anchored probes. Never strip a contradictory filter or infer a paragraph from a number alone.
 const locator =
   /^(?:art\.?|articolul|article) 8( ?(?:\(2\)|(?:alin\.?|alineatul|paragraph) ?(?:2|\(2\))))?,? (?:din |of )?(?:legea|law) (?:(?:nr|no)\.? ?)?57\/2091$/iu;
+const lawFirst = /^(?:legea|law) (?:(?:nr|no)\.? ?)?57\/2091(?:,? (.+))?$/iu;
 const type = { actType: { in: ['lege'] } };
 const scopes = [{}, type, { year: { eq: 2091 } }, { ...type, year: { eq: 2091 } }];
 interface Probe {
@@ -89,17 +96,26 @@ interface Probe {
 }
 function locate({ q, filter }: Probe) {
   if (!scopes.some((f) => same(filter, f))) return 'filter';
-  return locator.exec(q.trim().replace(/\s+/gu, ' ')) ?? 'query';
+  const text = q.trim().replace(/\s+/gu, ' ');
+  const prefix = expanded ? lawFirst.exec(text) : null;
+  if (prefix !== null && prefix[1] === undefined) return 'act';
+  const probe = prefix === null ? text : `${prefix[1] ?? ''} Legea 57/2091`;
+  const match = locator.exec(expanded ? probe.replace(/8, (?=alin|paragraph)/iu, '8 ') : probe);
+  if (match === null) return 'query';
+  return match[1] === undefined ? 'article' : 'paragraph';
 }
 const retrieval = {
   searchDocs: (_: unknown, query: Probe) => {
     const match = locate(query);
-    return typeof match === 'string' ? miss(match) : ok([{ act: law, score: 1, summary: null }]);
+    return match === 'filter' || match === 'query'
+      ? miss(match)
+      : ok([{ act: law, score: 1, summary: null }]);
   },
   searchSections: (_: unknown, query: Probe) => {
     const match = locate(query);
-    if (typeof match === 'string') return miss(match);
-    const entries = match[1] === undefined ? [body, annex] : [body];
+    if (match === 'filter' || match === 'query') return miss(match);
+    if (match === 'act') return ok([]);
+    const entries = match === 'article' ? [body, annex] : [body];
     return ok(
       entries.slice(0, query.limit).map((e) => ({
         actId,
@@ -164,7 +180,18 @@ const parliament = makeParliamentMcpTools({
   },
 } as unknown as ParliamentMcpDeps);
 const names = [...plan.article, ...plan.followup].map((pair) => pair[0]);
-const tools = [...legal, ...gazette, ...parliament].filter((t) => names.includes(t.name));
+const pathDescriptions: Readonly<Record<string, string>> = {
+  search_legal_acts:
+    'Search Romanian legal acts by citation or topic. A citation with an article or paragraph can return section hits with documentId and nodePath. Filters include status, subject, category, type and year.',
+  get_legal_node:
+    'Looks up a documentId and exact path (nodePath from search_legal_acts). Returns a label, range and reader link when available, without the text.',
+};
+const tools = [...legal, ...gazette, ...parliament]
+  .filter((t) => names.includes(t.name))
+  .map((t) => {
+    const description = panel === 'law-paths' ? pathDescriptions[t.name] : undefined;
+    return description === undefined ? t : { ...t, description };
+  });
 if (tools.length !== 6) throw new Error('Incomplete staged panel');
 
 interface Payload {
@@ -199,7 +226,7 @@ await serveTrial(tools, (result, args, name, overBudget) => {
     ((sections !== undefined || data.items !== undefined) &&
       (data.items?.length ?? 0) === 0 &&
       (sections?.length ?? 0) === 0);
-  // Keep fixed evidence links only. Search URLs can echo a query.
+  // A result page can support its own hit. Compare it without journaling the query string.
   const hit = sections?.find(
     (s) => s.actId === actId && s.documentId === documentId && s.nodePath === body.path
   );
@@ -209,6 +236,11 @@ await serveTrial(tools, (result, args, name, overBudget) => {
     ...flags,
     link,
     voteLink: votes?.[0]?.link,
+    ...(expanded &&
+      hit !== undefined &&
+      data.link !== undefined && {
+        searchLinkSha256: createHash('sha256').update(data.link).digest('hex'),
+      }),
     body: hit !== undefined,
     paragraph: data.items?.[0]?.path === body.path,
   };

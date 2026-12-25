@@ -40,12 +40,13 @@ def bundle(entry="members"):
 
 def command(root, entry="members"):
     root = root.resolve()
-    (root / "members.mjs").write_bytes(bundle(entry))
+    variant = [entry] if entry in ("law-control", "law-paths") else []
+    (root / "members.mjs").write_bytes(bundle("law-evidence" if variant else entry))
     node = shutil.which("node", path="/opt/homebrew/bin:/usr/bin:/bin")
     if not node:
         raise ValueError("Missing sandbox Node")
     return [node, "--permission", f"--allow-fs-read={root}/members.mjs", f"--allow-fs-write={root}",
-            str(root / "members.mjs")]
+            str(root / "members.mjs"), *variant]
 
 
 def review(job, answer, calls, status):

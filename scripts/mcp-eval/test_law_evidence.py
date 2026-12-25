@@ -14,14 +14,14 @@ RO = "Art. 8 alin. (2) din Legea 57/2091"
 EN = "Article 8(2) of Law 57/2091"
 
 
-def replay(*calls):
+def replay(*calls, panel="law-evidence", include_catalog=False):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         requests = [dict(jsonrpc="2.0", id=0, method="tools/list")]
         requests.extend(dict(jsonrpc="2.0", id=i, method="tools/call",
                              params=dict(name=n, arguments=a)) for i, (n, a) in enumerate(calls, 1))
         wire = "".join(json.dumps(message) + "\n" for message in requests)
-        output = subprocess.check_output(command(root, "law-evidence"), cwd=root, input=wire, text=True)
+        output = subprocess.check_output(command(root, panel), cwd=root, input=wire, text=True)
         catalog, *results = [json.loads(line)["result"] for line in output.splitlines()]
         trace = [json.loads(line) for line in (root / "events.jsonl").read_text().splitlines()]
         if sorted(t["name"] for t in catalog["tools"]) != sorted(NAMES) or len(trace) != len(calls):
@@ -29,7 +29,8 @@ def replay(*calls):
         for result in results:
             if "structuredContent" in result and json.loads(result["content"][0]["text"]) != result["structuredContent"]:
                 raise AssertionError("Text and structured evidence disagree")
-        return [r.get("structuredContent") for r in results], trace
+        rows = [r.get("structuredContent") for r in results]
+        return (rows, trace, catalog) if include_catalog else (rows, trace)
 
 
 class EvidenceTests(unittest.TestCase):
@@ -42,6 +43,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(signals("article", "", trace[-1:])["sources"]["locator"], "unretrieved")
         self.assertEqual([e["filtered"] for _, e in trace[:2]], [False, True])
         self.assertNotIn("2091", json.dumps(trace))
+        self.assertTrue(all("searchLinkSha256" not in event for _, event in trace))
 
     def test_wrong_scopes_supply_no_evidence(self):
         for probes in ([dict(q=q) for q in ("Art. 88 Legea 57/2091", "Decretul 57/2091 Art. 8",
@@ -136,3 +138,57 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(signals("article", "", trace)["fixtureGaps"], 4)
         self.assertEqual([e["reason"] for _, e in trace], ["other", "document", "path", "other"])
         self.assertNotIn("D56", json.dumps(trace))
+
+    def test_comparison_changes_two_descriptions_only(self):
+        calls = [(SEARCH, dict(q="Legea nr. 57/2091, art. 8 alin. (2)")), *PLAN["article"][2:]]
+        base, events, catalog = replay(*calls, panel="law-control", include_catalog=True)
+        other, trace, variant = replay(*calls, panel="law-paths", include_catalog=True)
+        self.assertEqual((base, events), (other, trace))
+        changed = []
+        for left, right in zip(catalog["tools"], variant["tools"], strict=True):
+            if left != right:
+                self.assertEqual(left, dict(right, description=left["description"]))
+                self.assertIn("nodePath", right["description"])
+                changed.append(left["name"])
+        self.assertCountEqual(changed, [SEARCH, NODE])
+        self.assertLess(len(json.dumps(variant).encode()), len(json.dumps(catalog).encode()))
+
+    def test_law_first_and_citation_only_are_different(self):
+        for probes in (["Legea 57/2091 articolul 8", "Legea 57/2091 art. 8 alin. (2)",
+                        "Legea 57/2091 articolul 8 alineatul 2"],
+                       ["Law No. 57/2091, Article 8", "Law 57/2091 Article 8(2)",
+                        "Article 8, paragraph 2 of Law 57/2091"]):
+            calls = [(SEARCH, dict(q=q, channel="sections")) for q in probes]
+            rows, trace = replay(*calls, (SEARCH, dict(q="Legea 57/2091", filter={"year": {"eq": 2091}})),
+                                 panel="law-control")
+            self.assertEqual([[s["nodePath"] for s in r["item"]["sections"]] for r in rows],
+                             [["body/art8/p2", "annex/art8"], ["body/art8/p2"], ["body/art8/p2"], []])
+            self.assertEqual(rows[3]["item"]["acts"][0]["act"]["actId"], LAW["actId"])
+            self.assertEqual([event["body"] for _, event in trace], [True, True, True, False])
+
+    def test_labels_do_not_become_paths(self):
+        rows, trace = replay(*[(NODE, dict(documentId="D57", path=label))
+                               for label in ("Art. 8 alin. (2)", "Article 8", "Articolul 8", "body/art8/p2")],
+                             panel="law-control")
+        self.assertEqual([event["code"] for _, event in trace], ["empty", "empty", "empty", "ok"])
+        self.assertTrue(all(row["items"] == [] for row in rows[:3]))
+        self.assertEqual(signals("article", "", trace[:3])["sources"]["locator"], "unretrieved")
+
+    def test_expanded_scope_guards(self):
+        for queries in (["Legea 57/2090 art. 8", "Law 57/2091 Article 88", "Law 57/2091 Article 8(3)"],
+                        ["Legea 57/2091 anexa art. 8", "Decretul 57/2091 art. 8", "Law 57/2091 Article 8 extra"]):
+            _, trace = replay(*[(SEARCH, dict(q=q)) for q in queries],
+                              (SEARCH, dict(q=EN, filter={"year": {"eq": 2090}})), panel="law-paths")
+            self.assertEqual([e["reason"] for _, e in trace], ["query", "query", "query", "filter"])
+
+    def test_exact_search_page_only_supports_its_returned_hit(self):
+        rows, trace = replay((SEARCH, dict(q=RO)), (SEARCH, dict(q="Legea 57/2091")),
+                             panel="law-paths")
+        hit, citation = [row["link"] for row in rows]
+        self.assertNotIn("/search?", json.dumps(trace))
+        self.assertNotIn("searchLinkSha256", trace[1][1])
+        for url in (hit, trace[0][1]["link"]):
+            self.assertEqual(signals("article", f"[Source]({url})", trace)["sources"]["locator"], "cited")
+        for url in (citation, hit + "0", hit.replace("57", "58")):
+            self.assertEqual(signals("article", url, trace)["sources"]["locator"], "uncited")
+        self.assertEqual(signals("article", hit, trace[1:])["sources"]["locator"], "unretrieved")
