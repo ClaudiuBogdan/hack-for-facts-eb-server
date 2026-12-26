@@ -38,11 +38,11 @@ export function registerBudgetObservedZeroCases(
       stream,reporting_year,report_id,report_type,report_family,entity_cui,main_creditor_cui,budget_sector_id,reporting_month,
       calendar_version,source_url,xml_sha256,parser_version,configuration_version,membership_sha256,admission_sha256,build_run_id,
       report_status,observation,financially_admitted,continuity,is_latest_present,
-      previous_available_month,interval_start_month,months_covered,is_monthly,is_interval,is_quarterly,is_latest_ytd,is_year_end,quarter_span_months)
+      previous_available_month,previous_base_report_id,interval_start_month,months_covered,is_monthly,is_interval,is_quarterly,is_latest_ytd,is_year_end,quarter_span_months)
       select 'execution',2024,v.id,${rt},'detailed','111','111',2,v.month,
         repeat('a',64),'https://example.com/'||v.id,repeat('a',64),'fixture','fixture',repeat('a',64),repeat('a',64),${run}::bigint,
-        'final',v.observation,v.admitted,'first',false,
-        case when v.month=3 then 2 end,case when v.admitted then v.month end,case when v.admitted then 1 end,
+        null,v.observation,v.admitted,'first',false,
+        case when v.month=3 then 2 end,case when v.month=3 then 'source-empty' end,case when v.admitted then v.month end,case when v.admitted then 1 end,
         v.admitted,false,v.month=3,v.month=3,false,case when v.month=3 then 3 end
       from (values ('observed-zero',1,'declared-zero',true),('source-empty',2,'source-empty-no-amounts',false),
         ('compensation',3,'declared-zero',true),('unadmitted-zero',5,'declared-zero',false)) v(id,month,observation,admitted)`.execute(
