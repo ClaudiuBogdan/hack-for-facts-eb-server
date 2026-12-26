@@ -57,6 +57,24 @@ class CaptureTests(unittest.TestCase):
                           (ACT, dict(citation="Law 143/2012 and Law 300/2013")), panel=PANEL)
         self.assertTrue(all("id" not in e for _, e in trace))
 
+    def test_repeated_year_keeps_the_cited_record_and_source(self):
+        for case in DATA["laws"]:
+            law = case["law"]
+            year = int(law.split("/")[1])
+            filters = {"year": {"eq": year}}
+            rows, trace = replay((ACT, dict(citation="Legea " + law)),
+                                 (SEARCH, dict(q="Legea " + law, filter=filters, channel="docs")),
+                                 (SEARCH, dict(q="Law " + law, filter=filters, channel="auto")),
+                                 panel=PANEL)
+            self.assertEqual([e["code"] for _, e in trace], ["ok"] * 3)
+            for row in rows[1:]:
+                self.assertEqual(row["query"]["filter"], filters)
+                hit, = row["item"]["acts"]
+                self.assertEqual(hit["act"]["actId"], rows[0]["item"]["actId"])
+                self.assertEqual(hit["provenance"]["sourceUrl"], PORTAL + case["page"])
+                self.assertEqual(row["meta"]["actsTotal"], 1)
+                self.assertTrue(row["meta"]["totalsExhaustive"])
+
     def test_locations_and_roles(self):
         rows, events = replay(*[(NODE, dict(documentId="f46143", path=p)) for p in ("r23", "r41")],
                          (REFERENCES, dict(actId="52342", direction="out")),
@@ -93,3 +111,45 @@ class CaptureTests(unittest.TestCase):
         self.assertFalse(summarize(record)["editionLink"])
         record["turns"][0] = turn(card, right)
         self.assertTrue(summarize(record)["editionLink"])
+
+
+class YearFilterTests(unittest.TestCase):
+    def test_exact_identity_and_available_version_are_separate(self):
+        from test_members import call
+        for law, expected, latest, loaded in [("544/2001", "170805", "2024-05-10", True),
+                                             ("52/2003", "52115", "2022-03-02", False)]:
+            for prefix in ("Law ", "Legea "):
+                query = dict(q=prefix + law, channel="docs", limit=3,
+                             filter={"year": {"eq": int(law.split("/")[1])}})
+                search, detail = call((SEARCH, query), (ACT, dict(actId=expected)), entry="year-search")
+                hit, = search["structuredContent"]["items"]
+                self.assertEqual(hit["act"]["actId"], expected)
+                self.assertEqual(hit["provenance"]["latestConsolidationDate"], latest)
+                self.assertIs(hit["provenance"]["latestConsolidationLoaded"], loaded)
+                self.assertEqual(detail["structuredContent"]["link"], "https://transparenta.eu/legislation/acts/" + expected)
+
+                source = PORTAL + "282142" if loaded else None
+                self.assertEqual(hit["provenance"]["sourceUrl"], source)
+                self.assertEqual(detail["structuredContent"]["meta"]["versionProvenance"]["sourceUrl"], source)
+                for response in (search, detail):
+                    self.assertNotIn("undefined", response["content"][0]["text"])
+
+    def test_missing_year_and_uncovered_year_are_different(self):
+        from test_members import call
+        query = dict(q="Law 52/2003", channel="docs", limit=3)
+        plain, conflict = call((SEARCH, query), (SEARCH, dict(query, filter={"year": {"eq": 2004}})),
+                               entry="year-search")
+        self.assertEqual(plain["structuredContent"]["items"][0]["act"]["actId"], "52115")
+        self.assertFalse(conflict["structuredContent"]["ok"])
+        self.assertNotIn("items", conflict["structuredContent"])
+
+    def test_baseline_first_hits_can_be_checked_by_id(self):
+        from test_members import call
+        first = [("173519", "rectificare", "f149632"), ("185842", "lege", "f161091")]
+        records = call(*[(ACT, dict(actId=key)) for key, _, _ in first], entry="year-search")
+        for (key, kind, document), result in zip(first, records, strict=True):
+            detail = result["structuredContent"]
+            self.assertEqual(detail["item"]["actId"], key)
+            self.assertEqual(detail["item"]["actType"], kind)
+            self.assertEqual(detail["item"]["canonicalDocumentId"], document)
+            self.assertEqual(detail["link"], "https://transparenta.eu/legislation/acts/" + key)

@@ -1,0 +1,142 @@
+[
+  {
+    "exact": {
+      "actId": "170805",
+      "actType": "lege",
+      "actNumber": "544",
+      "actYear": 2001,
+      "status": "modificat",
+      "canonicalDocumentId": "f257165",
+      "statusStated": true,
+      "version": {
+        "versionKind": "consolidare",
+        "versionDate": "2024-05-10",
+        "amendedAfterPublication": 8,
+        "latestConsolidationDate": "2024-05-10",
+        "latestConsolidationLoaded": true,
+        "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/282142"
+      }
+    },
+    "first": {
+      "actId": "173519",
+      "actType": "rectificare",
+      "actNumber": "544",
+      "actYear": 2001,
+      "status": "in-vigoare",
+      "canonicalDocumentId": "f149632",
+      "statusStated": true,
+      "version": {
+        "versionKind": "original",
+        "versionDate": "2002-02-26",
+        "amendedAfterPublication": 0,
+        "latestConsolidationDate": null,
+        "latestConsolidationLoaded": false,
+        "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/34243"
+      }
+    },
+    "thirdRo": {
+      "actId": "159894",
+      "actType": "decret",
+      "actNumber": "544",
+      "actYear": 2001,
+      "status": "in-vigoare",
+      "canonicalDocumentId": "f148682",
+      "statusStated": true,
+      "version": {
+        "versionKind": "original",
+        "versionDate": "2001-07-18",
+        "amendedAfterPublication": 0,
+        "latestConsolidationDate": null,
+        "latestConsolidationLoaded": false,
+        "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/29615"
+      }
+    },
+    "thirdEn": {
+      "actId": "155755",
+      "actType": "hotarare",
+      "actNumber": "544",
+      "actYear": 2001,
+      "status": "in-vigoare",
+      "canonicalDocumentId": "f14623",
+      "statusStated": true,
+      "version": {
+        "versionKind": "original",
+        "versionDate": "2001-06-20",
+        "amendedAfterPublication": 0,
+        "latestConsolidationDate": null,
+        "latestConsolidationLoaded": false,
+        "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/29062"
+      }
+    }
+  },
+  {
+    "exact": {
+      "actId": "52115",
+      "actType": "lege",
+      "actNumber": "52",
+      "actYear": 2003,
+      "status": "modificat",
+      "canonicalDocumentId": null,
+      "statusStated": true,
+      "version": {
+        "versionKind": "",
+        "versionDate": null,
+        "amendedAfterPublication": 6,
+        "latestConsolidationDate": "2022-03-02",
+        "latestConsolidationLoaded": false,
+        "sourceUrl": null
+      }
+    },
+    "first": {
+      "actId": "185842",
+      "actType": "lege",
+      "actNumber": "436",
+      "actYear": 2003,
+      "status": "in-vigoare",
+      "canonicalDocumentId": "f161091",
+      "statusStated": true,
+      "version": {
+        "versionKind": "original",
+        "versionDate": "2003-11-03",
+        "amendedAfterPublication": 0,
+        "latestConsolidationDate": null,
+        "latestConsolidationLoaded": false,
+        "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/47369"
+      }
+    },
+    "thirdRo": {
+      "actId": "180310",
+      "actType": "decret",
+      "actNumber": "52",
+      "actYear": 2003,
+      "status": "in-vigoare",
+      "canonicalDocumentId": "f116380",
+      "statusStated": true,
+      "version": {
+        "versionKind": "original",
+        "versionDate": "2003-01-28",
+        "amendedAfterPublication": 0,
+        "latestConsolidationDate": null,
+        "latestConsolidationLoaded": false,
+        "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/41462"
+      }
+    },
+    "thirdEn": {
+      "actId": "181007",
+      "actType": "decizie",
+      "actNumber": "52",
+      "actYear": 2003,
+      "status": "in-vigoare",
+      "canonicalDocumentId": "f177129",
+      "statusStated": true,
+      "version": {
+        "versionKind": "original",
+        "versionDate": "2003-03-06",
+        "amendedAfterPublication": 0,
+        "latestConsolidationDate": null,
+        "latestConsolidationLoaded": false,
+        "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/42159"
+      }
+    }
+  }
+]

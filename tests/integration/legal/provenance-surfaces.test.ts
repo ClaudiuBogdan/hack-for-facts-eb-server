@@ -298,6 +298,47 @@ describe('MCP provenance envelopes', () => {
     expect(out.link).toBeUndefined();
   });
 
+  it.each(['Legea 227/2015', 'Law No. 227/2015'])(
+    'retains the exact act and evidence for %s plus its year',
+    async (q) => {
+      const repo: LegalActsRepo = {
+        ...makeActsFake().repo,
+        findActsByCitationNumber: async () => ok([act('66150')]),
+      };
+      const args = { q, channel: 'docs', filter: { year: { eq: 2015 } }, limit: 3 };
+      const search = toolNamed(toolsFor(repo), 'search_legal_acts');
+      const mcp = await search.handler(args);
+      const resolvers = makeLegalResolvers({
+        acts: repo,
+        graph: {} as never,
+        outline: outlineFake,
+        render: {} as never,
+        searchDeps: searchDepsWith([], repo),
+        resolveDeps: {} as never,
+      });
+      const { Query } = resolvers as {
+        Query: { legalSearch(root: null, input: typeof args): Promise<unknown> };
+      };
+      const graphql = await Query.legalSearch(null, args);
+      const facts = {
+        acts: [{ act: { actId: '66150', actYear: 2015 }, provenance: provenance() }],
+        actsTotal: 1,
+        totalsExhaustive: true,
+      };
+      expect(graphql).toMatchObject(facts);
+      expect(mcp).toMatchObject({ ok: true, query: { q, filter: args.filter }, item: facts });
+
+      const conflict = { ...args, filter: { year: { eq: 2016 } } };
+      const bounded = { acts: [], actsTotal: null, totalsExhaustive: false };
+      expect(await Query.legalSearch(null, conflict)).toMatchObject(bounded);
+      expect(await search.handler(conflict)).toMatchObject({
+        ok: true,
+        query: { filter: conflict.filter },
+        item: bounded,
+      });
+    }
+  );
+
   it('search_legal_acts links the bare search page for a query the client would drop', async () => {
     const { repo } = makeActsFake();
     const out = await toolNamed(toolsFor(repo), 'search_legal_acts').handler({

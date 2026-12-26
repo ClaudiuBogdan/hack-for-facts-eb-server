@@ -28,6 +28,7 @@ const law = {
   actNumber: '57',
   actYear: 2091,
   status: 'modificat',
+  statusEvidence: {},
   issuerSlug: 'parlamentul',
 };
 const body = { path: 'body/art8/p2', label: 'Art. 8 alin. (2)', charStart: 85, charEnd: 201 };

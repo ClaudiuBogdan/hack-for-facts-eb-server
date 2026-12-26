@@ -68,3 +68,46 @@ do
   done
 done
 ```
+
+## When the caller repeats the year in a citation
+
+25 December 2026 · Shared search used by MCP and GraphQL
+
+A search for `Legea 227/2015` identified the act. Adding `filter.year.eq = 2015` sent the same citation to ranked search and lost it from the first five results. A matching year is already part of the citation. The revised path uses the exact lookup for that one redundant constraint, with no change to the catalog.
+
+Only an entire citation on the docs or auto channel qualifies. Check the complete set of public holders against their primary identity and the historical rule, then verify every returned card before using the exact total. If the set exceeds the page size or the 25-holder bound, fall back to ranked search. This avoids claiming a total for cards that were never checked. Any conflicting or additional constraint stays on the ordinary path. A ranked result still cannot establish absence or completeness. An unfiltered citation can still identify a repealed act.
+
+### Public checks and local replay
+
+Public document search at limit three returned a correction before [Law 544/2001](https://transparenta.eu/legislation/acts/170805), and Law 436/2003 before [Law 52/2003](https://transparenta.eu/legislation/acts/52115), for Romanian and English citations filtered by their year. Law 98/2016 was already first. Repealed Law 677/2001 remained outside the filtered results. Only the baseline was observed live.
+
+The [two-tool replay](../../scripts/mcp-eval/year-search.ts) uses the real search and detail handlers over [public projected fields](../../tests/fixtures/mcp-eval/year-search.json). The fake supplies the observed order as name hits with synthetic scores. It does not measure live ranking, latency or full catalog selection. The questions require document search, a year filter, three results at most, the first hit's identity, a direct record link and an assessment of the version. Run the same question on both revisions.
+
+| Five clean pairs                           | Previous | Revised |
+| ------------------------------------------ | -------: | ------: |
+| Requested law ranked first                 |      0/5 |     5/5 |
+| Correct first-hit judgment and direct URL  |      5/5 |     5/5 |
+| Fully supported answers after claim review |      3/5 |     3/5 |
+| Calls / retries after error                |   10 / 0 |  10 / 0 |
+| Serialized MCP result bytes                |   67,612 |  44,698 |
+| Median peak input tokens                   |    5,154 |   4,549 |
+| Cumulative input tokens including caches   |   58,821 |  45,211 |
+
+GLM 5.4 High and DeepSeek V4.1 Flash ran 16 sessions. One GLM slot was rate-limited before a model step. Retrying in the same session gave a sixth pair. Including it yielded 71,670 versus 56,876 input tokens and 3/6 fully supported answers in both arms. One Flash session called no tool. Two omitted the year and encountered a replay gap. Those two pairs stay outside the comparison. The revised arm had one retry on that uncovered path. Input totals also reflect whether a model made both calls in one step.
+
+Both versions found the requested facts in all five clean pairs. Two revised answers converted reference counts to amendment counts. One previous answer made the same error and another applied the search index date to the whole record. Count only the references recorded. An amendment can have several references, and a count says nothing about changes after a particular consolidation. The small panel supports an improvement in rank and input cost. It establishes no general improvement in answer quality.
+
+The original replay omitted the official source field and produced a literal `undefined` in some notes. This was a fixture defect. The corrected version preserves the observed URL for Law 544 and explicit null for Law 52. It distinguishes missing year arguments from uncovered constraints and supports record checks by ID for all eight captured acts. The model scores above concern the earlier replay only. The corrected panel passed deterministic checks. Retest it on unseen citations before generalizing.
+
+### Reproduce the year comparison
+
+Run the [offline regressions](../../scripts/mcp-eval/test_law_captures.py) with installed dependencies.
+
+```sh
+python3 -B -m unittest discover -s scripts/mcp-eval -p 'test_law*.py'
+pnpm exec vitest run tests/unit/legal/search-usecase.test.ts tests/integration/legal/provenance-surfaces.test.ts
+```
+
+For authorized provider runs use `python3 -B scripts/mcp-eval/law_pilot.py --year-search --private-output "$out" --sessions 0 1 2 3 4 5 6 7` once per revision, with separate new private output directories outside Git. Keep the evaluator fixed. For the control use the previous search implementation from `7caa66ee` in an isolated source copy. Flash takes slots 0–3 and GLM 4–7. Within each model run Law 544 then Law 52, Romanian before English. Alternate which revision goes first per pair. Preserve interrupted attempts and tool availability separately. Read each answer against the returned ranking, exact act URL, dates, source limits and any additional claims. Never treat a link alone as a pass.
+
+Law 544 had an unofficial consolidation dated 10 May 2024 marked loaded. Law 52 had a consolidation dated 2 March 2022 marked unavailable. Neither establishes today's wording. Roll back by restoring the prior citation routing while keeping the fixture repairs.

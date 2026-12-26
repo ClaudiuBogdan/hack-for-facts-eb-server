@@ -187,6 +187,76 @@ describe('searchLegal — identifier router', () => {
     expect(result.caveats.join(' ')).not.toContain('eligibil');
   });
 
+  const repeatedYear = {
+    q: 'Legea 227/2015',
+    filter: { year: { eq: 2015 } },
+    channel: 'docs' as const,
+    includeHistorical: false,
+    limit: 3,
+  };
+
+  it.each([
+    { filter: { year: { eq: 2016 } } },
+    { filter: { year: { eq: 2015, gte: 2014 } } },
+    { filter: { ...repeatedYear.filter, status: { in: ['abrogat'] } } },
+    { filter: { ...repeatedYear.filter, exclude: { year: { eq: 2015 } } } },
+    { filter: { ...repeatedYear.filter, q: { contains: 'other' } } },
+    { channel: 'sections' as const },
+    { q: 'Legea 227/2015 art. 1' },
+  ])('keeps additional constraints on the ordinary path: %j', async (change) => {
+    let calls = 0;
+    const deps = makeDeps({
+      findActsByCitationNumber: async () => {
+        calls++;
+        return ok([]);
+      },
+    });
+    await searchLegal(deps, { ...repeatedYear, ...change });
+    expect(calls).toBe(0);
+  });
+
+  it('only treats a repeated year as redundant for a complete eligible citation set', async () => {
+    const repealed: LegalActCard = { ...card, status: 'abrogat' };
+    const ranked = { ...asAct(card), actId: 'other' };
+    const read = async (
+      rows: LegalAct[],
+      hydrated: LegalActCard | null,
+      includeHistorical = false
+    ) => {
+      const deps = makeDeps({
+        findActsByCitationNumber: async () => ok(rows),
+        getActCard: async () => ok(hydrated),
+        searchDocs: async () => ok([{ act: ranked, summary: null, score: 1, provenance: null }]),
+      });
+      const result = (
+        await searchLegal(deps, { ...repeatedYear, includeHistorical })
+      )._unsafeUnwrap();
+      return result.acts.map((h) => h.act.actId);
+    };
+    // A joint order may carry the citation as a secondary identity.
+    for (const primary of [{ actYear: 2016 }, { actType: 'ordin' }, { actNumber: '1' }]) {
+      expect(await read([{ ...card, ...primary }], card)).toEqual(['other']);
+    }
+    expect(await read([repealed], repealed)).toEqual(['other']);
+    expect(await read([repealed], repealed, true)).toEqual([card.actId]);
+    expect(await read([card, { ...repealed, actId: '2' }], card)).toEqual(['other']);
+    expect(
+      await read(
+        Array.from({ length: 26 }, (_, i) => ({ ...card, actId: String(i) })),
+        card
+      )
+    ).toEqual(['other']);
+    for (const stale of [
+      null,
+      repealed,
+      { ...card, ended: true },
+      { ...card, actYear: 2016 },
+      { ...card, actId: '2' },
+    ]) {
+      expect(await read([card], stale)).toEqual(['other']);
+    }
+  });
+
   it('a filter.q never rides the shortcut — it is a second text constraint (I-21)', async () => {
     const getActCard = vi.fn(async () => ok(card));
     const deps = makeDeps({ getActCard });
@@ -238,6 +308,27 @@ describe('searchLegal — a citation number is a candidate set (I-21)', () => {
     expect(out.acts).toHaveLength(2);
     expect(out.actsTotal).toBe(7);
     expect(out.totalsExhaustive).toBe(true);
+  });
+
+  it('a repeated year can count all issuers only when every card fits', async () => {
+    const run = async (rows: LegalActCard[], limit: number) =>
+      (
+        await searchLegal(ordinDeps(rows), {
+          ...ask('Ordinul 1/2020', limit),
+          filter: { year: { eq: 2020 } },
+        })
+      )._unsafeUnwrap();
+    const out = await run(ordin1of2020, 7);
+    expect(out.acts).toHaveLength(7);
+    expect(out.actsTotal).toBe(7);
+    expect(out.totalsExhaustive).toBe(true);
+    expect(out.caveats[0]).toContain('7 acte');
+
+    for (const last of [ordin1of2020[6]!, { ...ordin1of2020[6]!, status: 'abrogat' as const }]) {
+      const page = await run([...ordin1of2020.slice(0, 6), last], 2);
+      expect(page.totalsExhaustive).toBe(false);
+      expect(page.actsTotal).toBeNull();
+    }
   });
 
   it('a set larger than the read is not exhaustive and has no total', async () => {
