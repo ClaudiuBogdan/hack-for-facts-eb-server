@@ -44,7 +44,8 @@ export function registerNativeExecutionSeriesCases(
     expect(creditor!.data[0]!.y.minus(new Exact(200).div(281105)).abs().lt('1e-35')).toBe(true);
     const bounds = (await run([input({ aggregate_min_amount: 1000 })]))._unsafeUnwrap()[0]!;
     expect(bounds.data).toEqual([]);
-    expect(bounds.missingPeriods).toEqual(['2018']);
+    // BUD-B043: the years the amount filter leaves out count as missing too; only 2018 has no population.
+    expect(bounds.missingPeriods).toEqual(['2018', '2019', '2020']);
     expect((await run([input({ entity_cuis: ['991', 'missing'] })]))._unsafeUnwrapErr().type).toBe(
       'ServiceUnavailable'
     );
@@ -170,6 +171,14 @@ export function registerNativeExecutionSeriesCases(
       ).toBeNull();
       expect(await readGroupedPopulationAnchors(db, { kind: 'allUats' })).toBeNull();
       await sql`delete from core.public_entities where cui='native-missing'`.execute(db);
+      // Spending in every selected year: a year is missing here only for want of a population.
+      await sql`insert into budget.execution_line_items
+        (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,
+         main_creditor_cui,budget_sector_id,account_category,functional_code,economic_code,
+         ytd_amount,monthly_amount,quarterly_amount,is_monthly,is_quarterly,is_yearly,quarter)
+        select 'native-sector-'||y,'fixture',1,y,12,'native-sector','Executie bugetara detaliata',
+          'native-sector',1,'ch','65.02.04','20.01.30',100,0,0,false,false,true,null
+        from unnest(array[2023,2024,2025]) y`.execute(db);
       const run = makeNativeExecutionSeries(db, await nativeBudgetAdmission(db), sector, {
         yearly: async () => ok(null),
       });
@@ -184,6 +193,9 @@ export function registerNativeExecutionSeriesCases(
       )._unsafeUnwrap()[0]!;
       expect(parent.missingPeriods).toEqual(['2023', '2024', '2025']);
     } finally {
+      await sql`delete from budget.execution_line_items where entity_cui='native-sector'`.execute(
+        db
+      );
       await sql`delete from core.public_entities where cui in ('native-pmb','native-sector','native-missing')`.execute(
         db
       );

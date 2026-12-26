@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeLearningProgressRepo } from '@/modules/learning-progress/index.js';
 import { makeNotificationsRepo } from '@/modules/notifications/index.js';
 
-import { dockerAvailable } from './setup.js';
+import { dockerCliUp } from './disposable-postgres.js';
 
 import type { UserDatabase } from '@/infra/database/user/types.js';
 import type { UpsertInteractiveRecordInput } from '@/modules/learning-progress/core/types.js';
@@ -56,7 +56,7 @@ const learningCount = async (userId: string) =>
   ).rows[0]?.n;
 
 // Explicit environment override is a disposable, task-owned DB only. Never real user data.
-describe.skipIf(supplied === undefined && !dockerAvailable)('user transaction ownership', () => {
+describe.skipIf(supplied === undefined && !dockerCliUp())('user transaction ownership', () => {
   beforeAll(async () => {
     if (supplied !== undefined) {
       const url = new URL(supplied);

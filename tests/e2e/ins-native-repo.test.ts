@@ -108,6 +108,20 @@ const MIGRATION_SHA256: Readonly<Record<string, string>> = {
     '504717852207bab89c352ce9326c900c25263eed8d823aafb53e3200d2c062a7',
   '20260902T100100__core_territory_l2_shape.ts':
     'c7df922a6645a71b47dba955947e3d91a0919cb0a369cc7a4ee232e1a4311385',
+  // Report periods, the parsed reports and their admissions: the execution aggregate reads them to
+  // keep a declared zero (0b854764). The reports table goes into the schema the candidates create.
+  '20260908T180000__commitment_candidates.ts':
+    '3bf1dd2be4bb7da73a4f319a32c4b1bff6444c32d20910bb17eddadd423c6e2d',
+  '20260909T011000__budget_source_periods.ts':
+    'fb22c282eeea8e4e406176cb8e8a73d98c33f8f3cc7cbae26468d395a84c8038',
+  '20260909T012000__execution_source_status.ts':
+    'a9e8b49cf77f8329723caffafd17499461d76c703ba4787ca741a8c1c75cdbd3',
+  '20260910T010000__budget_period_predecessors.ts':
+    '1cfcad527da6aaa58151420c245119e74ccc1552c40cdc4ff5a49a75ea613597',
+  '20260612T120000__budget_staging_reports.ts':
+    'fa7d50e0532e8f5390dec230d780f32972ef090ddf98ddfff524b82cb8f7aa1c',
+  '20260910T013000__report_admissions.ts':
+    '7140837101e6e9ae031409ee89f716d5697f4ee80cc16680b0e74bc841a5d930',
 
   '20260811T140000__ins_prod_schema.ts':
     '7a4c6bf0a386e68f3485773e8252ace9651a45da93daeabb698b34aa4d2961d2',
@@ -430,7 +444,7 @@ beforeAll(async () => {
   pgClient = new pg.Client({ connectionString });
   await pgClient.connect();
   // Release each schema's partition locks before dropping the next one.
-  for (const schema of ['budget', 'ins', 'companies', 'core', 'etl']) {
+  for (const schema of ['budget', 'budget_staging', 'ins', 'companies', 'core', 'etl']) {
     await pgClient.query(`drop schema if exists ${schema} cascade`);
   }
   await pgClient.query('create extension if not exists unaccent');

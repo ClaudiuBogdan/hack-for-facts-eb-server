@@ -158,6 +158,16 @@ const MIGRATION_SHA256: Readonly<Record<string, string>> = {
     '3bf1dd2be4bb7da73a4f319a32c4b1bff6444c32d20910bb17eddadd423c6e2d',
   '20260909T011000__budget_source_periods.ts':
     'fb22c282eeea8e4e406176cb8e8a73d98c33f8f3cc7cbae26468d395a84c8038',
+  // Report periods, the parsed reports and their admissions: the execution aggregate reads them to
+  // keep a declared zero (0b854764). The reports table goes into the schema the candidates create.
+  '20260909T012000__execution_source_status.ts':
+    'a9e8b49cf77f8329723caffafd17499461d76c703ba4787ca741a8c1c75cdbd3',
+  '20260910T010000__budget_period_predecessors.ts':
+    '1cfcad527da6aaa58151420c245119e74ccc1552c40cdc4ff5a49a75ea613597',
+  '20260612T120000__budget_staging_reports.ts':
+    'fa7d50e0532e8f5390dec230d780f32972ef090ddf98ddfff524b82cb8f7aa1c',
+  '20260910T013000__report_admissions.ts':
+    '7140837101e6e9ae031409ee89f716d5697f4ee80cc16680b0e74bc841a5d930',
   // The reported execution summaries, transfers included: the budget reads' only path since
   // 2 Dec 2026 (BUD-1WE7). It reads budget.execution_line_items only.
   '20261113T214000__budget_reported_execution_summaries.ts':
@@ -589,7 +599,7 @@ beforeAll(async () => {
   pgClient = new pg.Client({ connectionString });
   await pgClient.connect();
   await pgClient.query(
-    'drop schema if exists companies cascade; drop schema if exists budget cascade; drop schema if exists core cascade; drop schema if exists etl cascade;'
+    'drop schema if exists companies cascade; drop schema if exists budget cascade; drop schema if exists budget_staging cascade; drop schema if exists core cascade; drop schema if exists etl cascade;'
   );
 
   const pool = new pg.Pool({ connectionString });
