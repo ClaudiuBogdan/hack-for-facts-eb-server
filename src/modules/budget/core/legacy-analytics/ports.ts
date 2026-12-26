@@ -37,6 +37,24 @@ export interface LegacyExecutionAggregateRepo {
   ): Promise<Result<LegacyAggregateResult, ApiError>>;
 }
 
+/** One period a series asks for: its label, and the month or quarter inside the year (1 for a year). */
+export interface SelectedPeriod {
+  readonly x: string;
+  readonly year: number;
+  readonly sub: number;
+}
+
+/**
+ * For each series, the labels of `periods` in which at least one of its institutions has a figure
+ * before any chapter, line or amount filter: such a period is left out by the filter, not missing.
+ */
+export type ReadReportedPeriods = (
+  series: readonly {
+    readonly query: LegacyAggregateQuery;
+    readonly periods: readonly SelectedPeriod[];
+  }[]
+) => Promise<Result<readonly ReadonlySet<string>[], ApiError>>;
+
 /**
  * Program D2 `factor_kind` vocabulary (the `core.normalization_factors`
  * discriminator), with the D2 REPRESENTATION per kind — an adapter must return

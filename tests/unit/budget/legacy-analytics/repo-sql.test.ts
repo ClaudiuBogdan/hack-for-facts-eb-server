@@ -90,6 +90,44 @@ describe('legacy executionAnalytics aggregate SQL', () => {
     expect(sql).not.toContain('join core.');
   });
 
+  it('asks which periods were reported in one statement, before every chapter, line and amount filter', async () => {
+    const captured: Captured[] = [];
+    const repo = makeLegacyAnalyticsRepo(
+      makeCapturingDb(captured, () => [{ series: 1, x: '2022' }])
+    );
+    const query = (f: Partial<LegacyAnalyticsFilter>) => cleanFilter(filter(f))._unsafeUnwrap();
+    const periods = [
+      { x: '2022', year: 2022, sub: 1 },
+      { x: '2023', year: 2023, sub: 1 },
+    ];
+    const reported = await repo.reportedPeriods([
+      { query: query({}), periods: [] },
+      {
+        query: query({
+          entity_cuis: ['111', '222'],
+          main_creditor_cui: '333',
+          functional_prefixes: ['87'],
+          economic_codes: ['20.01'],
+          item_min_amount: 5,
+          aggregate_min_amount: 6,
+          aggregate_max_amount: 7,
+        }),
+        periods,
+      },
+      { query: query({ county_codes: ['XX'] }), periods },
+    ]);
+    expect(reported._unsafeUnwrap()).toEqual([new Set(), new Set(['2022']), new Set()]);
+    const reads = captured.filter((c) => c.sql.includes('mv_execution_reported_annual'));
+    expect(reads).toHaveLength(1);
+    const sql = flat(reads[0]?.sql ?? '');
+    expect(sql.split('union all')).toHaveLength(2);
+    expect(sql).not.toMatch(/functional_code|economic_code|account_category|amount/u);
+    expect(sql).toContain('"eli"."entity_cui" in (');
+    expect(sql).toContain('"eli"."main_creditor_cui" = ');
+    expect(sql).toContain('"t"."county_code" in (');
+    for (const value of ['87', '20.01', 5, 6, 7]) expect(reads[0]?.parameters).not.toContain(value);
+  });
+
   it('omitted report_type → a parameterized IN over the three supported execution literals (never a bare scan)', async () => {
     const { aggregate } = await run(filter());
     const sql = flat(aggregate.sql);

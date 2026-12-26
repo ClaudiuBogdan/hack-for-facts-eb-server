@@ -4,10 +4,17 @@ import { sql, type Kysely } from 'kysely';
 import { expect } from 'vitest';
 
 import { cleanFilter } from '@/modules/budget/core/legacy-analytics/clean.js';
+import { selectedPeriodLabels } from '@/modules/budget/core/legacy-analytics/native-normalize.js';
 import { makeBudgetRepo } from '@/modules/budget/shell/repo/budget-repo.js';
-import { legacyAggregateSql } from '@/modules/budget/shell/repo/legacy-analytics-repo.js';
+import {
+  legacyAggregateSql,
+  makeLegacyAnalyticsRepo,
+} from '@/modules/budget/shell/repo/legacy-analytics-repo.js';
 
-import type { LegacyAnalyticsFilter } from '@/modules/budget/core/legacy-analytics/types.js';
+import type {
+  LegacyAnalyticsFilter,
+  LegacyFrequency,
+} from '@/modules/budget/core/legacy-analytics/types.js';
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
 type Fixture = (run: (db: Kysely<ProdDatabase>) => Promise<void>) => Promise<void>;
@@ -86,6 +93,25 @@ export function registerBudgetObservedZeroCases(
       expect(await read({ main_creditor_cui: '222' })).toEqual([]);
       expect(await read({ budget_sector_ids: ['5'] })).toEqual([]);
       expect(await read({ exclude: { report_ids: ['observed-zero'] } })).toEqual([[3, '-25']]);
+      // Reported: the admitted zero of January and the lines of March. Not reported: the empty report
+      // of February, April without a report, and the zero of May nobody admitted.
+      const reported = async (frequency: LegacyFrequency, dates: string[]) => {
+        const query = cleanFilter({
+          ...filter,
+          functional_prefixes: ['99'],
+          report_period: { type: frequency, selection: { dates } },
+        })._unsafeUnwrap();
+        const periods = selectedPeriodLabels(query.period, frequency);
+        const [labels] = (
+          await makeLegacyAnalyticsRepo(db).reportedPeriods([{ query, periods }])
+        )._unsafeUnwrap();
+        return [...labels!].sort();
+      };
+      expect(
+        await reported('MONTH', ['2024-01', '2024-02', '2024-03', '2024-04', '2024-05'])
+      ).toEqual(['2024-01', '2024-03']);
+      expect(await reported('QUARTER', ['2024-Q1', '2024-Q2'])).toEqual(['2024-Q1']);
+      expect(await reported('YEAR', ['2024', '2025'])).toEqual(['2024']);
       const repo = makeBudgetRepo(db);
       const query = {
         reportType: 'EXECUTION_DETAILED' as const,

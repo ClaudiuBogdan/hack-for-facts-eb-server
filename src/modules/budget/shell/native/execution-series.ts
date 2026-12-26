@@ -33,21 +33,26 @@ export function makeNativeExecutionSeries(deps: NativeExecutionSeriesAdapterDeps
       factors: ready.value,
       ...(deps.onCapped === undefined ? {} : { onCapped: deps.onCapped }),
     };
-    if (!plans.some((plan) => plan.mode === 'per_capita'))
+    if (!plans.some((plan) => plan.mode === 'per_capita')) {
+      const aggregate = makeLegacyAnalyticsRepo(deps.db);
       return nativeExecutionSeries(
         {
           ...base,
-          aggregate: makeLegacyAnalyticsRepo(deps.db),
+          aggregate,
+          reportedPeriods: aggregate.reportedPeriods,
           annualPopulation: () => Promise.resolve(ok(new Map())),
         },
         inputs
       );
+    }
     return deps.population.withSnapshot((snapshot) => {
       const population = new Map<string, ReturnType<typeof readNativeAnnualScopePopulation>>();
+      const aggregate = makeLegacyAnalyticsRepo(snapshot.trx);
       return nativeExecutionSeries(
         {
           ...base,
-          aggregate: makeLegacyAnalyticsRepo(snapshot.trx),
+          aggregate,
+          reportedPeriods: aggregate.reportedPeriods,
           annualPopulation: (scope, years) => {
             const key = JSON.stringify([scope, years]);
             let value = population.get(key);

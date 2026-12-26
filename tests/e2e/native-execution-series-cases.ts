@@ -44,8 +44,7 @@ export function registerNativeExecutionSeriesCases(
     expect(creditor!.data[0]!.y.minus(new Exact(200).div(281105)).abs().lt('1e-35')).toBe(true);
     const bounds = (await run([input({ aggregate_min_amount: 1000 })]))._unsafeUnwrap()[0]!;
     expect(bounds.data).toEqual([]);
-    // BUD-B043: the years the amount filter leaves out count as missing too; only 2018 has no population.
-    expect(bounds.missingPeriods).toEqual(['2018', '2019', '2020']);
+    expect(bounds.missingPeriods).toEqual(['2018']);
     expect((await run([input({ entity_cuis: ['991', 'missing'] })]))._unsafeUnwrapErr().type).toBe(
       'ServiceUnavailable'
     );
@@ -59,6 +58,36 @@ export function registerNativeExecutionSeriesCases(
     expect((await bad([input({ normalization: 'total' })]))._unsafeUnwrap()[0]!.data).toHaveLength(
       3
     );
+  });
+  it('a year is missing only when none of the chosen institutions reported it, whatever the filter', async () => {
+    const db = database();
+    const run = makeNativeExecutionSeries(db, await nativeBudgetAdmission(db), undefined, {
+      yearly: async () => ok(null),
+    });
+    // 991 reported 2018 to 2020, 300 a year; 'never' reported nothing; nobody reported 2021.
+    const years = { type: 'YEAR' as const, selection: { dates: ['2018', '2019', '2020', '2021'] } };
+    const missing = async (extra: Partial<LegacyAnalyticsInput['filter']>) => {
+      const [series] = (
+        await run([input({ normalization: 'total', report_period: years, ...extra })])
+      )._unsafeUnwrap();
+      return [series!.data.map((p) => p.x), series!.missingPeriods];
+    };
+    const reported = ['2018', '2019', '2020'];
+    expect(await missing({})).toEqual([reported, ['2021']]);
+    expect(await missing({ aggregate_min_amount: 1000 })).toEqual([[], ['2021']]);
+    expect(await missing({ aggregate_max_amount: 10 })).toEqual([[], ['2021']]);
+    expect(await missing({ functional_codes: ['not-present'] })).toEqual([[], ['2021']]);
+    expect(await missing({ item_min_amount: 150, functional_prefixes: ['99'] })).toEqual([
+      [],
+      ['2021'],
+    ]);
+    const both = { entity_cuis: ['991', 'never'], functional_codes: ['not-present'] };
+    expect(await missing(both)).toEqual([[], ['2021']]);
+    expect(await missing({ ...both, entity_cuis: ['never'] })).toEqual([[], [...reported, '2021']]);
+    expect(await missing({ ...both, main_creditor_cui: '993' })).toEqual([
+      [],
+      [...reported, '2021'],
+    ]);
   });
   it('native execution series preload CPI FX with pool one and reuse one annual read for five inputs', async () => {
     const db = singleConnection();
