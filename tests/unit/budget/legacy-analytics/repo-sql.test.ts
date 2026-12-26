@@ -96,8 +96,10 @@ describe('legacy executionAnalytics aggregate SQL', () => {
     const chosen = sql.slice(sql.indexOf('from budget.scope_periods'), sql.indexOf('offset 0'));
     // Before the fence: the chosen institutions and the periods without a total, nothing dearer.
     expect(chosen).toContain('"t"."county_code" in (');
-    expect(chosen).toContain('not exists (select from totals');
+    expect(chosen).toContain('not exists (select from totals t');
     expect(chosen).not.toMatch(/budget_staging|execution_line_items/u);
+    // One report is enough for a period: the look at them stops at the first.
+    expect(chosen).toContain('where exists (select from (select r.* from reports r');
     const checks = sql.slice(sql.indexOf('offset 0'));
     expect(checks.indexOf('f.account_category=')).toBeGreaterThan(-1);
     expect(checks.indexOf('f.account_category=')).toBeLessThan(
