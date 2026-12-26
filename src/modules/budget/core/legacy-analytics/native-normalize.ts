@@ -8,6 +8,7 @@ import { formatPeriodLabel, previousPeriodLabel } from './period.js';
 import { exactYearMoneyMultipliers } from './yearly-multipliers.js';
 
 import type { NominalPoint, NormalizationContext } from './normalize.js';
+import type { SelectedPeriod } from './ports.js';
 import type {
   LegacyFrequency,
   LegacySeriesPoint,
@@ -19,7 +20,7 @@ import type { ApiError } from '@/modules/shared/index.js';
 
 /** The same intersection as the SQL period predicates; no sparse-date expansion. */
 export function selectedPeriodLabels(period: PeriodPlan, frequency: LegacyFrequency) {
-  const labels: { x: string; year: number }[] = [];
+  const labels: SelectedPeriod[] = [];
   const last = frequency === 'MONTH' ? 12 : frequency === 'QUARTER' ? 4 : 1;
   const tuples =
     period.tupleList === undefined
@@ -37,23 +38,26 @@ export function selectedPeriodLabels(period: PeriodPlan, frequency: LegacyFreque
       )
         continue;
       if (tuples !== undefined && !tuples.has(`${String(year)}:${String(sub)}`)) continue;
-      labels.push({ x: formatPeriodLabel(year, sub, frequency), year });
+      labels.push({ x: formatPeriodLabel(year, sub, frequency), year, sub });
     }
   }
   return labels;
 }
 
-export function normalizeNativePoints(
+export function normalizeNativePoints<P extends { readonly x: string; readonly year: number }>(
   nominal: readonly NominalPoint[],
   plan: NormalizationPlan,
   context: NormalizationContext,
   frequency: LegacyFrequency,
-  selected: readonly { readonly x: string; readonly year: number }[],
+  selected: readonly P[],
   populations?: YearlySeries
 ): Result<
   {
     points: readonly LegacySeriesPoint[];
+    /** No population or rate for the period, or no value before it to grow from. */
     missingPeriods: readonly string[];
+    /** No value, and nothing here says why: not reported, or left out by the series' own filter. */
+    withoutValue: readonly P[];
     cpiBaseYear: number | null;
   },
   ApiError
@@ -93,7 +97,6 @@ export function normalizeNativePoints(
       })
     : normalized;
   const present = new Set(points.map((p) => p.x));
-  for (const p of selected) if (!present.has(p.x)) missing.add(p.x);
   const cpiBaseYear =
     plan.mode !== 'percent_gdp' && plan.inflationAdjusted && context.cpiIndex !== undefined
       ? ([...context.cpiIndex.keys()].sort((a, b) => b - a)[0] ?? null)
@@ -101,6 +104,7 @@ export function normalizeNativePoints(
   return ok({
     points: points.sort((a, b) => a.x.localeCompare(b.x)),
     missingPeriods: [...missing].sort(),
+    withoutValue: selected.filter((p) => !present.has(p.x) && !missing.has(p.x)),
     cpiBaseYear,
   });
 }

@@ -53,6 +53,7 @@ import {
   type ProdDatabase,
 } from '@/modules/shared/index.js';
 
+import { execMvTable } from './budget-repo-shared.js';
 import { FUNDING_SOURCE_NO_MATCH } from './filter-helpers.js';
 import { makeFundingSourceMap, type FundingSourceMapLoader } from './funding-source-map.js';
 import { inList, notInNullSafe, legacyEntityConditions } from './legacy-entity-predicates.js';
@@ -66,6 +67,7 @@ import {
   LEGACY_ANALYTICS_MAX_POINTS,
   type LegacyAggregateResult,
   type LegacyExecutionAggregateRepo,
+  type ReadReportedPeriods,
 } from '../../core/legacy-analytics/ports.js';
 
 import type { LegacyAggregateQuery, LegacyFrequency } from '../../core/legacy-analytics/types.js';
@@ -346,6 +348,67 @@ export const categoryZeroPredicate = (q: LegacyAggregateQuery): RawBuilder<unkno
         and f.report_id=p.report_id and f.account_category=${q.accountCategory})`;
 };
 
+/** The joins the institution filters of `q` read, on relation `eli`. */
+const institutionJoins = (q: LegacyAggregateQuery): RawBuilder<unknown> => {
+  const needs = legacyJoinNeeds(q);
+  return sql`${
+    needs.entity ? sql`left join core.public_entities as e on e.cui = eli.entity_cui` : sql``
+  } ${
+    q.search === undefined
+      ? sql``
+      : sql`left join core.organizations as o on o.cui = eli.entity_cui`
+  } ${needs.territory ? sql`left join core.territories as t on t.id = e.territory_id` : sql``}`;
+};
+
+/**
+ * Of each series' periods, those one of its institutions has a figure for, whatever chapter, line or
+ * amount filter the series sets: a summary row (income or spending), or an admitted report, which
+ * can hold no line at all. Only the institutions, the main creditor and the report type narrow it.
+ */
+export const reportedPeriodsSql = (
+  series: Parameters<ReadReportedPeriods>[0]
+): RawBuilder<{ series: number; x: string }> =>
+  sql`${sql.join(
+    series.flatMap(({ query: q, periods }, index) => {
+      if (periods.length === 0) return [];
+      const joins = institutionJoins(q);
+      const creditor = sql.ref('eli.main_creditor_cui');
+      const scope = andConditions([
+        inList(
+          sql.ref('eli.report_type'),
+          q.reportType === null ? ALL_EXECUTION_REPORT_TYPE_LITERALS : [q.reportType]
+        ),
+        ...(q.mainCreditorCui === undefined ? [] : [sql`${creditor} = ${q.mainCreditorCui}`]),
+        ...(q.exclude?.mainCreditorCui === undefined
+          ? []
+          : [sql`(${creditor} is null or ${creditor} <> ${q.exclude.mainCreditorCui})`]),
+        ...legacyEntityConditions(q, 'eli.entity_cui'),
+      ]);
+      const [summary, report] = {
+        YEAR: [sql`true`, sql`eli.is_latest_ytd`],
+        QUARTER: [
+          sql`eli.quarter = g.sub`,
+          sql`eli.is_quarterly and (eli.reporting_month + 2) / 3 = g.sub`,
+        ],
+        MONTH: [sql`eli.month = g.sub`, sql`eli.is_monthly and eli.reporting_month = g.sub`],
+      }[q.frequency];
+      return [
+        sql`select ${index}::int as series, g.x
+          from unnest(
+            ${periods.map((p) => p.x)}::text[],
+            ${periods.map((p) => p.year)}::int[],
+            ${periods.map((p) => p.sub)}::int[]
+          ) as g(x, year, sub)
+          where exists (select from ${sql.table(execMvTable(q.frequency))} as eli ${joins}
+              where eli.year = g.year and ${summary} and ${scope})
+            or exists (select from budget.scope_periods as eli ${joins}
+              where eli.stream = 'execution' and eli.financially_admitted
+                and eli.reporting_year = g.year and ${report} and ${scope})`,
+      ];
+    }),
+    sql` union all `
+  )}`;
+
 /** The full aggregate statement (exported so tests can EXPLAIN the real SQL). */
 export const legacyAggregateSql = (
   q: LegacyAggregateQuery,
@@ -354,13 +417,7 @@ export const legacyAggregateSql = (
   const year = sql.ref('eli.reporting_year');
   const period = periodColumn(q.frequency);
   const amount = amountColumn(q.frequency);
-  const joins = legacyJoinNeeds(q);
-  const entityJoin = joins.entity
-    ? sql`left join core.public_entities as e on e.cui = eli.entity_cui`
-    : sql``;
-  const territoryJoin = joins.territory
-    ? sql`left join core.territories as t on t.id = e.territory_id`
-    : sql``;
+  const joins = institutionJoins(q);
   const where = andConditions(legacyAggregateConditions(q, toStoredFundingId));
   const zeroWhere = andConditions(
     legacyAggregateConditions(q, toStoredFundingId, {
@@ -370,17 +427,13 @@ export const legacyAggregateSql = (
       hasFactDimensions: false,
     })
   );
-  const searchJoin =
-    q.search === undefined
-      ? sql``
-      : sql`left join core.organizations as o on o.cui = eli.entity_cui`;
   // An admitted zero-row report is an observed zero for every line subset.
   // Check for facts BEFORE line filters: a zero YTD after nonzero YTD contains
   // signed compensation rows and must never be replaced by a synthetic zero.
   return sql<AggregatedRow>`
     with amounts as (
       select ${year} as year, ${period} as period_value, sum(${amount}) as amount
-      from budget.execution_line_items as eli ${entityJoin} ${searchJoin} ${territoryJoin}
+      from budget.execution_line_items as eli ${joins}
       where ${where} group by ${year}, ${period}
       union all
       select ${year} as year, ${period} as period_value, 0::numeric as amount
@@ -390,7 +443,7 @@ export const legacyAggregateSql = (
           and not exists(select from budget.execution_line_items f
             where f.reporting_year=p.reporting_year and f.report_type=p.report_type and f.report_id=p.report_id)
           or ${categoryZeroPredicate(q)})
-      ) eli ${entityJoin} ${searchJoin} ${territoryJoin}
+      ) eli ${joins}
       where ${zeroWhere} group by ${year}, ${period}
     ) select year,period_value,sum(amount)::text as amount from amounts
     group by year,period_value ${havingClause(q, sql`sum(amount)`)}
@@ -408,6 +461,13 @@ const isStatementTimeout = (error: unknown): boolean => {
   return message.includes('statement timeout');
 };
 
+const readFailure = (error: unknown): ApiError =>
+  isStatementTimeout(error)
+    ? timeoutError('Analytics query timed out')
+    : // Static message: the driver text stays in `cause` for the log, never in
+      // the ApiError the resolver forwards to the client (review B/F13).
+      databaseError('Analytics query failed', error);
+
 export interface LegacyAnalyticsRepoOptions {
   /** Injectable for tests; defaults to the compat-view loader over `db`. */
   readonly fundingSourceMap?: FundingSourceMapLoader;
@@ -416,8 +476,16 @@ export interface LegacyAnalyticsRepoOptions {
 export const makeLegacyAnalyticsRepo = (
   db: Db,
   options?: LegacyAnalyticsRepoOptions
-): LegacyExecutionAggregateRepo => {
+): LegacyExecutionAggregateRepo & { readonly reportedPeriods: ReadReportedPeriods } => {
   const fundingSourceMap = options?.fundingSourceMap ?? makeFundingSourceMap(db);
+
+  const readRows = <T>(statement: RawBuilder<T>): Promise<T[]> => {
+    const read = async (trx: Db) => {
+      await STATEMENT_TIMEOUT_SQL.execute(trx);
+      return (await statement.execute(trx)).rows;
+    };
+    return db.isTransaction ? read(db) : db.transaction().setAccessMode('read only').execute(read);
+  };
 
   const legacyExecutionAggregate = async (
     q: LegacyAggregateQuery
@@ -430,14 +498,7 @@ export const makeLegacyAnalyticsRepo = (
         : (): number | undefined => undefined;
       const statement = legacyAggregateSql(q, toStoredId);
 
-      const read = async (trx: Db) => {
-        await STATEMENT_TIMEOUT_SQL.execute(trx);
-        return (await statement.execute(trx)).rows;
-      };
-      const rows = await (db.isTransaction
-        ? read(db)
-        : db.transaction().setAccessMode('read only').execute(read));
-
+      const rows = await readRows(statement);
       const capped = rows.length > LEGACY_ANALYTICS_MAX_POINTS;
       const kept = capped ? rows.slice(0, LEGACY_ANALYTICS_MAX_POINTS) : rows;
       return ok({
@@ -445,14 +506,20 @@ export const makeLegacyAnalyticsRepo = (
         capped,
       });
     } catch (error) {
-      if (isStatementTimeout(error)) {
-        return err(timeoutError('Analytics query timed out'));
-      }
-      // Static message: the driver text stays in `cause` for the log, never in
-      // the ApiError the resolver forwards to the client (review B/F13).
-      return err(databaseError('Analytics query failed', error));
+      return err(readFailure(error));
     }
   };
 
-  return { legacyExecutionAggregate };
+  const reportedPeriods: ReadReportedPeriods = async (series) => {
+    try {
+      const reported = series.map(() => new Set<string>());
+      for (const row of await readRows(reportedPeriodsSql(series)))
+        reported[row.series]?.add(row.x);
+      return ok(reported);
+    } catch (error) {
+      return err(readFailure(error));
+    }
+  };
+
+  return { legacyExecutionAggregate, reportedPeriods };
 };
