@@ -335,15 +335,34 @@ describe('joins and D6', () => {
     }
   });
 
-  it('joins parties plainly for whole-table totals', async () => {
-    const { sql } = await run((r) => r.totals({ filter: {}, groupBy: 'supplier', ...PAGE }));
-    expect(sql).toContain(`left join "procurement_v3"."da_parties_public" b
-    on b.source_name = p.source_name and b.party_kind = 'buyer'
-   and b.portal_party_id = p.buyer_party_id`);
-    expect(sql).toContain(`left join "procurement_v3"."da_parties_public" s
-    on s.source_name = p.source_name and s.party_kind = 'supplier'
-   and s.portal_party_id = p.supplier_party_id`);
-    expect(sql).not.toContain('left join lateral');
+  it('totals join only the party a group shows, and the overall line joins none', async () => {
+    const plainJoin = (alias: string, kind: string) =>
+      `left join "procurement_v3"."da_parties_public" ${alias}
+    on ${alias}.source_name = p.source_name and ${alias}.party_kind = '${kind}'
+   and ${alias}.portal_party_id = p.${kind}_party_id`;
+    for (const groupBy of ['buyer', 'supplier', 'cpvDivision', 'month', 'year', null] as const) {
+      // A buyer filter: the purchases answer it, never a supplier rollup.
+      const { captured, sql } = await run((r) =>
+        r.totals({ filter: { buyerFiscalCode: '4305857' }, groupBy, ...PAGE })
+      );
+      const over = captured.filter((q) => q.sql.includes('from "procurement_v3"."da_purchases" p'));
+      const isGrouped = (q: CapturedQuery) => q.sql.includes('group by');
+      const overall = over.filter((q) => !isGrouped(q));
+      expect(overall, String(groupBy)).toHaveLength(1);
+      expect(overall[0]?.sql, String(groupBy)).not.toContain('left join');
+      const grouped = over.filter(isGrouped);
+      // No group read: the page past the end counts the groups, so two statements group.
+      expect(grouped, String(groupBy)).toHaveLength(groupBy === null ? 0 : 2);
+      for (const { sql: text } of grouped)
+        for (const [alias, kind] of [
+          ['b', 'buyer'],
+          ['s', 'supplier'],
+        ] as const)
+          expect(text.includes(plainJoin(alias, kind)), `${String(groupBy)}: ${kind}`).toBe(
+            groupBy === kind
+          );
+      expect(sql, String(groupBy)).not.toContain('left join lateral');
+    }
   });
 
   it('counts a list without a party join, supplier filter included', async () => {

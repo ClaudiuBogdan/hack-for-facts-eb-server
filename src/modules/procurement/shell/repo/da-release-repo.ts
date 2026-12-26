@@ -339,7 +339,7 @@ const LIST_PHASES = {
 const namedSupplier = (columns: Columns) =>
   namedSupplierSql(columns.supplierDisclosure, columns.supplierDisclosed);
 
-/** The filter's conditions over `p`, with `b` and `s` joined. */
+/** The filter's conditions, over `p` alone: none reads a joined party. */
 const whereOf = (filter: DaPurchaseFilter, columns: Columns): RawBuilder<unknown> => {
   const conditions: RawBuilder<unknown>[] = [sql`true`];
   // By party ids: the planner reaches the purchases through the party index instead of
@@ -511,17 +511,20 @@ const resolvedWhereOf = async (
   return sql`${whereOf(rest, columns)} and ${pair}`;
 };
 
-/** Whole-table aggregates (totals): plain joins, so the view is built once per statement. */
-const SCOPE_FROM = sql`
-  from ${PURCHASES} p
-  ${purchaseParties(false)}`;
-
 /**
- * A list's capped count, with no party join: no filter reads the joined `b` or `s` (a party filter
+ * The purchases alone, for a list's capped count and a total's overall line (a party filter
  * resolves party ids through its own subquery on the public view).
  */
 const COUNT_FROM = sql`
   from ${PURCHASES} p`;
+
+/**
+ * A total's groups: plain joins, so the view is built once per statement, and only of the party the
+ * group shows. Each join builds the whole view, whatever the filter leaves (dev, 26 Dec: 0.9 s).
+ */
+const groupsFrom = (groupBy: DaTotalsQuery['groupBy']): RawBuilder<unknown> => sql`
+  from ${PURCHASES} p
+  ${purchaseParties(false, { buyer: groupBy === 'buyer', supplier: groupBy === 'supplier' })}`;
 
 const MEASURES = sql`
   sum(p.counted_value) filter (where p.counted)::text as counted_value,
@@ -1185,7 +1188,7 @@ const makeReader = (
             return resolved === null ? sql`false` : supplierIdsCondition(resolved.suppliers, 'r');
           });
     if (parties.isErr()) return err(parties.error);
-    const from = viaRollup ? rollupFrom(query.filter, parties.value) : SCOPE_FROM;
+    const from = viaRollup ? rollupFrom(query.filter, parties.value) : groupsFrom(query.groupBy);
     const resolved = viaRollup
       ? ok(sql`true`)
       : await attempt(() => resolvedWhereOf(trx, query.filter, columns));
@@ -1198,7 +1201,7 @@ const makeReader = (
           await (
             viaRollup
               ? sql<MeasureRow>`${rollupOverall(query.filter, parties.value)}`
-              : sql<MeasureRow>`select ${MEASURES} ${SCOPE_FROM} where ${where}`
+              : sql<MeasureRow>`select ${MEASURES} ${COUNT_FROM} where ${where}`
           ).execute(trx)
         ).rows[0]
     );
