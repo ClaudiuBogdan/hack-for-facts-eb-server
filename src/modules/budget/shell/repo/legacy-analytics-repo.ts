@@ -432,30 +432,33 @@ export const legacyAggregateSql = (
   // Check for facts BEFORE line filters: a zero YTD after nonzero YTD contains
   // signed compensation rows and must never be replaced by a synthetic zero.
   // A zero added to a period's total changes nothing, so only the periods the lines give no total
-  // are asked for one, and of their reports only those of the chosen institutions (the fence keeps
-  // the check of each report's source after that choice).
+  // are asked for one, and one is enough: the look at the reports of a period stops at the first
+  // (the fence keeps the check of a report's source after the choice of institutions and period).
   return sql<AggregatedRow>`
     with totals as materialized (
       select ${year} as year, ${period} as period_value, sum(${amount}) as amount
       from budget.execution_line_items as eli ${joins}
       where ${where} group by ${year}, ${period}
+    ), reports as not materialized (
+      select eli.*, ${year} as year, ${period} as period_value
+      from (select r.*,r.is_latest_ytd is_yearly,(r.reporting_month+2)/3 quarter
+        from budget.scope_periods r
+        where r.stream='execution' and r.financially_admitted) eli ${joins}
+      where ${zeroWhere}
     ), amounts as (
       select year, period_value, amount from totals
       union all
-      select p.year, p.period_value, 0::numeric as amount
-      from (select eli.*, ${year} as year, ${period} as period_value
-        from (select r.*,r.is_latest_ytd is_yearly,(r.reporting_month+2)/3 quarter
-          from budget.scope_periods r
-          where r.stream='execution' and r.financially_admitted) eli ${joins}
-        where ${zeroWhere} and not exists (select from totals
-          where totals.year = ${year} and totals.period_value = ${period}
-            and totals.amount is not null)
-        offset 0
-      ) p
-      where p.observation='declared-zero'
-          and not exists(select from budget.execution_line_items f
-            where f.reporting_year=p.reporting_year and f.report_type=p.report_type and f.report_id=p.report_id)
-        or ${categoryZeroPredicate(q)}
+      select g.year, g.period_value, 0::numeric as amount
+      from (select distinct r.year, r.period_value from reports r
+        where not exists (select from totals t where t.year=r.year
+          and t.period_value=r.period_value and t.amount is not null)
+      ) g
+      where exists (select from (select r.* from reports r
+          where r.year=g.year and r.period_value=g.period_value offset 0) p
+        where p.observation='declared-zero'
+            and not exists(select from budget.execution_line_items f
+              where f.reporting_year=p.reporting_year and f.report_type=p.report_type and f.report_id=p.report_id)
+          or ${categoryZeroPredicate(q)})
     ) select year,period_value,sum(amount)::text as amount from amounts
     group by year,period_value ${havingClause(q, sql`sum(amount)`)}
     order by year,period_value limit ${LEGACY_ANALYTICS_MAX_POINTS + 1}
