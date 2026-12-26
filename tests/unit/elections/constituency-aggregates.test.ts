@@ -98,6 +98,9 @@ const fixture = (
                 office,
                 status: 'held',
                 jurisdiction_key: row.jurisdiction,
+                place_name: null,
+                place_county_name: null,
+                place_county_code: null,
               },
             ];
       }

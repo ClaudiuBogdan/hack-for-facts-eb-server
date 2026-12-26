@@ -996,8 +996,11 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
         !isJurisdiction
       )
         return ok(null);
-      const places = await placesOf(trx, [request.scopeKey]);
-      const place = places.get(request.scopeKey);
+      const contestRecord = contest === undefined ? null : toContestRecord(contest);
+      // The contest's own place came with it, through the same join.
+      const place = isJurisdiction
+        ? contestRecord?.jurisdiction
+        : (await placesOf(trx, [request.scopeKey])).get(request.scopeKey);
       if (place === undefined) return err(databaseError('Elections place vanished mid-read.'));
       const coverage: ElectionCoverageRecord[] = coverageRows.map((row) => ({
         measure: row.measure,
@@ -1010,7 +1013,7 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
         occurrenceKey: request.occurrenceKey,
         eventKey: anchor.value.event_key,
         office: request.office,
-        contest: contest === undefined ? null : toContestRecord(contest),
+        contest: contestRecord,
         place:
           found.reportedPlaceName === undefined
             ? place
