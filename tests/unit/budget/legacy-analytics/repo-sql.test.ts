@@ -90,6 +90,21 @@ describe('legacy executionAnalytics aggregate SQL', () => {
     expect(sql).not.toContain('join core.');
   });
 
+  it('looks for a declared zero only in a period without a total, and at the lines before the source', async () => {
+    const { aggregate } = await run(filter({ county_codes: ['XX'], functional_prefixes: ['87'] }));
+    const sql = flat(aggregate.sql);
+    const chosen = sql.slice(sql.indexOf('from budget.scope_periods'), sql.indexOf('offset 0'));
+    // Before the fence: the chosen institutions and the periods without a total, nothing dearer.
+    expect(chosen).toContain('"t"."county_code" in (');
+    expect(chosen).toContain('not exists (select from totals');
+    expect(chosen).not.toMatch(/budget_staging|execution_line_items/u);
+    const checks = sql.slice(sql.indexOf('offset 0'));
+    expect(checks.indexOf('f.account_category=')).toBeGreaterThan(-1);
+    expect(checks.indexOf('f.account_category=')).toBeLessThan(
+      checks.indexOf('budget_staging.reports')
+    );
+  });
+
   it('asks which periods were reported in one statement, before every chapter, line and amount filter', async () => {
     const captured: Captured[] = [];
     const repo = makeLegacyAnalyticsRepo(

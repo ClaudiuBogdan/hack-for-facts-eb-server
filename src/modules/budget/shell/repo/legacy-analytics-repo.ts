@@ -338,14 +338,15 @@ export const categoryZeroPredicate = (q: LegacyAggregateQuery): RawBuilder<unkno
         and b.configuration_version=p.configuration_version and b.financially_admitted
         and ${bound('b', 'bh', 'ba')}
     ))`;
+  // The lines first: nearly every report has some, and the look at its source costs far more.
   return sql`p.observation in ('values','declared-zero')
+    and not exists(select from budget.execution_line_items f
+      where f.reporting_year=p.reporting_year and f.report_type=p.report_type
+        and f.report_id=p.report_id and f.account_category=${q.accountCategory})
     and exists (select from budget_staging.reports h
       join budget_staging.report_admissions a on a.report_id=h.report_id
       where h.report_id=p.report_id and ${bound('p', 'h', 'a')})
-    and ${predecessor}
-    and not exists(select from budget.execution_line_items f
-      where f.reporting_year=p.reporting_year and f.report_type=p.report_type
-        and f.report_id=p.report_id and f.account_category=${q.accountCategory})`;
+    and ${predecessor}`;
 };
 
 /** The joins the institution filters of `q` read, on relation `eli`. */
@@ -430,21 +431,31 @@ export const legacyAggregateSql = (
   // An admitted zero-row report is an observed zero for every line subset.
   // Check for facts BEFORE line filters: a zero YTD after nonzero YTD contains
   // signed compensation rows and must never be replaced by a synthetic zero.
+  // A zero added to a period's total changes nothing, so only the periods the lines give no total
+  // are asked for one, and of their reports only those of the chosen institutions (the fence keeps
+  // the check of each report's source after that choice).
   return sql<AggregatedRow>`
-    with amounts as (
+    with totals as materialized (
       select ${year} as year, ${period} as period_value, sum(${amount}) as amount
       from budget.execution_line_items as eli ${joins}
       where ${where} group by ${year}, ${period}
+    ), amounts as (
+      select year, period_value, amount from totals
       union all
-      select ${year} as year, ${period} as period_value, 0::numeric as amount
-      from (select p.*,p.is_latest_ytd is_yearly,(p.reporting_month+2)/3 quarter
-        from budget.scope_periods p
-        where p.stream='execution' and p.financially_admitted and (p.observation='declared-zero'
+      select p.year, p.period_value, 0::numeric as amount
+      from (select eli.*, ${year} as year, ${period} as period_value
+        from (select r.*,r.is_latest_ytd is_yearly,(r.reporting_month+2)/3 quarter
+          from budget.scope_periods r
+          where r.stream='execution' and r.financially_admitted) eli ${joins}
+        where ${zeroWhere} and not exists (select from totals
+          where totals.year = ${year} and totals.period_value = ${period}
+            and totals.amount is not null)
+        offset 0
+      ) p
+      where p.observation='declared-zero'
           and not exists(select from budget.execution_line_items f
             where f.reporting_year=p.reporting_year and f.report_type=p.report_type and f.report_id=p.report_id)
-          or ${categoryZeroPredicate(q)})
-      ) eli ${joins}
-      where ${zeroWhere} group by ${year}, ${period}
+        or ${categoryZeroPredicate(q)}
     ) select year,period_value,sum(amount)::text as amount from amounts
     group by year,period_value ${havingClause(q, sql`sum(amount)`)}
     order by year,period_value limit ${LEGACY_ANALYTICS_MAX_POINTS + 1}
