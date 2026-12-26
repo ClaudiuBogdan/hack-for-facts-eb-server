@@ -11,7 +11,7 @@
  * does not drop a value.
  */
 
-import { GraphQLError } from 'graphql';
+import { GraphQLError, Kind, type GraphQLResolveInfo } from 'graphql';
 import { ok, type Result } from 'neverthrow';
 
 import {
@@ -29,6 +29,7 @@ import {
 import { legalGenerationToken } from '../../core/generation-token.js';
 import { versionProvenanceNote } from '../../core/provenance.js';
 import {
+  MAX_RECENT_CHANGES_PAGE,
   countLegalActs,
   countRecentChanges,
   getAct,
@@ -192,6 +193,38 @@ interface V2DefaultFields {
   readonly latestDocumentId: string | null;
   readonly latestAvailableDocumentId: string | null;
 }
+
+/**
+ * The fields a query names directly under a connection. Null when a fragment or a directive may
+ * add or hide one: the connection is then read page first, total on demand.
+ */
+const fieldsNamed = (info: GraphQLResolveInfo | undefined): ReadonlySet<string> | null => {
+  const names = new Set<string>();
+  for (const node of info?.fieldNodes ?? []) {
+    for (const selection of node.selectionSet?.selections ?? []) {
+      if (selection.kind !== Kind.FIELD || (selection.directives?.length ?? 0) > 0) return null;
+      names.add(selection.name.value);
+    }
+  }
+  return names;
+};
+
+/**
+ * The total of a connection: read beside the page when the query names it, else on demand (its
+ * count never runs for a list that did not ask). A failed count THROWS: the nullable field is null
+ * and the errors entry says why. It is a full scan, so a timeout is the likeliest failure exactly
+ * when the total matters most.
+ */
+const totalOf = (
+  asked: ReadonlySet<string> | null,
+  count: () => Promise<number>
+): (() => Promise<number>) => {
+  if (asked?.has('totalCount') !== true) return count;
+  const started = count();
+  // When the page fails, nobody reads the total: its own failure must not go unhandled.
+  started.catch(() => undefined);
+  return () => started;
+};
 
 export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unknown> => {
   const { acts, graph, outline, render, searchDeps, resolveDeps } = deps;
@@ -429,11 +462,16 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       },
       legalActs: async (
         _r: unknown,
-        args: { filter?: FilterInput; sort?: string; dir?: string; first?: number; after?: string }
+        args: { filter?: FilterInput; sort?: string; dir?: string; first?: number; after?: string },
+        _context?: unknown,
+        info?: GraphQLResolveInfo
       ) => {
         const filter = args.filter ?? {};
         const sort = SORT_FROM_GQL[args.sort ?? 'IN_DEGREE'] ?? 'in_degree';
         const dir = args.dir === 'ASC' ? 'asc' : 'desc';
+        const totalCount = totalOf(args.after == null ? fieldsNamed(info) : null, async () =>
+          unwrap(await acts.countActs(filter))
+        );
         const page = unwrap(
           await listActs(acts, {
             filter,
@@ -442,17 +480,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
             page: { first: args.first ?? 20, ...(args.after != null && { after: args.after }) },
           })
         );
-        return toActConnection(page, filter, sort, dir, async () => {
-          // Lazy: runs only when the query actually selects totalCount. A
-          // count failure surfaces as a field error carrying the reason (same
-          // rule as legalRecentChanges.totalCount, M39): the list still
-          // resolves, `totalCount` is null with an errors entry, and the count
-          // being a full scan means a timeout is the likeliest failure exactly
-          // when the total matters most — swallowing it would hide that.
-          const counted = await acts.countActs(filter);
-          if (counted.isErr()) throw toGraphqlError(counted.error);
-          return counted.value;
-        });
+        return toActConnection(page, filter, sort, dir, totalCount);
       },
       legalActCounts: async (
         _r: unknown,
@@ -476,7 +504,9 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
           undatedOnly?: boolean;
           first?: number;
           after?: string;
-        }
+        },
+        _context?: unknown,
+        info?: GraphQLResolveInfo
       ) => {
         // Normalize ONCE here (the usecase re-normalizes idempotently): the
         // per-edge cursors below must hash the same canonical filter the repo
@@ -491,6 +521,16 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
         });
         if (norm.isErr()) throw toGraphqlError(norm.error);
         const filter = norm.value;
+        // The page read refuses a bad `after` or `first`; such a request goes there first.
+        const asked =
+          args.after == null && (args.first ?? 0) <= MAX_RECENT_CHANGES_PAGE
+            ? fieldsNamed(info)
+            : null;
+        const totalCount = totalOf(asked, async () =>
+          unwrap(await countRecentChanges(acts, filter))
+        );
+        // Only the total is asked: no page to read.
+        if (asked?.size === 1 && asked.has('totalCount')) return { totalCount };
         const page = unwrap(
           await getRecentChanges(acts, {
             ...filter,
@@ -521,17 +561,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
             hasNextPage: page.next !== null,
             endCursor: edges.length > 0 ? (edges[edges.length - 1]?.cursor ?? null) : null,
           },
-          // Lazy thunk: the real filtered count runs only when selected. On
-          // failure it THROWS: the nullable field still resolves null, but a
-          // field-level errors entry says why (verified under graphql-js
-          // execution in tests) — `isOk() ? value : null` would swallow the
-          // ApiError, and the count is a full scan today, so a timeout is the
-          // likeliest failure exactly when the total matters most.
-          totalCount: async (): Promise<number | null> => {
-            const counted = await countRecentChanges(acts, filter);
-            if (counted.isErr()) throw toGraphqlError(counted.error);
-            return counted.value;
-          },
+          totalCount,
         };
       },
       legalSearch: async (

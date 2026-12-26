@@ -461,7 +461,7 @@ const LEGAL_EVENT_SOURCES: readonly LegalEventSource[] = ['portal', 'monitorul-o
  * user typed a space.
  */
 /** Mirrors the repo's page clamp so the refusal is visible to the caller. */
-const MAX_RECENT_CHANGES_PAGE = 100;
+export const MAX_RECENT_CHANGES_PAGE = 100;
 
 /** Upper bound on `kinds`; the table holds 12 distinct event kinds. */
 const MAX_RECENT_CHANGE_KINDS = 64;
