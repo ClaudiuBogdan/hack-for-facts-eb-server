@@ -12,6 +12,7 @@
  */
 
 import { GraphQLError } from 'graphql';
+import { ok, type Result } from 'neverthrow';
 
 import {
   GRAPHQL_ERROR_CODE,
@@ -87,7 +88,6 @@ import type {
   LegalSortKey,
   LegalVersionProvenance,
 } from '../../core/types.js';
-import type { Result } from 'neverthrow';
 
 export interface LegalResolverDeps {
   readonly acts: LegalActsRepo;
@@ -198,10 +198,15 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
   // One timeline read per parent object (one request): `timeline` and
   // `timelineComplete` share it instead of walking the edge pages twice.
   const timelines = new WeakMap<object, Promise<Result<LegalActTimeline, ApiError>>>();
+  /** `legalAct` returns a whole card: its fields are then on the parent, nulls included. */
+  const cardIn = (parent: LegalAct): LegalActCard | undefined =>
+    'canonical' in parent ? (parent as LegalActCard) : undefined;
   // One act card per parent object: aliases, citationKeys and (legal_v2)
   // summary/newerNotAvailable read the same card.
   const cards = new WeakMap<object, Promise<Result<LegalActCard | null, ApiError>>>();
   const cardOf = (parent: LegalAct): Promise<Result<LegalActCard | null, ApiError>> => {
+    const loaded = cardIn(parent);
+    if (loaded !== undefined) return Promise.resolve(ok(loaded));
     let pending = cards.get(parent);
     if (pending === undefined) {
       pending = acts.getActCard({ actId: parent.actId });
@@ -260,8 +265,8 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
     return pending;
   };
   const v2DefaultRead = async (parent: LegalAct): Promise<V2DefaultFields> => {
-    if ('canonical' in parent) {
-      const card = parent as LegalActCard;
+    const card = cardIn(parent);
+    if (card !== undefined) {
       return {
         canonical: card.canonical,
         canonicalDocumentId: card.canonical?.documentId ?? null,
@@ -621,8 +626,11 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       // legal_v2: one selection per act (see v2DefaultOf); the legacy source is unchanged.
       canonicalDocumentId: async (parent: LegalAct) =>
         isV2(parent) ? (await v2DefaultOf(parent)).canonicalDocumentId : parent.canonicalDocumentId,
-      canonical: async (parent: LegalAct) =>
-        isV2(parent) ? (await v2DefaultOf(parent)).canonical : canonicalLoader.load(parent.actId),
+      canonical: async (parent: LegalAct) => {
+        if (isV2(parent)) return (await v2DefaultOf(parent)).canonical;
+        const card = cardIn(parent);
+        return card !== undefined ? card.canonical : canonicalLoader.load(parent.actId);
+      },
       newerNotAvailable: async (parent: LegalAct) =>
         isV2(parent) ? (await v2DefaultOf(parent)).newerNotAvailable : null,
       defaultBasis: async (parent: LegalAct) =>
@@ -634,12 +642,11 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       latestAvailableDocumentId: async (parent: LegalAct) =>
         isV2(parent) ? (await v2DefaultOf(parent)).latestAvailableDocumentId : null,
       summary: async (parent: LegalAct) => {
-        // legal_v2: the summary is bridged by act_id, whether or not a default form exists: the
-        // card's own value on a card, else one batched by-act read (no card per list row).
-        if (isV2(parent)) {
-          if ('canonical' in parent) return (parent as LegalActCard).summary;
-          return summaryByActLoader.load(parent.actId);
-        }
+        const card = cardIn(parent);
+        if (card !== undefined) return card.summary;
+        // legal_v2: the summary is bridged by act_id, whether or not a default form exists: one
+        // batched by-act read (no card per list row).
+        if (isV2(parent)) return summaryByActLoader.load(parent.actId);
         const canon = await canonicalLoader.load(parent.actId);
         if (canon === null) return null;
         return unwrap(await acts.getSummary(canon.documentId));
@@ -657,8 +664,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       // count and a newer_version_not_served notice for the same thing.
       notices: async (parent: LegalAct) => {
         if (!isV2(parent)) return [];
-        const card =
-          'canonical' in parent ? (parent as LegalActCard) : unwrap(await cardOf(parent));
+        const card = unwrap(await cardOf(parent));
         return noticesShown(card?.notices, (await v2DefaultOf(parent)).newerNotAvailable);
       },
       // Decision 2026-12-04: a read failure throws (null + an errors entry, read as CLOSED).
