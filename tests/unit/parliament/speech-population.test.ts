@@ -15,26 +15,13 @@
  *   post-migration → the predicate must be PRESENT on the rows AND on every count.
  */
 
-import {
-  Kysely,
-  PostgresAdapter,
-  PostgresIntrospector,
-  PostgresQueryCompiler,
-  type CompiledQuery,
-  type DatabaseConnection,
-  type Driver,
-  type QueryResult,
-} from 'kysely';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { makeParliamentModule } from '@/modules/parliament/index.js';
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
-import { createContributorRegistry, type ProdDatabase } from '@/modules/shared/index.js';
+import { createContributorRegistry } from '@/modules/shared/index.js';
 
-interface Captured {
-  readonly sql: string;
-  readonly parameters: readonly unknown[];
-}
+import { makeCapturingDb, type CapturedQuery as Captured } from '../../fixtures/capturing-db.js';
 
 /** `limit 0` capability probes are schema checks, not served reads. */
 const isProbe = (query: Captured): boolean => /\blimit 0\b/u.test(query.sql);
@@ -47,37 +34,15 @@ const isProbe = (query: Captured): boolean => /\blimit 0\b/u.test(query.sql);
 const makeDb = (
   captured: Captured[],
   opts: { canonicalAvailable: boolean; rows?: readonly Record<string, unknown>[] }
-): Kysely<ProdDatabase> => {
-  const connection: DatabaseConnection = {
-    async executeQuery<R>(query: CompiledQuery): Promise<QueryResult<R>> {
-      captured.push({ sql: query.sql, parameters: query.parameters });
-      if (!opts.canonicalAvailable && /\blimit 0\b/u.test(query.sql)) {
+) =>
+  makeCapturingDb(captured, {
+    respond: (sql) => {
+      if (!opts.canonicalAvailable && /\blimit 0\b/u.test(sql)) {
         throw new Error('column "is_canonical" does not exist');
       }
-      return { rows: (opts.rows ?? []) as R[] };
-    },
-    streamQuery(): AsyncIterableIterator<QueryResult<never>> {
-      throw new Error('streamQuery not supported in the capturing db');
-    },
-  };
-  const driver: Driver = {
-    init: () => Promise.resolve(),
-    acquireConnection: () => Promise.resolve(connection),
-    beginTransaction: () => Promise.resolve(),
-    commitTransaction: () => Promise.resolve(),
-    rollbackTransaction: () => Promise.resolve(),
-    releaseConnection: () => Promise.resolve(),
-    destroy: () => Promise.resolve(),
-  };
-  return new Kysely<ProdDatabase>({
-    dialect: {
-      createAdapter: () => new PostgresAdapter(),
-      createDriver: () => driver,
-      createIntrospector: (db) => new PostgresIntrospector(db),
-      createQueryCompiler: () => new PostgresQueryCompiler(),
+      return opts.rows ?? [];
     },
   });
-};
 
 const flat = (s: string): string => s.replace(/\s+/gu, ' ').trim();
 

@@ -12,60 +12,16 @@
  * key as tiebreak) and the CURSOR (both keys, so duplicate names — 38 names
  * repeat on live Senate data, one of them 9 times — page deterministically).
  */
-import {
-  Kysely,
-  PostgresAdapter,
-  PostgresIntrospector,
-  PostgresQueryCompiler,
-  type CompiledQuery,
-  type DatabaseConnection,
-  type Driver,
-  type QueryResult,
-} from 'kysely';
 import { describe, expect, it } from 'vitest';
 
 import { makeParliamentResolvers } from '@/modules/parliament/shell/graphql/resolvers.js';
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
-import {
-  buildNextCursor,
-  decodeCursor,
-  filterHash,
-  type ProdDatabase,
-} from '@/modules/shared/index.js';
+import { buildNextCursor, decodeCursor, filterHash } from '@/modules/shared/index.js';
 
-interface Captured {
-  readonly sql: string;
-  readonly parameters: readonly unknown[];
-}
+import { makeCapturingDb, type CapturedQuery as Captured } from '../../fixtures/capturing-db.js';
 
-const makeDb = (captured: Captured[], rows: readonly unknown[]): Kysely<ProdDatabase> => {
-  const connection: DatabaseConnection = {
-    executeQuery<R>(query: CompiledQuery): Promise<QueryResult<R>> {
-      captured.push({ sql: query.sql, parameters: query.parameters });
-      return Promise.resolve({ rows: rows as R[] });
-    },
-    streamQuery(): AsyncIterableIterator<QueryResult<never>> {
-      throw new Error('streamQuery not supported');
-    },
-  };
-  const driver: Driver = {
-    init: () => Promise.resolve(),
-    acquireConnection: () => Promise.resolve(connection),
-    beginTransaction: () => Promise.resolve(),
-    commitTransaction: () => Promise.resolve(),
-    rollbackTransaction: () => Promise.resolve(),
-    releaseConnection: () => Promise.resolve(),
-    destroy: () => Promise.resolve(),
-  };
-  return new Kysely<ProdDatabase>({
-    dialect: {
-      createAdapter: () => new PostgresAdapter(),
-      createDriver: () => driver,
-      createIntrospector: (db) => new PostgresIntrospector(db),
-      createQueryCompiler: () => new PostgresQueryCompiler(),
-    },
-  });
-};
+const makeDb = (captured: Captured[], rows: readonly unknown[]) =>
+  makeCapturingDb(captured, { respond: () => rows });
 
 const flat = (s: string): string => s.replace(/\s+/gu, ' ').trim();
 

@@ -9,70 +9,28 @@
  * grep of the SQL.
  */
 
-import {
-  Kysely,
-  PostgresAdapter,
-  PostgresIntrospector,
-  PostgresQueryCompiler,
-  type CompiledQuery,
-  type DatabaseConnection,
-  type Driver,
-  type QueryResult,
-} from 'kysely';
 import { describe, expect, it } from 'vitest';
 
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
 
-import type { ProdDatabase } from '@/modules/shared/index.js';
+import { makeCapturingDb, type CapturedQuery as Captured } from '../../fixtures/capturing-db.js';
 
 type Row = Record<string, unknown>;
-interface Captured {
-  sql: string;
-  parameters: readonly unknown[];
-}
-
 /**
  * A Kysely over a fake driver: it records every compiled query and answers by
  * filtering the fixture on the equality predicates the compiler emitted
  * (`"alias"."col" = $n`). So a WHERE the repo forgot to add simply would not filter
  * the fixture — the gate is proven by behavior.
  */
-const makeFixtureDb = (rows: readonly Row[], captured: Captured[]): Kysely<ProdDatabase> => {
-  const connection: DatabaseConnection = {
-    async executeQuery<R>(cq: CompiledQuery): Promise<QueryResult<R>> {
-      captured.push({ sql: cq.sql, parameters: cq.parameters });
-      const eq = new Map<string, unknown>();
-      const re = /"[a-z_]+"\."([a-z_]+)"\s*=\s*\$(\d+)/gu;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(cq.sql)) !== null) {
-        eq.set(m[1] ?? '', cq.parameters[Number(m[2]) - 1]);
-      }
-      const matched = rows.filter((r) => [...eq.entries()].every(([col, val]) => r[col] === val));
-      return { rows: matched as R[] };
-    },
-    streamQuery(): AsyncIterableIterator<QueryResult<never>> {
-      // These repo methods only use executeTakeFirst; streaming is never exercised.
-      throw new Error('streamQuery not supported in the fixture db');
-    },
-  };
-  const driver: Driver = {
-    init: () => Promise.resolve(),
-    acquireConnection: () => Promise.resolve(connection),
-    beginTransaction: () => Promise.resolve(),
-    commitTransaction: () => Promise.resolve(),
-    rollbackTransaction: () => Promise.resolve(),
-    releaseConnection: () => Promise.resolve(),
-    destroy: () => Promise.resolve(),
-  };
-  return new Kysely<ProdDatabase>({
-    dialect: {
-      createAdapter: () => new PostgresAdapter(),
-      createDriver: () => driver,
-      createIntrospector: (d) => new PostgresIntrospector(d),
-      createQueryCompiler: () => new PostgresQueryCompiler(),
+const makeFixtureDb = (rows: readonly Row[], captured: Captured[]) =>
+  makeCapturingDb(captured, {
+    respond: (sql, parameters) => {
+      const eq = [...sql.matchAll(/"[a-z_]+"\."([a-z_]+)"\s*=\s*\$(\d+)/gu)].map(
+        (m) => [m[1] ?? '', parameters[Number(m[2]) - 1]] as const
+      );
+      return rows.filter((r) => eq.every(([col, val]) => r[col] === val));
     },
   });
-};
 
 const controlRow = (over: Partial<Row>): Row => ({
   item_key: 'ctrl-x',

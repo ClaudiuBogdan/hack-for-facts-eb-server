@@ -18,56 +18,15 @@
  * and — the one that keeps the cap honest — that the rows read and the count read
  * carry the SAME predicate text, so the total always names the set the cap cut.
  */
-import {
-  Kysely,
-  PostgresAdapter,
-  PostgresIntrospector,
-  PostgresQueryCompiler,
-  type CompiledQuery,
-  type DatabaseConnection,
-  type Driver,
-  type QueryResult,
-} from 'kysely';
 import { describe, expect, it } from 'vitest';
 
 import { COMMITTEE_LINKED_BILLS_CAP } from '@/modules/parliament/core/usecases.js';
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
 
-import type { ProdDatabase } from '@/modules/shared/index.js';
+import { makeCapturingDb, type CapturedQuery as Captured } from '../../fixtures/capturing-db.js';
 
-interface Captured {
-  readonly sql: string;
-  readonly parameters: readonly unknown[];
-}
-
-const makeDb = (captured: Captured[], rows: readonly unknown[]): Kysely<ProdDatabase> => {
-  const connection: DatabaseConnection = {
-    executeQuery<R>(query: CompiledQuery): Promise<QueryResult<R>> {
-      captured.push({ sql: query.sql, parameters: query.parameters });
-      return Promise.resolve({ rows: rows as R[] });
-    },
-    streamQuery(): AsyncIterableIterator<QueryResult<never>> {
-      throw new Error('streamQuery not supported');
-    },
-  };
-  const driver: Driver = {
-    init: () => Promise.resolve(),
-    acquireConnection: () => Promise.resolve(connection),
-    beginTransaction: () => Promise.resolve(),
-    commitTransaction: () => Promise.resolve(),
-    rollbackTransaction: () => Promise.resolve(),
-    releaseConnection: () => Promise.resolve(),
-    destroy: () => Promise.resolve(),
-  };
-  return new Kysely<ProdDatabase>({
-    dialect: {
-      createAdapter: () => new PostgresAdapter(),
-      createDriver: () => driver,
-      createIntrospector: (db) => new PostgresIntrospector(db),
-      createQueryCompiler: () => new PostgresQueryCompiler(),
-    },
-  });
-};
+const makeDb = (captured: Captured[], rows: readonly unknown[]) =>
+  makeCapturingDb(captured, { respond: () => rows });
 
 const flat = (s: string): string => s.replace(/\s+/gu, ' ').trim();
 
