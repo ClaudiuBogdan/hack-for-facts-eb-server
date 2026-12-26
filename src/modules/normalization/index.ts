@@ -25,7 +25,6 @@ export type {
   NormalizationFactors,
   DataPoint,
 } from './core/types.js';
-export { toLegacyDataPoint, fromLegacyDataPoint } from './core/types.js';
 
 // GraphQL / API helpers
 export type {

@@ -2,7 +2,6 @@ import { Decimal } from 'decimal.js';
 
 import type { FactorMap } from './factor-maps.js';
 import type { Currency, NormalizationMode } from '@/common/types/analytics.js';
-import type { NormalizableDataPoint } from '@/common/types/temporal.js';
 
 // Re-export canonical types from analytics
 export type { Currency, NormalizationMode } from '@/common/types/analytics.js';
@@ -70,26 +69,4 @@ export interface DataPoint {
   x: string; // Period label (e.g., "2023", "2023-Q1")
   year: number; // Extracted year for factor lookup
   y: Decimal; // The value
-}
-
-/**
- * Converts NormalizableDataPoint to legacy DataPoint format.
- */
-export function toLegacyDataPoint(point: NormalizableDataPoint): DataPoint {
-  return {
-    x: point.date,
-    year: point.year,
-    y: point.value,
-  };
-}
-
-/**
- * Converts legacy DataPoint to NormalizableDataPoint format.
- */
-export function fromLegacyDataPoint(point: DataPoint): NormalizableDataPoint {
-  return {
-    date: point.x,
-    year: point.year,
-    value: point.y,
-  };
 }

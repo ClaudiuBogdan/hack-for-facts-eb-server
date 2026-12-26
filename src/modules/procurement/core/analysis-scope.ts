@@ -450,15 +450,3 @@ export const canonicalScopeEcho = (scope: AnalysisScope): string =>
   SCOPE_FIELDS.filter((f) => scope[f] !== undefined)
     .map((f) => `${f}=${encodeURIComponent(String(scope[f]))}`)
     .join('&');
-
-/**
- * Cacheable ⟺ no entity anchor and no free-text/value row filter (bounded key
- * space; entity scopes are index-fast; `q`/value bounds are unbounded inputs
- * that would flood the cache with single-use keys).
- */
-export const isCacheableAnalysisScope = (scope: AnalysisScope): boolean =>
-  scope.authorityCui === undefined &&
-  scope.supplierCui === undefined &&
-  scope.q === undefined &&
-  scope.valueMin === undefined &&
-  scope.valueMax === undefined;

@@ -17,51 +17,6 @@ export interface WithCacheOptions<TArgs extends unknown[]> {
 }
 
 /**
- * Wrap a function with caching.
- * On first call, executes the function and caches the result.
- * On subsequent calls with same key, returns cached result.
- *
- * @example
- * ```typescript
- * const cachedFn = withCache(
- *   repo.getData.bind(repo),
- *   cache,
- *   {
- *     namespace: CacheNamespace.ANALYTICS_EXECUTION,
- *     ttlMs: 3600000,
- *     keyGenerator: ([filter]) => keyBuilder.fromFilter(filter),
- *   }
- * );
- * ```
- */
-export const withCache = <TArgs extends unknown[], TResult>(
-  fn: (...args: TArgs) => Promise<TResult>,
-  cache: SilentCachePort<TResult>,
-  options: WithCacheOptions<TArgs>
-): ((...args: TArgs) => Promise<TResult>) => {
-  const { ttlMs, keyGenerator } = options;
-
-  return async (...args: TArgs): Promise<TResult> => {
-    const key = keyGenerator(args);
-
-    // Check cache first
-    const cached = await cache.get(key);
-    if (cached !== undefined) {
-      return cached;
-    }
-
-    // Execute original function
-    const result = await fn(...args);
-
-    // Cache the result
-    const setOptions: CacheSetOptions | undefined = ttlMs !== undefined ? { ttlMs } : undefined;
-    await cache.set(key, result, setOptions);
-
-    return result;
-  };
-};
-
-/**
  * Wrap a function that returns a neverthrow Result with caching.
  * Only successful results are cached.
  *

@@ -6,14 +6,14 @@
  *
  * @example
  * ```typescript
- * import { initCache, createCacheConfig, CacheNamespace, withCache } from '@/infra/cache';
+ * import { initCache, createCacheConfig, CacheNamespace, withCacheResult } from '@/infra/cache';
  *
  * // Initialize cache
  * const cacheConfig = createCacheConfig(process.env);
  * const { cache, keyBuilder } = initCache({ config: cacheConfig, logger });
  *
  * // Use with decorator pattern
- * const cachedFn = withCache(
+ * const cachedFn = withCacheResult(
  *   repo.getData.bind(repo),
  *   cache,
  *   {
@@ -59,7 +59,6 @@ export {
   createNoopCache,
   createMemoryCache,
   createRedisCache,
-  createRedisCacheWithClient,
   createRedisCacheFromClient,
   createMultiLevelCache,
   type MemoryCacheOptions,
@@ -71,7 +70,7 @@ export {
 export { createSilentCache, type SilentCacheOptions } from './wrappers/index.js';
 
 // Decorator
-export { withCache, withCacheResult, type WithCacheOptions } from './with-cache.js';
+export { withCacheResult, type WithCacheOptions } from './with-cache.js';
 
 // Client factory
 export {

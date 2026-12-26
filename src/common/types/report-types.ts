@@ -66,24 +66,7 @@ export const DB_TO_GQL_REPORT_TYPE = {
   'Executie - Angajamente bugetare detaliat': 'COMMITMENT_DETAILED',
 } as const satisfies Record<DbReportType, GqlReportType>;
 
-const EXECUTION_DB_REPORT_TYPE_SET = new Set<string>(EXECUTION_DB_REPORT_TYPES);
-const COMMITMENT_DB_REPORT_TYPE_SET = new Set<string>(COMMITMENT_DB_REPORT_TYPES);
-const DB_REPORT_TYPE_SET = new Set<string>(DB_REPORT_TYPES);
-
 const EXECUTION_GQL_REPORT_TYPE_SET = new Set<string>(EXECUTION_GQL_REPORT_TYPES);
-const COMMITMENT_GQL_REPORT_TYPE_SET = new Set<string>(COMMITMENT_GQL_REPORT_TYPES);
-
-export const isExecutionDbReportType = (value: string): value is DbExecutionReportType =>
-  EXECUTION_DB_REPORT_TYPE_SET.has(value);
-
-export const isCommitmentDbReportType = (value: string): value is DbCommitmentsReportType =>
-  COMMITMENT_DB_REPORT_TYPE_SET.has(value);
-
-export const isDbReportType = (value: string): value is DbReportType =>
-  DB_REPORT_TYPE_SET.has(value);
 
 export const isExecutionGqlReportType = (value: string): value is ExecutionGqlReportType =>
   EXECUTION_GQL_REPORT_TYPE_SET.has(value);
-
-export const isCommitmentGqlReportType = (value: string): value is CommitmentGqlReportType =>
-  COMMITMENT_GQL_REPORT_TYPE_SET.has(value);

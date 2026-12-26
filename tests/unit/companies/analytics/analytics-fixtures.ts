@@ -813,13 +813,6 @@ export const fakeLabels = (
         )
       );
     },
-    caenLabels(keys) {
-      calls.push(`caen:${keys.map((k) => `${k.revision}:${k.code}`).join(',')}`);
-      return map(
-        keys.map((k) => `${k.revision}:${k.code}`),
-        caen
-      );
-    },
   };
 };
 

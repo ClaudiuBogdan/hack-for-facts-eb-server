@@ -90,33 +90,6 @@ export const createRedisCache = <T>(options: RedisCacheOptions): CachePort<T> =>
 };
 
 /**
- * Create a Redis cache and return both the cache and the client for lifecycle management.
- */
-export const createRedisCacheWithClient = <T>(
-  options: RedisCacheOptions
-): { cache: CachePort<T>; client: Redis } => {
-  const keyPrefix = options.keyPrefix ?? 'transparenta';
-  const defaultTtlMs = options.defaultTtlMs ?? 3600000;
-
-  const client = new Redis(options.url, {
-    ...(options.password !== undefined && { password: options.password }),
-    connectTimeout: options.connectTimeoutMs ?? 5000,
-    commandTimeout: options.commandTimeoutMs ?? 1000,
-    maxRetriesPerRequest: 1,
-    retryStrategy: (times: number) => Math.min(times * 100, 30000),
-    lazyConnect: true,
-  });
-
-  // Create cache using the client
-  const cache = createRedisCacheFromClient<T>(client, {
-    keyPrefix,
-    defaultTtlMs,
-  });
-
-  return { cache, client };
-};
-
-/**
  * Create a Redis cache from an existing client.
  */
 export const createRedisCacheFromClient = <T>(

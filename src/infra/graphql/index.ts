@@ -57,8 +57,6 @@ export {
   CommonEnums,
   CommonScalars,
   CommonTypes,
-  CommonGraphQLSchema,
-  commonGraphQLResolvers,
   EnumResolvers,
 } from './common/index.js';
 
