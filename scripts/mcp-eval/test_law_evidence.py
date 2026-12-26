@@ -25,6 +25,8 @@ def replay(*calls, panel="law-evidence", include_catalog=False):
         catalog, *results = [json.loads(line)["result"] for line in output.splitlines()]
         trace = [json.loads(line) for line in (root / "events.jsonl").read_text().splitlines()]
         expected = [ACT] if panel in ("amendments", "amendment-holdout") else NAMES
+        if panel in ("law-links", "link-counts"):
+            expected = [ACT, REFERENCES]
         if sorted(t["name"] for t in catalog["tools"]) != sorted(expected) or len(trace) != len(calls):
             raise AssertionError("Unexpected panel or missing calls")
         for result in results:

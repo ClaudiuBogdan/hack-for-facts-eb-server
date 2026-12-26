@@ -29,7 +29,7 @@ def plan(panel):
             yield ARMS[arm], slot
 
 
-def citation_ok(answer, url, portal):
+def citation_ok(answer, url, portal, *other_sources):
     """Check direct URLs and Markdown targets. A URL used as a label is not a destination."""
     depth = 0
     outside = []
@@ -39,7 +39,7 @@ def citation_ok(answer, url, portal):
         elif char == "]" and depth:
             depth -= 1
         outside.append(" " if depth else char)
-    return url in url_set("".join(outside)) and url_set(answer) <= {url, portal}
+    return url in url_set("".join(outside)) and url_set(answer) <= {url, portal, *other_sources}
 
 
 def evidence(law, arm, turn):

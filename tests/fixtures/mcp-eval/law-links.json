@@ -1,0 +1,108 @@
+[
+  {
+    "actId": "72159",
+    "edges": [
+      {
+        "relation": "completeaza",
+        "sourceActId": "76406"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "80230"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "89382"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "96695"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "104355"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "107788"
+      },
+      {
+        "relation": "completeaza",
+        "sourceActId": "108095"
+      },
+      {
+        "relation": "completeaza",
+        "sourceActId": "108096"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "117264"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "121346"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "126838"
+      },
+      {
+        "relation": "completeaza",
+        "sourceActId": "126838"
+      },
+      {
+        "relation": "completeaza",
+        "sourceActId": "127717"
+      },
+      {
+        "relation": "completeaza",
+        "sourceActId": "127718"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "130468"
+      },
+      {
+        "relation": "completeaza",
+        "sourceActId": "130468"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "130793"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "132575"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "140065"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "141995"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "150057"
+      },
+      {
+        "relation": "modifica",
+        "sourceActId": "155863"
+      }
+    ]
+  },
+  {
+    "actId": "52342",
+    "edges": [
+      {
+        "relation": "modifica",
+        "sourceActId": "32557"
+      }
+    ]
+  },
+  {
+    "actId": "42008",
+    "edges": []
+  }
+]
