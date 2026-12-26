@@ -74,9 +74,9 @@ const recorded = (n: number): string => (n === 1 ? 'înregistrată' : 'înregist
  */
 export const amendmentCountPhrase = (n: number | null): string =>
   n === null
-    ? 'modificări necunoscute'
+    ? 'număr necunoscut de referințe de modificare/completare'
     : n === 0
-      ? 'nicio modificare înregistrată'
+      ? 'nicio referință de modificare/completare înregistrată'
       : referencesPhrase(n);
 
 /**
@@ -89,11 +89,9 @@ export const amendmentCountPhrase = (n: number | null): string =>
  * bodies of later republications), measured 2026-10-18.
  */
 const amendedClause = (n: number | null): string =>
-  n === null
-    ? 'modificări necunoscute (actul nu este în corpusul anterior)'
-    : n === 0
-      ? 'nicio modificare înregistrată'
-      : `${referencesPhrase(n)} ${recorded(n)} pentru act`;
+  n === null || n === 0
+    ? amendmentCountPhrase(n)
+    : `${referencesPhrase(n)} ${recorded(n)} pentru act`;
 
 /**
  * Render the honesty note for one act's served text. The verify clause points at

@@ -24,7 +24,8 @@ def replay(*calls, panel="law-evidence", include_catalog=False):
         output = subprocess.check_output(command(root, panel), cwd=root, input=wire, text=True)
         catalog, *results = [json.loads(line)["result"] for line in output.splitlines()]
         trace = [json.loads(line) for line in (root / "events.jsonl").read_text().splitlines()]
-        if sorted(t["name"] for t in catalog["tools"]) != sorted(NAMES) or len(trace) != len(calls):
+        expected = [ACT] if panel in ("amendments", "amendment-holdout") else NAMES
+        if sorted(t["name"] for t in catalog["tools"]) != sorted(expected) or len(trace) != len(calls):
             raise AssertionError("Unexpected panel or missing calls")
         for result in results:
             if "structuredContent" in result and json.loads(result["content"][0]["text"]) != result["structuredContent"]:
@@ -64,6 +65,17 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(signals("article", node["link"] + " " + links["link"], trace)["sources"],
                          dict(locator="cited", references="cited"))
         self.assertEqual(signals("article", card["link"], trace[:1])["sources"]["references"], "unretrieved")
+
+    def test_references_can_repeat_or_lack_an_identified_source(self):
+        filters = dict(LAW, direction="in", relation=["modifica", "completeaza"])
+        (card, page, full), _ = replay((ACT, LAW), (REFERENCES, dict(filters, limit=2)),
+                                      (REFERENCES, filters))
+        self.assertEqual(card["item"]["amendedAfterPublication"], 3)
+        self.assertIn("references across all dates", card["meta"]["amendedAfterPublicationUnit"])
+        self.assertIsNotNone(page["meta"]["next"])
+        self.assertEqual([r["sourceActId"] for r in page["items"]], ["222", "222"])
+        self.assertIsNone(full["meta"]["next"])
+        self.assertEqual([r["sourceActId"] for r in full["items"]], ["222", "222", None])
 
     def test_vote_variants_and_missing_issue(self):
         variants = [{}, dict(includeBallots=True), dict(roles=["all"]),

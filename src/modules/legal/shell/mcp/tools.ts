@@ -109,6 +109,16 @@ const refOf = (args: Record<string, unknown>): LegalActRef | null => {
   return null;
 };
 
+// The legacy field name suggests a time filter. The graph counts incoming
+// modifica/completeaza rows without filtering dates or deduplicating sources.
+const AMENDMENT_UNIT = {
+  amendedAfterPublicationUnit:
+    'Incoming amendment references across all dates. This total cannot establish distinct changes or the number of amending acts.',
+};
+
+const hasCount = (hit: { provenance: LegalVersionProvenance | null }): boolean =>
+  hit.provenance?.amendedAfterPublication != null;
+
 export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] => {
   const { acts, graph, outline, searchDeps, resolveDeps, clientBaseUrl } = deps;
   // Client routes (I-23: `/legal/...` is not one). `doc`/`nod` are JSON-quoted
@@ -134,10 +144,12 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
    */
   const provenanceMeta = (
     prov: LegalVersionProvenance | null,
-    note: string | null
+    note: string | null,
+    cardCount: number | null = null
   ): Record<string, unknown> => ({
     textProvenance: note,
     versionProvenance: prov,
+    ...((cardCount !== null || prov?.amendedAfterPublication != null) && AMENDMENT_UNIT),
     caveats: note === null ? [textCaveat] : [note, textCaveat],
   });
 
@@ -183,6 +195,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       if (provRes.isErr()) return mcpToolError(LEGAL_MCP_KINDS.actCard, provRes.error);
       const provenance = provRes.value.get(card.actId) ?? null;
       const note = noteFor(provenance);
+      const count = card.bridged === false ? null : card.amendedAfterPublication;
       // the notices shown beside the card's own newerNotAvailable count (core/v2/notices.ts)
       const shownCard: LegalActCard = {
         ...card,
@@ -194,7 +207,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         query: ref,
         link: actLink(card.actId),
         item: exposeBridged(shownCard),
-        meta: provenanceMeta(provenance, note),
+        meta: provenanceMeta(provenance, note, count),
         summary:
           `${card.displayCitation} — ${
             card.statusStated !== false
@@ -202,8 +215,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
               : card.bridged === false
                 ? `status unknown (${unknownWhy(card)})`
                 : 'status unknown (not evaluated)'
-          }; ${amendmentCountPhrase(card.bridged === false ? null : card.amendedAfterPublication)}.` +
-          (note === null ? '' : ` ${note}`),
+          }; ${amendmentCountPhrase(count)}.` + (note === null ? '' : ` ${note}`),
       };
     },
   };
@@ -270,7 +282,11 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         link: searchLink(q),
         items: stampedActs,
         item: { acts: stampedActs, sections: stampedSections, caveats, ...completeness },
-        meta: { caveats, ...completeness },
+        meta: {
+          caveats,
+          ...completeness,
+          ...((actHits.some(hasCount) || sections.some(hasCount)) && AMENDMENT_UNIT),
+        },
         summary:
           `${n(actHits.length)} acte / ${n(sections.length)} secțiuni pentru „${q}".` +
           (caveats.length > 0 ? ` ${caveats.join(' ')}` : ''),

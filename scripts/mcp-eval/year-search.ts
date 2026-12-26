@@ -1,4 +1,4 @@
-/** Two public citations. Replay captured document order through the real handlers.
+/** Replay public cards or captured document order through the real handlers.
  * The engine fake presents the merged order as names. It cannot measure ranking.
  */
 import { err, ok } from 'neverthrow';
@@ -7,18 +7,19 @@ import { serveTrial } from './serve-trial.js';
 import { parseExactCitation } from '../../src/modules/legal/core/citation.js';
 import { makeLegalMcpTools, type LegalMcpDeps } from '../../src/modules/legal/shell/mcp/tools.js';
 import { invalidInput } from '../../src/modules/shared/index.js';
+import holdout from '../../tests/fixtures/mcp-eval/amendments.json' with { type: 'json' };
 import rows from '../../tests/fixtures/mcp-eval/year-search.json' with { type: 'json' };
 
 const clientBaseUrl = 'https://transparenta.eu';
-const all = rows.flatMap((r) => [r.exact, r.first, r.thirdRo, r.thirdEn]);
+const variant = process.argv[2];
+const heldOut = variant === 'amendment-holdout';
+const cardsOnly = heldOut || variant === 'amendments';
+const all = heldOut ? holdout : rows.flatMap((r) => [r.exact, r.first, r.thirdRo, r.thirdEn]);
 type Hit = (typeof all)[number];
+const matches = (key: ReturnType<typeof parseExactCitation>, hit: Hit) =>
+  key?.actType === hit.actType && key.actNumber === hit.actNumber && key.actYear === hit.actYear;
 const match = (key: ReturnType<typeof parseExactCitation>) =>
-  rows.find(
-    ({ exact }) =>
-      key?.actType === exact.actType &&
-      key.actNumber === exact.actNumber &&
-      key.actYear === exact.actYear
-  );
+  rows.find(({ exact }) => matches(key, exact));
 const act = ({ version: _, ...h }: Hit) => ({
   ...h,
   displayCitation:
@@ -46,8 +47,8 @@ const acts = {
   findActById: card,
   getActCard: ({ actId }: { actId: string }) => card(actId),
   findActsByCitationNumber: (key: ReturnType<typeof parseExactCitation>) => {
-    const row = match(key);
-    return row === undefined ? missing() : ok([act(row.exact)]);
+    const hit = heldOut ? holdout.find((h) => matches(key, h)) : match(key)?.exact;
+    return hit === undefined ? missing() : ok([act(hit)]);
   },
   findActsByAlias: missing,
   resolveActCandidates: missing,
@@ -81,7 +82,7 @@ const panel = makeLegalMcpTools({
   v2: true,
   searchDeps: { clientBaseUrl, acts, v2Mode: true, v2Search },
 } as unknown as LegalMcpDeps)
-  .filter((t) => t.name === 'search_legal_acts' || t.name === 'get_legal_act')
+  .filter((t) => t.name === 'get_legal_act' || (!cardsOnly && t.name === 'search_legal_acts'))
   .map((t) => ({
     ...t,
     handler: async (args: Record<string, unknown>) => {
@@ -128,7 +129,8 @@ await serveTrial(
             structuredContent?: {
               ok: boolean;
               items?: { act: { actId: string } }[];
-              item?: { actId?: string };
+              item?: { actId?: string; amendedAfterPublication?: number | null };
+              meta?: { amendedAfterPublicationUnit?: string };
               link?: string;
             };
           }
@@ -144,6 +146,11 @@ await serveTrial(
         data?.items?.map((x) => x.act.actId) ??
         (data?.item?.actId !== undefined ? [data.item.actId] : []),
       ...(data?.item?.actId !== undefined && { link: data.link }),
+      ...(cardsOnly &&
+        data?.item?.actId !== undefined && {
+          references: data.item.amendedAfterPublication,
+          unitShown: data.meta?.amendedAfterPublicationUnit !== undefined,
+        }),
     };
   },
   2

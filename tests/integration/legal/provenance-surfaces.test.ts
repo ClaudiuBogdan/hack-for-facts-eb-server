@@ -265,9 +265,32 @@ describe('MCP provenance envelopes', () => {
       expect.stringContaining('295 de referințe de modificare/completare înregistrate pentru act'),
       LEGAL_ORIGINAL_TEXT_CAVEAT,
     ]);
+    expect(meta['amendedAfterPublicationUnit']).toContain('references across all dates');
+    expect(meta['amendedAfterPublicationUnit']).toContain('distinct changes');
+    expect(meta['amendedAfterPublicationUnit']).toContain('number of amending acts');
     expect(meta['textProvenance']).toContain(SOURCE_URL);
     expect(meta['versionProvenance']).toMatchObject({ versionKind: 'corp' });
   });
+
+  it.each([0, null])(
+    'distinguishes a reference count of %s from a missing total',
+    async (total) => {
+      const { repo } = makeActsFake();
+      const tools = toolsFor({
+        ...repo,
+        getActCard: async () => ok({ ...card(), amendedAfterPublication: total }),
+        versionProvenanceForActs: async () =>
+          ok(new Map([['66150', provenance({ amendedAfterPublication: total })]])),
+      });
+      const out = await toolNamed(tools, 'get_legal_act').handler({ actId: '66150' });
+      expect(out.item).toMatchObject({ amendedAfterPublication: total });
+      expect(metaOf(out)['versionProvenance']).toMatchObject({ amendedAfterPublication: total });
+      expect(out.summary).toContain(
+        total === null ? 'număr necunoscut de referințe' : 'nicio referință'
+      );
+      expect('amendedAfterPublicationUnit' in metaOf(out)).toBe(total !== null);
+    }
+  );
 
   it("get_legal_node stamps the addressed document's own version, neutrally worded", async () => {
     const { repo } = makeActsFake();
@@ -278,6 +301,7 @@ describe('MCP provenance envelopes', () => {
     const meta = metaOf(out);
     const note = meta['textProvenance'] as string;
     // the count is of the act, of any date: no "de atunci" over-claim
+    expect(meta['amendedAfterPublicationUnit']).toContain('references across all dates');
     expect(note).toContain('text republicat din 2009-04-29');
     expect(note).toContain('referințe de modificare/completare înregistrate pentru act');
     expect(note).not.toContain('de atunci');
@@ -346,6 +370,7 @@ describe('MCP provenance envelopes', () => {
       channel: 'docs',
     });
     expect(out.link).toBe('https://transparenta.eu/legislation/search');
+    expect(metaOf(out)).not.toHaveProperty('amendedAfterPublicationUnit');
   });
 
   it('search_legal_acts says that it left repealed acts out, unless they were asked for', async () => {
@@ -372,6 +397,7 @@ describe('MCP provenance envelopes', () => {
     expect(item.acts[0]?.textProvenance).toContain(
       '295 de referințe de modificare/completare înregistrate pentru act'
     );
+    expect(metaOf(out)['amendedAfterPublicationUnit']).toContain('references across all dates');
     expect(metaOf(out)['caveats']).toContain(LEGAL_ORIGINAL_TEXT_CAVEAT);
     expect(out.link).toBe('https://transparenta.eu/legislation/search?q=%22cota%20de%20TVA%22');
     // What answered and how complete it is travel with the result (I-23).

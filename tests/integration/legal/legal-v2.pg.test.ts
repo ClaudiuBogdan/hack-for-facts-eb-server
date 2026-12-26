@@ -2709,7 +2709,7 @@ run('legal_v2 on real DDL', () => {
         const cited = served['cited'] as { acts: unknown; caveats: string[] };
         expect(cited.acts).toEqual(eight);
         expect(cited.caveats.join(' ')).toContain(
-          'status abrogat din 1 iunie 2026; modificări necunoscute'
+          'status abrogat din 1 iunie 2026; număr necunoscut de referințe de modificare/completare'
         );
         const card = (await tools
           .find((t) => t.name === 'get_legal_act')

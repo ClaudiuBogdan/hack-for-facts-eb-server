@@ -40,8 +40,10 @@ def bundle(entry="members"):
 
 def command(root, entry="members"):
     root = root.resolve()
-    variant = [entry] if entry in ("law-control", "law-paths") else []
-    (root / "members.mjs").write_bytes(bundle("law-evidence" if variant else entry))
+    panels = {"law-control": "law-evidence", "law-paths": "law-evidence",
+              "amendments": "year-search", "amendment-holdout": "year-search"}
+    variant = [entry] if entry in panels else []
+    (root / "members.mjs").write_bytes(bundle(panels.get(entry, entry)))
     node = shutil.which("node", path="/opt/homebrew/bin:/usr/bin:/bin")
     if not node:
         raise ValueError("Missing sandbox Node")

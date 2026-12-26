@@ -1,0 +1,53 @@
+[
+  {
+    "actId": "72159",
+    "actType": "lege",
+    "actNumber": "98",
+    "actYear": 2016,
+    "status": "modificat",
+    "canonicalDocumentId": "f240542",
+    "statusStated": true,
+    "version": {
+      "versionKind": "consolidare",
+      "versionDate": "2024-11-17",
+      "amendedAfterPublication": 22,
+      "latestConsolidationDate": "2024-11-17",
+      "latestConsolidationLoaded": true,
+      "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/290673"
+    }
+  },
+  {
+    "actId": "52342",
+    "actType": "lege",
+    "actNumber": "300",
+    "actYear": 2013,
+    "status": "modificat",
+    "canonicalDocumentId": "f216239",
+    "statusStated": true,
+    "version": {
+      "versionKind": "original",
+      "versionDate": "2013-12-11",
+      "amendedAfterPublication": 1,
+      "latestConsolidationDate": null,
+      "latestConsolidationLoaded": false,
+      "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/153510"
+    }
+  },
+  {
+    "actId": "42008",
+    "actType": "lege",
+    "actNumber": "143",
+    "actYear": 2012,
+    "status": "in-vigoare",
+    "canonicalDocumentId": "f1277",
+    "statusStated": true,
+    "version": {
+      "versionKind": "original",
+      "versionDate": "2012-07-26",
+      "amendedAfterPublication": 0,
+      "latestConsolidationDate": null,
+      "latestConsolidationLoaded": false,
+      "sourceUrl": "https://legislatie.just.ro/Public/DetaliiDocumentAfis/139986"
+    }
+  }
+]

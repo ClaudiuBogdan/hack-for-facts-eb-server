@@ -114,6 +114,18 @@ class CaptureTests(unittest.TestCase):
 
 
 class YearFilterTests(unittest.TestCase):
+    def test_reference_totals_in_both_languages(self):
+        from law_pilot import amendment_question
+        for lang, prefix in [("ro", "Legea "), ("en", "Law ")]:
+            for law, count in [("544/2001", 8), ("52/2003", 6)]:
+                citation = prefix + law
+                self.assertIn(citation, amendment_question(law, lang))
+                (detail,), trace = replay((ACT, dict(citation=citation)), panel="amendments")
+                self.assertEqual(trace[0][1]["code"], "ok")
+                self.assertEqual(detail["item"]["amendedAfterPublication"], count)
+                self.assertEqual(detail["meta"]["versionProvenance"]["amendedAfterPublication"], count)
+                self.assertIn("references across all dates", detail["meta"]["amendedAfterPublicationUnit"])
+
     def test_exact_identity_and_available_version_are_separate(self):
         from test_members import call
         for law, expected, latest, loaded in [("544/2001", "170805", "2024-05-10", True),
