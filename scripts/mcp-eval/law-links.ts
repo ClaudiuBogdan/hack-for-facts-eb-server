@@ -19,10 +19,16 @@ const acts = cards.map(({ version, ...c }) => ({
   summary: null,
   amendedAfterPublication: version.amendedAfterPublication,
 }));
-const missing = () => err(invalidInput('Outside the replay. No evidence of absence.'));
+// The trial transport serializes requests. Retain the gap category only.
+type Gap = 'id' | 'citation' | 'alias' | 'outgoing' | 'page' | 'relation';
+let gap: Gap | undefined;
+const missing = (reason: Gap) => {
+  gap = reason;
+  return err(invalidInput('Outside the replay. No evidence of absence.'));
+};
 function byId(id: string) {
   const found = acts.find((a) => a.actId === id);
-  return found === undefined ? missing() : ok(found);
+  return found === undefined ? missing('id') : ok(found);
 }
 const repo = {
   findActById: byId,
@@ -31,30 +37,34 @@ const repo = {
     const found = acts.find(
       (a) => a.actType === key.actType && a.actNumber === key.actNumber && a.actYear === key.actYear
     );
-    return found === undefined ? missing() : ok([found]);
+    return found === undefined ? missing('citation') : ok([found]);
   },
-  findActsByAlias: missing,
-  resolveActCandidates: missing,
+  findActsByAlias: () => missing('alias'),
+  resolveActCandidates: () => missing('alias'),
   versionProvenanceForActs: (ids: string[]) =>
     ok(new Map(cards.filter((c) => ids.includes(c.actId)).map((c) => [c.actId, c.version]))),
-  findActsByIds: (ids: string[]) => ok(ids.map((actId) => ({ actId }))),
+  // The missing-source control deliberately omits one public identity from hydration.
+  findActsByIds: (ids: string[]) => {
+    const visible = process.argv.includes('--missing-source') ? ids.slice(1) : ids;
+    return ok(visible.map((actId) => ({ actId })));
+  },
 };
 const graph = {
-  outgoingRefs: missing,
+  outgoingRefs: () => missing('outgoing'),
   incomingRefs: (
     id: string,
     relations: string[] | undefined,
     page: { first: number; after?: string }
   ) => {
     const row = pages.find((p) => p.actId === id);
+    if (row === undefined) return missing('id');
+    if (page.after !== undefined) return missing('page');
     if (
-      row === undefined ||
-      page.after !== undefined ||
       relations === undefined ||
       relations.length === 0 ||
       relations.some((r) => r !== 'modifica' && r !== 'completeaza')
     )
-      return missing();
+      return missing('relation');
     const found = row.edges.filter((e) => relations.includes(e.relation));
     return ok({
       items: found
@@ -110,27 +120,33 @@ await serveTrial(
               link?: string;
               items?: Source[];
               item?: { actId?: string; amendedAfterPublication?: number };
-              meta?: { next?: string | null; distinctSourceActsOnPage?: number };
+              meta?: {
+                next?: string | null;
+                distinctSourceActsOnPage?: number;
+                referencesWithoutSourceOnPage?: number;
+              };
             };
           }
         | undefined
     )?.structuredContent;
     const args = raw as { direction?: string; relation?: string[] } | undefined;
-    const filter = args?.relation;
+    const filter = Array.isArray(args?.relation) ? args.relation : [];
+    const reason = gap;
+    gap = undefined;
     return {
-      code: over ? 'budget' : d?.ok === true ? 'ok' : d?.ok === false ? 'gap' : 'rejected',
+      code: over ? 'budget' : reason !== undefined ? 'gap' : d?.ok === true ? 'ok' : 'rejected',
+      reason,
       link: d?.link,
       bytes: Buffer.byteLength(JSON.stringify(result ?? {})),
       ...(name === 'get_legal_act'
         ? { id: d?.item?.actId, references: d?.item?.amendedAfterPublication }
         : {
             incoming: args?.direction === 'in',
-            both:
-              Array.isArray(filter) &&
-              filter.includes('modifica') &&
-              filter.includes('completeaza'),
+            both: filter.includes('modifica') && filter.includes('completeaza'),
+            single: d?.ok === true && new Set(filter).size === 1 ? filter[0] : undefined,
             complete: d?.meta?.next === null,
             shown: d?.meta?.distinctSourceActsOnPage,
+            unidentified: d?.meta?.referencesWithoutSourceOnPage,
             sources: d?.items?.map((i) => i.sourceAct?.actId ?? null),
           }),
     };

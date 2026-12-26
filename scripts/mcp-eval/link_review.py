@@ -38,8 +38,11 @@ def evidence(law, arm, turn):
         if arm == "link-counts":
             require(type(e.get("shown")) is int and e["shown"] == len(set(sources) - {None}),
                     "Page count differs from identified sources")
+            if "unidentified" in e:
+                require(type(e["unidentified"]) is int and e["unidentified"] == sources.count(None),
+                        "Wrong unidentified reference count")
         else:
-            require("shown" not in e, "Unexpected page count")
+            require("shown" not in e and "unidentified" not in e, "Unexpected page count")
         incoming = True
         require(e["link"] == (url + "#act-references-in-heading" if sources else url),
                 "Reference URL does not match the page")

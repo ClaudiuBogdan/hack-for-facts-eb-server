@@ -61,7 +61,47 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(len(rows[1]["items"]), 15)
         self.assertFalse(evidence(LAW, ARMS[1], turn(trace[:2]))["links"])
         self.assertEqual([e["code"] for _,e in trace[2:]], ["gap","gap"])
+        self.assertEqual([e["reason"] for _,e in trace[2:]], ["relation", "page"])
         self.assertFalse(evidence(LAW, ARMS[1], turn(trace))["eligible"])
+
+    def test_split_relations_cover_the_same_rows_without_reusing_a_page(self):
+        calls = [(REFERENCES, dict(BOTH, actId="72159", relation=[r])) for r in BOTH["relation"]]
+        _, events = replay((ACT, dict(actId="72159")), *calls, panel=ARMS[1])
+        split = evidence(LAW, ARMS[1], turn(events))
+        self.assertTrue(split["cited"])
+        self.assertFalse(split["eligible"])
+        self.assertEqual(sum(e["shown"] for _,e in events[1:]), 22)
+        self.assertEqual(len(set().union(*(e["sources"] for _,e in events[1:]))), 20)
+        stale = [*events[:2], (REFERENCES, dict(events[2][1],link=URL))]
+        with self.assertRaisesRegex(ValueError, "Reference URL"):
+            evidence(LAW, ARMS[1], turn(stale))
+        repeated = [events[0], events[1], events[1]]
+        self.assertFalse(evidence(LAW, ARMS[1], turn(repeated))["links"])
+
+    def test_missing_source_and_truncation_are_separate(self):
+        ref = dict(BOTH, actId="72159")
+        rows, trace = replay((REFERENCES, dict(ref, limit=2)), (REFERENCES, ref),
+                             panel=ARMS[1], missing_source=True)
+        for row, (_, event), identified in zip(rows, trace, [1, 19], strict=True):
+            self.assertIsNone(row["items"][0]["sourceAct"])
+            self.assertEqual(row["meta"]["referencesWithoutSourceOnPage"], 1)
+            self.assertEqual(event["unidentified"], 1)
+            self.assertEqual(event["shown"], identified)
+        self.assertFalse(trace[0][1]["complete"])
+        self.assertTrue(trace[1][1]["complete"])
+        self.assertFalse(evidence(LAW, ARMS[1], turn(trace[:1]))["links"])
+        with self.assertRaisesRegex(ValueError, "Wrong complete page"):
+            evidence(LAW, ARMS[1], turn(trace))
+        wrong = [(REFERENCES, dict(trace[0][1], unidentified=0))]
+        with self.assertRaisesRegex(ValueError, "unidentified"):
+            evidence(LAW, ARMS[1], turn(wrong))
+
+    def test_gap_diagnostics_exclude_raw_arguments_and_reset_between_calls(self):
+        _, trace = replay((ACT, dict(actId="987654321")), (ACT, dict(citation="not in fixture")),
+                          (ACT, dict(citation="Law 98/2016")), panel=ARMS[0])
+        self.assertEqual([e.get("reason") for _, e in trace], ["id", "alias", None])
+        self.assertNotIn("987654321", json.dumps(trace))
+        self.assertNotIn("not in fixture", json.dumps(trace))
 
     def test_claims_require_both_evidence_paths_and_exact_links(self):
         _, events = replay((ACT, dict(actId="72159")), (REFERENCES, dict(BOTH, actId="72159")), panel=ARMS[0])

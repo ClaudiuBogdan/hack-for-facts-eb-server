@@ -14,14 +14,19 @@ RO = "Art. 8 alin. (2) din Legea 57/2091"
 EN = "Article 8(2) of Law 57/2091"
 
 
-def replay(*calls, panel="law-evidence", include_catalog=False):
+def replay(*calls, panel="law-evidence", include_catalog=False, missing_source=False):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         requests = [dict(jsonrpc="2.0", id=0, method="tools/list")]
         requests.extend(dict(jsonrpc="2.0", id=i, method="tools/call",
                              params=dict(name=n, arguments=a)) for i, (n, a) in enumerate(calls, 1))
         wire = "".join(json.dumps(message) + "\n" for message in requests)
-        output = subprocess.check_output(command(root, panel), cwd=root, input=wire, text=True)
+        server = command(root, panel)
+        if missing_source:
+            if panel != "link-counts":
+                raise ValueError("Missing-source control requires link-counts")
+            server.append("--missing-source")
+        output = subprocess.check_output(server, cwd=root, input=wire, text=True)
         catalog, *results = [json.loads(line)["result"] for line in output.splitlines()]
         trace = [json.loads(line) for line in (root / "events.jsonl").read_text().splitlines()]
         expected = [ACT] if panel in ("amendments", "amendment-holdout") else NAMES
