@@ -37,7 +37,7 @@ const TERRITORY_COLUMNS = [
   'population',
 ] as const;
 
-const mapTerritory = (row: {
+export const mapTerritory = (row: {
   id: number;
   level: string | null;
   kind: string | null;
