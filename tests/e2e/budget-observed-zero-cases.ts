@@ -140,5 +140,66 @@ export function registerBudgetObservedZeroCases(
           ['2024-03', '-25'],
         ]);
       }
+
+      // One side of a report: April has spending and declares an income of zero. Its source says so,
+      // and so does the source of the report before it (March, no income either).
+      await sql`insert into budget.scope_periods(
+      stream,reporting_year,report_id,report_type,report_family,entity_cui,main_creditor_cui,budget_sector_id,reporting_month,
+      calendar_version,source_url,xml_sha256,parser_version,configuration_version,membership_sha256,admission_sha256,build_run_id,
+      observation,financially_admitted,continuity,is_latest_present,
+      previous_available_month,previous_base_report_id,interval_start_month,months_covered,is_monthly,is_interval,is_quarterly,is_latest_ytd,is_year_end)
+      values ('execution',2024,'spending-only',${rt},'detailed','111','111',2,4,
+        repeat('a',64),'https://example.com/spending-only',repeat('a',64),'fixture','fixture',repeat('a',64),repeat('a',64),${run}::bigint,
+        'values',true,'first',false,3,'compensation',4,1,true,false,false,false,false)`.execute(db);
+      await sql`insert into budget.execution_line_items
+      (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,main_creditor_cui,
+       budget_sector_id,account_category,functional_code,economic_code,ytd_amount,monthly_amount,quarterly_amount,
+       is_monthly,is_quarterly,is_yearly,quarter)
+      values ('spending-only','line',1,2024,4,'111',${rt},'111',2,'ch','65','10',10,10,0,true,false,false,2)`.execute(
+        db
+      );
+      const income = () => read({ account_category: 'vn' });
+      expect(await income()).toEqual([[1, '0']]);
+      const admit = async (id: string, month: number, observation: string) => {
+        await sql`insert into budget_staging.reports
+        (report_id,document_id,listing_item_id,stream,report_family,report_date,reporting_year,reporting_month,entity_cui,entity_name,
+         main_creditor_cui,budget_sector_id,xml_object_key,xml_hash,format_id,metadata,report_type)
+        values (${id},'d','l','execution','detailed','2024-01-31',2024,${month},'111','EXAMPLE','111',2,'k',repeat('a',64),'fixture',
+          '{"declaredTotals":{"income":0,"expenses":10},"parsedTotals":{"income":0,"expenses":10}}'::jsonb,${rt})`.execute(
+          db
+        );
+        await sql`insert into budget_staging.report_admissions
+        (stream,report_id,xml_sha256,admission_version,observation,financially_admitted,evidence_sha256,source_url)
+        values ('execution',${id},repeat('a',64),'fixture',${observation},true,repeat('b',64),'https://example.com/source')`.execute(
+          db
+        );
+      };
+      // The source of the report before it alone proves nothing for April.
+      await admit('compensation', 3, 'declared-zero');
+      expect(await income()).toEqual([[1, '0']]);
+      await admit('spending-only', 4, 'values');
+      // March stays empty: the report before it was never admitted.
+      expect(await income()).toEqual([
+        [1, '0'],
+        [4, '0'],
+      ]);
+      expect(await read({ account_category: 'vn', entity_cuis: ['222'] })).toEqual([]);
+      // Only a quarter's amount can be empty: such a line gives the quarter no total, and the zero
+      // income 111 declared for it still counts.
+      const quarter = (cuis: string[]) =>
+        read({
+          account_category: 'vn',
+          entity_cuis: cuis,
+          report_period: { type: 'QUARTER', selection: { dates: ['2024-Q1'] } },
+        });
+      await sql`insert into budget.execution_line_items
+      (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,main_creditor_cui,
+       budget_sector_id,account_category,functional_code,economic_code,ytd_amount,monthly_amount,quarterly_amount,
+       is_monthly,is_quarterly,is_yearly,quarter)
+      values ('no-amount','line',1,2024,3,'222',${rt},'222',2,'vn','65','10',0,0,null,true,true,false,1)`.execute(
+        db
+      );
+      expect(await quarter(['111'])).toEqual([[1, '0']]);
+      expect(await quarter(['111', '222'])).toEqual([[1, '0']]);
     }));
 }
