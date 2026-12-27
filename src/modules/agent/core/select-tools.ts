@@ -72,6 +72,8 @@ const cues: Readonly<Record<string, string>> = {
   get_budget_approved_series: 'evolution trend evolutie',
   list_budget_approved_records: 'rows records randuri pozitii',
   get_budget_national_execution_series: 'cumulat deficit lunar monthly',
+  aggregate_procurement_totals:
+    'totals totaluri cumparatorii cumparatori buyers ceilings plafoane modifications modificari',
   aggregate_procurement_da_totals:
     'amount counted total totals VAT basis purchases value inclus totalul tva valoare calcul',
   get_procurement_da_purchase:

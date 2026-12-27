@@ -13,6 +13,7 @@ import {
   analysisFacets,
   analysisRecords,
   analysisSeries,
+  analysisShare,
   analysisStats,
 } from '@/modules/procurement/core/analysis-usecases.js';
 import {
@@ -47,7 +48,7 @@ import {
   type SupplierDisclosurePort,
 } from '@/modules/shared/index.js';
 
-import { fakeAnalysisRepo, generation } from './analysis-fakes.js';
+import { fakeAnalysisRepo, generation, statsRead as fakeStats, verdict } from './analysis-fakes.js';
 
 import type { AnalysisScope } from '@/modules/procurement/core/analysis-scope.js';
 
@@ -490,6 +491,220 @@ const withDa = (
     },
   };
 };
+
+describe('contract money shares on the routed source', () => {
+  const ordinary = row({ count: 1n, sumBani: 125000n });
+  const order = row({ contractKind: 'call_off', count: 1n, sumBani: 85924n });
+  const ceiling = row({
+    contractKind: 'framework_agreement',
+    valueKind: 'framework_ceiling',
+    count: 1n,
+    sumBani: 2400001n,
+  });
+  const scope: AnalysisScope = { grain: 'contract', year: 2025 };
+  const source = (facts: readonly CaMoneyRow[] = [ordinary, order, ceiling]) => {
+    const base = fakePort().port;
+    const port: CaMoneyPort = {
+      ...base,
+      contractRows: async (_build, query) =>
+        ok(
+          facts.filter((f) =>
+            query.shapes.some(
+              (s) => s.contractKind === f.contractKind && s.valueKind === f.valueKind
+            )
+          )
+        ),
+    };
+    return deps(port);
+  };
+  it.each([
+    { orderBani: 0n, hasAmount: true, expected: '0.0000' },
+    { orderBani: 0n, hasAmount: false, expected: null },
+  ])(
+    'keeps observed zero separate from an unpriced order ($hasAmount)',
+    async ({ orderBani, hasAmount, expected }) => {
+      const r = await analysisShare(
+        source([ordinary, { ...order, sumBani: orderBani, hasAmount }]),
+        {
+          numerator: { ...scope, frameworkRole: 'call_off' },
+          denominator: scope,
+        }
+      );
+      expect(r._unsafeUnwrap()).toMatchObject({
+        share: expected,
+        answerability: expected === null ? 'abstained' : 'served',
+        numerator: { recordCount: '1', valueAwardedSum: hasAmount ? '0.00' : null },
+        denominator: { valueAwardedSum: '1250.00' },
+      });
+    }
+  );
+  it('preserves a zero denominator but does not claim a percentage', async () => {
+    const r = await analysisShare(source([{ ...order, sumBani: 0n }]), {
+      numerator: { ...scope, frameworkRole: 'call_off' },
+      denominator: scope,
+    });
+    expect(r._unsafeUnwrap()).toMatchObject({
+      share: null,
+      answerability: 'abstained',
+      denominator: { valueAwardedSum: '0.00' },
+      caveats: expect.arrayContaining([expect.stringContaining('zero')]),
+    });
+  });
+  it('withholds a mixed ratio even if no ceiling is observed or the order is absent', async () => {
+    const r = await analysisShare(source([ordinary]), {
+      numerator: { ...scope, frameworkRole: 'call_off' },
+      denominator: { ...scope, frameworkRole: 'all' },
+    });
+    expect(r._unsafeUnwrap()).toMatchObject({
+      share: null,
+      answerability: 'abstained',
+      numerator: { recordCount: '0', valueAwardedSum: null },
+      denominator: { recordCount: '1', valueAwardedSum: null, valueCeilingSum: null },
+      caveats: expect.arrayContaining([expect.stringContaining('ceilings')]),
+    });
+  });
+  // Independent expected sets for the five roles crossed with three record kinds.
+  // O = ordinary award, C = call-off, F = framework ceiling. Only O is in CPV 30.
+  it.each([false, true])(
+    'checks all 450 share comparisons with a legacy base present = %s',
+    async (active) => {
+      const base = fakeAnalysisRepo({
+        generation: active
+          ? generation(undefined, { frameworkRole: false, supplierGeography: false })
+          : null,
+      });
+      const port: CaMoneyPort = {
+        ...fakePort().port,
+        contractRows: async (_build, query) =>
+          ok(query.filters.cpvPrefix === null ? [ordinary, order, ceiling] : [ordinary]),
+      };
+      const d = {
+        analysisRepo: makeDaRoutingAnalysisRepo(
+          base.repo,
+          undefined,
+          undefined,
+          makeCaMoneyAnalysisSource(port, d6Port())
+        ),
+      };
+      const roles = [undefined, 'standalone', 'call_off', 'framework_ceiling', 'all'] as const;
+      const kinds = [undefined, 'contract_award', 'framework_agreement'] as const;
+      const inputs = roles.flatMap((role) =>
+        kinds.map((kind) => ({
+          ...scope,
+          ...(role === undefined ? {} : { frameworkRole: role }),
+          ...(kind === undefined ? {} : { recordKind: kind }),
+        }))
+      );
+      const sets = ['OC', 'OC', '', 'O', 'O', '', 'C', 'C', '', 'F', '', 'F', 'OCF', 'OC', 'F'];
+      const bani = (s: string) =>
+        (s.includes('O') ? 125000n : 0n) +
+        (s.includes('C') ? 85924n : 0n) +
+        (s.includes('F') ? 2400001n : 0n);
+      for (const [i, n] of inputs.entries())
+        for (const [j, dn] of inputs.entries())
+          for (const byCpv of [false, true]) {
+            const inner = sets[i]!;
+            const outer = sets[j]!;
+            const label = JSON.stringify([n, dn, byCpv]);
+            const result = await analysisShare(d, {
+              numerator: byCpv ? { ...n, cpvDivision: '30' } : n,
+              denominator: dn,
+            });
+            const invalid =
+              inner === '' ||
+              outer === '' ||
+              ['O', 'C', 'F'].some((x) => inner.includes(x) && !outer.includes(x)) ||
+              (!byCpv && inner === outer);
+            if (invalid) {
+              expect(result._unsafeUnwrapErr().type, label).toBe('InvalidInput');
+              continue;
+            }
+            const answer = result._unsafeUnwrap();
+            if (outer === 'OCF' || (byCpv && !inner.includes('O'))) {
+              expect(answer.share, label).toBeNull();
+              expect(answer.answerability, label).toBe('abstained');
+              continue;
+            }
+            // Half-up, four decimal places, independently of the server's Decimal division.
+            const numerator = bani(byCpv ? 'O' : inner);
+            const denominator = bani(outer);
+            const scaled = (numerator * 10000n + denominator / 2n) / denominator;
+            const digits = String(scaled).padStart(5, '0');
+            expect(answer.share, label).toBe(digits.slice(0, -4) + '.' + digits.slice(-4));
+          }
+    }
+  );
+
+  it('counts orders inside the purchase default even without an active legacy generation', async () => {
+    const r = await analysisShare(source(), {
+      numerator: { ...scope, frameworkRole: 'call_off' },
+      denominator: scope,
+    });
+    expect(r._unsafeUnwrap()).toMatchObject({
+      share: '0.4074',
+      numerator: { valueAwardedSum: '859.24' },
+      denominator: { valueAwardedSum: '2109.24' },
+    });
+  });
+  it('withholds overlapping money even in the stats operands, while preserving counts', async () => {
+    const r = await analysisShare(source(), {
+      numerator: { ...scope, frameworkRole: 'call_off' },
+      denominator: { ...scope, frameworkRole: 'all' },
+    });
+    expect(r._unsafeUnwrap()).toMatchObject({
+      share: null,
+      answerability: 'abstained',
+      numerator: { valueAwardedSum: '859.24' },
+      denominator: {
+        recordCount: '3',
+        withValueCount: '3',
+        valueAwardedSum: null,
+        valueCeilingSum: null,
+        avgValueAwarded: null,
+        meta: { valueBasis: null },
+      },
+    });
+  });
+  it('labels ceiling-only operands even when the fraction equals one', async () => {
+    const only = { ...scope, frameworkRole: 'framework_ceiling' } as const;
+    const r = await analysisShare(source(), {
+      numerator: { ...only, cpvDivision: '30' },
+      denominator: only,
+    });
+    // Different declared scopes can have the same observed records.
+    expect(r._unsafeUnwrap()).toMatchObject({
+      share: '1.0000',
+      numerator: {
+        valueAwardedSum: null,
+        valueCeilingSum: '24000.01',
+        meta: { valueBasis: 'ceiling' },
+      },
+      denominator: {
+        valueAwardedSum: null,
+        valueCeilingSum: '24000.01',
+        meta: { valueBasis: 'ceiling' },
+      },
+    });
+  });
+  it.each([
+    { recordKind: 'contract_award' },
+    { frameworkRole: 'all', recordKind: 'contract_award' },
+    { frameworkRole: 'all' },
+    { frameworkRole: 'call_off', recordKind: 'framework_agreement' },
+    { frameworkRole: 'framework_ceiling' },
+  ] as const)(
+    'rejects a redundant, broader, disjoint or contradictory population %o before aggregate reads',
+    async (filter) => {
+      const f = fakePort();
+      const r = await analysisShare(deps(f.port), {
+        numerator: { ...scope, ...filter },
+        denominator: scope,
+      });
+      expect(r._unsafeUnwrapErr().type).toBe('InvalidInput');
+      expect(f.reads).toHaveLength(0);
+    }
+  );
+});
 
 describe('the money-build contract source', () => {
   it('answers contract stats from the money build with its own build id, D6 key and basis', async () => {
@@ -1561,5 +1776,298 @@ describe('the final names-gate check of a contract supplier answer (PROC-82X4 re
     );
     expect(refused._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
     expect(JSON.stringify(refused._unsafeUnwrapErr())).not.toContain(PUBLIC);
+  });
+});
+
+describe('award evidence for the contract money source', () => {
+  const scope = { grain: 'contract', year: 2025 } as const;
+  const mixed = { ...scope, frameworkRole: 'all' } as const;
+  const ceiling = { ...scope, frameworkRole: 'framework_ceiling' } as const;
+  const award = row({ month: '2025-01', count: 1n, sumBani: 235075n });
+  const callOff = row({ month: '2025-04', contractKind: 'call_off', count: 2n, sumBani: 100000n });
+  const missing = row({
+    month: '2025-05',
+    contractKind: 'call_off',
+    count: 1n,
+    sumBani: 0n,
+    hasAmount: false,
+    currency: 'EUR',
+  });
+  const framework = row({
+    month: '2025-01',
+    contractKind: 'framework_agreement',
+    valueKind: 'framework_ceiling',
+    count: 1n,
+    sumBani: 1200000n,
+  });
+  const facts = [
+    award,
+    callOff,
+    missing,
+    framework,
+    { ...framework, hasAmount: false, sumBani: 0n },
+  ];
+
+  it('uses the same facts once without calling a ceiling plus its orders an award', async () => {
+    const fake = fakePort({ rows: facts });
+    const block = (await analysisStats(deps(fake.port), { scope: mixed }))._unsafeUnwrap()
+      .blocks[0];
+    expect(fake.reads).toHaveLength(1);
+    expect(block).toMatchObject({
+      recordCount: '6',
+      withValueCount: '4',
+      valueAwardedSum: null,
+      valueCeilingSum: null,
+      avgValueAwarded: null,
+      meta: { valueBasis: null },
+      contractAmounts: [
+        {
+          contractKind: 'ordinary',
+          valueKind: 'awarded',
+          recordCount: '1',
+          withValueCount: '1',
+          sumLei: '2350.75',
+        },
+        {
+          contractKind: 'call_off',
+          valueKind: 'awarded',
+          recordCount: '3',
+          withValueCount: '2',
+          sumLei: '1000.00',
+        },
+        {
+          contractKind: 'framework_agreement',
+          valueKind: 'framework_ceiling',
+          recordCount: '2',
+          withValueCount: '1',
+          sumLei: '12000.00',
+        },
+      ],
+    });
+    expect(JSON.stringify(block)).not.toContain('15350.75');
+    const only = (await analysisStats(deps(fake.port), { scope: ceiling }))._unsafeUnwrap()
+      .blocks[0];
+    expect(only).toMatchObject({
+      valueCeilingSum: '12000.00',
+      valueAwardedSum: null,
+      meta: { valueBasis: 'ceiling' },
+    });
+    expect(only).not.toHaveProperty('contractAmounts');
+    const purchases = (
+      await analysisStats(deps(fake.port), { scope: { ...mixed, recordKind: 'contract_award' } })
+    )._unsafeUnwrap().blocks[0];
+    expect(purchases).toMatchObject({ valueAwardedSum: '3350.75', valueCeilingSum: null });
+    expect(purchases).not.toHaveProperty('contractAmounts');
+  });
+
+  it('distinguishes an empty population from a disjoint contract kind and role', async () => {
+    const d = deps(fakePort({ rows: [] }).port);
+    const empty = (await analysisStats(d, { scope: mixed }))._unsafeUnwrap().blocks[0];
+    expect(empty?.recordCount).toBe('0');
+    expect(empty?.contractAmounts?.map((x) => x.sumLei)).toEqual([null, null, null]);
+    const disjoint = (
+      await analysisStats(d, { scope: { ...scope, recordKind: 'framework_agreement' } })
+    )._unsafeUnwrap().blocks[0];
+    expect(disjoint?.meta.caveats).toContainEqual(expect.stringContaining('no records in common'));
+    expect(disjoint?.recordCount).toBe('0');
+  });
+  it('keeps joint awards out of supplier figures and withholds the entire breakdown on a blocked read', async () => {
+    const fake = fakePort({
+      rows: [{ ...award, sumBani: 0n }, { ...callOff, count: 1n, jointWin: true }, framework],
+      refs: { [PUBLIC]: 'r1' },
+    });
+    const blocked = await analysisStats(deps(fake.port), {
+      scope: { ...mixed, supplierCui: '999999' },
+    });
+    const prior = blocked._unsafeUnwrap().blocks[0];
+    expect(prior?.meta.answerability).toBe('abstained');
+    expect(prior).not.toHaveProperty('contractAmounts');
+    expect(fake.reads).toHaveLength(0);
+    const named = withDa(fake.port, new Map([[PUBLIC, { kind: 'company', name: 'X' }]]));
+    const output = (
+      await analysisStats(named.deps, { scope: { ...mixed, supplierCui: PUBLIC } })
+    )._unsafeUnwrap().blocks[0];
+    expect(output).toMatchObject({
+      recordCount: '3',
+      withValueCount: '2',
+      valueWithheldAssociationSum: null,
+      contractAmounts: [
+        { sumLei: '0.00', unattributedJointLei: null },
+        { sumLei: null, withValueCount: '0', unattributedJointLei: '1000.00' },
+        { sumLei: '12000.00', unattributedJointLei: null },
+      ],
+    });
+  });
+
+  it('does not disclose mixed undated money or mix monetary series', async () => {
+    const fake = fakePort({
+      rows: [...facts, { ...award, month: null, dated: false, inRange: false }],
+    });
+    const context = deps(fake.port);
+    const stats = (await analysisStats(context, { scope: mixed }))._unsafeUnwrap().blocks[0];
+    expect(stats?.meta.undatedInScope).toEqual({ count: '1', valueRon: null });
+    const counts = (
+      await analysisSeries(context, { scope: mixed, bucket: 'year', measure: 'recordCount' })
+    )._unsafeUnwrap()[0];
+    expect(counts).toMatchObject({
+      points: [{ value: '6' }],
+      meta: { undatedInScope: { valueRon: null } },
+    });
+    const initial = fake.reads.length;
+    const money = (
+      await analysisSeries(context, { scope: mixed, bucket: 'year', measure: 'valueAwardedSum' })
+    )._unsafeUnwrap()[0];
+    expect(money).toMatchObject({ points: [], meta: { answerability: 'abstained' } });
+    expect(fake.reads).toHaveLength(initial);
+  });
+
+  // The live V3 quality calculation currently permits spend. Force a blocked verdict to
+  // prove that projected components and measure aliases cannot bypass a future refusal.
+  it('does not present a ceiling basis or mixed amounts when the spend gate abstains', async () => {
+    const source = fakeAnalysisRepo({
+      generation: generation(
+        { contract: verdict({ spend: 'abstain' }) },
+        { frameworkRole: true, supplierGeography: false, contractMoneyV3: true }
+      ),
+      stats: () => ({
+        ...fakeStats(),
+        contractAmounts: [
+          {
+            contractKind: 'ordinary',
+            valueKind: 'awarded',
+            recordCount: '1',
+            withValueCount: '1',
+            sumLei: '789.01',
+            unattributedJointLei: null,
+          },
+        ],
+      }),
+    });
+    for (const input of [mixed, ceiling]) {
+      const r = (
+        await analysisStats({ analysisRepo: source.repo }, { scope: input })
+      )._unsafeUnwrap().blocks[0];
+      expect(r?.recordCount).not.toBeNull();
+      expect(r?.meta.valueBasis).toBeNull();
+      expect(r?.valueAwardedSum).toBeNull();
+      expect(r?.valueCeilingSum).toBeNull();
+      expect(r).not.toHaveProperty('contractAmounts');
+      expect(r?.moneyVerdicts[0]?.answerability).toBe('abstained');
+    }
+    const ranking = await analysisBreakdown(
+      { analysisRepo: source.repo },
+      { scope: mixed, dimension: 'cpvDivision', rankBy: 'value' }
+    );
+    expect(ranking._unsafeUnwrapErr()).toMatchObject({ type: 'InvalidInput', field: 'rankBy' });
+    expect(source.calls.every((c) => c.method !== 'breakdownFor')).toBe(true);
+  });
+
+  it.each(['valueCeilingSum', 'valueAwardedSum'] as const)(
+    'keeps the ceiling label after refusing a held supplier series selected with %s',
+    async (measure) => {
+      const f = fakePort();
+      const out = await analysisSeries(deps(f.port), {
+        scope: { ...ceiling, supplierCui: '999999' },
+        bucket: 'year',
+        measure,
+      });
+      expect(out._unsafeUnwrap()[0]).toMatchObject({
+        measure: 'valueCeilingSum',
+        points: [],
+        meta: { answerability: 'abstained', counts: null },
+      });
+      expect(f.reads).toHaveLength(0);
+    }
+  );
+
+  it('refuses a mixed price ranking the same way before individual supplier checks', async () => {
+    const f = fakePort();
+    let lookups = 0;
+    for (const withheld of [false, true]) {
+      const { analysisRepo } = deps(f.port);
+      const ranking = await analysisBreakdown(
+        {
+          analysisRepo: {
+            ...analysisRepo,
+            supplierScopeWithheld: async () => {
+              lookups++;
+              return ok(withheld);
+            },
+          },
+        },
+        { scope: { ...mixed, supplierCui: PUBLIC }, dimension: 'cpvDivision', rankBy: 'value' }
+      );
+      expect(ranking._unsafeUnwrapErr()).toMatchObject({ type: 'InvalidInput', field: 'rankBy' });
+    }
+    expect(f.reads).toHaveLength(0);
+    expect(lookups).toBe(0);
+  });
+
+  it('keeps an observed zero, a missing month amount and a ceiling distinguishable', async () => {
+    const d = deps(fakePort({ rows: [{ ...award, sumBani: 0n }, missing, framework] }).port);
+    const result = (
+      await analysisSeries(d, { scope, bucket: 'month', measure: 'valueAwardedSum' })
+    )._unsafeUnwrap()[0];
+    expect(result?.points).toEqual([
+      { bucket: '2025-01', value: '0.00' },
+      { bucket: '2025-05', value: null },
+    ]);
+    for (const measure of ['valueAwardedSum', 'valueCeilingSum'] as const) {
+      const money = await analysisSeries(d, { scope: ceiling, bucket: 'year', measure });
+      expect(money._unsafeUnwrap()[0]).toMatchObject({
+        points: [{ value: '12000.00' }],
+        measure: 'valueCeilingSum',
+        meta: { valueBasis: 'ceiling' },
+      });
+    }
+    for (const input of [scope, mixed]) {
+      expect(
+        (
+          await analysisSeries(d, { scope: input, bucket: 'year', measure: 'valueCeilingSum' })
+        ).isErr()
+      ).toBe(true);
+    }
+  });
+
+  const groups = [
+    keyRow({ key: '32', rows: 2n, withValue: 1n, sumBani: 10000n }),
+    keyRow({ key: '30', rows: 2n, withValue: 0n, sumBani: 0n }),
+    keyRow({ key: '31', rows: 2n, withValue: 1n, sumBani: 0n }),
+  ];
+  it('ranks mixed counts separately, with no value or price-based tie-break', async () => {
+    const fake = fakePort({ keyRows: groups });
+    const d = deps(fake.port);
+    for (const args of [{}, { rankBy: 'count' as const }]) {
+      const block = (
+        await analysisBreakdown(d, { scope: mixed, dimension: 'cpvDivision', ...args })
+      )._unsafeUnwrap()[0];
+      expect(block?.rankedBy).toBe('count');
+      expect(
+        block?.buckets
+          .slice(0, 3)
+          .map((b) => [b.key, b.shareOfScope, b.valueSum, b.valueAwardedSum])
+      ).toEqual(['30', '31', '32'].map((k) => [k, '0.3333', null, null]));
+    }
+    const reads = fake.reads.length;
+    const price = await analysisBreakdown(d, {
+      scope: mixed,
+      dimension: 'cpvDivision',
+      rankBy: 'value',
+    });
+    expect(price._unsafeUnwrapErr().type).toBe('InvalidInput');
+    expect(fake.reads).toHaveLength(reads);
+  });
+  it('distinguishes no priced record from a measured zero in value shares', async () => {
+    const d = deps(fakePort({ keyRows: groups }).port);
+    const read = await analysisBreakdown(d, { scope, dimension: 'cpvDivision', rankBy: 'value' });
+    const buckets = read._unsafeUnwrap()[0]?.buckets;
+    expect(buckets?.find((x) => x.key === '31')).toMatchObject({
+      shareOfScope: '0.0000',
+      valueSum: '0.00',
+    });
+    expect(buckets?.find((x) => x.key === '30')).toMatchObject({
+      shareOfScope: null,
+      valueSum: null,
+    });
   });
 });

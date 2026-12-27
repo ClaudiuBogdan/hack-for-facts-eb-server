@@ -48,7 +48,7 @@ export const CA_MONEY_COUNTED_STATUSES: readonly FactStatus[] = COUNTED_STATUSES
 
 /** Attached to every contract-grain envelope this source answers. */
 export const CA_MONEY_VALUE_NOTE =
-  'contract awards: recordCount is every contract-award record of the scope (one per contract across notice versions), any status — in a window, the dated ones (as the contract-award lists count them; undated records are undatedInScope), with no window every record (as procurementTotals counts its population); withValueCount and lei figures are the records procurementTotals counts (status awarded, a summable lei amount, published values without VAT conversion); a framework agreement’s money is its ceiling';
+  'contract awards: recordCount is every contract-award record of the scope (one per contract across notice versions), any status — in a window, the dated ones (as the contract-award lists count them; undated records are undatedInScope), with no window every record (as procurementTotals counts its population); withValueCount and lei figures are the records procurementTotals counts (status awarded, a summable lei amount, published lei without VAT conversion, VAT inclusion unknown here); a framework agreement’s money is its ceiling';
 
 /** Attached to supplier-scoped contract-grain envelopes. */
 export const CA_MONEY_JOINT_NOTE =
@@ -211,6 +211,12 @@ export const caMoneyStats = (
   rows: readonly CaMoneyRow[],
   query: CaMoneyQuery
 ): AnalysisStatsRead => {
+  // The same facts and exclusion rule as the ordinary scope. Parts exist only
+  // when a selection includes both limits and awards. No extra reads.
+  const parts =
+    query.shapes.length > 1 && query.shapes.some((s) => s.valueKind === 'framework_ceiling')
+      ? query.shapes.map((shape) => ({ ...shape, tally: emptyTally() }))
+      : undefined;
   const scope = emptyTally();
   const undated = emptyTally();
   // The undated bucket's money is what would count were it dated (the window cannot apply).
@@ -225,6 +231,10 @@ export const caMoneyStats = (
     if (!row.dated) add(undated, row, undatedQuery);
     if (query.bounded && !row.dated) continue;
     add(scope, row, query);
+    const part = parts?.find(
+      (p) => p.contractKind === row.contractKind && p.valueKind === row.valueKind
+    );
+    if (part !== undefined) add(part.tally, row, query);
     const month = row.month ?? null;
     if (row.dated && month !== null && row.count > 0n) {
       if (min === null || month < min) min = month;
@@ -233,6 +243,18 @@ export const caMoneyStats = (
   }
   const supplierScoped = query.filters.supplierCode !== null;
   return {
+    ...(parts === undefined
+      ? {}
+      : {
+          contractAmounts: parts.map(({ contractKind, valueKind, tally }) => ({
+            contractKind,
+            valueKind,
+            recordCount: tally.rows.toString(),
+            withValueCount: tally.withValue.toString(),
+            sumLei: lei(tally.summed, tally.sumBani),
+            unattributedJointLei: lei(tally.jointSummed, tally.jointBani),
+          })),
+        }),
     rows: scope.rows.toString(),
     withValue: scope.withValue.toString(),
     withEstimated: '0',
@@ -360,6 +382,8 @@ export const caMoneyRecordRow = (
     valueRon: caMoneyCountedLei(fact, query),
     status: fact.status,
     recordKind: recordKindOf(fact.contractKind),
+    contractKind: fact.contractKind,
+    valueKind: fact.valueKind,
     cpvCode: fact.cpvCode,
     detailsAvailable: detail !== undefined,
   };

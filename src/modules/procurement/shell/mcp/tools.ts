@@ -139,7 +139,7 @@ export const ANALYSIS_SCOPE_ZOD_SHAPE = {
     .enum(FRAMEWORK_ROLE_FILTERS)
     .optional()
     .describe(
-      'Contract grain only. Absent = the purchases-only default, never a ceiling (standalone or unstamped on the legacy build; ordinary contracts and call-offs from the money build); a framework-agreement population names framework_ceiling explicitly; all = every role.'
+      'Contract scope. Default awards include ordinary contracts and call-offs on the money build, standalone or unstamped on legacy. framework_ceiling selects agreement limits. all includes both bases.'
     ),
   grain: z.enum(ANALYSIS_GRAINS).optional().describe('Absent = all grains the matrix supports.'),
   from: z.string().optional().describe('YYYY-MM, inclusive (XOR year).'),
@@ -459,7 +459,12 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
       pageSize: z.number().optional().describe('For shape=records; default 25, max 100.'),
       dimension: z.enum(BREAKDOWN_DIMENSIONS).optional().describe('Required for shape=breakdown.'),
       bucket: z.enum(SERIES_BUCKETS).optional().describe('For shape=series; default month.'),
-      measure: z.enum(MEASURE_IDS).optional().describe('Required for shape=series.'),
+      measure: z
+        .enum(MEASURE_IDS)
+        .optional()
+        .describe(
+          'Series measure. For a ceiling-only contract selection, valueCeilingSum is the framework limit.'
+        ),
       // Core owns the shared integer/range contract so GraphQL and MCP return
       // the same InvalidInput category/message for explicit numeric values.
       topN: z.number().optional(),
@@ -468,7 +473,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
         .enum(['count', 'value'])
         .optional()
         .describe(
-          'Breakdown bucket ranking. Default: value where the spend gate allows, else count.'
+          'Breakdown ranking. Mixed awards and ceilings use counts. Otherwise the default is value where available.'
         ),
     },
     async handler(args): Promise<McpToolOutput> {
@@ -496,10 +501,12 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
               (b) =>
                 b.valueAwardedSum !== null ||
                 b.valueEstimatedSum !== null ||
-                b.valueCeilingSum !== null ||
+                (b.valueCeilingSum !== null && b.grain !== 'contract') ||
                 b.valueModAdjustedSum !== null
             ),
-            `${n(blocks.length)} per-grain stats block(s).`
+            blocks.length === 1 && blocks[0]?.contractAmounts !== undefined
+              ? 'Ordinary awards, call-offs and framework limits in lei, separately.'
+              : `${n(blocks.length)} per-grain stats block(s).`
           );
         }
 
@@ -516,8 +523,15 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
             scope,
             blocks,
             blocks.map((b) => b.meta),
-            blocks.some((b) => b.meta.valueBasis !== null && b.points.length > 0),
-            `${n(blocks.length)} per-grain ${measure} series (${bucket} buckets).`
+            blocks.some(
+              (b) =>
+                b.meta.valueBasis !== null &&
+                !(b.grain === 'contract' && b.meta.valueBasis === 'ceiling') &&
+                b.points.length > 0
+            ),
+            blocks.length === 1 && blocks[0]?.meta.answerability === 'abstained'
+              ? 'Series unavailable.'
+              : `${n(blocks.length)} per-grain ${blocks[0]?.measure ?? measure} series (${bucket} buckets).`
           );
         }
 
