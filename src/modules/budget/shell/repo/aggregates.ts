@@ -145,7 +145,7 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
     conds.push(...amountRange(q.filter, gate.frequency, 'eli'));
     const tuple = periodTuple(q.filter, gate.frequency, 'eli');
     if (tuple !== undefined) conds.push(tuple);
-    if (wantsExcludeTransfers(q.filter)) conds.push(transferExclusion('eli'));
+    if (wantsExcludeTransfers(q.filter)) conds.push(transferExclusion('eli', gate.accountCategory));
 
     const amountCol = EXECUTION_AMOUNT_COLUMN[gate.frequency];
     // The normalized aggregate sum (multiplier applied in numeric SQL).
@@ -166,22 +166,33 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
           .leftJoin('core.public_entities as e', 'e.cui', 'eli.entity_cui')
           .leftJoin('core.territories as t', 't.id', 'e.territory_id');
       }
+      // Collapse the unwanted axis in SQL, before thresholds, sorting and the row cap.
+      const functional = q.groupBy !== 'economic' && q.groupBy !== 'total';
+      const economic = q.groupBy !== 'functional' && q.groupBy !== 'total';
+      const dimensions = [
+        ...(functional ? ['eli.functional_code' as const] : []),
+        ...(economic ? ['eli.economic_code' as const] : []),
+      ];
+      const absent = sql<string | null>`null::text`;
       let query = base
         .select([
-          'eli.functional_code',
-          sql<string | null>`max(eli.functional_name)`.as('functional_name'),
-          'eli.economic_code',
-          sql<string | null>`max(eli.economic_name)`.as('economic_name'),
+          (functional ? sql<string | null>`eli.functional_code` : absent).as('functional_code'),
+          (functional ? sql<string | null>`max(eli.functional_name)` : absent).as(
+            'functional_name'
+          ),
+          (economic ? sql<string | null>`eli.economic_code` : absent).as('economic_code'),
+          (economic ? sql<string | null>`max(eli.economic_name)` : absent).as('economic_name'),
           sql<string>`${sumExpr}::text`.as('amount'),
           sql<string>`count(*)`.as('line_count'),
         ])
-        .where(composeAnd(conds))
-        .groupBy(['eli.functional_code', 'eli.economic_code']);
+        .where(composeAnd(conds));
+      // An aggregate with no input rows must stay empty. A signed sum of zero is a value.
+      if (dimensions.length > 0) query = query.groupBy(dimensions);
+      else havingConds.push(sql`count(*) > 0`);
       if (havingConds.length > 0) query = query.having(composeAnd(havingConds));
-      const rows = await query
-        .orderBy(sql`${sumExpr} desc nulls last`)
-        .limit(q.complete === true ? limit + 1 : limit)
-        .execute();
+      query = query.orderBy(sql`${sumExpr} desc nulls last`);
+      for (const column of dimensions) query = query.orderBy(column, 'asc');
+      const rows = await query.limit(q.complete === true ? limit + 1 : limit).execute();
       if (q.complete === true && rows.length > limit) {
         return err(
           invalidInput(

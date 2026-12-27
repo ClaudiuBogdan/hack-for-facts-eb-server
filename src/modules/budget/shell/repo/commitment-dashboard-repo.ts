@@ -13,6 +13,8 @@ import { publicEntityIdentitySql } from './legacy-entity-predicates.js';
 import { availableYearMoneyFactors } from './money-factor.js';
 import {
   DASHBOARD_AMOUNTS,
+  type AnnualEndpointCounts,
+  type MovementException,
   type CommitmentDashboardRow,
   type CommitmentDashboardQuery,
   type CommitmentDashboardRepo,
@@ -48,7 +50,35 @@ export const commitmentDashboardSql = (q: CommitmentDashboardQuery) => {
     q.mainCreditorCui === undefined ? sql`true` : sql`p.main_creditor_cui=${q.mainCreditorCui}`;
   // Aggregate observed endpoints. Absent sectors do not block differences from
   // present reports; a period with no admitted observation remains a gap.
-  return sql<CommitmentDashboardRow>`with periods as materialized (
+  // The financial eligibility check below deliberately considers only observed endpoints.
+  // Count known sector keys before that filter without changing which amounts are returned.
+  const include = q.frequency === 'YEAR' && q.includePeriodEvidence === true;
+  const counts = include
+    ? sql`,
+      (select count(*)::int from scopes known where known.reporting_year = selected.year) as "knownSectors",
+      count(distinct budget_sector_id)::int as "sectorsWithEndpoint"`
+    : sql``;
+  // A movement starts after the preceding admitted return or quarterly boundary.
+  // Never infer its span from the page, or from the previous row of another sector.
+  const movements = q.frequency !== 'YEAR' && q.includePeriodEvidence === true;
+  const start =
+    q.frequency === 'MONTH'
+      ? sql`p.interval_start_month`
+      : sql`p.reporting_month-p.quarter_span_months+1`;
+  const periodStart = movements ? sql`, ${start} as movement_start` : sql``;
+  const fromMonth = movements
+    ? sql`,
+      case when count(movement_start)=count(*) and min(movement_start)=max(movement_start)
+      then min(movement_start)::int end as "fromMonth"`
+    : sql``;
+  const projection = include
+    ? sql`, c."knownSectors", c."sectorsWithEndpoint"`
+    : movements
+      ? sql`, c."fromMonth"`
+      : sql``;
+  return sql<
+    CommitmentDashboardRow & Partial<AnnualEndpointCounts> & { fromMonth?: number | null }
+  >`with periods as materialized (
     select p.* from budget.scope_periods p left join core.organizations o on o.cui=p.entity_cui
     where p.stream='angajamente' and p.reporting_year between ${q.yearFrom} and ${q.yearTo}
       and p.report_type=${COMMITMENT_REPORT_TYPE_LABELS[q.reportType]} and p.entity_cui=${q.cui}
@@ -57,7 +87,7 @@ export const commitmentDashboardSql = (q: CommitmentDashboardQuery) => {
     select distinct reporting_year,budget_sector_id from periods
   ), selected as materialized (
     select s.reporting_year as year,s.budget_sector_id,k.period,p.report_id,p.reporting_month,p.observation,p.financially_admitted,
-      a.fact_count,a.facts_valid
+      a.fact_count,a.facts_valid${periodStart}
     from scopes s cross join generate_series(1,${periodCount}) k(period)
     left join periods p on p.reporting_year=s.reporting_year and p.budget_sector_id=s.budget_sector_id and ${role}
     left join lateral (
@@ -72,7 +102,7 @@ export const commitmentDashboardSql = (q: CommitmentDashboardQuery) => {
   ), coverage as (
     select year,period,min(reporting_month)::int as "firstReportMonth",max(reporting_month)::int as "lastReportMonth",
       count(*)=count(distinct budget_sector_id) and bool_and(report_id is not null and financially_admitted
-        and observation in ('values','declared-zero') and facts_valid and (observation='declared-zero' or fact_count>0)) as complete
+        and observation in ('values','declared-zero') and facts_valid and (observation='declared-zero' or fact_count>0)) as complete${counts}${fromMonth}
     from selected where report_id is not null group by 1,2
   ), amounts as (
     select f.reporting_year as year, s.period,
@@ -83,7 +113,7 @@ export const commitmentDashboardSql = (q: CommitmentDashboardQuery) => {
     where f.reporting_year between ${q.yearFrom} and ${q.yearTo} and f.entity_cui=${q.cui}
     group by 1,2,3,4
   ) select c.year,c.period,coalesce(a."functionalCode",'') as "functionalCode",a."economicCode",
-    c."firstReportMonth",c."lastReportMonth",
+    c."firstReportMonth",c."lastReportMonth"${projection},
     ${sql.join(DASHBOARD_AMOUNTS.map((key) => sql`case when c.complete then case when a.year is null then '0' else ${sql.ref(`a.${key}`)} end end as ${sql.id(key)}`))}
     from coverage c left join amounts a on a.year=c.year and a.period=c.period
     order by c.year,c.period,a."functionalCode",a."economicCode" nulls first
@@ -114,7 +144,20 @@ export const makeCommitmentDashboardRepo = (deps: {
             )
           );
         const unavailable = new Set<number>();
-        const normalized = rows.map((row) => {
+        const coverage = new Map<number, AnnualEndpointCounts>();
+        const movements = new Map<number, MovementException>();
+        const span = q.frequency === 'MONTH' ? 1 : 3;
+        const normalized = rows.map(({ knownSectors, sectorsWithEndpoint, fromMonth, ...row }) => {
+          if (fromMonth !== undefined) {
+            const { year, period, firstReportMonth, lastReportMonth } = row;
+            const throughMonth = firstReportMonth === lastReportMonth ? lastReportMonth : null;
+            if (fromMonth !== (period - 1) * span + 1 || throughMonth !== period * span) {
+              movements.set(year * 100 + period, { year, period, fromMonth, throughMonth });
+            }
+          }
+          if (knownSectors !== undefined && sectorsWithEndpoint !== undefined) {
+            coverage.set(row.year, { year: row.year, knownSectors, sectorsWithEndpoint });
+          }
           const factor = money.value.get(row.year);
           const denominator = population?.get(row.year);
           if (
@@ -142,7 +185,12 @@ export const makeCommitmentDashboardRepo = (deps: {
           );
           return { ...row, ...amounts };
         });
-        return ok({ rows: normalized, unavailableYears: [...unavailable].sort((a, b) => a - b) });
+        return ok({
+          rows: normalized,
+          ...(movements.size > 0 && { movementExceptions: [...movements.values()] }),
+          ...(coverage.size > 0 && { endpointCounts: [...coverage.values()] }),
+          unavailableYears: [...unavailable].sort((a, b) => a - b),
+        });
       };
       if (!perCapita) return await read(deps.db);
       if (deps.population === undefined)

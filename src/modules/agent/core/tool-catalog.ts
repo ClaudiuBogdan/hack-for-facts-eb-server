@@ -156,7 +156,7 @@ export const DATASETS = {
     ro: 'Angajamente bugetare',
     en: 'Commitments',
     terms:
-      'angajamente credite plăți tabloul tablouri trezorerie sold sector commitments treasury balances intervals dashboard dashboards',
+      'angajamente credite plăți tabloul tablouri trezorerie sold sector commitments treasury balances intervals dashboard dashboards commitment angajament',
     packs: {
       commitments: ['get_budget_commitment_periods', 'get_budget_commitment_dashboard'],
     },
@@ -166,7 +166,7 @@ export const DATASETS = {
     ro: 'Execuție locală',
     en: 'Municipal spending',
     terms:
-      'cheltuit cheltuieli buget primăria execuție bugetară proprie detaliată venituri subordonate ordonator spend spent expenses municipality expenditure execution spending annual budget detailed cheltuielile cheltuielilor cheltuiește cheltuiala execuția bugetului încasat ordonatorii municipii clasificații expenditures revenue revenues trend spender outlays',
+      'cheltuit cheltuieli buget primăria execuție bugetară proprie detaliată venituri subordonate ordonator spend spent expenses municipality expenditure execution spending annual budget detailed cheltuielile cheltuielilor cheltuiește cheltuiala execuția bugetului încasat ordonatorii municipii clasificații expenditures revenue revenues trend spender outlays bugetar funcțională',
     packs: {
       execution: [
         'resolve_budget_filter',

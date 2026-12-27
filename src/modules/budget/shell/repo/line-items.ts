@@ -177,7 +177,7 @@ export const makeLineItemReads = (ctx: BudgetRepoContext) => {
     const tuple = periodTuple(q.filter, gate.frequency, 'eli');
     if (tuple !== undefined) conds.push(tuple);
     conds.push(...amountRange(q.filter, gate.frequency, 'eli'));
-    if (wantsExcludeTransfers(q.filter)) conds.push(transferExclusion('eli'));
+    if (wantsExcludeTransfers(q.filter)) conds.push(transferExclusion('eli', gate.accountCategory));
 
     const amountCol = EXECUTION_AMOUNT_COLUMN[gate.frequency];
     if (cursorKeys !== undefined) {

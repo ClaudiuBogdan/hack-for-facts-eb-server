@@ -46,9 +46,9 @@ const cues: Readonly<Record<string, string>> = {
   resolve_budget_filter: 'municipiu municipiul primariei town detailed detaliata',
   get_budget_entity_snapshot: 'spent spending cheltuit snapshot expenditure detaliata venituri',
   get_budget_timeseries:
-    'trend trends annual yearly creditors comparison over time series monthly quarterly quarter trimestru trimestrial lunar evoluat ordonatori ordonatorii anual anuale evolutia compara',
+    'trend trends annual yearly creditors comparison over time series monthly quarterly quarter trimestru trimestrial lunar lunare evoluat ordonatori ordonatorii anual anuale evolutia compara',
   aggregate_budget_by_classification:
-    'defalca functionale clasificatii breakdown functional classifications',
+    'defalca functionale clasificatii breakdown functional classifications capitole economic economice transfer transferuri transferurile transfers',
   rank_budget_entities: 'rank ranking top clasament primele primelor',
   get_ngo_registry_coverage: 'coverage completeness import complet importate observatii',
   get_ngo_registry_profile:

@@ -103,6 +103,16 @@ export const normalizeCui = (raw: string): Cui | null => {
   return result.length > 0 && result.length <= 13 ? result : null;
 };
 
+// A full identifier may be formatted. Digits inside an organization name are not a CUI.
+const CUI_LITERAL =
+  /^(?:(?:CUI|CIF|C\.U\.I\.?|C\.I\.F\.?)\s*:?\s*)?(?:RO[\s.-]*)?[0-9]+(?:[\p{Zs}\t.-]+[0-9]+)*$/iu;
+export const parseCuiLiteral = (raw: unknown): Cui | null => {
+  if (typeof raw === 'number')
+    return Number.isSafeInteger(raw) && raw >= 0 ? normalizeCui(String(raw)) : null;
+  if (typeof raw !== 'string' || !CUI_LITERAL.test(raw.trim())) return null;
+  return normalizeCui(raw);
+};
+
 /**
  * Served organization identifiers are at most 10 digits. Longer ones are
  * CNP-shaped natural-person identifiers (personal data — P0 containment,

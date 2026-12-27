@@ -2,7 +2,11 @@ import { err, ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import { makeBudgetMcpTools } from '@/modules/budget/shell/mcp/tools.js';
-import { withCnpMaskedOutput, type ApiError } from '@/modules/shared/index.js';
+import {
+  kernelToolInputSchema,
+  withCnpMaskedOutput,
+  type ApiError,
+} from '@/modules/shared/index.js';
 
 import type { BudgetDiscoveryRepo, BudgetRepo } from '@/modules/budget/core/ports.js';
 import type {
@@ -66,7 +70,7 @@ describe('budget MCP financial results', () => {
     const filter = url.searchParams.get('filter')!;
     expect(filter).toContain('"dates":["2025"]');
     expect(filter).toContain('"account_category":"ch"');
-    expect(filter).toContain('"aggregate_min_amount":"0"');
+    expect(filter).toContain('"aggregate_min_amount":0');
   });
 
   it.each([
@@ -129,6 +133,50 @@ describe('budget MCP financial results', () => {
     expect(result.items).toEqual([entity]);
     expect(result.link).toBeUndefined();
   });
+  it('passes inclusive year bounds and an unambiguous EUR unit through the same query', async () => {
+    const seen: unknown[] = [];
+    const repo: Partial<BudgetRepo> = {
+      executionTimeseries: async (q) => {
+        seen.push(q);
+        return ok([]);
+      },
+    };
+    const args = { cui: '831011', year: 2024, normalization: 'PER_CAPITA', currency: 'EUR' };
+    const out = await call(repo, 'get_budget_timeseries', args);
+    const expected = { yearFrom: 2024, yearTo: 2024, normalization: 'PER_CAPITA_EURO' };
+    expect(seen).toMatchObject([expected]);
+    expect(out).toMatchObject({ query: expected, items: [], meta: { unit: 'EUR per resident' } });
+    expect(out.link).toBeUndefined();
+  });
+
+  it.each([
+    { yearFrom: 2025, yearTo: 2024 },
+    { year: 2024, yearTo: 2025 },
+    { normalization: 'TOTAL_EURO', currency: 'RON' },
+    { normalization: 'PERCENT_GDP', currency: 'EUR' },
+  ])('refuses contradictory series options before a read %j', async (extra) => {
+    const out = await call({}, 'get_budget_timeseries', { cui: '831011', ...extra });
+    expect(out).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+  });
+
+  it('does not drop unsupported time series arguments', () => {
+    const input = kernelToolInputSchema(toolFor({}, 'get_budget_timeseries'));
+    for (const extra of [
+      { month: 2 },
+      { economicPrefix: '51.01' },
+      { yearFrom: 0 },
+      { yearTo: 2147483648 },
+      { inflationAdjusted: true },
+      { currency: 'USD' },
+      { excludeTransfers: true },
+    ]) {
+      expect(input.safeParse({ cui: '831011', ...extra }).success).toBe(false);
+    }
+    expect(
+      input.safeParse({ cui: '831011', currency: 'RON', inflationAdjusted: false }).success
+    ).toBe(true);
+  });
+
   it('opens the latest timeseries period with the report, creditor, currency and denominator', async () => {
     const repo: Partial<BudgetRepo> = {
       executionTimeseries: async () =>
