@@ -270,6 +270,16 @@ describe('the approved lane token (proof obligation)', () => {
 });
 
 describe('the response cache, keyed by the live snapshot', () => {
+  it('runs one inventory for simultaneous requests to an empty catalog cache', async () => {
+    const { deps } = await reseed();
+    const results = await Promise.all(Array.from({ length: 8 }, () => budgetNationalCatalog(deps)));
+    for (const result of results) expect(result._unsafeUnwrap().snapshots).toEqual(TODAY.seed);
+    expect(reads).toBe(1);
+    expect(count('approved_inventory_slots')).toBe(1);
+    expect(count('approved_inventory_forms')).toBe(1);
+    expect(count('execution_current_leaves')).toBe(1);
+  });
+
   it('answers the catalog after the probe window from the slots statement and the leaves only', async () => {
     const h = await reseed();
     const first = (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
