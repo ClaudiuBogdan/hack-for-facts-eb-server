@@ -11,6 +11,7 @@ import {
   LEGAL_STATUS_EVENTS_BOUND,
   LEGAL_TIMELINE_EDGE_BOUND,
   type LegalIncomingEdge,
+  type LegalRelation,
   type LegalStatusEvent,
 } from '@/modules/legal/core/types.js';
 import { getActTimeline } from '@/modules/legal/core/usecases.js';
@@ -268,20 +269,20 @@ describe('getActTimeline — court reports are not amendments (I-28)', () => {
     }
     for (const source of NOT_JUDICIAL) {
       expect(await amendments([ref('modifica', source)]), source).toEqual([
-        `modifica de ${source}`,
+        `modificare prin ${source}`,
       ]);
     }
     // A citing act the join could not find: unclassifiable, kept.
-    expect(await amendments([ref('modifica', null)])).toEqual(['modifica de Legea nr. 1/2000']);
+    expect(await amendments([ref('modifica', null)])).toEqual(['modificare prin Legea nr. 1/2000']);
     // A court's effect on another court decision (appeals), an administrative
     // court's or the ECtHR's act as target.
     for (const target of ['ccr', 'contencios', 'cedo'] as const) {
       expect(await amendments([ref('modifica', 'ccr')], act(target, '1')), target).toEqual([
-        'modifica de ccr',
+        'modificare prin ccr',
       ]);
     }
     // The act itself cannot be read: nothing is filtered.
-    expect(await amendments([ref('modifica', 'ccr')], null)).toEqual(['modifica de ccr']);
+    expect(await amendments([ref('modifica', 'ccr')], null)).toEqual(['modificare prin ccr']);
   });
 
   it('never filters stored status events, and still walks every page', async () => {
@@ -303,7 +304,7 @@ describe('getActTimeline — court reports are not amendments (I-28)', () => {
     expect(calls).toEqual([undefined, 'p2']);
     expect(timeline.entries.filter((e) => e.kind === 'status_event')).toHaveLength(3);
     expect(timeline.entries.filter((e) => e.kind === 'amendment').map((e) => e.label)).toEqual([
-      'modifica de law',
+      'modificare prin law',
     ]);
     expect(timeline.complete).toBe(true);
   });
@@ -370,7 +371,7 @@ describe('getActTimeline — court reports are not amendments (I-28)', () => {
     const labels = (rows: { label: string }[] | undefined) => (rows ?? []).map((r) => r.label);
     // Dated entries first; the undated status event sorts last.
     expect(labels(viaGraphql)).toEqual([
-      'modifica de law',
+      'modificare prin law',
       'abrogare, posibil parțială, prin ccr',
       'modificare',
     ]);
@@ -414,7 +415,7 @@ describe('getActTimeline — a repeal that only a link claims', () => {
       .map((e) => e.label);
   };
   const open = (id: Source): string => `abrogare, posibil parțială, prin ${SOURCES[id][2]}`;
-  const whole = (id: Source): string => `abroga de ${SOURCES[id][2]}`;
+  const whole = (id: Source): string => `abrogare prin ${SOURCES[id][2]}`;
   const marked = { status: 'abrogat', statusEvidence: { signals: ['edge', 'marker'] } };
 
   it('says that it may be partial', async () => {
@@ -445,11 +446,7 @@ describe('getActTimeline — a repeal that only a link claims', () => {
   it("takes the only act that is said to repeal an act with the Portal's mark", async () => {
     expect(await labels(marked, ['126'])).toEqual([whole('126')]);
     // a court decision is mostly a mention, and never the one
-    expect(await labels(marked, ['126', '5', '126'])).toEqual([
-      whole('126'),
-      open('5'),
-      whole('126'),
-    ]);
+    expect(await labels(marked, ['126', '5', '126'])).toEqual([whole('126'), open('5')]);
     expect(await labels(marked, ['5'])).toEqual([open('5')]);
     // a reference to an article is no whole repeal, and leaves the other act the only one
     expect(await labels(marked, ['126'], [], { '126': 'art. 5' })).toEqual([open('126')]);
@@ -467,5 +464,162 @@ describe('getActTimeline — a repeal that only a link claims', () => {
     ).toEqual([open('126'), open('7')]);
     // an act that is not found could be the one
     expect(await labels(marked, ['126', '7'], [], { '7': null })).toEqual([open('126'), open('7')]);
+  });
+});
+
+describe('getActTimeline — each change once (LEG-BJN2, LEG-TCE6)', () => {
+  type Edge = [relation: LegalRelation, actId: string | null, day: string | null, part?: string];
+  type Event = [kind: string, actId: string | null, day: string | null, source?: string];
+  const timeline = async (edges: Edge[], events: Event[], target: object = LAW) => {
+    const base = {
+      findActById: async () => ok(target),
+      getStatusEvents: async () =>
+        ok(
+          events.map(([eventKind, sourceActId, effectiveDate, eventSource = 'portal'], k) => ({
+            eventId: String(k),
+            actId: '66150',
+            eventKind,
+            effectiveDate,
+            sourceActId,
+            evidence: { k },
+            eventSource,
+          }))
+        ),
+    } as unknown as LegalRepoBase;
+    const { graph } = pagedGraph(edges.length, (i) => {
+      const [relation, actId, day, targetFragment = null] = edges[i] ?? ['modifica', null, null];
+      return {
+        edge: { relation, targetRaw: 'Legea nr. 1/2000', targetFragment },
+        sourceAct:
+          actId === null
+            ? null
+            : {
+                actId,
+                actType: 'lege',
+                issuerSlug: 'parlamentul-romaniei',
+                displayCitation: `Legea nr. ${actId}/2006`,
+                entryIntoForce: day,
+              },
+      } as unknown as LegalIncomingEdge;
+    });
+    return (await getActTimeline(base, graph, '66150'))._unsafeUnwrap().entries;
+  };
+  const lines = async (edges: Edge[], events: Event[], target?: object) =>
+    (await timeline(edges, events, target)).map((e) => [e.effectiveDate, e.label, e.eventSource]);
+
+  it("joins an act's references and the Portal's event of the same kind and day", async () => {
+    const [entry, ...more] = await timeline(
+      [
+        ['modifica', '96', '2006-05-01'],
+        ['modifica', '96', '2006-05-01'],
+      ],
+      [['modificare', '96', '2006-05-01']]
+    );
+    expect(more).toEqual([]);
+    expect(entry).toEqual({
+      kind: 'amendment',
+      effectiveDate: '2006-05-01',
+      label: 'modificare prin Legea nr. 96/2006',
+      change: 'modificare',
+      actCitation: 'Legea nr. 96/2006',
+      parts: 0,
+      eventSource: 'portal',
+      relatedActId: '96',
+      evidence: { k: 0 },
+    });
+  });
+
+  it('keeps another act, kind or day apart', async () => {
+    expect(
+      await lines(
+        [
+          ['modifica', '96', '2006-05-01'],
+          ['completeaza', '96', '2006-05-01'],
+          ['modifica', '97', '2006-05-01'],
+        ],
+        [
+          ['modificare', '96', '2007-01-01'],
+          ['completare', '96', '2006-05-01'],
+        ]
+      )
+    ).toEqual([
+      ['2006-05-01', 'modificare prin Legea nr. 96/2006', null],
+      ['2006-05-01', 'completare prin Legea nr. 96/2006', 'portal'],
+      ['2006-05-01', 'modificare prin Legea nr. 97/2006', null],
+      ['2007-01-01', 'modificare', 'portal'],
+    ]);
+  });
+
+  it("never joins the Gazette's events, suspensions, or what names no act", async () => {
+    expect(
+      await lines(
+        [
+          ['modifica', '96', null],
+          ['modifica', null, null],
+          ['modifica', null, null],
+        ],
+        [
+          ['modificare', '96', null, 'monitorul-oficial'],
+          ['modificare', null, null],
+          ['incetare-suspendare', '96', null],
+          ['abrogare-totala', null, null],
+          ['un-fel-nou', null, null],
+        ]
+      )
+    ).toEqual([
+      [null, 'modificare prin Legea nr. 96/2006', null],
+      [null, 'modificare prin Legea nr. 1/2000', null],
+      [null, 'modificare prin Legea nr. 1/2000', null],
+      [null, 'modificare', 'monitorul-oficial'],
+      [null, 'modificare', 'portal'],
+      [null, 'încetarea suspendării', 'portal'],
+      [null, 'abrogare totală', 'portal'],
+      [null, 'un fel nou', 'portal'],
+    ]);
+  });
+
+  it("joins the Portal's bare mark only to a whole repeal whose act is known", async () => {
+    const repealed = {
+      ...LAW,
+      status: 'abrogat',
+      statusEvidence: { signal: 'held_text', effective_date: '2019-07-05', abrogated_by: ['57'] },
+    };
+    const mark: Event = ['abrogare-totala', null, null];
+    const by57: Edge = ['abroga', '57', '2019-07-05'];
+    const named = 'abrogare prin Legea nr. 57/2006';
+    expect(await lines([by57], [mark], repealed)).toEqual([['2019-07-05', named, 'portal']]);
+    // a day, the Gazette, or a repeal that may be partial: a line of its own
+    expect(await lines([by57], [['abrogare-totala', null, '2020-01-01']], repealed)).toEqual([
+      ['2019-07-05', named, null],
+      ['2020-01-01', 'abrogare totală', 'portal'],
+    ]);
+    expect(
+      await lines([by57], [['abrogare-totala', null, null, 'monitorul-oficial']], repealed)
+    ).toEqual([
+      ['2019-07-05', named, null],
+      [null, 'abrogare totală', 'monitorul-oficial'],
+    ]);
+    // the only repeal is by an act we do not hold: the mark still says that the Portal knows it
+    const marked = { ...LAW, status: 'abrogat', statusEvidence: { signals: ['marker'] } };
+    expect(await lines([['abroga', null, null]], [mark], marked)).toHaveLength(2);
+    expect(await lines([by57], [mark])).toEqual([
+      ['2019-07-05', 'abrogare, posibil parțială, prin Legea nr. 57/2006', null],
+      [null, 'abrogare totală', 'portal'],
+    ]);
+  });
+
+  it('counts the different parts that one act changes', async () => {
+    const parts = (n: number): Edge[] =>
+      Array.from({ length: n }, (_, k) => ['abroga', '7', null, `art. ${String(k)}`]);
+    const one = 'abrogare, posibil parțială, prin Legea nr. 7/2006';
+    const several = (words: string) => `${one} (${words} la părți diferite ale actului)`;
+    for (const [edges, count, label] of [
+      [[...parts(1), ...parts(1)], 1, one],
+      [parts(2), 2, several('2 trimiteri')],
+      [parts(20), 20, several('20 de trimiteri')],
+      [parts(101), 101, several('101 trimiteri')],
+    ] as const) {
+      expect(await timeline([...edges], [])).toMatchObject([{ label, parts: count }]);
+    }
   });
 });
