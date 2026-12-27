@@ -502,6 +502,7 @@ const OWNER_GATED: readonly string[] = [
   'graphql Query.budgetEntityRankingPage',
   'graphql Query.companies',
   'graphql Query.companyAnalysisRecords',
+  'graphql Query.courtAuditReports',
   'graphql Query.electionCompetitors',
   'graphql Query.electionResultScopes',
   'graphql Query.entityAnalytics',

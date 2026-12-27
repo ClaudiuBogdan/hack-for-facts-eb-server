@@ -1,12 +1,13 @@
 import { GraphQLError } from 'graphql';
 
-import { GRAPHQL_ERROR_CODE, toGraphQLInput, type ApiError } from '@/modules/shared/index.js';
-
 import {
-  electionCompetitorsFilterSpec,
-  electionContestsFilterSpec,
+  GRAPHQL_ERROR_CODE,
+  toGraphQLInput,
   withoutNulls,
-} from '../../core/filters.js';
+  type ApiError,
+} from '@/modules/shared/index.js';
+
+import { electionCompetitorsFilterSpec, electionContestsFilterSpec } from '../../core/filters.js';
 import {
   ELECTION_ALLOCATION_PHASES,
   ELECTION_COMPETITOR_KINDS,

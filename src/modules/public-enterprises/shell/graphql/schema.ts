@@ -4,13 +4,13 @@ import {
   GRAPHQL_ERROR_CODE,
   buildNextCursor,
   toGraphQLInput,
+  withoutNulls,
   type ApiError,
 } from '@/modules/shared/index.js';
 
 import {
   publicEnterpriseIndicatorFilterSpec,
   publicEnterpriseListFilterSpec,
-  withoutNulls,
 } from '../../core/filters.js';
 import {
   getPublicEnterpriseProfile,

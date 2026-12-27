@@ -78,23 +78,6 @@ export const electionCompetitorsFilterSpec: CollectionFilterSpec = {
   ],
 };
 
-/**
- * Drop GraphQL `null`s (an omitted field and `field: null` mean the same) so
- * only real `{ op: value }` entries reach validation and SQL.
- */
-export const withoutNulls = (input: unknown): FilterInput => {
-  if (typeof input !== 'object' || input === null) return {};
-  const out: Record<string, Record<string, unknown>> = {};
-  for (const [field, ops] of Object.entries(input)) {
-    if (typeof ops !== 'object' || ops === null) continue;
-    const kept = Object.fromEntries(
-      Object.entries(ops as Record<string, unknown>).filter(([, value]) => value !== null)
-    );
-    if (Object.keys(kept).length > 0) out[field] = kept;
-  }
-  return out as FilterInput;
-};
-
 export const MAX_FILTER_VALUES = 100;
 export const MAX_KEY_LENGTH = 512;
 const OFFICE = /^[a-z][a-z0-9_]*(?::[a-z0-9_]+)?$/u;

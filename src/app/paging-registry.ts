@@ -336,6 +336,15 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'graphql',
+    name: 'Query.courtAuditReports',
+    access: 'gated',
+    args: [
+      { kind: 'page', path: 'page' },
+      { kind: 'size', path: 'pageSize' },
+    ],
+  },
+  {
+    transport: 'graphql',
     name: 'Query.economicClassifications',
     access: 'open',
     args: [
