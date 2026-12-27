@@ -642,6 +642,78 @@ const gatedHarness = () => {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+describe('concurrent national catalogs', () => {
+  it('joins a cold burst, then refreshes both lane probes after expiry', async () => {
+    let now = 100;
+    const h = harness({ clock: () => now });
+    const first = await Promise.all(
+      Array.from({ length: 10 }, () => budgetNationalCatalog(h.deps))
+    );
+    const original = first[0]!._unsafeUnwrap();
+    for (const result of first) expect(result._unsafeUnwrap()).toEqual(original);
+    expect(h.transactions()).toBe(1);
+    expect(h.statements('approved_inventory_forms')).toBe(1);
+    now += 31_000;
+    h.move(NEW_LOAD);
+    const latest = (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
+    expect(h.transactions()).toBe(2);
+    expect(latest.snapshots.approved).not.toBe(original.snapshots.approved);
+  });
+
+  it('does not join a read when the lane moved during a cold load', async () => {
+    const h = gatedHarness();
+    h.at(0);
+    h.hold(true);
+    const first = budgetNationalCatalog(h.deps);
+    await flush();
+    h.move(NEW_LOAD);
+    h.at(250);
+    h.hold(false);
+    const other = (await budgetApprovedTotals(h.deps, { input: totalsInput }))._unsafeUnwrap();
+    const next = (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
+    expect(next.snapshots.approved).toBe(other.snapshot);
+    await h.release(0);
+    expect((await first)._unsafeUnwrap().snapshots.approved).not.toBe(next.snapshots.approved);
+    expect(h.transactions()).toBe(3);
+  });
+
+  it('replaces an expired read at the deadline and retains the fresher result', async () => {
+    const h = gatedHarness();
+    h.at(0);
+    h.hold(true);
+    const first = budgetNationalCatalog(h.deps);
+    await flush();
+    h.at(5_000);
+    h.move(NEW_LOAD);
+    const next = budgetNationalCatalog(h.deps);
+    await flush();
+    expect(h.transactions()).toBe(2);
+    await h.release(0);
+    const original = (await first)._unsafeUnwrap();
+    // The first read now has a fresh probe. A new lane observation takes
+    // priority over joining the still-pending second read.
+    h.hold(false);
+    await h.release(1);
+    const latest = (await next)._unsafeUnwrap();
+    expect(latest.snapshots.approved).not.toBe(original.snapshots.approved);
+    expect((await budgetNationalCatalog(h.deps))._unsafeUnwrap()).toEqual(latest);
+    expect(h.transactions()).toBe(2);
+  });
+
+  it('isolates module instances, uncached calls and a failed read', async () => {
+    const a = harness();
+    const b = harness(false);
+    const c = harness();
+    await Promise.all([a, b, b, c].map((h) => budgetNationalCatalog(h.deps)));
+    expect([a.transactions(), b.transactions(), c.transactions()]).toEqual([1, 2, 1]);
+    const d = harness();
+    const fault = vi.spyOn(d.deps.port, 'read').mockRejectedValueOnce(new Error('offline'));
+    await expect(budgetNationalCatalog(d.deps)).rejects.toThrow('offline');
+    expect((await budgetNationalCatalog(d.deps)).isOk()).toBe(true);
+    expect(fault).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('cache freshness is measured from the read start', () => {
   it('never replays a snapshot more than 30 s after its read started (delayed completion)', async () => {
     const h = gatedHarness();

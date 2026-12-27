@@ -322,7 +322,45 @@ const decodeAfter = (
 
 // ── budgetNationalCatalog ────────────────────────────────────────────────────
 
-export const budgetNationalCatalog = (deps: NationalUsecaseDeps): Outcome<NationalCatalogDto> =>
+// The public catalog has no arguments or reader-specific fields. When
+// several pages open together, share its cold read only within this module
+// instance, never across ports or for any snapshot-pinned root.
+interface PendingCatalog {
+  readonly started: number;
+  readonly approved: string | undefined;
+  readonly execution: string | undefined;
+  readonly result: Outcome<NationalCatalogDto>;
+}
+const catalogReads = new WeakMap<NationalUsecaseDeps, PendingCatalog>();
+
+export const budgetNationalCatalog = async (
+  deps: NationalUsecaseDeps
+): Outcome<NationalCatalogDto> => {
+  const { cache } = deps;
+  if (cache === undefined) return readCatalog(deps);
+  const started = cache.begin().at;
+  const approved = cache.probe('APPROVED');
+  const execution = cache.probe('EXECUTION');
+  const pending = catalogReads.get(deps);
+  if (
+    pending !== undefined &&
+    started >= pending.started &&
+    started - pending.started < DEFAULT_READ_DEADLINE_MS &&
+    pending.approved === approved &&
+    pending.execution === execution
+  ) {
+    return pending.result;
+  }
+  const result = readCatalog(deps);
+  catalogReads.set(deps, { started, approved, execution, result });
+  try {
+    return await result;
+  } finally {
+    if (catalogReads.get(deps)?.result === result) catalogReads.delete(deps);
+  }
+};
+
+const readCatalog = (deps: NationalUsecaseDeps): Outcome<NationalCatalogDto> =>
   withCache(
     deps.cache,
     {
