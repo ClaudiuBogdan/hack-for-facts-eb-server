@@ -495,6 +495,8 @@ export * from './core/paging-access.js';
 export * from './core/sitemap.js';
 export * from './core/ports.js';
 export * from './core/filters/index.js';
+export { taxCodeOf } from './core/filters/second-try.js';
+export { makeNaturalPersonFormRepo };
 export * from './shell/filters/index.js';
 export { createContributorRegistry } from './core/usecases/registry.js';
 export { withMaskedNamePairs, withMaskedNames, type NamePair } from './core/name-masked-repos.js';
@@ -598,7 +600,7 @@ export {
   type RateLimiterConfig,
 } from './shell/middleware/rate-limiter.js';
 // Diacritic folding (§15.7) — re-exported so modules don't reach into shell/repo.
-export { foldDiacritics, foldedPattern } from './shell/repo/fold.js';
+export { FOLDED_PATTERN_MAX, foldDiacritics, foldedPattern } from './shell/repo/fold.js';
 /**
  * The canonical "this `search.documents` row may be served" predicate —
  * visibility + tombstone + the canonical `privacy_class` column. Exported so

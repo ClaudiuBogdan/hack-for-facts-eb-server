@@ -215,13 +215,16 @@ export interface NaturalPersonFormRepo {
    * sealed one, records what can be a natural person's form
    * (`isNaturalPersonCode`), and those the platform lists as a person's
    * (`core.person_codes`): a name served for one of them is served masked. One
-   * read per page of codes; none when no code is given.
+   * read per page. An empty set skips the read unless checkOnEmpty is set.
+   * Name search checks even an empty set so an outage cannot distinguish
+   * an absent name from a match whose name must stay private.
    *
    * Err: the forms or the list could not be read, or no edition is published. A caller
    * then serves no name: an answer without this read is never a masked one.
    */
   naturalPersonCodes(
-    cuis: Iterable<string | null | undefined>
+    cuis: Iterable<string | null | undefined>,
+    options?: { readonly checkOnEmpty: boolean }
   ): Promise<Result<ReadonlySet<string>, ApiError>>;
 }
 

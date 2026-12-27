@@ -920,6 +920,12 @@ masked on every surface** — GraphQL, REST, MCP and search hits.
   answering. Search hits are masked in the search use case,
   after its candidate cache; a masked hit carries its masked title and company
   name and none of the index document's text beside them.
+- **Budget institution discovery.** For the entity dimension of
+  `budgetResolve` and `resolve_budget_filter`, a name is a discovery key only
+  when the name can be served in full. Omit masked matches before limiting
+  and deciding ambiguity. A full public CUI can still return a masked label.
+  Check the registry even on an empty name search so its availability does
+  not reveal whether a private name matched. Other searches keep their own rules.
 - **Sorting and cursors.** Search and sort still work on the stored name. A
   keyset cursor carries the sort keys of its row, so a list that masks a name
   does not put that name in its cursor: it pages by offset, or by a key that is

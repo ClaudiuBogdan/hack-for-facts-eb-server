@@ -48,7 +48,7 @@ for (const [first, last] of [
 }
 
 /** A longer text is matched by its beginning: the cost of a pattern grows with its length. */
-const FOLDED_PATTERN_MAX = 200;
+export const FOLDED_PATTERN_MAX = 200;
 
 /**
  * A PostgreSQL regular expression for `column ~ pattern`: finds the text in a column whose accents

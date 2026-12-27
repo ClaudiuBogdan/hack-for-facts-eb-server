@@ -27,6 +27,7 @@ import {
   execMvName,
   type BudgetRepoContext,
 } from './budget-repo-shared.js';
+import { classificationSearch } from './classification-search.js';
 import { fieldOf } from './filter-helpers.js';
 import { publicEntityIdentitySql } from './legacy-entity-predicates.js';
 import {
@@ -200,18 +201,23 @@ export const makeCatalogReads = (ctx: BudgetRepoContext) => {
           )})`
         );
       }
-      if (q.search !== undefined && q.search.trim() !== '') {
-        const pattern = `%${q.search.replace(/[\\%_]/gu, (m) => `\\${m}`)}%`;
-        conds.push(
-          sql`(${code} ilike ${pattern} escape '\\' or ${name} ilike ${pattern} escape '\\')`
-        );
+      const term = q.search?.trim();
+      const names =
+        term !== undefined && term !== '' ? classificationSearch(name, term) : undefined;
+      if (names !== undefined) {
+        conds.push(sql`(strpos(${code}, ${term}) > 0 or ${names.match})`);
       }
       const where = conds.length > 0 ? sql`where ${sql.join(conds, sql` and `)}` : sql``;
+      // A prefix matches in catalog order. A shorter label cannot displace the heading.
+      const prefixOrder =
+        names === undefined
+          ? sql``
+          : sql`case when strpos(${code}, ${term}) = 1 then ${code} end asc nulls last, ${names.order},`;
       const stmt = sql<{ code: string; name: string | null }>`
         select ${code} as code, ${name} as name
         from ${tableRef} as d
         ${where}
-        order by ${code} asc
+        order by ${prefixOrder} ${code} asc
         limit ${limit + 1}
       `;
       const result = await stmt.execute(db);
@@ -220,7 +226,7 @@ export const makeCatalogReads = (ctx: BudgetRepoContext) => {
       const caveats =
         rows.length === 0
           ? [
-              'budget classification catalog is not loaded; functional/economic names are available on fact rows',
+              'No matching classification returned. This does not establish whether the catalog is loaded.',
             ]
           : hasMore
             ? [`budget classification result exceeds the ${String(limit)}-item response limit`]

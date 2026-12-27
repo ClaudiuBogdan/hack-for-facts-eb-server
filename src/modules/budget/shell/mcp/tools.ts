@@ -14,6 +14,7 @@ import {
   invalidInput,
   mcpToolError,
   normalizeCui,
+  taxCodeOf,
   type FilterInput,
   type KernelMcpTool,
   type McpToolOutput,
@@ -170,12 +171,12 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     name: 'resolve_budget_filter',
     title: 'Budget entities and classification codes',
     description:
-      'Finds budget filters by name or code (clasificație bugetară). Entity results can include subordinate institutions. Territories map to SIRUTA. Functional codes identify spending purpose and economic codes identify type.',
+      'Finds a budget code (clasificație) by prefix or Romanian words in any order, with or without diacritics. Functional codes describe spending purpose, economic codes describe type. Institutions by public name or CUI. A CUI can return a masked label. Territories by name (SIRUTA).',
     inputShape: {
       dim: z
         .enum(['entity', 'territory', 'functional', 'economic'])
         .describe('Which dimension to resolve.'),
-      q: z.string().describe('The free-text query (name or code prefix).'),
+      q: z.string().describe('Name, institution CUI or classification prefix.'),
       limit: z.number().int().min(1).max(25).optional().describe('Max hits (default 10).'),
     },
     async handler(args): Promise<McpToolOutput> {
@@ -185,18 +186,37 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
       const q = strArg(args, 'q');
       const res = await resolveBudgetFilter(discovery, dim, q, intArg(args, 'limit', 10));
       if (res.isErr()) return mcpToolError('resolution', res.error);
-      const caveats =
-        (dim === 'functional' || dim === 'economic') && res.value.length === 0
-          ? [
-              'no matching classification found; try a code prefix or consult the classification breakdown',
-            ]
-          : [];
+      // Never repeat free text that could itself contain a private name.
+      const nameSearch = dim === 'entity' && taxCodeOf(q) === undefined;
+      const codeSearch = dim === 'functional' || dim === 'economic';
+      const note =
+        codeSearch && res.value.length === 0
+          ? ' No matching label or prefix. Catalog names are Romanian. This does not establish zero spending.'
+          : codeSearch && res.value[0]?.ambiguous === true
+            ? ' Multiple codes match.'
+            : dim === 'entity' && res.value[0]?.ambiguous === true
+              ? ' Multiple institutions match.'
+              : '';
       return {
         ok: true,
         kind: 'resolution',
-        query: { dim, q },
-        items: res.value,
-        summary: `Found ${n(res.value.length)} match(es) for «${q}» as ${dim}.${caveats.length > 0 ? ` (${caveats[0] ?? ''})` : ''}`,
+        query: nameSearch ? { dim } : { dim, q },
+        // A padded catalog heading can also have direct bookings. Preserve the exact code.
+        items: codeSearch
+          ? res.value.map((hit) => {
+              if (hit.hint !== null || !/^(?!00)\d{2}\.00\.00$/u.test(hit.value)) return hit;
+              const prefix = hit.value.slice(0, 2);
+              return {
+                ...hit,
+                hint: `${dim}Prefix="${prefix}" includes subcodes. ${dim}Codes=["${hit.value}"] matches this exact code only.`,
+              };
+            })
+          : res.value,
+        summary: nameSearch
+          ? res.value.length === 0
+            ? 'No matching public institution name. A full CUI may still resolve.'
+            : `Returned ${n(res.value.length)} public institution match(es).${note}`
+          : `Returned ${n(res.value.length)} match(es) for «${q}» as ${dim}.${note}`,
       };
     },
   };
