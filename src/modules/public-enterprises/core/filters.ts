@@ -96,24 +96,6 @@ export const publicEnterpriseIndicatorFilterSpec: CollectionFilterSpec = {
   ],
 };
 
-/**
- * Drop GraphQL `null`s (an omitted field and `field: null` mean the same) so
- * only real `{ op: value }` entries reach the kernel compiler and the cursor
- * hash.
- */
-export const withoutNulls = (input: unknown): FilterInput => {
-  if (typeof input !== 'object' || input === null) return {};
-  const out: Record<string, Record<string, unknown>> = {};
-  for (const [field, ops] of Object.entries(input)) {
-    if (typeof ops !== 'object' || ops === null) continue;
-    const kept = Object.fromEntries(
-      Object.entries(ops as Record<string, unknown>).filter(([, value]) => value !== null)
-    );
-    if (Object.keys(kept).length > 0) out[field] = kept;
-  }
-  return out as FilterInput;
-};
-
 /** The repo-owned (virtual) list predicates, validated. */
 export interface PublicEnterpriseVirtualFilters {
   readonly currentOnly: boolean;
