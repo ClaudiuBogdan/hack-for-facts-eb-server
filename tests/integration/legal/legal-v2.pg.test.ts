@@ -1585,7 +1585,7 @@ run('legal_v2 on real DDL', () => {
     // the target itself, and never a null act.
     expect(amendments).toContainEqual({
       kind: 'amendment',
-      label: 'modifica de Legea nr. 10/2023',
+      label: 'modificare prin Legea nr. 10/2023',
       relatedActId: '10',
     });
     expect(amendments.every((e) => e.relatedActId !== null)).toBe(true);
@@ -1897,9 +1897,9 @@ run('legal_v2 on real DDL', () => {
                ('D7', 90, 'abroga', 'Legea 10/2023', 'domestic', 10, 'unique')`);
       /** The kinds of act 10's events: its own history, and the changes feed with its count. */
       const events = async () => {
-        const data = (await gql(`{ legalAct(actId: "10") { timeline { label } }
+        const data = (await gql(`{ legalAct(actId: "10") { timeline { kind change } }
           legalRecentChanges(first: 50) { totalCount edges { node { actId eventKind } } } }`)) as {
-          legalAct: { timeline: { label: string }[] };
+          legalAct: { timeline: { kind: string; change: string }[] };
           legalRecentChanges: {
             totalCount: number;
             edges: { node: { actId: string; eventKind: string } }[];
@@ -1909,8 +1909,8 @@ run('legal_v2 on real DDL', () => {
         expect(feed.totalCount).toBe(feed.edges.length);
         return {
           history: data.legalAct.timeline
-            .map((t) => t.label)
-            .filter((label) => ['abrogare-totala', 'modificare'].includes(label)),
+            .filter((t) => t.kind === 'status_event')
+            .map((t) => t.change),
           feed: feed.edges.filter((e) => e.node.actId === '10').map((e) => e.node.eventKind),
         };
       };
