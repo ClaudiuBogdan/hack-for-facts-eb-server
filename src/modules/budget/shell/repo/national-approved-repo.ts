@@ -170,17 +170,34 @@ const inventorySlotsSql = sql<SlotRow>`
   order by l.budget_year, l.publication, l.form, l.interpretation_id, l.measure_year
 `;
 
+// Collapse repeated slots before building JSON. Count records independently:
+// even if slots on a record disagree on source, credit or authority, surface
+// all the distinct metadata and count that record only once.
 const inventoryFormsSql = sql<FormRow>`
   /* budget.national:approved_inventory_forms */
+  with counts as (
+    select budget_year, publication, fund, form, interpretation_id,
+      sum(slots)::int as line_count, count(*)::int as record_count
+    from (
+      select budget_year, publication, fund, form, interpretation_id, record_index, count(*) as slots
+      from budget.approved_budget_lines
+      group by budget_year, publication, fund, form, interpretation_id, record_index
+    ) records
+    group by budget_year, publication, fund, form, interpretation_id
+  ), metadata as (
+    select distinct budget_year, publication, fund, form, interpretation_id,
+      credit_type, source_file_id, content_sha256, authority_code, authority_name
+    from budget.approved_budget_lines
+  )
   select l.budget_year, l.publication, l.fund, l.form, l.interpretation_id,
-    count(*)::int as line_count,
-    count(distinct l.record_index)::int as record_count,
+    c.line_count, c.record_count,
     coalesce(array_agg(distinct l.credit_type) filter (where l.credit_type is not null), '{}'::text[]) as credit_types,
     jsonb_agg(distinct jsonb_build_object('sourceFileId', l.source_file_id, 'sha256', l.content_sha256)) as sources,
     coalesce(jsonb_agg(distinct jsonb_build_array(l.authority_code, l.authority_name))
       filter (where l.form = ${FORM_LITERAL[AUTHORITY_DETAIL_FORM]}), '[]'::jsonb) as authorities
-  from budget.approved_budget_lines l
-  group by l.budget_year, l.publication, l.fund, l.form, l.interpretation_id
+  from metadata l
+  join counts c using (budget_year, publication, fund, form, interpretation_id)
+  group by l.budget_year, l.publication, l.fund, l.form, l.interpretation_id, c.line_count, c.record_count
   order by l.budget_year, l.publication, l.form, l.interpretation_id
 `;
 

@@ -8,6 +8,7 @@
 --   20260924T090000__mfin_historical_contract, 20260924T090002__mfin_bulletin_family_contract,
 --   20260925T160000__budget_approved_budget_lines, 20260926T100000__budget_approved_lines_editions,
 --   20261124T110000__mfin_national_budget_catalog_v2;
+--   add 20261227T193000__budget_inventory_index for the approved snapshot probe.
 -- then `pg_dump --schema-only --no-owner --no-privileges --no-comments` of budget.approved_budget_lines,
 -- budget.execution_release_selections, budget.execution_bgc_item_catalog_v1 and _v2.
 -- Edits, nothing else: the dump's session preamble is removed; budget.execution_digest is added verbatim
@@ -188,3 +189,7 @@ CREATE INDEX approved_budget_lines_scope_idx ON budget.approved_budget_lines USI
 
 ALTER TABLE ONLY budget.execution_release_selections
     ADD CONSTRAINT execution_release_selections_period_end_previous_selection_fkey FOREIGN KEY (period_end, previous_selection_id) REFERENCES budget.execution_release_selections(period_end, selection_id);
+
+-- 20261227T193000: covering key for the snapshot inventory (no column changes).
+CREATE INDEX approved_budget_lines_inventory_idx ON budget.approved_budget_lines
+  (budget_year, publication, fund, form, interpretation_id, field, measure, measure_year);
