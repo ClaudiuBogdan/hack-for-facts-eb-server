@@ -86,8 +86,8 @@ describe('the page cutoff and the last month it counts (the client pageCutoff an
 
   it('counts the year in progress through it only when it falls in that year', () => {
     expect(pageCountedThrough('2026-05', 2025)).toBe('2026-05');
-    // January: either population still in the year before; the year in progress is not counted,
-    // and the last complete year is counted whole, whatever its own month.
+    // Either population still in the year before: the year in progress is not counted, and the
+    // last whole year is counted whole, whatever its own month.
     expect(pageCountedThrough(pageCutoffMonth('2026-05', '2025-12'), 2025)).toBe('2025-12');
     expect(pageCountedThrough(pageCutoffMonth('2026-05', '2025-11'), 2025)).toBe('2025-12');
     expect(pageCountedThrough(null, 2025)).toBe('2025-12');
