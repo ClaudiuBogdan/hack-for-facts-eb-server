@@ -17,18 +17,20 @@ const deps = (): NativeMapSeriesProviderDeps => ({
     granularity === 'County' ? ['CJ', 'AB'] : ['54975', '1017'],
   budget: {
     repo: {
-      yearlyAmounts: async (_filter, granularity) => {
+      yearlyAmounts: async (queries, granularity) => {
         expect(granularity).toBe('County');
-        return ok([
-          {
-            territoryCode: 'CJ',
-            year: 2025,
-            nominalAmount: '9007199254740993.01',
-            territoryIds: [1],
-            observationCount: '2',
-            coverage: 'mapped',
-          },
-        ]);
+        return ok(
+          queries.map(() => [
+            {
+              territoryCode: 'CJ',
+              year: 2025,
+              nominalAmount: '9007199254740993.01',
+              territoryIds: [1],
+              observationCount: '2',
+              coverage: 'mapped' as const,
+            },
+          ])
+        );
       },
     },
     factors: { yearly: async () => ok(null) },
@@ -134,9 +136,9 @@ describe('native map provider composition', () => {
   it('applies a saved or live execution exclude-transfers option only when it is on (BUD-1WE7)', async () => {
     const seen: unknown[] = [];
     const d = deps();
-    d.budget.repo.yearlyAmounts = async (query) => {
-      seen.push(query);
-      return ok([]);
+    d.budget.repo.yearlyAmounts = async (queries) => {
+      seen.push(...queries);
+      return ok(queries.map(() => []));
     };
     const [budget] = request.series;
     if (budget?.type !== 'line-items-aggregated-yearly') throw new Error('wrong fixture');
@@ -154,6 +156,87 @@ describe('native map provider composition', () => {
     const [plain, excluded] = seen as { exclude?: { economicPrefixes?: string[] } }[];
     expect(plain?.exclude?.economicPrefixes ?? []).not.toContain('51.01');
     expect(excluded?.exclude?.economicPrefixes).toEqual(expect.arrayContaining(['51.01', '51.02']));
+  });
+  it('reads all execution series in one call, before population and factors, and keeps their order', async () => {
+    const d = deps();
+    const steps: string[] = [];
+    d.budget.repo.yearlyAmounts = async (queries) => {
+      steps.push(`amounts:${String(queries.length)}`);
+      return ok(
+        queries.map((query) => [
+          {
+            territoryCode: 'CJ',
+            year: 2025,
+            nominalAmount: query.accountCategory === 'vn' ? '7' : '3',
+            territoryIds: [1],
+            observationCount: '1',
+            coverage: 'mapped' as const,
+          },
+        ])
+      );
+    };
+    d.budget.population.annualUnions = async () => {
+      steps.push('population');
+      return ok([{ territoryCode: 'CJ', year: 2025, population: '1' }]);
+    };
+    const [budget] = request.series;
+    if (budget?.type !== 'line-items-aggregated-yearly') throw new Error('wrong fixture');
+    const filter = { ...budget.filter, normalization: 'per_capita' as const };
+    const result = (
+      await makeNativeMapSeriesProvider(d).fetchGroupedSeriesVectors({
+        ...request,
+        series: [
+          { ...budget, id: 'income', filter: { ...filter, account_category: 'vn' } },
+          { ...budget, id: 'spending', filter },
+        ],
+      })
+    )._unsafeUnwrap();
+    expect(steps).toEqual(['amounts:2', 'population', 'population']);
+    expect(result.vectors.map((v) => [v.seriesId, v.valuesBySirutaCode.get('CJ')])).toEqual([
+      ['income', '7'],
+      ['spending', '3'],
+    ]);
+  });
+  it('reads a map with more than twelve execution series one series at a time, from the lines', async () => {
+    const [budget] = request.series;
+    if (budget?.type !== 'line-items-aggregated-yearly') throw new Error('wrong fixture');
+    for (const [count, expected] of [
+      [12, ['12 false']],
+      [13, Array.from({ length: 13 }, () => '1 true')],
+    ] as const) {
+      const d = deps();
+      const reads: string[] = [];
+      d.budget.repo.yearlyAmounts = async (queries, _granularity, linesOnly) => {
+        reads.push(`${String(queries.length)} ${String(linesOnly)}`);
+        return ok(
+          queries.map(({ entityCuis }) => [
+            {
+              territoryCode: 'CJ',
+              year: 2025,
+              nominalAmount: entityCuis?.[0] ?? '',
+              territoryIds: [1],
+              observationCount: '1',
+              coverage: 'mapped' as const,
+            },
+          ])
+        );
+      };
+      const ids = Array.from({ length: count }, (_, i) => String(i + 1));
+      const result = (
+        await makeNativeMapSeriesProvider(d).fetchGroupedSeriesVectors({
+          ...request,
+          series: ids.map((id) => ({
+            ...budget,
+            id,
+            filter: { ...budget.filter, entity_cuis: [id] },
+          })),
+        })
+      )._unsafeUnwrap();
+      expect(reads).toEqual(expected);
+      expect(result.vectors.map((v) => [v.seriesId, v.valuesBySirutaCode.get('CJ')])).toEqual(
+        ids.map((id) => [id, id])
+      );
+    }
   });
   it('propagates source failure instead of falling back to legacy data', async () => {
     const d = deps();
@@ -219,6 +302,60 @@ describe('native map failure and source boundaries', () => {
     )._unsafeUnwrap();
     expect(calls).toEqual(['CREDITE_ANGAJAMENT:County']);
     expect(result.vectors[0]?.valuesBySirutaCode.get('CJ')).toBe('0');
+  });
+  it('keeps values and order of a map with a commitments series, and lets it read only the lines', async () => {
+    const [budget] = request.series;
+    if (budget?.type !== 'line-items-aggregated-yearly') throw new Error('wrong fixture');
+    const d = deps();
+    const linesOnly: (boolean | undefined)[] = [];
+    d.budget.repo.yearlyAmounts = async (queries, _granularity, only) => {
+      linesOnly.push(only);
+      return ok(
+        queries.map((query) => [
+          {
+            territoryCode: 'CJ',
+            year: 2025,
+            nominalAmount: query.accountCategory === 'vn' ? '7' : '3',
+            territoryIds: [1],
+            observationCount: '1',
+            coverage: 'mapped' as const,
+          },
+        ])
+      );
+    };
+    const provider = makeNativeMapSeriesProvider({
+      ...d,
+      readCommitments: async () =>
+        ok({
+          unit: 'RON',
+          years: [],
+          populations: [],
+          values: [{ territoryCode: 'CJ', value: '5', status: 'available', missingYears: [] }],
+        }),
+    });
+    const { report_period: period } = budget.filter;
+    const result = (
+      await provider.fetchGroupedSeriesVectors({
+        granularity: 'County',
+        series: [
+          { ...budget, id: 'income', filter: { ...budget.filter, account_category: 'vn' } },
+          {
+            id: 'commitment',
+            type: 'commitments-analytics',
+            metric: 'CREDITE_ANGAJAMENT',
+            filter: { report_period: period },
+          },
+          { ...budget, id: 'spending' },
+        ],
+      })
+    )._unsafeUnwrap();
+    expect(result.vectors.map((v) => [v.seriesId, v.valuesBySirutaCode.get('CJ')])).toEqual([
+      ['income', '7'],
+      ['commitment', '5'],
+      ['spending', '3'],
+    ]);
+    await provider.fetchGroupedSeriesVectors(request);
+    expect(linesOnly).toEqual([true, false]);
   });
   it('contains thrown lookup failures without exposing internal messages', async () => {
     const result = await makeNativeMapSeriesProvider({

@@ -255,7 +255,7 @@ describe('native map scope: a valid grouped-series request', () => {
           db: fixedRowsDb<ProdDatabase>([{ code: '1001', matches: '1' }]),
           userDb: fixedRowsDb<UserDatabase>(),
           budget: {
-            repo: { yearlyAmounts: async () => ok([]) },
+            repo: { yearlyAmounts: async (queries) => ok(queries.map(() => [])) },
             factors: { yearly: async () => ok(null) },
             population: { annualUnions: async () => ok([]) },
           },

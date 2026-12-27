@@ -844,7 +844,11 @@ ${DATASETS_LIST_TYPEDEFS}`,
       // No root error handler on the standalone server; api.js has its own.
       installErrorHandler: deps.embeddedUserStore === undefined,
       budget: {
-        repo: makeBudgetMapRepo(kernel.db),
+        repo: makeBudgetMapRepo(kernel.db, {
+          onTotalsCheckError: (error) => {
+            app.log.warn({ err: error }, 'budget map read from the lines: totals not checked');
+          },
+        }),
         factors: nativeBudgetFactors,
         // Both source pins are rechecked per read; unsupported years remain unavailable.
         population:
