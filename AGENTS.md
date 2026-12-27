@@ -76,12 +76,12 @@ Per-source plans are `docs/server-redesign/01..12-*.md`.
     `aggregated-line-items` (core + repo), `advanced-map-*` (now over the kernel's native
     provider), `normalization`. The GraphQL-only budget-viz modules, `commitments`
     and `uat-analytics` were deleted in slice 1 (2026-09-09).
-- Two entrypoints, one image. `src/api.ts` (`dist/api.js`, the Dockerfile default,
-  what Phoenix dev/prod run) is composed by `app/build-app.ts`: the kernel surface
-  (`/api/v1/graphql`, `/api/v1/mcp`, health — mandatory since 2026-09-09) plus the
-  platform modules over the legacy user DB. `src/redesign-api.ts` (`dist/redesign-api.js`,
-  what **Chronos dev** runs) is composed by `app/build-redesign-app.ts`: kernel only, no
-  legacy envs. Slice 2 of the migration ports the platform modules and deletes `api.ts`.
+- The image contains two entry points. The default `src/api.ts` uses
+  `src/app/build-app.ts` for platform modules and the configured kernel.
+  `src/redesign-api.ts` uses `src/app/build-redesign-app.ts`. The image starts
+  `dist/api.js` by default; the Chronos dev and production overlays start
+  `dist/redesign-api.js`. Check the deployed command before attributing
+  behavior to either.
 - `src/infra/` — TypeBox-validated config, Kysely database clients, GraphQL setup,
   logger.
 - `docs/` — ~160 files. `docs/server-redesign/` is the current contract; most of the
@@ -89,6 +89,18 @@ Per-source plans are `docs/server-redesign/01..12-*.md`.
   are the deep architecture references.
 - Skills (`.claude/skills/`): `dev-bring-up` (run it locally), `verify-and-ship`
   (gates, CI, commits), `db-read` (read-only live SQL), `send-monthly-digest`.
+
+## Reader and release checks
+
+- Name the served data revision and source period. Keep an empty result,
+  zero, a withheld value and a failed dependency distinct. Test with a login
+  that has the right to an optional column and with one that has not.
+- Check every changed public surface. For money, verify what a total counts
+  and how excluded rows or unknown shares are represented.
+- Coordinate one candidate with the client owner. Validate the client's
+  operations against the candidate schema. Release new fields first and
+  verify the running API before consumers use them. Roll back dependent
+  clients first. Repeat affected checks when the base or scope changes.
 
 ## Conventions
 
