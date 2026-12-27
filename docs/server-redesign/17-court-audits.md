@@ -34,3 +34,5 @@ town hall is not confirmed as the audited body.
 ## 4. Testing
 
 `tests/unit/court-audits/`: mapping, bounds, SDL, null filters, a database without the view.
+`tests/e2e/court-audits.test.ts`: the SQL on a real PostgreSQL, two pages, the year filter and the others, a login
+without the right.
