@@ -232,6 +232,40 @@ describe('the approved lane token (proof obligation)', () => {
     expect(republished.execution).toBe(TODAY.republished.execution);
   });
 
+  it('resolves the same editions, interpretations and dense slots without full form metadata', async () => {
+    await reseed();
+    const result = await required(port, 'port').read(
+      async (tx) => {
+        const state = await tx.approved.laneState();
+        if (state.isErr()) return err(state.error);
+        const full = await state.value.inventory();
+        if (full.isErr()) return err(full.error);
+        const compact = await state.value.recordEditions();
+        if (compact.isErr()) return err(compact.error);
+        return ok({
+          expected: full.value.editions.map(({ edition, slots, forms }) => ({
+            edition,
+            slots,
+            forms: forms.map(({ form, interpretationIds }) => ({ form, interpretationIds })),
+          })),
+          actual: compact.value,
+        });
+      },
+      { deadlineMs: 5_000, operation: 'compare budget record inputs' }
+    );
+    const { expected, actual } = result._unsafeUnwrap();
+    expect(expected.length).toBeGreaterThan(1);
+    expect(actual).toEqual(expected);
+  });
+
+  it('detects an altered fund even if the public snapshot fields are unchanged', async () => {
+    const h = await reseed();
+    slotDrift = (rows) => rows.map((row) => ({ ...(row as object), fund: 'unexpected_fund' }));
+    const answer = await budgetApprovedRecords(h.deps, RECORDS);
+    expect(answer._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+    expect(count('approved_records_page')).toBe(0);
+  });
+
   it('counts each printed record once even when a slot has distinct metadata', async () => {
     const { deps } = await reseed();
     const pool = required(admin, 'admin');
@@ -309,7 +343,8 @@ describe('the response cache, keyed by the live snapshot', () => {
     expect(pinned).toEqual(page);
     expect(reads).toBe(2);
     expect(count('approved_inventory_slots')).toBe(2);
-    expect(count('approved_inventory_forms')).toBe(1);
+    expect(count('approved_record_groups')).toBe(1);
+    expect(count('approved_inventory_forms')).toBe(0);
     expect(count('approved_records_page')).toBe(1);
   });
 
@@ -336,12 +371,13 @@ describe('the response cache, keyed by the live snapshot', () => {
     h.advance(31_000);
     const fresh = (await budgetApprovedRecords(h.deps, RECORDS))._unsafeUnwrap();
     expect(fresh.snapshot).toBe(TODAY.republished.approved);
-    const forms = count('approved_inventory_forms');
+    const groups = count('approved_record_groups');
     const pinned = (
       await budgetApprovedRecords(h.deps, { ...RECORDS, expectedSnapshot: fresh.snapshot })
     )._unsafeUnwrap();
     expect(pinned).toEqual(fresh);
-    expect(count('approved_inventory_forms')).toBe(forms);
+    expect(count('approved_record_groups')).toBe(groups);
+    expect(count('approved_inventory_forms')).toBe(0);
   });
 
   it('sees an execution republish in the catalog after the probe window', async () => {
@@ -372,6 +408,8 @@ describe('the response cache, keyed by the live snapshot', () => {
     slotDrift = null;
     const healthy = (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
     expect(healthy.snapshots).toEqual(TODAY.seed);
-    expect(count('approved_inventory_forms')).toBe(3);
+    expect(count('approved_inventory_forms')).toBe(2);
+    expect(count('approved_record_groups')).toBe(1);
+    expect(count('approved_records_page')).toBe(0);
   });
 });

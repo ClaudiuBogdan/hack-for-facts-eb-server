@@ -244,8 +244,8 @@ interface ApprovedLane {
 }
 
 /**
- * The full inventory of a checked snapshot. Its token, from the forms
- * statement over the same rows in the same transaction, must equal the one the
+ * The full inventory of a checked snapshot. Its token, from the independent group
+ * count or forms statement over the same rows in the same transaction, must equal the one the
  * precondition and the cache lookup used; anything else is a defect and fails
  * closed rather than answer under a token it was not computed for.
  */
@@ -634,9 +634,11 @@ export const budgetApprovedRecords = async (
           if (snapshot.isErr()) return err(snapshot.error);
           const cached = readCached([snapshot.value.snapshot]);
           if (cached !== undefined) return ok(cached);
-          const lane = await completeApprovedLane(snapshot.value);
-          if (lane.isErr()) return err(lane.error);
-          const resolved = resolveRecordSource(query.value.source, lane.value.inventory.editions);
+          // Recheck the whole lane inside this transaction, including each
+          // fund. Only the record page itself needs the detailed source data.
+          const editions = await snapshot.value.state.recordEditions();
+          if (editions.isErr()) return err(editions.error);
+          const resolved = resolveRecordSource(query.value.source, editions.value);
           if (resolved === null) {
             return err(notFound('approved record source is not loaded', 'input.source'));
           }
@@ -648,7 +650,7 @@ export const budgetApprovedRecords = async (
               )
             );
           }
-          const binding = recordsBinding(query.value, lane.value.snapshot);
+          const binding = recordsBinding(query.value, snapshot.value.snapshot);
           if (binding.isErr()) return err(binding.error);
           const fhash = nationalFilterHash(RECORDS_ROOT, query.value);
           if (fhash.isErr()) return err(fhash.error);
@@ -676,7 +678,7 @@ export const budgetApprovedRecords = async (
             };
           });
           return ok({
-            snapshot: lane.value.snapshot,
+            snapshot: snapshot.value.snapshot,
             unit: 'THOUSAND_LEI' as const,
             edges,
             pageInfo: {
@@ -885,7 +887,8 @@ const FULL_YEAR_SERIES_CACHE_TTL_MS = 60 * 60_000;
 
 export const budgetNationalExecutionSeries = async (
   deps: NationalUsecaseDeps,
-  args: NationalRootArgs
+  args: NationalRootArgs,
+  detail: 'full' | 'grid' = 'full'
 ): Outcome<NationalSeriesResultDto> => {
   const query = validateNationalExecutionSeriesInput(args.input);
   if (query.isErr()) return err(query.error);
@@ -899,7 +902,9 @@ export const budgetNationalExecutionSeries = async (
       lanes: ['EXECUTION'],
       root: 'budgetNationalExecutionSeries',
       // Item order is part of the key: the result array keeps the caller order.
-      key: q,
+      // Never let an amounts-only chart answer an evidence request (or MCP).
+      // Both variants still validate all source rows and the live snapshot.
+      key: { query: q, detail },
       bypass: expected.value !== null,
       ...(fullYear ? { responseTtlMs: FULL_YEAR_SERIES_CACHE_TTL_MS } : {}),
       snapshots: (value) => [value.snapshot],
@@ -952,7 +957,7 @@ export const budgetNationalExecutionSeries = async (
               rows.value.rows.filter((row) => row.itemId === itemId)
             );
             if (projection.isErr()) return err(projection.error);
-            results.push(nationalSeriesDto(item, rows.value.component, projection.value));
+            results.push(nationalSeriesDto(item, rows.value.component, projection.value, detail));
           }
           return ok({
             snapshot: lane.value.snapshot,

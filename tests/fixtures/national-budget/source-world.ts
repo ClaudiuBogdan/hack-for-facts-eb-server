@@ -1400,6 +1400,7 @@ export const makeSourceWorld = (options: SourceWorldOptions = {}) => {
         return [{ setting: '0', unit: 'ms' }];
       case 'approved_inventory_slots':
         return inventorySlotRows(options.extraFormRows, options.omitSlotRowsOf);
+      case 'approved_record_groups':
       case 'approved_inventory_forms':
         return inventoryFormRows(options.extraFormRows);
       case 'approved_descriptor_candidates': {

@@ -1,3 +1,4 @@
+import { Kind, parse, type GraphQLResolveInfo } from 'graphql';
 import { ok } from 'neverthrow';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +12,7 @@ import {
   budgetNationalExecutionSeries,
   type NationalUsecaseDeps,
 } from '@/modules/budget/core/national/usecases.js';
+import { makeNationalResolvers } from '@/modules/budget/shell/graphql/national.js';
 import { makeNationalApprovedReader } from '@/modules/budget/shell/repo/national-approved-repo.js';
 import { makeNationalExecutionReader } from '@/modules/budget/shell/repo/national-execution-repo.js';
 import {
@@ -438,7 +440,8 @@ describe('the response cached for the live snapshot (national-budget-cache-20261
       reason: 'SNAPSHOT_CHANGED',
       currentSnapshot: current,
     });
-    expect(h.statements('approved_inventory_forms')).toBe(1);
+    expect(h.statements('approved_record_groups')).toBe(1);
+    expect(h.statements('approved_inventory_forms')).toBe(0);
   });
 
   it('fails closed when the slots and forms statements give different tokens', async () => {
@@ -641,6 +644,68 @@ const gatedHarness = () => {
 };
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('national series selection and snapshot cache', () => {
+  const request = {
+    input: {
+      itemIds: ['mfin.bgc.revenue.total'],
+      basis: 'PERIOD_DIFFERENCE',
+      period: { type: 'QUARTER', selection: { dates: ['2025-Q2'] } },
+    },
+  };
+
+  it('shares each projection separately and preserves both source cells for MCP', async () => {
+    const h = harness();
+    const grid = (await budgetNationalExecutionSeries(h.deps, request, 'grid'))._unsafeUnwrap();
+    const pinned = { ...request, expectedSnapshot: grid.snapshot };
+    expect(grid.results[0]?.periods[0]).toMatchObject({ endpoint: null, predecessor: null });
+    expect((await budgetNationalExecutionSeries(h.deps, pinned, 'grid'))._unsafeUnwrap()).toEqual(
+      grid
+    );
+    expect(h.seriesViewReads()).toBe(1);
+    const full = (await budgetNationalExecutionSeries(h.deps, pinned))._unsafeUnwrap();
+    expect(full.results[0]?.series).toEqual(grid.results[0]?.series);
+    expect(full.results[0]?.periods[0]?.endpoint?.month).toBe('2025-06');
+    expect(full.results[0]?.periods[0]?.predecessor?.month).toBe('2025-03');
+    expect((await budgetNationalExecutionSeries(h.deps, pinned))._unsafeUnwrap()).toEqual(full);
+    expect(h.seriesViewReads()).toBe(2);
+    expect(h.transactions()).toBe(4);
+  });
+
+  it('selects the compact entry in the resolver without hiding requested evidence', async () => {
+    const h = harness();
+    const resolve = makeNationalResolvers(h.deps).Query.budgetNationalExecutionSeries;
+    const call = (columns: string) => {
+      const doc = parse(`{ budgetNationalExecutionSeries { results { periods { ${columns} } } } }`);
+      const op = doc.definitions[0];
+      if (op?.kind !== Kind.OPERATION_DEFINITION) throw new Error('test query');
+      const info = { fieldNodes: op.selectionSet.selections } as GraphQLResolveInfo;
+      return resolve(null, request, undefined, info);
+    };
+    const grid = await call('date status reason');
+    expect(grid.results[0]?.periods[0]?.endpoint).toBeNull();
+    await call('date');
+    expect(h.seriesViewReads()).toBe(1);
+    const evidence = await call('original: endpoint @include(if:true) { month }');
+    expect(evidence.results[0]?.periods[0]?.endpoint?.month).toBe('2025-06');
+    const full = (await budgetNationalExecutionSeries(h.deps, request))._unsafeUnwrap();
+    expect(full.results[0]?.periods[0]?.predecessor?.month).toBe('2025-03');
+    expect(h.seriesViewReads()).toBe(2);
+  });
+
+  it('admits a small grid without changing the configured evidence limit', async () => {
+    const probe = harness(false);
+    const grid = (await budgetNationalExecutionSeries(probe.deps, request, 'grid'))._unsafeUnwrap();
+    const h = harness({ maxResponseBytes: Buffer.byteLength(JSON.stringify(grid)) });
+    for (let i = 0; i < 2; i += 1) {
+      expect((await budgetNationalExecutionSeries(h.deps, request)).isOk()).toBe(true);
+      expect(
+        (await budgetNationalExecutionSeries(h.deps, request, 'grid'))._unsafeUnwrap()
+      ).toEqual(grid);
+    }
+    expect(h.seriesViewReads()).toBe(3);
+  });
+});
 
 describe('concurrent national catalogs', () => {
   it('joins a cold burst, then refreshes both lane probes after expiry', async () => {

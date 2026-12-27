@@ -968,6 +968,35 @@ describe('budgetNationalExecutionSeries', () => {
     }[];
   }
 
+  it('keeps source evidence for aliases, fragments and merged result selections', async () => {
+    const input = `{ itemIds: ["mfin.bgc.revenue.total"], basis: PERIOD_DIFFERENCE,
+      period: { type: QUARTER, selection: { dates: ["2025-Q2"] } } }`;
+    const src = 'budgetNationalExecutionSeries';
+    const result = await gql(`query {
+      ${src}(input: ${input}) { results { periods { date status } } }
+      ${src}(input: ${input}) { results { periods {
+        ... on BudgetSeriesPeriod { endCell: endpoint { month } }
+        ...Previous
+      } } }
+    } fragment Previous on BudgetSeriesPeriod { startCell: predecessor { month } }`);
+    expect(result.errors).toBeUndefined();
+    expect(result.data?.[src]).toMatchObject({
+      results: [
+        {
+          periods: [
+            { date: '2025-Q2', endCell: { month: '2025-06' }, startCell: { month: '2025-03' } },
+          ],
+        },
+      ],
+    });
+    const direct = await gql(`{ ${src}(input: ${input}) { results { periods {
+      ... on BudgetSeriesPeriod { source: predecessor { month } }
+    } } } }`);
+    expect(direct.data?.[src]).toMatchObject({
+      results: [{ periods: [{ source: { month: '2025-03' } }] }],
+    });
+  });
+
   it('serves SAFE and the existing spending total in one v2 request', async () => {
     const total = 'mfin.bgc.expenditure.total';
     const safe = 'mfin.bgc.expenditure.safe_programme';

@@ -11,7 +11,7 @@
  * `@oneOf` and the canonical `DataSeries` registered by `series-common.ts`.
  */
 
-import { GraphQLError } from 'graphql';
+import { GraphQLError, Kind, type GraphQLResolveInfo, type SelectionNode } from 'graphql';
 
 import { GRAPHQL_ERROR_CODE, type ApiError } from '@/modules/shared/index.js';
 
@@ -732,6 +732,19 @@ const unwrap = <T>(result: Result<T, ApiError>): T => {
   return result.value;
 };
 
+// Schema names survive aliases. Walk every merged selection and keep
+// full evidence for any fragment or unknown resolver context.
+const needsOperands = (field: SelectionNode): boolean =>
+  field.kind !== Kind.FIELD ||
+  field.name.value === 'endpoint' ||
+  field.name.value === 'predecessor' ||
+  (field.selectionSet?.selections.some(needsOperands) ?? false);
+
+function seriesDetail(info?: GraphQLResolveInfo): 'full' | 'grid' {
+  if (info === undefined || info.fieldNodes.length === 0) return 'full';
+  return info.fieldNodes.some(needsOperands) ? 'full' : 'grid';
+}
+
 export const makeNationalResolvers = (deps: NationalUsecaseDeps) => ({
   Query: {
     budgetNationalCatalog: async () => unwrap(await budgetNationalCatalog(deps)),
@@ -745,7 +758,11 @@ export const makeNationalResolvers = (deps: NationalUsecaseDeps) => ({
       unwrap(await budgetExecutionReleases(deps, args)),
     budgetExecutionObservations: async (_parent: unknown, args: NationalPagedArgs) =>
       unwrap(await budgetExecutionObservations(deps, args)),
-    budgetNationalExecutionSeries: async (_parent: unknown, args: NationalRootArgs) =>
-      unwrap(await budgetNationalExecutionSeries(deps, args)),
+    budgetNationalExecutionSeries: async (
+      _parent: unknown,
+      args: NationalRootArgs,
+      _context?: unknown,
+      info?: GraphQLResolveInfo
+    ) => unwrap(await budgetNationalExecutionSeries(deps, args, seriesDetail(info))),
   },
 });
