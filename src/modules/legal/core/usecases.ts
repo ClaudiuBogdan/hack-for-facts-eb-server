@@ -29,7 +29,7 @@ import { parseExactCitation } from './citation.js';
 import { courtRole, isCourtReport } from './court-reports.js';
 import { LEGAL_LIVE_STATUSES, toEngineFilter } from './legal-engine-filter.js';
 import { searchWithEngine } from './legal-engine-search.js';
-import { LEGAL_ORIGINAL_TEXT_CAVEAT, amendmentCountPhrase } from './provenance.js';
+import { LEGAL_ORIGINAL_TEXT_CAVEAT, amendmentCountPhrase, countWithNoun } from './provenance.js';
 import {
   LEGAL_STATUS_EVENTS_BOUND,
   LEGAL_TIMELINE_EDGE_BOUND,
@@ -281,6 +281,45 @@ const wholeRepealSources = (
   return sources.size === 1 ? sources : new Set();
 };
 
+/** The words of an event kind, as the website writes them on its page of changes. */
+const EVENT_NOUNS: Readonly<Record<string, string>> = {
+  'abrogare-totala': 'abrogare totală',
+  'abrogare-partiala': 'abrogare parțială',
+  'aprobare-og': 'aprobarea unei OG',
+  'aprobare-oug': 'aprobarea unei OUG',
+  'iesire-din-vigoare': 'ieșire din vigoare',
+  'incetare-suspendare': 'încetarea suspendării',
+};
+
+/** What a Portal event says that a reference of this relation says too. */
+const EVENT_RELATIONS: Readonly<Record<string, LegalRelation>> = {
+  modificare: 'modifica',
+  completare: 'completeaza',
+  'abrogare-totala': 'abroga',
+  'abrogare-partiala': 'abroga',
+};
+
+const REFERENCE_NOUNS: Readonly<Record<string, string>> = {
+  modificare: 'modificare',
+  completare: 'completare',
+  respingere: 'respingere',
+  'abrogare-totala': 'abrogare',
+  'abrogare-posibil-partiala': 'abrogare, posibil parțială,',
+};
+
+const referenceChange = (relation: LegalRelation, wholeRepeal: boolean): string => {
+  if (relation === 'abroga') return wholeRepeal ? 'abrogare-totala' : 'abrogare-posibil-partiala';
+  if (relation === 'respinge') return 'respingere';
+  return relation === 'completeaza' ? 'completare' : 'modificare';
+};
+
+/** " (11 trimiteri la părți diferite ale actului)": references, for one can name several articles. */
+const partsNote = (parts: number): string =>
+  parts < 2 ? '' : ` (${countWithNoun(parts, 'trimiteri')} la părți diferite ale actului)`;
+
+const changeKey = (actId: string, relation: LegalRelation, day: string | null): string =>
+  `${actId} ${relation} ${day ?? ''}`;
+
 export const getActTimeline = async (
   base: LegalRepoBase,
   graph: LegalGraphRepo,
@@ -323,37 +362,79 @@ export const getActTimeline = async (
     after = pageRes.value.next;
   }
 
-  const entries: LegalTimelineEntry[] = [];
-  for (const e of eventsRes.value) {
-    entries.push({
-      kind: 'status_event',
-      effectiveDate: e.effectiveDate,
-      label: e.eventKind,
-      eventSource: e.eventSource,
-      relatedActId: e.sourceActId,
-      evidence: e.evidence,
-    });
-  }
   const wholeRepeals = wholeRepealSources(act, edgesComplete ? edges : []);
+  // One line per changing act, kind and day (LEG-BJN2). A reference whose act we do not hold
+  // stays a line of its own: two of them may be two acts.
+  interface Change {
+    readonly entry: LegalTimelineEntry;
+    readonly parts: Set<string>;
+    event: LegalStatusEvent | null;
+  }
+  const changes: Change[] = [];
+  const byKey = new Map<string, Change>();
   for (const { edge, sourceAct } of edges) {
     // A judicial court decision's modifica/completeaza reference to a non-court
     // act cites a change, it does not make one (I-28): the stored status events
     // omit it, and so does this view. Its repeal references stay, as the stored
     // judicial repeal events do. Every reference stays in `links`.
     if (act !== null && isCourtReport(edge.relation, sourceAct, act)) continue;
-    const citation = sourceAct?.displayCitation ?? edge.targetRaw;
+    const effectiveDate = sourceAct?.entryIntoForce ?? null;
+    const key =
+      sourceAct === null ? null : changeKey(sourceAct.actId, edge.relation, effectiveDate);
+    let change = key === null ? undefined : byKey.get(key);
+    if (change === undefined) {
+      const what = referenceChange(edge.relation, wholeRepeals.has(sourceAct?.actId ?? ''));
+      const actCitation = sourceAct?.displayCitation ?? edge.targetRaw;
+      change = {
+        entry: {
+          kind: 'amendment',
+          effectiveDate,
+          label: `${REFERENCE_NOUNS[what] ?? what} prin ${actCitation}`,
+          change: what,
+          actCitation,
+          parts: 0,
+          eventSource: null,
+          relatedActId: sourceAct?.actId ?? null,
+          evidence: null,
+        },
+        parts: new Set(),
+        event: null,
+      };
+      changes.push(change);
+      if (key !== null) byKey.set(key, change);
+    }
+    if (isFragment(edge.targetFragment)) change.parts.add(edge.targetFragment ?? '');
+  }
+  const entries: LegalTimelineEntry[] = [];
+  for (const e of eventsRes.value) {
+    const relation = EVENT_RELATIONS[e.eventKind];
+    const change =
+      e.eventSource === 'portal' && e.sourceActId !== null && relation !== undefined
+        ? byKey.get(changeKey(e.sourceActId, relation, e.effectiveDate))
+        : undefined;
+    if (change !== undefined) {
+      change.event ??= e;
+      continue;
+    }
     entries.push({
-      kind: 'amendment',
-      effectiveDate: sourceAct?.entryIntoForce ?? null,
-      label:
-        edge.relation === 'respinge'
-          ? `respinsă prin ${citation}`
-          : edge.relation === 'abroga' && !wholeRepeals.has(sourceAct?.actId ?? '')
-            ? `abrogare, posibil parțială, prin ${citation}`
-            : `${edge.relation} de ${citation}`,
-      eventSource: null,
-      relatedActId: sourceAct?.actId ?? null,
-      evidence: null,
+      kind: 'status_event',
+      effectiveDate: e.effectiveDate,
+      label: EVENT_NOUNS[e.eventKind] ?? e.eventKind.replaceAll('-', ' '),
+      change: e.eventKind,
+      actCitation: null,
+      parts: 0,
+      eventSource: e.eventSource,
+      relatedActId: e.sourceActId,
+      evidence: e.evidence,
+    });
+  }
+  for (const { entry, parts, event } of changes) {
+    entries.push({
+      ...entry,
+      label: entry.label + partsNote(parts.size),
+      parts: parts.size,
+      eventSource: event?.eventSource ?? null,
+      evidence: event?.evidence ?? null,
     });
   }
   // Stable sort by date (nulls last), then by kind for determinism.
