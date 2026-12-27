@@ -152,7 +152,10 @@ export const caRecordsTypeDefs = /* GraphQL */ `
   buyer's records with no award day, which no dated list or count includes.
   """
   type ProcurementCaBuyerSummary {
+    "The release's stamp, to compare answers. Not a date to show: that is awardsAsOf."
     dataAsOf: DateTime!
+    "The day the served awards were read from the portal; later awards are not included. Null: not known."
+    awardsAsOf: Date
     """
     dataAsOf, or unavailable when the names view is not readable (no winner code is then shown).
     Every contract-award answer is no-store: winner codes and names can be withdrawn without
@@ -174,7 +177,10 @@ export const caRecordsTypeDefs = /* GraphQL */ `
   counts its records with no award day.
   """
   type ProcurementCaWinnerSummary {
+    "The release's stamp, to compare answers. Not a date to show: that is awardsAsOf."
     dataAsOf: DateTime!
+    "The day the served awards were read from the portal; later awards are not included. Null: not known."
+    awardsAsOf: Date
     "dataAsOf (a winner lookup needs the names view). Every contract-award answer is no-store."
     disclosureKey: String!
     window: ProcurementCaWindow!
@@ -187,7 +193,10 @@ export const caRecordsTypeDefs = /* GraphQL */ `
   }
 
   type ProcurementCaRecordPage {
+    "The release's stamp, to compare answers. Not a date to show: that is awardsAsOf."
     dataAsOf: DateTime!
+    "The day the served awards were read from the portal; later awards are not included. Null: not known."
+    awardsAsOf: Date
     disclosureKey: String!
     window: ProcurementCaWindow!
     items: [ProcurementCaRecord!]!
@@ -209,7 +218,10 @@ export const caRecordsTypeDefs = /* GraphQL */ `
   }
 
   type ProcurementCaRecordDetail {
+    "The release's stamp, to compare answers. Not a date to show: that is awardsAsOf."
     dataAsOf: DateTime!
+    "The day the served awards were read from the portal; later awards are not included. Null: not known."
+    awardsAsOf: Date
     disclosureKey: String!
     record: ProcurementCaRecord!
     lots: [ProcurementCaLot!]!
