@@ -124,6 +124,7 @@ import {
   makeSitemapGuards,
   makeSitemapStore,
   maskTextFields,
+  noteAmounts,
   PARLIAMENT_TEXTS,
   refuseMaskedNumbers,
   registerSitemapRoutes,
@@ -1151,6 +1152,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
     maskTextFields(executableSchema, texts);
     refuseMaskedNumbers(executableSchema, texts);
   }
+  noteAmounts(executableSchema);
   // Paging access: every gated field of the final schema, root or nested, wrapped once.
   const schema =
     pagingRegistry === undefined

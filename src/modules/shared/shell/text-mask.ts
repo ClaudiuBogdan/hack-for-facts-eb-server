@@ -46,7 +46,7 @@ export const PARLIAMENT_TEXTS: MaskedTexts = {
 /** The scalars that carry text; ids, dates, numbers and enums do not. */
 const TEXT_SCALARS: ReadonlySet<string> = new Set(['String', 'JSON']);
 
-const isPromise = (value: unknown): value is Promise<unknown> =>
+export const isPromise = (value: unknown): value is Promise<unknown> =>
   typeof value === 'object' &&
   value !== null &&
   typeof (value as { then?: unknown }).then === 'function';

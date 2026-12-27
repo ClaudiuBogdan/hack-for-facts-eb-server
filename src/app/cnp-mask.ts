@@ -23,7 +23,7 @@
 
 import { Kind, parse, visit, type ASTNode } from 'graphql';
 
-import { maskBudgetGraphqlResponse } from '../common/privacy/budget-amounts.js';
+import { maskGraphqlResponse } from '../common/privacy/amounts.js';
 import {
   CNP_MASK_VERSION,
   inputHoldsCnp,
@@ -315,7 +315,7 @@ export const maskPayload = async (
   const text = typeof body === 'string' ? body : body.toString('latin1');
   const masked =
     mode === 'json' && request.routeOptions.url === GRAPHQL_PATH
-      ? maskBudgetGraphqlResponse(text, reply)
+      ? maskGraphqlResponse(text, reply)
       : maskText(mode, text);
   let result = body;
   if (masked.count > 0) {

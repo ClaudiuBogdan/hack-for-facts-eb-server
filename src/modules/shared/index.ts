@@ -559,6 +559,7 @@ export {
   withTextMasked,
   type MaskedTexts,
 } from './shell/text-mask.js';
+export { noteAmounts } from './shell/graphql/amount-fields.js';
 export { mcpFilterSchema } from './shell/mcp/filter-schema.js';
 export { kernelToolInputSchema } from './shell/mcp/input-schema.js';
 export {
