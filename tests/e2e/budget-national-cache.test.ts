@@ -232,6 +232,36 @@ describe('the approved lane token (proof obligation)', () => {
     expect(republished.execution).toBe(TODAY.republished.execution);
   });
 
+  it('counts each printed record once even when a slot has distinct metadata', async () => {
+    const { deps } = await reseed();
+    const pool = required(admin, 'admin');
+    const changed = await pool.query(`
+      update budget.approved_budget_lines
+         set source_file_id = 'e2e:alternate-file', authority_code = '77'
+       where interpretation_id = 'e2e:2025-sbad'
+         and record_index = 12 and measure_year = 2026
+    `);
+    expect(changed.rowCount).toBe(1);
+    const catalog = (await budgetNationalCatalog(deps))._unsafeUnwrap();
+    const form = catalog.approved.editions
+      .find((edition) => edition.id === E2025)
+      ?.forms.find((entry) => entry.form === 'STATE_BUDGET_AUTHORITY_DETAIL');
+    // 40 cycles of 4, 1 and 2 slots. Changing one slot adds a source and an
+    // authority, but neither a record nor a credit type.
+    expect(form).toMatchObject({
+      recordCount: 120,
+      lineCount: 280,
+      authorityCount: 3, // 01, 02, 77. Code 999 holds revenue.
+      creditTypes: ['BUDGET_CREDITS', 'COMMITMENT_CREDITS'],
+    });
+    expect(form?.sources.map((source) => source.sourceFileId).sort()).toEqual([
+      'e2e-source:e2e:2025-sbad:0',
+      'e2e-source:e2e:2025-sbad:1',
+      'e2e:alternate-file',
+    ]);
+    expect(catalog.snapshots).toEqual(TODAY.seed);
+  });
+
   it('is what the catalog answers', async () => {
     const { deps } = await reseed();
     const catalog = (await budgetNationalCatalog(deps))._unsafeUnwrap();
