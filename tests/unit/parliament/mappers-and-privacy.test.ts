@@ -290,6 +290,8 @@ describe('mapBill — dates/timestamps as strings, no attrs bag, flat classifica
     status: 'in_progress',
     initiative_kind: null,
     initiative_kind_method: null,
+    promulgated_on: null,
+    promulgated_on_basis: null,
     source_updated_at: '2024-01-01T00:00:00Z',
     updated_at: '2024-01-02T00:00:00Z',
   };

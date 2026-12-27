@@ -42,6 +42,7 @@ import type {
   ParliamentMemberVoteActivity,
   ParliamentPerson,
   ParliamentPersonCandidate,
+  ParliamentPromulgatedLaws,
   ParliamentResolveDim,
   ParliamentSpeech,
   ParliamentSpeechActivity,
@@ -183,6 +184,8 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
   ): Promise<Result<OffsetResult<ParliamentBill>, ApiError>>;
   /** Exact stage counts under the list's filters minus `status` (one grouped statement). */
   billStatusCounts(filter: FilterInput): Promise<Result<ParliamentBillStatusCounts, ApiError>>;
+  /** Distinct laws promulgated between two days, both included. */
+  promulgatedLaws(from: string, to: string): Promise<Result<ParliamentPromulgatedLaws, ApiError>>;
   findBill(billKey: string): Promise<Result<ParliamentBill | null, ApiError>>; // bills_pkey
   /**
    * Dossier view set: [billKey] plus its resolved-pair dup-group sibling (the
