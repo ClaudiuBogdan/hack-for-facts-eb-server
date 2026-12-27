@@ -62,7 +62,7 @@ const money = (
   };
 };
 
-/** 2 December 2026: the last complete year is 2025, the year in progress 2026. */
+/** 2 December 2026: the last whole year is 2025, the year in progress 2026. */
 const NOW = Date.UTC(2026, 11, 2, 10);
 
 type NationalAnswer = Awaited<ReturnType<NationalMonths>>;
@@ -106,9 +106,10 @@ const listOf = async (
   port: Pick<CaMoneyPort, 'activeBuild' | 'caFloor'>,
   r: ClickhouseReader,
   signal: AbortSignal = new AbortController().signal,
-  series: ReturnType<typeof national> = national()
+  series: ReturnType<typeof national> = national(),
+  now = NOW
 ) => {
-  const [source] = makeProcurementSitemapSources(port, r, series.read, () => NOW);
+  const [source] = makeProcurementSitemapSources(port, r, series.read, () => now);
   if (source === undefined) throw new Error('no source');
   expect(source.type).toBe('procurement-institutions');
   return source.listKeys(signal);
@@ -261,7 +262,7 @@ describe('procurement sitemap: the buyers counted through the month the page cou
     );
     const series = national('2026-11', '2026-10');
     const answer = await listOf(money(ok('17')), r, undefined, series);
-    // The page reads both populations from January of the last complete year through December of
+    // The page reads both populations from January of the last whole year through December of
     // the year in progress, by month.
     expect(series.scopes).toEqual([
       { grain: 'direct_acquisition', from: '2025-01', to: '2026-12' },
@@ -287,6 +288,22 @@ describe('procurement sitemap: the buyers counted through the month the page cou
     expect(flag).toContain(`AND award_day IS NOT NULL AND ${BEFORE_NOVEMBER}) > 0`);
   });
 
+  it('does not take a year for whole because the calendar moved on', async () => {
+    const { r, sqls } = reader(ok([]));
+    // Awards through May: against 2026's own median its December would pass for a full month.
+    const series = national('2026-12', '2026-05');
+    const january = Date.UTC(2027, 0, 1, 10);
+    const answer = await listOf(money(ok('17')), r, undefined, series, january);
+    expect(series.scopes.map(({ from, to }) => [from, to])).toEqual([
+      ['2025-01', '2026-12'],
+      ['2025-01', '2026-12'],
+    ]);
+    expect(answer._unsafeUnwrap()).toMatchObject({
+      facts: { pageCutoff: '2026-05', countedThrough: '2026-05' },
+    });
+    expect(sqls[0]).toContain("award_day < toDate('2026-06-01')");
+  });
+
   it('counts none of the year in progress when either cutoff is still in the year before', async () => {
     const { r, sqls } = reader(ok([]));
     const answer = await listOf(money(ok('17')), r, undefined, national('2026-11', '2025-12'));
@@ -297,7 +314,7 @@ describe('procurement sitemap: the buyers counted through the month the page cou
     expect(sqls[0]).toContain("award_day < toDate('2026-01-01')");
   });
 
-  it('counts through the last complete year when no cutoff can be told', async () => {
+  it('counts through the last whole year when no cutoff can be told', async () => {
     const empty = served([]);
     const { r, sqls } = reader(ok([]));
     const answer = await listOf(money(ok('17')), r, undefined, national(empty, empty));
@@ -365,7 +382,7 @@ describe('procurement sitemap: the buyers counted through the month the page cou
   });
 
   it('keeps the bound when the series answer and the page itself can tell no cutoff', async () => {
-    // Served, with no month in the last complete year: the page counts through its December.
+    // Served, with no month in the last whole year: the page counts through its December.
     const { r, sqls } = reader(ok([]));
     const quiet = served([{ bucket: '2026-01', value: '10' }]);
     const answer = await listOf(money(ok('17')), r, undefined, national(quiet, quiet));
