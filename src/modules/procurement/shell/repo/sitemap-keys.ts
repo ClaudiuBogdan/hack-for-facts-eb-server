@@ -82,9 +82,10 @@ type CutoffRead =
  */
 const readPageCutoff = async (
   nationalMonths: NationalMonths,
-  latest: number,
+  now: Date,
   isAbandoned: () => boolean
 ): Promise<CutoffRead> => {
+  const latest = now.getUTCFullYear() - 1;
   const span = { from: `${String(latest)}-01`, to: `${String(latest + 1)}-12` };
   const cutoffs: (string | null)[] = [];
   for (const population of POPULATIONS) {
@@ -109,7 +110,7 @@ const readPageCutoff = async (
     }
     const counts = monthCounts(block.points);
     if (counts.isErr()) return { kind: 'unavailable', reason: 'series-malformed' };
-    cutoffs.push(seapCutoffMonth(counts.value, latest));
+    cutoffs.push(seapCutoffMonth(counts.value, latest, now));
   }
   const cutoff = pageCutoffMonth(cutoffs[0] ?? null, cutoffs[1] ?? null);
   return { kind: 'read', cutoff, through: pageCountedThrough(cutoff, latest) };
@@ -137,8 +138,7 @@ export const makeProcurementSitemapSources = (
       // The page's last complete year and its cutoff. The cutoff is a quality rule, not a
       // guard: when it cannot be read the list is counted without it (as before 2 Dec) and the
       // build line says why; every privacy guard stays closed in the kernel.
-      const latest = new Date(now()).getUTCFullYear() - 1;
-      const read = await readPageCutoff(nationalMonths, latest, isAbandoned);
+      const read = await readPageCutoff(nationalMonths, new Date(now()), isAbandoned);
       if (read.kind === 'abandoned') return abandoned();
       const present = await readPresentBuyerCodes(
         reader,
