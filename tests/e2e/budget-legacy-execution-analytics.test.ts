@@ -87,6 +87,7 @@ import { makeTerritoryRepo } from '@/modules/shared/shell/repo/territory-repo.js
 
 import { registerBudgetAnnualTableCases } from './budget-annual-table-cases.js';
 import { registerBudgetEvolutionCases } from './budget-evolution-cases.js';
+import { registerBudgetMapTotalsCases } from './budget-map-totals-cases.js';
 import { registerBudgetMoneyCases } from './budget-money-cases.js';
 import { registerBudgetObservedZeroCases } from './budget-observed-zero-cases.js';
 import { registerBudgetPeriodEligibilityCases } from './budget-period-eligibility-cases.js';
@@ -97,7 +98,10 @@ import { registerMapAnnualPopulationCases } from './map-annual-population-cases.
 import type { UserDatabase } from '@/infra/database/user/types.js';
 import type { GroupedQuery } from '@/modules/budget/core/legacy-analytics/grouped-types.js';
 import type { FactorKind, FactorSource } from '@/modules/budget/core/legacy-analytics/ports.js';
-import type { LegacyAnalyticsFilter } from '@/modules/budget/core/legacy-analytics/types.js';
+import type {
+  LegacyAggregateQuery,
+  LegacyAnalyticsFilter,
+} from '@/modules/budget/core/legacy-analytics/types.js';
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
 // ── environment ───────────────────────────────────────────────────────────────
@@ -185,6 +189,7 @@ const REQUIRED =
 let container: StartedPostgreSqlContainer | undefined;
 let pgClient: pg.Client | undefined;
 let db: Kysely<ProdDatabase> | undefined;
+let mainPool: pg.Pool | undefined;
 let ready = false;
 let unavailableReason: string | undefined;
 
@@ -603,6 +608,7 @@ beforeAll(async () => {
   );
 
   const pool = new pg.Pool({ connectionString });
+  mainPool = pool;
   db = new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool }) });
 
   for (const file of MIGRATIONS) {
@@ -2147,6 +2153,10 @@ describe('native grouped adversarial regressions', () => {
   });
 });
 
+/** The map reader with one question. */
+const mapAmounts = async (query: LegacyAggregateQuery, granularity: 'UAT' | 'County') =>
+  (await makeBudgetMapRepo(db!).yearlyAmounts([query], granularity)).map(([rows]) => rows!);
+
 describe('native map execution aggregation', () => {
   it('preserves executive county execution totals when council UAT flags change', async () => {
     await rollbackTerritoryFixture(async (trx) => {
@@ -2196,10 +2206,7 @@ describe('native map execution aggregation', () => {
 
   it('retains exact yearly amounts and unresolved anchors without dropping facts', async () => {
     const rows = (
-      await makeBudgetMapRepo(db!).yearlyAmounts(
-        cleanFilter(baseFilter())._unsafeUnwrap(),
-        'County'
-      )
+      await mapAmounts(cleanFilter(baseFilter())._unsafeUnwrap(), 'County')
     )._unsafeUnwrap();
     const expected = await oracle(
       "x.account_category='ch' and x.reporting_year between 2023 and 2024",
@@ -2316,10 +2323,7 @@ describe('native map execution aggregation', () => {
         'YEAR'
       );
       const actual = (
-        await makeBudgetMapRepo(db!).yearlyAmounts(
-          cleanFilter(baseFilter(filter))._unsafeUnwrap(),
-          'County'
-        )
+        await mapAmounts(cleanFilter(baseFilter(filter))._unsafeUnwrap(), 'County')
       )._unsafeUnwrap();
       expect(
         actual.reduce((sum, r) => sum.plus(r.nominalAmount), legacyDecimal(0)).toString()
@@ -2360,12 +2364,11 @@ describe('native map execution aggregation', () => {
   });
 
   it('leaves aggregate limits for the final normalized territory result', async () => {
-    const repo = makeBudgetMapRepo(db!);
     const base = (
-      await repo.yearlyAmounts(cleanFilter(baseFilter())._unsafeUnwrap(), 'County')
+      await mapAmounts(cleanFilter(baseFilter())._unsafeUnwrap(), 'County')
     )._unsafeUnwrap();
     const bounded = (
-      await repo.yearlyAmounts(
+      await mapAmounts(
         cleanFilter(baseFilter({ aggregate_min_amount: 999999999 }))._unsafeUnwrap(),
         'County'
       )
@@ -2413,7 +2416,7 @@ describe('native map execution aggregation', () => {
     ] as const) {
       const filter = baseFilter({ report_period: { type, selection: { dates } } });
       const rows = (
-        await makeBudgetMapRepo(db!).yearlyAmounts(cleanFilter(filter)._unsafeUnwrap(), 'County')
+        await mapAmounts(cleanFilter(filter)._unsafeUnwrap(), 'County')
       )._unsafeUnwrap();
       const independent = await oracle(
         "x.account_category='ch' and ((x.reporting_year=2023 and x.reporting_month=" +
@@ -2953,3 +2956,7 @@ registerBudgetAnnualTableCases(it, rollbackTerritoryFixture);
 registerMapAnnualPopulationCases(it, rollbackTerritoryFixture);
 
 registerBudgetObservedZeroCases(it, rollbackTerritoryFixture);
+
+registerBudgetMapTotalsCases(it, () =>
+  ready && db !== undefined && mainPool !== undefined ? { db, pool: mainPool } : undefined
+);
