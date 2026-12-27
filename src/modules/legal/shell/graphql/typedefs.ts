@@ -162,7 +162,7 @@ const objectsAndQuery = /* GraphQL */ `
     ): LegalReferenceConnection
     "Incoming ANCHORS — links the portal itself asserts in citing documents' text (document_link_edges). A DIFFERENT graph from links: anchors are source assertions at mark grain, links are LLM-inferred normative relations; they disagree by construction and both disagreements are informative. Real totalCount; keyset-paged."
     incomingAnchors(first: Int = 50, after: String): LegalIncomingAnchorConnection
-    "The act's stored status events merged with its incoming modifica/completeaza/abroga references. A repeal reference is labelled 'abrogare, posibil parțială, prin …' unless a held text names its act as the whole repeal, or the Portal marks the act as repealed and this is the only act linked as repealing it (not counting court decisions and references to a fragment); the law that rejected an ordinance is labelled 'respinsă prin …' (relation RESPINGE in links), and a decree is never said to repeal an ordinance. A total repeal event read from a link is served by the same rule. A judicial court decision's modifica/completeaza reference to an act that is not itself a court decision is omitted: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay; every reference stays in links(direction: IN)."
+    "The act's stored status events merged with its incoming modifica/completeaza/abroga references: one entry per changing act, kind of change and day, whether the act's references, the Portal's event or both say it. References whose act we do not hold, Gazette events and events without an act keep entries of their own; every reference stays in links. A repeal reference is labelled 'abrogare, posibil parțială, prin …' unless a held text names its act as the whole repeal, or the Portal marks the act as repealed and this is the only act linked as repealing it (not counting court decisions and references to a fragment); the law that rejected an ordinance is labelled 'respingere prin …' (relation RESPINGE in links), and a decree is never said to repeal an ordinance. A total repeal event read from a link is served by the same rule. A judicial court decision's modifica/completeaza reference to an act that is not itself a court decision is omitted: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay; every reference stays in links(direction: IN)."
     timeline: [LegalTimelineEntry!]
     "False when the timeline reached its bound (10,000 amendment references or status events) and is incomplete; every act is complete today (largest 3,200)."
     timelineComplete: Boolean
@@ -364,9 +364,18 @@ const objectsAndQuery = /* GraphQL */ `
 
   "A merged act timeline entry (status events + amendment edges, LG-2; a judicial court decision's modifica/completeaza reference to a non-court act is not an amendment edge, its repeal references stay, I-28)."
   type LegalTimelineEntry {
+    "'amendment' when a reference says it (a Portal event may say it too), else 'status_event'."
     kind: String!
     effectiveDate: Date
+    "In Romanian, e.g. 'modificare prin Legea nr. 96/2006' or 'abrogare totală'."
     label: String!
+    "What the label says, for a line in another language: modificare | completare | respingere | abrogare-totala | abrogare-posibil-partiala, or the stored kind of the event."
+    change: String!
+    "The act that the label names; null for an event."
+    actCitation: String
+    "How many different parts of this act the references name; 0 when they name none."
+    parts: Int!
+    "'portal' | 'monitorul-oficial'; null when only references say it."
     eventSource: String
     relatedActId: BigInt
     evidence: JSON

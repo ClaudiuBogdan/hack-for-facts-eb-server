@@ -389,7 +389,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     name: 'get_legal_act_timeline',
     title: 'Legal act timeline',
     description:
-      'Chronological status and amendment history from the portal and Monitorul Oficial. Excludes judicial decisions that merely cite amendments to non-court acts. Administrative court, court-to-court and repeal references remain in scope. Repeals may be partial.',
+      'Chronological status and amendment history from the portal and Monitorul Oficial. Excludes judicial decisions that merely cite amendments to non-court acts. Administrative court, court-to-court and repeal references remain in scope. One entry per changing act, kind of change and day. Repeals may be partial.',
     inputShape: getLegalActTimelineInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);
