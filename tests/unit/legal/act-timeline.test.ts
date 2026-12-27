@@ -489,9 +489,9 @@ describe('getActTimeline — a repeal that only a link claims', () => {
 describe('getActTimeline — each change once (LEG-BJN2, LEG-TCE6)', () => {
   type Edge = [relation: LegalRelation, actId: string | null, day: string | null, part?: string];
   type Event = [kind: string, actId: string | null, day: string | null, source?: string];
-  const timeline = async (edges: Edge[], events: Event[]) => {
+  const timeline = async (edges: Edge[], events: Event[], target: object = LAW) => {
     const base = {
-      findActById: async () => ok(LAW),
+      findActById: async () => ok(target),
       getStatusEvents: async () =>
         ok(
           events.map(([eventKind, sourceActId, effectiveDate, eventSource = 'portal'], k) => ({
@@ -523,8 +523,8 @@ describe('getActTimeline — each change once (LEG-BJN2, LEG-TCE6)', () => {
     });
     return (await getActTimeline(base, graph, '66150'))._unsafeUnwrap().entries;
   };
-  const lines = async (edges: Edge[], events: Event[]) =>
-    (await timeline(edges, events)).map((e) => [e.effectiveDate, e.label, e.eventSource]);
+  const lines = async (edges: Edge[], events: Event[], target?: object) =>
+    (await timeline(edges, events, target)).map((e) => [e.effectiveDate, e.label, e.eventSource]);
 
   it("joins an act's references and the Portal's event of the same kind and day", async () => {
     const [entry, ...more] = await timeline(
@@ -594,6 +594,36 @@ describe('getActTimeline — each change once (LEG-BJN2, LEG-TCE6)', () => {
       [null, 'încetarea suspendării', 'portal'],
       [null, 'abrogare totală', 'portal'],
       [null, 'un fel nou', 'portal'],
+    ]);
+  });
+
+  it("joins the Portal's bare mark only to a whole repeal whose act is known", async () => {
+    const repealed = {
+      ...LAW,
+      status: 'abrogat',
+      statusEvidence: { signal: 'held_text', effective_date: '2019-07-05', abrogated_by: ['57'] },
+    };
+    const mark: Event = ['abrogare-totala', null, null];
+    const by57: Edge = ['abroga', '57', '2019-07-05'];
+    const named = 'abrogare prin Legea nr. 57/2006';
+    expect(await lines([by57], [mark], repealed)).toEqual([['2019-07-05', named, 'portal']]);
+    // a day, the Gazette, or a repeal that may be partial: a line of its own
+    expect(await lines([by57], [['abrogare-totala', null, '2020-01-01']], repealed)).toEqual([
+      ['2019-07-05', named, null],
+      ['2020-01-01', 'abrogare totală', 'portal'],
+    ]);
+    expect(
+      await lines([by57], [['abrogare-totala', null, null, 'monitorul-oficial']], repealed)
+    ).toEqual([
+      ['2019-07-05', named, null],
+      [null, 'abrogare totală', 'monitorul-oficial'],
+    ]);
+    // the only repeal is by an act we do not hold: the mark still says that the Portal knows it
+    const marked = { ...LAW, status: 'abrogat', statusEvidence: { signals: ['marker'] } };
+    expect(await lines([['abroga', null, null]], [mark], marked)).toHaveLength(2);
+    expect(await lines([by57], [mark])).toEqual([
+      ['2019-07-05', 'abrogare, posibil parțială, prin Legea nr. 57/2006', null],
+      [null, 'abrogare totală', 'portal'],
     ]);
   });
 

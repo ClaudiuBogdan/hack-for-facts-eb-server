@@ -405,13 +405,22 @@ export const getActTimeline = async (
     }
     if (isFragment(edge.targetFragment)) change.parts.add(edge.targetFragment ?? '');
   }
+  // The Portal's bare mark, "repealed" without an act and a day, says nothing beside the
+  // line of a whole repeal that names its act.
+  const knownRepeal = changes.find(
+    ({ entry }) => entry.change === 'abrogare-totala' && entry.relatedActId !== null
+  );
+  const joined = (e: LegalStatusEvent): Change | undefined => {
+    const relation = EVENT_RELATIONS[e.eventKind];
+    if (e.eventSource !== 'portal' || relation === undefined) return undefined;
+    if (e.sourceActId !== null) {
+      return byKey.get(changeKey(e.sourceActId, relation, e.effectiveDate));
+    }
+    return e.eventKind === 'abrogare-totala' && e.effectiveDate === null ? knownRepeal : undefined;
+  };
   const entries: LegalTimelineEntry[] = [];
   for (const e of eventsRes.value) {
-    const relation = EVENT_RELATIONS[e.eventKind];
-    const change =
-      e.eventSource === 'portal' && e.sourceActId !== null && relation !== undefined
-        ? byKey.get(changeKey(e.sourceActId, relation, e.effectiveDate))
-        : undefined;
+    const change = joined(e);
     if (change !== undefined) {
       change.event ??= e;
       continue;
