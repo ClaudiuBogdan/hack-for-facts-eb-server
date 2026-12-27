@@ -17,6 +17,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import {
+  CA_AWARDS_AS_OF,
   CA_LIST_MAX_DEPTH,
   CA_LIST_SORTS,
   CA_MAX_PAGE_SIZE,
@@ -61,8 +62,10 @@ export interface CaRecordsDeps {
 }
 
 export interface CaEnvelope {
-  /** `da_release.data_as_of` of the snapshot. */
+  /** `da_release.data_as_of` of the snapshot: compares answers, never a date to show. */
   readonly dataAsOf: string;
+  /** The date to show: the day (YYYY-MM-DD) the awards were read from the portal. */
+  readonly awardsAsOf: string;
   /**
    * dataAsOf, or `unavailable` when the names view is not readable (no winner code is then shown).
    * Not a cache key for winner identities: every answer is no-store (see the SDL).
@@ -210,6 +213,7 @@ const inSnapshot = async <T>(
       reader,
       {
         dataAsOf: asOf.value,
+        awardsAsOf: CA_AWARDS_AS_OF,
         disclosureKey: reader.namesReadable() ? asOf.value : 'unavailable',
       },
       servedFloor(reader.publishedFloor())

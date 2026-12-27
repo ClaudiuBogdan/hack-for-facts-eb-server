@@ -21,6 +21,7 @@ import {
   listCaWinnerRecords,
   type CaRecordPage,
   type CaRecordsDeps,
+  type CaWindowAnswer,
 } from '../../core/ca-records-usecases.js';
 import { CA_LIST_SORTS, CA_MAX_PAGE_SIZE } from '../../core/ca-records.js';
 
@@ -56,6 +57,10 @@ const pageOf = (args: Record<string, unknown>) => ({
   pageSize: typeof args['pageSize'] === 'number' ? args['pageSize'] : 20,
 });
 
+/** The window a count or a list covers, with its end when the caller gave one. */
+const windowText = ({ from, to }: CaWindowAnswer): string =>
+  `from ${from}${to === null ? '' : ` to ${to}`}`;
+
 const pageOutput = (
   kind: string,
   query: Record<string, unknown>,
@@ -74,9 +79,10 @@ const pageOutput = (
     depthLimited: page.depthLimited,
     window: page.window,
     dataAsOf: page.dataAsOf,
+    awardsAsOf: page.awardsAsOf,
     disclosureKey: page.disclosureKey,
   },
-  summary: `${String(page.total)} contract award(s) ${subject} from ${page.window.from}${page.window.to === null ? '' : ` to ${page.window.to}`}; page ${String(page.page)} shows ${String(page.items.length)}.${page.depthLimited ? ' More than a list reaches: narrow the window.' : ''} Data as of ${page.dataAsOf}.`,
+  summary: `${String(page.total)} contract award(s) ${subject} ${windowText(page.window)}; page ${String(page.page)} shows ${String(page.items.length)}.${page.depthLimited ? ' More than a list reaches: narrow the window.' : ''} Awards as of ${page.awardsAsOf}.`,
 });
 
 export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTool[] => [
@@ -100,8 +106,12 @@ export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTo
         kind,
         query,
         item: summary,
-        meta: { dataAsOf: summary.dataAsOf, disclosureKey: summary.disclosureKey },
-        summary: `${String(summary.recordCount)} contract award(s) from ${summary.window.from} (${String(summary.undatedCount)} undated apart). Data as of ${summary.dataAsOf}.`,
+        meta: {
+          dataAsOf: summary.dataAsOf,
+          awardsAsOf: summary.awardsAsOf,
+          disclosureKey: summary.disclosureKey,
+        },
+        summary: `${String(summary.recordCount)} contract award(s) ${windowText(summary.window)} (${String(summary.undatedCount)} undated apart). Awards as of ${summary.awardsAsOf}.`,
       };
     },
   },
@@ -144,8 +154,12 @@ export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTo
         // The code is echoed only by the answer's winner (shown, as every record shows it).
         query: { from: request.from, to: request.to },
         item: summary,
-        meta: { dataAsOf: summary.dataAsOf, disclosureKey: summary.disclosureKey },
-        summary: `${String(summary.recordCount)} contract award(s) won from ${summary.window.from} (${String(summary.undatedCount)} undated apart). Data as of ${summary.dataAsOf}.`,
+        meta: {
+          dataAsOf: summary.dataAsOf,
+          awardsAsOf: summary.awardsAsOf,
+          disclosureKey: summary.disclosureKey,
+        },
+        summary: `${String(summary.recordCount)} contract award(s) won ${windowText(summary.window)} (${String(summary.undatedCount)} undated apart). Awards as of ${summary.awardsAsOf}.`,
       };
     },
   },
@@ -187,10 +201,11 @@ export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTo
         item: detail,
         meta: {
           dataAsOf: detail.dataAsOf,
+          awardsAsOf: detail.awardsAsOf,
           disclosureKey: detail.disclosureKey,
           reanchored: detail.reanchored,
         },
-        summary: `Contract award ${detail.record.recordId}${detail.reanchored ? ' (re-anchored from an earlier id)' : ''}: ${detail.record.amountLei ?? 'no amount'} lei, award day ${detail.record.awardDay ?? 'unknown'}, ${String(detail.record.winnerCount)} winner(s), ${String(detail.lots.length)} lot(s). Data as of ${detail.dataAsOf}.`,
+        summary: `Contract award ${detail.record.recordId}${detail.reanchored ? ' (re-anchored from an earlier id)' : ''}: ${detail.record.amountLei ?? 'no amount'} lei, award day ${detail.record.awardDay ?? 'unknown'}, ${String(detail.record.winnerCount)} winner(s), ${String(detail.lots.length)} lot(s). Awards as of ${detail.awardsAsOf}.`,
       };
     },
   },

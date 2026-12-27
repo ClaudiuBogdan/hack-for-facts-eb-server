@@ -136,11 +136,11 @@ export const makeCaRecordsRestPlugin =
         to: text(decoded.value, 'to'),
       });
       if (result.isErr()) return sendError(request, reply, result.error);
-      const { dataAsOf, disclosureKey, window, ...data } = result.value;
+      const { dataAsOf, awardsAsOf, disclosureKey, window, ...data } = result.value;
       return reply.status(200).send({
         ok: true as const,
         data,
-        meta: { dataAsOf, disclosureKey, window },
+        meta: { dataAsOf, awardsAsOf, disclosureKey, window },
         requestId: request.id,
       });
     });
@@ -154,6 +154,7 @@ export const makeCaRecordsRestPlugin =
         hasMore,
         depthLimited,
         dataAsOf,
+        awardsAsOf,
         disclosureKey,
         window,
       } = result;
@@ -165,6 +166,7 @@ export const makeCaRecordsRestPlugin =
           hasMore,
           depthLimited,
           dataAsOf,
+          awardsAsOf,
           disclosureKey,
           window,
         },
@@ -196,11 +198,11 @@ export const makeCaRecordsRestPlugin =
         to: text(decoded.value, 'to'),
       });
       if (result.isErr()) return sendError(request, reply, result.error);
-      const { dataAsOf, disclosureKey, window, ...data } = result.value;
+      const { dataAsOf, awardsAsOf, disclosureKey, window, ...data } = result.value;
       return reply.status(200).send({
         ok: true as const,
         data,
-        meta: { dataAsOf, disclosureKey, window },
+        meta: { dataAsOf, awardsAsOf, disclosureKey, window },
         requestId: request.id,
       });
     });
@@ -228,11 +230,11 @@ export const makeCaRecordsRestPlugin =
         return sendError(request, reply, invalidInput('recordId is required', 'recordId'));
       const result = await getCaRecord(deps, recordId);
       if (result.isErr()) return sendError(request, reply, result.error);
-      const { dataAsOf, disclosureKey, reanchored, ...data } = result.value;
+      const { dataAsOf, awardsAsOf, disclosureKey, reanchored, ...data } = result.value;
       return reply.status(200).send({
         ok: true as const,
         data,
-        meta: { dataAsOf, disclosureKey, reanchored },
+        meta: { dataAsOf, awardsAsOf, disclosureKey, reanchored },
         requestId: request.id,
       });
     });
