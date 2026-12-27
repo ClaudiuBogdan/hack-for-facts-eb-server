@@ -7,9 +7,10 @@
  * (profile-period). Its cases are pinned with the client's own inputs and answers
  * (`tests/unit/procurement/page-cutoff.test.ts`); a change to the rule is a change to both.
  *
- * - Each population's cutoff is the newest month of its national monthly series (January of the
- *   last complete year through December of the year in progress) holding at least half the
- *   median month of the last complete year; none when that median is empty.
+ * - Each population's cutoff is the newest finished month of its national monthly series (January
+ *   of the last complete year through December of the year in progress) holding at least half the
+ *   median month of the last complete year; none when that median is empty. A month is finished
+ *   when it is over in Romania: purchases arrive daily, so a running one can hold half already.
  * - The page's cutoff is the earlier of the two populations' months.
  * - The page counts the year in progress through its cutoff when the cutoff falls in that year,
  *   and none of it otherwise: every complete year is counted whole.
@@ -50,20 +51,33 @@ export const monthCounts = (
   return ok(out);
 };
 
+/** The month (YYYY-MM) that `now` falls in, in Romania. */
+const runningMonth = (now: Date): string =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Bucharest',
+    year: 'numeric',
+    month: '2-digit',
+  }).format(now);
+
 /**
- * One population's cutoff (the client `cutoffMonth`): the newest month holding at least half the
- * median month of `year`; null when that year has no record. Integer math: a count is at least
+ * One population's cutoff (the client `cutoffMonth`): the newest finished month holding at least
+ * half the median month of `year`; null when that year has no record. Integer math: a count is at least
  * half the median when twice the count is at least the median.
  */
-export const seapCutoffMonth = (points: readonly MonthCount[], year: number): string | null => {
+export const seapCutoffMonth = (
+  points: readonly MonthCount[],
+  year: number,
+  now: Date
+): string | null => {
   const typical = points
     .filter((point) => point.month.startsWith(`${String(year)}-`))
     .map((point) => point.count)
     .sort((a, b) => a - b);
   const median = typical[Math.floor(typical.length / 2)];
   if (median === undefined || median <= 0) return null;
+  const running = runningMonth(now);
   const full = points
-    .filter((point) => 2 * point.count >= median)
+    .filter((point) => point.month < running && 2 * point.count >= median)
     .map((point) => point.month)
     .sort(byCodeUnit);
   return full[full.length - 1] ?? null;
