@@ -110,6 +110,7 @@ import {
   type PnrrAnswerMeta,
   PNRR_DASHBOARD_OBSERVATION_FIELDS,
   PAYMENT_GROUP_LIMIT,
+  PROJECT_HISTORY_LIMIT,
   type PnrrCapability,
   type PnrrDashboardObservation,
   type PnrrDashboardObservationField,
@@ -1780,7 +1781,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           .where(sql<boolean>`p.project_key_v1 = ${servedKey}`)
           .orderBy('p.snapshot_date', 'asc')
           .orderBy('p.observation_id', 'asc')
-          .limit(2000)
+          .limit(PROJECT_HISTORY_LIMIT)
           .execute()) as readonly ProjectRow[];
         return ok(rows.map(mapProject));
       }
@@ -1835,7 +1836,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
         .whereRef('p.snapshot_date', '<=', 'anchor.snapshot_date')
         .orderBy('p.snapshot_date', 'asc')
         .orderBy('p.observation_id', 'asc')
-        .limit(2000)
+        .limit(PROJECT_HISTORY_LIMIT)
         .execute()) as readonly ProjectRow[];
       return ok(
         rows.map((row) =>

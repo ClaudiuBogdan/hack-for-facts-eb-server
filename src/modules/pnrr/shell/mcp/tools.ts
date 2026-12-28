@@ -23,6 +23,8 @@ import {
 import {
   PNRR_GRAIN_NOTE,
   PAYMENT_GROUP_LIMIT,
+  PROJECT_HISTORY_LIMIT,
+  type PnrrProject,
   PNRR_RESOLVE_DIMS,
   type PnrrContractorRankBy,
   type PnrrPaymentGroupBy,
@@ -54,6 +56,78 @@ import {
 } from '../../core/usecases.js';
 
 import type { PnrrRepository } from '../../core/ports.js';
+
+const percent = (value: number | null) =>
+  value === null ? null : new Decimal(value).times(100).toFixed();
+
+/** Reported captures, not event dates. A source order cannot break a same-day tie. */
+const progressEndpoints = (rows: readonly PnrrProject[]) => {
+  const first = rows[0],
+    last = rows.at(-1);
+  const boundary = (date: string) => rows.filter((r) => r.snapshotDate === date);
+  const starts = first === undefined ? [] : boundary(first.snapshotDate);
+  const ends = last === undefined ? [] : boundary(last.snapshotDate);
+  const reason =
+    first === undefined || last === undefined
+      ? 'no_observation'
+      : rows.length >= PROJECT_HISTORY_LIMIT
+        ? 'history_limit'
+        : rows.some(
+              (r) =>
+                r.projectKeyVersion !== 'project_key_v1' ||
+                r.projectKey !== first.projectKey ||
+                r.endpointName !== first.endpointName
+            )
+          ? 'identity_unconfirmed'
+          : starts.length > 1 || ends.length > 1
+            ? 'multiple_observations_on_boundary'
+            : first.snapshotDate >= last.snapshotDate
+              ? 'one_date'
+              : null;
+  const endpoints = first?.snapshotDate === last?.snapshotDate ? starts : [...starts, ...ends];
+  // Reserve room for both dates when many captures share a boundary.
+  const sample =
+    endpoints.length <= 6 ? endpoints : [...endpoints.slice(0, 3), ...endpoints.slice(-3)];
+  const items = sample.map((row) => ({
+    sourceObservationId: row.sourceObservationId,
+    projectKey: row.projectKey,
+    projectKeyVersion: row.projectKeyVersion,
+    snapshotDate: row.snapshotDate,
+    snapshotId: row.snapshotId,
+    status: row.status,
+    sourceUrl: row.sourceUrl,
+    physicalPercent: percent(row.physicalProgressRatio),
+    financialPercent: percent(row.financialProgressRatio),
+    // Financial progress and amounts reported by the source are separate observations.
+    receivedAmountRon: row.receivedAmountRon,
+    receivedEur: row.receivedEur,
+    paidEur: row.paidEur,
+    paymentCount: row.paymentCount,
+  }));
+  const change = (a: number | null, b: number | null) =>
+    a === null || b === null || reason !== null
+      ? null
+      : new Decimal(b).minus(a).times(100).toFixed();
+  return {
+    items,
+    meta: {
+      observationsRead: rows.length,
+      limitReached: rows.length >= PROJECT_HISTORY_LIMIT,
+      endpointObservations: endpoints.length,
+      shown: items.length,
+      reason,
+      physicalChangePoints: change(
+        first?.physicalProgressRatio ?? null,
+        last?.physicalProgressRatio ?? null
+      ),
+      financialChangePoints: change(
+        first?.financialProgressRatio ?? null,
+        last?.financialProgressRatio ?? null
+      ),
+      linkScope: 'project',
+    },
+  };
+};
 
 export interface PnrrMcpDeps {
   readonly repo: PnrrRepository;
@@ -343,10 +417,17 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
   const getProjectHistory: KernelMcpTool = {
     name: 'get_pnrr_project_history',
     title: 'PNRR project history',
+    strictInput: true,
     description:
-      'Observations over time (istoric) for one current MIPE project key. The endpoint, item, beneficiary and commitment must all match.',
+      'Dated public MIPE observations (istoric PNRR) for one project key. Source ratios use 1 = 100%. The progress view compares the first and last observed dates in percentage points when supported.',
     inputShape: {
       key: z.string().min(1).max(512),
+      view: z
+        .enum(['records', 'progress'])
+        .optional()
+        .describe(
+          'Full observations by default. Progress returns up to six endpoint observations and the comparison status.'
+        ),
       assertReleaseId: z.string().optional(),
     },
     async handler(args): Promise<McpToolOutput> {
@@ -357,15 +438,36 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       if (result.isErr()) return mcpToolError('project_history', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
-      return {
-        ok: true,
+      const progress = args['view'] === 'progress';
+      const limited = result.value.length >= PROJECT_HISTORY_LIMIT;
+      const note = limited
+        ? ' The oldest-first history limit was reached. The latest observation is not established.'
+        : '';
+      const common = {
+        ok: true as const,
         kind: 'project_history',
-        query: { key, releaseId: release.releaseId },
-        items: result.value,
+        query: { key, releaseId: release.releaseId, ...(progress && { view: 'progress' }) },
         ...(result.value.length > 0 && {
           link: `${clientBaseUrl}/pnrr/proiecte/${encodeURIComponent(key)}`,
         }),
-        summary: `${n(result.value.length)} collision-safe source observation(s) for ${key}.`,
+      };
+      if (!progress)
+        return {
+          ...common,
+          items: result.value,
+          ...(limited && { meta: { limitReached: true } }),
+          summary: `${n(result.value.length)} collision-safe source observation(s) for ${key}.${note}`,
+        };
+      const endpoints = progressEndpoints(result.value);
+      return {
+        ...common,
+        ...endpoints,
+        summary:
+          (endpoints.meta.reason === null
+            ? 'Observed endpoint changes in percentage points.'
+            : 'No reliable endpoint change. ' + endpoints.meta.reason + '.') +
+          ' Capture dates do not date the work. Progress alone proves neither completion nor payment. Financial progress is separate from settlement. A missing payment field leaves the amount and payment status unknown.' +
+          note,
       };
     },
   };

@@ -3,9 +3,8 @@
  *
  * camelCase view models mapped from snake_case columns. All money is a nullable
  * `string` (§14.1 — never float), all dates `'YYYY-MM-DD'` strings, `org_id`
- * never appears (the cross-source key is CUI). Progress percentages are numeric
- * in the DB; they are surfaced as nullable `number` (Float) view-side because
- * they are bounded 0..100 ratios, not money.
+ * never appears (the cross-source key is CUI). Public MIPE project progress uses nullable
+ * numeric ratios. A value of 1 represents 100%.
  *
  * PII / internal columns are structurally absent (§8.2): no `contact_*`, no
  * `is_personal_recipient`, no `*_raw` (except `measureRaw`, which is the
@@ -415,6 +414,9 @@ export interface PnrrCommitmentSnapshot {
   readonly paidEur: Money | null;
   readonly allocatedEur: Money | null;
 }
+
+// History reads are oldest first. Reaching the bound cannot certify the latest observation.
+export const PROJECT_HISTORY_LIMIT = 2000;
 
 /**
  * One public MIPE project-progress observation. `projectKey` is release-scoped
