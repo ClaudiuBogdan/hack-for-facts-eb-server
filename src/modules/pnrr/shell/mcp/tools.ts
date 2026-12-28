@@ -20,6 +20,7 @@ import {
 
 import {
   PNRR_GRAIN_NOTE,
+  PAYMENT_GROUP_LIMIT,
   PNRR_RESOLVE_DIMS,
   type PnrrContractorRankBy,
   type PnrrPaymentGroupBy,
@@ -61,9 +62,10 @@ const strArg = (args: Record<string, unknown>, key: string): string => {
   return typeof v === 'string' ? v : '';
 };
 
-const filterArg = (args: Record<string, unknown>): FilterInput => {
+const filterArg = (args: Record<string, unknown>): FilterInput | null => {
   const v = args['filter'];
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as FilterInput) : {};
+  if (v === undefined) return {};
+  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as FilterInput) : null;
 };
 
 // The dashboard groups project observations and has its own page numbers. Carry the shared
@@ -253,6 +255,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const listProjects: KernelMcpTool = {
     name: 'list_pnrr_projects',
+    strictInput: true,
     title: 'Current PNRR projects',
     description:
       'Lists current public MIPE project progress records (proiecte PNRR). Each cursor belongs to one release.',
@@ -270,10 +273,13 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     async handler(args): Promise<McpToolOutput> {
       const release = await currentRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
+      const filter = filterArg(args);
+      if (filter === null)
+        return mcpToolError('projects', invalidInput('Expected a filter object', 'filter'));
       const after = strArg(args, 'after');
       const result = await listPnrrProjects(
         repo,
-        filterArg(args),
+        filter,
         {
           first: intArg(args, 'first', 20),
           ...(after !== '' && { after }),
@@ -286,10 +292,10 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       return {
         ok: true,
         kind: 'projects',
-        query: { filter: filterArg(args), releaseId: release.releaseId },
+        query: { filter, releaseId: release.releaseId },
         items: result.value.items,
         item: { next: result.value.next, releaseId: release.releaseId },
-        link: projectsLink(clientBaseUrl, filterArg(args)),
+        link: projectsLink(clientBaseUrl, filter),
         meta: { linkScope: 'dashboard_projects' },
         summary: `${n(result.value.items.length)} MIPE project observation(s); keys and cursor are bound to release ${release.releaseId}.`,
       };
@@ -298,6 +304,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getProjectFacets: KernelMcpTool = {
     name: 'get_pnrr_project_facets',
+    strictInput: true,
     title: 'PNRR project counts',
     description:
       'Project counts by component (componentă), measure, status and county under the same filters as the PNRR project list.',
@@ -311,16 +318,19 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     async handler(args): Promise<McpToolOutput> {
       const release = await currentRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
-      const result = await getPnrrProjectFacets(repo, filterArg(args));
+      const filter = filterArg(args);
+      if (filter === null)
+        return mcpToolError('project_facets', invalidInput('Expected a filter object', 'filter'));
+      const result = await getPnrrProjectFacets(repo, filter);
       if (result.isErr()) return mcpToolError('project_facets', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
       return {
         ok: true,
         kind: 'project_facets',
-        query: { filter: filterArg(args), releaseId: release.releaseId },
+        query: { filter, releaseId: release.releaseId },
         item: result.value,
-        link: projectsLink(clientBaseUrl, filterArg(args)),
+        link: projectsLink(clientBaseUrl, filter),
         meta: { linkScope: 'dashboard_projects' },
         summary: `${n(result.value.totalCount)} project observation(s) in the filtered slice; facet counts use the identical server-owned filter kernel.`,
       };
@@ -586,6 +596,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const rankContractors: KernelMcpTool = {
     name: 'rank_pnrr_contractors',
+    strictInput: true,
     title: 'PNRR contractors by participation',
     description:
       'Ranks PNRR contractors (contractori) with a CUI by participation rows, even for value or awards. Participation alone cannot establish a win. Amounts are unavailable. Excludes matching beneficiary and contractor CUIs.',
@@ -606,10 +617,13 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     async handler(args): Promise<McpToolOutput> {
       const release = await legacyRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
+      const filter = filterArg(args);
+      if (filter === null)
+        return mcpToolError('ranking', invalidInput('Expected a filter object', 'filter'));
       const byRaw = strArg(args, 'by');
       const by: PnrrContractorRankBy =
         byRaw === 'value' || byRaw === 'awards' ? byRaw : 'relationships';
-      const res = await rankPnrrContractors(repo, filterArg(args), by, intArg(args, 'limit', 20));
+      const res = await rankPnrrContractors(repo, filter, by, intArg(args, 'limit', 20));
       if (res.isErr()) return mcpToolError('ranking', res.error);
       const releaseAfter = await legacyReleaseAfter(release.releaseId);
       if (releaseAfter !== null) return releaseAfter;
@@ -617,7 +631,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       return {
         ok: true,
         kind: 'ranking',
-        query: { by, filter: filterArg(args) },
+        query: { by, filter },
         meta: { rankField: 'participantRelationCount' },
         items: res.value,
         summary:
@@ -631,15 +645,16 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const aggregatePayments: KernelMcpTool = {
     name: 'aggregate_pnrr_payments',
+    strictInput: true,
     title: 'PNRR cash payments by group',
     description:
-      'Net cash payments by component, measure, county or year. Requires a period, beneficiary, component or measure. Up to 500 groups ordered by net RON, highest first. A null currency total means no reported value.',
+      'PNRR beneficiary payments by year, component, measure or county. Net of reversals. Requires a period, beneficiary, component or measure. Up to 500 groups by descending net RON. leiCount and eurCount count rows reporting each currency. Sums cover only those rows.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
         .optional()
         .describe(
-          'E.g. {year:{eq:2024}} or {beneficiaryCui:{eq:"123456"}}. A date range uses paymentDate.between.from and .to (YYYY-MM-DD).'
+          'E.g. {beneficiaryCui:{eq:"123456"},year:{eq:2024}}. Payment date ranges use paymentDate.between.from and .to (YYYY-MM-DD).'
         ),
       groupBy: z.enum(['component', 'measure', 'county', 'year']).describe('Grouping dimension.'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
@@ -647,24 +662,45 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     async handler(args): Promise<McpToolOutput> {
       const release = await legacyRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
+      const filter = filterArg(args);
+      if (filter === null)
+        return mcpToolError('aggregate', invalidInput('Expected a filter object', 'filter'));
       const groupBy = strArg(args, 'groupBy') as PnrrPaymentGroupBy;
-      const res = await aggregatePnrrPayments(repo, filterArg(args), groupBy);
+      const res = await aggregatePnrrPayments(repo, filter, groupBy);
       if (res.isErr()) return mcpToolError('aggregate', res.error);
       const releaseAfter = await legacyReleaseAfter(release.releaseId);
       if (releaseAfter !== null) return releaseAfter;
-      const top = res.value[0];
+      const rows = res.value;
+      let leiSummary = '';
+      if (rows.length > 0) {
+        const only = rows.length === 1 ? rows[0] : undefined;
+        if (rows.every((r) => r.totalLei === null))
+          leiSummary = ' No lei amounts reported (net RON unavailable).';
+        else if (rows.some((r) => r.leiCount !== undefined && r.leiCount < r.count))
+          leiSummary = ' RON coverage is partial (leiCount of count).';
+        else if (only !== undefined && only.totalLei !== null)
+          leiSummary = ` ${only.label ?? only.key} = ${only.totalLei} lei net cash.`;
+        else leiSummary = ' Each net amount covers one group.';
+      }
+      const partialEur =
+        rows.some((r) => r.totalEur !== null) &&
+        rows.some((r) => r.eurCount !== undefined && r.eurCount < r.count);
       return {
         ok: true,
         kind: 'aggregate',
-        query: { groupBy, filter: filterArg(args) },
-        items: res.value,
+        query: {
+          groupBy,
+          filter,
+          ...(release.releaseId !== null && { releaseId: release.releaseId }),
+        },
+        items: rows,
         summary:
-          `PNRR payments grouped by ${groupBy}: ${n(res.value.length)} group(s)` +
-          (top !== undefined
-            ? top.totalLei === null
-              ? '; net RON unavailable for all returned groups.'
-              : `; top ${top.label ?? top.key} = ${top.totalLei} lei net cash.`
-            : '.'),
+          `PNRR payments grouped by ${groupBy}: ${n(rows.length)} group(s).` +
+          (rows.length >= PAYMENT_GROUP_LIMIT
+            ? ' Group limit reached. More groups may exist.'
+            : '') +
+          leiSummary +
+          (partialEur ? ' EUR coverage is partial (eurCount of count).' : ''),
       };
     },
   };

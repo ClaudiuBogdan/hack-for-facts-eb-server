@@ -580,6 +580,10 @@ const objectsAndQuery = /* GraphQL */ `
     key: String!
     label: String
     count: Int!
+    "Rows reporting a RON amount, including zeros. Compare with count for coverage."
+    leiCount: Int
+    "Rows reporting a EUR amount, including zeros. Compare with count for coverage."
+    eurCount: Int
     "Signed NET (disbursements minus reversals) — not gross cash."
     totalLei: Money
     totalEur: Money

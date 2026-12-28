@@ -29,7 +29,7 @@ import {
   fhashFor,
   invalidInput,
   isWithheldOrganizationIdentifier,
-  normalizeCui,
+  parseCuiLiteral,
   serviceUnavailable,
   toConditionBuilders,
 } from '@/modules/shared/index.js';
@@ -83,6 +83,8 @@ import {
   pnrrPaymentsFilterSpec,
   pnrrProjectsFilterSpec,
   normalizePnrrFilter,
+  normalizePnrrPaymentFilter,
+  normalizePnrrScopedFilter,
 } from '../../core/filters.js';
 import { projectKeyOf, type BuyerProject } from '../../core/firm-contracts.js';
 import {
@@ -107,6 +109,7 @@ import {
   type PnrrAnswerState,
   type PnrrAnswerMeta,
   PNRR_DASHBOARD_OBSERVATION_FIELDS,
+  PAYMENT_GROUP_LIMIT,
   type PnrrCapability,
   type PnrrDashboardObservation,
   type PnrrDashboardObservationField,
@@ -786,7 +789,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
   };
 
   const getEntity = async (rawCui: string): Promise<Result<PnrrEntity | null, ApiError>> => {
-    const cui = normalizeCui(rawCui);
+    const cui = parseCuiLiteral(rawCui);
     if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
     if (isWithheldOrganizationIdentifier(cui)) {
       return err(invalidInput('organization identifier is not publicly served', 'cui'));
@@ -824,7 +827,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
   const getEntityProfile = async (
     rawCui: string
   ): Promise<Result<PnrrEntityProfile | null, ApiError>> => {
-    const cui = normalizeCui(rawCui);
+    const cui = parseCuiLiteral(rawCui);
     if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
     if (isWithheldOrganizationIdentifier(cui)) {
       return err(invalidInput('organization identifier is not publicly served', 'cui'));
@@ -964,7 +967,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     rawFilter: FilterInput,
     page: CursorPageRequest
   ): Promise<Result<CursorPage<PnrrPayment>, ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrPaymentFilter(rawFilter);
     if (normalized.isErr()) return err(normalized.error);
     const f = normalized.value;
     const vv = validateVirtualFilters(f);
@@ -1055,7 +1058,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     rawFilter: FilterInput,
     by: PnrrPaymentGroupBy
   ): Promise<Result<readonly PnrrPaymentAggRow[], ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrPaymentFilter(rawFilter);
     if (normalized.isErr()) return err(normalized.error);
     const f = normalized.value;
     const vv = validateVirtualFilters(f);
@@ -1099,6 +1102,8 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           sql<string>`count(*)`.as('cnt'),
           sql<string | null>`sum(p.amount_lei)::text`.as('total_lei'),
           sql<string | null>`sum(p.amount_eur)::text`.as('total_eur'),
+          sql<string>`count(p.amount_lei)`.as('lei_cnt'),
+          sql<string>`count(p.amount_eur)`.as('eur_cnt'),
           sql<
             string | null
           >`sum(p.amount_lei) filter (where p.payment_direction = 'disbursement')::text`.as(
@@ -1116,7 +1121,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
         .where(composeWhere(conds))
         .groupBy(() => groupExpr)
         .orderBy(sql`sum(p.amount_lei) desc nulls last`)
-        .limit(500)
+        .limit(PAYMENT_GROUP_LIMIT)
         .execute();
 
       // Resolve a friendly label for component/county groups (cheap lookups).
@@ -1132,6 +1137,8 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           count: Number(r.cnt),
           totalLei: r.total_lei,
           totalEur: r.total_eur,
+          leiCount: Number(r.lei_cnt),
+          eurCount: Number(r.eur_cnt),
           grossLei: r.gross_lei,
           reversalLei: r.reversal_lei,
           zeroAdjustmentCount: Number(r.zero_cnt),
@@ -1595,7 +1602,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     page: CursorPageRequest,
     releaseId?: string
   ): Promise<Result<CursorPage<PnrrProject>, ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrScopedFilter(rawFilter, pnrrProjectsFilterSpec);
     if (normalized.isErr()) return err(normalized.error);
     const f = normalized.value;
     const limit = clampFirst(page.first);
@@ -1674,7 +1681,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     binding: ReadBinding,
     rawFilter: FilterInput
   ): Promise<Result<PnrrProjectFacets, ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrScopedFilter(rawFilter, pnrrProjectsFilterSpec);
     if (normalized.isErr()) return err(normalized.error);
     const kernel = kernelConditions(pnrrProjectsFilterSpec, normalized.value);
     if (kernel.isErr()) return err(kernel.error);
@@ -3414,7 +3421,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     rawCui: string,
     page: CursorPageRequest
   ): Promise<Result<PnrrFirmContractPage, ApiError>> => {
-    const cui = normalizeCui(rawCui);
+    const cui = parseCuiLiteral(rawCui);
     if (cui === null || isWithheldOrganizationIdentifier(cui)) {
       return err(invalidInput('cui must be a fiscal code of at most 10 digits', 'cui'));
     }
@@ -3506,7 +3513,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     by: PnrrContractorRankBy,
     limit: number
   ): Promise<Result<readonly PnrrContractorRankRow[], ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrScopedFilter(rawFilter, pnrrContractorsFilterSpec);
     if (normalized.isErr()) return err(normalized.error);
     const f = normalized.value;
     const capped = Math.min(Math.max(Math.floor(limit), 1), 100);

@@ -8,6 +8,7 @@ import {
   makeParliamentMcpTools,
   type ParliamentMcpDeps,
 } from '@/modules/parliament/shell/mcp/tools.js';
+import { makePnrrMcpTools, type PnrrMcpDeps } from '@/modules/pnrr/shell/mcp/tools.js';
 import {
   createMcpHttpDispatcher,
   kernelToolInputSchema,
@@ -67,6 +68,10 @@ describe('kernel MCP input schema', () => {
   });
 
   it.each([
+    ['list_pnrr_projects', { first: 2, filter: { componentCode: { eq: 'C5' } } }],
+    ['get_pnrr_project_facets', { filter: { componentCode: { eq: 'C5' } } }],
+    ['rank_pnrr_contractors', { filter: { contractorCui: { eq: '83001' } } }],
+    ['aggregate_pnrr_payments', { groupBy: 'year', filter: { year: { eq: 2025 } } }],
     ['count_legal_acts', { groupBy: 'act_type' }],
     ['search_legal_acts', { q: 'burse' }],
     ['resolve_parliament_filters', { dim: 'person', q: 'Miron', limit: 1 }],
@@ -80,9 +85,11 @@ describe('kernel MCP input schema', () => {
     async (name, base) => {
       const deps = { clientBaseUrl: 'https://example.test' };
       const parliament = name.includes('parliament');
-      const tools = parliament
-        ? makeParliamentMcpTools(deps as ParliamentMcpDeps)
-        : makeLegalMcpTools(deps as LegalMcpDeps);
+      const tools = name.includes('pnrr')
+        ? makePnrrMcpTools(deps as PnrrMcpDeps)
+        : parliament
+          ? makeParliamentMcpTools(deps as ParliamentMcpDeps)
+          : makeLegalMcpTools(deps as LegalMcpDeps);
       const tool = tools.find((t) => t.name === name)!;
       const calls: Record<string, unknown>[] = [];
       const guarded = {
@@ -95,6 +102,8 @@ describe('kernel MCP input schema', () => {
       const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer([guarded]));
       try {
         for (const extra of [
+          { assertReleaseID: 'synthetic-value' },
+          { beneficiaryCui: '82001' },
           name === 'search_parliament_stenogram_sessions'
             ? { speaker: 'synthetic-value' }
             : { year: 2021 },

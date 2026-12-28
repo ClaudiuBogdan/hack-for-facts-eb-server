@@ -1,6 +1,6 @@
 import {
   isWithheldOrganizationIdentifier,
-  normalizeCui,
+  parseCuiLiteral,
   httpStatusFor,
   type ApiError,
   type CursorPage,
@@ -70,7 +70,7 @@ const scopeOf = (
   defaults: Pick<PnrrAnalysisScope, 'grain' | 'measure' | 'timeRole' | 'geographyRole'>
 ): PnrrAnalysisScope => {
   const normalizedCui =
-    query.beneficiaryCui === undefined ? null : normalizeCui(query.beneficiaryCui);
+    query.beneficiaryCui === undefined ? null : parseCuiLiteral(query.beneficiaryCui);
   return {
     ...defaults,
     componentCode: query.componentCode ?? null,
@@ -85,7 +85,7 @@ const scopeOf = (
 
 const rejectInvalidScopeCui = (query: PnrrScopeQuery, reply: FastifyReply): boolean => {
   if (query.beneficiaryCui === undefined) return false;
-  const cui = normalizeCui(query.beneficiaryCui);
+  const cui = parseCuiLiteral(query.beneficiaryCui);
   if (cui !== null && !isWithheldOrganizationIdentifier(cui)) return false;
   reply.code(400).send({
     ok: false,
@@ -371,7 +371,7 @@ export const makePnrrRestRoutes =
         if (request.query.role !== undefined) filter['role'] = { eq: request.query.role };
         if (request.query.hub !== undefined) filter['hub'] = { eq: request.query.hub };
         if (request.query.cui !== undefined) {
-          const cui = normalizeCui(request.query.cui);
+          const cui = parseCuiLiteral(request.query.cui);
           if (cui === null || isWithheldOrganizationIdentifier(cui)) {
             return reply.code(400).send({
               ok: false,
@@ -471,7 +471,7 @@ export const makePnrrRestRoutes =
       },
       async (request, reply) => {
         if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
-        const cui = normalizeCui(request.params.cui);
+        const cui = parseCuiLiteral(request.params.cui);
         if (cui === null || isWithheldOrganizationIdentifier(cui)) {
           return reply.code(400).send({
             ok: false,

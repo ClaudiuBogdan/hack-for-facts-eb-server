@@ -26,7 +26,7 @@ import {
   type FilterInput,
   type CollectionFilterSpec,
   isWithheldOrganizationIdentifier,
-  normalizeCui,
+  parseCuiLiteral,
 } from '@/modules/shared/index.js';
 
 import {
@@ -37,6 +37,7 @@ import {
   pnrrPaymentsFilterSpec,
   pnrrProjectsFilterSpec,
   normalizePnrrFilter,
+  normalizePnrrPaymentFilter,
 } from '../../core/filters.js';
 import {
   aggregatePnrrPayments,
@@ -173,7 +174,7 @@ const scopeOf = (
     });
   }
   const hasBeneficiaryCui = typeof raw?.beneficiaryCui === 'string';
-  const normalizedCui = hasBeneficiaryCui ? normalizeCui(raw.beneficiaryCui) : null;
+  const normalizedCui = hasBeneficiaryCui ? parseCuiLiteral(raw.beneficiaryCui) : null;
   if (hasBeneficiaryCui && normalizedCui === null) {
     throw new GraphQLError('invalid CUI format', {
       extensions: { code: 'BAD_USER_INPUT', type: 'InvalidInput' },
@@ -289,7 +290,7 @@ const toSourceConnection = <T>(
 const releaseConnectionFhash = (
   spec: CollectionFilterSpec,
   filter: FilterInput,
-  releaseId: string
+  releaseId: string | null
 ): string =>
   filterHash(
     JSON.stringify({
@@ -396,7 +397,7 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
 
       pnrrPayments: async (_r: unknown, args: PageArgs & { assertReleaseId?: string }) =>
         withinLegacyRelease(args.assertReleaseId, async (releaseId) => {
-          const filter = unwrap(normalizePnrrFilter(args.filter ?? {}));
+          const filter = unwrap(normalizePnrrPaymentFilter(args.filter ?? {}));
           const page = unwrap(await listPnrrPayments(repo, filter, pageReq(args, releaseId)));
           return toConnection(
             page,
@@ -405,9 +406,7 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
             'payment_date',
             'desc',
             (n) => [n.paymentDate ?? '', n.paymentKey],
-            releaseId === undefined
-              ? undefined
-              : releaseConnectionFhash(pnrrPaymentsFilterSpec, filter, releaseId)
+            releaseConnectionFhash(pnrrPaymentsFilterSpec, filter, releaseId ?? null)
           );
         }),
       pnrrPaymentAggregate: async (
@@ -422,7 +421,7 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
           unwrap(
             await aggregatePnrrPayments(
               repo,
-              unwrap(normalizePnrrFilter(args.filter ?? {})),
+              unwrap(normalizePnrrPaymentFilter(args.filter ?? {})),
               args.groupBy
             )
           )

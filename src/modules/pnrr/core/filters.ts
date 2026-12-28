@@ -19,7 +19,8 @@ import { err, ok, type Result } from 'neverthrow';
 import {
   invalidInput,
   isWithheldOrganizationIdentifier,
-  normalizeCui,
+  parseCuiLiteral,
+  validateFilterKeys,
   type ApiError,
   type CollectionFilterSpec,
   type FilterInput,
@@ -43,7 +44,7 @@ export const normalizePnrrFilter = (input: FilterInput): Result<FilterInput, Api
       const fieldFilter = rawFilter as Readonly<Record<string, unknown>>;
       const next: Record<string, unknown> = { ...fieldFilter };
       const normalizeValue = (value: unknown): Result<string, ApiError> => {
-        const normalized = normalizeCui(String(value));
+        const normalized = parseCuiLiteral(value);
         if (normalized === null) return err(invalidInput('invalid CUI format', field));
         if (isWithheldOrganizationIdentifier(normalized)) {
           return err(invalidInput('organization identifier is not publicly served', field));
@@ -51,7 +52,7 @@ export const normalizePnrrFilter = (input: FilterInput): Result<FilterInput, Api
         return ok(normalized);
       };
 
-      if (typeof fieldFilter['eq'] === 'string' || typeof fieldFilter['eq'] === 'number') {
+      if (fieldFilter['eq'] !== undefined) {
         const normalized = normalizeValue(fieldFilter['eq']);
         if (normalized.isErr()) return err(normalized.error);
         next['eq'] = normalized.value;
@@ -77,6 +78,32 @@ export const normalizePnrrFilter = (input: FilterInput): Result<FilterInput, Api
   const normalizedExclude = normalizeContainer(exclude);
   if (normalizedExclude.isErr()) return err(normalizedExclude.error);
   return ok({ ...top.value, exclude: normalizedExclude.value } as FilterInput);
+};
+
+// Check the open filters before the compiler removes virtual predicates such as year.
+export const normalizePnrrScopedFilter = (
+  input: FilterInput,
+  spec: CollectionFilterSpec
+): Result<FilterInput, ApiError> => {
+  const keys = validateFilterKeys(spec, input);
+  if (keys.isErr()) return err(keys.error);
+  for (const [name, value] of [...Object.entries(input), ...Object.entries(input.exclude ?? {})]) {
+    if (value === undefined || name === 'exclude') continue;
+    if (CUI_FILTER_FIELDS.has(name) && value['eq'] === undefined && value['in'] === undefined)
+      return err(invalidInput('Expected eq with one CUI or in with a list of CUIs', name));
+    const eq = value['eq'];
+    if (name === 'year' && typeof eq === 'string' && !/^\d{4}$/u.test(eq.trim()))
+      return err(invalidInput('year must be YYYY', name));
+  }
+  return normalizePnrrFilter(input);
+};
+
+export const normalizePnrrPaymentFilter = (input: FilterInput): Result<FilterInput, ApiError> => {
+  const filter: Record<string, unknown> = { ...input };
+  // Nullable GraphQL periods are neutral. They cannot satisfy the driving predicate.
+  if (filter['year'] === null) delete filter['year'];
+  if (filter['paymentDate'] === null) delete filter['paymentDate'];
+  return normalizePnrrScopedFilter(filter as FilterInput, pnrrPaymentsFilterSpec);
 };
 
 /** C1–C16 (the 16 live components). */

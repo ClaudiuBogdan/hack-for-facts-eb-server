@@ -697,10 +697,16 @@ export interface PnrrMeasure {
 
 // ── aggregates / summaries / rank ──────────────────────────────────────────────
 
+/** Maximum returned groups. Reaching the limit cannot establish complete coverage. */
+export const PAYMENT_GROUP_LIMIT = 500;
+
 export interface PnrrPaymentAggRow {
   readonly key: string;
   readonly label: string | null;
   readonly count: number;
+  /** Rows with a reported amount. A reported zero counts. Missing counts mean coverage unknown. */
+  readonly leiCount?: number;
+  readonly eurCount?: number;
   /** Signed NET (disbursements minus reversals) — not gross cash. */
   readonly totalLei: Money | null;
   readonly totalEur: Money | null;
