@@ -30,6 +30,10 @@ The [offline regression](../../tests/unit/agent/procurement-routing.test.ts) cov
 
 There is a context trade-off. In those four changed cases the first five data definitions grew from 6,430 bytes to 9,067–10,557 bytes with the standard configuration, or 9,141–10,815 with both optional searches. The replacement descriptions match ordinary purchase queries and can include general procurement or entity tools. These are compact UTF-8 JSON bytes from `tools/list`, excluding the expansion control. The check measures exposure only. Model input tokens, actual calls and answer quality remain unmeasured for this routing change.
 
+### Analytical comparisons
+
+[Five dataset guides and bilingual checks](mcp-analytical-domains.md) cover enterprise control, local election results, statistics, municipal disclosures and NGO statements. The registry lookup and NGO financial profile can be opened in one group. The tax overview remains available separately. A usable route alone cannot establish that the answer is supported.
+
 ## Reproduce the checks
 
 Use Node 24 or newer and the pinned pnpm version. Run `pnpm install --frozen-lockfile` in a clean checkout.
