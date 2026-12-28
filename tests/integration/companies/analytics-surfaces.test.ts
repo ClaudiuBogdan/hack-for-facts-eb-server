@@ -191,6 +191,130 @@ afterAll(async () => {
 });
 
 describe('companies analytics GraphQL and MCP surfaces', () => {
+  it.each([
+    { shape: 'stats', dimension: 'COUNTY' },
+    { shape: 'stats', fromYear: 2023, toYear: 2024 },
+    { shape: 'stats', topN: 1 },
+    { shape: 'breakdown', dimension: 'COUNTY', fromYear: 2023, toYear: 2024 },
+    { shape: 'breakdown', dimension: 'COUNTY', cohortMode: 'REFERENCE_YEAR' },
+    { shape: 'breakdown', dimension: 'COUNTY', first: 1 },
+    { shape: 'series', metric: 'TURNOVER', dimension: 'COUNTY' },
+    { shape: 'series', metric: 'TURNOVER', dimension: 'MAIN_CAEN' },
+    { shape: 'series', metric: 'TURNOVER', topN: 2 },
+    { shape: 'records', dimension: 'COUNTY' },
+    { shape: 'records', topN: 1 },
+    { shape: 'records', fromYear: 2023, toYear: 2024 },
+    { shape: 'series', metric: 'TURNOVER', metrics: ['EMPLOYEES'] },
+  ])('does not silently widen a company question: %j', async (args) => {
+    const out = await callTool(tools, 'aggregate_companies', args);
+    expect(out).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+    expect(out['error']).toContain(`shape '${args.shape}'`);
+    expect(out).not.toHaveProperty('item');
+  });
+
+  it.each([
+    { shape: 'breakdown', dimension: 'COUNTY', scope: { fiscalYear: 2024 } },
+    { shape: 'series', fromYear: 2023, toYear: 2024 },
+  ])('uses the single requested measure instead of a default: %j', async (args) => {
+    const single = await callTool(tools, 'aggregate_companies', { ...args, metric: 'EMPLOYEES' });
+    expect(single).toMatchObject({ ok: true, query: { metric: 'EMPLOYEES' } });
+    const list = await callTool(tools, 'aggregate_companies', { ...args, metrics: ['EMPLOYEES'] });
+    expect(list).toEqual(single);
+    for (const metrics of [[], ['TURNOVER', 'EMPLOYEES']]) {
+      const wrong = await callTool(tools, 'aggregate_companies', { ...args, metrics });
+      expect(wrong).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+    }
+  });
+
+  it('names all incompatible fields and the applicable shapes without echoing values', async () => {
+    const out = await callTool(tools, 'aggregate_companies', {
+      shape: 'stats',
+      fromYear: 2023,
+      toYear: 2024,
+      after: 'cursor-to-omit',
+    });
+    expect(out['error']).toContain('fromYear applies to series');
+    expect(out['error']).toContain('toYear applies to series');
+    expect(out['error']).toContain('after applies to records');
+    expect(JSON.stringify(out)).not.toContain('cursor-to-omit');
+  });
+
+  it('still supports the same county over time and the same release across years', async () => {
+    const out = await callTool(tools, 'aggregate_companies', {
+      shape: 'series',
+      metric: 'EMPLOYEES',
+      scope: { county: { in: ['CJ'] } },
+      release: '7',
+      fromYear: 2023,
+      toYear: 2024,
+    });
+    expect(out).toMatchObject({
+      ok: true,
+      item: { release: { releaseId: '7' }, fromYear: 2023, toYear: 2024 },
+    });
+  });
+
+  it.each([
+    { shape: 'stats', scope: { fiscalYear: 2023 }, metrics: ['TURNOVER'] },
+    { shape: 'breakdown', dimension: 'COUNTY', metric: 'TURNOVER', scope: { fiscalYear: 2023 } },
+    { shape: 'series', metric: 'TURNOVER', fromYear: 2023, toYear: 2024 },
+    { shape: 'records', metrics: ['TURNOVER'], first: 1 },
+  ])('accepts a single, exactly repeated measure: %j', async (args) => {
+    const canonical = await callTool(tools, 'aggregate_companies', args);
+    expect(canonical['ok']).toBe(true);
+    const repeated = await callTool(tools, 'aggregate_companies', {
+      ...args,
+      metric: 'TURNOVER',
+      metrics: ['TURNOVER'],
+    });
+    expect(repeated).toEqual(canonical);
+    for (const metrics of [['EMPLOYEES'], ['TURNOVER', 'EMPLOYEES'], []]) {
+      const conflict = await callTool(tools, 'aggregate_companies', {
+        ...args,
+        metric: 'TURNOVER',
+        metrics,
+      });
+      expect(conflict).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+    }
+  });
+
+  it('distinguishes an explicit annual population from a fixed reference cohort', async () => {
+    const args = { shape: 'breakdown', dimension: 'COUNTY', metric: 'TURNOVER' };
+    const years = [];
+    for (const fiscalYear of [2023, 2024]) {
+      const annual = { ...args, scope: { fiscalYear } };
+      const expected = await callTool(tools, 'aggregate_companies', annual);
+      expect(expected).toMatchObject({ ok: true, item: { fiscalYear } });
+      years.push(expected['item']);
+      expect(
+        await callTool(tools, 'aggregate_companies', {
+          ...annual,
+          metrics: ['TURNOVER'],
+          cohortMode: 'EACH_YEAR',
+        })
+      ).toEqual(expected);
+      expect(
+        await callTool(tools, 'aggregate_companies', { ...annual, cohortMode: 'REFERENCE_YEAR' })
+      ).toMatchObject({ ok: false });
+    }
+    expect(years[0]).not.toEqual(years[1]);
+    expect(
+      await callTool(tools, 'aggregate_companies', { ...args, cohortMode: 'EACH_YEAR' })
+    ).toMatchObject({ ok: false });
+  });
+
+  it('still refuses a measure unavailable for the selected year', async () => {
+    const read = { shape: 'breakdown', dimension: 'COUNTY', scope: { fiscalYear: 2023 } };
+    const canonical = await callTool(tools, 'aggregate_companies', {
+      ...read,
+      metric: 'EMPLOYEES',
+    });
+    expect(canonical).toMatchObject({ ok: false });
+    expect(
+      await callTool(tools, 'aggregate_companies', { ...read, metrics: ['EMPLOYEES'] })
+    ).toEqual(canonical);
+  });
+
   it('serves stats identically on both surfaces, with exact strings', async () => {
     const scope = {
       cuis: ['100', '200', '300'],

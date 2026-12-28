@@ -13,6 +13,7 @@ import {
   disclosureKeyOf,
   invalidInput,
   isWithheldOrganizationIdentifier,
+  mcpShapeIssue,
   normalizeCui,
   type ApiError,
   type FilterInput,
@@ -141,7 +142,10 @@ export const ANALYSIS_SCOPE_ZOD_SHAPE = {
     .describe(
       'Contract scope. Default awards include ordinary contracts and call-offs on the money build, standalone or unstamped on legacy. framework_ceiling selects agreement limits. all includes both bases.'
     ),
-  grain: z.enum(ANALYSIS_GRAINS).optional().describe('Absent = all grains the matrix supports.'),
+  grain: z
+    .enum(ANALYSIS_GRAINS)
+    .optional()
+    .describe('direct_acquisition covers direct purchases. Omitted includes all supported grains.'),
   from: z.string().optional().describe('YYYY-MM, inclusive (XOR year).'),
   to: z.string().optional().describe('YYYY-MM, inclusive (XOR year).'),
   year: z.number().int().optional(),
@@ -178,6 +182,15 @@ const intArg = (args: Record<string, unknown>, key: string, dflt: number): numbe
   const n = typeof v === 'number' ? v : Number(v);
   return Number.isFinite(n) ? Math.floor(n) : dflt;
 };
+// Scope and build apply to every shape.
+const ANALYSIS_FIELDS = {
+  stats: [],
+  series: ['bucket', 'measure'],
+  breakdown: ['dimension', 'topN', 'rankBy'],
+  concentration: ['basis'],
+  records: ['page', 'pageSize', 'sort'],
+} as const;
+
 const optStr = (args: Record<string, unknown>, key: string): string | undefined => {
   const v = args[key];
   return typeof v === 'string' && v !== '' ? v : undefined;
@@ -480,8 +493,16 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
       const scopeR = parseAnalysisScope(args['scope'] as Record<string, unknown> | undefined);
       if (scopeR.isErr()) return errorFrom('analysis', scopeR.error);
       const scope = scopeR.value;
+      const shape = strArg(args, 'shape');
+      // Generic clients restate the first page even for unpaged results.
+      // Later pages, page sizes and sort orders always carry intent.
+      const issue = mcpShapeIssue(
+        args['page'] === 1 ? { ...args, page: undefined } : args,
+        shape,
+        ANALYSIS_FIELDS
+      );
+      if (issue !== null) return invalidOut('analysis', issue.message, issue.field);
       const answer = async (): Promise<McpToolOutput> => {
-        const shape = strArg(args, 'shape');
         const topNValue = args['topN'];
         const topN = typeof topNValue === 'number' ? topNValue : undefined;
         const rankBy = optStr(args, 'rankBy') as 'count' | 'value' | undefined;

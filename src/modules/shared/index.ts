@@ -562,7 +562,7 @@ export {
   type MaskedTexts,
 } from './shell/text-mask.js';
 export { hasEmptyMcpCondition, mcpFilterSchema } from './shell/mcp/filter-schema.js';
-export { kernelToolInputSchema } from './shell/mcp/input-schema.js';
+export { kernelToolInputSchema, mcpShapeIssue } from './shell/mcp/input-schema.js';
 export {
   authRequiredToolOutput,
   withCnpMaskedOutput,

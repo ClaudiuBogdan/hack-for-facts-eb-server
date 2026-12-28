@@ -8,7 +8,12 @@
 
 import { z } from 'zod';
 
-import { type KernelMcpTool, type McpToolOutput } from '@/modules/shared/index.js';
+import {
+  invalidInput,
+  mcpShapeIssue,
+  type KernelMcpTool,
+  type McpToolOutput,
+} from '@/modules/shared/index.js';
 
 import {
   COMPANY_ANALYSIS_ACTIVITY_BASES,
@@ -236,7 +241,7 @@ export const makeCompanyAnalysisMcpTools = (
     name: 'aggregate_companies',
     title: 'Company statistics, trends and rankings',
     description:
-      'Totals, group breakdowns, year series or ranked firms in one analytics release. Includes filers, contributors, coverage, unknowns and gaps. All years share registry attributes from one edition. onrcRecordedDate records an ONRC entry and cannot establish a founding date. Money is exact RON. EMPLOYEES sums average headcounts. Headcounts and balances are nonadditive over years. MAIN_CAEN is ANAF’s fiscal code without a published revision. ACTIVITY is derived, with unclassified firms outside sector rankings. Neither establishes principal activity. CAEN labels are catalog candidates and cannot establish a revision.',
+      'Totals, group breakdowns, year series or ranked firms in one analytics release. Equal counts can represent different filers. All years share registry attributes from one edition. onrcRecordedDate records an ONRC entry and cannot establish a founding date. Money is exact RON. EMPLOYEES sums average headcounts. Headcounts and balances are nonadditive over years. MAIN_CAEN is ANAF’s fiscal code without a published revision. ACTIVITY is derived, with unclassified firms outside sector rankings. Neither establishes principal activity. CAEN labels are catalog candidates and cannot establish a revision.',
     strictInput: true,
     inputShape: {
       shape: z.enum(['stats', 'breakdown', 'series', 'records']),
@@ -245,20 +250,31 @@ export const makeCompanyAnalysisMcpTools = (
       metrics: z
         .array(z.enum(COMPANY_ANALYSIS_METRICS))
         .optional()
-        .describe('stats/records: metrics to return.'),
+        .describe('Stats and records accept a list. Breakdown and series take one measure.'),
       dimension: z
         .enum(COMPANY_ANALYSIS_DIMENSIONS)
         .optional()
-        .describe('Required for breakdown. ACTIVITY only on a release that lists it.'),
-      metric: z.enum(COMPANY_ANALYSIS_METRICS).optional().describe('breakdown/series metric.'),
-      rankBy: z.enum(COMPANY_ANALYSIS_RANKINGS).optional(),
+        .describe('Breakdown groups in one scope.fiscalYear. ACTIVITY depends on the release.'),
+      metric: z
+        .enum(COMPANY_ANALYSIS_METRICS)
+        .optional()
+        .describe('Measure for breakdown or series.'),
+      rankBy: z
+        .enum(COMPANY_ANALYSIS_RANKINGS)
+        .optional()
+        .describe('Breakdown ranking, descending.'),
       topN: z.number().optional().describe('breakdown: 1–100, default 10.'),
-      cohortMode: z.enum(COMPANY_ANALYSIS_COHORT_MODES).optional(),
+      cohortMode: z
+        .enum(COMPANY_ANALYSIS_COHORT_MODES)
+        .optional()
+        .describe(
+          'Series for one combined scope. EACH_YEAR reapplies filters. REFERENCE_YEAR follows filers selected in scope.fiscalYear.'
+        ),
       fromYear: z.number().optional(),
       toYear: z.number().optional(),
-      sort: z.enum(COMPANY_ANALYSIS_RECORD_SORTS).optional(),
+      sort: z.enum(COMPANY_ANALYSIS_RECORD_SORTS).optional().describe('Records only.'),
       sortMetric: z.enum(COMPANY_ANALYSIS_METRICS).optional(),
-      direction: z.enum(COMPANY_ANALYSIS_DIRECTIONS).optional(),
+      direction: z.enum(COMPANY_ANALYSIS_DIRECTIONS).optional().describe('Records only.'),
       first: z.number().optional().describe('records: 1–100, default 25.'),
       after: z.string().optional().describe('records: the endCursor of the previous page.'),
     },
@@ -271,8 +287,34 @@ export const makeCompanyAnalysisMcpTools = (
           field: 'shape',
         });
       const shape = rawShape as Shape;
-      const input = pick(args, SHAPE_ARGS[shape]);
       const kind = `company_analysis_${shape}`;
+      // A one-element list has an unambiguous meaning for a single-measure read.
+      // Keep any disagreement for validation. Never silently pick a first element.
+      const fields = { ...args };
+      const metrics = args['metrics'];
+      if (Array.isArray(metrics) && metrics.length === 1) {
+        if (shape === 'breakdown' || shape === 'series') {
+          if (args['metric'] === undefined || args['metric'] === metrics[0]) {
+            fields['metric'] = metrics[0];
+            delete fields['metrics'];
+          }
+        } else if (args['metric'] === metrics[0]) delete fields['metric'];
+      }
+      // A breakdown evaluates the selected population for exactly one fiscal year.
+      const scope = args['scope'];
+      if (
+        shape === 'breakdown' &&
+        args['cohortMode'] === 'EACH_YEAR' &&
+        typeof scope === 'object' &&
+        scope !== null &&
+        'fiscalYear' in scope &&
+        typeof scope.fiscalYear === 'number'
+      ) {
+        delete fields['cohortMode'];
+      }
+      const issue = mcpShapeIssue(fields, shape, SHAPE_ARGS);
+      if (issue !== null) return errorOut(kind, invalidInput(issue.message, issue.field));
+      const input = pick(fields, SHAPE_ARGS[shape]);
       const query = { shape, ...input };
       switch (shape) {
         case 'stats':
