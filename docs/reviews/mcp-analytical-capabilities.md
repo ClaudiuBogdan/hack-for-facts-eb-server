@@ -101,3 +101,18 @@ node_modules/.bin/vitest run tests/unit/budget/compare-lines.test.ts tests/integ
 For one exercise from `comparisons.json`, pass a JSON object with `task`, `replies` and `answer` on standard input to `python3 -B scripts/mcp-eval/comparison_review.py`. Supply structured tool results in order, including any earlier result given in the question. Use only artificial examples. The program reports missing evidence and literal link discrepancies. It cannot verify the prose or the destination of a URL.
 
 Reviewers check the figures, effective query, interpretation, unsupported additions and citation scope separately. A well-qualified answer can still lack requested evidence. A correct number retrieved for the wrong buyer is unsupported. Compare the same task and language before changing an interface. Count retries, full-session input tokens and structured UTF-8 bytes separately. Repeating a development question is a regression check. It cannot replace a fresh question.
+
+## Check an OpenCode menu change
+
+This optional macOS check requires the local OpenCode CLI at `~/.opencode/bin/opencode`. Use the version printed by the check in any comparison. A temporary client and a loopback responder simulate a model that selects a fixture operation whenever the next request offers it. No model account is required.
+
+```sh
+python3 -B -m unittest discover -s scripts/mcp-eval -p test_refresh_probe.py
+python3 -B scripts/mcp-eval/startup_probe.py --refresh
+```
+
+- `initial` checks that an operation available at startup can be called.
+- `reply-first` returns the expansion result before announcing a changed list. A client can request the next completion with the earlier menu. This is a timing control.
+- `list-first` announces the change and waits up to 1.5 seconds for a fresh list request before returning the expansion result. A missing refresh fails the check. The time bound is for this local experiment.
+
+Inspect `offered` and `events` together. A client can request a list after submitting the next completion. Only an offer at the expected step and a successful scripted read establish the path. This tests the local host and simulator. The public HTTP catalog and the in-process agent have different ways of exposing tools. The diagnostic cannot measure a model's choices or answer quality.
