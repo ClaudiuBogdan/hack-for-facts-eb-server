@@ -88,6 +88,7 @@ const ask = async (
   const resolvers = makeNgoFinderResolvers(
     { hasPermission: () => Promise.resolve(allowed) },
     {
+      all: () => Promise.reject(new Error('not the file')),
       page: (request) => {
         requests.push(request);
         return Promise.resolve(answer);
@@ -200,7 +201,10 @@ it('is off where the register is off', async () => {
     makeNgosModule({
       db: new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool: new pg.Pool() }) }),
       enabled,
-      finderPermissions: { hasPermission: () => Promise.resolve(true) },
+      finder: {
+        permissions: { hasPermission: () => Promise.resolve(true) },
+        exports: { add: () => Promise.reject(new Error('no export here')) },
+      },
     }).graphqlResolvers.Query.ngoFinderAccess(null, null, contextValue);
   expect([await access(true), await access(false)]).toEqual([true, false]);
 });

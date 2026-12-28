@@ -96,7 +96,7 @@ import { makeDbHealthChecker } from '../modules/health/index.js';
 import { makeInsNativeModule, type InsReadSession } from '../modules/ins-native/index.js';
 import { makeJudicialModule, makeUsualCounts } from '../modules/judicial/index.js';
 import { makeLegalModule } from '../modules/legal/index.js';
-import { makeNgosModule } from '../modules/ngos/index.js';
+import { makeNgoFinderExportLog, makeNgosModule } from '../modules/ngos/index.js';
 import { makeFactorSetReader } from '../modules/normalization/index.js';
 import { makeParliamentModule, type SpeechDayCountFailure } from '../modules/parliament/index.js';
 import { makePnrrModule } from '../modules/pnrr/index.js';
@@ -420,6 +420,7 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
     ],
     exposedHeaders: [
       'content-type',
+      'content-disposition',
       'mcp-session-id',
       'Mcp-Session-Id',
       ...(deps.mcpOAuth === undefined ? [] : ['WWW-Authenticate']),
@@ -647,6 +648,7 @@ export const registerRedesignSurface = async (
   let legalRoutes: import('fastify').FastifyPluginAsync | undefined;
   let judicialRoutes: import('fastify').FastifyPluginAsync | undefined;
   let electionsRoutes: import('fastify').FastifyPluginAsync | undefined;
+  let ngoRoutes: import('fastify').FastifyPluginCallback | undefined;
   // The sitemap candidates of the enabled modules' pages (kernel `/api/v1/sitemap`, step 1).
   const sitemapSources: SitemapListSource[] = [];
   let procurementDaRoutes: import('fastify').FastifyPluginAsync | undefined;
@@ -658,17 +660,23 @@ export const registerRedesignSurface = async (
       db: kernel.db,
       enabled: deps.ngoRegistryEnabled ?? false,
       ...(deps.clientBaseUrl === undefined ? {} : { clientBaseUrl: deps.clientBaseUrl }),
+      ...(deps.authProvider === undefined ? {} : { authProvider: deps.authProvider }),
       ...(deps.ngoFinderEnabled === true &&
+        deps.userData !== undefined &&
         clerkSecretKey !== '' && {
-          finderPermissions: makeClerkCampaignAdminPermissionAuthorizer({
-            secretKey: clerkSecretKey,
-            logger: app.log as Logger,
-          }),
+          finder: {
+            permissions: makeClerkCampaignAdminPermissionAuthorizer({
+              secretKey: clerkSecretKey,
+              logger: app.log as Logger,
+            }),
+            exports: makeNgoFinderExportLog(deps.userData.db),
+          },
         }),
     });
     moduleSlices.push(ngos.graphqlSlice);
     moduleResolvers.push(ngos.graphqlResolvers);
     moduleMcpTools.push(...ngos.mcpTools);
+    ngoRoutes = ngos.routes;
   }
 
   if (enabledModules.includes('public-enterprises')) {
@@ -1220,6 +1228,8 @@ ${DATASETS_LIST_TYPEDEFS}`,
   if (parliamentRoutes !== undefined) {
     await app.register(parliamentRoutes, { prefix: '/api/v1/parliament' });
   }
+  // The NGO finder's CSV file: a file cannot travel over GraphQL.
+  if (ngoRoutes !== undefined) await app.register(ngoRoutes, { prefix: '/api/v1/ngos' });
   // Legal's REST routes: the TLDF render document/chunk reads (same cacheable
   // pattern; the body never travels over GraphQL).
   if (legalRoutes !== undefined) {

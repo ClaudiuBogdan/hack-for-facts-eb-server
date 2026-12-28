@@ -1,13 +1,17 @@
 import { randomUUID } from 'node:crypto';
 
-import { sql } from 'kysely';
+import { Kysely, PostgresDialect, sql } from 'kysely';
+import pg from 'pg';
 import pinoLogger from 'pino';
 import { describe, expect, it } from 'vitest';
 
 import { makeUserDataAnonymizer } from '@/modules/clerk-webhooks/shell/anonymization/user-data-anonymizer.js';
+import { makeNgoFinderExportLog } from '@/modules/ngos/index.js';
 
 import { dockerAvailable } from './setup.js';
 import { getTestClients } from '../infra/test-db.js';
+
+import type { UserDatabase } from '@/infra/database/user/types.js';
 
 const deleteAccount = (userId: string) =>
   makeUserDataAnonymizer({
@@ -74,5 +78,49 @@ describe('records of exported NGO files, when an account is deleted', () => {
     } finally {
       await sql`alter table ngo_finder_exports_away rename to ngo_finder_exports`.execute(userDb);
     }
+  });
+});
+
+describe('the record of an exported file', () => {
+  const record = (userId: string) => ({
+    userId,
+    filters: { name: true },
+    rowCount: 3,
+    dataEdition: 'edition-1',
+  });
+  const recordsOf = (userId: string) =>
+    getTestClients()
+      .userDb.selectFrom('ngo_finder_exports')
+      .select(['filters', 'row_count', 'data_edition'])
+      .where('user_id', '=', userId)
+      .execute();
+
+  it("needs no more than the API's rights", async ({ skip }) => {
+    if (!dockerAvailable) skip();
+    const { userDb } = getTestClients();
+    const userId = `user-d-${randomUUID()}`;
+    await sql`create role finder_adder`.execute(userDb);
+    await sql`grant insert on ngo_finder_exports to finder_adder`.execute(userDb);
+    await sql`grant select on userdataanonymizationaudit to finder_adder`.execute(userDb);
+    const connectionString = process.env['USER_DATABASE_URL'];
+    const pool = new pg.Pool({ connectionString, options: '-c role=finder_adder' });
+    const limited = new Kysely<UserDatabase>({ dialect: new PostgresDialect({ pool }) });
+    try {
+      expect((await makeNgoFinderExportLog(limited).add(record(userId))).isOk()).toBe(true);
+    } finally {
+      await limited.destroy();
+    }
+    expect(await recordsOf(userId)).toEqual([
+      { filters: { name: true }, row_count: 3, data_edition: 'edition-1' },
+    ]);
+  });
+
+  it('is not written for an account that is deleted meanwhile', async ({ skip }) => {
+    if (!dockerAvailable) skip();
+    const userId = `user-e-${randomUUID()}`;
+    (await deleteAccount(userId))._unsafeUnwrap();
+    const added = await makeNgoFinderExportLog(getTestClients().userDb).add(record(userId));
+    expect(added.isErr()).toBe(true);
+    expect(await recordsOf(userId)).toEqual([]);
   });
 });

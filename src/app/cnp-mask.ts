@@ -5,13 +5,13 @@
  *   any compression, ETag or cache header logic, so a cached or compressed body is the masked one.
  *   A body the hook cannot read (already encoded, a binary type, a stream over the cap, an unknown
  *   payload) is never passed through: the answer becomes a 500 with no-store.
- * - Inputs: a valid CNP in a URL (path or query), or in the body of a GraphQL, MCP or agent
- *   request (also through a unicode escape or an exponent literal), is refused with a 400 that says
+ * - Inputs: a valid CNP in a URL (path or query), or in the body of a GraphQL, MCP, agent or NGO
+ *   export request (also through a unicode escape or an exponent literal), is refused with a 400 that says
  *   nothing about whether the code exists. Webhooks are not inputs a caller types and are left
  *   alone. A purchase id is a hash and is not read for digits where one is expected: the lookup
  *   route's `purchaseId`, the GraphQL variable of that name when the request uses it for the
- *   purchase alone, the purchase tool's argument. REST GET values and GraphQL queries use the
- *   list before validation.
+ *   purchase alone, the purchase tool's argument. REST GET values, GraphQL queries and the NGO
+ *   export use the list before validation.
  * - Logs: only counts and request numbers for hidden names.
  *
  * Hijacked replies bypass this hook. The CSV exports mask CNPs per written chunk
@@ -55,6 +55,8 @@ const WEBHOOK_PREFIX = '/api/v1/webhooks/';
 const GRAPHQL_PATH = '/api/v1/graphql';
 const MCP_PATH = '/api/v1/mcp';
 const AGENT_PREFIX = '/api/v1/agent';
+/** A search by POST, like GraphQL. */
+const NGO_EXPORT_PATH = '/api/v1/ngos/finder/export';
 const PURCHASE_LOOKUP_PATH = '/api/v1/procurement/da/purchases/lookup';
 
 const REFUSAL =
@@ -86,6 +88,7 @@ export const cnpSafeLogPath = (url: string): string => maskCnpForLog(decodedPath
 const isBodyChecked = (path: string): boolean =>
   path === GRAPHQL_PATH ||
   path === MCP_PATH ||
+  path === NGO_EXPORT_PATH ||
   path === AGENT_PREFIX ||
   path.startsWith(`${AGENT_PREFIX}/`);
 
@@ -400,7 +403,8 @@ export const registerCnpMask = (app: FastifyInstance): NameSource => {
       const names = request.hiddenNames;
       if (names?.hasSearchNames === true) {
         if (request.method === 'GET') request.query = names.rewriteSearch(request.query);
-        else if (route === GRAPHQL_PATH) request.body = names.rewriteSearch(request.body);
+        else if (route === GRAPHQL_PATH || route === NGO_EXPORT_PATH)
+          request.body = names.rewriteSearch(request.body);
       }
       return;
     }

@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest';
+
+import { ngoFinderFile } from '@/modules/ngos/core/finder-file.js';
+import {
+  NGO_FINDER_WORDS,
+  type NgoFinderQuestion,
+  type NgoFinderRow,
+} from '@/modules/ngos/core/finder.js';
+
+const edition = {
+  loadedYears: [2025, 2024, 2023],
+  snapshot: {
+    id: 'edition-2',
+    sourceDeclaredDate: '2026-11-01',
+    importedAt: '2026-11-03T08:00:00Z',
+    capturedAt: '2026-11-02T08:00:00Z',
+    refreshOverdue: false,
+    acceptedAt: null,
+    recordCount: 5,
+    isCurrent: true,
+    sourceUrl: 'https://rnong.just.ro/registru-ong',
+    coverageBasis: 'provided_artifact',
+    nationalCompleteness: 'unverified',
+  },
+};
+const row: NgoFinderRow = {
+  id: 'org-1',
+  sortNumber: 1,
+  registryNumber: '1/A/2001',
+  registrationDate: '2001-02-03',
+  name: 'ASOCIAȚIA "UNU", CLUJ',
+  nameWithheld: false,
+  category: 'association',
+  status: 'Inregistrat',
+  publicUtility: false,
+  countyCode: 'CJ',
+  county: 'CLUJ',
+  locality: 'Cluj-Napoca',
+  cui: '1000001',
+  entryCount: 1,
+  conflicts: [],
+  statementState: 'filed',
+  income: [
+    { fiscalYear: 2025, amount: '-1200', suspected: false, sourceUrl: null, sourceRowNumber: 3 },
+    { fiscalYear: 2024, amount: '0', suspected: true, sourceUrl: null, sourceRowNumber: 4 },
+    { fiscalYear: 2019, amount: null, suspected: null, sourceUrl: null, sourceRowNumber: 5 },
+  ],
+  incomeTrend: 'falling',
+  activity: 'probably_active',
+  activityReason: null,
+  signals: [
+    ['registry_status', 'registered', null, 'ngo_register'] as const,
+    ['statement', 'income_negative', 2025, 'finance_ministry'] as const,
+    ['statement', 'income_flagged', 2024, 'finance_ministry'] as const,
+    ['tax_registration', 'tax_active', null, 'tax_office'] as const,
+  ].map(([kind, value, fiscalYear, source]) => ({
+    kind,
+    value,
+    fiscalYear,
+    source,
+    asOf: kind === 'tax_registration' ? '2026-11-05' : null,
+    sourceUrl: null,
+  })),
+};
+const asked = { filter: {}, includeNeighbours: false };
+const lines = (rows: readonly NgoFinderRow[], request: NgoFinderQuestion = asked) =>
+  ngoFinderFile({ rows, ...edition }, request, '2027-01-05').split('\r\n');
+const FIRST_ROW = 10;
+
+describe('the file of the NGO finder', () => {
+  it('says what was asked, when and from which sources, then names its columns', () => {
+    expect(lines([])).toEqual([
+      '\uFEFF# Organizații din Registrul național ONG, listă filtrată pe transparenta.eu',
+      '# Filtre: niciunul',
+      '# Exportat la 2027-01-05; organizații în fișier: 0',
+      '# Registrul național ONG (Ministerul Justiției): exportul din 2026-11-02, https://rnong.just.ro/registru-ong',
+      '# Situații financiare (Ministerul Finanțelor): anii 2025, 2024, 2023',
+      '# „nu avem” la situații financiare: lipsesc din fișierele încărcate, sunt reținute fiindcă două copii oficiale diferă, sau CIF-ul a fost legat după ultima încărcare. Nu înseamnă că organizația nu le-a depus.',
+      '# Starea fiscală: ANAF; data este pe fiecare rând',
+      '# Veniturile sunt în lei, neajustate cu inflația. O celulă goală înseamnă necunoscut, nu zero.',
+      '# Tendința compară anii 2025, 2024 și 2023, dacă îi avem pe toți. O celulă goală înseamnă fără tendință, nu venituri constante.',
+      'Număr în registru,Data în registru,Denumire,Formă,Stare în registru,Utilitate publică,Județ,Localitate,CIF,Câmpuri cu valori diferite,Activitate,Motiv,Situații financiare,An 1,Venituri 1 (lei),Verificare 1,An 2,Venituri 2 (lei),Verificare 2,An 3,Venituri 3 (lei),Verificare 3,Tendința veniturilor,Starea la ANAF,La data',
+      '',
+    ]);
+  });
+
+  it("repeats the visitor's filters, each on the one line", () => {
+    const filter = {
+      name: { contains: 'Șansă\n,=1+1' },
+      registryNumber: { eq: '1/A/2001' },
+      cui: { eq: 'RO1000001' },
+      countyCode: { eq: 'CJ' },
+      locality: { contains: 'Huedin' },
+      category: { eq: 'foundation' },
+      status: { in: ['Radiat', 'Dizolvata'] },
+      publicUtility: { eq: false },
+      income: { gte: '0', lte: '10000' },
+      incomeTrend: { eq: 'mixed' },
+      activity: { in: ['active', 'probably_active'] },
+    };
+    expect(lines([], { filter, includeNeighbours: true })[1]).toBe(
+      '# Filtre: denumire: Șansă 1 1; număr în registru: 1/A/2001; CIF: RO1000001; județ: CJ și județele vecine; localitate: Huedin; formă: Fundație; stare în registru: Radiat sau Dizolvata; utilitate publică: nu; venituri: de la 0 lei până la 10000 lei; tendința veniturilor: fără o direcție clară; activitate: Activă sau Probabil activă'
+    );
+    expect(lines([], { filter: { income: { lte: '-1' } }, includeNeighbours: false })[1]).toBe(
+      '# Filtre: venituri: până la -1 lei'
+    );
+  });
+
+  it('says when the register already has a newer edition', () => {
+    const older = { ...edition, snapshot: { ...edition.snapshot, isCurrent: false } };
+    const text = ngoFinderFile({ rows: [], ...older }, asked, '2027-01-05').split('\r\n');
+    expect(text[4]).toBe(
+      '# Registrul are deja un export mai nou; acest fișier încă nu îl folosește.'
+    );
+    expect(text).toHaveLength(lines([]).length + 1);
+  });
+
+  it('writes one line per organization, a negative income as a number', () => {
+    expect(lines([row, row]).slice(FIRST_ROW)).toEqual([
+      ...Array<string>(2).fill(
+        '1/A/2001,2001-02-03,"ASOCIAȚIA ""UNU"", CLUJ",Asociație,Inregistrat,nu,CLUJ,Cluj-Napoca,1000001,,Probabil activă,,da,2025,-1200,,2024,0,de verificat,2019,,neevaluat,în scădere,activă,2026-11-05'
+      ),
+      '',
+    ]);
+  });
+
+  it('leaves unknown cells empty and says where entries disagree', () => {
+    const unclear: NgoFinderRow = {
+      ...row,
+      name: '=HYPERLINK("x")',
+      registrationDate: null,
+      status: null,
+      publicUtility: null,
+      locality: null,
+      cui: null,
+      conflicts: ['status', 'locality'],
+      activity: 'unclear',
+      activityReason: 'status_disagrees',
+      statementState: 'no_approved_cui',
+      income: [],
+      incomeTrend: null,
+      signals: row.signals.map((signal) => ({ ...signal, value: 'no_approved_cui', asOf: null })),
+    };
+    expect(lines([unclear])[FIRST_ROW]).toBe(
+      '1/A/2001,,"\'=HYPERLINK(""x"")",Asociație,,,CLUJ,,,"starea, localitatea",Neclară,Intrările organizației din registru au stări diferite.,fără CIF legat,,,,,,,,,,,fără CIF legat,'
+    );
+  });
+
+  it('has a Romanian text for every word of the finder', () => {
+    const texts = [
+      ...NGO_FINDER_WORDS.NgoFinderActivity.map((activity) => ({ activity })),
+      ...NGO_FINDER_WORDS.NgoFinderReason.map((activityReason) => ({ activityReason })),
+      ...NGO_FINDER_WORDS.NgoFinderTrend.map((incomeTrend) => ({ incomeTrend })),
+      ...NGO_FINDER_WORDS.NgoFinderConflict.map((conflict) => ({ conflicts: [conflict] })),
+      ...NGO_FINDER_WORDS.NgoFinderStatementState.map((statementState) => ({ statementState })),
+    ].map((change) => lines([{ ...row, ...change }])[FIRST_ROW]);
+    const words = Object.values(NGO_FINDER_WORDS).flat();
+    const file = texts.join();
+    expect(words.filter((word) => word.includes('_') && file.includes(word))).toEqual([]);
+    expect(file).not.toContain('undefined');
+  });
+});

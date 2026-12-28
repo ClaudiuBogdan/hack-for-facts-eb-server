@@ -186,14 +186,21 @@ export interface NgoFinderPage {
   readonly loadedYears: readonly number[];
   readonly snapshot: NgoRegistrySnapshot;
 }
-export interface NgoFinderRequest {
+export interface NgoFinderQuestion {
   readonly filter: FilterInput;
   readonly includeNeighbours: boolean;
+}
+export interface NgoFinderRequest extends NgoFinderQuestion {
   readonly first: number;
   readonly after?: string;
 }
+/** Every matching row in the list's order; none when there are more than `limit`. */
+export type NgoFinderList = Pick<NgoFinderPage, 'totalCount' | 'loadedYears' | 'snapshot'> & {
+  readonly rows: readonly NgoFinderRow[];
+};
 export interface NgoFinderRepository {
   page(request: NgoFinderRequest): Promise<Result<NgoFinderPage, ApiError>>;
+  all(question: NgoFinderQuestion, limit: number): Promise<Result<NgoFinderList, ApiError>>;
 }
 
 export const getNgoFinderPage = (

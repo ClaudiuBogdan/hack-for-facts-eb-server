@@ -22,9 +22,10 @@ import {
   NGO_FINDER_WORDS,
   ngoFinderFilterSpec,
   type NgoFinderCount,
+  type NgoFinderList,
   type NgoFinderPage,
+  type NgoFinderQuestion,
   type NgoFinderRepository,
-  type NgoFinderRequest,
   type NgoFinderRow,
 } from '../../core/finder.js';
 
@@ -122,7 +123,7 @@ const readEdition = async (trx: Kysely<ProdDatabase>) => {
 
 type Condition = ReturnType<typeof sql>;
 const conditionsOf = (
-  request: Pick<NgoFinderRequest, 'filter' | 'includeNeighbours'>
+  request: NgoFinderQuestion
 ): Result<{ readonly others: Condition; readonly county: Condition | null }, ApiError> => {
   const code = request.filter['countyCode']?.['eq'];
   return toConditionBuilders(ngoFinderFilterSpec, request.filter).map((conditions) => ({
@@ -149,11 +150,11 @@ interface CountRow {
  * scan passes every row the filter finds, so it also finds a withheld name that still carries
  * what would identify the organization, on this page or not.
  */
-const readCounts = async (
-  trx: Kysely<ProdDatabase>,
-  others: Condition,
-  county: Condition | null
-): Promise<
+const readCounts = async ({
+  trx,
+  others,
+  county,
+}: Read): Promise<
   Result<Pick<NgoFinderPage, 'totalCount' | 'unclearCountyCount' | 'counts'>, ApiError>
 > => {
   const { rows } = await sql<CountRow>`
@@ -163,7 +164,8 @@ const readCounts = async (
       coalesce(a.county_code, a.entity_kind, a.source_registry_status, a.activity) as value,
       count(*) filter (where ${county ?? sql`true`}) as count,
       count(*) filter (where a.county_code is null) as unclear_county,
-      bool_or(a.name_withheld and (a.organization_cui is not null or a.band_income is not null
+      bool_or(a.name_withheld and (a.organization_cui is not null or a.normalized_name is not null
+        or a.band_income is not null or a.income_trend is not null
         or a.income <> '[]'::jsonb)) as broken
     from ngo.registry_activity a
     where ${others}
@@ -193,53 +195,87 @@ const readCounts = async (
 const checkedRows = (rows: unknown): Result<Static<typeof RowsSchema>, ApiError> =>
   Value.Check(RowsSchema, rows) ? ok(rows) : err(notAsAgreed());
 
+/** One view of the data for all reads of an answer. */
+interface Read {
+  readonly trx: Kysely<ProdDatabase>;
+  readonly edition: NonNullable<Awaited<ReturnType<typeof readEdition>>>;
+  readonly others: Condition;
+  readonly county: Condition | null;
+}
+const answer = async <T>(
+  db: Kysely<ProdDatabase>,
+  question: NgoFinderQuestion,
+  read: (context: Read) => Promise<Result<T, ApiError>>
+): Promise<Result<T, ApiError>> => {
+  const conditions = conditionsOf(question);
+  if (conditions.isErr()) return err(conditions.error);
+  try {
+    return await withRegistrySnapshot(db, async (trx) => {
+      const edition = await readEdition(trx);
+      return edition === undefined
+        ? err(notPublished())
+        : await read({ trx, edition, ...conditions.value });
+    });
+  } catch (error) {
+    return err(readError(error));
+  }
+};
+const readRows = async (
+  { trx, others, county }: Read,
+  after: number,
+  limit: number
+): Promise<Result<NgoFinderRow[], ApiError>> => {
+  const { rows } = await sql<NgoFinderRow>`select ${COLUMNS} from ngo.registry_activity a
+    where ${others} and ${county ?? sql`true`} and a.sort_number > ${after}
+    order by a.sort_number limit ${limit}`.execute(trx);
+  return checkedRows(rows);
+};
+
 export const makeNgoFinderRepo = (db: Kysely<ProdDatabase>): NgoFinderRepository => ({
-  async page(request) {
-    const conditions = conditionsOf(request);
-    if (conditions.isErr()) return err(conditions.error);
-    const { others, county } = conditions.value;
-    try {
-      return await withRegistrySnapshot(
-        db,
-        async (trx): Promise<Result<NgoFinderPage, ApiError>> => {
-          const edition = await readEdition(trx);
-          if (edition === undefined) return err(notPublished());
-          const cursor = {
-            sort: ngoFinderFilterSpec.sort.default,
-            dir: 'asc' as const,
-            fhash: filterHash(
-              `${edition.source_snapshot_id}:${String(request.includeNeighbours)}:${fhashFor(ngoFinderFilterSpec, request.filter)}`
-            ),
-          };
-          let last = 0;
-          if (request.after !== undefined) {
-            const decoded = decodeCursor(request.after, cursor);
-            if (decoded.isErr()) return err(decoded.error);
-            last = Number(decoded.value.keys[0]);
-            if (!Number.isInteger(last))
-              return err(invalidInput('malformed cursor; restart pagination', 'cursor'));
-          }
-          const { rows } = await sql<NgoFinderRow>`select ${COLUMNS} from ngo.registry_activity a
-            where ${others} and ${county ?? sql`true`} and a.sort_number > ${last}
-            order by a.sort_number limit ${request.first + 1}`.execute(trx);
-          const items = checkedRows(rows.slice(0, request.first));
-          if (items.isErr()) return err(items.error);
-          const counts = await readCounts(trx, others, county);
-          if (counts.isErr()) return err(counts.error);
-          return ok({
-            edges: items.value.map((node) => ({
-              node,
-              cursor: buildNextCursor({ ...cursor, lastKeys: [node.sortNumber] }),
-            })),
-            hasNext: rows.length > request.first,
-            ...counts.value,
-            loadedYears: edition.loaded_years,
-            snapshot: mapRegistrySnapshot(edition),
-          });
-        }
-      );
-    } catch (error) {
-      return err(readError(error));
-    }
-  },
+  page: (request) =>
+    answer<NgoFinderPage>(db, request, async (read) => {
+      const { edition } = read;
+      const cursor = {
+        sort: ngoFinderFilterSpec.sort.default,
+        dir: 'asc' as const,
+        fhash: filterHash(
+          `${edition.source_snapshot_id}:${String(request.includeNeighbours)}:${fhashFor(ngoFinderFilterSpec, request.filter)}`
+        ),
+      };
+      let last = 0;
+      if (request.after !== undefined) {
+        const decoded = decodeCursor(request.after, cursor);
+        if (decoded.isErr()) return err(decoded.error);
+        last = Number(decoded.value.keys[0]);
+        if (!Number.isInteger(last))
+          return err(invalidInput('malformed cursor; restart pagination', 'cursor'));
+      }
+      const rows = await readRows(read, last, request.first + 1);
+      if (rows.isErr()) return err(rows.error);
+      const counts = await readCounts(read);
+      if (counts.isErr()) return err(counts.error);
+      return ok({
+        edges: rows.value.slice(0, request.first).map((node) => ({
+          node,
+          cursor: buildNextCursor({ ...cursor, lastKeys: [node.sortNumber] }),
+        })),
+        hasNext: rows.value.length > request.first,
+        ...counts.value,
+        loadedYears: edition.loaded_years,
+        snapshot: mapRegistrySnapshot(edition),
+      });
+    }),
+  all: (question, limit) =>
+    answer<NgoFinderList>(db, question, async (read) => {
+      const counts = await readCounts(read);
+      if (counts.isErr()) return err(counts.error);
+      const { totalCount } = counts.value;
+      const rows = totalCount > limit ? ok([]) : await readRows(read, 0, limit);
+      return rows.map((all) => ({
+        totalCount,
+        rows: all,
+        loadedYears: read.edition.loaded_years,
+        snapshot: mapRegistrySnapshot(read.edition),
+      }));
+    }),
 });

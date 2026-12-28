@@ -41,15 +41,12 @@ beforeAll(async () => {
 afterAll(async () => teardownDisposablePostgres(container, async () => db?.destroy()));
 
 const rows = (list: readonly Partial<FinderTableRow>[]) => setFinderRows(pool, list);
-const ask = (request: Partial<NgoFinderRequest> = {}) => {
+const finder = () => {
   if (db === undefined) throw new Error('no database');
-  return makeNgoFinderRepo(db).page({
-    filter: {},
-    includeNeighbours: false,
-    first: 20,
-    ...request,
-  });
+  return makeNgoFinderRepo(db);
 };
+const ask = (request: Partial<NgoFinderRequest> = {}) =>
+  finder().page({ filter: {}, includeNeighbours: false, first: 20, ...request });
 const page = async (request: Partial<NgoFinderRequest> = {}) => {
   const { edges, hasNext, ...rest } = (await ask(request))._unsafeUnwrap();
   const items = edges.map((edge) => edge.node);
@@ -223,15 +220,34 @@ describe('the list of the NGO finder', () => {
       statement_state: 'no_approved_cui',
       income: [],
       band_income: null,
+      normalized_name: null,
     };
     await rows([{ ...withheld, ...cleared }]);
     expect((await page()).items).toMatchObject([{ name: 'neutral text', cui: null, income: [] }]);
-    // Also when the row is not on the page itself: the filter would have told its value.
+    // Also when the row is not on the page itself.
     const { income } = COMPLETE_ROW;
-    for (const kept of [{ organization_cui: '1000001' }, { income }, { band_income: '500' }]) {
+    for (const kept of [
+      { organization_cui: '1000001' },
+      { income },
+      { band_income: '500' },
+      { income_trend: 'rising' },
+      { normalized_name: 'asociatia_exemplu' },
+    ]) {
       await rows([{}, { ...withheld, ...cleared, ...kept }]);
       expect((await ask({ first: 1 }))._unsafeUnwrapErr().type).toBe('Database');
     }
+  });
+
+  it('reads the same rows for the file as for the list, or none above the limit', async () => {
+    await rows([{ sort_number: 3 }, { sort_number: 1 }, { sort_number: 2, county_code: 'B' }]);
+    const question = { filter: { countyCode: { eq: 'CJ' } }, includeNeighbours: true };
+    const file = async (limit: number) => (await finder().all(question, limit))._unsafeUnwrap();
+    const { items, totalCount, snapshot, loadedYears } = await page(question);
+    expect(items.map((item) => item.sortNumber)).toEqual([1, 3]);
+    expect(await file(2)).toEqual({ rows: items, totalCount, snapshot, loadedYears });
+    expect(await file(1)).toMatchObject({ rows: [], totalCount: 2 });
+    await rows([]);
+    expect((await finder().all(question, 2))._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
   });
 
   it('is unavailable without rows, and fails on a word it does not know', async () => {
