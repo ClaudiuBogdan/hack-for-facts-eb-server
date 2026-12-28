@@ -17,7 +17,10 @@ const words = (value: string, adaptiveQuery = false): Set<string> => {
   const normalized = value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   // Ignore only a directly excluded mention. A separate payment request still counts.
   const text = adaptiveQuery
-    ? normalized.replace(/\b(?:(?:not|excluding)\s+payments?|(?:nu|fara)\s+plati(?:le)?)\b/gu, ' ')
+    ? normalized.replace(
+        /\b(?:(?:not|excluding)\s+payments?|(?:nu|fara)\s+plat(?:a|i(?:le)?))\b/gu,
+        ' '
+      )
     : normalized;
   return new Set((text.match(/[a-z]{3,}/g) ?? []).filter((term) => !ignored.has(term)));
 };
@@ -60,7 +63,7 @@ const cues: Readonly<Record<string, string>> = {
   list_election_competitors: 'candidates parties candidati competitori',
   get_pnrr_status: 'availability status release versiune versiunea sursei starea',
   aggregate_pnrr_payments:
-    'payments payment cash disbursements componente platite platile plati platilor',
+    'payments payment cash disbursements componente platite platile plati platilor plata',
   rank_pnrr_contractors:
     'contractors contractor participation participations contractori contractorilor contractanți contractanților participări participările participanți clasament',
   get_pnrr_project_history: 'history istoric',
@@ -198,6 +201,22 @@ export function buildToolIndex(names: readonly string[]) {
       add('resolve_reference_filter');
       add('search_reference_public_entities');
     }
+    const company = hasAny(
+      query,
+      'firma firmei firme companie compania companiei companii societate societatea societatii societati srl company companies firm business'
+    );
+    const companyPayments = company && relevance('aggregate_pnrr_payments') > 0;
+    // Either source can fall below the two highest scores on a cross-source question.
+    if (explicit === undefined && company && hasAny(query, 'pnrr redresare recovery')) {
+      const compareProfile =
+        companyPayments &&
+        hasAny(query, 'profile profiles snapshot profil profilul profilului fisa fisei');
+      if (compareProfile) add('aggregate_pnrr_payments');
+      if (compareProfile || relevance('get_entity_snapshot') > 0) {
+        add('get_company_snapshot');
+        add('resolve_company_filter');
+      }
+    }
     for (const dataset of ranked) {
       switch (dataset.id) {
         case 'town-hall':
@@ -235,16 +254,8 @@ export function buildToolIndex(names: readonly string[]) {
           break;
         case 'pnrr-money':
           add('get_pnrr_status');
-          // Beneficiary payments are keyed by CUI, including when a user supplies only a name.
-          if (
-            relevance('aggregate_pnrr_payments') > 0 &&
-            hasAny(
-              query,
-              'firma firmei firme companie compania companiei companii societate societatea societatii societati srl company companies firm business'
-            )
-          ) {
-            add('resolve_company_filter');
-          }
+          // Beneficiary payments require a CUI, including when a user supplies only a name.
+          if (companyPayments) add('resolve_company_filter');
           break;
         case 'elections':
           add('list_election_events');
