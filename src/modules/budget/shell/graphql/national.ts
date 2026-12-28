@@ -639,6 +639,10 @@ export const nationalTypeDefs = /* GraphQL */ `
     rowRoles: [BudgetApprovedRowRole!]
     creditTypes: [BudgetCreditType!]
     capitols: [String!]
+    """
+    Return only records whose codes below the chapter are all blank.
+    """
+    chapterLevelOnly: Boolean
   }
 
   input BudgetExecutionReleasesInput {

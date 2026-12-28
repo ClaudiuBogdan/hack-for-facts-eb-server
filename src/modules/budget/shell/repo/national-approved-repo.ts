@@ -642,6 +642,13 @@ export const recordsPageSql = (request: ApprovedRecordsPageRequest) => {
   if (query.capitols !== null) {
     filters.push(sql`btrim(l.capitol) = any(${[...query.capitols]}::text[])`);
   }
+  // Check the whole record before applying the page limit, including its forecast slots.
+  const level =
+    query.chapterLevelOnly === true
+      ? sql`having bool_and(btrim(l.subcapitol) = '' and btrim(l.paragraf) = ''
+        and btrim(coalesce(l.grupa, '')) = '' and btrim(coalesce(l.titlu, '')) = ''
+        and btrim(l.articol) = '' and btrim(l.alineat) = '')`
+      : sql``;
   if (request.after !== null) {
     filters.push(sql`(l.interpretation_id collate "C" > ${request.after.interpretationId}
       or (l.interpretation_id = ${request.after.interpretationId}
@@ -654,6 +661,7 @@ export const recordsPageSql = (request: ApprovedRecordsPageRequest) => {
       from budget.approved_budget_lines l
       where ${sql.join(filters, sql` and `)}
       group by l.interpretation_id, l.record_index
+      ${level}
       order by l.interpretation_id collate "C", l.record_index
       limit ${request.limit}
     )

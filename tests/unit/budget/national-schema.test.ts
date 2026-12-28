@@ -30,7 +30,7 @@ const registry: ContributorRegistry = {
 };
 
 describe('national GraphQL slice', () => {
-  it('serves exactly the reviewed v3 SDL plus the approved authorityCode delta', () => {
+  it('serves exactly the reviewed v3 SDL with the approved record filters', () => {
     expect(definitions(nationalTypeDefs)).toEqual(definitions(fixture));
   });
 
