@@ -59,6 +59,45 @@ const execute = async (
 };
 
 describe('bounded bilingual selection', () => {
+  it.each([
+    ['What was the 2024 turnover of the company with CUI 123456?', 'get_company_financials'],
+    ['Ce cifră de afaceri a avut firma cu CUI 123456 în 2024?', 'get_company_financials'],
+    ['La votul senat:44-A, cum a votat grupul Nord?', 'get_parliament_vote'],
+    ['Compare group voting cohesion in the Senate.', 'rank_parliament_vote_cohesion'],
+    ['Rezultatul votului din Senat pentru legea X', 'get_parliament_law_lineage'],
+    ['Largest spending increase by economic code between 2022 and 2023?', 'compare_budget_lines'],
+    ['Compară diferențele pe coduri în execuția detaliată de cheltuieli.', 'compare_budget_lines'],
+    [
+      'State budget revenue series of own-year approvals. Was there an increase?',
+      'get_budget_approved_series',
+    ],
+    ['Cifra de afaceri din bilanțuri pe județe și ani', 'aggregate_companies'],
+    [
+      'Which supplier led by direct acquisition count? Are these payments?',
+      'aggregate_procurement',
+    ],
+    ['Progres la ultima dată observată în istoricul PNRR', 'get_pnrr_project_history'],
+  ])('keeps the requested operation on the initial menu: %s', (q, target) => {
+    const current = buildToolIndex(names).select(q);
+    expect(current.initial).toContain(target);
+    expect(current.initial.length).toBeLessThanOrEqual(PACK_SIZE);
+    expect(buildToolIndex(names.filter((n) => n !== target)).select(q).initial).not.toContain(
+      target
+    );
+  });
+
+  it('respects explicit datasets even when the question mentions a different analysis', () => {
+    const index = buildToolIndex(names);
+    for (const [q, dataset, other] of [
+      ['Turnover for firms by county', 'statements', 'aggregate_companies'],
+      ['Top supplier in direct acquisitions', 'direct', 'aggregate_procurement'],
+      ['Vote cdep:901101', 'acts', 'get_parliament_vote'],
+    ] as const) {
+      const current = index.select(q, dataset);
+      expect([...current.initial, ...[...current.expansions.values()].flat()]).not.toContain(other);
+    }
+  });
+
   it('keeps every operation in one pack with a stable id', () => {
     const groups = DATASET_IDS.flatMap((id) => Object.entries(DATASETS[id].packs));
     expect(new Set(groups.map(([id]) => id)).size).toBe(groups.length);

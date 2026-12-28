@@ -288,7 +288,7 @@ export const DATASETS = {
     ro: 'Statistici despre firme',
     en: 'Company aggregates',
     terms:
-      'agregate firme distribuția cifrei de afaceri pe județe bilanțuri raportate cohortă companies analytics by counties breakdown filers aggregated',
+      'agregate firme distribuția cifrei de afaceri pe județe bilanțuri raportate cohortă companies analytics by counties breakdown filers aggregated filings headcounts raportori efectivelor',
     packs: {
       'company-analysis': ['get_company_analysis_release', 'aggregate_companies'],
     },

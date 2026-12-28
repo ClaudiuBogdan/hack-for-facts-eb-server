@@ -74,7 +74,7 @@ const cues: Readonly<Record<string, string>> = {
     'payments payment cash disbursements componente platite platile plati platilor plata',
   rank_pnrr_contractors:
     'contractors contractor participation participations contractori contractorilor contractanți contractanților participări participările participanți participant participants contractorii contractant contractantul contractat contractata contracted subcontractor subcontractors subcontractori subcontractorii subcontractant subcontractanți',
-  get_pnrr_project_history: 'history istoric',
+  get_pnrr_project_history: 'history istoric istoricul progress progres observations observate',
   get_pnrr_project_facets: 'facets counts repartitie distributie',
   list_pnrr_verification_signals: 'signals quality semnale calitate',
   get_pnrr_county: 'county judet judetul',
@@ -85,6 +85,12 @@ const cues: Readonly<Record<string, string>> = {
   get_budget_approved_series: 'evolution trend evolutie series approvals aprobari',
   list_budget_approved_records: 'rows records randuri pozitii',
   get_budget_national_execution_series: 'cumulat deficit lunar monthly',
+  get_company_analysis_release:
+    'edition release available coverage editie disponibilitate disponibila acoperire',
+  aggregate_companies:
+    'turnover filers firms county counties headcounts angajati afaceri judet judete judetele',
+  aggregate_procurement:
+    'supplier suppliers furnizor furnizori furnizorii ranking ranked lider lideri condus led clasament',
   aggregate_procurement_totals:
     'totals totaluri cumparatorii cumparatori buyers ceilings plafoane modifications modificari',
   aggregate_procurement_da_totals:
@@ -215,8 +221,15 @@ export function buildToolIndex(names: readonly string[]) {
     // Keep an entry point for each distinct intent. Fill the rest from the
     // strongest matches and their prerequisites before using the fallback.
     for (const names of byIntent) if (names[0] !== undefined) add(names[0]);
-    if (explicit === undefined && /\b(?:senat|cdep):[a-z0-9]/iu.test(text))
-      add('get_parliament_vote');
+    if (explicit === undefined) {
+      // A division key names one vote. A supplier or county breakdown needs an
+      // aggregate, even when individual acquisitions or statements rank higher.
+      if (/\b(?:senat|cdep):[a-z0-9]/iu.test(text)) add('get_parliament_vote');
+      if (ranked.some((d) => d.id === 'direct') && relevance('aggregate_procurement') > 0)
+        add('aggregate_procurement');
+      if (ranked.some((d) => d.id === 'statements') && relevance('aggregate_companies') >= 2)
+        add('aggregate_companies');
+    }
     if (explicit === undefined && (ranked[0]?.score ?? 0) < 6) previous.slice(0, 2).forEach(add);
     if (
       ranked.some((d) => d.id === 'identity') &&
