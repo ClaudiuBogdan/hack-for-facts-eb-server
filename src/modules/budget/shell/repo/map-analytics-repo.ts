@@ -111,9 +111,13 @@ export const canReadTotals = (q: LegacyAggregateQuery): boolean => {
 
 /**
  * Whether the stored totals are as new as the lines of these years: the last full refresh began after every
- * load that wrote them had ended. A load notes its end shortly before it commits, hence the ten minutes; they
- * are a margin, not a guarantee. A load without an end, or without a record, counts as newer. A change made
- * without a load is not seen before the next refresh.
+ * load had ended. A load notes its end shortly before it commits, hence the ten minutes; they are a margin,
+ * not a guarantee.
+ * - The loads that wrote a report of these years, under any name.
+ * - Every recorded load of the lines, whatever its years and its outcome: it can have removed lines and left no
+ *   report behind. Left out are only the dead ones of before the compared refresh, also when their record was
+ *   closed later.
+ * A load without an end counts as newer. A change made without a load is not seen before the next refresh.
  */
 const totalsAreCurrentSql = (years: readonly number[]) => sql<{ current: boolean }>`
   with refresh as (
@@ -126,6 +130,13 @@ const totalsAreCurrentSql = (years: readonly number[]) => sql<{ current: boolean
   select coalesce(refresh.began >= ${COMPARED_TOTALS.refreshBegan}::timestamptz, false) and not exists (
     select 1 from loads left join etl.load_runs run on run.run_id = loads.build_run_id
     where coalesce(run.finished_at, 'infinity') + interval '10 minutes' > refresh.began
+  ) and not exists (
+    select 1 from etl.load_runs run
+    where run.source_id = 'anaf-extranet'
+      and run.target_table in ('budget.execution_line_items', 'budget.execution_line_items:partial')
+      and not (run.started_at < ${COMPARED_TOTALS.refreshBegan}::timestamptz
+        and run.status in ('running', 'abandoned'))
+      and coalesce(run.finished_at, 'infinity') + interval '10 minutes' > refresh.began
   ) as current
   from refresh
 `;
@@ -210,7 +221,7 @@ const totalsAreCurrent = async (
   years: readonly number[]
 ): Promise<boolean> => {
   try {
-    await sql`set local statement_timeout = 5000`.execute(trx);
+    await sql`set local statement_timeout = 1000`.execute(trx);
     return (await totalsAreCurrentSql(years).execute(trx)).rows[0]?.current === true;
   } catch (cause) {
     throw new TotalsCheckError('The stored budget totals could not be checked', { cause });
@@ -221,8 +232,8 @@ export const makeBudgetMapRepo = (
   db: Kysely<ProdDatabase>,
   options?: {
     readonly fundingSourceMap?: FundingSourceMapLoader;
-    /** Told when the stored totals could not be checked and the map was read from the lines. */
-    readonly onTotalsCheckError?: (error: Error) => void;
+    /** Told when a map is read from the lines because the totals are not current or, with the error, not checked. */
+    readonly onTotalsNotUsed?: (error?: Error) => void;
   }
 ): BudgetMapRepo => {
   const fundingSourceMap = options?.fundingSourceMap ?? makeFundingSourceMap(db);
@@ -245,6 +256,7 @@ export const makeBudgetMapRepo = (
             .setAccessMode('read only')
             .execute(async (trx) => {
               const current = checkTotals && (await totalsAreCurrent(trx, totalsYears));
+              if (checkTotals && !current) options?.onTotalsNotUsed?.();
               await sql`set local statement_timeout = 30000`.execute(trx);
               const amounts: (readonly BudgetMapYear[])[] = [];
               for (const q of queries) {
@@ -262,7 +274,7 @@ export const makeBudgetMapRepo = (
             });
         return await read(totalsYears.length > 0).catch((error: unknown) => {
           if (!(error instanceof TotalsCheckError)) throw error;
-          options?.onTotalsCheckError?.(error);
+          options?.onTotalsNotUsed?.(error);
           return read(false);
         });
       } catch (cause) {

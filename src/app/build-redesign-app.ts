@@ -853,8 +853,11 @@ ${DATASETS_LIST_TYPEDEFS}`,
       installErrorHandler: deps.embeddedUserStore === undefined,
       budget: {
         repo: makeBudgetMapRepo(kernel.db, {
-          onTotalsCheckError: (error) => {
-            app.log.warn({ err: error }, 'budget map read from the lines: totals not checked');
+          onTotalsNotUsed: (error) => {
+            app.log.warn(
+              { err: error },
+              `budget map read from the lines: totals not ${error === undefined ? 'current' : 'checked'}`
+            );
           },
         }),
         factors: nativeBudgetFactors,
