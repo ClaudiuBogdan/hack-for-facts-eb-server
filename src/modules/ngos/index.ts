@@ -1,5 +1,6 @@
 import './shell/db/schema.js';
 
+import { makeNgoFinderResolvers, ngoFinderTypeDefs } from './shell/graphql/finder-schema.js';
 import {
   makeNgoOrganizationResolvers,
   ngoOrganizationTypeDefs,
@@ -13,6 +14,7 @@ import { makeNgoOrganizationRepo } from './shell/repo/organization-repo.js';
 import { makeNgoProfileRepo } from './shell/repo/profile-repo.js';
 import { makeNgoRegistryRepo } from './shell/repo/registry-repo.js';
 
+import type { PermissionCheck } from './core/finder-access.js';
 import type { GraphqlSlice, ProdDatabase } from '@/modules/shared/index.js';
 import type { Kysely } from 'kysely';
 
@@ -20,6 +22,8 @@ export const makeNgosModule = (deps: {
   db: Kysely<ProdDatabase>;
   enabled?: boolean;
   clientBaseUrl?: string;
+  /** The permission check of the NGO finder; absent, the finder is off. */
+  finderPermissions?: PermissionCheck;
 }) => {
   const repo = makeNgoRegistryRepo(deps.db, deps.enabled ?? false);
   const profileRepo = makeNgoProfileRepo(deps.db, deps.enabled ?? false);
@@ -31,13 +35,15 @@ export const makeNgosModule = (deps: {
     organizationRepo,
     graphqlSlice: {
       source: 'ngos',
-      typeDefs: ngoRegistryTypeDefs + ngoProfileTypeDefs + ngoOrganizationTypeDefs,
+      typeDefs:
+        ngoRegistryTypeDefs + ngoProfileTypeDefs + ngoOrganizationTypeDefs + ngoFinderTypeDefs,
     } satisfies GraphqlSlice,
     graphqlResolvers: {
       Query: {
         ...makeNgoRegistryResolvers(repo).Query,
         ...makeNgoProfileResolvers(profileRepo).Query,
         ...organizationResolvers.Query,
+        ...makeNgoFinderResolvers(deps.finderPermissions).Query,
       },
       NgoRegistryProfile: organizationResolvers.NgoRegistryProfile,
       NgoOrganizationProfile: organizationResolvers.NgoOrganizationProfile,

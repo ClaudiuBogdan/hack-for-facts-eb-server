@@ -81,6 +81,7 @@ import {
   LEGACY_FACTOR_SET_ID,
   LEGACY_FACTOR_SET_DIGEST,
 } from '../modules/budget/index.js';
+import { makeClerkCampaignAdminPermissionAuthorizer } from '../modules/campaign-admin/index.js';
 import { makeClerkUserDeletionRoutes } from '../modules/clerk-webhooks/index.js';
 import { makeCompaniesModule } from '../modules/companies/index.js';
 import { makeCourtAuditsModule } from '../modules/court-audits/index.js';
@@ -210,6 +211,8 @@ export interface BuildRedesignAppDeps {
   readonly judicialUsualCounts?: boolean;
   /** Enabled only after RNONG privacy, role-isolation and data release gates. */
   readonly ngoRegistryEnabled?: boolean;
+  /** The NGO finder (env NGO_FINDER_ENABLED); needs `userData.clerkSecretKey`, else it stays off. */
+  readonly ngoFinderEnabled?: boolean;
   /** Enabled only after the public-enterprise views are applied and the data qualified. */
   readonly publicEnterprisesEnabled?: boolean;
   readonly anafSecondaryLinksEnabled?: boolean;
@@ -650,10 +653,18 @@ export const registerRedesignSurface = async (
   let procurementCaRoutes: import('fastify').FastifyPluginAsync | undefined;
 
   if (enabledModules.includes('ngos')) {
+    const clerkSecretKey = deps.userData?.clerkSecretKey?.trim() ?? '';
     const ngos = makeNgosModule({
       db: kernel.db,
       enabled: deps.ngoRegistryEnabled ?? false,
       ...(deps.clientBaseUrl === undefined ? {} : { clientBaseUrl: deps.clientBaseUrl }),
+      ...(deps.ngoFinderEnabled === true &&
+        clerkSecretKey !== '' && {
+          finderPermissions: makeClerkCampaignAdminPermissionAuthorizer({
+            secretKey: clerkSecretKey,
+            logger: app.log as Logger,
+          }),
+        }),
     });
     moduleSlices.push(ngos.graphqlSlice);
     moduleResolvers.push(ngos.graphqlResolvers);

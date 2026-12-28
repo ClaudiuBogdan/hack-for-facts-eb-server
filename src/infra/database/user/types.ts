@@ -354,6 +354,16 @@ export interface InsDatasetRequests {
   created_at: Generated<Timestamp>;
 }
 
+// Records of exported NGO finder files (docs/USER-DATA-ANONYMIZATION.md)
+export interface NgoFinderExports {
+  id: Generated<string>;
+  user_id: string | null;
+  exported_at: GeneratedTimestamp;
+  filters: JSONColumnType<Record<string, unknown>> | null;
+  row_count: number;
+  data_edition: string;
+}
+
 export type NotificationEventStatus =
   'pending' | 'resolving' | 'resolved' | 'conflicted' | 'failed';
 
@@ -689,6 +699,7 @@ export interface UserDatabase {
   agentconversations: AgentConversations;
   agentmessages: AgentMessages;
   ins_dataset_requests: InsDatasetRequests;
+  ngo_finder_exports: NgoFinderExports;
   notification_events: NotificationEvents;
   notification_source_watermarks: NotificationSourceWatermarks;
   notification_subscriptions: NotificationSubscriptions;

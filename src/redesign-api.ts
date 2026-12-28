@@ -64,6 +64,7 @@ const main = async (): Promise<void> => {
     parliamentSpeechCounts: true,
     judicialUsualCounts: true,
     ngoRegistryEnabled: config.ngoRegistryEnabled ?? false,
+    ngoFinderEnabled: config.ngoFinderEnabled ?? false,
     publicEnterprisesEnabled: config.publicEnterprisesEnabled ?? false,
     anafSecondaryLinksEnabled: config.anafSecondaryLinksEnabled ?? false,
     electionsEnabled: config.electionsEnabled ?? false,

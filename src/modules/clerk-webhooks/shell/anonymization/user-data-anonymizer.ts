@@ -84,6 +84,7 @@ export interface UserDataAnonymizationSummary {
   advancedDatasetRowsUpdated: number;
   advancedDatasetValueRowsDeleted: number;
   insDatasetRequestsUpdated: number;
+  ngoFinderExportsUpdated: number;
   agentConversationsDeleted: number;
   notificationPlatformRowsUpdated?: number;
   userDataStoreRecords: number;
@@ -144,6 +145,24 @@ interface MutationResult {
 const toMutationCount = (result: MutationResult): number => {
   const count = result.numUpdatedRows ?? result.numDeletedRows ?? result.numAffectedRows ?? 0n;
   return Number(count);
+};
+
+/** The table is there only where the NGO finder is set up; without it the deletion goes on. */
+const updateNgoFinderExports = async (
+  trx: Transaction<UserDatabase>,
+  userId: string
+): Promise<number> => {
+  const { rows } = await sql<{ found: boolean }>`
+    SELECT to_regclass('ngo_finder_exports') IS NOT NULL AS found
+  `.execute(trx);
+  if (rows[0]?.found !== true) return 0;
+  return toMutationCount(
+    await trx
+      .updateTable('ngo_finder_exports')
+      .set({ user_id: null, filters: null })
+      .where('user_id', '=', userId)
+      .executeTakeFirst()
+  );
 };
 
 const createDatabaseError = (message: string, cause: unknown): UserDataAnonymizationError => ({
@@ -1039,6 +1058,8 @@ const anonymizeDeletedUserInTransaction = async (
     .where('clerk_user_id', 'in', matchingUserIds)
     .executeTakeFirst();
 
+  const ngoFinderExportsUpdated = await updateNgoFinderExports(trx, input.userId);
+
   // Agent messages contain the user's free-text prompts and generated history.
   // Hard-delete the owned conversation; the FK cascade removes every message.
   // Matching the deterministic anonymized id keeps webhook replays idempotent.
@@ -1080,6 +1101,7 @@ const anonymizeDeletedUserInTransaction = async (
     advancedDatasetRowsUpdated: toMutationCount(advancedDatasetsUpdatedResult),
     advancedDatasetValueRowsDeleted,
     insDatasetRequestsUpdated: toMutationCount(insDatasetRequestsUpdatedResult),
+    ngoFinderExportsUpdated,
     agentConversationsDeleted: toMutationCount(agentConversationsDeletedResult),
     notificationPlatformRowsUpdated,
     userDataStoreRecords: 0,
