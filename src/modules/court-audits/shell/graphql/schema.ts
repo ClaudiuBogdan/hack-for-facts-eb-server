@@ -39,9 +39,21 @@ export const courtAuditTypeDefs =
     county: String
     "The institution the body belongs to, by rule. Null: not known, never 'no institution'."
     entityCui: CUI
+    "The name of that institution in our register."
+    entityName: String
     documents: [CourtAuditDocument!]!
     "The report's page on the Court's site."
     sourceUrl: String!
+  }
+
+  "Follow-ups, and all other reports by their type."
+  type CourtAuditReportCounts {
+    all: Int!
+    financial: Int!
+    compliance: Int!
+    performance: Int!
+    other: Int!
+    followUp: Int!
   }
 
   type CourtAuditReportPage {
@@ -49,6 +61,8 @@ export const courtAuditTypeDefs =
     page: Int!
     pageSize: Int!
     total: Int!
+    "Under every filter but auditType and followUp: how many reports each kind would show."
+    counts: CourtAuditReportCounts!
     "The day the catalogue was read; say it with every list. Null: nothing is loaded."
     catalogueReadOn: Date
   }

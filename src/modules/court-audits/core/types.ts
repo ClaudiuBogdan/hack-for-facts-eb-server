@@ -27,6 +27,7 @@ export interface CourtAuditReport {
   readonly auditedBody: string | null;
   readonly county: string | null;
   readonly entityCui: string | null;
+  readonly entityName: string | null;
   readonly documents: readonly CourtAuditDocument[];
   readonly sourceUrl: string;
 }
@@ -37,16 +38,28 @@ export interface CourtAuditReportRequest {
   readonly pageSize: number;
 }
 
+/** Reports by kind: follow-ups, and all others by their type. */
+export interface CourtAuditReportCounts {
+  readonly all: number;
+  readonly financial: number;
+  readonly compliance: number;
+  readonly performance: number;
+  readonly other: number;
+  readonly followUp: number;
+}
+
 export interface CourtAuditReportPage {
   readonly items: readonly CourtAuditReport[];
   readonly page: number;
   readonly pageSize: number;
   readonly total: number;
+  /** Under every filter but `auditType` and `followUp`: what each kind would show. */
+  readonly counts: CourtAuditReportCounts;
   /** The day the Court's catalogue was read; null while nothing is loaded. */
   readonly catalogueReadOn: string | null;
 }
 
-/** Reads only the view `court_of_accounts.public_audit_reports`. */
+/** Reads the view `court_of_accounts.public_audit_reports` and the institutions' names. */
 export interface CourtAuditRepository {
   list(request: CourtAuditReportRequest): Promise<Result<CourtAuditReportPage, ApiError>>;
 }

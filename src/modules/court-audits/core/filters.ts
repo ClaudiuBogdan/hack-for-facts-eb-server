@@ -8,6 +8,15 @@ export const courtAuditReportFilterSpec: CollectionFilterSpec = {
   sort: { default: 'date', allowed: ['date'] },
   fields: [
     {
+      name: 'q',
+      type: 'string',
+      ops: ['contains'],
+      virtual: true,
+      column: { alias: 'r', column: 'audited_body' },
+      description:
+        "Words that begin words of the audited body's or the institution's name; all of them, in any order, without accents. 'primaria X' and 'consiliul judetean X' find X's reports.",
+    },
+    {
       name: 'entityCui',
       type: 'string',
       ops: ['eq'],
