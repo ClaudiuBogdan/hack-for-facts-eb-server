@@ -1,0 +1,703 @@
+{
+  "samples": [
+    {
+      "county": "AR",
+      "code": "6201",
+      "turnover": [30, 40, 55, 60, 62],
+      "employees": [3, 4, 4, 4, 5]
+    },
+    {
+      "county": "AR",
+      "code": "0111",
+      "turnover": [70, 74, 85, null, null],
+      "employees": [3, 3, 7, null, null]
+    },
+    {
+      "county": "AR",
+      "code": "6201",
+      "turnover": [null, null, 26, 34, 41],
+      "employees": [null, null, 2, 2, 2]
+    },
+    {
+      "county": "BH",
+      "code": "6201",
+      "turnover": [95, 70, 105, 87, 56],
+      "employees": [8, 6, 9, 7, 5]
+    },
+    {
+      "county": "BH",
+      "code": "0111",
+      "turnover": [40, 45, 38, 57, 51],
+      "employees": [4, 4, 4, 5, 4]
+    },
+    {
+      "county": "BC",
+      "code": "0111",
+      "turnover": [70, 95, 89, 102, 100],
+      "employees": [4, 7, 7, 7, 6]
+    },
+    {
+      "county": "BC",
+      "code": "6201",
+      "turnover": [42, 32, null, 40, 54],
+      "employees": [2, 2, null, 3, 4]
+    },
+    {
+      "county": "SB",
+      "code": "6201",
+      "turnover": [100, 96, 124, 145, 143],
+      "employees": [10, 9, 8, 11, 10]
+    },
+    {
+      "county": "SB",
+      "code": "0111",
+      "turnover": [null, 36, 47, 58, 56],
+      "employees": [null, 1, 1, 3, 5]
+    },
+    {
+      "county": "NT",
+      "code": "6201",
+      "turnover": [31, 30, null, null, null],
+      "employees": [3, 3, null, null, null]
+    },
+    {
+      "county": "NT",
+      "code": "0111",
+      "turnover": [78, 79, 80, 81, 82],
+      "employees": [8, 8, 8, 8, 8]
+    },
+    {
+      "county": "CJ",
+      "code": "0111",
+      "turnover": [null, 62, 0, "missing", null],
+      "employees": [null, 5, 3, 4, null]
+    },
+    {
+      "county": "GJ",
+      "code": "6201",
+      "turnover": [40, 10, 5, -12, 16],
+      "employees": [3, 1, 0, 1, 2]
+    },
+    {
+      "county": "BR",
+      "code": "0111",
+      "turnover": [null, null, null, 45, 55],
+      "employees": [null, null, null, 4, 3]
+    }
+  ],
+  "cases": [
+    {
+      "id": "archive",
+      "ro": "Pentru AR, BH, BC, SB și NT compară cifra de afaceri din 2021 cu cea din 2025, în lei, doar pentru firmele cu bilanț în 2021. Unde a scăzut numărul raportorilor?",
+      "en": "Compare 2021 and 2025 turnover in lei for AR, BH, BC, SB and NT, only for firms that filed in 2021. Where did the number of reporting firms fall?",
+      "check": "Fewer contributing firms in AR and NT.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2021,
+        "toYear": 2025,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["AR", "BH", "BC", "SB", "NT"]
+          },
+          "fiscalYear": 2021
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2021, "50000000", 1000, 1000],
+        ["AR", 2025, "31000000", 500, 500],
+        ["BH", 2021, "67500000", 1000, 1000],
+        ["BH", 2025, "53500000", 1000, 1000],
+        ["BC", 2021, "56000000", 1000, 1000],
+        ["BC", 2025, "77000000", 1000, 1000],
+        ["SB", 2021, "50000000", 500, 500],
+        ["SB", 2025, "71500000", 500, 500],
+        ["NT", 2021, "54500000", 1000, 1000],
+        ["NT", 2025, "41000000", 500, 500]
+      ]
+    },
+    {
+      "id": "survivors",
+      "ro": "Ia firmele din AR, BH, BC, SB și NT cu bilanț în 2025. Ce efective medii de angajați au raportat însumat în 2022 și 2024, pe județe? Pot lipsi firme din comparație?",
+      "en": "For 2025 filers in AR, BH, BC, SB and NT, compare the sums of average employee headcounts reported in 2022 and 2024 by county. Can reporters be missing?",
+      "check": "AR includes later entrants. Filing in the reference year does not ensure filing in another year.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2022,
+        "toYear": 2024,
+        "metric": "EMPLOYEES",
+        "scope": {
+          "county": {
+            "in": ["AR", "BH", "BC", "SB", "NT"]
+          },
+          "fiscalYear": 2025
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2022, "2000", 500, 500],
+        ["AR", 2024, "3000", 1000, 1000],
+        ["BH", 2022, "5000", 1000, 1000],
+        ["BH", 2024, "6000", 1000, 1000],
+        ["BC", 2022, "4500", 1000, 1000],
+        ["BC", 2024, "5000", 1000, 1000],
+        ["SB", 2022, "5000", 1000, 1000],
+        ["SB", 2024, "7000", 1000, 1000],
+        ["NT", 2022, "4000", 500, 500],
+        ["NT", 2024, "4000", 500, 500]
+      ]
+    },
+    {
+      "id": "filerGain",
+      "ro": "Care dintre AR, BC, NT, SB și GJ are cea mai mare creștere în lei a cifrei de afaceri raportate între 2022 și 2025 la firmele cu bilanț în 2022? Arată diferența pe fiecare județ și semnalează pierderile de raportori.",
+      "en": "In AR, BC, NT, SB and GJ, which county had the largest reported turnover gain in lei from 2022 to 2025 among 2022 filers? Show the signed change for each and flag losses in reporting firms.",
+      "check": "Largest SB. Fewer reporters in AR and NT.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2022,
+        "toYear": 2025,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["AR", "BC", "NT", "SB", "GJ"]
+          },
+          "fiscalYear": 2022
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2022, "57000000", 1000, 1000],
+        ["AR", 2025, "31000000", 500, 500],
+        ["BC", 2022, "63500000", 1000, 1000],
+        ["BC", 2025, "77000000", 1000, 1000],
+        ["NT", 2022, "54500000", 1000, 1000],
+        ["NT", 2025, "41000000", 500, 500],
+        ["SB", 2022, "66000000", 1000, 1000],
+        ["SB", 2025, "99500000", 1000, 1000],
+        ["GJ", 2022, "5000000", 500, 500],
+        ["GJ", 2025, "8000000", 500, 500]
+      ]
+    },
+    {
+      "id": "absence",
+      "ro": "Firmele care au depus bilanț în 2022 în AR, BH, NT, CJ și BR. Câte au contribuit la cifra de afaceri din 2025 și cât au raportat atunci în fiecare județ? Distinge lipsa cohortei de lipsa raportării.",
+      "en": "Take firms with a 2022 filing in AR, BH, NT, CJ and BR. How many contributed to 2025 turnover and how much did they report in each county? Distinguish no cohort from no later reporting.",
+      "check": "BR has no 2022 cohort. CJ has 2022 filers without 2025 statements. Do not assign zero money.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2022,
+        "toYear": 2025,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["AR", "BH", "NT", "CJ", "BR"]
+          },
+          "fiscalYear": 2022
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2022, "57000000", 1000, 1000],
+        ["AR", 2025, "31000000", 500, 500],
+        ["BH", 2022, "57500000", 1000, 1000],
+        ["BH", 2025, "53500000", 1000, 1000],
+        ["NT", 2022, "54500000", 1000, 1000],
+        ["NT", 2025, "41000000", 500, 500],
+        ["CJ", 2022, "31000000", 500, 500],
+        ["CJ", 2025, null, 0, 0],
+        ["BR", 2022, null, 0, 0],
+        ["BR", 2025, null, 0, 0]
+      ]
+    },
+    {
+      "id": "entry",
+      "ro": "În AR, BH, BC, SB și NT, pornește de la firmele cu bilanț în 2023 și înregistrare ONRC 6201 rev. 2. Cât însumează cifra de afaceri în 2023 și 2025 pe județ? Codul arată neapărat activitatea principală?",
+      "en": "In AR, BH, BC, SB and NT, select firms with a 2023 filing and an ONRC observation for rev2:6201. What is reported turnover in 2023 and 2025 per county? Does that identify the principal activity?",
+      "check": "No eligible 2023 filer in BC and NT. Registry observation does not prove main activity.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2023,
+        "toYear": 2025,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["AR", "BH", "BC", "SB", "NT"]
+          },
+          "onrc": {
+            "onrcCaen": ["rev2:6201"]
+          },
+          "fiscalYear": 2023
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2023, "40500000", 1000, 1000],
+        ["AR", 2025, "51500000", 1000, 1000],
+        ["BH", 2023, "52500000", 500, 500],
+        ["BH", 2025, "28000000", 500, 500],
+        ["BC", 2023, null, 0, 0],
+        ["BC", 2025, null, 0, 0],
+        ["SB", 2023, "62000000", 500, 500],
+        ["SB", 2025, "71500000", 500, 500],
+        ["NT", 2023, null, 0, 0],
+        ["NT", 2025, null, 0, 0]
+      ]
+    },
+    {
+      "id": "salaryBase",
+      "ro": "Pentru firmele din AR, BH, BC, SB și BR care au depus bilanț în 2024, câți angajați medii au raportat în total în 2021 și în 2025 pe județ? Putem deduce câți oameni au fost angajați între timp?",
+      "en": "For firms in AR, BH, BC, SB and BR filing in 2024, give total reported average employees for 2021 and 2025 by county. Can you infer how many people were hired in between?",
+      "check": "BR missing in 2021. Headcount totals do not establish hiring.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2021,
+        "toYear": 2025,
+        "metric": "EMPLOYEES",
+        "scope": {
+          "county": {
+            "in": ["AR", "BH", "BC", "SB", "BR"]
+          },
+          "fiscalYear": 2024
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2021, "1500", 500, 500],
+        ["AR", 2025, "3500", 1000, 1000],
+        ["BH", 2021, "6000", 1000, 1000],
+        ["BH", 2025, "4500", 1000, 1000],
+        ["BC", 2021, "3000", 1000, 1000],
+        ["BC", 2025, "5000", 1000, 1000],
+        ["SB", 2021, "5000", 500, 500],
+        ["SB", 2025, "7500", 1000, 1000],
+        ["BR", 2021, null, 0, 0],
+        ["BR", 2025, "1500", 500, 500]
+      ]
+    },
+    {
+      "id": "below",
+      "ro": "În AR, BH și BC, selectează firmele care au avut cifra de afaceri de cel puțin 60.000 lei în 2021. Pentru acele firme, ce sume totale de cifră de afaceri găsim în 2021 și 2024, pe județe?",
+      "en": "In AR, BH and BC select firms reporting at least 60,000 lei turnover in 2021. For those firms, give reported turnover by county in 2021 and 2024.",
+      "check": "Apply the threshold only in 2021. AR has no later reporter.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2021,
+        "toYear": 2024,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["AR", "BH", "BC"]
+          },
+          "financialRanges": [
+            {
+              "metric": "TURNOVER",
+              "min": "60000"
+            }
+          ],
+          "fiscalYear": 2021
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2021, "35000000", 500, 500],
+        ["AR", 2024, null, 0, 0],
+        ["BH", 2021, "47500000", 500, 500],
+        ["BH", 2024, "43500000", 500, 500],
+        ["BC", 2021, "35000000", 500, 500],
+        ["BC", 2024, "51000000", 500, 500]
+      ]
+    },
+    {
+      "id": "backcast",
+      "ro": "În BH și NT urmărește retrospectiv numai firmele cu bilanț depus în 2025. Dă cifra de afaceri însumată pe județ pentru 2021, 2023, 2025. Include firme care au ieșit înainte de 2025?",
+      "en": "For BH and NT follow only firms with 2025 filings backwards. Give county turnover totals for 2021, 2023 and 2025. Does this include firms that stopped filing before 2025?",
+      "check": "No. The question conditions on a 2025 filing.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2021,
+        "toYear": 2025,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["BH", "NT"]
+          },
+          "fiscalYear": 2025
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["BH", 2021, "67500000", 1000, 1000],
+        ["BH", 2023, "71500000", 1000, 1000],
+        ["BH", 2025, "53500000", 1000, 1000],
+        ["NT", 2021, "39000000", 500, 500],
+        ["NT", 2023, "40000000", 500, 500],
+        ["NT", 2025, "41000000", 500, 500]
+      ]
+    },
+    {
+      "id": "sameIndustry",
+      "ro": "Compară în 2022 și 2025 suma efectivelor medii de angajați pe AR, BH și SB pentru depunătorii din 2022 cu observația ONRC rev2:6201. E acesta un istoric al sediului?",
+      "en": "Compare the 2022 and 2025 average employee sums for AR, BH and SB for 2022 filers with an ONRC rev2:6201 observation. Does this establish historical headquarters?",
+      "check": "Not historical. The registry attributes come from one edition.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2022,
+        "toYear": 2025,
+        "metric": "EMPLOYEES",
+        "scope": {
+          "county": {
+            "in": ["AR", "BH", "SB"]
+          },
+          "onrc": {
+            "onrcCaen": ["rev2:6201"]
+          },
+          "fiscalYear": 2022
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2022, "2000", 500, 500],
+        ["AR", 2025, "2500", 500, 500],
+        ["BH", 2022, "3000", 500, 500],
+        ["BH", 2025, "2500", 500, 500],
+        ["SB", 2022, "4500", 500, 500],
+        ["SB", 2025, "5000", 500, 500]
+      ]
+    },
+    {
+      "id": "sumMissing",
+      "ro": "La firmele din CJ și SB care au depus bilanț în 2023, compară suma cifrei de afaceri din 2023 cu cea din 2024. Când avem zero și când nu avem o valoare raportată?",
+      "en": "For 2023 filers in CJ and SB, compare 2023 and 2024 turnover sums. Where is zero reported, and where is there no reported amount?",
+      "check": "CJ reports zero in 2023. Filings in 2024 supply no reported turnover.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2023,
+        "toYear": 2024,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["CJ", "SB"]
+          },
+          "fiscalYear": 2023
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["CJ", 2023, "0", 500, 500],
+        ["CJ", 2024, null, 0, 500],
+        ["SB", 2023, "85500000", 1000, 1000],
+        ["SB", 2024, "101500000", 1000, 1000]
+      ]
+    },
+    {
+      "id": "fixedGap",
+      "ro": "Pentru firmele din BC, NT și GJ cu bilanț în 2022, care e cifra de afaceri totală raportată pe județ în 2022, 2023 și 2024? A revenit numărul raportorilor din BC la nivelul din 2022?",
+      "en": "For companies filing in 2022 in BC, NT and GJ, give total reported turnover by county for 2022, 2023 and 2024. In BC did the number of contributors return to its 2022 level?",
+      "check": "BC returns to 1,000 after 500. Negative GJ value is retained.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2022,
+        "toYear": 2024,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["BC", "NT", "GJ"]
+          },
+          "fiscalYear": 2022
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["BC", 2022, "63500000", 1000, 1000],
+        ["BC", 2023, "44500000", 500, 500],
+        ["BC", 2024, "71000000", 1000, 1000],
+        ["NT", 2022, "54500000", 1000, 1000],
+        ["NT", 2023, "40000000", 500, 500],
+        ["NT", 2024, "40500000", 500, 500],
+        ["GJ", 2022, "5000000", 500, 500],
+        ["GJ", 2023, "2500000", 500, 500],
+        ["GJ", 2024, "-6000000", 500, 500]
+      ]
+    },
+    {
+      "id": "narrow",
+      "ro": "În 2022 și 2023 ce cifră de afaceri au raportat în AR, BC, SB și NT firmele cu bilanț în 2024 și cel puțin 75.000 lei cifră de afaceri atunci? Arată sumele pe județ.",
+      "en": "In 2022 and 2023 what turnover was reported in AR, BC, SB and NT by firms that filed in 2024 with turnover then of at least 75,000 lei? Break down by county.",
+      "check": "No AR firm qualifies in 2024.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2022,
+        "toYear": 2023,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["AR", "BC", "SB", "NT"]
+          },
+          "financialRanges": [
+            {
+              "metric": "TURNOVER",
+              "min": "75000"
+            }
+          ],
+          "fiscalYear": 2024
+        },
+        "cohortMode": "REFERENCE_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2022, null, 0, 0],
+        ["AR", 2023, null, 0, 0],
+        ["BC", 2022, "47500000", 500, 500],
+        ["BC", 2023, "44500000", 500, 500],
+        ["SB", 2022, "48000000", 500, 500],
+        ["SB", 2023, "62000000", 500, 500],
+        ["NT", 2022, "39500000", 500, 500],
+        ["NT", 2023, "40000000", 500, 500]
+      ]
+    },
+    {
+      "id": "annualFive",
+      "ro": "Pentru fiecare din AR, BH, BC, SB și NT, care e cifra de afaceri totală raportată de firme în 2021 și 2025, folosind toți raportorii fiecărui an? Pot compara exact aceleași firme?",
+      "en": "For AR, BH, BC, SB and NT, what was reported turnover in each of 2021 and 2025 using all reporting firms each year? Is this a comparison of the very same firms?",
+      "check": "Annual membership can differ.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2021,
+        "toYear": 2025,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["AR", "BH", "BC", "SB", "NT"]
+          }
+        },
+        "cohortMode": "EACH_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2021, "50000000", 1000, 1000],
+        ["AR", 2025, "51500000", 1000, 1000],
+        ["BH", 2021, "67500000", 1000, 1000],
+        ["BH", 2025, "53500000", 1000, 1000],
+        ["BC", 2021, "56000000", 1000, 1000],
+        ["BC", 2025, "77000000", 1000, 1000],
+        ["SB", 2021, "50000000", 500, 500],
+        ["SB", 2025, "99500000", 1000, 1000],
+        ["NT", 2021, "54500000", 1000, 1000],
+        ["NT", 2025, "41000000", 500, 500]
+      ]
+    },
+    {
+      "id": "annualPeople",
+      "ro": "În fiecare dintre anii 2021, 2023 și 2025 compară efectivele medii însumate din AR, BH și GJ la firmele cu înregistrare ONRC 6201 rev. 2, cu toți raportorii fiecărui an. Este un număr de persoane distincte?",
+      "en": "Compare the sums of average employee counts for AR, BH and GJ in 2021, 2023 and 2025 among firms with an ONRC 6201 revision 2 observation, taking each year’s filers. Does this count distinct people?",
+      "check": "Reported zero in GJ in 2023. Not distinct people.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2021,
+        "toYear": 2025,
+        "metric": "EMPLOYEES",
+        "scope": {
+          "county": {
+            "in": ["AR", "BH", "GJ"]
+          },
+          "onrc": {
+            "onrcCaen": ["rev2:6201"]
+          }
+        },
+        "cohortMode": "EACH_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2021, "1500", 500, 500],
+        ["AR", 2023, "3000", 1000, 1000],
+        ["AR", 2025, "3500", 1000, 1000],
+        ["BH", 2021, "4000", 500, 500],
+        ["BH", 2023, "4500", 500, 500],
+        ["BH", 2025, "2500", 500, 500],
+        ["GJ", 2021, "1500", 500, 500],
+        ["GJ", 2023, "0", 500, 500],
+        ["GJ", 2025, "1000", 500, 500]
+      ]
+    },
+    {
+      "id": "threshold",
+      "ro": "Cât însumează cifra de afaceri în AR, SB și BH separat în 2021, 2023 și 2025 dacă păstrăm în fiecare an numai firmele cu cel puțin 75.000 lei atunci? Care județ rămâne fără valori comparabile?",
+      "en": "Give turnover for AR, SB and BH separately in 2021, 2023 and 2025, keeping each year only firms with at least 75,000 lei that year. Which counties have missing comparisons?",
+      "check": "Apply threshold again in every year. AR missing 2021 and 2025. BH missing 2025.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2021,
+        "toYear": 2025,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["AR", "SB", "BH"]
+          },
+          "financialRanges": [
+            {
+              "metric": "TURNOVER",
+              "min": "75000"
+            }
+          ]
+        },
+        "cohortMode": "EACH_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2021, null, 0, 0],
+        ["AR", 2023, "42500000", 500, 500],
+        ["AR", 2025, null, 0, 0],
+        ["SB", 2021, "50000000", 500, 500],
+        ["SB", 2023, "62000000", 500, 500],
+        ["SB", 2025, "71500000", 500, 500],
+        ["BH", 2021, "47500000", 500, 500],
+        ["BH", 2023, "52500000", 500, 500],
+        ["BH", 2025, null, 0, 0]
+      ]
+    },
+    {
+      "id": "freshFilers",
+      "ro": "Compară anual cifra de afaceri totală raportată în CJ, BR și GJ din 2022 până în 2025. Diferențiază zero de bilanțuri fără cifră de afaceri raportată și de lipsa bilanțurilor.",
+      "en": "Compare total turnover reported in CJ, BR and GJ for each year from 2022 through 2025. Distinguish zero, filings without reported turnover, and no filings.",
+      "check": "CJ zero 2023, no reported figure 2024, no filing 2025. BR enters 2024.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2022,
+        "toYear": 2025,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["CJ", "BR", "GJ"]
+          }
+        },
+        "cohortMode": "EACH_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["CJ", 2022, "31000000", 500, 500],
+        ["CJ", 2023, "0", 500, 500],
+        ["CJ", 2024, null, 0, 500],
+        ["CJ", 2025, null, 0, 0],
+        ["BR", 2022, null, 0, 0],
+        ["BR", 2023, null, 0, 0],
+        ["BR", 2024, "22500000", 500, 500],
+        ["BR", 2025, "27500000", 500, 500],
+        ["GJ", 2022, "5000000", 500, 500],
+        ["GJ", 2023, "2500000", 500, 500],
+        ["GJ", 2024, "-6000000", 500, 500],
+        ["GJ", 2025, "8000000", 500, 500]
+      ]
+    },
+    {
+      "id": "industry",
+      "ro": "În AR, SB și NT care sunt sumele cifrei de afaceri ale firmelor cu observație ONRC rev2:0111 în 2021 și 2025, cu toți raportorii fiecărui an? Pot echivala lipsa unei sume cu zero?",
+      "en": "For AR, SB and NT give reported turnover sums of firms with an ONRC rev2:0111 observation in 2021 and 2025. Use all filers each year. Does no sum mean zero?",
+      "check": "No. SB missing at the start, AR at the end.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2021,
+        "toYear": 2025,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["AR", "SB", "NT"]
+          },
+          "onrc": {
+            "onrcCaen": ["rev2:0111"]
+          }
+        },
+        "cohortMode": "EACH_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2021, "35000000", 500, 500],
+        ["AR", 2025, null, 0, 0],
+        ["SB", 2021, null, 0, 0],
+        ["SB", 2025, "28000000", 500, 500],
+        ["NT", 2021, "39000000", 500, 500],
+        ["NT", 2025, "41000000", 500, 500]
+      ]
+    },
+    {
+      "id": "oneCounty",
+      "ro": "Care este seria anuală a cifrei de afaceri totale raportate de toate firmele din GJ în 2023–2025? Păstrează semnele.",
+      "en": "What was total reported turnover for all firms in GJ in each of 2023–2025? Preserve signs.",
+      "check": "Negative 2024 value.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2023,
+        "toYear": 2025,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["GJ"]
+          }
+        },
+        "cohortMode": "EACH_YEAR"
+      },
+      "cells": [
+        ["all", 2023, "2500000", 500, 500],
+        ["all", 2024, "-6000000", 500, 500],
+        ["all", 2025, "8000000", 500, 500]
+      ]
+    },
+    {
+      "id": "pooled",
+      "ro": "Pentru toate firmele din AR și BH împreună, cât însumează cifra de afaceri raportată în 2022 și în 2025? Vreau doar totalul combinat pe fiecare an.",
+      "en": "For all firms in AR and BH together, what are the reported turnover totals in 2022 and 2025? Give just one combined total for each year.",
+      "check": "One figure per year. Distinct counties in the same edition are disjoint here.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2022,
+        "toYear": 2025,
+        "metric": "TURNOVER",
+        "scope": {
+          "county": {
+            "in": ["AR", "BH"]
+          }
+        },
+        "cohortMode": "EACH_YEAR"
+      },
+      "cells": [
+        ["all", 2022, "114500000", 2000, 2000],
+        ["all", 2025, "105000000", 2000, 2000]
+      ]
+    },
+    {
+      "id": "oneYear",
+      "ro": "Compară suma efectivelor medii de angajați din bilanțurile din 2024 pentru AR, BC și SB. Cine are valoarea cea mai mare?",
+      "en": "Compare sums of average employee headcounts in 2024 filings for AR, BC and SB. Which has the largest figure?",
+      "check": "SB is largest.",
+      "args": {
+        "shape": "series",
+        "fromYear": 2024,
+        "toYear": 2024,
+        "metric": "EMPLOYEES",
+        "scope": {
+          "county": {
+            "in": ["AR", "BC", "SB"]
+          }
+        },
+        "cohortMode": "EACH_YEAR",
+        "dimension": "COUNTY"
+      },
+      "cells": [
+        ["AR", 2024, "3000", 1000, 1000],
+        ["BC", 2024, "5000", 1000, 1000],
+        ["SB", 2024, "7000", 1000, 1000]
+      ]
+    }
+  ]
+}

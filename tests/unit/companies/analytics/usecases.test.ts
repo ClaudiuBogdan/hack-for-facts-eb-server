@@ -421,6 +421,7 @@ describe('companyAnalysisSeries', () => {
     const { deps } = setup();
     const s = (await companyAnalysisSeries(deps, {}))._unsafeUnwrap();
     expect(s.cohortMode).toBe('EACH_YEAR');
+    expect(s.caveats.join(' ')).toContain('population can change');
     expect([s.fromYear, s.toYear]).toEqual([2021, 2024]);
     expect(
       s.points.map((p) => [

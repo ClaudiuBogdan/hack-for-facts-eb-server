@@ -1535,7 +1535,7 @@ const seriesOutput = (
     'Each point is a single-year value: never add balance-sheet or headcount points across years.',
     mode === 'REFERENCE_YEAR'
       ? `Every point follows the fixed cohort of companies selected in fiscal year ${String(scope.fiscalYear)}.`
-      : 'Every point re-applies the selected-year filters, so the reporting population differs between years.',
+      : 'Each year applies the filters independently. The reporting population can change.',
     ...scopeCaveats(release, scope),
   ];
   return ok({
