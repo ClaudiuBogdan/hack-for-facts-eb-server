@@ -24,13 +24,18 @@ import {
   toProfileSlice,
 } from '@/modules/primarii-transparency/shell/contributor.js';
 import { makePrimariiMcpTools } from '@/modules/primarii-transparency/shell/mcp/tools.js';
+import {
+  kernelToolInputSchema,
+  type ApiError,
+  type OrgNameMatch,
+  type Territory,
+} from '@/modules/shared/index.js';
 
 import type { PrimariiRepository } from '@/modules/primarii-transparency/core/ports.js';
 import type {
   PrimariiEntityProfile,
   PrimariiEntityStatus,
 } from '@/modules/primarii-transparency/core/types.js';
-import type { ApiError, OrgNameMatch, Territory } from '@/modules/shared/index.js';
 
 const STATUS: PrimariiEntityStatus = {
   cui: '2612790',
@@ -238,5 +243,97 @@ describe('getRegistryLinks returns [] without error (DDL-only, no API break)', (
     const res = await makeDeps().repo.getRegistryLinks('2612790');
     expect(res.isOk()).toBe(true);
     expect(res.isOk() && res.value).toEqual([]);
+  });
+});
+
+describe('MCP disclosure evidence', () => {
+  const tools = (repo: Partial<PrimariiRepository> = {}) =>
+    makePrimariiMcpTools({ ...makeDeps(repo), clientBaseUrl: 'https://example.test' });
+  const groupBy = 'category_coverage';
+  it('preserves different denominators, blocked checks and unobserved categories', async () => {
+    const tool = tools({
+      aggregateCategoryCoverage: () =>
+        okR([
+          {
+            category: 'organigrama',
+            found: 45,
+            notFound: 9,
+            blocked: 4,
+            unknown: 2,
+            coverage: 0.75,
+          },
+          {
+            category: 'numar_angajati',
+            found: 41,
+            notFound: 8,
+            blocked: 4,
+            unknown: 2,
+            coverage: 0.7454545454545455,
+          },
+        ]),
+    }).find((t) => t.name === 'aggregate_primarii_transparency')!;
+    const out = await tool.handler({ groupBy });
+    expect(out.items).toMatchObject([
+      { recordedChecks: 60, coverage: 0.75 },
+      { recordedChecks: 55, blocked: 4 },
+    ]);
+    expect(out.summary).toContain('45/60 (75.00%)');
+    expect(out.summary).toContain('41/55 (74.55%)');
+    expect(out.summary).toContain('notFound counts unsuccessful searches');
+    expect(out.summary).toContain('confirmed non-publishers is unknown');
+    expect(out.meta).toEqual({ uncheckedCategories: ['salarii'] });
+    const empty = await tools()
+      .find((t) => t.name === tool.name)!
+      .handler({ groupBy });
+    expect(empty.items).toEqual([]);
+    expect(empty.summary).toContain('No checks');
+    expect(empty.summary).not.toContain('%');
+  });
+  it('does not imply a negative result or current proof from document counts alone', async () => {
+    const profile = tools({ getEntityProfile: () => okR({ ...PROFILE, categories: [] }) }).find(
+      (t) => t.name === 'get_primarii_entity_transparency'
+    )!;
+    const out = await profile.handler({ cui: STATUS.cui });
+    expect(out.meta).toMatchObject({
+      uncheckedCategories: ['organigrama', 'numar_angajati', 'salarii'],
+    });
+    expect(out.summary).toContain('No current check');
+    expect(out.summary).toContain('documents on file across snapshots');
+    expect(out.summary).not.toContain('0/3');
+  });
+  it('rejects misplaced scope and orphan states while retaining explicit empty sets', async () => {
+    const categoryState = { eq: 'blocked' };
+    for (const tool of tools()) {
+      const args =
+        tool.name === 'aggregate_primarii_transparency'
+          ? { groupBy }
+          : tool.name === 'get_primarii_entity_transparency'
+            ? { cui: STATUS.cui }
+            : tool.name === 'resolve_primarii_filters'
+              ? { dim: 'entity', q: 'Test' }
+              : {};
+      expect(kernelToolInputSchema(tool).safeParse(args).success).toBe(true);
+      expect(kernelToolInputSchema(tool).safeParse({ ...args, year: 2020 }).success).toBe(false);
+      if (!('filter' in tool.inputShape)) continue;
+      for (const filter of [
+        { categoryState },
+        { county: {} },
+        { exclude: { county: {} } },
+        { categoryState: {}, publishesCategory: { in: ['salarii'] } },
+      ]) {
+        expect(await tool.handler({ ...args, filter })).toMatchObject({
+          ok: false,
+          errorCode: 'INVALID_INPUT',
+        });
+      }
+      for (const filter of [
+        {},
+        { exclude: {} },
+        { categoryState, publishesCategory: { in: ['salarii'] } },
+        { publishesCategory: { in: [] } },
+      ]) {
+        expect(await tool.handler({ ...args, filter })).toMatchObject({ ok: true });
+      }
+    }
   });
 });

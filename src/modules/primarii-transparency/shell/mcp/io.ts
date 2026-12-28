@@ -34,9 +34,9 @@ export const resolvePrimariiFiltersInput = {
   dim: z
     .enum(['entity', 'county', 'status', 'siruta'])
     .describe(
-      'Dimension to resolve: entity (name→CUI), county (name normalize), status (Romanian label→enum), siruta (identity name search returning a CUI).'
+      'Dimension to resolve: entity (name→CUI), county (name normalize), status (stored code fragment), siruta (identity name search returning a CUI).'
     ),
-  q: z.string().describe('The free-text query (entity name, county name, or status label).'),
+  q: z.string().describe('The free-text query (entity name, county name, or status code).'),
   limit: z.number().int().min(1).max(50).optional().describe('Max hits (default 10).'),
 };
 
@@ -47,7 +47,7 @@ export const getPrimariiEntityTransparencyInput = {
 export const listPrimariiEntitiesInput = {
   /** The primarii_entity filter fragment (see the GraphQL PrimariiEntityFilter / spec §7). */
   filter: entityFilter.describe(
-    'A PrimariiEntity filter object: dataQualityStatus/resultStatus/entityType/county (+ exclude), missingCategory, publishesCategory(+categoryState), hasIssues, confidence.gte/evidenceCoverage.gte. Territory filters (region/siruta/isUat/population) are capability-gated.'
+    'A PrimariiEntity filter object: dataQualityStatus/resultStatus/entityType/county (+ exclude), missingCategory.in (stored list), publishesCategory.in with optional categoryState.eq (defaults to found), hasIssues, confidence.gte/evidenceCoverage.gte. Territory filters (region/siruta/isUat/population) are capability-gated.'
   ),
   sort: z
     .enum([
@@ -59,7 +59,7 @@ export const listPrimariiEntitiesInput = {
       'updated_at',
     ])
     .optional()
-    .describe('Sort key (default data_quality — best-known first).'),
+    .describe('Sort key (default data_quality in lexical order).'),
   limit: z.number().int().min(1).max(100).optional().describe('Max rows (default 20).'),
   after: z.string().optional().describe('Continuation from meta.nextCursor.'),
 };
@@ -78,6 +78,6 @@ export const aggregatePrimariiTransparencyInput = {
       "Rollup dimension. 'category_coverage' counts recorded evidence states for each category (routes to the per-category coverage rollup — found/not_found/unknown/blocked + coverage); the others are status counts. 'region' requires the kernel cui→territory resolver (capability-gated, attaches a coverage caveat)."
     ),
   filter: entityFilter.describe(
-    'A PrimariiEntity filter object scoping the rollup (same shape as list).'
+    'A PrimariiEntity filter object scoping the rollup (as in list, categoryState.eq qualifies publishesCategory.in).'
   ),
 };
