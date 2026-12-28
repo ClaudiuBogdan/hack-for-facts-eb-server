@@ -1,3 +1,4 @@
+import { Kind, parse, type GraphQLResolveInfo } from 'graphql';
 import { ok } from 'neverthrow';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +12,7 @@ import {
   budgetNationalExecutionSeries,
   type NationalUsecaseDeps,
 } from '@/modules/budget/core/national/usecases.js';
+import { makeNationalResolvers } from '@/modules/budget/shell/graphql/national.js';
 import { makeNationalApprovedReader } from '@/modules/budget/shell/repo/national-approved-repo.js';
 import { makeNationalExecutionReader } from '@/modules/budget/shell/repo/national-execution-repo.js';
 import {
@@ -438,7 +440,8 @@ describe('the response cached for the live snapshot (national-budget-cache-20261
       reason: 'SNAPSHOT_CHANGED',
       currentSnapshot: current,
     });
-    expect(h.statements('approved_inventory_forms')).toBe(1);
+    expect(h.statements('approved_record_groups')).toBe(1);
+    expect(h.statements('approved_inventory_forms')).toBe(0);
   });
 
   it('fails closed when the slots and forms statements give different tokens', async () => {
@@ -641,6 +644,140 @@ const gatedHarness = () => {
 };
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('national series selection and snapshot cache', () => {
+  const request = {
+    input: {
+      itemIds: ['mfin.bgc.revenue.total'],
+      basis: 'PERIOD_DIFFERENCE',
+      period: { type: 'QUARTER', selection: { dates: ['2025-Q2'] } },
+    },
+  };
+
+  it('shares each projection separately and preserves both source cells for MCP', async () => {
+    const h = harness();
+    const grid = (await budgetNationalExecutionSeries(h.deps, request, 'grid'))._unsafeUnwrap();
+    const pinned = { ...request, expectedSnapshot: grid.snapshot };
+    expect(grid.results[0]?.periods[0]).toMatchObject({ endpoint: null, predecessor: null });
+    expect((await budgetNationalExecutionSeries(h.deps, pinned, 'grid'))._unsafeUnwrap()).toEqual(
+      grid
+    );
+    expect(h.seriesViewReads()).toBe(1);
+    const full = (await budgetNationalExecutionSeries(h.deps, pinned))._unsafeUnwrap();
+    expect(full.results[0]?.series).toEqual(grid.results[0]?.series);
+    expect(full.results[0]?.periods[0]?.endpoint?.month).toBe('2025-06');
+    expect(full.results[0]?.periods[0]?.predecessor?.month).toBe('2025-03');
+    expect((await budgetNationalExecutionSeries(h.deps, pinned))._unsafeUnwrap()).toEqual(full);
+    expect(h.seriesViewReads()).toBe(2);
+    expect(h.transactions()).toBe(4);
+  });
+
+  it('selects the compact entry in the resolver without hiding requested evidence', async () => {
+    const h = harness();
+    const resolve = makeNationalResolvers(h.deps).Query.budgetNationalExecutionSeries;
+    const call = (columns: string) => {
+      const doc = parse(`{ budgetNationalExecutionSeries { results { periods { ${columns} } } } }`);
+      const op = doc.definitions[0];
+      if (op?.kind !== Kind.OPERATION_DEFINITION) throw new Error('test query');
+      const info = { fieldNodes: op.selectionSet.selections } as GraphQLResolveInfo;
+      return resolve(null, request, undefined, info);
+    };
+    const grid = await call('date status reason');
+    expect(grid.results[0]?.periods[0]?.endpoint).toBeNull();
+    await call('date');
+    expect(h.seriesViewReads()).toBe(1);
+    const evidence = await call('original: endpoint @include(if:true) { month }');
+    expect(evidence.results[0]?.periods[0]?.endpoint?.month).toBe('2025-06');
+    const full = (await budgetNationalExecutionSeries(h.deps, request))._unsafeUnwrap();
+    expect(full.results[0]?.periods[0]?.predecessor?.month).toBe('2025-03');
+    expect(h.seriesViewReads()).toBe(2);
+  });
+
+  it('admits a small grid without changing the configured evidence limit', async () => {
+    const probe = harness(false);
+    const grid = (await budgetNationalExecutionSeries(probe.deps, request, 'grid'))._unsafeUnwrap();
+    const h = harness({ maxResponseBytes: Buffer.byteLength(JSON.stringify(grid)) });
+    for (let i = 0; i < 2; i += 1) {
+      expect((await budgetNationalExecutionSeries(h.deps, request)).isOk()).toBe(true);
+      expect(
+        (await budgetNationalExecutionSeries(h.deps, request, 'grid'))._unsafeUnwrap()
+      ).toEqual(grid);
+    }
+    expect(h.seriesViewReads()).toBe(3);
+  });
+});
+
+describe('concurrent national catalogs', () => {
+  it('joins a cold burst, then refreshes both lane probes after expiry', async () => {
+    let now = 100;
+    const h = harness({ clock: () => now });
+    const first = await Promise.all(
+      Array.from({ length: 10 }, () => budgetNationalCatalog(h.deps))
+    );
+    const original = first[0]!._unsafeUnwrap();
+    for (const result of first) expect(result._unsafeUnwrap()).toEqual(original);
+    expect(h.transactions()).toBe(1);
+    expect(h.statements('approved_inventory_forms')).toBe(1);
+    now += 31_000;
+    h.move(NEW_LOAD);
+    const latest = (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
+    expect(h.transactions()).toBe(2);
+    expect(latest.snapshots.approved).not.toBe(original.snapshots.approved);
+  });
+
+  it('does not join a read when the lane moved during a cold load', async () => {
+    const h = gatedHarness();
+    h.at(0);
+    h.hold(true);
+    const first = budgetNationalCatalog(h.deps);
+    await flush();
+    h.move(NEW_LOAD);
+    h.at(250);
+    h.hold(false);
+    const other = (await budgetApprovedTotals(h.deps, { input: totalsInput }))._unsafeUnwrap();
+    const next = (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
+    expect(next.snapshots.approved).toBe(other.snapshot);
+    await h.release(0);
+    expect((await first)._unsafeUnwrap().snapshots.approved).not.toBe(next.snapshots.approved);
+    expect(h.transactions()).toBe(3);
+  });
+
+  it('replaces an expired read at the deadline and retains the fresher result', async () => {
+    const h = gatedHarness();
+    h.at(0);
+    h.hold(true);
+    const first = budgetNationalCatalog(h.deps);
+    await flush();
+    h.at(5_000);
+    h.move(NEW_LOAD);
+    const next = budgetNationalCatalog(h.deps);
+    await flush();
+    expect(h.transactions()).toBe(2);
+    await h.release(0);
+    const original = (await first)._unsafeUnwrap();
+    // The first read now has a fresh probe. A new lane observation takes
+    // priority over joining the still-pending second read.
+    h.hold(false);
+    await h.release(1);
+    const latest = (await next)._unsafeUnwrap();
+    expect(latest.snapshots.approved).not.toBe(original.snapshots.approved);
+    expect((await budgetNationalCatalog(h.deps))._unsafeUnwrap()).toEqual(latest);
+    expect(h.transactions()).toBe(2);
+  });
+
+  it('isolates module instances, uncached calls and a failed read', async () => {
+    const a = harness();
+    const b = harness(false);
+    const c = harness();
+    await Promise.all([a, b, b, c].map((h) => budgetNationalCatalog(h.deps)));
+    expect([a.transactions(), b.transactions(), c.transactions()]).toEqual([1, 2, 1]);
+    const d = harness();
+    const fault = vi.spyOn(d.deps.port, 'read').mockRejectedValueOnce(new Error('offline'));
+    await expect(budgetNationalCatalog(d.deps)).rejects.toThrow('offline');
+    expect((await budgetNationalCatalog(d.deps)).isOk()).toBe(true);
+    expect(fault).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('cache freshness is measured from the read start', () => {
   it('never replays a snapshot more than 30 s after its read started (delayed completion)', async () => {

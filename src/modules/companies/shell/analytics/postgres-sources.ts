@@ -47,7 +47,6 @@ import {
 import { readCaenCatalogCandidates } from '../repo/registry-sql.js';
 
 import type {
-  CaenLabelKey,
   CompanyAnalysisLabelSource,
   CompanyAnalysisReleaseSource,
 } from '../../core/analytics-ports.js';
@@ -387,16 +386,5 @@ export const makeAnalyticsLabelSource = (
         return err(failed('caenDescriptions', cause));
       }
     },
-
-    // Exact known-revision labels remain available to existing callers.
-    caenLabels: (keys: readonly CaenLabelKey[]) =>
-      read('caenLabels', async () => {
-        const result = await sql<{ key: string; label: string | null }>`
-          select k.revision || ':' || k.code as key, cc.label
-          from jsonb_to_recordset(${JSON.stringify(keys)}::jsonb) as k(revision text, code text)
-          join core.classification_codes cc
-            on cc.system = 'caen_' || k.revision and cc.code = k.code`.execute(db);
-        return result.rows;
-      }),
   };
 };

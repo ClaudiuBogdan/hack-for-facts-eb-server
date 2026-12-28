@@ -557,7 +557,8 @@ export interface NationalSeriesDto {
 export const nationalSeriesDto = (
   item: ExecutionItem,
   component: string,
-  projection: ExecutionSeriesProjection
+  projection: ExecutionSeriesProjection,
+  detail: 'full' | 'grid' = 'full'
 ): NationalSeriesDto => ({
   item: itemDto(item),
   component,
@@ -571,8 +572,8 @@ export const nationalSeriesDto = (
     status: period.status,
     reason: period.reason,
     valueBasis: period.valueBasis,
-    endpoint: nullable(period.endpoint, operandDto),
-    predecessor: nullable(period.predecessor, operandDto),
+    endpoint: detail === 'full' ? nullable(period.endpoint, operandDto) : null,
+    predecessor: detail === 'full' ? nullable(period.predecessor, operandDto) : null,
   })),
 });
 

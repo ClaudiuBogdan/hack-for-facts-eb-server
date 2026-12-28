@@ -87,6 +87,7 @@ import { makeTerritoryRepo } from '@/modules/shared/shell/repo/territory-repo.js
 
 import { registerBudgetAnnualTableCases } from './budget-annual-table-cases.js';
 import { registerBudgetEvolutionCases } from './budget-evolution-cases.js';
+import { registerBudgetMapTotalsCases } from './budget-map-totals-cases.js';
 import { registerBudgetMcpCases } from './budget-mcp-cases.js';
 import { registerBudgetMoneyCases } from './budget-money-cases.js';
 import { registerBudgetObservedZeroCases } from './budget-observed-zero-cases.js';
@@ -98,7 +99,10 @@ import { registerMapAnnualPopulationCases } from './map-annual-population-cases.
 import type { UserDatabase } from '@/infra/database/user/types.js';
 import type { GroupedQuery } from '@/modules/budget/core/legacy-analytics/grouped-types.js';
 import type { FactorKind, FactorSource } from '@/modules/budget/core/legacy-analytics/ports.js';
-import type { LegacyAnalyticsFilter } from '@/modules/budget/core/legacy-analytics/types.js';
+import type {
+  LegacyAggregateQuery,
+  LegacyAnalyticsFilter,
+} from '@/modules/budget/core/legacy-analytics/types.js';
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
 // ── environment ───────────────────────────────────────────────────────────────
@@ -159,6 +163,16 @@ const MIGRATION_SHA256: Readonly<Record<string, string>> = {
     '3bf1dd2be4bb7da73a4f319a32c4b1bff6444c32d20910bb17eddadd423c6e2d',
   '20260909T011000__budget_source_periods.ts':
     'fb22c282eeea8e4e406176cb8e8a73d98c33f8f3cc7cbae26468d395a84c8038',
+  // Report periods, the parsed reports and their admissions: the execution aggregate reads them to
+  // keep a declared zero (0b854764). The reports table goes into the schema the candidates create.
+  '20260909T012000__execution_source_status.ts':
+    'a9e8b49cf77f8329723caffafd17499461d76c703ba4787ca741a8c1c75cdbd3',
+  '20260910T010000__budget_period_predecessors.ts':
+    '1cfcad527da6aaa58151420c245119e74ccc1552c40cdc4ff5a49a75ea613597',
+  '20260612T120000__budget_staging_reports.ts':
+    'fa7d50e0532e8f5390dec230d780f32972ef090ddf98ddfff524b82cb8f7aa1c',
+  '20260910T013000__report_admissions.ts':
+    '7140837101e6e9ae031409ee89f716d5697f4ee80cc16680b0e74bc841a5d930',
   // The reported execution summaries, transfers included: the budget reads' only path since
   // 2 Dec 2026 (BUD-1WE7). It reads budget.execution_line_items only.
   '20261113T214000__budget_reported_execution_summaries.ts':
@@ -176,6 +190,7 @@ const REQUIRED =
 let container: StartedPostgreSqlContainer | undefined;
 let pgClient: pg.Client | undefined;
 let db: Kysely<ProdDatabase> | undefined;
+let mainPool: pg.Pool | undefined;
 let ready = false;
 let unavailableReason: string | undefined;
 
@@ -590,10 +605,11 @@ beforeAll(async () => {
   pgClient = new pg.Client({ connectionString });
   await pgClient.connect();
   await pgClient.query(
-    'drop schema if exists companies cascade; drop schema if exists budget cascade; drop schema if exists core cascade; drop schema if exists etl cascade;'
+    'drop schema if exists companies cascade; drop schema if exists budget cascade; drop schema if exists budget_staging cascade; drop schema if exists core cascade; drop schema if exists etl cascade;'
   );
 
   const pool = new pg.Pool({ connectionString });
+  mainPool = pool;
   db = new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool }) });
 
   for (const file of MIGRATIONS) {
@@ -2138,6 +2154,10 @@ describe('native grouped adversarial regressions', () => {
   });
 });
 
+/** The map reader with one question. */
+const mapAmounts = async (query: LegacyAggregateQuery, granularity: 'UAT' | 'County') =>
+  (await makeBudgetMapRepo(db!).yearlyAmounts([query], granularity)).map(([rows]) => rows!);
+
 describe('native map execution aggregation', () => {
   it('preserves executive county execution totals when council UAT flags change', async () => {
     await rollbackTerritoryFixture(async (trx) => {
@@ -2187,10 +2207,7 @@ describe('native map execution aggregation', () => {
 
   it('retains exact yearly amounts and unresolved anchors without dropping facts', async () => {
     const rows = (
-      await makeBudgetMapRepo(db!).yearlyAmounts(
-        cleanFilter(baseFilter())._unsafeUnwrap(),
-        'County'
-      )
+      await mapAmounts(cleanFilter(baseFilter())._unsafeUnwrap(), 'County')
     )._unsafeUnwrap();
     const expected = await oracle(
       "x.account_category='ch' and x.reporting_year between 2023 and 2024",
@@ -2307,10 +2324,7 @@ describe('native map execution aggregation', () => {
         'YEAR'
       );
       const actual = (
-        await makeBudgetMapRepo(db!).yearlyAmounts(
-          cleanFilter(baseFilter(filter))._unsafeUnwrap(),
-          'County'
-        )
+        await mapAmounts(cleanFilter(baseFilter(filter))._unsafeUnwrap(), 'County')
       )._unsafeUnwrap();
       expect(
         actual.reduce((sum, r) => sum.plus(r.nominalAmount), legacyDecimal(0)).toString()
@@ -2351,12 +2365,11 @@ describe('native map execution aggregation', () => {
   });
 
   it('leaves aggregate limits for the final normalized territory result', async () => {
-    const repo = makeBudgetMapRepo(db!);
     const base = (
-      await repo.yearlyAmounts(cleanFilter(baseFilter())._unsafeUnwrap(), 'County')
+      await mapAmounts(cleanFilter(baseFilter())._unsafeUnwrap(), 'County')
     )._unsafeUnwrap();
     const bounded = (
-      await repo.yearlyAmounts(
+      await mapAmounts(
         cleanFilter(baseFilter({ aggregate_min_amount: 999999999 }))._unsafeUnwrap(),
         'County'
       )
@@ -2404,7 +2417,7 @@ describe('native map execution aggregation', () => {
     ] as const) {
       const filter = baseFilter({ report_period: { type, selection: { dates } } });
       const rows = (
-        await makeBudgetMapRepo(db!).yearlyAmounts(cleanFilter(filter)._unsafeUnwrap(), 'County')
+        await mapAmounts(cleanFilter(filter)._unsafeUnwrap(), 'County')
       )._unsafeUnwrap();
       const independent = await oracle(
         "x.account_category='ch' and ((x.reporting_year=2023 and x.reporting_month=" +
@@ -2945,3 +2958,7 @@ registerBudgetAnnualTableCases(it, rollbackTerritoryFixture);
 registerMapAnnualPopulationCases(it, rollbackTerritoryFixture);
 
 registerBudgetObservedZeroCases(it, rollbackTerritoryFixture);
+
+registerBudgetMapTotalsCases(it, () =>
+  ready && db !== undefined && mainPool !== undefined ? { db, pool: mainPool } : undefined
+);

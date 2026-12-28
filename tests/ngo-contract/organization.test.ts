@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { makeExecutableSchema } from '@graphql-tools/schema';
 // eslint-disable-next-line import-x/no-unresolved -- Runtime is supplied by the dedicated NGO_DATA_REPO alias.
+import { reviewReasons } from '@ngo-data/purpose-reviews.fixture.js';
+// eslint-disable-next-line import-x/no-unresolved -- Runtime is supplied by the dedicated NGO_DATA_REPO alias.
 import { startNgoKeyedFixture, type PgFixture } from '@ngo-data/rnong-keyed-reads.fixture.js';
 import { graphql } from 'graphql';
 import { Kysely, PostgresDialect } from 'kysely';
@@ -142,34 +144,36 @@ describe('NGO repository with real DDL and a minimal reader', () => {
       organizationIdentityMethod: null,
     });
   });
-  it('releases no purpose of an organization when the view marks one of its observations', async () => {
-    const view = 'ngo.rnong_public_purposes';
+  it('releases no purpose of an organization when one of its observations is withheld', async () => {
     const second =
       '(select legal_record_id from ngo.legal_registry_records where source_row_number=2)';
+    const [reason] = await reviewReasons(client);
     const free = unwrap(await repo.profile(cui));
     expect(free?.purpose).toEqual({ availability: 'available', text: 'Activități sportive.' });
-    const mcp = makeNgosModule({ db: db!, enabled: true }).mcpTools.find(
-      (t) => t.name === 'get_ngo_organization_profile'
-    )!;
-    for (const [marked, purpose] of [
-      [`b.legal_record_id = ${second}`, { availability: 'not_released', text: null }],
-      ['false', free?.purpose],
-    ] as const) {
-      // The public view can already include withheld. Project only the two source columns
-      // used here so the fixture defines the flag exactly once on either schema version.
-      await client.query(`alter view ${view} rename to rnong_public_purposes_before;
-        create view ${view} as select b.legal_record_id, b.purpose, ${marked} as withheld
-          from ngo.rnong_public_purposes_before b;
-        grant select on ${view} to ${reader}`);
-      try {
-        const profile = unwrap(await repo.profile(cui));
-        expect(profile?.purpose).toEqual(purpose);
-        expect(profile?.conflicts).toEqual(free?.conflicts);
-        expect(await mcp.handler({ cui })).toMatchObject({ ok: true, item: { purpose } });
-      } finally {
-        await client.query(`drop view ${view};
-          alter view ngo.rnong_public_purposes_before rename to rnong_public_purposes`);
-      }
+    try {
+      await client.query(
+        `update ngo.rnong_purposes set purpose='Alt scop.' where legal_record_id=${second}`
+      );
+      await client.query(
+        `insert into ngo.purpose_reviews (purpose_sha256, reason, reviewed_on)
+          values (encode(sha256(convert_to('Alt scop.', 'UTF8')), 'hex'), $1, '2026-12-24')`,
+        [reason]
+      );
+      const profile = unwrap(await repo.profile(cui));
+      expect(profile?.purpose).toEqual({ availability: 'not_released', text: null });
+      expect(profile?.conflicts).toEqual(free?.conflicts);
+      const mcp = makeNgosModule({ db: db!, enabled: true }).mcpTools.find(
+        (t) => t.name === 'get_ngo_organization_profile'
+      )!;
+      expect(await mcp.handler({ cui })).toMatchObject({
+        ok: true,
+        item: { purpose: { availability: 'not_released', text: null } },
+      });
+    } finally {
+      await client.query('delete from ngo.purpose_reviews');
+      await client.query(
+        `update ngo.rnong_purposes set purpose='Activități sportive.' where legal_record_id=${second}`
+      );
     }
   });
   it('withholds a purpose the organization observations disagree on', async () => {

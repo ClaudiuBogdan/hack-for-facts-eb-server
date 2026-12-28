@@ -15,6 +15,7 @@ import { databaseError, type ApiError, type ProdDatabase } from '@/modules/share
 import {
   legacyDocumentRenderPublic,
   linkOnlyRepeal,
+  oldEntryDay,
   oldStatus,
   type BridgeRead,
   type LegalBridgeGate,
@@ -252,6 +253,7 @@ interface ActIdentityRow {
   held_status: string | null;
   held_signal: string | null;
   held_repealed_from: string | null;
+  held_rejected: boolean | null;
   held_by_act_id: string | null;
 }
 
@@ -272,7 +274,7 @@ export const v2ActSelect = (bridge: BridgeRead) => sql`
                where jsonb_typeof(x.v) = 'number'
                  and ${bridge.act(sql`(x.v #>> '{}')::numeric::bigint`)}), '[]'::jsonb))
        else l.status_evidence end as status_evidence,
-  l.entry_into_force::text as entry_into_force, l.in_degree,
+  (${oldEntryDay('l')})::text as entry_into_force, l.in_degree,
   ${HELD_COLUMNS}
 `;
 
@@ -325,6 +327,7 @@ export const splitActRow = (
           signal: r.held_signal ?? '',
           repealedFrom: r.held_repealed_from,
           byActId: r.held_by_act_id,
+          rejected: r.held_rejected === true,
         }
       : null,
 });

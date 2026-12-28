@@ -2,11 +2,11 @@
  * Direct purchases from the reviewed release (`procurement_v3`), for the money-flow answers.
  *
  * The data platform writes monthly sums per supplier and per buyer in the transaction that writes
- * the purchases; each read here is one statement, so it sees one release. How far a release goes is
- * the day of its newest purchase: the time of its last write says nothing of that. A supplier stands
- * in them by an opaque number. Its number is looked up in `supplier_disclosure`, which holds
- * disclosed codes only, and its code must be shown by `supplier_names_public` too: the rule of the
- * procurement module's supplier figures. For any other code there is nothing to read, and the answer
+ * the purchases; each read here is one statement, so it sees one release (only the first day served
+ * is read before it, `firstServedDay`). How far a release goes is the day of its newest purchase: the
+ * time of its last write says nothing of that. A supplier stands in them by an opaque number. Its
+ * number is looked up in `supplier_disclosure`, which holds disclosed codes only, and its code must be
+ * shown by `supplier_names_public` too: the rule of the procurement module's supplier figures. For any other code there is nothing to read, and the answer
  * is the one of a code without purchases. A buyer stands in them by its code, and its sum holds the
  * purchases from every supplier.
  *
@@ -19,14 +19,19 @@ import { sql, type Kysely, type RawBuilder } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
 import { organizationIdentifierIsServable } from './organization-privacy.js';
+import { firstServedDay, PURCHASES, servedPurchase } from './served-purchases.js';
 import {
   DIRECT_PURCHASE_FLOW,
-  DIRECT_PURCHASES_FROM,
   mergeCounterparties,
   withPurchaseYears,
 } from '../../core/direct-purchases.js';
 import { databaseError, type ApiError } from '../../core/errors.js';
-import { withoutLeadingZeros, type Counterparty, type FlowDirection } from '../../core/types.js';
+import {
+  withoutLeadingZeros,
+  type Counterparty,
+  type FlowDirection,
+  type IsoDate,
+} from '../../core/types.js';
 
 import type { DirectPurchasesPort, FlowReadOptions, FlowsRepo } from '../../core/ports.js';
 import type { ProdDatabase } from '../db/types.js';
@@ -35,7 +40,6 @@ type Db = Kysely<ProdDatabase>;
 
 const SCHEMA = 'procurement_v3';
 const table = (name: string) => sql.table(`${SCHEMA}.${name}`);
-const PURCHASES = 'da_purchases';
 const BY_SUPPLIER = 'da_rollup_supplier_month';
 const BY_BUYER = 'da_rollup_authority_month';
 const BY_PAIR = 'da_rollup_authority_supplier_month';
@@ -49,8 +53,8 @@ const CODES_PER_READ = 500;
  * The rows with counted purchases, in the served months or without a finalization day. The other
  * measure, `purchases`, holds refused and expired offers too, so it is never served.
  */
-const countedRows = sql`m.counted_purchases > 0
-       and (m.month is null or m.month >= ${sql.lit(DIRECT_PURCHASES_FROM)}::date)`;
+const countedRows = (firstDay: IsoDate) => sql`m.counted_purchases > 0
+       and (m.month is null or m.month >= ${sql.lit(firstDay)}::date)`;
 
 /** The rows of one supplier code, only while it is disclosed and its code is shown. */
 const ofSupplier = (code: string): RawBuilder<unknown> => sql`m.supplier_ref > 0
@@ -60,8 +64,8 @@ const ofSupplier = (code: string): RawBuilder<unknown> => sql`m.supplier_ref > 0
              where n.fiscal_code_clean = ${code})`;
 const ofBuyer = (code: string): RawBuilder<unknown> => sql`m.authority_cui = ${code}`;
 
-const newestDay = sql`(select max(p.finalization_day)::text from ${table(PURCHASES)} p
-                         where p.counted)`;
+const newestDay = (firstDay: IsoDate) => sql`(select max(p.finalization_day)::text
+                         from ${PURCHASES} p where p.counted and ${servedPurchase(firstDay)})`;
 
 interface YearRow {
   readonly through: string | null;
@@ -71,9 +75,13 @@ interface YearRow {
 }
 
 export const makeDirectPurchasesRepo = (db: Db): DirectPurchasesPort => {
-  const read = async <T>(name: string, run: () => Promise<T>): Promise<Result<T, ApiError>> => {
+  /** `run` gets the first day served, read just before it. */
+  const read = async <T>(
+    name: string,
+    run: (firstDay: IsoDate) => Promise<T>
+  ): Promise<Result<T, ApiError>> => {
     try {
-      return ok(await run());
+      return ok(await run(await firstServedDay(db)));
     } catch (error) {
       return err(databaseError(`directPurchases.${name} failed`, error));
     }
@@ -81,17 +89,17 @@ export const makeDirectPurchasesRepo = (db: Db): DirectPurchasesPort => {
 
   return {
     yearsOf: (cui, direction: FlowDirection) =>
-      read('yearsOf', async () => {
+      read('yearsOf', async (firstDay) => {
         const code = withoutLeadingZeros(cui);
         const { rows } = await sql<YearRow>`
-          select ${newestDay} as through, y.year, y.count, y.total
+          select ${newestDay(firstDay)} as through, y.year, y.count, y.total
             from (values (1)) one (row)
             left join (
               select extract(year from m.month)::int as year, sum(m.counted_purchases) as count,
                      sum(m.counted_value) as total
                 from ${table(direction === 'in' ? BY_SUPPLIER : BY_BUYER)} m
                where ${direction === 'in' ? ofSupplier(code) : ofBuyer(code)}
-                 and ${countedRows}
+                 and ${countedRows(firstDay)}
                group by 1
             ) y on true
            order by y.year desc nulls last`.execute(db);
@@ -108,13 +116,13 @@ export const makeDirectPurchasesRepo = (db: Db): DirectPurchasesPort => {
       }),
 
     buyersOf: (cui, limit) =>
-      read('buyersOf', async () => {
+      read('buyersOf', async (firstDay) => {
         const { rows } = await sql<{ cui: string; total: string; count: string }>`
           select m.authority_cui as cui, sum(m.counted_value) as total,
                  sum(m.counted_purchases) as count
             from ${table(BY_PAIR)} m
            where ${ofSupplier(withoutLeadingZeros(cui))}
-             and ${countedRows}
+             and ${countedRows(firstDay)}
              and m.authority_cui is not null and ${organizationIdentifierIsServable('m.authority_cui')}
            group by m.authority_cui
            order by sum(m.counted_value) desc, m.authority_cui
@@ -127,18 +135,18 @@ export const makeDirectPurchasesRepo = (db: Db): DirectPurchasesPort => {
       }),
 
     through: () =>
-      read('through', async () => {
+      read('through', async (firstDay) => {
         const { rows } = await sql<{ through: string | null }>`
-          select ${newestDay} as through`.execute(db);
+          select ${newestDay(firstDay)} as through`.execute(db);
         return rows[0]?.through ?? null;
       }),
 
     suppliersWithMoney: () =>
-      read('suppliersWithMoney', async () => {
+      read('suppliersWithMoney', async (firstDay) => {
         const { rows } = await sql<{ code: string }>`
           select d.fiscal_code_clean as code
             from (select m.supplier_ref from ${table(BY_SUPPLIER)} m
-                   where m.supplier_ref > 0 and ${countedRows}
+                   where m.supplier_ref > 0 and ${countedRows(firstDay)}
                    group by m.supplier_ref
                   having sum(m.counted_value) <> 0) s
             join ${table(DISCLOSURE)} d on d.supplier_id = s.supplier_ref`.execute(db);

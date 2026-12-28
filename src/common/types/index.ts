@@ -16,11 +16,7 @@ export {
   EXECUTION_GQL_REPORT_TYPES,
   COMMITMENT_GQL_REPORT_TYPES,
   GQL_REPORT_TYPES,
-  isExecutionDbReportType,
-  isCommitmentDbReportType,
-  isDbReportType,
   isExecutionGqlReportType,
-  isCommitmentGqlReportType,
 } from './report-types.js';
 export type {
   DbReportType,

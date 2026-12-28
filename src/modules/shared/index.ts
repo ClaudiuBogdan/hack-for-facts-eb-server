@@ -561,6 +561,7 @@ export {
   withTextMasked,
   type MaskedTexts,
 } from './shell/text-mask.js';
+export { noteAmounts } from './shell/graphql/amount-fields.js';
 export { hasEmptyMcpCondition, mcpFilterSchema } from './shell/mcp/filter-schema.js';
 export { kernelToolInputSchema, mcpShapeIssue } from './shell/mcp/input-schema.js';
 export {
@@ -599,6 +600,14 @@ export {
   type RateLimiter,
   type RateLimiterConfig,
 } from './shell/middleware/rate-limiter.js';
+export {
+  alwaysServedPurchase,
+  firstServedDay,
+  PURCHASES,
+  PURCHASES_NAME,
+  PURCHASES_TABLE,
+  servedPurchase,
+} from './shell/repo/served-purchases.js';
 // Diacritic folding (§15.7) — re-exported so modules don't reach into shell/repo.
 export { FOLDED_PATTERN_MAX, foldDiacritics, foldedPattern } from './shell/repo/fold.js';
 /**

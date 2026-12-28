@@ -1,7 +1,7 @@
 import { Frequency } from './temporal.js';
 
 import type { ReportPeriodInput } from './analytics.js';
-import type { DbCommitmentsReportType, DbExecutionReportType } from './report-types.js';
+import type { DbCommitmentsReportType } from './report-types.js';
 export type { DbCommitmentsReportType, DbExecutionReportType } from './report-types.js';
 
 // ============================================================================
@@ -17,27 +17,6 @@ export const COMMITMENTS_REPORT_TYPE_BY_GQL: Record<
   DETAILED: 'Executie - Angajamente bugetare detaliat',
   PRINCIPAL_AGGREGATED: 'Executie - Angajamente bugetare agregat principal',
   SECONDARY_AGGREGATED: 'Executie - Angajamente bugetare agregat secundar',
-} as const;
-
-export const COMMITMENTS_REPORT_TYPE_PRIORITY: readonly DbCommitmentsReportType[] = [
-  'Executie - Angajamente bugetare agregat principal',
-  'Executie - Angajamente bugetare agregat secundar',
-  'Executie - Angajamente bugetare detaliat',
-] as const;
-
-// ============================================================================
-// Report Type Mapping (Execution, for commitmentVsExecution)
-// ============================================================================
-
-export const EXECUTION_REPORT_TYPE_BY_COMMITMENTS: Record<
-  DbCommitmentsReportType,
-  DbExecutionReportType
-> = {
-  'Executie - Angajamente bugetare detaliat': 'Executie bugetara detaliata',
-  'Executie - Angajamente bugetare agregat principal':
-    'Executie bugetara agregata la nivel de ordonator principal',
-  'Executie - Angajamente bugetare agregat secundar':
-    'Executie bugetara agregata la nivel de ordonator secundar',
 } as const;
 
 // ============================================================================
@@ -226,48 +205,4 @@ export interface CommitmentsFilter {
 
   exclude?: CommitmentsExclude;
   exclude_transfers?: boolean;
-}
-
-/**
- * Determines whether `commitmentsSummary` / `commitmentsAnalytics` may use MV-backed queries.
- *
- * Mirrors the spec routing decision: any filter that requires classification-level
- * visibility or raw-row visibility forces a fact-table query.
- */
-export function shouldUseMV(filter: CommitmentsFilter): boolean {
-  // Budget dimensions are not included in MV grouping
-  if (filter.funding_source_ids !== undefined && filter.funding_source_ids.length > 0) return false;
-  if (filter.budget_sector_ids !== undefined && filter.budget_sector_ids.length > 0) return false;
-
-  // Classification filters require fact table
-  if (filter.functional_codes !== undefined && filter.functional_codes.length > 0) return false;
-  if (filter.functional_prefixes !== undefined && filter.functional_prefixes.length > 0)
-    return false;
-  if (filter.economic_codes !== undefined && filter.economic_codes.length > 0) return false;
-  if (filter.economic_prefixes !== undefined && filter.economic_prefixes.length > 0) return false;
-
-  // Exclusions by code/prefix require fact table
-  if (filter.exclude?.functional_codes !== undefined && filter.exclude.functional_codes.length > 0)
-    return false;
-  if (
-    filter.exclude?.functional_prefixes !== undefined &&
-    filter.exclude.functional_prefixes.length > 0
-  )
-    return false;
-  if (filter.exclude?.economic_codes !== undefined && filter.exclude.economic_codes.length > 0)
-    return false;
-  if (
-    filter.exclude?.economic_prefixes !== undefined &&
-    filter.exclude.economic_prefixes.length > 0
-  )
-    return false;
-
-  // The summary MVs include transfers (BUD-1WE7, 2 Dec 2026); excluding them needs facts
-  if (filter.exclude_transfers === true) return false;
-
-  // Per-item thresholds require raw rows
-  if (filter.item_min_amount !== undefined && filter.item_min_amount !== null) return false;
-  if (filter.item_max_amount !== undefined && filter.item_max_amount !== null) return false;
-
-  return true;
 }

@@ -165,16 +165,16 @@ Filter objects are hashed (SHA-256, truncated to 16 chars) for deterministic key
 
 ### Pattern 1: Decorator (Recommended)
 
-Wrap repository methods transparently. Use for straightforward query caching.
+Wrap repository methods that return a `Result`. Use for straightforward query caching; only an `ok` is cached.
 
 ```typescript
-import { withCache, CacheNamespace } from '@/infra/cache';
+import { withCacheResult, CacheNamespace } from '@/infra/cache';
 
 const cachedRepo = {
-  getAnalytics: withCache(baseRepo.getAnalytics.bind(baseRepo), cache, {
+  getAnalytics: withCacheResult(baseRepo.getAnalytics.bind(baseRepo), cache, {
     namespace: CacheNamespace.ANALYTICS_EXECUTION,
     ttlMs: 3600000,
-    keyGenerator: ([filter]) => keyBuilder.fromFilter(filter),
+    keyGenerator: ([filter]) => keyBuilder.fromFilter(CacheNamespace.ANALYTICS_EXECUTION, filter),
   }),
 };
 ```

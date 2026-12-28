@@ -496,7 +496,8 @@ pods on the old value.
 - **Schema name:** `procurement_v3` is pending the owner's migration. It is named once, in `DA_RELEASE_SCHEMA`.
 - **Pending columns:** `listed_now`, `da_items.superseded_at` and the `*_shown` text columns with their flags are
   probed per request, and `supplier_disclosure` by privilege, so the reader works before and after they land.
-  `da_parties_public` and `party_public_names` are required: without them a read answers ServiceUnavailable.
+  `da_parties_public` and `party_public_names` are required: without them a read that shows or filters by a
+  party answers ServiceUnavailable.
 - **Decided (owner, 18 Nov):** D6 holds site-wide. The legacy DA surfaces apply the same `supplier_privacy` rule
   behind its own switch (done). The analysis API's DA grain moves to v3: live Postgres first, a
   ClickHouse projection later. Supplier geography is dropped for DA.

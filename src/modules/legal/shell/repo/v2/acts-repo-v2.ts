@@ -31,7 +31,12 @@ import {
   invalidInput,
 } from '@/modules/shared/index.js';
 
-import { legacyDocumentRenderPublic, type BridgeRead, type LegalBridgeGate } from './gate.js';
+import {
+  legacyDocumentRenderPublic,
+  oldEntryDay,
+  type BridgeRead,
+  type LegalBridgeGate,
+} from './gate.js';
 import { makeV2BridgeGate } from './held-status.js';
 import {
   ID_RE,
@@ -128,7 +133,7 @@ export const v2ActsFrom = (o: {
           ${
             o.legacy
               ? sql`coalesce(${o.bridge.stated.of('l')}, 'necunoscut') as status, coalesce(l.in_degree, 0) as in_degree,
-                    l.entry_into_force`
+                    ${oldEntryDay('l')} as entry_into_force`
               : sql`null::text as status, 0 as in_degree, null::date as entry_into_force`
           }
      from legal_v2.acts v

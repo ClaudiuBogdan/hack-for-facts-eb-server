@@ -39,10 +39,14 @@ import { sql, type Kysely, type RawBuilder } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
 import {
+  alwaysServedPurchase,
   databaseError,
+  firstServedDay,
   invalidInput,
   isWithheldOrganizationIdentifier,
+  PURCHASES,
   registerPreparedStatement,
+  servedPurchase,
   serviceUnavailable,
   timeoutError,
   withoutLeadingZeros,
@@ -104,7 +108,6 @@ import type {
 type Db = Kysely<ProdDatabase>;
 type Sql = RawBuilder<unknown>;
 
-const PURCHASES = daV3Table('da_purchases');
 const PARTIES = DA_PARTIES_PUBLIC;
 const RELEASE = daV3Table('da_release');
 const PRIVACY_TABLE = SUPPLIER_DISCLOSURE;
@@ -180,6 +183,8 @@ interface Ctx {
   readonly disclosedColumn: boolean;
   /** The rollup tables this login can read in this snapshot (absent: read live). */
   readonly rollups: ReadonlySet<string>;
+  /** The first day served of the old portal in this snapshot (`firstServedDay`). */
+  readonly servedFrom: string;
   /**
    * PROC-DG0B: the read's supplier scope code (leading zeros dropped) when the names view clears
    * it in this snapshot. A supplier scope matches only this code, so a read that never looked its
@@ -295,6 +300,7 @@ const snapshot = async <T>(
           trx,
           privacy,
           rollups,
+          servedFrom: await firstServedDay(trx),
           disclosedColumn: column === 'readable',
           ...(cleared !== undefined && { clearedSupplier: cleared }),
         });
@@ -393,8 +399,8 @@ interface Facts {
   readonly from: Sql;
   /** The date column windows and buckets read (finalization_day, or the rollup month). */
   readonly day: Sql;
-  /** Rows of the facts that exist (a rollup's zeroed rows never count). */
-  readonly base: Sql | null;
+  /** The rows that count: a rollup's zeroed rows never do, nor a purchase that is not served yet. */
+  readonly base: Sql;
   /** Purchases matching `pred`. */
   rows(pred: Sql): Sql;
   /** Counted purchases matching `pred`. */
@@ -461,7 +467,7 @@ const liveFacts = (ctx: Ctx, geo: boolean, pointReads: boolean, joins: PartyJoin
   ${purchaseParties(pointReads, joins, ctx.disclosedColumn)}
   ${geo ? geoJoin(ctx) : sql``}`,
     day: sql`p.finalization_day`,
-    base: null,
+    base: servedPurchase(ctx.servedFrom),
     rows: (pred) => sql`count(*) filter (where ${pred})`,
     counted: (pred) => sql`count(*) filter (where ${pred} and p.counted)`,
     money: (pred) => sql`sum(p.counted_value) filter (where ${pred} and p.counted)`,
@@ -649,12 +655,14 @@ interface Compiled {
   readonly facts: Facts;
   /** Rows of the scope: dims AND (dated window OR undated). */
   readonly where: Sql;
-  /** The dims alone (true when there are none). */
+  /** The dims alone, without the window (true when there are none). */
   readonly dims: Sql;
   /** The live rows join a party or the buyer's place: `from` is more than the purchases. */
   readonly joined: boolean;
   /** Rows that feed the dated (period) aggregates. */
   readonly dated: Sql;
+  /** Rows without a day, those that are served. */
+  readonly undated: Sql;
   readonly bounded: boolean;
 }
 
@@ -699,14 +707,21 @@ const cpvPrefix = (f: Facts, exact: Sql, prefix: string, pointReads: boolean): S
     : sql`${f.cpv} >= ${prefix} and ${f.cpv} < ${next} and ${exact}`;
 };
 
+/** The first day of the scope's window; null when it has no beginning. */
+const windowStart = (scope: AnalysisScope): string | null =>
+  scope.year !== undefined
+    ? `${String(scope.year)}-01-01`
+    : scope.from !== undefined
+      ? `${scope.from}-01`
+      : null;
+
 /** The scope's window over a date column (both bounds month-aligned). */
 const windowOn = (day: Sql, scope: AnalysisScope): { dated: Sql; bounded: boolean } => {
-  const bounds: Sql[] = [];
+  const start = windowStart(scope);
+  const bounds: Sql[] = start === null ? [] : [sql`${day} >= ${start}::date`];
   if (scope.year !== undefined) {
-    bounds.push(sql`${day} >= ${`${String(scope.year)}-01-01`}::date`);
     bounds.push(sql`${day} < ${`${String(scope.year + 1)}-01-01`}::date`);
   } else {
-    if (scope.from !== undefined) bounds.push(sql`${day} >= ${`${scope.from}-01`}::date`);
     if (scope.to !== undefined)
       bounds.push(sql`${day} < (${`${scope.to}-01`}::date + interval '1 month')`);
   }
@@ -756,7 +771,14 @@ const compile = (
     rollup === null
       ? liveFacts(ctx, geo, pointReads, joins)
       : rollupFacts(ctx, rollup.table, rollup.keys, rollup.geo === true);
-  const conds: Sql[] = f.base === null ? [] : [f.base];
+  // Every purchase of a window that begins on the first served day or later is served: there only
+  // the rows without a day need the test, and the dated ones keep their index-only reads.
+  const start = windowStart(scope);
+  const servedWindow = rollup === null && start !== null && start >= ctx.servedFrom;
+  const undated = servedWindow
+    ? sql`(${f.day} is null and ${alwaysServedPurchase})`
+    : sql`${f.day} is null`;
+  const conds: Sql[] = servedWindow ? [] : [f.base];
   // Codes compare in the platform's form (no leading zeros); a legacy code still matches.
   if (scope.authorityCui !== undefined)
     conds.push(f.authorityScope(withoutLeadingZeros(scope.authorityCui)));
@@ -796,9 +818,17 @@ const compile = (
   }
   const dims = conds.length > 0 ? sql.join([...conds], sql` and `) : sql`true`;
   const { dated, bounded } = windowOn(f.day, scope);
-  conds.push(sql`(${dated} or ${f.day} is null)`);
+  conds.push(sql`(${dated} or ${undated})`);
   const joined = rollup === null && (joins.buyer || joins.supplier || geo);
-  return ok({ facts: f, where: sql.join(conds, sql` and `), dims, joined, dated, bounded });
+  return ok({
+    facts: f,
+    where: sql.join(conds, sql` and `),
+    dims,
+    joined,
+    dated,
+    undated,
+    bounded,
+  });
 };
 
 /** A scope of value bounds and at most a window (`grain` only picks the source; PROC-5AZG). */
@@ -1005,7 +1035,7 @@ const readValueStats = async (ctx: Ctx, c: Compiled): Promise<AnalysisStatsRead>
     from (select count(*) as n, sum(p.counted_value) as v, min(${f.day}) as lo, max(${f.day}) as hi
           ${f.from} where ${c.dims} and ${c.dated}) d,
          (select count(*) as n, sum(p.counted_value) as v
-          ${f.from} where ${c.dims} and ${f.day} is null) u`.execute(ctx.trx);
+          ${f.from} where ${c.dims} and ${c.undated}) u`.execute(ctx.trx);
   return toStats(result.rows[0]);
 };
 
@@ -1361,6 +1391,7 @@ export const makeDaV3AnalysisSource = (
                  coalesce(sum(p.counted_value) filter (where p.counted), 0) as money,
                  coalesce(sum(p.counted_value) filter (where p.counted and p.finalization_day is not null), 0) as money_dated
           from ${PURCHASES} p
+          where ${servedPurchase(ctx.servedFrom)}
           group by p.source_name, p.buyer_party_id
         )
         select sum(pb.n)::text as total, sum(pb.dated)::text as dated,

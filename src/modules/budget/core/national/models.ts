@@ -154,12 +154,17 @@ export interface ApprovedFormInventory {
   readonly interpretationIds: readonly string[];
 }
 
-/** Loaded inventory of one edition, read in the lane snapshot. */
-export interface ApprovedEditionInventory {
+// Record lists need all the edition's slots and interpretations, but no
+// totals, authority roster or catalog of source files.
+export interface ApprovedRecordEdition {
   readonly edition: EditionRef;
   /** Ascending by measureYear. */
   readonly slots: readonly ApprovedSlot[];
   readonly forms: readonly ApprovedFormInventory[];
+}
+
+/** Loaded inventory of one edition, read in the lane snapshot. */
+export interface ApprovedEditionInventory extends ApprovedRecordEdition {
   /** Authorities of the authority detail as loaded (including code 999). */
   readonly authorities: readonly ApprovedAuthority[];
 }

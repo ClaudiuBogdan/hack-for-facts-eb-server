@@ -10,6 +10,7 @@ import {
   type BudgetMapResult,
   withExecutionTransferFlag,
 } from '@/modules/budget/index.js';
+import { serviceUnavailable, type ApiError } from '@/modules/shared/index.js';
 
 import { extractNativeInsSeries } from './native-ins-series.js';
 import {
@@ -21,6 +22,7 @@ import {
 import type { GroupedSeriesProvider } from '../../core/ports.js';
 import type {
   CommitmentsMapSeries,
+  ExecutionMapSeries,
   FinancialMapGroupValue,
   GroupedSeriesWarning,
   MapGranularity,
@@ -29,7 +31,6 @@ import type {
 import type { MapTerritoryLookup } from '@/common/ports/map-territory-lookup.js';
 import type { AdvancedMapDatasetRepository } from '@/modules/advanced-map-datasets/index.js';
 import type { InsReadSession } from '@/modules/ins-native/index.js';
-import type { ApiError } from '@/modules/shared/index.js';
 
 export interface NativeMapSeriesProviderDeps {
   readonly territoryLookup: (granularity: MapGranularity) => MapTerritoryLookup;
@@ -41,6 +42,9 @@ export interface NativeMapSeriesProviderDeps {
   readonly createInsReadSession: () => InsReadSession;
   readonly datasetRepo: Pick<AdvancedMapDatasetRepository, 'getAccessibleDataset'>;
 }
+
+/** Their rows are held at once. A map with more is read one series at a time, from the lines. */
+const MAX_SERIES_READ_TOGETHER = 12;
 
 export function makeNativeMapSeriesProvider(
   deps: NativeMapSeriesProviderDeps
@@ -66,6 +70,35 @@ export function makeNativeMapSeriesProvider(
               'unknown_member'
             )
           );
+        const execution = request.series.filter(
+          (series) => series.type === 'line-items-aggregated-yearly'
+        );
+        const readExecution = (series: readonly ExecutionMapSeries[], linesOnly: boolean) =>
+          budgetMapValues(deps.budget, {
+            granularity: request.granularity,
+            linesOnly,
+            filters: series.map(({ filter }) => ({
+              // A saved or live map's "exclude transfers" option (BUD-1WE7).
+              ...withExecutionTransferFlag(filter),
+              ...(filter.report_type === undefined
+                ? {}
+                : {
+                    report_type: isExecutionGqlReportType(filter.report_type)
+                      ? GQL_TO_DB_REPORT_TYPE[filter.report_type]
+                      : filter.report_type,
+                  }),
+            })),
+          });
+        // Up to that many execution series are read from one snapshot, so a share of two of them never divides
+        // two states of the data. Commitments series are read below, each on its own; a map that has one reads
+        // no totals.
+        const together =
+          execution.length > 0 && execution.length <= MAX_SERIES_READ_TOGETHER
+            ? await readExecution(
+                execution,
+                request.series.some((series) => series.type === 'commitments-analytics')
+              )
+            : undefined;
         const groupValues: FinancialMapGroupValue[] = [];
         const vectors: MapSeriesVector[] = [];
         const warnings: GroupedSeriesWarning[] = [];
@@ -74,23 +107,14 @@ export function makeNativeMapSeriesProvider(
             series.type === 'line-items-aggregated-yearly' ||
             series.type === 'commitments-analytics'
           ) {
-            const reportType = series.filter.report_type;
             const result =
               series.type === 'commitments-analytics'
                 ? await deps.readCommitments(series, request.granularity)
-                : await budgetMapValues(deps.budget, {
-                    granularity: request.granularity,
-                    filter: {
-                      // A saved or live map's "exclude transfers" option (BUD-1WE7).
-                      ...withExecutionTransferFlag(series.filter),
-                      ...(reportType === undefined
-                        ? {}
-                        : {
-                            report_type: isExecutionGqlReportType(reportType)
-                              ? GQL_TO_DB_REPORT_TYPE[reportType]
-                              : reportType,
-                          }),
-                    },
+                : (together ?? (await readExecution([series], true))).andThen((values) => {
+                    const value = values[together === undefined ? 0 : execution.indexOf(series)];
+                    return value === undefined
+                      ? err(serviceUnavailable('Budget map values are incomplete'))
+                      : ok(value);
                   });
             if (result.isErr())
               return err(

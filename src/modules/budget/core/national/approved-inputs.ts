@@ -386,6 +386,7 @@ export interface ApprovedRecordsQuery {
   readonly rowRoles: readonly RowRole[] | null;
   readonly creditTypes: readonly CreditType[] | null;
   readonly capitols: readonly string[] | null;
+  readonly chapterLevelOnly?: true;
   /** Records are always native: no unit input exists. */
   readonly unit: 'THOUSAND_LEI';
 }
@@ -418,6 +419,7 @@ export const validateApprovedRecordsInput = (
     'rowRoles',
     'creditTypes',
     'capitols',
+    'chapterLevelOnly',
   ]);
   if (input.isErr()) return err(input.error);
   const v = input.value;
@@ -457,6 +459,10 @@ export const validateApprovedRecordsInput = (
     sortKey: (code: string) => code,
   });
   if (capitols.isErr()) return err(capitols.error);
+  const chapterLevelOnly = v['chapterLevelOnly'];
+  if (isPresent(chapterLevelOnly) && typeof chapterLevelOnly !== 'boolean') {
+    return err(invalidInput('Expected a boolean', 'input.chapterLevelOnly'));
+  }
 
   return ok({
     source: source.value,
@@ -464,6 +470,8 @@ export const validateApprovedRecordsInput = (
     rowRoles: rowRoles.value,
     creditTypes: creditTypes.value,
     capitols: capitols.value,
+    // Preserve existing cache keys and cursor bindings for omitted, null and false.
+    ...(chapterLevelOnly === true ? { chapterLevelOnly } : {}),
     unit: 'THOUSAND_LEI',
   });
 };

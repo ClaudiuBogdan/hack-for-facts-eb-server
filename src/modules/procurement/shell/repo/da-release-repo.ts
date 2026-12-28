@@ -27,7 +27,12 @@ import { err, ok, type Result } from 'neverthrow';
 
 import {
   databaseError,
+  firstServedDay,
   offsetFor,
+  PURCHASES,
+  PURCHASES_NAME,
+  PURCHASES_TABLE,
+  servedPurchase,
   serviceUnavailable,
   timeoutError,
   withoutLeadingZeros,
@@ -77,8 +82,6 @@ type Db = Kysely<ProdDatabase>;
 export { DA_RELEASE_SCHEMA } from './da-v3-sql.js';
 
 const table = daV3Table;
-const PURCHASES = table('da_purchases');
-const PURCHASES_NAME = `${DA_RELEASE_SCHEMA}.da_purchases`;
 const PARTIES = DA_PARTIES_PUBLIC;
 const RULES = table('da_value_rules');
 const ITEMS = table('da_items');
@@ -270,6 +273,8 @@ interface Columns {
   readonly itemNameShown: boolean;
   /** The unit is free text too (procurement-prod, 18 Nov). */
   readonly itemUnitShown: boolean;
+  /** The first day served of the old portal in this snapshot (`firstServedDay`). */
+  readonly servedFrom: string;
 }
 
 /**
@@ -339,9 +344,13 @@ const LIST_PHASES = {
 const namedSupplier = (columns: Columns) =>
   namedSupplierSql(columns.supplierDisclosure, columns.supplierDisclosed);
 
-/** The filter's conditions over `p`, with `b` and `s` joined. */
+/** The filter's conditions, over `p` alone: none reads a joined party. */
 const whereOf = (filter: DaPurchaseFilter, columns: Columns): RawBuilder<unknown> => {
-  const conditions: RawBuilder<unknown>[] = [sql`true`];
+  // A range that begins on the first served day or later holds served purchases only: without the
+  // condition its count needs no more than the index on the day.
+  const servedRange =
+    filter.finalizationFrom !== undefined && filter.finalizationFrom >= columns.servedFrom;
+  const conditions = [servedRange ? sql`true` : servedPurchase(columns.servedFrom)];
   // By party ids: the planner reaches the purchases through the party index instead of
   // filtering a year of purchases on the joined party row (procurement-prod measured, 18 Nov).
   // A supplier also needs the D6 column once it exists: a row that only shows its code is never
@@ -511,17 +520,20 @@ const resolvedWhereOf = async (
   return sql`${whereOf(rest, columns)} and ${pair}`;
 };
 
-/** Whole-table aggregates (totals): plain joins, so the view is built once per statement. */
-const SCOPE_FROM = sql`
-  from ${PURCHASES} p
-  ${purchaseParties(false)}`;
-
 /**
- * A list's capped count, with no party join: no filter reads the joined `b` or `s` (a party filter
+ * The purchases alone, for a list's capped count and a total's overall line (a party filter
  * resolves party ids through its own subquery on the public view).
  */
 const COUNT_FROM = sql`
   from ${PURCHASES} p`;
+
+/**
+ * A total's groups: plain joins, so the view is built once per statement, and only of the party the
+ * group shows. Each join builds the whole view, whatever the filter leaves (dev, 26 Dec: 0.9 s).
+ */
+const groupsFrom = (groupBy: DaTotalsQuery['groupBy']): RawBuilder<unknown> => sql`
+  from ${PURCHASES} p
+  ${purchaseParties(false, { buyer: groupBy === 'buyer', supplier: groupBy === 'supplier' })}`;
 
 const MEASURES = sql`
   sum(p.counted_value) filter (where p.counted)::text as counted_value,
@@ -1099,7 +1111,7 @@ const makeReader = (
       const descriptionReadable = await canReadPurchaseDescription(trx);
       const result = await sql<PurchaseRow>`
         ${purchaseSelect(columns, descriptionReadable)}
-        where p.purchase_id = ${purchaseId}
+        where p.purchase_id = ${purchaseId} and ${servedPurchase(columns.servedFrom)}
         limit 1`.execute(trx);
       const row = result.rows[0];
       if (row?.description_public === true && row.description !== null) {
@@ -1185,7 +1197,7 @@ const makeReader = (
             return resolved === null ? sql`false` : supplierIdsCondition(resolved.suppliers, 'r');
           });
     if (parties.isErr()) return err(parties.error);
-    const from = viaRollup ? rollupFrom(query.filter, parties.value) : SCOPE_FROM;
+    const from = viaRollup ? rollupFrom(query.filter, parties.value) : groupsFrom(query.groupBy);
     const resolved = viaRollup
       ? ok(sql`true`)
       : await attempt(() => resolvedWhereOf(trx, query.filter, columns));
@@ -1198,7 +1210,7 @@ const makeReader = (
           await (
             viaRollup
               ? sql<MeasureRow>`${rollupOverall(query.filter, parties.value)}`
-              : sql<MeasureRow>`select ${MEASURES} ${SCOPE_FROM} where ${where}`
+              : sql<MeasureRow>`select ${MEASURES} ${COUNT_FROM} where ${where}`
           ).execute(trx)
         ).rows[0]
     );
@@ -1262,10 +1274,10 @@ const makeReader = (
 
 /** The pending contract columns, each probed per snapshot: (table, column) → Columns key. */
 const PENDING_COLUMNS = [
-  ['da_purchases', 'listed_now', 'listedNow'],
+  [PURCHASES_TABLE, 'listed_now', 'listedNow'],
   ['da_items', 'superseded_at', 'itemSupersededAt'],
-  ['da_purchases', 'title_shown', 'titleShown'],
-  ['da_purchases', 'title_public', 'titleShown'],
+  [PURCHASES_TABLE, 'title_shown', 'titleShown'],
+  [PURCHASES_TABLE, 'title_public', 'titleShown'],
   ['da_items', 'item_name_shown', 'itemNameShown'],
   ['da_items', 'item_name_public', 'itemNameShown'],
   ['da_items', 'item_unit_shown', 'itemUnitShown'],
@@ -1302,6 +1314,7 @@ const probeColumns = async (trx: Db): Promise<Columns> => {
     itemUnitShown: has('itemUnitShown'),
     supplierDisclosed: disclosedColumn === 'readable',
     disclosedColumn,
+    servedFrom: await firstServedDay(trx),
   };
 };
 

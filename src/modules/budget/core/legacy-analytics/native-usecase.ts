@@ -8,7 +8,7 @@ import { normalizeNativePoints, selectedPeriodLabels } from './native-normalize.
 import { periodAxis, resolveNormalizationPlan, resultAxis } from './normalize.js';
 import { formatPeriodLabel } from './period.js';
 import { resolvePopulationScope } from './population.js';
-import { LEGACY_ANALYTICS_MAX_POINTS } from './ports.js';
+import { LEGACY_ANALYTICS_MAX_POINTS, type ReadReportedPeriods } from './ports.js';
 
 import type {
   LegacyAnalyticsInput,
@@ -24,13 +24,15 @@ export interface NativeExecutionSeriesDeps extends Omit<LegacyExecutionSeriesDep
     scope: PopulationScope,
     years: readonly number[]
   ) => Promise<Result<YearlySeries, ApiError>>;
+  readonly reportedPeriods: ReadReportedPeriods;
 }
 
 export async function nativeExecutionSeries(
   deps: NativeExecutionSeriesDeps,
   inputs: readonly LegacyAnalyticsInput[]
 ): Promise<Result<LegacyAnalyticsSeries[], ApiError>> {
-  const results: LegacyAnalyticsSeries[] = [];
+  const results: (LegacyAnalyticsSeries & { readonly missingPeriods: readonly string[] })[] = [];
+  const withoutValue: Parameters<ReadReportedPeriods>[0][number][] = [];
   for (const input of inputs) {
     const query = cleanFilter(input.filter);
     if (query.isErr()) return err(query.error);
@@ -71,6 +73,20 @@ export async function nativeExecutionSeries(
       data: normalized.value.points,
       missingPeriods: normalized.value.missingPeriods,
     });
+    withoutValue.push({ query: q, periods: normalized.value.withoutValue });
   }
-  return ok(results);
+  if (withoutValue.every(({ periods }) => periods.length === 0)) return ok(results);
+
+  // One more read for the whole chart: a period is missing when none of the series' institutions
+  // reported it, not when the series' own filter left nothing for it.
+  const reported = await deps.reportedPeriods(withoutValue);
+  if (reported.isErr()) return err(reported.error);
+  return ok(
+    results.map((series, index) => {
+      const unreported = (withoutValue[index]?.periods ?? [])
+        .map((p) => p.x)
+        .filter((label) => reported.value[index]?.has(label) !== true);
+      return { ...series, missingPeriods: [...series.missingPeriods, ...unreported].sort() };
+    })
+  );
 }

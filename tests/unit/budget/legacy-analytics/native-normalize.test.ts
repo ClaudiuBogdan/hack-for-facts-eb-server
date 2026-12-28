@@ -55,7 +55,9 @@ describe('native exact-year series', () => {
       selected
     );
     expect(result.points.map((p) => p.y.toString())).toEqual(['0', '-2']);
-    expect(result.missingPeriods).toEqual(['2023']);
+    // Nothing here says why 2023 has no value: the caller asks whether it was reported.
+    expect(result.missingPeriods).toEqual([]);
+    expect(result.withoutValue.map((p) => p.x)).toEqual(['2023']);
   });
   it('uses real base-year FX and never carries currency or CPI coverage forward', () => {
     const result = normalizeNativePoints(
@@ -203,7 +205,7 @@ it('preserves sparse year/date intersections across the full supported year rang
     'MONTH'
   );
   expect(labels).toEqual([
-    { x: '2024-09', year: 2024 },
-    { x: '9999-04', year: 9999 },
+    { x: '2024-09', year: 2024, sub: 9 },
+    { x: '9999-04', year: 9999, sub: 4 },
   ]);
 });

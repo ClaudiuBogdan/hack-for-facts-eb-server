@@ -132,3 +132,11 @@ export type ReferenceResolveHit = ResolveHit;
 
 /** Re-export the kernel types so module consumers reference one type. */
 export type { ResolveHit, Territory };
+
+/** The other fiscal code of a court that reports under two (`court-pairs.ts`). */
+export interface CourtCostsCounterpart {
+  readonly cui: string;
+  readonly name: string;
+  /** The costs that this other code has. */
+  readonly holds: 'STAFF_COSTS' | 'OTHER_COSTS';
+}

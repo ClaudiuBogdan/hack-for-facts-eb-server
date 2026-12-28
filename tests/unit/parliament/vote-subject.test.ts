@@ -22,53 +22,17 @@
  * Both now come from the shared `attrText` helper, so this file also guards every
  * other key that helper extracts.
  */
-import {
-  Kysely,
-  PostgresAdapter,
-  PostgresIntrospector,
-  PostgresQueryCompiler,
-  type CompiledQuery,
-  type DatabaseConnection,
-  type Driver,
-  type QueryResult,
-} from 'kysely';
 import { describe, expect, it } from 'vitest';
 
 import { makeParliamentResolvers } from '../../../src/modules/parliament/shell/graphql/resolvers.js';
 import { makeParliamentRepo } from '../../../src/modules/parliament/shell/repo/parliament-repo.js';
-import { type ProdDatabase } from '../../../src/modules/shared/index.js';
+import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 
 /** Compiles queries without a database; captures the SQL each one emits. */
 const captureVoteSql = async (): Promise<string> => {
-  const sqls: string[] = [];
-  const connection: DatabaseConnection = {
-    executeQuery<R>(query: CompiledQuery): Promise<QueryResult<R>> {
-      sqls.push(query.sql);
-      return Promise.resolve({ rows: [] as R[] });
-    },
-    streamQuery(): AsyncIterableIterator<QueryResult<never>> {
-      throw new Error('streamQuery not supported');
-    },
-  };
-  const driver: Driver = {
-    init: () => Promise.resolve(),
-    acquireConnection: () => Promise.resolve(connection),
-    beginTransaction: () => Promise.resolve(),
-    commitTransaction: () => Promise.resolve(),
-    rollbackTransaction: () => Promise.resolve(),
-    releaseConnection: () => Promise.resolve(),
-    destroy: () => Promise.resolve(),
-  };
-  const db = new Kysely<ProdDatabase>({
-    dialect: {
-      createAdapter: () => new PostgresAdapter(),
-      createDriver: () => driver,
-      createIntrospector: (d) => new PostgresIntrospector(d),
-      createQueryCompiler: () => new PostgresQueryCompiler(),
-    },
-  });
-  await makeParliamentRepo(db).findVote('cdep:29892');
-  return sqls.join('\n');
+  const captured: CapturedQuery[] = [];
+  await makeParliamentRepo(makeCapturingDb(captured)).findVote('cdep:29892');
+  return captured.map((query) => query.sql).join('\n');
 };
 
 describe('ParliamentVote.voteSubject', () => {

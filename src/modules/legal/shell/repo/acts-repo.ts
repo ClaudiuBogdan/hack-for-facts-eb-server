@@ -59,7 +59,12 @@ import {
   type StatusEventRow,
   type SummaryRow,
 } from './mappers.js';
-import { optionalActVisible, type BridgeRead, type LegalBridgeGate } from './v2/gate.js';
+import {
+  oldEventDay,
+  optionalActVisible,
+  type BridgeRead,
+  type LegalBridgeGate,
+} from './v2/gate.js';
 import { normalizeAlias, parseCitation } from '../../core/citation.js';
 import {
   AMENDMENT_RELATIONS,
@@ -395,6 +400,7 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
     eventSource?: LegalEventSource
   ): Promise<Result<readonly LegalStatusEvent[], ApiError>> => {
     if (!ID_RE.test(actId)) return ok([]);
+    const day = gate === undefined ? sql<string | null>`e.effective_date` : oldEventDay;
     try {
       let q = db
         .selectFrom('legal.act_status_events as e')
@@ -402,7 +408,7 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
           'e.event_id',
           'e.act_id',
           'e.event_kind',
-          sql<string | null>`e.effective_date::text`.as('effective_date'),
+          sql<string | null>`(${day})::text`.as('effective_date'),
           'e.source_act_id',
           'e.evidence',
           'e.event_source',
@@ -422,7 +428,7 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
       }
       if (eventSource !== undefined) q = q.where('e.event_source', '=', eventSource);
       const rows = await q
-        .orderBy(sql`e.effective_date asc nulls last`)
+        .orderBy(sql`${day} asc nulls last`)
         .limit(LEGAL_STATUS_EVENTS_BOUND)
         .execute();
       return ok(rows.map((r) => mapStatusEvent(r as unknown as StatusEventRow)));
@@ -583,10 +589,18 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
 
   /**
    * INNER join: a feed entry IS "event + act identity" — `act_id` is the events
-   * table's FK into `acts`, and an orphan event has nothing to display.
+   * table's FK into `acts`, and an orphan event has nothing to display. On the
+   * legal_v2 source the events come with their stated day; `offset 0` has it
+   * worked out once per event, not again in every filter, order and cursor.
    */
   const recentChangesFrom = (bridge: BridgeRead | undefined): RawBuilder<unknown> => sql`
-    legal.act_status_events e
+    ${
+      bridge === undefined
+        ? sql`legal.act_status_events`
+        : sql`(select e.event_id, e.act_id, e.event_kind, ${oldEventDay} as effective_date,
+                 e.source_act_id, e.evidence, e.event_source, e.privacy_class
+            from legal.act_status_events e offset 0)`
+    } e
     join legal.acts a on a.act_id = e.act_id
     ${bridge === undefined ? sql`` : bridge.stated.join(sql.ref('e.act_id'))}
   `;

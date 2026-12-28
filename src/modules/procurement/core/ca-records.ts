@@ -59,6 +59,13 @@ export const isCalendarDay = (day: string): boolean => {
  */
 export const servedFloor = (published: string | null): string =>
   published !== null && isCalendarDay(published) ? published : CA_FLOOR_DAY;
+/**
+ * The day the served contract awards were read from the portal; later awards are not among them.
+ * The release's stamp does not say it: it moves with every write to any release table (PROC-7MR1).
+ * A refresh of the awards must change this day in the same release.
+ */
+export const CA_AWARDS_AS_OF = '2026-11-28';
+
 /** The deepest row a list page may reach. */
 export const CA_LIST_MAX_DEPTH = 10_000;
 /**

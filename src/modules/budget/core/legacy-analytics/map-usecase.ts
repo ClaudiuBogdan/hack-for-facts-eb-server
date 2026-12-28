@@ -17,7 +17,7 @@ import type {
   BudgetMapYear,
 } from './map-types.js';
 import type { FactorSource } from './ports.js';
-import type { NormalizationPlan } from './types.js';
+import type { LegacyAggregateQuery, NormalizationPlan } from './types.js';
 import type { Decimal } from 'decimal.js';
 
 export interface BudgetMapDeps {
@@ -32,29 +32,43 @@ const positiveDecimal = (value: string | null | undefined): Decimal | null => {
   return decimal.isFinite() && decimal.gt(0) ? decimal : null;
 };
 
+/** The values of each filter, in order. Their amounts come from one state of the data. */
 export const budgetMapValues = async (
   deps: BudgetMapDeps,
   input: BudgetMapInput
-): Promise<Result<BudgetMapResult, ApiError>> => {
-  const query = cleanFilter(input.filter);
-  if (query.isErr()) return err(query.error);
-  const plan = resolveNormalizationPlan(input.filter);
-  if (plan.showPeriodGrowth)
-    return err(
-      invalidInput('Period growth cannot be aggregated into a map interval', 'show_period_growth')
-    );
-  const result = await deps.repo.yearlyAmounts(query.value, input.granularity);
-  if (result.isErr()) return err(result.error);
-  return normalizeBudgetMapYears(deps, {
-    rows: result.value,
-    plan,
-    ...(query.value.aggregateMinAmount === undefined
-      ? {}
-      : { minimum: query.value.aggregateMinAmount }),
-    ...(query.value.aggregateMaxAmount === undefined
-      ? {}
-      : { maximum: query.value.aggregateMaxAmount }),
-  });
+): Promise<Result<readonly BudgetMapResult[], ApiError>> => {
+  const series: { readonly query: LegacyAggregateQuery; readonly plan: NormalizationPlan }[] = [];
+  for (const filter of input.filters) {
+    const query = cleanFilter(filter);
+    if (query.isErr()) return err(query.error);
+    const plan = resolveNormalizationPlan(filter);
+    if (plan.showPeriodGrowth)
+      return err(
+        invalidInput('Period growth cannot be aggregated into a map interval', 'show_period_growth')
+      );
+    series.push({ query: query.value, plan });
+  }
+  const amounts = await deps.repo.yearlyAmounts(
+    series.map(({ query }) => query),
+    input.granularity,
+    input.linesOnly
+  );
+  if (amounts.isErr()) return err(amounts.error);
+  // Factors and population use connections of their own, so they wait until the snapshot is closed.
+  const results: BudgetMapResult[] = [];
+  for (const [index, { query, plan }] of series.entries()) {
+    const rows = amounts.value[index];
+    if (rows === undefined) return err(serviceUnavailable('Selected map amounts are incomplete'));
+    const result = await normalizeBudgetMapYears(deps, {
+      rows,
+      plan,
+      ...(query.aggregateMinAmount === undefined ? {} : { minimum: query.aggregateMinAmount }),
+      ...(query.aggregateMaxAmount === undefined ? {} : { maximum: query.aggregateMaxAmount }),
+    });
+    if (result.isErr()) return err(result.error);
+    results.push(result.value);
+  }
+  return ok(results);
 };
 
 /** Shared exact-year calculation for execution, commitments and selected groups. */

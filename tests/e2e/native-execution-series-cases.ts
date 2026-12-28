@@ -59,6 +59,36 @@ export function registerNativeExecutionSeriesCases(
       3
     );
   });
+  it('a year is missing only when none of the chosen institutions reported it, whatever the filter', async () => {
+    const db = database();
+    const run = makeNativeExecutionSeries(db, await nativeBudgetAdmission(db), undefined, {
+      yearly: async () => ok(null),
+    });
+    // 991 reported 2018 to 2020, 300 a year; 'never' reported nothing; nobody reported 2021.
+    const years = { type: 'YEAR' as const, selection: { dates: ['2018', '2019', '2020', '2021'] } };
+    const missing = async (extra: Partial<LegacyAnalyticsInput['filter']>) => {
+      const [series] = (
+        await run([input({ normalization: 'total', report_period: years, ...extra })])
+      )._unsafeUnwrap();
+      return [series!.data.map((p) => p.x), series!.missingPeriods];
+    };
+    const reported = ['2018', '2019', '2020'];
+    expect(await missing({})).toEqual([reported, ['2021']]);
+    expect(await missing({ aggregate_min_amount: 1000 })).toEqual([[], ['2021']]);
+    expect(await missing({ aggregate_max_amount: 10 })).toEqual([[], ['2021']]);
+    expect(await missing({ functional_codes: ['not-present'] })).toEqual([[], ['2021']]);
+    expect(await missing({ item_min_amount: 150, functional_prefixes: ['99'] })).toEqual([
+      [],
+      ['2021'],
+    ]);
+    const both = { entity_cuis: ['991', 'never'], functional_codes: ['not-present'] };
+    expect(await missing(both)).toEqual([[], ['2021']]);
+    expect(await missing({ ...both, entity_cuis: ['never'] })).toEqual([[], [...reported, '2021']]);
+    expect(await missing({ ...both, main_creditor_cui: '993' })).toEqual([
+      [],
+      [...reported, '2021'],
+    ]);
+  });
   it('native execution series preload CPI FX with pool one and reuse one annual read for five inputs', async () => {
     const db = singleConnection();
     let observationReads = 0;
@@ -170,6 +200,14 @@ export function registerNativeExecutionSeriesCases(
       ).toBeNull();
       expect(await readGroupedPopulationAnchors(db, { kind: 'allUats' })).toBeNull();
       await sql`delete from core.public_entities where cui='native-missing'`.execute(db);
+      // Spending in every selected year: a year is missing here only for want of a population.
+      await sql`insert into budget.execution_line_items
+        (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,
+         main_creditor_cui,budget_sector_id,account_category,functional_code,economic_code,
+         ytd_amount,monthly_amount,quarterly_amount,is_monthly,is_quarterly,is_yearly,quarter)
+        select 'native-sector-'||y,'fixture',1,y,12,'native-sector','Executie bugetara detaliata',
+          'native-sector',1,'ch','65.02.04','20.01.30',100,0,0,false,false,true,null
+        from unnest(array[2023,2024,2025]) y`.execute(db);
       const run = makeNativeExecutionSeries(db, await nativeBudgetAdmission(db), sector, {
         yearly: async () => ok(null),
       });
@@ -184,6 +222,9 @@ export function registerNativeExecutionSeriesCases(
       )._unsafeUnwrap()[0]!;
       expect(parent.missingPeriods).toEqual(['2023', '2024', '2025']);
     } finally {
+      await sql`delete from budget.execution_line_items where entity_cui='native-sector'`.execute(
+        db
+      );
       await sql`delete from core.public_entities where cui in ('native-pmb','native-sector','native-missing')`.execute(
         db
       );

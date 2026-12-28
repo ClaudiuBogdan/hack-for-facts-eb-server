@@ -13,16 +13,6 @@
  * suppressed because it was derived from senat.ro's navigation-menu label and,
  * checked against the source, filed a newsletter and a JPEG as minutes.
  */
-import {
-  Kysely,
-  PostgresAdapter,
-  PostgresIntrospector,
-  PostgresQueryCompiler,
-  type CompiledQuery,
-  type DatabaseConnection,
-  type Driver,
-  type QueryResult,
-} from 'kysely';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -32,48 +22,17 @@ import {
 } from '@/modules/parliament/core/constants.js';
 import { mapCommitteeDocument } from '@/modules/parliament/shell/repo/mappers.js';
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
-import { buildNextCursor, filterHash, type ProdDatabase } from '@/modules/shared/index.js';
+import { buildNextCursor, filterHash } from '@/modules/shared/index.js';
 
-interface Captured {
-  readonly sql: string;
-  readonly parameters: readonly unknown[];
-}
+import { makeCapturingDb, type CapturedQuery as Captured } from '../../fixtures/capturing-db.js';
 
 /**
  * A fake driver that answers each statement from a QUEUE of row sets, so a
  * multi-page walk can be replayed the way the server would actually see it.
  */
-const makeDb = (
-  captured: Captured[],
-  pages: readonly (readonly unknown[])[]
-): Kysely<ProdDatabase> => {
+const makeDb = (captured: Captured[], pages: readonly (readonly unknown[])[]) => {
   const queue = [...pages];
-  const connection: DatabaseConnection = {
-    executeQuery<R>(query: CompiledQuery): Promise<QueryResult<R>> {
-      captured.push({ sql: query.sql, parameters: query.parameters });
-      return Promise.resolve({ rows: (queue.shift() ?? []) as R[] });
-    },
-    streamQuery(): AsyncIterableIterator<QueryResult<never>> {
-      throw new Error('streamQuery not supported');
-    },
-  };
-  const driver: Driver = {
-    init: () => Promise.resolve(),
-    acquireConnection: () => Promise.resolve(connection),
-    beginTransaction: () => Promise.resolve(),
-    commitTransaction: () => Promise.resolve(),
-    rollbackTransaction: () => Promise.resolve(),
-    releaseConnection: () => Promise.resolve(),
-    destroy: () => Promise.resolve(),
-  };
-  return new Kysely<ProdDatabase>({
-    dialect: {
-      createAdapter: () => new PostgresAdapter(),
-      createDriver: () => driver,
-      createIntrospector: (db) => new PostgresIntrospector(db),
-      createQueryCompiler: () => new PostgresQueryCompiler(),
-    },
-  });
+  return makeCapturingDb(captured, { respond: () => queue.shift() ?? [] });
 };
 
 const flat = (s: string): string => s.replace(/\s+/gu, ' ').trim();

@@ -16,16 +16,6 @@
  *    usecase accepts it — unlike `voteDate` on the vote analog.
  */
 import { buildSchema, parse, validate } from 'graphql';
-import {
-  Kysely,
-  PostgresAdapter,
-  PostgresIntrospector,
-  PostgresQueryCompiler,
-  type CompiledQuery,
-  type DatabaseConnection,
-  type Driver,
-  type QueryResult,
-} from 'kysely';
 import { ok, type Result } from 'neverthrow';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -33,7 +23,9 @@ import { getParliamentBillActivity } from '@/modules/parliament/core/usecases.js
 import { makeParliamentResolvers } from '@/modules/parliament/shell/graphql/resolvers.js';
 import { parliamentTypeDefs } from '@/modules/parliament/shell/graphql/typedefs.js';
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
-import { type ApiError, type ProdDatabase } from '@/modules/shared/index.js';
+import { type ApiError } from '@/modules/shared/index.js';
+
+import { makeCapturingDb, type CapturedQuery as Captured } from '../../fixtures/capturing-db.js';
 
 import type { ParliamentRepo } from '@/modules/parliament/core/ports.js';
 import type { ParliamentBillActivity } from '@/modules/parliament/core/types.js';
@@ -52,40 +44,9 @@ const makeRepo = (over: Partial<ParliamentRepo>): ParliamentRepo =>
     },
   });
 
-interface Captured {
-  readonly sql: string;
-  readonly parameters: readonly unknown[];
-}
-
 /** Captures every query; answers each with the given canned rows. */
-const makeDb = (captured: Captured[], rows: readonly unknown[]): Kysely<ProdDatabase> => {
-  const connection: DatabaseConnection = {
-    executeQuery<R>(query: CompiledQuery): Promise<QueryResult<R>> {
-      captured.push({ sql: query.sql, parameters: query.parameters });
-      return Promise.resolve({ rows: rows as R[] });
-    },
-    streamQuery(): AsyncIterableIterator<QueryResult<never>> {
-      throw new Error('streamQuery not supported');
-    },
-  };
-  const driver: Driver = {
-    init: () => Promise.resolve(),
-    acquireConnection: () => Promise.resolve(connection),
-    beginTransaction: () => Promise.resolve(),
-    commitTransaction: () => Promise.resolve(),
-    rollbackTransaction: () => Promise.resolve(),
-    releaseConnection: () => Promise.resolve(),
-    destroy: () => Promise.resolve(),
-  };
-  return new Kysely<ProdDatabase>({
-    dialect: {
-      createAdapter: () => new PostgresAdapter(),
-      createDriver: () => driver,
-      createIntrospector: (db) => new PostgresIntrospector(db),
-      createQueryCompiler: () => new PostgresQueryCompiler(),
-    },
-  });
-};
+const makeDb = (captured: Captured[], rows: readonly unknown[]) =>
+  makeCapturingDb(captured, { respond: () => rows });
 
 const flat = (s: string): string => s.replace(/\s+/gu, ' ').trim();
 
@@ -228,28 +189,10 @@ describe('billActivity — repo SQL contract', () => {
   });
 
   it('wraps a REAL connection failure as a Database error (repo catch path)', async () => {
-    const connection: DatabaseConnection = {
-      executeQuery: () => Promise.reject(new Error('connection reset')),
-      streamQuery(): AsyncIterableIterator<QueryResult<never>> {
-        throw new Error('streamQuery not supported');
-      },
-    };
-    const driver: Driver = {
-      init: () => Promise.resolve(),
-      acquireConnection: () => Promise.resolve(connection),
-      beginTransaction: () => Promise.resolve(),
-      commitTransaction: () => Promise.resolve(),
-      rollbackTransaction: () => Promise.resolve(),
-      releaseConnection: () => Promise.resolve(),
-      destroy: () => Promise.resolve(),
-    };
     const repo = makeParliamentRepo(
-      new Kysely<ProdDatabase>({
-        dialect: {
-          createAdapter: () => new PostgresAdapter(),
-          createDriver: () => driver,
-          createIntrospector: (db) => new PostgresIntrospector(db),
-          createQueryCompiler: () => new PostgresQueryCompiler(),
+      makeCapturingDb([], {
+        respond: () => {
+          throw new Error('connection reset');
         },
       })
     );

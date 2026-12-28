@@ -883,7 +883,10 @@ describe('party joins', () => {
       expect(text, label).toMatch(
         /where p\.counted and p\.counted_value (>=|<=) \$\d+::numeric[\s\S]* and \(p\.finalization_day is not null and p\.finalization_day >= [\s\S]*\) d,/u
       );
-      expect(text, label).toMatch(/ and p\.finalization_day is null\) u$/u);
+      expect(text.slice(0, text.indexOf(') d,')), label).not.toContain('source_name');
+      expect(text, label).toMatch(
+        / and \(p\.finalization_day is null and p\.source_name <> 'elicitatie_istoric_api_pub'\)\) u$/u
+      );
     }
     // Anything beside the bounds and a window, or no window at all, keeps the one statement.
     const kept: readonly AnalysisScope[] = [
@@ -1117,7 +1120,9 @@ describe('scope', () => {
     expect(sql).toMatch(
       /p\.finalization_day >= \$\d+::date and p\.finalization_day < \$\d+::date/u
     );
-    expect(sql).toContain('or p.finalization_day is null)');
+    expect(sql).toContain(
+      "or (p.finalization_day is null and p.source_name <> 'elicitatie_istoric_api_pub'))"
+    );
   });
 });
 

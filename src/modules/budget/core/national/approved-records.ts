@@ -17,7 +17,7 @@ import type { DescriptorCandidate } from './approved-plan.js';
 import type {
   ApprovedAuthority,
   ApprovedCandidateRef,
-  ApprovedCatalogEdition,
+  ApprovedRecordEdition,
   ApprovedLineRef,
   ApprovedRecord,
   ApprovedSlot,
@@ -41,7 +41,7 @@ export interface ResolvedRecordSource {
  */
 export const resolveRecordSource = (
   source: ApprovedRecordSource,
-  editions: readonly ApprovedCatalogEdition[]
+  editions: readonly ApprovedRecordEdition[]
 ): ResolvedRecordSource | null => {
   for (const entry of editions) {
     for (const form of entry.forms) {

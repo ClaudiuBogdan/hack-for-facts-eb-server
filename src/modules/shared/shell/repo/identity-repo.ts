@@ -18,6 +18,7 @@ import {
   organizationIdentifierIsServable,
   organizationRowIsPublic,
 } from './organization-privacy.js';
+import { mapTerritory } from './territory-repo.js';
 import { databaseError, type ApiError } from '../../core/errors.js';
 import {
   isWithheldOrganizationIdentifier,
@@ -27,6 +28,7 @@ import {
   type Organization,
   type Territory,
 } from '../../core/types.js';
+import { makeBatchLoader, type BatchLoader } from '../graphql/dataloaders.js';
 
 import type { IdentityRepo, OrgResolution } from '../../core/ports.js';
 import type { ProdDatabase } from '../db/types.js';
@@ -36,7 +38,7 @@ type Db = Kysely<ProdDatabase>;
 const MAX_NAME_FALLBACK_SCAN = 200;
 
 /**
- * Per-STATEMENT chunk size for `findManyByCui` — a bound on the IN-list handed
+ * Per-STATEMENT chunk size for `findManyByCui` and `territoryForCui` — a bound on the IN-list handed
  * to the planner, never a bound on the answer (the lookup chunks past it).
  *
  * Sized from the measured consumer need: the procurement leaderboard asks for
@@ -102,7 +104,44 @@ const ORG_COLUMNS = [
 const withheld = (org: Organization | null): Organization | null =>
   org?.cui != null && isWithheldOrganizationIdentifier(org.cui) ? null : org;
 
-export const makeIdentityRepo = (db: Db): IdentityRepo => ({
+/**
+ * The territory of an institution, by CUI (the key of `core.public_entities`).
+ * The rows of a list ask one by one but at the same moment: they share a
+ * statement. Nothing is kept once it answered.
+ */
+const territoryLoader = (db: Db): BatchLoader<Cui, Territory | null> =>
+  makeBatchLoader<Territory | null>(async (cuis) => {
+    const byCui = new Map<Cui, Territory>();
+    for (let i = 0; i < cuis.length; i += MAX_IDENTITY_BATCH) {
+      const rows = await db
+        .selectFrom('core.public_entities as pe')
+        .innerJoin('core.territories as t', 't.id', 'pe.territory_id')
+        .select([
+          'pe.cui',
+          't.id',
+          't.level',
+          't.kind',
+          't.territory_key',
+          't.parent_id',
+          't.nuts_code',
+          't.territorial_siruta_code',
+          't.siruta_code',
+          't.county_siruta_code',
+          't.uat_code',
+          't.name',
+          't.county_code',
+          't.county_name',
+          't.region',
+          't.population',
+        ])
+        .where('pe.cui', 'in', cuis.slice(i, i + MAX_IDENTITY_BATCH))
+        .execute();
+      for (const row of rows) byCui.set(row.cui, mapTerritory(row));
+    }
+    return byCui;
+  }, null);
+
+const identityReads = (db: Db, territories: BatchLoader<Cui, Territory | null>): IdentityRepo => ({
   async findByCui(cui: Cui): Promise<Result<Organization | null, ApiError>> {
     if (isWithheldOrganizationIdentifier(cui)) return ok(null);
     try {
@@ -291,50 +330,11 @@ export const makeIdentityRepo = (db: Db): IdentityRepo => ({
     // public_entities join happening to miss.
     if (isWithheldOrganizationIdentifier(cui)) return ok(null);
     try {
-      const row = await db
-        .selectFrom('core.public_entities as pe')
-        .innerJoin('core.territories as t', 't.id', 'pe.territory_id')
-        .select([
-          't.id',
-          't.level',
-          't.kind',
-          't.territory_key',
-          't.parent_id',
-          't.nuts_code',
-          't.territorial_siruta_code',
-          't.siruta_code',
-          't.county_siruta_code',
-          't.uat_code',
-          't.name',
-          't.county_code',
-          't.county_name',
-          't.region',
-          't.population',
-        ])
-        .where('pe.cui', '=', cui)
-        .limit(1)
-        .executeTakeFirst();
-
-      if (row === undefined) return ok(null);
-      return ok({
-        id: row.id,
-        level: row.level,
-        kind: row.kind,
-        territoryKey: row.territory_key,
-        parentId: row.parent_id,
-        nutsCode: row.nuts_code,
-        territorialSirutaCode: row.territorial_siruta_code,
-        sirutaCode: row.siruta_code,
-        countySirutaCode: row.county_siruta_code,
-        uatCode: row.uat_code,
-        name: row.name,
-        countyCode: row.county_code,
-        countyName: row.county_name,
-        region: row.region,
-        population: row.population,
-      });
+      return ok(await territories.load(cui));
     } catch (error) {
       return err(databaseError('territoryForCui failed', error));
     }
   },
 });
+
+export const makeIdentityRepo = (db: Db): IdentityRepo => identityReads(db, territoryLoader(db));

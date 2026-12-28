@@ -253,11 +253,6 @@ export interface CompanyAnalysisEngine {
   ): Promise<Result<readonly RecordRow[], ApiError>>;
 }
 
-export interface CaenLabelKey {
-  readonly revision: string;
-  readonly code: string;
-}
-
 /**
  * Current PostgreSQL presentation data, read in fresh bounded batches after
  * aggregation. Status labels are not here: they come from the API's static
@@ -277,6 +272,4 @@ export interface CompanyAnalysisLabelSource {
       ApiError
     >
   >;
-  /** Exact known-revision lookup, keyed `${revision}:${code}`. */
-  caenLabels(keys: readonly CaenLabelKey[]): Promise<Result<ReadonlyMap<string, string>, ApiError>>;
 }

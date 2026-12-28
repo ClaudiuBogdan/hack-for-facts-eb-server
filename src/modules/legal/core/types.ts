@@ -513,12 +513,20 @@ export interface LegalActTimeline {
   readonly complete: boolean;
 }
 
-/** A merged act timeline entry (status events + amendment edges, LG-2). */
+/**
+ * A merged act timeline entry (status events + amendment edges, LG-2). One entry per
+ * changing act, kind of change and day: the act's references and the Portal's events
+ * that say the same are one (LEG-BJN2).
+ */
 export interface LegalTimelineEntry {
   readonly kind: 'status_event' | 'amendment';
   readonly effectiveDate: IsoDate | null;
-  readonly label: string; // event_kind, or "modifica de {citation}"
-  readonly eventSource: LegalEventSource | null;
+  readonly label: string; // "modificare prin {citation}", or the event's noun
+  /** The label's parts, for a reader's own language: an event kind, or 'abrogare-posibil-partiala' | 'respingere'. */
+  readonly change: string;
+  readonly actCitation: string | null; // the act the label names
+  readonly parts: number; // different parts of this act that its references name
+  readonly eventSource: LegalEventSource | null; // 'portal' also when a Portal event joined the references
   readonly relatedActId: string | null; // source_act_id (event) or citing act (edge)
   readonly evidence: Record<string, unknown> | null;
 }

@@ -14,6 +14,7 @@ import type { DescriptorGroup } from './approved-plan.js';
 import type { ExecutionObservationsQuery } from './execution-inputs.js';
 import type {
   ApprovedCatalogEdition,
+  ApprovedRecordEdition,
   ApprovedStoredRecord,
   ApprovedUnrecognizedGroup,
   ExecutionChain,
@@ -72,6 +73,8 @@ export interface ApprovedLaneState {
    * from another statement over the same rows and must give the same token.
    */
   inventory(): Read<ApprovedInventory>;
+  /** Verify every raw group's count independently before resolving record sources. */
+  recordEditions(): Read<readonly ApprovedRecordEdition[]>;
 }
 
 export interface NationalApprovedReader {

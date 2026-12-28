@@ -11,7 +11,8 @@
  * does not drop a value.
  */
 
-import { GraphQLError } from 'graphql';
+import { GraphQLError, Kind, type GraphQLResolveInfo } from 'graphql';
+import { ok, type Result } from 'neverthrow';
 
 import {
   GRAPHQL_ERROR_CODE,
@@ -28,6 +29,7 @@ import {
 import { legalGenerationToken } from '../../core/generation-token.js';
 import { versionProvenanceNote } from '../../core/provenance.js';
 import {
+  MAX_RECENT_CHANGES_PAGE,
   countLegalActs,
   countRecentChanges,
   getAct,
@@ -42,6 +44,7 @@ import {
   normalizeRecentChangesFilter,
   resolveLegalFilters,
   searchLegal,
+  rejectingLaw,
   statedRepeal,
   type LegalSearchDeps,
   type ResolveLegalFiltersDeps,
@@ -86,7 +89,6 @@ import type {
   LegalSortKey,
   LegalVersionProvenance,
 } from '../../core/types.js';
-import type { Result } from 'neverthrow';
 
 export interface LegalResolverDeps {
   readonly acts: LegalActsRepo;
@@ -192,15 +194,52 @@ interface V2DefaultFields {
   readonly latestAvailableDocumentId: string | null;
 }
 
+/**
+ * The fields a query names directly under a connection. Null when a fragment or a directive may
+ * add or hide one: the connection is then read page first, total on demand.
+ */
+const fieldsNamed = (info: GraphQLResolveInfo | undefined): ReadonlySet<string> | null => {
+  const names = new Set<string>();
+  for (const node of info?.fieldNodes ?? []) {
+    for (const selection of node.selectionSet?.selections ?? []) {
+      if (selection.kind !== Kind.FIELD || (selection.directives?.length ?? 0) > 0) return null;
+      names.add(selection.name.value);
+    }
+  }
+  return names;
+};
+
+/**
+ * The total of a connection: read beside the page when the query names it, else on demand (its
+ * count never runs for a list that did not ask). A failed count THROWS: the nullable field is null
+ * and the errors entry says why. It is a full scan, so a timeout is the likeliest failure exactly
+ * when the total matters most.
+ */
+const totalOf = (
+  asked: ReadonlySet<string> | null,
+  count: () => Promise<number>
+): (() => Promise<number>) => {
+  if (asked?.has('totalCount') !== true) return count;
+  const started = count();
+  // When the page fails, nobody reads the total: its own failure must not go unhandled.
+  started.catch(() => undefined);
+  return () => started;
+};
+
 export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unknown> => {
   const { acts, graph, outline, render, searchDeps, resolveDeps } = deps;
   // One timeline read per parent object (one request): `timeline` and
   // `timelineComplete` share it instead of walking the edge pages twice.
   const timelines = new WeakMap<object, Promise<Result<LegalActTimeline, ApiError>>>();
+  /** `legalAct` returns a whole card: its fields are then on the parent, nulls included. */
+  const cardIn = (parent: LegalAct): LegalActCard | undefined =>
+    'canonical' in parent ? (parent as LegalActCard) : undefined;
   // One act card per parent object: aliases, citationKeys and (legal_v2)
   // summary/newerNotAvailable read the same card.
   const cards = new WeakMap<object, Promise<Result<LegalActCard | null, ApiError>>>();
   const cardOf = (parent: LegalAct): Promise<Result<LegalActCard | null, ApiError>> => {
+    const loaded = cardIn(parent);
+    if (loaded !== undefined) return Promise.resolve(ok(loaded));
     let pending = cards.get(parent);
     if (pending === undefined) {
       pending = acts.getActCard({ actId: parent.actId });
@@ -259,8 +298,8 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
     return pending;
   };
   const v2DefaultRead = async (parent: LegalAct): Promise<V2DefaultFields> => {
-    if ('canonical' in parent) {
-      const card = parent as LegalActCard;
+    const card = cardIn(parent);
+    if (card !== undefined) {
       return {
         canonical: card.canonical,
         canonicalDocumentId: card.canonical?.documentId ?? null,
@@ -423,11 +462,16 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       },
       legalActs: async (
         _r: unknown,
-        args: { filter?: FilterInput; sort?: string; dir?: string; first?: number; after?: string }
+        args: { filter?: FilterInput; sort?: string; dir?: string; first?: number; after?: string },
+        _context?: unknown,
+        info?: GraphQLResolveInfo
       ) => {
         const filter = args.filter ?? {};
         const sort = SORT_FROM_GQL[args.sort ?? 'IN_DEGREE'] ?? 'in_degree';
         const dir = args.dir === 'ASC' ? 'asc' : 'desc';
+        const totalCount = totalOf(args.after == null ? fieldsNamed(info) : null, async () =>
+          unwrap(await acts.countActs(filter))
+        );
         const page = unwrap(
           await listActs(acts, {
             filter,
@@ -436,17 +480,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
             page: { first: args.first ?? 20, ...(args.after != null && { after: args.after }) },
           })
         );
-        return toActConnection(page, filter, sort, dir, async () => {
-          // Lazy: runs only when the query actually selects totalCount. A
-          // count failure surfaces as a field error carrying the reason (same
-          // rule as legalRecentChanges.totalCount, M39): the list still
-          // resolves, `totalCount` is null with an errors entry, and the count
-          // being a full scan means a timeout is the likeliest failure exactly
-          // when the total matters most — swallowing it would hide that.
-          const counted = await acts.countActs(filter);
-          if (counted.isErr()) throw toGraphqlError(counted.error);
-          return counted.value;
-        });
+        return toActConnection(page, filter, sort, dir, totalCount);
       },
       legalActCounts: async (
         _r: unknown,
@@ -470,7 +504,9 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
           undatedOnly?: boolean;
           first?: number;
           after?: string;
-        }
+        },
+        _context?: unknown,
+        info?: GraphQLResolveInfo
       ) => {
         // Normalize ONCE here (the usecase re-normalizes idempotently): the
         // per-edge cursors below must hash the same canonical filter the repo
@@ -485,6 +521,16 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
         });
         if (norm.isErr()) throw toGraphqlError(norm.error);
         const filter = norm.value;
+        // The page read refuses a bad `after` or `first`; such a request goes there first.
+        const asked =
+          args.after == null && (args.first ?? 0) <= MAX_RECENT_CHANGES_PAGE
+            ? fieldsNamed(info)
+            : null;
+        const totalCount = totalOf(asked, async () =>
+          unwrap(await countRecentChanges(acts, filter))
+        );
+        // Only the total is asked: no page to read.
+        if (asked?.size === 1 && asked.has('totalCount')) return { totalCount };
         const page = unwrap(
           await getRecentChanges(acts, {
             ...filter,
@@ -515,17 +561,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
             hasNextPage: page.next !== null,
             endCursor: edges.length > 0 ? (edges[edges.length - 1]?.cursor ?? null) : null,
           },
-          // Lazy thunk: the real filtered count runs only when selected. On
-          // failure it THROWS: the nullable field still resolves null, but a
-          // field-level errors entry says why (verified under graphql-js
-          // execution in tests) — `isOk() ? value : null` would swallow the
-          // ApiError, and the count is a full scan today, so a timeout is the
-          // likeliest failure exactly when the total matters most.
-          totalCount: async (): Promise<number | null> => {
-            const counted = await countRecentChanges(acts, filter);
-            if (counted.isErr()) throw toGraphqlError(counted.error);
-            return counted.value;
-          },
+          totalCount,
         };
       },
       legalSearch: async (
@@ -609,6 +645,10 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       status: (parent: LegalAct) => statusOrNull(parent, parent.status),
       statusEvidence: (parent: LegalAct) => evidenceOrNull(parent, parent.statusEvidence),
       repeal: (parent: LegalAct) => statedRepeal(parent),
+      rejectedBy: (parent: LegalAct) => {
+        const law = rejectingLaw(parent);
+        return law === null ? null : actLoader.load(law);
+      },
       inDegree: (parent: LegalAct) => bridgedOrNull(parent, parent.inDegree),
       dataSource: (parent: LegalAct) => (isV2(parent) ? 'legal_v2' : 'legal'),
       bridgedFields: (parent: LegalAct) => parent.bridgedFields ?? [],
@@ -616,8 +656,11 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       // legal_v2: one selection per act (see v2DefaultOf); the legacy source is unchanged.
       canonicalDocumentId: async (parent: LegalAct) =>
         isV2(parent) ? (await v2DefaultOf(parent)).canonicalDocumentId : parent.canonicalDocumentId,
-      canonical: async (parent: LegalAct) =>
-        isV2(parent) ? (await v2DefaultOf(parent)).canonical : canonicalLoader.load(parent.actId),
+      canonical: async (parent: LegalAct) => {
+        if (isV2(parent)) return (await v2DefaultOf(parent)).canonical;
+        const card = cardIn(parent);
+        return card !== undefined ? card.canonical : canonicalLoader.load(parent.actId);
+      },
       newerNotAvailable: async (parent: LegalAct) =>
         isV2(parent) ? (await v2DefaultOf(parent)).newerNotAvailable : null,
       defaultBasis: async (parent: LegalAct) =>
@@ -629,12 +672,11 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       latestAvailableDocumentId: async (parent: LegalAct) =>
         isV2(parent) ? (await v2DefaultOf(parent)).latestAvailableDocumentId : null,
       summary: async (parent: LegalAct) => {
-        // legal_v2: the summary is bridged by act_id, whether or not a default form exists: the
-        // card's own value on a card, else one batched by-act read (no card per list row).
-        if (isV2(parent)) {
-          if ('canonical' in parent) return (parent as LegalActCard).summary;
-          return summaryByActLoader.load(parent.actId);
-        }
+        const card = cardIn(parent);
+        if (card !== undefined) return card.summary;
+        // legal_v2: the summary is bridged by act_id, whether or not a default form exists: one
+        // batched by-act read (no card per list row).
+        if (isV2(parent)) return summaryByActLoader.load(parent.actId);
         const canon = await canonicalLoader.load(parent.actId);
         if (canon === null) return null;
         return unwrap(await acts.getSummary(canon.documentId));
@@ -652,8 +694,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
       // count and a newer_version_not_served notice for the same thing.
       notices: async (parent: LegalAct) => {
         if (!isV2(parent)) return [];
-        const card =
-          'canonical' in parent ? (parent as LegalActCard) : unwrap(await cardOf(parent));
+        const card = unwrap(await cardOf(parent));
         return noticesShown(card?.notices, (await v2DefaultOf(parent)).newerNotAvailable);
       },
       // Decision 2026-12-04: a read failure throws (null + an errors entry, read as CLOSED).
