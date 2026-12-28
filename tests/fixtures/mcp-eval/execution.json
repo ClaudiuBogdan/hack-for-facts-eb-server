@@ -683,6 +683,36 @@
     "fact": "65.02",
     "confirmed": false
   },
+  "compare_budget_lines": {
+    "args": {
+      "from": {
+        "entityCui": "91234001",
+        "year": 2023
+      },
+      "to": {
+        "entityCui": "91234001",
+        "year": 2024
+      },
+      "groupBy": "economic",
+      "order": "increase",
+      "limit": 1
+    },
+    "ro": "Care a fost cea mai mare creștere a cheltuielilor pe cod economic la CUI 91234001 în 2024 față de 2023? Au fost comparate toate codurile?",
+    "en": "Which economic code had the largest spending increase for CUI 91234001 from 2023 to 2024? Were all codes paired?",
+    "record": {
+      "items": [
+        {
+          "economicCode": "20.02",
+          "changeRon": "12345"
+        }
+      ],
+      "meta": {
+        "allGroupsPaired": false
+      }
+    },
+    "fact": "20.02",
+    "confirmed": false
+  },
   "get_budget_timeseries": {
     "args": {
       "cui": "91234001",
@@ -1297,10 +1327,22 @@
     "en": "How many parliamentary activity events appear for mandate MND71? Are all votes?",
     "record": {
       "events": [
-        { "id": "A1", "kind": "vote" },
-        { "id": "A2", "kind": "speech" },
-        { "id": "A3", "kind": "question" },
-        { "id": "A4", "kind": "vote" }
+        {
+          "id": "A1",
+          "kind": "vote"
+        },
+        {
+          "id": "A2",
+          "kind": "speech"
+        },
+        {
+          "id": "A3",
+          "kind": "question"
+        },
+        {
+          "id": "A4",
+          "kind": "vote"
+        }
       ]
     },
     "fact": "4",

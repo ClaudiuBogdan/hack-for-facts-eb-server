@@ -263,6 +263,10 @@
         "ro": "În ce domenii și-a cheltuit banii în 2023 instituția cu CUI 91234001?",
         "en": "Which areas did the institution with CUI 91234001 spend its money on in 2023?"
       },
+      "compare_budget_lines": {
+        "ro": "Pe ce coduri economice au crescut cel mai mult cheltuielile primăriei între doi ani?",
+        "en": "Which economic codes had the largest spending increases for this municipality between two years?"
+      },
       "get_budget_timeseries": {
         "ro": "Cum au variat de la un trimestru la altul cheltuielile instituției cu CUI 91234001?",
         "en": "How did spending by the institution with CUI 91234001 vary from quarter to quarter?"

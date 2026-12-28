@@ -28,6 +28,8 @@ import type {
   BudgetSeriesPoint,
   BudgetVsExecutionRow,
   ClassificationAggregateQuery,
+  ComparisonAxis,
+  ComparisonGroup,
   CommitmentEntitySummary,
   CommitmentLineItem,
   CommitmentRankingQuery,
@@ -93,6 +95,15 @@ export interface BudgetRepo {
   aggregateByClassification(
     q: ClassificationAggregateQuery
   ): Promise<Result<readonly AggregatedBudgetRow[], ApiError>>;
+
+  /** Full, bounded classifications from the same read-only snapshot. */
+  readClassificationPair(
+    from: FilterInput,
+    to: FilterInput,
+    axis: ComparisonAxis
+  ): Promise<
+    Result<{ from: readonly ComparisonGroup[]; to: readonly ComparisonGroup[] }, ApiError>
+  >;
 
   // ── geo heatmaps (MV → UAT/county rollup, §3.4) ──
   uatHeatmap(q: HeatmapQuery): Promise<Result<readonly UatHeatmapPoint[], ApiError>>;

@@ -27,6 +27,7 @@ import {
   BUDGET_RANKING_WIDGET_URI,
   BUDGET_TIMESERIES_WIDGET_URI,
 } from './widgets/resources.js';
+import { compareBudgetLines } from '../../core/compare-lines.js';
 import {
   ACCOUNT_CATEGORIES,
   BUDGET_FREQUENCIES,
@@ -494,6 +495,68 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     minAmount: z.string().optional().describe('Minimum group total in RON.'),
     limit: z.number().int().min(1).max(100).optional(),
   });
+  type Selection = Pick<
+    z.infer<typeof aggregateInput>,
+    'functionalCodes' | 'functionalPrefix' | 'economicCodes' | 'economicPrefix' | 'excludeTransfers'
+  > & {
+    year: number;
+    reportType: ExecutionReportType;
+    accountCategory: AccountCategory;
+    entityCui: string;
+  };
+  const classificationFilter = ({
+    year,
+    reportType,
+    accountCategory,
+    entityCui,
+    functionalCodes,
+    functionalPrefix,
+    economicCodes,
+    economicPrefix,
+    excludeTransfers: excluded,
+  }: Selection): FilterInput => ({
+    ...factFilter(year, reportType, accountCategory, entityCui),
+    ...(excluded === true && { excludeTransfers: { eq: true } }),
+    ...(functionalCodes !== undefined && { functionalCodes: { in: functionalCodes } }),
+    ...(economicCodes !== undefined && { economicCodes: { in: economicCodes } }),
+    ...(functionalPrefix !== undefined && { functionalPrefix: { prefix: functionalPrefix } }),
+    ...(economicPrefix !== undefined && { economicPrefix: { prefix: economicPrefix } }),
+  });
+  const classificationLink = (
+    {
+      year,
+      reportType,
+      accountCategory,
+      entityCui,
+      functionalCodes,
+      functionalPrefix,
+      economicCodes,
+      economicPrefix,
+      excludeTransfers: excluded,
+    }: Selection,
+    page: string,
+    threshold?: number
+  ) => {
+    const institution = entityCui !== '';
+    const exclusions =
+      accountCategory === 'EXPENSE'
+        ? { economic_prefixes: BUDGET_TRANSFER_EXCLUSIONS.economicPrefixes }
+        : { functional_prefixes: BUDGET_TRANSFER_EXCLUSIONS.functionalPrefixes };
+    return `${clientBaseUrl}/${page}filter=${encodeURIComponent(
+      JSON.stringify({
+        ...budgetSelectionFilter(year, reportType, accountCategory),
+        ...(entityCui !== '' && { entity_cuis: [entityCui] }),
+        ...(excluded === true &&
+          (institution ? { exclude: exclusions } : { exclude_transfers: true })),
+        ...(functionalCodes !== undefined && { functional_codes: functionalCodes }),
+        ...(economicCodes !== undefined && { economic_codes: economicCodes }),
+        ...(functionalPrefix !== undefined && { functional_prefixes: [functionalPrefix] }),
+        ...(economicPrefix !== undefined && { economic_prefixes: [economicPrefix] }),
+        ...(threshold !== undefined && { aggregate_min_amount: threshold }),
+      })
+    )}`;
+  };
+
   const aggregate: KernelMcpTool = {
     name: 'aggregate_budget_by_classification',
     // A discarded CUI, period or classification would broaden the amount returned.
@@ -560,14 +623,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
           : { functionalPrefixes: BUDGET_TRANSFER_EXCLUSIONS.functionalPrefixes };
       const res = await aggregateByClassification(repo, {
         groupBy,
-        filter: {
-          ...factFilter(year, reportType, accountCategory, entityCui),
-          ...(excluded && { excludeTransfers: { eq: true } }),
-          ...(functionalCodes !== undefined && { functionalCodes: { in: functionalCodes } }),
-          ...(economicCodes !== undefined && { economicCodes: { in: economicCodes } }),
-          ...(functionalPrefix !== undefined && { functionalPrefix: { prefix: functionalPrefix } }),
-          ...(economicPrefix !== undefined && { economicPrefix: { prefix: economicPrefix } }),
-        },
+        filter: classificationFilter({ year, reportType, accountCategory, entityCui, ...scope }),
         normalization: 'TOTAL',
         limit,
         ...(minAmount !== '' && { minAmount }),
@@ -606,10 +662,6 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
         : beforeMinimum
           ? 'classification_before_minimum'
           : 'classification_selection';
-      const exclusions =
-        accountCategory === 'EXPENSE'
-          ? { economic_prefixes: BUDGET_TRANSFER_EXCLUSIONS.economicPrefixes }
-          : { functional_prefixes: BUDGET_TRANSFER_EXCLUSIONS.functionalPrefixes };
       return {
         ok: true,
         kind: 'aggregate',
@@ -623,18 +675,11 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
           limit,
           ...(minAmount !== '' && { minAmount }),
         },
-        link: `${clientBaseUrl}/${page}filter=${encodeURIComponent(
-          JSON.stringify({
-            ...budgetSelectionFilter(year, reportType, accountCategory),
-            ...(entityCui !== '' && { entity_cuis: [entityCui] }),
-            ...(excluded && (institution ? { exclude: exclusions } : { exclude_transfers: true })),
-            ...(functionalCodes !== undefined && { functional_codes: functionalCodes }),
-            ...(economicCodes !== undefined && { economic_codes: economicCodes }),
-            ...(functionalPrefix !== undefined && { functional_prefixes: [functionalPrefix] }),
-            ...(economicPrefix !== undefined && { economic_prefixes: [economicPrefix] }),
-            ...(linkedMinimum && { aggregate_min_amount: threshold }),
-          })
-        )}`,
+        link: classificationLink(
+          { year, reportType, accountCategory, entityCui, ...scope },
+          page,
+          linkedMinimum ? threshold : undefined
+        ),
         items: res.value,
         meta: {
           linkScope,
@@ -689,6 +734,125 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
               : []),
           ],
         },
+      };
+    },
+  };
+
+  const side = z.strictObject({
+    entityCui: z.string().trim().min(1),
+    year: z.number().int().positive().max(2147483647),
+  });
+  const comparisonInput = aggregateInput
+    .pick({
+      functionalCodes: true,
+      economicCodes: true,
+      functionalPrefix: true,
+      economicPrefix: true,
+      reportType: true,
+      accountCategory: true,
+      excludeTransfers: true,
+    })
+    .extend({
+      from: side,
+      to: side,
+      groupBy: z.enum(['functional', 'economic', 'pair']),
+      order: z
+        .enum(['absolute', 'increase', 'decrease'])
+        .optional()
+        .describe('Largest absolute difference by default.'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(25)
+        .optional()
+        .describe('Number of changes, 1–25, default 5.'),
+    });
+  const comparison: KernelMcpTool = {
+    name: 'compare_budget_lines',
+    title: 'Budget changes by classification',
+    description:
+      'Largest increases, decreases or differences in execution (diferențe de cheltuieli și venituri) by code. Two years for one CUI or two CUIs in one year. Signed change is to minus from, nominal RON. Codes missing on one side are unpaired.',
+    strictInput: true,
+    inputShape: comparisonInput.shape,
+    async handler(args): Promise<McpToolOutput> {
+      const kind = 'budget_comparison';
+      const invalid = (reason: string) => mcpToolError(kind, invalidInput(reason));
+      const parsed = comparisonInput.safeParse(args);
+      if (!parsed.success)
+        return invalid(
+          'Expected two institution and year selections, a classification axis and common filters.'
+        );
+      const {
+        from,
+        to,
+        groupBy,
+        order = 'absolute',
+        limit = 5,
+        accountCategory = 'EXPENSE',
+        reportType = 'EXECUTION_DETAILED',
+        excludeTransfers = false,
+        ...filters
+      } = parsed.data;
+      const left = budgetCui(from.entityCui),
+        right = budgetCui(to.entityCui);
+      if (left === null || right === null) return invalidCui(kind);
+      if ((left === right) === (from.year === to.year))
+        return invalid('Change either the CUI or the reporting year, keeping the other fixed.');
+      if (
+        (filters.functionalCodes !== undefined && filters.functionalPrefix !== undefined) ||
+        (filters.economicCodes !== undefined && filters.economicPrefix !== undefined)
+      )
+        return invalid('Use either exact codes or a prefix for the same dimension.');
+      const shared = { ...filters, reportType, accountCategory, excludeTransfers };
+      const first = { entityCui: left, year: from.year, ...shared },
+        second = { entityCui: right, year: to.year, ...shared };
+      const read = await repo.readClassificationPair(
+        classificationFilter(first),
+        classificationFilter(second),
+        groupBy
+      );
+      if (read.isErr()) return mcpToolError(kind, read.error);
+      const { items, meta } = compareBudgetLines(
+        read.value.from,
+        read.value.to,
+        groupBy,
+        order,
+        limit
+      );
+      const axis = groupBy === 'economic' && accountCategory === 'EXPENSE' ? 'ec' : 'fn';
+      const page = `entity-analytics?view=line-items&treemapPrimary=${axis}&treemapDepth=paragraph&`;
+      return {
+        ok: true,
+        kind,
+        query: {
+          from: { entityCui: left, year: from.year },
+          to: { entityCui: right, year: to.year },
+          ...shared,
+          groupBy,
+          order,
+          limit,
+        },
+        items,
+        meta: {
+          ...meta,
+          unit: 'RON',
+          inflationAdjusted: false,
+          linkScope: 'underlying_lines',
+          fromLink: classificationLink(first, page),
+          toLink: classificationLink(second, page),
+        },
+        summary:
+          (meta.reason !== null
+            ? `No ranking (${meta.reason}). `
+            : `Showing ${n(items.length)} of ${n(meta.eligibleGroups)} matching groups. Change = to minus from in nominal RON. `) +
+          'Observed annual rows across all reporting creditors. End months do not establish full coverage. ' +
+          (meta.allGroupsPaired
+            ? ''
+            : 'One-sided codes exclude shared codes with label issues. Missing rows do not imply zero. ') +
+          (excludeTransfers
+            ? 'Transfer codes excluded. This does not consolidate entities.'
+            : 'Transfers included.'),
       };
     },
   };
@@ -818,5 +982,5 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     },
   };
 
-  return [resolveFilter, entitySnapshot, rankBudget, aggregate, timeseries];
+  return [resolveFilter, entitySnapshot, rankBudget, aggregate, timeseries, comparison];
 };

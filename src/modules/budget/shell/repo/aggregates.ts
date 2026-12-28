@@ -10,6 +10,7 @@ import { err, ok, type Result } from 'neverthrow';
 
 import {
   type ApiError,
+  type FilterInput,
   databaseError,
   invalidInput,
   toConditionBuilders,
@@ -25,6 +26,7 @@ import {
   execMvTable,
   metricColumn,
   type BudgetRepoContext,
+  type Db,
 } from './budget-repo-shared.js';
 import { countyExecutiveCuiSql } from './county-executive.js';
 import {
@@ -38,6 +40,7 @@ import {
 } from './fact-predicates.js';
 import {
   fieldOf,
+  normalizeFundingSourceCodes,
   omitFields,
   prepareFundingFactFilter,
   resolveExecutionGate,
@@ -47,7 +50,8 @@ import { EXECUTION_AMOUNT_COLUMN, EXECUTION_REPORT_TYPE_LABELS } from '../../cor
 import { BUDGET_FACT_VIRTUAL_FIELDS, budgetFactKernelSpec } from '../../core/filters.js';
 
 import type {
-  AggregatedBudgetRow,
+  ComparisonAxis,
+  ComparisonGroup,
   ClassificationAggregateQuery,
   CountyHeatmapPoint,
   HeatmapQuery,
@@ -61,9 +65,10 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
   // classification aggregate (FACT path; ONE pruned leaf)
   // ───────────────────────────────────────────────────────────────────────────
 
-  const aggregateByClassification = async (
-    q: ClassificationAggregateQuery
-  ): Promise<Result<readonly AggregatedBudgetRow[], ApiError>> => {
+  const readGroups = async (
+    q: ClassificationAggregateQuery,
+    paired?: Db
+  ): Promise<Result<readonly ComparisonGroup[], ApiError>> => {
     const gateR = resolveExecutionGate(q.filter, {
       reportType: 'EXECUTION_DETAILED',
       accountCategory: 'EXPENSE',
@@ -135,8 +140,11 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
     if (money.isErr()) return err(money.error);
     const aggMult = money.value;
 
-    const fm = await fundingMap.load();
-    const translated = prepareFundingFactFilter(q.filter, fm.toStoredId);
+    // The pair reader must not borrow a second connection for an unused mapping.
+    const translated =
+      q.filter['fundingSourceIds'] === undefined
+        ? normalizeFundingSourceCodes(q.filter)
+        : prepareFundingFactFilter(q.filter, (await fundingMap.load()).toStoredId);
     const physical = omitFields(translated, [...BUDGET_FACT_VIRTUAL_FIELDS]);
     const built = toConditionBuilders(budgetFactKernelSpec, physical);
     if (built.isErr()) return err(built.error);
@@ -160,7 +168,7 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
 
     const needsJoin = needsCoreJoin(q.filter, EXEC_CORE_FIELDS);
     try {
-      let base = db.selectFrom('budget.execution_line_items as eli');
+      let base = (paired ?? db).selectFrom('budget.execution_line_items as eli');
       if (needsJoin) {
         base = base
           .leftJoin('core.public_entities as e', 'e.cui', 'eli.entity_cui')
@@ -185,6 +193,16 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
           sql<string>`${sumExpr}::text`.as('amount'),
           sql<string>`count(*)`.as('line_count'),
         ])
+        .$if(paired !== undefined, (b) =>
+          b.select([
+            sql<number>`min(eli.reporting_month)`.as('first_end'),
+            sql<number>`max(eli.reporting_month)`.as('last_end'),
+            sql<boolean>`(
+            (${functional} and (count(eli.functional_name) <> count(*) or min(eli.functional_name) <> max(eli.functional_name))) or
+            (${economic} and (count(eli.economic_name) <> count(*) or min(eli.economic_name) <> max(eli.economic_name)))
+          )`.as('uncertain_label'),
+          ])
+        )
         .where(composeAnd(conds));
       // An aggregate with no input rows must stay empty. A signed sum of zero is a value.
       if (dimensions.length > 0) query = query.groupBy(dimensions);
@@ -209,6 +227,13 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
           economicName: r.economic_name,
           amount: r.amount,
           lineCount: Number(r.line_count),
+          ...(r.first_end !== undefined &&
+            r.last_end !== undefined &&
+            r.uncertain_label !== undefined && {
+              firstEndMonth: r.first_end,
+              lastEndMonth: r.last_end,
+              uncertainLabel: r.uncertain_label,
+            }),
         }))
       );
     } catch (error) {
@@ -382,5 +407,39 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
     }
   };
 
-  return { aggregateByClassification, uatHeatmap, countyHeatmap };
+  const readClassificationPair = async (
+    from: FilterInput,
+    to: FilterInput,
+    axis: ComparisonAxis
+  ): Promise<
+    Result<{ from: readonly ComparisonGroup[]; to: readonly ComparisonGroup[] }, ApiError>
+  > => {
+    try {
+      return await db
+        .transaction()
+        .setIsolationLevel('repeatable read')
+        .setAccessMode('read only')
+        .execute(async (trx) => {
+          const read = (filter: FilterInput) =>
+            readGroups(
+              { filter, groupBy: axis, normalization: 'TOTAL', limit: 50, complete: true },
+              trx
+            );
+          const first = await read(from);
+          if (first.isErr()) return err(first.error);
+          const second = await read(to);
+          if (second.isErr()) return err(second.error);
+          return ok({ from: first.value, to: second.value });
+        });
+    } catch (error) {
+      return err(databaseError('readClassificationPair failed', error));
+    }
+  };
+
+  return {
+    aggregateByClassification: (q: ClassificationAggregateQuery) => readGroups(q),
+    readClassificationPair,
+    uatHeatmap,
+    countyHeatmap,
+  };
 };

@@ -50,6 +50,8 @@ const cues: Readonly<Record<string, string>> = {
   get_budget_entity_snapshot: 'spent spending cheltuit snapshot expenditure detaliata venituri',
   get_budget_timeseries:
     'trend trends annual yearly creditors comparison over time series monthly quarterly quarter trimestru trimestrial lunar lunare evoluat ordonatori ordonatorii anual anuale evolutia compara',
+  compare_budget_lines:
+    'differences difference changes change growth fall increase increases decrease decreases crestere cresterea scadere scaderea diferenta diferente diferentele cresteri cresterile scaderi scaderile crescut scazut',
   aggregate_budget_by_classification:
     'defalca functionale clasificatii breakdown functional classifications capitole economic economice transfer transferuri transferurile transfers',
   rank_budget_entities: 'rank ranking top clasament primele primelor',
@@ -80,7 +82,7 @@ const cues: Readonly<Record<string, string>> = {
   aggregate_primarii_transparency: 'comparison aggregate rata proportie coverage',
   get_ins_series: 'residence population populatia domiciliu series seria',
   get_ins_territory_snapshot: 'summary profil snapshot latest implicit implicite defaults',
-  get_budget_approved_series: 'evolution trend evolutie',
+  get_budget_approved_series: 'evolution trend evolutie series approvals aprobari',
   list_budget_approved_records: 'rows records randuri pozitii',
   get_budget_national_execution_series: 'cumulat deficit lunar monthly',
   aggregate_procurement_totals:

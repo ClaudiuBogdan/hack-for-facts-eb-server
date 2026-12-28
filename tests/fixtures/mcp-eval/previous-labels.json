@@ -207,6 +207,10 @@
     "title": "Structură pe clasificații Transparenta.eu",
     "description": "Annual execution spending or income by functional and economic classification, optionally for one entity. The value is the exact RON subtotal of returned buckets after minAmount and limit (default 50). A capped list cannot establish the total for the entire scope. With no matching buckets the subtotal is null."
   },
+  "compare_budget_lines": {
+    "title": "Budget changes by classification",
+    "description": "Largest increases, decreases or differences in execution (diferențe de cheltuieli și venituri) by code. Two years for one CUI or two CUIs in one year. Signed change is to minus from, nominal RON. Codes missing on one side are unpaired."
+  },
   "get_budget_timeseries": {
     "title": "Evoluție bugetară Transparenta.eu",
     "description": "Execution income, expenses or balance for one entity by month, quarter or year (serie lunară, trimestrială sau anuală). Defaults to yearly expenses and EXECUTION_DETAILED. Omit mainCreditorCui to include all main creditors. Check normalization for nominal RON, EUR, per resident or percentage of GDP."

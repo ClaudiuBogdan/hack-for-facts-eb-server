@@ -365,6 +365,15 @@ export interface ClassificationAggregateQuery {
   readonly complete?: boolean;
 }
 
+export type ComparisonAxis = 'functional' | 'economic' | 'pair';
+
+/** Extra observations used only by the two-selection comparison. */
+export interface ComparisonGroup extends AggregatedBudgetRow {
+  readonly firstEndMonth?: number;
+  readonly lastEndMonth?: number;
+  readonly uncertainLabel?: boolean;
+}
+
 export interface SummaryQuery {
   readonly year?: number;
   readonly yearFrom?: number;

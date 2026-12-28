@@ -29,6 +29,7 @@ const expensive = new Set([
   'graphql Query.procurementDaTotals',
   'graphql Query.insObservations',
   'mcp aggregate_budget_by_classification',
+  'mcp compare_budget_lines',
   'mcp get_budget_timeseries',
 ]);
 for (const group of SAME_DATA_GROUPS) {

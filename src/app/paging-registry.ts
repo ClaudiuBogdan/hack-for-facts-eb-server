@@ -1105,6 +1105,13 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'mcp',
+    name: 'compare_budget_lines',
+    access: 'open',
+    args: [{ kind: 'size', path: 'limit' }],
+    reason: 'At most 25 differences of public classification aggregates. No offset or cursor.',
+  },
+  {
+    transport: 'mcp',
     name: 'aggregate_companies',
     access: 'gated',
     args: [
