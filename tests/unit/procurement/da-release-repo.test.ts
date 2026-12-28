@@ -172,6 +172,10 @@ const UNSERVED = [
   'contact',
 ];
 
+/** The condition of a read without a range of days that is served whole (`servedPurchase`). */
+const SERVED =
+  "(p.source_name <> 'elicitatie_istoric_api_pub' or p.finalization_day >= '2018-01-01'::date)";
+
 describe('snapshot', () => {
   it('a disabled repo refuses without a query', async () => {
     const captured: CapturedQuery[] = [];
@@ -253,7 +257,7 @@ describe('a supplier filter alone reads by resolved party ids (PROC-NPT7)', () =
       q.sql.includes('from "procurement_v3"."da_purchases" p')
     );
     expect(data.length).toBeGreaterThan(0);
-    for (const q of data) expect(q.sql).toMatch(/where true and false/u);
+    for (const q of data) expect(q.sql).toContain(`where ${SERVED} and false`);
   });
 
   it('reads a denied party lookup as no party under a savepoint, as an uncleared code answers', async () => {
@@ -286,7 +290,7 @@ describe('a supplier filter alone reads by resolved party ids (PROC-NPT7)', () =
     expect(texts[at - 1]).toBe('savepoint supplier_party_keys');
     expect(texts[at + 1]).toBe('rollback to savepoint supplier_party_keys');
     // The totals then read nothing of the code, as for a code the names view does not clear.
-    expect(texts.slice(at + 2).some((t) => t.includes('where true and false'))).toBe(true);
+    expect(texts.slice(at + 2).some((t) => t.includes(`where ${SERVED} and false`))).toBe(true);
   });
 
   it('answers supplier totals from the rollup by the same ids, and an uncleared code from nothing', async () => {
@@ -403,8 +407,9 @@ describe('joins and D6', () => {
     expect(sql).toMatch(
       /select pp\.source_name, pp\.portal_party_id from "procurement_v3"\."da_parties_public" pp\s+where pp\.party_kind = \$\d+ and pp\.fiscal_code_status = 'valid'\s+and pp\.fiscal_code_clean = \$\d+/u
     );
+    expect(sql).toContain(`where ${SERVED} and (("p"."source_name" = $`);
     expect(sql).toMatch(
-      /where true and \(\("p"\."source_name" = \$\d+ and "p"\."supplier_party_id" = any\(\$\d+::text\[\]\)\)\) and p\.finalization_day is not null\s+order by/u
+      / and \(\("p"\."source_name" = \$\d+ and "p"\."supplier_party_id" = any\(\$\d+::text\[\]\)\)\) and p\.finalization_day is not null\s+order by/u
     );
     expect(sql).not.toContain('(p.source_name, p.supplier_party_id) in (select');
   });
@@ -590,17 +595,32 @@ describe('review fixes', () => {
     async (sort, keyed, keyedOrder, restOrder) => {
       const { sql } = await run((r) => r.listPurchases({ sort, filter: {}, ...PAGE }));
       expect(sql).toMatch(
-        new RegExp(`where true and ${esc(keyed)}\\s+order by ${esc(keyedOrder)}\\s+limit`, 'u')
+        new RegExp(
+          `where ${esc(SERVED)} and ${esc(keyed)}\\s+order by ${esc(keyedOrder)}\\s+limit`,
+          'u'
+        )
       );
       expect(sql).toMatch(
         new RegExp(
-          `where true and not \\(${esc(keyed)}\\)\\s+order by ${esc(restOrder)}\\s+limit`,
+          `where ${esc(SERVED)} and not \\(${esc(keyed)}\\)\\s+order by ${esc(restOrder)}\\s+limit`,
           'u'
         )
       );
       expect(sql).not.toContain('nulls last');
     }
   );
+
+  it('leaves the condition out of a range of served days, and keeps it for any other', async () => {
+    const queries = async (filter: Record<string, string>) =>
+      (
+        await run((r) => r.listPurchases({ sort: 'finalizationDesc', filter, ...PAGE }))
+      ).captured.filter((q) => q.sql.includes('from "procurement_v3"."da_purchases" p'));
+    const whole = await queries({ finalizationFrom: '2018-01-01' });
+    expect(whole.length).toBeGreaterThan(1);
+    for (const q of whole) expect(q.sql).not.toContain(SERVED);
+    for (const filter of [{ finalizationFrom: '2017-12-31' }, { finalizationTo: '2018-12-31' }])
+      for (const q of await queries(filter)) expect(q.sql).toContain(`where ${SERVED} and `);
+  });
 
   it('carries the offset across the phases, counting the keyed rows only when a page read none', async () => {
     const counts: CapturedQuery[] = [];

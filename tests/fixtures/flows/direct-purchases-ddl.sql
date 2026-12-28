@@ -2,7 +2,7 @@
 -- kernel reads, for tests/e2e/direct-purchases.test.ts.
 --
 -- The monthly sums are the data platform's definitions, constraints included. The purchases are cut to
--- the two columns read and their partial index. The classification has no check of a code's control digit
+-- the columns read and their partial index. The classification has no check of a code's control digit
 -- (the fixture's codes are invented). The names view stands on a table here; the real one is read in
 -- tests/integration/shared/sitemap-lists.pg.test.ts, on the whole migration chain.
 
@@ -10,6 +10,7 @@ create schema procurement_v3;
 
 create table procurement_v3.da_purchases (
   purchase_id text primary key,
+  source_name text not null,
   finalization_day date,
   counted boolean not null
 );

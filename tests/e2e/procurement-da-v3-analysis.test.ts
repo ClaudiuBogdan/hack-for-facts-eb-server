@@ -1434,7 +1434,7 @@ describe('rollups answer exactly as the live rows', () => {
     // pages. The rows, their order and each page must not change. 2000002 keeps one id (rc2) in
     // both sources and has a second id (rc2b) whose days interleave with rc2's; 2000004's id (rc4)
     // is another company's (2000005) in the archive source, with newer rows, which the scope must
-    // never list. Every ninth new row has no day.
+    // never list. Every ninth new row has no day, but none of the archive: such a one is not served.
     if (db === undefined || container === undefined) throw new Error('no database');
     const ARCHIVE = 'elicitatie_istoric_api_pub';
     const statements: { sql: string; parameters: readonly unknown[] }[] = [];
@@ -1470,7 +1470,8 @@ describe('rollups answer exactly as the live rows', () => {
           (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
            category_code, buyer_party_id, supplier_party_id)
         select 'pz6-' || r.tag || '-' || g, r.source, 'accepted',
-               case when g % 9 = 0 then null else r.first_day + ((g * r.step) % r.span) end,
+               case when g % 9 = 0 and r.source = ${SOURCE} then null
+                    else r.first_day + ((g * r.step) % r.span) end,
                true, g, false, '44110000-4', 'rb1', r.id
         from (values (${ARCHIVE}, 'rc2', 'a', date '2023-01-01', 11, 1095, 30),
                      (${SOURCE}, 'rc2b', 'd', date '2023-01-01', 13, 1095, 25),
@@ -1659,7 +1660,8 @@ describe('rollups answer exactly as the live rows', () => {
           (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
            category_code, buyer_party_id, supplier_party_id)
         select 'p5a-' || r.tag || '-' || g, r.source, 'accepted',
-               case when g % 9 = 0 then null else date '2024-07-01' + (g * 17) % 400 end,
+               case when g % 9 = 0 and r.source = ${SOURCE} then null
+                    else date '2024-07-01' + (g * 17) % 400 end,
                g % 5 <> 0, case when g % 5 <> 0 then g * 10 + 0.5 end, false,
                (array['45200000-9', '45100000-8', '44110000-4'])[1 + (g / 2) % 3], r.buyer,
                r.suppliers[1 + g % array_length(r.suppliers, 1)]
@@ -1922,8 +1924,8 @@ describe('rollups answer exactly as the live rows', () => {
       }
       expect(undatedSeen).toBe(true);
 
-      // The plan, with the production index and enough rows, once vacuumed: the dated part (and
-      // the undated one) read the index alone.
+      // The plan, with the production index and enough rows, once vacuumed: the dated part reads the
+      // index alone. The undated one needs the portal of its few rows too (`servedPurchase`).
       await sql`create index da_purchases_finalization_counted_value_idx
         on procurement_v3.da_purchases (finalization_day, counted_value desc) where counted`.execute(
         db
@@ -1957,10 +1959,11 @@ describe('rollups answer exactly as the live rows', () => {
       };
       const document = plan.rows[0]?.['QUERY PLAN'] as { Plan: Record<string, unknown> }[];
       walk(document[0]?.Plan ?? {});
-      expect(scans).toEqual([
-        { node: 'Index Only Scan', index: 'da_purchases_finalization_counted_value_idx' },
-        { node: 'Index Only Scan', index: 'da_purchases_finalization_counted_value_idx' },
-      ]);
+      expect(scans).toHaveLength(2);
+      expect(scans[0]).toEqual({
+        node: 'Index Only Scan',
+        index: 'da_purchases_finalization_counted_value_idx',
+      });
     } finally {
       await logged.destroy();
       await sql`drop index if exists procurement_v3.da_purchases_finalization_counted_value_idx`.execute(
@@ -2084,6 +2087,139 @@ describe('rollups answer exactly as the live rows', () => {
       expect(statements.some((text) => text.includes('with per_buyer'))).toBe(true);
     } finally {
       await logged.destroy();
+    }
+  });
+
+  it('keeps every answer while a year of the old portal is loaded and not served yet', async () => {
+    // The platform loads a year in many parts. Until the release's first served day
+    // (`da_release.da_day_from`) reaches it, its purchases stand in `da_purchases` beside the others,
+    // and each live read has to leave them out by itself. The monthly sums never hold them.
+    if (db === undefined || container === undefined) throw new Error('no database');
+    const owner = db;
+    const OLD_PORTAL = 'elicitatie_istoric_api_pub';
+    // The verdict is measured from the rows here, as while the platform publishes none.
+    await sql`update procurement_v3.da_release set dated = null`.execute(owner);
+    // The same parties at the old portal, under ids of its own.
+    await sql`insert into procurement_v3.da_parties
+      select ${OLD_PORTAL}, party_kind, 'old-' || portal_party_id, fiscal_code_clean, fiscal_code_status,
+             name_as_written
+      from procurement_v3.da_parties where source_name = ${SOURCE}`.execute(owner);
+    /** One purchase a day for every party, larger than any other: it would lead each ranking. */
+    const insert = (prefix: string, from: string, count: number) =>
+      sql`
+      insert into procurement_v3.da_purchases
+        (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
+         category_code, buyer_party_id, supplier_party_id)
+      select ${prefix} || g, ${OLD_PORTAL}, 'accepted',
+             case when ${prefix} = 'undated' then null else ${from}::date + g end, true,
+             case when g % 2 = 0 then 900000 + g else 0.01 end, g % 2 = 1,
+             (array['44110000-4', '45200000-9', null])[1 + g % 3],
+             'old-' || (array['rb1', 'rb2', 'rb3', 'rb4', 'rb5'])[1 + g % 5],
+             'old-' || (array[${COMPANY.portalPartyId}, 'rc2', ${SOLE_TRADER.portalPartyId}])[1 + g % 3]
+      from generate_series(0, ${count}::int - 1) g`.execute(owner);
+    const api = new Kysely<ProdDatabase>({
+      dialect: new PostgresDialect({
+        pool: new pg.Pool({
+          host: container.getHost(),
+          port: container.getPort(),
+          database: container.getDatabase(),
+          user: API_LOGIN,
+          password: API_LOGIN,
+          max: 2,
+        }),
+      }),
+    });
+    const RECORD_SCOPES: readonly Record<string, unknown>[] = [
+      {},
+      { supplierCui: COMPANY.fiscalCode },
+      { authorityCui: '1000001' },
+      { authorityCui: '1000001', supplierCui: '2000002' },
+      { cpvDivision: '44' },
+      { buyerCounty: 'AB' },
+      { from: '2016-01', to: '2018-12' },
+    ];
+    const VALUE_SCOPES: readonly Record<string, unknown>[] = [
+      { valueMin: 800000, from: '2016-01', to: '2018-12' },
+      { valueMax: 1, from: '2016-01', to: '2025-12' },
+      { valueMin: 800000, year: 2025 },
+    ];
+    const answers = async (): Promise<unknown[]> => {
+      const source = makeDaV3AnalysisSource(api, noNaturalPersonForms);
+      const d = daDeps(source);
+      const out: unknown[] = [await source.generation()];
+      out.push(...(await battery(d)), ...(await localityBattery(d)));
+      for (const extra of RECORD_SCOPES)
+        for (const sort of ['date_desc', 'date_asc', 'value_desc', 'value_asc'] as const)
+          for (const page of [1, 2, 200])
+            out.push(
+              await analysisRecords(d, { scope: { ...DA, ...extra }, sort, page, pageSize: 5 })
+            );
+      for (const extra of VALUE_SCOPES)
+        out.push(await analysisStats(d, { scope: { ...DA, ...extra } }));
+      return out;
+    };
+    const rollups = [...TABLES.map(([name]) => name), 'da_rollup_distinct']
+      .map((name) => `procurement_v3.${name}`)
+      .join(', ');
+    const setLive = (live: boolean) =>
+      sql
+        .raw(
+          `${live ? 'revoke' : 'grant'} select on ${rollups} ${live ? 'from' : 'to'} procurement_api_read`
+        )
+        .execute(owner);
+    /** Each answer against the one before, by position: a difference names its read. */
+    const expectSame = (now: readonly unknown[], before: readonly unknown[]): void => {
+      expect(now).toHaveLength(before.length);
+      for (let index = 0; index < before.length; index += 1)
+        expect({ index, answer: now[index] }).toEqual({ index, answer: before[index] });
+    };
+    try {
+      // The old portal's purchases that are served today: the first day itself among them.
+      await insert('served', '2018-01-01', 60);
+      const before: Record<string, unknown[]> = {};
+      for (const live of [true, false]) {
+        await setLive(live);
+        before[String(live)] = await answers();
+      }
+      expect(JSON.stringify(before['true'])).toContain('"served0"');
+      await insert('hidden', '2016-12-01', 396);
+      await insert('undated', '2017-01-01', 6);
+      const check = async (state: string): Promise<void> => {
+        for (const live of [true, false]) {
+          await setLive(live);
+          const now = await answers();
+          expect(JSON.stringify(now), state).not.toMatch(/"(?:hidden|undated)[0-9]/u);
+          expectSame(now, before[String(live)] ?? []);
+        }
+      };
+      await check('the release has no such column');
+      await sql`alter table procurement_v3.da_release add column da_day_from date`.execute(owner);
+      await sql`update procurement_v3.da_release set da_day_from = '2007-01-01'`.execute(owner);
+      await check('this login may not read the column');
+      await sql`grant select (da_day_from) on procurement_v3.da_release to procurement_api_read`.execute(
+        owner
+      );
+      await sql`update procurement_v3.da_release set da_day_from = null`.execute(owner);
+      await check('the column is empty');
+      // 2017 is served: that year and no other.
+      await sql`update procurement_v3.da_release set da_day_from = '2017-01-01'`.execute(owner);
+      await setLive(true);
+      const after = JSON.stringify(await answers());
+      // The 31 purchases of December 2016 are hidden0 to hidden30.
+      expect(after).toContain('"hidden31"');
+      expect(after).not.toMatch(/"(?:hidden(?:[0-9]|[12][0-9]|30)|undated[0-9])"/u);
+    } finally {
+      await setLive(false);
+      await api.destroy();
+      await sql`alter table procurement_v3.da_release drop column if exists da_day_from`.execute(
+        owner
+      );
+      await sql`delete from procurement_v3.da_purchases where source_name = ${OLD_PORTAL}`.execute(
+        owner
+      );
+      await sql`delete from procurement_v3.da_parties where source_name = ${OLD_PORTAL}`.execute(
+        owner
+      );
     }
   });
 });

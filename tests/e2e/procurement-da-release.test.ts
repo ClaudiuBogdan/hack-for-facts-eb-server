@@ -1902,3 +1902,122 @@ describe('a withheld supplier against a company without purchases', () => {
     expect(await answerOf(COMPANY.fiscalCode ?? '')).not.toEqual(without);
   });
 });
+
+/**
+ * The platform loads a year of the old portal in many parts, long before it is served. Its purchases
+ * stand in `da_purchases` like every other one, so each read has to leave them out by itself, from the
+ * release's first served day (`da_release.da_day_from`; 2018-01-01 while the release names none).
+ */
+describe('purchases of the old portal before the first served day', () => {
+  const OLD_PORTAL = 'elicitatie_istoric_api_pub';
+  /** 64 hex characters, as a purchase id is. */
+  const idOf = (letter: string) => letter.repeat(64);
+  const FIRST_DAY = { id: idOf('a'), code: 'DAFIRSTDAY', day: '2018-01-01' };
+  const LAST_YEAR = { id: idOf('b'), code: 'DALASTYEAR', day: '2017-12-31' };
+  const EARLIER = { id: idOf('c'), code: 'DAEARLIER', day: '2016-06-01' };
+  const NO_DAY = { id: idOf('d'), code: 'DANODAY', day: null };
+  const HIDDEN = [LAST_YEAR, EARLIER, NO_DAY];
+  const buyerCode = BUYER.fiscalCode ?? '';
+  const supplierCode = COMPANY.fiscalCode ?? '';
+
+  const insert = async (
+    on: Kysely<ProdDatabase>,
+    rows: readonly { id: string; code: string; day: string | null }[]
+  ): Promise<void> => {
+    for (const { id, code, day } of rows) {
+      // Larger than any other counted value: first in every order by value, and in every ranking.
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, native_id, code, outcome, counted, counted_value, reported_value,
+           symbolic_price, finalization_day, category_code, buyer_party_id, supplier_party_id)
+        values (${id}, ${OLD_PORTAL}, ${`n${code}`}, ${code}, 'accepted', true, 900000000.25, 900000000.25,
+          true, ${day}, '30100000-0', 'old-buyer', 'old-supplier')`.execute(on);
+      await sql`insert into procurement_v3.da_items (purchase_id, item_index, name, quantity, unit_price)
+        values (${id}, 0, 'Line', 1, 1)`.execute(on);
+    }
+  };
+
+  /** Every read of the release, by name; a read added to it belongs here. */
+  const answers = async (): Promise<Record<string, unknown>> => {
+    const out: Record<string, unknown> = {};
+    const filters: Readonly<Record<string, Record<string, unknown>>> = {
+      all: {},
+      buyer: { buyerFiscalCode: buyerCode },
+      supplier: { supplierFiscalCode: supplierCode },
+      pair: { buyerFiscalCode: buyerCode, supplierFiscalCode: supplierCode },
+      division: { cpvDivision: '30' },
+      until: { finalizationTo: '2018-12-31' },
+      from: { finalizationFrom: '2010-01-01' },
+      accepted: { outcomes: ['accepted'] },
+      counted: { counted: true },
+      ...Object.fromEntries(
+        [FIRST_DAY, ...HIDDEN].flatMap(({ code }) => [
+          [`code ${code}`, { code }],
+          [`native id ${code}`, { nativeId: `n${code}` }],
+        ])
+      ),
+    };
+    for (const [name, filter] of Object.entries(filters)) {
+      for (const sort of ['finalizationDesc', 'finalizationAsc', 'countedValueDesc'])
+        for (const page of [1, 2])
+          out[`list ${name} ${sort} ${String(page)}`] = await listDaPurchases(deps(), {
+            ...{ filter, sort, page, pageSize: 4 },
+          });
+      for (const groupBy of [null, 'buyer', 'supplier', 'cpvDivision', 'month', 'year'])
+        out[`totals ${name} by ${String(groupBy)}`] = await daPurchaseTotals(deps(), {
+          ...{ filter, groupBy, ...ALL },
+        });
+    }
+    for (const { id, code } of [FIRST_DAY, ...HIDDEN])
+      out[`one ${code}`] = await getDaPurchase(deps(), id);
+    return out;
+  };
+
+  it('are in no answer, whatever the release says of the day, until the day reaches them', async () => {
+    if (db === undefined || reader === undefined) throw new Error('no database');
+    const owner = db;
+    await sql`insert into procurement_v3.da_parties
+        (source_name, party_kind, portal_party_id, fiscal_code_clean, fiscal_code_status, name_as_written)
+      values (${OLD_PORTAL}, 'buyer', 'old-buyer', ${buyerCode}, 'valid', ${BUYER.name}),
+        (${OLD_PORTAL}, 'supplier', 'old-supplier', ${supplierCode}, 'valid', ${COMPANY.name})`.execute(
+      owner
+    );
+    await insert(owner, [FIRST_DAY]);
+    const before = await answers();
+    for (const [read, answer] of Object.entries(before))
+      if (!/^one DA(?!FIRST)/u.test(read))
+        expect((answer as { isOk: () => boolean }).isOk(), read).toBe(true);
+    expect(JSON.stringify(before['list all finalizationAsc 1'])).toContain(FIRST_DAY.id);
+
+    // The release does not name a day yet: the column is not there.
+    await insert(owner, HIDDEN);
+    expect(await answers()).toEqual(before);
+
+    // It is there, and empty.
+    await sql`alter table procurement_v3.da_release add column da_day_from date`.execute(owner);
+    // This login has no right on it: the reads go on, and an earlier day is not taken for one.
+    expect(await answers()).toEqual(before);
+    await sql`update procurement_v3.da_release set da_day_from = '2007-01-01'`.execute(owner);
+    expect(await answers()).toEqual(before);
+
+    await sql`grant select (da_day_from) on procurement_v3.da_release to procurement_api_read`.execute(
+      owner
+    );
+    await sql`update procurement_v3.da_release set da_day_from = null`.execute(owner);
+    expect(await answers()).toEqual(before);
+
+    // 2017 is served: that year and no other, in every read.
+    await sql`update procurement_v3.da_release set da_day_from = '2017-01-01'`.execute(owner);
+    const after = await answers();
+    const text = (read: string) => JSON.stringify(after[read]);
+    expect(text('one DALASTYEAR')).toContain(LAST_YEAR.code);
+    expect(text('list code DALASTYEAR finalizationDesc 1')).toContain(LAST_YEAR.id);
+    expect(text('list all finalizationAsc 1')).toContain(LAST_YEAR.id);
+    expect(text('totals all by year')).toContain('"2017"');
+    for (const { id, code } of [EARLIER, NO_DAY]) {
+      expect(after[`one ${code}`]).toEqual(before[`one ${code}`]);
+      expect(JSON.stringify(after)).not.toContain(id);
+    }
+    await sql`alter table procurement_v3.da_release drop column da_day_from`.execute(owner);
+    expect(await answers()).toEqual(before);
+  });
+});

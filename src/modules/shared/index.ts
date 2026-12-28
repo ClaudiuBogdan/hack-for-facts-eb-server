@@ -598,6 +598,14 @@ export {
   type RateLimiter,
   type RateLimiterConfig,
 } from './shell/middleware/rate-limiter.js';
+export {
+  alwaysServedPurchase,
+  firstServedDay,
+  PURCHASES,
+  PURCHASES_NAME,
+  PURCHASES_TABLE,
+  servedPurchase,
+} from './shell/repo/served-purchases.js';
 // Diacritic folding (§15.7) — re-exported so modules don't reach into shell/repo.
 export { foldDiacritics, foldedPattern } from './shell/repo/fold.js';
 /**

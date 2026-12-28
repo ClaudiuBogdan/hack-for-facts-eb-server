@@ -84,7 +84,8 @@ insert into procurement_v3.da_rollup_authority_month values
   ('${BUYER}', '2017-12-01', 4, 4, 7777.00, 0),
   ('${BUYER}', null, 3, 0, 0, 0);
 insert into procurement_v3.da_purchases values
-  ('p1', '${THROUGH}', true), ('p2', '2026-12-05', false), ('p3', null, true), ('p4', '2025-03-04', true);
+  ('p1', 'elicitatie_api_pub', '${THROUGH}', true), ('p2', 'elicitatie_api_pub', '2026-12-05', false),
+  ('p3', 'elicitatie_api_pub', null, true), ('p4', 'elicitatie_api_pub', '2025-03-04', true);
 insert into procurement_v3.da_release values ('2026-12-06T03:40:00Z');
 insert into flows.money_flows (flow_type, source_id, source_ref, payer_cui, payer_name, payee_cui, payee_name,
                                amount_ron, flow_date, flow_year) values
@@ -108,7 +109,7 @@ grant select on all tables in schema flows, core to kernel_reader;
 create role procurement_reader login password 'procurement_reader';
 grant usage on schema procurement_v3, core to procurement_reader;
 grant select (data_as_of) on procurement_v3.da_release to procurement_reader;
-grant select (purchase_id, finalization_day, counted) on procurement_v3.da_purchases to procurement_reader;
+grant select (purchase_id, source_name, finalization_day, counted) on procurement_v3.da_purchases to procurement_reader;
 grant select on procurement_v3.da_rollup_supplier_month, procurement_v3.da_rollup_authority_month,
   procurement_v3.da_rollup_authority_supplier_month, procurement_v3.supplier_disclosure,
   procurement_v3.supplier_names_public to procurement_reader;`;
@@ -304,6 +305,52 @@ describe('direct purchases among the money flows, on two logins', () => {
       }
       const kinds = (await repo.aggregateFlows('flow_type', {}))._unsafeUnwrap();
       expect(kinds.map((group) => group.key)).toEqual(['procurement_contract']);
+    }
+  });
+
+  it('begins with the first served day of the release, once this login may read it', async () => {
+    const { owner: db } = dbs();
+    const yearsOf = async () => {
+      const received = (await flows().getFlowSummary(SHOWN, 'in', true))._unsafeUnwrap();
+      const paid = (await flows().getFlowSummary(BUYER, 'out', true))._unsafeUnwrap();
+      return { received: received.byYear, paid: paid.byYear };
+    };
+    const before = await yearsOf();
+    expect(JSON.stringify(before)).not.toContain('7777');
+    try {
+      await sql`alter table procurement_v3.da_release add column da_day_from date`.execute(db);
+      expect(await yearsOf()).toEqual(before);
+      await sql`update procurement_v3.da_release set da_day_from = '2017-01-01'`.execute(db);
+      expect(await yearsOf()).toEqual(before);
+      await sql`grant select (da_day_from) on procurement_v3.da_release to procurement_reader`.execute(
+        db
+      );
+      const row = {
+        year: 2017,
+        flowType: 'direct_acquisition',
+        count: 4,
+        totalAmountRon: '7777.00',
+      };
+      const after = await yearsOf();
+      expect(after.received).toContainEqual({ ...row, knownAmountCount: 4 });
+      expect(after.paid).toContainEqual({ ...row, knownAmountCount: 4 });
+      const payers = (await flows().getTopCounterparties(SHOWN, 'in', 50))._unsafeUnwrap();
+      expect(payers[0]).toMatchObject({ cui: BUYER, totalAmountRon: '8077.10', flowCount: 7 });
+
+      // A purchase that is not served yet is no newest day either.
+      await sql`update procurement_v3.da_purchases set counted = false`.execute(db);
+      await sql`insert into procurement_v3.da_purchases
+        values ('old', 'elicitatie_istoric_api_pub', '2017-06-01', true)`.execute(db);
+      const purchases = makeDirectPurchasesRepo(dbs().procurementDb);
+      expect((await purchases.through())._unsafeUnwrap()).toBe('2017-06-01');
+      await sql`update procurement_v3.da_release set da_day_from = null`.execute(db);
+      expect((await purchases.through())._unsafeUnwrap()).toBeNull();
+    } finally {
+      await sql`delete from procurement_v3.da_purchases where purchase_id = 'old'`.execute(db);
+      await sql`update procurement_v3.da_purchases set counted = purchase_id <> 'p2'`.execute(db);
+      await sql`alter table procurement_v3.da_release drop column if exists da_day_from`.execute(
+        db
+      );
     }
   });
 
