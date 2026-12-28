@@ -59,8 +59,10 @@ const cues: Readonly<Record<string, string>> = {
   list_election_result_scopes: 'diaspora places scopes',
   list_election_competitors: 'candidates parties candidati competitori',
   get_pnrr_status: 'availability status release versiune versiunea sursei starea',
-  aggregate_pnrr_payments: 'payments cash disbursements componente platite platile plati',
-  rank_pnrr_contractors: 'contractors participanti clasament',
+  aggregate_pnrr_payments:
+    'payments payment cash disbursements componente platite platile plati platilor',
+  rank_pnrr_contractors:
+    'contractors contractor participation participations contractori contractorilor contractanți contractanților participări participările participanți clasament',
   get_pnrr_project_history: 'history istoric',
   get_pnrr_project_facets: 'facets counts repartitie distributie',
   list_pnrr_verification_signals: 'signals quality semnale calitate',
@@ -233,6 +235,16 @@ export function buildToolIndex(names: readonly string[]) {
           break;
         case 'pnrr-money':
           add('get_pnrr_status');
+          // Beneficiary payments are keyed by CUI, including when a user supplies only a name.
+          if (
+            relevance('aggregate_pnrr_payments') > 0 &&
+            hasAny(
+              query,
+              'firma firmei firme companie compania companiei companii societate societatea societatii societati srl company companies firm business'
+            )
+          ) {
+            add('resolve_company_filter');
+          }
           break;
         case 'elections':
           add('list_election_events');

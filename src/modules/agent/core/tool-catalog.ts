@@ -274,7 +274,7 @@ export const DATASETS = {
     ro: 'Bilanțuri',
     en: 'Annual filings',
     terms:
-      'cifră de afaceri profit net angajați firmă bilanț situații financiare depuse turnover revenue employees statement financial filings bilanțul cifra afacerilor bilanțuri salariați accounts profits profitabilitate',
+      'cifră de afaceri profit net angajați firmă bilanț situații financiare depuse turnover revenue employees statement statements financial filings bilanțul cifra afacerilor bilanțuri salariați accounts profits profitabilitate',
     packs: {
       statements: ['get_company_financials'],
     },
