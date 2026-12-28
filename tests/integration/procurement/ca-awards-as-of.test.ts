@@ -33,7 +33,7 @@ const RECORD_ID = 'seap:ca:1001:1';
 const COUNTS = { recordCount: 1, valuedCount: 1, identityReviewCount: 0, undatedCount: 0 };
 const RECORD: CaRecordRow = {
   ...KEY,
-  contractKind: 'ordinary',
+  contractKind: 'call_off',
   valueKind: 'awarded',
   additive: true,
   status: 'awarded',
@@ -65,6 +65,7 @@ const RECORD: CaRecordRow = {
   sourceUrl: null,
   winnerCount: 1,
   lotCount: 0,
+  offersReceived: 4,
 };
 
 const answer = <T>(value: T) => Promise.resolve(ok(value));
@@ -183,5 +184,28 @@ describe('the day the served awards were read', () => {
       expect(output.summary, tool.name).toContain(`Awards as of ${AWARDS}.`);
       expect(output.summary, tool.name).not.toContain('2026-12-27');
     }
+  });
+});
+
+describe('the number of offers of a call-off', () => {
+  it('is the same, with its note, in GraphQL, REST and the tool', async () => {
+    const offers = { offersReceived: 4, offersReceivedNote: 'often_framework_number' };
+    const res = await app.inject({
+      method: 'POST',
+      url: '/graphql',
+      payload: {
+        query: `{ a: procurementContractAward(recordId: "${RECORD_ID}") {
+          record { offersReceived offersReceivedNote } } }`,
+      },
+    });
+    expect(res.json()).toEqual({ data: { a: { record: offers } } });
+    const rest = await app.inject(`${PREFIX}/records/lookup?recordId=${RECORD_ID}`);
+    expect(rest.json()).toMatchObject({ data: { record: offers } });
+    const tool = makeCaRecordsMcpTools(deps).find(
+      ({ name }) => name === 'get_procurement_contract_award'
+    );
+    expect(await tool?.handler({ recordId: RECORD_ID })).toMatchObject({
+      item: { record: offers },
+    });
   });
 });
