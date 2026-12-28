@@ -71,6 +71,7 @@ describe('kernel MCP input schema', () => {
     ['list_pnrr_projects', { first: 2, filter: { componentCode: { eq: 'C5' } } }],
     ['get_pnrr_project_facets', { filter: { componentCode: { eq: 'C5' } } }],
     ['rank_pnrr_contractors', { filter: { contractorCui: { eq: '83001' } } }],
+    ['get_pnrr_firm_participation', { cui: '83001' }],
     ['aggregate_pnrr_payments', { groupBy: 'year', filter: { year: { eq: 2025 } } }],
     ['count_legal_acts', { groupBy: 'act_type' }],
     ['search_legal_acts', { q: 'burse' }],
@@ -128,7 +129,8 @@ describe('kernel MCP input schema', () => {
           expect(result.toolCalls[0]).toMatchObject({ invalid: true });
         }
         expect(calls).toHaveLength(0);
-        const valid = parliament ? base : { ...base, filter: { year: { eq: 2021 } } };
+        const valid =
+          'filter' in tool.inputShape ? { ...base, filter: { year: { eq: 2021 } } } : base;
         await dispatcher.dispatch({
           jsonrpc: '2.0',
           id: 2,

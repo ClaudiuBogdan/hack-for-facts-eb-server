@@ -51,6 +51,69 @@ describe('company identity and public money in a single turn', () => {
   ])('does not assume every beneficiary has a company profile for %s', (text) => {
     expect(registry.select(text).initial).not.toContain('get_company_snapshot');
   });
+  it.each([
+    'La câte achiziții PNRR apare firma cu CUI 812345? Câte participări are?',
+    'How many different PNRR purchases involve company 812345?',
+  ])('offers a known firm and the ranking, even when other domains score higher for %s', (text) => {
+    const one = 'get_pnrr_firm_participation';
+    const rank = 'rank_pnrr_contractors';
+    for (const selected of [registry.select(text), registry.select(text, 'pnrr-money')]) {
+      expect(selected.initial).toEqual(expect.arrayContaining([one, rank]));
+      expect(selected.initial.length).toBeLessThanOrEqual(PACK_SIZE);
+    }
+    for (const s of [
+      registry.select(text, 'direct'),
+      buildToolIndex(names.filter((n) => n !== one)).select(text),
+    ]) {
+      expect([...s.initial, ...[...s.expansions.values()].flat()]).not.toContain(one);
+    }
+  });
+
+  it.each([
+    'Caută în PNRR firma Delta Exemplu ca subcontractant și numără achizițiile distincte.',
+    'Find PNRR supplier Delta Exemplu by name and count its distinct purchases as a subcontractor.',
+  ])('keeps contractor identification beside role-specific counts for %s', (text) => {
+    expect(registry.select(text).initial).toEqual(
+      expect.arrayContaining(['resolve_pnrr_filters', 'rank_pnrr_contractors'])
+    );
+  });
+
+  it.each([
+    'Câte achiziții a făcut primăria ca beneficiar PNRR?',
+    'How many PNRR procurements did the authority run as a buyer?',
+  ])('retains the buyer profile for %s', (text) => {
+    expect(registry.select(text).initial).toContain('get_pnrr_entity');
+  });
+
+  it.each([
+    'Achiziții directe în SEAP și, separat, plățile primite prin PNRR.',
+    'Show direct SEAP purchases and separate PNRR beneficiary payments.',
+  ])('preserves both direct procurement and beneficiary payments for %s', (text) => {
+    const { initial } = registry.select(text);
+    expect(initial).toEqual(expect.arrayContaining(['aggregate_procurement_da_totals', cash]));
+    expect(initial).not.toContain('get_pnrr_firm_participation');
+  });
+
+  it.each([
+    'Achiziții directe în SEAP și plățile primite prin PNRR.',
+    'Profilul firmei și plățile PNRR.',
+    'Direct SEAP purchases and separate PNRR beneficiary payments.',
+    'Company profile, PNRR supplier participations and payments.',
+  ])('keeps every expansion inside the selected PNRR dataset for %s', (text) => {
+    const dataset = DATASETS['pnrr-money'];
+    const allowed = new Set<string>([
+      ...Object.values(dataset.packs).flat(),
+      ...dataset.companions,
+    ]);
+    const { initial, expansions } = registry.select(text, 'pnrr-money', [
+      'get_company_snapshot',
+      'aggregate_procurement_da_totals',
+    ]);
+    const offered = [...initial, ...[...expansions.values()].flat()];
+    expect(offered).toContain(cash);
+    expect(offered.filter((name) => !allowed.has(name))).toEqual([]);
+  });
+
   it('does not infer a payment request from a directly excluded singular mention', () => {
     const request = 'Fișa firmei dintr-un proiect PNRR';
     expect(registry.select(request + ', fără plată').initial).toEqual(

@@ -119,6 +119,10 @@
     "title": "Get PNRR Entity",
     "description": "PNRR profile for an entity by CUI: payment totals (cash), commitment totals (obligations), and procurement (acquisitions and participant relationships; winning-role policy unresolved). Grains are reported separately and never summed."
   },
+  "get_pnrr_firm_participation": {
+    "title": "PNRR participation for one firm",
+    "description": "PNRR participation rows and distinct purchases for one CUI in buyer declarations across all roles. Independent of project data. Excludes purchases by the firm itself. No win or payment totals."
+  },
   "rank_pnrr_contractors": {
     "title": "Rank PNRR Contractors",
     "description": "Rank PNRR organizations with a CUI by participant-row count. All by options use that count, including the legacy aliases value and awards. A participant row is not necessarily a win. Amounts are unavailable; relationships with the same beneficiary and contractor CUI are excluded."

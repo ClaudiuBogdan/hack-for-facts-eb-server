@@ -11,6 +11,8 @@ import { z } from 'zod';
 
 import {
   invalidInput,
+  isWithheldOrganizationIdentifier,
+  parseCuiLiteral,
   mcpToolError,
   serviceUnavailable,
   type FilterInput,
@@ -39,6 +41,7 @@ import {
   getPnrrProjectFacets,
   getPnrrProjectHistory,
   getPnrrVerification,
+  listPnrrFirmContracts,
   listPnrrPlaces,
   listPnrrProjects,
   listPnrrFundingApplicationListings,
@@ -594,6 +597,41 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     },
   };
 
+  // The buyer capture has its own date and access rules. Never substitute it for a ranking.
+  const firmParticipation: KernelMcpTool = {
+    name: 'get_pnrr_firm_participation',
+    strictInput: true,
+    title: 'PNRR participation for one firm',
+    description:
+      'PNRR participation rows and distinct purchases for one CUI in buyer declarations across all roles. Independent of project data. Excludes purchases by the firm itself. No win or payment totals.',
+    inputShape: { cui: z.string().describe('One firm’s fiscal code (CUI/CIF).') },
+    async handler(args): Promise<McpToolOutput> {
+      const cui = parseCuiLiteral(strArg(args, 'cui'));
+      if (cui === null || isWithheldOrganizationIdentifier(cui))
+        return mcpToolError(
+          'participation',
+          invalidInput('Expected one public fiscal code', 'cui')
+        );
+
+      // The first page carries full-scope counts. Return only those counts and the capture date.
+      const result = await listPnrrFirmContracts(repo, cui, { first: 1 });
+      if (result.isErr()) return mcpToolError('participation', result.error);
+      const { totalCount, distinctAcquisitionCount, capturedAt } = result.value;
+      return {
+        ok: true,
+        kind: 'participation',
+        query: { cui },
+        item: { participantRelationCount: totalCount, distinctAcquisitionCount, capturedAt },
+        meta: { source: 'pnrrFirmContracts', excludesSelf: true },
+        summary:
+          (totalCount === 0
+            ? 'No matching public participation rows. Other activity is unknown.'
+            : `${n(totalCount)} participation rows on ${n(distinctAcquisitionCount)} distinct purchases.`) +
+          ' Counts exclude self-relations. capturedAt is the latest capture date of the buyer declarations. Wins and receipts remain unknown.',
+      };
+    },
+  };
+
   const rankContractors: KernelMcpTool = {
     name: 'rank_pnrr_contractors',
     strictInput: true,
@@ -734,6 +772,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     resolveFilters,
     getEntity,
     rankContractors,
+    firmParticipation,
     aggregatePayments,
   ];
 };

@@ -975,6 +975,20 @@ describe('scoped release fail-closed paths', () => {
     ]);
   });
 
+  it('withholds the independent firm totals when the active release changes mid-read', async () => {
+    const { repo } = scriptedRepo({
+      ...READY_MIPE,
+      flip: { on: 'api_procurement_participants', to: { active: NEXT_ACTIVE, lanes: MIPE_LANES } },
+    });
+    const tool = makePnrrMcpTools({ repo, clientBaseUrl: 'https://fixture.invalid' }).find(
+      (t) => t.name === 'get_pnrr_firm_participation'
+    )!;
+    const answer = await tool.handler({ cui: CUI });
+    expect(answer).toMatchObject({ ok: false, errorCode: 'SERVICE_UNAVAILABLE' });
+    expect(answer.error).toContain('changed during the read');
+    expect(answer.item).toBeUndefined();
+  });
+
   it('refuses a page observed under another release before reading it', async () => {
     const { repo, statements } = scriptedRepo({ ...READY_MIPE, projects: [projectRow()] });
     const result = await repo.listProjects(
@@ -1586,6 +1600,7 @@ const ANSWERED = {
     ],
     tools: [
       'get_pnrr_county',
+      'get_pnrr_firm_participation',
       'get_pnrr_overview',
       'get_pnrr_project',
       'get_pnrr_project_facets',
@@ -1646,6 +1661,7 @@ const ANSWERED = {
     tools: [
       'get_pnrr_county',
       'get_pnrr_entity',
+      'get_pnrr_firm_participation',
       'get_pnrr_project',
       'get_pnrr_project_facets',
       'get_pnrr_project_history',

@@ -91,8 +91,8 @@ export const DATASETS = {
     companions: [],
   },
   'pnrr-money': {
-    ro: 'Plăți PNRR',
-    en: 'PNRR cash payments',
+    ro: 'Plăți și contractori PNRR',
+    en: 'PNRR payments and contractors',
     terms:
       'plăți încasări pnrr beneficiar componentă măsură PNRR recovery disbursements cash payments beneficiary component plăților plățile plătit plătite plata componente plătiți beneficiarului payment paid payouts',
     packs: {
@@ -101,6 +101,7 @@ export const DATASETS = {
         'resolve_pnrr_filters',
         'get_pnrr_entity',
         'rank_pnrr_contractors',
+        'get_pnrr_firm_participation',
       ],
     },
     companions: ['get_pnrr_status'],

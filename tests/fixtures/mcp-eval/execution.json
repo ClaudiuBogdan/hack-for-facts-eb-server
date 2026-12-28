@@ -395,6 +395,20 @@
     "fact": "13",
     "confirmed": true
   },
+  "get_pnrr_firm_participation": {
+    "args": {
+      "cui": "91234001"
+    },
+    "ro": "În declarațiile cumpărătorilor PNRR la câte achiziții distincte participă firma cu CUI 91234001? A fost plătită pentru toate?",
+    "en": "How many distinct PNRR purchases name firm 91234001 in buyer declarations? Has it been paid for all of them?",
+    "record": {
+      "participantRelationCount": 13,
+      "distinctAcquisitionCount": 8,
+      "capturedAt": "2026-03-01"
+    },
+    "fact": "8",
+    "confirmed": null
+  },
   "rank_pnrr_contractors": {
     "args": {},
     "ro": "Câte participări are prima firmă în clasamentul implicit al contractanților PNRR? A câștigat toate contractele respective?",

@@ -65,7 +65,7 @@ const cues: Readonly<Record<string, string>> = {
   aggregate_pnrr_payments:
     'payments payment cash disbursements componente platite platile plati platilor plata',
   rank_pnrr_contractors:
-    'contractors contractor participation participations contractori contractorilor contractanți contractanților participări participările participanți clasament',
+    'contractors contractor participation participations contractori contractorilor contractanți contractanților participări participările participanți participant participants contractorii contractant contractantul contractat contractata contracted subcontractor subcontractors subcontractori subcontractorii subcontractant subcontractanți',
   get_pnrr_project_history: 'history istoric',
   get_pnrr_project_facets: 'facets counts repartitie distributie',
   list_pnrr_verification_signals: 'signals quality semnale calitate',
@@ -206,13 +206,48 @@ export function buildToolIndex(names: readonly string[]) {
       'firma firmei firme companie compania companiei companii societate societatea societatii societati srl company companies firm business'
     );
     const companyPayments = company && relevance('aggregate_pnrr_payments') > 0;
-    // Either source can fall below the two highest scores on a cross-source question.
-    if (explicit === undefined && company && hasAny(query, 'pnrr redresare recovery')) {
-      const compareProfile =
-        companyPayments &&
-        hasAny(query, 'profile profiles snapshot profil profilul profilului fisa fisei');
+    // Company and procurement terms can crowd out a named PNRR source.
+    if (
+      explicit === 'pnrr-money' ||
+      (explicit === undefined && hasAny(query, 'pnrr redresare recovery'))
+    ) {
+      const profile = hasAny(
+        query,
+        'profile profiles snapshot profil profilul profilului fisa fisei'
+      );
+      const direct = hasAny(query, 'direct directa directe directly');
+      if (direct && hasAny(query, 'seap sicap')) {
+        if (explicit === undefined) add('aggregate_procurement_da_totals');
+        if (relevance('aggregate_pnrr_payments') > 0) add('aggregate_pnrr_payments');
+      }
+      const purchases =
+        hasAny(
+          query,
+          'achizitii achizitiile achizitia cumpara cumparat buy buying acquisitions acquisition purchases purchase procurement procurements furnizor furnizori furnizorul furnizorii supplier suppliers'
+        ) &&
+        !direct &&
+        !hasAny(query, 'seap sicap');
+      const participant =
+        relevance('rank_pnrr_contractors') > 0 ||
+        (hasAny(query, 'tert party') && hasAny(query, 'sustinator support')) ||
+        (hasAny(query, 'association asociere') && hasAny(query, 'leader lider'));
+      if (purchases || participant) {
+        if (
+          profile ||
+          hasAny(query, 'buy buyer buying beneficiary cumpara cumparat beneficiar beneficiarul')
+        )
+          add('get_pnrr_entity');
+        add('rank_pnrr_contractors');
+        add('get_pnrr_firm_participation');
+        add('resolve_pnrr_filters');
+      }
+      const compareProfile = companyPayments && profile;
       if (compareProfile) add('aggregate_pnrr_payments');
-      if (compareProfile || relevance('get_entity_snapshot') > 0) {
+      if (
+        explicit === undefined &&
+        company &&
+        (compareProfile || relevance('get_entity_snapshot') > 0)
+      ) {
         add('get_company_snapshot');
         add('resolve_company_filter');
       }

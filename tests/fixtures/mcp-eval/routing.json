@@ -152,6 +152,10 @@
         "ro": "Ce plăți și angajamente PNRR apar pentru beneficiarul cu CUI 91234001?",
         "en": "Which PNRR payments and commitments relate to the beneficiary with CUI 91234001?"
       },
+      "get_pnrr_firm_participation": {
+        "ro": "În declarațiile cumpărătorilor PNRR, la câte achiziții distincte apare firma cu CUI 91234001?",
+        "en": "How many distinct purchases name firm 91234001 in PNRR buyer declarations?"
+      },
       "rank_pnrr_contractors": {
         "ro": "Ce firme apar cel mai des drept contractori în proiectele PNRR?",
         "en": "Which companies appear most often as contractors in PNRR projects?"
