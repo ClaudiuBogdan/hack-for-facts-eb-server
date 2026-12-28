@@ -43,6 +43,7 @@ const PROFILE: PnrrEntityProfile = {
     wonAsContractor: 0,
     wonValue: null,
     participantRelationCount: 0,
+    distinctAcquisitionCount: 0,
     unknownRelationshipCount: 0,
     participantValue: null,
     valueAggregationState: 'unavailable',

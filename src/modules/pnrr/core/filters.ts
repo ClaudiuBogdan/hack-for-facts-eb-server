@@ -26,6 +26,8 @@ import {
   type FilterInput,
 } from '@/modules/shared/index.js';
 
+import { PNRR_CONTRACTOR_ROLES } from './types.js';
+
 const CUI_FILTER_FIELDS = new Set(['cui', 'beneficiaryCui', 'contractorCui']);
 
 /**
@@ -91,6 +93,12 @@ export const normalizePnrrScopedFilter = (
     if (value === undefined || name === 'exclude') continue;
     if (CUI_FILTER_FIELDS.has(name) && value['eq'] === undefined && value['in'] === undefined)
       return err(invalidInput('Expected eq with one CUI or in with a list of CUIs', name));
+    if (
+      spec === pnrrContractorsFilterSpec &&
+      value['eq'] === undefined &&
+      value['in'] === undefined
+    )
+      return err(invalidInput('Expected a contractor filter condition', name));
     const eq = value['eq'];
     if (name === 'year' && typeof eq === 'string' && !/^\d{4}$/u.test(eq.trim()))
       return err(invalidInput('year must be YYYY', name));
@@ -114,13 +122,6 @@ export const PNRR_COMPONENT_CODES: readonly string[] = Array.from(
 
 const PNRR_HUBS = ['public_entities', 'companies'] as const;
 const PNRR_ROLE_FLAGS = ['beneficiary', 'applicant', 'winner', 'subcontractor'] as const;
-const PNRR_CONTRACTOR_ROLE_VALUES = [
-  'winning_bidder',
-  'foreign_winning_bidder',
-  'subcontractor',
-  'association_leader',
-  'third_party_support',
-] as const;
 const PNRR_COMMITMENT_STATUS_VALUES = [
   'ÎN IMPLEMENTARE',
   'ÎN IMPLEMENTARE (sub 30%)',
@@ -465,7 +466,7 @@ export const pnrrContractorsFilterSpec: CollectionFilterSpec = {
       name: 'role',
       type: 'enum',
       ops: ['eq', 'in'],
-      enumValues: [...PNRR_CONTRACTOR_ROLE_VALUES],
+      enumValues: [...PNRR_CONTRACTOR_ROLES],
       column: { alias: 'ct', column: 'role' },
     },
     {

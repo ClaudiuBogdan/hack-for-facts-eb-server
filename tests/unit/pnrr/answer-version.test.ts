@@ -67,7 +67,7 @@ it('shows what its version says', async () => {
     ]),
     announcement: [announcement.projectName, announcement.callName],
   }).toEqual({
-    version: '.a4',
+    version: '.a5',
     rows: [
       ['Te*****u Fi***v', 'PF', null, 'privacy'],
       ['Te*****u Fi***v', null, null, null],

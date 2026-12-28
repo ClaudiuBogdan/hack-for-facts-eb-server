@@ -542,7 +542,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     name: 'get_pnrr_entity',
     title: 'PNRR entity profile',
     description:
-      'PNRR activity by CUI. Cash payments (plăți), commitments (angajamente) and procurement are nonadditive. Commitments are obligations. Procurement participation alone cannot establish a win.',
+      'PNRR organization by CUI. Beneficiary payments (plăți), commitments (angajamente), purchases as buyer and participation across all roles, including self-relations.',
     inputShape: {
       cui: z.string().describe('The entity CUI/CIF (digits only).'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
@@ -582,7 +582,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         (profile.commitments.unresolvedCount > 0
           ? ` (${n(profile.commitments.unresolvedCount)} without summable value)`
           : '') +
-        `; ${n(profile.procurement.participantRelationCount)} procurement participant relation(s) (winning-role policy unresolved). ${PNRR_GRAIN_NOTE}`;
+        `; ${n(profile.procurement.participantRelationCount)} participation rows on ${n(profile.procurement.distinctAcquisitionCount)} distinct acquisitions, including any where this organization is the buyer. ${PNRR_GRAIN_NOTE}`;
       return {
         ok: true,
         kind: 'entity',
@@ -599,17 +599,17 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     strictInput: true,
     title: 'PNRR contractors by participation',
     description:
-      'Ranks PNRR contractors (contractori) with a CUI by participation rows, even for value or awards. Participation alone cannot establish a win. Amounts are unavailable. Excludes matching beneficiary and contractor CUIs.',
+      'PNRR contractors (contractori) by participation rows or distinct acquisitions (achiziții distincte). Counts per firm and across the selection. Excludes missing contractor CUIs and self-relations. Participation alone cannot establish wins or payments.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
         .optional()
-        .describe('A PnrrContractors filter object (e.g. { role: { eq: "winning_bidder" } }).'),
+        .describe('For example {contractorCui:{in:["123","456"]},role:{eq:"subcontractor"}}.'),
       by: z
-        .enum(['value', 'awards', 'relationships'])
+        .enum(['value', 'awards', 'relationships', 'acquisitions'])
         .optional()
         .describe(
-          'Ranking basis. Value is retained for compatibility but money remains unavailable.'
+          'acquisitions counts distinct purchases. relationships (default), awards and value count participation rows.'
         ),
       limit: z.number().int().min(1).max(100).optional().describe('Max rows (default 20).'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
@@ -622,23 +622,38 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         return mcpToolError('ranking', invalidInput('Expected a filter object', 'filter'));
       const byRaw = strArg(args, 'by');
       const by: PnrrContractorRankBy =
-        byRaw === 'value' || byRaw === 'awards' ? byRaw : 'relationships';
+        byRaw === 'value' || byRaw === 'awards' || byRaw === 'acquisitions'
+          ? byRaw
+          : 'relationships';
       const res = await rankPnrrContractors(repo, filter, by, intArg(args, 'limit', 20));
       if (res.isErr()) return mcpToolError('ranking', res.error);
       const releaseAfter = await legacyReleaseAfter(release.releaseId);
       if (releaseAfter !== null) return releaseAfter;
-      const top = res.value[0];
+      const rankField =
+        by === 'acquisitions' ? 'distinctAcquisitionCount' : 'participantRelationCount';
+      const selection = res.value[0]?.selection ?? {
+        contractorCount: 0,
+        distinctAcquisitionCount: 0,
+      };
+      const last = res.value.at(-1);
+      const omittedAtCutoff =
+        last === undefined
+          ? 0
+          : last.tiedContractorCount -
+            res.value.filter((row) => row[rankField] === last[rankField]).length;
       return {
         ok: true,
         kind: 'ranking',
-        query: { by, filter },
-        meta: { rankField: 'participantRelationCount' },
-        items: res.value,
+        query: { by, filter, ...(release.releaseId !== null && { releaseId: release.releaseId }) },
+        meta: { rankField, selection, omittedAtCutoff },
+        items: res.value.map(({ selection: _selection, ...row }) => row),
         summary:
-          `Top ${n(res.value.length)} PNRR organizations by participant-relation count (self-relations excluded; winning-role policy and money unavailable)` +
-          (top !== undefined
-            ? `; #1 ${top.contractorName ?? top.contractorCui ?? 'n/a'} (${n(top.participantRelationCount)} relation(s)).`
-            : '.'),
+          `Showing ${n(res.value.length)} of ${n(selection.contractorCount)} PNRR contractors by ${by === 'acquisitions' ? 'distinct acquisitions' : 'participation rows'}. ${n(selection.distinctAcquisitionCount)} distinct acquisitions across all matching firms before the limit, counting shared acquisitions once.` +
+          (omittedAtCutoff > 0 ? ` ${n(omittedAtCutoff)} more tied at the cutoff.` : '') +
+          (filter['role'] !== undefined
+            ? ' Only matching roles are shown. Firms can have other roles.'
+            : '') +
+          ' Self-relations excluded. awardCount counts rows. Wins and payments are unverified.',
       };
     },
   };

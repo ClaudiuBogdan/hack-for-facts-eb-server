@@ -901,6 +901,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           .selectFrom('pnrr.api_procurement_participants as ct')
           .select([
             sql<string>`count(*)`.as('cnt'),
+            sql<string>`count(distinct ct.acquisition_key)`.as('acquisition_count'),
             sql<string>`count(*) filter (where ct.role not in ('winning_bidder', 'foreign_winning_bidder', 'subcontractor', 'association_leader', 'third_party_support'))`.as(
               'unknown_cnt'
             ),
@@ -940,6 +941,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           wonAsContractor: Number(won?.cnt ?? 0),
           wonValue: null,
           participantRelationCount: Number(won?.cnt ?? 0),
+          distinctAcquisitionCount: Number(won?.acquisition_count ?? 0),
           unknownRelationshipCount: Number(won?.unknown_cnt ?? 0),
           participantValue: null,
           valueAggregationState: 'unavailable',
@@ -3446,8 +3448,9 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       where ct.contractor_cui = ${cui} and a.beneficiary_cui is distinct from ct.contractor_cui`;
     try {
       const [total, read] = await Promise.all([
-        sql<{ total: string; captured_at: string | null }>`
-          select count(*)::text as total, max(a.retrieved_at)::date::text as captured_at ${ofFirm}
+        sql<{ total: string; acquisition_count: string; captured_at: string | null }>`
+          select count(*)::text as total, count(distinct ct.acquisition_key)::text as acquisition_count,
+            max(a.retrieved_at)::date::text as captured_at ${ofFirm}
         `.execute(db),
         sql<FirmContractRow>`
           select ct.contractor_key, ct.role, a.acquisition_key, a.signed_at::text as signed_at,
@@ -3484,6 +3487,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
             ? buildNextCursor({ ...cursor, lastKeys: [last.signed_at ?? '', last.contractor_key] })
             : null,
         totalCount: Number(total.rows[0]?.total ?? 0),
+        distinctAcquisitionCount: Number(total.rows[0]?.acquisition_count ?? 0),
         capturedAt: total.rows[0]?.captured_at ?? null,
       });
     } catch (error) {
@@ -3519,36 +3523,47 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     const capped = Math.min(Math.max(Math.floor(limit), 1), 100);
     const kernel = kernelConditions(pnrrContractorsFilterSpec, f);
     if (kernel.isErr()) return err(kernel.error);
-    // Rank only real (cui-bearing) contractors; foreign winners (null cui) are
-    // excluded (bucketing them together would be misleading). Self-awards (the
-    // contractor IS the acquisition's beneficiary — 85 live rows) are excluded so
-    // the ranking matches the loader's pnrr_subcontract flow gate (=0 self-loops);
-    // the MCP/REST surfaces advertise this exclusion. The NOT EXISTS preserves the
-    // contractors grain (no row multiplication from the acquisitions join).
+    // Keep the existing eligible rows. A missing buyer does not prove a self-relation.
     const conds = [
       kernel.value,
       sql`ct.contractor_cui is not null`,
       sql`ct.contractor_cui ~ '^[0-9]{1,10}$'`,
       sql`not exists (select 1 from pnrr.api_procurement_acquisitions a where a.acquisition_key = ct.acquisition_key and a.beneficiary_cui = ct.contractor_cui)`,
     ];
-    void by;
+    const metric = by === 'acquisitions' ? 'acquisition_count' : 'relationship_count';
 
     try {
+      // The per-firm counts, ties and deduplicated selection share one filtered snapshot.
       const rows = await db
-        .selectFrom('pnrr.api_procurement_participants as ct')
+        .with('firms', (qb) =>
+          qb
+            .selectFrom('pnrr.api_procurement_participants as ct')
+            .select([
+              'ct.contractor_cui',
+              sql<string | null>`max(ct.contractor_name)`.as('contractor_name'),
+              sql<string>`count(*)`.as('relationship_count'),
+              sql<string>`count(distinct ct.acquisition_key)`.as('acquisition_count'),
+              sql<string>`count(*) filter (where ct.role not in ('winning_bidder', 'foreign_winning_bidder', 'subcontractor', 'association_leader', 'third_party_support'))`.as(
+                'unknown_count'
+              ),
+              sql<string[]>`array_agg(distinct ct.role)`.as('roles'),
+            ])
+            .where(composeWhere(conds))
+            // ROLLUP produces one extra row for the union. Every eligible firm has a CUI.
+            .groupBy(sql`rollup(ct.contractor_cui)`)
+        )
+        .selectFrom('firms')
+        .where('contractor_cui', 'is not', null)
+        .selectAll()
         .select([
-          'ct.contractor_cui',
-          sql<string | null>`max(ct.contractor_name)`.as('contractor_name'),
-          sql<string>`count(*)`.as('relationship_count'),
-          sql<string>`count(*) filter (where ct.role not in ('winning_bidder', 'foreign_winning_bidder', 'subcontractor', 'association_leader', 'third_party_support'))`.as(
-            'unknown_count'
+          sql<string>`count(*) over ()`.as('contractor_count'),
+          sql<string>`count(*) over (partition by ${sql.ref(metric)})`.as('tied_count'),
+          sql<string>`(select acquisition_count from firms where contractor_cui is null)`.as(
+            'selected_count'
           ),
-          sql<string[]>`array_agg(distinct ct.role)`.as('roles'),
         ])
-        .where(composeWhere(conds))
-        .groupBy('ct.contractor_cui')
-        .orderBy(sql`count(*) desc`)
-        .orderBy('ct.contractor_cui', 'asc')
+        .orderBy(metric, 'desc')
+        .orderBy('contractor_cui', 'asc')
         .limit(capped)
         .execute();
 
@@ -3557,6 +3572,12 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           contractorCui: r.contractor_cui,
           contractorName: r.contractor_name,
           awardCount: Number(r.relationship_count),
+          distinctAcquisitionCount: Number(r.acquisition_count),
+          tiedContractorCount: Number(r.tied_count),
+          selection: {
+            contractorCount: Number(r.contractor_count),
+            distinctAcquisitionCount: Number(r.selected_count),
+          },
           participantRelationCount: Number(r.relationship_count),
           unknownRelationshipCount: Number(r.unknown_count),
           totalValue: null,

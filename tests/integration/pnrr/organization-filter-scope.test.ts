@@ -68,6 +68,8 @@ describe('PNRR scope survives open MCP filters', () => {
     { name: 'rank_pnrr_contractors', filter: { contractorCui: { eq: '83001', in: '82001' } } },
     { name: 'rank_pnrr_contractors', filter: { ...contractor, exclude: { year: { eq: 2025 } } } },
     { name: 'rank_pnrr_contractors', filter: { ...contractor, role: 'subcontractor' } },
+    { name: 'rank_pnrr_contractors', filter: { ...contractor, role: {} } },
+    { name: 'rank_pnrr_contractors', filter: { acquisitionKey: {} } },
   ])('rejects an unsupported bound before $name reads facts: $filter', async ({ name, filter }) => {
     const { call, facts } = fixture();
     expect(await call(name, filter)).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });

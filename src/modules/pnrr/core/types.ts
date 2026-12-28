@@ -64,7 +64,7 @@ export const PNRR_RESOLVE_DIMS: readonly PnrrResolveDim[] = [
 ];
 
 /** Procurement participant values and winning-role policy are unresolved. */
-export type PnrrContractorRankBy = 'value' | 'awards' | 'relationships';
+export type PnrrContractorRankBy = 'value' | 'awards' | 'relationships' | 'acquisitions';
 
 export type PnrrProcurementValueState =
   'additive' | 'reported_unresolved' | 'non_additive' | 'unavailable';
@@ -657,17 +657,19 @@ export interface PnrrFirmContract {
   /** The whole contract's value as entered; the source does not say whether it includes VAT. */
   readonly fullContractValue: Money | null;
   readonly currency: string | null;
-  /** Winning firms named on the purchase, this firm included when it is one of them. */
+  /** Winning bidder and association leader rows on the purchase. */
   readonly winnerCount: number;
-  /** Subcontractors and supporting third parties named on the purchase. */
+  /** Subcontractor and supporting third party rows on the purchase. */
   readonly helperCount: number;
   /** The buyer's project in the served release that has the purchase's project title, if one. */
   readonly projectKey: string | null;
 }
 
 export interface PnrrFirmContractPage extends CursorPage<PnrrFirmContract> {
-  /** How many purchases name the firm: a count of rows, never of money. */
+  /** All matching participation rows, across pages. */
   readonly totalCount: number;
+  /** A purchase can name the same firm more than once. */
+  readonly distinctAcquisitionCount: number;
   /** The day the newest of these rows was read from the ministry's platform. */
   readonly capturedAt: IsoDate | null;
 }
@@ -760,6 +762,8 @@ export interface PnrrProcurementSummary {
   readonly wonAsContractor: number;
   /** Legacy money field retained but abstained until the acquisition value law is resolved. */
   readonly wonValue: Money | null;
+  /** All public participation, including purchases where this firm is also the buyer. */
+  readonly distinctAcquisitionCount: number;
   readonly participantRelationCount: number;
   readonly unknownRelationshipCount: number;
   readonly participantValue: Money | null;
@@ -781,6 +785,15 @@ export interface PnrrContractorRankRow {
   readonly contractorName: string | null;
   /** Legacy field retained for API compatibility; mirrors participantRelationCount. */
   readonly awardCount: number;
+  /** Public acquisition keys for this contractor within the requested roles and filters. */
+  readonly distinctAcquisitionCount: number;
+  /** Firms with the same score, including this one and any outside the limit. */
+  readonly tiedContractorCount: number;
+  /** Selection before the limit. Several contractors can share a purchase. */
+  readonly selection: {
+    readonly contractorCount: number;
+    readonly distinctAcquisitionCount: number;
+  };
   readonly participantRelationCount: number;
   readonly unknownRelationshipCount: number;
   readonly totalValue: Money | null;
@@ -791,4 +804,4 @@ export interface PnrrContractorRankRow {
 
 /** The grain caveat surfaced on profiles + MCP summaries (§14.6). */
 export const PNRR_GRAIN_NOTE =
-  'PNRR cash disbursed = SUM(payments). Commitments are obligations and acquisitions are awards — these are different grains and are never summed with payments or with each other.';
+  'Beneficiary payments, commitments and procurement have different grains and are never summed. wonAsContractor counts participation rows across roles. Role flags cover only some roles and cannot identify individual wins.';

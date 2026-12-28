@@ -589,6 +589,7 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
           nodes: page.items,
           pageInfo: { hasNextPage: page.next !== null, endCursor: page.next },
           totalCount: page.totalCount,
+          distinctAcquisitionCount: page.distinctAcquisitionCount,
           capturedAt: page.capturedAt,
         };
       },

@@ -53,6 +53,7 @@ const objectsAndQuery = /* GraphQL */ `
     value
     awards
     relationships
+    acquisitions
   }
   enum PnrrResolveDim {
     entity
@@ -304,10 +305,12 @@ const objectsAndQuery = /* GraphQL */ `
   type PnrrProcurementSummary {
     acquisitionsAsBeneficiary: Int!
     acquisitionsValue: Money
-    "Legacy count retained for compatibility. Prefer participantRelationCount."
+    "Legacy alias of participantRelationCount, including rows where the participant is also the buyer."
     wonAsContractor: Int!
     "Legacy money retained for compatibility; null while acquisition values are unresolved."
     wonValue: Money
+    "Distinct acquisitions as a participant, including those where this organization is the buyer."
+    distinctAcquisitionCount: Int!
     participantRelationCount: Int!
     unknownRelationshipCount: Int!
     participantValue: Money
@@ -550,16 +553,28 @@ const objectsAndQuery = /* GraphQL */ `
     validationStatus: String
   }
 
+  type PnrrContractorSelection {
+    contractorCount: Int!
+    "Each acquisition is counted once across all matching contractors."
+    distinctAcquisitionCount: Int!
+  }
   type PnrrContractorRankRow {
     contractorCui: CUI
     contractorName: String
-    "Legacy count retained for compatibility. Prefer participantRelationCount."
+    "Legacy alias of participantRelationCount. Roles alone cannot establish individual wins."
     awardCount: Int!
+    "Distinct acquisitions for this firm in the selected participation rows."
+    distinctAcquisitionCount: Int!
+    "Firms with the same score including this one, before the limit."
+    tiedContractorCount: Int!
+    "All matching contractors before the limit, shared by every row."
+    selection: PnrrContractorSelection!
     participantRelationCount: Int!
     unknownRelationshipCount: Int!
     totalValue: Money
     valueAggregationState: String!
     valueReason: String!
+    "Roles on the rows that match this filter. A firm can have other roles."
     roles: [PnrrContractorRole!]!
   }
 
@@ -779,9 +794,9 @@ const objectsAndQuery = /* GraphQL */ `
     "The whole contract's value as the buyer entered it. Not this firm's part; the source does not say whether it includes VAT."
     fullContractValue: Money
     currency: String
-    "Winning firms named on the purchase, this firm included when it is one of them."
+    "Participant rows for bidders recorded as winners and association leaders, including this firm when applicable."
     winnerCount: Int!
-    "Subcontractors and supporting third parties named on the purchase."
+    "Participant rows for subcontractors and supporting third parties on the purchase."
     helperCount: Int!
     "The buyer's project in the served release that has the purchase's project title, if exactly one."
     projectKey: ID
@@ -789,8 +804,10 @@ const objectsAndQuery = /* GraphQL */ `
   type PnrrFirmContractPage {
     nodes: [PnrrFirmContract!]!
     pageInfo: PageInfo!
-    "How many purchases name the firm: a count of rows, never of money."
+    "All matching participation rows across pages. A firm can appear multiple times on one purchase."
     totalCount: Int!
+    "Distinct purchases across pages, excluding purchases where the firm is also the buyer."
+    distinctAcquisitionCount: Int!
     "The day the newest of these rows was read from the ministry's platform."
     capturedAt: Date
   }
@@ -886,7 +903,7 @@ const objectsAndQuery = /* GraphQL */ `
     ): PnrrContractorConnection!
     "The purchases by PNRR beneficiaries that name one firm, newest first."
     pnrrFirmContracts(cui: CUI!, first: Int = 20, after: String): PnrrFirmContractPage!
-    "PNRR organizations ranked by participant-relation count; role policy and money unavailable."
+    "Ranks by participation rows or distinct acquisitions, then CUI. Excludes missing contractor CUIs and self-relations. Legacy value and awards rank by rows."
     pnrrContractorRank(
       filter: PnrrContractorsFilter
       by: PnrrContractorRankBy = relationships
