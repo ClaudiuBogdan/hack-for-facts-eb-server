@@ -183,14 +183,40 @@ const snapshotNotes = (company: CompanySnapshot): string => {
 
 /** The public money of a company: one sum, or the sum of each instrument when there are several. */
 const publicMoneySentence = (money: CompanyPublicMoney): string => {
+  const bases = new Set(money.byYear.flatMap((r) => r.pnrrPayment?.countBasis ?? []));
+  if (bases.has('mixed')) {
+    const other = money.byFlowType
+      .filter((k) => k.flowType !== 'pnrr_payment')
+      .map((k) => describeKind({ ...k, totalAmountRon: k.totalRon }));
+    const warning =
+      'Both PNRR payment projections contribute to the same year. Counts and amounts can overlap. The totals cannot identify duplicates';
+    return other.length > 0 ? `${listKinds(other)}. ${warning}` : warning;
+  }
+  let note = '';
+  if (bases.size > 0) {
+    const grouped = bases.has('nonzero_grouped_lines');
+    const references = bases.has('nonzero_payment_references');
+    if (grouped && references) note = '. PNRR counting methods vary by year';
+    if (bases.has('unknown'))
+      note +=
+        bases.size > 1
+          ? '. PNRR count basis unknown for part of this profile'
+          : '. PNRR count basis unknown';
+    else if (grouped && !references)
+      note = '. PNRR count covers nonzero lei lines before grouping, even when they cancel out';
+    else if (references && !grouped)
+      note = '. PNRR count covers references to payments with a nonzero lei amount';
+    note +=
+      '. These totals cannot identify matching or missing ledger entries or confirm a shared release';
+  }
   const records = `${String(money.flowCount)} record(s)`;
   const kinds = money.byFlowType.map((kind) => ({ ...kind, totalAmountRon: kind.totalRon }));
   if (money.totalRon === null) {
-    return `${records} of ${String(kinds.length)} kinds, not added together: ${listKinds(kinds.map(describeKind))}`;
+    return `${records} of ${String(kinds.length)} kinds, not added together: ${listKinds(kinds.map(describeKind))}${note}`;
   }
   const { count, knownAmountCount } = kinds[0] ?? { count: 0, knownAmountCount: 0 };
   const sum = describeSum({ count, knownAmountCount, totalAmountRon: money.totalRon });
-  return knownAmountCount === count ? `${sum} over ${records}` : `${records}: ${sum}`;
+  return (knownAmountCount === count ? `${sum} over ${records}` : `${records}: ${sum}`) + note;
 };
 
 /** The period of the direct acquisitions, said whenever they could be read. */

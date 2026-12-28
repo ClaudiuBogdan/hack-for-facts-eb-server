@@ -20,7 +20,22 @@ A fiscal identifier (CUI or CIF) links the records. The registry name identifies
 | What was the net beneficiary payment?    | `aggregate_pnrr_payments` accepts a beneficiary CUI and a payment year or date range. Each group reports `totalLei`, `grossLei`, `reversalLei` and `zeroAdjustmentCount`. | The largest group need not be the overall net. Reversals reduce it. A null period cannot establish which year an undated observation belongs to.                            |
 | Is the euro amount complete?             | Compare `eurCount` and `leiCount` with `count` separately. Reported zeros count.                                                                                          | A currency with no reported value has a null amount. A partial sum covers the reporting rows only. Do not infer an exchange rate or add the two currency columns.           |
 
-The payment ledger and the profile can cover the same activity. A zero adjustment can appear in the ledger without a corresponding flow. Identical net amounts cannot establish identical records. A zero adjustment cannot explain a nonzero amount difference. Without common row identifiers and aligned releases, report the difference and leave the cause open. These views cannot establish what portion of sales came from public funds.
+### Interpreting payment counts
+
+The beneficiary ledger and the profile can cover the same activity. Their amounts must stay separate. A profile counts incoming public flows. On a yearly `pnrr_payment` row, `pnrrPayment.flowRows` gives the number of stored flows and `pnrrPayment.countBasis` explains the row's `count`. GraphQL clients can select the same fields under `Company.publicMoney.byYear`.
+
+| Count basis                  | What the profile can establish                                                                                                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `nonzero_payment_references` | Each counted flow has a payment reference and a nonzero amount in lei. A negative amount still counts.                                                                   |
+| `nonzero_grouped_lines`      | The count covers nonzero lei lines before grouping. Repeated lines count. A single group can contain several lines that cancel out.                                      |
+| `mixed`                      | Both payment sources contribute in the same year. The stored sums and counts can overlap. They do not establish an unduplicated amount or the identity of any duplicate. |
+| `unknown`                    | The source or count information is insufficient. Leave the counting method open. Other instruments have no `pnrrPayment` field in MCP.                                   |
+
+A zero adjustment can appear in the ledger without a corresponding flow. Equal net amounts cannot establish identical records. A zero adjustment cannot explain a nonzero amount difference. Check currency coverage and report the observed gap. These totals cannot prove which payment is missing, a common release or what portion of sales came from public funds.
+
+**RO** · Profilul arată 640,32 lei pe trei linii nenule, grupate în două fluxuri. Registrul indică același net pe patru rânduri, inclusiv o ajustare de zero lei. Numeric, ajustarea poate explica diferența de număr. Câte plăți coincid efectiv rămâne necunoscut.
+
+**EN** · The profile shows 817.24 lei across two nonzero payment references. The ledger reports 842.24 lei on four rows, including a zero adjustment. The ledger is 25 lei higher. This difference alone cannot establish one missing payment.
 
 ## 3. Worked example
 
@@ -46,8 +61,14 @@ Payment data require an eligible serving release. A release carrying only MIPE p
 
 ```sh
 pnpm exec vitest run tests/integration/companies/company-money-path.test.ts tests/integration/companies/resolve-result-transport.test.ts tests/integration/pnrr/company-payment-scope.test.ts tests/integration/pnrr/organization-filter-scope.test.ts tests/unit/agent/company-payment-routing.test.ts
+pnpm exec vitest run tests/unit/shared/flows-incoming-money.test.ts tests/integration/companies/owning-response.test.ts
 pnpm eval:mcp
+python3 -B -m unittest discover -s scripts/mcp-eval -p test_company.py
 ```
+
+For a full-year question, `annual_payment_rows` in `scripts/mcp-eval/company.py` accepts a complete annual bucket even if the request spans several years. A narrower date range cannot support a full year. Check the beneficiary, currency coverage and source separately.
+
+The PostgreSQL suite in `tests/e2e/public-money-one-read.test.ts` also covers cancellation, mixed sources, unknown bases and missing amounts. The company profile derives the basis in the same payment read using the public flow projection. No private payment group table or raw reference is needed in the response.
 
 These checks use synthetic data. They establish the contract, sources requested and catalog reachability. They cannot establish production coverage. In bilingual model trials, assess identity evidence, amounts, dates, currency coverage, uncertainty and exact citations separately. Count attempts beyond the tool limit and retain interrupted sessions. Keep private captures outside Git.
 

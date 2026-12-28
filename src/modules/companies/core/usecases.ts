@@ -459,6 +459,7 @@ const readIncomingMoney = async (
   // always null because the kernel only grouped by flow_type). byFlowType keeps
   // the year-agnostic rollup the old `byYear` actually carried.
   const byYear = summary.byYear.map((b) => ({
+    ...(b.pnrrPayment !== undefined && { pnrrPayment: b.pnrrPayment }),
     year: b.year,
     flowType: b.flowType,
     totalRon: b.totalAmountRon,

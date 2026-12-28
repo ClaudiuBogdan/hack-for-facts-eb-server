@@ -296,8 +296,18 @@ export interface FlowTypeBreakdown {
   readonly totalAmountRon: Money;
 }
 
+/**
+ * What a payment count represents in this year of a company profile. The
+ * projection identifies how the flows were formed, never a shared ledger release.
+ */
+export interface PnrrPaymentEvidence {
+  readonly countBasis: 'nonzero_payment_references' | 'nonzero_grouped_lines' | 'mixed' | 'unknown';
+  readonly flowRows: number;
+}
+
 /** Per-(year, flow_type) flow breakdown. `year` is null only when the source row has no flow_year. */
 export interface FlowYearBreakdown {
+  readonly pnrrPayment?: PnrrPaymentEvidence;
   readonly year: number | null;
   readonly flowType: string;
   readonly count: number;

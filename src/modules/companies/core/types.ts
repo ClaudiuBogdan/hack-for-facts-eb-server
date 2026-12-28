@@ -27,7 +27,14 @@ import type {
   CompanyRegistryEvidence,
   CompanyStatusLabelSource,
 } from './registry.js';
-import type { BigIntString, Cui, IsoDate, Money, Siruta } from '@/modules/shared/index.js';
+import type {
+  BigIntString,
+  Cui,
+  IsoDate,
+  Money,
+  PnrrPaymentEvidence,
+  Siruta,
+} from '@/modules/shared/index.js';
 
 export type {
   CompanyCaenCatalogLabel,
@@ -662,6 +669,7 @@ export interface CompanyAsOf {
 
 /** Per-(year, flowType) bucket. `year` is null only when the source flow has no flow_year. */
 export interface CompanyPublicMoneyYear {
+  readonly pnrrPayment?: PnrrPaymentEvidence;
   readonly year: number | null;
   readonly flowType: string;
   readonly totalRon: Money;

@@ -133,6 +133,24 @@ insert into flows.money_flows (flow_type, source_id, source_ref, payee_cui, paye
   ('pnrr_payment', 'test', 'n4', '${NO_NUMBER}', 'RIND', 1.00, 2024, '{"record_count": 2.5}'),
   ('pnrr_payment', 'test', 'n5', '${NO_NUMBER}', 'RIND', 1.00, 2024, '{"record_count": null}'),
   ('pnrr_payment', 'test', 'n6', '${NO_NUMBER}', 'RIND', 1.00, 2024, '{"record_count": 99999999999}');
+-- Projection shape, including a zero net with two counted lines. Fresh payee for every condition.
+insert into flows.money_flows (flow_type, source_id, source_ref, payee_cui, amount_ron, flow_year, attrs) values
+  ('pnrr_payment','pnrr_payment_groups','pnrr_payment_group:00000000000000000000000000000001','9940011',0,2025,'{"record_count":2}'),
+  ('pnrr_payment','pnrr_payment_groups','pnrr_payment_group:00000000000000000000000000000002','9940011',270.42,2025,'{"record_count":3}'),
+  ('pnrr_payment','pnrr','pnrr_payment:ref-a','9940011',-12.14,2024,'{}'),
+  ('pnrr_payment','pnrr','pnrr_payment:ref-b','9940012',23.22,2025,'{}'),
+  ('pnrr_payment','pnrr_payment_groups','pnrr_payment_group:00000000000000000000000000000003','9940012',23.22,2025,'{"record_count":1}'),
+  ('pnrr_payment','pnrr_payment_groups','pnrr_payment_group:00000000000000000000000000000004','9940013',21.00,2025,'{"record_count":0}'),
+  ('pnrr_payment','pnrr','pnrr_payment_group:00000000000000000000000000000005','9940013',19.00,2024,'{}'),
+  ('pnrr_payment','pnrr','pnrr_payment:ref-c','9940013',10.00,2023,'{"record_count":2}'),
+  ('pnrr_payment','pnrr','pnrr_payment:ref-d','9940013',7.05,null,'{}');
+-- The flows table permits a missing amount. It cannot cover any of a group's records.
+insert into flows.money_flows (flow_type,source_id,source_ref,payee_cui,amount_ron,flow_year,attrs) values
+  ('pnrr_payment','pnrr_payment_groups','pnrr_payment_group:00000000000000000000000000000006','9940014',null,2025,'{"record_count":3}'),
+  ('pnrr_payment','pnrr_payment_groups','pnrr_payment_group:00000000000000000000000000000007','9940014',null,2024,'{"record_count":4}'),
+  ('pnrr_payment','pnrr_payment_groups','pnrr_payment_group:00000000000000000000000000000008','9940014',16.35,2024,'{"record_count":2}'),
+  ('pnrr_payment','pnrr_payment_groups','pnrr_payment_group:00000000000000000000000000000009','9940014',1,2023,'{}'),
+  ('pnrr_payment','pnrr_payment_groups','pnrr_payment_group:00000000000000000000000000000010','9940014',2,2023,'{"record_count":2}');
 -- canonical names: a public row replaces the flows-side name, a restricted row never does,
 -- and a minted placeholder (name = own code) never does
 insert into core.organizations (cui, name, kind, privacy_class, first_seen_source) values
@@ -391,9 +409,17 @@ describe('getIncomingMoney on real DDL: the pair figures, on one connection', ()
       ...{ minYear: 2023, maxYear: 2024 },
       byFlowType: [row('pnrr_payment', 6, '40.00'), row('procurement_contract', 1, '5.00')],
       byYear: [
-        { year: 2024, ...row('pnrr_payment', 4, '40.00') },
+        {
+          year: 2024,
+          ...row('pnrr_payment', 4, '40.00'),
+          pnrrPayment: { flowRows: 2, countBasis: 'unknown' },
+        },
         { year: 2024, ...row('procurement_contract', 1, '5.00') },
-        { year: 2023, ...row('pnrr_payment', 2, '0.00') },
+        {
+          year: 2023,
+          ...row('pnrr_payment', 2, '0.00'),
+          pnrrPayment: { flowRows: 1, countBasis: 'unknown' },
+        },
       ],
     });
     expect((await pair(RECORDS)).summary).toEqual(summary);
@@ -401,6 +427,79 @@ describe('getIncomingMoney on real DDL: the pair figures, on one connection', ()
       ...summary,
       byYear: [],
     });
+  });
+
+  it('distinguishes stored groups from counted lines without doubling their net', async () => {
+    const { summary } = await single('9940011');
+    expect(summary.byYear).toEqual([
+      {
+        year: 2025,
+        flowType: 'pnrr_payment',
+        count: 5,
+        knownAmountCount: 5,
+        totalAmountRon: '270.42',
+        pnrrPayment: { flowRows: 2, countBasis: 'nonzero_grouped_lines' },
+      },
+      {
+        year: 2024,
+        flowType: 'pnrr_payment',
+        count: 1,
+        knownAmountCount: 1,
+        totalAmountRon: '-12.14',
+        pnrrPayment: { flowRows: 1, countBasis: 'nonzero_payment_references' },
+      },
+    ]);
+    expect(summary.totalAmountRon).toBe('258.28');
+    expect((await pair('9940011')).summary).toEqual(summary);
+    expect(
+      (await single('9940011', { excludeFlowTypes: ['pnrr_payment'] })).summary.byYear
+    ).toEqual([]);
+  });
+
+  it('identifies mixed projections and leaves malformed or undated evidence unresolved', async () => {
+    const mixed = await single('9940012');
+    expect(mixed.summary.byYear[0]).toMatchObject({
+      pnrrPayment: { countBasis: 'mixed', flowRows: 2 },
+    });
+    const unknown = await single('9940013');
+    expect(unknown.summary.byYear.map((row) => row.pnrrPayment?.countBasis)).toEqual([
+      'unknown',
+      'unknown',
+      'unknown',
+      'unknown',
+    ]);
+    expect(JSON.stringify([mixed, unknown])).not.toMatch(
+      /ref-b|pnrr_payment_group:|source_ref|source_id/u
+    );
+  });
+
+  it('does not count missing group amounts as known or turn them into a reported zero', async () => {
+    const { summary } = await single('9940014');
+    expect(summary.byYear).toMatchObject([
+      {
+        year: 2025,
+        count: 3,
+        knownAmountCount: 0,
+        totalAmountRon: '0',
+        pnrrPayment: { countBasis: 'unknown' },
+      },
+      {
+        year: 2024,
+        count: 6,
+        knownAmountCount: 2,
+        totalAmountRon: '16.35',
+        pnrrPayment: { countBasis: 'unknown' },
+      },
+      {
+        year: 2023,
+        count: 3,
+        knownAmountCount: 3,
+        totalAmountRon: '3.00',
+        pnrrPayment: { countBasis: 'unknown' },
+      },
+    ]);
+    expect((await pair('9940014')).summary).toEqual(summary);
+    expect(summary).toMatchObject({ count: 12, knownAmountCount: 5, totalAmountRon: '19.35' });
   });
 
   it('counts a payment flow once where its number of records is none', async () => {
