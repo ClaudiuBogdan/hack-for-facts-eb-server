@@ -148,18 +148,24 @@ describe('NGO repository with real DDL and a minimal reader', () => {
       '(select legal_record_id from ngo.legal_registry_records where source_row_number=2)';
     const free = unwrap(await repo.profile(cui));
     expect(free?.purpose).toEqual({ availability: 'available', text: 'Activități sportive.' });
+    const mcp = makeNgosModule({ db: db!, enabled: true }).mcpTools.find(
+      (t) => t.name === 'get_ngo_organization_profile'
+    )!;
     for (const [marked, purpose] of [
       [`b.legal_record_id = ${second}`, { availability: 'not_released', text: null }],
       ['false', free?.purpose],
     ] as const) {
+      // The public view can already include withheld. Project only the two source columns
+      // used here so the fixture defines the flag exactly once on either schema version.
       await client.query(`alter view ${view} rename to rnong_public_purposes_before;
-        create view ${view} as select b.*, ${marked} as withheld
+        create view ${view} as select b.legal_record_id, b.purpose, ${marked} as withheld
           from ngo.rnong_public_purposes_before b;
         grant select on ${view} to ${reader}`);
       try {
         const profile = unwrap(await repo.profile(cui));
         expect(profile?.purpose).toEqual(purpose);
         expect(profile?.conflicts).toEqual(free?.conflicts);
+        expect(await mcp.handler({ cui })).toMatchObject({ ok: true, item: { purpose } });
       } finally {
         await client.query(`drop view ${view};
           alter view ngo.rnong_public_purposes_before rename to rnong_public_purposes`);

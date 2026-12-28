@@ -9,7 +9,7 @@ import {
 } from '@/modules/ngos/shell/graphql/schema.js';
 import { makeNgoRegistryMcpTools } from '@/modules/ngos/shell/mcp/tools.js';
 import { registryFilterHash } from '@/modules/ngos/shell/repo/registry-repo.js';
-import { buildNextCursor, decodeCursor } from '@/modules/shared/index.js';
+import { buildNextCursor, decodeCursor, kernelToolInputSchema } from '@/modules/shared/index.js';
 
 import type { NgoRegistryRepository } from '@/modules/ngos/core/ports.js';
 import type { NgoRegistryRecord, NgoRegistryRequest } from '@/modules/ngos/core/types.js';
@@ -157,4 +157,31 @@ describe('NGO public registry contract', () => {
     );
     expect(await tool?.handler({})).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
   });
+});
+
+it('does not turn a discarded NGO name or county into a registry-wide search', async () => {
+  const { repo, requests } = fakeRepo();
+  const tools = makeNgoRegistryMcpTools(repo, 'https://example.test');
+  const list = tools.find((t) => t.name === 'list_ngo_registry_records')!;
+  for (const t of tools) {
+    const valid = t.name === 'get_ngo_registry_record' ? { id: record.id } : {};
+    expect(kernelToolInputSchema(t).safeParse(valid).success).toBe(true);
+    expect(kernelToolInputSchema(t).safeParse({ ...valid, county: 'Alba' }).success).toBe(false);
+  }
+  for (const filter of [
+    { county: {} },
+    { name: { contains: ' — ' } },
+    { name: { contains: ' ' }, county: { eq: 'Alba' } },
+  ]) {
+    expect(await list.handler({ filter })).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+  }
+  expect(requests).toHaveLength(0);
+  const filter = { name: { contains: 'Asociația 42' }, publicUtility: { eq: false } };
+  const out = await list.handler({ filter });
+  expect(requests[0]?.filter).toEqual({
+    name: { contains: 'asociatia_42' },
+    publicUtility: { eq: false },
+  });
+  expect(out.summary).toContain('on this page');
+  expect(out.link).toContain('publicUtility=no');
 });
