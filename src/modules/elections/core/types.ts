@@ -119,6 +119,8 @@ export const ELECTION_ISSUE_CODES = [
 export interface ElectionOfficeCountRecord {
   readonly office: string;
   readonly contests: number;
+  /** A direct lookup only when this occurrence and office have exactly one contest. */
+  readonly contestKey?: string | null;
   readonly hasNationalTotals?: boolean;
   readonly firstCountyTotal?: string | null;
 }
@@ -302,6 +304,8 @@ export interface ElectionPage<T> {
 export interface ElectionOfficeCount {
   readonly office: string;
   readonly contests: number;
+  /** A direct lookup only when this occurrence and office have exactly one contest. */
+  readonly contestKey?: string | null;
   readonly hasNationalTotals?: boolean;
   readonly firstCountyTotal?: string | null;
 }

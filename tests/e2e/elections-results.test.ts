@@ -670,7 +670,7 @@ const CONTEST = `contestKey occurrenceKey eventKey office jurisdiction { ${PLACE
 const FIGURES = `place { ${PLACE} } tallies { ${TALLY} } turnout { measure ${QUALITY} } participation { ${SHARE} } race { ${RACE} }`;
 const RESULT = `occurrenceKey eventKey office contest { ${CONTEST} } ${FIGURES} coverage { measure allocationPhase placeSpecific state issues }`;
 const OCCURRENCE =
-  'occurrenceKey eventKey ballotDate round kind status offices { office contests hasNationalTotals firstCountyTotal }';
+  'occurrenceKey eventKey ballotDate round kind status offices { office contests contestKey hasNationalTotals firstCountyTotal }';
 const EVENT = `eventKey family year publication { publicationId activatedAt } occurrences { ${OCCURRENCE} }`;
 
 const ready = (skip: () => void): boolean => {
@@ -818,16 +818,16 @@ describe('elections results — real DDL, real app, external fixture', () => {
           kind: 'general',
           status: 'held',
           offices: [
-            { office: 'county_council', contests: 1 },
-            { office: 'general_mayor', contests: 1 },
-            { office: 'mayor', contests: 4 },
+            { office: 'county_council', contests: 1, contestKey: COUNCIL },
+            { office: 'general_mayor', contests: 1, contestKey: CAPITAL },
+            { office: 'mayor', contests: 4, contestKey: null },
           ],
         },
         {
           occurrenceKey: RUNOFF,
           round: 'r2',
           kind: 'runoff',
-          offices: [{ office: 'mayor', contests: 3 }],
+          offices: [{ office: 'mayor', contests: 3, contestKey: null }],
         },
       ],
     });

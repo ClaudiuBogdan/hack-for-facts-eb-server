@@ -37,6 +37,18 @@ describe('events', () => {
     });
   });
 
+  it('offers a direct key only when an office has exactly one contest', () => {
+    const occurrence = EVENT_RECORD.occurrences[0]!;
+    for (const contests of [0, 1, 2]) {
+      const row = { office: 'county_council', contests, contestKey: COUNCIL };
+      const event = toEvent({
+        ...EVENT_RECORD,
+        occurrences: [{ ...occurrence, offices: [row] }],
+      })._unsafeUnwrap();
+      expect(event.occurrences[0]?.offices[0]?.contestKey).toBe(contests === 1 ? COUNCIL : null);
+    }
+  });
+
   it('refuses an event key outside the grammar, an unknown round and a foreign occurrence', () => {
     expect(toEvent({ ...EVENT_RECORD, eventKey: 'local-2024' }).isErr()).toBe(true);
     const occurrence = EVENT_RECORD.occurrences[0];

@@ -78,6 +78,8 @@ export const electionsTypeDefs =
   type ElectionOfficeCount {
     office: String!
     contests: Int!
+    "The sole contest for this occurrence and office, null when there are zero or several."
+    contestKey: ID
     "Whether an office-level national summary is available on this day."
     hasNationalTotals: Boolean
     firstCountyTotal: String
