@@ -25,6 +25,7 @@ import {
   buildNextCursor,
   decodeCursor,
   GRAPHQL_ERROR_CODE,
+  kernelToolInputSchema,
   type Organization,
   type ProdDatabase,
 } from '@/modules/shared/index.js';
@@ -257,6 +258,58 @@ describe('public-enterprise usecases', () => {
 });
 
 describe('public-enterprise GraphQL and MCP', () => {
+  it('rejects misplaced scope on all three tools before a lookup', async () => {
+    const { deps, calls } = fakes();
+    const tools = makePublicEnterpriseMcpTools(deps);
+    for (const entry of tools) {
+      const shape = kernelToolInputSchema(entry);
+      const base = entry.name === 'search_public_enterprises' ? {} : { cui: '10020943' };
+      expect(shape.safeParse({ ...base, year: 2023 }).success).toBe(false);
+      expect(shape.safeParse({ ...base, authorityCui: '90000010' }).success).toBe(false);
+      expect(shape.safeParse(base).success).toBe(true);
+    }
+    const cells = tools.find((t) => t.name === 'list_public_enterprise_indicators')!;
+    expect(await cells.handler({ cui: '10020943', filter: { years: {} } })).toMatchObject({
+      ok: false,
+      errorCode: 'INVALID_INPUT',
+    });
+    expect(calls.indicators).toHaveLength(0);
+    await cells.handler({ cui: 'CIF: RO 1002-0943', filter: { years: { in: [] } } });
+    expect(calls.indicators).toMatchObject([{ cui: '10020943', filter: { years: { in: [] } } }]);
+  });
+
+  it('keeps bounded name search separate from a formatted identifier and an empty query', async () => {
+    const { deps, calls } = fakes();
+    const search = makePublicEnterpriseMcpTools(deps)[0]!;
+    expect(await search.handler({ q: '  ' })).toMatchObject({ ok: false });
+    expect(await search.handler({ q: '9999999999912' })).toMatchObject({ ok: false });
+    expect(calls.list).toHaveLength(0);
+    await search.handler({ q: 'RO 1002-0943' });
+    expect(calls.list[0]?.filter).toEqual({ cuis: { in: ['10020943'] } });
+    expect(calls.names).toHaveLength(0);
+    const named = await search.handler({ q: 'Transport 42' });
+    expect(named.meta).toMatchObject({ nameCandidateLimit: PUBLIC_ENTERPRISE_NAME_MATCH_LIMIT });
+    expect(calls.names).toEqual([['Transport 42', PUBLIC_ENTERPRISE_NAME_MATCH_LIMIT]]);
+    const filter = { authorityCuis: { in: ['90000010'] } };
+    const filtered = await search.handler({ q: ' ', filter });
+    expect(filtered).toMatchObject({ ok: true, query: { q: null, filter } });
+    expect(calls.list.at(-1)?.filter).toEqual(filter);
+    expect(calls.names).toHaveLength(1);
+  });
+
+  it('distinguishes no AMEPIP publication from an available publication with no matches', async () => {
+    for (const snapshotId of [null, 'sample']) {
+      const { deps } = fakes();
+      const tool = makePublicEnterpriseMcpTools({
+        ...deps,
+        repo: { ...deps.repo, indicators: async () => ok({ items: [], next: null, snapshotId }) },
+      }).find((t) => t.name === 'list_public_enterprise_indicators')!;
+      const answer = await tool.handler({ cui: '10020943' });
+      expect(answer.meta).toMatchObject({ snapshotId });
+      expect(answer.summary?.includes('coverage is unknown')).toEqual(snapshotId === null);
+    }
+  });
+
   it('serve the same records through the same usecases', async () => {
     const { deps, calls } = fakes();
     const resolvers = makePublicEnterpriseResolvers(deps);

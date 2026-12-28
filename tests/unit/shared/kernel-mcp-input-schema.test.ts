@@ -11,6 +11,7 @@ import {
 import { makePnrrMcpTools, type PnrrMcpDeps } from '@/modules/pnrr/shell/mcp/tools.js';
 import {
   createMcpHttpDispatcher,
+  hasEmptyMcpCondition,
   kernelToolInputSchema,
   type KernelMcpTool,
 } from '@/modules/shared/index.js';
@@ -196,4 +197,11 @@ describe('kernel MCP input schema', () => {
     expect(result.toolCalls[0]).toMatchObject({ invalid: true });
     expect(calls).toBe(0);
   });
+});
+
+it('distinguishes an empty MCP field from a deliberate empty selection', () => {
+  expect(hasEmptyMcpCondition({ county: {} })).toBe(true);
+  expect(hasEmptyMcpCondition({ exclude: { county: {} } })).toBe(true);
+  expect(hasEmptyMcpCondition({ county: { in: [] }, exclude: {} })).toBe(false);
+  expect(hasEmptyMcpCondition({ currentOnly: { eq: false }, amount: { gte: 0 } })).toBe(false);
 });

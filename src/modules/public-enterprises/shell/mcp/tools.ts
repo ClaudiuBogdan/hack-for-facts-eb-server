@@ -3,7 +3,9 @@ import { z } from 'zod';
 
 import {
   GRAPHQL_ERROR_CODE,
+  hasEmptyMcpCondition,
   mcpFilterSchema,
+  parseCuiLiteral,
   toTypeBox,
   type ApiError,
   type FilterInput,
@@ -16,6 +18,8 @@ import {
   publicEnterpriseListFilterSpec,
 } from '../../core/filters.js';
 import {
+  PUBLIC_ENTERPRISE_CUI,
+  PUBLIC_ENTERPRISE_NAME_MATCH_LIMIT,
   getPublicEnterpriseProfile,
   listPublicEnterpriseIndicators,
   searchPublicEnterprises,
@@ -40,9 +44,10 @@ export const makePublicEnterpriseMcpTools = (
 ): readonly KernelMcpTool[] => [
   {
     name: 'search_public_enterprises',
+    strictInput: true,
     title: 'Public enterprise search',
     description:
-      'Finds Romanian public enterprises (companii de stat) by name or CUI in AMEPIP and S1001. Membership and controlling authority filters apply. Results default to current entries. Historical entries are optional.',
+      'Public enterprises (companii de stat) by name, CUI or reported authority. Current members by default. currentOnly.eq=false adds historical members, without a history of control. authorityCuis.in matches current control records.',
     inputShape: {
       q: z.string().min(1).max(100).optional(),
       filter: mcpFilterSchema(publicEnterpriseListFilterSpec).optional(),
@@ -52,12 +57,21 @@ export const makePublicEnterpriseMcpTools = (
     async handler(args) {
       const kind = 'public_enterprises';
       const filter = args['filter'] ?? {};
-      if (!Value.Check(listFilterSchema, filter))
+      if (!Value.Check(listFilterSchema, filter) || hasEmptyMcpCondition(filter))
         return failure(kind, {
           type: 'InvalidInput',
           message: 'Invalid public-enterprise filter.',
         });
-      const q = typeof args['q'] === 'string' ? args['q'] : undefined;
+      const input = typeof args['q'] === 'string' ? args['q'].trim() : undefined;
+      const code = parseCuiLiteral(input);
+      if (
+        (input === '' && Object.keys(filter).length === 0) ||
+        (code !== null && !PUBLIC_ENTERPRISE_CUI.test(code))
+      )
+        return failure(kind, { type: 'InvalidInput', message: 'Expected a name or public CUI.' });
+      // Some callers supply a blank placeholder alongside a real filter.
+      const q = input === '' ? undefined : (code ?? input);
+      const byName = q !== undefined && code === null;
       const page = typeof args['page'] === 'number' ? args['page'] : 1;
       const pageSize = typeof args['pageSize'] === 'number' ? args['pageSize'] : 20;
       const result = await searchPublicEnterprises(deps, {
@@ -73,20 +87,30 @@ export const makePublicEnterpriseMcpTools = (
         kind,
         query: { q: q ?? null, filter, page, pageSize },
         items,
-        meta: { page, pageSize, total },
-        summary: `${String(total)} public enterprise(s) match; page ${String(page)} shows ${String(items.length)}.`,
+        meta: {
+          page,
+          pageSize,
+          total,
+          ...(byName && { nameCandidateLimit: PUBLIC_ENTERPRISE_NAME_MATCH_LIMIT }),
+        },
+        summary:
+          `${String(total)} public enterprise(s) match; page ${String(page)} shows ${String(items.length)}.` +
+          (byName
+            ? ` Name search considers at most ${String(PUBLIC_ENTERPRISE_NAME_MATCH_LIMIT)} identity candidates before registry filters.`
+            : ''),
       };
     },
   },
   {
     name: 'get_public_enterprise_profile',
+    strictInput: true,
     title: 'Public enterprise profile',
     description:
-      'Registry membership and controlling authorities for a public enterprise by CUI, with AMEPIP, S1001 and JSON-APT coverage. Only public-enterprise register entries qualify. Indicators and statements are separate.',
+      'Public enterprise (întreprindere publică) by CUI, with AMEPIP and S1001 coverage. Reported authority can lack effective dates and does not establish an ownership percentage.',
     inputShape: { cui: z.string().min(1).max(20) },
     async handler(args) {
       const kind = 'public_enterprise_profile';
-      const cui = typeof args['cui'] === 'string' ? args['cui'] : '';
+      const cui = parseCuiLiteral(args['cui']) ?? '';
       const result = await getPublicEnterpriseProfile(deps, cui);
       if (result.isErr()) return failure(kind, result.error);
       const profile = result.value;
@@ -104,9 +128,10 @@ export const makePublicEnterpriseMcpTools = (
   },
   {
     name: 'list_public_enterprise_indicators',
+    strictInput: true,
     title: 'Public enterprise indicators',
     description:
-      'Reported AMEPIP indicators (indicatori raportați) by enterprise CUI, year and source sheet. Returns original cells and exact decimal text. Cursors depend on both the filter and the current AMEPIP snapshot.',
+      'Reported AMEPIP indicators (indicatori raportați) by enterprise CUI, years.in, kpiCodes.in and sourceSheets.in. Cells keep units, decimal text and unordered version labels.',
     inputShape: {
       cui: z.string().min(1).max(20),
       filter: mcpFilterSchema(publicEnterpriseIndicatorFilterSpec).optional(),
@@ -116,9 +141,9 @@ export const makePublicEnterpriseMcpTools = (
     async handler(args) {
       const kind = 'public_enterprise_indicators';
       const filter = args['filter'] ?? {};
-      if (!Value.Check(indicatorFilterSchema, filter))
+      if (!Value.Check(indicatorFilterSchema, filter) || hasEmptyMcpCondition(filter))
         return failure(kind, { type: 'InvalidInput', message: 'Invalid indicator filter.' });
-      const cui = typeof args['cui'] === 'string' ? args['cui'] : '';
+      const cui = parseCuiLiteral(args['cui']) ?? '';
       const first = typeof args['first'] === 'number' ? args['first'] : 100;
       const after = args['after'];
       const result = await listPublicEnterpriseIndicators(deps, {
@@ -134,7 +159,10 @@ export const makePublicEnterpriseMcpTools = (
         query: { cui, filter, first },
         items: result.value.items,
         meta: { next: result.value.next, snapshotId: result.value.snapshotId },
-        summary: `${String(result.value.items.length)} indicator cell(s)${result.value.next === null ? '' : '; more pages follow'}.`,
+        summary:
+          result.value.snapshotId === null
+            ? 'No current AMEPIP snapshot is available. Indicator coverage is unknown.'
+            : `${String(result.value.items.length)} indicator cell(s)${result.value.next === null ? '' : '; more pages follow'}.`,
       };
     },
   },
