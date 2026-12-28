@@ -74,7 +74,7 @@ describe('the file of the NGO finder', () => {
       '# Filtre: niciunul',
       '# Exportat la 2027-01-05; organizații în fișier: 0',
       '# Registrul național ONG (Ministerul Justiției): exportul din 2026-11-02, https://rnong.just.ro/registru-ong',
-      '# Situații financiare (Ministerul Finanțelor): anii 2025, 2024, 2023',
+      '# Situații financiare (Ministerul Finanțelor): pentru fiecare organizație, cele mai noi trei pe care le avem, cu anul lângă sumă. Pot fi mai vechi decât ultimii ani încărcați (2025, 2024, 2023) și pot avea goluri între ani.',
       '# „nu avem” la situații financiare: lipsesc din fișierele încărcate, sunt reținute fiindcă două copii oficiale diferă, sau CIF-ul a fost legat după ultima încărcare. Nu înseamnă că organizația nu le-a depus.',
       '# Starea fiscală: ANAF; data este pe fiecare rând',
       '# Veniturile sunt în lei, neajustate cu inflația. O celulă goală înseamnă necunoscut, nu zero.',
@@ -122,6 +122,13 @@ describe('the file of the NGO finder', () => {
       ),
       '',
     ]);
+  });
+
+  it('names a row without a published name in the words of the page', () => {
+    const unnamed = { ...row, nameWithheld: true, name: '[neutral text of the data]' };
+    expect(lines([unnamed])[FIRST_ROW]).toMatch(
+      /^1\/A\/2001,2001-02-03,Nume în curs de verificare,Asociație,/u
+    );
   });
 
   it('leaves unknown cells empty and says where entries disagree', () => {

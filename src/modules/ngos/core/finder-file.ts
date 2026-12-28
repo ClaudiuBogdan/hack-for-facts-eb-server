@@ -91,7 +91,7 @@ const line = (row: NgoFinderRow): string => {
     toCsvRow([
       row.registryNumber,
       row.registrationDate,
-      row.name,
+      row.nameWithheld ? 'Nume în curs de verificare' : row.name,
       row.category === null ? null : (CATEGORY[row.category] ?? row.category),
       row.status,
       row.publicUtility === null ? null : row.publicUtility ? 'da' : 'nu',
@@ -188,7 +188,7 @@ export const ngoFinderFile = (
     ...(list.snapshot.isCurrent
       ? []
       : ['# Registrul are deja un export mai nou; acest fișier încă nu îl folosește.']),
-    `# Situații financiare (Ministerul Finanțelor): anii ${years.join(', ')}`,
+    `# Situații financiare (Ministerul Finanțelor): pentru fiecare organizație, cele mai noi trei pe care le avem, cu anul lângă sumă. Pot fi mai vechi decât ultimii ani încărcați (${years.join(', ')}) și pot avea goluri între ani.`,
     '# „nu avem” la situații financiare: lipsesc din fișierele încărcate, sunt reținute fiindcă două copii oficiale diferă, sau CIF-ul a fost legat după ultima încărcare. Nu înseamnă că organizația nu le-a depus.',
     '# Starea fiscală: ANAF; data este pe fiecare rând',
     '# Veniturile sunt în lei, neajustate cu inflația. O celulă goală înseamnă necunoscut, nu zero.',
