@@ -44,6 +44,7 @@ import {
   listParliamentStenogramSessions,
   rankVoteCohesion,
   resolveFilters,
+  speechesFullTextEligible,
   type ParliamentStenogramUsecaseDeps,
 } from '../../core/usecases.js';
 
@@ -447,8 +448,14 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         page.searchDepth === null
           ? ''
           : page.searchDepth === 'FULL_TEXT'
-            ? '; q searched title + summary + verbatim transcript'
-            : '; only titles and summaries searched. Transcripts were not searched (requires a mandateKey or a window of up to 92 days inclusive)';
+            ? '; substring in titles, summaries or available public transcripts'
+            : speechesFullTextEligible(filter)
+              ? '; titles and summaries only. Transcripts were not searched (unavailable for this request)'
+              : '; titles and summaries only. Transcripts were not searched (requires a mandateKey or a window of up to 92 days inclusive)';
+      const population =
+        page.population === 'CANONICAL_PREFERRED'
+          ? 'Canonical turns and legacy records without a public redirect to a public sitting. Counts can still include overlapping records.'
+          : 'Legacy records can split a single speaking turn.';
       return {
         ok: true,
         kind: PARLIAMENT_MCP_KINDS.speeches,
@@ -459,11 +466,12 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           total: page.total,
           totalEstimated: page.totalEstimated,
           searchDepth: page.searchDepth,
+          population: page.population,
           hasNextPage: page.next !== null,
           // Replay via the `after` input (same query args) to fetch older matches.
           nextCursor: page.next,
         },
-        summary: `${count} speech(es); showing ${n(page.items.length)}${depthWords}.`,
+        summary: `${count} speech record(s); showing ${n(page.items.length)}${depthWords}. ${population}`,
       };
     },
   };
