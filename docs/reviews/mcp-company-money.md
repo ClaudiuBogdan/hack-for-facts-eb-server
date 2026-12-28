@@ -2,6 +2,8 @@
 
 A fiscal identifier (CUI or CIF) links the records. The registry name identifies a candidate, the statement records annual financial indicators and the PNRR ledger records beneficiary payments. The same number in two results does not by itself identify a transaction.
 
+For a firm named on a purchase, see [PNRR participation and distinct purchases](mcp-pnrr-participation.md). Participation counts and beneficiary payments describe different activities.
+
 ## 1. Find the right firm
 
 `resolve_company_filter` searches a published ONRC edition. `dim: "name"` searches a name. `dim: "regnum"` accepts the trade register number. Both return candidate CUIs. A number inside a name stays part of that name. A complete identifier such as `C.I.F. RO 82-001` can be used in a CUI field. The parser recognizes the complete format. A match still requires evidence from the source.
@@ -57,7 +59,7 @@ Meridian 73 Laborator SRL, CUI 831112, is the candidate with registry county Tim
 
 The directory, company county profile, project list and facets, contractor rank and payment aggregate reject misplaced top-level parameters. Unsupported field and operator names are refused. An exact organization identifier cannot be an empty object or a fragment of a name. A payment date interval takes `between.from` and `between.to` as calendar dates. Either end can be omitted. An optional null period is neutral and another real restriction is then required. An empty beneficiary list selects no payments.
 
-Payment data require an eligible serving release. A release carrying only MIPE project data can withhold the payment tool's answer. A refusal is not evidence of zero. When supplied and confirmed, `assertReleaseId` is echoed as `query.releaseId`. The PNRR answer suffix changes from `.a3` to `.a4`. Refresh the release and restart stale traversals from page one. A pinned and an unpinned cursor belong to separate traversals. Payment amounts retain decimal strings.
+Payment data require an eligible serving release. A release carrying only MIPE project data can withhold the payment tool's answer. A refusal is not evidence of zero. When supplied and confirmed, `assertReleaseId` is echoed as `query.releaseId`. Payment coverage introduced answer suffix `.a4`. The participation update advances it to `.a5`. Refresh the release and restart stale traversals from page one. A pinned and an unpinned cursor belong to separate traversals. Payment amounts retain decimal strings.
 
 ```sh
 pnpm exec vitest run tests/integration/companies/company-money-path.test.ts tests/integration/companies/resolve-result-transport.test.ts tests/integration/pnrr/company-payment-scope.test.ts tests/integration/pnrr/organization-filter-scope.test.ts tests/unit/agent/company-payment-routing.test.ts

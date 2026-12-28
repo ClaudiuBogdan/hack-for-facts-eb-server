@@ -18,7 +18,7 @@ Each cell counts questions with **all example dependencies** available initially
 | Explicit dataset      | RO       |       5/7 |                  5/7 |                    1,207 |                   6,071 |
 | Explicit dataset      | EN       |       5/7 |                  5/7 |                    1,207 |                   6,071 |
 
-The last two columns measure compact UTF-8 JSON arrays of description strings and complete initial MCP descriptors. They exclude the expansion helper, subsequent calls, host instructions and optional results. The all-sources fixture has 122 tools. The in-process selector starts with at most five data tools. These measurements do not establish inference token usage, answer quality or how an external host manages its catalog.
+The last two columns measure compact UTF-8 JSON arrays of description strings and complete initial MCP descriptors. They exclude the expansion helper, subsequent calls, host instructions and optional results. The all-sources fixture used for this measurement had 122 tools. The in-process selector starts with at most five data tools. These measurements do not establish inference token usage, answer quality or how an external host manages its catalog.
 
 - **Locality.** The title brought `search_entities` into the initial Romanian selection. It was already reachable. There is no demonstrated gain in overall reach.
 - **Law.** In Romanian the missing operations fell into two different packs, legal links and Gazette publications. In English one Gazette expansion sufficed. The staged trial below separates these questions.
