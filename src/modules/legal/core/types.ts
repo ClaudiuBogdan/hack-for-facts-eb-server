@@ -480,6 +480,8 @@ export interface LegalSearchResult {
   readonly engine: 'opensearch' | 'postgres';
   /** Real match count per channel; null when that channel cannot count. */
   readonly actsTotal: number | null;
+  /** A verified public act beyond this bounded page. Absence does not imply exhaustion. */
+  readonly moreVerifiedActs?: true;
   readonly sectionsTotal: number | null;
   /** False when a total is a lower bound, or when the path cannot count at all. */
   readonly totalsExhaustive: boolean;

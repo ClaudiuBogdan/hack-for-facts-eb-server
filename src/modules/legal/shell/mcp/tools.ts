@@ -254,6 +254,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       const completeness = {
         engine: res.value.engine,
         actsTotal: res.value.actsTotal,
+        ...(res.value.moreVerifiedActs === true && { moreVerifiedActs: true }),
         sectionsTotal: res.value.sectionsTotal,
         totalsExhaustive: res.value.totalsExhaustive,
         degraded: res.value.degraded,
@@ -289,6 +290,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         },
         summary:
           `${n(actHits.length)} acte / ${n(sections.length)} secțiuni pentru „${q}".` +
+          (res.value.moreVerifiedActs === true
+            ? ` Cel puțin ${n(actHits.length + 1)} acte distincte corespund. Totalul exact este necunoscut.`
+            : '') +
           (caveats.length > 0 ? ` ${caveats.join(' ')}` : ''),
       };
     },

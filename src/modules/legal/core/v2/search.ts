@@ -642,6 +642,10 @@ export const searchLegalV2Engine = async (
     // Merged legs, dropped unverifiable hits, bridged post-filters: no total
     // is exact, and the dropped hits are deliberately not counted (privacy).
     actsTotal: null,
+    // Counting raw hits would reveal rejected candidates and double count provisions.
+    // The ordered IDs are distinct, hydrated, public, and pass the requested filters.
+    ...(query.channel !== 'sections' &&
+      order.length > page.length && { moreVerifiedActs: true as const }),
     sectionsTotal: null,
     totalsExhaustive: false,
     degraded: false,
