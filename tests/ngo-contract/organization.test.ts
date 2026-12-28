@@ -84,7 +84,7 @@ describe('NGO repository with real DDL and a minimal reader', () => {
     const module = makeNgosModule({ db: db!, enabled: true });
     const schema = makeExecutableSchema({
       typeDefs:
-        'scalar Date\nscalar DateTime\nscalar CUI\ntype PageInfo { hasNextPage:Boolean! endCursor:String }\ntype Query {ping:String}\n' +
+        'scalar Date\nscalar DateTime\nscalar CUI\nscalar Money\ntype PageInfo { hasNextPage:Boolean! endCursor:String }\ntype Query {ping:String}\n' +
         module.graphqlSlice.typeDefs,
       resolvers: module.graphqlResolvers,
     });

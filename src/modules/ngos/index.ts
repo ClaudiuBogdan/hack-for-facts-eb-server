@@ -10,6 +10,7 @@ import { makeNgoRegistryResolvers, ngoRegistryTypeDefs } from './shell/graphql/s
 import { makeNgoOrganizationMcpTools } from './shell/mcp/organization-tools.js';
 import { makeNgoProfileMcpTools } from './shell/mcp/profile-tools.js';
 import { makeNgoRegistryMcpTools } from './shell/mcp/tools.js';
+import { makeNgoFinderRepo } from './shell/repo/finder-repo.js';
 import { makeNgoOrganizationRepo } from './shell/repo/organization-repo.js';
 import { makeNgoProfileRepo } from './shell/repo/profile-repo.js';
 import { makeNgoRegistryRepo } from './shell/repo/registry-repo.js';
@@ -22,7 +23,7 @@ export const makeNgosModule = (deps: {
   db: Kysely<ProdDatabase>;
   enabled?: boolean;
   clientBaseUrl?: string;
-  /** The permission check of the NGO finder; absent, the finder is off. */
+  /** The permission check of the NGO finder; without it, or without the register, it is off. */
   finderPermissions?: PermissionCheck;
 }) => {
   const repo = makeNgoRegistryRepo(deps.db, deps.enabled ?? false);
@@ -43,7 +44,10 @@ export const makeNgosModule = (deps: {
         ...makeNgoRegistryResolvers(repo).Query,
         ...makeNgoProfileResolvers(profileRepo).Query,
         ...organizationResolvers.Query,
-        ...makeNgoFinderResolvers(deps.finderPermissions).Query,
+        ...makeNgoFinderResolvers(
+          deps.enabled === true ? deps.finderPermissions : undefined,
+          makeNgoFinderRepo(deps.db)
+        ).Query,
       },
       NgoRegistryProfile: organizationResolvers.NgoRegistryProfile,
       NgoOrganizationProfile: organizationResolvers.NgoOrganizationProfile,

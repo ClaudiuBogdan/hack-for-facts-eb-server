@@ -39,16 +39,19 @@ export const ngoRegistryFilterSpec: CollectionFilterSpec = {
   ],
 };
 
-/** Matches the scraper's established NGO normalizeKey; all operators still go through the kernel. */
-export const normalizeNgoFilters = (filter: FilterInput): FilterInput => {
-  const name = filter['name'];
-  const contains = name?.['contains'];
-  if (typeof contains !== 'string') return filter;
-  const normalized = contains
+/** Matches the scraper's established NGO normalizeKey. */
+export const normalizeNgoText = (text: string): string =>
+  text
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/gu, '_')
     .replace(/^_+|_+$/gu, '');
-  return { ...filter, name: { ...name, contains: normalized } };
+
+/** Only the name is normalized; all operators still go through the kernel. */
+export const normalizeNgoFilters = (filter: FilterInput): FilterInput => {
+  const name = filter['name'];
+  const contains = name?.['contains'];
+  if (typeof contains !== 'string') return filter;
+  return { ...filter, name: { ...name, contains: normalizeNgoText(contains) } };
 };

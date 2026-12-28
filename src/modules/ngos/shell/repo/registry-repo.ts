@@ -23,7 +23,7 @@ import type { NgoPublicRecordRow, NgoPublicSnapshotRow } from '../db/schema.js';
 export const registryFilterHash = (snapshotId: string, filter: FilterInput): string =>
   filterHash(`${snapshotId}:${fhashFor(ngoRegistryFilterSpec, filter)}`);
 
-const snapshot = (row: NgoPublicSnapshotRow): NgoRegistrySnapshot => ({
+export const mapRegistrySnapshot = (row: NgoPublicSnapshotRow): NgoRegistrySnapshot => ({
   id: row.source_snapshot_id,
   sourceDeclaredDate: row.source_declared_snapshot_date,
   importedAt: new Date(row.loaded_at).toISOString(),
@@ -55,7 +55,7 @@ export const mapPublicRegistryRecord = (row: NgoPublicRecordRow): NgoRegistryRec
   linkedOrganizationCui: row.linked_organization_cui,
   isBranch: row.is_branch,
   sourceReportsPublicUtility: row.source_reports_public_utility,
-  snapshot: snapshot({ ...row, row_count: row.snapshot_row_count }),
+  snapshot: mapRegistrySnapshot({ ...row, row_count: row.snapshot_row_count }),
 });
 
 const unavailable = () =>
@@ -111,7 +111,8 @@ interface RegistryIdentityRow {
   organization_cui: string | null;
   identity_method: string | null;
 }
-const withRegistrySnapshot = <T>(
+/** One read-only view of the register for all reads of an answer, at most 5 s a statement. */
+export const withRegistrySnapshot = <T>(
   db: Kysely<ProdDatabase>,
   read: (trx: Kysely<ProdDatabase>) => Promise<T>
 ): Promise<T> =>
@@ -190,7 +191,7 @@ export const makeNgoRegistryRepo = (
         .executeTakeFirst();
       if (row.row_count <= 0 || nonempty === undefined)
         return err(databaseError('Published NGO snapshot has no records.'));
-      return ok(snapshot(row));
+      return ok(mapRegistrySnapshot(row));
     } catch (error) {
       return err(readError(error));
     }

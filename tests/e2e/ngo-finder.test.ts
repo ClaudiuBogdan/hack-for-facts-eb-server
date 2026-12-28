@@ -1,0 +1,256 @@
+import { Kysely, PostgresDialect } from 'kysely';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
+
+import { makeNgoFinderRepo } from '@/modules/ngos/shell/repo/finder-repo.js';
+
+import { startDisposablePostgres, teardownDisposablePostgres } from './disposable-postgres.js';
+import {
+  COMPLETE_ROW,
+  createFinderTables,
+  setFinderRows,
+  SIGNALS,
+  type FinderTableRow,
+} from '../fixtures/ngo-finder-tables.js';
+
+import type { NgoFinderRequest } from '@/modules/ngos/core/finder.js';
+import type { ProdDatabase } from '@/modules/shared/index.js';
+import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+
+let container: StartedPostgreSqlContainer | undefined;
+let pool: pg.Pool;
+let db: Kysely<ProdDatabase> | undefined;
+
+const it = (name: string, test: () => Promise<void>): void => {
+  vitestIt(name, async ({ skip }) => {
+    if (db === undefined) {
+      if (process.env['TEST_E2E_REQUIRED'] === '1') throw new Error('container runtime required');
+      skip();
+    }
+    await test();
+  });
+};
+
+beforeAll(async () => {
+  container = await startDisposablePostgres('ngo_finder');
+  if (container === undefined) return;
+  pool = new pg.Pool({ connectionString: container.getConnectionUri(), max: 2 });
+  await createFinderTables(pool);
+  db = new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool }) });
+}, 120_000);
+afterAll(async () => teardownDisposablePostgres(container, async () => db?.destroy()));
+
+const rows = (list: readonly Partial<FinderTableRow>[]) => setFinderRows(pool, list);
+const ask = (request: Partial<NgoFinderRequest> = {}) => {
+  if (db === undefined) throw new Error('no database');
+  return makeNgoFinderRepo(db).page({
+    filter: {},
+    includeNeighbours: false,
+    first: 20,
+    ...request,
+  });
+};
+const page = async (request: Partial<NgoFinderRequest> = {}) => {
+  const { edges, hasNext, ...rest } = (await ask(request))._unsafeUnwrap();
+  const items = edges.map((edge) => edge.node);
+  return { ...rest, items, next: hasNext ? edges.at(-1)?.cursor : undefined };
+};
+/** The places in the order of the rows a filter finds. */
+const found = async (
+  filter: NgoFinderRequest['filter'],
+  includeNeighbours = false
+): Promise<number[]> => {
+  const { items, totalCount } = await page({ filter, includeNeighbours });
+  expect(totalCount).toBe(items.length);
+  return items.map((item) => item.sortNumber);
+};
+
+describe('the list of the NGO finder', () => {
+  it('serves a row with every field, amounts as text', async () => {
+    await rows([{}]);
+    expect((await page()).items).toEqual([
+      {
+        id: 'org-1',
+        sortNumber: 1,
+        registryNumber: '1/A/2001',
+        registrationDate: '2001-02-03',
+        name: 'ASOCIAȚIA EXEMPLU',
+        nameWithheld: false,
+        category: 'association',
+        status: 'Inregistrat',
+        publicUtility: false,
+        countyCode: 'CJ',
+        county: 'CLUJ',
+        locality: 'Cluj-Napoca',
+        cui: '1000001',
+        entryCount: 1,
+        conflicts: [],
+        statementState: 'filed',
+        income: [
+          {
+            fiscalYear: 2025,
+            amount: '90071992547409931',
+            suspected: false,
+            sourceUrl: null,
+            sourceRowNumber: 12,
+          },
+        ],
+        incomeTrend: null,
+        activity: 'active',
+        activityReason: null,
+        signals: SIGNALS,
+      },
+    ]);
+  });
+
+  it('filters by county, with its neighbours when asked, and counts unclear counties', async () => {
+    await rows([
+      { county_code: 'CJ' },
+      { county_code: 'BH' },
+      { county_code: 'SJ', entity_kind: 'foundation' },
+      { county_code: 'B' },
+      { county_code: null, county: 'NEDETERMINAT' },
+      { county_code: null, entity_kind: 'foundation' },
+    ]);
+    const county = { countyCode: { eq: 'CJ' } };
+    expect(await found(county)).toEqual([1]);
+    expect(await found(county, true)).toEqual([1, 2, 3]);
+    expect((await page({ filter: county })).unclearCountyCount).toBe(2);
+    expect(
+      (await page({ filter: { ...county, category: { eq: 'foundation' } } })).unclearCountyCount
+    ).toBe(1);
+    expect((await page()).unclearCountyCount).toBeNull();
+  });
+
+  it('filters by each of the other fields', async () => {
+    await rows([
+      { normalized_name: 'fundatia_unu', band_income: '0', income_trend: 'rising' },
+      { registry_number: '2/B/2002', band_income: '-5', source_reports_public_utility: true },
+      {
+        organization_cui: '2000002',
+        band_income: null,
+        normalized_locality: 'huedin',
+        activity: 'unclear',
+      },
+      { source_registry_status: 'Radiat', activity: 'inactive', band_income: '100.50' },
+    ]);
+    expect(await found({ name: { contains: 'fundatia' } })).toEqual([1]);
+    expect(await found({ registryNumber: { eq: '2/B/2002' } })).toEqual([2]);
+    expect(await found({ cui: { eq: '2000002' } })).toEqual([3]);
+    expect(await found({ locality: { contains: 'hued' } })).toEqual([3]);
+    expect(await found({ publicUtility: { eq: true } })).toEqual([2]);
+    expect(await found({ status: { in: ['Radiat', 'Dizolvata'] } })).toEqual([4]);
+    expect(await found({ incomeTrend: { eq: 'rising' } })).toEqual([1]);
+    expect(await found({ activity: { in: ['inactive', 'unclear'] } })).toEqual([3, 4]);
+    expect(await found({ activity: { eq: 'inactive' } })).toEqual([4]);
+    expect(await found({ income: { gte: '0', lte: '0' } })).toEqual([1]);
+    expect(await found({ income: { lte: '100.5' } })).toEqual([1, 2, 4]);
+  });
+
+  it('pages in the register order, with the same total on every page', async () => {
+    await rows([{ sort_number: 30 }, { sort_number: 10 }, { sort_number: 20 }]);
+    const request = { filter: { category: { eq: 'association' } }, first: 2 };
+    const first = await page(request);
+    expect(first.items.map((item) => item.sortNumber)).toEqual([10, 20]);
+    expect(first.next).toBeDefined();
+    const second = await page({ ...request, after: first.next ?? '' });
+    expect(second.items.map((item) => item.sortNumber)).toEqual([30]);
+    expect([second.next, first.totalCount, second.totalCount]).toEqual([undefined, 3, 3]);
+  });
+
+  it("refuses another list's cursor", async () => {
+    await rows([{}, { county_code: 'BH' }, { county_code: 'BH' }]);
+    const filter = { countyCode: { eq: 'CJ' } };
+    const near = { filter, includeNeighbours: true, first: 1 };
+    const after = (await page(near)).next ?? '';
+    expect((await page({ ...near, after })).items).toHaveLength(1);
+    const other = { ...near, filter: { countyCode: { eq: 'BH' } } };
+    for (const request of [other, { ...near, includeNeighbours: false }, { first: 1 }])
+      expect((await ask({ ...request, after }))._unsafeUnwrapErr().type).toBe('InvalidInput');
+    // The same filter over the next edition of the register.
+    await rows([{ source_snapshot_id: 'edition-3' }]);
+    expect((await ask({ ...near, after }))._unsafeUnwrapErr().type).toBe('InvalidInput');
+  });
+
+  it('counts the matching rows by county, category, status and activity', async () => {
+    await rows([
+      {},
+      { county_code: 'BH', entity_kind: 'foundation' },
+      { county_code: null, source_registry_status: null, activity: 'unclear' },
+      { entity_kind: 'union' },
+    ]);
+    const { counts, totalCount } = await page({
+      first: 1,
+      filter: { category: { eq: 'association' } },
+    });
+    expect(totalCount).toBe(2);
+    expect(counts).toEqual({
+      county: [
+        { value: 'CJ', count: 1 },
+        { value: null, count: 1 },
+      ],
+      category: [{ value: 'association', count: 2 }],
+      status: [
+        { value: 'Inregistrat', count: 1 },
+        { value: null, count: 1 },
+      ],
+      activity: [
+        { value: 'active', count: 1 },
+        { value: 'unclear', count: 1 },
+      ],
+    });
+  });
+
+  it("names the rows' own edition and loaded years, also when nothing matches", async () => {
+    await rows([{}]);
+    const { items, totalCount, snapshot, loadedYears } = await page({
+      filter: { cui: { eq: '99' } },
+    });
+    expect([items, totalCount, loadedYears]).toEqual([[], 0, [2025, 2024, 2023]]);
+    expect([snapshot.id, snapshot.isCurrent]).toEqual(['edition-2', false]);
+  });
+
+  it('never reads a row that is not public', async () => {
+    await rows([{}, { privacy_class: 'restricted', organization_cui: '3000003' }]);
+    expect(await found({})).toEqual([1]);
+    expect(await found({ cui: { eq: '3000003' } })).toEqual([]);
+  });
+
+  it('serves a withheld name only without a fiscal code and statements', async () => {
+    const withheld = { name_withheld: true, organization_name: 'neutral text' };
+    const cleared = {
+      organization_cui: null,
+      statement_state: 'no_approved_cui',
+      income: [],
+      band_income: null,
+    };
+    await rows([{ ...withheld, ...cleared }]);
+    expect((await page()).items).toMatchObject([{ name: 'neutral text', cui: null, income: [] }]);
+    // Also when the row is not on the page itself: the filter would have told its value.
+    const { income } = COMPLETE_ROW;
+    for (const kept of [{ organization_cui: '1000001' }, { income }, { band_income: '500' }]) {
+      await rows([{}, { ...withheld, ...cleared, ...kept }]);
+      expect((await ask({ first: 1 }))._unsafeUnwrapErr().type).toBe('Database');
+    }
+  });
+
+  it('is unavailable without rows, and fails on a word it does not know', async () => {
+    await rows([]);
+    expect((await ask())._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    for (const bad of [
+      { activity: 'sleeping' },
+      { signals: SIGNALS.slice(1) },
+      { signals: SIGNALS.map((signal) => ({ ...signal, value: 'new_word' })) },
+      {
+        income: [
+          { fiscalYear: 2025, amount: 12, suspected: false, sourceUrl: null, sourceRowNumber: 1 },
+        ],
+      },
+    ]) {
+      await rows([bad]);
+      expect((await ask())._unsafeUnwrapErr().type).toBe('Database');
+    }
+    await rows([{}, { activity: 'sleeping' }]);
+    expect((await ask({ first: 1 }))._unsafeUnwrapErr().type).toBe('Database');
+  });
+});

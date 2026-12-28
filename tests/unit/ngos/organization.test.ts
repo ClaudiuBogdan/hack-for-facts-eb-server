@@ -919,7 +919,7 @@ describe('NGO organization repository', () => {
     const module = makeNgosModule({ db, enabled: true });
     const schema = makeExecutableSchema({
       typeDefs:
-        'scalar Date\nscalar DateTime\nscalar CUI\ntype PageInfo {hasNextPage:Boolean! endCursor:String}\ntype Query {ping:String}\n' +
+        'scalar Date\nscalar DateTime\nscalar CUI\nscalar Money\ntype PageInfo {hasNextPage:Boolean! endCursor:String}\ntype Query {ping:String}\n' +
         module.graphqlSlice.typeDefs,
       resolvers: module.graphqlResolvers,
     });

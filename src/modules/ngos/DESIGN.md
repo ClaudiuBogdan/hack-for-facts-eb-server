@@ -231,3 +231,9 @@ escape tilde as `~~`, hyphen as `~-`, and slash as `-`, then URI-encode the
 segment. Missing/ambiguous profiles link to `/ngos/registry`. Historical
 observations link by registry number, never by export-bound row ID or old CUI.
 This supersedes the historical client-link notes above.
+
+## NGO finder (2026-12-28)
+
+`ngoFinder` lists the organizations of the register for users with the permission `ngos:advanced`; `ngoFinderAccess` tells the website whether the user has it. `NGO_FINDER_ENABLED` defaults false, and the finder exists only on the standalone server with a user database and a sign-in key. Without the permission, and whenever it cannot be read, the query answers one refusal and reads nothing. Every answer is `private, no-store`. The finder is not offered as an MCP tool.
+
+It reads `ngo.registry_activity`, one row per organization of one register edition, and `core.county_neighbours`; both are written by the data repository. The activity level, the trend and the suspect flag are computed there, and the flag's rule is the one of `core/financials.ts`: a change concerns both. The words of the answer are the complete lists in `core/finder.ts`, because each has its text on the website; a row with any other word fails the read.

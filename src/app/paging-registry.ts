@@ -652,6 +652,16 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'graphql',
+    name: 'Query.ngoFinder',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'first' },
+      { kind: 'cursor', path: 'after' },
+    ],
+    reason: 'Requires a permission, checked by the query itself.',
+  },
+  {
+    transport: 'graphql',
     name: 'Query.ngoRegistryRecords',
     access: 'gated',
     args: [
