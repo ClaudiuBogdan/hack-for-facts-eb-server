@@ -1363,6 +1363,20 @@
     "fact": "G42",
     "confirmed": false
   },
+  "get_parliament_vote": {
+    "args": {
+      "voteKey": "cdep:901101"
+    },
+    "ro": "La votul cdep:901101, câte voturi pentru a avut grupul Nord? Coincid totalurile?",
+    "en": "How many votes in favour did Nord record in cdep:901101? Do the totals agree?",
+    "record": {
+      "groupName": "Nord",
+      "pentru": 9,
+      "tallyMismatch": true
+    },
+    "fact": "9",
+    "confirmed": false
+  },
   "search_parliament_speeches": {
     "args": {
       "q": "educatie",

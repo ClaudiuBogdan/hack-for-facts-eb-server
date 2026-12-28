@@ -515,6 +515,10 @@
         "ro": "Cât de unit au votat partidele la voturile de pe proiectul deja identificat?",
         "en": "How united were parties on votes for the selected bill?"
       },
+      "get_parliament_vote": {
+        "ro": "Cum a votat fiecare grup parlamentar la votul nominal cdep:901101?",
+        "en": "How did the parliamentary groups vote in division cdep:901101?"
+      },
       "search_parliament_speeches": {
         "ro": "Ce au spus parlamentarii în plen despre prețul energiei electrice?",
         "en": "What have members of Parliament said on the chamber floor about electricity prices?"

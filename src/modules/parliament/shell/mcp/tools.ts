@@ -19,6 +19,7 @@ import {
   getParliamentSpeechContextInput,
   getParliamentStenogramSessionInput,
   PARLIAMENT_MCP_KINDS,
+  parliamentVoteInput,
   rankParliamentVoteCohesionInput,
   resolveParliamentFiltersInput,
   searchParliamentSpeechesInput,
@@ -36,6 +37,7 @@ import {
 import {
   getLineageForAct,
   getMemberActivityBundle,
+  getVoteDetail,
   getParliamentSpeechContext,
   getParliamentStenogramSession,
   listParliamentSpeeches,
@@ -66,8 +68,22 @@ const boolArg = (args: Record<string, unknown>, key: string): boolean => args[ke
 const n = (x: number): string => String(x);
 const voteCount = (x: number | null): string => (x === null ? 'unreported' : String(x));
 
+const chamberSource = (value: string | null): string | null => {
+  if (value === null || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return (url.protocol === 'https:' || url.protocol === 'http:') &&
+    url.username === '' &&
+    url.password === '' &&
+    url.port === '' &&
+    /(^|\.)(?:senat|cdep)\.ro$/u.test(url.hostname)
+    ? value
+    : null;
+};
+
 export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly KernelMcpTool[] => {
   const { clientBaseUrl } = deps;
+  const voteLink = (vote: { chamber: string; voteKey: string }) =>
+    `${clientBaseUrl}/parlament/voturi/${vote.chamber === 'senat' ? 'senat' : 'camera'}/${encodeURIComponent(vote.voteKey)}`;
 
   const resolveTool: KernelMcpTool = {
     name: 'resolve_parliament_filters',
@@ -142,7 +158,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
       const votes = lineage.votes.map((vote) => ({
         ...vote,
         // Joint sittings use the Chamber route. The full vote key identifies the record.
-        link: `${clientBaseUrl}/parlament/voturi/${vote.chamber === 'senat' ? 'senat' : 'camera'}/${encodeURIComponent(vote.voteKey)}`,
+        link: voteLink(vote),
       }));
       const parts = [`Act ${actId}.`];
       const vote = votes[0];
@@ -166,6 +182,64 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         link: `${clientBaseUrl}/legislation/acts/${actId}`,
         item: { ...lineage, votes },
         summary: [...parts, ...lineage.caveats].join(' '),
+      };
+    },
+  };
+
+  const voteTool: KernelMcpTool = {
+    name: 'get_parliament_vote',
+    title: 'Recorded votes by parliamentary group',
+    description:
+      'One parliamentary vote (vot nominal) by exact key. Reported tally, motion, group counts, conflicts and any official source. The division result alone does not establish a bill’s fate or individual attendance.',
+    strictInput: true,
+    inputShape: parliamentVoteInput.shape,
+    async handler(args): Promise<McpToolOutput> {
+      const kind = PARLIAMENT_MCP_KINDS.vote;
+      const parsed = parliamentVoteInput.safeParse(args);
+      if (!parsed.success)
+        return mcpToolError(
+          kind,
+          invalidInput('Expected one exact voteKey starting with cdep: or senat:.', 'voteKey')
+        );
+      const query = parsed.data;
+      const result = await getVoteDetail(deps, query.voteKey);
+      if (result.isErr()) return mcpToolError(kind, result.error);
+      if (result.value === null)
+        return {
+          ok: true,
+          kind,
+          query,
+          item: null,
+          summary: 'No public division was returned. Outcome and group positions are unknown.',
+        };
+      const { vote, groupBreakdown } = result.value;
+      const resolved =
+        vote.resolutionStatus === 'resolved' || vote.resolutionStatus === 'adjudicated';
+      return {
+        ok: true,
+        kind,
+        query,
+        link: voteLink(vote),
+        item: {
+          voteKey: vote.voteKey,
+          chamber: vote.chamber,
+          voteDate: vote.voteDate,
+          title: vote.title,
+          voteSubject: vote.voteSubject,
+          outcome: vote.outcome,
+          tally: vote.tally,
+          tallyMismatch: vote.tallyMismatch,
+          sourceUrl: chamberSource(vote.sourceUrl),
+          resolutionStatus: vote.resolutionStatus,
+          resolvedDisplayBillKey: resolved ? vote.resolvedDisplayBillKey : null,
+          groupBreakdown,
+        },
+        summary:
+          (vote.tallyMismatch ? 'Reported and recorded counts disagree. ' : '') +
+          (groupBreakdown.length === 0
+            ? 'No group breakdown was returned. '
+            : 'Group counts cover public positions with an unambiguous group attribution. ') +
+          'Did not vote is not absence. The outcome concerns the motion.',
       };
     },
   };
@@ -613,6 +687,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   return [
     resolveTool,
     lineageTool,
+    voteTool,
     activityTool,
     cohesionTool,
     speechesTool,

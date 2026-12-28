@@ -336,13 +336,14 @@ export const DATASETS = {
     ro: 'Parcurs parlamentar',
     en: 'Parliamentary lineage',
     terms:
-      'parlament proiect lege inițiativă voturi finale adoptare deputat senat cameră traseu parliament bills lineage final votes adoption chamber deputy parlamentar parlamentare deputați parlamentului votul vot senatului parlamentarilor parliamentary bill legislative passage ballot',
+      'parlament proiect lege inițiativă voturi finale adoptare deputat senat cameră traseu parliament bills lineage final votes adoption chamber deputy cdep rollcall division cohesion coeziune parlamentar parlamentare deputați parlamentului votul vot senatului parlamentarilor parliamentary bill legislative passage ballot',
     packs: {
       parliament: [
         'get_parliament_law_lineage',
         'resolve_parliament_filters',
         'get_parliament_member_activity',
         'rank_parliament_vote_cohesion',
+        'get_parliament_vote',
       ],
     },
     companions: [],

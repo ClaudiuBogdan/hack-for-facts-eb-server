@@ -105,8 +105,11 @@ const cues: Readonly<Record<string, string>> = {
   get_legal_recent_changes: 'recent changes modificari recente',
   count_legal_acts: 'count counts cate grouped grupate subject subjects domain domains domenii',
   query_legal_analytics: 'analytics analiza',
-  get_parliament_law_lineage: 'vote votes adoption tally voturi votului votul adoptare',
+  get_parliament_law_lineage:
+    'vote votes adoption tally voturi votului votul adoptare amendment amendament',
   get_parliament_member_activity: 'activity member activitate deputat',
+  get_parliament_vote:
+    'division rollcall cdep nominal grup grupul grupuri grupurilor group groups amendment amendament',
   rank_parliament_vote_cohesion: 'cohesion coeziune',
   get_parliament_speech_context: 'context intervention interventie',
   search_parliament_speeches: 'speech speeches discurs discursuri',
@@ -212,6 +215,8 @@ export function buildToolIndex(names: readonly string[]) {
     // Keep an entry point for each distinct intent. Fill the rest from the
     // strongest matches and their prerequisites before using the fallback.
     for (const names of byIntent) if (names[0] !== undefined) add(names[0]);
+    if (explicit === undefined && /\b(?:senat|cdep):[a-z0-9]/iu.test(text))
+      add('get_parliament_vote');
     if (explicit === undefined && (ranked[0]?.score ?? 0) < 6) previous.slice(0, 2).forEach(add);
     if (
       ranked.some((d) => d.id === 'identity') &&

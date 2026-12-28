@@ -5,9 +5,10 @@
  * kernel `{ ok, kind, query?, link?, item|items?, summary? }` object. Naming
  * `<verb>_parliament_<noun>` (§6.3). NEVER emits excluded columns (§2.6).
  *
- * Eight tools (discovery + query families, §6.3):
+ * Nine tools (discovery + query families, §6.3):
  *   resolve_parliament_filters   (discovery) → kind 'resolution'
  *   get_parliament_law_lineage   (marquee)   → kind 'lineage'
+ *   get_parliament_vote                     → kind 'vote'
  *   get_parliament_member_activity           → kind 'member_activity'
  *   rank_parliament_vote_cohesion            → kind 'cohesion'
  *   search_parliament_speeches               → kind 'speeches'
@@ -21,6 +22,7 @@ import { z } from 'zod';
 export const PARLIAMENT_MCP_KINDS = {
   resolve: 'resolution',
   lineage: 'lineage',
+  vote: 'vote',
   memberActivity: 'member_activity',
   cohesion: 'cohesion',
   speeches: 'speeches',
@@ -70,6 +72,15 @@ export const getParliamentLawLineageInput = {
       'Adds counts of recorded positions and those linked to a mandate. No individual ballots.'
     ),
 };
+
+export const parliamentVoteInput = z.strictObject({
+  voteKey: z
+    .string()
+    .trim()
+    .max(128)
+    .regex(/^(?:cdep|senat):[A-Za-z0-9][A-Za-z0-9._-]*$/u)
+    .describe('Exact cdep: or senat: vote key from law lineage or voting activity.'),
+});
 
 export const getParliamentMemberActivityInput = {
   mandateKey: z

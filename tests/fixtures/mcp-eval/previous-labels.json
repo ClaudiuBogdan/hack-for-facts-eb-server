@@ -403,6 +403,10 @@
     "title": "Rank Parliament Vote Cohesion",
     "description": "Party cohesion over a bounded vote set: a billKey, OR a chamber + from + to date window (hard cap 500 votes). Returns per-group for/against/abstain/absent percentages and a Rice cohesion index."
   },
+  "get_parliament_vote": {
+    "title": "Recorded votes by parliamentary group",
+    "description": "One parliamentary vote (vot nominal) by exact key. Reported tally, motion, group counts, conflicts and any official source. The division result alone does not establish a bill’s fate or individual attendance."
+  },
   "search_parliament_speeches": {
     "title": "Search Parliament Speeches",
     "description": "Global parliamentary speeches (stenograme): filter by speaker mandateKey, chamber and/or a spoken-at date window, with optional free-text q over title + summary (+ the verbatim transcript when mandate-bound or the window is at most 92 days). BOUNDEDNESS: a mandateKey OR both from and to (at most 366 days apart) is required — an unbounded call is refused. mandateKey is a mandate key, not a person name. To find who spoke about a subject at any time, use sort best_match: the 200 best matching speeches of the whole history, ranked, each with its sitting key, position and an excerpt instead of the text; it needs q and no bound. Read a found speech with get_parliament_speech_context."

@@ -92,6 +92,107 @@ describe('Parliament MCP scope', () => {
   const resolve = tools.find((t) => t.name === 'resolve_parliament_filters')!;
   const activity = tools.find((t) => t.name === 'get_parliament_member_activity')!;
 
+  it('keeps the division separate from any bill and omits the legacy key even on conflict', async () => {
+    const source = 'https://www.cdep.ro/pls/steno/eVot.Nominal?idv=14';
+    const group = {
+      groupName: null,
+      pentru: 2,
+      impotriva: 0,
+      abtinere: 1,
+      nuAVotat: 2,
+      unknown: 3,
+      conflicting: 1,
+    };
+    const vote = makeParliamentMcpTools({
+      ...deps(
+        makeRepo({
+          findVote: async (key) =>
+            ok({
+              ...fakeVote(key),
+              voteSubject: 'Amendment',
+              resolutionStatus: 'conflict',
+              resolvedDisplayBillKey: 'unconfirmed',
+              sourceUrl: source,
+              tallyMismatch: true,
+            }),
+          voteGroupBreakdown: async () => ok([group]),
+        })
+      ),
+      clientBaseUrl: 'https://example.test',
+    }).find((t) => t.name === 'get_parliament_vote')!;
+    const out = await vote.handler({ voteKey: ' cdep:14 ' });
+    expect(out).toMatchObject({
+      ok: true,
+      link: 'https://example.test/parlament/voturi/camera/cdep%3A14',
+      item: {
+        voteKey: 'cdep:14',
+        resolutionStatus: 'conflict',
+        resolvedDisplayBillKey: null,
+        sourceUrl: source,
+        tallyMismatch: true,
+        groupBreakdown: [group],
+      },
+    });
+    expect(out.item).not.toHaveProperty('billKey');
+    expect(out.item).not.toHaveProperty('ballots');
+    expect(out.summary).toContain('disagree');
+  });
+
+  it('requires an exact vote key and never reads a group for a missing public division', async () => {
+    let calls = 0;
+    const vote = makeParliamentMcpTools({
+      ...deps(
+        makeRepo({
+          findVote: async () => {
+            calls++;
+            return ok(null);
+          },
+        })
+      ),
+      clientBaseUrl: 'https://example.test',
+    }).find((t) => t.name === 'get_parliament_vote')!;
+    for (const input of [
+      {},
+      { voteKey: '1253' },
+      { voteKey: 'cdep:1/2' },
+      { voteKey: 'cdep:3', chamber: 'senat' },
+    ]) {
+      expect(await vote.handler(input)).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+    }
+    expect(calls).toBe(0);
+    const out = await vote.handler({ voteKey: 'senat:AAAA-51' });
+    expect(out).toMatchObject({ ok: true, item: null });
+    expect(out).not.toHaveProperty('link');
+    expect(calls).toBe(1);
+  });
+
+  it.each([
+    null,
+    'https://senat.ro.example.org/vote',
+    'https://user@senat.ro/list',
+    'javascript:void(0)',
+  ])('does not invent a chamber source (%s)', async (sourceUrl) => {
+    const vote = makeParliamentMcpTools({
+      ...deps(
+        makeRepo({
+          findVote: async (key) =>
+            ok({ ...fakeVote(key), chamber: 'senat', voteSubject: null, outcome: null, sourceUrl }),
+          voteGroupBreakdown: async () => ok([]),
+        })
+      ),
+      clientBaseUrl: 'https://example.test',
+    }).find((t) => t.name === 'get_parliament_vote')!;
+    expect(await vote.handler({ voteKey: 'senat:10-AB' })).toMatchObject({
+      ok: true,
+      link: 'https://example.test/parlament/voturi/senat/senat%3A10-AB',
+      item: {
+        sourceUrl: null,
+        outcome: null,
+        groupBreakdown: [],
+      },
+    });
+  });
+
   it('applies legislature to groups and rejects it for person lookup before reading', async () => {
     const args = { q: 'Nordica', legislature: '2024', limit: 1 };
     expect(await resolve.handler({ ...args, dim: 'group' })).toMatchObject({
