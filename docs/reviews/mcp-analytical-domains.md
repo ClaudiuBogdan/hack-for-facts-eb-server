@@ -2,6 +2,8 @@
 
 A useful answer identifies the unit, population, period and evidence for each comparison. The examples below use invented records. The public tool IDs and endpoints stay the same. In the in-app agent the first menu still holds at most five data tools. A single expansion can expose additional registered operations. It returns no data.
 
+The [comparison guide](mcp-analytical-capabilities.md) covers budgets, company cohorts, procurement, Parliament, legislation and PNRR history.
+
 ## Find the right evidence
 
 | Question                                                  | Tools                                                                                                                                                                       | What can be established                                                                                                                                                              |
