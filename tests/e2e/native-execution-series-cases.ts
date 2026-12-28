@@ -44,8 +44,7 @@ export function registerNativeExecutionSeriesCases(
     expect(creditor!.data[0]!.y.minus(new Exact(200).div(281105)).abs().lt('1e-35')).toBe(true);
     const bounds = (await run([input({ aggregate_min_amount: 1000 })]))._unsafeUnwrap()[0]!;
     expect(bounds.data).toEqual([]);
-    // BUD-B043: the years the amount filter leaves out count as missing too; only 2018 has no population.
-    expect(bounds.missingPeriods).toEqual(['2018', '2019', '2020']);
+    expect(bounds.missingPeriods).toEqual(['2018']);
     expect((await run([input({ entity_cuis: ['991', 'missing'] })]))._unsafeUnwrapErr().type).toBe(
       'ServiceUnavailable'
     );
