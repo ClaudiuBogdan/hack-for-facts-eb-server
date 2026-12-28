@@ -215,13 +215,30 @@ export function buildToolIndex(names: readonly string[]) {
       ranked.some((d) => d.id === 'identity') &&
       hasAny(query, 'council consiliului consiliu judetean municipality municipiului')
     ) {
-      add('resolve_reference_filter');
+      // A council election also needs ballot and contest discovery before local results.
+      if (!ranked.some((d) => d.id === 'elections')) add('resolve_reference_filter');
       add('search_reference_public_entities');
     }
     const company = hasAny(
       query,
       'firma firmei firme companie compania companiei companii societate societatea societatii societati srl company companies firm business'
     );
+    // A fiscal observation and its effective date may live in different NGO groups.
+    // Keep an ambiguous organisation lookup open without displacing a named company.
+    if (
+      !company &&
+      (ranked.some((d) => d.id === 'ngo') ||
+        hasAny(
+          query,
+          'organization organisation organizations organisations organizatie organizatii organizatiile'
+        )) &&
+      hasAny(query, 'fiscal fiscala fiscale fiscali fiscally tax anaf') &&
+      hasAny(
+        query,
+        'inactive inactivity inactiv inactiva inactivi inactivitate inactivitatea inactivitatii'
+      )
+    )
+      add('get_ngo_organization_profile');
     const companyPayments = company && relevance('aggregate_pnrr_payments') > 0;
     // Company and procurement terms can crowd out a named PNRR source.
     if (

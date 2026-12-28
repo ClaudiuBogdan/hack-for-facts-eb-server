@@ -150,6 +150,64 @@ describe('bounded bilingual selection', () => {
     expect(choice.initial.length).toBeLessThanOrEqual(PACK_SIZE);
   });
 
+  it('can follow observed multi-step routes within a single expansion', () => {
+    const index = buildToolIndex(names);
+    const cases = [
+      {
+        prompt: analytical.dates,
+        steps: ['get_ngo_profile_overview', 'get_ngo_organization_profile'],
+      },
+      {
+        prompt: analytical.pair,
+        steps: [
+          'list_election_events',
+          'list_election_contests',
+          'list_election_result_scopes',
+          'get_election_result',
+        ],
+      },
+    ];
+    for (const { prompt, steps } of cases)
+      for (const text of [prompt.en, prompt.ro]) {
+        const view = index.select(text);
+        expect(view.initial.length).toBeLessThanOrEqual(PACK_SIZE);
+        expect(coverage(view, steps).reachable, text).toBe(true);
+      }
+  });
+  it('does not redirect a company or expand outside the selected register', () => {
+    const index = buildToolIndex(names);
+    for (const text of [
+      'Check an inactive company and its tax registration',
+      'Inactivitatea fiscală a firmei Exemplu SRL',
+    ]) {
+      expect(index.select(text).initial).toContain('get_company_snapshot');
+      expect(index.select(text).initial).not.toContain('get_ngo_organization_profile');
+    }
+    const explicit = index.select(analytical.dates.en, 'companies');
+    expect([...explicit.initial, ...[...explicit.expansions.values()].flat()]).not.toContain(
+      'get_ngo_organization_profile'
+    );
+  });
+
+  it('keeps commercial and mixed questions focused while recognizing fiscal dates', () => {
+    const index = buildToolIndex(names);
+    for (const text of [
+      'Verifică inactivitatea fiscală ANAF pentru Exemplu SA',
+      'PFA Exemplu inactiv fiscal',
+      'Is this supplier fiscally inactive?',
+    ]) {
+      expect(index.select(text).initial, text).not.toContain('get_ngo_organization_profile');
+    }
+    const ngo = index.select('Care este data inactivității fiscale pentru Asociația Exemplu?');
+    expect(ngo.initial).toContain('get_ngo_organization_profile');
+    const mixed = index.select(
+      'Compare the INS population series in this county to the election votes.'
+    );
+    expect(mixed.initial).toEqual(
+      expect.arrayContaining(['get_ins_series', 'resolve_ins_territory'])
+    );
+  });
+
   it('uses only registered definitions, with no silent fallback to a different dataset', () => {
     const index = buildToolIndex([direct]);
     expect(index.datasets.map((d) => d.id)).toEqual(['direct']);
