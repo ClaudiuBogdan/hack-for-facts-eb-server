@@ -929,6 +929,8 @@ export const buildGroupVoteCondition = (
                      from parliament.vote_positions gp
                      join parliament.vote_observations go
                        on go.observation_key = gp.representative_observation_key
+                      and go.vote_key = gp.vote_key
+                      and go.privacy_class = 'public'
                      where gp.vote_key = v.vote_key
                        and go.group_name = ${group}
                        and gp.group_name_variant_count = 1
@@ -3087,6 +3089,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
           'vo.observation_key',
           'vp.representative_observation_key'
         )
+        .whereRef('vo.vote_key', '=', 'vp.vote_key')
+        .where('vo.privacy_class', '=', 'public')
         .leftJoin('parliament.members as m', 'm.mandate_key', 'vp.mandate_key')
         .select([
           'vp.position_key',
@@ -3152,6 +3156,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
           'vo.observation_key',
           'vp.representative_observation_key'
         )
+        .whereRef('vo.vote_key', '=', 'vp.vote_key')
+        .where('vo.privacy_class', '=', 'public')
         .select([
           'vo.group_name',
           sql<string>`count(*) filter (
@@ -3245,6 +3251,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
           'vo.observation_key',
           'vp.representative_observation_key'
         )
+        .whereRef('vo.vote_key', '=', 'vp.vote_key')
+        .where('vo.privacy_class', '=', 'public')
         .innerJoin('parliament.votes as v', 'v.vote_key', 'vp.vote_key')
         .select([
           'vp.position_key',
@@ -4324,6 +4332,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
           'vo.observation_key',
           'vp.representative_observation_key'
         )
+        .whereRef('vo.vote_key', '=', 'vp.vote_key')
+        .where('vo.privacy_class', '=', 'public')
         .select([
           'vo.group_name',
           sql<string>`count(*) filter (

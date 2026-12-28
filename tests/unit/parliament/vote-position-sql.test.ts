@@ -20,6 +20,9 @@ describe('canonical vote-position SQL', () => {
     expect(result.isOk()).toBe(true);
 
     const query = flat(captured[0]?.sql ?? '');
+    expect(query).toContain('"vo"."vote_key" = "vp"."vote_key"');
+    expect(query).toContain('"vo"."privacy_class" =');
+    expect(captured[0]?.parameters).toContain('public');
     expect(query).toContain('from "parliament"."vote_positions" as "vp"');
     expect(query).toContain('"vp"."is_current" = true');
     expect(query).toContain('"vp"."position_status"');
@@ -36,6 +39,9 @@ describe('canonical vote-position SQL', () => {
     expect(result.isOk()).toBe(true);
 
     const query = flat(captured[0]?.sql ?? '');
+    expect(query).toContain('"vo"."vote_key" = "vp"."vote_key"');
+    expect(query).toContain('"vo"."privacy_class" =');
+    expect(captured[0]?.parameters).toContain('public');
     expect(query).toContain('"vp"."position_status" = \'confirmed\'');
     expect(query).toContain("vp.position_status = 'conflicting_choice'");
     expect(query).toContain("vp.position_status in ('unknown_marker', 'identity_conflict')");
@@ -55,6 +61,9 @@ describe('canonical vote-position SQL', () => {
     expect(result.isOk()).toBe(true);
 
     const query = flat(captured[0]?.sql ?? '');
+    expect(query).toContain('"vo"."vote_key" = "vp"."vote_key"');
+    expect(query).toContain('"vo"."privacy_class" =');
+    expect(captured[0]?.parameters).toContain('public');
     expect(query).toContain('"vp"."effective_choice" in');
     expect(query).toContain('"vp"."is_current" = true');
     expect(query).not.toContain('"vo"."choice"');
@@ -119,6 +128,9 @@ describe('canonical vote-position SQL', () => {
     expect(result.isOk()).toBe(true);
 
     const query = flat(captured[0]?.sql ?? '');
+    expect(query).toContain('"vo"."vote_key" = "vp"."vote_key"');
+    expect(query).toContain('"vo"."privacy_class" =');
+    expect(captured[0]?.parameters).toContain('public');
     expect(query).toContain("vp.position_status = 'conflicting_choice'");
     expect(query).toContain("vp.position_status in ('unknown_marker', 'identity_conflict')");
     expect(query).toContain('count(distinct vp.vote_key)');
