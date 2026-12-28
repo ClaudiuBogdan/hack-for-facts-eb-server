@@ -37,6 +37,7 @@ import {
   companyAnalysisRecords,
   companyAnalysisRelease,
   companyAnalysisSeries,
+  companyCountySeries,
   companyAnalysisStats,
   type CompanyAnalysisContext,
 } from '../../core/analytics-usecases.js';
@@ -254,7 +255,9 @@ export const makeCompanyAnalysisMcpTools = (
       dimension: z
         .enum(COMPANY_ANALYSIS_DIMENSIONS)
         .optional()
-        .describe('Breakdown groups in one scope.fiscalYear. ACTIVITY depends on the release.'),
+        .describe(
+          'Breakdown groups in one scope.fiscalYear. Series with dimension COUNTY reports 2–5 uppercase scope.county.in codes, one explicit metric and cohortMode, fromYear to toYear (up to 5 years).'
+        ),
       metric: z
         .enum(COMPANY_ANALYSIS_METRICS)
         .optional()
@@ -268,7 +271,7 @@ export const makeCompanyAnalysisMcpTools = (
         .enum(COMPANY_ANALYSIS_COHORT_MODES)
         .optional()
         .describe(
-          'Series for one combined scope. EACH_YEAR reapplies filters. REFERENCE_YEAR follows filers selected in scope.fiscalYear.'
+          'EACH_YEAR reapplies filters. REFERENCE_YEAR follows filers selected in scope.fiscalYear. Series without a dimension pools the scope.'
         ),
       fromYear: z.number().optional(),
       toYear: z.number().optional(),
@@ -312,6 +315,8 @@ export const makeCompanyAnalysisMcpTools = (
       ) {
         delete fields['cohortMode'];
       }
+      const split = shape === 'series' && fields['dimension'] === 'COUNTY';
+      if (split) delete fields['dimension'];
       const issue = mcpShapeIssue(fields, shape, SHAPE_ARGS);
       if (issue !== null) return errorOut(kind, invalidInput(issue.message, issue.field));
       const input = pick(fields, SHAPE_ARGS[shape]);
@@ -354,6 +359,37 @@ export const makeCompanyAnalysisMcpTools = (
             (b) => ({ scopeHash: b.scopeHash, groupCount: b.groupCount })
           );
         case 'series':
+          if (split) {
+            const result = await companyCountySeries(deps.analytics, input);
+            if (result.isErr()) return errorOut(kind, result.error);
+            const first = result.value[0];
+            if (first === undefined) return errorOut(kind, invalidInput('No county.', 'scope'));
+            const groups = result.value.map((row) => ({
+              county: row.county,
+              scopeHash: row.scopeHash,
+              cohortCompanies: row.cohortCompanies,
+              points: row.points,
+            }));
+            return {
+              ok: true,
+              kind: 'company_analysis_county_series',
+              query: { ...query, dimension: 'COUNTY' },
+              item: {
+                release: first.release,
+                metric: first.metric,
+                unit: first.unit,
+                cohortMode: first.cohortMode,
+                referenceYear: first.referenceYear,
+                fromYear: first.fromYear,
+                toYear: first.toYear,
+                groups,
+                caveats: first.caveats,
+              },
+              meta: { linkScope: 'analysis_release' },
+              link: `${link}?editie=${encodeURIComponent(first.release.releaseId)}`,
+              summary: `${first.metric}, ${String(groups.length)} counties, ${first.cohortMode}. Contributor counts refer to reported values. A fixed cohort can have a different set of contributors each year.`,
+            };
+          }
           return respond(
             kind,
             query,

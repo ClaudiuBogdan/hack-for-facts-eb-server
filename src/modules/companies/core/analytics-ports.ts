@@ -242,6 +242,10 @@ export interface CompanyAnalysisEngine {
     toYear: number,
     mode: CompanyAnalysisCohortMode
   ): Promise<Result<SeriesRows, ApiError>>;
+  /** Same edition and filters, split by a small explicit list of known county codes. */
+  seriesByCounty(
+    ...args: Parameters<CompanyAnalysisEngine['series']>
+  ): Promise<Result<ReadonlyMap<string, SeriesRows>, ApiError>>;
   records(
     releaseNumber: number,
     scope: CompanyAnalysisScope,

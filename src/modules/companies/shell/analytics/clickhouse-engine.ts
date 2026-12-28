@@ -654,17 +654,23 @@ export const makeClickhouseAnalyticsEngine = (
     return ok(result);
   };
 
-  const series: CompanyAnalysisEngine['series'] = async (
-    releaseNumber,
-    scope,
-    metric,
-    fromYear,
-    toYear,
-    mode
-  ) => {
+  const readSeries = async (
+    grouped: boolean,
+    ...[releaseNumber, scope, metric, fromYear, toYear, mode]: Parameters<
+      CompanyAnalysisEngine['series']
+    >
+  ): ReturnType<CompanyAnalysisEngine['seriesByCounty']> => {
     if (usesMainActivity(scope)) return mainActivityStaged();
     const t = tablesOf(releaseNumber);
+    // Each county is the firm's consensus value in this release, also copied onto historical statements.
+    const keys = grouped ? [...(scope.county?.values ?? [])] : [''];
+    if (keys.length === 0 || keys.length > 5)
+      return err(databaseError('missing or oversized county selection'));
+    const bucket = grouped ? 'assumeNotNull(county_code) AS county_bucket, ' : '';
+    const countyFields = grouped ? { county_bucket: Type.String() } : {};
+    const by = grouped ? 'county_code, fiscal_year' : 'fiscal_year';
     const yearsSchema = Type.Object({
+      ...countyFields,
       year_text: Type.String({ pattern: '^[0-9]{4}$' }),
       statements: CountString,
       ...metricSchemaFields(0),
@@ -683,7 +689,7 @@ export const makeClickhouseAnalyticsEngine = (
     if (mode === 'REFERENCE_YEAR') {
       // The cohort: companies that filed in the reference year and satisfied
       // every filter there (contract §3 "Cohort of reference year R").
-      baseSql = `SELECT toString(count()) AS companies FROM ${t.companyYear} WHERE ${where(filerConditions(scope, bp))}`;
+      baseSql = `SELECT ${bucket}toString(count()) AS companies FROM ${t.companyYear} WHERE ${where(filerConditions(scope, bp))}`;
       yearsWhere = [
         between,
         `cui IN (SELECT cui FROM ${t.companyYear} WHERE ${where(filerConditions(scope, yp))})`,
@@ -691,7 +697,7 @@ export const makeClickhouseAnalyticsEngine = (
     } else {
       baseSql = requiresStatement(scope)
         ? null
-        : `SELECT toString(count()) AS companies FROM ${t.company} WHERE ${where(companyConditions(scope, bp))}`;
+        : `SELECT ${bucket}toString(count()) AS companies FROM ${t.company} WHERE ${where(companyConditions(scope, bp))}`;
       // "Matching reporters each year": the selected-year filters re-applied per year.
       yearsWhere = [between, ...companyConditions(scope, yp), ...statementConditions(scope, yp)];
     }
@@ -699,25 +705,52 @@ export const makeClickhouseAnalyticsEngine = (
     const [base, years] = await Promise.all([
       baseSql === null
         ? Promise.resolve(ok([] as readonly { companies: string }[]))
-        : reader.query(baseSql, bp, Type.Object({ companies: CountString })),
+        : reader.query(
+            baseSql + (grouped ? ' GROUP BY county_code' : ''),
+            bp,
+            Type.Object({ ...countyFields, companies: CountString })
+          ),
       reader.query(
-        `SELECT ${select.join(', ')} FROM ${t.companyYear} WHERE ${where(yearsWhere)} GROUP BY fiscal_year ORDER BY fiscal_year`,
+        `SELECT ${bucket}${select.join(', ')} FROM ${t.companyYear} WHERE ${where(yearsWhere)} GROUP BY ${by} ORDER BY ${by}`,
         yp,
         yearsSchema
       ),
     ]);
     if (base.isErr()) return err(base.error);
     if (years.isErr()) return err(years.error);
-    const result: SeriesRows = {
-      base: baseSql === null ? null : (base.value[0]?.companies ?? null),
-      years: years.value.map((row) => ({
-        fiscalYear: Number(row.year_text),
-        statements: row.statements,
-        metric: readAggregate(row, 0),
-      })),
-    };
+    const key = (row: object) =>
+      grouped && 'county_bucket' in row && typeof row.county_bucket === 'string'
+        ? row.county_bucket
+        : '';
+    const selected = new Set(keys);
+    if ([...base.value, ...years.value].some((row) => !selected.has(key(row))))
+      return err(databaseError('unrequested county in series'));
+    const result = new Map<string, SeriesRows>();
+    for (const county of keys) {
+      const counts = base.value.filter((row) => key(row) === county);
+      const points = years.value.filter((row) => key(row) === county);
+      if (counts.length > 1 || new Set(points.map((row) => row.year_text)).size !== points.length)
+        return err(databaseError('duplicate grouping in company series'));
+      result.set(county, {
+        base: baseSql === null ? null : (counts[0]?.companies ?? (grouped ? '0' : null)),
+        years: points.map((row) => ({
+          fiscalYear: Number(row.year_text),
+          statements: row.statements,
+          metric: readAggregate(row, 0),
+        })),
+      });
+    }
     return ok(result);
   };
+
+  const series: CompanyAnalysisEngine['series'] = async (...args) => {
+    const rows = await readSeries(false, ...args);
+    if (rows.isErr()) return err(rows.error);
+    const single = rows.value.get('');
+    return single === undefined ? err(databaseError('missing pooled series')) : ok(single);
+  };
+  const seriesByCounty: CompanyAnalysisEngine['seriesByCounty'] = (...args) =>
+    readSeries(true, ...args);
 
   const records: CompanyAnalysisEngine['records'] = async (releaseNumber, scope, request) => {
     if (usesMainActivity(scope)) return mainActivityStaged();
@@ -881,5 +914,13 @@ export const makeClickhouseAnalyticsEngine = (
     );
   };
 
-  return { tablesAvailable, countPopulation, aggregateFilers, breakdown, series, records };
+  return {
+    tablesAvailable,
+    countPopulation,
+    aggregateFilers,
+    breakdown,
+    series,
+    seriesByCounty,
+    records,
+  };
 };

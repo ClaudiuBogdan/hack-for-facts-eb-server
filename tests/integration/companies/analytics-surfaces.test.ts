@@ -226,6 +226,30 @@ describe('companies analytics GraphQL and MCP surfaces', () => {
     }
   });
 
+  it('separates selected county series but preserves the default combined scope', async () => {
+    const input = {
+      shape: 'series',
+      metric: 'TURNOVER',
+      scope: { county: { in: ['CJ', 'B'] } },
+      fromYear: 2023,
+      toYear: 2024,
+      cohortMode: 'EACH_YEAR',
+    };
+    const pooled = await callTool(tools, 'aggregate_companies', input);
+    expect(pooled).toMatchObject({ ok: true, kind: 'company_analysis_series' });
+    const result = await callTool(tools, 'aggregate_companies', { ...input, dimension: 'COUNTY' });
+    expect(result).toMatchObject({
+      ok: true,
+      kind: 'company_analysis_county_series',
+      query: { dimension: 'COUNTY' },
+      item: { release: { releaseId: '7' }, groups: [{ county: 'B' }, { county: 'CJ' }] },
+    });
+    expect(result['link']).toEqual(pooled['link']);
+    expect(result['item']).not.toHaveProperty('total');
+    expect(
+      await callTool(tools, 'aggregate_companies', { ...input, dimension: 'COUNTY', topN: 1 })
+    ).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+  });
   it('names all incompatible fields and the applicable shapes without echoing values', async () => {
     const out = await callTool(tools, 'aggregate_companies', {
       shape: 'stats',

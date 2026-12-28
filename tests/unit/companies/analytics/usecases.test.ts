@@ -6,6 +6,7 @@ import {
   companyAnalysisRecords,
   companyAnalysisRelease,
   companyAnalysisSeries,
+  companyCountySeries,
   companyAnalysisStats,
 } from '@/modules/companies/core/analytics-usecases.js';
 
@@ -363,6 +364,55 @@ describe('companyAnalysisBreakdown', () => {
       (await companyAnalysisBreakdown(deps, { dimension: 'COUNTY', topN: 101 }))._unsafeUnwrapErr()
     ).toMatchObject({ field: 'topN' });
     expect(engine.calls).toEqual([]);
+  });
+});
+
+describe('companyCountySeries', () => {
+  const scope = { county: { in: ['CJ', 'B', 'XX'] }, fiscalYear: 2023 };
+  const minimal = {
+    scope,
+    metric: 'TURNOVER',
+    cohortMode: 'REFERENCE_YEAR',
+    fromYear: 2021,
+    toYear: 2024,
+  };
+  it.each(['REFERENCE_YEAR', 'EACH_YEAR'])(
+    'matches separate reads for %s, including explicit zero and gaps',
+    async (cohortMode) => {
+      const { deps } = setup();
+      const grouped = (await companyCountySeries(deps, { ...minimal, cohortMode }))._unsafeUnwrap();
+      expect(grouped.map((g) => g.county)).toEqual(['B', 'CJ', 'XX']);
+      for (const { county, ...actual } of grouped) {
+        const result = await companyAnalysisSeries(deps, {
+          ...minimal,
+          cohortMode,
+          scope: { ...scope, county: { in: [county] } },
+        });
+        expect(actual).toEqual(result._unsafeUnwrap());
+      }
+      expect(
+        grouped
+          .at(-1)
+          ?.points.every((p) => !p.available && p.metric.sum === null && p.filers === '0')
+      ).toBe(true);
+    }
+  );
+  it.each([
+    { scope: { county: { in: ['B'] } } },
+    { scope: { county: { in: ['CJ', 'CJ'] } } },
+    { scope: { county: { in: ['CJ', 'B'], includeUnknown: true } } },
+    { scope: { county: { in: ['CJ', 'B', 'AG', 'AL', 'AB', 'AR'] } } },
+    { scope: { county: { in: ['B', 'CJ'] } } },
+    { scope: { fiscalYear: 2023, county: { in: ['b', 'cj'] } } },
+    { metric: undefined },
+    { cohortMode: undefined },
+    { fromYear: undefined },
+    { toYear: undefined },
+    { toYear: 2026 },
+  ])('rejects an under-specified or unsupported split before any read: %j', async (extra) => {
+    const { deps } = setup();
+    const answer = await companyCountySeries(deps, { ...minimal, ...extra });
+    expect(answer._unsafeUnwrapErr().type).toBe('InvalidInput');
   });
 });
 
