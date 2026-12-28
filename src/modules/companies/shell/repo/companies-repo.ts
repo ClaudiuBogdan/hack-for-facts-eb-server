@@ -43,6 +43,7 @@ import {
   isCountyTerritory,
   isNaturalPersonForm,
   normalizeCui,
+  parseCuiLiteral,
   offsetFor,
   organizationRowIsPublic,
   readGenerationControl,
@@ -103,6 +104,7 @@ import {
   readDiffSides,
   readPublishedEditions,
   readQualifiedNames,
+  resolutionCounty,
   type QualifiedName,
   readRegistryEvidence,
   registryConditions,
@@ -1531,6 +1533,8 @@ export const makeCompaniesRepo = (
         const qualified = onrcNames.get(c.cui);
         const onrc = qualified?.name ?? null;
         const person = forms.value.has(c.cui) || qualified?.naturalPersonForm === true;
+        const county =
+          person || onrc === null ? null : mapCountyDisplayName(qualified?.county ?? null);
         return {
           dim: 'name',
           value: c.cui,
@@ -1538,6 +1542,7 @@ export const makeCompaniesRepo = (
           cui: c.cui,
           confidence: c.score,
           labelSource: onrc === null ? 'core_organization' : 'onrc_edition',
+          ...(county !== null && { registryCounty: county }),
         };
       })
     );
@@ -1584,7 +1589,7 @@ export const makeCompaniesRepo = (
           // the mapper-derived all-numeric identifier subset. No `attrs.cui`
           // exists on palette docs — that was the retired per-source shape.
           const raw = hit.docKey ?? hit.cuis?.[0];
-          const cui = typeof raw === 'string' ? normalizeCui(raw) : null;
+          const cui = typeof raw === 'string' ? parseCuiLiteral(raw) : null;
           if (cui === null || seen.has(cui)) continue;
           seen.add(cui);
           ordered.push({ cui, score: hit.score });
@@ -1699,10 +1704,11 @@ export const makeCompaniesRepo = (
         cui: string;
         core_name: string;
         onrc_name: string | null;
+        registry_county: string | null;
         p_legal_form: string | null;
         p_eligibility_reason: string | null;
       }>`
-        select i.cui, o.name as core_name, p.name as onrc_name,
+        select i.cui, o.name as core_name, p.name as onrc_name, ${resolutionCounty} as registry_county,
                p.legal_form as p_legal_form, p.eligibility_reason as p_eligibility_reason
         from companies_v2.onrc_published_identifier_profiles i
         join core.organizations o
@@ -1728,6 +1734,8 @@ export const makeCompaniesRepo = (
             legalForm: r.p_legal_form,
           });
         const onrc = servedCompanyName(r.onrc_name, naturalPerson);
+        const county =
+          naturalPerson || onrc === null ? null : mapCountyDisplayName(r.registry_county ?? null);
         hits.push({
           dim: 'regnum',
           value: r.cui,
@@ -1735,6 +1743,7 @@ export const makeCompaniesRepo = (
           cui: r.cui,
           confidence: null,
           labelSource: onrc === null ? 'core_organization' : 'onrc_edition',
+          ...(county !== null && { registryCounty: county }),
         });
       }
       return ok(hits);

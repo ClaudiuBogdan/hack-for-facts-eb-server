@@ -145,12 +145,12 @@ const makeWorld = () => {
       }
     ),
     resolveByName: vi.fn(
-      async (_q: string, _limit: number, _meili: unknown, scope: CompanyRegistryEnvelope) => {
+      async (_q: string, limit: number, _meili: unknown, scope: CompanyRegistryEnvelope) => {
         events.push('name-read');
         const hits = state.names
           ? namesUnder(scope).filter((h) => h.cui === null || !state.privateCuis.has(h.cui))
           : [];
-        return ok({ hits, degraded: state.degraded });
+        return ok({ hits: hits.slice(0, limit), degraded: state.degraded });
       }
     ),
     findByRegistrationNumber: vi.fn(async () => {
@@ -350,6 +350,71 @@ describe('companyResolveResult: the answer with its scope, on GraphQL and MCP al
       registryScope: PUBLISHED_KEY,
       registry: expect.objectContaining(PUBLISHED_ENVELOPE),
     });
+  });
+
+  it('keeps the registered county with its own CUI on both transports', async () => {
+    const world = makeWorld();
+    const repo = stubRepo({
+      resolveByName: async () =>
+        ok({
+          degraded: false,
+          hits: [
+            {
+              dim: 'name',
+              value: '82001',
+              cui: '82001',
+              label: 'Puntea 42 Vest SRL',
+              labelSource: 'onrc_edition',
+              registryCounty: 'Cluj',
+              confidence: null,
+            },
+            {
+              dim: 'name',
+              value: '82002',
+              cui: '82002',
+              label: 'Puntea 42 Est SRL',
+              labelSource: 'core_organization',
+              confidence: null,
+            },
+          ],
+        }),
+    });
+    const check = { ...world, repo };
+    const out = await resolveTool(check).handler({ dim: 'name', q: 'Puntea 42' });
+    expect(out.items).toMatchObject([{ cui: '82001', registryCounty: 'Cluj' }, { cui: '82002' }]);
+    expect(out.items?.[1]).not.toHaveProperty('registryCounty');
+    const app = await buildApp(check);
+    const { body } = await gql(
+      app,
+      '{ r: companyResolveResult(dim: NAME, q: "Puntea 42") { hits { cui registryCounty } } }'
+    );
+    expect(body.data).toEqual({
+      r: {
+        hits: [
+          { cui: '82001', registryCounty: 'Cluj' },
+          { cui: '82002', registryCounty: null },
+        ],
+      },
+    });
+  });
+
+  it('shows one candidate without turning a limited search into a unique match', async () => {
+    const world = makeWorld();
+    const out = await resolveTool(world).handler({ dim: 'name', q: 'acme', limit: 1 });
+    expect(out.items).toHaveLength(1);
+    expect(out.meta).toMatchObject({
+      count: 1,
+      ambiguous: true,
+      truncated: true,
+      registryScope: PUBLISHED_KEY,
+    });
+    expect(out.summary).not.toContain('Resolved');
+    const app = await buildApp(world);
+    const { body } = await gql(
+      app,
+      `{ r: companyResolveResult(dim: NAME, q: "acme", limit: 1) { hits { cui } ambiguous } }`
+    );
+    expect(body.data).toEqual({ r: { hits: [{ cui: '2816464' }], ambiguous: true } });
   });
 
   it('zero hits and limit <= 0 are scoped answers on both surfaces (no unscoped shortcut)', async () => {
@@ -591,6 +656,25 @@ describe('a completed resolve answer is decided again when its whole operation s
     expect(text).not.toContain(DIRECTORY);
     // Decided, never re-read.
     expect(world.events).toEqual(['capture', 'name-read', 'recheck', 'recheck']);
+  });
+
+  it('rechecks the second candidate behind an ambiguity flag even when the limit is one', async () => {
+    const world = makeWorld();
+    world.holds.health = gate();
+    const app = await buildApp(world);
+    const pending = gql(
+      app,
+      resolveBesideHealth(
+        `companyResolveResult(dim: NAME, q: "acme", limit: 1) { hits { cui } ambiguous }`
+      )
+    );
+    await world.holds.health.reached;
+    await rechecksTaken(world, 1);
+    world.state.privateCuis.add('14918042');
+    world.holds.health.open();
+    const { body } = await pending;
+    expect(body.data).toEqual({ r: null, h: { overall: 'fixture' } });
+    expect(body.errors).toEqual([withheldAt('r', REGISTRY_MOVED_MESSAGE)]);
   });
 
   it('an EMPTY scoped answer whose scope moved before completion is withheld (its scopeKey is a claim)', async () => {

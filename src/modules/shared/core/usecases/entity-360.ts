@@ -14,7 +14,7 @@ import { invalidInput, isAccessRefusal, type ApiError } from '../errors.js';
 import {
   MAX_SERVED_CUI_DIGITS,
   isWithheldOrganizationIdentifier,
-  normalizeCui,
+  parseCuiLiteral,
   type Cui,
   type EntityProfileSlice,
   type FlowSummary,
@@ -78,7 +78,7 @@ export const makeEntityCore = async (
   deps: Entity360Deps,
   rawCui: string
 ): Promise<Result<EntityCore, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
   if (isWithheldOrganizationIdentifier(cui)) return err(withheldIdentifier());
 
@@ -143,7 +143,7 @@ export const makeEntity360 = async (
   deps: Entity360Deps,
   rawCui: string
 ): Promise<Result<Entity360, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
   // Refuse BEFORE the fan-out: the eager assembly also reads flows and
   // per-source presence, so serving it would disclose a natural person's
@@ -205,7 +205,7 @@ export const makeEntityProfileSlice = async (
   source: string,
   rawCui: string
 ): Promise<Result<EntityProfileSlice | null, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
   const contributor = registry.get(source);
   if (contributor?.profileSlice === undefined) return ok(null);

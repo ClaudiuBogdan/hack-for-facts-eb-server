@@ -14,6 +14,8 @@ import { z } from 'zod';
 import {
   normalizeOffset,
   normalizeCui,
+  parseCuiLiteral,
+  validateFilterKeys,
   describeKind,
   describeSum,
   invalidInput,
@@ -24,6 +26,7 @@ import {
   type McpToolOutput,
 } from '@/modules/shared/index.js';
 
+import { companiesFilterSpec } from '../../core/filters.js';
 import { registryScopeKey, type CompanyRegistryEnvelope } from '../../core/registry.js';
 import {
   COMPANY_RESOLVE_DIMS,
@@ -71,9 +74,9 @@ const intArg = (args: Record<string, unknown>, key: string, dflt: number): numbe
   return Number.isFinite(n) ? Math.floor(n) : dflt;
 };
 
-const filterArg = (args: Record<string, unknown>): FilterInput => {
-  const v = args['filter'];
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as FilterInput) : {};
+const filterArg = (args: Record<string, unknown>) => {
+  const filter = args['filter'] === undefined ? {} : args['filter'];
+  return validateFilterKeys(companiesFilterSpec, filter).map(() => filter as FilterInput);
 };
 
 /**
@@ -205,7 +208,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
     name: 'resolve_company_filter',
     title: 'Company identifiers and filter values',
     description:
-      'Matches a company name or exact registration number to possible tax IDs (cod fiscal, CUI) in one published ONRC edition. Results flag ambiguity, degraded name search and registry scope. Registration numbers match after case and space normalization only. CAEN and county lookups use catalogs. CAEN results include a broad code and an exact revision key.',
+      'Company name or exact registration number to possible CUIs (cod fiscal) in one published ONRC edition. A single candidate does not prove uniqueness. registryCounty is the registered county in that edition when confirmed. Registration numbers ignore case and spaces. CAEN and county use catalogs. CAEN returns a broad code and an exact revision key.',
     inputShape: {
       dim: z.enum(['name', 'regnum', 'caen', 'county']).describe('Which dimension to resolve.'),
       q: z
@@ -217,7 +220,9 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
         .min(0)
         .max(50)
         .optional()
-        .describe('Max hits (default 10; 0 = no hits).'),
+        .describe(
+          'Max returned hits. Name and CAEN default to 10. Other dimensions use their catalog limits. Zero returns none.'
+        ),
       registryScope: z
         .string()
         .optional()
@@ -240,21 +245,23 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
       );
       if (res.isErr()) return mcpToolError('resolution', res.error);
       const r = res.value;
-      // Shared mappers — items and metadata are identical to GraphQL
-      // companyResolveResult on every dim, incl. county (audit M14).
+      // Only cap the returned view here. Ambiguity concerns the candidates observed upstream.
       const result = toCompanyResolveResult(r);
-      const top = r.matches[0];
+      const hits =
+        typeof args['limit'] === 'number' ? result.hits.slice(0, args['limit']) : result.hits;
+      const bound = intArg(args, 'limit', dim === 'caen' || dim === 'name' ? 10 : 50);
       const summary =
-        top !== undefined && (dim === 'name' || dim === 'regnum')
-          ? `Resolved "${q}" to CUI ${top.cui ?? top.value} (${top.label}).`
-          : `Found ${n(result.hits.length)} match(es) for "${q}" as ${dim}.`;
+        `Showing ${n(hits.length)} candidate(s) for "${q}" as ${dim}.` +
+        (result.ambiguous ? ' Multiple matches observed.' : '');
       return {
         ok: true,
         kind: 'resolution',
         query: { dim, q },
-        items: result.hits,
+        items: hits,
         meta: {
-          count: result.hits.length,
+          count: hits.length,
+          ...(hits.length < Math.max(result.hits.length, r.matches.length) && { truncated: true }),
+          ...(bound > 0 && hits.length >= bound && { limitReached: true }),
           degraded: result.degraded,
           ambiguous: result.ambiguous,
           registry: result.registry === null ? null : mcpRegistry(result.registry),
@@ -272,7 +279,11 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
     title: 'Company profile and public flows',
     description:
       "Company profile by CUI (firmă). ONRC registry edition and status, ANAF tax flags, CAEN codes, latest financial year and public flows as payee. The full series is separate. Separate instrument totals in byFlowType. Mixed totalRon is null. Check knownAmountCount: a sum of 0 can also mean that no record has an amount. Flows are not proof of payment. directPurchaseCoverage starts in 2018 with reviewed purchases only. Early 2018 counts include product rows. NONE_SHOWN is inconclusive. Only reported metrics qualify. A null reportingForm means not marked or not readable here, never the ordinary form. activitySelection is derived, never the 'principal' or 'main' activity. mainActivity is a separate ANAF-based assumption.",
-    inputShape: { cui: z.string().describe('CUI/CIF (digits only).') },
+    inputShape: {
+      cui: z
+        .string()
+        .describe('Whole tax ID (CUI or CIF). A number in a name is not an identifier.'),
+    },
     async handler(args): Promise<McpToolOutput> {
       const cui = strArg(args, 'cui');
       const res = await makeCompanyProfile(deps, cui);
@@ -356,7 +367,11 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
     title: 'Company financial statements by year',
     description:
       'Annual statements (bilanțuri) by CUI, latest year and change from the previous series entry. A CUI need not represent a company. Known non-public organizations are excluded. Only reported metrics qualify, with net result from qualification.netResult. Missing flags give no assurance. A null reportingForm means unmarked, never the ordinary form. Years across a form change, missing year or unmarked year lack a comparable basis. Different forms or intervening years in ifrsFormYears or longFormOnly (filerClass ir) can trigger reporting_form_changed. longFormOnly records filings outside the series, even when years is empty. IFRS file figures are unqualified. A null figure means no value, never zero. IFRS blanks or layouts without exactly one verified rule return null. Null lists mean unknown, empty lists mean none.',
-    inputShape: { cui: z.string().describe('CUI/CIF (digits only).') },
+    inputShape: {
+      cui: z
+        .string()
+        .describe('Whole tax ID (CUI or CIF). A number in a name is not an identifier.'),
+    },
     async handler(args): Promise<McpToolOutput> {
       const cui = strArg(args, 'cui');
       // The statements and the advisory assessment are read under ONE pin, so
@@ -381,7 +396,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
           link: f.latest.source.url,
           meta: { linkScope: 'latest_statement_publisher' },
         }),
-        item: { ...f, qualityAssessment: res.value.qualityAssessment },
+        item: { cui: parseCuiLiteral(cui), ...f, qualityAssessment: res.value.qualityAssessment },
         summary:
           `${n(f.years.length)} financial year(s) for CUI ${cui}` +
           (f.latest !== null
@@ -415,9 +430,10 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
 
   const listCompanies: KernelMcpTool = {
     name: 'list_companies',
+    strictInput: true,
     title: 'Company directory by registry and tax filters',
     description:
-      'Lists firms (firme) in one published ONRC edition. Status, county and CAEN filters match the same identifier. Status can match one of several observations. caenCode covers current ONRC classes across revisions, onrcCaen fixes one. Exclusions require complete evidence. ONRC dates record entries and cannot establish founding dates. ANAF fiscal status and activity codes are separate. Counts cap at 10,000 with totalEstimated. Later pages require the same registryScope and, for name searches, nameCandidates.',
+      'Lists firms (firme) in one published ONRC edition. Status, county and CAEN filters match the same identifier. Status can match one of several observations. caenCode covers current ONRC classes across revisions, onrcCaen fixes one. Exclusions require complete evidence. ONRC dates record entries and cannot establish founding dates. ANAF fiscal status and activity codes are separate. Counts cap at 10,000 with totalEstimated. Continuation reuses the query, filters, sort and page size. registryScope pins the edition and epochs. nameCandidates pins the matched CUI set for a name search. Unpinned pages may drift.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
@@ -463,8 +479,11 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
       const q = strArg(args, 'q');
       const registryScope = strArg(args, 'registryScope');
       const nameCandidates = strArg(args, 'nameCandidates');
+      const parsed = filterArg(args);
+      if (parsed.isErr()) return mcpToolError('list', parsed.error);
+      const filter = parsed.value;
       const res = await makeCompanyList(deps, {
-        filter: filterArg(args),
+        filter,
         ...(q !== '' && { q }),
         sort,
         page,
@@ -473,16 +492,19 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
       });
       if (res.isErr()) return mcpToolError('list', res.error);
       const { rows, total, totalEstimated, caveats, registry, scopeKey, candidateKey } = res.value;
+      const unpinned =
+        page.page > 1 && (registryScope === '' || (q.trim() !== '' && nameCandidates === ''));
       return {
         ok: true,
         kind: 'list',
-        query: { filter: filterArg(args), sort, page: page.page, pageSize: page.pageSize },
+        query: { filter, sort, page: page.page, pageSize: page.pageSize },
         link: `${clientBaseUrl}/companies`,
         items: rows,
         // Structured totals so an agent can tell a capped estimate (≥10,000) from an
         // exact count without parsing the summary text (audit H6).
         meta: {
           linkScope: 'company_hub',
+          ...(unpinned && { continuity: 'unverified' }),
           totalCount: total,
           totalEstimated,
           pageCount: rows.length,
@@ -492,6 +514,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
           ...(caveats.length > 0 && { caveats }),
         },
         summary:
+          (unpinned ? 'Unpinned page. Matches may have changed. ' : '') +
           `${n(rows.length)} company(ies) on page ${n(page.page)}` +
           `; ${totalEstimated ? '≥' : ''}${n(total)} match(es)` +
           (caveats.length > 0 ? `. ${caveats.join('; ')}` : '') +
@@ -502,6 +525,7 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
 
   const countyProfile: KernelMcpTool = {
     name: 'company_county_profile',
+    strictInput: true,
     title: 'Company counts by county, status or CAEN division',
     description:
       'Company counts by county (firme pe județe), status or CAEN division in one published ONRC edition, with filtered population and coverage. County counts need a county, status, caenCode or onrcCaen filter. County and status use consensus or explicit uncertainty groups. CAEN groups can overlap and need not sum to the population. caenDivision needs the companies named by cui (one or at most 10,000), without caenCode or onrcCaen filters, even in exclusions.',
@@ -518,13 +542,16 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
     },
     async handler(args): Promise<McpToolOutput> {
       const groupBy = strArg(args, 'groupBy') as CompanyGroupBy;
-      const res = await makeCompanyCountyProfile(deps, groupBy, filterArg(args));
+      const parsed = filterArg(args);
+      if (parsed.isErr()) return mcpToolError('aggregate', parsed.error);
+      const filter = parsed.value;
+      const res = await makeCompanyCountyProfile(deps, groupBy, filter);
       if (res.isErr()) return mcpToolError('aggregate', res.error);
       const top = res.value.groups[0];
       return {
         ok: true,
         kind: 'aggregate',
-        query: { groupBy, filter: filterArg(args) },
+        query: { groupBy, filter },
         link: `${clientBaseUrl}/companies`,
         items: res.value.groups,
         // Structured denominator + territory coverage (audit H6 — were summary-only).

@@ -78,6 +78,8 @@ export interface CompanyNameHit {
   readonly confidence: number | null;
   /** Where a company label came from (name/regnum hits); null for other dims. */
   readonly labelSource: CompanyNameSource | null;
+  /** County of this CUI in the pinned edition, only for a public, unambiguous registry name and county. */
+  readonly registryCounty?: string;
 }
 
 /**

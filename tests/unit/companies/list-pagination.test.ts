@@ -11,12 +11,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { makeCompaniesResolvers } from '@/modules/companies/shell/graphql/resolvers.js';
 import { makeCompaniesMcpTools } from '@/modules/companies/shell/mcp/tools.js';
+import { kernelToolInputSchema, type ContributorRegistry } from '@/modules/shared/index.js';
 
 import { stubFlows, stubRepo } from './repo-fixtures.js';
 
 import type { CompaniesRepository } from '@/modules/companies/core/ports.js';
 import type { CompanyListRow } from '@/modules/companies/core/types.js';
-import type { ContributorRegistry } from '@/modules/shared/index.js';
 
 const row = (cui: string): CompanyListRow => ({
   cui,
@@ -348,6 +348,83 @@ describe('MCP list_companies name-candidate binding', () => {
     items?: readonly { cui: string }[];
     meta?: { registryScope: string; nameCandidates?: string };
   }
+
+  it.each([
+    { cui: { eq: 'C.I.F. 1001', in: ['1000', '1001'] }, found: ['1001'] },
+    { cui: { eq: '1002', in: ['1000', '1001'] }, found: [] },
+    { cui: { eq: '1000' }, found: ['1000'] },
+    { cui: { in: ['1000', '1002'] }, found: ['1000', '1002'] },
+  ])('intersects every CUI constraint with the name candidates: $cui', async ({ cui, found }) => {
+    const candidates = ['1000', '1001', '1002'];
+    const repo = pagingRepo(candidates, { hits: candidates });
+    const result = (await listTool(repo).handler({
+      q: 'Test',
+      filter: { cui },
+    })) as unknown as ListOut;
+    expect(result.items?.map((r) => r.cui)).toEqual(found);
+    const connection = await companiesQuery(repo)({ q: 'Test', filter: { cui }, first: 10 });
+    expect(connection.totalCount).toBe(found.length);
+  });
+  it.each([
+    { companyCui: { eq: '1001' } },
+    { exclude: { beneficiaryCui: { eq: '1001' } } },
+    { cui: { equals: '1001' } },
+    { cui: '1001' },
+    { county: { contains: 'CJ' } },
+    { county: { eq: ['CJ'] } },
+    { onrcCaen: { eq: ['rev2:6201'] } },
+    { caenCode: { prefix: ['62'] } },
+    { registrationDate: { between: { start: '2024-01-01' } } },
+    { status: { in: [null] } },
+    { vatPayer: { eq: 'yes' } },
+    { hasFinancials: { isNull: 'maybe' } },
+    { registrationDate: { between: { from: '2025-02-29' } } },
+  ])('rejects unsupported company criteria before directory reads: %j', async (filter) => {
+    const repo = pagingRepo(['1000', '1001'], { hits: ['1000', '1001'] });
+    const outcome = await listTool(repo).handler({ q: 'Test', filter });
+    expect(outcome).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+    expect(repo.resolveByName).not.toHaveBeenCalled();
+    expect(repo.listCompanies).not.toHaveBeenCalled();
+  });
+
+  it('retains explicit false flags and a valid leap day in an open filter', async () => {
+    const repo = pagingRepo(['1000']);
+    const filter = {
+      vatPayer: { eq: false },
+      hasFinancials: { isNull: 'false' },
+      registrationDate: { between: { from: '2024-02-29' } },
+    };
+    expect(await listTool(repo).handler({ filter })).toMatchObject({ ok: true });
+    expect(repo.listCompanies).toHaveBeenCalledWith(
+      filter,
+      'name',
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
+  it('refuses misplaced or malformed filters for both directory queries', async () => {
+    const tools = makeCompaniesMcpTools({
+      repo: stubRepo(),
+      flowsRepo: stubFlows(),
+      meili: null,
+      clientBaseUrl: 'https://fixture.invalid',
+      hubStats: { get: vi.fn() },
+    });
+    for (const name of ['list_companies', 'company_county_profile']) {
+      const tool = tools.find((t) => t.name === name)!;
+      const schema = kernelToolInputSchema(tool);
+      const args = name === 'list_companies' ? { q: 'Demo' } : { groupBy: 'county' };
+      expect(schema.safeParse({ ...args, filter: { cui: { eq: '1000' } } }).success).toBe(true);
+      expect(schema.safeParse({ ...args, cui: '1000' }).success).toBe(false);
+      expect(schema.safeParse({ ...args, filter: null }).success).toBe(false);
+      expect(await tool.handler({ ...args, filter: null })).toMatchObject({
+        ok: false,
+        errorCode: 'INVALID_INPUT',
+        error: 'Expected a filter object',
+      });
+    }
+  });
 
   it('refuses the next page when the name candidates changed', async () => {
     const tool = listTool(answering([FORD, [...FORD.slice(0, 10), ...FORD.slice(20)]]));

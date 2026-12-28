@@ -1123,6 +1123,8 @@ const objectsAndQuery = /* GraphQL */ `
     key: String
     "NAME/REGNUM: onrc_edition | core_organization. CAEN: current_db_catalog. COUNTY: territory_hub."
     labelSource: String
+    "NAME/REGNUM: published county of this CUI for a complete ONRC name and county in this edition, when available. Not the place of payment."
+    registryCounty: String
   }
   "A resolve answer with its metadata. NAME/REGNUM: hits read and rechecked under ONE registry scope (registry, scopeKey; set for zero hits too), and decided again when the whole operation completed. CAEN/COUNTY: independent catalog reads; registry and scopeKey are null (catalog labels carry no ONRC provenance)."
   type CompanyResolveResult {

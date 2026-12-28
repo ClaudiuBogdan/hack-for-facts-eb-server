@@ -130,6 +130,19 @@ describe('identity spine — P0 containment', () => {
     expect(registry.list).not.toHaveBeenCalled();
   });
 
+  it.each(['Atelier 42 SRL', 'J42/7/2020', 'RO 42 Logistics SRL'])(
+    'refuses a name or registry reference before loading a company and its flows (%s)',
+    async (text) => {
+      const { repo, findByCui } = identityRepo();
+      const deps = { identityRepo: repo } as unknown as Entity360Deps;
+      const core = await makeEntityCore(deps, text);
+      expect(findByCui).not.toHaveBeenCalled();
+      expect(core._unsafeUnwrapErr().type).toBe('InvalidInput');
+      expect((await makeEntity360(deps, text))._unsafeUnwrapErr().type).toBe('InvalidInput');
+      expect(findByCui).not.toHaveBeenCalled();
+    }
+  );
+
   it('a servable identifier still resolves (the gate is not a blanket refusal)', async () => {
     const { repo } = identityRepo();
     const deps = { identityRepo: repo } as unknown as ReferenceDeps;

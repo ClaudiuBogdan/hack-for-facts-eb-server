@@ -85,7 +85,9 @@ const FALLBACK_ROW = {
 };
 
 /** Spine validation, qualified edition names and the capped fallback, by statement. */
-const scriptedDb = (opts: { fallback?: readonly unknown[] } = {}) => {
+const scriptedDb = (
+  opts: { fallback?: readonly unknown[]; profile?: Record<string, unknown> } = {}
+) => {
   const statements: string[] = [];
   const parameters: (readonly unknown[])[] = [];
   const db = new Kysely<ProdDatabase>({
@@ -95,7 +97,7 @@ const scriptedDb = (opts: { fallback?: readonly unknown[] } = {}) => {
         new ScriptedDriver((sql) => {
           if (sql.includes(' ilike ')) return opts.fallback ?? [FALLBACK_ROW];
           if (sql.includes('onrc_published_profiles')) {
-            return [{ cui: '2816464', name: 'DEDEMAN S.R.L.' }];
+            return [{ cui: '2816464', name: 'DEDEMAN S.R.L.', ...opts.profile }];
           }
           if (sql.includes('"core"."organizations"')) return [VALIDATION_ROW];
           return [];
@@ -180,6 +182,49 @@ describe('resolveByName over a witnessed palette generation', () => {
     expect(JSON.stringify(parameters)).not.toContain(strayControl.id);
   });
 
+  it('never extracts an unrelated company code from a malformed index key', async () => {
+    const { db, parameters } = scriptedDb({ fallback: [] });
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
+    const meili = meiliWith([indexHit({ docKey: 'Atelier 2816464 SRL', cuis: [] })], [CONTROL_7]);
+    const result = await repo.resolveByName('atelier', 8, meili.client, PUBLISHED_SCOPE);
+    expect(result._unsafeUnwrap().hits).toEqual([]);
+    expect(JSON.stringify(parameters)).not.toContain('2816464');
+  });
+
+  it.each([
+    { localForm: 'SRL', inMask: false, name: 'Synthetic S.R.L.', expected: 'Cluj' },
+    { localForm: 'PFA', inMask: false, name: 'Synthetic PFA', expected: undefined },
+    { localForm: 'SRL', inMask: true, name: 'Synthetic S.R.L.', expected: undefined },
+    { localForm: 'SRL', inMask: false, name: null, expected: undefined },
+  ])(
+    'links a county only to a displayable registry name $localForm (masked in other edition $inMask)',
+    async ({ localForm, inMask, name, expected }) => {
+      const { db, statements } = scriptedDb({
+        profile: {
+          name,
+          p_legal_form: localForm,
+          p_eligibility_reason: 'eligible',
+          registry_county: 'JUDEȚUL CLUJ',
+        },
+      });
+      const repo = makeCompaniesRepo(db, {
+        naturalPersonCodes: async () => ok(new Set(inMask ? ['2816464'] : [])),
+      });
+      const meili = meiliWith([indexHit()], [CONTROL_7]);
+      const result = await repo.resolveByName('synthetic', 2, meili.client, PUBLISHED_SCOPE);
+      const hit = result._unsafeUnwrap().hits[0];
+      expect(hit).toBeDefined();
+      expect(hit?.registryCounty).toBe(expected);
+      const [query] = statements.filter((s) => s.includes('onrc_published_profiles'));
+      expect(query).toContain("p.legal_person_eligibility = 'eligible'");
+      expect(query).toContain(
+        "p.county_basis in ('single_observation', 'consistent_observations')"
+      );
+      expect(query).toContain("p.name_basis in ('single_observation', 'consistent_observations')");
+      expect(query).toContain("t.privacy_class = 'public'");
+      expect(statements).toHaveLength(2);
+    }
+  );
   it('accepts the engine candidates for the pinned published scope, labelled from the edition', async () => {
     const meili = meiliWith([indexHit()], [CONTROL_7]);
     const { db, statements } = scriptedDb();
