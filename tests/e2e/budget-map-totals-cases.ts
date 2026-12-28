@@ -22,6 +22,8 @@ const PRINCIPAL = 'Executie bugetara agregata la nivel de ordonator principal';
 const YEARS = [2019, 2020, 2021];
 const REFRESH = '2026-12-20T10:00:00Z';
 const TOTALS = 'anaf-extranet:read-models';
+/** The two names under which a load of the budget lines is recorded. */
+const LOADS = ['budget.execution_line_items', 'budget.execution_line_items:partial'];
 
 export function registerBudgetMapTotalsCases(
   it: (name: string, run: () => Promise<void>) => void,
@@ -35,16 +37,20 @@ export function registerBudgetMapTotalsCases(
     entity: string,
     category: 'ch' | 'vn',
     amount: string,
-    over: { readonly creditor?: string | null; readonly type?: string; readonly code?: string } = {}
+    over: {
+      readonly creditor?: string | null;
+      readonly type?: string;
+      readonly code?: string;
+      readonly yearly?: boolean;
+    } = {}
   ): Promise<void> => {
     lineNumber += 1;
     await sql`insert into budget.execution_line_items
       (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,main_creditor_cui,
-       budget_sector_id,account_category,functional_code,economic_code,ytd_amount,is_yearly)
+       budget_sector_id,account_category,functional_code,economic_code,ytd_amount,is_yearly,is_monthly)
       values (${`totals-${String(lineNumber)}`},'line',1,${year},12,${entity},${over.type ?? PRINCIPAL},
-        ${over.creditor === undefined ? '111' : over.creditor},2,${category},${over.code ?? '65.02'},'10',${amount}::numeric,true)`.execute(
-      db()
-    );
+        ${over.creditor === undefined ? '111' : over.creditor},2,${category},${over.code ?? '65.02'},'10',${amount}::numeric,
+        ${over.yearly ?? true},${over.yearly === false})`.execute(db());
   };
   const refreshView = (): Promise<unknown> =>
     sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db());
@@ -52,21 +58,26 @@ export function registerBudgetMapTotalsCases(
     target: string,
     status: string,
     started: string,
-    finished: string | null
+    finished: string | null,
+    source = 'anaf-extranet'
   ): Promise<string> =>
     (
       await sql<{
         run_id: string;
       }>`insert into etl.load_runs (source_id,target_table,status,started_at,finished_at)
-        values ('anaf-extranet',${target},${status},${started}::timestamptz,${finished}::timestamptz)
+        values (${source},${target},${status},${started}::timestamptz,${finished}::timestamptz)
         returning run_id`.execute(db())
     ).rows[0]!.run_id;
   /** A load that wrote a report of the year and noted this end (null: still running). */
-  const load = async (year: number, finished: string | null, status = 'succeeded') => {
+  const load = async (
+    year: number,
+    finished: string | null,
+    over: { readonly status?: string; readonly target?: string; readonly started?: string } = {}
+  ) => {
     const id = await run(
-      'budget.execution_line_items:partial',
-      status,
-      '2026-12-14T00:00:00Z',
+      over.target ?? 'budget.execution_line_items:partial',
+      over.status ?? 'succeeded',
+      over.started ?? '2026-12-20T09:00:00Z',
       finished
     );
     await sql`insert into budget.scope_periods
@@ -82,7 +93,8 @@ export function registerBudgetMapTotalsCases(
     await sql`delete from budget.scope_periods where calendar_version = repeat('b',64)`.execute(
       db()
     );
-    await sql`delete from etl.load_runs where source_id = 'anaf-extranet'`.execute(db());
+    await sql`delete from etl.load_runs
+      where source_id in ('anaf-extranet','budget_official')`.execute(db());
   };
 
   /** A case of its own: it starts with current totals and no loads, and leaves no line behind. */
@@ -168,7 +180,8 @@ export function registerBudgetMapTotalsCases(
       await line(2019, '111', 'vn', '50.00');
       await line(2020, '111', 'ch', '150.00');
       await line(2020, '111', 'ch', '50.00', { code: '68.05.02' });
-      await line(2020, '222', 'vn', '70.00'); // income only: no expense line
+      await line(2020, '222', 'vn', '70.00'); // income only: no expense line for the year ...
+      await line(2020, '222', 'ch', '30.00', { yearly: false }); // ... but one for a month
       await line(2021, '222', 'ch', '25.00', { creditor: null });
       await line(2021, '222', 'ch', '-25.00', { creditor: null }); // add up to zero, no creditor
       await line(2021, '333', 'ch', '9.00'); // no territory
@@ -241,6 +254,7 @@ export function registerBudgetMapTotalsCases(
       await byHand();
       const minutesBefore = (minutes: number): string =>
         new Date(Date.parse(REFRESH) - minutes * 60_000).toISOString();
+      const DEAD = '2026-12-14T10:38:09Z';
       const after = '2026-12-20T11:00:00Z';
       const good = () => run(TOTALS, 'succeeded', REFRESH, REFRESH);
       const cases: readonly [string, string, () => Promise<unknown>][] = [
@@ -309,7 +323,7 @@ export function registerBudgetMapTotalsCases(
           'lines',
           async () => {
             await good();
-            await load(2020, after, 'failed');
+            await load(2020, after, { status: 'failed' });
           },
         ],
         [
@@ -317,17 +331,111 @@ export function registerBudgetMapTotalsCases(
           'lines',
           async () => {
             await good();
-            await load(2020, null, 'running');
+            await load(2020, null, { status: 'running' });
+          },
+        ],
+        [
+          'a load without an end that wrote a report days before',
+          'lines',
+          async () => {
+            await good();
+            await load(2020, null, { status: 'running', started: '2026-12-15T00:00:00Z' });
           },
         ],
         [
           'a new load of a year that is not asked for',
-          'totals',
+          'lines', // it can have removed lines of any year
           async () => {
             await good();
             await load(2022, after);
           },
         ],
+        [
+          'a year that is asked for, written under another name',
+          'lines',
+          async () => {
+            await good();
+            await load(2020, after, { target: 'another name' });
+          },
+        ],
+        [
+          'a year that is not asked for, written under another name',
+          'totals',
+          async () => {
+            await good();
+            await load(2022, after, { target: 'another name' });
+          },
+        ],
+        // From here on: loads that left no stamp on any report.
+        ...LOADS.flatMap((target): [string, string, () => Promise<unknown>][] => [
+          [
+            `${target}, ended after the refresh`,
+            'lines',
+            () => good().then(() => run(target, 'succeeded', after, after)),
+          ],
+          [
+            `${target}, failed after the refresh`,
+            'lines',
+            () => good().then(() => run(target, 'failed', after, after)),
+          ],
+          [
+            `${target}, ended nine minutes before`,
+            'lines',
+            () => good().then(() => run(target, 'succeeded', minutesBefore(20), minutesBefore(9))),
+          ],
+          [
+            `${target}, ended ten minutes before`,
+            'totals',
+            () => good().then(() => run(target, 'succeeded', minutesBefore(20), minutesBefore(10))),
+          ],
+          [
+            `${target}, began 25 hours before the refresh and ended after it`,
+            'lines',
+            () => good().then(() => run(target, 'succeeded', minutesBefore(25 * 60), after)),
+          ],
+          [
+            `${target}, running since before the refresh`,
+            'lines',
+            () => good().then(() => run(target, 'running', minutesBefore(25 * 60), null)),
+          ],
+          [
+            `${target}, running since the compared refresh`,
+            'lines',
+            () => good().then(() => run(target, 'running', '2026-12-14T10:38:10Z', null)),
+          ],
+          [
+            `${target}, given up after the compared refresh`,
+            'lines',
+            () => good().then(() => run(target, 'abandoned', '2026-12-14T10:38:10Z', after)),
+          ],
+          [
+            `${target}, dead since before the compared refresh`,
+            'totals',
+            () => good().then(() => run(target, 'running', DEAD, null)),
+          ],
+          [
+            `${target}, dead since before the compared refresh, closed now`,
+            'totals',
+            () => good().then(() => run(target, 'abandoned', DEAD, after)),
+          ],
+          [
+            `${target}, from before the compared refresh, failed after this one`,
+            'lines',
+            () => good().then(() => run(target, 'failed', DEAD, after)),
+          ],
+        ]),
+        ...(
+          [
+            ['budget.commitment_line_items', 'anaf-extranet'],
+            ['anaf-extranet:execution-output-audit', 'anaf-extranet'], // follows every refresh
+            ['budget.execution_releases', 'budget_official'],
+            ['budget.execution_line_items', 'budget_official'],
+          ] as const
+        ).map(([target, source]): [string, string, () => Promise<unknown>] => [
+          `${source}, ${target}: not a load of these lines`,
+          'totals',
+          () => good().then(() => run(target, 'succeeded', after, after, source)),
+        ]),
       ];
       for (const [name, expected, arrange] of cases) {
         await clearLoads();
@@ -344,15 +452,72 @@ export function registerBudgetMapTotalsCases(
       expect(await source({ report_type: undefined }), 'every report type').toBe('totals');
     });
 
+    for (const target of LOADS)
+      isolated(
+        `does not show an amount that a load without a stamp removed: ${target}`,
+        async () => {
+          const amounts = async () =>
+            cluj(
+              (await makeBudgetMapRepo(db()).yearlyAmounts([query()], 'County'))._unsafeUnwrap()[0]!
+            );
+          await byHand();
+          await refreshView();
+          await run(TOTALS, 'succeeded', REFRESH, REFRESH);
+          expect(await amounts()).toContainEqual([2020, '207.00']);
+          await sql`delete from budget.execution_line_items
+          where report_id = ${`totals-${String(lineNumber)}`}`.execute(db());
+          await run(target, 'succeeded', '2026-12-20T11:00:00Z', '2026-12-20T11:01:00Z');
+          expect(await amounts()).toContainEqual([2020, '200.00']);
+        }
+      );
+
+    isolated('says when the totals are not current, and only then', async () => {
+      const told: (string | undefined)[] = [];
+      const repo = makeBudgetMapRepo(db(), {
+        onTotalsNotUsed: (error) => told.push(error?.message),
+      });
+      await run(TOTALS, 'succeeded', REFRESH, REFRESH);
+      (await repo.yearlyAmounts([query()], 'County'))._unsafeUnwrap();
+      (await repo.yearlyAmounts([query()], 'County', true))._unsafeUnwrap(); // only the lines may answer
+      (await repo.yearlyAmounts([query({}, '2019', '2026')], 'County'))._unsafeUnwrap(); // a year that was not compared
+      expect(told).toEqual([]);
+      await load(2020, '2026-12-20T11:00:00Z');
+      (await repo.yearlyAmounts([query(), query()], 'County'))._unsafeUnwrap();
+      expect(told).toEqual([undefined]);
+    });
+
+    isolated('gives up a check that has to wait, and reads the lines', async () => {
+      await byHand();
+      await run(TOTALS, 'succeeded', REFRESH, REFRESH);
+      const told: (string | undefined)[] = [];
+      const other = await world()!.pool.connect();
+      const began = Date.now();
+      try {
+        await other.query('begin');
+        await other.query('lock table etl.load_runs in access exclusive mode');
+        const rows = (
+          await makeBudgetMapRepo(db(), {
+            onTotalsNotUsed: (error) => told.push(error?.message),
+          }).yearlyAmounts([query()], 'County')
+        )._unsafeUnwrap()[0]!;
+        expect(cluj(rows)).toContainEqual([2020, '207.00']);
+        expect(Date.now() - began).toBeLessThan(3000);
+      } finally {
+        await other.query('rollback');
+        other.release();
+      }
+      expect(told).toEqual(['The stored budget totals could not be checked']);
+    });
+
     isolated('reads the lines and says so when the check itself is not possible', async () => {
       await byHand();
       await run(TOTALS, 'succeeded', REFRESH, REFRESH);
-      const told: string[] = [];
+      const told: (string | undefined)[] = [];
       await sql`alter table etl.load_runs rename to load_runs_away`.execute(db());
       try {
         const rows = (
           await makeBudgetMapRepo(db(), {
-            onTotalsCheckError: (error) => told.push(error.message),
+            onTotalsNotUsed: (error) => told.push(error?.message),
           }).yearlyAmounts([query(), query({ account_category: 'vn' })], 'County')
         )._unsafeUnwrap();
         expect(cluj(rows[0]!)).toContainEqual([2020, '207.00']);
@@ -421,7 +586,7 @@ export function registerBudgetMapTotalsCases(
     isolated('checks the years of every series, not only of the first', async () => {
       await byHand();
       await run(TOTALS, 'succeeded', REFRESH, REFRESH);
-      await load(2020, '2026-12-20T11:00:00Z');
+      await load(2020, '2026-12-20T11:00:00Z', { target: 'another name' }); // seen by its stamp only
       const [, second] = (
         await makeBudgetMapRepo(db()).yearlyAmounts(
           [query({}, '2019', '2019'), query({}, '2020', '2020')],
@@ -434,14 +599,14 @@ export function registerBudgetMapTotalsCases(
     isolated('gives a failed read as an error, without a second try from the lines', async () => {
       await run(TOTALS, 'succeeded', REFRESH, REFRESH);
       let reads = 0;
-      const told: string[] = [];
+      const told: (string | undefined)[] = [];
       const reader = observed((statement) => {
         if (!statement.includes('territory_code')) return Promise.resolve();
         reads += 1;
         return Promise.reject(Object.assign(new Error('canceled'), { code: '57014' }));
       });
       const read = await makeBudgetMapRepo(reader, {
-        onTotalsCheckError: (error) => told.push(error.message),
+        onTotalsNotUsed: (error) => told.push(error?.message),
       }).yearlyAmounts([query()], 'County');
       expect(read._unsafeUnwrapErr().type).toBe('Timeout');
       expect(reads).toBe(1);
