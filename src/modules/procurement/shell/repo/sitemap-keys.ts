@@ -34,6 +34,7 @@ import {
   monthCounts,
   pageCountedThrough,
   pageCutoffMonth,
+  SEAP_WHOLE_YEAR,
   seapCutoffMonth,
 } from '../../core/page-cutoff.js';
 
@@ -78,14 +79,14 @@ type CutoffRead =
  * The page's cutoff and the last month it counts, from the two national series as the page reads
  * them; `unavailable` when either cannot be read, abstains, answers no block or a malformed
  * point. A cutoff the page itself cannot tell from series that answered is read, not unavailable:
- * the page then counts through December of the last complete year, and so does the list.
+ * the page then counts through December of the last whole year, and so does the list.
  */
 const readPageCutoff = async (
   nationalMonths: NationalMonths,
-  latest: number,
+  now: Date,
   isAbandoned: () => boolean
 ): Promise<CutoffRead> => {
-  const span = { from: `${String(latest)}-01`, to: `${String(latest + 1)}-12` };
+  const span = { from: `${String(SEAP_WHOLE_YEAR)}-01`, to: `${String(SEAP_WHOLE_YEAR + 1)}-12` };
   const cutoffs: (string | null)[] = [];
   for (const population of POPULATIONS) {
     const scope = parseAnalysisScope({ ...population, ...span });
@@ -109,10 +110,10 @@ const readPageCutoff = async (
     }
     const counts = monthCounts(block.points);
     if (counts.isErr()) return { kind: 'unavailable', reason: 'series-malformed' };
-    cutoffs.push(seapCutoffMonth(counts.value, latest));
+    cutoffs.push(seapCutoffMonth(counts.value, SEAP_WHOLE_YEAR, now));
   }
   const cutoff = pageCutoffMonth(cutoffs[0] ?? null, cutoffs[1] ?? null);
-  return { kind: 'read', cutoff, through: pageCountedThrough(cutoff, latest) };
+  return { kind: 'read', cutoff, through: pageCountedThrough(cutoff, SEAP_WHOLE_YEAR) };
 };
 
 export const makeProcurementSitemapSources = (
@@ -134,11 +135,10 @@ export const makeProcurementSitemapSources = (
       const floor = await money.caFloor(build.value);
       if (floor.isErr()) return err(floor.error);
       if (isAbandoned()) return abandoned();
-      // The page's last complete year and its cutoff. The cutoff is a quality rule, not a
+      // The page's last whole year and its cutoff. The cutoff is a quality rule, not a
       // guard: when it cannot be read the list is counted without it (as before 2 Dec) and the
       // build line says why; every privacy guard stays closed in the kernel.
-      const latest = new Date(now()).getUTCFullYear() - 1;
-      const read = await readPageCutoff(nationalMonths, latest, isAbandoned);
+      const read = await readPageCutoff(nationalMonths, new Date(now()), isAbandoned);
       if (read.kind === 'abandoned') return abandoned();
       const present = await readPresentBuyerCodes(
         reader,

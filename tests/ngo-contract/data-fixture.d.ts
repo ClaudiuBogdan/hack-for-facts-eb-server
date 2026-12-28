@@ -10,3 +10,8 @@ declare module '@ngo-data/rnong-keyed-reads.fixture.js' {
     registryReads?: boolean;
   }): Promise<{ fixture: PgFixture; client: PoolClient }>;
 }
+
+declare module '@ngo-data/purpose-reviews.fixture.js' {
+  import type { PoolClient, Pool } from 'pg';
+  export function reviewReasons(db: Pool | PoolClient): Promise<[string, string]>;
+}

@@ -43,6 +43,7 @@ const SINGLE_MODULES: readonly Modules[number][] = [
   'primarii-transparency',
   'ngos',
   'public-enterprises',
+  'court-audits',
   'elections',
 ];
 

@@ -83,6 +83,7 @@ import {
 } from '../modules/budget/index.js';
 import { makeClerkUserDeletionRoutes } from '../modules/clerk-webhooks/index.js';
 import { makeCompaniesModule } from '../modules/companies/index.js';
+import { makeCourtAuditsModule } from '../modules/court-audits/index.js';
 import {
   createDatasetRepo,
   DATASETS_LIST_TYPEDEFS,
@@ -123,6 +124,7 @@ import {
   makeSitemapGuards,
   makeSitemapStore,
   maskTextFields,
+  noteAmounts,
   PARLIAMENT_TEXTS,
   refuseMaskedNumbers,
   registerSitemapRoutes,
@@ -186,6 +188,7 @@ export interface BuildRedesignAppDeps {
   readonly modules?: readonly (
     | 'ngos'
     | 'public-enterprises'
+    | 'court-audits'
     | 'elections'
     | 'pnrr'
     | 'reference'
@@ -331,6 +334,7 @@ export const deepMergeResolvers = (
 const SHARED_DEFAULT_MODULES = [
   'ngos',
   'public-enterprises',
+  'court-audits',
   'elections',
   'pnrr',
   'reference',
@@ -667,6 +671,13 @@ export const registerRedesignSurface = async (
     moduleResolvers.push(publicEnterprises.graphqlResolvers);
     moduleMcpTools.push(...publicEnterprises.mcpTools);
     sitemapSources.push(...publicEnterprises.sitemapSources);
+  }
+
+  if (enabledModules.includes('court-audits')) {
+    // One scraper view; a database without it answers that the reports are not here yet.
+    const courtAudits = makeCourtAuditsModule({ db: kernel.db });
+    moduleSlices.push(courtAudits.graphqlSlice);
+    moduleResolvers.push(courtAudits.graphqlResolvers);
   }
 
   if (enabledModules.includes('elections')) {
@@ -1148,6 +1159,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
     maskTextFields(executableSchema, texts);
     refuseMaskedNumbers(executableSchema, texts);
   }
+  noteAmounts(executableSchema);
   // Paging access: every gated field of the final schema, root or nested, wrapped once.
   const schema =
     pagingRegistry === undefined
