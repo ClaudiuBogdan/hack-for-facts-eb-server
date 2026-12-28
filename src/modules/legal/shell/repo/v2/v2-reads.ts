@@ -252,6 +252,7 @@ interface ActIdentityRow {
   held_status: string | null;
   held_signal: string | null;
   held_repealed_from: string | null;
+  held_rejected: boolean | null;
   held_by_act_id: string | null;
 }
 
@@ -263,14 +264,16 @@ export const v2ActSelect = (bridge: BridgeRead) => sql`
   ${oldStatus('l')} as status,
   ${linkOnlyRepeal('l')} as link_only,
   -- status_evidence names acts only in abrogated_by (prod/status.ts): keep
-  -- the ones the bridge names, so the evidence never names a hidden act
+  -- the ones the bridge names, so the evidence never names a hidden act, and
+  -- that it states as a repeal, so never a decree, which only promulgates
   case when jsonb_typeof(l.status_evidence -> 'abrogated_by') = 'array'
        then jsonb_set(l.status_evidence, '{abrogated_by}', coalesce((
               select jsonb_agg(x.v order by x.o)
                 from jsonb_array_elements(l.status_evidence -> 'abrogated_by')
                      with ordinality x(v, o)
                where jsonb_typeof(x.v) = 'number'
-                 and ${bridge.act(sql`(x.v #>> '{}')::numeric::bigint`)}), '[]'::jsonb))
+                 and ${bridge.act(sql`(x.v #>> '{}')::numeric::bigint`)}
+                 and ${bridge.stated.relation(sql`'abroga'`, sql`(x.v #>> '{}')::numeric::bigint`, sql.ref('v.act_id'))} = 'abroga'), '[]'::jsonb))
        else l.status_evidence end as status_evidence,
   l.entry_into_force::text as entry_into_force, l.in_degree,
   ${HELD_COLUMNS}
@@ -325,6 +328,7 @@ export const splitActRow = (
           signal: r.held_signal ?? '',
           repealedFrom: r.held_repealed_from,
           byActId: r.held_by_act_id,
+          rejected: r.held_rejected === true,
         }
       : null,
 });

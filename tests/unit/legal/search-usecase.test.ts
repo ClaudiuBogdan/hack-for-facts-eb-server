@@ -382,6 +382,14 @@ describe('searchLegal — a citation number is a candidate set (I-21)', () => {
       expect(caveat).toContain('status abrogat; 109');
     });
 
+    it('says that an ordinance was rejected, and by which law', async () => {
+      const caveat = await askLaw(
+        { signal: 'reviewed_text', rejected_by: [2861289] },
+        'iesit-din-vigoare'
+      );
+      expect(caveat).toContain('status iesit-din-vigoare, respinsă prin Legea nr. 9/2026; 109');
+    });
+
     it('does not call a repeal that is still ahead a repeal', async () => {
       const caveat = await askLaw(
         { signal: 'reviewed_text', repealed_from: '2031-12-31', repealed_by: [2861289] },

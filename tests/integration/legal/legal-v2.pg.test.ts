@@ -2751,6 +2751,33 @@ run('legal_v2 on real DDL', () => {
              values ($1, $2, $3, $4, $5, repeat('0', 64))`,
             [act, status, day, by, verdict]
           );
+        // where no text says anything, the only act linked states the repeal of a marked act; a
+        // decree, which promulgates, never does, neither in the history nor in the evidence
+        const [old] = (await q(`select status_evidence from legal.acts where act_id = 14`))
+          .rows as {
+          status_evidence: unknown;
+        }[];
+        await q(`update legal.acts set status_evidence = '{"signals": ["marker"], "abrogated_by": [10]}'
+                  where act_id = 14`);
+        await q(`insert into legal.act_references (source_document_id, ref_index, relation, target_raw,
+                   target_class, target_act_id, resolution)
+                 values ('D10', 96, 'abroga', 'OUG 14/2024', 'domestic', 14, 'unique')`);
+        const repealer = async () => ({
+          stated: (await fresh().legacy.getStatusEvents('14'))
+            ._unsafeUnwrap()
+            .some((e) => e.eventId === '923'),
+          named: (await evidence(fresh(), '14'))?.['abrogated_by'],
+        });
+        expect(await repealer()).toEqual({ stated: true, named: [10] });
+        await q(`update legal.acts set act_type = case act_id when 14 then 'oug' else 'decret' end
+                  where act_id in (10, 14)`);
+        expect(await repealer()).toEqual({ stated: false, named: [] });
+        await q(`delete from legal.act_references where ref_index = 96`);
+        await q(`update legal.acts set act_type = 'lege' where act_id in (10, 14)`);
+        await q(`update legal.acts set status_evidence = $1 where act_id = 14`, [
+          JSON.stringify(old?.status_evidence ?? null),
+        ]);
+
         await review(7, 'in-vigoare', null, null, 'NOT');
         await review(10, 'abrogat', '2024-01-01', 7, 'WHOLE');
         await review(10, 'abrogat-partial', null, 7, 'PART');
@@ -2813,6 +2840,67 @@ run('legal_v2 on real DDL', () => {
         expect((await statuses(fresh()))['14']).toBeNull();
         await q(`delete from legal.act_documents where document_id in ('D14x', 'D14y')`);
         expect((await statuses(fresh()))['14']).toBe('abrogat');
+
+        // an ordinance that a law rejected is out of force and not repealed, also where the set
+        // of repeals or a link says so; until its day it says nothing
+        for (const until of ['abrogat', 'in-vigoare']) {
+          await review(14, until, await day(1), 7, 'REJECTED');
+          expect((await statuses(reviewed))['14']).toBe(before['14']);
+        }
+        await review(14, 'abrogat', '2024-02-02', 7, 'REJECTED');
+        await review(7, 'abrogat', '2024-02-02', 10, 'REJECTED');
+        expect(await statuses(reviewed)).toMatchObject({
+          '7': 'iesit-din-vigoare',
+          '14': 'iesit-din-vigoare',
+        });
+        expect(await evidence(reviewed, '14')).toEqual({
+          signal: 'reviewed_text',
+          rejected_by: [7],
+        });
+        expect(await history('14')).not.toContain('921');
+        mount();
+        expect(
+          await gql(`{ legalAct(actId: "14") { status repeal { from } rejectedBy { actId } } }`)
+        ).toEqual({
+          legalAct: { status: 'IESIT_DIN_VIGOARE', repeal: null, rejectedBy: { actId: '7' } },
+        });
+        // the links say the same on both ends, and that a decree, which promulgated the law, is
+        // only a reference; a filter by relation follows what is said, not what is stored
+        await q(`insert into legal.act_references (source_document_id, ref_index, relation, target_raw,
+                   target_class, target_act_id, resolution) values
+                 ('D7', 95, 'abroga', 'OUG 14/2024', 'domestic', 14, 'unique'),
+                 ('D10', 95, 'abroga', 'OUG 14/2024', 'domestic', 14, 'unique')`);
+        await q(`update legal.acts set act_type = 'oug' where act_id = 14`);
+        await q(`update legal.acts set act_type = 'decret' where act_id = 10`);
+        mount();
+        const linked = (await gql(`{
+          of: legalAct(actId: "14") { timeline { label }
+            all: links(direction: IN) { edges { relation sourceAct { actId } } }
+            repeals: links(direction: IN, relation: [ABROGA]) { edges { relation } }
+            rejections: links(direction: IN, relation: [RESPINGE]) { edges { relation } } }
+          by: legalAct(actId: "7") { links(direction: OUT, relation: [RESPINGE]) { edges { relation targetAct { actId } } } }
+        }`)) as {
+          of: Record<'all' | 'repeals' | 'rejections', { edges: unknown[] }> & {
+            timeline: { label: string }[];
+          };
+          by: { links: { edges: unknown[] } };
+        };
+        expect(linked.of.all.edges).toEqual(
+          expect.arrayContaining([
+            { relation: 'RESPINGE', sourceAct: { actId: '7' } },
+            { relation: 'FACE_REFERIRE', sourceAct: { actId: '10' } },
+          ])
+        );
+        expect(linked.of.repeals.edges).toEqual([]);
+        expect(linked.of.rejections.edges).toEqual([{ relation: 'RESPINGE' }]);
+        expect(linked.by.links.edges).toEqual([
+          { relation: 'RESPINGE', targetAct: { actId: '14' } },
+        ]);
+        const labels = linked.of.timeline.map((entry) => entry.label);
+        expect(labels).toContain('respingere prin Legea nr. 1/2020');
+        expect(labels.join(' ')).not.toContain('abrogare');
+        await q(`delete from legal.act_references where ref_index = 95`);
+        await q(`update legal.acts set act_type = 'lege' where act_id in (10, 14)`);
 
         // withdrawn reviews and a set taken back restore the old answers, and so do
         // rolled-back migrations

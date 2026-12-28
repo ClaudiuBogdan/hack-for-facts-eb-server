@@ -65,21 +65,25 @@ export interface V2HeldStatus {
   readonly signal: string;
   /** The first day without the act, possibly ahead; null when no whole repeal is known. */
   readonly repealedFrom: IsoDate | null;
-  /** The act that repeals it, in whole or in part; null when none or not public. */
+  /** The act that repeals it, in whole or in part, or rejects it; null when none or not public. */
   readonly byActId: string | null;
+  /** `byActId` rejected this ordinance: it is out of force, which is no repeal (usecases.ts, `rejectingLaw`). */
+  readonly rejected: boolean;
 }
 
 const heldEvidence = (held: V2HeldStatus): Record<string, unknown> => ({
   signal: held.signal,
-  ...(held.status === 'abrogat'
-    ? {
-        effective_date: held.repealedFrom,
-        abrogated_by: held.byActId === null ? [] : [Number(held.byActId)],
-      }
-    : held.repealedFrom !== null && {
-        repealed_from: held.repealedFrom,
-        ...(held.byActId !== null && { repealed_by: [Number(held.byActId)] }),
-      }),
+  ...(held.rejected
+    ? { rejected_by: held.byActId === null ? [] : [Number(held.byActId)] }
+    : held.status === 'abrogat'
+      ? {
+          effective_date: held.repealedFrom,
+          abrogated_by: held.byActId === null ? [] : [Number(held.byActId)],
+        }
+      : held.repealedFrom !== null && {
+          repealed_from: held.repealedFrom,
+          ...(held.byActId !== null && { repealed_by: [Number(held.byActId)] }),
+        }),
 });
 
 /** The bridged fields of an act whose status the held texts give. */
