@@ -116,10 +116,13 @@ def company_entries(task, reply):
     selector = scope.get("county") or {}
     codes = selector.get("in") or []
     single = codes[0] if len(codes) == 1 and not selector.get("includeUnknown") else None
-    if task == "roster" and kind == "company_analysis_records":
-        # Complete lists are a valid alternate source for this very small example.
+    if task != "fixed" and kind == "company_analysis_records":
+        # Complete annual lists can support the same sums as a breakdown.
+        # Fixed cohorts require a separate membership check across years.
+        year = item.get("fiscalYear")
         edges = item.get("edges") or []
-        if ((item.get("pageInfo") or {}).get("hasNextPage") is not False
+        if (scope.get("fiscalYear") != year
+                or (item.get("pageInfo") or {}).get("hasNextPage") is not False
                 or item.get("totalCount") != str(len(edges))
                 or len({e["node"]["cui"] for e in edges}) != len(edges)):
             return
@@ -128,13 +131,23 @@ def company_entries(task, reply):
             node = edge["node"]
             if node.get("filed") is not True:
                 continue
+            county = (node.get("county") or {}).get("code")
+            if codes and county not in codes:
+                return
+            seen = set()
             for v in node.get("values", []):
-                if v.get("metric") == "EMPLOYEES" and v.get("status") == "REPORTED":
-                    c = (node.get("county") or {}).get("code")
-                    by_county.setdefault(c, []).append(amount(v.get("value")))
-        for c, values in by_county.items():
-            yield c, item.get("fiscalYear"), {"unit": "HEADCOUNT", "metric": "EMPLOYEES",
-                                              "contributors": str(len(values)), "sum": str(sum(values))}
+                key = v.get("metric")
+                if key not in YEARS[task]:
+                    continue
+                if key in seen:
+                    return
+                seen.add(key)
+                if v.get("status") == "REPORTED":
+                    by_county.setdefault((county, key), []).append(amount(v.get("value")))
+        for (county, key), values in by_county.items():
+            unit = "HEADCOUNT" if key == "EMPLOYEES" else "RON"
+            yield county, year, {"unit": unit, "metric": key,
+                                "contributors": str(len(values)), "sum": str(sum(values))}
         return
     if task == "fixed":
         if item.get("cohortMode") != "REFERENCE_YEAR" or item.get("referenceYear") != 2022:

@@ -81,6 +81,37 @@ class ComparisonEvidenceTests(unittest.TestCase):
         b["item"]["groups"][0]["metric"]["sum"] = None
         self.assertEqual(len(missing("annual", [a, b])), 1)
 
+    def test_complete_record_list_can_support_both_county_rankings(self):
+        def row(cui, county, revenue, people):
+            values = [{"metric": name, "status": "REPORTED" if v is not None else None, "value": v}
+                      for name, v in (("EMPLOYEES", people), ("TURNOVER", revenue))]
+            return {"node": {"cui": cui, "county": {"code": county},
+                             "filed": people is not None, "values": values}}
+
+        scope = {"county": {"in": ["CJ", "IS"]}, "fiscalYear": 2023}
+        edges = [row("91000101", "CJ", "120000.00", "4"), row("91000102", "CJ", "60000", "2"),
+                 row("91000103", "CJ", None, None), row("91000104", "IS", "160000", "4"),
+                 row("91000105", "IS", "42000", "1")]
+        r = result("company_analysis_records",
+                   item={"fiscalYear": 2023, "release": {"releaseId": "7"}, "scope": scope,
+                         "edges": edges, "pageInfo": {"hasNextPage": False}, "totalCount": "5"})
+        self.assertFalse(missing("profile", [r]))
+        self.assertTrue(missing("fixed", [r]))
+        for field, value in [("totalCount", "6"), ("pageInfo", {"hasNextPage": True}),
+                             ("scope", {"fiscalYear": 2024}), ("release", {"releaseId": "8"})]:
+            changed = deepcopy(r)
+            changed["item"][field] = value
+            self.assertTrue(missing("profile", [changed]))
+        bad = deepcopy(r)
+        bad["item"]["edges"][0]["node"]["cui"] = "91000102"
+        self.assertTrue(missing("profile", [bad]))
+        bad = deepcopy(r)
+        values = bad["item"]["edges"][0]["node"]["values"]
+        values.append(values[0])
+        self.assertTrue(missing("profile", [bad]))
+        edges[0]["node"]["values"][1]["status"] = "MISSING"
+        self.assertEqual(missing("profile", [r]), {"TURNOVER/CJ/2023"})
+
     def test_leaders_require_buyers_and_distinct_years(self):
         a = purchase(2023, "92000102", 9)
         b = purchase(2024, "92000101", 8)
