@@ -138,8 +138,10 @@ export function registerBudgetMapTotalsCases(
     return amount === '200.00' ? 'totals' : amount === '207.00' ? 'lines' : String(amount);
   };
 
-  /** A reader whose connection tells `after` about every statement it has finished. */
-  const observed = (after: (statement: string) => Promise<void>): Kysely<ProdDatabase> =>
+  /** A reader whose connection tells `after` about every statement it has finished, and the limit it ran under. */
+  const observed = (
+    after: (statement: string, limit: () => Promise<string>) => Promise<void>
+  ): Kysely<ProdDatabase> =>
     new Kysely<ProdDatabase>({
       dialect: new PostgresDialect({
         pool: {
@@ -148,7 +150,12 @@ export function registerBudgetMapTotalsCases(
             return {
               query: async (text: string, values: readonly unknown[]) => {
                 const result = await client.query(text, [...values]);
-                await after(text);
+                await after(text, async () => {
+                  const shown = await client.query<{ statement_timeout: string }>(
+                    'show statement_timeout'
+                  );
+                  return shown.rows[0]!.statement_timeout;
+                });
                 return result;
               },
               release: () => {
@@ -394,6 +401,15 @@ export function registerBudgetMapTotalsCases(
             () => good().then(() => run(target, 'succeeded', minutesBefore(25 * 60), after)),
           ],
           [
+            `${target}, the earlier of two that began in the same minute ended after the refresh`,
+            'lines',
+            async () => {
+              await good();
+              await run(target, 'succeeded', '2026-12-20T09:30:00Z', '2026-12-20T10:30:00Z');
+              await run(target, 'succeeded', '2026-12-20T09:30:30Z', '2026-12-20T09:40:00Z');
+            },
+          ],
+          [
             `${target}, running since before the refresh`,
             'lines',
             () => good().then(() => run(target, 'running', minutesBefore(25 * 60), null)),
@@ -507,6 +523,22 @@ export function registerBudgetMapTotalsCases(
         other.release();
       }
       expect(told).toEqual(['The stored budget totals could not be checked']);
+    });
+
+    isolated('gives every read its 30 seconds, whether the check passed or failed', async () => {
+      await run(TOTALS, 'succeeded', REFRESH, REFRESH);
+      for (const failing of [false, true]) {
+        const limits: string[] = [];
+        const reader = observed(async (statement, limit) => {
+          const check = statement.includes('etl.load_runs');
+          if (check && failing) throw new Error('no answer');
+          if (check || statement.includes('territory_code')) limits.push(await limit());
+        });
+        (
+          await makeBudgetMapRepo(reader).yearlyAmounts([query(), query()], 'County')
+        )._unsafeUnwrap();
+        expect(limits).toEqual(failing ? ['30s', '30s'] : ['1s', '30s', '30s']);
+      }
     });
 
     isolated('reads the lines and says so when the check itself is not possible', async () => {
