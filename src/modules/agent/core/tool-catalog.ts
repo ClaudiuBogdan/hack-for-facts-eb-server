@@ -25,15 +25,17 @@ export const DATASETS = {
     ro: 'Registrul ONG',
     en: 'NGO registry',
     terms:
-      'ong asociație fundație înregistrare registrul național fără CUI radiere charity nonprofit registration NGO registry RNONG ONG-uri asociații asociației fundații observații associations observations charities nonprofits',
+      'ong asociație fundație înregistrare registrul național fără CUI radiere charity nonprofit registration NGO registry RNONG ONG-uri asociații asociația asociației fundații fundația fundației observații associations observations charities nonprofits',
     packs: {
+      // A name can require registry lookup and then statements by CUI in one expansion.
       ngo: [
         'get_ngo_registry_profile',
         'list_ngo_registry_records',
+        'get_ngo_organization_profile',
         'get_ngo_registry_coverage',
         'get_ngo_registry_record',
       ],
-      'ngo-fiscal': ['get_ngo_profile_overview', 'get_ngo_organization_profile'],
+      'ngo-fiscal': ['get_ngo_profile_overview'],
     },
     companions: [],
   },
@@ -41,7 +43,7 @@ export const DATASETS = {
     ro: 'Întreprinderi publice',
     en: 'Public enterprises',
     terms:
-      'întreprindere de stat întreprinderi publice indicatori control autoritate tutelară state owned enterprise ownership indicators',
+      'întreprindere de stat întreprinderi publice indicatori control autoritate tutelară state owned enterprise ownership indicators AMEPIP întreprinderilor întreprinderii arrears restanțe restanțele',
     packs: {
       enterprises: [
         'search_public_enterprises',
@@ -127,7 +129,7 @@ export const DATASETS = {
     ro: 'Transparența primăriilor',
     en: 'Municipal disclosure',
     terms:
-      'transparență primării organigramă salarii posturi personal publicare primărie staffing salary publication city hall transparency headcount transparența transparenței salariile funcționari payroll salaries',
+      'transparență primării organigramă salarii posturi personal publicare primărie staffing salary publication city hall transparency headcount halls disclosures charts organigrame transparența transparenței salariile funcționari payroll salaries',
     packs: {
       'town-hall': [
         'resolve_primarii_filters',
@@ -142,7 +144,7 @@ export const DATASETS = {
     ro: 'Serii statistice',
     en: 'Statistical series',
     terms:
-      'INS TEMPO matrice statistici populație rezidentă domiciliu locuitori indicator serii statistice population residence domicile inhabitants statistics matrix populația locuitorilor insse populației indicatori demographic residents dataset statistical',
+      'INS TEMPO matrice statistici populație rezidentă domiciliu locuitori indicator serii statistice population residence domicile inhabitants statistics statistica datasets matrix populația locuitorilor insse populației indicatori demographic residents dataset statistical',
     packs: {
       ins: [
         'search_ins_datasets',

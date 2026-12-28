@@ -7,7 +7,8 @@ import { DATASETS, DATASET_IDS, type Dataset } from '@/modules/agent/core/tool-c
 import { ChatRequestSchema } from '@/modules/agent/core/types.js';
 import { makeToolRouter } from '@/modules/agent/shell/tools/tool-turn.js';
 
-import { measure } from '../../../scripts/mcp-eval/report.js';
+import { coverage, measure } from '../../../scripts/mcp-eval/report.js';
+import analytical from '../../fixtures/mcp-eval/analytical.json' with { type: 'json' };
 import { challenges } from '../../fixtures/mcp-eval/challenges.js';
 import { validation } from '../../fixtures/mcp-eval/validation.js';
 import { syntheticCnp } from '../../fixtures/parliament/synthetic-cnp.js';
@@ -79,6 +80,76 @@ describe('bounded bilingual selection', () => {
     }
     expect(rows.filter((r) => r.arm === 'explicit' && !r.reachable)).toEqual([]);
   });
+  it('admits a complete tool path for each bilingual analytical case', () => {
+    const index = buildToolIndex(names);
+    for (const { ro, en, paths } of Object.values(analytical)) {
+      for (const question of [ro, en]) {
+        const view = index.select(question);
+        expect(view.initial.length).toBeLessThanOrEqual(PACK_SIZE);
+        expect(
+          paths.some((path) => coverage(view, path).reachable),
+          question
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('keeps name lookup and NGO financial statements reachable in one expansion', () => {
+    const index = buildToolIndex(names);
+    for (const text of [
+      'How did their revenue change?',
+      'Cum au evoluat veniturile?',
+      'Cheltuielile Fundației Exemplu în 2018',
+    ]) {
+      const { initial, expansions } = index.select(text);
+      const required = ['list_ngo_registry_records', 'get_ngo_organization_profile'];
+      expect(
+        [...expansions.values()].some((pack) =>
+          required.every((key) => initial.includes(key) || pack.includes(key))
+        )
+      ).toBe(true);
+    }
+    const limited = buildToolIndex(names.filter((name) => name !== 'get_ngo_organization_profile'));
+    const view = limited.select('Fundația Exemplu, venituri și bilanț');
+    expect([...view.initial, ...[...view.expansions.values()].flat()]).not.toContain(
+      'get_ngo_organization_profile'
+    );
+  });
+
+  it('keeps the historic observation lookup and an optional fiscal follow-up accessible', () => {
+    const index = buildToolIndex(names);
+    const history = index.select('Show the historical record of this nonprofit');
+    expect(history.initial).toContain('get_ngo_registry_record');
+    const question = index.select(
+      'Câte înregistrări și numere de registru apar pentru ONG în județ? Sunt finanțate?'
+    );
+    expect(
+      coverage(question, [
+        'list_ngo_registry_records',
+        'get_ngo_registry_profile',
+        'get_ngo_organization_profile',
+        'get_ngo_profile_overview',
+      ]).reachable
+    ).toBe(true);
+  });
+
+  it.each([
+    [
+      'Which authority oversees this AMEPIP enterprise and its arrears?',
+      'get_public_enterprise_profile',
+    ],
+    ['Ce venituri a raportat acest ONG?', 'get_ngo_organization_profile'],
+    ['Latest default INS values for a county', 'get_ins_territory_snapshot'],
+    [
+      'Municipal disclosure of organisation charts by town halls',
+      'aggregate_primarii_transparency',
+    ],
+  ])('keeps the first page useful for %s', (text, needed) => {
+    const choice = buildToolIndex(names).select(text);
+    expect(choice.initial).toContain(needed);
+    expect(choice.initial.length).toBeLessThanOrEqual(PACK_SIZE);
+  });
+
   it('uses only registered definitions, with no silent fallback to a different dataset', () => {
     const index = buildToolIndex([direct]);
     expect(index.datasets.map((d) => d.id)).toEqual(['direct']);

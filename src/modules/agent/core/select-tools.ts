@@ -54,10 +54,16 @@ const cues: Readonly<Record<string, string>> = {
     'defalca functionale clasificatii breakdown functional classifications capitole economic economice transfer transferuri transferurile transfers',
   rank_budget_entities: 'rank ranking top clasament primele primelor',
   get_ngo_registry_coverage: 'coverage completeness import complet importate observatii',
+  get_ngo_registry_record: 'observation record historical observatie inregistrarea istorica',
   get_ngo_registry_profile:
     'ambiguous profiles registry number profiluri numar numarul inregistrare',
   get_ngo_profile_overview: 'fiscal ANAF inactivity inactivitate',
-  get_ngo_organization_profile: 'admission admis eligibil',
+  get_ngo_organization_profile:
+    'admission admis eligibil income revenue venituri veniturile financial statements bilant bilanturi',
+  list_public_enterprise_indicators:
+    'indicatori indicators arrears restante restantele plati payments',
+  get_public_enterprise_profile: 'ownership control authority autoritate',
+  search_public_enterprises: 'enterprises intreprinderi intreprinderilor',
   get_election_result: 'turnout valid votes procent voturi prezenta mandate',
   list_election_result_scopes: 'diaspora places scopes',
   list_election_competitors: 'candidates parties candidati competitori',
@@ -71,9 +77,9 @@ const cues: Readonly<Record<string, string>> = {
   list_pnrr_verification_signals: 'signals quality semnale calitate',
   get_pnrr_county: 'county judet judetul',
   get_primarii_entity_transparency: 'published organigrama publicat dovezi evidence',
-  aggregate_primarii_transparency: 'comparison aggregate rata proportie',
-  get_ins_series: 'residence population populatia domiciliu',
-  get_ins_territory_snapshot: 'summary profil snapshot',
+  aggregate_primarii_transparency: 'comparison aggregate rata proportie coverage',
+  get_ins_series: 'residence population populatia domiciliu series seria',
+  get_ins_territory_snapshot: 'summary profil snapshot latest implicit implicite defaults',
   get_budget_approved_series: 'evolution trend evolutie',
   list_budget_approved_records: 'rows records randuri pozitii',
   get_budget_national_execution_series: 'cumulat deficit lunar monthly',
@@ -155,6 +161,17 @@ export function buildToolIndex(names: readonly string[]) {
         let score = 0;
         for (const term of d.terms)
           if (query.has(term)) score += Math.max(1, 6 - (weights.get(term) ?? 0));
+        // Explicit source references should survive competing words such as county or payments.
+        if (
+          (d.id === 'ngo' && hasAny(query, 'ong ngo rnong asociatia fundatia')) ||
+          (d.id === 'enterprises' &&
+            hasAny(
+              query,
+              'amepip enterprise enterprises intreprindere intreprinderi intreprinderilor intreprinderii'
+            )) ||
+          (d.id === 'ins' && hasAny(query, 'ins insse tempo'))
+        )
+          score += 10;
         if (vote && law && (d.id === 'acts' || d.id === 'parliament')) score += 15;
         if (
           d.id === 'identity' &&
