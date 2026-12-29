@@ -134,6 +134,15 @@ const DDL = `
     target_class text not null,
     target_act_id bigint
   );
+  create schema legal_v2;
+  create table legal_v2.acts (act_id bigint, ended boolean, privacy_class text);
+  create table legal_v2.act_citation_keys (
+    act_type text,
+    act_number text,
+    act_year smallint,
+    act_id bigint,
+    privacy_class text
+  );
 `;
 
 const SEED = `

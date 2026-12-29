@@ -2203,6 +2203,157 @@ run('legal_v2 on real DDL', () => {
     }
   });
 
+  it('leaves a citation with the ordinance that the law approves, where both have one number', async () => {
+    // [the words, what the citing act does, the law, the ordinance it is stored with, opens the law]
+    const [L, O] = ['lege:10:2023:', 'oug:10:2023:'];
+    const cases: readonly (readonly [string, string, string, string, boolean])[] = [
+      // the ordinance is named, in another spelling of its number or date: its changes stay its own
+      ['Legea nr. 10/2023 pentru aprobarea OUG nr. 010/2023', 'modifica', L, O, false],
+      [
+        'Legea nr. 1010/2023 pentru aprobarea OUG nr. 1.010/2023',
+        'abroga',
+        'lege:1010:2023:',
+        'oug:1010:2023:',
+        false,
+      ],
+      [
+        'Legea nr. 10/2023 de aprobare a OG nr. 10 din 14/03/2023',
+        'completeaza',
+        L,
+        'og:10:2023:',
+        false,
+      ],
+      ['Legea nr. 10/2023 pentru aprobarea OUG nr. 10 din 14.03.2023', 'suspenda', L, O, false],
+      ['Legea nr. 10/2023 pentru aprobarea OUG nr. 10/2023', 'abroga', L, O, false],
+      ['Legea nr. 10/2023 pentru aprobarea OUG nr. 10/23', 'modifica', L, O, false],
+      ['Legea nr. 10/2023 pentru aprobarea OUG din 14 martie 2023', 'modifica', L, O, false],
+      [
+        'Legea nr. 10/2023 pentru aprobarea OUG nr. 10 privind bugetul pe 2022',
+        'modifica',
+        L,
+        O,
+        false,
+      ],
+      // the law is not certain
+      ['Legea nr. 10/2023 A pentru aprobarea OUG nr. 5/2022', 'face-referire', L, O, false],
+      ['Legea nr. 10/2023 bis pentru aprobarea OUG nr. 5/2022', 'face-referire', L, O, false],
+      // the ordinance has another number or year than the law cited
+      [
+        'Legea nr. 10/2023 pentru aprobarea OUG nr. 5/2022',
+        'face-referire',
+        L,
+        'oug:5:2022:',
+        false,
+      ],
+      ['Legea nr. 10/2023 și OUG nr. 10/2022', 'face-referire', L, 'oug:10:2022:', false],
+      ['Legea nr. 10/2023 privind bugetul', 'face-referire', L, 'oug:5:2023:', false],
+      ['Legea nr. 10/2023 privind bugetul', 'face-referire', L, 'oug:10:2022:', false],
+      // the ordinance named is another one: the link was read from the number of the law
+      ['Legea nr. 10/2023 pentru aprobarea OUG nr. 5/2022', 'modifica', L, O, true],
+      ['Legea nr. 10/2023, modificată prin OUG nr. 5/2022', 'face-referire', L, O, true],
+      ['Legea nr. 10/2023, cu modificările aduse prin OUG nr. 5/2022', 'face-referire', L, O, true],
+      ['Legea nr. 10/2023 (aprobarea OUG nr. 5/2022)', 'face-referire', L, O, true],
+      ['Legea nr. 10/2023 și OUG nr. 5/2022', 'face-referire', L, O, true],
+      ['Legea nr. 10/2023 privind bugetul, OUG nr. 5/2022', 'face-referire', L, O, true],
+      ['Legea nr. 10/2023 pentru aprobarea OUG nr. 10/2022', 'abroga', L, O, true],
+      ['Legea nr. 10/2023 pentru aprobarea OUG nr. 5 din 10 mai 2022', 'face-referire', L, O, true],
+      ['Legea nr. 10/2023 pentru aprobarea OUG nr. 5 din 10.05.2022', 'face-referire', L, O, true],
+      ['Legea nr. 010/2023 pentru aprobarea OUG nr. 5/2022', 'face-referire', L, O, true],
+      ['Legea nr. 10/2023 pentru aprobarea OUG nr. 1.010/2023', 'face-referire', L, O, true],
+    ];
+    const { rows: kept } = await q(
+      'select act_id, act_natural_key, act_type from legal.acts where act_id in (10, 14)'
+    );
+    const key = (schemaName: 'legal' | 'legal_v2', act: number, value: string) =>
+      q(`update ${schemaName}.acts set act_natural_key = $2, act_type = $3 where act_id = $1`, [
+        act,
+        value,
+        value.replace(/:.*/u, ''),
+      ]);
+    interface Act {
+      links: {
+        edges: { relation: string; targetRaw: string; targetAct: { actId: string } | null }[];
+      };
+      timeline: { effectiveDate: string }[];
+      inDegree: number;
+    }
+    const serve = async (words: string) => {
+      mount();
+      const links = 'edges { relation targetRaw targetAct { actId } }';
+      const data = (await gql(`{
+        citing: legalAct(actId: "7") { links(direction: OUT, first: 50) { ${links} } }
+        law: legalAct(actId: "10") { inDegree links(direction: IN, first: 50) { ${links} } }
+        ordinance: legalAct(actId: "14") { inDegree timeline { effectiveDate }
+          links(direction: IN, relation: [MODIFICA, ABROGA, COMPLETEAZA, SUSPENDA, FACE_REFERIRE]) { ${links} } }
+      }`)) as unknown as Record<'citing' | 'law' | 'ordinance', Act>;
+      const own = (act: Act) =>
+        act.links.edges
+          .filter((e) => e.targetRaw === words)
+          .map((e) => `${e.relation} ${e.targetAct?.actId ?? 'none'}`);
+      return {
+        citing: own(data.citing),
+        law: own(data.law),
+        ordinance: own(data.ordinance),
+        history: data.ordinance.timeline.some((e) => e.effectiveDate === '2024-07-07'),
+        counted: [data.law.inDegree, data.ordinance.inDegree],
+      };
+    };
+    try {
+      await key('legal', 14, O);
+      const [law = 0, ordinance = 0] = (await serve('')).counted;
+      await q('update legal.acts set in_degree = in_degree + 1 where act_id = 14');
+      await q(`insert into legal.act_status_events (event_id, act_id, event_kind, effective_date,
+           source_act_id, evidence, event_source, privacy_class) values (942, 14, 'modificare', '2024-07-07', 7,
+           '{"signal": "edge", "source_document_id": "D7", "ref_index": 94}', 'portal', 'public')`);
+      const check = async (words: string, relation: string, opens: boolean, why = words) => {
+        await q('delete from legal.act_references where ref_index = 94');
+        await q(
+          `insert into legal.act_references (source_document_id, ref_index, relation, target_raw,
+             target_class, target_act_id, resolution, confidence)
+           values ('D7', 94, $1, $2, 'oug', 14, 'unique', 0.95)`,
+          [relation, words]
+        );
+        const stored = `${relation.replace('-', '_').toUpperCase()} 14`;
+        const there = [opens ? 'FACE_REFERIRE 10' : stored];
+        expect(await serve(words), why).toEqual({
+          citing: there,
+          law: opens ? there : [],
+          ordinance: opens ? [] : there,
+          history: !opens,
+          counted: opens ? [law + 1, ordinance] : [law, ordinance + 1],
+        });
+      };
+      for (const [words, relation, lawKey, ordinanceKey, opens] of cases) {
+        await key('legal', 10, lawKey);
+        await key('legal_v2', 10, lawKey);
+        await key('legal', 14, ordinanceKey);
+        await check(words, relation, opens);
+      }
+      // two current laws of one number: the citation does not say which
+      await key('legal', 10, L);
+      await key('legal_v2', 10, L);
+      await key('legal', 14, O);
+      const words = 'Legea nr. 10/2023 pentru aprobarea OUG nr. 5/2022';
+      await check(words, 'face-referire', true);
+      await q(`insert into legal_v2.act_citation_keys (act_type, act_number, act_year, act_id)
+               values ('lege', '10', 2023, 8)`);
+      await check(words, 'face-referire', false, 'two laws');
+    } finally {
+      await q(`delete from legal_v2.act_citation_keys where act_number = '10' and act_id = 8`);
+      await q('delete from legal.act_status_events where event_id = 942');
+      await q('delete from legal.act_references where ref_index = 94');
+      await q('update legal.acts set in_degree = in_degree - 1 where act_id = 14');
+      await key('legal_v2', 10, L);
+      for (const row of kept as { act_id: string; act_natural_key: string; act_type: string }[]) {
+        await q('update legal.acts set act_natural_key = $2, act_type = $3 where act_id = $1', [
+          row.act_id,
+          row.act_natural_key,
+          row.act_type,
+        ]);
+      }
+    }
+  });
+
   it('reads nothing from an old record that mixes several acts, on every surface', async () => {
     const surfaces = async () => {
       mount();
