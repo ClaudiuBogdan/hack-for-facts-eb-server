@@ -46,6 +46,55 @@ class PeriodEvidenceTest(unittest.TestCase):
         july = LINK.replace("month=02", "month=07")
         self.assertEqual(cited_periods(dict(reply, link=july), july, SITE), {"2023-07"})
 
+    def test_amount_must_be_a_reported_decimal(self):
+        for value in ("1__60", "1_60", "160 ", " 160", "1e2", "١٦٠", "160\n", "1."):
+            with self.subTest(value=value):
+                reply = series()
+                reply["items"][0]["amount"] = value
+                self.assertEqual(cited_periods(reply, LINK, SITE), set())
+        for value in ("-10.50", "0", "0.000000000000001", 0):
+            reply = series()
+            reply["items"][0]["amount"] = value
+            self.assertEqual(cited_periods(reply, LINK, SITE), {"2023-02"})
+
+    def test_declared_year_bounds_include_the_observation(self):
+        for fields in ({"yearFrom": 2024}, {"yearTo": 2022}, {"yearTo": "2023"},
+                       {"yearFrom": 2024, "yearTo": 2022}, {"yearFrom": True}):
+            with self.subTest(bounds=fields):
+                reply = series()
+                reply["query"].update(fields)
+                self.assertEqual(cited_periods(reply, LINK, SITE), set())
+        for fields in ({"yearFrom": 2023}, {"yearTo": 2023}, {"yearFrom": 2022, "yearTo": 2024}):
+            reply = series()
+            reply["query"].update(fields)
+            self.assertEqual(cited_periods(reply, LINK, SITE), {"2023-02"})
+
+    def test_malformed_evidence_does_not_count_or_abort_the_panel(self):
+        for fields in ({"query": ["stale"]}, {"meta": ["stale"]}, {"items": [None]},
+                       {"items": [{"period": "2023-02", "amount": "5"}]},
+                       {"items": {"period": "2023-02"}}):
+            with self.subTest(fields=fields):
+                self.assertEqual(cited_periods(dict(series(), **fields), LINK, SITE), set())
+        for field in ("normalization", "reportType", "mainCreditorCui"):
+            reply = series()
+            reply["query"][field] = []
+            self.assertFalse(cited_periods(reply, LINK, SITE))
+        for cui in ("", "None", "A", "12345678901"):
+            reply = series()
+            reply["query"]["cui"] = cui
+            url = LINK.replace("840011", cui or "0")
+            self.assertEqual(cited_periods(dict(reply, link=url), url, SITE), set())
+
+        for value in (None, [], {"ok": True, "kind": "timeseries", "items": []}):
+            self.assertFalse(cited_periods(value, LINK, SITE))
+
+    def test_missing_optional_metadata_still_checks_the_actual_point(self):
+        reply = series()
+        reply.pop("meta")
+        self.assertEqual(cited_periods(reply, LINK, SITE), {"2023-02"})
+        self.assertEqual(cited_periods(dict(reply, meta=None), LINK, SITE), {"2023-02"})
+        self.assertFalse(cited_periods(dict(reply, meta=None), LINK.replace("month=02", "month=07"), SITE))
+
     def test_quarter_and_creditor(self):
         reply = series()
         reply["query"].update(frequency="QUARTER", period="2023-Q2", mainCreditorCui="11")
@@ -84,6 +133,8 @@ class PeriodEvidenceTest(unittest.TestCase):
         self.assertEqual(cited_periods(reply, start + " " + end, SITE), {"2022", "2025"})
         for key in ["yearFrom", "yearTo"]:
             self.assertFalse(cited_periods(dict(reply, query={**reply["query"], key: None}), start, SITE))
+        with_float = dict(reply, items=[point("2022", 2022), point("2025", 2025.0)])
+        self.assertFalse(cited_periods(with_float, start + " " + end, SITE))
         reply["meta"]["fromLink"] = end
         self.assertFalse(cited_periods(reply, start, SITE))
 
