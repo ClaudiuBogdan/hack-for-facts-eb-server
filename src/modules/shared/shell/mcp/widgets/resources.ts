@@ -26,9 +26,11 @@ export const ENTITY_SNAPSHOT_WIDGET_URI = entitySnapshotWidgetUri;
 export const widgetMetadata = (description: string, clientBaseUrl: string) => ({
   ui: {
     prefersBorder: false,
-    domain: new URL(clientBaseUrl).origin,
     csp: { connectDomains: [], resourceDomains: [] },
   },
+  // These self-contained views need no stable sandbox. Claude rejects a site URL
+  // in ui.domain. Keep the public link origin in ChatGPT's namespaced metadata.
+  'openai/widgetDomain': new URL(clientBaseUrl).origin,
   'openai/ui': { availableDisplayModes: ['inline'] },
   'openai/widgetDescription': description,
 });

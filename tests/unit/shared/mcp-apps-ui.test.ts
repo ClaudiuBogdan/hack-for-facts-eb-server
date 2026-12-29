@@ -167,14 +167,15 @@ describe('kernel MCP Apps surface', () => {
       expect(widget.mimeType).toBe('text/html;profile=mcp-app');
       const read = await rpc(dispatcher, 'resources/read', { uri: widget.uri });
       const contents = read['contents'] as { mimeType: string; text: string }[];
+      expect(contents[0]).not.toHaveProperty('_meta.ui.domain');
       expect(contents[0]).toMatchObject({
         mimeType: widget.mimeType,
         _meta: {
           ui: {
-            domain: 'https://client.example',
             prefersBorder: false,
             csp: { connectDomains: [], resourceDomains: [] },
           },
+          'openai/widgetDomain': 'https://client.example',
           'openai/ui': { availableDisplayModes: ['inline'] },
           'openai/widgetDescription': expect.any(String),
         },

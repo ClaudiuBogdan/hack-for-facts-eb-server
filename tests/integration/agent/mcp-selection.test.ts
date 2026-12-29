@@ -11,7 +11,7 @@ import { buildAllSourcesApp } from '../../fixtures/all-sources-app.js';
 import { readCatalog } from '../../fixtures/mcp-eval/catalog.js';
 import metadata from '../../fixtures/mcp-eval/metadata.json' with { type: 'json' };
 
-it('serves every configured app from its client origin without network permissions', async () => {
+it('lets the host sandbox every card and retains the public link origin for ChatGPT', async () => {
   const app = await buildAllSourcesApp(true, undefined, {
     PROD_CLIENT_BASE_URL: 'https://client.example',
   });
@@ -30,17 +30,20 @@ it('serves every configured app from its client origin without network permissio
     const widgets =
       (await rpc('resources/list')).resources?.filter((r) => r.uri.startsWith('ui://')) ?? [];
     expect(widgets).toHaveLength(9);
-    for (const { uri } of widgets) {
+    for (const widget of widgets) {
+      const { uri } = widget;
+      expect(widget, uri).not.toHaveProperty('_meta.ui.domain');
       const [item] = (await rpc('resources/read', { uri })).contents ?? [];
+      expect(item, uri).not.toHaveProperty('_meta.ui.domain');
       expect(item, uri).toMatchObject({
         uri,
         mimeType: 'text/html;profile=mcp-app',
         _meta: {
           ui: {
-            domain: 'https://client.example',
             prefersBorder: false,
             csp: { connectDomains: [], resourceDomains: [] },
           },
+          'openai/widgetDomain': 'https://client.example',
           'openai/ui': { availableDisplayModes: ['inline'] },
           'openai/widgetDescription': expect.any(String),
         },

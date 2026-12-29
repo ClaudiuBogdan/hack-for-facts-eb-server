@@ -35,6 +35,8 @@ Pass `"countyCode": "CJ"` to request Cluj localities directly. A card following 
 
 ## Build and test
 
+The host chooses each sandbox origin. The cards use no external network resources and need no persistent origin. Claude rejects a website URL in `_meta.ui.domain`. The [ChatGPT compatibility field](https://developers.openai.com/plugins/reference) `openai/widgetDomain` retains the website origin for link handling. Check native host rendering and submission validation separately.
+
 Use the repository's installed dependencies. The widget build updates the checked-in bundles and their content hashes. Keep previous shipped addresses in the resource declarations so a cached descriptor can still be fetched. Preserve the existing tool IDs and both host metadata aliases.
 
 ```sh
