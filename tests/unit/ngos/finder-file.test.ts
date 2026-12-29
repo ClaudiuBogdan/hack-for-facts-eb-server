@@ -63,13 +63,20 @@ const row: NgoFinderRow = {
   })),
 };
 const asked = { filter: {}, includeNeighbours: false };
-const lines = (rows: readonly NgoFinderRow[], request: NgoFinderQuestion = asked) =>
-  ngoFinderFile({ rows, ...edition }, request, '2027-01-05').split('\r\n');
-const FIRST_ROW = 10;
+const HEADER =
+  'Număr în registru,Data în registru,Denumire,Formă,Stare în registru,Utilitate publică,Județ,Localitate,CIF,Câmpuri cu valori diferite,Activitate,Motiv,Situații financiare,An 1,Venituri 1 (lei),Verificare 1,An 2,Venituri 2 (lei),Verificare 2,An 3,Venituri 3 (lei),Verificare 3,Tendința veniturilor,Starea la ANAF,La data';
+const lines = (rows: readonly NgoFinderRow[]) =>
+  ngoFinderFile({ rows, ...edition }, null).split('\r\n');
+const linesWithNotes = (rows: readonly NgoFinderRow[], question: NgoFinderQuestion = asked) =>
+  ngoFinderFile({ rows, ...edition }, { question, exportedOn: '2027-01-05' }).split('\r\n');
 
 describe('the file of the NGO finder', () => {
-  it('says what was asked, when and from which sources, then names its columns', () => {
-    expect(lines([])).toEqual([
+  it('begins with the names of its columns', () => {
+    expect(lines([])).toEqual([`\uFEFF${HEADER}`, '']);
+  });
+
+  it('says first, with notes, what was asked, when and from which sources', () => {
+    expect(linesWithNotes([])).toEqual([
       '\uFEFF# Organizații din Registrul național ONG, listă filtrată pe transparenta.eu',
       '# Filtre: niciunul',
       '# Exportat la 2027-01-05; organizații în fișier: 0',
@@ -79,9 +86,10 @@ describe('the file of the NGO finder', () => {
       '# Starea fiscală: ANAF; data este pe fiecare rând',
       '# Veniturile sunt în lei, neajustate cu inflația. O celulă goală înseamnă necunoscut, nu zero.',
       '# Tendința compară anii 2025, 2024 și 2023, dacă îi avem pe toți. O celulă goală înseamnă fără tendință, nu venituri constante.',
-      'Număr în registru,Data în registru,Denumire,Formă,Stare în registru,Utilitate publică,Județ,Localitate,CIF,Câmpuri cu valori diferite,Activitate,Motiv,Situații financiare,An 1,Venituri 1 (lei),Verificare 1,An 2,Venituri 2 (lei),Verificare 2,An 3,Venituri 3 (lei),Verificare 3,Tendința veniturilor,Starea la ANAF,La data',
+      HEADER,
       '',
     ]);
+    expect(linesWithNotes([row]).slice(-2)).toEqual(lines([row]).slice(-2));
   });
 
   it("repeats the visitor's filters, each on the one line", () => {
@@ -98,35 +106,36 @@ describe('the file of the NGO finder', () => {
       incomeTrend: { eq: 'mixed' },
       activity: { in: ['active', 'probably_active'] },
     };
-    expect(lines([], { filter, includeNeighbours: true })[1]).toBe(
+    expect(linesWithNotes([], { filter, includeNeighbours: true })[1]).toBe(
       '# Filtre: denumire: Șansă 1 1; număr în registru: 1/A/2001; CIF: RO1000001; județ: CJ și județele vecine; localitate: Huedin; formă: Fundație; stare în registru: Radiat sau Dizolvata; utilitate publică: nu; venituri: de la 0 lei până la 10000 lei; tendința veniturilor: fără o direcție clară; activitate: Activă sau Probabil activă'
     );
-    expect(lines([], { filter: { income: { lte: '-1' } }, includeNeighbours: false })[1]).toBe(
-      '# Filtre: venituri: până la -1 lei'
-    );
+    const upTo = { filter: { income: { lte: '-1' } }, includeNeighbours: false };
+    expect(linesWithNotes([], upTo)[1]).toBe('# Filtre: venituri: până la -1 lei');
   });
 
   it('says when the register already has a newer edition', () => {
     const older = { ...edition, snapshot: { ...edition.snapshot, isCurrent: false } };
-    const text = ngoFinderFile({ rows: [], ...older }, asked, '2027-01-05').split('\r\n');
+    const notes = { question: asked, exportedOn: '2027-01-05' };
+    const text = ngoFinderFile({ rows: [], ...older }, notes).split('\r\n');
     expect(text[4]).toBe(
       '# Registrul are deja un export mai nou; acest fișier încă nu îl folosește.'
     );
-    expect(text).toHaveLength(lines([]).length + 1);
+    expect(text).toHaveLength(linesWithNotes([]).length + 1);
   });
 
   it('writes one line per organization, a negative income as a number', () => {
-    expect(lines([row, row]).slice(FIRST_ROW)).toEqual([
-      ...Array<string>(2).fill(
-        '1/A/2001,2001-02-03,"ASOCIAȚIA ""UNU"", CLUJ",Asociație,Inregistrat,nu,CLUJ,Cluj-Napoca,1000001,,Probabil activă,,da,2025,-1200,,2024,0,de verificat,2019,,neevaluat,în scădere,activă,2026-11-05'
-      ),
+    const cells =
+      '2001-02-03,"ASOCIAȚIA ""UNU"", CLUJ",Asociație,Inregistrat,nu,CLUJ,Cluj-Napoca,1000001,,Probabil activă,,da,2025,-1200,,2024,0,de verificat,2019,,neevaluat,în scădere,activă,2026-11-05';
+    expect(lines([row, { ...row, registryNumber: '2/A/2001' }]).slice(1)).toEqual([
+      `1/A/2001,${cells}`,
+      `2/A/2001,${cells}`,
       '',
     ]);
   });
 
   it('names a row without a published name in the words of the page', () => {
     const unnamed = { ...row, nameWithheld: true, name: '[neutral text of the data]' };
-    expect(lines([unnamed])[FIRST_ROW]).toMatch(
+    expect(lines([unnamed])[1]).toMatch(
       /^1\/A\/2001,2001-02-03,Nume în curs de verificare,Asociație,/u
     );
   });
@@ -148,7 +157,7 @@ describe('the file of the NGO finder', () => {
       incomeTrend: null,
       signals: row.signals.map((signal) => ({ ...signal, value: 'no_approved_cui', asOf: null })),
     };
-    expect(lines([unclear])[FIRST_ROW]).toBe(
+    expect(lines([unclear])[1]).toBe(
       '1/A/2001,,"\'=HYPERLINK(""x"")",Asociație,,,CLUJ,,,"starea, localitatea",Neclară,Intrările organizației din registru au stări diferite.,fără CIF legat,,,,,,,,,,,fără CIF legat,'
     );
   });
@@ -160,7 +169,7 @@ describe('the file of the NGO finder', () => {
       ...NGO_FINDER_WORDS.NgoFinderTrend.map((incomeTrend) => ({ incomeTrend })),
       ...NGO_FINDER_WORDS.NgoFinderConflict.map((conflict) => ({ conflicts: [conflict] })),
       ...NGO_FINDER_WORDS.NgoFinderStatementState.map((statementState) => ({ statementState })),
-    ].map((change) => lines([{ ...row, ...change }])[FIRST_ROW]);
+    ].map((change) => lines([{ ...row, ...change }])[1]);
     const words = Object.values(NGO_FINDER_WORDS).flat();
     const file = texts.join();
     expect(words.filter((word) => word.includes('_') && file.includes(word))).toEqual([]);

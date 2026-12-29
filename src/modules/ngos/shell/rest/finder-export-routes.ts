@@ -30,6 +30,7 @@ const BodySchema = Type.Object(
   {
     filter: Type.Optional(toTypeBox(ngoFinderFilterSpec)),
     includeNeighbours: Type.Optional(Type.Boolean()),
+    includeNotes: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false }
 );
@@ -94,6 +95,7 @@ export const makeNgoFinderExportRoutes =
         userId,
         filter: (body.filter ?? {}) as FilterInput,
         includeNeighbours: body.includeNeighbours ?? false,
+        includeNotes: body.includeNotes ?? false,
         exportedOn: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Bucharest' }),
       });
       if (result.isErr()) {
