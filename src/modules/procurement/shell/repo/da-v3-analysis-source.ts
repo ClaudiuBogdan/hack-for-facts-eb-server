@@ -99,6 +99,7 @@ import type {
   ActiveGeneration,
   AnalysisBreakdownBucketRow,
   AnalysisRepo,
+  BreakdownRanking,
   AnalysisStatsRead,
   CaSupplierNamesPort,
   ConcentrationRead,
@@ -1729,9 +1730,13 @@ export const makeDaV3AnalysisSource = (
           }`.execute(ctx.trx);
           const unknown = unknownR.rows[0] ?? { cnt: '0', wv: '0', awarded: '0.00' };
           const valueBearing = BigInt(totals.withValue) - BigInt(unknown.wv);
-          const rankedBy: 'value' | 'count' =
-            rankBy === 'value' && valueBearing > 0n ? 'value' : 'count';
-          const rank = rankedBy === 'value' ? sql`coalesce(${f.money(dated)}, 0)` : f.rows(dated);
+          const rankedBy: BreakdownRanking =
+            rankBy === 'value' && valueBearing <= 0n ? 'count' : rankBy;
+          const rank = {
+            value: sql`coalesce(${f.money(dated)}, 0)`,
+            count: f.rows(dated),
+            countedCount: f.counted(dated),
+          }[rankedBy];
           const top = await sql<{ key: string; cnt: string; wv: string; awarded: string }>`
           select ${key} as key,
                  (${f.rows(dated)})::text as cnt,

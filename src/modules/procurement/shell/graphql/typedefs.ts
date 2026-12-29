@@ -656,8 +656,11 @@ export const procurementTypeDefs = /* GraphQL */ `
   }
   "Breakdown/facets bucket ranking basis. Default: value where the spend gate allows, else count."
   enum ProcurementRankBy {
+    "Every record: on direct acquisitions a refused or an expired offer counts too."
     count
     value
+    "Direct acquisitions release 1 only: the counted purchases, the ranking to show beside withValueCount."
+    countedCount
   }
   enum ProcurementAnswerability {
     served

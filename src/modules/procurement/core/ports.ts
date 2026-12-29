@@ -282,6 +282,12 @@ export interface AnalysisBreakdownBucketRow {
 }
 
 /** Buckets + the scope totals — from ONE statement, so they reconcile by construction. */
+/**
+ * What a breakdown is ranked and cut by: money, every record, or the counted purchases alone (direct
+ * acquisitions release 1, PROC-NZ8X), the ranking to show beside withValueCount.
+ */
+export type BreakdownRanking = 'value' | 'count' | 'countedCount';
+
 export interface AnalysisBreakdownRead {
   readonly buckets: readonly AnalysisBreakdownBucketRow[];
   readonly totals: AnalysisStatsRead;
@@ -292,7 +298,7 @@ export interface AnalysisBreakdownRead {
    * BEFORE applying top-N and reports `count` here. Never a relabeling: the
    * returned population is the count-ranked one.
    */
-  readonly rankedBy: 'value' | 'count';
+  readonly rankedBy: BreakdownRanking;
   /**
    * The money-build contract grain's supplier breakdowns: the naming of every ranked code, read
    * before ranking under the publication the answer is keyed by (no second lookup).
@@ -484,7 +490,7 @@ export interface AnalysisRepo {
     generation: ActiveGeneration,
     dimension: string,
     topN: number,
-    rankBy: 'value' | 'count'
+    rankBy: BreakdownRanking
   ): Promise<Result<AnalysisBreakdownRead, ApiError>>;
   concentrationFor(
     route: AnalysisRoute,

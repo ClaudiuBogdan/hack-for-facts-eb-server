@@ -33,6 +33,7 @@ import type {
   AnalysisBreakdownBucketRow,
   AnalysisRecordRow,
   AnalysisRepo,
+  BreakdownRanking,
 } from '../../core/ports.js';
 import type { SupplierClearancePort } from '../../core/supplier-naming.js';
 
@@ -134,7 +135,7 @@ export const withDaAnalysisDisclosure = (
   const mergeWithheld = (
     buckets: readonly AnalysisBreakdownBucketRow[],
     publicCodes: ReadonlySet<string>,
-    rankedBy: 'value' | 'count'
+    rankedBy: BreakdownRanking
   ): AnalysisBreakdownBucketRow[] => {
     const named: AnalysisBreakdownBucketRow[] = [];
     const hidden: AnalysisBreakdownBucketRow[] = [];
@@ -160,7 +161,11 @@ export const withDaAnalysisDisclosure = (
             ),
           };
     const measure = (b: AnalysisBreakdownBucketRow) =>
-      new Decimal(rankedBy === 'value' ? (b.valueAwardedSum ?? '0') : b.recordCount);
+      new Decimal(
+        { value: b.valueAwardedSum ?? '0', count: b.recordCount, countedCount: b.withValue }[
+          rankedBy
+        ]
+      );
     const tops = [...named, ...(withheld === null ? [] : [withheld])].sort((a, b) =>
       measure(b).comparedTo(measure(a))
     );

@@ -439,8 +439,10 @@ export const makeCaMoneyAnalysisSource = (
     gen,
     dimension,
     topN,
-    rankBy
+    ranking
   ) => {
+    // The core refuses a ranking by counted purchases on contracts.
+    const rankBy = ranking === 'value' ? 'value' : 'count';
     if (!CA_MONEY_DIMENSIONS.has(dimension)) {
       return err(
         invalidInput(
@@ -552,7 +554,7 @@ export const makeCaMoneyAnalysisSource = (
     rankBy: 'value' | 'count',
     namesPort: CaSupplierNamesPort,
     namesBuildId: string
-  ): Promise<Result<AnalysisBreakdownRead, ApiError>> => {
+  ): Promise<Result<AnalysisBreakdownRead & Pick<CaRanked, 'rankedBy'>, ApiError>> => {
     const read = await keyRowsOf(gen, query, 'supplier');
     if (read.isErr()) return err(read.error);
     const { rows, isPublic } = read.value;

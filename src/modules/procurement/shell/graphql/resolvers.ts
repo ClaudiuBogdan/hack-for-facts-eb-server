@@ -71,7 +71,12 @@ import {
   resolveCpv,
 } from '../../core/usecases.js';
 
-import type { AnalysisRepo, ProcedureCanonicality, ProcurementRepo } from '../../core/ports.js';
+import type {
+  AnalysisRepo,
+  BreakdownRanking,
+  ProcedureCanonicality,
+  ProcurementRepo,
+} from '../../core/ports.js';
 import type {
   DaDetailAvailability,
   DaItem,
@@ -409,7 +414,7 @@ export const makeProcurementResolvers = (
           scope?: RawAnalysisScopeInput | null;
           dimension: BreakdownDimension;
           topN?: number | null;
-          rankBy?: 'value' | 'count' | null;
+          rankBy?: BreakdownRanking | null;
           build?: string | null;
         },
         ctx: unknown
@@ -445,7 +450,7 @@ export const makeProcurementResolvers = (
           scope?: RawAnalysisScopeInput | null;
           dimensions: readonly BreakdownDimension[];
           topN?: number | null;
-          rankBy?: 'value' | 'count' | null;
+          rankBy?: BreakdownRanking | null;
           build?: string | null;
         },
         ctx: unknown
