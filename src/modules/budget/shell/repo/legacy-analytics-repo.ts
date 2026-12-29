@@ -23,6 +23,9 @@
  * pool default is 15 s. The 10,000-point cap fetches one row over and reports
  * `capped` (the usecase logs it) instead of truncating silently.
  *
+ * A chart of many institutions that names nothing a line holds is read from the execution summary
+ * (BUD-G3GQ) while that is as new as the lines: ten years of the country are 36 million lines.
+ *
  * Intentional deltas from legacy (manifest "fix the bugs, document every
  * difference"):
  *  - `aggregate_min/max_amount` applied as HAVING on the period sum (legacy ignored);
@@ -57,12 +60,14 @@ import { execMvTable } from './budget-repo-shared.js';
 import { FUNDING_SOURCE_NO_MATCH } from './filter-helpers.js';
 import { makeFundingSourceMap, type FundingSourceMapLoader } from './funding-source-map.js';
 import { inList, notInNullSafe, legacyEntityConditions } from './legacy-entity-predicates.js';
+import { totalsAreCurrent } from './stored-totals.js';
 import {
   EXECUTION_AMOUNT_COLUMN,
   EXECUTION_REPORT_TYPE_LABELS,
   EXECUTION_REPORT_TYPES,
   FREQUENCY_FLAG_COLUMN,
 } from '../../core/constants.js';
+import { groupedYears } from '../../core/legacy-analytics/grouped-usecase.js';
 import {
   LEGACY_ANALYTICS_MAX_POINTS,
   type LegacyAggregateResult,
@@ -92,7 +97,11 @@ interface AggregatedRow {
   year: number;
   period_value: number;
   amount: string;
+  /** From a summary only: false when it cannot tell the period's total from no value at all. */
+  certain?: boolean;
 }
+
+type AggregateSource = 'lines' | 'summary';
 
 const periodColumn = (frequency: LegacyFrequency): RawBuilder<unknown> =>
   frequency === 'MONTH'
@@ -410,24 +419,69 @@ export const reportedPeriodsSql = (
     sql` union all `
   )}`;
 
-/** The full aggregate statement (exported so tests can EXPLAIN the real SQL). */
-export const legacyAggregateSql = (
+/** What a relation without lines is asked: the institutions, the report type and the periods. */
+const conditionsWithoutLines = (
+  q: LegacyAggregateQuery,
+  toStoredFundingId: (publicId: number) => number | undefined,
+  hasFactDimensions = false
+): Cond[] =>
+  legacyAggregateConditions(q, toStoredFundingId, {
+    amount: sql`0::numeric`,
+    reportTypes: ALL_EXECUTION_REPORT_TYPE_LITERALS,
+    hasAccountCategory: false,
+    hasFactDimensions,
+  });
+
+/**
+ * Whether the execution summary can answer `q`: it holds an institution's total per creditor, report
+ * type and period, so nothing that names a report, a budget sector or a line may be asked. One
+ * institution is as fast from its lines.
+ */
+const summaryCanAnswer = (
   q: LegacyAggregateQuery,
   toStoredFundingId: (publicId: number) => number | undefined
+): boolean =>
+  q.entityCuis?.length !== 1 &&
+  groupedYears(q.period).length > 0 &&
+  [q.reportIds, q.budgetSectorIds, q.exclude?.reportIds, q.exclude?.budgetSectorIds].every(
+    (filter) => filter === undefined
+  ) &&
+  conditionsWithoutLines(q, toStoredFundingId, true).length ===
+    conditionsWithoutLines(q, toStoredFundingId).length;
+
+/** The summary of the frequency under the columns the conditions read on the lines. */
+const summaryRows = (q: LegacyAggregateQuery): RawBuilder<unknown> => {
+  const period = {
+    YEAR: sql``,
+    QUARTER: sql`v.quarter as quarter,`,
+    MONTH: sql`v.month as reporting_month,`,
+  }[q.frequency];
+  return sql`(select v.year as reporting_year, ${period} v.entity_cui, v.main_creditor_cui, v.report_type,
+        v.${sql.ref(q.accountCategory === 'vn' ? 'total_income' : 'total_expense')} as amount,
+        true as ${sql.ref(FREQUENCY_FLAG_COLUMN[q.frequency])}
+      from ${sql.table(execMvTable(q.frequency))} as v)`;
+};
+
+/**
+ * The full aggregate statement (exported so tests can EXPLAIN the real SQL).
+ *
+ * From the summary, a period is `certain` when one of its institutions has an amount other than 0:
+ * the summary holds 0 for a side without a line, and a total of such zeros would read as a figure.
+ */
+export const legacyAggregateSql = (
+  q: LegacyAggregateQuery,
+  toStoredFundingId: (publicId: number) => number | undefined,
+  source: AggregateSource = 'lines'
 ): RawBuilder<AggregatedRow> => {
   const year = sql.ref('eli.reporting_year');
   const period = periodColumn(q.frequency);
-  const amount = amountColumn(q.frequency);
+  const summary = source === 'summary';
+  const amount = summary ? sql.ref('eli.amount') : amountColumn(q.frequency);
   const joins = institutionJoins(q);
-  const where = andConditions(legacyAggregateConditions(q, toStoredFundingId));
-  const zeroWhere = andConditions(
-    legacyAggregateConditions(q, toStoredFundingId, {
-      amount: sql`0::numeric`,
-      reportTypes: ALL_EXECUTION_REPORT_TYPE_LITERALS,
-      hasAccountCategory: false,
-      hasFactDimensions: false,
-    })
-  );
+  const zeroWhere = andConditions(conditionsWithoutLines(q, toStoredFundingId));
+  const where = summary
+    ? zeroWhere
+    : andConditions(legacyAggregateConditions(q, toStoredFundingId));
   // An admitted zero-row report is an observed zero for every line subset.
   // Check for facts BEFORE line filters: a zero YTD after nonzero YTD contains
   // signed compensation rows and must never be replaced by a synthetic zero.
@@ -436,8 +490,10 @@ export const legacyAggregateSql = (
   // (the fence keeps the check of a report's source after the choice of institutions and period).
   return sql<AggregatedRow>`
     with totals as materialized (
-      select ${year} as year, ${period} as period_value, sum(${amount}) as amount
-      from budget.execution_line_items as eli ${joins}
+      select ${year} as year, ${period} as period_value, sum(${amount}) as amount${
+        summary ? sql`, bool_or(${amount} <> 0) as certain` : sql``
+      }
+      from ${summary ? summaryRows(q) : sql`budget.execution_line_items`} as eli ${joins}
       where ${where} group by ${year}, ${period}
     ), reports as not materialized (
       select eli.*, ${year} as year, ${period} as period_value
@@ -446,9 +502,9 @@ export const legacyAggregateSql = (
         where r.stream='execution' and r.financially_admitted) eli ${joins}
       where ${zeroWhere}
     ), amounts as (
-      select year, period_value, amount from totals
+      select year, period_value, amount${summary ? sql`, certain` : sql``} from totals
       union all
-      select g.year, g.period_value, 0::numeric as amount
+      select g.year, g.period_value, 0::numeric as amount${summary ? sql`, true as certain` : sql``}
       from (select distinct r.year, r.period_value from reports r
         where not exists (select from totals t where t.year=r.year
           and t.period_value=r.period_value and t.amount is not null)
@@ -459,7 +515,9 @@ export const legacyAggregateSql = (
             and not exists(select from budget.execution_line_items f
               where f.reporting_year=p.reporting_year and f.report_type=p.report_type and f.report_id=p.report_id)
           or ${categoryZeroPredicate(q)})
-    ) select year,period_value,sum(amount)::text as amount from amounts
+    ) select year,period_value,sum(amount)::text as amount${
+      summary ? sql`,bool_and(certain) as certain` : sql``
+    } from amounts
     group by year,period_value ${havingClause(q, sql`sum(amount)`)}
     order by year,period_value limit ${LEGACY_ANALYTICS_MAX_POINTS + 1}
   `;
@@ -493,12 +551,30 @@ export const makeLegacyAnalyticsRepo = (
 ): LegacyExecutionAggregateRepo & { readonly reportedPeriods: ReadReportedPeriods } => {
   const fundingSourceMap = options?.fundingSourceMap ?? makeFundingSourceMap(db);
 
-  const readRows = <T>(statement: RawBuilder<T>): Promise<T[]> => {
-    const read = async (trx: Db) => {
-      await STATEMENT_TIMEOUT_SQL.execute(trx);
-      return (await statement.execute(trx)).rows;
-    };
-    return db.isTransaction ? read(db) : db.transaction().setAccessMode('read only').execute(read);
+  // One snapshot: a load that commits after the summary was found current is not in the answer.
+  const inTransaction = <T>(run: (trx: Db) => Promise<T>): Promise<T> =>
+    db.isTransaction
+      ? run(db)
+      : db
+          .transaction()
+          .setIsolationLevel('repeatable read')
+          .setAccessMode('read only')
+          .execute(run);
+
+  const rowsOf = async <T>(trx: Db, statement: RawBuilder<T>): Promise<T[]> => {
+    await STATEMENT_TIMEOUT_SQL.execute(trx);
+    return (await statement.execute(trx)).rows;
+  };
+
+  /** Whether the summary is as new as the lines. A failed check is a no; the transaction, which can be the caller's, goes on. */
+  const summaryIsCurrent = async (trx: Db, q: LegacyAggregateQuery): Promise<boolean> => {
+    await sql`savepoint summary_check`.execute(trx);
+    try {
+      return await totalsAreCurrent(trx, groupedYears(q.period));
+    } catch {
+      await sql`rollback to savepoint summary_check`.execute(trx);
+      return false;
+    }
   };
 
   const legacyExecutionAggregate = async (
@@ -510,9 +586,13 @@ export const makeLegacyAnalyticsRepo = (
       const toStoredId = needsFundingMap
         ? (await fundingSourceMap.load()).toStoredId
         : (): number | undefined => undefined;
-      const statement = legacyAggregateSql(q, toStoredId);
-
-      const rows = await readRows(statement);
+      const rows = await inTransaction(async (trx) => {
+        if (summaryCanAnswer(q, toStoredId) && (await summaryIsCurrent(trx, q))) {
+          const summary = await rowsOf(trx, legacyAggregateSql(q, toStoredId, 'summary'));
+          if (summary.length > 0 && summary.every((row) => row.certain === true)) return summary;
+        }
+        return rowsOf(trx, legacyAggregateSql(q, toStoredId));
+      });
       const capped = rows.length > LEGACY_ANALYTICS_MAX_POINTS;
       const kept = capped ? rows.slice(0, LEGACY_ANALYTICS_MAX_POINTS) : rows;
       return ok({
@@ -527,7 +607,7 @@ export const makeLegacyAnalyticsRepo = (
   const reportedPeriods: ReadReportedPeriods = async (series) => {
     try {
       const reported = series.map(() => new Set<string>());
-      for (const row of await readRows(reportedPeriodsSql(series)))
+      for (const row of await inTransaction((trx) => rowsOf(trx, reportedPeriodsSql(series))))
         reported[row.series]?.add(row.x);
       return ok(reported);
     } catch (error) {
