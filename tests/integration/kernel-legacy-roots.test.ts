@@ -294,7 +294,15 @@ describe('legacy client roots on the kernel endpoint (corpus replay over fakes)'
       legacyFactors: factors,
       legacyDimensions: dimensions,
       executionSeries: (inputs) =>
-        nativeExecutionSeries({ aggregate, factors, annualPopulation }, inputs),
+        nativeExecutionSeries(
+          {
+            aggregate,
+            factors,
+            annualPopulation,
+            reportedPeriods: (series) => Promise.resolve(ok(series.map(() => new Set<string>()))),
+          },
+          inputs
+        ),
       entityAnalytics: (input) =>
         groupedEntityAnalytics(
           { grouped, factors, population, annualScopePopulation: annualPopulation },
