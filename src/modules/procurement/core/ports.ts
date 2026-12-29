@@ -300,6 +300,8 @@ export interface AnalysisBreakdownRead {
 export interface ConcentrationRead {
   /** DISTINCT KNOWN suppliers in scope (zero-basis suppliers included). */
   readonly supplierCount: number;
+  /** Those with a counted purchase; null on a source that does not count purchases (PROC-G0YS). */
+  readonly countedSupplierCount: number | null;
   /** Known suppliers whose basis measure is strictly positive. */
   readonly positiveSupplierCount: number;
   /**
@@ -459,13 +461,17 @@ export interface AnalysisRepo {
     generation: ActiveGeneration,
     measure: MeasureId
   ): Promise<Result<readonly AnalysisSeriesRow[], ApiError>>;
-  /** Per-bucket COUNT(DISTINCT key) — the repo buckets; core never re-buckets distincts. */
+  /**
+   * Per-bucket COUNT(DISTINCT key) — the repo buckets; core never re-buckets distincts.
+   * `counted`: only keys with a counted purchase, on direct acquisitions release 1 (PROC-G0YS).
+   */
   distinctSeriesFor(
     route: AnalysisRoute,
     scope: AnalysisScope,
     generation: ActiveGeneration,
     key: 'supplier' | 'authority',
-    bucket: SeriesBucket
+    bucket: SeriesBucket,
+    counted: boolean
   ): Promise<Result<readonly AnalysisDistinctRow[], ApiError>>;
   breakdownFor(
     route: AnalysisRoute,

@@ -24,6 +24,7 @@ import { scopeDims, type AnalysisScope, type ScopeDimField } from './analysis-sc
 import { caMoneyExclusion, caMoneyServes } from './ca-money-scope.js';
 import {
   CORE_ANALYSIS_GRAINS,
+  DISTINCT_MEASURES,
   NO_GENERATION_CAPABILITIES,
   type GenerationCapabilities,
   type AnalysisGrain,
@@ -77,8 +78,6 @@ const SUPPLIER_BREAKDOWN_DIMS: ReadonlySet<BreakdownDimension> = new Set([
   'supplierSiruta',
 ]);
 
-const DISTINCT_MEASURES: readonly MeasureId[] = ['distinctSuppliers', 'distinctAuthorities'];
-
 /** Scope dimensions that anchor a supplier — none exist on the procedure grain. */
 const SUPPLIER_SCOPE_DIMS: readonly ScopeDimField[] = [
   'supplierCui',
@@ -125,6 +124,9 @@ const daV3Exclusion = (
   if (dims.includes('status') || dimension === 'status') return DA_V3_NO_STATUS;
   return undefined;
 };
+
+const DA_COUNTED_PARTIES_RELEASE_1 =
+  'the suppliers and institutions of counted purchases are available on direct acquisitions release 1 only';
 
 const DA_LEGACY_D6_NO_TITLE_SEARCH =
   'title search is unavailable on direct acquisitions: their titles are withheld until reviewed (site-wide D6)';
@@ -360,12 +362,13 @@ export const routeAnalysis = (
     );
   }
 
-  if (measure !== undefined && DISTINCT_MEASURES.includes(measure)) {
-    const measuredKey = measure === 'distinctSuppliers' ? 'supplierCui' : 'authorityCui';
+  const distinct = measure === undefined ? undefined : DISTINCT_MEASURES[measure];
+  if (distinct !== undefined) {
+    const measuredKey = distinct.key === 'supplier' ? 'supplierCui' : 'authorityCui';
     if (scope[measuredKey] !== undefined) {
       return err(
         invalidInput(
-          `${measure} requires the measured key ${measuredKey} to remain free; use recordCount for a scope that fixes it`,
+          `${String(measure)} requires the measured key ${measuredKey} to remain free; use ${distinct.counted ? 'withValueCount' : 'recordCount'} for a scope that fixes it`,
           measuredKey
         )
       );
@@ -437,6 +440,12 @@ export const routeAnalysis = (
       (dims.includes('procedureType') || dimension === 'procedureType')
     ) {
       excluded = DA_NO_PROCEDURE_TYPE;
+    } else if (
+      grain === 'direct_acquisition' &&
+      distinct?.counted === true &&
+      capabilities.directAcquisitionV3 !== true
+    ) {
+      excluded = DA_COUNTED_PARTIES_RELEASE_1;
     } else if (
       grain === 'direct_acquisition' &&
       capabilities.directAcquisitionV3 === true &&

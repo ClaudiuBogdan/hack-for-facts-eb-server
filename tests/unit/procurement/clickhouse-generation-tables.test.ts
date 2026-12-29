@@ -243,7 +243,9 @@ describe('ClickHouse publication table binding', () => {
       )._unsafeUnwrap()[0]?.value
     ).toBe('9.00');
     expect(
-      (await h.repo.distinctSeriesFor({ grain: 'contract' }, scope, g, 'supplier', 'month')).isOk()
+      (
+        await h.repo.distinctSeriesFor({ grain: 'contract' }, scope, g, 'supplier', 'month', false)
+      ).isOk()
     ).toBe(true);
     expect(
       (

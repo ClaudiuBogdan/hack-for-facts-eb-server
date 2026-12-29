@@ -17,7 +17,14 @@ import {
   analysisStats,
 } from '@/modules/procurement/core/analysis-usecases.js';
 
-import { BUILD_ID, fakeAnalysisRepo, generation, statsRead, verdict } from './analysis-fakes.js';
+import {
+  BUILD_ID,
+  PUBLISHED_CAPABILITIES,
+  fakeAnalysisRepo,
+  generation,
+  statsRead,
+  verdict,
+} from './analysis-fakes.js';
 
 import type { AnalysisRepo } from '@/modules/procurement/core/ports.js';
 
@@ -171,11 +178,51 @@ describe('analysisSeries — buckets, laws, undated rules', () => {
       )
     )._unsafeUnwrap();
     const call = calls.find((c) => c.method === 'distinctSeriesFor');
-    expect(call?.params).toEqual(['supplier', 'quarter']); // the REPO buckets
+    expect(call?.params).toEqual(['supplier', 'quarter', false]); // the REPO buckets
     expect(blocks[0]?.points).toEqual([{ bucket: '2024-Q1', value: '12' }]);
     expect(blocks[0]?.meta.caveats.some((c) => c.includes('never be summed across buckets'))).toBe(
       true
     );
+  });
+
+  it.each([
+    ['distinctCountedSuppliers', 'supplier'],
+    ['distinctCountedAuthorities', 'authority'],
+  ] as const)('%s asks for the parties of counted purchases only', async (measure, key) => {
+    const { repo, calls } = fakeAnalysisRepo({
+      generation: generation(undefined, { ...PUBLISHED_CAPABILITIES, directAcquisitionV3: true }),
+      distinct: [
+        {
+          bucket: '2025',
+          value: '2',
+          recordCount: '5',
+          withValue: '3',
+          valueAwardedSum: null,
+        },
+      ],
+    });
+    const blocks = (
+      await analysisSeries(
+        { analysisRepo: repo },
+        { scope: { grain: 'direct_acquisition' }, bucket: 'year', measure }
+      )
+    )._unsafeUnwrap();
+    expect(calls.find((c) => c.method === 'distinctSeriesFor')?.params).toEqual([
+      key,
+      'year',
+      true,
+    ]);
+    expect(blocks[0]?.measure).toBe(measure);
+    expect(blocks[0]?.points).toEqual([{ bucket: '2025', value: '2' }]);
+  });
+
+  it('refuses the parties of counted purchases on contracts by name', async () => {
+    const { repo } = fakeAnalysisRepo();
+    const result = await analysisSeries(
+      { analysisRepo: repo },
+      { scope: { grain: 'contract' }, bucket: 'year', measure: 'distinctCountedSuppliers' }
+    );
+    expect(result._unsafeUnwrapErr().message).toContain("not declared for grain 'contract'");
   });
 
   it('rejects a ratio measure for series (stats-only per the policy table)', async () => {
@@ -288,6 +335,7 @@ describe('analysisBreakdown — topN contract', () => {
 describe('analysisConcentration — basis forcing + Decimal outputs', () => {
   const read = {
     supplierCount: 3,
+    countedSupplierCount: 2,
     positiveSupplierCount: 3,
     measureTotal: '1000.00',
     top1Measure: '600.00',
@@ -311,6 +359,7 @@ describe('analysisConcentration — basis forcing + Decimal outputs', () => {
     const block = blocks[0];
     expect(block?.basis).toBe('value');
     expect(block?.supplierCount).toBe(3);
+    expect(block?.countedSupplierCount).toBe(2);
     expect(block?.top1Share).toBe('0.6000');
     expect(block?.top5Share).toBe('1.0000');
     expect(block?.hhi).toBe('0.4600'); // 0.36 + 0.09 + 0.01
@@ -327,6 +376,7 @@ describe('analysisConcentration — basis forcing + Decimal outputs', () => {
     )._unsafeUnwrap();
     expect(blocks[0]?.basis).toBe('value');
     expect(blocks[0]?.totalRon).toBeNull();
+    expect(blocks[0]?.countedSupplierCount).toBeNull();
     expect(blocks[0]?.meta.answerability).toBe('abstained');
     expect(blocks[0]?.meta.reason).toBe('SPEND_COVERAGE_BELOW_GATE');
     expect(calls.some((c) => c.method === 'concentrationFor')).toBe(false);
@@ -439,6 +489,7 @@ describe('null money is preserved end-to-end (S8)', () => {
     const { repo } = fakeAnalysisRepo({
       concentration: {
         supplierCount: 2,
+        countedSupplierCount: null,
         positiveSupplierCount: 0,
         measureTotal: '0.00',
         top1Measure: '0.00',
@@ -465,6 +516,7 @@ describe('concentration semantics (S7)', () => {
     const { repo } = fakeAnalysisRepo({
       concentration: {
         supplierCount: 3,
+        countedSupplierCount: null,
         positiveSupplierCount: 2,
         measureTotal: '1000.00',
         top1Measure: '600.00',
@@ -743,6 +795,7 @@ describe('association-withheld disclosure (user decision 2026-07-25, finding 2)'
       quality: ALLOW_ALL,
       concentration: {
         supplierCount: 2,
+        countedSupplierCount: null,
         positiveSupplierCount: 2,
         measureTotal: '100.00',
         top1Measure: '60.00',
@@ -827,6 +880,7 @@ describe('association-withheld disclosure (user decision 2026-07-25, finding 2)'
     const { repo } = fakeAnalysisRepo({
       concentration: {
         supplierCount: 2,
+        countedSupplierCount: null,
         positiveSupplierCount: 2,
         measureTotal: '100',
         top1Measure: '60',

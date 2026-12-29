@@ -800,7 +800,7 @@ d('Procurement analysis golden (live prod, active generation required)', () => {
 
     const concentrationGraph = await gql(
       `query($scope:ProcurementAnalysisScopeInput!){ procurementConcentration(scope:$scope,basis:count){
-         grain basis supplierCount top1Share top5Share hhi totalRon
+         grain basis supplierCount countedSupplierCount top1Share top5Share hhi totalRon
          meta { answerability reason policyKey grain valueBasis dateBasis population buildId
                 counts { rows withValue } undatedInScope { count valueRon }
                 provisional caveats canonicalScope }

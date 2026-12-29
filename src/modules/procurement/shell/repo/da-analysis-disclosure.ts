@@ -196,8 +196,10 @@ export const withDaAnalysisDisclosure = (
       plain(route.grain, scope, gen, (s) => repo.statsFor(route, s, gen)),
     seriesFor: (route, scope, gen, measure) =>
       plain(route.grain, scope, gen, (s) => repo.seriesFor(route, s, gen, measure)),
-    distinctSeriesFor: (route, scope, gen, key, bucket) =>
-      plain(route.grain, scope, gen, (s) => repo.distinctSeriesFor(route, s, gen, key, bucket)),
+    distinctSeriesFor: (route, scope, gen, key, bucket, counted) =>
+      plain(route.grain, scope, gen, (s) =>
+        repo.distinctSeriesFor(route, s, gen, key, bucket, counted)
+      ),
     concentrationFor: (route, scope, gen, basis) =>
       plain(route.grain, scope, gen, (s) => repo.concentrationFor(route, s, gen, basis)),
     breakdownFor: async (route, scope, gen, dimension, topN, rankBy) => {

@@ -1197,6 +1197,7 @@ export const makeClickhouseAnalysisRepo = (
     const totals = totalsR.value;
     const empty: ConcentrationRead = {
       supplierCount: 0,
+      countedSupplierCount: null,
       positiveSupplierCount: 0,
       measureTotal: basis === 'value' ? '0.00' : '0',
       top1Measure: basis === 'value' ? '0.00' : '0',
@@ -1259,6 +1260,7 @@ export const makeClickhouseAnalysisRepo = (
       unknownRaw === '0' ? null : basis === 'value' ? baniToRon(unknownRaw) : unknownRaw;
     return ok({
       supplierCount: Number(supplierCountRaw),
+      countedSupplierCount: null,
       positiveSupplierCount: Number(positiveSupplierCountRaw),
       measureTotal:
         basis === 'value'

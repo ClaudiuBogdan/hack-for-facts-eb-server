@@ -94,6 +94,21 @@ describe('grain fan-out (route carries only the grain)', () => {
       'direct_acquisition',
     ]);
   });
+
+  it('counts the parties of counted purchases on direct acquisitions release 1 only (PROC-G0YS)', () => {
+    for (const measure of ['distinctCountedSuppliers', 'distinctCountedAuthorities'] as const) {
+      const release1 = { ...SERVED, directAcquisitionV3: true };
+      expect(
+        routeAnalysis({}, 'series', undefined, measure, release1)
+          ._unsafeUnwrap()
+          .map((route) => route.grain)
+      ).toEqual(['direct_acquisition']);
+      // The legacy facts would count every record under this name: refused, never answered.
+      expect(errorOf({ grain: 'direct_acquisition' }, 'series', undefined, measure)).toContain(
+        'release 1'
+      );
+    }
+  });
 });
 
 describe('combinations the wave-1 rollups rejected now route (ClickHouse serves them)', () => {
@@ -202,6 +217,12 @@ describe('backend-independent semantic rejections still fire, with the field nam
         'distinctAuthorities'
       )
     ).toContain('measured');
+    expect(
+      errorOf({ supplierCui: '11805367' }, 'series', undefined, 'distinctCountedSuppliers')
+    ).toContain('supplierCui to remain free; use withValueCount');
+    expect(
+      errorOf({ authorityCui: '4267117' }, 'series', undefined, 'distinctCountedAuthorities')
+    ).toContain('authorityCui');
   });
 
   it('a breakdown over a dimension the scope already fixes is a single bucket', () => {

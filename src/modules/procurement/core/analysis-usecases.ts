@@ -65,6 +65,7 @@ import { CA_MONEY_DIMENSIONS } from './ca-money-scope.js';
 import { routeAnalysis, type AnalysisRoute } from './combinations.js';
 import {
   DA_NATURAL_PERSON_BUCKET,
+  DISTINCT_MEASURES,
   type FrameworkRoleFilter,
   type GenerationCapabilities,
   SEARCH_WINDOW_MAX,
@@ -314,6 +315,11 @@ export interface AnalysisConcentrationBlock {
   readonly basis: 'value' | 'count';
   /** Distinct KNOWN suppliers in scope; null when the block is gate-blocked. */
   readonly supplierCount: number | null;
+  /**
+   * Direct acquisitions: those with a counted purchase (PROC-G0YS); a refused or an expired offer
+   * alone puts a supplier in `supplierCount` only. Null on every other grain, and when blocked.
+   */
+  readonly countedSupplierCount: number | null;
   readonly top1Share: string | null;
   readonly top5Share: string | null;
   readonly hhi: string | null;
@@ -1303,9 +1309,17 @@ const analysisSeriesRead = async (
       continue;
     }
 
-    if (policy.law === 'distinct') {
-      const key = measure === 'distinctSuppliers' ? 'supplier' : 'authority';
-      const rowsR = await deps.analysisRepo.distinctSeriesFor(route, scope, gen, key, bucket);
+    const distinct = DISTINCT_MEASURES[measure];
+    if (distinct !== undefined) {
+      const { key, counted } = distinct;
+      const rowsR = await deps.analysisRepo.distinctSeriesFor(
+        route,
+        scope,
+        gen,
+        key,
+        bucket,
+        counted
+      );
       if (rowsR.isErr()) return err(rowsR.error);
       const rows = rowsR.value;
       const undated = rows.find((r) => r.bucket === null);
@@ -1921,6 +1935,7 @@ const analysisConcentrationRead = async (
         grain,
         basis,
         supplierCount: null,
+        countedSupplierCount: null,
         top1Share: null,
         top5Share: null,
         hhi: null,
@@ -1944,6 +1959,7 @@ const analysisConcentrationRead = async (
     if (readR.isErr()) return err(readR.error);
     const {
       supplierCount,
+      countedSupplierCount,
       positiveSupplierCount,
       measureTotal,
       top1Measure,
@@ -1998,6 +2014,7 @@ const analysisConcentrationRead = async (
       grain,
       basis,
       supplierCount,
+      countedSupplierCount,
       top1Share: total.greaterThan(0) ? top1.div(total).toFixed(RATIO_DP) : null,
       top5Share: total.greaterThan(0) ? top5.div(total).toFixed(RATIO_DP) : null,
       hhi: hhi !== null ? hhi.toFixed(RATIO_DP) : null,

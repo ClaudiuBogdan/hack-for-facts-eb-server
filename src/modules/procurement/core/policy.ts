@@ -153,6 +153,22 @@ const distinctEntries = (grain: 'contract' | 'direct_acquisition' | 'calloff'): 
   }),
 ];
 
+/** Direct acquisitions release 1 says of each purchase whether it is counted (PROC-G0YS). */
+const countedPartyEntries: PolicyEntry[] = [
+  entry('direct_acquisition', 'distinctCountedSuppliers', {
+    law: 'distinct',
+    legalShapes: ['series'],
+    gateClass: 'count',
+    doc: 'COUNT(DISTINCT supplier) per bucket over counted purchases only; never summed across buckets.',
+  }),
+  entry('direct_acquisition', 'distinctCountedAuthorities', {
+    law: 'distinct',
+    legalShapes: ['series'],
+    gateClass: 'count',
+    doc: 'COUNT(DISTINCT authority) per bucket over counted purchases only; never summed across buckets.',
+  }),
+];
+
 /**
  * Value-basis wave populations (design v1.1). Each value logic is a
  * (grain, measure) pair — no orthogonal basis parameter exists:
@@ -252,6 +268,7 @@ export const POLICY_TABLE: readonly PolicyEntry[] = [
   ...moneyEntries('direct_acquisition'),
   ...distinctEntries('contract'),
   ...distinctEntries('direct_acquisition'),
+  ...countedPartyEntries,
   ...valueBasisEntries,
 ];
 

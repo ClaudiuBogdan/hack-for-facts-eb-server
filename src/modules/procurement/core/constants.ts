@@ -331,8 +331,23 @@ export const MEASURE_IDS = [
   'avgValueAwarded',
   'distinctSuppliers',
   'distinctAuthorities',
+  'distinctCountedSuppliers',
+  'distinctCountedAuthorities',
 ] as const;
 export type MeasureId = (typeof MEASURE_IDS)[number];
+
+/**
+ * The party a distinct measure counts. `counted`: only parties with a counted purchase, on direct
+ * acquisitions release 1 (PROC-G0YS); otherwise a refused or an expired offer names a party too.
+ */
+export const DISTINCT_MEASURES: Readonly<
+  Partial<Record<MeasureId, { readonly key: 'supplier' | 'authority'; readonly counted: boolean }>>
+> = {
+  distinctSuppliers: { key: 'supplier', counted: false },
+  distinctAuthorities: { key: 'authority', counted: false },
+  distinctCountedSuppliers: { key: 'supplier', counted: true },
+  distinctCountedAuthorities: { key: 'authority', counted: true },
+};
 
 /**
  * Per-basis money serving floors (value-basis wave). Basis coverage comes

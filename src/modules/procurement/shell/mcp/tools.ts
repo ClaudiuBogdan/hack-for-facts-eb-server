@@ -476,7 +476,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
         .enum(MEASURE_IDS)
         .optional()
         .describe(
-          'Series measure. For a ceiling-only contract selection, valueCeilingSum is the framework limit.'
+          'Series measure. For a ceiling-only contract selection, valueCeilingSum is the framework limit. distinctSuppliers and distinctAuthorities also count parties of refused or expired direct purchases; the distinctCounted measures do not.'
         ),
       // Core owns the shared integer/range contract so GraphQL and MCP return
       // the same InvalidInput category/message for explicit numeric values.

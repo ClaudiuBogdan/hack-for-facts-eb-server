@@ -51,6 +51,8 @@ const MATRIX: readonly MatrixRow[] = [
   { policyKey: 'contract.distinctAuthorities', shape: 'series' },
   { policyKey: 'direct_acquisition.distinctSuppliers', shape: 'series' },
   { policyKey: 'direct_acquisition.distinctAuthorities', shape: 'series' },
+  { policyKey: 'direct_acquisition.distinctCountedSuppliers', shape: 'series' },
+  { policyKey: 'direct_acquisition.distinctCountedAuthorities', shape: 'series' },
   // Concentration (supplier-carrying grains only)
   { policyKey: 'direct_acquisition.valueAwardedSum', shape: 'concentration' },
   { policyKey: 'contract.valueAwardedSum', shape: 'concentration' },
@@ -71,6 +73,9 @@ describe('structural declarations', () => {
   it('procedure grain declares NO distinct measures (procedures have no supplier)', () => {
     expect(policyFor('procedure', 'distinctSuppliers')).toBeUndefined();
     expect(policyFor('procedure', 'distinctAuthorities')).toBeUndefined();
+    // Only a direct purchase is counted or not (PROC-G0YS).
+    expect(policyFor('contract', 'distinctCountedSuppliers')).toBeUndefined();
+    expect(policyFor('calloff', 'distinctCountedAuthorities')).toBeUndefined();
   });
 
   it('estimated values never rank or concentrate — a separate labeled metric (D2)', () => {

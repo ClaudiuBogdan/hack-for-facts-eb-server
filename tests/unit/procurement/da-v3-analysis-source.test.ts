@@ -108,6 +108,7 @@ const run = async (
         return [
           {
             supplier_count: '0',
+            counted_suppliers: '0',
             positive: '0',
             total: '0',
             top1: '0',
@@ -328,7 +329,7 @@ describe('D6', () => {
       'supplier_disclosure'
     );
     const series = await run(
-      (s) => s.distinctSeriesFor(ROUTE, AUTHORITY, GEN, 'supplier', 'quarter'),
+      (s) => s.distinctSeriesFor(ROUTE, AUTHORITY, GEN, 'supplier', 'quarter', false),
       { rollups: ['da_rollup_authority_supplier_month'] }
     );
     expect((series.result as { isOk: () => boolean }).isOk()).toBe(true);
@@ -340,6 +341,34 @@ describe('D6', () => {
     expect(read).toMatch(
       /select r\.bucket as bucket,\s+count\(distinct case when r\.supplier_ref is null/u
     );
+  });
+
+  it('counts the parties of counted purchases from the rows, never from the stored counts (PROC-G0YS)', async () => {
+    const YEAR: AnalysisScope = { grain: 'direct_acquisition', year: 2025 };
+    const rollups = ['da_rollup_distinct', 'da_rollup_supplier_month', 'da_rollup_authority_month'];
+    for (const key of ['supplier', 'authority'] as const) {
+      const counted = await run((s) => s.distinctSeriesFor(ROUTE, YEAR, GEN, key, 'year', true), {
+        rollups,
+      });
+      expect((counted.result as { isOk: () => boolean }).isOk()).toBe(true);
+      expect(counted.sql).toContain('count(distinct case when r.counted_purchases > 0 then ');
+      expect(counted.sql).not.toContain('distinct_authorities');
+      expect(counted.sql).not.toContain('distinct_public_suppliers');
+      // Every record: the stored count of the whole release still answers it.
+      const every = await run((s) => s.distinctSeriesFor(ROUTE, YEAR, GEN, key, 'year', false), {
+        rollups,
+      });
+      expect(every.sql).toContain('da_rollup_distinct');
+      expect(every.sql).not.toContain('count(distinct');
+    }
+    const live = await run((s) =>
+      s.distinctSeriesFor(ROUTE, AUTHORITY, GEN, 'supplier', 'year', true)
+    );
+    expect(live.sql).toContain('count(distinct case when p.counted then ');
+    const plain = await run((s) =>
+      s.distinctSeriesFor(ROUTE, AUTHORITY, GEN, 'supplier', 'year', false)
+    );
+    expect(plain.sql).toContain('count(distinct case when p.supplier_party_id is null');
   });
 
   it('scopes a rollup supplier through supplier_disclosure only, never joining it', async () => {
@@ -708,13 +737,13 @@ describe('party joins', () => {
       ['concentration', (s) => s.concentrationFor(ROUTE, YEAR, GEN, 'value'), true],
       [
         'distinct suppliers',
-        (s) => s.distinctSeriesFor(ROUTE, YEAR, GEN, 'supplier', 'year'),
+        (s) => s.distinctSeriesFor(ROUTE, YEAR, GEN, 'supplier', 'year', false),
         true,
       ],
       ['by authority', (s) => s.breakdownFor(ROUTE, YEAR, GEN, 'authority', 10, 'value'), false],
       [
         'distinct authorities',
-        (s) => s.distinctSeriesFor(ROUTE, YEAR, GEN, 'authority', 'year'),
+        (s) => s.distinctSeriesFor(ROUTE, YEAR, GEN, 'authority', 'year', false),
         false,
       ],
       ['stats', (s) => s.statsFor(ROUTE, YEAR, GEN), false],
@@ -821,7 +850,11 @@ describe('party joins', () => {
       ],
       ['stats', (s) => s.statsFor(ROUTE, SCOPE, GEN), []],
       ['by cpv group', (s) => s.breakdownFor(ROUTE, SCOPE, GEN, 'cpvGroup', 10, 'value'), []],
-      ['distinct suppliers', (s) => s.distinctSeriesFor(ROUTE, SCOPE, GEN, 'supplier', 'year'), []],
+      [
+        'distinct suppliers',
+        (s) => s.distinctSeriesFor(ROUTE, SCOPE, GEN, 'supplier', 'year', false),
+        [],
+      ],
       [
         'records',
         (s) => s.recordsFor(ROUTE, SCOPE, GEN, { sort: 'date_desc', offset: 0, limit: 25 }),
@@ -1547,7 +1580,7 @@ describe('supplier and buyer territory on live purchases', () => {
     ['counts', (s) => s.seriesFor(ROUTE, scope, GEN, 'recordCount')],
     ['amounts', (s) => s.seriesFor(ROUTE, scope, GEN, 'valueAwardedSum')],
     ['breakdown', (s) => s.breakdownFor(ROUTE, scope, GEN, 'cpvDivision', 10, 'value')],
-    ['distincts', (s) => s.distinctSeriesFor(ROUTE, scope, GEN, 'authority', 'year')],
+    ['distincts', (s) => s.distinctSeriesFor(ROUTE, scope, GEN, 'authority', 'year', false)],
     ['concentration', (s) => s.concentrationFor(ROUTE, scope, GEN, 'value')],
   ];
   it.each(reads)(
@@ -1604,7 +1637,7 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
   const SHAPES: [string, (s: Source) => Promise<unknown>][] = [
     ['stats', (s) => s.statsFor(ROUTE, SCOPED, GEN)],
     ['series', (s) => s.seriesFor(ROUTE, SCOPED, GEN, 'recordCount')],
-    ['distinct series', (s) => s.distinctSeriesFor(ROUTE, SCOPED, GEN, 'authority', 'year')],
+    ['distinct series', (s) => s.distinctSeriesFor(ROUTE, SCOPED, GEN, 'authority', 'year', false)],
     ['breakdown', (s) => s.breakdownFor(ROUTE, SCOPED, GEN, 'cpvDivision', 10, 'value')],
     ['concentration', (s) => s.concentrationFor(ROUTE, SCOPED, GEN, 'value')],
     [

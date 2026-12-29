@@ -405,6 +405,8 @@ interface Facts {
   rows(pred: Sql): Sql;
   /** Counted purchases matching `pred`. */
   counted(pred: Sql): Sql;
+  /** Whether a row holds a counted purchase (a rollup's row: at least one). */
+  readonly hasCounted: Sql;
   /** Σ counted value of counted purchases matching `pred` (NULL when none summed). */
   money(pred: Sql): Sql;
   readonly authority: Sql;
@@ -470,6 +472,7 @@ const liveFacts = (ctx: Ctx, geo: boolean, pointReads: boolean, joins: PartyJoin
     base: servedPurchase(ctx.servedFrom),
     rows: (pred) => sql`count(*) filter (where ${pred})`,
     counted: (pred) => sql`count(*) filter (where ${pred} and p.counted)`,
+    hasCounted: sql`p.counted`,
     money: (pred) => sql`sum(p.counted_value) filter (where ${pred} and p.counted)`,
     authority: sql`case when b.fiscal_code_status = 'valid' then b.fiscal_code_clean end`,
     authorityScope: (code) =>
@@ -534,6 +537,7 @@ const rollupFacts = (ctx: Ctx, table: string, keys: readonly RollupKey[], geo = 
     base: sql`r.purchases > 0`,
     rows: (pred) => sql`coalesce(sum(r.purchases) filter (where ${pred}), 0)`,
     counted: (pred) => sql`coalesce(sum(r.counted_purchases) filter (where ${pred}), 0)`,
+    hasCounted: sql`r.counted_purchases > 0`,
     money: (pred) => sql`sum(r.counted_value) filter (where ${pred} and r.counted_purchases > 0)`,
     authority: sql`r.authority_cui`,
     authorityScope: (code) => sql`r.authority_cui = ${code}`,
@@ -1603,9 +1607,10 @@ export const makeDaV3AnalysisSource = (
     scope,
     gen,
     key,
-    bucket
+    bucket,
+    counted
   ) =>
-    cached(gen.buildId, scope, ['distinct', key, bucket], (seen) =>
+    cached(gen.buildId, scope, ['distinct', key, bucket, counted], (seen) =>
       snapshot(
         db,
         STATEMENT_TIMEOUT_MS,
@@ -1613,7 +1618,9 @@ export const makeDaV3AnalysisSource = (
         async (snap) => {
           const ctx = await withTerritorySupplierKeys(snap, scope);
           const dimension = key === 'supplier' ? 'supplier' : 'authority';
+          // The stored counts of the whole release are over every record, never the counted ones.
           if (
+            !counted &&
             windowOnly(scope) &&
             windowAligned(scope, bucket) &&
             ctx.rollups.has(DISTINCT_ROLLUP) &&
@@ -1639,6 +1646,7 @@ export const makeDaV3AnalysisSource = (
           if (grouped.isErr()) return err(grouped.error);
           const { c, key: keyExpr } = grouped.value;
           const f = c.facts;
+          const counting = counted ? sql`case when ${f.hasCounted} then ${keyExpr} end` : keyExpr;
           const result = await sql<{
             bucket: string | null;
             value: string;
@@ -1647,7 +1655,7 @@ export const makeDaV3AnalysisSource = (
             awarded: string | null;
           }>`
           select ${grouped.value.bucket(bucket)} as bucket,
-                 count(distinct ${keyExpr})::text as value,
+                 count(distinct ${counting})::text as value,
                  (${f.rows(sql`true`)})::text as record_count,
                  (${f.counted(sql`true`)})::text as with_value,
                  ${countedSum(f, sql`true`)} as awarded
@@ -1803,6 +1811,7 @@ export const makeDaV3AnalysisSource = (
           const fmt = (x: Sql) => sql`coalesce(${x}, 0)::text`;
           const result = await sql<{
             supplier_count: string;
+            counted_suppliers: string;
             positive: string;
             total: string;
             top1: string;
@@ -1811,13 +1820,14 @@ export const makeDaV3AnalysisSource = (
             unknown: string | null;
           }>`
           with g as (
-            select ${keyR.value.key} as key, ${measure} as m
+            select ${keyR.value.key} as key, ${measure} as m, ${f.counted(dated)} > 0 as has_counted
             ${f.from}
             where ${where}
             group by 1
             ${datedHaving(c)}
           ), pos as (select m from g where key is not null and m > 0)
           select (select count(*) from g where key is not null)::text as supplier_count,
+                 (select count(*) from g where key is not null and has_counted)::text as counted_suppliers,
                  (select count(*) from pos)::text as positive,
                  ${fmt(sql`(select sum(m) from pos)`)} as total,
                  ${fmt(sql`(select max(m) from pos)`)} as top1,
@@ -1827,12 +1837,14 @@ export const makeDaV3AnalysisSource = (
           const row = result.rows[0];
           if (row === undefined) return err(databaseError('concentration returned no row'));
           const count = Number(row.supplier_count);
+          const countedSuppliers = Number(row.counted_suppliers);
           const positive = Number(row.positive);
-          if (!Number.isSafeInteger(count) || !Number.isSafeInteger(positive))
+          if (![count, countedSuppliers, positive].every(Number.isSafeInteger))
             return err(databaseError('concentration supplier count is not an exact integer'));
           const unknownIsZero = row.unknown === null || new Decimal(row.unknown).isZero();
           return ok({
             supplierCount: count,
+            countedSupplierCount: countedSuppliers,
             positiveSupplierCount: positive,
             measureTotal: row.total,
             top1Measure: row.top1,
