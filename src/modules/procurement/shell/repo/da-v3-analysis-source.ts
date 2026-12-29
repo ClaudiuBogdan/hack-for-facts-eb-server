@@ -753,9 +753,10 @@ const compile = (
   dimension?: string,
   live = false,
   pointReads = false,
-  // False for a read that never names the supplier (a breakdown's or concentration's scope
-  // totals): the supplier is not joined, whatever the dimension (same rollup choice).
-  readsSupplier = true
+  // False for a read that names no party (a breakdown's or concentration's scope totals): neither
+  // is joined, whatever the dimension (same rollup choice). A party is at most one row per purchase,
+  // so leaving it out changes no count and no sum.
+  readsParty = true
 ): Result<Compiled, ApiError> => {
   for (const [field, message] of REFUSED_SCOPE)
     if (scope[field] !== undefined) return err(invalidInput(message, field));
@@ -768,8 +769,8 @@ const compile = (
   // The parties the live aggregate reads: the buyer for its code or geography, the supplier
   // for its key. A records page (pointReads) probes both for each row it lists.
   const joins: PartyJoins = {
-    buyer: pointReads || geo || dimension === 'authority',
-    supplier: pointReads || (readsSupplier && dimension === 'supplier'),
+    buyer: pointReads || geo || (readsParty && dimension === 'authority'),
+    supplier: pointReads || (readsParty && dimension === 'supplier'),
   };
   const f =
     rollup === null
@@ -909,14 +910,25 @@ const withBuyerKeys = async (ctx: Ctx, scope: AnalysisScope, dimension: string):
 };
 
 /**
- * A buyer territory with a supplier forces live facts. With both filters, the party subquery hides the
- * supplier's size from the planner and can turn one dated lookup into a scan of all years.
+ * A supplier with a buyer territory, or with a CPV code where no monthly table holds the scope and
+ * the dimension, is read from the purchases: by the supplier's party ids, looked up first. With one
+ * buyer's code beside the category the planner starts from the smaller side: that stays its choice.
  * Bind only the keys the existing gate permits, after name clearance and before any
  * aggregate in this repeatable-read transaction. Other scopes retain their current plans.
  */
-const withTerritorySupplierKeys = async (ctx: Ctx, scope: AnalysisScope): Promise<Ctx> => {
+const withSupplierKeys = async (
+  ctx: Ctx,
+  scope: AnalysisScope,
+  dimension?: string
+): Promise<Ctx> => {
+  const liveCategory =
+    scope.authorityCui === undefined &&
+    [scope.cpvDivision, scope.cpvGroup, scope.cpvClass, scope.cpvCategory, scope.cpvCode].some(
+      (code) => code !== undefined
+    ) &&
+    chooseRollup(ctx, scope, dimension) === null;
   if (
-    scope.buyerSiruta === undefined ||
+    (scope.buyerSiruta === undefined && !liveCategory) ||
     scope.supplierCui === undefined ||
     !ctx.privacy ||
     ctx.clearedSupplier !== withoutLeadingZeros(scope.supplierCui)
@@ -927,6 +939,8 @@ const withTerritorySupplierKeys = async (ctx: Ctx, scope: AnalysisScope): Promis
     where pp.party_kind = 'supplier' and pp.fiscal_code_status = 'valid'
       and pp.fiscal_code_clean = ${ctx.clearedSupplier}${disclosedPartySql(ctx.disclosedColumn)}
     order by 1, 2`.execute(ctx.trx);
+  // The buyers join as one hash for the rest of this transaction (as `hashSupplierJoin`).
+  if (scope.buyerSiruta === undefined) await sql`set local enable_nestloop = off`.execute(ctx.trx);
   return { ...ctx, supplierKeys: keys.rows };
 };
 
@@ -1483,7 +1497,7 @@ export const makeDaV3AnalysisSource = (
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
         async (snap) => {
-          const ctx = await withTerritorySupplierKeys(snap, scope);
+          const ctx = await withSupplierKeys(snap, scope);
           const c = compile(ctx, scope);
           if (c.isErr()) return err(c.error);
           return ok(await readStats(ctx, c.value, scope));
@@ -1500,7 +1514,7 @@ export const makeDaV3AnalysisSource = (
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
         async (snap) => {
-          const ctx = await withTerritorySupplierKeys(snap, scope);
+          const ctx = await withSupplierKeys(snap, scope);
           const c = compile(ctx, scope);
           if (c.isErr()) return err(c.error);
           const f = c.value.facts;
@@ -1616,8 +1630,8 @@ export const makeDaV3AnalysisSource = (
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
         async (snap) => {
-          const ctx = await withTerritorySupplierKeys(snap, scope);
           const dimension = key === 'supplier' ? 'supplier' : 'authority';
+          const ctx = await withSupplierKeys(snap, scope, dimension);
           // The stored counts of the whole release are over every record, never the counted ones.
           if (
             !counted &&
@@ -1693,7 +1707,7 @@ export const makeDaV3AnalysisSource = (
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
         async (snap) => {
-          const scopedKeys = await withTerritorySupplierKeys(snap, scope);
+          const scopedKeys = await withSupplierKeys(snap, scope, dimension);
           const ctx =
             dimension === 'supplier'
               ? await withBuyerKeys(scopedKeys, scope, dimension)
@@ -1710,7 +1724,7 @@ export const makeDaV3AnalysisSource = (
           if (grouped.isErr()) return err(grouped.error);
           const { c, key } = grouped.value;
           const f = c.facts;
-          // The scope's totals never name a supplier: compiled without the supplier join.
+          // The scope's totals name no party: compiled without the party joins.
           const whole = compile(ctx, scope, dimension, false, false, false);
           if (whole.isErr()) return err(whole.error);
           const totals = await readStats(ctx, whole.value, scope);
@@ -1789,7 +1803,7 @@ export const makeDaV3AnalysisSource = (
         gen.buildId,
         async (snap) => {
           const ctx = await withBuyerKeys(
-            await withTerritorySupplierKeys(snap, scope),
+            await withSupplierKeys(snap, scope, 'supplier'),
             scope,
             'supplier'
           );
