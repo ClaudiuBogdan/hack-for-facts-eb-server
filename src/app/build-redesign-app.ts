@@ -723,6 +723,7 @@ export const registerRedesignSurface = async (
     moduleSlices.push(pnrr.graphqlSlice);
     moduleResolvers.push(pnrr.graphqlResolvers);
     moduleMcpTools.push(...pnrr.mcpTools);
+    moduleMcpResources.push(...pnrr.mcpResources);
     pnrrRestPlugin = pnrr.restPlugin;
   }
 
@@ -779,6 +780,7 @@ export const registerRedesignSurface = async (
     moduleSlices.push(insNative.graphqlSlice);
     moduleResolvers.push(insNative.graphqlResolvers);
     moduleMcpTools.push(...insNative.mcpTools);
+    moduleMcpResources.push(...insNative.mcpResources);
     sitemapSources.push(...insNative.sitemapSources);
   }
   // Factor set 2, admitted only while its promotion is recorded (the legacy pin
@@ -1057,6 +1059,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
     moduleSlices.push(legal.graphqlSlice);
     moduleResolvers.push(legal.graphqlResolvers);
     moduleMcpTools.push(...legal.mcpTools);
+    moduleMcpResources.push(...legal.mcpResources);
     // The cacheable TLDF render routes (ETag / If-None-Match / Cache-Control on
     // a large immutable-per-generation artifact — the parliament-transcript
     // pattern). GraphQL carries only `LegalDocument.render` availability.

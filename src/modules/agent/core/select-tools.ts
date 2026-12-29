@@ -53,7 +53,7 @@ const cues: Readonly<Record<string, string>> = {
   compare_budget_lines:
     'differences difference changes change growth fall increase increases decrease decreases crestere cresterea scadere scaderea diferenta diferente diferentele cresteri cresterile scaderi scaderile crescut scazut',
   aggregate_budget_by_classification:
-    'defalca functionale clasificatii breakdown functional classifications capitole economic economice transfer transferuri transferurile transfers',
+    'defalca functionale clasificatii breakdown functional classifications capitole economic economice grupe categorii categories groups transfer transferuri transferurile transfers',
   rank_budget_entities: 'rank ranking top clasament primele primelor',
   get_ngo_registry_coverage: 'coverage completeness import complet importate observatii',
   get_ngo_registry_record: 'observation record historical observatie inregistrarea istorica',
@@ -80,7 +80,10 @@ const cues: Readonly<Record<string, string>> = {
   get_pnrr_county: 'county judet judetul',
   get_primarii_entity_transparency: 'published organigrama publicat dovezi evidence',
   aggregate_primarii_transparency: 'comparison aggregate rata proportie coverage',
-  get_ins_series: 'residence population populatia domiciliu series seria',
+  get_ins_series:
+    'residence resident population inhabitants populatia locuitori domiciliu domicile series seria',
+  compare_ins_population:
+    'schimbare schimbat variația creștere scădere scăzut hartă județe localități change changed growth decline counties map localities',
   get_ins_territory_snapshot: 'summary profil snapshot latest implicit implicite defaults',
   get_budget_approved_series: 'evolution trend evolutie series approvals aprobari',
   list_budget_approved_records: 'rows records randuri pozitii',

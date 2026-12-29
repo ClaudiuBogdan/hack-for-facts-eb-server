@@ -54,6 +54,10 @@ export const buildAllSourcesApp = async (
   const config = loadRedesignConfig({ ...ENV, ...settings });
   const built = await buildRedesignApp({
     kernelConfig: { ...config.kernel, loadHiddenNames: () => Promise.resolve([]) },
+    // Mirror both entrypoints, including the origin passed to source-owned MCP resources.
+    ...(config.kernel.clientBaseUrl !== undefined && {
+      clientBaseUrl: config.kernel.clientBaseUrl,
+    }),
     logLevel: 'silent',
     corsAllowedOrigins: [],
     trustProxy: config.trustProxy,

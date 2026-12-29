@@ -9,23 +9,30 @@
 
 import './shell/db/schema.js';
 
+import {
+  appResource,
+  type ContributorRegistry,
+  type GraphqlSlice,
+  type KernelMcpResource,
+  type KernelMcpTool,
+  type NaturalPersonFormRepo,
+  type ProdDatabase,
+  type SourceContributor,
+} from '@/modules/shared/index.js';
+
 import { maskedPnrrRepo } from './core/served-names.js';
 import { makePnrrContributor } from './shell/contributor.js';
 import { makePnrrResolvers } from './shell/graphql/resolvers.js';
 import { pnrrTypeDefs } from './shell/graphql/typedefs.js';
 import { makePnrrMcpTools } from './shell/mcp/tools.js';
+import {
+  pnrrProgressWidgetHtml,
+  pnrrProgressWidgetUri,
+} from './shell/mcp/widgets/pnrr-progress.gen.js';
 import { makePnrrRepo } from './shell/repo/pnrr-repo.js';
 import { makePnrrRestRoutes } from './shell/rest/routes.js';
 
 import type { PnrrRepository } from './core/ports.js';
-import type {
-  ContributorRegistry,
-  GraphqlSlice,
-  KernelMcpTool,
-  NaturalPersonFormRepo,
-  ProdDatabase,
-  SourceContributor,
-} from '@/modules/shared/index.js';
 import type { FastifyPluginAsync } from 'fastify';
 import type { Kysely } from 'kysely';
 
@@ -43,6 +50,7 @@ export interface PnrrModule {
   readonly graphqlSlice: GraphqlSlice;
   readonly graphqlResolvers: Record<string, unknown>;
   readonly mcpTools: readonly KernelMcpTool[];
+  readonly mcpResources: readonly KernelMcpResource[];
   readonly restPlugin: FastifyPluginAsync;
   readonly contributor: SourceContributor;
 }
@@ -58,6 +66,16 @@ export const makePnrrModule = (deps: PnrrModuleDeps): PnrrModule => {
     graphqlSlice: { source: 'pnrr', typeDefs: pnrrTypeDefs },
     graphqlResolvers: makePnrrResolvers({ repo, registry: deps.registry }),
     mcpTools: makePnrrMcpTools({ repo, clientBaseUrl }),
+    mcpResources: [
+      appResource(clientBaseUrl, {
+        name: 'pnrr-progress-widget',
+        title: 'Progres raportat — Transparenta.eu',
+        description:
+          'Shows dated observations for one PNRR project and any supported endpoint changes.',
+        uri: pnrrProgressWidgetUri,
+        text: pnrrProgressWidgetHtml,
+      }),
+    ],
     restPlugin: makePnrrRestRoutes({ repo }),
     contributor,
   };

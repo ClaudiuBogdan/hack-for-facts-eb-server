@@ -1,4 +1,4 @@
-import { formatCurrency, formatNumber } from '../lib/format.js';
+import { formatCurrency, formatNumber, say } from '../lib/format.js';
 
 /** One kind of money of a direction; its sums mean what the direction's own do. */
 interface FlowKindView {
@@ -34,7 +34,7 @@ export const flowPeriod = (flow: FlowSummaryView | undefined): string => {
 };
 
 const recordsOf = (count: number): string =>
-  `${formatNumber(count)} ${count === 1 ? 'înregistrare' : 'înregistrări'}`;
+  `${formatNumber(count)} ${count === 1 ? say('înregistrare', 'record') : say('înregistrări', 'records')}`;
 
 export const flowStat = (label: string, flow: FlowSummaryView | undefined): SnapshotStat => {
   const partial =
@@ -46,32 +46,34 @@ export const flowStat = (label: string, flow: FlowSummaryView | undefined): Snap
   if (flow?.count !== undefined) {
     detail.push(
       flow.knownAmountCount !== undefined && flow.knownAmountCount < flow.count
-        ? `Valori cunoscute pentru ${formatNumber(flow.knownAmountCount)} din ${recordsOf(flow.count)}`
+        ? `${say('Valori cunoscute pentru', 'Amounts known for')} ${formatNumber(flow.knownAmountCount)} ${say('din', 'of')} ${recordsOf(flow.count)}`
         : recordsOf(flow.count)
     );
     if (flow.count > 0 && flow.knownAmountCount === undefined) {
-      detail.push('Acoperirea sumelor este necunoscută');
+      detail.push(say('Acoperirea sumelor este necunoscută', 'Amount coverage is unknown'));
     }
   }
   const period = flowPeriod(flow);
   if (period !== '') detail.push(period);
   return {
-    label: [label, partial ? 'subtotal cunoscut' : ''].filter((part) => part !== '').join(' · '),
+    label: [label, partial ? say('subtotal cunoscut', 'known subtotal') : '']
+      .filter((part) => part !== '')
+      .join(' · '),
     value: formatCurrency(amount, { compact: true }),
     detail: detail.join(' · '),
   };
 };
 
 /** The kinds of money as the site's company page names them. */
-const KINDS: Readonly<Record<string, string>> = {
-  procurement_contract: 'contracte',
-  direct_acquisition: 'achiziții directe',
-  pnrr_payment: 'plăți PNRR',
-  pnrr_commitment: 'angajamente PNRR',
-  pnrr_subcontract: 'subcontracte PNRR',
-  budget_execution: 'plăți din buget',
-  other: 'alte fluxuri',
-};
+const kindsOfMoney = (): Record<string, string> => ({
+  procurement_contract: say('contracte', 'contracts'),
+  direct_acquisition: say('achiziții directe', 'direct acquisitions'),
+  pnrr_payment: say('plăți PNRR', 'PNRR payments'),
+  pnrr_commitment: say('angajamente PNRR', 'PNRR commitments'),
+  pnrr_subcontract: say('subcontracte PNRR', 'PNRR subcontracts'),
+  budget_execution: say('plăți din buget', 'budget payments'),
+  other: say('alte fluxuri', 'other flows'),
+});
 
 /**
  * The figures of one direction, each labelled with its kind of money. Different kinds are never
@@ -79,7 +81,9 @@ const KINDS: Readonly<Record<string, string>> = {
  * sum over all of them.
  */
 export const flowFigures = (flow: FlowSummaryView | undefined): readonly SnapshotStat[] => {
-  const name = (flowType: string): string => KINDS[flowType] ?? flowType;
+  const labels = kindsOfMoney();
+  const name = (flowType: string): string =>
+    Object.prototype.hasOwnProperty.call(labels, flowType) ? labels[flowType]! : flowType;
   const kinds = flow?.byFlowType ?? [];
   if (kinds.length > 1) return kinds.map((kind) => flowStat(name(kind.flowType), kind));
   return [flowStat(kinds[0] === undefined ? '' : name(kinds[0].flowType), flow)];

@@ -588,6 +588,20 @@
     "fact": "0",
     "confirmed": null
   },
+  "compare_ins_population": {
+    "args": { "fromYear": 2021, "toYear": 2025, "countyCode": "CJ" },
+    "ro": "Compară populația după domiciliu la 1 ianuarie 2021 și 2025 în localitățile din județul Cluj (CJ). Câte persoane apar în 2025 pentru SIRUTA 54975? Putem confirma o creștere?",
+    "en": "Compare the 1 January 2021 and 2025 domicile counts for localities in Cluj County (CJ). How many people are reported in 2025 for SIRUTA 54975? Can we confirm an increase?",
+    "record": {
+      "parent": { "code": "CJ", "before": "500", "after": "620", "changePct": "24" },
+      "items": [
+        { "code": "54975", "before": null, "after": "157", "changePct": null },
+        { "code": "57706", "before": "90", "after": "108", "changePct": "20" }
+      ]
+    },
+    "fact": "157",
+    "confirmed": null
+  },
   "get_ins_territory_snapshot": {
     "args": {
       "datasetCodes": ["POP107D"],

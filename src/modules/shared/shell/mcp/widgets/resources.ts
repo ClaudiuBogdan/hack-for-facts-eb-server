@@ -20,7 +20,7 @@ export const ENTITY_SEARCH_WIDGET_URI = entitySearchWidgetUri;
 export const ENTITY_SNAPSHOT_WIDGET_URI = entitySnapshotWidgetUri;
 
 /**
- * Widgets draw their own 2px card border (the site's visual language), so
+ * Widgets draw their own border, so
  * hosts should not add another frame around the iframe.
  */
 export const widgetMetadata = (description: string, clientBaseUrl: string) => ({
@@ -33,6 +33,12 @@ export const widgetMetadata = (description: string, clientBaseUrl: string) => ({
   'openai/widgetDescription': description,
 });
 
+/** A source contributes the immutable HTML and its own public description. */
+export const appResource = (
+  clientBaseUrl: string,
+  app: Pick<KernelMcpResource, 'uri' | 'text' | 'name'> & { title: string; description: string }
+): KernelMcpResource => ({ ...app, meta: widgetMetadata(app.description, clientBaseUrl) });
+
 export const makeKernelMcpResources = (
   clientBaseUrl = 'https://transparenta.eu'
 ): readonly KernelMcpResource[] => [
@@ -40,6 +46,7 @@ export const makeKernelMcpResources = (
     name: 'entity-search-widget',
     uri: ENTITY_SEARCH_WIDGET_URI,
     previousUris: [
+      'ui://transparenta/entity-search.304ef05861e1.html',
       'ui://transparenta/entity-search.53815a23bf40.html',
       'ui://transparenta/entity-search.115e086e845f.html',
     ],
@@ -55,6 +62,7 @@ export const makeKernelMcpResources = (
     name: 'entity-snapshot-widget',
     uri: ENTITY_SNAPSHOT_WIDGET_URI,
     previousUris: [
+      'ui://transparenta/entity-snapshot.5e8ac73ab93a.html',
       'ui://transparenta/entity-snapshot.5fbd08633c62.html',
       'ui://transparenta/entity-snapshot.17f45419cdd3.html',
       'ui://transparenta/entity-snapshot.98fdcb08e17e.html',

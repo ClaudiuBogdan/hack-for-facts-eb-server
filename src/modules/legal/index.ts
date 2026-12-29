@@ -21,12 +21,14 @@ import './shell/db/schema.js';
 
 import {
   ACT_TEXTS,
+  appResource,
   createCache,
   type CapabilityResolver,
   type ContributorRegistry,
   type GraphqlSlice,
   type IdentityRepo,
   type KernelCache,
+  type KernelMcpResource,
   type KernelMcpTool,
   type LegalActByIdLoader,
   type MeiliClient,
@@ -59,6 +61,10 @@ import { makeLegalResolvers } from './shell/graphql/resolvers.js';
 import { legalTypeDefs } from './shell/graphql/typedefs.js';
 import { makeLegalActLoader } from './shell/loader/legal-act-loader.js';
 import { makeLegalMcpTools } from './shell/mcp/tools.js';
+import {
+  legalReferencesWidgetHtml,
+  legalReferencesWidgetUri,
+} from './shell/mcp/widgets/legal-references.gen.js';
 import { makeLegalActsRepo } from './shell/repo/acts-repo.js';
 import { makeLegalAnalyticsRepo } from './shell/repo/analytics-repo.js';
 import { makeLegalGraphRepo } from './shell/repo/graph-repo.js';
@@ -143,6 +149,7 @@ export interface LegalModule {
   readonly graphqlSlice: GraphqlSlice;
   readonly graphqlResolvers: Record<string, unknown>;
   readonly mcpTools: readonly KernelMcpTool[];
+  readonly mcpResources: readonly KernelMcpResource[];
   /**
    * The module's contributor set. v1: empty from the acts area (no per-CUI legal
    * slice — §4). 06's MO area pushes one `source:'monitorul-oficial'` contributor
@@ -302,6 +309,16 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
     },
     graphqlResolvers,
     mcpTools,
+    mcpResources: [
+      appResource(clientBaseUrl, {
+        name: 'legal-references-widget',
+        title: 'Trimiteri între acte — Transparenta.eu',
+        description:
+          'Groups references on the current page by act and preserves unresolved sources and direction.',
+        uri: legalReferencesWidgetUri,
+        text: legalReferencesWidgetHtml,
+      }),
+    ],
     contributors: [mo.contributor], // 06's MO area: source:'monitorul-oficial'.
     repos,
     legalActLoader,

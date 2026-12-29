@@ -2,6 +2,8 @@
 
 **Keep the current tools and make examples optional.** A user-selected prompt supplies a question. It grants no permissions and cannot make an unavailable tool callable. A host with tools alone can ask the same question directly and use the text result. Keep scope, reporting period, missing values, access limits and citations in the tool's own result wherever relevant.
 
+See [MCP Apps](../../widgets/README.md) for the current tool bindings. The measurements below describe the earlier catalog and its five widgets.
+
 ## Offline discovery
 
 The [pilot](../../scripts/mcp-eval/optional-surfaces.ts) retrieved all seven published prompts in both languages through the local HTTP fixture. It ran the in-process selector on each returned question, with a second trial adding the published English title. The explicit trial scoped each question to its [primary dataset](../../tests/fixtures/mcp-eval/optional-prompts.ts). No model chose a tool or wrote an answer.

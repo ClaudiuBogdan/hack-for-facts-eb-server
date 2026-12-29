@@ -1,68 +1,91 @@
-/**
- * Entity-search widget — renders `search_entities` results as the client's
- * entity palette does: type badge, title, subtitle, CUI, county, inactive chip.
- */
-
 import { widgetSearch } from './hit-link.js';
 import { renderRow, type SearchHitView } from './row.js';
-import { bootstrapWidget, type ToolEnvelope } from '../lib/bootstrap.js';
-import { esc, formatNumber } from '../lib/format.js';
-import { siteOrigin } from '../lib/links.js';
+import { bootstrapWidget, type ToolEnvelope, type WidgetHost } from '../lib/bootstrap.js';
+import { heading, notice, pager, record, source, text } from '../lib/card.js';
+import { formatNumber, say } from '../lib/format.js';
+import { interactive } from '../lib/interactive.js';
+import { httpLink, siteOrigin } from '../lib/links.js';
 
-const render = (output: ToolEnvelope): void => {
-  const root = document.getElementById('root');
-  if (root === null) return;
-
-  if (!output.ok) {
-    root.innerHTML = `<div class="card"><div class="empty">Căutarea a eșuat: ${esc(output.error ?? 'eroare necunoscută')}</div></div>`;
-    return;
-  }
-
+const size = 5;
+function render(output: ToolEnvelope, host: WidgetHost) {
   const hits = (output.items ?? []) as readonly SearchHitView[];
   const meta = output.meta ?? {};
-  const degraded = meta['degraded'] === true;
+  const { query, url } = widgetSearch(output.query, output.link);
+  const effective = text(meta['searchedFor']) || query;
   const total = meta['estimatedTotalHits'];
-  const { query, url: searchUrl } = widgetSearch(output.query, output.link);
-  const companyCoverage = meta['companyContribution'];
-  const coverageNotice =
-    companyCoverage === 'unavailable'
-      ? 'Rezultatele pentru companii sunt momentan indisponibile.'
-      : companyCoverage === 'partial'
-        ? 'Rezultatele pentru companii pot fi incomplete.'
-        : '';
-  const continuation = meta['continuation'] as { nextOffset?: number | null } | undefined;
-  const count =
-    typeof total === 'number'
-      ? `${hits.length} din aproximativ ${formatNumber(total)}`
-      : `${hits.length} afișate`;
-
-  const header = `
-    <div class="header">
-      <h2 class="title">Rezultate pentru „${esc(query)}”</h2>
-      ${degraded ? '' : `<span class="count muted">${esc(count)}</span>`}
-    </div>`;
-
-  const notice = degraded
-    ? 'Căutarea este momentan indisponibilă. Reîncercați mai târziu.'
-    : coverageNotice;
-  const body =
-    hits.length > 0
-      ? `<ul class="results">${hits.map((h) => renderRow(h, siteOrigin(searchUrl))).join('')}</ul>`
-      : degraded
-        ? ''
-        : '<div class="empty muted">Niciun rezultat afișat pe această pagină.</div>';
-  const more =
-    typeof continuation?.nextOffset === 'number'
-      ? '<p class="notice">Căutarea poate continua pe pagina următoare.</p>'
-      : '';
-
-  const footer = `
-    <div class="footer">
-      <span class="muted">transparenta.eu</span>
-      <a href="${esc(searchUrl)}">Deschide căutarea pe site →</a>
-    </div>`;
-
-  root.innerHTML = `<div class="card">${header}${notice === '' ? '' : `<div class="notice degraded">${esc(notice)}</div>`}${body}${more}${footer}</div>`;
-};
-
-bootstrapWidget('transparenta-entity-search', render);
+  const coverage = meta['companyContribution'];
+  const next = record(meta['continuation'])['nextOffset'];
+  const degraded = meta['degraded'] === true;
+  return interactive(
+    host,
+    ({ start }) => {
+      const count =
+        hits.length +
+        say(' afișate', ' shown') +
+        (typeof total === 'number'
+          ? say(' din aproximativ ', ' of about ') + formatNumber(total)
+          : '');
+      const header = heading(
+        say('Rezultate pentru „', 'Results for “') + effective + '”',
+        degraded ? '' : count
+      );
+      if (degraded)
+        return (
+          header +
+          notice(
+            say(
+              'Căutarea nu a fost efectuată. Încearcă din nou mai târziu.',
+              'Search was unavailable. Please try again later.'
+            )
+          )
+        );
+      const proof = source(
+        say('Căutare', 'Search'),
+        [
+          [say('Cerere', 'Request'), query],
+          [say('Termen căutat', 'Search term'), effective !== query ? effective : undefined],
+          [
+            say('Acoperire', 'Coverage'),
+            say(
+              'Rezultatele pot fi parțiale. Căutarea de pe site folosește doar textul cererii.',
+              'Results may be partial. Site search uses only your search text.'
+            ),
+          ],
+        ],
+        httpLink(output.link)
+          ? [[say('Caută textul pe site', 'Search the site for this text'), url]]
+          : []
+      );
+      const pages =
+        typeof next === 'number'
+          ? notice(say('Mai există o pagină de căutare.', 'Another search page is available.'))
+          : '';
+      const caveat =
+        coverage === 'unavailable'
+          ? notice(
+              say(
+                'Rezultatele pentru companii sunt momentan indisponibile.',
+                'Company results are currently unavailable.'
+              )
+            )
+          : coverage === 'partial'
+            ? notice(
+                say(
+                  'Rezultatele pentru companii pot fi incomplete.',
+                  'Company results may be incomplete.'
+                )
+              )
+            : '';
+      const list = hits.length
+        ? `<ul class="results">${hits
+            .slice(start, start + size)
+            .map((hit) => renderRow(hit, siteOrigin(url)))
+            .join('')}</ul>`
+        : notice(say('Niciun rezultat pe această pagină.', 'No results on this page.'));
+      return header + caveat + list + pager(start, size, hits.length) + pages + proof;
+    },
+    hits.length,
+    size
+  );
+}
+bootstrapWidget('transparenta-entity-search', 'entity_search', render);

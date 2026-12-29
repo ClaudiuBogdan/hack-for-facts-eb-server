@@ -7,11 +7,13 @@
 import { widgetMetadata, type KernelMcpResource } from '@/modules/shared/index.js';
 
 import { budgetBreakdownWidgetHtml, budgetBreakdownWidgetUri } from './budget-breakdown.gen.js';
+import { budgetComparisonWidgetHtml, budgetComparisonWidgetUri } from './budget-comparison.gen.js';
 import { budgetRankingWidgetHtml, budgetRankingWidgetUri } from './budget-ranking.gen.js';
 import { budgetTimeseriesWidgetHtml, budgetTimeseriesWidgetUri } from './budget-timeseries.gen.js';
 
 export const BUDGET_RANKING_WIDGET_URI = budgetRankingWidgetUri;
 export const BUDGET_TIMESERIES_WIDGET_URI = budgetTimeseriesWidgetUri;
+export const BUDGET_COMPARISON_WIDGET_URI = budgetComparisonWidgetUri;
 export const BUDGET_BREAKDOWN_WIDGET_URI = budgetBreakdownWidgetUri;
 
 export const makeBudgetMcpResources = (
@@ -21,6 +23,7 @@ export const makeBudgetMcpResources = (
     name: 'budget-ranking-widget',
     uri: BUDGET_RANKING_WIDGET_URI,
     previousUris: [
+      'ui://transparenta/budget-ranking.a7e9d5e91923.html',
       'ui://transparenta/budget-ranking.2f622c695905.html',
       'ui://transparenta/budget-ranking.36223f112e30.html',
     ],
@@ -35,7 +38,10 @@ export const makeBudgetMcpResources = (
   {
     name: 'budget-timeseries-widget',
     uri: BUDGET_TIMESERIES_WIDGET_URI,
-    previousUris: ['ui://transparenta/budget-timeseries.47d0f23a85bb.html'],
+    previousUris: [
+      'ui://transparenta/budget-timeseries.4ba45cd1d206.html',
+      'ui://transparenta/budget-timeseries.47d0f23a85bb.html',
+    ],
     title: 'Evoluție bugetară — Transparenta.eu',
     description: 'Line chart for the get_budget_timeseries tool.',
     meta: widgetMetadata(
@@ -48,6 +54,7 @@ export const makeBudgetMcpResources = (
     name: 'budget-breakdown-widget',
     uri: BUDGET_BREAKDOWN_WIDGET_URI,
     previousUris: [
+      'ui://transparenta/budget-breakdown.0eeecdb04b0f.html',
       'ui://transparenta/budget-breakdown.f675b435669f.html',
       'ui://transparenta/budget-breakdown.5e97181ff011.html',
       'ui://transparenta/budget-breakdown.e189160f0140.html',
@@ -55,11 +62,22 @@ export const makeBudgetMcpResources = (
       'ui://transparenta/budget-breakdown.3ec08503ed43.html',
     ],
     title: 'Structură pe clasificații — Transparenta.eu',
-    description: 'Horizontal bars for the aggregate_budget_by_classification tool.',
+    description: 'Breakdown of reported values by classification.',
     meta: widgetMetadata(
       'Shows the returned classification buckets and their amounts.',
       clientBaseUrl
     ),
     text: budgetBreakdownWidgetHtml,
+  },
+  {
+    name: 'budget-comparison-widget',
+    uri: BUDGET_COMPARISON_WIDGET_URI,
+    title: 'Variații bugetare — Transparenta.eu',
+    description: 'Comparison of execution amounts and changes by classification code.',
+    meta: widgetMetadata(
+      'Compares aligned codes, keeping one-sided and incompatible groups separate.',
+      clientBaseUrl
+    ),
+    text: budgetComparisonWidgetHtml,
   },
 ];

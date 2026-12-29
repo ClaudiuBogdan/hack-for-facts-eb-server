@@ -1,100 +1,88 @@
-/**
- * Entity-snapshot widget — renders the kernel `get_entity_snapshot` as an
- * entity card: identity, money-flow stat tiles, per-source presence badges.
- */
+import { flowFigures, flowPeriod, type FlowSummaryView } from './coverage.js';
+import { bootstrapWidget, type ToolEnvelope, type WidgetHost } from '../lib/bootstrap.js';
+import { entries, heading, notice, paint, record, source, text } from '../lib/card.js';
+import { esc, formatNumber, say } from '../lib/format.js';
+import { httpLink } from '../lib/links.js';
 
-import { flowFigures, flowPeriod, type FlowSummaryView, type SnapshotStat } from './coverage.js';
-import { bootstrapWidget, type ToolEnvelope } from '../lib/bootstrap.js';
-import { SITE_BASE, httpLink } from '../lib/links.js';
-import { esc, formatNumber } from '../lib/format.js';
-
-interface SnapshotView {
-  readonly cui?: string;
-  readonly organization?: { name?: string; kind?: string; countyName?: string | null } | null;
-  readonly territory?: { countyName?: string | null; uatName?: string | null } | null;
-  readonly flowsIn?: FlowSummaryView;
-  readonly flowsOut?: FlowSummaryView;
-  readonly presence?: readonly {
-    source: string;
-    present: boolean;
-    label?: string;
-    count?: number;
-  }[];
-}
-
-const render = (output: ToolEnvelope): void => {
-  const root = document.getElementById('root');
-  if (root === null) return;
-
-  if (!output.ok) {
-    root.innerHTML = `<div class="card"><div class="empty">Profilul a eșuat: ${esc(output.error ?? 'eroare necunoscută')}</div></div>`;
+function render(output: ToolEnvelope, { root }: WidgetHost) {
+  const item = record(output.item);
+  const org = record(item['organization']);
+  const cui = text(item['cui']);
+  const name = text(org['name']);
+  const county = text(org['countyName']) || text(record(item['territory'])['countyName']);
+  const kind = text(org['kind']);
+  const label =
+    kind === 'public_entity'
+      ? say('Instituție publică', 'Public institution')
+      : kind === 'company'
+        ? say('Companie', 'Company')
+        : kind === 'ngo'
+          ? say('ONG', 'NGO')
+          : kind;
+  if (!/^\d{1,10}$/u.test(cui) || (text(org['cui']) && text(org['cui']) !== cui)) {
+    paint(
+      root,
+      notice(say('Identitatea nu poate fi confirmată.', 'The identity cannot be verified.'))
+    );
     return;
   }
-
-  const item = (output.item ?? {}) as SnapshotView;
-  const org = item.organization;
-  const kindLabels: Readonly<Record<string, string>> = {
-    public_entity: 'Instituție publică',
-    company: 'Companie',
-    ngo: 'ONG',
-  };
-  const county = org?.countyName ?? item.territory?.countyName;
-
-  const header = `
-    <div class="header">
-      <h2 class="name">${esc(org?.name ?? `CUI ${item.cui ?? ''}`)}</h2>
-      <div class="meta">
-        <span>CUI ${esc(item.cui)}</span>
-        ${org?.kind !== undefined ? `<span>${esc(kindLabels[org.kind] ?? org.kind)}</span>` : ''}
-        ${county !== null && county !== undefined ? `<span>📍 ${esc(county)}</span>` : ''}
-      </div>
-    </div>`;
-
-  const figure = ({ label, value, detail }: SnapshotStat): string => `
-      <div class="value">${esc(value)}</div>
-      ${label !== '' ? `<div class="kind">${esc(label)}</div>` : ''}
-      ${detail !== '' ? `<div class="sub">${esc(detail)}</div>` : ''}`;
-
-  // Neutral words: a commitment is no money received, and a contract's value no payment.
-  const direction = (label: string, flow: FlowSummaryView | undefined): string => {
+  const profile = httpLink(output.link);
+  const valid = profile && new URL(profile).pathname === '/entities/' + cui;
+  const top = heading(
+    name || 'CUI ' + cui,
+    [label, name ? 'CUI ' + cui : '', county].filter(Boolean).join(' · ')
+  );
+  const direction = (title: string, flow?: FlowSummaryView) => {
+    if (!flow) return '';
     const figures = flowFigures(flow);
-    // One figure has its years in its own detail.
     const period = figures.length > 1 ? flowPeriod(flow) : '';
-    return `
-    <div class="stat">
-      <div class="label">${esc([label, period].filter((part) => part !== '').join(' · '))}</div>${figures.map(figure).join('')}
-    </div>`;
+    return `<section class="direction"><h3>${esc([title, period].filter(Boolean).join(' · '))}</h3>
+    ${figures
+      .map(
+        (
+          stat
+        ) => `<div class="figure"><div><div>${esc(stat.label || say('Valoare raportată', 'Reported value'))}</div>
+    <p class="sub">${esc(stat.detail)}</p></div><b>${esc(stat.value)}</b></div>`
+      )
+      .join('')}</section>`;
   };
-
-  const stats = `<div class="stats">
-    ${direction('Intrări', item.flowsIn)}
-    ${direction('Ieșiri', item.flowsOut)}
-  </div>`;
-
-  const presence = (item.presence ?? [])
-    .map(
-      (p) =>
-        `<span class="badge ${p.present ? 'on' : 'off'}">${esc(p.label ?? p.source)}${p.present ? '' : ' · fără date'}${p.count !== undefined && p.count > 0 ? ` · ${esc(formatNumber(p.count, { compact: true }))}` : ''}</span>`
-    )
-    .join('');
-
+  const figures =
+    direction(say('Intrări', 'Incoming'), item['flowsIn'] as FlowSummaryView | undefined) +
+    direction(say('Ieșiri', 'Outgoing'), item['flowsOut'] as FlowSummaryView | undefined);
+  const sources = entries(item['presence']);
   const unavailable = output.meta?.['unavailableSources'];
-  const sources = Array.isArray(unavailable)
-    ? unavailable.filter((name): name is string => typeof name === 'string')
-    : [];
-  const unavailableNotice =
-    sources.length > 0
-      ? `<p class="widget-status">Surse indisponibile: ${esc(sources.join(', '))}.</p>`
-      : '';
-  const profileUrl =
-    httpLink(output.link) ?? `${SITE_BASE}/entities/${encodeURIComponent(item.cui ?? '')}`;
-  const footer = `
-    <div class="footer">
-      <span class="muted">transparenta.eu</span>
-      <a href="${esc(profileUrl)}">Deschide profilul pe site →</a>
-    </div>`;
-
-  root.innerHTML = `<div class="card">${header}${stats}${presence !== '' ? `<div class="presence">${presence}</div>` : ''}${unavailableNotice}${footer}</div>`;
-};
-
-bootstrapWidget('transparenta-entity-snapshot', render);
+  const missing = Array.isArray(unavailable) ? unavailable.map(text).filter(Boolean) : [];
+  const warning = missing.length
+    ? notice(say('Surse indisponibile · ', 'Unavailable sources · ') + missing.join(', '))
+    : '';
+  const proof = source(
+    say('Surse', 'Sources'),
+    sources.map((row) => {
+      const id = text(row['source']);
+      const count = row['count'];
+      const detail = missing.includes(id)
+        ? say('Indisponibilă', 'Unavailable')
+        : row['present'] === true
+          ? typeof count === 'number' && count > 0
+            ? formatNumber(count)
+            : say('Înregistrări găsite', 'Records found')
+          : say('Fără date afișate', 'No records shown');
+      return [text(row['label']) || id, detail] as const;
+    }),
+    valid ? [[say('Profilul entității', 'Entity profile'), profile]] : []
+  );
+  const note = figures
+    ? notice(
+        say(
+          'Contractele și angajamentele nu confirmă plăți.',
+          'Contracts and commitments do not confirm payments.'
+        )
+      )
+    : notice(say('Fără date despre fluxuri.', 'No flow data available.'));
+  paint(root, top + figures + note + warning + proof);
+}
+bootstrapWidget('transparenta-entity-snapshot', 'entity_snapshot', (output, host) => {
+  const draw = () => render(output, host);
+  draw();
+  return draw;
+});

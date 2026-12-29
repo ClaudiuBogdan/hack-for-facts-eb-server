@@ -20,6 +20,7 @@ import {
   type McpToolOutput,
 } from '@/modules/shared/index.js';
 
+import { pnrrProgressWidgetUri } from './widgets/pnrr-progress.gen.js';
 import {
   PNRR_GRAIN_NOTE,
   PAYMENT_GROUP_LIMIT,
@@ -416,6 +417,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getProjectHistory: KernelMcpTool = {
     name: 'get_pnrr_project_history',
+    ui: { resourceUri: pnrrProgressWidgetUri },
     title: 'PNRR project history',
     strictInput: true,
     description:

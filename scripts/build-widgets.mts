@@ -55,6 +55,30 @@ const WIDGETS: readonly WidgetSpec[] = [
     outFile: 'src/modules/budget/shell/mcp/widgets/budget-breakdown.gen.ts',
     exportName: 'budgetBreakdownWidgetHtml',
   },
+  {
+    name: 'budget-comparison',
+    title: 'Transparenta — variații bugetare',
+    outFile: 'src/modules/budget/shell/mcp/widgets/budget-comparison.gen.ts',
+    exportName: 'budgetComparisonWidgetHtml',
+  },
+  {
+    name: 'ins-population',
+    title: 'Transparenta — populația după domiciliu',
+    outFile: 'src/modules/ins-native/shell/mcp/widgets/ins-population.gen.ts',
+    exportName: 'insPopulationWidgetHtml',
+  },
+  {
+    name: 'pnrr-progress',
+    title: 'Transparenta — progres raportat',
+    outFile: 'src/modules/pnrr/shell/mcp/widgets/pnrr-progress.gen.ts',
+    exportName: 'pnrrProgressWidgetHtml',
+  },
+  {
+    name: 'legal-references',
+    title: 'Transparenta — trimiteri între acte',
+    outFile: 'src/modules/legal/shell/mcp/widgets/legal-references.gen.ts',
+    exportName: 'legalReferencesWidgetHtml',
+  },
 ];
 
 /**

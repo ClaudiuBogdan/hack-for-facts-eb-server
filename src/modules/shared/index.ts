@@ -551,7 +551,7 @@ export type {
   KernelMcpToolUi,
   McpToolOutput,
 } from './shell/mcp/types.js';
-export { widgetMetadata } from './shell/mcp/widgets/resources.js';
+export { appResource, widgetMetadata } from './shell/mcp/widgets/resources.js';
 export { mcpToolError } from './shell/mcp/tool-error.js';
 export {
   ACT_TEXTS,

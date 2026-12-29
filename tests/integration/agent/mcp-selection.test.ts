@@ -7,10 +7,51 @@ import { makeToolRouter } from '@/modules/agent/shell/tools/tool-turn.js';
 import { withCnpMaskedOutput, type KernelMcpTool } from '@/modules/shared/index.js';
 
 import { report, measure, catalogChecks } from '../../../scripts/mcp-eval/report.js';
+import { buildAllSourcesApp } from '../../fixtures/all-sources-app.js';
 import { readCatalog } from '../../fixtures/mcp-eval/catalog.js';
 import metadata from '../../fixtures/mcp-eval/metadata.json' with { type: 'json' };
 
-it('keeps every configured tool reachable, with or without legacy procurement, and all five widget links', async () => {
+it('serves every configured app from its client origin without network permissions', async () => {
+  const app = await buildAllSourcesApp(true, undefined, {
+    PROD_CLIENT_BASE_URL: 'https://client.example',
+  });
+  const rpc = async (method: string, params: object = {}) => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/mcp',
+      headers: { accept: 'application/json, text/event-stream' },
+      payload: { jsonrpc: '2.0', id: 1, method, params },
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json<{ result: { resources?: { uri: string }[]; contents?: unknown[] } }>()
+      .result;
+  };
+  try {
+    const widgets =
+      (await rpc('resources/list')).resources?.filter((r) => r.uri.startsWith('ui://')) ?? [];
+    expect(widgets).toHaveLength(9);
+    for (const { uri } of widgets) {
+      const [item] = (await rpc('resources/read', { uri })).contents ?? [];
+      expect(item, uri).toMatchObject({
+        uri,
+        mimeType: 'text/html;profile=mcp-app',
+        _meta: {
+          ui: {
+            domain: 'https://client.example',
+            prefersBorder: false,
+            csp: { connectDomains: [], resourceDomains: [] },
+          },
+          'openai/ui': { availableDisplayModes: ['inline'] },
+          'openai/widgetDescription': expect.any(String),
+        },
+      });
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+it('keeps every configured tool reachable, with or without legacy procurement, and all widget links', async () => {
   const tools = await readCatalog();
   const names = tools.map((t) => t.name);
   expect(new Set(names).size).toBe(names.length);
@@ -72,15 +113,38 @@ it('keeps every configured tool reachable, with or without legacy procurement, a
       .sort()
   ).toEqual([
     'aggregate_budget_by_classification',
+    'compare_budget_lines',
+    'compare_ins_population',
     'get_budget_timeseries',
     'get_entity_snapshot',
+    'get_legal_act_links',
+    'get_pnrr_project_history',
     'rank_budget_entities',
     'search_entities',
   ]);
   const router = buildToolIndex(standard);
+  // A single date needs the ordinary series and its two lookups, even when the
+  // municipality name is also relevant to the institution directory.
+  for (const prompt of [
+    'Câți locuitori după domiciliu avea municipiul Sibiu la 1 ianuarie 2024?',
+    'How many inhabitants by domicile did Sibiu municipality have on 1 January 2024?',
+    'What was the population by domicile in Sibiu municipality on 1 January 2024?',
+  ]) {
+    expect(router.select(prompt).initial, prompt).toEqual(
+      expect.arrayContaining(['search_ins_datasets', 'resolve_ins_territory', 'get_ins_series'])
+    );
+  }
   // Keep the first budget calculation available alongside discovery. A company or
   // a state appropriation can also report income, with a different source.
   for (const [tool, question] of [
+    [
+      'compare_ins_population',
+      'Cum a evoluat populația după domiciliu pe județe între 2021 și 2026?',
+    ],
+    [
+      'compare_ins_population',
+      'Map the change in population by domicile for Cluj County localities in 2021 and 2026.',
+    ],
     [
       'aggregate_budget_by_classification',
       'Care sunt primele trei capitole de cheltuieli din execuția bugetară anuală?',
@@ -97,6 +161,16 @@ it('keeps every configured tool reachable, with or without legacy procurement, a
       'get_budget_commitment_periods',
       "What is the latest month in the institution's commitment returns?",
     ],
+    [
+      'aggregate_budget_by_classification',
+      'Care sunt cele mai mari trei grupe de cheltuieli din execuția bugetară?',
+    ],
+    [
+      'aggregate_budget_by_classification',
+      'Which expense categories account for most of the reported spending?',
+    ],
+    ['get_ins_series', 'The INS series for resident population in 2024.'],
+    ['get_ins_series', 'Seria INS POP105A pentru populația rezidentă în 2024.'],
     ['get_company_financials', "Show total income in this firm's latest public accounts."],
     ['get_budget_approved_series', 'Plot approved state income across annual budget laws.'],
   ] as const) {

@@ -6,7 +6,7 @@ Keep one typed, read-only handler for each operation. Each host decides how many
 
 [Transparenta.eu](https://transparenta.eu/mcp) and [the API](https://api.transparenta.eu/api/v1/mcp) keep their existing URLs. The server registers every configured tool on every request. It advertises a stable list. A client with deferred search can retrieve and bind typed definitions on demand. A client that eagerly sends every definition still pays that cost. Pagination or a search hit alone cannot make a missing operation callable.
 
-Hosts with prompt support can offer seven example questions. Select a prompt with language **ro** or **en**. It returns one user message and reads no records. Each example requires its underlying tools. The optional [evidence guide](../../src/modules/shared/shell/mcp/guides.ts) is available at `transparenta://guides/evidence`. Clients without these features can ask the same questions in ordinary chat. Search, profiles, rankings, breakdowns and time series retain their five widget bindings, older resource addresses and text responses.
+Hosts with prompt support can offer seven example questions. Select a prompt with language **ro** or **en**. It returns one user message and reads no records. Each example requires its underlying tools. The optional [evidence guide](../../src/modules/shared/shell/mcp/guides.ts) is available at `transparenta://guides/evidence`. Clients without these features can ask the same questions in ordinary chat. The [MCP Apps guide](../../widgets/README.md) covers the five existing bindings and four additional views. Older resource addresses still resolve. Text responses remain available independently.
 
 The [OpenAI package](../../plugins/transparenta-eu/README.md) and [Claude package](https://github.com/ClaudiuBogdan/transparenta-claude-plugin) have separate release processes. Neither installs the in-process router. Keep existing focused skills optional. No host needs a generic operation executor.
 
@@ -71,7 +71,7 @@ With 122 definitions, seven targets reached the first three results, up from zer
 
 The agent initially selected 11 of the 14 target operations in the first five. All were reachable. After adding general town hall, money flow and reporting frequency terms it selected all 14. CI requires all 14 in the initial agent selection and at least seven top-three descriptor matches. These are now regression cases. Use fresh prompts for future estimates of generalization.
 
-After the dev rollout, run `pnpm eval:mcp:live dev`. Repeat with `prod` after promotion. The anonymous check covers the negotiated capabilities, local schema, title and description parity, selection coverage, both prompt languages, evidence guide, all five widget resources and a text search. In production it also compares the two public catalogs. Run citation checks separately to respect anonymous request limits.
+After the dev rollout, run `pnpm eval:mcp:live dev`. Repeat with `prod` after promotion. The anonymous check covers the negotiated capabilities, local schema, title and description parity, selection coverage, both prompt languages, evidence guide, all nine widget resources and their content hashes and a text search. In production it also compares the two public catalogs. Run citation checks separately to respect anonymous request limits.
 
 ### Optional model trial
 

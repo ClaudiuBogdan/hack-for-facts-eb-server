@@ -1,29 +1,13 @@
-/** Budget execution over time, with a table for exact amounts and unavailable periods. */
-import { Decimal } from 'decimal.js';
+import { bootstrapWidget, type ToolEnvelope, type WidgetHost } from '../lib/bootstrap.js';
+import { measure, normalizedUnit } from '../lib/budget.js';
+import { entries, heading, notice, pager, record, source, text } from '../lib/card.js';
+import { reportName } from '../lib/classification.js';
+import { esc, say } from '../lib/format.js';
+import { interactive } from '../lib/interactive.js';
+import { Amount, amount, digits, magnitude, scaled } from '../lib/precise.js';
+import type { Decimal } from 'decimal.js';
 
-import { bootstrapWidget, type ToolEnvelope } from '../lib/bootstrap.js';
-import { decimalAmount, formatBudgetAmount } from '../lib/budget.js';
-import { esc } from '../lib/format.js';
-import { SITE_BASE, httpLink } from '../lib/links.js';
-
-interface SeriesPointView {
-  readonly periodLabel: string;
-  readonly amount?: string | null;
-}
-
-interface TimeseriesQuery {
-  readonly cui?: string;
-  readonly metric?: string;
-  readonly frequency?: string;
-  readonly normalization?: string;
-}
-
-const METRIC_LABELS: Record<string, string> = {
-  INCOME: 'Venituri',
-  EXPENSE: 'Cheltuieli',
-  BALANCE: 'Sold',
-};
-
+const size = 8;
 /** Keep the time axis proportional and leave gaps where a period has no observations. */
 const periodNumber = (label: string, frequency: string): number | null => {
   if (frequency === 'YEAR' && /^\d{4}$/u.test(label)) return Number(label);
@@ -38,111 +22,185 @@ const periodNumber = (label: string, frequency: string): number | null => {
     : Number(parts[1]) * (frequency === 'MONTH' ? 12 : 4) + Number(parts[2]);
 };
 
-const render = (output: ToolEnvelope): void => {
-  const root = document.getElementById('root');
-  if (root === null) return;
-  if (!output.ok) {
-    root.innerHTML = `<div class="card"><div class="empty">Seria a eșuat: ${esc(output.error ?? 'eroare necunoscută')}</div></div>`;
-    return;
-  }
-
-  const points = (output.items ?? []) as readonly SeriesPointView[];
-  const query = (output.query ?? {}) as TimeseriesQuery;
-  const normalization = query.normalization ?? 'TOTAL';
-  const frequency = query.frequency ?? 'YEAR';
-  const metric = METRIC_LABELS[query.metric ?? 'EXPENSE'] ?? 'Valori';
-  const values = points.map((p) => decimalAmount(p.amount));
-  const periods = points.map((p) => periodNumber(p.periodLabel, frequency));
-  const first = periods[0];
-  const last = periods[periods.length - 1];
-  const known = values.filter((v) => v !== null);
-  const header = `<div class="header"><h2 class="title">${esc(metric)} — CUI ${esc(query.cui)}</h2></div>`;
-  if (points.length === 0) {
-    root.innerHTML = `<div class="card">${header}<div class="empty muted">Nicio valoare disponibilă.</div></div>`;
-    return;
-  }
-
-  // Arithmetic on amounts stays decimal. Pixel positions are rounded only after scaling.
-  let chart = '';
-  if (known.length > 0 && first != null && last != null && last >= first) {
-    const min = Decimal.min(0, ...known);
-    const max = Decimal.max(0, ...known);
+function render(output: ToolEnvelope, host: WidgetHost) {
+  const q = record(output.query),
+    points = entries(output.items);
+  const norm = text(q['normalization']) || 'TOTAL';
+  const frequency = text(q['frequency']) || 'YEAR';
+  const perPerson = norm.startsWith('PER_CAPITA');
+  const gdp = norm === 'PERCENT_GDP';
+  const labels = points.map((p) => text(p['periodLabel']));
+  const periods = labels.map((label) => periodNumber(label, frequency));
+  const values = points.map((p) => amount(p['amount']));
+  const first = periods[0],
+    last = periods[periods.length - 1];
+  const known = values.filter((value): value is Decimal => value !== null);
+  const ordered = periods.every((t, i) => t !== null && (i === 0 || t > periods[i - 1]!));
+  const unit = () => normalizedUnit(norm);
+  const readout = (i: number) => (values[i] ? digits(values[i]!) + (gdp ? '' : ' ') + unit() : '—');
+  const gaps =
+    values.length !== known.length ||
+    (first != null && last != null && last - first + 1 !== periods.length);
+  function graph() {
+    if (!ordered || first == null || last == null || known.length < 2) return '';
+    const min = Amount.min(0, ...known),
+      max = Amount.max(0, ...known);
     const range = max.minus(min);
-    const y = (v: Decimal): string =>
-      range.isZero() ? '96' : max.minus(v).div(range).mul(144).plus(24).toFixed(1);
-    const x = (period: number): string =>
-      last === first ? '280' : String(Math.round(16 + ((period - first) / (last - first)) * 480));
-    const path: string[] = [];
-    const dots: string[] = [];
+    const y = (value: Decimal) =>
+      range.isZero() ? '86' : max.minus(value).div(range).times(146).plus(13).toFixed(2);
+    const x = (t: number) => String(Math.round(12 + ((t - first) / (last - first)) * 536));
+    const path: string[] = [],
+      dots: string[] = [];
     let previous: number | null = null;
     for (const [i, value] of values.entries()) {
-      const period = periods[i];
-      if (value === null || period == null) {
+      if (!value) {
         previous = null;
         continue;
       }
-      const px = x(period);
-      const py = y(value);
-      path.push(`${previous !== null && period === previous + 1 ? 'L' : 'M'}${px},${py}`);
-      const point = points[i];
+      const t = periods[i]!;
+      const px = x(t),
+        py = y(value);
+      path.push((previous !== null && t === previous + 1 ? 'L' : 'M') + px + ',' + py);
       dots.push(
-        `<circle class="dot" data-index="${i}" cx="${px}" cy="${py}" r="3.5"><title>${esc(point?.periodLabel)} · ${esc(formatBudgetAmount(point?.amount, normalization))}</title></circle>`
+        `<circle data-index="${i}" cx="${px}" cy="${py}" r="${known.length > 70 ? 2.2 : 3.8}"><title>${esc(labels[i])} · ${esc(readout(i))}</title></circle>`
       );
-      previous = period;
+      previous = t;
     }
-    const ticks = range.isZero() ? [min] : [max, min.plus(range.div(2)), min];
+    const ticks = range.isZero()
+      ? [min]
+      : min.lt(0) && max.gt(0)
+        ? [max, new Amount(0), min]
+        : [max, min.plus(range.div(2)), min];
     const grid = ticks
       .map(
-        (v) => `<line class="grid-line" x1="16" x2="496" y1="${y(v)}" y2="${y(v)}"></line>
-      <text class="axis-label" x="505" y="${y(v)}" dominant-baseline="middle">${esc(formatBudgetAmount(v.toString(), normalization, true))}</text>`
+        (value) => `<path class="grid ${value.isZero() ? 'base' : ''}" d="M12,${y(value)}h536"/>`
       )
       .join('');
-    const start = points[0]?.periodLabel;
-    const end = points[points.length - 1]?.periodLabel;
-    chart = `<div class="chart-wrap"><svg viewBox="0 0 640 202" role="img" aria-label="${esc(metric)} din ${esc(start)} până în ${esc(end)}. Valorile sunt disponibile în tabel.">
-      ${grid}<path class="series" d="${path.join(' ')}"></path>${dots.join('')}
-      <text class="axis-label" x="${x(first)}" y="196">${esc(start)}</text>
-      ${first !== last ? `<text class="axis-label" text-anchor="end" x="${x(last)}" y="196">${esc(end)}</text>` : ''}
-      </svg><div class="tooltip" hidden></div></div>`;
-  }
-  const tableRows = points
-    .map(
-      (p) =>
-        `<tr><th scope="row">${esc(p.periodLabel)}</th><td class="amount">${esc(formatBudgetAmount(p.amount, normalization))}</td></tr>`
-    )
-    .join('');
-  const url =
-    httpLink(output.link) ?? `${SITE_BASE}/entities/${encodeURIComponent(query.cui ?? '')}`;
-  root.innerHTML = `<div class="card">${header}${chart}
-    <details ${chart === '' ? 'open' : ''}><summary>Valori pe perioade</summary><table>
-      <thead><tr><th scope="col">Perioada</th><th scope="col" class="amount">Valoare</th></tr></thead>
-      <tbody>${tableRows}</tbody></table></details>
-    <div class="footer"><span class="muted">transparenta.eu</span><a href="${esc(url)}">Deschide profilul pe site →</a></div></div>`;
-  const svg = root.querySelector('svg');
-  const tooltip = root.querySelector<HTMLElement>('.tooltip');
-  if (svg !== null && tooltip !== null) {
-    const dots = Array.from(svg.querySelectorAll('circle'));
-    svg.addEventListener('pointermove', (event) => {
-      const rect = svg.getBoundingClientRect();
-      const viewX = ((event.clientX - rect.left) * 640) / rect.width;
-      const nearest = dots.reduce<SVGCircleElement | undefined>(
-        (best, dot) =>
-          best === undefined ||
-          Math.abs(dot.cx.baseVal.value - viewX) < Math.abs(best.cx.baseVal.value - viewX)
-            ? dot
-            : best,
-        undefined
+    const alt =
+      measure(q['metric']) +
+      ' · ' +
+      labels[0] +
+      ' – ' +
+      labels[labels.length - 1] +
+      say('. Valorile exacte sunt în tabel.', '. Exact values are in the table.');
+    const tick = (v: Decimal) => {
+      if (gdp) return digits(v, Math.min(v.decimalPlaces(), 8)) + '%';
+      const { scale } = magnitude(v);
+      return (
+        scaled(v, scale) +
+        (scale.gte('1000000000')
+          ? say(' mld.', 'bn')
+          : scale.gte('1000000')
+            ? say(' mil.', 'm')
+            : scale.gte('1000')
+              ? say(' mii', 'k')
+              : '')
       );
-      if (nearest === undefined) return;
-      const point = points[Number(nearest.dataset['index'])];
-      if (point === undefined) return;
-      tooltip.textContent = `${point.periodLabel} · ${formatBudgetAmount(point.amount, normalization)}`;
-      tooltip.hidden = false;
-    });
-    svg.addEventListener('pointerleave', () => {
-      tooltip.hidden = true;
-    });
+    };
+    return `<div class="plot">
+    <svg viewBox="0 0 560 172" role="img" aria-label="${esc(alt)}">${grid}<path class="series" d="${path.join(' ')}"/>${dots.join('')}</svg>
+    <div class="ticks"><span>${esc(tick(max))}</span>${range.isZero() ? '' : '<span>' + esc(tick(min)) + '</span>'}</div>
+    <div class="dates"><span>${esc(labels[0])}</span><span>${esc(labels[labels.length - 1])}</span></div>
+    <div class="tip" hidden></div></div>`;
   }
-};
-
-bootstrapWidget('transparenta-budget-timeseries', render);
+  const hide = () => {
+    const tip = host.root.querySelector<HTMLElement>('.tip');
+    if (tip) tip.hidden = true;
+  };
+  host.root.addEventListener(
+    'pointermove',
+    (ev) => {
+      const svg = host.root.querySelector<SVGSVGElement>('.plot svg');
+      const tip = host.root.querySelector<HTMLElement>('.tip');
+      if (!svg || !tip) return;
+      const box = svg.getBoundingClientRect();
+      const x = ((ev.clientX - box.left) * 560) / box.width;
+      if (ev.clientY < box.top || ev.clientY > box.bottom || x < 0 || x > 560) {
+        hide();
+        return;
+      }
+      const nearest = Array.from(svg.querySelectorAll('circle')).reduce((a, b) =>
+        Math.abs(a.cx.baseVal.value - x) < Math.abs(b.cx.baseVal.value - x) ? a : b
+      );
+      if (Math.abs(nearest.cx.baseVal.value - x) > 25) {
+        hide();
+        return;
+      }
+      const i = Number(nearest.dataset['index']);
+      tip.textContent = labels[i] + ' · ' + readout(i);
+      tip.hidden = false;
+    },
+    { signal: host.signal }
+  );
+  host.root.addEventListener('pointerleave', hide, { signal: host.signal });
+  return interactive(
+    host,
+    ({ alternate, start }) => {
+      const chart = graph();
+      const cui = text(q['cui']);
+      const cadence =
+        frequency === 'YEAR'
+          ? say('anual', 'annual')
+          : frequency === 'QUARTER'
+            ? say('trimestrial', 'quarterly')
+            : say('lunar', 'monthly');
+      const top = heading(
+        measure(q['metric']) + ' · ' + unit(),
+        'CUI ' + cui + ' · ' + cadence,
+        chart ? (alternate ? say('Grafic', 'Chart') : say('Tabel', 'Table')) : undefined,
+        alternate ? 'bars' : 'table'
+      );
+      const proof = source(
+        reportName(q['reportType']),
+        [
+          [say('Ordonator', 'Main creditor'), text(q['mainCreditorCui']) || say('Toți', 'All')],
+          [say('De la', 'From'), q['yearFrom'] ? String(q['yearFrom']) : undefined],
+          [say('Până la', 'Through'), q['yearTo'] ? String(q['yearTo']) : undefined],
+          [
+            say('Acoperire', 'Coverage'),
+            say(
+              'Doar perioadele raportate. Pot lipsi rapoarte, date despre populație sau factori de conversie.',
+              'Observed periods only. Reports, population or conversion factors may be missing.'
+            ),
+          ],
+          [
+            say('Populație', 'Population'),
+            perPerson
+              ? say(
+                  'Anul populației folosite nu este furnizat.',
+                  'The year of the denominator is unavailable.'
+                )
+              : null,
+          ],
+        ],
+        !gdp && output.meta?.['linkScope'] === 'latest_returned_period' && points.length
+          ? [[say('Ultima perioadă afișată', 'Last returned period'), output.link]]
+          : [],
+        say('cu transferuri', 'transfers included')
+      );
+      if (!points.length)
+        return top + notice(say('Nicio valoare disponibilă.', 'No values available.')) + proof;
+      const table = `<table class="data"><thead><tr><th scope="col">${say('Perioada', 'Period')}</th><th scope="col">${say('Valoare', 'Value')}</th></tr></thead>
+    <tbody>${labels
+      .slice(start, start + size)
+      .map(
+        (label, i) =>
+          `<tr><th scope="row">${esc(label)}</th><td>${esc(readout(start + i))}</td></tr>`
+      )
+      .join('')}</tbody></table>`;
+      const body = chart && !alternate ? chart : table + pager(start, size, points.length);
+      const note = gaps
+        ? notice(
+            say(
+              'Există date lipsă. Valorile lipsă nu sunt zero.',
+              'Gaps indicate missing data. Missing amounts are unknown.'
+            )
+          )
+        : '';
+      return top + body + note + proof;
+    },
+    points.length,
+    size
+  );
+}
+bootstrapWidget('transparenta-budget-timeseries', 'timeseries', render);

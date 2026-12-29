@@ -31,6 +31,7 @@ import {
   searchLegalActsInput,
   LEGAL_MCP_KINDS,
 } from './io.js';
+import { legalReferencesWidgetUri } from './widgets/legal-references.gen.js';
 import {
   LEGAL_ORIGINAL_TEXT_CAVEAT,
   amendmentCountPhrase,
@@ -300,6 +301,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
 
   const getLegalActLinks: KernelMcpTool = {
     name: 'get_legal_act_links',
+    ui: { resourceUri: legalReferencesWidgetUri },
     title: 'Legal citations and amendments',
     description:
       'Bounded incoming or outgoing references for one act, including citations, amendments and repeals. Filterable by relation.',
@@ -318,16 +320,24 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       const relations = relRaw?.map((r) => r as LegalRelation);
       const after = str(args, 'after');
       const page = { first: intArg(args, 'limit', 50), ...(after !== undefined && { after }) };
+      // Reference counts belong to a page, a direction and the requested relation set.
+      // Keep the cursor out of the display scope even on the last page.
+      const query = { ...ref, direction, ...(relations !== undefined && { relation: relations }) };
+      const scope = {
+        actId: act.actId,
+        displayCitation: act.displayCitation,
+        hasPreviousPage: after !== undefined,
+      };
       if (act.bridged === false) {
         // Links are bridged facts: unknown, not "0 references", for an act the
         // previous corpus lacks (the timeline tool's rule).
         return {
           ok: true,
           kind: LEGAL_MCP_KINDS.links,
-          query: { ...ref, direction },
+          query,
           link: actLink(act.actId),
           items: [],
-          meta: { next: null, known: false },
+          meta: { ...scope, next: null, known: false },
           summary: `${act.displayCitation}: references unknown (${unknownWhy(act)}).`,
         };
       }
@@ -337,13 +347,13 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         return {
           ok: true,
           kind: LEGAL_MCP_KINDS.links,
-          query: { ...ref, direction },
+          query,
           link:
             out.value.items.length > 0
               ? `${actLink(act.actId)}#act-references-out-heading`
               : actLink(act.actId),
           items: out.value.items,
-          meta: { next: out.value.next },
+          meta: { ...scope, next: out.value.next },
           summary:
             `${n(out.value.items.length)} outgoing reference(s) for ${act.displayCitation}.` +
             (out.value.next === null ? '' : ' More available via meta.next.'),
@@ -393,11 +403,11 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
       return {
         ok: true,
         kind: LEGAL_MCP_KINDS.links,
-        query: { ...ref, direction },
+        query,
         link:
           items.length > 0 ? `${actLink(act.actId)}#act-references-in-heading` : actLink(act.actId),
         items,
-        meta: { next: incoming.value.next },
+        meta: { ...scope, next: incoming.value.next },
         summary:
           `${n(incoming.value.items.length)} incoming reference(s) for ${act.displayCitation}.` +
           (incoming.value.next === null ? '' : ' More available via meta.next.'),

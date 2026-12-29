@@ -2,10 +2,23 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BUDGET_BREAKDOWN_WIDGET_URI,
+  BUDGET_COMPARISON_WIDGET_URI,
   BUDGET_RANKING_WIDGET_URI,
   BUDGET_TIMESERIES_WIDGET_URI,
   makeBudgetMcpResources,
 } from '@/modules/budget/shell/mcp/widgets/resources.js';
+import {
+  insPopulationWidgetUri,
+  insPopulationWidgetHtml,
+} from '@/modules/ins-native/shell/mcp/widgets/ins-population.gen.js';
+import {
+  legalReferencesWidgetUri,
+  legalReferencesWidgetHtml,
+} from '@/modules/legal/shell/mcp/widgets/legal-references.gen.js';
+import {
+  pnrrProgressWidgetUri,
+  pnrrProgressWidgetHtml,
+} from '@/modules/pnrr/shell/mcp/widgets/pnrr-progress.gen.js';
 import { evidenceGuide } from '@/modules/shared/shell/mcp/guides.js';
 import { createMcpHttpDispatcher } from '@/modules/shared/shell/mcp/http-dispatch.js';
 import { createKernelMcpServer } from '@/modules/shared/shell/mcp/server.js';
@@ -25,6 +38,10 @@ const widgets = new Map([
   ['rank_budget_entities', BUDGET_RANKING_WIDGET_URI],
   ['aggregate_budget_by_classification', BUDGET_BREAKDOWN_WIDGET_URI],
   ['get_budget_timeseries', BUDGET_TIMESERIES_WIDGET_URI],
+  ['compare_budget_lines', BUDGET_COMPARISON_WIDGET_URI],
+  ['compare_ins_population', insPopulationWidgetUri],
+  ['get_pnrr_project_history', pnrrProgressWidgetUri],
+  ['get_legal_act_links', legalReferencesWidgetUri],
 ]);
 
 // Exercise the real transport. Synthetic results isolate the text fallback from database availability.
@@ -121,9 +138,16 @@ describe('optional MCP surfaces', () => {
     expect(calls()).toBe(0);
   });
 
-  it('keeps all five tool results usable without reading resources and preserves refusals', async () => {
+  it('keeps every card result usable without reading resources and preserves refusals', async () => {
     const { rpc, calls } = fixture();
-    const resources = [...makeKernelMcpResources(), ...makeBudgetMcpResources(), evidenceGuide];
+    const resources = [
+      ...makeKernelMcpResources(),
+      ...makeBudgetMcpResources(),
+      evidenceGuide,
+      { name: 'population', uri: insPopulationWidgetUri, text: insPopulationWidgetHtml },
+      { name: 'projects', uri: pnrrProgressWidgetUri, text: pnrrProgressWidgetHtml },
+      { name: 'references', uri: legalReferencesWidgetUri, text: legalReferencesWidgetHtml },
+    ];
     const plain = { examples: false };
     expect(await rpc('tools/list', {}, plain)).toEqual(await rpc('tools/list', {}, { resources }));
     for (const uri of [...widgets.values(), evidenceGuide.uri]) {

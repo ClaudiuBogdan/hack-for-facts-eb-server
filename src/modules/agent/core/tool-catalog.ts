@@ -151,6 +151,7 @@ export const DATASETS = {
         'resolve_ins_territory',
         'get_ins_series',
         'get_ins_territory_snapshot',
+        'compare_ins_population',
       ],
     },
     companions: [],

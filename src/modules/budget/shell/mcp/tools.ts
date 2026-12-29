@@ -24,6 +24,7 @@ import {
 
 import {
   BUDGET_BREAKDOWN_WIDGET_URI,
+  BUDGET_COMPARISON_WIDGET_URI,
   BUDGET_RANKING_WIDGET_URI,
   BUDGET_TIMESERIES_WIDGET_URI,
 } from './widgets/resources.js';
@@ -143,6 +144,10 @@ const budgetSelectionFilter = (
 // The client exposes income and expense rankings. A balance ranking has no matching page.
 const rankingLink = (base: string, q: EntityRankingQuery): string | undefined => {
   if (q.metric === 'BALANCE') return undefined;
+  // Empty inclusions match nothing here. The ranking page treats them as omitted.
+  if ([q.entityCuis, q.countyCodes, q.regions].some((values) => values?.length === 0)) {
+    return undefined;
+  }
   const filter = {
     ...budgetSelectionFilter(q.year, q.reportType, q.metric, q.frequency, q.month, q.quarter),
     normalization: q.normalization.toLowerCase(),
@@ -770,6 +775,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     });
   const comparison: KernelMcpTool = {
     name: 'compare_budget_lines',
+    ui: { resourceUri: BUDGET_COMPARISON_WIDGET_URI },
     title: 'Budget changes by classification',
     description:
       'Largest increases, decreases or differences in execution (diferențe de cheltuieli și venituri) by code. Two years for one CUI or two CUIs in one year. Signed change is to minus from, nominal RON. Codes missing on one side are unpaired.',

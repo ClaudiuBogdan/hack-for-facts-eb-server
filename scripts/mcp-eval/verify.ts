@@ -1,4 +1,5 @@
 /** Optional anonymous release checks. No user arguments, response bodies or credentials in logs. */
+import { createHash } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -26,7 +27,23 @@ const Tool = Type.Object({
     })
   ),
 });
-const Catalog = Type.Object({ result: Type.Object({ tools: Type.Array(Tool) }) });
+// A connection check can carry security metadata without a widget. It is not a data tool.
+const OptionalConnection = Type.Object({
+  name: Type.Literal('check_mcp_connection'),
+  annotations: Type.Object({ readOnlyHint: Type.Literal(true) }),
+  inputSchema: Type.Object({
+    type: Type.Literal('object'),
+    properties: Type.Object({}, { additionalProperties: false }),
+  }),
+  _meta: Type.Object({
+    securitySchemes: Type.Tuple([
+      Type.Object({ type: Type.Literal('oauth2'), scopes: Type.Tuple([Type.Literal('profile')]) }),
+    ]),
+  }),
+});
+const Catalog = Type.Object({
+  result: Type.Object({ tools: Type.Array(Type.Union([Tool, OptionalConnection])) }),
+});
 const Prompts = Type.Object({
   result: Type.Object({ prompts: Type.Array(Type.Object({ name: Type.String() })) }),
 });
@@ -125,7 +142,15 @@ async function verify(url: string) {
   );
   const catalog = await rpc('tools/list');
   check(Value.Check(Catalog, catalog), 'catalog');
-  const tools = catalog.result.tools;
+  const connections = catalog.result.tools.filter((t) => t.name === 'check_mcp_connection');
+  check(
+    connections.length <= 1 && connections.every((t) => Value.Check(OptionalConnection, t)),
+    'optional-connection'
+  );
+  const tools = catalog.result.tools.filter(
+    (t): t is typeof Tool.static => t.name !== 'check_mcp_connection' && Value.Check(Tool, t)
+  );
+  check(tools.length + connections.length === catalog.result.tools.length, 'registry');
   const names = tools.map((t) => t.name);
   const checks = catalogChecks(names);
   check(
@@ -133,7 +158,11 @@ async function verify(url: string) {
       checks.unreachable.length === 0 &&
       checks.unclassified.length === 0 &&
       checks.unregistered.every((n) =>
-        ['search_procurement_contracts', 'search_procurement_direct_acquisitions'].includes(n)
+        [
+          'search_procurement_contracts',
+          'search_procurement_direct_acquisitions',
+          'list_cases_citing_act',
+        ].includes(n)
       ),
     'coverage'
   );
@@ -167,12 +196,16 @@ async function verify(url: string) {
     'guide'
   );
   const widgets = tools.filter((t) => t._meta !== undefined);
-  check(widgets.length === 5, 'widget-count');
+  check(
+    widgets.length === 9 && new Set(widgets.map((t) => t._meta?.ui.resourceUri)).size === 9,
+    'widget-count'
+  );
   for (const t of widgets) {
     const metadata = t._meta;
     const uri = metadata?.ui.resourceUri;
     check(
       uri !== undefined &&
+        reference.get(t.name)?._meta?.ui?.resourceUri === uri &&
         metadata?.['openai/outputTemplate'] === uri &&
         metadata['ui/resourceUri'] === uri,
       'widget-binding'
@@ -181,7 +214,10 @@ async function verify(url: string) {
     check(
       Value.Check(Read, read) &&
         read.result.contents[0]?.uri === uri &&
-        read.result.contents[0].mimeType === 'text/html;profile=mcp-app',
+        read.result.contents[0].mimeType === 'text/html;profile=mcp-app' &&
+        uri.endsWith(
+          `.${createHash('sha256').update(read.result.contents[0].text).digest('hex').slice(0, 12)}.html`
+        ),
       'widget'
     );
   }

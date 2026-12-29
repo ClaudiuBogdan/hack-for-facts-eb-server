@@ -1,108 +1,89 @@
-.header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 2px solid var(--w-border);
+ol {
+  margin: 12px 0 8px;
 }
-
-.header .title {
-  font-weight: 700;
-  font-size: 15px;
+li {
+  margin: 0 -8px;
+  border-radius: 10px;
 }
-
-.header .context {
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-table {
+li button {
   width: 100%;
-  border-collapse: collapse;
+  padding: 10px 8px;
+  display: grid;
+  grid-template-columns: 24px 1fr fit-content(36%) 20%;
+  gap: 12px;
   font-size: 13.5px;
 }
-
-tbody tr {
-  border-top: 2px solid var(--w-border);
+li.expanded,
+li button:hover {
+  background: var(--soft);
 }
-
-th {
-  text-align: left;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--w-text-muted);
-  padding: 8px 10px;
+.rank,
+small,
+.more {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 440;
 }
-
-td {
-  padding: 8px 10px;
-  vertical-align: middle;
+small {
+  display: block;
+  margin-top: 3px;
 }
-
-td.rank {
-  width: 34px;
-  font-weight: 700;
-  color: var(--w-text-muted);
-}
-
-td.amount,
-th.amount {
+.value {
+  font-weight: 560;
   text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  font-weight: 600;
 }
-
-.entity {
-  font-weight: 600;
+.track {
+  background: var(--fine);
+  height: 8px;
+  position: relative;
+  border-radius: 8px;
 }
-
-.sub {
-  font-size: 12px;
-  color: var(--w-text-muted);
+.track i {
+  display: block;
+  height: 100%;
+  background: var(--chart);
+  border-radius: 8px;
+  position: absolute;
+  left: 0;
 }
-
-td.bar-cell {
-  width: 30%;
-  min-width: 90px;
+.track.signed i {
+  left: 50%;
 }
-
-.bar {
-  height: 10px;
-  border-radius: 0 4px 4px 0;
-  background: var(--w-chart);
+.track.signed i.minus {
+  right: 50%;
+  left: auto;
+  background: var(--neg);
 }
-
-.footer {
-  padding: 8px 16px;
-  border-top: 2px solid var(--w-border);
-  font-size: 12px;
+.signed:after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  bottom: -4px;
+  width: 1px;
+  background: var(--muted);
+}
+.more {
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 3px 8px 12px;
 }
-
-.footer a {
-  font-weight: 700;
-  cursor: pointer;
+.more a {
+  color: var(--link);
+  margin-left: auto;
+  text-decoration: none;
+  padding: 5px;
 }
-
-.empty {
-  padding: 22px 16px;
-  text-align: center;
-}
-
-@media (max-width: 460px) {
-  .bar-cell {
-    display: none;
+@container card (max-width:460px) {
+  li button {
+    grid-template-columns: 20px 1fr fit-content(43%);
+    font-size: 13px;
+    gap: 9px;
   }
-  td,
-  th {
-    padding: 6px;
-  }
-  td.amount {
-    white-space: normal;
+  .track {
+    grid-column: 2/-1;
+    height: 6px;
   }
 }

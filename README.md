@@ -92,7 +92,7 @@ The GraphQL endpoint is available at `http://localhost:3000/api/v1/graphql` (MCP
 
 Use the [MCP selection strategy and bilingual evals](docs/reviews/mcp-tool-selection.md) when adding or changing tools. Run the [reproducible search and citation checks](docs/reviews/agent-search-evals.md) before and after a client or MCP release.
 
-Connect a Streamable HTTP client to `https://api.transparenta.eu/api/v1/mcp`. The server advertises the tools available on that deployment during discovery. Start with the identifier returned by a search or domain resolver, then use a detail or aggregate tool for the requested period. Results include structured data and a text fallback. Supported hosts can also display the five entity and budget widgets.
+Connect a Streamable HTTP client to `https://api.transparenta.eu/api/v1/mcp`. The server advertises the tools available on that deployment during discovery. Start with the identifier returned by a search or domain resolver, then use a detail or aggregate tool for the requested period. Results include structured data and a text fallback. The [MCP Apps guide](widgets/README.md) covers the nine optional views in this checkout, local tests and host verification.
 
 The [plugin runbook](plugins/transparenta-eu/README.md) covers packaging and publication. The [agent evaluation](docs/reviews/mcp-agent-evaluation.md) gives example calls and recovery steps. The [data cross-checks](docs/reviews/mcp-data-crosschecks.md) compare sampled answers with GraphQL and published records.
 

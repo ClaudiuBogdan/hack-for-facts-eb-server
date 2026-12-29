@@ -276,3 +276,27 @@ describe('budget ranking filter contract', () => {
     expect(rankEntities).toHaveBeenNthCalledWith(2, expected);
   });
 });
+
+describe('ranking links preserve the selection', () => {
+  const tool = makeBudgetMcpTools({
+    repo: { rankEntities: async () => ok([]) } as unknown as BudgetRepo,
+    discovery: {} as BudgetDiscoveryRepo,
+    clientBaseUrl: 'https://transparenta.eu',
+  }).find((t) => t.name === 'rank_budget_entities')!;
+  it.each(['countyCodes', 'regions', 'entityCuis'])(
+    'does not open a wider ranking for empty %s',
+    async (key) => {
+      const args = { year: 2025, [key]: [] };
+      const result = await tool.handler(kernelToolInputSchema(tool).parse(args));
+      expect(result).toMatchObject({ ok: true, items: [], query: { [key]: [] } });
+      expect(result).not.toHaveProperty('link');
+    }
+  );
+  it.each([{}, { excludeEntityCuis: [] }, { countyCodes: ['CJ'] }])(
+    'keeps links with supported filters %j',
+    async (filter) => {
+      const result = await tool.handler({ year: 2025, ...filter });
+      expect(result).toHaveProperty('link', expect.stringContaining('/public-institutions?'));
+    }
+  );
+});

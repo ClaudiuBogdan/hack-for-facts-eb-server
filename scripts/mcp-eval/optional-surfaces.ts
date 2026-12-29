@@ -103,13 +103,17 @@ try {
   const widgets = tools.flatMap((t) =>
     t._meta?.ui?.resourceUri !== undefined ? [{ name: t.name, uri: t._meta.ui.resourceUri }] : []
   );
-  assert.equal(new Set(widgets.map((w) => w.uri)).size, 5);
+  assert.equal(new Set(widgets.map((w) => w.uri)).size, 9);
   assert.deepEqual(Object.fromEntries(widgets.map((w) => [w.name, w.uri.split('.')[0]])), {
     search_entities: 'ui://transparenta/entity-search',
     get_entity_snapshot: 'ui://transparenta/entity-snapshot',
     rank_budget_entities: 'ui://transparenta/budget-ranking',
     aggregate_budget_by_classification: 'ui://transparenta/budget-breakdown',
     get_budget_timeseries: 'ui://transparenta/budget-timeseries',
+    compare_budget_lines: 'ui://transparenta/budget-comparison',
+    compare_ins_population: 'ui://transparenta/ins-population',
+    get_legal_act_links: 'ui://transparenta/legal-references',
+    get_pnrr_project_history: 'ui://transparenta/pnrr-progress',
   });
   const guide = 'transparenta://guides/evidence';
   assert.deepEqual(

@@ -12,10 +12,25 @@ import './shell/db/schema.js';
 
 import { GraphQLError } from 'graphql';
 
+import {
+  appResource,
+  type GraphqlSlice,
+  type KernelMcpResource,
+  type KernelMcpTool,
+  type AnnualPopulationPort,
+  type ProdDatabase,
+  type SitemapListSource,
+  type SourceContributor,
+} from '@/modules/shared/index.js';
+
 import { makeInsContributor, type InsContributorDeps } from './shell/contributor.js';
 import { makeInsLegacyResolvers } from './shell/graphql/legacy/resolvers.js';
 import { insLegacyTypeDefs } from './shell/graphql/legacy/typedefs.js';
 import { makeInsMcpTools } from './shell/mcp/tools.js';
+import {
+  insPopulationWidgetHtml,
+  insPopulationWidgetUri,
+} from './shell/mcp/widgets/ins-population.gen.js';
 import {
   NATIVE_MAP_POPULATION_ADMISSION,
   NATIVE_SECTOR_POPULATION_ADMISSION,
@@ -28,14 +43,6 @@ import { makeInsSitemapSources } from './shell/repo/sitemap-keys.js';
 import type { AnnualPopulationAdmission } from './core/annual-population.js';
 import type { SectorPopulationAdmission } from './core/population-admission.js';
 import type { InsRepo } from './core/ports.js';
-import type {
-  GraphqlSlice,
-  KernelMcpTool,
-  AnnualPopulationPort,
-  ProdDatabase,
-  SitemapListSource,
-  SourceContributor,
-} from '@/modules/shared/index.js';
 import type { Kysely } from 'kysely';
 
 export interface InsNativeModuleDeps {
@@ -60,6 +67,7 @@ export interface InsNativeModule {
   readonly graphqlSlice: GraphqlSlice;
   readonly graphqlResolvers: Record<string, unknown>;
   readonly mcpTools: readonly KernelMcpTool[];
+  readonly mcpResources: readonly KernelMcpResource[];
   readonly contributor: SourceContributor;
   /** The sitemap candidates of its pages (kernel `/api/v1/sitemap`). */
   readonly sitemapSources: readonly SitemapListSource[];
@@ -106,7 +114,20 @@ export const makeInsNativeModule = (deps: InsNativeModuleDeps): InsNativeModule 
         },
       }),
     }),
-    mcpTools: makeInsMcpTools({ repo, clientBaseUrl }),
+    mcpTools: makeInsMcpTools({
+      repo,
+      clientBaseUrl,
+      populationAdmission: deps.populationAdmission ?? NATIVE_MAP_POPULATION_ADMISSION,
+    }),
+    mcpResources: [
+      appResource(clientBaseUrl, {
+        name: 'ins-population-widget',
+        title: 'Populație după domiciliu — Transparenta.eu',
+        description: 'Compares two January counts by county or locality on a map and in a table.',
+        uri: insPopulationWidgetUri,
+        text: insPopulationWidgetHtml,
+      }),
+    ],
     contributor: makeInsContributor(
       repo,
       deps.territoryForCui === undefined ? {} : { territoryForCui: deps.territoryForCui }

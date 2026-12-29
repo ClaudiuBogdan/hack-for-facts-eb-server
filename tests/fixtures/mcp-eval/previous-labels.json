@@ -183,6 +183,10 @@
     "title": "Get INS Series",
     "description": "Original INS observations, newest first. Exact sourcePins preserve dimension/member pairing; canonical territory filters intersect source geography. Legacy inputs default other classifications to TOTAL. Alternatives, nulls and geographic qualifications remain separate rows, not one derived series. A continuation page takes the same filters and meta.publication with nextOffset. Unknown datasets retain empty results with a null descriptor; not-loaded datasets retain metadata without publication tokens."
   },
+  "compare_ins_population": {
+    "title": "Population change by county or locality",
+    "description": "Map and compare population by registered domicile (populație după domiciliu) on 1 January of two years. INS POP107D county or UAT counts. Resident population is a different measure."
+  },
   "get_ins_territory_snapshot": {
     "title": "Get INS Territory Snapshot",
     "description": "Latest default-series value of several INS datasets for one territory (SIRUTA for a locality, county letter with level NUTS3, RO for national). Datasets without a complete default pin answer NO_DATA. Multiple eligible geographic source tuples answer AMBIGUOUS_GEOGRAPHY with two geographicWitnesses, not an exhaustive candidate list. Only the latest default-series value is served here: no bounded periods and no explicit geographic source pins."

@@ -156,7 +156,7 @@ describe('kernel MCP Apps surface', () => {
     });
   });
 
-  it('serves all five self-contained widgets with the configured client origin and no network permissions', async () => {
+  it('serves the shared and budget widgets with the configured client origin and no network permissions', async () => {
     const base = 'https://client.example/test';
     const fixtures = [...makeKernelMcpResources(base), ...makeBudgetMcpResources(base)];
     const dispatcher = makeDispatcher(fixtures);
@@ -191,6 +191,11 @@ describe('kernel MCP Apps surface', () => {
 
   it('reads the exact widget addresses retained in earlier tool descriptors', async () => {
     const previous = [
+      ['entity-search-widget', 'ui://transparenta/entity-search.304ef05861e1.html'],
+      ['entity-snapshot-widget', 'ui://transparenta/entity-snapshot.5e8ac73ab93a.html'],
+      ['budget-ranking-widget', 'ui://transparenta/budget-ranking.a7e9d5e91923.html'],
+      ['budget-breakdown-widget', 'ui://transparenta/budget-breakdown.0eeecdb04b0f.html'],
+      ['budget-timeseries-widget', 'ui://transparenta/budget-timeseries.4ba45cd1d206.html'],
       ['entity-search-widget', 'ui://transparenta/entity-search.53815a23bf40.html'],
       ['entity-search-widget', 'ui://transparenta/entity-search.115e086e845f.html'],
       ['entity-snapshot-widget', 'ui://transparenta/entity-snapshot.5fbd08633c62.html'],

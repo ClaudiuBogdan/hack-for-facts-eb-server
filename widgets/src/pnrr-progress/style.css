@@ -1,0 +1,106 @@
+.rangelegend,
+.mhead,
+.ends,
+.scale {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  justify-content: space-between;
+}
+.rangelegend {
+  justify-content: flex-start;
+  gap: 20px;
+  margin-block: 21px 17px;
+  font-size: 12px;
+  flex-wrap: wrap;
+  color: var(--muted);
+}
+.rangelegend span {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+}
+.dot {
+  width: 11px;
+  height: 11px;
+  background: var(--surface);
+  border: 2px solid var(--chart);
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+.dot.fill {
+  background: var(--chart);
+}
+.progress-row {
+  padding: 2px 0 14px;
+}
+.progress-row + .progress-row {
+  padding-top: 10px;
+}
+.mhead {
+  font-size: 14px;
+}
+.mhead b {
+  font-weight: 530;
+}
+.mhead span {
+  font-weight: 540;
+  color: var(--link);
+}
+.ends {
+  justify-content: flex-start;
+  align-items: center;
+  font-size: 22px;
+  letter-spacing: -0.038em;
+  font-weight: 450;
+  color: var(--muted);
+  gap: 10px;
+  margin: 6px 0 15px;
+}
+.ends strong {
+  font-weight: 565;
+  color: var(--ink);
+}
+.track {
+  position: relative;
+  margin: 0 5px;
+  height: 5px;
+  background: var(--fine);
+  border-radius: 3px;
+}
+.track .dot {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 13px;
+  height: 13px;
+}
+.scale {
+  position: relative;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin: 0 0 5px;
+}
+.scale span:nth-child(2) {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.track {
+  height: 2px;
+  background: var(--edge);
+}
+.track .dot {
+  height: 11px;
+  width: 11px;
+}
+
+@container card (max-width:440px) {
+  .rangelegend {
+    gap: 12px;
+  }
+  .ends {
+    font-size: 20px;
+  }
+}

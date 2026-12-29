@@ -8,15 +8,19 @@ import { z } from 'zod';
 
 import { mcpToolError, type KernelMcpTool, type McpToolOutput } from '@/modules/shared/index.js';
 
+import { makePopulationTool } from './population.js';
 import { makeInsSeriesTool } from './series.js';
 import { INS_TERRITORY_LEVELS, type InsTerritoryLevel } from '../../core/types.js';
 import { listDatasets, listLatestValues, listTerritories } from '../../core/usecases.js';
+import { NATIVE_MAP_POPULATION_ADMISSION } from '../population/admissions.js';
 
+import type { AnnualPopulationAdmission } from '../../core/annual-population.js';
 import type { InsRepo } from '../../core/ports.js';
 
 export interface InsMcpDeps {
   readonly repo: InsRepo;
   readonly clientBaseUrl: string;
+  readonly populationAdmission?: AnnualPopulationAdmission;
 }
 
 const levelSchema = z.enum(INS_TERRITORY_LEVELS as [InsTerritoryLevel, ...InsTerritoryLevel[]]);
@@ -221,5 +225,15 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
     },
   };
 
-  return [searchDatasets, resolveTerritory, getSeries, snapshot];
+  return [
+    searchDatasets,
+    resolveTerritory,
+    getSeries,
+    snapshot,
+    makePopulationTool(
+      repo,
+      deps.populationAdmission ?? NATIVE_MAP_POPULATION_ADMISSION,
+      clientBaseUrl
+    ),
+  ];
 };

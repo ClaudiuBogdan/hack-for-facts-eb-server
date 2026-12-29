@@ -1,114 +1,132 @@
-/**
- * Budget-ranking widget — renders `rank_budget_entities` as a top-N table
- * with an inline magnitude bar (single validated hue).
- */
+import { bootstrapWidget, type ToolEnvelope, type WidgetHost } from '../lib/bootstrap.js';
+import { magnitudeScale, magnitudeWidth, measure, normalizedUnit } from '../lib/budget.js';
+import { entries, heading, notice, pager, record, source, text } from '../lib/card.js';
+import { reportName } from '../lib/classification.js';
+import { esc, formatNumber, say } from '../lib/format.js';
+import { interactive } from '../lib/interactive.js';
+import { httpLink, siteOrigin } from '../lib/links.js';
+import { amount, digits } from '../lib/precise.js';
 
-import { bootstrapWidget, type ToolEnvelope } from '../lib/bootstrap.js';
-import {
-  decimalAmount,
-  formatBudgetAmount,
-  magnitudeScale,
-  magnitudeWidth,
-} from '../lib/budget.js';
-import { esc } from '../lib/format.js';
-import { SITE_BASE, httpLink, siteOrigin } from '../lib/links.js';
-
-interface RankedEntityView {
-  readonly entityCui?: string;
-  readonly entityName?: string | null;
-  readonly year?: number;
-  readonly amount?: string;
-  readonly perCapita?: string | null;
-  readonly population?: number | null;
-  readonly countyCode?: string | null;
-}
-
-interface RankingQuery {
-  readonly year?: number;
-  readonly month?: number;
-  readonly quarter?: number;
-  readonly metric?: string;
-  readonly normalization?: string;
-  readonly reportType?: string;
-}
-
-const METRIC_LABELS: Record<string, string> = {
-  INCOME: 'venituri',
-  EXPENSE: 'cheltuieli',
-  BALANCE: 'sold',
-};
-
-const render = (output: ToolEnvelope): void => {
-  const root = document.getElementById('root');
-  if (root === null) return;
-
-  if (!output.ok) {
-    root.innerHTML = `<div class="card"><div class="empty">Clasamentul a eșuat: ${esc(output.error ?? 'eroare necunoscută')}</div></div>`;
-    return;
-  }
-
-  const rows = (output.items ?? []) as readonly RankedEntityView[];
-  const query = (output.query ?? {}) as RankingQuery;
-  const normalization = query.normalization ?? 'TOTAL';
-  const metric = METRIC_LABELS[query.metric ?? 'EXPENSE'] ?? (query.metric ?? '').toLowerCase();
-  const values = rows.map((row) =>
-    normalization.startsWith('PER_CAPITA') ? row.perCapita : row.amount
+const size = 5;
+function render(output: ToolEnvelope, host: WidgetHost) {
+  const q = record(output.query),
+    rows = entries(output.items);
+  const norm = text(q['normalization']) || 'TOTAL';
+  const field = norm.startsWith('PER_CAPITA') ? 'perCapita' : 'amount';
+  const unit = normalizedUnit(norm);
+  const values = rows.map((row) => amount(row[field]));
+  const max = magnitudeScale(values);
+  const paired = values.some((v) => v?.lt(0));
+  // Earlier saved results may contain a general URL for a selection the site cannot express.
+  const supported =
+    q['metric'] !== 'BALANCE' &&
+    !['countyCodes', 'regions', 'entityCuis'].some(
+      (key) => Array.isArray(q[key]) && !q[key].length
+    );
+  const link = supported ? httpLink(output.link) : undefined;
+  const site = siteOrigin(output.link);
+  return interactive(
+    host,
+    ({ start, open }) => {
+      const period = [
+        q['year'],
+        q['frequency'] === 'MONTH'
+          ? say('luna ', 'month ') + q['month']
+          : q['frequency'] === 'QUARTER'
+            ? say('trim. ', 'Q') + q['quarter']
+            : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const order =
+        q['ascending'] === true ? say('crescător', 'ascending') : say('descrescător', 'descending');
+      const title = heading(measure(q['metric']) + ' · ' + unit, [period, order].join(' · '));
+      if (
+        (output.meta?.['rankField'] !== undefined && output.meta['rankField'] !== field) ||
+        !['TOTAL', 'TOTAL_EURO', 'PER_CAPITA', 'PER_CAPITA_EURO', 'PERCENT_GDP'].includes(norm)
+      )
+        return notice(say('Consultă răspunsul text.', 'See the text result.'));
+      const facts: [string, string][] = [];
+      for (const [key, label] of [
+        ['countyCodes', say('Județe', 'Counties')],
+        ['regions', say('Regiuni', 'Regions')],
+        ['entityCuis', say('Instituții', 'Institutions')],
+        ['excludeEntityCuis', say('CUI excluse', 'Excluded CUIs')],
+        ['mainCreditorCui', say('Ordonator', 'Main creditor')],
+        ['isUat', say('UAT', 'Local authority')],
+        ['isTerritorialExecutive', say('Executiv teritorial', 'Territorial executive')],
+        ['minPopulation', say('Populație minimă', 'Minimum population')],
+        ['maxPopulation', say('Populație maximă', 'Maximum population')],
+      ] as const) {
+        const value = q[key];
+        if (value == null) continue;
+        const description = Array.isArray(value)
+          ? value.join(', ') || say('Listă goală', 'Empty list')
+          : typeof value === 'boolean'
+            ? value
+              ? say('Da', 'Yes')
+              : say('Nu', 'No')
+            : String(value);
+        facts.push([label, description]);
+      }
+      if (field === 'perCapita')
+        facts.push([
+          say('Populație', 'Population'),
+          say(
+            'Anul populației folosite nu este furnizat.',
+            'The year of the population denominator is unavailable.'
+          ),
+        ]);
+      facts.push([
+        say('Selecție', 'Selection'),
+        say(
+          'Ordinea din rezultat. Profilul instituției nu reproduce clasamentul.',
+          'Result order. Institution profiles do not reproduce the ranking.'
+        ),
+      ]);
+      const proof = source(
+        reportName(q['reportType']),
+        facts,
+        [[say('Explorează clasamentele', 'Explore rankings'), link]],
+        say('cu transferuri', 'transfers included')
+      );
+      if (!rows.length)
+        return title + notice(say('Niciun rezultat afișat.', 'No results shown.')) + proof;
+      const body = rows
+        .slice(start, start + size)
+        .map((r, index) => {
+          const i = start + index,
+            cui = text(r['entityCui']);
+          const value = values[i];
+          const label = text(r['entityName']) || 'CUI ' + cui;
+          const profile = /^\d{1,10}$/u.test(cui) ? site + '/entities/' + cui : undefined;
+          const pct = magnitudeWidth(value ?? null, max);
+          const population =
+            typeof r['population'] === 'number' ? formatNumber(r['population']) : '—';
+          const normalized = value ? digits(value) : '—';
+          const view = value
+            ? digits(value, Math.min(value.decimalPlaces(), norm === 'PERCENT_GDP' ? 8 : 2))
+            : normalized;
+          const showExact =
+            value &&
+            !value.isZero() &&
+            value.toDecimalPlaces(norm === 'PERCENT_GDP' ? 8 : 2).isZero();
+          return `<li class="${open === i ? 'expanded' : ''}"><button data-sel="${i}" aria-expanded="${i === open}" aria-controls="entry-${i}">
+      <span class="rank">${i + 1}</span><span class="identity">${esc(label)}<small>${esc([cui ? 'CUI ' + cui : '', text(r['countyName']) || text(r['countyCode'])].filter(Boolean).join(' · '))}</small></span>
+      <span class="value">${esc(showExact ? normalized : view)}</span>
+      <span class="track ${paired ? 'signed' : ''}" aria-hidden="true"><i class="${value?.lt(0) ? 'minus' : ''}" style="width:calc(${pct}% / ${paired ? 2 : 1})"></i></span>
+     </button><div class="more" id="entry-${i}" ${i === open ? '' : 'hidden'}>
+       <span>${esc(normalized)} ${unit}</span>
+       ${field === 'perCapita' ? `<span>${say('Populație', 'Population')} · ${esc(population)}</span>` : ''}
+       ${profile ? `<a href="${esc(profile)}">${say('Profilul instituției', 'Institution profile')} ↗</a>` : ''}</div></li>`;
+        })
+        .join('');
+      return (
+        title + `<ol start="${start + 1}">${body}</ol>` + pager(start, size, rows.length) + proof
+      );
+    },
+    rows.length,
+    size
   );
-  const amounts = values.map(decimalAmount);
-  const max = magnitudeScale(amounts);
-  const rankingUrl = httpLink(output.link) ?? `${SITE_BASE}/public-institutions`;
-  const site = siteOrigin(rankingUrl);
-  const period = [
-    query.year,
-    query.month !== undefined
-      ? `luna ${query.month}`
-      : query.quarter !== undefined
-        ? `trimestrul ${query.quarter}`
-        : undefined,
-  ]
-    .filter((part) => part !== undefined)
-    .join(' · ');
-
-  const header = `
-    <div class="header">
-      <h2 class="title">Clasament după ${esc(metric)}</h2>
-      <span class="context muted">${esc(period)}</span>
-    </div>`;
-
-  const body =
-    rows.length === 0
-      ? '<div class="empty muted">Niciun rezultat.</div>'
-      : `<table>
-          <thead><tr><th>Loc</th><th>Entitate</th><th class="amount">Suma</th><th class="bar-cell" aria-hidden="true"></th></tr></thead>
-          <tbody>
-            ${rows
-              .map((r, i) => {
-                const label = esc(r.entityName ?? r.entityCui ?? '—');
-                const url =
-                  r.entityCui === undefined || r.entityCui === ''
-                    ? undefined
-                    : `${site}/entities/${encodeURIComponent(r.entityCui)}`;
-                return `<tr>
-                  <td class="rank">${String(i + 1)}</td>
-                  <td>
-                    <div class="entity">${url === undefined ? label : `<a href="${esc(url)}">${label}</a>`}</div>
-                    <div class="sub">CUI ${esc(r.entityCui)}${r.countyCode !== null && r.countyCode !== undefined ? ` · ${esc(r.countyCode)}` : ''}</div>
-                  </td>
-                  <td class="amount">${esc(formatBudgetAmount(values[i], normalization))}</td>
-                  <td class="bar-cell" aria-hidden="true"><div class="bar" style="width:${magnitudeWidth(amounts[i] ?? null, max)}%"></div></td>
-                </tr>`;
-              })
-              .join('')}
-          </tbody>
-        </table>`;
-
-  const footer = `
-    <div class="footer">
-      <span class="muted">transparenta.eu</span>
-      <a href="${esc(rankingUrl)}">Consultă clasamentele pe site →</a>
-    </div>`;
-
-  root.innerHTML = `<div class="card">${header}${body}${footer}</div>`;
-};
-
-bootstrapWidget('transparenta-budget-ranking', render);
+}
+bootstrapWidget('transparenta-budget-ranking', 'ranking', render);

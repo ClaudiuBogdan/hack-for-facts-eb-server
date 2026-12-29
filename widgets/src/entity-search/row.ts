@@ -6,7 +6,7 @@
  */
 
 import { hitHref, ngoStatusChip } from './hit-link.js';
-import { esc } from '../lib/format.js';
+import { esc, say } from '../lib/format.js';
 import { SITE_BASE } from '../lib/links.js';
 
 export interface SearchHitView {
@@ -26,23 +26,23 @@ export interface SearchHitView {
   readonly attrs?: Record<string, unknown>;
 }
 
-const DOC_TYPE_LABELS: Record<string, string> = {
-  company: 'Companie',
-  organization: 'Instituție publică',
-  public_institution: 'Instituție publică',
-  public_enterprise: 'Întrepr. publică',
-  ngo: 'ONG',
-  organization_unclassified: 'Organizație',
+const labels = (): Record<string, string> => ({
+  company: say('Companie', 'Company'),
+  organization: say('Instituție publică', 'Public institution'),
+  public_institution: say('Instituție publică', 'Public institution'),
+  public_enterprise: say('Întrepr. publică', 'Public enterprise'),
+  ngo: say('ONG', 'NGO'),
+  organization_unclassified: say('Organizație', 'Organization'),
   pnrr_entity: 'PNRR',
-  mp: 'Parlamentar',
-  member: 'Parlamentar',
-  ins_dataset: 'Matrice INS',
-  bill: 'Proiect de lege',
-  committee: 'Comisie',
-  legal_act: 'Act normativ',
-  mo_act: 'Monitorul Oficial',
+  mp: say('Parlamentar', 'Member of Parliament'),
+  member: say('Parlamentar', 'Member of Parliament'),
+  ins_dataset: say('Matrice INS', 'INS dataset'),
+  bill: say('Proiect de lege', 'Bill'),
+  committee: say('Comisie', 'Committee'),
+  legal_act: say('Act normativ', 'Legal act'),
+  mo_act: say('Monitorul Oficial', 'Official Gazette'),
   uat: 'UAT',
-};
+});
 
 /** Doc types whose identity spine is the CUI (mirrors the client row logic). */
 const CUI_DOC_TYPES = new Set([
@@ -54,8 +54,11 @@ const CUI_DOC_TYPES = new Set([
 ]);
 
 const docTypeLabel = (docType: string | undefined): string => {
-  if (docType === undefined || docType === '') return 'Entitate';
-  return DOC_TYPE_LABELS[docType] ?? docType.replace(/_/g, ' ');
+  if (docType === undefined || docType === '') return say('Entitate', 'Entity');
+  const map = labels();
+  return Object.prototype.hasOwnProperty.call(map, docType)
+    ? map[docType]!
+    : docType.replace(/_/g, ' ');
 };
 
 const isInactive = (hit: SearchHitView): boolean => {
@@ -81,7 +84,7 @@ const isRegistryHit = (hit: SearchHitView): boolean =>
  */
 const statusChip = (hit: SearchHitView): string | undefined => {
   if (isRegistryHit(hit)) return ngoStatusChip(hit.ngoRegistryStatus);
-  return isInactive(hit) ? 'Inactiv' : undefined;
+  return isInactive(hit) ? say('Inactiv', 'Inactive') : undefined;
 };
 
 export const renderRow = (hit: SearchHitView, site = SITE_BASE): string => {
@@ -93,10 +96,10 @@ export const renderRow = (hit: SearchHitView, site = SITE_BASE): string => {
   }
   if (cui !== undefined) metaParts.push(`CUI ${esc(cui)}`);
   else if (hit.ngoRegistryNumber !== undefined && hit.ngoRegistryNumber !== '') {
-    metaParts.push(`Nr. registru ${esc(hit.ngoRegistryNumber)}`);
+    metaParts.push(`${say('Nr. registru', 'Registry no.')} ${esc(hit.ngoRegistryNumber)}`);
   }
   if (hit.countyName !== undefined && hit.countyName !== '') {
-    metaParts.push(`📍 ${esc(hit.countyName)}`);
+    metaParts.push(`${esc(hit.countyName)}`);
   }
   const chip = statusChip(hit);
   const url = hitHref(hit, site);

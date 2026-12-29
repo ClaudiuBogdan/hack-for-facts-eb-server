@@ -231,6 +231,10 @@
       "get_ins_territory_snapshot": {
         "ro": "Care sunt cele mai recente cifre despre populație, șomaj și salarii în județul Brăila?",
         "en": "What are the latest figures on population, unemployment and wages in Brăila County?"
+      },
+      "compare_ins_population": {
+        "ro": "În ce localități din județul Iași a scăzut populația după domiciliu între 1 ianuarie 2018 și 1 ianuarie 2024?",
+        "en": "Which localities in Iași County saw a drop in population by registered domicile between 1 January 2018 and 1 January 2024?"
       }
     }
   },

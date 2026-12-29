@@ -78,6 +78,29 @@ const run = async (
 };
 
 describe('legal MCP links open client pages', () => {
+  it.each(['in', 'out'])(
+    'retains the requested %s view and prior page without exposing the cursor',
+    async (direction) => {
+      const output = await run(legalTools, 'get_legal_act_links', {
+        actId: ACT.actId,
+        direction,
+        relation: ['modifica'],
+        after: 'cursor-fixture',
+      });
+      expect(output).toMatchObject({
+        ok: true,
+        query: { direction, relation: ['modifica'] },
+        meta: {
+          actId: ACT.actId,
+          displayCitation: ACT.displayCitation,
+          hasPreviousPage: true,
+          next: null,
+        },
+        items: [],
+      });
+      expect(JSON.stringify(output)).not.toContain('cursor-fixture');
+    }
+  );
   it('keeps the error type needed for public transport redaction', async () => {
     const tools = makeLegalMcpTools({
       ...legalDeps,
