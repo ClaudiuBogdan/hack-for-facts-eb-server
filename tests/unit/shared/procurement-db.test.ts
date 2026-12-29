@@ -16,6 +16,7 @@ describe('procurementDbFor', () => {
     await kernelDb.selectNoFrom((eb) => eb.val(1).as('one')).execute();
     const procurement = procurementDbFor(kernelDb, {});
     expect(procurement.db).toBe(kernelDb);
+    expect(procurement.disclosureDb).toBe(kernelDb);
     await procurement.close();
     // The kernel's database is still usable: the procurement handle did not destroy it.
     await expect(kernelDb.selectNoFrom((eb) => eb.val(1).as('one')).execute()).resolves.toEqual([]);
@@ -27,14 +28,16 @@ describe('procurementDbFor', () => {
       connectionString: 'postgres://procurement@127.0.0.1:1/unused',
     });
     expect(procurement.db).not.toBe(kernelDb);
+    // PROC-GK3G: the supplier list has connections of its own, whatever holds the procurement ones.
+    expect(procurement.disclosureDb).not.toBe(kernelDb);
+    expect(procurement.disclosureDb).not.toBe(procurement.db);
+    const one = (db: typeof kernelDb) => db.selectNoFrom((eb) => eb.val(1).as('one')).execute();
     // A first use opens the pool (nothing listens there); close must then end it.
-    await expect(
-      procurement.db.selectNoFrom((eb) => eb.val(1).as('one')).execute()
-    ).rejects.toThrow();
+    for (const db of [procurement.db, procurement.disclosureDb])
+      await expect(one(db)).rejects.toThrow();
     await procurement.close();
-    await expect(
-      procurement.db.selectNoFrom((eb) => eb.val(1).as('one')).execute()
-    ).rejects.toThrow(/destroyed/u);
+    for (const db of [procurement.db, procurement.disclosureDb])
+      await expect(one(db)).rejects.toThrow(/destroyed/u);
     await expect(kernelDb.selectNoFrom((eb) => eb.val(1).as('one')).execute()).resolves.toEqual([]);
   });
 });
@@ -44,18 +47,24 @@ const readsDisclosure = (q: CapturedQuery): boolean =>
   `${q.sql} ${JSON.stringify(q.parameters)}`.includes('supplier_disclosure');
 
 describe('the D6 port reads through the procurement database', () => {
-  it('supplier_disclosure is read on the procurement database; flows stay on the kernel one', async () => {
+  it('supplier_disclosure is read on its own database, purchases on the procurement one, flows on the kernel one', async () => {
     const kernelQueries: CapturedQuery[] = [];
     const procurementQueries: CapturedQuery[] = [];
+    const disclosureQueries: CapturedQuery[] = [];
     const repos = makeDisclosedReadRepos(
       makeCapturingDb(kernelQueries),
       true,
       { warn: () => undefined },
-      makeCapturingDb(procurementQueries)
+      makeCapturingDb(procurementQueries),
+      makeCapturingDb(disclosureQueries)
     );
     await repos.supplierDisclosure.publicSupplierCodes();
     await repos.flowsRepo.getFlowSummary('4305857', 'out');
-    expect(procurementQueries.some(readsDisclosure)).toBe(true);
+    await repos.directPurchases.through();
+    expect(disclosureQueries.some(readsDisclosure)).toBe(true);
+    expect(disclosureQueries.some((q) => q.sql.includes('da_purchases'))).toBe(false);
+    expect(procurementQueries.some(readsDisclosure)).toBe(false);
+    expect(procurementQueries.length).toBeGreaterThan(0);
     expect(kernelQueries.some(readsDisclosure)).toBe(false);
     expect(kernelQueries.some((q) => q.sql.includes('money_flows'))).toBe(true);
     expect(procurementQueries.some((q) => q.sql.includes('money_flows'))).toBe(false);

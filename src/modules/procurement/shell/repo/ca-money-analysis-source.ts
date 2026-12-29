@@ -280,10 +280,12 @@ export const makeCaMoneyAnalysisSource = (
     const recorded = await port.caFloor(build.value);
     const floor = servedCaFloor(recorded.isOk() ? recorded.value : null);
     let disclosureKey = 'off';
+    let unread = false;
     if (d6 !== undefined) {
       const codes = await d6.publicSupplierCodes();
-      if (codes.isErr()) return err(codes.error);
-      disclosureKey = disclosureKeyOf(codes.value);
+      // Unread: the answers that concern no supplier are served under this key, never cacheable.
+      unread = codes.isErr();
+      disclosureKey = codes.isOk() ? disclosureKeyOf(codes.value) : 'unavailable';
     }
     // A build id the pin cannot hold is not served (money builds are small sequential ids).
     if (!caMoneyBuildIdFits(build.value)) {
@@ -321,6 +323,7 @@ export const makeCaMoneyAnalysisSource = (
       quality: { contract: quality.value },
       capabilities: CA_MONEY_CAPABILITIES,
       disclosureKey,
+      ...(unread && { disclosureUnread: true as const }),
       caAwardDayFrom: floor,
       notes: [CA_MONEY_VALUE_NOTE],
     });
@@ -331,6 +334,8 @@ export const makeCaMoneyAnalysisSource = (
    * a code public now (in the set the envelope's key names) with a public ref in this build;
    * otherwise nothing is read and the answer is `withheld`. Every supplier-scoped answer, read or
    * not, is re-checked against a fresh publication. `read` gets the ref and today's public set.
+   * An answer that neither filters by a supplier nor lists one (`listsSuppliers`) reads no list: its
+   * key was decided with the generation (PROC-GK3G).
    */
   const guarded = async <T>(
     gen: ActiveGeneration,
@@ -341,15 +346,16 @@ export const makeCaMoneyAnalysisSource = (
       ref: string | null,
       isPublic: ((code: string) => boolean) | null
     ) => Promise<Result<T, ApiError>>,
-    empty: T
+    empty: T,
+    listsSuppliers = false
   ): Promise<Result<{ readonly value: T; readonly withheld: boolean }, ApiError>> => {
     const source = issued.get(gen.buildId);
     if (source === undefined) return err(REPUBLISHED());
     let isPublic: ((code: string) => boolean) | null = null;
-    if (d6 !== undefined) {
+    if (d6 !== undefined && (listsSuppliers || query.filters.supplierCode !== null)) {
       const codes = await d6.publicSupplierCodes();
       if (codes.isErr()) return err(codes.error);
-      // Every answer of a request is decided under the key its envelope names.
+      // Every answer about a supplier is decided under the key its envelope names.
       if (disclosureKeyOf(codes.value) !== (gen.disclosureKey ?? 'off')) return err(REPUBLISHED());
       isPublic = (code) => codes.value.has(code);
     }
@@ -520,7 +526,8 @@ export const makeCaMoneyAnalysisSource = (
           rows,
           isPublic,
         })),
-      { rows: [], isPublic: null }
+      { rows: [], isPublic: null },
+      dimension === 'supplier'
     );
     return read.map(({ value }) => value);
   };
@@ -721,7 +728,8 @@ export const makeCaMoneyAnalysisSource = (
         if (details.isErr()) return err(details.error);
         return ok({ page: facts.value, details: details.value });
       },
-      { page: { total: 0, facts: [] }, details: new Map() }
+      { page: { total: 0, facts: [] }, details: new Map() },
+      true // each record carries its winner
     );
     if (read.isErr()) return err(read.error);
     // The gate found this supplier scope readable; withheld now means D6 or the names view moved

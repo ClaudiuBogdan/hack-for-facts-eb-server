@@ -61,7 +61,8 @@ export const makeProcurementPresenceRepo = (
     let supplierDaLeg = true;
     if (disclosure?.enforced === true) {
       const codes = await disclosure.publicSupplierCodes();
-      supplierDaLeg = codes.isOk() && codes.value.has(cui);
+      if (codes.isErr()) return err(codes.error);
+      supplierDaLeg = codes.value.has(cui);
     }
     try {
       const row = (await db
@@ -89,7 +90,8 @@ export const makeProcurementPresenceRepo = (
       // Re-check after the count: a publish that withheld the code mid-request withholds the leg.
       if (supplierDaLeg && disclosure?.enforced === true) {
         const after = await disclosure.publicSupplierCodes({ fresh: true });
-        if (!(after.isOk() && after.value.has(cui))) row.supplier_direct_acquisitions = '0';
+        if (after.isErr()) return err(after.error);
+        if (!after.value.has(cui)) row.supplier_direct_acquisitions = '0';
       }
       const legs = {
         authorityProcedures: toCount(row.authority_procedures),

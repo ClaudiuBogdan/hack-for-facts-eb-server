@@ -576,7 +576,13 @@ describe('MCP analysis: the final check re-reads a supplier it withholds', () =>
    * The legacy DA decorator over facts that answer a supplier scope with that
    * supplier's figures, under a port public until `withheldFrom` fresh checks ran.
    */
-  const aggregate = async (withheldFrom: number, clearance: SupplierClearancePort = CLEAR_ALL) => {
+  const aggregate = async (
+    withheldFrom: number,
+    clearance: SupplierClearancePort = CLEAR_ALL,
+    /** What the tool's own final check cannot read. */
+    finalFails?: 'list' | 'names'
+  ) => {
+    const down = err(serviceUnavailable('down; repeat the request'));
     const scopes: (string | undefined)[] = [];
     const base = fakeAnalysisRepo().repo;
     const facts: AnalysisRepo = {
@@ -603,10 +609,25 @@ describe('MCP analysis: the final check re-reads a supplier it withholds', () =>
       repo: {} as unknown as ProcurementRepo,
       analysis: withDaAnalysisDisclosure(facts, disclosure, clearance),
       clientBaseUrl: 'https://transparenta.eu',
-      supplierDisclosure: disclosure,
-      supplierClearance: clearance,
+      supplierDisclosure: {
+        ...disclosure,
+        publicSupplierCodes: (options) =>
+          finalFails === 'list' && options?.fresh === true && (finals += 1) === 1
+            ? Promise.resolve(down)
+            : disclosure.publicSupplierCodes(options),
+      },
+      supplierClearance: {
+        // The echo asks once before the reads and once after them; the final check is the third.
+        // Only that one fails, so a second try of the whole answer would succeed.
+        clearedSupplierCodes: (codes) =>
+          finalFails === 'names' && (clearances += 1) === 3
+            ? Promise.resolve(down)
+            : clearance.clearedSupplierCodes(codes),
+      },
     }).find((t) => t.name === 'aggregate_procurement');
     if (tool === undefined) throw new Error('aggregate_procurement not registered');
+    let clearances = 0;
+    let finals = 0;
     const out = await tool.handler({
       shape: 'stats',
       scope: { grain: 'direct_acquisition', supplierCui: COMPANY },
@@ -646,6 +667,38 @@ describe('MCP analysis: the final check re-reads a supplier it withholds', () =>
     expect(echo(out).supplierCui).toBe('withheld');
     expect(text).not.toContain(COMPANY);
     expect(text).not.toContain('777');
+  });
+
+  it('PROC-GK3G: refuses the answer when its final check cannot be read', async () => {
+    for (const failed of ['list', 'names'] as const) {
+      const { out, scopes, text } = await aggregate(Number.POSITIVE_INFINITY, CLEAR_ALL, failed);
+      expect(out.ok, failed).toBe(false);
+      expect(scopes, failed).toEqual([COMPANY]); // read once, and not served
+      expect(text).toContain('repeat the request');
+      expect(text).not.toContain(COMPANY);
+      expect(text).not.toContain('777');
+    }
+  });
+
+  it('PROC-GK3G: the legacy grain reads nothing as withheld while the names view cannot be read', async () => {
+    const scopes: (string | undefined)[] = [];
+    const base = fakeAnalysisRepo().repo;
+    const facts: AnalysisRepo = {
+      ...base,
+      statsFor: (route, scope, gen) => {
+        scopes.push(scope.supplierCui);
+        return base.statsFor(route, scope, gen);
+      },
+    };
+    const result = await withDaAnalysisDisclosure(facts, port([[COMPANY]]), {
+      clearedSupplierCodes: () => Promise.resolve(err(serviceUnavailable('names view down'))),
+    }).statsFor(
+      { grain: 'direct_acquisition' },
+      { grain: 'direct_acquisition', supplierCui: COMPANY },
+      GEN
+    );
+    expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(scopes).toEqual([]);
   });
 
   it('serves and echoes a supplier public throughout, read once', async () => {
@@ -759,21 +812,60 @@ describe('the scope echo matches the key the answer is served under', () => {
   const clearing = (cleared: (code: string) => boolean = () => true): SupplierClearancePort => ({
     clearedSupplierCodes: (codes) => Promise.resolve(ok(new Set(codes.filter(cleared)))),
   });
-  const echoed = async (
+  const answer = (
     disclosure: SupplierDisclosurePort,
     /** null: no clearance port at all. */
-    supplierClearance: SupplierClearancePort | null = clearing()
-  ) => {
-    const result = await analysisStats(
+    supplierClearance: SupplierClearancePort | null = clearing(),
+    supplierCui = COMPANY
+  ) =>
+    analysisStats(
       {
         analysisRepo: withDaAnalysisDisclosure(fakeAnalysisRepo().repo, disclosure, CLEAR_ALL),
         supplierDisclosure: disclosure,
         ...(supplierClearance !== null && { supplierClearance }),
       },
-      { scope: { grain: 'contract', supplierCui: COMPANY } }
+      { scope: { grain: 'contract', supplierCui } }
     );
-    return result._unsafeUnwrap().blocks.map((block) => block.meta.canonicalScope);
+  const echoed = async (...asked: Parameters<typeof answer>) =>
+    (await answer(...asked))._unsafeUnwrap().blocks.map((block) => block.meta.canonicalScope);
+  const DOWN = serviceUnavailable('the list is down; repeat the request');
+  /** PROC-GK3G: the same refusal for a company, a withheld supplier and a code nobody has. */
+  const refusedAlike = async (
+    disclosure: SupplierDisclosurePort,
+    clearance?: SupplierClearancePort
+  ) => {
+    const refusals = await Promise.all(
+      [COMPANY, SOLE_TRADER, '2000002'].map(async (code) => {
+        const error = (await answer(disclosure, clearance, code))._unsafeUnwrapErr();
+        expect(JSON.stringify(error)).not.toContain(code);
+        return error;
+      })
+    );
+    expect(refusals[0]).toMatchObject({
+      type: 'ServiceUnavailable',
+      message: expect.stringContaining('repeat the request') as unknown,
+    });
+    expect(refusals[1]).toEqual(refusals[0]);
+    expect(refusals[2]).toEqual(refusals[0]);
   };
+
+  it('PROC-GK3G: refuses every code alike while the list of public suppliers cannot be read', async () => {
+    await refusedAlike({
+      ...keyed(PUBLISHED, PUBLISHED),
+      publicSupplierCodes: () => Promise.resolve(err(DOWN)),
+    });
+    // Read again for the echo, after the answer's key was made without it.
+    await refusedAlike({
+      ...keyed(PUBLISHED, PUBLISHED),
+      privacyAsOf: () => Promise.resolve(err(DOWN)),
+    });
+  });
+
+  it('PROC-GK3G: refuses every code alike while the names view cannot be read', async () => {
+    await refusedAlike(keyed(PUBLISHED, PUBLISHED), {
+      clearedSupplierCodes: () => Promise.resolve(err(DOWN)),
+    });
+  });
 
   it('echoes a public supplier when its set comes from the publication the answer is keyed by', async () => {
     const scopes = await echoed(keyed(PUBLISHED, PUBLISHED));
@@ -781,13 +873,8 @@ describe('the scope echo matches the key the answer is served under', () => {
     for (const scope of scopes) expect(scope).toContain(`supplierCui=${COMPANY}`);
   });
 
-  it('echoes withheld when the set comes from another publication than the key', async () => {
-    const scopes = await echoed(keyed(PUBLISHED, NEXT));
-    expect(scopes.length).toBeGreaterThan(0);
-    for (const scope of scopes) {
-      expect(scope).toContain('supplierCui=withheld');
-      expect(scope).not.toContain(COMPANY);
-    }
+  it('refuses every code alike when the set comes from another publication than the key', async () => {
+    await refusedAlike(keyed(PUBLISHED, NEXT));
   });
 
   it('PROC-DG0B: refuses (retryable) an echo whose clearance is gone once the answer is built', async () => {
@@ -815,12 +902,9 @@ describe('the scope echo matches the key the answer is served under', () => {
     expect(calls).toBe(2);
   });
 
-  it('PROC-DG0B: echoes withheld a public code the names view does not clear, or cannot', async () => {
+  it('PROC-DG0B: echoes withheld a public code the names view does not clear, or without that view', async () => {
     const disclosure = keyed(PUBLISHED, PUBLISHED);
-    const failing: SupplierClearancePort = {
-      clearedSupplierCodes: () => Promise.resolve(err(serviceUnavailable('names view down'))),
-    };
-    for (const clearance of [clearing(() => false), failing, null]) {
+    for (const clearance of [clearing(() => false), null]) {
       const scopes = await echoed(disclosure, clearance);
       expect(scopes.length).toBeGreaterThan(0);
       for (const scope of scopes) {
@@ -830,20 +914,24 @@ describe('the scope echo matches the key the answer is served under', () => {
     }
   });
 
-  it('echoes withheld when a grain source (the v3 DA grain) is keyed by another state', async () => {
+  it('refuses the echo when a grain source is keyed by another publication or by an unread list', async () => {
     const disclosure = keyed(PUBLISHED, PUBLISHED);
-    const echoes = async (sourceKey: string) => {
+    const answerUnder = async (sourceKey: string, disclosureUnread?: true) => {
       const gen = {
         ...generation(),
         disclosureKey: PUBLISHED,
         grainSources: {
           direct_acquisition: {
-            generation: { ...generation(), disclosureKey: sourceKey },
+            generation: {
+              ...generation(),
+              disclosureKey: sourceKey,
+              ...(disclosureUnread === true && { disclosureUnread }),
+            },
             coverage: BASIS_COVERAGE_ROWS,
           },
         },
       };
-      const result = await analysisStats(
+      return analysisStats(
         {
           analysisRepo: fakeAnalysisRepo({ generation: gen }).repo,
           supplierDisclosure: disclosure,
@@ -851,11 +939,17 @@ describe('the scope echo matches the key the answer is served under', () => {
         },
         { scope: { grain: 'contract', supplierCui: COMPANY } }
       );
-      return result._unsafeUnwrap().blocks.map((block) => block.meta.canonicalScope);
     };
-    for (const scope of await echoes(PUBLISHED)) expect(scope).toContain(`supplierCui=${COMPANY}`);
-    for (const key of [NEXT, 'unavailable'])
-      for (const scope of await echoes(key)) expect(scope).toContain('supplierCui=withheld');
+    for (const block of (await answerUnder(PUBLISHED))._unsafeUnwrap().blocks)
+      expect(block.meta.canonicalScope).toContain(`supplierCui=${COMPANY}`);
+    for (const asked of [answerUnder(NEXT), answerUnder('unavailable', true)]) {
+      const error = (await asked)._unsafeUnwrapErr();
+      expect(error.message).toContain('repeat the request');
+      expect(JSON.stringify(error)).not.toContain(COMPANY);
+    }
+    // A source without a right to the list withholds: repeating would not help.
+    for (const block of (await answerUnder('unavailable'))._unsafeUnwrap().blocks)
+      expect(block.meta.canonicalScope).toContain('supplierCui=withheld');
   });
 
   it('MCP: a final check from a newer publication re-reads and echoes withheld', async () => {

@@ -118,7 +118,8 @@ export interface FlowReadOptions {
  * platform's `procurement_v3.supplier_disclosure` view (the public companies of
  * its `supplier_privacy` classification), rewritten in
  * the nightly publish with `da_release.data_as_of`. Fails closed: when the
- * source is absent or unreadable the set is empty. When `enforced` is false
+ * source is absent (or this login has no right to it) the set is empty; a read that FAILED is an
+ * error to repeat, on which no supplier may be named, and no code told apart (PROC-GK3G). When `enforced` is false
  * (PROCUREMENT_SUPPLIER_DISCLOSURE_ENFORCED off) callers keep their pre-release behaviour.
  */
 export interface SupplierDisclosurePort {
@@ -133,7 +134,7 @@ export interface SupplierDisclosurePort {
   }): Promise<Result<PublicSupplierCodes, ApiError>>;
   /**
    * The publication the current set comes from (`da_release.data_as_of`, ISO UTC),
-   * or null when the source is absent or unreadable (everyone withheld). Clients key
+   * or null when the source is absent (everyone withheld); a failed read is an error. Clients key
    * caches by it so a withheld name disappears within one publish. Never older than
    * a publication committed before the call (no shared load that already read).
    */
