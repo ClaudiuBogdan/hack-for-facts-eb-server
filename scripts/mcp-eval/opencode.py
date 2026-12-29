@@ -115,7 +115,7 @@ def count_retries(calls, *, coded=False):
     return retries
 
 
-def isolate(root, command, cli):
+def isolate(root, command, cli, *, legacy=False):
     home = Path.home().resolve()
     storage = (home / ".local/share/opencode").resolve()
     if storage != home / ".local/share/opencode":
@@ -126,6 +126,9 @@ def isolate(root, command, cli):
         "mcp": {"servers": {"transparenta": {"type": "local", "codemode": False,
                 "command": command}}},
     }
+    if legacy:
+        # The local dispatcher speaks initialize. Skip the optional discovery probe.
+        config["mcp"]["servers"]["transparenta"]["protocol"] = "legacy"
     (root / "opencode.json").write_text(json.dumps(config))
     env = {k: os.environ[k] for k in ("LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME") if k in os.environ}
     env.update(HOME=str(root), PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",

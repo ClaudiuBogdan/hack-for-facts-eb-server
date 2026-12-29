@@ -12,6 +12,7 @@
 import { Decimal } from 'decimal.js';
 
 import {
+  hasEmptyMcpCondition,
   invalidInput,
   mcpToolError,
   type FilterInput,
@@ -27,6 +28,11 @@ import {
   resolvePrimariiFiltersInput,
 } from './io.js';
 import {
+  PRIMARII_CATEGORY,
+  type PrimariiResolveDim,
+  type PrimariiStatGroupBy,
+} from '../../core/types.js';
+import {
   getCategoryCoverage,
   getEntityTransparencyProfile,
   getTransparencyStats,
@@ -34,8 +40,6 @@ import {
   resolveFilters,
   type PrimariiDeps,
 } from '../../core/usecases.js';
-
-import type { PrimariiResolveDim, PrimariiStatGroupBy } from '../../core/types.js';
 
 export interface PrimariiMcpDeps extends PrimariiDeps {
   readonly clientBaseUrl: string;
@@ -54,7 +58,16 @@ const filterArg = (args: Record<string, unknown>): FilterInput => {
   const v = args['filter'];
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as FilterInput) : {};
 };
+const filterError = (filter: FilterInput): string | null => {
+  if (hasEmptyMcpCondition(filter)) return 'Each filter field needs an operator.';
+  if (filter['categoryState'] !== undefined && filter['publishesCategory'] === undefined)
+    return 'categoryState requires publishesCategory.in.';
+  return null;
+};
 const n = (x: number): string => String(x);
+
+const CHECK_SCOPE =
+  'A not_found check found no evidence. The number of confirmed non-publishers is unknown.';
 
 const RESOLVE_DIMS = new Set(['entity', 'county', 'status', 'siruta']);
 const STAT_GROUP_BYS = new Set([
@@ -71,7 +84,8 @@ export const makePrimariiMcpTools = (deps: PrimariiMcpDeps): readonly KernelMcpT
     name: 'resolve_primarii_filters',
     title: 'Town hall transparency filters',
     description:
-      'Matches town hall names, counties and Romanian status labels to disclosure filters (transparența primăriilor). The siruta option searches names and returns a CUI.',
+      'Matches town hall names, counties and stored status codes to disclosure filters (transparența primăriilor). The siruta option searches names and returns a CUI.',
+    strictInput: true,
     inputShape: resolvePrimariiFiltersInput,
     async handler(args): Promise<McpToolOutput> {
       const dim = strArg(args, 'dim');
@@ -103,7 +117,8 @@ export const makePrimariiMcpTools = (deps: PrimariiMcpDeps): readonly KernelMcpT
     name: 'get_primarii_entity_transparency',
     title: 'Town hall disclosure profile',
     description:
-      'Disclosure status and evidence counts for one town hall (primărie) by CUI. Shows whether the organisation chart, staffing and salary documents are published, plus headcount and data quality. Excludes personal and spending data.',
+      'Disclosure status and evidence counts for one town hall (primărie) by CUI. Current checks for organisation charts, staffing and salary documents, plus available headcounts and quality. Excludes personal and spending data.',
+    strictInput: true,
     inputShape: getPrimariiEntityTransparencyInput,
     async handler(args): Promise<McpToolOutput> {
       const cui = strArg(args, 'cui');
@@ -121,16 +136,25 @@ export const makePrimariiMcpTools = (deps: PrimariiMcpDeps): readonly KernelMcpT
         };
       const s = profile.status;
       const found = profile.categories.filter((c) => c.status === 'found').length;
+      const unchecked = PRIMARII_CATEGORY.filter(
+        (key) => !profile.categories.some((row) => row.category === key)
+      );
       const docCount = profile.documentCounts.reduce((a, c) => a + c.count, 0);
       return {
         ok: true,
         kind: PRIMARII_MCP_KINDS.entity,
         query: { cui },
         item: profile,
+        meta: { uncheckedCategories: unchecked },
         summary:
           `${s.entityName}${s.county !== null ? ` (${s.county})` : ''} — transparency ${s.dataQualityStatus}, ` +
-          `result ${s.resultStatus}; publishes ${n(found)}/3 required categories ` +
-          `(organigrama/headcount/salaries), ${n(docCount)} evidence documents.`,
+          `result ${s.resultStatus}. ` +
+          (profile.categories.length === 0
+            ? ''
+            : `Found ${n(found)} of ${n(profile.categories.length)} recorded category checks. `) +
+          (unchecked.length === 0 ? '' : `No current check for ${unchecked.join(', ')}. `) +
+          `${n(docCount)} documents on file across snapshots.` +
+          (profile.categories.some((row) => row.status === 'not_found') ? ` ${CHECK_SCOPE}` : ''),
       };
     },
   };
@@ -141,9 +165,12 @@ export const makePrimariiMcpTools = (deps: PrimariiMcpDeps): readonly KernelMcpT
     title: 'Municipal disclosure records',
     description:
       'Lists town halls (primării) by transparency status, including required disclosures marked missing for salaries, staffing or organisation charts. Returns a page and the filtered total. Territory filters depend on availability.',
+    strictInput: true,
     inputShape: listPrimariiEntitiesInput,
     async handler(args): Promise<McpToolOutput> {
       const filter = filterArg(args);
+      const problem = filterError(filter);
+      if (problem !== null) return mcpToolError(PRIMARII_MCP_KINDS.list, invalidInput(problem));
       const sort = strArg(args, 'sort');
       const after = strArg(args, 'after');
       const res = await listTransparencyEntities(deps, filter, {
@@ -161,7 +188,11 @@ export const makePrimariiMcpTools = (deps: PrimariiMcpDeps): readonly KernelMcpT
         meta: { totalCount: page.totalCount, nextCursor: page.next },
         summary:
           `${n(page.items.length)} UAT(s) on this page; ${n(page.totalCount)} match the filter.` +
-          (page.next !== null ? ' More pages available.' : ''),
+          (page.next !== null ? ' More pages available.' : '') +
+          (filter['categoryState']?.['eq'] === 'not_found' ||
+          filter['missingCategory'] !== undefined
+            ? ` ${CHECK_SCOPE}`
+            : ''),
       };
     },
   };
@@ -172,23 +203,44 @@ export const makePrimariiMcpTools = (deps: PrimariiMcpDeps): readonly KernelMcpT
     title: 'Municipal disclosure coverage',
     description:
       'Groups town halls (primării) by status, type, county or available region. Category coverage is the fraction found (0–1) among recorded checks. Blocked, unknown and not found are distinct.',
+    strictInput: true,
     inputShape: aggregatePrimariiTransparencyInput,
     async handler(args): Promise<McpToolOutput> {
       const groupBy = strArg(args, 'groupBy');
       const filter = filterArg(args);
+      const problem = filterError(filter);
+      if (problem !== null)
+        return mcpToolError(PRIMARII_MCP_KINDS.aggregate, invalidInput(problem));
 
       if (groupBy === 'category_coverage') {
         const res = await getCategoryCoverage(deps, filter);
         if (res.isErr()) return mcpToolError(PRIMARII_MCP_KINDS.aggregate, res.error);
-        const parts = res.value.map(
-          (c) => `${c.category} ${new Decimal(c.coverage).times(100).toFixed(0)}%`
+        // The source constrains status to these four states, one row per snapshot and category.
+        const items = res.value.map((row) => ({
+          ...row,
+          recordedChecks: row.found + row.notFound + row.unknown + row.blocked,
+        }));
+        const unchecked = PRIMARII_CATEGORY.filter(
+          (key) => !items.some((row) => row.category === key)
+        );
+        const parts = items.map(
+          ({ category, found, recordedChecks }) =>
+            `${category} ${n(found)}/${n(recordedChecks)} (${new Decimal(found).times(100).div(recordedChecks).toFixed(2)}%)`
         );
         return {
           ok: true,
           kind: PRIMARII_MCP_KINDS.aggregate,
           query: { groupBy, filter },
-          items: res.value,
-          summary: `Category coverage — ${parts.join(', ')} (share of recorded statuses for each category marked 'found').`,
+          items,
+          meta: { uncheckedCategories: unchecked },
+          summary:
+            (parts.length === 0 ? '' : `Found among recorded checks only — ${parts.join(', ')}. `) +
+            (unchecked.length === 0
+              ? ''
+              : `No checks in this selection for ${unchecked.join(', ')}. `) +
+            (items.some((row) => row.notFound > 0)
+              ? `notFound counts unsuccessful searches. The number of confirmed non-publishers is unknown.`
+              : 'Blocked or unknown checks leave publication unresolved.'),
         };
       }
 

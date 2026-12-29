@@ -9,6 +9,7 @@ import {
 } from '@/modules/ngos/shell/graphql/profile-schema.js';
 import { ngoRegistryTypeDefs } from '@/modules/ngos/shell/graphql/schema.js';
 import { makeNgoProfileMcpTools } from '@/modules/ngos/shell/mcp/profile-tools.js';
+import { kernelToolInputSchema } from '@/modules/shared/index.js';
 
 import type { NgoProfileRepository } from '@/modules/ngos/core/ports.js';
 import type { NgoProfileOverview, NgoRegistryRecord } from '@/modules/ngos/core/types.js';
@@ -136,4 +137,12 @@ describe('live NGO profile contract', () => {
     });
     expect(result.errors).toHaveLength(4);
   });
+});
+
+it('keeps statement requests off the tax overview', () => {
+  const schema = kernelToolInputSchema(
+    makeNgoProfileMcpTools(repository(), 'https://example.test')[0]!
+  );
+  expect(schema.safeParse({ cui: profile.cui }).success).toBe(true);
+  expect(schema.safeParse({ cui: profile.cui, financialYears: [2021] }).success).toBe(false);
 });

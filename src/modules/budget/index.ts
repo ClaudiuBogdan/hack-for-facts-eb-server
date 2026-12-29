@@ -207,7 +207,7 @@ const withNativeAdapters = (deps: BudgetModuleDeps, native: BudgetNativeDeps): B
 export const makeBudgetModule = (rawDeps: BudgetModuleDeps): BudgetModule => {
   const deps = rawDeps.native === undefined ? rawDeps : withNativeAdapters(rawDeps, rawDeps.native);
   const repo = deps.repo ?? makeBudgetRepo(deps.db);
-  const discovery = makeBudgetDiscoveryRepo(deps.db);
+  const discovery = makeBudgetDiscoveryRepo(deps.db, deps.naturalPersonForms);
   const periods = makeBudgetPeriodRepo(deps.db);
   const dashboard = makeCommitmentDashboardRepo({
     db: deps.db,

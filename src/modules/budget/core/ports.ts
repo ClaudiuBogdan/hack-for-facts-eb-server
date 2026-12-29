@@ -28,6 +28,8 @@ import type {
   BudgetSeriesPoint,
   BudgetVsExecutionRow,
   ClassificationAggregateQuery,
+  ComparisonAxis,
+  ComparisonGroup,
   CommitmentEntitySummary,
   CommitmentLineItem,
   CommitmentRankingQuery,
@@ -94,6 +96,15 @@ export interface BudgetRepo {
     q: ClassificationAggregateQuery
   ): Promise<Result<readonly AggregatedBudgetRow[], ApiError>>;
 
+  /** Full, bounded classifications from the same read-only snapshot. */
+  readClassificationPair(
+    from: FilterInput,
+    to: FilterInput,
+    axis: ComparisonAxis
+  ): Promise<
+    Result<{ from: readonly ComparisonGroup[]; to: readonly ComparisonGroup[] }, ApiError>
+  >;
+
   // ── geo heatmaps (MV → UAT/county rollup, §3.4) ──
   uatHeatmap(q: HeatmapQuery): Promise<Result<readonly UatHeatmapPoint[], ApiError>>;
   countyHeatmap(q: HeatmapQuery): Promise<Result<readonly CountyHeatmapPoint[], ApiError>>;
@@ -143,11 +154,8 @@ export interface BudgetRepo {
 }
 
 /**
- * Name→value resolution (plan §7.4/§7.5). `entity`/`territory` use the kernel
- * identity/territory hubs (pg_trgm + SIRUTA); `functional`/`economic` are
- * capability-gated (the catalog tables are empty in prod — see DESIGN): they
- * resolve a CODE prefix against a bounded distinct scan and return a caveat for
- * open-ended name queries.
+ * Resolve institution names or CUIs, territory names and classification labels
+ * or prefixes. Classification matches come from the catalogs, without a fact scan.
  */
 export interface BudgetDiscoveryRepo {
   resolve(

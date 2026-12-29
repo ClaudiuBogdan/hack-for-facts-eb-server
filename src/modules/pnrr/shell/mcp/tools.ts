@@ -11,6 +11,8 @@ import { z } from 'zod';
 
 import {
   invalidInput,
+  isWithheldOrganizationIdentifier,
+  parseCuiLiteral,
   mcpToolError,
   serviceUnavailable,
   type FilterInput,
@@ -20,6 +22,9 @@ import {
 
 import {
   PNRR_GRAIN_NOTE,
+  PAYMENT_GROUP_LIMIT,
+  PROJECT_HISTORY_LIMIT,
+  type PnrrProject,
   PNRR_RESOLVE_DIMS,
   type PnrrContractorRankBy,
   type PnrrPaymentGroupBy,
@@ -38,6 +43,7 @@ import {
   getPnrrProjectFacets,
   getPnrrProjectHistory,
   getPnrrVerification,
+  listPnrrFirmContracts,
   listPnrrPlaces,
   listPnrrProjects,
   listPnrrFundingApplicationListings,
@@ -51,6 +57,78 @@ import {
 
 import type { PnrrRepository } from '../../core/ports.js';
 
+const percent = (value: number | null) =>
+  value === null ? null : new Decimal(value).times(100).toFixed();
+
+/** Reported captures, not event dates. A source order cannot break a same-day tie. */
+const progressEndpoints = (rows: readonly PnrrProject[]) => {
+  const first = rows[0],
+    last = rows.at(-1);
+  const boundary = (date: string) => rows.filter((r) => r.snapshotDate === date);
+  const starts = first === undefined ? [] : boundary(first.snapshotDate);
+  const ends = last === undefined ? [] : boundary(last.snapshotDate);
+  const reason =
+    first === undefined || last === undefined
+      ? 'no_observation'
+      : rows.length >= PROJECT_HISTORY_LIMIT
+        ? 'history_limit'
+        : rows.some(
+              (r) =>
+                r.projectKeyVersion !== 'project_key_v1' ||
+                r.projectKey !== first.projectKey ||
+                r.endpointName !== first.endpointName
+            )
+          ? 'identity_unconfirmed'
+          : starts.length > 1 || ends.length > 1
+            ? 'multiple_observations_on_boundary'
+            : first.snapshotDate >= last.snapshotDate
+              ? 'one_date'
+              : null;
+  const endpoints = first?.snapshotDate === last?.snapshotDate ? starts : [...starts, ...ends];
+  // Reserve room for both dates when many captures share a boundary.
+  const sample =
+    endpoints.length <= 6 ? endpoints : [...endpoints.slice(0, 3), ...endpoints.slice(-3)];
+  const items = sample.map((row) => ({
+    sourceObservationId: row.sourceObservationId,
+    projectKey: row.projectKey,
+    projectKeyVersion: row.projectKeyVersion,
+    snapshotDate: row.snapshotDate,
+    snapshotId: row.snapshotId,
+    status: row.status,
+    sourceUrl: row.sourceUrl,
+    physicalPercent: percent(row.physicalProgressRatio),
+    financialPercent: percent(row.financialProgressRatio),
+    // Financial progress and amounts reported by the source are separate observations.
+    receivedAmountRon: row.receivedAmountRon,
+    receivedEur: row.receivedEur,
+    paidEur: row.paidEur,
+    paymentCount: row.paymentCount,
+  }));
+  const change = (a: number | null, b: number | null) =>
+    a === null || b === null || reason !== null
+      ? null
+      : new Decimal(b).minus(a).times(100).toFixed();
+  return {
+    items,
+    meta: {
+      observationsRead: rows.length,
+      limitReached: rows.length >= PROJECT_HISTORY_LIMIT,
+      endpointObservations: endpoints.length,
+      shown: items.length,
+      reason,
+      physicalChangePoints: change(
+        first?.physicalProgressRatio ?? null,
+        last?.physicalProgressRatio ?? null
+      ),
+      financialChangePoints: change(
+        first?.financialProgressRatio ?? null,
+        last?.financialProgressRatio ?? null
+      ),
+      linkScope: 'project',
+    },
+  };
+};
+
 export interface PnrrMcpDeps {
   readonly repo: PnrrRepository;
   readonly clientBaseUrl: string;
@@ -61,9 +139,10 @@ const strArg = (args: Record<string, unknown>, key: string): string => {
   return typeof v === 'string' ? v : '';
 };
 
-const filterArg = (args: Record<string, unknown>): FilterInput => {
+const filterArg = (args: Record<string, unknown>): FilterInput | null => {
   const v = args['filter'];
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as FilterInput) : {};
+  if (v === undefined) return {};
+  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as FilterInput) : null;
 };
 
 // The dashboard groups project observations and has its own page numbers. Carry the shared
@@ -253,6 +332,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const listProjects: KernelMcpTool = {
     name: 'list_pnrr_projects',
+    strictInput: true,
     title: 'Current PNRR projects',
     description:
       'Lists current public MIPE project progress records (proiecte PNRR). Each cursor belongs to one release.',
@@ -270,10 +350,13 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     async handler(args): Promise<McpToolOutput> {
       const release = await currentRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
+      const filter = filterArg(args);
+      if (filter === null)
+        return mcpToolError('projects', invalidInput('Expected a filter object', 'filter'));
       const after = strArg(args, 'after');
       const result = await listPnrrProjects(
         repo,
-        filterArg(args),
+        filter,
         {
           first: intArg(args, 'first', 20),
           ...(after !== '' && { after }),
@@ -286,10 +369,10 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       return {
         ok: true,
         kind: 'projects',
-        query: { filter: filterArg(args), releaseId: release.releaseId },
+        query: { filter, releaseId: release.releaseId },
         items: result.value.items,
         item: { next: result.value.next, releaseId: release.releaseId },
-        link: projectsLink(clientBaseUrl, filterArg(args)),
+        link: projectsLink(clientBaseUrl, filter),
         meta: { linkScope: 'dashboard_projects' },
         summary: `${n(result.value.items.length)} MIPE project observation(s); keys and cursor are bound to release ${release.releaseId}.`,
       };
@@ -298,6 +381,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getProjectFacets: KernelMcpTool = {
     name: 'get_pnrr_project_facets',
+    strictInput: true,
     title: 'PNRR project counts',
     description:
       'Project counts by component (componentă), measure, status and county under the same filters as the PNRR project list.',
@@ -311,16 +395,19 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     async handler(args): Promise<McpToolOutput> {
       const release = await currentRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
-      const result = await getPnrrProjectFacets(repo, filterArg(args));
+      const filter = filterArg(args);
+      if (filter === null)
+        return mcpToolError('project_facets', invalidInput('Expected a filter object', 'filter'));
+      const result = await getPnrrProjectFacets(repo, filter);
       if (result.isErr()) return mcpToolError('project_facets', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
       return {
         ok: true,
         kind: 'project_facets',
-        query: { filter: filterArg(args), releaseId: release.releaseId },
+        query: { filter, releaseId: release.releaseId },
         item: result.value,
-        link: projectsLink(clientBaseUrl, filterArg(args)),
+        link: projectsLink(clientBaseUrl, filter),
         meta: { linkScope: 'dashboard_projects' },
         summary: `${n(result.value.totalCount)} project observation(s) in the filtered slice; facet counts use the identical server-owned filter kernel.`,
       };
@@ -330,10 +417,17 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
   const getProjectHistory: KernelMcpTool = {
     name: 'get_pnrr_project_history',
     title: 'PNRR project history',
+    strictInput: true,
     description:
-      'Observations over time (istoric) for one current MIPE project key. The endpoint, item, beneficiary and commitment must all match.',
+      'Dated public MIPE observations (istoric PNRR) for one project key. Source ratios use 1 = 100%. The progress view compares the first and last observed dates in percentage points when supported.',
     inputShape: {
       key: z.string().min(1).max(512),
+      view: z
+        .enum(['records', 'progress'])
+        .optional()
+        .describe(
+          'Full observations by default. Progress returns up to six endpoint observations and the comparison status.'
+        ),
       assertReleaseId: z.string().optional(),
     },
     async handler(args): Promise<McpToolOutput> {
@@ -344,15 +438,36 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       if (result.isErr()) return mcpToolError('project_history', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
-      return {
-        ok: true,
+      const progress = args['view'] === 'progress';
+      const limited = result.value.length >= PROJECT_HISTORY_LIMIT;
+      const note = limited
+        ? ' The oldest-first history limit was reached. The latest observation is not established.'
+        : '';
+      const common = {
+        ok: true as const,
         kind: 'project_history',
-        query: { key, releaseId: release.releaseId },
-        items: result.value,
+        query: { key, releaseId: release.releaseId, ...(progress && { view: 'progress' }) },
         ...(result.value.length > 0 && {
           link: `${clientBaseUrl}/pnrr/proiecte/${encodeURIComponent(key)}`,
         }),
-        summary: `${n(result.value.length)} collision-safe source observation(s) for ${key}.`,
+      };
+      if (!progress)
+        return {
+          ...common,
+          items: result.value,
+          ...(limited && { meta: { limitReached: true } }),
+          summary: `${n(result.value.length)} collision-safe source observation(s) for ${key}.${note}`,
+        };
+      const endpoints = progressEndpoints(result.value);
+      return {
+        ...common,
+        ...endpoints,
+        summary:
+          (endpoints.meta.reason === null
+            ? 'Observed endpoint changes in percentage points.'
+            : 'No reliable endpoint change. ' + endpoints.meta.reason + '.') +
+          ' Capture dates do not date the work. Progress alone proves neither completion nor payment. Financial progress is separate from settlement. A missing payment field leaves the amount and payment status unknown.' +
+          note,
       };
     },
   };
@@ -532,7 +647,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     name: 'get_pnrr_entity',
     title: 'PNRR entity profile',
     description:
-      'PNRR activity by CUI. Cash payments (plăți), commitments (angajamente) and procurement are nonadditive. Commitments are obligations. Procurement participation alone cannot establish a win.',
+      'PNRR organization by CUI. Beneficiary payments (plăți), commitments (angajamente), purchases as buyer and participation across all roles, including self-relations.',
     inputShape: {
       cui: z.string().describe('The entity CUI/CIF (digits only).'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
@@ -572,7 +687,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         (profile.commitments.unresolvedCount > 0
           ? ` (${n(profile.commitments.unresolvedCount)} without summable value)`
           : '') +
-        `; ${n(profile.procurement.participantRelationCount)} procurement participant relation(s) (winning-role policy unresolved). ${PNRR_GRAIN_NOTE}`;
+        `; ${n(profile.procurement.participantRelationCount)} participation rows on ${n(profile.procurement.distinctAcquisitionCount)} distinct acquisitions, including any where this organization is the buyer. ${PNRR_GRAIN_NOTE}`;
       return {
         ok: true,
         kind: 'entity',
@@ -584,21 +699,57 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     },
   };
 
+  // The buyer capture has its own date and access rules. Never substitute it for a ranking.
+  const firmParticipation: KernelMcpTool = {
+    name: 'get_pnrr_firm_participation',
+    strictInput: true,
+    title: 'PNRR participation for one firm',
+    description:
+      'PNRR participation rows and distinct purchases for one CUI in buyer declarations across all roles. Independent of project data. Excludes purchases by the firm itself. No win or payment totals.',
+    inputShape: { cui: z.string().describe('One firm’s fiscal code (CUI/CIF).') },
+    async handler(args): Promise<McpToolOutput> {
+      const cui = parseCuiLiteral(strArg(args, 'cui'));
+      if (cui === null || isWithheldOrganizationIdentifier(cui))
+        return mcpToolError(
+          'participation',
+          invalidInput('Expected one public fiscal code', 'cui')
+        );
+
+      // The first page carries full-scope counts. Return only those counts and the capture date.
+      const result = await listPnrrFirmContracts(repo, cui, { first: 1 });
+      if (result.isErr()) return mcpToolError('participation', result.error);
+      const { totalCount, distinctAcquisitionCount, capturedAt } = result.value;
+      return {
+        ok: true,
+        kind: 'participation',
+        query: { cui },
+        item: { participantRelationCount: totalCount, distinctAcquisitionCount, capturedAt },
+        meta: { source: 'pnrrFirmContracts', excludesSelf: true },
+        summary:
+          (totalCount === 0
+            ? 'No matching public participation rows. Other activity is unknown.'
+            : `${n(totalCount)} participation rows on ${n(distinctAcquisitionCount)} distinct purchases.`) +
+          ' Counts exclude self-relations. capturedAt is the latest capture date of the buyer declarations. Wins and receipts remain unknown.',
+      };
+    },
+  };
+
   const rankContractors: KernelMcpTool = {
     name: 'rank_pnrr_contractors',
+    strictInput: true,
     title: 'PNRR contractors by participation',
     description:
-      'Ranks PNRR contractors (contractori) with a CUI by participation rows, even for value or awards. Participation alone cannot establish a win. Amounts are unavailable. Excludes matching beneficiary and contractor CUIs.',
+      'PNRR contractors (contractori) by participation rows or distinct acquisitions (achiziții distincte). Counts per firm and across the selection. Excludes missing contractor CUIs and self-relations. Participation alone cannot establish wins or payments.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
         .optional()
-        .describe('A PnrrContractors filter object (e.g. { role: { eq: "winning_bidder" } }).'),
+        .describe('For example {contractorCui:{in:["123","456"]},role:{eq:"subcontractor"}}.'),
       by: z
-        .enum(['value', 'awards', 'relationships'])
+        .enum(['value', 'awards', 'relationships', 'acquisitions'])
         .optional()
         .describe(
-          'Ranking basis. Value is retained for compatibility but money remains unavailable.'
+          'acquisitions counts distinct purchases. relationships (default), awards and value count participation rows.'
         ),
       limit: z.number().int().min(1).max(100).optional().describe('Max rows (default 20).'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
@@ -606,40 +757,59 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     async handler(args): Promise<McpToolOutput> {
       const release = await legacyRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
+      const filter = filterArg(args);
+      if (filter === null)
+        return mcpToolError('ranking', invalidInput('Expected a filter object', 'filter'));
       const byRaw = strArg(args, 'by');
       const by: PnrrContractorRankBy =
-        byRaw === 'value' || byRaw === 'awards' ? byRaw : 'relationships';
-      const res = await rankPnrrContractors(repo, filterArg(args), by, intArg(args, 'limit', 20));
+        byRaw === 'value' || byRaw === 'awards' || byRaw === 'acquisitions'
+          ? byRaw
+          : 'relationships';
+      const res = await rankPnrrContractors(repo, filter, by, intArg(args, 'limit', 20));
       if (res.isErr()) return mcpToolError('ranking', res.error);
       const releaseAfter = await legacyReleaseAfter(release.releaseId);
       if (releaseAfter !== null) return releaseAfter;
-      const top = res.value[0];
+      const rankField =
+        by === 'acquisitions' ? 'distinctAcquisitionCount' : 'participantRelationCount';
+      const selection = res.value[0]?.selection ?? {
+        contractorCount: 0,
+        distinctAcquisitionCount: 0,
+      };
+      const last = res.value.at(-1);
+      const omittedAtCutoff =
+        last === undefined
+          ? 0
+          : last.tiedContractorCount -
+            res.value.filter((row) => row[rankField] === last[rankField]).length;
       return {
         ok: true,
         kind: 'ranking',
-        query: { by, filter: filterArg(args) },
-        meta: { rankField: 'participantRelationCount' },
-        items: res.value,
+        query: { by, filter, ...(release.releaseId !== null && { releaseId: release.releaseId }) },
+        meta: { rankField, selection, omittedAtCutoff },
+        items: res.value.map(({ selection: _selection, ...row }) => row),
         summary:
-          `Top ${n(res.value.length)} PNRR organizations by participant-relation count (self-relations excluded; winning-role policy and money unavailable)` +
-          (top !== undefined
-            ? `; #1 ${top.contractorName ?? top.contractorCui ?? 'n/a'} (${n(top.participantRelationCount)} relation(s)).`
-            : '.'),
+          `Showing ${n(res.value.length)} of ${n(selection.contractorCount)} PNRR contractors by ${by === 'acquisitions' ? 'distinct acquisitions' : 'participation rows'}. ${n(selection.distinctAcquisitionCount)} distinct acquisitions across all matching firms before the limit, counting shared acquisitions once.` +
+          (omittedAtCutoff > 0 ? ` ${n(omittedAtCutoff)} more tied at the cutoff.` : '') +
+          (filter['role'] !== undefined
+            ? ' Only matching roles are shown. Firms can have other roles.'
+            : '') +
+          ' Self-relations excluded. awardCount counts rows. Wins and payments are unverified.',
       };
     },
   };
 
   const aggregatePayments: KernelMcpTool = {
     name: 'aggregate_pnrr_payments',
+    strictInput: true,
     title: 'PNRR cash payments by group',
     description:
-      'Net cash payments by component, measure, county or year. Requires a period, beneficiary, component or measure. Up to 500 groups ordered by net RON, highest first. A null currency total means no reported value.',
+      'PNRR beneficiary payments by year, component, measure or county. Net of reversals. Requires a period, beneficiary, component or measure. Up to 500 groups by descending net RON. leiCount and eurCount count rows reporting each currency. Sums cover only those rows.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
         .optional()
         .describe(
-          'E.g. {year:{eq:2024}} or {beneficiaryCui:{eq:"123456"}}. A date range uses paymentDate.between.from and .to (YYYY-MM-DD).'
+          'E.g. {beneficiaryCui:{eq:"123456"},year:{eq:2024}}. Payment date ranges use paymentDate.between.from and .to (YYYY-MM-DD).'
         ),
       groupBy: z.enum(['component', 'measure', 'county', 'year']).describe('Grouping dimension.'),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
@@ -647,24 +817,45 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     async handler(args): Promise<McpToolOutput> {
       const release = await legacyRelease(strArg(args, 'assertReleaseId'));
       if ('ok' in release) return release;
+      const filter = filterArg(args);
+      if (filter === null)
+        return mcpToolError('aggregate', invalidInput('Expected a filter object', 'filter'));
       const groupBy = strArg(args, 'groupBy') as PnrrPaymentGroupBy;
-      const res = await aggregatePnrrPayments(repo, filterArg(args), groupBy);
+      const res = await aggregatePnrrPayments(repo, filter, groupBy);
       if (res.isErr()) return mcpToolError('aggregate', res.error);
       const releaseAfter = await legacyReleaseAfter(release.releaseId);
       if (releaseAfter !== null) return releaseAfter;
-      const top = res.value[0];
+      const rows = res.value;
+      let leiSummary = '';
+      if (rows.length > 0) {
+        const only = rows.length === 1 ? rows[0] : undefined;
+        if (rows.every((r) => r.totalLei === null))
+          leiSummary = ' No lei amounts reported (net RON unavailable).';
+        else if (rows.some((r) => r.leiCount !== undefined && r.leiCount < r.count))
+          leiSummary = ' RON coverage is partial (leiCount of count).';
+        else if (only !== undefined && only.totalLei !== null)
+          leiSummary = ` ${only.label ?? only.key} = ${only.totalLei} lei net cash.`;
+        else leiSummary = ' Each net amount covers one group.';
+      }
+      const partialEur =
+        rows.some((r) => r.totalEur !== null) &&
+        rows.some((r) => r.eurCount !== undefined && r.eurCount < r.count);
       return {
         ok: true,
         kind: 'aggregate',
-        query: { groupBy, filter: filterArg(args) },
-        items: res.value,
+        query: {
+          groupBy,
+          filter,
+          ...(release.releaseId !== null && { releaseId: release.releaseId }),
+        },
+        items: rows,
         summary:
-          `PNRR payments grouped by ${groupBy}: ${n(res.value.length)} group(s)` +
-          (top !== undefined
-            ? top.totalLei === null
-              ? '; net RON unavailable for all returned groups.'
-              : `; top ${top.label ?? top.key} = ${top.totalLei} lei net cash.`
-            : '.'),
+          `PNRR payments grouped by ${groupBy}: ${n(rows.length)} group(s).` +
+          (rows.length >= PAYMENT_GROUP_LIMIT
+            ? ' Group limit reached. More groups may exist.'
+            : '') +
+          leiSummary +
+          (partialEur ? ' EUR coverage is partial (eurCount of count).' : ''),
       };
     },
   };
@@ -683,6 +874,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
     resolveFilters,
     getEntity,
     rankContractors,
+    firmParticipation,
     aggregatePayments,
   ];
 };

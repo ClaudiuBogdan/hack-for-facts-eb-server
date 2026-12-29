@@ -35,6 +35,59 @@ const SCOPE: CompanyAnalysisScope = { fiscalYear: 2024 };
 const HOSTILE = "CJ') OR 1=1 --";
 
 describe('companies analytics ClickHouse statements', () => {
+  const groupScope: CompanyAnalysisScope = {
+    fiscalYear: 2022,
+    county: { values: ['CJ', 'IS'], bases: [], includeUnknown: false },
+  };
+  it('uses the pinned tables once for a fixed cohort and filters members only at selection', async () => {
+    const { reader, captured } = capturingReader();
+    const engine = makeClickhouseAnalyticsEngine(reader, 'companies_analytics');
+    const data = (
+      await engine.seriesByCounty(7, groupScope, 'TURNOVER', 2023, 2024, 'REFERENCE_YEAR')
+    )._unsafeUnwrap();
+    expect(captured).toHaveLength(2);
+    expect(captured[0]?.sql).toContain('GROUP BY county_code');
+    expect(captured[1]?.sql).toContain(
+      'cui IN (SELECT cui FROM companies_analytics.company_year_r7'
+    );
+    expect(captured[1]?.sql).toContain('GROUP BY county_code, fiscal_year');
+    expect(
+      captured.every((s) => !s.sql.includes('CJ') && s.params.some(([, p]) => p.includes('CJ')))
+    ).toBe(true);
+    expect([...data.values()]).toEqual([
+      { base: '0', years: [] },
+      { base: '0', years: [] },
+    ]);
+  });
+  it('uses a single grouped statement count for an annually renewed filing filter', async () => {
+    const { reader, captured } = capturingReader();
+    const engine = makeClickhouseAnalyticsEngine(reader, 'companies_analytics');
+    const data = await engine.seriesByCounty(
+      7,
+      { ...groupScope, filing: 'FILED' },
+      'EMPLOYEES',
+      2023,
+      2024,
+      'EACH_YEAR'
+    );
+    expect(data.isOk()).toBe(true);
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.sql).toContain('sumIf(toInt128(employees)');
+    expect(captured[0]?.sql).not.toContain('cui IN (SELECT');
+  });
+  it.each([{ keys: ['CJ', 'CJ'] }, { keys: ['ZZ'] }, { keys: [''] }])(
+    'rejects corrupt county buckets: %j',
+    async ({ keys }) => {
+      const rows = keys.map((bucket) => ({ county_bucket: bucket, companies: '2' }));
+      const { reader } = capturingReader([['AS companies FROM', rows]]);
+      const engine = makeClickhouseAnalyticsEngine(reader, 'companies_analytics');
+      expect(
+        (
+          await engine.seriesByCounty(7, groupScope, 'TURNOVER', 2023, 2024, 'REFERENCE_YEAR')
+        ).isErr()
+      ).toBe(true);
+    }
+  );
   it('builds table names only from the validated release number and database', async () => {
     const { reader, captured } = capturingReader([['count()', [{ companies: '3' }]]]);
     const engine = makeClickhouseAnalyticsEngine(reader, 'companies_analytics');

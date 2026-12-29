@@ -17,7 +17,7 @@
 import { err, ok, type Result } from 'neverthrow';
 
 import { invalidInput, type ApiError } from '../errors.js';
-import { isWithheldOrganizationIdentifier, normalizeCui, type Cui } from '../types.js';
+import { isWithheldOrganizationIdentifier, parseCuiLiteral, type Cui } from '../types.js';
 
 import type { IdentityRepo } from '../ports.js';
 
@@ -88,7 +88,7 @@ export const makeOrganizationLabels = async (
   // the repo and never appear in the answer. They are indistinguishable from an
   // unknown CUI on purpose: the status must not confirm that an identity exists.
   const normalized = rawCuis.map((raw) => {
-    const cui = normalizeCui(raw);
+    const cui = parseCuiLiteral(raw);
     return cui !== null && !isWithheldOrganizationIdentifier(cui) ? cui : null;
   });
 

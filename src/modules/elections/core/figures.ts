@@ -183,6 +183,8 @@ const voteShare = (
   tally.measure === 'votes' &&
   tally.countedPopulation === 'all' &&
   valid !== undefined &&
+  tally.status !== 'SUSPECT' &&
+  valid.status !== 'SUSPECT' &&
   sameCoverage(tally, valid)
     ? share(tally.value, valid.value, 'valid_votes_same_scope')
     : null;

@@ -8,8 +8,10 @@ import {
   makeParliamentMcpTools,
   type ParliamentMcpDeps,
 } from '@/modules/parliament/shell/mcp/tools.js';
+import { makePnrrMcpTools, type PnrrMcpDeps } from '@/modules/pnrr/shell/mcp/tools.js';
 import {
   createMcpHttpDispatcher,
+  hasEmptyMcpCondition,
   kernelToolInputSchema,
   type KernelMcpTool,
 } from '@/modules/shared/index.js';
@@ -67,6 +69,11 @@ describe('kernel MCP input schema', () => {
   });
 
   it.each([
+    ['list_pnrr_projects', { first: 2, filter: { componentCode: { eq: 'C5' } } }],
+    ['get_pnrr_project_facets', { filter: { componentCode: { eq: 'C5' } } }],
+    ['rank_pnrr_contractors', { filter: { contractorCui: { eq: '83001' } } }],
+    ['get_pnrr_firm_participation', { cui: '83001' }],
+    ['aggregate_pnrr_payments', { groupBy: 'year', filter: { year: { eq: 2025 } } }],
     ['count_legal_acts', { groupBy: 'act_type' }],
     ['search_legal_acts', { q: 'burse' }],
     ['resolve_parliament_filters', { dim: 'person', q: 'Miron', limit: 1 }],
@@ -80,9 +87,11 @@ describe('kernel MCP input schema', () => {
     async (name, base) => {
       const deps = { clientBaseUrl: 'https://example.test' };
       const parliament = name.includes('parliament');
-      const tools = parliament
-        ? makeParliamentMcpTools(deps as ParliamentMcpDeps)
-        : makeLegalMcpTools(deps as LegalMcpDeps);
+      const tools = name.includes('pnrr')
+        ? makePnrrMcpTools(deps as PnrrMcpDeps)
+        : parliament
+          ? makeParliamentMcpTools(deps as ParliamentMcpDeps)
+          : makeLegalMcpTools(deps as LegalMcpDeps);
       const tool = tools.find((t) => t.name === name)!;
       const calls: Record<string, unknown>[] = [];
       const guarded = {
@@ -95,6 +104,8 @@ describe('kernel MCP input schema', () => {
       const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer([guarded]));
       try {
         for (const extra of [
+          { assertReleaseID: 'synthetic-value' },
+          { beneficiaryCui: '82001' },
           name === 'search_parliament_stenogram_sessions'
             ? { speaker: 'synthetic-value' }
             : { year: 2021 },
@@ -119,7 +130,8 @@ describe('kernel MCP input schema', () => {
           expect(result.toolCalls[0]).toMatchObject({ invalid: true });
         }
         expect(calls).toHaveLength(0);
-        const valid = parliament ? base : { ...base, filter: { year: { eq: 2021 } } };
+        const valid =
+          'filter' in tool.inputShape ? { ...base, filter: { year: { eq: 2021 } } } : base;
         await dispatcher.dispatch({
           jsonrpc: '2.0',
           id: 2,
@@ -185,4 +197,11 @@ describe('kernel MCP input schema', () => {
     expect(result.toolCalls[0]).toMatchObject({ invalid: true });
     expect(calls).toBe(0);
   });
+});
+
+it('distinguishes an empty MCP field from a deliberate empty selection', () => {
+  expect(hasEmptyMcpCondition({ county: {} })).toBe(true);
+  expect(hasEmptyMcpCondition({ exclude: { county: {} } })).toBe(true);
+  expect(hasEmptyMcpCondition({ county: { in: [] }, exclude: {} })).toBe(false);
+  expect(hasEmptyMcpCondition({ currentOnly: { eq: false }, amount: { gte: 0 } })).toBe(false);
 });

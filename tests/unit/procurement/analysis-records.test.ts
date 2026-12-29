@@ -170,6 +170,24 @@ describe('procurementRecords transport', () => {
       supplierName: 'Firma SRL',
     }) as unknown as ProcurementContract;
 
+  it('exposes the contract and amount kind of a build row on both transports', async () => {
+    const facts = {
+      contractKind: 'call_off',
+      valueKind: 'awarded',
+      recordKind: 'contract_award',
+    } as const;
+    const analysis = fakeAnalysisRepo({
+      records: { total: '1', rows: [row({ ...facts, detailsAvailable: false })] },
+    }).repo;
+    const repo = { contractsByIds: async () => ok(new Map()) } as unknown as ProcurementRepo;
+    const { query, tool } = surfaces(analysis, repo);
+    const scope = { grain: 'contract' };
+    const graph = await query.procurementRecords(undefined, { scope });
+    const mcp = await tool.handler({ scope, shape: 'records' });
+    expect(graph.items).toMatchObject([facts]);
+    expect(mcp.items).toMatchObject([facts]);
+  });
+
   it('hydrates contract display titles by id without changing rows or money', async () => {
     const analysis = fakeAnalysisRepo({
       // Build 13 publishes framework roles: the frameworks page names its population.

@@ -165,6 +165,27 @@ describe('tallies and shares', () => {
     expect(mapped[3]?.share).toBeNull();
   });
 
+  it('keeps reported votes but withholds derived shares on known defects', () => {
+    const valid = mapTurnout([figure('valid', '960')])._unsafeUnwrap()[0];
+    const flagged = mapTurnout([figure('valid', '960', { status: 'SUSPECT' })])._unsafeUnwrap()[0];
+    const votes = [tally('a', '576'), tally('b', '384')];
+    const clean = mapTallies(votes, valid)._unsafeUnwrap();
+    expect(clean[0]?.share?.percent).toBe('60.00');
+    const invalidBase = mapTallies(votes, flagged)._unsafeUnwrap();
+    expect(invalidBase.map((t) => [t.value, t.share])).toEqual([
+      ['576', null],
+      ['384', null],
+    ]);
+    expect(raceOf(invalidBase)).toMatchObject({ marginVotes: '192', marginPoints: null });
+    const invalidRow = mapTallies(
+      [tally('a', '576', { status: 'SUSPECT' }), tally('b', '384')],
+      valid
+    )._unsafeUnwrap();
+    expect(invalidRow[0]?.share).toBeNull();
+    expect(invalidRow[1]?.share?.percent).toBe('40.00');
+    expect(raceOf(invalidRow)).toBeNull();
+  });
+
   it('shares partial votes only against valid votes missing the same places', () => {
     const partial = { geographicCompleteness: 'partial', issues: ['MISSING_SCOPE:uat:1'] };
     const same = mapTurnout([figure('valid', '100', partial)])._unsafeUnwrap()[0];

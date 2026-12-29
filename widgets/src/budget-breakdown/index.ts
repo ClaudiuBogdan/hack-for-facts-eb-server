@@ -11,7 +11,7 @@ import { SITE_BASE, httpLink } from '../lib/links.js';
 import { esc, formatCurrency } from '../lib/format.js';
 
 interface BucketView {
-  readonly functionalCode?: string;
+  readonly functionalCode?: string | null;
   readonly functionalName?: string | null;
   readonly economicCode?: string | null;
   readonly economicName?: string | null;
@@ -20,12 +20,24 @@ interface BucketView {
 }
 
 interface AggregateQuery {
+  readonly groupBy?: 'pair' | 'economic' | 'functional' | 'total';
+  readonly excludeTransfers?: boolean;
   readonly year?: number;
   readonly accountCategory?: string;
   readonly entityCui?: string | null;
 }
 
-const bucketLabel = (b: BucketView): { name: string; code: string } => {
+const bucketLabel = (
+  b: BucketView,
+  groupBy: AggregateQuery['groupBy']
+): { name: string; code: string } => {
+  if (groupBy === 'total') return { name: 'Totalul selecției', code: '' };
+  if (groupBy === 'economic') {
+    return {
+      name: b.economicName ?? b.economicCode ?? 'Fără cod economic',
+      code: b.economicCode ?? '',
+    };
+  }
   const fn = b.functionalName ?? b.functionalCode ?? '—';
   const ec = b.economicName ?? b.economicCode;
   return {
@@ -47,17 +59,33 @@ const render = (output: ToolEnvelope): void => {
   const query = (output.query ?? {}) as AggregateQuery;
   const category = query.accountCategory === 'INCOME' ? 'venituri' : 'cheltuieli';
 
+  const isTotal = query.groupBy === 'total';
+  const heading = isTotal
+    ? 'Totalul selecției'
+    : query.groupBy === 'economic'
+      ? 'Clasificație economică'
+      : query.groupBy === 'functional'
+        ? 'Clasificație funcțională'
+        : 'Structura pe clasificații';
   const amounts = buckets.map((bucket) => decimalAmount(bucket.amount));
   const max = magnitudeScale(amounts);
   const total = amounts.reduce<Decimal | null>(
     (sum, value) => (sum !== null && value !== null ? sum.plus(value.abs()) : null),
     new Decimal(0)
   );
-  const url = httpLink(output.link) ?? `${SITE_BASE}/budget-explorer?view=treemap`;
+  const link = httpLink(output.link);
+  const url = link ?? `${SITE_BASE}/budget-explorer?view=treemap`;
+  const scope = link === undefined ? undefined : output.meta?.['linkScope'];
+  const action =
+    scope === 'classification_before_minimum'
+      ? 'Vezi liniile înainte de aplicarea pragului'
+      : scope === 'classification_selection'
+        ? 'Vezi liniile bugetare'
+        : 'Deschide exploratorul general';
 
   const header = `
     <div class="header">
-      <h2 class="title">Structura pe clasificații — ${esc(category)}</h2>
+      <h2 class="title">${heading} — ${esc(category)}${query.excludeTransfers === true ? ' · fără codurile de transfer' : ''}</h2>
       <span class="context muted">${esc(String(query.year ?? ''))}${query.entityCui !== null && query.entityCui !== undefined ? ` · CUI ${esc(query.entityCui)}` : ''}</span>
     </div>`;
 
@@ -69,10 +97,10 @@ const render = (output: ToolEnvelope): void => {
           .map((b, i) => {
             const value = amounts[i] ?? null;
             const share =
-              value !== null && total !== null && total.gt(0)
+              !isTotal && value !== null && total !== null && total.gt(0)
                 ? value.abs().div(total).mul(100).toFixed(1).replace('.', ',')
                 : null;
-            const { name, code } = bucketLabel(b);
+            const { name, code } = bucketLabel(b, query.groupBy);
             return `<li class="bucket" title="${esc(code)}">
               <div class="bucket-top">
                 <span class="bucket-name">${esc(name)} <span class="bucket-code">${esc(code)}</span></span>
@@ -86,8 +114,8 @@ const render = (output: ToolEnvelope): void => {
 
   const footer = `
     <div class="footer">
-      <span class="muted">transparenta.eu · % din suma valorilor absolute afișate</span>
-      <a href="${esc(url)}">Explorează bugetul pe site →</a>
+      <span class="muted">${isTotal ? 'Suma netă a rândurilor selectate, inclusiv corecțiile' : 'Procent din suma valorilor absolute afișate'}</span>
+      <a href="${esc(url)}">${action} →</a>
     </div>`;
 
   root.innerHTML = `<div class="card">${header}${body}${footer}</div>`;

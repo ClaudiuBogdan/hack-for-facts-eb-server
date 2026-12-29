@@ -103,6 +103,16 @@ export const normalizeCui = (raw: string): Cui | null => {
   return result.length > 0 && result.length <= 13 ? result : null;
 };
 
+// A full identifier may be formatted. Digits inside an organization name are not a CUI.
+const CUI_LITERAL =
+  /^(?:(?:CUI|CIF|C\.U\.I\.?|C\.I\.F\.?)\s*:?\s*)?(?:RO[\s.-]*)?[0-9]+(?:[\p{Zs}\t.-]+[0-9]+)*$/iu;
+export const parseCuiLiteral = (raw: unknown): Cui | null => {
+  if (typeof raw === 'number')
+    return Number.isSafeInteger(raw) && raw >= 0 ? normalizeCui(String(raw)) : null;
+  if (typeof raw !== 'string' || !CUI_LITERAL.test(raw.trim())) return null;
+  return normalizeCui(raw);
+};
+
 /**
  * Served organization identifiers are at most 10 digits. Longer ones are
  * CNP-shaped natural-person identifiers (personal data — P0 containment,
@@ -286,8 +296,18 @@ export interface FlowTypeBreakdown {
   readonly totalAmountRon: Money;
 }
 
+/**
+ * What a payment count represents in this year of a company profile. The
+ * projection identifies how the flows were formed, never a shared ledger release.
+ */
+export interface PnrrPaymentEvidence {
+  readonly countBasis: 'nonzero_payment_references' | 'nonzero_grouped_lines' | 'mixed' | 'unknown';
+  readonly flowRows: number;
+}
+
 /** Per-(year, flow_type) flow breakdown. `year` is null only when the source row has no flow_year. */
 export interface FlowYearBreakdown {
+  readonly pnrrPayment?: PnrrPaymentEvidence;
   readonly year: number | null;
   readonly flowType: string;
   readonly count: number;

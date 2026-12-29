@@ -13,6 +13,7 @@ import {
   companyAnalysisRecords,
   companyAnalysisRelease,
   companyAnalysisSeries,
+  companyCountySeries,
   companyAnalysisStats,
   confirmServedAnalysis,
   type CompanyAnalysisContext,
@@ -56,6 +57,18 @@ const ANSWERS: readonly (readonly [string, Answer])[] = [
   [
     'companyAnalysisBreakdown',
     (ctx, extra) => companyAnalysisBreakdown(ctx, { dimension: 'COUNTY', ...extra }),
+  ],
+  [
+    'companyCountySeries',
+    (ctx, extra) =>
+      companyCountySeries(ctx, {
+        scope: { county: { in: ['CJ', 'B'] } },
+        cohortMode: 'EACH_YEAR',
+        metric: 'TURNOVER',
+        fromYear: 2023,
+        toYear: 2024,
+        ...extra,
+      }),
   ],
   ['companyAnalysisSeries', (ctx, extra) => companyAnalysisSeries(ctx, extra)],
   ['companyAnalysisRecords', (ctx, extra) => companyAnalysisRecords(ctx, extra)],

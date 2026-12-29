@@ -1,0 +1,118 @@
+# Comparing public records with MCP
+
+A comparison needs a common population, reporting period, unit and counting rule. The examples below use invented records. The [guide to five other datasets](mcp-analytical-domains.md) covers enterprise ownership, election geography, INS series, municipal disclosures and NGO identity.
+
+## Find the largest budget changes
+
+“La capitolul 65, ce categorii economice au crescut sau au scăzut cel mai mult față de anul trecut, fără transferuri?” asks about the size of changes. `compare_budget_lines` ranks signed differences by their magnitude across two complete selections. `aggregate_budget_by_classification` ranks totals within one selection.
+
+```json
+{
+  "from": { "entityCui": "91001111", "year": 2023 },
+  "to": { "entityCui": "91001111", "year": 2024 },
+  "groupBy": "economic",
+  "functionalPrefix": "65",
+  "accountCategory": "EXPENSE",
+  "reportType": "EXECUTION_DETAILED",
+  "excludeTransfers": true,
+  "order": "absolute",
+  "limit": 2
+}
+```
+
+In this example, code `20.01` rises from 20 to 770 lei and `20.02` falls from 500 lei to a reported zero. Across **all** comparable groups, the net change is +261.97 lei. The two displayed changes alone sum to +250 lei. Both exclude a code with a changed label and a code observed only in 2024.
+
+- Change either the institution or the year. Both sides use one report type and the same category, classification filters and transfer rule. `functional` groups by purpose, `economic` by economic classification and `pair` by both codes.
+- Both reads share a read-only snapshot. An oversized selection fails the completeness check. Ranking takes place before the result limit. `more` and `tiedAtLimit` describe the displayed slice.
+- Amounts are nominal RON. `changeRon` equals the second amount minus the first. A percentage requires a positive starting value. `matchedChangeRon` covers comparable groups only.
+- Each selection includes matching annual rows across reporting creditors. An end month is an observed cutoff. Equal cutoffs do not certify complete periods, roles or sector coverage. Different, mixed or unknown cutoffs prevent ranking.
+- A reported zero is a value. A code found on only one side, a shared code with conflicting labels and a group without a usable code are separate cases. `fromOnly` and `toOnly` include exact counts and at most three examples per side. Further detail may require the underlying selections.
+- The two links point to the source line selections. Neither is a published ranking of changes. A numeric difference alone does not explain its cause.
+
+For national budgets, `get_budget_approved_series` distinguishes each year's own approval from different editions' forecasts for the same target year. `get_budget_national_execution_series` covers a separate consolidated budget series. Keep budget credits, commitment credits, cumulative execution and period differences separate. A shared printed label does not establish a denominator for an execution rate.
+
+## Compare firms and purchases
+
+`aggregate_companies` and `aggregate_procurement` use shape-specific options. A valid option belonging to another shape can change the meaning of the request. The handlers identify incompatible fields without echoing their contents. An unsupported combination must be corrected before any figure is used.
+
+### Company populations
+
+A company breakdown uses one fiscal year. A series uses one measure. One unambiguous entry in `metrics` can supply that measure. Conflicting or multiple measures require separate reads. A year without that measure cannot be replaced by another year.
+
+“How did turnover change in each county for firms that filed in 2021?” selects one group of companies. The example pins the release returned by `get_company_analysis_release`. The county comes from that release's registry edition.
+
+```json
+{
+  "shape": "series",
+  "release": "7",
+  "metric": "TURNOVER",
+  "dimension": "COUNTY",
+  "scope": { "county": { "in": ["AR", "BH", "BC", "SB", "NT"] }, "fiscalYear": 2021 },
+  "cohortMode": "REFERENCE_YEAR",
+  "fromYear": 2021,
+  "toYear": 2025
+}
+```
+
+- A series with `dimension` set to `COUNTY` compares two to five named county codes over at most five consecutive years. It returns a group for each requested code. The link identifies the analytics release. It cannot reproduce the individual selections.
+- A series without a dimension pools the selected counties. Use that shape for a combined result or a single county. A one-year county ranking is a breakdown.
+- `REFERENCE_YEAR` selects filers using the reference year's criteria, then follows them. The number reporting the measure can change. In the [synthetic example](../../tests/fixtures/mcp-eval/company-cohorts.json), AR turnover falls from 50 million lei with 1,000 contributors to 31 million with 500. Those totals cannot establish how each continuing firm performed.
+- `EACH_YEAR` reapplies the filters to each year. Omit the reference fiscal year for this question. It measures the filers meeting the criteria in each period.
+
+Equal contributor counts alone cannot identify firms. The registry edition supplies location and activity attributes across fiscal years. An ONRC observation with a CAEN revision, an ANAF fiscal code and an assumed main activity are different evidence. Missing filings and filings without a reported measure both leave gaps. Neither implies a zero balance.
+
+### Supplier rankings
+
+For “Which supplier led each year?”, a single ranking spanning several years cannot identify each year's leader. Use the same grain, purchaser, value basis and build for each annual breakdown. A `bucket` option on a breakdown would silently change this question if treated as a time series.
+
+The direct-purchase operator `aggregate_procurement_da_totals` can group a year of purchases by supplier. A complete supplier page with a known counted-value basis can support a ranking on that basis. A capped page cannot establish an arbitrary ranking. The two procurement routes in the synthetic tests agree because all purchases are counted, all suppliers are public and there are no corrections. That equivalence cannot be assumed across releases. A counted acquisition or award is insufficient to confirm cash settlement.
+
+## Check Parliament and legislation
+
+| Question                        | Evidence                                                                                                                                                                 | Important limit                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What did the Chamber decide?    | `get_parliament_law_lineage` identifies related votes and their roles. `get_parliament_vote` reads a public `voteKey` and its reported tally and public group positions. | A motion may concern an amendment or a rejection report. Non-voting does not establish absence. Report any mismatch.                                                                  |
+| How often does a phrase appear? | `search_parliament_speeches` with `recent` reports applied search depth, record population and whether the count reached a cap.                                          | The search uses a literal accent-sensitive substring. Titles and summaries can match by themselves. A mandate or a window of at most 92 days permits searching available transcripts. |
+| Is the first act unique?        | `search_legal_acts` can supply `moreVerifiedActs: true` for a further distinct public act beyond the displayed page.                                                     | An omitted indicator leaves additional matches unknown. It never certifies uniqueness or an exact corpus total.                                                                       |
+
+Vote links lead to the exact division when available. A missing chamber link says only that the tool supplied none. The speech listing and legislative search links provide navigation. They cannot substantiate a filtered count on their own.
+
+Legacy speech records can split a speaking turn. A canonical-preferred read retains an older record without a public redirect to a public sitting. Overlap remains possible. Even an exact fraction of matching records describes the stated search rule only. A share of speeches about a topic requires an agreed definition and comparable, uncapped observations over the same population. Ranked results alone cannot supply either total.
+
+## Inspect PNRR captures
+
+`get_pnrr_project_history` returns its records by default. The optional `view` value `progress` gives the observed boundary dates and values, with at most six captures. Source ratios use 1 for 100 percent. A movement from 20 percent to 100 percent is 80 percentage points.
+
+A capture date records the observation. It cannot date the work. The tool withholds an unsupported change for tied observations, an unconfirmed project identity, a single date or the history bound. A missing baseline for one measure keeps that measure's change unknown. The oldest-first 2,000-record bound can hide later captures.
+
+Financial progress is distinct from beneficiary receipts and supplier invoices. The projection preserves reported payment fields including zeros and nulls. Full physical progress alone does not certify completion.
+
+## Reproduce the checks
+
+The [bilingual cases](../../tests/fixtures/mcp-eval/comparisons.json) contain synthetic user questions, possible routes and answer criteria. A correct alternate route must retain the same population and evidence. The checks run locally with the project's installed dependencies.
+
+```sh
+python3 -B -m unittest discover -s scripts/mcp-eval -p test_comparison_evidence.py
+node --import tsx scripts/mcp-eval/run.ts
+node --import tsx scripts/mcp-eval/check-execution.ts
+node_modules/.bin/vitest run tests/unit/budget/compare-lines.test.ts tests/integration/companies/analytics-surfaces.test.ts tests/integration/companies/analytics-cohorts.test.ts tests/unit/parliament/ranked-speech-search.test.ts tests/unit/parliament/usecases.test.ts tests/unit/legal/v2-search.test.ts tests/unit/pnrr/project-surfaces.test.ts
+```
+
+For one exercise from `comparisons.json`, pass a JSON object with `task`, `replies` and `answer` on standard input to `python3 -B scripts/mcp-eval/comparison_review.py`. Supply structured tool results in order, including any earlier result given in the question. Use only artificial examples. The program reports missing evidence and literal link discrepancies. It cannot verify the prose or the destination of a URL.
+
+Reviewers check the figures, effective query, interpretation, unsupported additions and citation scope separately. A well-qualified answer can still lack requested evidence. A correct number retrieved for the wrong buyer is unsupported. Compare the same task and language before changing an interface. Count retries, full-session input tokens and structured UTF-8 bytes separately. Repeating a development question is a regression check. It cannot replace a fresh question.
+
+## Check an OpenCode menu change
+
+This optional macOS check requires the local OpenCode CLI at `~/.opencode/bin/opencode`. Use the version printed by the check in any comparison. A temporary client and a loopback responder simulate a model that selects a fixture operation whenever the next request offers it. No model account is required.
+
+```sh
+python3 -B -m unittest discover -s scripts/mcp-eval -p test_refresh_probe.py
+python3 -B scripts/mcp-eval/startup_probe.py --refresh
+```
+
+- `initial` checks that an operation available at startup can be called.
+- `reply-first` returns the expansion result before announcing a changed list. A client can request the next completion with the earlier menu. This is a timing control.
+- `list-first` announces the change and waits up to 1.5 seconds for a fresh list request before returning the expansion result. A missing refresh fails the check. The time bound is for this local experiment.
+
+Inspect `offered` and `events` together. A client can request a list after submitting the next completion. Only an offer at the expected step and a successful scripted read establish the path. This tests the local host and simulator. The public HTTP catalog and the in-process agent have different ways of exposing tools. The diagnostic cannot measure a model's choices or answer quality.

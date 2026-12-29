@@ -133,6 +133,7 @@ import type {
   RecordActivityRow,
   RecordRow,
   RecordsAfter,
+  SeriesRows,
 } from './analytics-ports.js';
 
 export interface CompanyAnalysisDeps {
@@ -1367,18 +1368,28 @@ const scopedGap = (filers: bigint, acc: MetricAcc): CompanyAnalysisGapReason | n
   return acc.statuses.REPORTED === 0n ? 'NO_REPORTED_VALUES' : null;
 };
 
-export const companyAnalysisSeries = async (
-  ctx: CompanyAnalysisContext,
-  input: {
-    readonly release?: unknown;
-    readonly scope?: unknown;
-    readonly metric?: unknown;
-    readonly cohortMode?: unknown;
-    readonly fromYear?: unknown;
-    readonly toYear?: unknown;
-  }
-): Promise<Result<CompanyAnalysisSeries, CompanyAnalysisError>> => {
-  if (ctx === null) return err(notConfigured());
+interface SeriesInput {
+  readonly release?: unknown;
+  readonly scope?: unknown;
+  readonly metric?: unknown;
+  readonly cohortMode?: unknown;
+  readonly fromYear?: unknown;
+  readonly toYear?: unknown;
+}
+interface SeriesPlan {
+  readonly resolved: ResolvedRelease;
+  readonly scope: CompanyAnalysisScope;
+  readonly metric: CompanyAnalysisMetric;
+  readonly mode: CompanyAnalysisCohortMode;
+  readonly fromYear: number;
+  readonly toYear: number;
+}
+
+const planSeries = async (
+  ctx: CompanyAnalysisDeps,
+  input: SeriesInput,
+  byCounty = false
+): Promise<Result<SeriesPlan, CompanyAnalysisError>> => {
   const pin = parsePin(input.release);
   if (pin.isErr()) return err(pin.error);
   const shape = parseScopeShape(input.scope);
@@ -1391,6 +1402,32 @@ export const companyAnalysisSeries = async (
   if (from.isErr()) return err(from.error);
   const to = parseInteger(input.toYear, 'toYear', 1990, 2100);
   if (to.isErr()) return err(to.error);
+
+  // The split is deliberately bounded. Reject unusable comparisons before any read.
+  if (byCounty) {
+    const county = shape.value.county;
+    if (
+      county === undefined ||
+      county.includeUnknown ||
+      county.bases.length > 0 ||
+      county.values.length < 2 ||
+      county.values.length > 5 ||
+      county.values.some((code) => !/^[A-Z]{1,2}$/u.test(code)) ||
+      requestedMetric.value === undefined ||
+      requestedMode.value === undefined ||
+      from.value === undefined ||
+      to.value === undefined ||
+      to.value < from.value ||
+      to.value - from.value > 4 ||
+      (requestedMode.value === 'REFERENCE_YEAR' && shape.value.fiscalYear === undefined)
+    )
+      return err(
+        invalidInput(
+          "Incompatible with shape 'series'. A COUNTY dimension requires 2–5 uppercase county codes in scope.county.in, metric, cohortMode and a range of up to five years. REFERENCE_YEAR also needs scope.fiscalYear.",
+          'dimension'
+        )
+      );
+  }
 
   const resolved = await resolveRelease(ctx, pin.value);
   if (resolved.isErr()) return err(resolved.error);
@@ -1430,30 +1467,29 @@ export const companyAnalysisSeries = async (
       )
     );
 
-  const rows = await ctx.engine.series(
-    release.releaseNumber,
-    scope.value,
-    metric,
-    fromYear,
-    toYear,
-    mode
-  );
-  if (rows.isErr()) return err(rows.error);
+  return ok({ resolved: resolved.value, scope: scope.value, metric, mode, fromYear, toYear });
+};
+
+const seriesOutput = (
+  { resolved, scope, metric, mode, fromYear, toYear }: SeriesPlan,
+  rows: SeriesRows
+): Result<CompanyAnalysisSeries, CompanyAnalysisError> => {
+  const release = resolved.release;
   let base: bigint | null = null;
-  if (rows.value.base !== null) {
-    const parsed = readCount(rows.value.base, 'series base');
+  if (rows.base !== null) {
+    const parsed = readCount(rows.base, 'series base');
     if (parsed.isErr()) return err(parsed.error);
     base = parsed.value;
   }
-  if ((mode === 'REFERENCE_YEAR' || !requiresStatement(scope.value)) && base === null)
+  if ((mode === 'REFERENCE_YEAR' || !requiresStatement(scope)) && base === null)
     return err(invariant('series population base is missing'));
 
   const points: CompanyAnalysisSeriesPoint[] = [];
   for (let year = fromYear; year <= toYear; year++) {
-    const row = rows.value.years.find((y) => y.fiscalYear === year);
+    const row = rows.years.find((y) => y.fiscalYear === year);
     const statements = readCount(row?.statements ?? '0', 'series statements');
     if (statements.isErr()) return err(statements.error);
-    const notFiled = mode === 'EACH_YEAR' && scope.value.filing === 'NOT_FILED';
+    const notFiled = mode === 'EACH_YEAR' && scope.filing === 'NOT_FILED';
     let acc = emptyMetricAcc();
     if (!notFiled) {
       const read = readMetricRow(metric, row?.metric, statements.value);
@@ -1473,7 +1509,7 @@ export const companyAnalysisSeries = async (
     } else if (notFiled) {
       companies = (base ?? 0n) - statements.value;
       filers = 0n;
-    } else if (requiresStatement(scope.value)) {
+    } else if (requiresStatement(scope)) {
       companies = statements.value;
       filers = statements.value;
     } else {
@@ -1498,23 +1534,82 @@ export const companyAnalysisSeries = async (
     SNAPSHOT_CAVEAT,
     'Each point is a single-year value: never add balance-sheet or headcount points across years.',
     mode === 'REFERENCE_YEAR'
-      ? `Every point follows the fixed cohort of companies selected in fiscal year ${String(scope.value.fiscalYear)}.`
-      : 'Every point re-applies the selected-year filters, so the reporting population differs between years.',
-    ...scopeCaveats(release, scope.value),
+      ? `Every point follows the fixed cohort of companies selected in fiscal year ${String(scope.fiscalYear)}.`
+      : 'Each year applies the filters independently. The reporting population can change.',
+    ...scopeCaveats(release, scope),
   ];
-  return finish(ctx, resolved.value, {
-    ...answerBase(release, scope.value),
+  return ok({
+    ...answerBase(release, scope),
     metric,
     unit: metricUnit(metric),
     kind: metricKind(metric),
     cohortMode: mode,
-    referenceYear: mode === 'REFERENCE_YEAR' ? scope.value.fiscalYear : null,
+    referenceYear: mode === 'REFERENCE_YEAR' ? scope.fiscalYear : null,
     cohortCompanies: mode === 'REFERENCE_YEAR' ? (base ?? 0n).toString() : null,
     fromYear,
     toYear,
     points,
     caveats,
   });
+};
+
+export const companyAnalysisSeries = async (
+  ctx: CompanyAnalysisContext,
+  input: SeriesInput
+): Promise<Result<CompanyAnalysisSeries, CompanyAnalysisError>> => {
+  if (ctx === null) return err(notConfigured());
+  const plan = await planSeries(ctx, input);
+  if (plan.isErr()) return err(plan.error);
+  const { resolved, scope, metric, mode, fromYear, toYear } = plan.value;
+  const rows = await ctx.engine.series(
+    resolved.release.releaseNumber,
+    scope,
+    metric,
+    fromYear,
+    toYear,
+    mode
+  );
+  if (rows.isErr()) return err(rows.error);
+  const out = seriesOutput(plan.value, rows.value);
+  if (out.isErr()) return err(out.error);
+  return finish(ctx, resolved, out.value);
+};
+
+/** A single release and an observation per requested county-year. Never combine counties. */
+type CountySeries = CompanyAnalysisSeries & { readonly county: string };
+export const companyCountySeries = async (
+  ctx: CompanyAnalysisContext,
+  input: SeriesInput
+): Promise<Result<readonly CountySeries[], CompanyAnalysisError>> => {
+  if (ctx === null) return err(notConfigured());
+  const plan = await planSeries(ctx, input, true);
+  if (plan.isErr()) return err(plan.error);
+  const { resolved, scope, metric, mode, fromYear, toYear } = plan.value;
+  const county = scope.county;
+  if (county === undefined) return err(invariant('missing county selector'));
+  const capable = requireCapabilities(resolved.release, scope, 'COUNTY');
+  if (capable.isErr()) return err(capable.error);
+  const data = await ctx.engine.seriesByCounty(
+    resolved.release.releaseNumber,
+    scope,
+    metric,
+    fromYear,
+    toYear,
+    mode
+  );
+  if (data.isErr()) return err(data.error);
+  const groups: CountySeries[] = [];
+  for (const code of county.values) {
+    const rows = data.value.get(code);
+    if (rows === undefined) return err(invariant('county is missing from series'));
+    const projected = seriesOutput(
+      { ...plan.value, scope: { ...scope, county: { ...county, values: [code] } } },
+      rows
+    );
+    if (projected.isErr()) return err(projected.error);
+    groups.push({ ...projected.value, county: code });
+  }
+  return finish(ctx, resolved, groups);
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

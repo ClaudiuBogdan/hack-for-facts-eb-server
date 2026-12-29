@@ -14,6 +14,8 @@ import {
 
 import type { BudgetMoneyOptions } from './money-options.js';
 export interface CommitmentDashboardQuery extends BudgetMoneyOptions {
+  /** Internal MCP coverage projection. No amount or selection rule depends on it. */
+  readonly includePeriodEvidence?: true;
   readonly cui: string;
   readonly mainCreditorCui?: string;
   readonly detailYear: number;
@@ -43,7 +45,21 @@ export interface CommitmentDashboardRow {
   readonly paidTreasury: string | null;
   readonly paidNonTreasury: string | null;
 }
+export interface AnnualEndpointCounts {
+  readonly year: number;
+  readonly knownSectors: number;
+  readonly sectorsWithEndpoint: number;
+}
+
+export interface MovementException {
+  readonly year: number;
+  readonly period: number;
+  readonly fromMonth: number | null;
+  readonly throughMonth: number | null;
+}
 export interface CommitmentDashboard {
+  readonly movementExceptions?: readonly MovementException[];
+  readonly endpointCounts?: readonly AnnualEndpointCounts[];
   readonly rows: readonly CommitmentDashboardRow[];
   readonly unavailableYears: readonly number[];
 }

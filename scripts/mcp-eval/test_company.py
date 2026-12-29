@@ -11,6 +11,48 @@ import company
 from metadata import FIXTURE, evaluate, normalize, schedule
 
 
+class AnnualPaymentEvidence(unittest.TestCase):
+    def setUp(self):
+        self.rows = [{"key": "2024"}, {"key": "2025"}, {"key": "(none)"}]
+        self.window = {"between": {"from": "2024-01-01", "to": "2025-12-31"}}
+
+    def select(self, group="year", **filters):
+        query = {"groupBy": group, "filter": {"beneficiaryCui": {"eq": company.CUI}, **filters}}
+        return company.annual_payment_rows(query, self.rows, 2025)
+
+    def test_isolates_the_full_bucket_from_a_wider_call(self):
+        for date in (None, self.window, {"between": {"from": "2025-01-01"}},
+                     {"between": {"to": "2025-12-31"}}):
+            self.assertEqual(self.select(paymentDate=date), [self.rows[1]])
+        self.rows.append({"key": "2025"})
+        self.assertEqual(self.select(), [])
+
+    def test_never_credits_a_partial_year_or_a_narrower_slice(self):
+        for key, value in (("from", "2025-01-02"), ("to", "2025-12-30")):
+            for group in ("year", "county"):
+                self.assertEqual(self.select(group, year={"eq": 2025},
+                                             paymentDate={"between": {key: value}}), [])
+        self.assertEqual(self.select(year={"eq": 2024}), [])
+        self.assertEqual(self.select(direction={"eq": "disbursement"}), [])
+        self.assertEqual(self.select("component", year={"eq": 2025, "neq": 2025}), [])
+        self.assertEqual(self.select(year="2025"), [])
+        for invalid in ({"gte": "2025-06-01"}, {"between": None}, {"between": {"from": None}},
+                        {"between": {"to": 20261231}}, {"between": {"to": "2026-02-29"}},
+                        {"between": {"until": "2025-04-04"}}, dict(self.window, neq="2025-01-02")):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.select(paymentDate=invalid), [])
+
+    def test_other_groupings_need_one_year_and_an_uncapped_result(self):
+        self.rows = [{"key": "A"}, {"key": "B"}]
+        self.assertEqual(self.select("component", paymentDate=self.window), [])
+        self.assertEqual(self.select("component", year={"eq": "2025"}, paymentDate=self.window),
+                         self.rows)
+        exact = {"between": {"from": "2025-01-01", "to": "2025-12-31"}}
+        self.assertEqual(self.select("measure", paymentDate=exact), self.rows)
+        self.rows = [{"key": str(i)} for i in range(500)]
+        self.assertEqual(self.select("measure", paymentDate=exact), [])
+
+
 class CompanyProbes(unittest.TestCase):
     def setUp(self):
         self.fixture = json.loads(FIXTURE.with_name("company.json").read_text())

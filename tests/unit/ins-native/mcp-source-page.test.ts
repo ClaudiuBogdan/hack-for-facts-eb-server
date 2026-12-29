@@ -10,6 +10,7 @@ import {
 import { INS_PERIODICITIES } from '@/modules/ins-native/core/types.js';
 import { periodPredicates } from '@/modules/ins-native/core/usecases.js';
 import { makeInsMcpTools } from '@/modules/ins-native/shell/mcp/tools.js';
+import { kernelToolInputSchema } from '@/modules/shared/index.js';
 
 import { makeFakeRepo, POPTEST, DIMENSIONS } from '../../fixtures/ins-native/fake-repo.js';
 
@@ -272,6 +273,93 @@ describe('native MCP source pages', () => {
       });
       if (!['ANNUAL', 'QUARTERLY', 'MONTHLY'].includes(periodicity))
         expect(periodPredicates({ periodicity, tokens: ['2024'] }).isErr()).toBe(true);
+    }
+  );
+});
+
+describe('INS territory snapshots', () => {
+  const request = { datasetCodes: ['POPTEST'], territoryCode: 'CJ' };
+  const makeTools = (repo = makeFakeRepo()) =>
+    makeInsMcpTools({ repo, clientBaseUrl: 'https://example.test' });
+  it('keeps dates and source dimensions on the series instead of falling back to latest', () => {
+    const tools = makeTools();
+    const schema = (name: string) => kernelToolInputSchema(tools.find((t) => t.name === name)!);
+    const latest = schema('get_ins_territory_snapshot');
+    expect(latest.safeParse(request).success).toBe(true);
+    for (const override of [{ year: 2020 }, { sourcePins: pins }, { datasetCodes: [' '] }]) {
+      expect(latest.safeParse({ ...request, ...override }).success).toBe(false);
+    }
+    expect(schema('resolve_ins_territory').safeParse({ q: 'Cluj', levels: [] }).success).toBe(
+      false
+    );
+    expect(schema('resolve_ins_territory').safeParse({ q: 'Cluj', level: 'LAU' }).success).toBe(
+      false
+    );
+    expect(schema('search_ins_datasets').safeParse({ q: 'POPTEST', period: 2020 }).success).toBe(
+      false
+    );
+  });
+
+  it('separates unavailable defaults, catalog-only datasets and unreturned codes', async () => {
+    const tool = makeTools().find((t) => t.name === 'get_ins_territory_snapshot')!;
+    const out = await tool.handler({
+      ...request,
+      datasetCodes: ['POPTEST', 'CNTTEST', 'EMPTYTEST', 'NO_SUCH', 'no_such'],
+    });
+    expect(out.meta).toMatchObject({
+      requested: 5,
+      withData: 1,
+      withValue: 1,
+      notReturned: ['NO_SUCH'],
+    });
+    expect(out.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          datasetCode: 'CNTTEST',
+          dataStatus: 'AVAILABLE',
+          matchStrategy: 'NO_DATA',
+          value: null,
+        }),
+        expect.objectContaining({
+          datasetCode: 'EMPTYTEST',
+          dataStatus: 'CATALOG_ONLY',
+          value: null,
+        }),
+      ])
+    );
+    expect(out.summary).toContain('1 of 4 distinct datasets');
+  });
+
+  it.each([null, '0'])(
+    'keeps a row with value %s separate from a missing observation',
+    async (value) => {
+      const repo = makeFakeRepo();
+      const original = repo.readDefaultSeries;
+      repo.readDefaultSeries = async (...args) =>
+        (await original(...args)).map((rows) =>
+          rows.map((row) =>
+            row.status !== 'SERIES'
+              ? row
+              : {
+                  ...row,
+                  observations: row.observations.map((observation) => ({ ...observation, value })),
+                }
+          )
+        );
+      const out = await makeTools(repo)
+        .find((t) => t.name === 'get_ins_territory_snapshot')!
+        .handler(request);
+      expect(out.meta).toMatchObject({
+        withData: 1,
+        withValue: value === null ? 0 : 1,
+        notReturned: [],
+      });
+      expect(out.items?.[0]).toMatchObject({
+        value,
+        period: 'Anul 2021',
+        scaleFactor: '1',
+        currency: null,
+      });
     }
   );
 });

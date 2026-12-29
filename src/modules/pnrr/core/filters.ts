@@ -19,11 +19,14 @@ import { err, ok, type Result } from 'neverthrow';
 import {
   invalidInput,
   isWithheldOrganizationIdentifier,
-  normalizeCui,
+  parseCuiLiteral,
+  validateFilterKeys,
   type ApiError,
   type CollectionFilterSpec,
   type FilterInput,
 } from '@/modules/shared/index.js';
+
+import { PNRR_CONTRACTOR_ROLES } from './types.js';
 
 const CUI_FILTER_FIELDS = new Set(['cui', 'beneficiaryCui', 'contractorCui']);
 
@@ -43,7 +46,7 @@ export const normalizePnrrFilter = (input: FilterInput): Result<FilterInput, Api
       const fieldFilter = rawFilter as Readonly<Record<string, unknown>>;
       const next: Record<string, unknown> = { ...fieldFilter };
       const normalizeValue = (value: unknown): Result<string, ApiError> => {
-        const normalized = normalizeCui(String(value));
+        const normalized = parseCuiLiteral(value);
         if (normalized === null) return err(invalidInput('invalid CUI format', field));
         if (isWithheldOrganizationIdentifier(normalized)) {
           return err(invalidInput('organization identifier is not publicly served', field));
@@ -51,7 +54,7 @@ export const normalizePnrrFilter = (input: FilterInput): Result<FilterInput, Api
         return ok(normalized);
       };
 
-      if (typeof fieldFilter['eq'] === 'string' || typeof fieldFilter['eq'] === 'number') {
+      if (fieldFilter['eq'] !== undefined) {
         const normalized = normalizeValue(fieldFilter['eq']);
         if (normalized.isErr()) return err(normalized.error);
         next['eq'] = normalized.value;
@@ -79,6 +82,38 @@ export const normalizePnrrFilter = (input: FilterInput): Result<FilterInput, Api
   return ok({ ...top.value, exclude: normalizedExclude.value } as FilterInput);
 };
 
+// Check the open filters before the compiler removes virtual predicates such as year.
+export const normalizePnrrScopedFilter = (
+  input: FilterInput,
+  spec: CollectionFilterSpec
+): Result<FilterInput, ApiError> => {
+  const keys = validateFilterKeys(spec, input);
+  if (keys.isErr()) return err(keys.error);
+  for (const [name, value] of [...Object.entries(input), ...Object.entries(input.exclude ?? {})]) {
+    if (value === undefined || name === 'exclude') continue;
+    if (CUI_FILTER_FIELDS.has(name) && value['eq'] === undefined && value['in'] === undefined)
+      return err(invalidInput('Expected eq with one CUI or in with a list of CUIs', name));
+    if (
+      spec === pnrrContractorsFilterSpec &&
+      value['eq'] === undefined &&
+      value['in'] === undefined
+    )
+      return err(invalidInput('Expected a contractor filter condition', name));
+    const eq = value['eq'];
+    if (name === 'year' && typeof eq === 'string' && !/^\d{4}$/u.test(eq.trim()))
+      return err(invalidInput('year must be YYYY', name));
+  }
+  return normalizePnrrFilter(input);
+};
+
+export const normalizePnrrPaymentFilter = (input: FilterInput): Result<FilterInput, ApiError> => {
+  const filter: Record<string, unknown> = { ...input };
+  // Nullable GraphQL periods are neutral. They cannot satisfy the driving predicate.
+  if (filter['year'] === null) delete filter['year'];
+  if (filter['paymentDate'] === null) delete filter['paymentDate'];
+  return normalizePnrrScopedFilter(filter as FilterInput, pnrrPaymentsFilterSpec);
+};
+
 /** C1–C16 (the 16 live components). */
 export const PNRR_COMPONENT_CODES: readonly string[] = Array.from(
   { length: 16 },
@@ -87,13 +122,6 @@ export const PNRR_COMPONENT_CODES: readonly string[] = Array.from(
 
 const PNRR_HUBS = ['public_entities', 'companies'] as const;
 const PNRR_ROLE_FLAGS = ['beneficiary', 'applicant', 'winner', 'subcontractor'] as const;
-const PNRR_CONTRACTOR_ROLE_VALUES = [
-  'winning_bidder',
-  'foreign_winning_bidder',
-  'subcontractor',
-  'association_leader',
-  'third_party_support',
-] as const;
 const PNRR_COMMITMENT_STATUS_VALUES = [
   'ÎN IMPLEMENTARE',
   'ÎN IMPLEMENTARE (sub 30%)',
@@ -438,7 +466,7 @@ export const pnrrContractorsFilterSpec: CollectionFilterSpec = {
       name: 'role',
       type: 'enum',
       ops: ['eq', 'in'],
-      enumValues: [...PNRR_CONTRACTOR_ROLE_VALUES],
+      enumValues: [...PNRR_CONTRACTOR_ROLES],
       column: { alias: 'ct', column: 'role' },
     },
     {

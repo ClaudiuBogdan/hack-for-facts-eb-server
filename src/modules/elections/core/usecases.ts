@@ -135,12 +135,15 @@ const toOccurrence = (record: ElectionOccurrenceRecord): Result<ElectionOccurren
     round: record.round,
     kind: record.kind,
     status: record.status,
-    offices: record.offices.map(({ office, contests, hasNationalTotals, firstCountyTotal }) => ({
-      office,
-      contests,
-      ...(hasNationalTotals === undefined ? {} : { hasNationalTotals }),
-      ...(firstCountyTotal === undefined ? {} : { firstCountyTotal }),
-    })),
+    offices: record.offices.map(
+      ({ office, contests, contestKey, hasNationalTotals, firstCountyTotal }) => ({
+        office,
+        contests,
+        ...(contestKey !== undefined && { contestKey: contests === 1 ? contestKey : null }),
+        ...(hasNationalTotals === undefined ? {} : { hasNationalTotals }),
+        ...(firstCountyTotal === undefined ? {} : { firstCountyTotal }),
+      })
+    ),
   });
 };
 

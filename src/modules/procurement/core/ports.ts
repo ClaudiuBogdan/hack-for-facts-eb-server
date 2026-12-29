@@ -18,6 +18,7 @@ import type {
 } from './constants.js';
 import type { ElicitatiePage } from './elicitatie-page.js';
 import type { BasisCoverageRow, GenerationQuality } from './gate-v2.js';
+import type { ContractKind, ValueKind } from './money-totals.js';
 import type { ProcurementSearchFilter } from './search.js';
 import type { SourceCaptureReceipts } from './source-capture.js';
 import type { ServedSupplierKind, SupplierNaming } from './supplier-naming.js';
@@ -214,6 +215,15 @@ export interface ActiveGeneration extends PublishedGeneration {
 
 /** One stats read — everything the stats block AND its envelope need. */
 export interface AnalysisStatsRead {
+  /** Nonadditive values from a contract selection containing framework ceilings. */
+  readonly contractAmounts?: readonly {
+    readonly contractKind: ContractKind;
+    readonly valueKind: ValueKind;
+    readonly recordCount: string;
+    readonly withValueCount: string;
+    readonly sumLei: string | null;
+    readonly unattributedJointLei: string | null;
+  }[];
   readonly rows: string;
   readonly withValue: string;
   readonly withEstimated: string;
@@ -350,6 +360,9 @@ export interface AnalysisRecordRow {
   readonly status: string | null;
   /** Contract grain only. */
   readonly recordKind: string | null;
+  /** Only on contract money rows. A call-off is an award, an agreement a ceiling. */
+  readonly contractKind?: ContractKind | null;
+  readonly valueKind?: ValueKind;
   readonly cpvCode: string | null;
   /**
    * Direct acquisitions on procurement_v3 only: how the supplier is served

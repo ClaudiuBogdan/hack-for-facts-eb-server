@@ -43,6 +43,7 @@ const PROFILE: PnrrEntityProfile = {
     wonAsContractor: 0,
     wonValue: null,
     participantRelationCount: 0,
+    distinctAcquisitionCount: 0,
     unknownRelationshipCount: 0,
     participantValue: null,
     valueAggregationState: 'unavailable',
@@ -196,5 +197,46 @@ describe('PNRR MCP cash amounts', () => {
     expect(out.item).toMatchObject({ profile: { payments } });
     expect(out.summary).toContain('-7.50 lei net');
     expect(out.summary).toContain('gross disbursements unavailable, reversals 7.50 lei');
+  });
+});
+
+describe('PNRR payment group summaries', () => {
+  const summary = async (values: readonly (string | null)[]) => {
+    const rows = values.map((amount, i) => ({
+      key: String(i),
+      label: null,
+      count: 1,
+      totalLei: amount,
+      leiCount: amount === null ? 0 : 1,
+      totalEur: i === 0 ? '5.00' : null,
+      eurCount: i === 0 ? 1 : 0,
+      grossLei: null,
+      reversalLei: null,
+      zeroAdjustmentCount: 0,
+    }));
+    const tools = makePnrrMcpTools({
+      repo: repoStub({ aggregatePayments: async () => ok(rows) }),
+      clientBaseUrl: 'https://fixture.invalid',
+    });
+    return (
+      await tools
+        .find((t) => t.name === 'aggregate_pnrr_payments')!
+        .handler({ filter: { year: { eq: 2025 } }, groupBy: 'measure' })
+    ).summary;
+  };
+  it('does not headline the highest measure when a separate measure carries a reversal', async () => {
+    const s = await summary(['1010.21', '0.00', '-50.10']);
+    expect(s).toContain('one group');
+    expect(s).toContain('EUR coverage is partial');
+    expect(s).not.toContain('1010.21');
+  });
+  it('qualifies mixed coverage and the group cap', async () => {
+    expect(await summary(['20.00', null])).toContain('RON coverage is partial');
+    expect(await summary([null, null])).toContain('net RON unavailable');
+    expect(await summary([null, '0.00'])).toContain('RON coverage is partial');
+    expect(await summary([])).not.toContain('net RON unavailable');
+    expect(await summary(Array.from({ length: 500 }, () => '1.00'))).toContain(
+      'Group limit reached'
+    );
   });
 });

@@ -2,6 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import { z } from 'zod';
 
 import {
+  hasEmptyMcpCondition,
   mcpToolError,
   mcpFilterSchema,
   toTypeBox,
@@ -10,7 +11,11 @@ import {
 } from '@/modules/shared/index.js';
 
 import { electionCompetitorsFilterSpec, electionContestsFilterSpec } from '../../core/filters.js';
-import { ELECTION_PLACE_TYPES, type ElectionPlaceType } from '../../core/types.js';
+import {
+  ELECTION_PLACE_TYPES,
+  type ElectionPlaceType,
+  type ElectionTurnoutFigure,
+} from '../../core/types.js';
 import {
   getElectionEvent,
   getElectionResult,
@@ -26,6 +31,14 @@ const competitorsFilterSchema = toTypeBox(electionCompetitorsFilterSpec);
 
 const FIGURES_NOTE =
   'Zero is printed explicitly. Missing figures have no row. VERIFIED matches a separate publication, UNCHECKED lacks one and SUSPECT flags a defect. A lead does not establish a win. Votes differ from mandates. Mandate phases are nonadditive.';
+
+const suspectParticipation = (row: { readonly turnout: readonly ElectionTurnoutFigure[] }) =>
+  row.turnout.some(
+    (figure) =>
+      (figure.measure === 'registered' || figure.measure === 'voted') && figure.status === 'SUSPECT'
+  );
+const SUSPECT_TURNOUT =
+  ' A suspect voter or registration count makes turnout unreliable both for that place and for any combined rate using it.';
 
 const key = z.string().min(1).max(512);
 const pageInput = {
@@ -50,7 +63,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
     name: 'list_election_events',
     title: 'Published elections and rounds',
     description:
-      'Lists Romanian elections (alegeri) with audited figures, ballot dates, rounds, offices and contest counts. Includes event and occurrence keys.',
+      'Lists Romanian elections (alegeri) with audited figures, ballot dates, rounds, offices and contest counts. Includes event and occurrence keys, plus contestKey for an office with one contest on that day.',
     strictInput: true,
     inputShape: pageInput,
     async handler(args) {
@@ -106,7 +119,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
     async handler(args) {
       const kind = 'election_contests';
       const filter = args['filter'] ?? {};
-      if (!Value.Check(contestsFilterSchema, filter))
+      if (!Value.Check(contestsFilterSchema, filter) || hasEmptyMcpCondition(filter))
         return mcpToolError(kind, {
           type: 'InvalidInput',
           message: 'Invalid election contest filter.',
@@ -134,13 +147,17 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
   {
     name: 'get_election_result',
     title: 'Election results for one place',
-    description: `Results (rezultate electorale) with votes, valid-vote shares, mandates, turnout and coverage for one office, ballot day and place. A contest key selects a contest breakdown. Missing office totals do not rule out contest results. ${FIGURES_NOTE}`,
+    description: `Results (rezultate electorale) with votes, valid-vote shares, mandates, turnout and coverage for one office, ballot day and place. A contest key selects its breakdown. Without it the result is an office aggregate, which may be absent. A local lead covers only that place. ${FIGURES_NOTE}`,
     strictInput: true,
     inputShape: {
       occurrenceKey: key,
       office: z.string().min(1).max(64),
-      scopeKey: key,
-      contestKey: key.optional(),
+      scopeKey: key.describe('Place key such as uat:1017, county:AB, national or diaspora.'),
+      contestKey: key
+        .optional()
+        .describe(
+          'From the event office or list_election_contests for the same ballot day and office.'
+        ),
     },
     async handler(args) {
       const kind = 'election_result';
@@ -152,17 +169,43 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
       };
       const result = await getElectionResult(deps, request);
       if (result.isErr()) return mcpToolError(kind, result.error);
+      const item = result.value;
+      if (item === null)
+        return {
+          ok: true,
+          kind,
+          query: request,
+          item,
+          summary:
+            request.contestKey === null
+              ? `No office aggregate for ${request.office} at ${request.scopeKey}. A contest key from list_election_contests may still have a breakdown.`
+              : `No figures for contest ${request.contestKey} at ${request.scopeKey}.`,
+        };
+      const jurisdiction = item.contest?.jurisdiction.placeKey ?? null;
+      const scope =
+        jurisdiction === null
+          ? 'office aggregate'
+          : jurisdiction === request.scopeKey
+            ? 'contest jurisdiction'
+            : 'contest breakdown';
       return {
         ok: true,
         kind,
         query: request,
-        item: result.value,
+        item,
+        meta: { resultScope: scope, jurisdictionKey: jurisdiction },
         summary:
-          result.value === null
-            ? request.contestKey === null
-              ? `No office aggregate for ${request.office} at ${request.scopeKey}. Check list_election_contests for a contestKey and repeat the lookup for that contest.`
-              : `No figures for contest ${request.contestKey} at ${request.scopeKey}.`
-            : `${request.office} at ${request.scopeKey}: ${String(result.value.tallies.length)} tally row(s), ${String(result.value.turnout.length)} turnout figure(s).`,
+          `${request.office} at ${request.scopeKey} (${scope}).` +
+          (jurisdiction !== null && jurisdiction !== request.scopeKey
+            ? ` This place alone cannot establish the result for ${jurisdiction}.`
+            : '') +
+          (item.contest?.status === 'annulled' ? ' The contest was annulled.' : '') +
+          (suspectParticipation(item)
+            ? SUSPECT_TURNOUT
+            : item.participation === null
+              ? ' Turnout rate unavailable for this scope.'
+              : '') +
+          ' A lead is not a declaration of election.',
       };
     },
   },
@@ -176,7 +219,11 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
       office: z.string().min(1).max(64),
       scopeType: z.enum(ELECTION_PLACE_TYPES),
       placeSearch: z.string().trim().min(1).max(100).optional(),
-      contestKey: key.optional(),
+      contestKey: key
+        .optional()
+        .describe(
+          'From list_election_contests. A contest can have local results even if the unkeyed list is empty.'
+        ),
       ...pageInput,
     },
     async handler(args) {
@@ -198,7 +245,16 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
         query: { ...request, page, pageSize },
         items,
         meta: { page, pageSize, total, hasMore },
-        summary: `${String(total)} place(s) with figures; page ${String(page)} shows ${String(items.length)}.`,
+        summary:
+          `${String(total)} place(s) with figures, ${String(items.length)} on this page.` +
+          (total === 0 && request.contestKey === null
+            ? ' This search omitted contestKey. Individual contests from list_election_contests may have results here.'
+            : '') +
+          (items.some(suspectParticipation)
+            ? SUSPECT_TURNOUT
+            : items.some((row) => row.participation === null)
+              ? ' A null participation rate means turnout is unavailable for that place.'
+              : ''),
       };
     },
   },
@@ -216,7 +272,7 @@ export const makeElectionsMcpTools = (deps: ElectionsDeps): readonly KernelMcpTo
     async handler(args) {
       const kind = 'election_competitors';
       const filter = args['filter'] ?? {};
-      if (!Value.Check(competitorsFilterSchema, filter))
+      if (!Value.Check(competitorsFilterSchema, filter) || hasEmptyMcpCondition(filter))
         return mcpToolError(kind, {
           type: 'InvalidInput',
           message: 'Invalid election competitor filter.',

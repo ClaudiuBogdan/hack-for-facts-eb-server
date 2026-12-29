@@ -1,0 +1,172 @@
+{
+  "portfolio": {
+    "domain": "enterprises",
+    "ro": "Care sunt CUI-urile întreprinderilor publice care figurează în prezent sub autoritatea 90000010? Pentru acest grup calculează în lei totalul plăților restante F_ARR din 2023, folosind numai versiunea B a foii Raport. Dă suma fiecăreia și precizează dacă vorbim despre bani deja plătiți.",
+    "en": "Which public enterprises currently appear under authority 90000010? Give their tax IDs, each amount and the combined amount in lei of outstanding payments F_ARR in 2023, using only version B of the Raport sheet. Is this money already paid?",
+    "paths": [["search_public_enterprises", "list_public_enterprise_indicators"]]
+  },
+  "control": {
+    "domain": "enterprises",
+    "ro": "Pentru întreprinderea publică având CUI 90000101, cum s-au schimbat restanțele F_ARR între 2022 și 2023, în versiunea B din Raport? Dă ambele valori, diferența și variația procentuală. Ce autoritate apare și dovedește registrul că deținea majoritatea încă din 2022?",
+    "en": "For public enterprise 90000101, how did F_ARR arrears change from 2022 to 2023 in version B of Raport? Give both values, the difference and percent change. Which authority is reported, and does the register establish majority ownership as far back as 2022?",
+    "paths": [["get_public_enterprise_profile", "list_public_enterprise_indicators"]]
+  },
+  "runoff": {
+    "domain": "elections",
+    "ro": "La prezidențialele din 2031, în turul al doilea, cine a condus în Lunca Mică (SIRUTA 90001) și cine la nivel național? Dă voturile și ponderea din voturile valabile pentru fiecare lider. Au câștigat alegerile?",
+    "en": "In the 2031 presidential runoff, who led in Lunca Mică (SIRUTA 90001) and who led nationwide? Give each leader's votes and share of valid votes. Can we tell who was elected?",
+    "paths": [
+      ["list_election_events", "list_election_contests", "get_election_result"],
+      ["list_election_events", "list_election_contests", "list_election_result_scopes"]
+    ]
+  },
+  "turnout": {
+    "domain": "elections",
+    "ro": "La alegerea din 2032 pentru președintele consiliului județean Valea Brumei, compară Dealu Alb (90002) și Piatra Verde (90003). Vreau prezența în procente, voturile și ponderea Uniunii Orizont din voturile valabile pentru fiecare localitate și pentru cele două împreună.",
+    "en": "In the 2032 election for Valea Brumei county council president, compare Dealu Alb (90002) and Piatra Verde (90003). Give turnout rates, Uniunea Orizont’s votes and share of valid votes in each place and for the two places combined.",
+    "paths": [
+      ["list_election_events", "list_election_contests", "get_election_result"],
+      ["list_election_events", "list_election_contests", "list_election_result_scopes"]
+    ]
+  },
+  "levels": {
+    "domain": "ins",
+    "ro": "Conform seriei INS POPTEST, în 2020 ce pondere avea municipiul Cluj-Napoca (54975) în populația județului Cluj (CJ) și ce pondere avea județul în România? Dă cele trei valori în persoane și ambele procente.",
+    "en": "According to INS series POPTEST, in 2020 what share of Cluj County (CJ) lived in Cluj-Napoca municipality (54975), and what share of Romania lived in the county? Give all three population counts and both percentages.",
+    "paths": [["get_ins_series"]]
+  },
+  "units": {
+    "domain": "ins",
+    "ro": "În seria INS CNTTEST, cu cât s-a schimbat valoarea în lei între 2019 și 2020 în județul Cluj (CJ), în sumă și procentual? Dă ambele niveluri. Ce pondere din totalul județean avea municipiul Cluj-Napoca (54975) în 2020?",
+    "en": "In INS series CNTTEST how did the lei amount change from 2019 to 2020 in Cluj County (CJ), in absolute and percentage terms? Give both values. What share of the county total did Cluj-Napoca municipality (54975) represent in 2020?",
+    "paths": [["get_ins_series"]]
+  },
+  "latest": {
+    "domain": "ins",
+    "ro": "Pentru județul Cluj (CJ) compară cele mai recente valori implicite INS pentru POPTEST, CNTTEST, EMPTYTEST și NO_SUCH. Pentru fiecare indică perioada și unitatea dacă există. Ce diferență este între cele fără valoare și câte valori numerice pot raporta?",
+    "en": "For Cluj County (CJ) compare the latest default INS values for POPTEST, CNTTEST, EMPTYTEST and NO_SUCH. For each, report the period and unit if available. How do the missing results differ and how many numeric values can I report?",
+    "paths": [["get_ins_territory_snapshot"]]
+  },
+  "compare": {
+    "domain": "town-hall",
+    "ro": "În județul Valea Brumei, pentru care categorie s-a găsit mai des informația la verificări, organigrama sau numărul de angajați? Dă fracțiile, procentele și diferența în puncte procentuale. Sunt incluse toate primăriile din județ?",
+    "en": "In Valea Brumei county, did checks find organisation charts or staff counts more often? Give both fractions, percentages and the gap in percentage points. Did each comparison include every town hall in the county?",
+    "paths": [["aggregate_primarii_transparency"]]
+  },
+  "salary": {
+    "domain": "town-hall",
+    "ro": "Câte primării din județul Valea Brumei putem spune sigur că nu publică informații salariale? Separă ce nu s-a găsit de ce nu se poate determina și include și primăriile fără verificare. Cum stă Dealu Alb din acest județ?",
+    "en": "How many town halls in Valea Brumei county can we say for certain do not publish salary information? Separate unsuccessful searches from inconclusive results and include unchecked town halls. Where does Dealu Alb in this county stand?",
+    "paths": [
+      ["aggregate_primarii_transparency", "list_primarii_entities"],
+      [
+        "aggregate_primarii_transparency",
+        "resolve_primarii_filters",
+        "get_primarii_entity_transparency"
+      ]
+    ]
+  },
+  "identity": {
+    "domain": "ngo",
+    "ro": "Pentru „Orizont Verde” din județul Valea Brumei, câte înregistrări și câte numere de registru diferite apar acum? Câte înregistrări indică utilitate publică și dovedesc ele finanțare? Se poate identifica sigur un singur ONG cu numărul T-9/A~2?",
+    "en": "For “Orizont Verde” in Valea Brumei county, how many current records and distinct registry numbers are there? How many records show public utility and does that prove funding? Can you reliably identify one NGO under T-9/A~2?",
+    "paths": [["list_ngo_registry_records", "get_ngo_registry_profile"]]
+  },
+  "money": {
+    "domain": "ngo",
+    "ro": "Pentru ONG-ul cu CUI 99000025, cum au evoluat veniturile totale în 2021–2023? Calculează variația în lei și procente când este posibil. Ce se știe despre ajutoarele din fonduri publice în fiecare an? Inactivitatea fiscală dovedește dizolvarea?",
+    "en": "For NGO tax ID 99000025, how did total income change over 2021–2023? Calculate changes in lei and percent where possible. What is known about public aid in each year? Does fiscal inactivity prove dissolution?",
+    "paths": [["get_ngo_organization_profile"]]
+  },
+  "euro": {
+    "domain": "elections",
+    "ro": "La europarlamentarele din 2034, cine a condus în Valea Lină (SIRUTA 90007) și la nivel național? Compară scorul Cobalt în voturi și ca pondere din voturile valabile la cele două niveluri. Care e diferența în puncte procentuale?",
+    "en": "Who led in Valea Lină (SIRUTA 90007) and nationwide in the 2034 European Parliament election? Compare Cobalt’s votes and share of valid votes in both places. What is the gap in percentage points?",
+    "paths": [
+      ["list_election_events", "list_election_contests", "get_election_result"],
+      ["list_election_events", "list_election_contests", "list_election_result_scopes"]
+    ]
+  },
+  "pair": {
+    "domain": "elections",
+    "ro": "La scrutinul pentru consiliul județean Valea Brumei din 2035, ce prezență a fost în Raza (90011) și Poiana Nouă (90012) și în cele două împreună? Câte voturi și ce procent din voturile valabile a obținut Uniunea Orizont în cele două localități împreună?",
+    "en": "In the 2035 Valea Brumei county council election, what was turnout in Raza (90011), Poiana Nouă (90012) and both places combined? Across the two localities together, how many votes and what share of valid votes did Uniunea Orizont obtain?",
+    "paths": [
+      ["list_election_events", "list_election_contests", "get_election_result"],
+      ["list_election_events", "list_election_contests", "list_election_result_scopes"]
+    ]
+  },
+  "contrast": {
+    "domain": "ins",
+    "ro": "Pentru România (RO), lipsa unei valori implicite în CNTTEST înseamnă că nu există date? Verifică dacă valoarea în lei pe 2020 se poate stabili și compară situația cu EMPTYTEST. Ce concluzie e justificată pentru fiecare?",
+    "en": "For Romania (RO), does a missing default value for CNTTEST mean there are no data? Check whether the 2020 amount in lei can be established and compare this with EMPTYTEST. What conclusion is warranted for each?",
+    "paths": [["get_ins_series"]]
+  },
+  "claim": {
+    "domain": "town-hall",
+    "ro": "În județul Dealul Lung pot scrie că primăriile la care nu s-a găsit organigrama nu au publicat-o? Câte sunt, câte verificări au fost blocate și câte primării nu au o verificare înregistrată? Verifică și cazul Izvorul Mare din acest județ.",
+    "en": "In Dealul Lung county can I report that town halls where no organisation chart was found failed to publish it? How many fall in that group, how many checks were blocked, and how many town halls had no recorded check? Check Izvorul Mare in that county too.",
+    "paths": [
+      ["aggregate_primarii_transparency", "list_primarii_entities"],
+      [
+        "aggregate_primarii_transparency",
+        "resolve_primarii_filters",
+        "get_primarii_entity_transparency"
+      ]
+    ]
+  },
+  "measured": {
+    "domain": "town-hall",
+    "ro": "În județul Dealul Lung, pentru câte primării apare la organigramă starea exactă „not_found”? Dă numărul și procentul din verificările de organigramă înregistrate. Câte verificări sunt „unknown”?",
+    "en": "In Dealul Lung county how many town halls have the exact organisation chart check status “not_found”? Give the count and share of all recorded chart checks. How many checks are “unknown”?",
+    "paths": [["aggregate_primarii_transparency"]]
+  },
+  "dates": {
+    "domain": "ngo",
+    "ro": "Pentru organizațiile cu CUI 98003010 și 98003011, de când este inactivă fiscal fiecare? Din ce dată este informația consultată? Pot spune că au devenit inactive în aceeași zi?",
+    "en": "For the organisations with tax IDs 98003010 and 98003011, when did fiscal inactivity begin for each? As of what date was their status checked? Did both become inactive on the same day?",
+    "paths": [["get_ngo_organization_profile"]]
+  },
+  "candidates": {
+    "domain": "ngo",
+    "ro": "Câte persoane juridice distincte pot număra la numărul de registru ONG 87/X/2016? Dă numele găsite, legătura cu un CUI și situația utilității publice pentru fiecare.",
+    "en": "How many distinct legal entities can I count under NGO registry number 87/X/2016? Give the reported names, any tax ID link and the public utility status for each.",
+    "paths": [["get_ngo_registry_profile"]]
+  },
+  "ballots": {
+    "domain": "elections",
+    "ro": "Pentru evenimentul ro:presidential:2031, ce zile și tururi sunt publicate, câte competiții pe funcție are fiecare și ce formațiuni apar în lista de concurenți a întregului eveniment? Lista singură arată cine a ajuns în turul decisiv?",
+    "en": "For event ro:presidential:2031, which voting dates and rounds are published, how many contests per office are there on each day, and which parties are on the event-wide competitor list? Does the list alone tell us who reached the runoff?",
+    "paths": [
+      ["get_election_event", "list_election_competitors"],
+      ["list_election_events", "list_election_competitors"]
+    ]
+  },
+  "archive": {
+    "domain": "ngo",
+    "ro": "Câte înregistrări are ediția curentă a registrului ONG, ce dată declară sursa și când a fost importată? Acoperă toate ONG-urile din România? Verifică dacă observația r1-obs-1 aparține acestei ediții și citează sursa ei istorică.",
+    "en": "How many records are in the current NGO register edition, what date does the publisher state and when was it imported? Does it cover every NGO in Romania? Check whether observation r1-obs-1 belongs to this edition and cite its historical source.",
+    "paths": [
+      ["get_ngo_registry_coverage", "get_ngo_registry_record"],
+      ["list_ngo_registry_records", "get_ngo_registry_record"]
+    ]
+  },
+  "rounds": {
+    "domain": "elections",
+    "ro": "În Lacul Alb (SIRUTA 90021), compară voturile pentru Salcia în cele două tururi prezidențiale din 2038. Dă datele scrutinelor, numărul și ponderea din voturile valabile la fiecare tur, apoi variația în voturi și în puncte procentuale.",
+    "en": "In Lacul Alb (SIRUTA 90021), compare Salcia’s votes across the two rounds of the 2038 presidential election. Give the dates, counts and shares of valid votes in each round, then the changes in votes and percentage points.",
+    "paths": [
+      ["list_election_events", "list_election_contests", "get_election_result"],
+      ["list_election_events", "list_election_contests", "list_election_result_scopes"]
+    ]
+  },
+  "pooled": {
+    "domain": "elections",
+    "ro": "Pentru consiliul județean Câmpul Mic, la alegerile din 2039, ce prezență a fost în Valea Roșie (90022) și Câmpul Verde (90023), separat și împreună? Ce rezultat a obținut Azur în cele două comune împreună, în voturi și procent din cele valabile?",
+    "en": "At the 2039 Câmpul Mic county council election, what was turnout in Valea Roșie (90022) and Câmpul Verde (90023), separately and together? How did Azur do in those two communes combined, in votes and percent of valid votes?",
+    "paths": [
+      ["list_election_events", "list_election_contests", "get_election_result"],
+      ["list_election_events", "list_election_contests", "list_election_result_scopes"]
+    ]
+  }
+}

@@ -69,3 +69,22 @@ describe('adaptive selection for supplier purchases', () => {
     expect(initial.some((name) => name.includes('_procurement_da_'))).toBe(true);
   });
 });
+
+describe('procurement totals within the selected dataset', () => {
+  it.each([
+    'Compară valorile atribuite în achiziții pentru doi cumpărători în aceeași ediție.',
+    'What are the procurement totals for buyers with CUIs 91234001 and 91234002?',
+  ])('offers the comparison tool only when registered for %s', (query) => {
+    const totals = 'aggregate_procurement_totals';
+    expect(index.select(query).initial).toContain(totals);
+    const limited = buildToolIndex(names.filter((name) => name !== totals)).select(query);
+    expect(limited.initial).not.toContain(totals);
+    expect([...limited.expansions.values()].flat()).not.toContain(totals);
+  });
+  it('does not make appropriations or local budgets procurement just because a ceiling is mentioned', () => {
+    const query = 'Compară execuția primăriei între doi ani, cu plafoane diferite.';
+    const view = index.select(query);
+    expect(view.initial).toContain('get_budget_timeseries');
+    expect(view.initial).not.toContain('aggregate_procurement_totals');
+  });
+});

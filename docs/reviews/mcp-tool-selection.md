@@ -30,6 +30,10 @@ The [offline regression](../../tests/unit/agent/procurement-routing.test.ts) cov
 
 There is a context trade-off. In those four changed cases the first five data definitions grew from 6,430 bytes to 9,067–10,557 bytes with the standard configuration, or 9,141–10,815 with both optional searches. The replacement descriptions match ordinary purchase queries and can include general procurement or entity tools. These are compact UTF-8 JSON bytes from `tools/list`, excluding the expansion control. The check measures exposure only. Model input tokens, actual calls and answer quality remain unmeasured for this routing change.
 
+### Analytical comparisons
+
+[Five dataset guides and bilingual checks](mcp-analytical-domains.md) cover enterprise control, local election results, statistics, municipal disclosures and NGO statements. The registry lookup and NGO financial profile can be opened in one group. The tax overview remains available separately. A usable route alone cannot establish that the answer is supported.
+
 ## Reproduce the checks
 
 Use Node 24 or newer and the pinned pnpm version. Run `pnpm install --frozen-lockfile` in a clean checkout.
@@ -41,7 +45,7 @@ Use Node 24 or newer and the pinned pnpm version. Run `pnpm install --frozen-loc
 | `python3 -B -m unittest discover -s scripts/mcp-eval`                                                                                                                                             | Checks the optional simulator and scorer offline, including swapped identities, unsupported citations and private contact requests.                                                                               |
 | `pnpm eval:agent-search dev` and `pnpm eval:agent-search prod`                                                                                                                                    | Separate live [citation and page checks](agent-search-evals.md). Run each after its corresponding deployment.                                                                                                     |
 
-The full fixture has 122 definitions, including two optional legacy procurement searches. The standard configuration has 120. A new registration without a group fails the parity check. At least 95% of first operations in each language must be present in five candidates. All plans must be available within one expansion. The expansion metric assumes the right group is chosen. It is an upper bound on discoverability.
+The full fixture has 123 definitions, including two optional legacy procurement searches. The standard configuration has 121. The [single-firm participation summary](mcp-pnrr-participation.md) uses the existing PNRR group and keeps the initial limit at five. A new registration without a group fails the parity check. At least 95% of first operations in each language must be present in five candidates. All plans must be available within one expansion. The expansion metric assumes the right group is chosen. It is an upper bound on discoverability.
 
 The development set has 50 paired questions. A second set adds 12 paired scenarios. Four additional metadata pairs are reported separately as regression cases. The [manual challenges](../../tests/fixtures/mcp-eval/challenges.ts) cover one disclosure, period, denominator or interpretation trap per dataset. Keep translations together. Rerunning these after tuning measures regression. Add genuinely new scenarios for each later experiment.
 

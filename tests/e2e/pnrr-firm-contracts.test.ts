@@ -41,7 +41,7 @@ const SETUP = `
     beneficiary_cui text, beneficiary_name text, procedure_type text, signed_at date,
     reported_full_contract_value numeric(18,2), currency text, retrieved_at timestamptz);
   create table pnrr.api_procurement_participants (contractor_key text, acquisition_key text,
-    role text, contractor_cui text);
+    role text, contractor_cui text, contractor_name text);
   insert into pnrr.api_procurement_announcements values
     ('n-1', 'Digitalizarea fabricii de pâine'), ('n-2', 'Parc fotovoltaic la marginea satului'),
     ('n-3', 'Proiect 1'), ('n-4', 'Modernizarea atelierului de tâmplărie');
@@ -63,6 +63,17 @@ const SETUP = `
     ('c-8', 'a-4', 'winning_bidder', '${FIRM}'),
     ('c-9', 'a-5', 'winning_bidder', '${FIRM}'),
     ('c-10', 'a-6', 'winning_bidder', '${OTHER_FIRM}');
+  -- Three more firms share purchases and appear more than once in some of them.
+  insert into pnrr.api_procurement_acquisitions(acquisition_key, beneficiary_cui) values
+    ('b1', '9921010'), ('b2', '9921010'), ('b3', null), ('b4', '9921021');
+  insert into pnrr.api_procurement_participants values
+    ('x1', 'b1', 'association_leader', '9921021'), ('x2', 'b1', 'winning_bidder', '9921021'),
+    ('x3', 'b2', 'subcontractor', '9921021'), ('x4', 'b2', 'subcontractor', '9921021'),
+    ('x5', 'b4', 'winning_bidder', '9921021'),
+    ('y1', 'b1', 'subcontractor', '9921022'), ('y2', 'b2', 'subcontractor', '9921022'),
+    ('y3', 'b3', 'subcontractor', '9921022'),
+    ('z1', 'b1', 'unknown', '9921023'), ('z2', 'b2', 'winning_bidder', '9921023'),
+    ('z3', 'b3', 'third_party_support', '9921023');
   create table pnrr.api_projects_v1 (release_id text, record_kind text, project_key_v1 text,
     beneficiary_cui text, contract_title text);
   insert into pnrr.api_projects_v1 values
@@ -106,6 +117,62 @@ const read = async (cui: string, first: number, after?: string) =>
 
 let cursorBeforeTheRelease = '';
 
+it('orders the same eligible rows by either metric and counts shared acquisitions once', async () => {
+  const filter = { contractorCui: { in: ['9921021', '9921022', '9921023'] } };
+  for (const by of ['relationships', 'awards', 'value'] as const) {
+    const top = (await repo!.rankContractors(filter, by, 1))._unsafeUnwrap();
+    expect(top).toMatchObject([
+      {
+        contractorCui: '9921021',
+        participantRelationCount: 4,
+        roles: expect.arrayContaining(['winning_bidder', 'subcontractor']),
+        awardCount: 4,
+        distinctAcquisitionCount: 2,
+        totalValue: null,
+        tiedContractorCount: 1,
+        selection: { contractorCount: 3, distinctAcquisitionCount: 3 },
+      },
+    ]);
+  }
+  const first = (await repo!.rankContractors(filter, 'acquisitions', 1))._unsafeUnwrap();
+  expect(first).toMatchObject([
+    {
+      contractorCui: '9921022',
+      distinctAcquisitionCount: 3,
+      tiedContractorCount: 2,
+      selection: { contractorCount: 3, distinctAcquisitionCount: 3 },
+    },
+  ]);
+  const subset = (
+    await repo!.rankContractors({ ...filter, role: { eq: 'subcontractor' } }, 'acquisitions', 2)
+  )._unsafeUnwrap();
+  expect(subset).toMatchObject([
+    {
+      contractorCui: '9921022',
+      distinctAcquisitionCount: 3,
+      tiedContractorCount: 1,
+      selection: { contractorCount: 2, distinctAcquisitionCount: 3 },
+    },
+    {
+      contractorCui: '9921021',
+      roles: ['subcontractor'],
+      participantRelationCount: 2,
+      distinctAcquisitionCount: 1,
+    },
+  ]);
+  const unknown = (
+    await repo!.rankContractors({ ...filter, role: { eq: 'unknown' } }, 'acquisitions', 1)
+  )._unsafeUnwrap();
+  expect(unknown).toMatchObject([
+    {
+      contractorCui: '9921023',
+      unknownRelationshipCount: 1,
+      distinctAcquisitionCount: 1,
+      selection: { contractorCount: 1, distinctAcquisitionCount: 1 },
+    },
+  ]);
+});
+
 it('lists the purchases of a firm without a project while no scoped release is served', async () => {
   cursorBeforeTheRelease = (await read(FIRM, 1)).next ?? '';
   const page = await read(FIRM, 10);
@@ -119,6 +186,7 @@ it('lists the purchases of a firm without a project while no scoped release is s
 
 it('lists them newest first with the part, the counts, the whole value and the project', async () => {
   await pool!.query(activate);
+  expect((await repo!.rankContractors({}, 'acquisitions', 1)).isErr()).toBe(true);
   const page = await read(`RO${FIRM}`, 10);
   expect(page.next).toBeNull();
   expect(page.totalCount).toBe(4);
@@ -201,11 +269,21 @@ it('gives the same rows page by page, with the count of all on every page', asyn
   expect(paged).toEqual(whole);
 });
 
+it('keeps participation pagination separate from the distinct purchase count', async () => {
+  const first = await read('9921021', 1);
+  expect(first).toMatchObject({ totalCount: 4, distinctAcquisitionCount: 2 });
+  const second = await read('9921021', 1, first.next!);
+  expect(second).toMatchObject({ totalCount: 4, distinctAcquisitionCount: 2 });
+  expect(first.items[0]?.contractorKey).not.toBe(second.items[0]?.contractorKey);
+  expect(first.items[0]?.acquisitionKey).toBe(second.items[0]?.acquisitionKey);
+});
+
 it('gives an empty list for a firm on no purchase and refuses what is not a fiscal code', async () => {
   expect(await read('9921099', 10)).toEqual({
     items: [],
     next: null,
     totalCount: 0,
+    distinctAcquisitionCount: 0,
     capturedAt: null,
   });
   const refused = await repo!.listFirmContracts('1234567890123', { first: 10 });

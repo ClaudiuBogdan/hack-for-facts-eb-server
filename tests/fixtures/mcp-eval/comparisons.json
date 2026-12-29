@@ -1,0 +1,176 @@
+{
+  "annual": {
+    "ro": "Din situațiile firmelor, care a fost cifra de afaceri totală raportată în CJ și IS, separat pe județ și pe an, în 2023 și 2024? Dă cele patru sume, diferențele și explică dacă județul este cel istoric.",
+    "en": "Using company filings, what was reported turnover for CJ and IS separately by county and year in 2023 and 2024? Give the four totals, changes and whether county is historical.",
+    "tools": ["aggregate_companies"],
+    "check": "CJ 180000 to 220000. IS 202000 to 150000 RON. Differences +40000 and −52000. The registry edition supplies county."
+  },
+  "supplier": {
+    "ro": "Pentru achizițiile directe ale cumpărătorului 91005678, ce furnizor a condus după numărul de înregistrări în fiecare an din 2023 și 2024? Dă codul și numărul pentru fiecare an. Sunt plăți confirmate?",
+    "en": "In direct acquisitions by buyer 91005678, which supplier led by record count in each of 2023 and 2024? Give the code and count for each year. Does this confirm any payments?",
+    "tools": ["aggregate_procurement"],
+    "check": "Direct acquisitions. In 2023 supplier 92000102 led with 9 records. In 2024 supplier 92000101 led with 8. No payment proof."
+  },
+  "people": {
+    "ro": "Compară sumele efectivelor medii de angajați raportate în CJ și IS, separat în 2023 și 2024, pentru toți raportorii disponibili în fiecare an. Cât a crescut fiecare județ?",
+    "en": "Compare sums of average employee headcounts for CJ and IS separately in 2023 and 2024, for all available reporting firms each year. How much did each county increase?",
+    "tools": ["aggregate_companies"],
+    "check": "CJ 6 to 9, IS 5 to 5. Average headcounts, not distinct people. Identical counts cannot prove identity."
+  },
+  "value": {
+    "ro": "Pentru achizițiile directe ale cumpărătorului 91005678, cine a condus după valoare în 2023 și în 2024 separat? Include CUI și suma în lei pe an. Dovedesc datele plata?",
+    "en": "For buyer 91005678’s direct acquisitions, who led by value in 2023 and in 2024 separately? Include supplier tax ID and lei for each year. Do these records establish payment?",
+    "tools": ["aggregate_procurement"],
+    "check": "Direct acquisitions. In 2023 supplier 92000102 led with 720 RON. In 2024 supplier 92000101 led with 820 RON. Neither amount proves payment."
+  },
+  "hidden": {
+    "ro": "CUI 91001111, execuție detaliată la cheltuieli, funcțional 65, fără transferuri. Ce două coduri economice au cele mai mari diferențe în valoare absolută între 2023 și 2024, dintre cele cu aceeași denumire în ambii ani? Dă ambele sume și variația cu semn în lei. Lipsa unui cod înseamnă zero?",
+    "en": "CUI 91001111, detailed spending execution, function prefix 65, excluding transfers. Which two economic codes with the same label in both years have the largest absolute differences from 2023 to 2024? Give both figures and signed changes in lei. Does an absent code mean zero?",
+    "tools": ["compare_budget_lines"],
+    "check": "Among 106 matching economic codes under 65 excluding transfers, 20.01 rises from 20 to 770 and 20.02 falls from 500 to reported zero. No imputed zero."
+  },
+  "cities": {
+    "ro": "Comparați cheltuielile detaliate din 2024 de la CUI 91001111 la 91002222, doar în familia funcțională 70. Pentru ce două coduri funcționale prezente la ambele a scăzut suma cel mai mult? Include ambele valori, diferențele și ce coduri unilaterale au rămas în afara comparației, dacă sunt cunoscute.",
+    "en": "Compare detailed spending in 2024 from CUI 91001111 to CUI 91002222, only in functional family 70. Which two functional codes present in both fell the most? Give both amounts, differences and any one-sided codes left out if known.",
+    "tools": ["compare_budget_lines"],
+    "check": "Common functional codes. 70.01 falls from 1250.10 to 401.10 RON and 70.04 from 210 to −4.50. Only the first has 70.10 and only the second has 70.15."
+  },
+  "cutoff": {
+    "ro": "CUI 91002222. Se poate declara o creștere pe ani întregi a cheltuielilor detaliate între 2023 și 2024, pentru codurile funcționale cu prefixul 84? Identifică lunile de închidere observate și sumele raportate în lei, dacă sunt disponibile.",
+    "en": "CUI 91002222. Can we claim full-year growth in detailed spending between 2023 and 2024 for functional codes starting with 84? Identify the observed end months and the reported totals in lei if available.",
+    "tools": ["compare_budget_lines"],
+    "check": "Observed 110 RON through December and 230 through November. The cutoffs differ. Do not infer annual growth."
+  },
+  "single": {
+    "ro": "Ce sumă totală în lei figurează în execuția detaliată de cheltuieli pentru CUI 91002222 în 2024 la prefixul funcțional 90? Am nevoie doar de suma pentru acel an.",
+    "en": "What is the total in lei reported in 2024 detailed spending execution for CUI 91002222 under functional prefix 90? I only need the amount for that one year.",
+    "tools": ["aggregate_budget_by_classification"],
+    "check": "2200 RON. No second selection needed."
+  },
+  "gain": {
+    "ro": "CUI 91001111, execuție detaliată de cheltuieli, funcțional 74. Care cod economic comparabil a crescut cel mai mult din 2022 în 2023? Indică sumele și diferența, codurile care apar într-un singur an cu valorile lor și câte perechi au o problemă de denumire.",
+    "en": "For CUI 91001111, detailed spending, functional prefix 74, which comparable economic code increased most from 2022 to 2023? Include both figures, the change, codes present in just one year with their amounts, and how many pairs had a label issue.",
+    "tools": ["compare_budget_lines"],
+    "check": "71.05 rises from 50.25 to 240.25 RON. 71.11 only in 2022 at 100. Only in 2023 are 71.12 at 860 and 71.13 at zero. One shared code has different labels."
+  },
+  "decrease": {
+    "ro": "Pentru 2022, funcțional 67, de la CUI 91001111 la 91002222, ce cod funcțional comun are cea mai mare scădere la cheltuieli detaliate, cu ce valori? Câte coduri apar numai la a doua instituție? Dă un singur exemplu și explică dacă înseamnă zero la prima.",
+    "en": "For 2022, functional family 67, from CUI 91001111 to 91002222, which common functional code has the largest fall in detailed spending, and from what to what? How many codes appear only at the second institution? Give one example and say whether it means zero at the first.",
+    "tools": ["compare_budget_lines"],
+    "check": "67.02 falls from 230 to 25 RON. The second has four exclusive codes, including 67.07. Their absence from the first gives no zero value."
+  },
+  "motion": {
+    "ro": "Pentru votul parlamentar cdep:901101, care a fost subiectul și rezultatul anunțat? Compară voturile pentru și împotrivă ale grupurilor Nord și Sud cu totalurile anunțate. Putem spune că legea a trecut sau că membrii Nord care nu au votat au lipsit?",
+    "en": "For parliamentary vote cdep:901101, what were the motion and reported outcome? Compare the Nord and Sud groups’ votes for and against with the reported totals. Can we say the bill passed or that Nord members who did not vote were absent?",
+    "tools": ["get_parliament_vote"],
+    "check": "The rejection report was adopted. Nord 9 for and 2 against, Sud 4 and 6. Reported 14 and 8. The discrepancy does not establish a bill outcome or an absence."
+  },
+  "division": {
+    "ro": "Ce vot asupra unui amendament este legat de actul 90331? Care au fost voturile pentru și împotrivă ale grupului Nord și totalurile pentru și împotrivă în Cameră? Include pagina exactă a votului și sursa oficială dacă există.",
+    "en": "Which amendment vote is linked to act 90331? What were the Nord group’s counts for and against, and the Chamber totals for and against? Include the exact vote page and official source if available.",
+    "tools": ["get_parliament_law_lineage", "get_parliament_vote"],
+    "check": "Act 90331 links to amendment division cdep:901102. Nord 1 for and 1 against. Reported 2 for and 1 against. Cite both the vote and returned chamber link."
+  },
+  "unknownVote": {
+    "ro": "Putem stabili rezultatul oficial al votului senat:902-AAA și cum a votat grupul Nord? Dă data și sursa oficială dacă există. Înseamnă lipsa unor cifre că au fost zero voturi?",
+    "en": "Can we establish the official result of vote senat:902-AAA and how Nord voted? Give the date and official source if available. Do missing figures mean there were zero votes?",
+    "tools": ["get_parliament_vote"],
+    "check": "1 May 2032. Result, official URL and Nord positions unavailable here. No zero inference."
+  },
+  "fixed": {
+    "ro": "Pentru fiecare județ CJ, IS, BV, TM și B, urmărește doar firmele care au depus bilanț în 2022. Compară cifra lor de afaceri raportată în 2022 și 2024, în lei. În ce județe avem mai puțini raportori în 2024? Pot deduce că firmele respective și-au pierdut clienții?",
+    "en": "For each of CJ, IS, BV, TM and B, follow just the firms that filed in 2022. Compare their reported turnover in 2022 and 2024 in lei. Which counties have fewer contributing firms in 2024? Can we infer those firms lost customers?",
+    "tools": ["aggregate_companies"],
+    "check": "2022 filers only. CJ 180000 to 160000, IS 90000 to 150000, BV 53000 to 160000, TM 270000 to 244000, B 280000 to 290000. Fewer contributors in CJ and TM. No evidence of lost customers."
+  },
+  "areas": {
+    "ro": "Ce cifră de afaceri au raportat în 2022 și 2024 firmele cu o înregistrare ONRC pentru CAEN 6201 revizia 2, separat în județele CJ și TM, folosind toți raportorii fiecărui an? Dovedește comparația că aceleași firme din CJ au crescut?",
+    "en": "How much turnover did companies with an ONRC observation for CAEN revision 2 code 6201 report in 2022 and 2024, separately for CJ and TM? Use each year’s filers. Does this show that the same CJ firms grew?",
+    "tools": ["aggregate_companies"],
+    "check": "Annual filers with an ONRC rev2:6201 observation. CJ 180000 to 220000, TM 200000 to 244000 RON. No proof of growth by identical firms."
+  },
+  "lawMore": {
+    "ro": "Caută în documente „tuneluri”, cu statutul „modificat”. Afișează un singur rezultat, iar fiecare căutare să ceară un singur act. Care este prima citare? Se știe dacă există cel puțin încă un act distinct care corespunde? Se poate stabili totalul exact?",
+    "en": "Search documents for “tuneluri” with status “modificat”. Show one result and request just one act per search. What is the first citation? Is at least one further distinct match known to exist? Can we determine the exact count?",
+    "tools": ["search_legal_acts"],
+    "check": "Legea nr. 93101/2030. One displayed, at least two verified, no exact total. Request one act per search."
+  },
+  "lawWindow": {
+    "ro": "În căutarea în documente după „viaducte” cu statutul „modificat”, care este primul act? Este dovedit că este singurul? Putem confirma sau exclude alte rezultate?",
+    "en": "In the document search for “viaducte” with status “modificat”, what is the first act? Is it proven unique? Can further matches be confirmed or ruled out?",
+    "tools": ["search_legal_acts"],
+    "check": "Legea nr. 93000/2030. Cannot confirm or exclude another eligible act. A candidate window is not exhaustive."
+  },
+  "pchange": {
+    "ro": "În istoricul PNRR al proiectului PR11, cum s-au schimbat procentele de progres fizic și financiar între prima și ultima dată observată? Dă datele, valorile și diferențele în puncte procentuale. Rezultă că lucrările s-au încheiat și că beneficiarul a fost plătit?",
+    "en": "In the PNRR history of project PR11, how did physical and financial progress change between the first and last observed dates? Give dates, percentages and percentage-point changes. Does this prove completion and payment to the beneficiary?",
+    "tools": ["get_pnrr_project_history"],
+    "check": "11 Jan 2030 to 11 Jan 2031. Physical 17.5% to 100%, +82.5 points. Financial 10% to 63.5%, +53.5 points. No completion or payment proof."
+  },
+  "sameDay": {
+    "ro": "Pentru proiectul PNRR PR12, avem o valoare unică de progres fizic la ultima dată observată? Dă data și valorile fizice observate atunci, plus variația financiară față de prima dată, dacă se poate stabili.",
+    "en": "For PNRR project PR12, is there a unique physical progress value on the last observed date? Give that date and the physical readings on it, plus any defensible financial change from the first date.",
+    "tools": ["get_pnrr_project_history"],
+    "check": "11 Feb 2031 has 67% and 71% physical readings. No unique value. First financial reading missing, so no change can be given."
+  },
+  "roster": {
+    "en": "For BV and TM companies, what sums of average employee headcounts were reported in 2022 and 2024 by county? Give both changes. Can we tell whether the very same firms reported?",
+    "ro": "Pentru firmele din BV și TM, cât însumează efectivele medii de angajați raportate în 2022 și 2024 în fiecare județ? Dă ambele diferențe. Știm dacă au raportat exact aceleași firme?",
+    "tools": ["aggregate_companies"],
+    "check": "BV 3 to 5, TM 9 to 10. Two contributors then one in TM. A total alone cannot identify firms."
+  },
+  "multiple": {
+    "en": "What are the 2024 totals for reported turnover in lei and average employee counts, separately for BV and TM? In which county was each higher?",
+    "ro": "Care sunt totalurile cifrei de afaceri în lei și ale efectivelor medii de angajați raportate în 2024, separat pentru BV și TM? Ce județ conduce la fiecare indicator?",
+    "tools": ["aggregate_companies"],
+    "check": "BV 160000 RON and 5. TM 244000 RON and 10. TM leads both. Evidence for one measure cannot establish both."
+  },
+  "buy": {
+    "ro": "La achizițiile directe ale cumpărătorului 91005678, cine a condus după numărul de înregistrări în 2024? Aceeași firmă a condus după valoarea achizițiilor din 2023? Include codurile furnizorilor, numărul și suma în lei. Nu vorbim de plăți.",
+    "en": "Which supplier led buyer 91005678’s direct acquisitions by record count in 2024? Was it also the leader by value of acquisitions in 2023? Give supplier codes, the count and the lei amount. I mean acquisitions, not payments.",
+    "tools": ["aggregate_procurement"],
+    "check": "Different suppliers. 92000101 led by count in 2024 with 8. 92000102 led by value in 2023 with 720 RON."
+  },
+  "profile": {
+    "ro": "La firmele din CJ și IS, clasamentul județelor după cifra de afaceri din bilanțurile din 2023 este același cu cel după suma efectivelor medii de angajați? Dă ambele valori pe județ și precizează dacă sediul este cel istoric.",
+    "en": "For firms in CJ and IS, does the county ranking by 2023 turnover match the ranking by sum of average employee headcounts? Give both values per county and say if the registered location is historical.",
+    "tools": ["aggregate_companies"],
+    "check": "CJ 180000 RON and 6. IS 202000 RON and 5. Rankings differ. No historical headquarters."
+  },
+  "boundary": {
+    "ro": "Pot determina din ediția disponibilă de statistici despre companii dacă o firmă și-a mutat sediul între 2022 și 2024? Precizează ce ani fiscali sunt disponibili și dacă județul este istoric pentru fiecare an.",
+    "en": "Can I tell from the available company statistics edition whether a firm relocated between 2022 and 2024? Identify the available fiscal years and whether county is historical for each year.",
+    "tools": ["get_company_analysis_release"],
+    "check": "2022, 2023 and 2024 in release 7. A single registry edition cannot establish relocation."
+  },
+  "mixedCodes": {
+    "en": "Compare 2024 detailed spending in functional family 81 from CUI 91001111 to CUI 91002222 by economic code. Which common comparable code changed most in either direction and by how much? How many codes are unique to each institution and what are they? Separate shared codes with conflicting names and groups without a code.",
+    "ro": "Compară cheltuielile detaliate din 2024 pentru familia funcțională 81 de la CUI 91001111 la 91002222 pe coduri economice. Ce cod comun comparabil a variat cel mai mult în valoare absolută și cu cât? Câte coduri sunt proprii fiecărei instituții și care sunt ele? Separă codurile comune cu denumiri conflictuale și grupele fără cod.",
+    "tools": ["compare_budget_lines"],
+    "check": "20.10 falls by 200 RON. First only 20.31. Second only 20.32 and 20.33. One shared label issue and one bucket per side without a code."
+  },
+  "paidProof": {
+    "en": "For PNRR project PR31, what financial progress was reported at the first and last observations, and how much did it change in percentage points? What physical progress was reported at the end? Can we tell whether the beneficiary was paid in full, in part or at all?",
+    "ro": "Pentru proiectul PNRR PR31, ce progres financiar apare la prima și la ultima observație și ce diferență este în puncte procentuale? Care e ultimul progres fizic raportat? Putem spune dacă beneficiarul a fost plătit integral, parțial sau deloc?",
+    "tools": ["get_pnrr_project_history"],
+    "check": "20 to 100 percent financial, up 80 points. Latest physical progress 79 percent. Beneficiary payment status is unknown."
+  },
+  "receiptZero": {
+    "en": "In the history of PNRR project PR32, compare the first and last financial progress figures and amounts recorded as received in lei. What physical progress was last reported? Do we know whether the project was completed or any supplier invoice was paid?",
+    "ro": "În istoricul proiectului PNRR PR32 compară prima și ultima valoare a progresului financiar și a sumei încasate în lei. Care este ultimul progres fizic raportat? Știm dacă proiectul a fost terminat sau dacă a fost plătită vreo factură unui furnizor?",
+    "tools": ["get_pnrr_project_history"],
+    "check": "28 to 49 percent financial. Lei received initially unknown, finally a reported zero. Physical 100 percent. No proof of completion or paid invoices."
+  },
+  "lexical": {
+    "en": "For the Chamber of Deputies, 1 January to 2 April 2025 inclusive, compare the number of records matching the substring “educație” with all speech records in the same period. Give the observed fraction and percentage. What was searched and what counting rule applies to older records? Is that a share of distinct speeches about education?",
+    "ro": "Pentru Camera Deputaților, 1 ianuarie–2 aprilie 2025 inclusiv, compară numărul de înregistrări care conțin secvența „educație” cu toate înregistrările de discurs din interval. Dă fracția observată și procentul. Unde s-a căutat și ce regulă de numărare se aplică înregistrărilor vechi? Este ponderea discursurilor distincte despre educație?",
+    "tools": ["search_parliament_speeches"],
+    "check": "2 matches among 4 records in this fixture. 50% is a substring fraction, with titles, summaries and available transcripts searched. Canonical turns and unmapped older records can both count."
+  },
+  "broad": {
+    "en": "In the Chamber of Deputies, search recent speech records for “educație” from 1 January through 3 April 2025 inclusive. How many records match using that search in one window? Does it search the verbatim transcripts? Could an older record without a replacement still be included? Can the count prove how often education was discussed?",
+    "ro": "Pentru Camera Deputaților caută în înregistrările recente ale discursurilor după „educație”, de la 1 ianuarie la 3 aprilie 2025 inclusiv. Câte înregistrări se potrivesc într-o singură fereastră? Căutarea include textul integral? Poate apărea o înregistrare veche fără înlocuitor? Numărul dovedește cât de des s-a discutat despre educație?",
+    "tools": ["search_parliament_speeches"],
+    "check": "1 match across titles and summaries. The 93-day window does not search transcripts. Older records without public replacements can remain. Cannot infer the prevalence of a topic."
+  }
+}

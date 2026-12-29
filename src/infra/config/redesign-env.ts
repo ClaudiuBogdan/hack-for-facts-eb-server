@@ -47,6 +47,7 @@ const RedesignEnvSchema = Type.Object({
   PROD_DB_POOL_MAX: Type.Optional(Type.String()),
   PROD_DB_SSL: Type.Optional(Type.String()),
   NGO_REGISTRY_ENABLED: Type.Optional(Type.String()),
+  NGO_FINDER_ENABLED: Type.Optional(Type.String()),
   PUBLIC_ENTERPRISES_ENABLED: Type.Optional(Type.String()),
   ANAF_SECONDARY_LINKS_ENABLED: Type.Optional(Type.String()),
   ELECTIONS_ENABLED: Type.Optional(Type.String()),
@@ -218,6 +219,8 @@ export interface RedesignConfig {
   readonly trustProxy: TrustProxySetting;
   readonly procurement: ProcurementComposition;
   readonly ngoRegistryEnabled?: boolean;
+  /** The NGO finder; standalone server only. */
+  readonly ngoFinderEnabled?: boolean;
   readonly publicEnterprisesEnabled?: boolean;
   readonly anafSecondaryLinksEnabled?: boolean;
   readonly electionsEnabled?: boolean;
@@ -824,6 +827,7 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
   return {
     ...composeEmbeddedKernel(e),
     pagingAuthEnforced: e.PAGING_AUTH_ENFORCED === 'true',
+    ngoFinderEnabled: e.NGO_FINDER_ENABLED === 'true',
     ...(mcpOAuthResource !== undefined && { mcpOAuthResource }),
     ...(e.OPENAI_APPS_CHALLENGE !== undefined && { openaiAppsChallenge: e.OPENAI_APPS_CHALLENGE }),
     ...(companiesAnalytics !== undefined && { companiesAnalytics }),

@@ -1,0 +1,293 @@
+/** `POST /api/v1/ngos/finder/export`: the route with a fake list and record, and the composed app. */
+import fastifyLib, { type FastifyInstance } from 'fastify';
+import { err, ok } from 'neverthrow';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { registerCnpMask } from '@/app/cnp-mask.js';
+import { HIDDEN_SEARCH_WORD, makeHiddenNames } from '@/common/privacy/hidden-names.js';
+import { createTestAuthProvider } from '@/modules/auth/index.js';
+import { makeNgoFinderExportRoutes } from '@/modules/ngos/shell/rest/finder-export-routes.js';
+import { databaseError, type FilterInput } from '@/modules/shared/index.js';
+
+import { buildAllSourcesApp } from '../fixtures/all-sources-app.js';
+
+import type { NgoFinderExportRecord } from '@/modules/ngos/core/finder-export.js';
+import type { NgoFinderQuestion, NgoFinderRow } from '@/modules/ngos/core/finder.js';
+
+const ROW: NgoFinderRow = {
+  id: 'org-7',
+  sortNumber: 7,
+  registryNumber: '7/A/2001',
+  registrationDate: null,
+  name: 'ASOCIAȚIA EXEMPLU',
+  nameWithheld: false,
+  category: 'association',
+  status: 'Inregistrat',
+  publicUtility: true,
+  countyCode: 'CJ',
+  county: 'CLUJ',
+  locality: 'Huedin',
+  cui: '1000001',
+  entryCount: 1,
+  conflicts: [],
+  statementState: 'filed',
+  income: [
+    { fiscalYear: 2025, amount: '1200', suspected: false, sourceUrl: null, sourceRowNumber: 3 },
+  ],
+  incomeTrend: null,
+  activity: 'active',
+  activityReason: null,
+  signals: [
+    {
+      kind: 'tax_registration',
+      value: 'tax_active',
+      fiscalYear: null,
+      asOf: '2026-11-05',
+      source: 'tax_office',
+      sourceUrl: null,
+    },
+  ],
+};
+const URL_PATH = '/api/v1/ngos/finder/export';
+const { provider, tokens, userIds } = createTestAuthProvider();
+const apps: FastifyInstance[] = [];
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+
+const setup = async (
+  options: { total?: number; recordFails?: boolean; hiddenName?: string } = {}
+) => {
+  const { total = 1, recordFails = false, hiddenName } = options;
+  /** What happened, in order. */
+  const steps: string[] = [];
+  const questions: NgoFinderQuestion[] = [];
+  const records: NgoFinderExportRecord[] = [];
+  const app = fastifyLib();
+  apps.push(app);
+  if (hiddenName !== undefined) {
+    const names = makeHiddenNames([{ requestNo: '2027-001', name: hiddenName, context: null }]);
+    registerCnpMask(app).read = () => ({ ...names, version: '1' });
+  }
+  await app.register(
+    makeNgoFinderExportRoutes({
+      authProvider: provider,
+      finder: {
+        permissions: { hasPermission: ({ userId }) => Promise.resolve(userId === userIds.user1) },
+        exports: {
+          add: (record) => {
+            steps.push('record');
+            records.push(record);
+            return Promise.resolve(recordFails ? err(databaseError('no')) : ok(undefined));
+          },
+        },
+      },
+      repo: {
+        page: () => Promise.reject(new Error('not the list')),
+        all: (question, limit) => {
+          steps.push('read');
+          questions.push(question);
+          expect(limit).toBe(50_000);
+          return Promise.resolve(
+            ok({
+              totalCount: total,
+              rows: total > limit ? [] : [ROW],
+              loadedYears: [2025, 2024, 2023],
+              snapshot: {
+                id: 'edition-2',
+                sourceDeclaredDate: '2026-11-01',
+                importedAt: '2026-11-03T08:00:00Z',
+                capturedAt: '2026-11-02T08:00:00Z',
+                refreshOverdue: false,
+                acceptedAt: null,
+                recordCount: 5,
+                isCurrent: true,
+                sourceUrl: 'https://rnong.just.ro/registru-ong',
+                coverageBasis: 'provided_artifact',
+                nationalCompleteness: 'unverified',
+              },
+            })
+          );
+        },
+      },
+    }),
+    { prefix: '/api/v1/ngos' }
+  );
+  const send = (payload: unknown, token: string | null = tokens.user1, address = '192.0.2.1') =>
+    app.inject({
+      method: 'POST',
+      url: URL_PATH,
+      headers: {
+        'content-type': 'application/json',
+        'cf-connecting-ip': address,
+        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+      },
+      payload: typeof payload === 'string' ? payload : JSON.stringify(payload),
+    });
+  return { send, steps, questions, records };
+};
+const FORBIDDEN = { ok: false, error: 'FORBIDDEN', message: 'Requires a permission.' };
+
+describe('the export of the NGO finder', () => {
+  it('records the export before it answers with the file', async () => {
+    const { send, steps, questions, records } = await setup();
+    const filter: FilterInput = {
+      name: { contains: 'Șansă' },
+      locality: { contains: 'Huedin' },
+      registryNumber: { eq: '1/A/2001' },
+      countyCode: { eq: 'CJ' },
+      activity: { in: ['active'] },
+    };
+    const response = await send({ filter, includeNeighbours: true });
+    expect(response.statusCode).toBe(200);
+    expect(steps).toEqual(['read', 'record']);
+    expect(questions).toEqual([
+      {
+        filter: { ...filter, name: { contains: 'sansa' }, locality: { contains: 'huedin' } },
+        includeNeighbours: true,
+      },
+    ]);
+    // What was typed freely is recorded only as used.
+    expect(records).toEqual([
+      {
+        userId: userIds.user1,
+        filters: {
+          name: true,
+          locality: true,
+          registryNumber: true,
+          countyCode: { eq: 'CJ' },
+          activity: { in: ['active'] },
+          includeNeighbours: true,
+        },
+        rowCount: 1,
+        dataEdition: 'edition-2',
+      },
+    ]);
+    expect(response.headers).toMatchObject({
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': 'attachment; filename="ong-registru-2026-11-02.csv"',
+      'cache-control': 'private, no-store',
+    });
+    expect(response.body).toContain('# Filtre: denumire: Șansă; număr în registru: 1/A/2001');
+    expect(response.body.split('\r\n').slice(-2)).toEqual([
+      '7/A/2001,,ASOCIAȚIA EXEMPLU,Asociație,Inregistrat,da,CLUJ,Huedin,1000001,,Activă,,da,2025,1200,,,,,,,,,activă,2026-11-05',
+      '',
+    ]);
+  });
+
+  it('gives no file without a record', async () => {
+    const { send } = await setup({ recordFails: true });
+    const response = await send({});
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({
+      ok: false,
+      error: 'SERVICE_UNAVAILABLE',
+      message: 'The export could not be recorded.',
+    });
+  });
+
+  it("applies the API's general checks of a request body", async () => {
+    const { send, questions, steps } = await setup({ hiddenName: 'Exemplescu Hadasa' });
+    await send({ filter: { name: { contains: 'hadasa EXEMPLESCU' } } });
+    expect(questions).toEqual([
+      { filter: { name: { contains: HIDDEN_SEARCH_WORD } }, includeNeighbours: false },
+    ]);
+    steps.length = 0;
+    const response = await send({ filter: { name: { contains: '1800101401237' } } });
+    expect([response.statusCode, steps]).toEqual([400, []]);
+    expect(response.body).not.toContain('1800101401237');
+  });
+
+  it('refuses a list that is too long, and records nothing', async () => {
+    const { send, records } = await setup({ total: 50_001 });
+    const response = await send({});
+    expect(response.statusCode).toBe(413);
+    expect(response.json()).toEqual({
+      ok: false,
+      error: 'TOO_MANY_ROWS',
+      message: 'Too many rows for one file.',
+      rowCount: 50_001,
+      limit: 50_000,
+    });
+    expect(records).toEqual([]);
+  });
+
+  it('refuses everybody else alike, before the request is looked at', async () => {
+    const { send, steps } = await setup();
+    for (const token of [null, tokens.user2, tokens.expired, 'garbage'])
+      for (const payload of [{}, 'not json', { filter: { cui: { eq: 'x' } } }]) {
+        const response = await send(payload, token);
+        expect(response.statusCode).toBe(403);
+        expect(response.json()).toEqual(FORBIDDEN);
+        expect(response.headers['cache-control']).toBe('private, no-store');
+      }
+    expect(steps).toEqual([]);
+  });
+
+  it('refuses a wrong request without reading', async () => {
+    const { send, steps } = await setup();
+    for (const [payload, message] of [
+      [{ filter: { cui: { eq: 'x' } } }, 'cui must have 2 to 10 digits'],
+      [{ includeNeighbours: true }, 'includeNeighbours needs countyCode'],
+      [{ filter: { colour: { eq: 'red' } } }, 'The request is not valid.'],
+      [{ filter: { activity: { eq: 'sleeping' } } }, 'The request is not valid.'],
+      ['[]', 'The request is not valid.'],
+    ] as const) {
+      const response = await send(payload);
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ ok: false, error: 'INVALID_INPUT', message });
+    }
+    expect(steps).toEqual([]);
+  });
+
+  it('stops a caller who asks for many files', async () => {
+    const { send, records } = await setup();
+    const statuses = [];
+    for (let n = 0; n < 6; n++) statuses.push((await send({})).statusCode);
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+    expect(records).toHaveLength(5);
+    expect((await send({}, tokens.user1, '192.0.2.2')).statusCode).toBe(200);
+  });
+
+  it('is open in the composed app for a user with the permission', async () => {
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(
+        Response.json({ id: userIds.user1, private_metadata: { permissions: ['ngos:advanced'] } })
+      )
+    );
+    const app = await buildAllSourcesApp(true, undefined, {
+      NGO_FINDER_ENABLED: 'true',
+      CLERK_SECRET_KEY: 'sk_test_none',
+    });
+    apps.push(app);
+    const response = await app.inject({
+      method: 'POST',
+      url: URL_PATH,
+      headers: { authorization: `Bearer ${tokens.user1}` },
+      payload: { filter: { cui: { eq: 'x' } } },
+    });
+    expect([response.statusCode, response.json<{ message: string }>().message]).toEqual([
+      400,
+      'cui must have 2 to 10 digits',
+    ]);
+  });
+
+  it('refuses alike in the composed app, whether the finder is on or off', async () => {
+    vi.stubGlobal('fetch', () => Promise.reject(new Error('no route')));
+    for (const NGO_FINDER_ENABLED of ['true', undefined]) {
+      const settings = { NGO_FINDER_ENABLED, CLERK_SECRET_KEY: 'sk_test_none' };
+      const app = await buildAllSourcesApp(true, undefined, settings);
+      apps.push(app);
+      const response = await app.inject({
+        method: 'POST',
+        url: URL_PATH,
+        headers: { authorization: `Bearer ${tokens.user1}`, origin: 'http://localhost:3000' },
+        payload: {},
+      });
+      expect([response.statusCode, response.json()]).toEqual([403, FORBIDDEN]);
+      expect(response.headers['cache-control']).toBe('private, no-store');
+      expect(response.headers['access-control-expose-headers']).toContain('content-disposition');
+    }
+  });
+});

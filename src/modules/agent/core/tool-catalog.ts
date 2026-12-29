@@ -25,15 +25,17 @@ export const DATASETS = {
     ro: 'Registrul ONG',
     en: 'NGO registry',
     terms:
-      'ong asociație fundație înregistrare registrul național fără CUI radiere charity nonprofit registration NGO registry RNONG ONG-uri asociații asociației fundații observații associations observations charities nonprofits',
+      'ong asociație fundație înregistrare registrul național fără CUI radiere charity nonprofit registration NGO registry RNONG ONG-uri asociații asociația asociației fundații fundația fundației observații associations observations charities nonprofits',
     packs: {
+      // A name can require registry lookup and then statements by CUI in one expansion.
       ngo: [
         'get_ngo_registry_profile',
         'list_ngo_registry_records',
+        'get_ngo_organization_profile',
         'get_ngo_registry_coverage',
         'get_ngo_registry_record',
       ],
-      'ngo-fiscal': ['get_ngo_profile_overview', 'get_ngo_organization_profile'],
+      'ngo-fiscal': ['get_ngo_profile_overview'],
     },
     companions: [],
   },
@@ -41,7 +43,7 @@ export const DATASETS = {
     ro: 'Întreprinderi publice',
     en: 'Public enterprises',
     terms:
-      'întreprindere de stat întreprinderi publice indicatori control autoritate tutelară state owned enterprise ownership indicators',
+      'întreprindere de stat întreprinderi publice indicatori control autoritate tutelară state owned enterprise ownership indicators AMEPIP întreprinderilor întreprinderii arrears restanțe restanțele',
     packs: {
       enterprises: [
         'search_public_enterprises',
@@ -91,8 +93,8 @@ export const DATASETS = {
     companions: [],
   },
   'pnrr-money': {
-    ro: 'Plăți PNRR',
-    en: 'PNRR cash payments',
+    ro: 'Plăți și contractori PNRR',
+    en: 'PNRR payments and contractors',
     terms:
       'plăți încasări pnrr beneficiar componentă măsură PNRR recovery disbursements cash payments beneficiary component plăților plățile plătit plătite plata componente plătiți beneficiarului payment paid payouts',
     packs: {
@@ -101,6 +103,7 @@ export const DATASETS = {
         'resolve_pnrr_filters',
         'get_pnrr_entity',
         'rank_pnrr_contractors',
+        'get_pnrr_firm_participation',
       ],
     },
     companions: ['get_pnrr_status'],
@@ -126,7 +129,7 @@ export const DATASETS = {
     ro: 'Transparența primăriilor',
     en: 'Municipal disclosure',
     terms:
-      'transparență primării organigramă salarii posturi personal publicare primărie staffing salary publication city hall transparency headcount transparența transparenței salariile funcționari payroll salaries',
+      'transparență primării organigramă salarii posturi personal publicare primărie staffing salary publication city hall transparency headcount halls disclosures charts organigrame transparența transparenței salariile funcționari payroll salaries',
     packs: {
       'town-hall': [
         'resolve_primarii_filters',
@@ -141,7 +144,7 @@ export const DATASETS = {
     ro: 'Serii statistice',
     en: 'Statistical series',
     terms:
-      'INS TEMPO matrice statistici populație rezidentă domiciliu locuitori indicator serii statistice population residence domicile inhabitants statistics matrix populația locuitorilor insse populației indicatori demographic residents dataset statistical',
+      'INS TEMPO matrice statistici populație rezidentă domiciliu locuitori indicator serii statistice population residence domicile inhabitants statistics statistica datasets matrix populația locuitorilor insse populației indicatori demographic residents dataset statistical',
     packs: {
       ins: [
         'search_ins_datasets',
@@ -156,7 +159,7 @@ export const DATASETS = {
     ro: 'Angajamente bugetare',
     en: 'Commitments',
     terms:
-      'angajamente credite plăți tabloul tablouri trezorerie sold sector commitments treasury balances intervals dashboard dashboards',
+      'angajamente credite plăți tabloul tablouri trezorerie sold sector commitments treasury balances intervals dashboard dashboards commitment angajament',
     packs: {
       commitments: ['get_budget_commitment_periods', 'get_budget_commitment_dashboard'],
     },
@@ -166,7 +169,7 @@ export const DATASETS = {
     ro: 'Execuție locală',
     en: 'Municipal spending',
     terms:
-      'cheltuit cheltuieli buget primăria execuție bugetară proprie detaliată venituri subordonate ordonator spend spent expenses municipality expenditure execution spending annual budget detailed cheltuielile cheltuielilor cheltuiește cheltuiala execuția bugetului încasat ordonatorii municipii clasificații expenditures revenue revenues trend spender outlays',
+      'cheltuit cheltuieli buget primăria execuție bugetară proprie detaliată venituri subordonate ordonator spend spent expenses municipality expenditure execution spending annual budget detailed cheltuielile cheltuielilor cheltuiește cheltuiala execuția bugetului încasat ordonatorii municipii clasificații expenditures revenue revenues trend spender outlays bugetar funcțională',
     packs: {
       execution: [
         'resolve_budget_filter',
@@ -175,6 +178,7 @@ export const DATASETS = {
         'rank_budget_entities',
         'aggregate_budget_by_classification',
       ],
+      'budget-comparison': ['compare_budget_lines'],
     },
     companions: ['search_reference_public_entities'],
   },
@@ -274,7 +278,7 @@ export const DATASETS = {
     ro: 'Bilanțuri',
     en: 'Annual filings',
     terms:
-      'cifră de afaceri profit net angajați firmă bilanț situații financiare depuse turnover revenue employees statement financial filings bilanțul cifra afacerilor bilanțuri salariați accounts profits profitabilitate',
+      'cifră de afaceri profit net angajați firmă bilanț situații financiare depuse turnover revenue employees statement statements financial filings bilanțul cifra afacerilor bilanțuri salariați accounts profits profitabilitate',
     packs: {
       statements: ['get_company_financials'],
     },
@@ -284,7 +288,7 @@ export const DATASETS = {
     ro: 'Statistici despre firme',
     en: 'Company aggregates',
     terms:
-      'agregate firme distribuția cifrei de afaceri pe județe bilanțuri raportate cohortă companies analytics by counties breakdown filers aggregated',
+      'agregate firme distribuția cifrei de afaceri pe județe bilanțuri raportate cohortă companies analytics by counties breakdown filers aggregated filings headcounts raportori efectivelor',
     packs: {
       'company-analysis': ['get_company_analysis_release', 'aggregate_companies'],
     },
@@ -332,13 +336,14 @@ export const DATASETS = {
     ro: 'Parcurs parlamentar',
     en: 'Parliamentary lineage',
     terms:
-      'parlament proiect lege inițiativă voturi finale adoptare deputat senat cameră traseu parliament bills lineage final votes adoption chamber deputy parlamentar parlamentare deputați parlamentului votul vot senatului parlamentarilor parliamentary bill legislative passage ballot',
+      'parlament proiect lege inițiativă voturi finale adoptare deputat senat cameră traseu parliament bills lineage final votes adoption chamber deputy cdep rollcall division cohesion coeziune parlamentar parlamentare deputați parlamentului votul vot senatului parlamentarilor parliamentary bill legislative passage ballot',
     packs: {
       parliament: [
         'get_parliament_law_lineage',
         'resolve_parliament_filters',
         'get_parliament_member_activity',
         'rank_parliament_vote_cohesion',
+        'get_parliament_vote',
       ],
     },
     companions: [],

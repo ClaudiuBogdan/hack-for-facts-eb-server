@@ -103,15 +103,21 @@ export const amountRange = (
 };
 
 /** Transfer exclusion (fact path opt-in; the set the MVs excluded until 2 Dec 2026, §3.4). */
-export const transferExclusion = (alias: string): RawBuilder<unknown> => {
+export const transferExclusion = (
+  alias: string,
+  category?: ExecutionGate['accountCategory']
+): RawBuilder<unknown> => {
   const econ = BUDGET_TRANSFER_EXCLUSIONS.economicPrefixes.map(
     (p) => sql`${sql.ref(`${alias}.economic_code`)} like ${`${p}%`}`
   );
   const func = BUDGET_TRANSFER_EXCLUSIONS.functionalPrefixes.map(
     (p) => sql`${sql.ref(`${alias}.functional_code`)} like ${`${p}%`}`
   );
-  // Keep rows that are NOT a transfer code (NULL-safe: a NULL code is kept).
-  return sql`not coalesce(${sql.join([...econ, ...func], sql` or `)}, false)`;
+  // Commitment facts have no account category and keep the existing two-axis rule.
+  const excluded =
+    category === 'EXPENSE' ? econ : category === 'INCOME' ? func : [...econ, ...func];
+  // Retain a row with an unclassified code.
+  return sql`not coalesce(${sql.join(excluded, sql` or `)}, false)`;
 };
 
 export const wantsExcludeTransfers = (input: FilterInput): boolean => {

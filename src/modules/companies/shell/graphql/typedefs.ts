@@ -672,7 +672,25 @@ const objectsAndQuery = /* GraphQL */ `
     through: Date!
     state: CompanyDirectPurchaseState!
   }
+  type CompanyPnrrPaymentEvidence {
+    "The number of stored flows contributing to this year. One group can represent several lines."
+    flowRows: Int!
+    "What count represents. Neither payment references nor groups prove matching ledger records or a common release."
+    countBasis: CompanyPnrrCountBasis!
+  }
+  enum CompanyPnrrCountBasis {
+    "One reference per flow with a nonzero amount in lei."
+    nonzero_payment_references
+    "Nonzero lei lines counted before grouping, including lines that cancel out."
+    nonzero_grouped_lines
+    "Both projections contribute to this year. Counts and amounts may overlap."
+    mixed
+    "Insufficient evidence to interpret the count."
+    unknown
+  }
   type CompanyPublicMoneyYear {
+    "PNRR payment flows only. A mixed basis can count the same activity twice. A zero net can contain nonzero lines."
+    pnrrPayment: CompanyPnrrPaymentEvidence
     year: Int
     flowType: String!
     "The RON sum of the records that have an amount. It is also 0 when no record has one: the amount is then unknown, not zero."
@@ -1123,6 +1141,8 @@ const objectsAndQuery = /* GraphQL */ `
     key: String
     "NAME/REGNUM: onrc_edition | core_organization. CAEN: current_db_catalog. COUNTY: territory_hub."
     labelSource: String
+    "NAME/REGNUM: published county of this CUI for a complete ONRC name and county in this edition, when available. Not the place of payment."
+    registryCounty: String
   }
   "A resolve answer with its metadata. NAME/REGNUM: hits read and rechecked under ONE registry scope (registry, scopeKey; set for zero hits too), and decided again when the whole operation completed. CAEN/COUNTY: independent catalog reads; registry and scopeKey are null (catalog labels carry no ONRC provenance)."
   type CompanyResolveResult {

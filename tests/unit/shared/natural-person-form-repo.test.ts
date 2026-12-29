@@ -180,6 +180,18 @@ describe('natural-person form repository', () => {
     ]);
   });
 
+  it('checks publication even for an empty name search when explicitly requested', async () => {
+    const { repo, captured } = build([published(null, null, null)]);
+    expect((await repo.naturalPersonCodes([], { checkOnEmpty: true }))._unsafeUnwrap().size).toBe(
+      0
+    );
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.parameters).toEqual([[], []]);
+    expect((await build([]).repo.naturalPersonCodes([], { checkOnEmpty: true })).isErr()).toBe(
+      true
+    );
+  });
+
   it('reads nothing when there is no code to ask about', async () => {
     const { repo, captured } = build([]);
     expect((await repo.naturalPersonCodes([null, undefined, '']))._unsafeUnwrap().size).toBe(0);

@@ -15,7 +15,8 @@ export const makeNgoProfileMcpTools = (
     name: 'get_ngo_profile_overview',
     title: 'NGO registry and tax records by CUI',
     description:
-      'Registry records and dated ANAF observations linked to one NGO tax ID (cod fiscal). Fiscal inactivity cannot establish dissolution. Unavailable data remains unknown. No financial or funding totals.',
+      'Registry records and dated ANAF observations linked to one NGO tax ID (cod fiscal). queryDate dates the observation. The start of inactivity may be unknown. Inactivity cannot establish dissolution. Unavailable data remains unknown. No financial or funding totals.',
+    strictInput: true,
     inputShape: { cui: z.string().regex(/^[1-9][0-9]{1,9}$/) },
     async handler(args) {
       const cui = typeof args['cui'] === 'string' ? args['cui'] : '';

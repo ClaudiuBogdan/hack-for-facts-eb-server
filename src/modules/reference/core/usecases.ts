@@ -15,7 +15,7 @@ import {
   MAX_SERVED_CUI_DIGITS,
   invalidInput,
   isWithheldOrganizationIdentifier,
-  normalizeCui,
+  parseCuiLiteral,
   type ApiError,
   type CursorPage,
   type FilterInput,
@@ -65,9 +65,9 @@ export const getPublicEntity = async (
   rawCui: string,
   includeTrace: boolean
 ): Promise<Result<ReferencePublicEntity | null, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
-  // Same categorical refusal as `getOrganizationRef`: `normalizeCui` accepts up
+  // Same categorical refusal as `getOrganizationRef`: `parseCuiLiteral` accepts up
   // to 13 digits, so a CNP-shaped identifier must be refused here, before any
   // repo call, identically whether or not a row exists (P0 containment).
   if (isWithheldOrganizationIdentifier(cui)) {
@@ -204,7 +204,7 @@ export const getOrganizationRef = async (
   deps: ReferenceDeps,
   rawCui: string
 ): Promise<Result<Organization | null, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
   // Single-identity probe → categorical refusal, identical whether or not a row
   // exists (P0 containment). The repo also fails closed; this is the typed
@@ -259,12 +259,12 @@ export const resolveReference = async (
       );
     }
     case 'organization': {
-      // A digits-only query is a CUI: short-circuit through findByCui (exact) so a
+      // A complete tax identifier is a CUI: short-circuit through findByCui (exact) so a
       // CUI input resolves even though the name index wouldn't match it. Otherwise
       // fall back to the bounded name search. Both yield CUI-valued hits (orgs with
       // no CUI are dropped — a null `value` is useless as a downstream filter).
-      const cui = normalizeCui(q);
-      if (cui !== null && q.replace(/\D/gu, '') === q.replace(/^RO/iu, '').replace(/\D/gu, '')) {
+      const cui = parseCuiLiteral(q);
+      if (cui !== null) {
         const byCui = await deps.identityRepo.findByCui(cui);
         if (byCui.isErr()) return err(byCui.error);
         const org = byCui.value;

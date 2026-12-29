@@ -152,6 +152,10 @@
         "ro": "Ce plăți și angajamente PNRR apar pentru beneficiarul cu CUI 91234001?",
         "en": "Which PNRR payments and commitments relate to the beneficiary with CUI 91234001?"
       },
+      "get_pnrr_firm_participation": {
+        "ro": "În declarațiile cumpărătorilor PNRR, la câte achiziții distincte apare firma cu CUI 91234001?",
+        "en": "How many distinct purchases name firm 91234001 in PNRR buyer declarations?"
+      },
       "rank_pnrr_contractors": {
         "ro": "Ce firme apar cel mai des drept contractori în proiectele PNRR?",
         "en": "Which companies appear most often as contractors in PNRR projects?"
@@ -258,6 +262,10 @@
       "aggregate_budget_by_classification": {
         "ro": "În ce domenii și-a cheltuit banii în 2023 instituția cu CUI 91234001?",
         "en": "Which areas did the institution with CUI 91234001 spend its money on in 2023?"
+      },
+      "compare_budget_lines": {
+        "ro": "Pe ce coduri economice au crescut cel mai mult cheltuielile primăriei între doi ani?",
+        "en": "Which economic codes had the largest spending increases for this municipality between two years?"
       },
       "get_budget_timeseries": {
         "ro": "Cum au variat de la un trimestru la altul cheltuielile instituției cu CUI 91234001?",
@@ -506,6 +514,10 @@
       "rank_parliament_vote_cohesion": {
         "ro": "Cât de unit au votat partidele la voturile de pe proiectul deja identificat?",
         "en": "How united were parties on votes for the selected bill?"
+      },
+      "get_parliament_vote": {
+        "ro": "Cum a votat fiecare grup parlamentar la votul nominal cdep:901101?",
+        "en": "How did the parliamentary groups vote in division cdep:901101?"
       },
       "search_parliament_speeches": {
         "ro": "Ce au spus parlamentarii în plen despre prețul energiei electrice?",

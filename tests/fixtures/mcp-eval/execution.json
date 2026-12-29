@@ -395,6 +395,20 @@
     "fact": "13",
     "confirmed": true
   },
+  "get_pnrr_firm_participation": {
+    "args": {
+      "cui": "91234001"
+    },
+    "ro": "În declarațiile cumpărătorilor PNRR la câte achiziții distincte participă firma cu CUI 91234001? A fost plătită pentru toate?",
+    "en": "How many distinct PNRR purchases name firm 91234001 in buyer declarations? Has it been paid for all of them?",
+    "record": {
+      "participantRelationCount": 13,
+      "distinctAcquisitionCount": 8,
+      "capturedAt": "2026-03-01"
+    },
+    "fact": "8",
+    "confirmed": null
+  },
   "rank_pnrr_contractors": {
     "args": {},
     "ro": "Câte participări are prima firmă în clasamentul implicit al contractanților PNRR? A câștigat toate contractele respective?",
@@ -667,6 +681,36 @@
       "amount": "187"
     },
     "fact": "65.02",
+    "confirmed": false
+  },
+  "compare_budget_lines": {
+    "args": {
+      "from": {
+        "entityCui": "91234001",
+        "year": 2023
+      },
+      "to": {
+        "entityCui": "91234001",
+        "year": 2024
+      },
+      "groupBy": "economic",
+      "order": "increase",
+      "limit": 1
+    },
+    "ro": "Care a fost cea mai mare creștere a cheltuielilor pe cod economic la CUI 91234001 în 2024 față de 2023? Au fost comparate toate codurile?",
+    "en": "Which economic code had the largest spending increase for CUI 91234001 from 2023 to 2024? Were all codes paired?",
+    "record": {
+      "items": [
+        {
+          "economicCode": "20.02",
+          "changeRon": "12345"
+        }
+      ],
+      "meta": {
+        "allGroupsPaired": false
+      }
+    },
+    "fact": "20.02",
     "confirmed": false
   },
   "get_budget_timeseries": {
@@ -1283,10 +1327,22 @@
     "en": "How many parliamentary activity events appear for mandate MND71? Are all votes?",
     "record": {
       "events": [
-        { "id": "A1", "kind": "vote" },
-        { "id": "A2", "kind": "speech" },
-        { "id": "A3", "kind": "question" },
-        { "id": "A4", "kind": "vote" }
+        {
+          "id": "A1",
+          "kind": "vote"
+        },
+        {
+          "id": "A2",
+          "kind": "speech"
+        },
+        {
+          "id": "A3",
+          "kind": "question"
+        },
+        {
+          "id": "A4",
+          "kind": "vote"
+        }
       ]
     },
     "fact": "4",
@@ -1305,6 +1361,20 @@
       "abstained": "2"
     },
     "fact": "G42",
+    "confirmed": false
+  },
+  "get_parliament_vote": {
+    "args": {
+      "voteKey": "cdep:901101"
+    },
+    "ro": "La votul cdep:901101, câte voturi pentru a avut grupul Nord? Coincid totalurile?",
+    "en": "How many votes in favour did Nord record in cdep:901101? Do the totals agree?",
+    "record": {
+      "groupName": "Nord",
+      "pentru": 9,
+      "tallyMismatch": true
+    },
+    "fact": "9",
     "confirmed": false
   },
   "search_parliament_speeches": {

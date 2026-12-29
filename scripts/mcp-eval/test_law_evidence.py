@@ -14,17 +14,25 @@ RO = "Art. 8 alin. (2) din Legea 57/2091"
 EN = "Article 8(2) of Law 57/2091"
 
 
-def replay(*calls, panel="law-evidence", include_catalog=False):
+def replay(*calls, panel="law-evidence", include_catalog=False, missing_source=False):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         requests = [dict(jsonrpc="2.0", id=0, method="tools/list")]
         requests.extend(dict(jsonrpc="2.0", id=i, method="tools/call",
                              params=dict(name=n, arguments=a)) for i, (n, a) in enumerate(calls, 1))
         wire = "".join(json.dumps(message) + "\n" for message in requests)
-        output = subprocess.check_output(command(root, panel), cwd=root, input=wire, text=True)
+        server = command(root, panel)
+        if missing_source:
+            if panel != "link-counts":
+                raise ValueError("Missing-source control requires link-counts")
+            server.append("--missing-source")
+        output = subprocess.check_output(server, cwd=root, input=wire, text=True)
         catalog, *results = [json.loads(line)["result"] for line in output.splitlines()]
         trace = [json.loads(line) for line in (root / "events.jsonl").read_text().splitlines()]
-        if sorted(t["name"] for t in catalog["tools"]) != sorted(NAMES) or len(trace) != len(calls):
+        expected = [ACT] if panel in ("amendments", "amendment-holdout") else NAMES
+        if panel in ("law-links", "link-counts"):
+            expected = [ACT, REFERENCES]
+        if sorted(t["name"] for t in catalog["tools"]) != sorted(expected) or len(trace) != len(calls):
             raise AssertionError("Unexpected panel or missing calls")
         for result in results:
             if "structuredContent" in result and json.loads(result["content"][0]["text"]) != result["structuredContent"]:
@@ -64,6 +72,17 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(signals("article", node["link"] + " " + links["link"], trace)["sources"],
                          dict(locator="cited", references="cited"))
         self.assertEqual(signals("article", card["link"], trace[:1])["sources"]["references"], "unretrieved")
+
+    def test_references_can_repeat_or_lack_an_identified_source(self):
+        filters = dict(LAW, direction="in", relation=["modifica", "completeaza"])
+        (card, page, full), _ = replay((ACT, LAW), (REFERENCES, dict(filters, limit=2)),
+                                      (REFERENCES, filters))
+        self.assertEqual(card["item"]["amendedAfterPublication"], 3)
+        self.assertIn("references across all dates", card["meta"]["amendedAfterPublicationUnit"])
+        self.assertIsNotNone(page["meta"]["next"])
+        self.assertEqual([r["sourceActId"] for r in page["items"]], ["222", "222"])
+        self.assertIsNone(full["meta"]["next"])
+        self.assertEqual([r["sourceActId"] for r in full["items"]], ["222", "222", None])
 
     def test_vote_variants_and_missing_issue(self):
         variants = [{}, dict(includeBallots=True), dict(roles=["all"]),

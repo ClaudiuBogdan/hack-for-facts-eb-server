@@ -238,6 +238,8 @@ describe('groupVote — the plurality predicate that ships', () => {
     expect(sql).toContain('go.observation_key = gp.representative_observation_key');
     expect(sql).toContain('"gp"."is_current" = true');
     expect(sql).toContain('gp.group_name_variant_count = 1');
+    expect(sql).toContain('go.vote_key = gp.vote_key');
+    expect(sql).toContain("go.privacy_class = 'public'");
   });
 
   it('emits no position predicate when groupVote is absent', async () => {

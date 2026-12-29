@@ -61,11 +61,11 @@ const textsOrNull = (value: unknown): value is readonly string[] | null =>
   value === null || (Array.isArray(value) && value.every((item) => typeof item === 'string'));
 
 export const makeNaturalPersonFormRepo = (db: Kysely<ProdDatabase>): NaturalPersonFormRepo => ({
-  async naturalPersonCodes(cuis): Promise<Result<ReadonlySet<string>, ApiError>> {
+  async naturalPersonCodes(cuis, options): Promise<Result<ReadonlySet<string>, ApiError>> {
     const asked = [
       ...new Set([...cuis].filter((cui): cui is string => typeof cui === 'string' && cui !== '')),
     ];
-    if (asked.length === 0) return ok(new Set<string>());
+    if (asked.length === 0 && options?.checkOnEmpty !== true) return ok(new Set<string>());
     try {
       const { rows } = await sql<FormRow>`
         select c.publication_state, c.edition_id::text as edition_id,

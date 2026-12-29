@@ -28,7 +28,7 @@ import {
   filterHash,
   invalidInput,
   isWithheldOrganizationIdentifier,
-  normalizeCui,
+  parseCuiLiteral,
   type ApiError,
   type Counterparty,
   type FilterInput,
@@ -125,7 +125,8 @@ export interface CompanyUsecaseDeps {
 
 const invalidCui = (): ApiError => ({
   type: 'InvalidInput',
-  message: 'invalid CUI format',
+  message:
+    'Expected one fiscal identifier (CUI or CIF). A name or registration number needs company lookup.',
   field: 'cui',
 });
 
@@ -197,10 +198,17 @@ const rejectEmptyIn = (filter: FilterInput): Result<void, ApiError> => {
  */
 export const normalizeCuiFilter = (filter: FilterInput): Result<FilterInput, ApiError> => {
   const normField = (ff: unknown): Result<unknown, ApiError> => {
-    if (ff === undefined || typeof ff !== 'object' || ff === null) return ok(ff);
+    if (ff === undefined || ff === null) return ok(ff);
+    if (typeof ff !== 'object' || Array.isArray(ff)) return err(invalidCui());
     const out: Record<string, unknown> = { ...(ff as Record<string, unknown>) };
-    if (typeof out['eq'] === 'string') {
-      const c = normalizeCui(out['eq']);
+    if (
+      Object.keys(out).some((op) => op !== 'eq' && op !== 'in') ||
+      (out['eq'] === undefined && out['in'] === undefined) ||
+      (out['in'] !== undefined && !Array.isArray(out['in']))
+    )
+      return err(invalidCui());
+    if (out['eq'] !== undefined) {
+      const c = parseCuiLiteral(out['eq']);
       if (c === null) return err(invalidCui());
       if (isWithheldCompanyIdentifier(c)) return err(withheldIdentifier());
       out['eq'] = c;
@@ -208,7 +216,7 @@ export const normalizeCuiFilter = (filter: FilterInput): Result<FilterInput, Api
     if (Array.isArray(out['in'])) {
       const norm: string[] = [];
       for (const v of out['in'] as unknown[]) {
-        const c = normalizeCui(String(v));
+        const c = parseCuiLiteral(v);
         if (c === null) return err(invalidCui());
         // A withheld identifier in `exclude.cui.in` would also confirm existence
         // (the total shifts by one) — the categorical reject covers BOTH sides.
@@ -278,7 +286,7 @@ export const dropWithheldCuiInclusion = (
   if (!Array.isArray(inV)) return { filter, emptied: false, dropped: 0 };
 
   const kept = (inV as unknown[]).filter((v) => {
-    const c = normalizeCui(String(v));
+    const c = parseCuiLiteral(v);
     return c === null || !isWithheldCompanyIdentifier(c);
   });
   const dropped = inV.length - kept.length;
@@ -303,7 +311,7 @@ export const makeCompanyPublicMoney = async (
   deps: Pick<CompanyUsecaseDeps, 'flowsRepo'>,
   rawCui: string
 ): Promise<Result<CompanyPublicMoney | null, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidCui());
   if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
   return (await readIncomingMoney(deps.flowsRepo, cui)).map((read) => read.publicMoney);
@@ -399,7 +407,7 @@ export const makeCompanyRegistrationDiff = async (
   rawCui: string,
   scope?: CompanyRegistryEnvelope
 ): Promise<Result<CompanyRegistrationDiff, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidCui());
   if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
   const pinned = await runPinned(
@@ -451,6 +459,7 @@ const readIncomingMoney = async (
   // always null because the kernel only grouped by flow_type). byFlowType keeps
   // the year-agnostic rollup the old `byYear` actually carried.
   const byYear = summary.byYear.map((b) => ({
+    ...(b.pnrrPayment !== undefined && { pnrrPayment: b.pnrrPayment }),
     year: b.year,
     flowType: b.flowType,
     totalRon: b.totalAmountRon,
@@ -502,7 +511,7 @@ export const makeCompanyProfileData = async (
   deps: Pick<CompanyUsecaseDeps, 'repo'>,
   rawCui: string
 ): Promise<Result<CompanyProfileData | null, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidCui());
   if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
   return (await pinnedProfile(deps.repo, cui)).map((p) => p.value);
@@ -649,7 +658,7 @@ export const makeCompanyComposition = async (
   rawCui: string,
   parts: CompanyCompositionParts
 ): Promise<Result<CompanyComposition | null, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidCui());
   if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
 
@@ -867,7 +876,7 @@ export const makeCompanyMainActivityHistory = async (
   rawCui: string,
   request: CompanyMainActivityHistoryRequest
 ): Promise<Result<CompanyMainActivityHistoryAnswer | null, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidCui());
   if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
   const kind = request.kind ?? 'outcomes';
@@ -1189,7 +1198,7 @@ export const makeCompanyFinancialsServed = async (
   deps: CompanyUsecaseDeps,
   rawCui: string
 ): Promise<Result<CompanyFinancialsServed, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidCui());
   if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
   const servedCuisOf = (financials: CompanyFinancials | null): readonly string[] =>
@@ -1229,7 +1238,7 @@ export const makeCompanyFinancialsAssessed = async (
   deps: CompanyUsecaseDeps,
   rawCui: string
 ): Promise<Result<CompanyFinancialsAssessed, ApiError>> => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidCui());
   if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
   const read = async (): Promise<Result<CompanyFinancialsAssessed, ApiError>> => {
@@ -1374,9 +1383,12 @@ export const makeCompanyList = async (
         );
       const existing =
         (filter['cui'] as { in?: readonly string[]; eq?: string } | undefined) ?? undefined;
-      const prior = existing?.in ?? (existing?.eq !== undefined ? [existing.eq] : undefined);
-      const intersected =
-        prior !== undefined ? nameCuis.filter((c) => prior.includes(c)) : nameCuis;
+      // A name narrows both predicates. A list must never replace a stricter exact CUI.
+      const intersected = nameCuis.filter(
+        (c) =>
+          (existing?.eq === undefined || existing.eq === c) &&
+          (existing?.in === undefined || existing.in.includes(c))
+      );
       // The set this traversal pages, order-free (the list orders it itself).
       candidateKey = `c${filterHash([...new Set(intersected)].sort().join(','))}`;
       noCandidates = intersected.length === 0;
@@ -1426,7 +1438,9 @@ export const makeCompanyList = async (
 export interface CompanyResolveResponse {
   readonly dim: CompanyResolveDim;
   readonly q: string;
+  /** All observed candidates participate in the final access check, including the ambiguity witness. */
   readonly matches: readonly CompanyNameHit[];
+  readonly nameLimit?: number;
   readonly caenMatches: readonly CaenCodeHit[];
   readonly countyMatches: readonly string[];
   readonly ambiguous: boolean;
@@ -1517,9 +1531,10 @@ export const makeCompanyResolve = async (
     expected === undefined ? null : err(resolveScopeRefusal(RESOLVE_SCOPE_NOT_APPLICABLE_MESSAGE));
   switch (dim) {
     case 'name': {
-      // Candidates are rehydrated under one pinned scope and rechecked.
+      // At limit one, a second public candidate is needed to detect ambiguity.
+      // Keep it for the final GraphQL check and cap only the presented hits.
       const res = await pinnedRead(
-        (scope) => deps.repo.resolveByName(q, limit, deps.meili, scope),
+        (scope) => deps.repo.resolveByName(q, limit === 1 ? 2 : limit, deps.meili, scope),
         { hits: [], degraded: false },
         (value) => hitCuis(value.hits)
       );
@@ -1528,6 +1543,7 @@ export const makeCompanyResolve = async (
       return ok({
         ...base,
         matches,
+        nameLimit: limit,
         degraded: res.value.value.degraded,
         ambiguous: matches.length > 1,
         registry: res.value.scope,
@@ -1587,6 +1603,7 @@ export interface CompanyResolveHitOut {
   readonly key: string | null;
   /** NAME/REGNUM: onrc_edition | core_organization; CAEN: current_db_catalog; COUNTY: territory_hub. */
   readonly labelSource: string | null;
+  readonly registryCounty?: string;
 }
 
 export const toCompanyResolveHits = (res: CompanyResolveResponse): CompanyResolveHitOut[] => {
@@ -1624,10 +1641,11 @@ export const toCompanyResolveHits = (res: CompanyResolveResponse): CompanyResolv
         revision: null,
         key: null,
         labelSource: m.labelSource,
+        ...(m.registryCounty !== undefined && { registryCounty: m.registryCounty }),
       }));
     case 'name':
     default:
-      return res.matches.map((m) => ({
+      return res.matches.slice(0, res.nameLimit).map((m) => ({
         dim: 'NAME' as const,
         value: m.value,
         label: m.label,
@@ -1636,6 +1654,7 @@ export const toCompanyResolveHits = (res: CompanyResolveResponse): CompanyResolv
         revision: null,
         key: null,
         labelSource: m.labelSource,
+        ...(m.registryCounty !== undefined && { registryCounty: m.registryCounty }),
       }));
   }
 };
@@ -1787,7 +1806,7 @@ export const makeCompanyPresence = async (
 ): Promise<
   Result<{ presence: CompanyPresenceCounts | null; registry: CompanyRegistryEnvelope }, ApiError>
 > => {
-  const cui = normalizeCui(rawCui);
+  const cui = parseCuiLiteral(rawCui);
   if (cui === null) return err(invalidCui());
   if (isWithheldCompanyIdentifier(cui)) return err(withheldIdentifier());
   const res = await runPinned(
@@ -1804,7 +1823,7 @@ export const makeCompanyEntitySlices = async (
   cuis: readonly string[]
 ): Promise<Result<ReadonlyMap<string, CompanyEntitySlice>, ApiError>> => {
   const served = cuis.filter((c) => {
-    const n = normalizeCui(c);
+    const n = parseCuiLiteral(c);
     return n !== null && !isWithheldCompanyIdentifier(n);
   });
   if (served.length === 0) return ok(new Map());

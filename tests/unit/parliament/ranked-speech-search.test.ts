@@ -66,7 +66,8 @@ const setup = (count = 5) => {
           total: 0,
           totalEstimated: false,
           next: null,
-          searchDepth: null,
+          searchDepth:
+            q === undefined ? null : full ? ('FULL_TEXT' as const) : ('TITLE_SUMMARY' as const),
           population: 'LEGACY' as const,
         });
       },
@@ -269,6 +270,39 @@ describe('ranked speech pages', () => {
     expect(next.items?.[0]).toMatchObject({ speechKey: '2' });
   });
 
+  it('distinguishes population from transcript availability in a bounded window', async () => {
+    const repo = makeFakeParliamentRepo(
+      {},
+      {
+        listSpeeches: async () =>
+          ok({
+            items: [],
+            next: null,
+            total: 0,
+            totalEstimated: false,
+            searchDepth: 'TITLE_SUMMARY' as const,
+            population: 'CANONICAL_PREFERRED' as const,
+          }),
+      }
+    );
+    const tool = makeParliamentMcpTools({
+      repo,
+      meili: null,
+      clientBaseUrl: 'https://demo.invalid',
+    }).find((t) => t.name === 'search_parliament_speeches');
+    if (tool === undefined) throw new Error('Missing speech tool');
+    const within = await tool.handler({ q: 'orange', from: '2025-01-01', to: '2025-04-02' });
+    const beyond = await tool.handler({ q: 'orange', from: '2025-01-01', to: '2025-04-03' });
+    expect(within.meta).toMatchObject({
+      population: 'CANONICAL_PREFERRED',
+      total: 0,
+      searchDepth: 'TITLE_SUMMARY',
+    });
+    expect(within.summary).toContain('unavailable for this request');
+    expect(within.summary).toContain('and legacy records');
+    expect(beyond.summary).toContain('92 days');
+  });
+
   it('defaults to 20, caps at 100 and keeps recent as the default tool behavior', async () => {
     const { query, tool, calls } = setup(150);
     expect((await query(null, { q: 'stea' })).edges).toHaveLength(20);
@@ -276,6 +310,9 @@ describe('ranked speech pages', () => {
     const recent = { mandateKey: 'm', q: 'Stea' };
     const implicit = await tool.handler(recent);
     expect(implicit.ok).toBe(true);
+    expect(implicit.meta).toMatchObject({ population: 'LEGACY', searchDepth: 'FULL_TEXT' });
+    expect(implicit.summary).toContain('available public transcripts');
+    expect(implicit.summary).toContain('Legacy records can split');
     expect(await tool.handler({ ...recent, sort: 'recent' })).toEqual(implicit);
     expect(calls.at(-1)).toEqual([
       'recent',

@@ -2,15 +2,17 @@
 
 The profile describes a single CUI and the facts available in one published ONRC edition. Annual statements are a separate operation. A registration number, a CUI and a CAEN code answer different questions.
 
+[Match the company to statements and beneficiary payments](mcp-company-money.md) for worked examples and offline tests.
+
 ## Reading a company profile
 
 - **Identity.** The company name can come from the directory. Other registry fields can be unknown because public observations conflict, are missing or remain unresolved. Absence from the edition cannot establish legal non-registration or closure. When no edition is published, the profile is refused. The statement series has separate availability and disclosure rules.
 - **Dates and status.** ONRC recorded a registration date. It cannot establish when a business began. The headline status is a consensus label from the API vocabulary. A public ONRC 1048 observation and ANAF fiscal inactivity are independent facts. Edition, observation and derivation dates have different meanings. None establishes a legal effective date.
-- **Public flows.** The company is the named payee. Totals can combine awards, direct purchases, commitments, subcontracts and payments. The breakdown by instrument matters. An empty index cannot establish zero receipts.
+- **Public flows.** The company is the named payee. The profile separates the instruments in `byFlowType` and identifies each year and kind in `byYear`. The combined RON total is null for mixed instruments. An empty index cannot establish zero receipts.
 - **Activities.** The selected CAEN class is derived from ONRC observations or the fiscal code. The only classified observation need not be an exclusive authorization. An ANAF fiscal token alone has no known revision. An ambiguous selection need not mean inactivity. The separate assumed main activity can be absent, stale, withdrawn or unreadable. A match with leading zeroes can reflect a numeric match. A match flag in the activity rows is meaningful only on a current, eligible ONRC class. Unknown flags differ from false.
 - **Financials.** The profile shows only the latest represented year. A source number can remain visible when held. Only reported metrics qualify under the stated policy. A blank form marker cannot establish a reporting form. The ANAF link is a current query and can differ from the retained capture.
 
-No change to the input, privacy checks, edition pin or refusal behavior is needed to reduce catalog size. Each response explains the limitations relevant to its fields. The server still returns exact decimal strings.
+The wording comparison below kept the privacy checks, edition pin and refusal behavior fixed. Each response explains the limitations relevant to its fields. The server still returns exact decimal strings.
 
 ## Reproduce the comparison
 

@@ -30,7 +30,7 @@ QUESTIONS = {
 
 @lru_cache(maxsize=1)
 def bundle(entry="members"):
-    if entry not in ("members", "speeches", "lineage", "cohesion", "law-evidence", "law-captures"):
+    if entry not in ("members", "speeches", "lineage", "cohesion", "law-evidence", "law-captures", "year-search", "law-links"):
         raise ValueError("Unknown handler trial")
     return subprocess.check_output([
         "node_modules/.bin/esbuild", f"scripts/mcp-eval/{entry}.ts", "--bundle", "--platform=node",
@@ -40,8 +40,10 @@ def bundle(entry="members"):
 
 def command(root, entry="members"):
     root = root.resolve()
-    variant = [entry] if entry in ("law-control", "law-paths") else []
-    (root / "members.mjs").write_bytes(bundle("law-evidence" if variant else entry))
+    panels = {"link-counts": "law-links", "law-control": "law-evidence", "law-paths": "law-evidence",
+              "amendments": "year-search", "amendment-holdout": "year-search"}
+    variant = [entry] if entry in panels else []
+    (root / "members.mjs").write_bytes(bundle(panels.get(entry, entry)))
     node = shutil.which("node", path="/opt/homebrew/bin:/usr/bin:/bin")
     if not node:
         raise ValueError("Missing sandbox Node")

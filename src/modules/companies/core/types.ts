@@ -27,7 +27,14 @@ import type {
   CompanyRegistryEvidence,
   CompanyStatusLabelSource,
 } from './registry.js';
-import type { BigIntString, Cui, IsoDate, Money, Siruta } from '@/modules/shared/index.js';
+import type {
+  BigIntString,
+  Cui,
+  IsoDate,
+  Money,
+  PnrrPaymentEvidence,
+  Siruta,
+} from '@/modules/shared/index.js';
 
 export type {
   CompanyCaenCatalogLabel,
@@ -78,6 +85,8 @@ export interface CompanyNameHit {
   readonly confidence: number | null;
   /** Where a company label came from (name/regnum hits); null for other dims. */
   readonly labelSource: CompanyNameSource | null;
+  /** County of this CUI in the pinned edition, only for a public, unambiguous registry name and county. */
+  readonly registryCounty?: string;
 }
 
 /**
@@ -660,6 +669,7 @@ export interface CompanyAsOf {
 
 /** Per-(year, flowType) bucket. `year` is null only when the source flow has no flow_year. */
 export interface CompanyPublicMoneyYear {
+  readonly pnrrPayment?: PnrrPaymentEvidence;
   readonly year: number | null;
   readonly flowType: string;
   readonly totalRon: Money;

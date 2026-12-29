@@ -32,6 +32,8 @@ import {
 import { makeCompaniesContributor } from '@/modules/companies/shell/contributor.js';
 import { makeCompaniesResolvers } from '@/modules/companies/shell/graphql/resolvers.js';
 import { companiesTypeDefs } from '@/modules/companies/shell/graphql/typedefs.js';
+import { makeCompaniesMcpTools } from '@/modules/companies/shell/mcp/tools.js';
+import { summaryOfYears } from '@/modules/shared/core/flow-totals.js';
 import {
   createContributorRegistry,
   databaseError,
@@ -39,6 +41,7 @@ import {
   type ApiError,
   type ContributorRegistry,
   type FlowsRepo,
+  type FlowYearBreakdown,
   type Organization,
   type SourceContributor,
 } from '@/modules/shared/index.js';
@@ -549,6 +552,145 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
         },
       },
     });
+  });
+
+  const paymentFixture = (rows: readonly FlowYearBreakdown[]) => {
+    const world = makeWorld();
+    const flows: FlowsRepo = {
+      ...world.flows,
+      getIncomingMoney: async () =>
+        ok({
+          summary: summaryOfYears('in', rows, true),
+          topPayers: [],
+          directPurchasesThrough: null,
+        }),
+    };
+    const tool = makeCompaniesMcpTools({
+      repo: world.repo,
+      flowsRepo: flows,
+      meili: null,
+      clientBaseUrl: 'https://fixture.invalid',
+      hubStats: { get: async () => err(serviceUnavailable('unused')) },
+    }).find((t) => t.name === 'get_company_snapshot')!;
+    return { world, flows, snapshot: () => tool.handler({ cui: CUI }) };
+  };
+
+  it('keeps annual PNRR count evidence on the profile and in a selected GraphQL field', async () => {
+    const pnrrPayment = { countBasis: 'nonzero_grouped_lines', flowRows: 1 } as const;
+    const payments = {
+      flowType: 'pnrr_payment',
+      count: 2,
+      knownAmountCount: 2,
+      totalAmountRon: '0.00',
+    };
+    const other = {
+      flowType: 'procurement_contract',
+      count: 1,
+      knownAmountCount: 1,
+      totalAmountRon: '46.00',
+    };
+    const { world, flows, snapshot } = paymentFixture([
+      { year: 2025, ...payments, pnrrPayment },
+      { year: 2024, ...other },
+    ]);
+    const app = await buildApp({ ...world, flows });
+    const { body } = await gql(
+      app,
+      `{company(cui:"${CUI}"){publicMoney{totalRon byYear{year count totalRon pnrrPayment{countBasis flowRows}}}}}`
+    );
+    expect(body.errors).toBeUndefined();
+    expect(body.data).toEqual({
+      company: {
+        publicMoney: {
+          totalRon: null,
+          byYear: [
+            { year: 2025, count: 2, totalRon: '0.00', pnrrPayment },
+            { year: 2024, count: 1, totalRon: '46.00', pnrrPayment: null },
+          ],
+        },
+      },
+    });
+    const out = await snapshot();
+    expect(out).toMatchObject({
+      ok: true,
+      item: {
+        publicMoney: {
+          byYear: [
+            { year: 2025, count: 2, totalRon: '0.00', pnrrPayment },
+            { year: 2024, count: 1, totalRon: '46.00' },
+          ],
+        },
+      },
+    });
+    expect(JSON.stringify(out)).not.toContain('source_ref');
+    expect(out.summary).toContain('nonzero');
+  });
+
+  it('avoids a mixed payment headline while preserving the other instruments', async () => {
+    const payments = {
+      flowType: 'pnrr_payment',
+      count: 2,
+      knownAmountCount: 2,
+      totalAmountRon: '1100.10',
+    };
+    const other = {
+      flowType: 'pnrr_commitment',
+      count: 1,
+      knownAmountCount: 1,
+      totalAmountRon: '243.76',
+    };
+    const { snapshot } = paymentFixture([
+      { year: 2025, ...payments, pnrrPayment: { countBasis: 'mixed', flowRows: 2 } },
+      { year: 2025, ...other },
+    ]);
+    const out = await snapshot();
+    expect(out).toMatchObject({
+      ok: true,
+      item: {
+        publicMoney: {
+          byYear: [
+            {
+              year: 2025,
+              count: 2,
+              totalRon: '1100.10',
+              pnrrPayment: { countBasis: 'mixed', flowRows: 2 },
+            },
+            { flowType: 'pnrr_commitment', totalRon: '243.76' },
+          ],
+        },
+      },
+    });
+    expect(out.summary).toContain('overlap');
+    expect(out.summary).not.toContain('1100.10');
+    expect(out.summary).toContain('pnrr_commitment: 243.76 RON');
+  });
+
+  it('keeps an undated unknown basis distinct from a change of counting method across years', async () => {
+    const row = {
+      flowType: 'pnrr_payment',
+      count: 1,
+      knownAmountCount: 1,
+      totalAmountRon: '16.00',
+    };
+    const { snapshot } = paymentFixture([
+      { ...row, year: 2025, pnrrPayment: { countBasis: 'nonzero_grouped_lines', flowRows: 1 } },
+      { ...row, year: null, pnrrPayment: { countBasis: 'unknown', flowRows: 1 } },
+    ]);
+    const result = await snapshot();
+    expect(result.summary).toContain('PNRR count basis unknown');
+    expect(result.summary).not.toContain('vary by year');
+    const varied = paymentFixture([
+      { ...row, year: 2025, pnrrPayment: { countBasis: 'nonzero_grouped_lines', flowRows: 1 } },
+      {
+        ...row,
+        year: 2024,
+        pnrrPayment: { countBasis: 'nonzero_payment_references', flowRows: 1 },
+      },
+      { ...row, year: null, pnrrPayment: { countBasis: 'unknown', flowRows: 1 } },
+    ]);
+    const revised = await varied.snapshot();
+    expect(revised.summary).toContain('vary by year');
+    expect(revised.summary).toContain('PNRR count basis unknown');
   });
 
   it('says how many records of each kind and year have an amount', async () => {

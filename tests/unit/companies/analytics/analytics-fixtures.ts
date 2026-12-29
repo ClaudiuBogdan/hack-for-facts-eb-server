@@ -34,6 +34,7 @@ import { databaseError, type ApiError } from '@/modules/shared/index.js';
 
 import type {
   CompanyAnalysisEngine,
+  SeriesRows,
   CompanyAnalysisLabelSource,
   CompanyAnalysisReleaseSource,
   CurrentOnrcPublication,
@@ -599,6 +600,22 @@ export const makeInMemoryEngine = (
         }
       }
       return Promise.resolve(ok({ base, years }));
+    },
+    async seriesByCounty(release, scope, metric, fromYear, toYear, mode) {
+      const result = new Map<string, SeriesRows>();
+      for (const key of scope.county?.values ?? []) {
+        const row = await this.series(
+          release,
+          { ...scope, county: { values: [key], bases: [], includeUnknown: false } },
+          metric,
+          fromYear,
+          toYear,
+          mode
+        );
+        if (row.isErr()) return err(row.error);
+        result.set(key, row.value);
+      }
+      return ok(result);
     },
     records(_release, scope, request) {
       calls.push('records');

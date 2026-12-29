@@ -13,6 +13,7 @@ import {
   disclosureKeyOf,
   invalidInput,
   isWithheldOrganizationIdentifier,
+  mcpShapeIssue,
   normalizeCui,
   type ApiError,
   type FilterInput,
@@ -139,9 +140,12 @@ export const ANALYSIS_SCOPE_ZOD_SHAPE = {
     .enum(FRAMEWORK_ROLE_FILTERS)
     .optional()
     .describe(
-      'Contract grain only. Absent = the purchases-only default, never a ceiling (standalone or unstamped on the legacy build; ordinary contracts and call-offs from the money build); a framework-agreement population names framework_ceiling explicitly; all = every role.'
+      'Contract scope. Default awards include ordinary contracts and call-offs on the money build, standalone or unstamped on legacy. framework_ceiling selects agreement limits. all includes both bases.'
     ),
-  grain: z.enum(ANALYSIS_GRAINS).optional().describe('Absent = all grains the matrix supports.'),
+  grain: z
+    .enum(ANALYSIS_GRAINS)
+    .optional()
+    .describe('direct_acquisition covers direct purchases. Omitted includes all supported grains.'),
   from: z.string().optional().describe('YYYY-MM, inclusive (XOR year).'),
   to: z.string().optional().describe('YYYY-MM, inclusive (XOR year).'),
   year: z.number().int().optional(),
@@ -178,6 +182,15 @@ const intArg = (args: Record<string, unknown>, key: string, dflt: number): numbe
   const n = typeof v === 'number' ? v : Number(v);
   return Number.isFinite(n) ? Math.floor(n) : dflt;
 };
+// Scope and build apply to every shape.
+const ANALYSIS_FIELDS = {
+  stats: [],
+  series: ['bucket', 'measure'],
+  breakdown: ['dimension', 'topN', 'rankBy'],
+  concentration: ['basis'],
+  records: ['page', 'pageSize', 'sort'],
+} as const;
+
 const optStr = (args: Record<string, unknown>, key: string): string | undefined => {
   const v = args[key];
   return typeof v === 'string' && v !== '' ? v : undefined;
@@ -459,7 +472,12 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
       pageSize: z.number().optional().describe('For shape=records; default 25, max 100.'),
       dimension: z.enum(BREAKDOWN_DIMENSIONS).optional().describe('Required for shape=breakdown.'),
       bucket: z.enum(SERIES_BUCKETS).optional().describe('For shape=series; default month.'),
-      measure: z.enum(MEASURE_IDS).optional().describe('Required for shape=series.'),
+      measure: z
+        .enum(MEASURE_IDS)
+        .optional()
+        .describe(
+          'Series measure. For a ceiling-only contract selection, valueCeilingSum is the framework limit.'
+        ),
       // Core owns the shared integer/range contract so GraphQL and MCP return
       // the same InvalidInput category/message for explicit numeric values.
       topN: z.number().optional(),
@@ -468,15 +486,23 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
         .enum(['count', 'value'])
         .optional()
         .describe(
-          'Breakdown bucket ranking. Default: value where the spend gate allows, else count.'
+          'Breakdown ranking. Mixed awards and ceilings use counts. Otherwise the default is value where available.'
         ),
     },
     async handler(args): Promise<McpToolOutput> {
       const scopeR = parseAnalysisScope(args['scope'] as Record<string, unknown> | undefined);
       if (scopeR.isErr()) return errorFrom('analysis', scopeR.error);
       const scope = scopeR.value;
+      const shape = strArg(args, 'shape');
+      // Generic clients restate the first page even for unpaged results.
+      // Later pages, page sizes and sort orders always carry intent.
+      const issue = mcpShapeIssue(
+        args['page'] === 1 ? { ...args, page: undefined } : args,
+        shape,
+        ANALYSIS_FIELDS
+      );
+      if (issue !== null) return invalidOut('analysis', issue.message, issue.field);
       const answer = async (): Promise<McpToolOutput> => {
-        const shape = strArg(args, 'shape');
         const topNValue = args['topN'];
         const topN = typeof topNValue === 'number' ? topNValue : undefined;
         const rankBy = optStr(args, 'rankBy') as 'count' | 'value' | undefined;
@@ -496,10 +522,12 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
               (b) =>
                 b.valueAwardedSum !== null ||
                 b.valueEstimatedSum !== null ||
-                b.valueCeilingSum !== null ||
+                (b.valueCeilingSum !== null && b.grain !== 'contract') ||
                 b.valueModAdjustedSum !== null
             ),
-            `${n(blocks.length)} per-grain stats block(s).`
+            blocks.length === 1 && blocks[0]?.contractAmounts !== undefined
+              ? 'Ordinary awards, call-offs and framework limits in lei, separately.'
+              : `${n(blocks.length)} per-grain stats block(s).`
           );
         }
 
@@ -516,8 +544,15 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
             scope,
             blocks,
             blocks.map((b) => b.meta),
-            blocks.some((b) => b.meta.valueBasis !== null && b.points.length > 0),
-            `${n(blocks.length)} per-grain ${measure} series (${bucket} buckets).`
+            blocks.some(
+              (b) =>
+                b.meta.valueBasis !== null &&
+                !(b.grain === 'contract' && b.meta.valueBasis === 'ceiling') &&
+                b.points.length > 0
+            ),
+            blocks.length === 1 && blocks[0]?.meta.answerability === 'abstained'
+              ? 'Series unavailable.'
+              : `${n(blocks.length)} per-grain ${blocks[0]?.measure ?? measure} series (${bucket} buckets).`
           );
         }
 

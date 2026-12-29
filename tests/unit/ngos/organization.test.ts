@@ -30,6 +30,7 @@ import {
   mapFinancialStatement,
 } from '@/modules/ngos/shell/repo/organization-repo.js';
 import { mapPublicRegistryRecord } from '@/modules/ngos/shell/repo/registry-repo.js';
+import { kernelToolInputSchema, type ProdDatabase } from '@/modules/shared/index.js';
 
 import { CARD, cardStars } from '../../fixtures/legal/digits.js';
 
@@ -46,7 +47,6 @@ import type {
   NgoPublicSectionSnapshotRow,
   NgoPublicSocialServiceRow,
 } from '@/modules/ngos/shell/db/schema.js';
-import type { ProdDatabase } from '@/modules/shared/index.js';
 
 const CUI = '4305857';
 const RECORD_ID = 'mj_rnong:snapshot:row:10';
@@ -669,6 +669,8 @@ describe('NGO organization GraphQL and MCP', () => {
       statements: [],
     });
     const mcpEmpty = await tool(empty.repo).handler({ cui: CUI, financialYears: [2025] });
+    expect(mcpEmpty.meta).toEqual({ requestedYears: [2025], notReturned: [2025] });
+    expect(mcpEmpty.summary).toContain('not loaded');
     expect((mcpEmpty.item as { financials: unknown }).financials).toEqual({
       availability: 'not_loaded',
       fiscalYears: [],
@@ -725,6 +727,34 @@ describe('NGO organization GraphQL and MCP', () => {
       expect(await registryTool?.handler({ registryNumber })).toMatchObject({ ok: true, link });
     }
   );
+
+  it('does not turn two candidate profiles into a legal-entity count', async () => {
+    const { repo } = fakeRepo();
+    const registryNumber = '87/X/2016';
+    const candidate = {
+      ...profile,
+      cui: null,
+      identity: null,
+      registryNumber,
+      registryNumberValid: false,
+      nameWithheld: false,
+    };
+    repo.registryProfile = () =>
+      Promise.resolve(
+        ok({
+          status: 'ambiguous',
+          profiles: [candidate, { ...candidate, organizationKey: 'observation:other' }],
+        })
+      );
+    const registryTool = makeNgoOrganizationMcpTools(repo, 'https://example.test').find(
+      (t) => t.name === 'get_ngo_registry_profile'
+    )!;
+    const out = await registryTool.handler({ registryNumber });
+    expect(out.item).toMatchObject({ status: 'ambiguous' });
+    expect(out.summary).toContain('2 candidate profiles');
+    expect(out.summary).toContain('distinct legal entities is undetermined');
+    expect(out.link).toBe('https://example.test/ngos/registry/87-X-2016');
+  });
 
   it('distinguishes no eligible profile from read failures', async () => {
     const missing = fakeRepo(null);
@@ -889,7 +919,7 @@ describe('NGO organization repository', () => {
     const module = makeNgosModule({ db, enabled: true });
     const schema = makeExecutableSchema({
       typeDefs:
-        'scalar Date\nscalar DateTime\nscalar CUI\ntype PageInfo {hasNextPage:Boolean! endCursor:String}\ntype Query {ping:String}\n' +
+        'scalar Date\nscalar DateTime\nscalar CUI\nscalar Money\ntype PageInfo {hasNextPage:Boolean! endCursor:String}\ntype Query {ping:String}\n' +
         module.graphqlSlice.typeDefs,
       resolvers: module.graphqlResolvers,
     });
@@ -943,4 +973,22 @@ describe('NGO organization repository', () => {
     const ambiguous = await makeNgoOrganizationRepo(twice.db, true).profile(CUI);
     expect(ambiguous.isErr() && ambiguous.error.type).toBe('Database');
   });
+});
+
+it('checks statement years against delivered fiscal years, independent of dictionary labels', async () => {
+  const { repo } = fakeRepo();
+  const mcp = tool(repo);
+  for (const t of makeNgoOrganizationMcpTools(repo, 'https://example.test')) {
+    const args = t.name === mcp.name ? { cui: CUI } : { registryNumber: '101/A/2001' };
+    expect(kernelToolInputSchema(t).safeParse(args).success).toBe(true);
+    expect(kernelToolInputSchema(t).safeParse({ ...args, year: 2025 }).success).toBe(false);
+  }
+  const requestedYears = [2024, 2025, 2023];
+  const delivery = await mcp.handler({ cui: CUI, financialYears: requestedYears });
+  expect(delivery.meta).toEqual({ requestedYears, notReturned: [2024, 2023] });
+  expect(delivery.summary).toContain('fiscalYear');
+  repo.financialStatements = () => Promise.resolve(ok([]));
+  const changed = await mcp.handler({ cui: CUI, financialYears: [2025] });
+  expect(changed.meta).toEqual({ requestedYears: [2025], notReturned: [2025] });
+  expect(changed.item).toMatchObject({ financials: { statements: [] } });
 });

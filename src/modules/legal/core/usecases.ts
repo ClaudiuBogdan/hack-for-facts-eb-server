@@ -819,18 +819,13 @@ export const effectiveSemantic = (deps: {
   hnswReady: boolean;
 }): boolean => deps.capabilities.forDomain('legal').semantic && deps.hnswReady;
 
-/**
- * The citation shortcut answers with ONE act, from Postgres, before any filter
- * is compiled. That is only safe when the caller asked a question the shortcut
- * can actually answer: no filter to honour, and a channel that wants acts.
- * Anything else goes down the normal path. `filter.q` is a filter too — a second
- * text constraint the normal path names as unsupported; exempting it let a
- * citation plus a non-matching `filter.q` answer `actsTotal: 1`,
- * `totalsExhaustive: true` (I-21).
- */
-const citationShortcutAllowed = (query: LegalRetrievalQuery): boolean => {
-  if (query.channel === 'sections') return false;
-  return !Object.values(query.filter).some((value) => value !== undefined);
+// A repeated year adds no constraint to a full citation. Every other field,
+// including filter.q, must reach normal filter validation (I-21).
+const repeatsCitationYear = (filter: FilterInput, year: number): boolean => {
+  const value = filter['year'];
+  return (
+    Object.keys(filter).length === 1 && value?.['eq'] === year && Object.keys(value).length === 1
+  );
 };
 
 export const searchLegal = async (
@@ -838,16 +833,13 @@ export const searchLegal = async (
   query: LegalRetrievalQuery
 ): Promise<Result<LegalSearchResult, ApiError>> => {
   const caveats: string[] = [];
-
-  // 1. Identifier router: a clean citation short-circuits to the act (no
-  //    embeddings) — but ONLY when the shortcut cannot change the question.
-  //    It answers from Postgres before any filter is translated, so taking it
-  //    with a filter set, or on the sections channel, silently returns an act
-  //    the caller may have excluded, on a channel they did not ask for, and
-  //    labels it `totalsExhaustive: true`. When the shortcut is not allowed the
-  //    query falls through to ordinary retrieval, which applies everything.
   const exact = parseExactCitation(query.q);
-  if (exact !== null && citationShortcutAllowed(query)) {
+  const filtered = Object.values(query.filter).some((value) => value !== undefined);
+  if (
+    exact !== null &&
+    query.channel !== 'sections' &&
+    (!filtered || repeatsCitationYear(query.filter, exact.actYear))
+  ) {
     // A citation number is a CANDIDATE SET, not an act: "ordinul 1/2020" is seven
     // orders of seven issuers. Answering with the most-cited one and calling it
     // exhaustive equated popularity with identity (I-21). Every holder is
@@ -855,9 +847,22 @@ export const searchLegal = async (
     const found = await deps.acts.findActsByCitationNumber(exact, CITATION_CANDIDATE_LIMIT);
     if (found.isErr()) return err(found.error);
     const complete = found.value.length <= CITATION_CANDIDATE_LIMIT;
-    // The historical gate does not apply (owner, 2026-12-23): who names an act by its
-    // number is told that it is repealed, not that it does not exist. Acts known to be
-    // in force come first, repealed ones last.
+    // Only an unfiltered citation automatically includes repealed acts. For a
+    // year filter, check the whole set and the cards again before claiming a
+    // total. A joint order may hold a citation other than its primary one.
+    const eligible = (act: LegalAct): boolean =>
+      act.ended !== true &&
+      act.actType === exact.actType &&
+      act.actNumber === exact.actNumber &&
+      act.actYear === exact.actYear &&
+      (query.includeHistorical || LEGAL_LIVE_STATUSES.includes(act.status));
+    // Do not fetch extra cards beyond the requested page to prove a total.
+    if (
+      filtered &&
+      (!complete || found.value.length > query.limit || !found.value.every(eligible))
+    ) {
+      return rankedSearch(deps, query, caveats);
+    }
     const rank = (act: LegalAct): number =>
       act.status === 'necunoscut' ? 1 : LEGAL_LIVE_STATUSES.includes(act.status) ? 0 : 2;
     const holders = found.value
@@ -872,6 +877,13 @@ export const searchLegal = async (
       for (const cardRes of cardResults) {
         if (cardRes.isErr()) return err(cardRes.error);
         if (cardRes.value !== null) cards.push(cardRes.value);
+      }
+      if (
+        filtered &&
+        (cards.length !== shown.length ||
+          !cards.every((card, i) => card.actId === shown[i]?.actId && eligible(card)))
+      ) {
+        return rankedSearch(deps, query, caveats);
       }
       if (holders.length > 1) {
         caveats.push(
@@ -923,11 +935,20 @@ export const searchLegal = async (
         unhydratedHits: shown.length - cards.length,
       });
     }
-    caveats.push(
-      'Căutarea după citare nu a identificat niciun act în colecția disponibilă. Rezultatele de mai jos sunt potriviri după text.'
-    );
+    if (!filtered)
+      caveats.push(
+        'Căutarea după citare nu a identificat niciun act în colecția disponibilă. Rezultatele de mai jos sunt potriviri după text.'
+      );
   }
 
+  return rankedSearch(deps, query, caveats);
+};
+
+const rankedSearch = async (
+  deps: LegalSearchDeps,
+  query: LegalRetrievalQuery,
+  caveats: string[]
+): Promise<Result<LegalSearchResult, ApiError>> => {
   // 2a. legal_v2: words on the legal-v2 indexes, hydrated from legal_v2.
   if (deps.v2Mode === true && deps.v2Search === undefined) {
     return err(

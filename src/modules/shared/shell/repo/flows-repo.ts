@@ -33,6 +33,7 @@ import {
   type FlowDirection,
   type FlowSummary,
   type FlowYearBreakdown,
+  type PnrrPaymentEvidence,
   type IncomingMoney,
   type MoneyFlow,
   type NetworkEdge,
@@ -155,13 +156,32 @@ const leftOut = (options: Pick<FlowReadOptions, 'excludeFlowTypes'>): string[] =
  * How many records one payment flow stands for, beyond itself: `attrs.record_count` of the loader, a
  * whole number from 1 on. Without it, or with anything else there, the flow is one record.
  */
-const FURTHER_RECORDS = sql`case when f.attrs->>'record_count' ~ '^[1-9][0-9]{0,8}$'
+const VALID_COUNT = sql`f.attrs->>'record_count' ~ '^[1-9][0-9]{0,8}$'`;
+const FURTHER_RECORDS = sql`case when ${VALID_COUNT}
                                  then (f.attrs->>'record_count')::int - 1 else 0 end`;
+
+// The two PNRR projections use different sources and reference formats.
+// Classify only the payment rows already visited for record_count. Never
+// project the references themselves or infer a release from their format.
+const PAYMENT_BASIS = sql`case
+  when bool_or(f.source_id = 'pnrr') and bool_or(f.source_id = 'pnrr_payment_groups') then 'mixed'
+  when bool_and((
+    f.source_id = 'pnrr_payment_groups' and starts_with(f.source_ref, 'pnrr_payment_group:')
+    and octet_length(f.source_ref) = octet_length('pnrr_payment_group:') + 32
+    and right(f.source_ref, 32) !~ '[^0-9a-f]'
+    and f.amount_ron is not null and ${VALID_COUNT}
+  ) is true) then 'nonzero_grouped_lines'
+  when bool_and((
+    f.source_id = 'pnrr' and starts_with(f.source_ref, 'pnrr_payment:')
+    and octet_length(f.source_ref) > octet_length('pnrr_payment:')
+    and f.amount_ron <> 0 and not (f.attrs ? 'record_count')
+  ) is true) then 'nonzero_payment_references'
+  else 'unknown' end`;
 
 /**
  * A party's flows on one side, one row per year and kind: the one read every summary is added up from.
- * A payment flow counts as the records it stands for; it always has a year and an amount. Those
- * flows are read a second time in the same statement, and only where the party has any: their
+ * A dated payment flow counts as the records it stands for. A missing amount covers none of
+ * them. Payment flows are read a second time in the same statement, and only where the party has any: their
  * `attrs` are in no index, and a payee can have hundreds of thousands of flows of other kinds.
  * `materialized` keeps the grouping apart, so the planner can run it with parallel workers.
  */
@@ -169,12 +189,15 @@ const yearRowsOf = async (
   db: Db,
   direction: FlowDirection,
   cui: string,
-  excluded: readonly string[]
+  excluded: readonly string[],
+  paymentEvidence = false
 ): Promise<readonly FlowYearBreakdown[]> => {
   const party = sql.ref(cuiColumnFor(direction));
   const { rows } = await sql<{
     flow_year: number | null;
     flow_type: string;
+    flow_rows: string;
+    payment_basis: PnrrPaymentEvidence['countBasis'] | null;
     count: string;
     known: string;
     total: string;
@@ -186,11 +209,15 @@ const yearRowsOf = async (
        where ${party} = ${cui} and flow_type not in (${sql.join(excluded)})
        group by flow_year, flow_type
     )
-    select g.flow_year, g.flow_type, (g.n + coalesce(r.further, 0))::bigint as count,
-           (g.known + coalesce(r.further, 0))::bigint as known, coalesce(g.total, 0) as total
+    select g.flow_year, g.flow_type, g.n as flow_rows, r.payment_basis,
+           (g.n + coalesce(r.further, 0))::bigint as count,
+           (g.known + coalesce(r.further, 0) - coalesce(r.missing, 0))::bigint as known,
+           coalesce(g.total, 0) as total
       from g
       left join lateral (
-        select sum(${FURTHER_RECORDS}) as further
+        select sum(${FURTHER_RECORDS}) as further,
+               sum(${FURTHER_RECORDS}) filter (where f.amount_ron is null) as missing,
+               ${paymentEvidence ? PAYMENT_BASIS : sql`null::text`} as payment_basis
           from flows.money_flows f
          where g.flow_type = 'pnrr_payment' and f.${party} = ${cui}
            and f.flow_type = 'pnrr_payment' and f.flow_year = g.flow_year
@@ -198,6 +225,13 @@ const yearRowsOf = async (
   return rows.map((row) => ({
     year: row.flow_year,
     flowType: row.flow_type,
+    ...(paymentEvidence &&
+      row.flow_type === 'pnrr_payment' && {
+        pnrrPayment: {
+          flowRows: Number(row.flow_rows),
+          countBasis: row.payment_basis ?? 'unknown',
+        },
+      }),
     count: Number(row.count),
     knownAmountCount: Number(row.known),
     totalAmountRon: row.total,
@@ -212,7 +246,13 @@ const readFlows = (db: Db): FlowsRepo => ({
     options: FlowReadOptions = {}
   ): Promise<Result<FlowSummary, ApiError>> {
     try {
-      const rows = await yearRowsOf(db, direction, cui, leftOut(options));
+      const rows = await yearRowsOf(
+        db,
+        direction,
+        cui,
+        leftOut(options),
+        includeYearBreakdown && direction === 'in'
+      );
       return ok(summaryOfYears(direction, rows, includeYearBreakdown));
     } catch (error) {
       return err(databaseError('getFlowSummary failed', error));
@@ -286,7 +326,7 @@ const readFlows = (db: Db): FlowsRepo => ({
     const payeeFlows = sql`payee_cui = ${cui} and flow_type not in (${sql.join(excluded)})`;
     try {
       return await db.connection().execute(async (conn) => {
-        const rows = await yearRowsOf(conn, 'in', cui, excluded);
+        const rows = await yearRowsOf(conn, 'in', cui, excluded, true);
         const payers =
           options.omitTopPayers === true
             ? []

@@ -80,6 +80,16 @@ describe('organizationLabels', () => {
     expect(findManyByCui).toHaveBeenCalledWith(['36727850']);
   });
 
+  it('never labels a numbered name with an unrelated company, preserving order and aliases', async () => {
+    const { deps: d, findManyByCui } = deps();
+    const res = await makeOrganizationLabels(d, ['Studio 36727850 SRL', 'C.I.F. RO 36-727-850']);
+    expect(res._unsafeUnwrap()).toMatchObject([
+      { cui: null, status: 'unavailable' },
+      { cui: '36727850', status: 'named' },
+    ]);
+    expect(findManyByCui).toHaveBeenCalledWith(['36727850']);
+  });
+
   it('preserves request order and length, including duplicates', async () => {
     const { deps: d } = deps();
     const requested = ['9124401', '36727850', '9124401', 'abc'];

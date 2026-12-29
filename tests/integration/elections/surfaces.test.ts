@@ -273,6 +273,99 @@ describe('elections GraphQL and MCP parity', () => {
     }
   });
 
+  it('qualifies local and combined turnout while keeping valid vote shares', async () => {
+    const inner = makeFakeElectionsRepo();
+    const tools = makeElectionsMcpTools({
+      repo: {
+        ...inner,
+        result: async (request) =>
+          (await inner.result(request)).map((row) =>
+            row === null
+              ? null
+              : {
+                  ...row,
+                  turnout: row.turnout.map((figure) =>
+                    figure.measure === 'registered' ? { ...figure, status: 'SUSPECT' } : figure
+                  ),
+                }
+          ),
+      },
+    });
+    const output = await tools
+      .find((entry) => entry.name === 'get_election_result')!
+      .handler({
+        occurrenceKey: OCCURRENCE,
+        office: 'mayor',
+        scopeKey: 'uat:1017',
+        contestKey: MAYOR,
+      });
+    expect(output.summary).toContain('combined rate');
+    expect(output.item).toMatchObject({
+      participation: null,
+      race: { leader: { votes: '600', share: { percent: '63.16' } } },
+    });
+  });
+
+  it('limits the missing contest hint to a genuinely empty unkeyed selection', async () => {
+    const args = { occurrenceKey: OCCURRENCE, office: 'mayor', scopeType: 'uat' };
+    const empty = await callTool('list_election_result_scopes', args);
+    expect(empty).toMatchObject({ ok: true, items: [], meta: { total: 0 } });
+    expect(empty['summary']).toContain('list_election_contests');
+    const present = await callTool('list_election_result_scopes', { ...args, scopeType: 'county' });
+    expect(present['summary']).not.toContain('omitted contestKey');
+    const keyed = await callTool('list_election_result_scopes', {
+      ...args,
+      office: 'county_council',
+      scopeType: 'county',
+      contestKey: COUNCIL,
+    });
+    expect(keyed).toMatchObject({ ok: true, items: [] });
+    expect(keyed['summary']).not.toContain('omitted contestKey');
+  });
+
+  it('identifies a place within a contest separately from its full jurisdiction and an office aggregate', async () => {
+    const input = { occurrenceKey: OCCURRENCE, office: 'county_council', contestKey: COUNCIL };
+    const local = await callTool('get_election_result', { ...input, scopeKey: 'uat:1017' });
+    expect(local['meta']).toEqual({
+      resultScope: 'contest breakdown',
+      jurisdictionKey: 'county:AB',
+    });
+    expect(local['item']).toMatchObject({
+      contest: { race: null },
+      race: { leader: { votes: '1200' } },
+    });
+    const county = await callTool('get_election_result', { ...input, scopeKey: 'county:AB' });
+    expect(county['meta']).toEqual({
+      resultScope: 'contest jurisdiction',
+      jurisdictionKey: 'county:AB',
+    });
+    const aggregate = await callTool('get_election_result', {
+      occurrenceKey: OCCURRENCE,
+      office: 'mayor',
+      scopeKey: 'county:AB',
+    });
+    expect(aggregate['meta']).toEqual({ resultScope: 'office aggregate', jurisdictionKey: null });
+    const missing = await callTool('get_election_result', { ...input, scopeKey: 'uat:1026' });
+    expect(missing['summary']).toContain('Turnout rate unavailable');
+  });
+
+  it('distinguishes an omitted field, an empty operation and an explicit empty set', async () => {
+    const contests = { occurrenceKey: OCCURRENCE };
+    expect(
+      await callTool('list_election_contests', { ...contests, filter: { offices: {} } })
+    ).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+    expect(
+      await callTool('list_election_competitors', { eventKey: EVENT, filter: { kinds: {} } })
+    ).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+    expect(
+      await callTool('list_election_contests', { ...contests, filter: { offices: { in: [] } } })
+    ).toMatchObject({ ok: true, items: [] });
+    expect(await callTool('list_election_contests', contests)).toMatchObject({
+      ok: true,
+      meta: { total: 2 },
+    });
+  });
+
   it('guides an absent office aggregate to the available contest at the same place', async () => {
     const args = { occurrenceKey: OCCURRENCE, office: 'mayor', scopeKey: 'uat:1017' };
     const aggregate = await callTool('get_election_result', args);

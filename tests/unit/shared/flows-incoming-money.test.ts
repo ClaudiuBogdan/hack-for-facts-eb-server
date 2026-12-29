@@ -39,7 +39,15 @@ const total = (
   count: string,
   known: string,
   sum: string
-) => ({ flow_year: year, flow_type: flowType, count, known, total: sum });
+) => ({
+  flow_year: year,
+  flow_type: flowType,
+  flow_rows: count,
+  payment_basis: null,
+  count,
+  known,
+  total: sum,
+});
 
 const TOTAL_ROWS = [
   total(null, 'procurement_contract', '1', '1', '200.00'),
@@ -156,6 +164,35 @@ describe('getIncomingMoney', () => {
     ]);
     const money = (await repo.getIncomingMoney(PAYEE, 50))._unsafeUnwrap();
     expect(money.summary.totalAmountRon).toBe('600.00');
+  });
+
+  it('reads the basis inside the payment part of the one totals statement', async () => {
+    const { repo, captured } = build([
+      {
+        ...total(2025, 'pnrr_payment', '4', '4', '36.90'),
+        flow_rows: '2',
+        payment_basis: 'nonzero_grouped_lines',
+      },
+      {
+        ...total(2024, 'pnrr_payment', '2', '2', '120.00'),
+        flow_rows: '2',
+        payment_basis: 'unknown',
+      },
+    ]);
+    const result = (
+      await repo.getIncomingMoney(PAYEE, 50, { omitTopPayers: true })
+    )._unsafeUnwrap();
+    expect(result.summary.byYear.map((r) => r.pnrrPayment)).toEqual([
+      { flowRows: 2, countBasis: 'nonzero_grouped_lines' },
+      { flowRows: 2, countBasis: 'unknown' },
+    ]);
+    expect(captured).toHaveLength(1);
+    const query = captured[0]!.sql;
+    expect(query).toContain('pnrr_payment_groups');
+    expect(query).not.toMatch(
+      /pnrr[.](?:payment_groups|payments|payment_flows_replaced)|pnrr_raw|pnrr_source/u
+    );
+    expect(query.split('left join lateral')[0]).not.toMatch(/source_id|source_ref|attrs/u);
   });
 
   it('binds the payee in both statements and reads it as payee only', async () => {

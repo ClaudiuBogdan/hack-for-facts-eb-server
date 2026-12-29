@@ -48,6 +48,7 @@ import {
   makeCompanyProfile,
   makeCompanyProfileData,
   makeCompanyRegistrationDiff,
+  normalizeCuiFilter,
 } from '@/modules/companies/core/usecases.js';
 import { makeCompaniesContributor } from '@/modules/companies/shell/contributor.js';
 import { makeCompaniesResolvers } from '@/modules/companies/shell/graphql/resolvers.js';
@@ -1488,4 +1489,46 @@ describe('an unreadable CAEN catalog pins UNAVAILABLE: no name is served, the fi
     const res = await makeCompanyProfileData({ repo }, CUI);
     expect(res.isErr() && res.error.type).toBe('Database');
   });
+});
+
+describe('company identity before a financial read', () => {
+  it.each(['Atelier 42 SRL', 'Școala nr. 42', 'RO 42 Logistics SRL', 'J13/42/2020', '42 SRL'])(
+    'refuses %s before the profile, money or statement reads',
+    async (cui) => {
+      const deps = mcpDeps(stubRepo());
+      for (const name of ['get_company_snapshot', 'get_company_financials']) {
+        const response = await mcpTool(deps, name).handler({ cui });
+        expect(response).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+      }
+      expect(deps.repo.captureRegistryScope).not.toHaveBeenCalled();
+      expect(deps.repo.getProfileData).not.toHaveBeenCalled();
+      expect(deps.repo.getFinancials).not.toHaveBeenCalled();
+      expect(deps.flowsRepo.getIncomingMoney).not.toHaveBeenCalled();
+    }
+  );
+  it.each(['82001', 'RO 82-001', 'C.I.F. 82.001', 'CUI: RO82 001', '82\u202f001'])(
+    'looks up statements for the complete fiscal identifier %s',
+    async (cui) => {
+      const deps = mcpDeps(stubRepo());
+      const response = await mcpTool(deps, 'get_company_financials').handler({ cui });
+      expect(response.ok).toBe(true);
+      expect(deps.repo.getFinancials).toHaveBeenCalledWith('82001');
+    }
+  );
+});
+
+it('checks complete company identifiers on both sides of a filter', () => {
+  // MCP accepts a free-form filter. Validate wire values before compiling the typed predicates.
+  const fromWire = (value: unknown) => normalizeCuiFilter(value as FilterInput);
+  for (const bad of ['Puntea 42 SRL', false, null, ['42'], -42, 4.2, 'J42/7/2020']) {
+    expect(fromWire({ cui: { eq: bad } }).isErr()).toBe(true);
+    expect(fromWire({ exclude: { cui: { in: ['82001', bad] } } }).isErr()).toBe(true);
+  }
+  expect(normalizeCuiFilter({ cui: {} }).isErr()).toBe(true);
+  expect(
+    normalizeCuiFilter({
+      cui: { eq: 82001 },
+      exclude: { cui: { in: ['RO 0082002'] } },
+    })._unsafeUnwrap()
+  ).toEqual({ cui: { eq: '82001' }, exclude: { cui: { in: ['0082002'] } } });
 });

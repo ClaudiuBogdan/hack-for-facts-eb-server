@@ -652,6 +652,16 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'graphql',
+    name: 'Query.ngoFinder',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'first' },
+      { kind: 'cursor', path: 'after' },
+    ],
+    reason: 'Requires a permission, checked by the query itself.',
+  },
+  {
+    transport: 'graphql',
     name: 'Query.ngoRegistryRecords',
     access: 'gated',
     args: [
@@ -1111,6 +1121,13 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
     access: 'open',
     args: [{ kind: 'size', path: 'limit' }],
     reason: 'Chart aggregate: bounded top-N buckets.',
+  },
+  {
+    transport: 'mcp',
+    name: 'compare_budget_lines',
+    access: 'open',
+    args: [{ kind: 'size', path: 'limit' }],
+    reason: 'At most 25 differences of public classification aggregates. No offset or cursor.',
   },
   {
     transport: 'mcp',

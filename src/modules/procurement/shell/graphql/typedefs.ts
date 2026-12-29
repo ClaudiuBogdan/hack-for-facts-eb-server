@@ -834,7 +834,19 @@ export const procurementTypeDefs = /* GraphQL */ `
   One LABELED per-grain stats block. Blocks sit side by side; nothing sums them.
   Count fields are null only when the block is gate-BLOCKED (time/geo abstain).
   """
+  type ProcurementContractAmount {
+    contractKind: String!
+    valueKind: String!
+    recordCount: String!
+    withValueCount: String!
+    "Counted, published lei. Null when nothing is priced, including joint-only supplier wins."
+    sumLei: String
+    "Joint value outside a supplier's sum. The same contract can recur for another member."
+    unattributedJointLei: String
+  }
   type ProcurementStatsBlock {
+    "Nonadditive components only for contract money selections mixing awards and ceilings."
+    contractAmounts: [ProcurementContractAmount!]
     grain: ProcurementAnalysisGrain!
     recordCount: String
     withValueCount: String
@@ -843,7 +855,7 @@ export const procurementTypeDefs = /* GraphQL */ `
     valueAwardedSum: String
     "Σ estimated value — its own basis (applicability + outlier gated); never in totals or rankings."
     valueEstimatedSum: String
-    "Framework grain only: Σ attributed ceiling (maximum committed, NOT spend)."
+    "Framework grain or a ceiling-only contract selection. A ceiling is a limit."
     valueCeilingSum: String
     "Contract grain only: Σ modification-adjusted value (verified anchored chains)."
     valueModAdjustedSum: String
@@ -999,6 +1011,10 @@ export const procurementTypeDefs = /* GraphQL */ `
     valueRon: String
     status: String
     recordKind: String
+    "Contract money source only. Ordinary contract, call-off or framework agreement."
+    contractKind: String
+    "The basis of this record's figure. A framework limit is not an order."
+    valueKind: String
     cpvCode: String
     """
     The CPV label; on the direct_acquisition grain served from release 1 the title is withheld
@@ -1150,12 +1166,14 @@ export const procurementTypeDefs = /* GraphQL */ `
     # no longer active is refused (INVALID_INPUT, extensions.field = build) so
     # one page never mixes generations.
     procurementStats(scope: ProcurementAnalysisScopeInput, build: String): ProcurementStatsResult!
+    "On the contract money source, a ceiling-only selection accepts valueCeilingSum and labels the legacy valueAwardedSum selector as valueCeilingSum. A mixed money series is unavailable."
     procurementSeries(
       scope: ProcurementAnalysisScopeInput
       bucket: ProcurementSeriesBucket!
       measure: ProcurementAnalysisMeasure!
       build: String
     ): [ProcurementSeriesBlock!]!
+    "On mixed contract selections the default ranking uses counts. A value ranking requires either awards or ceilings."
     procurementBreakdown(
       scope: ProcurementAnalysisScopeInput
       dimension: ProcurementBreakdownDimension!
@@ -1163,6 +1181,15 @@ export const procurementTypeDefs = /* GraphQL */ `
       rankBy: ProcurementRankBy
       build: String
     ): [ProcurementBreakdownBlock!]!
+    """
+    Compares a strict subset in the same period and grain. On the contract money
+    source the purchase default covers ordinary contracts and call-offs. A role
+    and a record kind intersect. Same-population aliases do not narrow a scope.
+    A scope mixing awards and framework ceilings has no single monetary basis.
+    Missing operands, zero denominators and mixed amounts have no percentage.
+    The operands retain any available counts. Ceiling amounts
+    use valueCeilingSum. An observed award is not proof of payment.
+    """
     procurementShare(
       numerator: ProcurementAnalysisScopeInput!
       denominator: ProcurementAnalysisScopeInput!

@@ -88,6 +88,7 @@ import { makeTerritoryRepo } from '@/modules/shared/shell/repo/territory-repo.js
 import { registerBudgetAnnualTableCases } from './budget-annual-table-cases.js';
 import { registerBudgetEvolutionCases } from './budget-evolution-cases.js';
 import { registerBudgetMapTotalsCases } from './budget-map-totals-cases.js';
+import { registerBudgetMcpCases } from './budget-mcp-cases.js';
 import { registerBudgetMoneyCases } from './budget-money-cases.js';
 import { registerBudgetObservedZeroCases } from './budget-observed-zero-cases.js';
 import { registerBudgetPeriodEligibilityCases } from './budget-period-eligibility-cases.js';
@@ -2949,6 +2950,7 @@ registerBudgetPeriodEligibilityCases(it, rollbackTerritoryFixture);
 
 registerBudgetRankingPopulationCases(it, rollbackTerritoryFixture);
 
+registerBudgetMcpCases(it, rollbackTerritoryFixture);
 registerBudgetMoneyCases(it, rollbackTerritoryFixture);
 
 registerBudgetAnnualTableCases(it, rollbackTerritoryFixture);

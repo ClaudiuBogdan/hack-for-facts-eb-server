@@ -190,7 +190,8 @@ export interface RankedCommitmentEntity {
 // ── classification aggregate (fact path; one pruned leaf) ─────────────────────
 
 export interface AggregatedBudgetRow {
-  readonly functionalCode: string;
+  /** Absent for economic-only groupings and ungrouped totals. The existing GraphQL field always requests pairs. */
+  readonly functionalCode: string | null;
   readonly functionalName: string | null;
   readonly economicCode: string | null; // economic_code IS NULL is a real bucket
   readonly economicName: string | null;
@@ -355,12 +356,22 @@ export interface BudgetCommitmentFactQuery {
 
 /** Classification aggregate query (fact path; one pruned leaf, GROUP BY classification). */
 export interface ClassificationAggregateQuery {
+  readonly groupBy?: 'pair' | 'functional' | 'economic' | 'total';
   readonly filter: FilterInput;
   readonly normalization: BudgetNormalization;
   readonly minAmount?: string;
   readonly maxAmount?: string;
   readonly limit: number;
   readonly complete?: boolean;
+}
+
+export type ComparisonAxis = 'functional' | 'economic' | 'pair';
+
+/** Extra observations used only by the two-selection comparison. */
+export interface ComparisonGroup extends AggregatedBudgetRow {
+  readonly firstEndMonth?: number;
+  readonly lastEndMonth?: number;
+  readonly uncertainLabel?: boolean;
 }
 
 export interface SummaryQuery {

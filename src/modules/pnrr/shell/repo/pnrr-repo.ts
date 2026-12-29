@@ -29,7 +29,7 @@ import {
   fhashFor,
   invalidInput,
   isWithheldOrganizationIdentifier,
-  normalizeCui,
+  parseCuiLiteral,
   serviceUnavailable,
   toConditionBuilders,
 } from '@/modules/shared/index.js';
@@ -83,6 +83,8 @@ import {
   pnrrPaymentsFilterSpec,
   pnrrProjectsFilterSpec,
   normalizePnrrFilter,
+  normalizePnrrPaymentFilter,
+  normalizePnrrScopedFilter,
 } from '../../core/filters.js';
 import { projectKeyOf, type BuyerProject } from '../../core/firm-contracts.js';
 import {
@@ -107,6 +109,8 @@ import {
   type PnrrAnswerState,
   type PnrrAnswerMeta,
   PNRR_DASHBOARD_OBSERVATION_FIELDS,
+  PAYMENT_GROUP_LIMIT,
+  PROJECT_HISTORY_LIMIT,
   type PnrrCapability,
   type PnrrDashboardObservation,
   type PnrrDashboardObservationField,
@@ -786,7 +790,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
   };
 
   const getEntity = async (rawCui: string): Promise<Result<PnrrEntity | null, ApiError>> => {
-    const cui = normalizeCui(rawCui);
+    const cui = parseCuiLiteral(rawCui);
     if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
     if (isWithheldOrganizationIdentifier(cui)) {
       return err(invalidInput('organization identifier is not publicly served', 'cui'));
@@ -824,7 +828,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
   const getEntityProfile = async (
     rawCui: string
   ): Promise<Result<PnrrEntityProfile | null, ApiError>> => {
-    const cui = normalizeCui(rawCui);
+    const cui = parseCuiLiteral(rawCui);
     if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
     if (isWithheldOrganizationIdentifier(cui)) {
       return err(invalidInput('organization identifier is not publicly served', 'cui'));
@@ -898,6 +902,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           .selectFrom('pnrr.api_procurement_participants as ct')
           .select([
             sql<string>`count(*)`.as('cnt'),
+            sql<string>`count(distinct ct.acquisition_key)`.as('acquisition_count'),
             sql<string>`count(*) filter (where ct.role not in ('winning_bidder', 'foreign_winning_bidder', 'subcontractor', 'association_leader', 'third_party_support'))`.as(
               'unknown_cnt'
             ),
@@ -937,6 +942,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           wonAsContractor: Number(won?.cnt ?? 0),
           wonValue: null,
           participantRelationCount: Number(won?.cnt ?? 0),
+          distinctAcquisitionCount: Number(won?.acquisition_count ?? 0),
           unknownRelationshipCount: Number(won?.unknown_cnt ?? 0),
           participantValue: null,
           valueAggregationState: 'unavailable',
@@ -964,7 +970,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     rawFilter: FilterInput,
     page: CursorPageRequest
   ): Promise<Result<CursorPage<PnrrPayment>, ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrPaymentFilter(rawFilter);
     if (normalized.isErr()) return err(normalized.error);
     const f = normalized.value;
     const vv = validateVirtualFilters(f);
@@ -1055,7 +1061,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     rawFilter: FilterInput,
     by: PnrrPaymentGroupBy
   ): Promise<Result<readonly PnrrPaymentAggRow[], ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrPaymentFilter(rawFilter);
     if (normalized.isErr()) return err(normalized.error);
     const f = normalized.value;
     const vv = validateVirtualFilters(f);
@@ -1099,6 +1105,8 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           sql<string>`count(*)`.as('cnt'),
           sql<string | null>`sum(p.amount_lei)::text`.as('total_lei'),
           sql<string | null>`sum(p.amount_eur)::text`.as('total_eur'),
+          sql<string>`count(p.amount_lei)`.as('lei_cnt'),
+          sql<string>`count(p.amount_eur)`.as('eur_cnt'),
           sql<
             string | null
           >`sum(p.amount_lei) filter (where p.payment_direction = 'disbursement')::text`.as(
@@ -1116,7 +1124,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
         .where(composeWhere(conds))
         .groupBy(() => groupExpr)
         .orderBy(sql`sum(p.amount_lei) desc nulls last`)
-        .limit(500)
+        .limit(PAYMENT_GROUP_LIMIT)
         .execute();
 
       // Resolve a friendly label for component/county groups (cheap lookups).
@@ -1132,6 +1140,8 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           count: Number(r.cnt),
           totalLei: r.total_lei,
           totalEur: r.total_eur,
+          leiCount: Number(r.lei_cnt),
+          eurCount: Number(r.eur_cnt),
           grossLei: r.gross_lei,
           reversalLei: r.reversal_lei,
           zeroAdjustmentCount: Number(r.zero_cnt),
@@ -1595,7 +1605,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     page: CursorPageRequest,
     releaseId?: string
   ): Promise<Result<CursorPage<PnrrProject>, ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrScopedFilter(rawFilter, pnrrProjectsFilterSpec);
     if (normalized.isErr()) return err(normalized.error);
     const f = normalized.value;
     const limit = clampFirst(page.first);
@@ -1674,7 +1684,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     binding: ReadBinding,
     rawFilter: FilterInput
   ): Promise<Result<PnrrProjectFacets, ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrScopedFilter(rawFilter, pnrrProjectsFilterSpec);
     if (normalized.isErr()) return err(normalized.error);
     const kernel = kernelConditions(pnrrProjectsFilterSpec, normalized.value);
     if (kernel.isErr()) return err(kernel.error);
@@ -1771,7 +1781,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           .where(sql<boolean>`p.project_key_v1 = ${servedKey}`)
           .orderBy('p.snapshot_date', 'asc')
           .orderBy('p.observation_id', 'asc')
-          .limit(2000)
+          .limit(PROJECT_HISTORY_LIMIT)
           .execute()) as readonly ProjectRow[];
         return ok(rows.map(mapProject));
       }
@@ -1826,7 +1836,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
         .whereRef('p.snapshot_date', '<=', 'anchor.snapshot_date')
         .orderBy('p.snapshot_date', 'asc')
         .orderBy('p.observation_id', 'asc')
-        .limit(2000)
+        .limit(PROJECT_HISTORY_LIMIT)
         .execute()) as readonly ProjectRow[];
       return ok(
         rows.map((row) =>
@@ -3414,7 +3424,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     rawCui: string,
     page: CursorPageRequest
   ): Promise<Result<PnrrFirmContractPage, ApiError>> => {
-    const cui = normalizeCui(rawCui);
+    const cui = parseCuiLiteral(rawCui);
     if (cui === null || isWithheldOrganizationIdentifier(cui)) {
       return err(invalidInput('cui must be a fiscal code of at most 10 digits', 'cui'));
     }
@@ -3439,8 +3449,9 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       where ct.contractor_cui = ${cui} and a.beneficiary_cui is distinct from ct.contractor_cui`;
     try {
       const [total, read] = await Promise.all([
-        sql<{ total: string; captured_at: string | null }>`
-          select count(*)::text as total, max(a.retrieved_at)::date::text as captured_at ${ofFirm}
+        sql<{ total: string; acquisition_count: string; captured_at: string | null }>`
+          select count(*)::text as total, count(distinct ct.acquisition_key)::text as acquisition_count,
+            max(a.retrieved_at)::date::text as captured_at ${ofFirm}
         `.execute(db),
         sql<FirmContractRow>`
           select ct.contractor_key, ct.role, a.acquisition_key, a.signed_at::text as signed_at,
@@ -3477,6 +3488,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
             ? buildNextCursor({ ...cursor, lastKeys: [last.signed_at ?? '', last.contractor_key] })
             : null,
         totalCount: Number(total.rows[0]?.total ?? 0),
+        distinctAcquisitionCount: Number(total.rows[0]?.acquisition_count ?? 0),
         capturedAt: total.rows[0]?.captured_at ?? null,
       });
     } catch (error) {
@@ -3506,42 +3518,53 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     by: PnrrContractorRankBy,
     limit: number
   ): Promise<Result<readonly PnrrContractorRankRow[], ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrScopedFilter(rawFilter, pnrrContractorsFilterSpec);
     if (normalized.isErr()) return err(normalized.error);
     const f = normalized.value;
     const capped = Math.min(Math.max(Math.floor(limit), 1), 100);
     const kernel = kernelConditions(pnrrContractorsFilterSpec, f);
     if (kernel.isErr()) return err(kernel.error);
-    // Rank only real (cui-bearing) contractors; foreign winners (null cui) are
-    // excluded (bucketing them together would be misleading). Self-awards (the
-    // contractor IS the acquisition's beneficiary — 85 live rows) are excluded so
-    // the ranking matches the loader's pnrr_subcontract flow gate (=0 self-loops);
-    // the MCP/REST surfaces advertise this exclusion. The NOT EXISTS preserves the
-    // contractors grain (no row multiplication from the acquisitions join).
+    // Keep the existing eligible rows. A missing buyer does not prove a self-relation.
     const conds = [
       kernel.value,
       sql`ct.contractor_cui is not null`,
       sql`ct.contractor_cui ~ '^[0-9]{1,10}$'`,
       sql`not exists (select 1 from pnrr.api_procurement_acquisitions a where a.acquisition_key = ct.acquisition_key and a.beneficiary_cui = ct.contractor_cui)`,
     ];
-    void by;
+    const metric = by === 'acquisitions' ? 'acquisition_count' : 'relationship_count';
 
     try {
+      // The per-firm counts, ties and deduplicated selection share one filtered snapshot.
       const rows = await db
-        .selectFrom('pnrr.api_procurement_participants as ct')
+        .with('firms', (qb) =>
+          qb
+            .selectFrom('pnrr.api_procurement_participants as ct')
+            .select([
+              'ct.contractor_cui',
+              sql<string | null>`max(ct.contractor_name)`.as('contractor_name'),
+              sql<string>`count(*)`.as('relationship_count'),
+              sql<string>`count(distinct ct.acquisition_key)`.as('acquisition_count'),
+              sql<string>`count(*) filter (where ct.role not in ('winning_bidder', 'foreign_winning_bidder', 'subcontractor', 'association_leader', 'third_party_support'))`.as(
+                'unknown_count'
+              ),
+              sql<string[]>`array_agg(distinct ct.role)`.as('roles'),
+            ])
+            .where(composeWhere(conds))
+            // ROLLUP produces one extra row for the union. Every eligible firm has a CUI.
+            .groupBy(sql`rollup(ct.contractor_cui)`)
+        )
+        .selectFrom('firms')
+        .where('contractor_cui', 'is not', null)
+        .selectAll()
         .select([
-          'ct.contractor_cui',
-          sql<string | null>`max(ct.contractor_name)`.as('contractor_name'),
-          sql<string>`count(*)`.as('relationship_count'),
-          sql<string>`count(*) filter (where ct.role not in ('winning_bidder', 'foreign_winning_bidder', 'subcontractor', 'association_leader', 'third_party_support'))`.as(
-            'unknown_count'
+          sql<string>`count(*) over ()`.as('contractor_count'),
+          sql<string>`count(*) over (partition by ${sql.ref(metric)})`.as('tied_count'),
+          sql<string>`(select acquisition_count from firms where contractor_cui is null)`.as(
+            'selected_count'
           ),
-          sql<string[]>`array_agg(distinct ct.role)`.as('roles'),
         ])
-        .where(composeWhere(conds))
-        .groupBy('ct.contractor_cui')
-        .orderBy(sql`count(*) desc`)
-        .orderBy('ct.contractor_cui', 'asc')
+        .orderBy(metric, 'desc')
+        .orderBy('contractor_cui', 'asc')
         .limit(capped)
         .execute();
 
@@ -3550,6 +3573,12 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
           contractorCui: r.contractor_cui,
           contractorName: r.contractor_name,
           awardCount: Number(r.relationship_count),
+          distinctAcquisitionCount: Number(r.acquisition_count),
+          tiedContractorCount: Number(r.tied_count),
+          selection: {
+            contractorCount: Number(r.contractor_count),
+            distinctAcquisitionCount: Number(r.selected_count),
+          },
           participantRelationCount: Number(r.relationship_count),
           unknownRelationshipCount: Number(r.unknown_count),
           totalValue: null,

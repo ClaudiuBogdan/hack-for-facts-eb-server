@@ -329,7 +329,7 @@ describe('money-build contract records: the pages count and sum to the figures',
   ];
   for (const [label, scope] of scopes)
     for (const sort of ['date_desc', 'date_asc', 'value_desc', 'value_asc'] as const)
-      it(`${label}, ${sort}: total is recordCount, values sum to valueAwardedSum`, async () => {
+      it(`${label}, ${sort}: records reconcile to the selected amount basis`, async () => {
         const build = fakeBuild(FACTS);
         const deps = depsOf(build.port, detailsPort());
         const block = (await analysisStats(deps, { scope }))._unsafeUnwrap().blocks[0];
@@ -338,7 +338,33 @@ describe('money-build contract records: the pages count and sum to the figures',
         expect(first.total).toBe(block?.recordCount);
         expect(items).toHaveLength(total);
         expect(new Set(items.map((item) => item.id)).size).toBe(total);
-        expect(sumLei(items.map((item) => item.valueRon))).toBe(block?.valueAwardedSum ?? null);
+        if (scope.frameworkRole === 'all') {
+          expect(block?.valueAwardedSum).toBeNull();
+          expect(block?.valueCeilingSum).toBeNull();
+          expect(block?.contractAmounts).toHaveLength(3);
+          for (const kind of ['ordinary', 'call_off', 'framework_agreement'] as const) {
+            const selected = items.filter((v) => v.contractKind === kind);
+            expect(
+              selected.every(
+                (v) =>
+                  v.valueKind === (kind === 'framework_agreement' ? 'framework_ceiling' : 'awarded')
+              )
+            ).toBe(true);
+            expect(block?.contractAmounts?.find((x) => x.contractKind === kind)).toMatchObject({
+              recordCount: String(selected.length),
+              withValueCount: String(selected.filter((v) => v.valueRon !== null).length),
+              sumLei: sumLei(selected.map((v) => v.valueRon)),
+            });
+          }
+          expect(items.every((v) => v.contractKind !== null && v.contractKind !== undefined)).toBe(
+            true
+          );
+        } else if (scope.frameworkRole === 'framework_ceiling') {
+          expect(block?.valueAwardedSum).toBeNull();
+          expect(sumLei(items.map((v) => v.valueRon))).toBe(block?.valueCeilingSum);
+        } else {
+          expect(sumLei(items.map((v) => v.valueRon))).toBe(block?.valueAwardedSum ?? null);
+        }
         expect(items.filter((item) => item.valueRon !== null)).toHaveLength(
           Number(block?.withValueCount)
         );

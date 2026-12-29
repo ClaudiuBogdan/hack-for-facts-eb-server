@@ -56,8 +56,10 @@ import {
 import {
   CA_JOINT_SUPPLIER_KEY,
   CA_MONEY_JOINT_NOTE,
+  CA_MONEY_VALUE_NOTE,
   CA_MONEY_SUPPLIER_BUCKETS_NOTE,
   CA_WITHHELD_SUPPLIER_KEY,
+  recordShapesOf,
 } from './ca-money-analysis.js';
 import { CA_MONEY_DIMENSIONS } from './ca-money-scope.js';
 import { routeAnalysis, type AnalysisRoute } from './combinations.js';
@@ -225,13 +227,14 @@ export interface AnalysisMoneyVerdict {
 }
 
 export interface AnalysisStatsBlock {
+  readonly contractAmounts?: NonNullable<AnalysisStatsRead['contractAmounts']>;
   readonly grain: AnalysisGrain;
   readonly recordCount: string | null;
   readonly withValueCount: string | null;
   readonly withEstimatedCount: string | null;
   readonly valueAwardedSum: string | null;
   readonly valueEstimatedSum: string | null;
-  /** Framework grain only: Σ attributed ceiling — never mixed into awarded. */
+  /** Framework grain or a ceiling-only contract selection. */
   readonly valueCeilingSum: string | null;
   /** Contract grain only: Σ modification-adjusted value (anchored chains). */
   readonly valueModAdjustedSum: string | null;
@@ -398,7 +401,7 @@ const CA_MONEY_SHAPE_UNSERVED =
   'this answer is not yet served for contract awards from the money build (stats, series, records and breakdowns by authority, supplier, CPV level, procedure type and buyer county are)';
 /** Every money-build contract records page (PROC-KB0Z). */
 const CA_MONEY_RECORDS_NOTE =
-  'contract records are the money build’s records of this scope, one per contract, in its order: date, valueRon (the lei the figures count, null where they count none), status, kind and CPV are the build’s, so the pages sum to the figures; title, buyer and supplier come from the published contract-award records (a joint award names no supplier)';
+  'contract records are the money build’s records, one per contract. The build supplies date, valueRon, status, kind and CPV. Values reconcile across all pages by kind. Limits can overlap orders. These records do not establish payment. The published records supply title, buyer and supplier. A joint award names no supplier.';
 /** A money-build contract records page with a row the published records no longer hold. */
 const caMoneyDetailsMissingNote = (missing: number): string =>
   `${String(missing)} record(s) on this page have no published contract-award details now (detailsAvailable false: not in the current release or before its published floor, or the contract-award records are not served): they are listed with the money build’s figures, without title, buyer or supplier`;
@@ -508,6 +511,21 @@ const frameworkRolePopulationNarrows = (
   frameworkRolePopulationWithin(numerator, denominator) &&
   frameworkRolePopulation(numerator) !== frameworkRolePopulation(denominator);
 
+// The money build uses one internal amount column. Keep its spend gate, but
+// describe the actual records selected, even when a value happens to be missing.
+const contractBasis = (scope: AnalysisScope): 'awarded' | 'mixed' | 'ceiling' => {
+  const shapes = recordShapesOf(scope);
+  if (!shapes.some((x) => x.valueKind === 'framework_ceiling')) return 'awarded';
+  return shapes.some((x) => x.valueKind === 'awarded') ? 'mixed' : 'ceiling';
+};
+const servesContractMoney = (gen: ActiveGeneration, grain: AnalysisGrain): boolean =>
+  grain === 'contract' &&
+  gen.capabilities.contractMoneyV3 === true &&
+  gen.capabilities.contractMoneyV3Unavailable !== true;
+const mixedNote =
+  'Framework ceilings may overlap awards. Awards include ordinary contracts and call-offs. Ceilings are limits. Neither proves payment.';
+const ceilingNote = 'Framework ceilings are limits. They do not measure orders or payments.';
+
 /** Scope-derived caveats appended to every envelope of a shape. */
 const scopeNotes = (
   grain: AnalysisGrain,
@@ -518,6 +536,11 @@ const scopeNotes = (
   ...grainNotes(grain, gen.capabilities),
   ...sourceNotes(grain, gen.sourceCapture),
   ...(gen.notes ?? []),
+  ...(servesContractMoney(gen, grain) && recordShapesOf(scope).length === 0
+    ? [
+        'The contract kind and role have no records in common. Framework agreements require frameworkRole=framework_ceiling or all.',
+      ]
+    : []),
   ...(grain === 'contract' &&
   gen.capabilities.contractMoneyV3 === true &&
   scope.supplierCui !== undefined
@@ -1008,7 +1031,7 @@ const statsBlockFor = async (
       : { ron: null, caveats: [] as readonly string[] };
   const withheld = withheldD.ron !== null ? d(withheldD.ron).toFixed(MONEY_DP) : null;
 
-  return ok({
+  const result: AnalysisStatsBlock = {
     grain,
     recordCount: read.rows,
     withValueCount: read.withValue,
@@ -1033,7 +1056,73 @@ const statsBlockFor = async (
       moneyAllowed,
       [...noValueCaveats, ...basisCaveats, ...withheldD.caveats, ...scopeNotes(grain, scope, gen)]
     ),
-  });
+  };
+  return ok(
+    servesContractMoney(gen, grain)
+      ? contractStats(result, scope, moneyAllowed, read.contractAmounts)
+      : result
+  );
+};
+
+// The only projection of contract stats, including share operands. Parts
+// come from the same authorized read, after the spend gate.
+const contractStats = (
+  block: AnalysisStatsBlock,
+  scope: AnalysisScope,
+  moneyAllowed: boolean,
+  amounts: AnalysisStatsRead['contractAmounts']
+): AnalysisStatsBlock => {
+  if (block.meta.counts === null) return block;
+  const basis = contractBasis(scope);
+  if (basis === 'awarded') return block;
+  const mixed = basis === 'mixed';
+  const note = mixed ? mixedNote : ceilingNote;
+  const { meta } = block;
+  return {
+    ...block,
+    ...(moneyAllowed && mixed && amounts !== undefined ? { contractAmounts: amounts } : {}),
+    valueAwardedSum: null,
+    avgValueAwarded: null,
+    valueCeilingSum: mixed ? null : block.valueAwardedSum,
+    valueWithheldAssociationSum: mixed ? null : block.valueWithheldAssociationSum,
+    moneyVerdicts: block.moneyVerdicts.map((v) =>
+      v.measure !== 'valueAwardedSum'
+        ? v
+        : mixed
+          ? { ...v, answerability: 'abstained', caveats: [...v.caveats, note] }
+          : { ...v, measure: 'valueCeilingSum' }
+    ),
+    meta: {
+      ...meta,
+      valueBasis: mixed || !moneyAllowed || meta.valueBasis === null ? null : 'ceiling',
+      caveats: [
+        ...meta.caveats.map((text) => {
+          if (text === NO_AWARDED_VALUES_CAVEAT)
+            return mixed
+              ? 'No eligible lei values were observed for this selection.'
+              : 'No eligible ceiling amount was observed.';
+          if (!mixed) return text;
+          if (text === CA_MONEY_JOINT_NOTE)
+            return 'A joint win counts as a record. Its price can be known even when the individual share is unknown. The joint value can recur across suppliers.';
+          if (text === CA_MONEY_VALUE_NOTE)
+            return 'Each contract counts once, any status. withValueCount includes only additive records with awarded status and a lei value. Other records can still have a price. This view does not report VAT inclusion or convert VAT.';
+          return text;
+        }),
+        note,
+        ...(scopeWindow(scope) !== undefined &&
+        meta.undatedInScope !== null &&
+        meta.undatedInScope.count !== '0'
+          ? [
+              `Period counts and amounts cover dated records only (${block.meta.counts.rows}). There are also undated records (${meta.undatedInScope.count}) whose period is unknown.`,
+            ]
+          : []),
+      ],
+      undatedInScope:
+        !mixed || meta.undatedInScope === null
+          ? meta.undatedInScope
+          : { ...meta.undatedInScope, valueRon: null },
+    },
+  };
 };
 
 /** Stats over an ALREADY-RESOLVED generation (share/facets reuse it — S1). */
@@ -1092,7 +1181,12 @@ const analysisSeriesRead = async (
     readonly build?: string;
   }
 ): Promise<Result<readonly AnalysisSeriesBlock[], ApiError>> => {
-  const { scope, bucket, measure } = input;
+  const { scope, bucket } = input;
+  const ceilingRequest =
+    scope.grain === 'contract' &&
+    input.measure === 'valueCeilingSum' &&
+    contractBasis(scope) === 'ceiling';
+  const measure = ceilingRequest ? 'valueAwardedSum' : input.measure;
 
   if (scope.grain !== undefined && policyFor(scope.grain, measure) === undefined) {
     return err(
@@ -1108,6 +1202,14 @@ const analysisSeriesRead = async (
   if (gcR.isErr()) return err(gcR.error);
   const requestGen = gcR.value.gen;
   const requestCov = gcR.value.cov;
+  if (
+    ceilingRequest &&
+    !servesContractMoney(sourceFor(requestGen, requestCov, 'contract').gen, 'contract')
+  ) {
+    return err(
+      invalidInput('The ceiling measure requires a ceiling-only contract money source.', 'measure')
+    );
+  }
   const routesR = (deps.routeAnalysis ?? routeAnalysis)(
     scope,
     'series',
@@ -1141,14 +1243,20 @@ const analysisSeriesRead = async (
       policy.valueBasis === 'modAdjusted' && supplierScoped(scope)
         ? SUPPLIER_SCOPE_NO_MOD_ADJUSTED
         : decideMoney(gen.quality, cov, grain, policy.valueBasis ?? anchorBasis(grain));
+    const v3 = servesContractMoney(gen, grain);
+    const basis = v3 ? contractBasis(scope) : undefined;
+    const mixed = basis === 'mixed';
+    const awardedSelector = measure === 'valueAwardedSum';
+    const ceiling = basis === 'ceiling' && awardedSelector;
+    const displayedMeasure = ceiling ? 'valueCeilingSum' : measure;
     const blockedBlock = (gated: GateDecision): AnalysisSeriesBlock => ({
       grain,
-      measure,
+      measure: displayedMeasure,
       bucket,
       points: [],
       meta: envelopeOn(
         gen,
-        policy,
+        (mixed || ceiling) && awardedSelector ? { ...policy, valueBasis: null } : policy,
         gated,
         gen.buildId,
         null,
@@ -1187,6 +1295,11 @@ const analysisSeriesRead = async (
     ]);
     if (!gated.allow) {
       blocks.push(blockedBlock(gated));
+      continue;
+    }
+
+    if (mixed && awardedSelector) {
+      blocks.push(blockedBlock({ allow: false, degraded: false, caveats: [mixedNote] }));
       continue;
     }
 
@@ -1230,7 +1343,7 @@ const analysisSeriesRead = async (
       if (row.month === null) continue;
       const label = bucketLabel(row.month, bucket);
       const previous = byBucket.has(label) ? (byBucket.get(label) ?? null) : null;
-      if (row.value === null) {
+      if (row.value === null || (v3 && awardedSelector && row.withValue === '0')) {
         if (!byBucket.has(label)) byBucket.set(label, null);
         continue;
       }
@@ -1277,13 +1390,23 @@ const analysisSeriesRead = async (
 
     blocks.push({
       grain,
-      measure,
+      measure: displayedMeasure,
       bucket,
       points,
-      meta: envelopeOn(gen, policy, gated, gen.buildId, reads, canonicalScope, spend.allow, [
-        ...seriesWithheldCaveats,
-        ...scopeNotes(grain, scope, gen),
-      ]),
+      meta: envelopeOn(
+        gen,
+        ceiling ? { ...policy, valueBasis: 'ceiling' } : policy,
+        gated,
+        gen.buildId,
+        reads,
+        canonicalScope,
+        spend.allow && !mixed,
+        [
+          ...seriesWithheldCaveats,
+          ...scopeNotes(grain, scope, gen),
+          ...(mixed ? [mixedNote] : basis === 'ceiling' ? [ceilingNote] : []),
+        ]
+      ),
     });
   }
   return ok(blocks);
@@ -1325,18 +1448,33 @@ const breakdownBlockFor = async (
   // the counts-only modification grain has NO money gate (spend = null).
   const spend = anchorMoneyGate(gen, cov, grain);
   const shapeR = shapeGate(gen, cov, grain, scope, { dimension });
+  const v3 = servesContractMoney(gen, grain);
+  const basis = v3 ? contractBasis(scope) : undefined;
+  const mixed = basis === 'mixed';
+  // A count ranking needs a count-ranked population before taking top N.
+  // Never label a mixed value ranking as a count ranking.
+  // A structurally invalid price comparison cannot depend on whether a
+  // supplier is disclosed or on the quality gate for a particular build.
+  if (mixed && rankByReq === 'value' && shapeR.allow) {
+    return err(
+      invalidInput(
+        'A value ranking cannot mix awards and framework ceilings. Select one basis or rank by count.',
+        'rankBy'
+      )
+    );
+  }
   const withheldR = shapeR.allow ? await caSupplierGate(deps, route, scope, gen) : ok([]);
   if (withheldR.isErr()) return err(withheldR.error);
   const blockGate = composeGates([shapeR, ...withheldR.value]);
   const spendGates = spend !== null ? [spend] : [];
-  const moneyAllowed = spend?.allow ?? false;
+  const moneyAllowed = spend?.allow === true && !mixed;
 
   // An explicit count request always ranks by count; value (explicit or the
   // default) still yields to the money gate — never rank by suppressed money.
   const requestedRankedBy: 'value' | 'count' =
-    rankByReq === 'count' || spend === null ? 'count' : spend.allow ? 'value' : 'count';
+    rankByReq !== 'count' && !mixed && spend?.allow === true ? 'value' : 'count';
   const gateSuppressedRank =
-    requestedRankedBy === 'count' && rankByReq !== 'count' && spend !== null;
+    requestedRankedBy === 'count' && rankByReq !== 'count' && spend?.allow === false;
   const rankPolicy = (basis: 'value' | 'count'): PolicyEntry =>
     anchorPolicy(
       grain,
@@ -1519,9 +1657,12 @@ const breakdownBlockFor = async (
       withValueCount: b.withValue,
       // valueAwardedSum stays awarded-only: on grains whose anchor money is a
       // DIFFERENT basis (frameworks → ceiling) it is null, never relabeled.
-      valueAwardedSum: anchorBasis(grain) === 'awarded' ? money : null,
+      valueAwardedSum: anchorBasis(grain) === 'awarded' && basis !== 'ceiling' ? money : null,
       valueSum: money,
-      shareOfScope: basisTotal.greaterThan(0) ? basisValue.div(basisTotal).toFixed(RATIO_DP) : null,
+      shareOfScope:
+        basisTotal.greaterThan(0) && (!v3 || rankedBy === 'count' || money !== null)
+          ? basisValue.div(basisTotal).toFixed(RATIO_DP)
+          : null,
       ...(supplierKinds &&
         b.kind === 'top' && {
           ...bucketNaming(b.key, names),
@@ -1545,8 +1686,7 @@ const breakdownBlockFor = async (
     grain === 'contract' && (supplierScoped(scope) || SUPPLIER_KEYED_DIMS.has(dimension));
   // The money build: a supplier scope's joint-win money is served as totals quote it; a supplier
   // breakdown shows joint wins as their own bucket (key joint), so nothing else is withheld.
-  const caMoneyBlock = grain === 'contract' && gen.capabilities.contractMoneyV3 === true;
-  const withheldD = caMoneyBlock
+  const withheldD = v3
     ? {
         ron: moneyAllowed && supplierScoped(scope) ? totals.valueWithheldAssociationSum : null,
         caveats: dimension === 'supplier' ? [CA_MONEY_SUPPLIER_BUCKETS_NOTE] : [],
@@ -1562,13 +1702,21 @@ const breakdownBlockFor = async (
     valueWithheldAssociationSum: withheldD.ron !== null ? d(withheldD.ron).toFixed(MONEY_DP) : null,
     meta: envelopeOn(
       gen,
-      policy,
+      basis === 'ceiling' && rankedBy === 'value' ? { ...policy, valueBasis: 'ceiling' } : policy,
       gate,
       gen.buildId,
       readsOf(totals),
       canonicalScope,
       moneyAllowed,
-      [...withheldD.caveats, ...scopeNotes(grain, scope, gen)]
+      [
+        ...withheldD.caveats,
+        ...scopeNotes(grain, scope, gen),
+        ...(mixed
+          ? [mixedNote, 'Ranked by record count.']
+          : basis === 'ceiling'
+            ? [ceilingNote]
+            : []),
+      ]
     ),
   });
 };
@@ -1879,6 +2027,47 @@ const analysisConcentrationRead = async (
 
 // ── share (a validated derivation over two stats reads, design §3.3) ───────────
 
+// A second spelling of the same population cannot make it a strict subset.
+// Leave every other filter, including the row filters, in the original comparison.
+const sharePopulation = (
+  numerator: AnalysisScope,
+  denominator: AnalysisScope,
+  moneyContracts: boolean,
+  legacyRoles: boolean
+): { readonly strict: boolean; readonly mixed: boolean } => {
+  const constraints = (scope: AnalysisScope): number =>
+    scopeDims(scope).length + scopeRowFilters(scope).length;
+  const narrower = (inner: AnalysisScope, outer: AnalysisScope, smaller: boolean): boolean =>
+    isSubsetScope(inner, outer) && (smaller || constraints(inner) > constraints(outer));
+
+  const { frameworkRole: numRole, ...num } = numerator;
+  const { frameworkRole: denRole, ...den } = denominator;
+  if (moneyContracts) {
+    const inner = recordShapesOf(numerator);
+    const outer = recordShapesOf(denominator);
+    const contained =
+      inner.length > 0 &&
+      inner.every((a) =>
+        outer.some((b) => a.contractKind === b.contractKind && a.valueKind === b.valueKind)
+      );
+    const numFilters = { ...num };
+    const denFilters = { ...den };
+    delete numFilters.recordKind;
+    delete denFilters.recordKind;
+    return {
+      strict: contained && narrower(numFilters, denFilters, inner.length < outer.length),
+      mixed: contractBasis(denominator) === 'mixed',
+    };
+  }
+  return {
+    strict: legacyRoles
+      ? frameworkRolePopulationWithin(numRole, denRole) &&
+        narrower(num, den, frameworkRolePopulationNarrows(numRole, denRole))
+      : narrower(numerator, denominator, false),
+    mixed: false,
+  };
+};
+
 const analysisShareRead = async (
   deps: AnalysisDeps,
   input: {
@@ -1917,34 +2106,13 @@ const analysisShareRead = async (
   const gcR = await genWithCoverage(deps.analysisRepo, input.build, numerator.grain);
   if (gcR.isErr()) return err(gcR.error);
   const { gen, cov } = gcR.value;
-  // STRICT subset: every denominator constraint set identically on the numerator,
-  // AND at least one additional numerator constraint — identical scopes are a
-  // tautology (share 1), not a derivation. Row filters (q/value bounds) count
-  // as narrowing constraints exactly like dimensions.
-  //
-  // frameworkRole is the one field whose PRESENCE can widen rather than narrow
-  // (`'all'` lifts the purchases-only default), so once the build publishes
-  // the column it is compared as a population, not as a field (Codex P1):
-  // the numerator's effective role must sit inside the denominator's, and only
-  // a genuinely smaller role counts as narrowing. Without a base build (legacy
-  // retired, or unreadable) the role keeps that meaning: the request is judged
-  // as the role-publishing build would judge it, and its grain then abstains.
-  const roleAware =
-    (gen.capabilities.frameworkRole || gen.capabilities.analysisBaseUnavailable === true) &&
-    numerator.grain === 'contract';
-  const { frameworkRole: numRole, ...numerWithoutRole } = numerator;
-  const { frameworkRole: denRole, ...denomWithoutRole } = denominator;
-  const subsetNum = roleAware ? numerWithoutRole : numerator;
-  const subsetDen = roleAware ? denomWithoutRole : denominator;
-  const roleWithin = !roleAware || frameworkRolePopulationWithin(numRole, denRole);
-  const roleNarrows = roleAware && frameworkRolePopulationNarrows(numRole, denRole);
-  const constraintCount = (scope: AnalysisScope): number =>
-    scopeDims(scope).length + scopeRowFilters(scope).length;
-  if (
-    !roleWithin ||
-    !isSubsetScope(subsetNum, subsetDen) ||
-    constraintCount(subsetNum) + (roleNarrows ? 1 : 0) <= constraintCount(subsetDen)
-  ) {
+  const numeratorSource = sourceFor(gen, cov, numerator.grain);
+  const moneyContracts = servesContractMoney(numeratorSource.gen, numerator.grain);
+  const legacyRoles =
+    numerator.grain === 'contract' &&
+    (gen.capabilities.frameworkRole || gen.capabilities.analysisBaseUnavailable === true);
+  const comparison = sharePopulation(numerator, denominator, moneyContracts, legacyRoles);
+  if (!comparison.strict) {
     return err(
       invalidInput(
         'numerator scope must be a STRICT subset of the denominator scope: every denominator constraint set identically on the numerator, plus at least one narrower constraint',
@@ -1954,7 +2122,6 @@ const analysisShareRead = async (
   }
 
   // The grain's ANCHOR money drives the ratio (ceiling on frameworks).
-  const numeratorSource = sourceFor(gen, cov, numerator.grain);
   const spend = decideMoney(
     numeratorSource.gen.quality,
     numeratorSource.cov,
@@ -1962,7 +2129,9 @@ const analysisShareRead = async (
     anchorBasis(numerator.grain)
   );
   const anchorMoneyOf = (block: AnalysisStatsBlock): string | null =>
-    numerator.grain === 'framework' ? block.valueCeilingSum : block.valueAwardedSum;
+    numerator.grain === 'framework' || (moneyContracts && block.meta.valueBasis === 'ceiling')
+      ? block.valueCeilingSum
+      : block.valueAwardedSum;
   const [numR, denR] = await Promise.all([
     statsWithGen(deps, gen, cov, numerator),
     statsWithGen(deps, gen, cov, denominator),
@@ -2006,6 +2175,20 @@ const analysisShareRead = async (
   let share: string | null = null;
   const numMoney = anchorMoneyOf(numBlock);
   const denMoney = anchorMoneyOf(denBlock);
+  // Eligibility is a property of the selection. Missing values cannot turn
+  // a ceiling and the awards under it into comparable money.
+  if (comparison.mixed) {
+    return ok({
+      share: null,
+      answerability: 'abstained',
+      numerator: numBlock,
+      denominator: denBlock,
+      caveats: [
+        ...caveats,
+        'Framework ceilings can overlap awards. The share requires one amount basis on both sides.',
+      ],
+    });
+  }
   if (denMoney === null || numMoney === null) {
     caveats.push(
       `${denMoney === null ? 'denominator' : 'numerator'} has no observed anchor-money values in scope — no ratio is derivable`
@@ -2020,7 +2203,12 @@ const analysisShareRead = async (
   }
   return ok({
     share,
-    answerability: degradedOperand === undefined ? 'served' : 'degraded',
+    answerability:
+      moneyContracts && share === null
+        ? 'abstained'
+        : degradedOperand === undefined
+          ? 'served'
+          : 'degraded',
     ...(degradedOperand?.meta.reason == null ? {} : { reason: degradedOperand.meta.reason }),
     numerator: numBlock,
     denominator: denBlock,

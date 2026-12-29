@@ -258,6 +258,36 @@ describe('the approved lane token (proof obligation)', () => {
     expect(actual).toEqual(expected);
   });
 
+  it('filters lower-level rows before pagination and isolates cached chapter pages', async () => {
+    const { deps } = await reseed();
+    const pool = required(admin, 'admin');
+    await pool.query(`
+      update budget.approved_budget_lines set subcapitol = case when record_index = 0 and measure_year = 2025 then '01' else '  ' end,
+        paragraf = '', articol = '', alineat = '',
+        grupa = case when record_index % 2 = 0 then '' end,
+        titlu = case when record_index = 1 then '10' when record_index % 2 = 1 then ' ' end
+      where interpretation_id = 'e2e:2025-sbad'
+    `);
+    const source = { edition: { editionId: E2025, form: 'STATE_BUDGET_AUTHORITY_DETAIL' } };
+    const before = (
+      await budgetApprovedRecords(deps, { input: { source }, first: 1 })
+    )._unsafeUnwrap();
+    expect(before.edges[0]?.node.recordIndex).toBe(0);
+    const input = { source, chapterLevelOnly: true };
+    const page = (await budgetApprovedRecords(deps, { input, first: 1 }))._unsafeUnwrap();
+    expect(page.edges[0]?.node.recordIndex).toBe(2);
+    expect(
+      (
+        await budgetApprovedRecords(deps, { input, first: 1, after: before.pageInfo.endCursor })
+      ).isErr()
+    ).toBe(true);
+    expect(
+      (
+        await budgetApprovedRecords(deps, { input: { source, chapterLevelOnly: false }, first: 1 })
+      )._unsafeUnwrap()
+    ).toEqual(before);
+  });
+
   it('detects an altered fund even if the public snapshot fields are unchanged', async () => {
     const h = await reseed();
     slotDrift = (rows) => rows.map((row) => ({ ...(row as object), fund: 'unexpected_fund' }));

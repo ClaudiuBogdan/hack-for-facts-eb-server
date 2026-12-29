@@ -1,4 +1,5 @@
 """Minimal invented company records. Each question has its own independent world."""
+from datetime import date
 import re
 
 SNAPSHOT = "get_company_snapshot"
@@ -18,6 +19,44 @@ NOTES = {
     "activity": "The unmatched ANAF code has no known CAEN revision or confirmed label.",
     "held": "An ANAF statement link points to a current query. Its contents can change.",
 }
+
+
+def annual_payment_rows(query, items, year):
+    """Select annual evidence after checking success and beneficiary. Currency coverage is separate."""
+    group = query.get("groupBy")
+    filters = query.get("filter")
+    if not isinstance(filters, dict) or set(filters) - {"beneficiaryCui", "year", "paymentDate"}:
+        return []
+    chosen = filters.get("year")
+    if chosen is not None:
+        if not isinstance(chosen, dict) or set(chosen) != {"eq"} or str(chosen["eq"]).strip() != str(year):
+            return []
+    period = filters.get("paymentDate")
+    bounds = {}
+    if period is not None and period != {}:
+        if not isinstance(period, dict) or set(period) != {"between"}:
+            return []
+        bounds = period["between"]
+        if not isinstance(bounds, dict) or set(bounds) - {"from", "to"}:
+            return []
+        try:
+            if any(not isinstance(s, str) or date.fromisoformat(s).isoformat() != s for s in bounds.values()):
+                return []
+        except ValueError:
+            return []
+    # A wider interval can supply a complete annual bucket. Never credit a partial year.
+    start, end = f"{year}-01-01", f"{year}-12-31"
+    if bounds.get("from", start) > start or bounds.get("to", end) < end:
+        return []
+    if group == "year":
+        matches = [row for row in items if row.get("key") == str(year)]
+        return matches if len(matches) == 1 else []
+    # Other breakdowns can only be combined if the entire selection is for
+    # this year and the service's 500-group cap cannot have cut it short.
+    if group not in ("component", "measure", "county") or len(items) >= 500:
+        return []
+    exact = bounds.get("from") == start and bounds.get("to") == end
+    return items if chosen is not None or exact else []
 
 
 def records(case):

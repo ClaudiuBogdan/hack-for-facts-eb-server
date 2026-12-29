@@ -60,6 +60,7 @@ export const buildAllSourcesApp = async (
     procurement: config.procurement,
     procurementWarmCache: false,
     ngoRegistryEnabled: true,
+    ngoFinderEnabled: config.ngoFinderEnabled ?? false,
     publicEnterprisesEnabled: true,
     anafSecondaryLinksEnabled: config.anafSecondaryLinksEnabled ?? false,
     electionsEnabled: true,
@@ -83,6 +84,9 @@ export const buildAllSourcesApp = async (
         },
       }),
       signingSecret: 'whsec_test',
+      ...(settings['CLERK_SECRET_KEY'] !== undefined && {
+        clerkSecretKey: settings['CLERK_SECRET_KEY'],
+      }),
     },
   });
   beforeReady?.(built.app);

@@ -244,6 +244,24 @@ describe('resolveReference routes dims + emits kernel ResolveHit (kind, not dim)
     expect(res.isOk() && res.value[0]?.kind).toBe('territory');
     expect(res.isOk() && res.value[0]?.value).toBe('54975');
   });
+  it.each(['Atelier 42 SRL', 'RO 42 Logistics', 'Școala nr. 42', 'J12/42/2020'])(
+    'keeps the complete name or registration token %s in name search',
+    async (q) => {
+      const deps = makeDeps();
+      const exact: string[] = [];
+      const identityRepo = {
+        ...deps.identityRepo,
+        findByCui: async (id: string) => {
+          exact.push(id);
+          return ok(null);
+        },
+      };
+      const result = await resolveReference({ ...deps, identityRepo }, 'organization', q, 5);
+      expect(exact).toEqual([]);
+      expect(result._unsafeUnwrap()).toMatchObject([{ value: '16054368', label: `org:${q}` }]);
+    }
+  );
+
   it('organization → kernel IdentityRepo (CUI as value)', async () => {
     const res = await resolveReference(makeDeps(), 'organization', 'someco', 5);
     expect(res.isOk() && res.value[0]?.kind).toBe('organization');

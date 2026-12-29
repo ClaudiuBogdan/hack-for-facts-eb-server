@@ -33,6 +33,7 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
     title: 'INS TEMPO dataset search',
     description:
       'Finds statistical datasets (serii statistice) by topic in the INS TEMPO catalog. Returns codes, titles, frequency, observed years and available geographic levels.',
+    strictInput: true,
     inputShape: {
       q: z
         .string()
@@ -106,10 +107,12 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
     title: 'INS territory codes',
     description:
       'Matches a locality, county or region to the geographic codes used in INS statistics, including SIRUTA and NUTS.',
+    strictInput: true,
     inputShape: {
       q: z.string().describe('Territory name (diacritic-insensitive substring).'),
       levels: z
         .array(levelSchema)
+        .min(1)
         .optional()
         .describe('Restrict to levels (NATIONAL, NUTS1, NUTS2, NUTS3, LAU).'),
       limit: z.number().int().min(1).max(50).optional(),
@@ -150,9 +153,10 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
     name: 'get_ins_territory_snapshot',
     title: 'Latest INS indicators for one place',
     description:
-      'Latest default values (ultimele date) across INS datasets for one territory. Incomplete defaults yield NO_DATA. AMBIGUOUS_GEOGRAPHY includes two examples of possible matches. Historical periods and exact source pins belong to the series.',
+      'Latest default observation per INS dataset for one territory. Missing defaults and ambiguous geography can leave values unavailable. Dated comparisons and specific units use get_ins_series.',
+    strictInput: true,
     inputShape: {
-      datasetCodes: z.array(z.string()).min(1).max(100),
+      datasetCodes: z.array(z.string().trim().min(1)).min(1).max(100),
       sirutaCode: z.string().optional(),
       territoryCode: z.string().optional(),
       territoryLevel: levelSchema.optional(),
@@ -176,6 +180,10 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
         ['TOTAL']
       );
       if (res.isErr()) return mcpToolError('ins_snapshot', res.error);
+      const returned = new Set(res.value.map(({ dataset }) => dataset.code));
+      const requested = new Set(codes.map((code) => code.trim().toUpperCase()));
+      const notReturned = [...requested].filter((code) => !returned.has(code));
+      const withValue = res.value.filter(({ observation }) => observation?.value != null).length;
       return {
         ok: true,
         kind: 'ins_snapshot',
@@ -189,6 +197,7 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
         items: res.value.map((v) => ({
           datasetCode: v.dataset.code,
           nameRo: v.dataset.nameRo,
+          dataStatus: v.dataset.dataStatus,
           matchStrategy: v.matchStrategy,
           geographicWitnesses: v.witnesses,
           geography: v.observation?.geography ?? null,
@@ -196,12 +205,18 @@ export const makeInsMcpTools = (deps: InsMcpDeps): readonly KernelMcpTool[] => {
           value: v.observation?.value ?? null,
           valueStatus: v.observation?.valueStatus ?? null,
           unit: v.observation?.unit.labelRo ?? null,
+          scaleFactor: v.observation?.unit.scaleFactor ?? null,
+          currency: v.observation?.currencyCode ?? null,
           link: datasetLink(v.dataset.code),
         })),
         meta: {
           requested: codes.length,
+          // Keep the existing observation count. An observed cell can have a null value.
           withData: res.value.filter((v) => v.observation !== null).length,
+          withValue,
+          notReturned,
         },
+        summary: `${String(withValue)} of ${String(requested.size)} distinct datasets returned a value. Each uses its own latest period.`,
       };
     },
   };

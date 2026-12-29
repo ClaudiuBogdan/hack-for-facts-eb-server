@@ -1,0 +1,228 @@
+/** Synthetic questions on the pinned reporting schema. No model or source account is needed. */
+import { sql, type Kysely } from 'kysely';
+import { ok } from 'neverthrow';
+import { expect } from 'vitest';
+
+import { makeBudgetMcpTools } from '@/modules/budget/shell/mcp/tools.js';
+import { makeBudgetRepo } from '@/modules/budget/shell/repo/budget-repo.js';
+import { makeBudgetDiscoveryRepo } from '@/modules/budget/shell/repo/discovery-repo.js';
+
+import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
+
+import type { ProdDatabase } from '@/modules/shared/index.js';
+
+type Fixture = (run: (db: Kysely<ProdDatabase>) => Promise<void>) => Promise<void>;
+
+const tool = (db: Kysely<ProdDatabase>, name: string) =>
+  makeBudgetMcpTools({
+    repo: makeBudgetRepo(db),
+    discovery: makeBudgetDiscoveryRepo(db, noNaturalPersonForms),
+    clientBaseUrl: 'https://fixture.invalid',
+  }).find((entry) => entry.name === name)!;
+
+const detailed = 'Executie bugetara detaliata';
+const institution = { entityCui: '831011', year: 2025 };
+
+export function registerBudgetMcpCases(
+  it: (name: string, run: () => Promise<void>) => void,
+  fixture: Fixture
+): void {
+  it('resolves an institution by CUI or Romanian name without counting a restricted match', async () =>
+    fixture(async (db) => {
+      await sql`insert into core.public_entities(cui,name,is_uat) values
+        ('831011','COMUNA PADUREA SENINA',true),
+        ('831012','Cămin cultural Comuna Pădurea Senină',false),
+        ('831013','Pădurea Senină',false)`.execute(db);
+      await sql`insert into core.organizations(cui,name,first_seen_source,privacy_class)
+        values ('831013','Example','test','restricted')`.execute(db);
+      const resolve = tool(db, 'resolve_budget_filter');
+      for (const q of ['Pădurea Senină', 'padurea senina']) {
+        const response = await resolve.handler({ dim: 'entity', q });
+        expect(response.items).toMatchObject([
+          { value: '831011', hint: 'UAT', ambiguous: true },
+          { value: '831012', ambiguous: true },
+        ]);
+      }
+      expect((await resolve.handler({ dim: 'entity', q: 'CUI: RO 831011' })).items).toMatchObject([
+        { value: '831011', ambiguous: false },
+      ]);
+      expect((await resolve.handler({ dim: 'entity', q: '831013' })).items).toEqual([]);
+      await sql`insert into budget.economic_classifications(economic_code,economic_name)
+        values ('20.99.71','Bunuri si servicii de probă')`.execute(db);
+      const code = await resolve.handler({ dim: 'economic', q: 'servicii de proba bunuri și' });
+      expect(code.items).toMatchObject([
+        { value: '20.99.71', label: 'Bunuri si servicii de probă' },
+      ]);
+    }));
+
+  it('excludes masked names before limiting institution search, but retains masked CUI lookup', async () =>
+    fixture(async (db) => {
+      await sql`insert into core.public_entities(cui,name,is_uat)
+        select (790100+i)::text, 'Brumăriu ' || i, false from generate_series(0,29) as i`.execute(
+        db
+      );
+      await sql`insert into core.public_entities(cui,name,is_uat) values
+        ('790210','Școala Gimnazială Brumăriu',false)`.execute(db);
+      const hidden = new Set(Array.from({ length: 30 }, (_, i) => String(790100 + i)));
+      const discovery = makeBudgetDiscoveryRepo(db, { naturalPersonCodes: async () => ok(hidden) });
+      for (const q of ['brumariu', 'BRUMĂRIU']) {
+        for (const limit of [1, 25]) {
+          const rows = (await discovery.resolve('entity', q, limit))._unsafeUnwrap();
+          expect(rows).toMatchObject([{ value: '790210', ambiguous: false }]);
+        }
+      }
+      const exact = (await discovery.resolve('entity', 'CIF 790100', 1))._unsafeUnwrap();
+      expect(exact).toMatchObject([{ value: '790100', ambiguous: false }]);
+      expect(exact[0]?.label).not.toContain('Brumăriu');
+    }));
+
+  it('keeps literal prefix matches in code order even when a child has a shorter name', async () =>
+    fixture(async (db) => {
+      await sql`insert into budget.economic_classifications(economic_code,economic_name)
+        values ('20.00.00','TITLUL II BUNURI SI SERVICII'),('20.01.01','Furnituri'),('20.09.99','Test')`.execute(
+        db
+      );
+      const repo = makeBudgetRepo(db);
+      const catalog = await repo.listEconomicClassifications({ search: '20', limit: 1 });
+      if (catalog.isErr()) throw new Error('catalog unavailable');
+      expect(catalog.value.items[0]?.code).toBe('20.00.00');
+      const byName = await repo.listEconomicClassifications({
+        search: 'servicii bunuri și',
+        limit: 1,
+      });
+      if (byName.isErr()) throw new Error('label unavailable');
+      expect(byName.value.items[0]?.code).toBe('20.00.00');
+      const direct = await repo.listEconomicClassifications({ search: '20.09.99', limit: 1 });
+      if (direct.isErr()) throw new Error('direct lookup unavailable');
+      expect(direct.value.items[0]?.code).toBe('20.09.99');
+    }));
+
+  it('distinguishes a catalog heading, its direct bookings and the entire family', async () =>
+    fixture(async (db) => {
+      await sql`insert into budget.economic_classifications(economic_code,economic_name)
+        values ('20.00.00','TITLUL II BUNURI SI SERVICII')`.execute(db);
+      await sql`insert into budget.functional_classifications(functional_code,functional_name)
+        values ('65.00.00','Invatamant')`.execute(db);
+      await sql`insert into budget.execution_line_items
+        (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,
+         budget_sector_id,account_category,functional_code,economic_code,ytd_amount,is_yearly)
+        select 'test-headings',n::text,n,2025,12,'831011',${detailed},2,'ch',fn,ec,amount,true
+        from (values (1,'65.00.00','10.01.01',800.00),
+                     (2,'65.00.00','20.01.01',-74.50),
+                     (3,'65.03.02','10.01.01',4400.00),
+                     (4,'65.04.01','20.01.01',2874.50),
+                     (5,'84.03.02','20.02.00',1000.00))
+           as sample(n,fn,ec,amount)`.execute(db);
+      const lookup = tool(db, 'resolve_budget_filter');
+      const aggregate = tool(db, 'aggregate_budget_by_classification');
+      const q = { ...institution, groupBy: 'total' };
+      const goods = await lookup.handler({ dim: 'economic', q: 'Bunuri și servicii' });
+      expect(goods.items?.[0]).toMatchObject({
+        value: '20.00.00',
+        hint: expect.stringContaining('economicPrefix="20"'),
+      });
+      expect(await aggregate.handler({ ...q, economicCodes: ['20.00.00'] })).toMatchObject({
+        ok: true,
+        value: null,
+        items: [],
+      });
+      expect(await aggregate.handler({ ...q, economicPrefix: '20' })).toMatchObject({
+        ok: true,
+        value: '3800',
+      });
+      expect(await aggregate.handler({ ...q, economicCodes: ['20.02.00'] })).toMatchObject({
+        ok: true,
+        value: '1000',
+      });
+      const education = await lookup.handler({ dim: 'functional', q: 'Învățământ' });
+      expect(education.items?.[0]).toMatchObject({
+        value: '65.00.00',
+        hint: expect.stringContaining('functionalPrefix="65"'),
+      });
+      expect(await aggregate.handler({ ...q, functionalCodes: ['65.00.00'] })).toMatchObject({
+        ok: true,
+        value: '725.5',
+      });
+      const all = await aggregate.handler({ ...q, functionalPrefix: '65' });
+      expect(all).toMatchObject({ ok: true, value: '8000', items: [{ lineCount: 4 }] });
+      expect(new URL(all.link!).searchParams.get('filter')).toContain(
+        '"functional_prefixes":["65"]'
+      );
+    }));
+
+  it('keeps corrections beyond a page and excludes income prefixes, including a synthetic descendant', async () =>
+    fixture(async (db) => {
+      // 104 groups sum to 10,556. The correction on the last code belongs to the total even when its group falls off the page.
+      await sql`insert into budget.execution_line_items
+        (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,
+         budget_sector_id,account_category,functional_code,ytd_amount,is_yearly)
+        select 'test-income',n::text,n,2025,12,'831011',${detailed},2,'vn',code,amount,true
+        from (
+          select i n, '12.' || lpad((i/40+1)::text,2,'0') || '.' || lpad((i%40+1)::text,2,'0') code, 50+i amount
+            from generate_series(0,103) i
+          union all values
+            (104,'12.03.24',-305.45),(105,'36.02.05',459),(106,'37.02.03',220),
+            (107,'37.02.04',-27.20),(108,'47.02.04',60.60),(109,'47.02.04',-35.20),
+            (110,'37.02.09',42.80),(111,'47.02.03',120),(112,'36.02.07',55.25),
+            (113,'37.02.03.99',90.15)
+        ) as sample`.execute(db);
+      const read = tool(db, 'aggregate_budget_by_classification');
+      const q = { ...institution, accountCategory: 'INCOME', groupBy: 'total' };
+      expect(await read.handler({ ...q, groupBy: 'functional', limit: 100 })).toMatchObject({
+        value: '10921.15',
+        coverage: { buckets: 100, valueScope: 'returned_buckets' },
+      });
+      expect(await read.handler(q)).toMatchObject({
+        value: '11235.95',
+        coverage: { valueScope: 'matching_lines' },
+      });
+      expect(await read.handler({ ...q, excludeTransfers: true })).toMatchObject({
+        value: '10468.6',
+        items: [{ lineCount: 108 }],
+      });
+      expect(
+        await read.handler({
+          ...q,
+          functionalCodes: ['36.02.05', '37.02.03', '37.02.04', '47.02.04'],
+        })
+      ).toMatchObject({ value: '677.2' });
+    }));
+
+  it('ranks the net economic groups after aggregating across functions', async () =>
+    fixture(async (db) => {
+      await sql`insert into budget.execution_line_items
+       (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,
+        budget_sector_id,account_category,functional_code,economic_code,ytd_amount,is_yearly)
+       select 'test-expense',n::text,n,2025,12,'831011',${detailed},2,'ch',fn,ec,amount,true
+       from (values (1,'65.01.01','20.01.01',550.50),(2,'65.01.02','20.01.01',-75.50),
+        (3,'65.02.01','20.02.01',260),(4,'65.02.02','20.02.01',250),
+        (5,'65.01.01','51.01.01',840),(6,'84.01.01','20.01.01',990))
+       as sample(n,fn,ec,amount)`.execute(db);
+      const read = tool(db, 'aggregate_budget_by_classification');
+      const q = { ...institution, functionalPrefix: '65', excludeTransfers: true };
+      expect(
+        await read.handler({ ...q, groupBy: 'economic', minAmount: '500', limit: 1 })
+      ).toMatchObject({
+        value: '510',
+        items: [{ economicCode: '20.02.01', lineCount: 2 }],
+        meta: { linkScope: 'classification_before_minimum' },
+      });
+      expect(await read.handler({ ...q, groupBy: 'total' })).toMatchObject({ value: '985' });
+    }));
+
+  it('keeps the series and its latest-period link inside the requested years', async () =>
+    fixture(async (db) => {
+      await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
+      const series = tool(db, 'get_budget_timeseries');
+      const both = await series.handler({ cui: '111' });
+      expect(both.items).toMatchObject([{ periodLabel: '2023' }, { periodLabel: '2024' }]);
+      const earlier = await series.handler({ cui: '111', yearTo: 2023 });
+      expect(earlier.items).toEqual(both.items?.slice(0, 1));
+      expect(new URL(earlier.link!).searchParams.get('year')).toBe('2023');
+      const later = await series.handler({ cui: '111', yearFrom: 2024 });
+      expect(later.items).toEqual(both.items?.slice(1));
+      const absent = await series.handler({ cui: '111', year: 2025 });
+      expect(absent.items).toEqual([]);
+      expect(absent.link).toBeUndefined();
+    }));
+}

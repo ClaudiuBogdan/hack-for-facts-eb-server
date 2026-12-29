@@ -4,6 +4,9 @@ import { MAX_SEARCH_TERMS, searchTerms } from './search-policy.js';
 
 /** "RO1234567890", "CUI 1234567890", "C.I.F.: RO 1234567890": the number is the code. */
 const TAX_CODE = /^(?:(?:C\.?U\.?I\.?|C\.?I\.?F\.?)[\s:]*)?(?:RO\s*)?([1-9]\d{1,9})$/iu;
+/** A complete tax identifier, never a sequence embedded in a name. */
+export const taxCodeOf = (text: string): string | undefined => TAX_CODE.exec(text.trim())?.[1];
+
 /** The trade register's old number: J99/123/1000. */
 const OLD_NUMBER = /^([JFC])(\d{1,2})\s?\/\s?(\d{1,6})\s?\/\s?(\d{4})$/iu;
 /** Its new number: letter, year, order in six digits, county in two, a check digit. */
@@ -26,7 +29,7 @@ const countyForms = (county: string): readonly string[] => {
 };
 
 const numberForms = (text: string): readonly string[] | undefined => {
-  const code = TAX_CODE.exec(text)?.[1];
+  const code = taxCodeOf(text);
   if (code !== undefined) return [code];
   const [, oldLetter = '', oldCounty = '', oldOrder = '', oldYear = ''] =
     OLD_NUMBER.exec(text) ?? [];

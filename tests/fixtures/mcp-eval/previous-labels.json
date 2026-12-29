@@ -119,6 +119,10 @@
     "title": "Get PNRR Entity",
     "description": "PNRR profile for an entity by CUI: payment totals (cash), commitment totals (obligations), and procurement (acquisitions and participant relationships; winning-role policy unresolved). Grains are reported separately and never summed."
   },
+  "get_pnrr_firm_participation": {
+    "title": "PNRR participation for one firm",
+    "description": "PNRR participation rows and distinct purchases for one CUI in buyer declarations across all roles. Independent of project data. Excludes purchases by the firm itself. No win or payment totals."
+  },
   "rank_pnrr_contractors": {
     "title": "Rank PNRR Contractors",
     "description": "Rank PNRR organizations with a CUI by participant-row count. All by options use that count, including the legacy aliases value and awards. A participant row is not necessarily a win. Amounts are unavailable; relationships with the same beneficiary and contractor CUI are excluded."
@@ -202,6 +206,10 @@
   "aggregate_budget_by_classification": {
     "title": "Structură pe clasificații Transparenta.eu",
     "description": "Annual execution spending or income by functional and economic classification, optionally for one entity. The value is the exact RON subtotal of returned buckets after minAmount and limit (default 50). A capped list cannot establish the total for the entire scope. With no matching buckets the subtotal is null."
+  },
+  "compare_budget_lines": {
+    "title": "Budget changes by classification",
+    "description": "Largest increases, decreases or differences in execution (diferențe de cheltuieli și venituri) by code. Two years for one CUI or two CUIs in one year. Signed change is to minus from, nominal RON. Codes missing on one side are unpaired."
   },
   "get_budget_timeseries": {
     "title": "Evoluție bugetară Transparenta.eu",
@@ -394,6 +402,10 @@
   "rank_parliament_vote_cohesion": {
     "title": "Rank Parliament Vote Cohesion",
     "description": "Party cohesion over a bounded vote set: a billKey, OR a chamber + from + to date window (hard cap 500 votes). Returns per-group for/against/abstain/absent percentages and a Rice cohesion index."
+  },
+  "get_parliament_vote": {
+    "title": "Recorded votes by parliamentary group",
+    "description": "One parliamentary vote (vot nominal) by exact key. Reported tally, motion, group counts, conflicts and any official source. The division result alone does not establish a bill’s fate or individual attendance."
   },
   "search_parliament_speeches": {
     "title": "Search Parliament Speeches",

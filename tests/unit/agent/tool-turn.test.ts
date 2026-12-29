@@ -7,7 +7,8 @@ import { DATASETS, DATASET_IDS, type Dataset } from '@/modules/agent/core/tool-c
 import { ChatRequestSchema } from '@/modules/agent/core/types.js';
 import { makeToolRouter } from '@/modules/agent/shell/tools/tool-turn.js';
 
-import { measure } from '../../../scripts/mcp-eval/report.js';
+import { coverage, measure } from '../../../scripts/mcp-eval/report.js';
+import analytical from '../../fixtures/mcp-eval/analytical.json' with { type: 'json' };
 import { challenges } from '../../fixtures/mcp-eval/challenges.js';
 import { validation } from '../../fixtures/mcp-eval/validation.js';
 import { syntheticCnp } from '../../fixtures/parliament/synthetic-cnp.js';
@@ -58,6 +59,45 @@ const execute = async (
 };
 
 describe('bounded bilingual selection', () => {
+  it.each([
+    ['What was the 2024 turnover of the company with CUI 123456?', 'get_company_financials'],
+    ['Ce cifră de afaceri a avut firma cu CUI 123456 în 2024?', 'get_company_financials'],
+    ['La votul senat:44-A, cum a votat grupul Nord?', 'get_parliament_vote'],
+    ['Compare group voting cohesion in the Senate.', 'rank_parliament_vote_cohesion'],
+    ['Rezultatul votului din Senat pentru legea X', 'get_parliament_law_lineage'],
+    ['Largest spending increase by economic code between 2022 and 2023?', 'compare_budget_lines'],
+    ['Compară diferențele pe coduri în execuția detaliată de cheltuieli.', 'compare_budget_lines'],
+    [
+      'State budget revenue series of own-year approvals. Was there an increase?',
+      'get_budget_approved_series',
+    ],
+    ['Cifra de afaceri din bilanțuri pe județe și ani', 'aggregate_companies'],
+    [
+      'Which supplier led by direct acquisition count? Are these payments?',
+      'aggregate_procurement',
+    ],
+    ['Progres la ultima dată observată în istoricul PNRR', 'get_pnrr_project_history'],
+  ])('keeps the requested operation on the initial menu: %s', (q, target) => {
+    const current = buildToolIndex(names).select(q);
+    expect(current.initial).toContain(target);
+    expect(current.initial.length).toBeLessThanOrEqual(PACK_SIZE);
+    expect(buildToolIndex(names.filter((n) => n !== target)).select(q).initial).not.toContain(
+      target
+    );
+  });
+
+  it('respects explicit datasets even when the question mentions a different analysis', () => {
+    const index = buildToolIndex(names);
+    for (const [q, dataset, other] of [
+      ['Turnover for firms by county', 'statements', 'aggregate_companies'],
+      ['Top supplier in direct acquisitions', 'direct', 'aggregate_procurement'],
+      ['Vote cdep:901101', 'acts', 'get_parliament_vote'],
+    ] as const) {
+      const current = index.select(q, dataset);
+      expect([...current.initial, ...[...current.expansions.values()].flat()]).not.toContain(other);
+    }
+  });
+
   it('keeps every operation in one pack with a stable id', () => {
     const groups = DATASET_IDS.flatMap((id) => Object.entries(DATASETS[id].packs));
     expect(new Set(groups.map(([id]) => id)).size).toBe(groups.length);
@@ -79,6 +119,134 @@ describe('bounded bilingual selection', () => {
     }
     expect(rows.filter((r) => r.arm === 'explicit' && !r.reachable)).toEqual([]);
   });
+  it('admits a complete tool path for each bilingual analytical case', () => {
+    const index = buildToolIndex(names);
+    for (const { ro, en, paths } of Object.values(analytical)) {
+      for (const question of [ro, en]) {
+        const view = index.select(question);
+        expect(view.initial.length).toBeLessThanOrEqual(PACK_SIZE);
+        expect(
+          paths.some((path) => coverage(view, path).reachable),
+          question
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('keeps name lookup and NGO financial statements reachable in one expansion', () => {
+    const index = buildToolIndex(names);
+    for (const text of [
+      'How did their revenue change?',
+      'Cum au evoluat veniturile?',
+      'Cheltuielile Fundației Exemplu în 2018',
+    ]) {
+      const { initial, expansions } = index.select(text);
+      const required = ['list_ngo_registry_records', 'get_ngo_organization_profile'];
+      expect(
+        [...expansions.values()].some((pack) =>
+          required.every((key) => initial.includes(key) || pack.includes(key))
+        )
+      ).toBe(true);
+    }
+    const limited = buildToolIndex(names.filter((name) => name !== 'get_ngo_organization_profile'));
+    const view = limited.select('Fundația Exemplu, venituri și bilanț');
+    expect([...view.initial, ...[...view.expansions.values()].flat()]).not.toContain(
+      'get_ngo_organization_profile'
+    );
+  });
+
+  it('keeps the historic observation lookup and an optional fiscal follow-up accessible', () => {
+    const index = buildToolIndex(names);
+    const history = index.select('Show the historical record of this nonprofit');
+    expect(history.initial).toContain('get_ngo_registry_record');
+    const question = index.select(
+      'Câte înregistrări și numere de registru apar pentru ONG în județ? Sunt finanțate?'
+    );
+    expect(
+      coverage(question, [
+        'list_ngo_registry_records',
+        'get_ngo_registry_profile',
+        'get_ngo_organization_profile',
+        'get_ngo_profile_overview',
+      ]).reachable
+    ).toBe(true);
+  });
+
+  it.each([
+    [
+      'Which authority oversees this AMEPIP enterprise and its arrears?',
+      'get_public_enterprise_profile',
+    ],
+    ['Ce venituri a raportat acest ONG?', 'get_ngo_organization_profile'],
+    ['Latest default INS values for a county', 'get_ins_territory_snapshot'],
+    [
+      'Municipal disclosure of organisation charts by town halls',
+      'aggregate_primarii_transparency',
+    ],
+  ])('keeps the first page useful for %s', (text, needed) => {
+    const choice = buildToolIndex(names).select(text);
+    expect(choice.initial).toContain(needed);
+    expect(choice.initial.length).toBeLessThanOrEqual(PACK_SIZE);
+  });
+
+  it('can follow observed multi-step routes within a single expansion', () => {
+    const index = buildToolIndex(names);
+    const cases = [
+      {
+        prompt: analytical.dates,
+        steps: ['get_ngo_profile_overview', 'get_ngo_organization_profile'],
+      },
+      {
+        prompt: analytical.pair,
+        steps: [
+          'list_election_events',
+          'list_election_contests',
+          'list_election_result_scopes',
+          'get_election_result',
+        ],
+      },
+    ];
+    for (const { prompt, steps } of cases)
+      for (const text of [prompt.en, prompt.ro]) {
+        const view = index.select(text);
+        expect(view.initial.length).toBeLessThanOrEqual(PACK_SIZE);
+        expect(coverage(view, steps).reachable, text).toBe(true);
+      }
+  });
+  it('does not redirect a company or expand outside the selected register', () => {
+    const index = buildToolIndex(names);
+    for (const text of [
+      'Check an inactive company and its tax registration',
+      'Inactivitatea fiscală a firmei Exemplu SRL',
+    ]) {
+      expect(index.select(text).initial).toContain('get_company_snapshot');
+      expect(index.select(text).initial).not.toContain('get_ngo_organization_profile');
+    }
+    const explicit = index.select(analytical.dates.en, 'companies');
+    expect([...explicit.initial, ...[...explicit.expansions.values()].flat()]).not.toContain(
+      'get_ngo_organization_profile'
+    );
+  });
+
+  it('keeps commercial and mixed questions focused while recognizing fiscal dates', () => {
+    const index = buildToolIndex(names);
+    for (const text of [
+      'Verifică inactivitatea fiscală ANAF pentru Exemplu SA',
+      'PFA Exemplu inactiv fiscal',
+      'Is this supplier fiscally inactive?',
+    ]) {
+      expect(index.select(text).initial, text).not.toContain('get_ngo_organization_profile');
+    }
+    const ngo = index.select('Care este data inactivității fiscale pentru Asociația Exemplu?');
+    expect(ngo.initial).toContain('get_ngo_organization_profile');
+    const mixed = index.select(
+      'Compare the INS population series in this county to the election votes.'
+    );
+    expect(mixed.initial).toEqual(
+      expect.arrayContaining(['get_ins_series', 'resolve_ins_territory'])
+    );
+  });
+
   it('uses only registered definitions, with no silent fallback to a different dataset', () => {
     const index = buildToolIndex([direct]);
     expect(index.datasets.map((d) => d.id)).toEqual(['direct']);

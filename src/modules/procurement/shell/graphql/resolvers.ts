@@ -511,6 +511,8 @@ export const makeProcurementResolvers = (
             valueRon: item.valueRon,
             status: item.status,
             recordKind: item.recordKind,
+            contractKind: item.contractKind ?? null,
+            valueKind: item.valueKind ?? null,
             cpvCode: item.cpvCode,
             cpvLabel: item.cpvLabel ?? null,
             detailsAvailable: item.detailsAvailable ?? null,

@@ -13,6 +13,7 @@ const querySchema = z.object({
   endMonth: z.number().int().min(1).max(12).default(12),
   page: z.number().int().min(1).max(10000).default(1),
   pageSize: z.number().int().min(1).max(100).default(25),
+  excludeTransfers: z.literal(false).nullish(),
 });
 
 export const makeCommitmentPeriodTool = (repo: BudgetPeriodRepo): KernelMcpTool => ({
@@ -25,7 +26,9 @@ export const makeCommitmentPeriodTool = (repo: BudgetPeriodRepo): KernelMcpTool 
     const parsed = querySchema.safeParse(args);
     if (!parsed.success)
       return mcpToolError('commitment_periods', invalidInput('Invalid period query'));
-    const result = await listCommitmentPeriods(repo, parsed.data);
+    const { excludeTransfers, ...query } = parsed.data;
+    void excludeTransfers;
+    const result = await listCommitmentPeriods(repo, query);
     return result.isErr()
       ? mcpToolError('commitment_periods', result.error)
       : { ok: true, kind: 'commitment_periods', item: result.value };

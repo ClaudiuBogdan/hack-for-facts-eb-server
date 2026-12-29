@@ -422,3 +422,161 @@ describe('PNRR project API surfaces', () => {
     });
   });
 });
+
+describe('PNRR history observations', () => {
+  const opening: PnrrProject = {
+    ...PROJECT,
+    projectKeyVersion: 'project_key_v1',
+    physicalProgressRatio: 0.175,
+    financialProgressRatio: 0.1,
+  };
+  const latest: PnrrProject = {
+    ...opening,
+    snapshotDate: '2026-07-12',
+    sourceObservationId: 'other',
+    snapshotId: 'snapshot-2',
+    physicalProgressRatio: 1,
+    financialProgressRatio: 0.635,
+  };
+  const history = (items: PnrrProject[], rotate = false) => {
+    let calls = 0;
+    const repo: PnrrRepository = {
+      ...repoStub(),
+      getCurrentRelease: async () =>
+        ok(rotate && calls++ > 0 ? { ...RELEASE, releaseId: 'later' } : RELEASE),
+      getProjectHistory: async () => ok(items),
+    };
+    const tool = makePnrrMcpTools({ repo, clientBaseUrl: 'https://demo.invalid' }).find(
+      (t) => t.name === 'get_pnrr_project_history'
+    );
+    if (tool === undefined) throw new Error('History tool missing');
+    return (args: Record<string, unknown> = { view: 'progress' }) =>
+      tool.handler({ key: opening.projectKey, ...args });
+  };
+
+  it('keeps observations as the default and computes only percentage point differences', async () => {
+    const read = history([opening, latest]);
+    expect(await read({})).toMatchObject({ ok: true, items: [opening, latest] });
+    expect(await read({ view: 'records' })).toEqual(await read({}));
+    const progress = await read();
+    expect(progress).toMatchObject({
+      ok: true,
+      items: [
+        {
+          snapshotDate: opening.snapshotDate,
+          physicalPercent: '17.5',
+          financialPercent: '10',
+          sourceUrl: opening.sourceUrl,
+        },
+        {
+          snapshotDate: latest.snapshotDate,
+          physicalPercent: '100',
+          financialPercent: '63.5',
+          sourceObservationId: 'other',
+        },
+      ],
+      meta: {
+        reason: null,
+        physicalChangePoints: '82.5',
+        financialChangePoints: '53.5',
+        limitReached: false,
+      },
+    });
+    expect(progress.items?.[0]).not.toHaveProperty('beneficiaryName');
+    expect(progress.items?.[0]).not.toHaveProperty('contractTitle');
+    expect(progress.summary).toContain('neither completion nor payment');
+  });
+
+  it('keeps reported receipts, counts and missing amounts distinct from progress', async () => {
+    const read = history([
+      { ...opening, paidEur: null, receivedAmountRon: null, receivedEur: null, paymentCount: null },
+      {
+        ...latest,
+        paidEur: '0',
+        receivedAmountRon: '12000.00',
+        receivedEur: null,
+        paymentCount: 0,
+      },
+    ]);
+    const result = await read();
+    expect(result).toMatchObject({
+      items: [
+        { paidEur: null, receivedAmountRon: null, receivedEur: null, paymentCount: null },
+        { paidEur: '0', receivedAmountRon: '12000.00', receivedEur: null, paymentCount: 0 },
+      ],
+      meta: { financialChangePoints: '53.5' },
+    });
+    expect(result.summary).toContain('separate from settlement');
+  });
+
+  it('does not clamp, coalesce missing observations or sum cumulative values', async () => {
+    const read = history([
+      { ...opening, physicalProgressRatio: 0, financialProgressRatio: 1.21 },
+      { ...latest, physicalProgressRatio: null, financialProgressRatio: 0.915 },
+    ]);
+    expect(await read()).toMatchObject({
+      items: [
+        { physicalPercent: '0', financialPercent: '121' },
+        { physicalPercent: null, financialPercent: '91.5' },
+      ],
+      meta: { physicalChangePoints: null, financialChangePoints: '-29.5' },
+    });
+  });
+
+  it('does not select a winner for same-day observations, even at the sample limit', async () => {
+    const read = history([
+      ...Array.from({ length: 7 }, (_, i) => ({ ...opening, sourceObservationId: String(i) })),
+      { ...latest, physicalProgressRatio: 0.67 },
+      { ...latest, sourceObservationId: 'repeat', physicalProgressRatio: 0.71 },
+    ]);
+    const result = await read();
+    expect(result).toMatchObject({
+      meta: {
+        shown: 6,
+        endpointObservations: 9,
+        reason: 'multiple_observations_on_boundary',
+        physicalChangePoints: null,
+        financialChangePoints: null,
+      },
+    });
+    expect(result.items?.slice(-2)).toMatchObject([
+      { physicalPercent: '67' },
+      { physicalPercent: '71' },
+    ]);
+  });
+
+  it.each([
+    { items: [], reason: 'no_observation' },
+    { items: [opening], reason: 'one_date' },
+    { items: [PROJECT, latest], reason: 'identity_unconfirmed' },
+    { items: [opening, { ...latest, projectKey: 'other' }], reason: 'identity_unconfirmed' },
+    { items: [opening, { ...latest, endpointName: 'other' }], reason: 'identity_unconfirmed' },
+  ])('withholds changes for $reason', async ({ items, reason }) => {
+    expect(await history(items)()).toMatchObject({
+      meta: { reason, physicalChangePoints: null, financialChangePoints: null },
+    });
+  });
+
+  it('reports the oldest-first bound without certifying a latest observation', async () => {
+    const read = history([...Array.from({ length: 1999 }, () => opening), latest]);
+    for (const args of [{}, { view: 'progress' }]) {
+      const out = await read(args);
+      expect(out).toMatchObject({ ok: true, meta: { limitReached: true } });
+      expect(out.summary).toContain('latest observation is not established');
+    }
+    expect(await read()).toMatchObject({
+      meta: { reason: 'history_limit', physicalChangePoints: null },
+    });
+  });
+
+  it('retains the release check before and after the read', async () => {
+    for (const out of [
+      await history([opening, latest])({ view: 'progress', assertReleaseId: 'another' }),
+      await history([opening, latest], true)(),
+    ]) {
+      expect(out).toMatchObject({ ok: false, errorCode: 'RELEASE_MISMATCH' });
+      expect(out).not.toHaveProperty('items');
+      expect(out).not.toHaveProperty('link');
+    }
+  });
+});

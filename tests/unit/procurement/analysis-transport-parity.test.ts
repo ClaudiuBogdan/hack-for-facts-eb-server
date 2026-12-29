@@ -55,6 +55,80 @@ const surfaces = (analysis: AnalysisRepo) => {
 };
 
 describe('GraphQL/MCP analysis parity', () => {
+  it.each([
+    { shape: 'stats', dimension: 'supplier' },
+    { shape: 'stats', topN: 5 },
+    { shape: 'stats', bucket: 'year' },
+    { shape: 'series', measure: 'recordCount', dimension: 'supplier' },
+    { shape: 'series', measure: 'recordCount', rankBy: 'value' },
+    { shape: 'series', measure: 'recordCount', topN: 5 },
+    { shape: 'breakdown', dimension: 'supplier', bucket: 'year' },
+    { shape: 'breakdown', dimension: 'supplier', page: 2 },
+    { shape: 'breakdown', dimension: 'supplier', measure: 'recordCount' },
+    { shape: 'concentration', topN: 5 },
+    { shape: 'concentration', bucket: 'year' },
+    { shape: 'concentration', dimension: 'supplier' },
+    { shape: 'records', basis: 'count' },
+    { shape: 'records', rankBy: 'value' },
+  ])('rejects misplaced controls before the procurement read: %j', async (args) => {
+    const fake = fakeAnalysisRepo();
+    const { tool } = surfaces(fake.repo);
+    const out = await tool.handler({ ...args, scope: { grain: 'direct_acquisition' } });
+    expect(out).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+    expect(out.error).toContain(`shape '${args.shape}'`);
+    expect(out).not.toHaveProperty('items');
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('preserves the first-page placeholder without discarding other selectors', async () => {
+    const { tool } = surfaces(fakeAnalysisRepo().repo);
+    const args = {
+      shape: 'breakdown',
+      dimension: 'supplier',
+      scope: { grain: 'direct_acquisition' },
+    };
+    const plain = await tool.handler(args);
+    expect(plain.ok).toBe(true);
+    expect(await tool.handler({ ...args, page: 1 })).toEqual(plain);
+    for (const extra of [
+      { page: 0 },
+      { page: 1, pageSize: 25 },
+      { page: 1, sort: 'date_desc' },
+      { page: 1, bucket: 'month' },
+    ]) {
+      expect(await tool.handler({ ...args, ...extra })).toMatchObject({
+        ok: false,
+        errorCode: 'INVALID_INPUT',
+      });
+    }
+  });
+
+  it('reports the supported modes through the MCP transport', async () => {
+    const { tool } = surfaces(fakeAnalysisRepo().repo);
+    const dispatcher = createMcpHttpDispatcher(() => createKernelMcpServer([tool]));
+    try {
+      const out = await dispatcher.dispatch({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: tool.name, arguments: { shape: 'stats', bucket: 'year', basis: 'count' } },
+      });
+      expect(out).toMatchObject({
+        result: {
+          structuredContent: {
+            ok: false,
+            errorCode: 'INVALID_INPUT',
+            error: expect.stringContaining(
+              'bucket applies to series. basis applies to concentration.'
+            ),
+          },
+        },
+      });
+    } finally {
+      await dispatcher.close();
+    }
+  });
+
   it('returns the same valid stats blocks and envelopes', async () => {
     const { query, tool } = surfaces(fakeAnalysisRepo().repo);
     const scope = { authorityCui: '4267117' };

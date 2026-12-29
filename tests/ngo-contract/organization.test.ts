@@ -84,7 +84,7 @@ describe('NGO repository with real DDL and a minimal reader', () => {
     const module = makeNgosModule({ db: db!, enabled: true });
     const schema = makeExecutableSchema({
       typeDefs:
-        'scalar Date\nscalar DateTime\nscalar CUI\ntype PageInfo { hasNextPage:Boolean! endCursor:String }\ntype Query {ping:String}\n' +
+        'scalar Date\nscalar DateTime\nscalar CUI\nscalar Money\ntype PageInfo { hasNextPage:Boolean! endCursor:String }\ntype Query {ping:String}\n' +
         module.graphqlSlice.typeDefs,
       resolvers: module.graphqlResolvers,
     });
@@ -162,6 +162,13 @@ describe('NGO repository with real DDL and a minimal reader', () => {
       const profile = unwrap(await repo.profile(cui));
       expect(profile?.purpose).toEqual({ availability: 'not_released', text: null });
       expect(profile?.conflicts).toEqual(free?.conflicts);
+      const mcp = makeNgosModule({ db: db!, enabled: true }).mcpTools.find(
+        (t) => t.name === 'get_ngo_organization_profile'
+      )!;
+      expect(await mcp.handler({ cui })).toMatchObject({
+        ok: true,
+        item: { purpose: { availability: 'not_released', text: null } },
+      });
     } finally {
       await client.query('delete from ngo.purpose_reviews');
       await client.query(

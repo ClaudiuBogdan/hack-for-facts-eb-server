@@ -65,6 +65,10 @@ export const JUDICIAL_SOURCE_OPENED_AT_BASES = [
 
 export type JudicialSourceOpenedAtBasis = (typeof JUDICIAL_SOURCE_OPENED_AT_BASES)[number];
 
+/** What the cases served here lack: the same words in the GraphQL descriptions and the MCP tools. */
+export const JUDICIAL_MISSING_CASES_NOTE =
+  'Since November 2026 the courts have been moving, one after another, to a new portal that we do not read yet: cases registered after a court moved are missing here, and its older cases lack the hearings and changes of stage since then. A case missing here may still exist at the court. Figures for 2026 are incomplete and do not compare with other years.';
+
 /** The basis from the case's stored `source_slug` (never an id, court or number heuristic). */
 export const sourceOpenedAtBasisFor = (sourceSlug: string): JudicialSourceOpenedAtBasis => {
   if (sourceSlug === 'portal_just') return 'portal_header_data';

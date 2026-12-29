@@ -47,7 +47,13 @@ export const makeBudgetMcpResources = (
   {
     name: 'budget-breakdown-widget',
     uri: BUDGET_BREAKDOWN_WIDGET_URI,
-    previousUris: ['ui://transparenta/budget-breakdown.3ec08503ed43.html'],
+    previousUris: [
+      'ui://transparenta/budget-breakdown.f675b435669f.html',
+      'ui://transparenta/budget-breakdown.5e97181ff011.html',
+      'ui://transparenta/budget-breakdown.e189160f0140.html',
+      'ui://transparenta/budget-breakdown.1121219b45d7.html',
+      'ui://transparenta/budget-breakdown.3ec08503ed43.html',
+    ],
     title: 'Structură pe clasificații — Transparenta.eu',
     description: 'Horizontal bars for the aggregate_budget_by_classification tool.',
     meta: widgetMetadata(

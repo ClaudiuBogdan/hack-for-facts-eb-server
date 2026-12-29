@@ -543,7 +543,7 @@ const objectsAndQuery = /* GraphQL */ `
     "Report registry (requires ≥1 of entityCui / reportingYear / reportType)."
     budgetReports(filter: BudgetReportFilter!, page: Int, pageSize: Int): BudgetReportGated!
     budgetReport(reportId: ID!): BudgetReport
-    "Functional classification catalog (capability-gated: empty in prod → caveat)."
+    "Functional classification catalog. Name searches ignore Romanian diacritics."
     budgetFunctionalClassifications(
       search: String
       codes: [String!]
@@ -559,7 +559,7 @@ const objectsAndQuery = /* GraphQL */ `
     budgetFundingSources(search: String, ids: [Int!]): [BudgetFundingSource!]!
     "Planned vs actual (capability-gated: execution bulletins not yet loaded → caveat)."
     budgetVsExecution(budgetYear: Int, page: Int, pageSize: Int): BudgetVsExecutionGated!
-    "Resolve a free-text query to a budget filter value (name→CUI/SIRUTA/code)."
+    "Find institutions by public name or CUI, territories by name, and classifications by label or code. A full CUI may return a masked label."
     budgetResolve(dim: BudgetResolveDim!, q: String!, limit: Int = 10): [BudgetResolveMatch!]!
     "Budget data freshness (latest loaded + latest complete year)."
     budgetAsOf: BudgetAsOf!

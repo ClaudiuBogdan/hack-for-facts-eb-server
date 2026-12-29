@@ -1083,8 +1083,18 @@ export const readActiveCuis = async (
   return new Set(result.rows.map((r) => r.cui));
 };
 
+// A public county of this edition only. A partial observation, a directory
+// name or a payment address cannot settle which registered firm a user meant.
+export const resolutionCounty = sql<string | null>`case
+  when p.legal_person_eligibility = 'eligible'
+   and p.name_basis in ('single_observation', 'consistent_observations')
+   and p.county_basis in ('single_observation', 'consistent_observations')
+  then ${countyNameOf(sql`p.county_code`)}
+end`;
+
 /** What the pinned edition says of one spine CUI, for a name-resolution label. */
 export interface QualifiedName {
+  readonly county: string | null;
   /** The edition's name in served form (masked for a natural-person form); null when it has none. */
   readonly name: string | null;
   readonly naturalPersonForm: boolean;
@@ -1110,8 +1120,9 @@ export const readQualifiedNames = async (
     name: string | null;
     p_legal_form: string | null;
     p_eligibility_reason: string | null;
+    registry_county: string | null;
   }>`
-    select p.cui, p.name, p.legal_form as p_legal_form,
+    select p.cui, p.name, ${resolutionCounty} as registry_county, p.legal_form as p_legal_form,
            p.eligibility_reason as p_eligibility_reason
     from companies_v2.onrc_published_profiles p
     where p.edition_id = ${editionParam(editionId)}
@@ -1119,7 +1130,14 @@ export const readQualifiedNames = async (
   return new Map(
     result.rows.map((r) => {
       const naturalPersonForm = inFormsRead.has(r.cui) || isNaturalPersonRow(r);
-      return [r.cui, { name: servedCompanyName(r.name, naturalPersonForm), naturalPersonForm }];
+      return [
+        r.cui,
+        {
+          name: servedCompanyName(r.name, naturalPersonForm),
+          naturalPersonForm,
+          county: naturalPersonForm ? null : r.registry_county,
+        },
+      ];
     })
   );
 };

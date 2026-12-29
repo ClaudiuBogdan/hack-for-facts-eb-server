@@ -442,6 +442,30 @@ describe('searchLegalV2Engine', () => {
       ),
   });
 
+  it('signals an additional public act only after filtering and deduplication', async () => {
+    const check = async (extra: V2EngineHit[], channel: 'auto' | 'sections' = 'auto') => {
+      const result = await searchLegalV2Engine(
+        {
+          engine: engine([hit('1'), ...extra], [hit('3', 'art:9', 'unverified')], [hit('1')]),
+          acts: repo([act('1', 'in-vigoare'), act('2', 'abrogat'), act('3', 'in-vigoare')]),
+          passageActs: passageActs(),
+          verifier: verifier(['77']),
+          clientBaseUrl: 'https://fixture.invalid',
+        },
+        { q: 'poduri', filter: {}, channel, includeHistorical: false, limit: 1 }
+      );
+      const value = result._unsafeUnwrap();
+      expect(value.acts.map((h) => h.act.actId)).toEqual(['1']);
+      expect(value.actsTotal).toBeNull();
+      expect(value.totalsExhaustive).toBe(false);
+      return value.moreVerifiedActs;
+    };
+    expect(await check([])).toBeUndefined();
+    expect(await check([hit('1'), hit('2'), hit('9')])).toBeUndefined();
+    expect(await check([hit('1'), hit('3')])).toBe(true);
+    expect(await check([hit('3')], 'sections')).toBeUndefined();
+  });
+
   it('hydrates acts from legal_v2 and post-filters bridged status, counting nothing it drops', async () => {
     const res = await searchLegalV2Engine(
       {

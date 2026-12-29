@@ -9,8 +9,11 @@ import {
   type ParliamentMcpDeps,
 } from '../../src/modules/parliament/shell/mcp/tools.js';
 import { invalidInput } from '../../src/modules/shared/index.js';
-import rows from '../../tests/fixtures/mcp-eval/law-captures.json' with { type: 'json' };
+import captures from '../../tests/fixtures/mcp-eval/law-captures.json' with { type: 'json' };
 
+// The projection carries no repeal or rejection evidence. Provide the required
+// map to the real citation handler without inventing a source or date.
+const rows = captures.map((row) => ({ ...row, card: { statusEvidence: {}, ...row.card } }));
 const clientBaseUrl = 'https://transparenta.eu';
 let gap = false;
 function missing() {

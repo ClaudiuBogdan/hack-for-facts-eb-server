@@ -78,6 +78,30 @@ it('keeps every configured tool reachable, with or without legacy procurement, a
     'search_entities',
   ]);
   const router = buildToolIndex(standard);
+  // Keep the first budget calculation available alongside discovery. A company or
+  // a state appropriation can also report income, with a different source.
+  for (const [tool, question] of [
+    [
+      'aggregate_budget_by_classification',
+      'Care sunt primele trei capitole de cheltuieli din execuția bugetară anuală?',
+    ],
+    [
+      'aggregate_budget_by_classification',
+      'Show annual budget execution for transport by economic code.',
+    ],
+    [
+      'get_budget_commitment_periods',
+      'Care sunt intervalele de raportare pentru fiecare angajament bugetar?',
+    ],
+    [
+      'get_budget_commitment_periods',
+      "What is the latest month in the institution's commitment returns?",
+    ],
+    ['get_company_financials', "Show total income in this firm's latest public accounts."],
+    ['get_budget_approved_series', 'Plot approved state income across annual budget laws.'],
+  ] as const) {
+    expect(router.select(question).initial, question).toContain(tool);
+  }
   for (const query of [
     'For legal acts, show the first two subject counts.',
     'List the missing NGO filings.',

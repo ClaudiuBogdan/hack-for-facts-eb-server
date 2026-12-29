@@ -40,7 +40,7 @@ describe('versionProvenanceNote', () => {
 
   it('an unamended act takes the lighter form and no verify link', () => {
     expect(versionProvenanceNote(prov())).toBe(
-      'text original din 2015-09-10; nicio modificare înregistrată'
+      'text original din 2015-09-10; nicio referință de modificare/completare înregistrată'
     );
   });
 
@@ -95,7 +95,7 @@ describe('versionProvenanceNote', () => {
 
   it('an act with no canonical document says so instead of inventing a version', () => {
     expect(versionProvenanceNote(prov({ versionKind: '', versionDate: null }))).toBe(
-      'versiune necunoscută (dată necunoscută); nicio modificare înregistrată'
+      'versiune necunoscută (dată necunoscută); nicio referință de modificare/completare înregistrată'
     );
   });
 
@@ -149,7 +149,13 @@ describe('versionProvenanceNote — Romanian numeral agreement', () => {
   });
 
   it('the status badge phrase agrees too — it renders beside the note', () => {
-    expect(amendmentCountPhrase(0)).toBe('nicio modificare înregistrată');
+    expect(amendmentCountPhrase(null)).toBe(
+      'număr necunoscut de referințe de modificare/completare'
+    );
+    expect(versionProvenanceNote(prov({ amendedAfterPublication: null }))).toContain(
+      amendmentCountPhrase(null)
+    );
+    expect(amendmentCountPhrase(0)).toBe('nicio referință de modificare/completare înregistrată');
     expect(amendmentCountPhrase(1)).toBe('o referință de modificare/completare');
     expect(amendmentCountPhrase(12)).toBe('12 referințe de modificare/completare');
     expect(amendmentCountPhrase(104)).toBe('104 referințe de modificare/completare');
@@ -195,7 +201,7 @@ describe('versionProvenanceNote — no kind says "de atunci"', () => {
 
   it('zero reads the same either way', () => {
     expect(versionProvenanceNote(prov({ versionKind: 'republicare' }))).toContain(
-      'nicio modificare înregistrată'
+      'nicio referință de modificare/completare înregistrată'
     );
   });
 
