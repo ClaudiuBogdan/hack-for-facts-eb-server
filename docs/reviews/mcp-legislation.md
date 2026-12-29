@@ -84,6 +84,10 @@ Neon identified a shared label that could admit the wrong decoy publication URL 
 
 ## Reproduce
 
+Fixed-panel exercises load [the 17 historical definitions](../../tests/fixtures/mcp-eval/legislation-panel-2026-12-23.json) before applying a variant. They were recovered from an archived public catalog using the original label and schema adjustments. The unchanged December 23 fingerprint checks the content by name. It cannot certify the capture time or original list order. Keep the matching code and report together.
+
+The live-schema tests still compare inputs with the local application's current definitions. `--full` uses that catalog with the existing historical label adjustments. Count-response and scope exercises keep their own definitions. The historical widget references are evaluation data only.
+
 With the server dependencies installed, run the offline controls and preview the schedule from the server root.
 
 ```sh

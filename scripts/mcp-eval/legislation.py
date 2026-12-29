@@ -23,6 +23,14 @@ TOOLS = PANEL + ("get_legal_act_links", "get_legal_act_timeline", "get_legal_nod
                  "count_mo_publications_by_issuer", "query_legal_analytics", "get_case_legal_references")
 
 
+def historical_panel():
+    """Fresh definitions for fixed-panel replays. A variant may edit its own copy."""
+    tools = json.loads(FIXTURE.with_name("legislation-panel-2026-12-23.json").read_text(encoding="utf-8"))
+    if len(tools) != len(TOOLS) or {t["name"] for t in tools} != set(TOOLS):
+        raise ValueError("Missing or duplicate historical tool")
+    return tools
+
+
 def observed(tools, overrides):
     previous = json.loads(FIXTURE.with_name("previous-labels.json").read_text())
     for tool in tools:
@@ -72,9 +80,12 @@ def schedule(suite, variant, full):
         if full or variant:
             raise ValueError("Count response trials run all arms with one local tool")
         names = (COUNT,)
-    tools = catalog()["tools"]
-    if not meaning:
-        tools = observed(tools, fixture["observed"])
+    if full:
+        tools = observed(catalog()["tools"], fixture["observed"])
+    elif meaning:
+        tools = catalog()["tools"]
+    else:
+        tools = historical_panel()
     panel = [t for t in tools if full or t["name"] in names]
     if not set(names).issubset({t["name"] for t in panel}):
         raise ValueError("Missing tool")

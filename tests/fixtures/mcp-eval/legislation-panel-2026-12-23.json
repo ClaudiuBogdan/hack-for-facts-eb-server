@@ -1,0 +1,1738 @@
+[
+  {
+    "name": "search_entities",
+    "title": "Căutare entități Transparenta.eu",
+    "description": "Search across sources by name, CUI or keyword. Find public institutions, companies, NGOs, public enterprises, PNRR entities, MPs, bills, committees, legislation, Monitorul Oficial and INS TEMPO catalogs. One hit per identity with IDs, docTypes and roles. For a town hall (primărie), check county and locality. isUat=true excludes county councils. Degraded search or withheld results cannot prove absence.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Free-text query (entity name, keyword, or CUI)."
+        },
+        "docTypes": {
+          "description": "Restrict to these document types (e.g. [\"company\",\"legal_act\",\"ins_dataset\"]). INS results describe catalog matrices, not observation availability.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "organization",
+              "company",
+              "public_enterprise",
+              "ngo",
+              "organization_unclassified",
+              "pnrr_entity",
+              "member",
+              "bill",
+              "committee",
+              "legal_act",
+              "mo_act",
+              "ins_dataset"
+            ]
+          }
+        },
+        "county": {
+          "description": "County name (e.g. \"Cluj\", \"București\", \"Caraș-Severin\"). A county is matched under its diacritic (comma-below, cedilla or plain), dash-or-space and MUNICIPIUL spellings; another value is matched as given.",
+          "type": "string"
+        },
+        "roles": {
+          "description": "Restrict to identities playing these roles (e.g. [\"pnrr_entity\"]).",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "organization",
+              "company",
+              "public_enterprise",
+              "ngo",
+              "organization_unclassified",
+              "pnrr_entity",
+              "member",
+              "bill",
+              "committee",
+              "legal_act",
+              "mo_act"
+            ]
+          }
+        },
+        "isActive": {
+          "description": "Generic identity activity (any source); not the company directory same-identifier ONRC status criterion, and not an NGO's legal registry status, which ngoRegistryStatus carries on NGO hits (a struck-off NGO can still be generically active).",
+          "type": "boolean"
+        },
+        "isUat": {
+          "description": "Public local authorities only when true; county councils excluded.",
+          "type": "boolean"
+        },
+        "entityTags": {
+          "description": "OR within a tag facet, AND across facets (e.g. kind::school).",
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "excludeEntityTags": {
+          "description": "Exclude entities carrying any of these tags.",
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limit": {
+          "description": "Max hits to return (default 20, max 50).",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "offset": {
+          "description": "Candidate offset (0–1000). meta.continuation.nextOffset is the next page offset; a page can show no hits and still have a next candidate page.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      },
+      "required": ["query"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Căutare entități Transparenta.eu"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://transparenta/entity-search.304ef05861e1.html"
+      },
+      "openai/outputTemplate": "ui://transparenta/entity-search.304ef05861e1.html",
+      "ui/resourceUri": "ui://transparenta/entity-search.304ef05861e1.html"
+    }
+  },
+  {
+    "name": "resolve_legal_filters",
+    "title": "Resolve Legal Filters",
+    "description": "Resolve a free-text legal query to a filter value: citation → actId, issuer/domain/category/act_type/status name → value.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "dim": {
+          "type": "string",
+          "enum": ["act", "issuer", "domain", "category", "act_type", "status"],
+          "description": "Dimension to resolve: act (citation→actId), issuer/domain/category/act_type/status (name/label→value)."
+        },
+        "q": {
+          "type": "string",
+          "description": "The free-text query (citation, issuer name, or label)."
+        },
+        "limit": {
+          "description": "Max hits (default 10).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": ["dim", "q"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Resolve Legal Filters"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_legal_act",
+    "title": "Get Legal Act",
+    "description": "Get a legal act by numeric actId or by a citation exactly one act holds (a bare \"legea 227/2015\", a name like \"codul de procedură penală\"; several holders, as for \"codul fiscal\" (the 2015 and the 2003 codes), or extra words → an error listing candidate actIds): identity, status + evidence, canonical document, AI summary, aliases, and the \"N referințe de modificare/completare\" honesty badge (incoming reference edges, not distinct amending acts).",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "actId": {
+          "description": "Numeric act_id.",
+          "type": "string"
+        },
+        "citation": {
+          "description": "Free-text citation ('legea 227/2015' | 'codul fiscal').",
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Get Legal Act"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "search_legal_acts",
+    "title": "Search Legal Acts",
+    "description": "Legal retrieval: identifier router (citation → act, also a repealed one, with its status), then pgvector semantic search over acts + provisions when the legal semantic gate is on, else a bounded lexical fallback. Returns acts + section hits (citation + article label + grounded snippet + reader deep link). Honours status/domain/category/type/year filters; serves canonical text only.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "description": "The natural-language or provision query."
+        },
+        "filter": {
+          "description": "Filter legal acts by field and operator, e.g. { year: { eq: 2025 }, actType: { in: [\"lege\"] } }.",
+          "type": "object",
+          "properties": {
+            "actType": {
+              "type": "object",
+              "properties": {
+                "in": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "issuerSlug": {
+              "type": "object",
+              "properties": {
+                "in": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "status": {
+              "type": "object",
+              "properties": {
+                "in": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "in-vigoare"
+                      },
+                      {
+                        "type": "string",
+                        "const": "modificat"
+                      },
+                      {
+                        "type": "string",
+                        "const": "abrogat"
+                      },
+                      {
+                        "type": "string",
+                        "const": "abrogat-partial"
+                      },
+                      {
+                        "type": "string",
+                        "const": "suspendat"
+                      },
+                      {
+                        "type": "string",
+                        "const": "iesit-din-vigoare"
+                      },
+                      {
+                        "type": "string",
+                        "const": "necunoscut"
+                      }
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "year": {
+              "type": "object",
+              "properties": {
+                "eq": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            },
+            "yearFrom": {
+              "type": "object",
+              "properties": {
+                "gte": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            },
+            "yearTo": {
+              "type": "object",
+              "properties": {
+                "lte": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            },
+            "domain": {
+              "type": "object",
+              "properties": {
+                "in": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "administratie"
+                      },
+                      {
+                        "type": "string",
+                        "const": "fiscal-si-bugetar"
+                      },
+                      {
+                        "type": "string",
+                        "const": "justitie"
+                      },
+                      {
+                        "type": "string",
+                        "const": "economie-si-comert"
+                      },
+                      {
+                        "type": "string",
+                        "const": "munca-si-protectie-sociala"
+                      },
+                      {
+                        "type": "string",
+                        "const": "proprietate-si-urbanism"
+                      },
+                      {
+                        "type": "string",
+                        "const": "sanatate"
+                      },
+                      {
+                        "type": "string",
+                        "const": "aparare-si-securitate"
+                      },
+                      {
+                        "type": "string",
+                        "const": "transport"
+                      },
+                      {
+                        "type": "string",
+                        "const": "educatie"
+                      },
+                      {
+                        "type": "string",
+                        "const": "mediu"
+                      },
+                      {
+                        "type": "string",
+                        "const": "agricultura"
+                      },
+                      {
+                        "type": "string",
+                        "const": "energie"
+                      },
+                      {
+                        "type": "string",
+                        "const": "cultura"
+                      },
+                      {
+                        "type": "string",
+                        "const": "telecomunicatii-si-digital"
+                      },
+                      {
+                        "type": "string",
+                        "const": "altele"
+                      }
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "category": {
+              "type": "object",
+              "properties": {
+                "in": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "lege"
+                      },
+                      {
+                        "type": "string",
+                        "const": "ordin"
+                      },
+                      {
+                        "type": "string",
+                        "const": "hotarare"
+                      },
+                      {
+                        "type": "string",
+                        "const": "hotarare-de-guvern"
+                      },
+                      {
+                        "type": "string",
+                        "const": "decizie"
+                      },
+                      {
+                        "type": "string",
+                        "const": "decret"
+                      },
+                      {
+                        "type": "string",
+                        "const": "norma-metodologica"
+                      },
+                      {
+                        "type": "string",
+                        "const": "regulament"
+                      },
+                      {
+                        "type": "string",
+                        "const": "ordonanta"
+                      },
+                      {
+                        "type": "string",
+                        "const": "ordonanta-de-urgenta"
+                      },
+                      {
+                        "type": "string",
+                        "const": "tratat"
+                      },
+                      {
+                        "type": "string",
+                        "const": "circulara"
+                      },
+                      {
+                        "type": "string",
+                        "const": "altele"
+                      }
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "penaltiesMentioned": {
+              "type": "object",
+              "properties": {
+                "eq": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            },
+            "fiscalImpactNull": {
+              "type": "object",
+              "properties": {
+                "isNull": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            },
+            "q": {
+              "type": "object",
+              "properties": {
+                "contains": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "exclude": {
+              "type": "object",
+              "properties": {
+                "actType": {
+                  "type": "object",
+                  "properties": {
+                    "in": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "issuerSlug": {
+                  "type": "object",
+                  "properties": {
+                    "in": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "status": {
+                  "type": "object",
+                  "properties": {
+                    "in": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "const": "in-vigoare"
+                          },
+                          {
+                            "type": "string",
+                            "const": "modificat"
+                          },
+                          {
+                            "type": "string",
+                            "const": "abrogat"
+                          },
+                          {
+                            "type": "string",
+                            "const": "abrogat-partial"
+                          },
+                          {
+                            "type": "string",
+                            "const": "suspendat"
+                          },
+                          {
+                            "type": "string",
+                            "const": "iesit-din-vigoare"
+                          },
+                          {
+                            "type": "string",
+                            "const": "necunoscut"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "domain": {
+                  "type": "object",
+                  "properties": {
+                    "in": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "const": "administratie"
+                          },
+                          {
+                            "type": "string",
+                            "const": "fiscal-si-bugetar"
+                          },
+                          {
+                            "type": "string",
+                            "const": "justitie"
+                          },
+                          {
+                            "type": "string",
+                            "const": "economie-si-comert"
+                          },
+                          {
+                            "type": "string",
+                            "const": "munca-si-protectie-sociala"
+                          },
+                          {
+                            "type": "string",
+                            "const": "proprietate-si-urbanism"
+                          },
+                          {
+                            "type": "string",
+                            "const": "sanatate"
+                          },
+                          {
+                            "type": "string",
+                            "const": "aparare-si-securitate"
+                          },
+                          {
+                            "type": "string",
+                            "const": "transport"
+                          },
+                          {
+                            "type": "string",
+                            "const": "educatie"
+                          },
+                          {
+                            "type": "string",
+                            "const": "mediu"
+                          },
+                          {
+                            "type": "string",
+                            "const": "agricultura"
+                          },
+                          {
+                            "type": "string",
+                            "const": "energie"
+                          },
+                          {
+                            "type": "string",
+                            "const": "cultura"
+                          },
+                          {
+                            "type": "string",
+                            "const": "telecomunicatii-si-digital"
+                          },
+                          {
+                            "type": "string",
+                            "const": "altele"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "category": {
+                  "type": "object",
+                  "properties": {
+                    "in": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "const": "lege"
+                          },
+                          {
+                            "type": "string",
+                            "const": "ordin"
+                          },
+                          {
+                            "type": "string",
+                            "const": "hotarare"
+                          },
+                          {
+                            "type": "string",
+                            "const": "hotarare-de-guvern"
+                          },
+                          {
+                            "type": "string",
+                            "const": "decizie"
+                          },
+                          {
+                            "type": "string",
+                            "const": "decret"
+                          },
+                          {
+                            "type": "string",
+                            "const": "norma-metodologica"
+                          },
+                          {
+                            "type": "string",
+                            "const": "regulament"
+                          },
+                          {
+                            "type": "string",
+                            "const": "ordonanta"
+                          },
+                          {
+                            "type": "string",
+                            "const": "ordonanta-de-urgenta"
+                          },
+                          {
+                            "type": "string",
+                            "const": "tratat"
+                          },
+                          {
+                            "type": "string",
+                            "const": "circulara"
+                          },
+                          {
+                            "type": "string",
+                            "const": "altele"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "$id": "legal_actsFilter"
+        },
+        "channel": {
+          "description": "Retrieval channel (default auto — identifier router first).",
+          "type": "string",
+          "enum": ["auto", "sections", "docs"]
+        },
+        "includeHistorical": {
+          "description": "Include abrogated/repealed acts in a search by words (default false). A q that is only a citation, without a filter, finds them either way.",
+          "type": "boolean"
+        },
+        "includeSuspicious": {
+          "description": "Suspicious or stub extractions are excluded; the only accepted value is false.",
+          "type": "boolean",
+          "const": false
+        },
+        "limit": {
+          "description": "Max results (default 20).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": ["q"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Search Legal Acts"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_legal_act_links",
+    "title": "Get Legal Act Links",
+    "description": "The citation/amendment graph for an act: direction=in (who cites/amends/abrogates it) or out (what it cites). Optionally filter by relation. Always bounded (hub guard).",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "actId": {
+          "description": "Numeric act_id.",
+          "type": "string"
+        },
+        "citation": {
+          "description": "Free-text citation.",
+          "type": "string"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["in", "out"],
+          "description": "in = who cites/amends this act; out = what this act cites."
+        },
+        "relation": {
+          "description": "Filter by relation(s): modifica/abroga/completeaza/...",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limit": {
+          "description": "Page size (default 50; effective cap 199 — the +1 probe stays inside the 200-row hub guard).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "after": {
+          "description": "Opaque keyset cursor from a previous call (meta.next); same direction/relations required.",
+          "type": "string"
+        }
+      },
+      "required": ["direction"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Get Legal Act Links"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_legal_act_timeline",
+    "title": "Get Legal Act Timeline",
+    "description": "The merged lifecycle of an act: status events (portal + monitorul-oficial) + amendment edges, in chronological order. A modifica/completeaza reference from a judicial court decision to an act that is not itself a court decision is left out: the decision cites a change, it does not make one (I-28). Administrative-court, court-on-court and repeal references stay, and every reference stays in the citation graph. A repeal reference reads \"abrogare, posibil parțială, prin …\" unless its act is known to repeal the whole act.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "actId": {
+          "description": "Numeric act_id.",
+          "type": "string"
+        },
+        "citation": {
+          "description": "Free-text citation.",
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Get Legal Act Timeline"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_legal_node",
+    "title": "Get Legal Node",
+    "description": "Locate a node within an act document by its stable (documentId, path) key: returns label, kind, numbering (with honesty status), char range into the rendered clean text, and a reader deep link. Resolves ANY addressable node, not only articles and headings — since TLDF v1.1 that includes presentation nodes (tabel/rand/celula/imagine/lista), which carry a null depth because they have no grammar rank. API documentation is listed at https://transparenta.eu/.well-known/api-catalog.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "description": "The act_documents.document_id (text)."
+        },
+        "path": {
+          "type": "string",
+          "description": "The node materialized path or article number (e.g. 'art. 291')."
+        }
+      },
+      "required": ["documentId", "path"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Get Legal Node"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "count_legal_acts",
+    "title": "Count Legal Acts",
+    "description": "Grouped act counts by domain / act_type / status / issuer / year, with the same optional LegalActs filter as legal-act search — one call for a whole facet grid. Bucket keys are RAW DB values (\"fiscal-si-bugetar\", \"in-vigoare\", \"2015\"); every key round-trips into the filter — domain/status are closed vocabularies and act_type (an OPEN vocabulary of 256 live values) is an open string filter. label is a display form when one exists. Partition contract: status/act_type partition the corpus; issuer/year omit acts without a value; domain OVERLAPS — a multi-tag on the canonical summary, an act counts once per domain it carries, so domain buckets sum above the act total. limit caps the served buckets (default 20); a cut list is flagged via meta.bucketsTruncated + meta.otherCount, never silently short.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "groupBy": {
+          "type": "string",
+          "enum": ["domain", "act_type", "status", "issuer", "year"],
+          "description": "Grouping dimension. Bucket keys are RAW DB values and every key, act_type included (an open vocabulary of 256 live values), is a valid filter value."
+        },
+        "filter": {
+          "description": "A LegalActs filter object (same semantics as search/list).",
+          "type": "object",
+          "properties": {
+            "actType": {
+              "type": "object",
+              "properties": {
+                "in": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "issuerSlug": {
+              "type": "object",
+              "properties": {
+                "in": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "status": {
+              "type": "object",
+              "properties": {
+                "in": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "in-vigoare"
+                      },
+                      {
+                        "type": "string",
+                        "const": "modificat"
+                      },
+                      {
+                        "type": "string",
+                        "const": "abrogat"
+                      },
+                      {
+                        "type": "string",
+                        "const": "abrogat-partial"
+                      },
+                      {
+                        "type": "string",
+                        "const": "suspendat"
+                      },
+                      {
+                        "type": "string",
+                        "const": "iesit-din-vigoare"
+                      },
+                      {
+                        "type": "string",
+                        "const": "necunoscut"
+                      }
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "year": {
+              "type": "object",
+              "properties": {
+                "eq": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            },
+            "yearFrom": {
+              "type": "object",
+              "properties": {
+                "gte": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            },
+            "yearTo": {
+              "type": "object",
+              "properties": {
+                "lte": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            },
+            "domain": {
+              "type": "object",
+              "properties": {
+                "in": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "administratie"
+                      },
+                      {
+                        "type": "string",
+                        "const": "fiscal-si-bugetar"
+                      },
+                      {
+                        "type": "string",
+                        "const": "justitie"
+                      },
+                      {
+                        "type": "string",
+                        "const": "economie-si-comert"
+                      },
+                      {
+                        "type": "string",
+                        "const": "munca-si-protectie-sociala"
+                      },
+                      {
+                        "type": "string",
+                        "const": "proprietate-si-urbanism"
+                      },
+                      {
+                        "type": "string",
+                        "const": "sanatate"
+                      },
+                      {
+                        "type": "string",
+                        "const": "aparare-si-securitate"
+                      },
+                      {
+                        "type": "string",
+                        "const": "transport"
+                      },
+                      {
+                        "type": "string",
+                        "const": "educatie"
+                      },
+                      {
+                        "type": "string",
+                        "const": "mediu"
+                      },
+                      {
+                        "type": "string",
+                        "const": "agricultura"
+                      },
+                      {
+                        "type": "string",
+                        "const": "energie"
+                      },
+                      {
+                        "type": "string",
+                        "const": "cultura"
+                      },
+                      {
+                        "type": "string",
+                        "const": "telecomunicatii-si-digital"
+                      },
+                      {
+                        "type": "string",
+                        "const": "altele"
+                      }
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "category": {
+              "type": "object",
+              "properties": {
+                "in": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "lege"
+                      },
+                      {
+                        "type": "string",
+                        "const": "ordin"
+                      },
+                      {
+                        "type": "string",
+                        "const": "hotarare"
+                      },
+                      {
+                        "type": "string",
+                        "const": "hotarare-de-guvern"
+                      },
+                      {
+                        "type": "string",
+                        "const": "decizie"
+                      },
+                      {
+                        "type": "string",
+                        "const": "decret"
+                      },
+                      {
+                        "type": "string",
+                        "const": "norma-metodologica"
+                      },
+                      {
+                        "type": "string",
+                        "const": "regulament"
+                      },
+                      {
+                        "type": "string",
+                        "const": "ordonanta"
+                      },
+                      {
+                        "type": "string",
+                        "const": "ordonanta-de-urgenta"
+                      },
+                      {
+                        "type": "string",
+                        "const": "tratat"
+                      },
+                      {
+                        "type": "string",
+                        "const": "circulara"
+                      },
+                      {
+                        "type": "string",
+                        "const": "altele"
+                      }
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "penaltiesMentioned": {
+              "type": "object",
+              "properties": {
+                "eq": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            },
+            "fiscalImpactNull": {
+              "type": "object",
+              "properties": {
+                "isNull": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            },
+            "q": {
+              "type": "object",
+              "properties": {
+                "contains": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "exclude": {
+              "type": "object",
+              "properties": {
+                "actType": {
+                  "type": "object",
+                  "properties": {
+                    "in": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "issuerSlug": {
+                  "type": "object",
+                  "properties": {
+                    "in": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "status": {
+                  "type": "object",
+                  "properties": {
+                    "in": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "const": "in-vigoare"
+                          },
+                          {
+                            "type": "string",
+                            "const": "modificat"
+                          },
+                          {
+                            "type": "string",
+                            "const": "abrogat"
+                          },
+                          {
+                            "type": "string",
+                            "const": "abrogat-partial"
+                          },
+                          {
+                            "type": "string",
+                            "const": "suspendat"
+                          },
+                          {
+                            "type": "string",
+                            "const": "iesit-din-vigoare"
+                          },
+                          {
+                            "type": "string",
+                            "const": "necunoscut"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "domain": {
+                  "type": "object",
+                  "properties": {
+                    "in": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "const": "administratie"
+                          },
+                          {
+                            "type": "string",
+                            "const": "fiscal-si-bugetar"
+                          },
+                          {
+                            "type": "string",
+                            "const": "justitie"
+                          },
+                          {
+                            "type": "string",
+                            "const": "economie-si-comert"
+                          },
+                          {
+                            "type": "string",
+                            "const": "munca-si-protectie-sociala"
+                          },
+                          {
+                            "type": "string",
+                            "const": "proprietate-si-urbanism"
+                          },
+                          {
+                            "type": "string",
+                            "const": "sanatate"
+                          },
+                          {
+                            "type": "string",
+                            "const": "aparare-si-securitate"
+                          },
+                          {
+                            "type": "string",
+                            "const": "transport"
+                          },
+                          {
+                            "type": "string",
+                            "const": "educatie"
+                          },
+                          {
+                            "type": "string",
+                            "const": "mediu"
+                          },
+                          {
+                            "type": "string",
+                            "const": "agricultura"
+                          },
+                          {
+                            "type": "string",
+                            "const": "energie"
+                          },
+                          {
+                            "type": "string",
+                            "const": "cultura"
+                          },
+                          {
+                            "type": "string",
+                            "const": "telecomunicatii-si-digital"
+                          },
+                          {
+                            "type": "string",
+                            "const": "altele"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "category": {
+                  "type": "object",
+                  "properties": {
+                    "in": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "const": "lege"
+                          },
+                          {
+                            "type": "string",
+                            "const": "ordin"
+                          },
+                          {
+                            "type": "string",
+                            "const": "hotarare"
+                          },
+                          {
+                            "type": "string",
+                            "const": "hotarare-de-guvern"
+                          },
+                          {
+                            "type": "string",
+                            "const": "decizie"
+                          },
+                          {
+                            "type": "string",
+                            "const": "decret"
+                          },
+                          {
+                            "type": "string",
+                            "const": "norma-metodologica"
+                          },
+                          {
+                            "type": "string",
+                            "const": "regulament"
+                          },
+                          {
+                            "type": "string",
+                            "const": "ordonanta"
+                          },
+                          {
+                            "type": "string",
+                            "const": "ordonanta-de-urgenta"
+                          },
+                          {
+                            "type": "string",
+                            "const": "tratat"
+                          },
+                          {
+                            "type": "string",
+                            "const": "circulara"
+                          },
+                          {
+                            "type": "string",
+                            "const": "altele"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "$id": "legal_actsFilter"
+        },
+        "limit": {
+          "description": "Top-N buckets to serve (default 20; max 100, year 300). A cut list is flagged via meta.bucketsTruncated + meta.otherCount.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        }
+      },
+      "required": ["groupBy"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Count Legal Acts"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_legal_recent_changes",
+    "title": "Get Legal Recent Changes",
+    "description": "The global date-ordered status-event feed (\"Modificări\"): each entry is one act_status_events row (kind, effective date, source portal|monitorul-oficial, evidence, acting act) plus the affected act identity. Ordered by EFFECTIVE date, so the unfiltered feed LEADS with future-dated, not-yet-in-force events; until = today limits it to \"what already changed\". since/until are inclusive YYYY-MM-DD bounds; 25.2% of events have NO effective_date and are reachable only via undatedOnly, never via a window. Keyset-paged via meta.next with the SAME filters.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "since": {
+          "description": "Inclusive lower bound on effective_date (YYYY-MM-DD). Excludes undated events.",
+          "type": "string"
+        },
+        "until": {
+          "description": "Inclusive upper bound on effective_date (YYYY-MM-DD). The current date excludes future-dated (not-yet-in-force) events, which otherwise LEAD the feed.",
+          "type": "string"
+        },
+        "kinds": {
+          "description": "Filter by event kind(s): abrogare-totala/modificare/... Absent = all kinds; an explicit empty or blank-only list is rejected.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "eventSource": {
+          "description": "One recording pipeline; absent = both.",
+          "type": "string",
+          "enum": ["portal", "monitorul-oficial"]
+        },
+        "undatedOnly": {
+          "description": "Serve ONLY events with no effective_date (25.2% of the table; unreachable via any date window). Cannot be combined with since/until.",
+          "type": "boolean"
+        },
+        "limit": {
+          "description": "Page size (default 20).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "after": {
+          "description": "Opaque keyset cursor from a previous call (meta.next); same filters required.",
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Get Legal Recent Changes"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "resolve_mo_filter",
+    "title": "Resolve Monitorul Oficial Filter",
+    "description": "Resolve a free-text Monitorul Oficial dimension to a filter value: mo_issuer (issuer name → issuer_slug) or mo_act_type (label → act_type).",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "dim": {
+          "type": "string",
+          "enum": ["mo_issuer", "mo_act_type"],
+          "description": "Dimension to resolve."
+        },
+        "q": {
+          "type": "string",
+          "description": "The free-text query (issuer name or act-type label)."
+        },
+        "limit": {
+          "description": "Max hits (default 10).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": ["dim", "q"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Resolve Monitorul Oficial Filter"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "find_act_publications",
+    "title": "Find Act Publications",
+    "description": "MO-4: where/when a legal act was published in Monitorul Oficial, by numeric actId (not by act name). Returns publication events + coverage.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "actId": {
+          "type": "string",
+          "description": "The numeric legal.acts id (bigint as string)."
+        }
+      },
+      "required": ["actId"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Find Act Publications"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_act_gazette_timeline",
+    "title": "Get Act Gazette Timeline",
+    "description": "LG-2/MO-3 (MO slice): the gazette-grounded lifecycle of an act — MO status events (promulgare/aprobare) + in-edges (respinge/rectifica/republica). Returns counts + coverage.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "actId": {
+          "type": "string",
+          "description": "The numeric legal.acts id (bigint as string)."
+        }
+      },
+      "required": ["actId"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Get Act Gazette Timeline"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "browse_mo_issues",
+    "title": "Browse Monitorul Oficial Issues",
+    "description": "Browse Monitorul Oficial gazette issues for a year (required). Optionally filter by part code and a publication-date range. Returns issues + coverage.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "year": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Gazette year (required; bounds the scan)."
+        },
+        "partCode": {
+          "description": "Part codes: PI, PII, PIM, …",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dateFrom": {
+          "description": "Publication date from (YYYY-MM-DD).",
+          "type": "string"
+        },
+        "dateTo": {
+          "description": "Publication date to (YYYY-MM-DD).",
+          "type": "string"
+        },
+        "page": {
+          "description": "Page (default 1).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "pageSize": {
+          "description": "Page size (default 20, max 50).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": ["year"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Browse Monitorul Oficial Issues"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "count_mo_publications_by_issuer",
+    "title": "Count Monitorul Oficial Publications by Issuer",
+    "description": "MO-1: deterministic count of gazette publications for a year, grouped by issuer / act_type / year. Returns counts + denominator + coverage (confidence: deterministic).",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "year": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Year (required; bounds the scan)."
+        },
+        "issuerSlug": {
+          "description": "Restrict to one issuer slug.",
+          "type": "string"
+        },
+        "actType": {
+          "description": "Restrict to act type(s).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "groupBy": {
+          "description": "Grouping dimension (default issuer).",
+          "type": "string",
+          "enum": ["issuer", "act_type", "year"]
+        }
+      },
+      "required": ["year"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Count Monitorul Oficial Publications by Issuer"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "query_legal_analytics",
+    "title": "Legislation analytics",
+    "description": "Counts over Romanian legislation from the published insights layer (rules over act titles, not AI): acts by Felul actului (what the act does), issuer, type, version band and year, flow (every act published) or stock (acts that set rules and stand alone, placed firmly). Every answer gives counts with their denominator (total), the uncertain placements (weak rule matches, in no group) and the unplaced remainder; shares are not precomputed. Links are citations named in titles (amends, approves or rejects an ordinance, promulgates, a court decision names an act), never legal effects. view=head returns the value lists.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "view": {
+          "type": "string",
+          "enum": ["head", "summary", "breakdown", "series", "grid", "links", "acts"],
+          "description": "head (the layer, its value lists, totals, types and issuers), summary, breakdown (lens, limit), series (lens, top; by year), grid (lens, by), links (link kinds, amendment flows, most-named targets, days), acts (order, limit, cursor)."
+        },
+        "args": {
+          "description": "Filters (the same on every view) and the view arguments. felul is a Felul group, kind, \"uncertain\" or \"unplaced\"; values come from the head view.",
+          "type": "object",
+          "properties": {
+            "population": {
+              "type": "string",
+              "enum": ["flow", "stock"]
+            },
+            "from": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "to": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "type": {
+              "maxItems": 25,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "issuer": {
+              "type": "string"
+            },
+            "family": {
+              "type": "string"
+            },
+            "felul": {
+              "type": "string"
+            },
+            "versions": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "lens": {
+              "type": "string",
+              "enum": ["felul", "kind", "issuer", "family", "type", "versions", "year"]
+            },
+            "by": {
+              "type": "string",
+              "enum": ["felul", "kind", "issuer", "family", "type", "versions", "year"]
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "top": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "order": {
+              "type": "string",
+              "enum": ["amended", "court", "versions", "cited", "year"]
+            },
+            "cursor": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": ["view"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Legislation analytics"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_parliament_law_lineage",
+    "title": "Get Parliament Law Lineage",
+    "description": "For a numeric legal act_id (not a citation): the bills that became it and the final adoption/rejection votes (with tally + person-resolution).",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "actId": {
+          "type": "string",
+          "description": "Numeric legal act_id (not a citation such as \"legea 423/2023\")."
+        },
+        "roles": {
+          "description": "Vote roles to include (default final_adoption, final_rejection).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "includeBallots": {
+          "description": "Include per-vote ballot resolution counts (default false).",
+          "type": "boolean"
+        }
+      },
+      "required": ["actId"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Get Parliament Law Lineage"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_case_legal_references",
+    "title": "Get Case Legal References",
+    "description": "Legal-act citations extracted from a case (JD-3): each citation is the exact stored token with its source field (object or a hearing field) and hearing anchor, plus act_type/number/year and resolution status; identity and resolution fields are returned as stored, including nulls. Safe (no PII; solution_summary citations excluded).",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "caseId": {
+          "type": "string",
+          "description": "Numeric case_id: decimal digits, at most 9223372036854775807."
+        }
+      },
+      "required": ["caseId"]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "title": "Get Case Legal References"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  }
+]

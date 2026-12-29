@@ -29,12 +29,28 @@ class LegislationTests(unittest.TestCase):
 
     def test_observed_panel(self):
         fixture = json.loads(FIXTURE.with_name("legislation.json").read_text())
-        panel = observed(catalog()["tools"], fixture["observed"])
-        rows = {tool["name"]: tool for tool in panel if tool["name"] in TOOLS}
+        _, panel = schedule("advanced", False, False)
+        self.assertCountEqual([tool["name"] for tool in panel], TOOLS)
+        rows = {tool["name"]: tool for tool in panel}
         # Fingerprint of the 17 public definitions sampled on 23 December 2026.
         self.assertEqual(hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest(),
                          "6508ad49f63650d8d5cfca596ca26ec15c1a73dfc8cc30c5e59c0f61a0f6b2d3")
         self.assertEqual(set(fixture["variant"]), {PUB})
+
+    def test_current_catalog_still_covers_historical_tools(self):
+        current = catalog()["tools"]
+        self.assertCountEqual([tool["name"] for tool in current if tool["name"] in TOOLS], TOOLS)
+
+    def test_full_keeps_current_catalog_with_label_overrides(self):
+        fixture = json.loads(FIXTURE.with_name("legislation.json").read_text(encoding="utf-8"))
+        _, full = schedule("advanced", False, True)
+        self.assertEqual(full, observed(catalog()["tools"], fixture["observed"]))
+
+    def test_variant_cannot_mutate_the_historical_panel(self):
+        _, control = schedule("advanced", False, False)
+        _, candidate = schedule("advanced", True, False)
+        self.assertNotEqual(candidate, control)
+        self.assertEqual(schedule("advanced", False, False)[1], control)
 
     def test_filter_comparison_changes_only_field_descriptions(self):
         jobs, panel = schedule("filters", False, False)
