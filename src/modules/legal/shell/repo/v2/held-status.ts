@@ -21,6 +21,7 @@ import { sql, type Kysely, type RawBuilder, type SqlBool } from 'kysely';
 import { oldStatus, type BridgeRead, type LegalBridgeGate, type StatedStatus } from './gate.js';
 import { makeSeveralActs } from './several-acts.js';
 import { COURT_ISSUER } from '../../../core/court-reports.js';
+import { linkedRight } from '../misread-laws.js';
 
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
@@ -115,7 +116,7 @@ const onlyRepealer = (actId: RawBuilder<unknown>): RawBuilder<unknown> => sql`(
     from legal.act_references rr
     join legal.act_documents rd on rd.document_id = rr.source_document_id
     join legal.acts rs on rs.act_id = rd.act_id
-   where rr.target_act_id = ${actId} and rr.relation = 'abroga'
+   where rr.target_act_id = ${actId} and rr.relation = 'abroga' and ${linkedRight('rr')}
      and coalesce(rr.target_fragment, '') = '' and rs.act_id <> ${actId}
      and not (coalesce(rs.issuer_slug, '') ~ ${COURT_ISSUER.source}
               and not (rs.act_type = 'hotarare' and rs.issuer_slug !~ '^curtea-europeana')))`;

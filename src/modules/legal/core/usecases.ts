@@ -65,6 +65,7 @@ import { V2_CONSOLIDATION_CAVEAT, searchLegalV2Engine, type V2SearchDeps } from 
 
 import type {
   CursorPageRequest,
+  LegalActPage,
   LegalActsRepo,
   LegalGraphRepo,
   LegalOutlineOptions,
@@ -93,7 +94,7 @@ const SORT_DB: Record<
 export const listActs = (
   repo: LegalActsRepo,
   args: { filter: FilterInput; sort: LegalSortKey; dir: 'asc' | 'desc'; page: CursorPageRequest }
-): Promise<Result<CursorPage<LegalAct>, ApiError>> =>
+): Promise<Result<LegalActPage, ApiError>> =>
   repo.listActs({ filter: args.filter, sort: SORT_DB[args.sort], dir: args.dir, page: args.page });
 
 /**
