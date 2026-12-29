@@ -354,6 +354,8 @@ money_geo.
   - the parties of counted purchases only (`distinctCountedSuppliers`, `distinctCountedAuthorities`, and
     `countedSupplierCount` of the concentration; PROC-G0YS) are always worked out from the covering rollup or the
     rows: `da_rollup_distinct` counts every record, refused and expired offers included.
+- **Ranking by number** (`rankBy`): `count` orders by every record, `countedCount` by the counted purchases alone (PROC-NZ8X),
+  from the same tables and before the cut to `topN`: the order to show beside `withValueCount`. Release 1 only.
 - **Zero rows never count.** Every rollup read filters `purchases > 0`, so a zeroed row never contributes a key, a
   month or a count.
 - **D6 again on read.** supplier_ref is joined to `supplier_disclosure` on supplier_id. The code comes from there,

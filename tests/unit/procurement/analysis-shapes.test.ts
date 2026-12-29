@@ -640,6 +640,65 @@ describe('one generation per request (S1)', () => {
   });
 });
 
+describe('a ranking by counted purchases (PROC-NZ8X)', () => {
+  const release1 = generation(undefined, { ...PUBLISHED_CAPABILITIES, directAcquisitionV3: true });
+  const DA = { grain: 'direct_acquisition' } as const;
+
+  it('asks for it, says so, and takes each share from the counted purchases', async () => {
+    const { repo, calls } = fakeAnalysisRepo({
+      generation: release1,
+      breakdown: {
+        buckets: [
+          { kind: 'top', key: '1001', recordCount: '4', withValue: '3', valueAwardedSum: '30' },
+          { kind: 'top', key: '1002', recordCount: '9', withValue: '1', valueAwardedSum: '90' },
+          { kind: 'other', key: null, recordCount: '2', withValue: '0', valueAwardedSum: '0' },
+        ],
+        totals: statsRead({ rows: '15', withValue: '4', valueAwardedSum: '120' }),
+      },
+    });
+    const block = (
+      await analysisBreakdown(
+        { analysisRepo: repo },
+        { scope: DA, dimension: 'authority', topN: 2, rankBy: 'countedCount' }
+      )
+    )._unsafeUnwrap()[0];
+    expect(calls.find((call) => call.method === 'breakdownFor')?.params[2]).toBe('countedCount');
+    expect(block?.rankedBy).toBe('countedCount');
+    expect(block?.meta.policyKey).toBe('direct_acquisition.withValueCount');
+    expect(block?.buckets.map((bucket) => bucket.shareOfScope)).toEqual([
+      '0.7500',
+      '0.2500',
+      '0.0000',
+    ]);
+  });
+
+  it('refuses it by name, before any read, unless the scope names direct purchases', async () => {
+    const unread = (): never => {
+      throw new Error('read before the refusal');
+    };
+    const repo = { ...fakeAnalysisRepo().repo, activeGeneration: unread, qualityFor: unread };
+    // Value bounds route a scope without a grain to direct purchases alone: still not named.
+    for (const scope of [{ grain: 'contract' }, {}, { valueMin: 0 }] as const) {
+      const asked = { scope, rankBy: 'countedCount' } as const;
+      for (const refused of [
+        await analysisBreakdown({ analysisRepo: repo }, { ...asked, dimension: 'supplier' }),
+        await analysisFacets({ analysisRepo: repo }, { ...asked, dimensions: ['supplier'] }),
+      ])
+        expect(refused._unsafeUnwrapErr()).toMatchObject({ type: 'InvalidInput', field: 'rankBy' });
+    }
+  });
+
+  it('refuses it on a build that does not count purchases', async () => {
+    const { repo, calls } = fakeAnalysisRepo({ generation: generation() });
+    const refused = await analysisBreakdown(
+      { analysisRepo: repo },
+      { scope: DA, dimension: 'authority', rankBy: 'countedCount' }
+    );
+    expect(refused._unsafeUnwrapErr()).toMatchObject({ type: 'InvalidInput', field: 'rankBy' });
+    expect(calls.some((call) => call.method === 'breakdownFor')).toBe(false);
+  });
+});
+
 describe('association-withheld disclosure (user decision 2026-07-25, finding 2)', () => {
   const ALLOW_ALL = {
     contract: verdict(),

@@ -637,6 +637,32 @@ describe('the buyer locality, through the authority rollup and the pinned geogra
   });
 });
 
+describe('a ranking by counted purchases (PROC-NZ8X)', () => {
+  const YEAR: AnalysisScope = { ...AUTHORITY, year: 2025 };
+  it.each([
+    ['a monthly table', ['da_rollup_authority_supplier_month'], 'counted_purchases'],
+    ['the purchases', [], 'p.counted'],
+  ] as const)(
+    'from %s: orders by the counted number it serves',
+    async (_label, rollups, column) => {
+      const { data, result } = await run(
+        (s) => s.breakdownFor(ROUTE, YEAR, GEN, 'supplier', 25, 'countedCount'),
+        { rollups }
+      );
+      expect(
+        (result as { _unsafeUnwrap: () => { rankedBy: string } })._unsafeUnwrap().rankedBy
+      ).toBe('countedCount');
+      const ranking = data.filter((text) => text.includes('as key'));
+      expect(ranking).toHaveLength(1);
+      // Each parameter has a number of its own: compared without them.
+      const text = (ranking[0] ?? '').replace(/\$\d+/gu, '$').replace(/\s+/gu, ' ');
+      const served = /as cnt, \((.+)\)::text as wv/u.exec(text)?.[1];
+      expect(served).toContain(column);
+      expect(/ order by (.+) desc, 1 asc limit \$$/u.exec(text)?.[1]).toBe(served);
+    }
+  );
+});
+
 describe('party joins', () => {
   it('probes parties per row on a records page and joins them plainly for aggregates', async () => {
     const records = await run((s) =>

@@ -116,7 +116,7 @@ export const BASIS_COVERAGE_ROWS = [
  * exercise the repo's value→count fallback (no value-bearing rows in scope).
  */
 export type FakeBreakdownRead = Omit<AnalysisBreakdownRead, 'rankedBy'> & {
-  readonly rankedBy?: 'value' | 'count';
+  readonly rankedBy?: AnalysisBreakdownRead['rankedBy'];
 };
 
 export interface RecordedCall {

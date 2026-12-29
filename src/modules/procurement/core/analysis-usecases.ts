@@ -97,6 +97,7 @@ import {
   type AnalysisRecordRow,
   type AnalysisRecordsSort,
   type AnalysisRepo,
+  type BreakdownRanking,
   type AnalysisStatsRead,
   type DaSupplierNamesPort,
 } from './ports.js';
@@ -319,7 +320,7 @@ export interface AnalysisBreakdownBucket {
 export interface AnalysisBreakdownBlock {
   readonly grain: AnalysisGrain;
   readonly dimension: BreakdownDimension;
-  readonly rankedBy: 'value' | 'count';
+  readonly rankedBy: BreakdownRanking;
   readonly buckets: readonly AnalysisBreakdownBucket[];
   /**
    * Supplier-money breakdowns only (supplier-keyed dimension or
@@ -1470,6 +1471,15 @@ const normalizeTopN = (
   return ok(topN);
 };
 
+const COUNTED_RANKING_REFUSED = invalidInput(
+  "a ranking by counted purchases needs scope.grain 'direct_acquisition' on release 1",
+  'rankBy'
+);
+
+/** Only a scope that names direct purchases may be ranked by the counted ones (PROC-NZ8X). */
+const refusesRanking = (scope: AnalysisScope, rankBy: BreakdownRanking | undefined): boolean =>
+  rankBy === 'countedCount' && scope.grain !== 'direct_acquisition';
+
 const breakdownBlockFor = async (
   deps: AnalysisDeps,
   requestGen: ActiveGeneration,
@@ -1479,7 +1489,7 @@ const breakdownBlockFor = async (
   dimension: BreakdownDimension,
   topN: number,
   canonicalScope: string,
-  rankByReq?: 'value' | 'count'
+  rankByReq?: BreakdownRanking
 ): Promise<Result<AnalysisBreakdownBlock, ApiError>> => {
   const { grain } = route;
   const { gen, cov } = sourceFor(requestGen, requestCov, grain);
@@ -1490,6 +1500,8 @@ const breakdownBlockFor = async (
   const v3 = servesContractMoney(gen, grain);
   const basis = v3 ? contractBasis(scope) : undefined;
   const mixed = basis === 'mixed';
+  if (rankByReq === 'countedCount' && gen.capabilities.directAcquisitionV3 !== true)
+    return err(COUNTED_RANKING_REFUSED);
   // A count ranking needs a count-ranked population before taking top N.
   // Never label a mixed value ranking as a count ranking.
   // A structurally invalid price comparison cannot depend on whether a
@@ -1508,18 +1520,24 @@ const breakdownBlockFor = async (
   const spendGates = spend !== null ? [spend] : [];
   const moneyAllowed = spend?.allow === true && !mixed;
 
-  // An explicit count request always ranks by count; value (explicit or the
+  // An explicit count request always ranks by its count; value (explicit or the
   // default) still yields to the money gate — never rank by suppressed money.
-  const requestedRankedBy: 'value' | 'count' =
-    rankByReq !== 'count' && !mixed && spend?.allow === true ? 'value' : 'count';
+  const requestedRankedBy: BreakdownRanking =
+    rankByReq === 'countedCount'
+      ? 'countedCount'
+      : rankByReq !== 'count' && !mixed && spend?.allow === true
+        ? 'value'
+        : 'count';
   const gateSuppressedRank =
     requestedRankedBy === 'count' && rankByReq !== 'count' && spend?.allow === false;
-  const rankPolicy = (basis: 'value' | 'count'): PolicyEntry =>
+  const rankPolicy = (basis: BreakdownRanking): PolicyEntry =>
     anchorPolicy(
       grain,
       basis === 'value'
         ? (moneyAnchorMeasure(grain) as 'valueAwardedSum' | 'valueCeilingSum' | 'recordCount')
-        : 'recordCount'
+        : basis === 'countedCount'
+          ? 'withValueCount'
+          : 'recordCount'
     );
 
   if (!blockGate.allow) {
@@ -1603,7 +1621,10 @@ const breakdownBlockFor = async (
     );
   }
 
-  const basisTotal = rankedBy === 'value' ? d(anchorTotal) : d(totals.rows);
+  const basisTotal =
+    rankedBy === 'value'
+      ? d(anchorTotal)
+      : d(rankedBy === 'countedCount' ? totals.withValue : totals.rows);
   // D6 kinds on DA supplier buckets: the v3 source always applies D6; ClickHouse when enforced.
   const supplierKinds =
     route.grain === 'direct_acquisition' &&
@@ -1682,7 +1703,10 @@ const breakdownBlockFor = async (
     }
   }
   const outBuckets: AnalysisBreakdownBucket[] = buckets.map((b) => {
-    const basisValue = rankedBy === 'value' ? d(b.valueAwardedSum) : d(b.recordCount);
+    const basisValue =
+      rankedBy === 'value'
+        ? d(b.valueAwardedSum)
+        : d(rankedBy === 'countedCount' ? b.withValue : b.recordCount);
     // Null-law (review F7): a bucket with NO valued rows emits null money —
     // the repo's reconciliation zero is internal, never an observed value.
     const money =
@@ -1879,10 +1903,11 @@ const analysisBreakdownRead = async (
     readonly scope: AnalysisScope;
     readonly dimension: BreakdownDimension;
     readonly topN?: number;
-    readonly rankBy?: 'value' | 'count';
+    readonly rankBy?: BreakdownRanking;
     readonly build?: string;
   }
 ): Promise<Result<readonly AnalysisBreakdownBlock[], ApiError>> => {
+  if (refusesRanking(input.scope, input.rankBy)) return err(COUNTED_RANKING_REFUSED);
   const topNR = normalizeTopN(input.topN, topNMaxFor([input.dimension]));
   if (topNR.isErr()) return err(topNR.error);
   const topN = topNR.value;
@@ -2276,10 +2301,11 @@ const analysisFacetsRead = async (
     readonly scope: AnalysisScope;
     readonly dimensions: readonly BreakdownDimension[];
     readonly topN?: number;
-    readonly rankBy?: 'value' | 'count';
+    readonly rankBy?: BreakdownRanking;
     readonly build?: string;
   }
 ): Promise<Result<AnalysisFacetsResult, ApiError>> => {
+  if (refusesRanking(input.scope, input.rankBy)) return err(COUNTED_RANKING_REFUSED);
   if (input.scope.grain === undefined) {
     return err(
       invalidInput(
@@ -2588,7 +2614,7 @@ export const analysisBreakdown = async (
     readonly scope: AnalysisScope;
     readonly dimension: BreakdownDimension;
     readonly topN?: number;
-    readonly rankBy?: 'value' | 'count';
+    readonly rankBy?: BreakdownRanking;
     readonly build?: string;
   }
 ): Promise<Result<readonly AnalysisBreakdownBlock[], ApiError>> =>
@@ -2623,7 +2649,7 @@ export const analysisFacets = async (
     readonly scope: AnalysisScope;
     readonly dimensions: readonly BreakdownDimension[];
     readonly topN?: number;
-    readonly rankBy?: 'value' | 'count';
+    readonly rankBy?: BreakdownRanking;
     readonly build?: string;
   }
 ): Promise<Result<AnalysisFacetsResult, ApiError>> =>

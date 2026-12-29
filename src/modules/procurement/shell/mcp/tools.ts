@@ -52,7 +52,12 @@ import { publicPartyName } from '../../core/free-text-rule.js';
 import { resolveCpv, searchContracts, searchDirectAcquisitions } from '../../core/usecases.js';
 import { withDisplayTitles } from '../records-display.js';
 
-import type { AnalysisRepo, DaSupplierNamesPort, ProcurementRepo } from '../../core/ports.js';
+import type {
+  AnalysisRepo,
+  BreakdownRanking,
+  DaSupplierNamesPort,
+  ProcurementRepo,
+} from '../../core/ports.js';
 import type { SupplierClearancePort } from '../../core/supplier-naming.js';
 
 export interface ProcurementMcpDeps {
@@ -484,10 +489,10 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
       topN: z.number().optional(),
       basis: z.enum(['count', 'value']).optional().describe('For concentration; default count.'),
       rankBy: z
-        .enum(['count', 'value'])
+        .enum(['count', 'value', 'countedCount'])
         .optional()
         .describe(
-          'Breakdown ranking. Mixed awards and ceilings use counts. Otherwise the default is value where available.'
+          'Breakdown ranking. Mixed awards and ceilings use counts. Otherwise the default is value where available. count ranks by every record, refused and expired direct purchases included; countedCount, on direct acquisitions only, by the counted ones.'
         ),
     },
     async handler(args): Promise<McpToolOutput> {
@@ -506,7 +511,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
       const answer = async (): Promise<McpToolOutput> => {
         const topNValue = args['topN'];
         const topN = typeof topNValue === 'number' ? topNValue : undefined;
-        const rankBy = optStr(args, 'rankBy') as 'count' | 'value' | undefined;
+        const rankBy = optStr(args, 'rankBy') as BreakdownRanking | undefined;
         const build = optStr(args, 'build');
         const pin = build === undefined ? {} : { build };
 

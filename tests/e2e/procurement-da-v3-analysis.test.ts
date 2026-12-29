@@ -913,6 +913,51 @@ describe('rollups answer exactly as the live rows', () => {
   };
 
   /**
+   * PROC-NZ8X: the first places by counted purchases, against the older ranking by records over a
+   * scope that holds counted purchases only. The older ranking of the full scope names others.
+   */
+  const expectCountedRanking = async (d: AnalysisDeps): Promise<void> => {
+    let others = 0;
+    for (const extra of COUNTED_SCOPES) {
+      for (const [dimension, fixed] of [
+        ['authority', 'authorityCui'],
+        ['supplier', 'supplierCui'],
+      ] as const) {
+        if (fixed in extra) continue;
+        const buckets = async (
+          scope: Record<string, unknown>,
+          rankBy: 'count' | 'countedCount',
+          topN: number
+        ) => {
+          const block = (
+            await analysisBreakdown(d, { scope: { ...DA, ...scope }, dimension, topN, rankBy })
+          )._unsafeUnwrap()[0];
+          expect(block?.rankedBy).toBe(rankBy);
+          return block?.buckets ?? [];
+        };
+        const places = async (...asked: Parameters<typeof buckets>) =>
+          (await buckets(...asked))
+            .filter((bucket) => bucket.kind === 'top' && bucket.withValueCount !== '0')
+            .map((bucket) => [bucket.key, bucket.withValueCount]);
+        // Another order of the same population: every record is still in the answer.
+        const records = async (rankBy: 'count' | 'countedCount') =>
+          (await buckets(extra, rankBy, 2)).reduce((n, b) => n + Number(b.recordCount), 0);
+        expect(await records('countedCount')).toBe(await records('count'));
+        for (const topN of [1, 2]) {
+          const got = await places(extra, 'countedCount', topN);
+          expect(got, `${JSON.stringify(extra)} ${dimension} ${String(topN)}`).toEqual(
+            await places({ valueMin: 0, ...extra }, 'count', topN)
+          );
+          if (JSON.stringify(got) !== JSON.stringify(await places(extra, 'count', topN)))
+            others += 1;
+        }
+      }
+    }
+    // Ranked by every record, some first places are other ones, or the comparison proves nothing.
+    expect(others).toBeGreaterThan(0);
+  };
+
+  /**
    * PROC-G0YS: the parties of counted purchases, against the older counts over a scope that holds
    * counted purchases only (a value of at least 0, read from the rows). A period with records and no
    * counted purchase is 0 here and no point there.
@@ -1049,6 +1094,9 @@ describe('rollups answer exactly as the live rows', () => {
       });
       expect(rolled.length).toBe(live.length);
       await expectCountedParties({
+        ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
+      });
+      await expectCountedRanking({
         ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
       });
       // Parity of answers, not of failures: every live answer is a real one.

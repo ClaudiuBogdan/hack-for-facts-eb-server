@@ -103,7 +103,9 @@ const countEntries = (grain: AnalysisGrain): PolicyEntry[] => [
   }),
   entry(grain, 'withValueCount', {
     law: 'additive',
-    legalShapes: ['stats', 'series'],
+    // Ranked by on direct acquisitions release 1 only: its counted purchases (PROC-NZ8X).
+    legalShapes:
+      grain === 'direct_acquisition' ? ['stats', 'series', 'breakdown'] : ['stats', 'series'],
     gateClass: 'count',
     doc: 'Canonical records carrying an awarded value (the avg denominator).',
   }),
@@ -298,14 +300,14 @@ export const moneyAnchorMeasure = (grain: AnalysisGrain): MeasureId =>
  */
 export const anchorPolicy = (
   grain: AnalysisGrain,
-  measure: 'recordCount' | 'valueAwardedSum' | 'valueCeilingSum'
+  measure: 'recordCount' | 'withValueCount' | 'valueAwardedSum' | 'valueCeilingSum'
 ): PolicyEntry =>
   byKey.get(`${grain}.${measure}`) ??
   byKey.get(`${grain}.${moneyAnchorMeasure(grain)}`) ??
   entry(grain, measure, {
     law: 'additive',
     legalShapes: ['stats'],
-    gateClass: measure === 'recordCount' ? 'count' : 'spend',
+    gateClass: measure === 'recordCount' || measure === 'withValueCount' ? 'count' : 'spend',
     doc: 'synthesized fallback (unreachable — every grain declares an anchor entry)',
   });
 
