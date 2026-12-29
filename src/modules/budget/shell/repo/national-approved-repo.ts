@@ -1,12 +1,11 @@
 /**
  * National budget — law lane reader over `budget.approved_budget_lines`.
  *
- * Three statements, all fully qualified and parameterised:
+ * The statements are fully qualified and parameterised:
  *
  * - inventory: two grouped scans — slots first, which alone give the lane
- *   token (their line counts summed per group), then, only when the root needs
- *   them, forms with interpretations, sources and authorities (≈ 0.9 s of the
- *   two on prod, 11 Dec 2026) — the catalog and planning inputs;
+ *   token, then either a separate count of every raw group (record pages)
+ *   or the full forms with sources and authorities (catalog and planning);
  * - descriptor candidates: ONE statement for every requested group (rules come
  *   from the core descriptor registry); candidate records are chosen first,
  *   then joined back by primary key so ALL their stored slots are returned;
@@ -47,6 +46,7 @@ import type { ApprovedRecordsQuery } from '../../core/national/approved-inputs.j
 import type {
   ApprovedAuthority,
   ApprovedCatalogEdition,
+  ApprovedRecordEdition,
   ApprovedFormSummary,
   ApprovedSlot,
   ApprovedStoredRecord,
@@ -139,13 +139,16 @@ interface SlotRow {
   line_count: number;
 }
 
-interface FormRow {
+interface FormGroup {
   budget_year: number;
   publication: string;
   fund: string;
   form: string;
   interpretation_id: string;
   line_count: number;
+}
+
+interface FormRow extends FormGroup {
   record_count: number;
   credit_types: string[];
   sources: unknown;
@@ -160,6 +163,13 @@ const SourcesSchema = Type.Array(
 );
 const AuthoritiesSchema = Type.Array(Type.Tuple([Type.String(), Type.String()]));
 
+const recordGroupsSql = sql<FormGroup>`
+  /* budget.national:approved_record_groups */
+  select budget_year, publication, fund, form, interpretation_id, count(*)::int as line_count
+  from budget.approved_budget_lines
+  group by budget_year, publication, fund, form, interpretation_id
+`;
+
 const inventorySlotsSql = sql<SlotRow>`
   /* budget.national:approved_inventory_slots */
   select l.budget_year, l.publication, l.fund, l.form, l.interpretation_id,
@@ -170,17 +180,34 @@ const inventorySlotsSql = sql<SlotRow>`
   order by l.budget_year, l.publication, l.form, l.interpretation_id, l.measure_year
 `;
 
+// Collapse repeated slots before building JSON. Count records independently:
+// even if slots on a record disagree on source, credit or authority, surface
+// all the distinct metadata and count that record only once.
 const inventoryFormsSql = sql<FormRow>`
   /* budget.national:approved_inventory_forms */
+  with counts as (
+    select budget_year, publication, fund, form, interpretation_id,
+      sum(slots)::int as line_count, count(*)::int as record_count
+    from (
+      select budget_year, publication, fund, form, interpretation_id, record_index, count(*) as slots
+      from budget.approved_budget_lines
+      group by budget_year, publication, fund, form, interpretation_id, record_index
+    ) records
+    group by budget_year, publication, fund, form, interpretation_id
+  ), metadata as (
+    select distinct budget_year, publication, fund, form, interpretation_id,
+      credit_type, source_file_id, content_sha256, authority_code, authority_name
+    from budget.approved_budget_lines
+  )
   select l.budget_year, l.publication, l.fund, l.form, l.interpretation_id,
-    count(*)::int as line_count,
-    count(distinct l.record_index)::int as record_count,
+    c.line_count, c.record_count,
     coalesce(array_agg(distinct l.credit_type) filter (where l.credit_type is not null), '{}'::text[]) as credit_types,
     jsonb_agg(distinct jsonb_build_object('sourceFileId', l.source_file_id, 'sha256', l.content_sha256)) as sources,
     coalesce(jsonb_agg(distinct jsonb_build_array(l.authority_code, l.authority_name))
       filter (where l.form = ${FORM_LITERAL[AUTHORITY_DETAIL_FORM]}), '[]'::jsonb) as authorities
-  from budget.approved_budget_lines l
-  group by l.budget_year, l.publication, l.fund, l.form, l.interpretation_id
+  from metadata l
+  join counts c using (budget_year, publication, fund, form, interpretation_id)
+  group by l.budget_year, l.publication, l.fund, l.form, l.interpretation_id, c.line_count, c.record_count
   order by l.budget_year, l.publication, l.form, l.interpretation_id
 `;
 
@@ -226,26 +253,95 @@ const servedEdition = (budgetYear: number, publication: string): EditionRef | nu
  * the recognised-form and served-edition filter, and fund stays a key: two
  * groups differing only by fund are two rows, as in `buildInventory`.
  */
-export const inventoryTokenRows = (slotRows: readonly SlotRow[]): ApprovedInventoryKey[] => {
-  const groups = new Map<string, ApprovedInventoryKey>();
-  for (const row of slotRows) {
-    const key = JSON.stringify([
-      row.budget_year,
-      row.publication,
-      row.fund,
-      row.form,
-      row.interpretation_id,
-    ]);
-    const group = groups.get(key);
-    groups.set(key, {
-      editionId: `${String(row.budget_year)}:${row.publication}`,
-      form: row.form,
-      interpretationId: row.interpretation_id,
-      lineCount: (group?.lineCount ?? 0) + row.line_count,
-    });
+export const inventoryTokenRows = (slotRows: readonly SlotRow[]): ApprovedInventoryKey[] =>
+  [...groupSlots(slotRows).values()].map(inventoryKey);
+
+const inventoryKey = (row: FormGroup): ApprovedInventoryKey => ({
+  editionId: `${String(row.budget_year)}:${row.publication}`,
+  form: row.form,
+  interpretationId: row.interpretation_id,
+  lineCount: row.line_count,
+});
+
+const groupKey = (row: FormGroup): string =>
+  JSON.stringify([row.budget_year, row.publication, row.fund, row.form, row.interpretation_id]);
+
+function groupSlots(rows: readonly SlotRow[]) {
+  const groups = new Map<string, FormGroup>();
+  for (const row of rows) {
+    const key = groupKey(row);
+    const previous = groups.get(key);
+    if (previous === undefined) groups.set(key, { ...row });
+    else previous.line_count += row.line_count;
   }
-  return [...groups.values()];
-};
+  return groups;
+}
+
+const slotOf = (row: SlotRow): ApprovedSlot => ({
+  field: row.field,
+  measure: known(MEASURES, row.measure, 'measure'),
+  measureYear: row.measure_year,
+});
+
+function editionOrder(a: { edition: EditionRef }, b: { edition: EditionRef }): number {
+  const years = a.edition.budgetYear - b.edition.budgetYear;
+  if (years !== 0 || a.edition.publication === b.edition.publication) return years;
+  return a.edition.publication < b.edition.publication ? -1 : 1;
+}
+
+function formOrder(a: { form: ApprovedForm }, b: { form: ApprovedForm }): number {
+  if (a.form === b.form) return 0;
+  return FORM_LITERAL[a.form] < FORM_LITERAL[b.form] ? -1 : 1;
+}
+
+/** Compare all groups before omitting fund from the wire token. The check
+ * includes unrecognised forms, even though no reader may request them. */
+export function buildRecordEditions(
+  slots: readonly SlotRow[],
+  counts: readonly FormGroup[]
+): readonly ApprovedRecordEdition[] {
+  const unchecked = groupSlots(slots);
+  const editions = new Map<
+    string,
+    {
+      edition: EditionRef;
+      slots: Map<string, ApprovedSlot>;
+      forms: Map<ApprovedForm, string[]>;
+    }
+  >();
+  for (const row of counts) {
+    const key = groupKey(row);
+    if (unchecked.get(key)?.line_count !== row.line_count) {
+      throw new NationalSourceContractError('approved record group disagrees with slots');
+    }
+    unchecked.delete(key);
+    const form = recognised(row.fund, row.form);
+    const edition = servedEdition(row.budget_year, row.publication);
+    if (form === null || edition === null) continue;
+    const entry = editions.get(edition.id) ?? {
+      edition,
+      slots: new Map<string, ApprovedSlot>(),
+      forms: new Map<ApprovedForm, string[]>(),
+    };
+    const ids = entry.forms.get(form) ?? [];
+    ids.push(row.interpretation_id);
+    entry.forms.set(form, ids);
+    editions.set(edition.id, entry);
+  }
+  if (unchecked.size > 0) throw new NationalSourceContractError('missing approved record group');
+  for (const row of slots) {
+    if (recognised(row.fund, row.form) === null) continue;
+    const edition = servedEdition(row.budget_year, row.publication);
+    if (edition !== null) editions.get(edition.id)?.slots.set(row.field, slotOf(row));
+  }
+  return [...editions.values()].sort(editionOrder).map(({ edition, slots: fields, forms }) => ({
+    edition,
+    slots: [...fields.values()].sort((a, b) => a.measureYear - b.measureYear),
+    forms: [...forms]
+      .map(([form, ids]) => ({ form, interpretationIds: ids.sort() }))
+      .sort(formOrder),
+  }));
+}
 
 export const buildInventory = (
   slotRows: readonly SlotRow[],
@@ -270,12 +366,7 @@ export const buildInventory = (
   };
 
   for (const row of formRows) {
-    snapshotRows.push({
-      editionId: `${String(row.budget_year)}:${row.publication}`,
-      form: row.form,
-      interpretationId: row.interpretation_id,
-      lineCount: row.line_count,
-    });
+    snapshotRows.push(inventoryKey(row));
     const form = recognised(row.fund, row.form);
     const edition = servedEdition(row.budget_year, row.publication);
     if (form === null || edition === null) {
@@ -329,11 +420,7 @@ export const buildInventory = (
     const edition = servedEdition(row.budget_year, row.publication);
     if (form === null || edition === null) continue;
     const entry = editionFor(edition);
-    entry.slots.set(row.field, {
-      field: row.field,
-      measure: known(MEASURES, row.measure, 'measure'),
-      measureYear: row.measure_year,
-    });
+    entry.slots.set(row.field, slotOf(row));
     entry.slotLineCounts.set(
       row.field,
       (entry.slotLineCounts.get(row.field) ?? 0) + row.line_count
@@ -341,16 +428,10 @@ export const buildInventory = (
   }
 
   const catalog: ApprovedCatalogEdition[] = [...editions.values()]
-    .sort((a, b) =>
-      a.edition.budgetYear === b.edition.budgetYear
-        ? a.edition.publication < b.edition.publication
-          ? -1
-          : 1
-        : a.edition.budgetYear - b.edition.budgetYear
-    )
+    .sort(editionOrder)
     .map((entry) => {
       const forms: ApprovedFormSummary[] = [...entry.forms.values()]
-        .sort((a, b) => (FORM_LITERAL[a.form] < FORM_LITERAL[b.form] ? -1 : 1))
+        .sort(formOrder)
         .map((form) => ({
           form: form.form,
           interpretationIds: [...form.interpretationIds].sort(),
@@ -561,6 +642,13 @@ export const recordsPageSql = (request: ApprovedRecordsPageRequest) => {
   if (query.capitols !== null) {
     filters.push(sql`btrim(l.capitol) = any(${[...query.capitols]}::text[])`);
   }
+  // Check the whole record before applying the page limit, including its forecast slots.
+  const level =
+    query.chapterLevelOnly === true
+      ? sql`having bool_and(btrim(l.subcapitol) = '' and btrim(l.paragraf) = ''
+        and btrim(coalesce(l.grupa, '')) = '' and btrim(coalesce(l.titlu, '')) = ''
+        and btrim(l.articol) = '' and btrim(l.alineat) = '')`
+      : sql``;
   if (request.after !== null) {
     filters.push(sql`(l.interpretation_id collate "C" > ${request.after.interpretationId}
       or (l.interpretation_id = ${request.after.interpretationId}
@@ -573,6 +661,7 @@ export const recordsPageSql = (request: ApprovedRecordsPageRequest) => {
       from budget.approved_budget_lines l
       where ${sql.join(filters, sql` and `)}
       group by l.interpretation_id, l.record_index
+      ${level}
       order by l.interpretation_id collate "C", l.record_index
       limit ${request.limit}
     )
@@ -590,6 +679,11 @@ export const makeNationalApprovedReader = (run: NationalRun): NationalApprovedRe
       const slots = await run(inventorySlotsSql);
       return {
         snapshotRows: inventoryTokenRows(slots.rows),
+        recordEditions: () =>
+          guardedRead('approved record groups', async () => {
+            const counts = await run(recordGroupsSql);
+            return buildRecordEditions(slots.rows, counts.rows);
+          }),
         inventory: () =>
           guardedRead('approved inventory', async () => {
             const forms = await run(inventoryFormsSql);

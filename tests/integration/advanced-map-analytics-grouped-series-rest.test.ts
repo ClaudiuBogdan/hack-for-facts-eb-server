@@ -88,7 +88,7 @@ const nativeProviderOver = (
     territoryLookup: () => async () => ['1001'],
     datasetRepo,
     budget: {
-      repo: { yearlyAmounts: async () => ok([]) },
+      repo: { yearlyAmounts: async (queries) => ok(queries.map(() => [])) },
       factors: { yearly: async () => ok(null) },
       population: { annualUnions: async () => ok([]) },
     },

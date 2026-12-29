@@ -265,6 +265,7 @@ export const BILLS_VIRTUAL_FIELDS = [
   'year',
   'billType',
   'status',
+  'promulgatedAt',
 ] as const;
 export const CONTROL_VIRTUAL_FIELDS = ['recipient', 'author', 'q'] as const;
 
@@ -676,6 +677,15 @@ export const billsFilterSpec: CollectionFilterSpec = {
       virtual: true,
       description:
         'Stage from the data-side lifecycle projection (bill_lifecycle_current): promulgated (became law), rejected, withdrawn, lapsed, in_progress, and unknown (no projection row yet). The same value ParliamentBill.status serves and parliamentBillStatusCounts groups by. Repo-intercepted.',
+    },
+    {
+      name: 'promulgatedAt',
+      type: 'date',
+      ops: ['gte', 'lte', 'between'],
+      column: { alias: 'b', column: 'bill_key' },
+      virtual: true,
+      description:
+        'Promulgation date range, bounds included. Matches laws with a known date only; parliamentPromulgatedLaws counts the ones without. Fails with SERVICE_UNAVAILABLE where the dates are not loaded. Repo-intercepted.',
     },
     {
       name: 'lastEventDate',

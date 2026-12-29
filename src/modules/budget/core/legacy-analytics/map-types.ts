@@ -5,8 +5,14 @@ import type { Result } from 'neverthrow';
 
 export type BudgetMapGranularity = 'UAT' | 'County';
 export interface BudgetMapInput {
-  readonly filter: LegacyAnalyticsFilter;
+  /** One per series of the map. */
+  readonly filters: readonly LegacyAnalyticsFilter[];
   readonly granularity: BudgetMapGranularity;
+  /**
+   * Set when the map also has budget figures from outside this snapshot. It then reads no stored totals, so
+   * that none of them stands beside a figure from another moment.
+   */
+  readonly linesOnly?: boolean;
 }
 export interface BudgetMapYear {
   /** SIRUTA for UAT/sector; county mnemonic for County. Null is never silently dropped. */
@@ -19,10 +25,12 @@ export interface BudgetMapYear {
   readonly coverage: 'mapped' | 'outside_view' | 'unresolved';
 }
 export interface BudgetMapRepo {
+  /** The yearly amounts of each question, in order, all read from one database snapshot. */
   yearlyAmounts(
-    filter: LegacyAggregateQuery,
-    granularity: BudgetMapGranularity
-  ): Promise<Result<readonly BudgetMapYear[], ApiError>>;
+    queries: readonly LegacyAggregateQuery[],
+    granularity: BudgetMapGranularity,
+    linesOnly?: boolean
+  ): Promise<Result<readonly (readonly BudgetMapYear[])[], ApiError>>;
 }
 
 /** One admitted population union for the exact selected anchors and year. */

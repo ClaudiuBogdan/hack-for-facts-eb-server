@@ -17,6 +17,9 @@ import {
 const months = (counts: Record<string, number>) =>
   Object.entries(counts).map(([month, count]) => ({ month, count }));
 
+/** After every month of the cases that do not ask about the running one. */
+const NOW = new Date('2026-12-27T10:00:00Z');
+
 describe('SEAP cutoff of one population (the client cutoffMonth)', () => {
   it('stops at the last month holding at least half a typical month of the year', () => {
     const points = months({
@@ -28,29 +31,47 @@ describe('SEAP cutoff of one population (the client cutoffMonth)', () => {
       '2026-03': 20,
       '2026-04': 5,
     });
-    expect(seapCutoffMonth(points, 2025)).toBe('2026-02');
+    expect(seapCutoffMonth(points, 2025, NOW)).toBe('2026-02');
   });
 
   it('reads the points in any order', () => {
     // The newest full month comes first and the median month last.
     const points = months({ '2026-02': 50, '2025-01': 100, '2025-02': 110, '2025-03': 90 });
-    expect(seapCutoffMonth(points, 2025)).toBe('2026-02');
+    expect(seapCutoffMonth(points, 2025, NOW)).toBe('2026-02');
+  });
+
+  it('counts a month only when it is over in Romania', () => {
+    const points = months({
+      '2025-11': 100,
+      '2025-12': 100,
+      '2026-10': 90,
+      '2026-11': 80,
+      '2026-12': 95,
+    });
+    const at = (now: string) => seapCutoffMonth(points, 2025, new Date(now));
+    expect(at('2026-12-27T10:00:00Z')).toBe('2026-11');
+    expect(at('2026-12-31T21:59:00Z')).toBe('2026-11');
+    // Midnight in Bucharest, and a minute after it.
+    expect(at('2026-12-31T22:00:00Z')).toBe('2026-12');
+    expect(at('2026-12-31T22:01:00Z')).toBe('2026-12');
   });
 
   it('has no cutoff when the year has no records', () => {
-    expect(seapCutoffMonth(months({ '2026-01': 10 }), 2025)).toBeNull();
-    expect(seapCutoffMonth([], 2025)).toBeNull();
+    expect(seapCutoffMonth(months({ '2026-01': 10 }), 2025, NOW)).toBeNull();
+    expect(seapCutoffMonth([], 2025, NOW)).toBeNull();
   });
 
   it('keeps a month at exactly half the median, and not one just under it', () => {
     // The median of 2025 is 100 (the upper middle of four): 50 is half, 49 is under.
     const base = { '2025-01': 60, '2025-02': 80, '2025-03': 100, '2025-04': 140 };
-    expect(seapCutoffMonth(months({ ...base, '2026-01': 50 }), 2025)).toBe('2026-01');
-    expect(seapCutoffMonth(months({ ...base, '2026-01': 49 }), 2025)).toBe('2025-04');
+    expect(seapCutoffMonth(months({ ...base, '2026-01': 50 }), 2025, NOW)).toBe('2026-01');
+    expect(seapCutoffMonth(months({ ...base, '2026-01': 49 }), 2025, NOW)).toBe('2025-04');
   });
 
   it('has no cutoff when the median month of the year is empty', () => {
-    expect(seapCutoffMonth(months({ '2025-01': 0, '2025-02': 0, '2025-03': 7 }), 2025)).toBeNull();
+    expect(
+      seapCutoffMonth(months({ '2025-01': 0, '2025-02': 0, '2025-03': 7 }), 2025, NOW)
+    ).toBeNull();
   });
 });
 
@@ -65,8 +86,8 @@ describe('the page cutoff and the last month it counts (the client pageCutoff an
 
   it('counts the year in progress through it only when it falls in that year', () => {
     expect(pageCountedThrough('2026-05', 2025)).toBe('2026-05');
-    // January: either population still in the year before; the year in progress is not counted,
-    // and the last complete year is counted whole, whatever its own month.
+    // Either population still in the year before: the year in progress is not counted, and the
+    // last whole year is counted whole, whatever its own month.
     expect(pageCountedThrough(pageCutoffMonth('2026-05', '2025-12'), 2025)).toBe('2025-12');
     expect(pageCountedThrough(pageCutoffMonth('2026-05', '2025-11'), 2025)).toBe('2025-12');
     expect(pageCountedThrough(null, 2025)).toBe('2025-12');

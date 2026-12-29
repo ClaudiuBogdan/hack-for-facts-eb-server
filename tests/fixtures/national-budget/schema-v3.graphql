@@ -2,7 +2,8 @@
 # Work turn national-budget-api-design-20261003-03.
 # Test fixture: the reviewed v3 schema.graphql (sha256 55306d65…) plus the
 # primary-approved additive field of implementation/CONTRACT_DELTAS.md item 5
-# (BudgetApprovedTotalCell.authorityCode). The frozen design artifact is unchanged.
+# (BudgetApprovedTotalCell.authorityCode) and optional chapterLevelOnly filter.
+# The frozen design artifact is unchanged.
 # Reuse existing DataSeries/DataPoint, ReportPeriodInput, PeriodType, Date and PageInfo.
 # Domain SDL below references them. Budget's existing carried-common block registers
 # the canonical DataPoint/DataSeries beside PeriodType only when budget is enabled.
@@ -620,6 +621,8 @@ input BudgetApprovedRecordsInput {
   rowRoles: [BudgetApprovedRowRole!]
   creditTypes: [BudgetCreditType!]
   capitols: [String!]
+  """Return only records whose codes below the chapter are all blank."""
+  chapterLevelOnly: Boolean
 }
 
 input BudgetExecutionReleasesInput {

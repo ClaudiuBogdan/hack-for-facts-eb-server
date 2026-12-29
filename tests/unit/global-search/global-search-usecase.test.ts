@@ -93,16 +93,17 @@ const makeDeps = (opts: {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('makeGlobalSearch — short-circuit guards', () => {
-  it('rejects an eleventh prefix-policy term before querying the engine', async () => {
+  it('never sends the engine an eleventh prefix-policy term', async () => {
     const { deps, spies } = makeDeps({});
-    const res = await makeGlobalSearch(
+    await makeGlobalSearch(
       { ...deps, searchPolicy: 'prefix-all' },
       {
         q: 'iPhone XMLParser unu doi trei patru cinci sase sapte',
       }
     );
-    expect(res.isErr()).toBe(true);
-    expect(spies.meiliSearch).not.toHaveBeenCalled();
+    expect(spies.meiliSearch.mock.calls.map((call) => call[0] as string)).toEqual([
+      'iPhone XMLParser unu doi trei patru cinci sase',
+    ]);
   });
   it('returns an empty meili result for an empty q WITHOUT calling any engine', async () => {
     const { deps, spies } = makeDeps({});

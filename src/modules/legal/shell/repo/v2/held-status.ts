@@ -8,8 +8,10 @@
  *   row of an act counts; one without a status is a withdrawal.
  *
  * The rule, in one place for the act pages, the lists, the filters, the counts,
- * the changes feed and the filter hints: a repeal of the set in effect today,
- * then the reviewed status, then the old corpus's (`oldStatus`), then nothing.
+ * the changes feed and the filter hints: a rejection by Parliament that was
+ * reviewed (I-29: an ordinance that a law rejects is out of force, never
+ * repealed), then a repeal of the set in effect today, then the reviewed
+ * status, then the old corpus's (`oldStatus`), then nothing.
  * The published data switches it: without the tables, or with empty ones, every
  * read answers from the old corpus.
  */
@@ -62,30 +64,37 @@ const TODAY = sql`(now() at time zone 'Europe/Bucharest')::date`;
 
 const REPEALS = sql`
   select r.act_id, 1 as rank, 'abrogat' as status, r.effective_date as repealed_from,
-         r.repealing_act_id as by_act_id, 'held_text' as signal
+         r.repealing_act_id as by_act_id, 'held_text' as signal, false as rejected
     from legal_v2.act_repeal r
     join legal_v2.act_repeal_set s on s.set_id = r.set_id and s.is_current
    where r.effective_date <= ${TODAY}`;
 
 /** The publisher refuses `abrogat` before its day; such a row says nothing here either. */
 const REVIEWS = sql`
-  select n.act_id, 2 as rank,
-         case when n.repealed_from <= ${TODAY} then 'abrogat' else n.status end as status,
-         n.repealed_from, n.by_act_id, 'reviewed_text' as signal
-    from (select distinct on (act_id) act_id, status, repealed_from, by_act_id
+  select n.act_id, case when n.rejected then 0 else 2 end as rank,
+         case when n.repealed_from <= ${TODAY}
+              then case when n.rejected then 'iesit-din-vigoare' else 'abrogat' end
+              else n.status end as status,
+         n.repealed_from, n.by_act_id, 'reviewed_text' as signal, n.rejected
+    from (select distinct on (act_id) act_id, status, repealed_from, by_act_id,
+                 verdict = 'REJECTED' as rejected
             from legal_v2.act_status_review order by act_id, review_id desc) n
-   where n.status is not null and (n.status <> 'abrogat' or n.repealed_from <= ${TODAY})`;
+   where n.status is not null
+     and (n.repealed_from <= ${TODAY} or (n.status <> 'abrogat' and not n.rejected))`;
 
 /**
  * The status the texts give, at most one row an act: `status` as of today,
- * `repealed_from` (possibly ahead), `by_act_id` and the `signal` it comes from.
+ * `repealed_from` (possibly ahead), `by_act_id`, the `signal` it comes from, and
+ * whether that act rejected it, which is no repeal.
  */
 export const heldStatuses = ({ repeals, reviews }: HeldTables): RawBuilder<unknown> => {
   const sources = [...(repeals ? [REPEALS] : []), ...(reviews ? [REVIEWS] : [])];
   return sources.length === 0
     ? sql`(select null::bigint as act_id, null::text as status, null::date as repealed_from,
-                  null::bigint as by_act_id, null::text as signal where false)`
-    : sql`(select distinct on (u.act_id) u.act_id, u.status, u.repealed_from, u.by_act_id, u.signal
+                  null::bigint as by_act_id, null::text as signal, null::boolean as rejected
+             where false)`
+    : sql`(select distinct on (u.act_id) u.act_id, u.status, u.repealed_from, u.by_act_id, u.signal,
+                  u.rejected
              from (${sql.join(sources, sql` union all `)}) u order by u.act_id, u.rank)`;
 };
 
@@ -112,6 +121,30 @@ const onlyRepealer = (actId: RawBuilder<unknown>): RawBuilder<unknown> => sql`(
               and not (rs.act_type = 'hotarare' and rs.issuer_slug !~ '^curtea-europeana')))`;
 
 /**
+ * True when a decree is said to repeal an ordinance. The President's decree promulgates the law
+ * that ends or approves an ordinance (I-29: promulgation is no event); the old corpus read its title.
+ */
+const onlyPromulgates = (
+  sourceActId: RawBuilder<unknown>,
+  targetActId: RawBuilder<unknown>
+): RawBuilder<SqlBool> => sql<SqlBool>`exists (
+  select 1 from legal.acts ps join legal.acts pt on pt.act_id = ${targetActId} and pt.act_type in ('og', 'oug')
+   where ps.act_id = ${sourceActId} and ps.act_type = 'decret')`;
+
+const statedRelation =
+  (reviews: boolean): StatedStatus['relation'] =>
+  (relation, sourceActId, targetActId) => {
+    const rejects = reviews
+      ? sql<SqlBool>`exists (select 1 from (select by_act_id, verdict from legal_v2.act_status_review
+          where act_id = ${targetActId} order by review_id desc limit 1) n
+          where n.verdict = 'REJECTED' and n.by_act_id = ${sourceActId})`
+      : sql<SqlBool>`false`;
+    return sql<string>`case when ${relation} is distinct from 'abroga' then ${relation}
+      when ${rejects} then 'respinge'
+      when ${onlyPromulgates(sourceActId, targetActId)} then 'face-referire' else 'abroga' end`;
+  };
+
+/**
  * Whether a total repeal in the old corpus's events may be stated. Where the
  * texts say something of the act, they decide: it is repealed today, and an
  * event read from a link names the same act and day. Elsewhere such an event
@@ -122,6 +155,7 @@ const eventStated: StatedStatus['event'] = (events) => {
   const e = (column: string): RawBuilder<unknown> => sql.ref(`${events}.${column}`);
   const linked = sql`${e('evidence')} ->> 'signal' is not distinct from 'edge'`;
   return sql<SqlBool>`(${e('event_kind')} <> 'abrogare-totala' or case
+    when ${linked} and ${onlyPromulgates(e('source_act_id'), e('act_id'))} then false
     when held.act_id is not null then held.status = 'abrogat' and (not ${linked}
       or (held.by_act_id = ${e('source_act_id')} and held.repealed_from = ${e('effective_date')}))
     else not ${linked}
@@ -155,6 +189,7 @@ export const bridgeRead = (tables: HeldTables, severalActs: readonly string[]): 
             on held.act_id = ${actId} and not ${several(actId)}`,
       of: (acts) => sql<string>`coalesce(held.status, ${oldStatus(acts)})`,
       event: eventStated,
+      relation: statedRelation(tables.reviews),
     },
   };
 };
@@ -169,5 +204,6 @@ export const makeV2BridgeGate = (db: Kysely<ProdDatabase>): LegalBridgeGate => {
 /** The columns of `held` in an act row. The repealing act is named only when it is public. */
 export const HELD_COLUMNS = sql`
   held.status as held_status, held.signal as held_signal, held.repealed_from::text as held_repealed_from,
+  held.rejected as held_rejected,
   (select g.act_id::text from legal_v2.acts g
     where g.act_id = held.by_act_id and g.privacy_class = 'public') as held_by_act_id`;

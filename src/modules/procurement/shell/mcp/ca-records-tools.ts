@@ -21,6 +21,7 @@ import {
   listCaWinnerRecords,
   type CaRecordPage,
   type CaRecordsDeps,
+  type CaWindowAnswer,
 } from '../../core/ca-records-usecases.js';
 import { CA_LIST_SORTS, CA_MAX_PAGE_SIZE } from '../../core/ca-records.js';
 
@@ -33,7 +34,7 @@ const failure = (kind: string, error: ApiError): McpToolOutput => ({
 });
 
 const RULES_NOTE =
-  'Contract awards (contracte atribuite) from e-licitatie, award days from the published floor (window.floor in each summary and list; earlier records are not published); a record with no award day is counted apart (undatedCount) and in no dated list. Counts only: there is no lei total here. Money is decimal text in lei; changeLei is the latest observed price change and is never added to amountLei; a record under identity review is shown but not additive. A buyer that is a person is shown with a masked name only (person_masked); its name is withheld by privacy policy and its code is not a name lookup key. A winner shows a code only when the supplier names view shows it (company with its registry name, person_masked with a masked name, or code_only); withheld and unidentified winners carry no code or name, and their identity is withheld by privacy policy. recordId is build-scoped. Winner codes and names are served for the answer that carries them, not for retention.';
+  'Contract awards (contracte atribuite) from e-licitatie, award days from the published floor (window.floor in each summary and list; earlier records are not published); a record with no award day is counted apart (undatedCount) and in no dated list. Counts only: there is no lei total here. Money is decimal text in lei; changeLei is the latest observed price change and is never added to amountLei; a record under identity review is shown but not additive. A buyer that is a person is shown with a masked name only (person_masked); its name is withheld by privacy policy and its code is not a name lookup key. A winner shows a code only when the supplier names view shows it (company with its registry name, person_masked with a masked name, or code_only); withheld and unidentified winners carry no code or name, and their identity is withheld by privacy policy. offersReceived is the number of offers the portal reports for the contract, as published and for the whole contract (all its lots); null means not known, never zero; offersReceivedNote often_framework_number marks a call-off, where the portal often repeats the number of the framework agreement: do not read it as competition for that call-off. recordId is build-scoped. Winner codes and names are served for the answer that carries them, not for retention.';
 
 const CODE = z.string().regex(/^[1-9][0-9]{1,9}$/u);
 const DAY = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u);
@@ -56,6 +57,10 @@ const pageOf = (args: Record<string, unknown>) => ({
   pageSize: typeof args['pageSize'] === 'number' ? args['pageSize'] : 20,
 });
 
+/** The window a count or a list covers, with its end when the caller gave one. */
+const windowText = ({ from, to }: CaWindowAnswer): string =>
+  `from ${from}${to === null ? '' : ` to ${to}`}`;
+
 const pageOutput = (
   kind: string,
   query: Record<string, unknown>,
@@ -74,9 +79,10 @@ const pageOutput = (
     depthLimited: page.depthLimited,
     window: page.window,
     dataAsOf: page.dataAsOf,
+    awardsAsOf: page.awardsAsOf,
     disclosureKey: page.disclosureKey,
   },
-  summary: `${String(page.total)} contract award(s) ${subject} from ${page.window.from}${page.window.to === null ? '' : ` to ${page.window.to}`}; page ${String(page.page)} shows ${String(page.items.length)}.${page.depthLimited ? ' More than a list reaches: narrow the window.' : ''} Data as of ${page.dataAsOf}.`,
+  summary: `${String(page.total)} contract award(s) ${subject} ${windowText(page.window)}; page ${String(page.page)} shows ${String(page.items.length)}.${page.depthLimited ? ' More than a list reaches: narrow the window.' : ''} Awards as of ${page.awardsAsOf}.`,
 });
 
 export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTool[] => [
@@ -100,8 +106,12 @@ export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTo
         kind,
         query,
         item: summary,
-        meta: { dataAsOf: summary.dataAsOf, disclosureKey: summary.disclosureKey },
-        summary: `${String(summary.recordCount)} contract award(s) from ${summary.window.from} (${String(summary.undatedCount)} undated apart). Data as of ${summary.dataAsOf}.`,
+        meta: {
+          dataAsOf: summary.dataAsOf,
+          awardsAsOf: summary.awardsAsOf,
+          disclosureKey: summary.disclosureKey,
+        },
+        summary: `${String(summary.recordCount)} contract award(s) ${windowText(summary.window)} (${String(summary.undatedCount)} undated apart). Awards as of ${summary.awardsAsOf}.`,
       };
     },
   },
@@ -144,8 +154,12 @@ export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTo
         // The code is echoed only by the answer's winner (shown, as every record shows it).
         query: { from: request.from, to: request.to },
         item: summary,
-        meta: { dataAsOf: summary.dataAsOf, disclosureKey: summary.disclosureKey },
-        summary: `${String(summary.recordCount)} contract award(s) won from ${summary.window.from} (${String(summary.undatedCount)} undated apart). Data as of ${summary.dataAsOf}.`,
+        meta: {
+          dataAsOf: summary.dataAsOf,
+          awardsAsOf: summary.awardsAsOf,
+          disclosureKey: summary.disclosureKey,
+        },
+        summary: `${String(summary.recordCount)} contract award(s) won ${windowText(summary.window)} (${String(summary.undatedCount)} undated apart). Awards as of ${summary.awardsAsOf}.`,
       };
     },
   },
@@ -187,10 +201,11 @@ export const makeCaRecordsMcpTools = (deps: CaRecordsDeps): readonly KernelMcpTo
         item: detail,
         meta: {
           dataAsOf: detail.dataAsOf,
+          awardsAsOf: detail.awardsAsOf,
           disclosureKey: detail.disclosureKey,
           reanchored: detail.reanchored,
         },
-        summary: `Contract award ${detail.record.recordId}${detail.reanchored ? ' (re-anchored from an earlier id)' : ''}: ${detail.record.amountLei ?? 'no amount'} lei, award day ${detail.record.awardDay ?? 'unknown'}, ${String(detail.record.winnerCount)} winner(s), ${String(detail.lots.length)} lot(s). Data as of ${detail.dataAsOf}.`,
+        summary: `Contract award ${detail.record.recordId}${detail.reanchored ? ' (re-anchored from an earlier id)' : ''}: ${detail.record.amountLei ?? 'no amount'} lei, award day ${detail.record.awardDay ?? 'unknown'}, ${String(detail.record.winnerCount)} winner(s), ${String(detail.lots.length)} lot(s). Awards as of ${detail.awardsAsOf}.`,
       };
     },
   },

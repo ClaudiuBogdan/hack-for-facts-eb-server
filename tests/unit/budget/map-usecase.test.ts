@@ -3,11 +3,14 @@ import { describe, it, expect } from 'vitest';
 
 import { legacyDecimal } from '@/modules/budget/core/legacy-analytics/decimal.js';
 import {
-  budgetMapValues,
+  budgetMapValues as valuesOfSeries,
   type BudgetMapDeps,
 } from '@/modules/budget/core/legacy-analytics/map-usecase.js';
 
-import type { BudgetMapYear } from '@/modules/budget/core/legacy-analytics/map-types.js';
+import type {
+  BudgetMapGranularity,
+  BudgetMapYear,
+} from '@/modules/budget/core/legacy-analytics/map-types.js';
 import type { LegacyAnalyticsFilter } from '@/modules/budget/core/legacy-analytics/types.js';
 
 const filter = (over: Partial<LegacyAnalyticsFilter> = {}): LegacyAnalyticsFilter => ({
@@ -24,10 +27,18 @@ const row = (year: number, amount: string, code = 'CJ'): BudgetMapYear => ({
   coverage: 'mapped',
 });
 const deps = (rows: readonly BudgetMapYear[]): BudgetMapDeps => ({
-  repo: { yearlyAmounts: () => Promise.resolve(ok(rows)) },
+  repo: { yearlyAmounts: (queries) => Promise.resolve(ok(queries.map(() => rows))) },
   factors: { yearly: () => Promise.resolve(ok(null)) },
   population: { annualUnions: () => Promise.resolve(ok([])) },
 });
+/** One series alone. */
+const budgetMapValues = async (
+  d: BudgetMapDeps,
+  input: { readonly filter: LegacyAnalyticsFilter; readonly granularity: BudgetMapGranularity }
+) =>
+  (await valuesOfSeries(d, { filters: [input.filter], granularity: input.granularity })).map(
+    ([value]) => value!
+  );
 
 describe('annual native map normalization', () => {
   it('divides each year by its eligible population before adding years', async () => {

@@ -209,6 +209,9 @@ const recordsInput = z
     rowRoles: optional(list(z.enum(ROW_ROLES), ROW_ROLES.length, 'Row roles')),
     creditTypes: optional(list(z.enum(CREDIT_TYPES), CREDIT_TYPES.length, 'Credit types')),
     capitols: optional(list(z.string().max(16), MAX_CAPITOLS, 'Printed capitol codes')),
+    chapterLevelOnly: optional(z.boolean()).describe(
+      'Only rows with blank codes below the chapter.'
+    ),
   })
   .strict();
 

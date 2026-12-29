@@ -45,7 +45,11 @@
  * first (index size over 4.3M titles, write amplification on every lane) rather
  * than assumed. This also ends this path's dependency on `search.documents`.
  *
- * Exactly one cheap, non-throwing structured log line is emitted per search.
+ * A search that finds nothing as typed, or that is refused for its number of
+ * words, is tried again in the forms of `secondTries`; `searchedFor` then says
+ * which one the answer is for. A search that finds something is never changed.
+ *
+ * Exactly one cheap, non-throwing structured log line is emitted per engine search.
  */
 
 import { err, ok, type Result } from 'neverthrow';
@@ -60,7 +64,8 @@ import {
   validEntityRoles,
   validEntityTags,
 } from '../filters/meili-array.js';
-import { searchQueryProblem, type SearchPolicy } from '../filters/search-policy.js';
+import { searchQueryProblem, TOO_MANY_TERMS, type SearchPolicy } from '../filters/search-policy.js';
+import { secondTries } from '../filters/second-try.js';
 import { maskPersonName } from '../person-name-mask.js';
 import { projectedCompanyValues } from '../projected-company-values.js';
 import {
@@ -159,6 +164,8 @@ export type SearchCompanyContributionReason =
 
 export interface GlobalSearchResult {
   readonly query: string;
+  /** The words of the second try this answer is for; absent when it is for `query` as typed. */
+  readonly searchedFor?: string;
   readonly hits: readonly SearchHit[];
   readonly organizations: readonly OrgNameMatch[];
   /** `none`: no engine executed (the outage path serves nothing, see below). */
@@ -540,9 +547,10 @@ interface CandidateFetch {
   readonly after: GenerationControlReading;
 }
 
-export const makeGlobalSearch = async (
+const searchOnce = async (
   deps: GlobalSearchDeps,
-  input: GlobalSearchInput
+  input: GlobalSearchInput,
+  secondTry: boolean
 ): Promise<Result<GlobalSearchResult, ApiError>> => {
   const { meiliClient, meiliIndexes, logger } = deps;
   const startedAt = Date.now();
@@ -572,6 +580,7 @@ export const makeGlobalSearch = async (
           component: 'kernel.globalSearch',
           policy: deps.searchPolicy ?? 'baseline',
           queryLength: input.q.length,
+          secondTry,
           engine,
           hitCount,
           facetCount,
@@ -860,6 +869,35 @@ export const makeGlobalSearch = async (
     companyContributionReason: reason,
     continuation,
   });
+};
+
+/** The engine looked and has nothing, or the text was refused for its number of words. */
+const foundNothing = (answer: Result<GlobalSearchResult, ApiError>): boolean =>
+  answer.match(
+    (result) =>
+      !result.degraded &&
+      result.estimatedTotalHits === 0 &&
+      result.companyContributionReason !== 'no_search',
+    (error) => error.message === TOO_MANY_TERMS
+  );
+
+export const makeGlobalSearch = async (
+  deps: GlobalSearchDeps,
+  input: GlobalSearchInput
+): Promise<Result<GlobalSearchResult, ApiError>> => {
+  const typed = await searchOnce(deps, input, false);
+  if (!foundNothing(typed)) return typed;
+  let last = typed;
+  for (const searchedFor of secondTries(input.q)) {
+    last = (await searchOnce(deps, { ...input, q: searchedFor }, true)).map((result) => ({
+      ...result,
+      query: input.q,
+      searchedFor,
+    }));
+    if (!foundNothing(last)) return last;
+  }
+  // Nothing in any form: the answer to the text as typed, or, where that was refused, to its first words.
+  return typed.isOk() ? typed : last;
 };
 
 /** The final decision could not be taken for served CUI identities (fail closed). */

@@ -256,6 +256,21 @@ describe('budgetApprovedRecords input', () => {
     );
   });
 
+  it('only changes the query and cursor identity when chapter filtering is enabled', () => {
+    const original = validateApprovedRecordsInput({ source: edition })._unsafeUnwrap();
+    for (const chapterLevelOnly of [false, null]) {
+      expect(
+        validateApprovedRecordsInput({ source: edition, chapterLevelOnly })._unsafeUnwrap()
+      ).toEqual(original);
+    }
+    expect(
+      validateApprovedRecordsInput({ source: edition, chapterLevelOnly: true })._unsafeUnwrap()
+    ).toEqual({ ...original, chapterLevelOnly: true });
+    expect(
+      refusedField(validateApprovedRecordsInput({ source: edition, chapterLevelOnly: 'true' }))
+    ).toBe('input.chapterLevelOnly');
+  });
+
   it('enforces the source @oneOf and filter compatibility', () => {
     expect(
       validateApprovedRecordsInput({ source: { interpretationId: 'interp-1' } })._unsafeUnwrap()

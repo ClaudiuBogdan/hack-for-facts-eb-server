@@ -232,6 +232,100 @@ describe('the approved lane token (proof obligation)', () => {
     expect(republished.execution).toBe(TODAY.republished.execution);
   });
 
+  it('resolves the same editions, interpretations and dense slots without full form metadata', async () => {
+    await reseed();
+    const result = await required(port, 'port').read(
+      async (tx) => {
+        const state = await tx.approved.laneState();
+        if (state.isErr()) return err(state.error);
+        const full = await state.value.inventory();
+        if (full.isErr()) return err(full.error);
+        const compact = await state.value.recordEditions();
+        if (compact.isErr()) return err(compact.error);
+        return ok({
+          expected: full.value.editions.map(({ edition, slots, forms }) => ({
+            edition,
+            slots,
+            forms: forms.map(({ form, interpretationIds }) => ({ form, interpretationIds })),
+          })),
+          actual: compact.value,
+        });
+      },
+      { deadlineMs: 5_000, operation: 'compare budget record inputs' }
+    );
+    const { expected, actual } = result._unsafeUnwrap();
+    expect(expected.length).toBeGreaterThan(1);
+    expect(actual).toEqual(expected);
+  });
+
+  it('filters lower-level rows before pagination and isolates cached chapter pages', async () => {
+    const { deps } = await reseed();
+    const pool = required(admin, 'admin');
+    await pool.query(`
+      update budget.approved_budget_lines set subcapitol = case when record_index = 0 and measure_year = 2025 then '01' else '  ' end,
+        paragraf = '', articol = '', alineat = '',
+        grupa = case when record_index % 2 = 0 then '' end,
+        titlu = case when record_index = 1 then '10' when record_index % 2 = 1 then ' ' end
+      where interpretation_id = 'e2e:2025-sbad'
+    `);
+    const source = { edition: { editionId: E2025, form: 'STATE_BUDGET_AUTHORITY_DETAIL' } };
+    const before = (
+      await budgetApprovedRecords(deps, { input: { source }, first: 1 })
+    )._unsafeUnwrap();
+    expect(before.edges[0]?.node.recordIndex).toBe(0);
+    const input = { source, chapterLevelOnly: true };
+    const page = (await budgetApprovedRecords(deps, { input, first: 1 }))._unsafeUnwrap();
+    expect(page.edges[0]?.node.recordIndex).toBe(2);
+    expect(
+      (
+        await budgetApprovedRecords(deps, { input, first: 1, after: before.pageInfo.endCursor })
+      ).isErr()
+    ).toBe(true);
+    expect(
+      (
+        await budgetApprovedRecords(deps, { input: { source, chapterLevelOnly: false }, first: 1 })
+      )._unsafeUnwrap()
+    ).toEqual(before);
+  });
+
+  it('detects an altered fund even if the public snapshot fields are unchanged', async () => {
+    const h = await reseed();
+    slotDrift = (rows) => rows.map((row) => ({ ...(row as object), fund: 'unexpected_fund' }));
+    const answer = await budgetApprovedRecords(h.deps, RECORDS);
+    expect(answer._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+    expect(count('approved_records_page')).toBe(0);
+  });
+
+  it('counts each printed record once even when a slot has distinct metadata', async () => {
+    const { deps } = await reseed();
+    const pool = required(admin, 'admin');
+    const changed = await pool.query(`
+      update budget.approved_budget_lines
+         set source_file_id = 'e2e:alternate-file', authority_code = '77'
+       where interpretation_id = 'e2e:2025-sbad'
+         and record_index = 12 and measure_year = 2026
+    `);
+    expect(changed.rowCount).toBe(1);
+    const catalog = (await budgetNationalCatalog(deps))._unsafeUnwrap();
+    const form = catalog.approved.editions
+      .find((edition) => edition.id === E2025)
+      ?.forms.find((entry) => entry.form === 'STATE_BUDGET_AUTHORITY_DETAIL');
+    // 40 cycles of 4, 1 and 2 slots. Changing one slot adds a source and an
+    // authority, but neither a record nor a credit type.
+    expect(form).toMatchObject({
+      recordCount: 120,
+      lineCount: 280,
+      authorityCount: 3, // 01, 02, 77. Code 999 holds revenue.
+      creditTypes: ['BUDGET_CREDITS', 'COMMITMENT_CREDITS'],
+    });
+    expect(form?.sources.map((source) => source.sourceFileId).sort()).toEqual([
+      'e2e-source:e2e:2025-sbad:0',
+      'e2e-source:e2e:2025-sbad:1',
+      'e2e:alternate-file',
+    ]);
+    expect(catalog.snapshots).toEqual(TODAY.seed);
+  });
+
   it('is what the catalog answers', async () => {
     const { deps } = await reseed();
     const catalog = (await budgetNationalCatalog(deps))._unsafeUnwrap();
@@ -240,6 +334,16 @@ describe('the approved lane token (proof obligation)', () => {
 });
 
 describe('the response cache, keyed by the live snapshot', () => {
+  it('runs one inventory for simultaneous requests to an empty catalog cache', async () => {
+    const { deps } = await reseed();
+    const results = await Promise.all(Array.from({ length: 8 }, () => budgetNationalCatalog(deps)));
+    for (const result of results) expect(result._unsafeUnwrap().snapshots).toEqual(TODAY.seed);
+    expect(reads).toBe(1);
+    expect(count('approved_inventory_slots')).toBe(1);
+    expect(count('approved_inventory_forms')).toBe(1);
+    expect(count('execution_current_leaves')).toBe(1);
+  });
+
   it('answers the catalog after the probe window from the slots statement and the leaves only', async () => {
     const h = await reseed();
     const first = (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
@@ -269,7 +373,8 @@ describe('the response cache, keyed by the live snapshot', () => {
     expect(pinned).toEqual(page);
     expect(reads).toBe(2);
     expect(count('approved_inventory_slots')).toBe(2);
-    expect(count('approved_inventory_forms')).toBe(1);
+    expect(count('approved_record_groups')).toBe(1);
+    expect(count('approved_inventory_forms')).toBe(0);
     expect(count('approved_records_page')).toBe(1);
   });
 
@@ -296,12 +401,13 @@ describe('the response cache, keyed by the live snapshot', () => {
     h.advance(31_000);
     const fresh = (await budgetApprovedRecords(h.deps, RECORDS))._unsafeUnwrap();
     expect(fresh.snapshot).toBe(TODAY.republished.approved);
-    const forms = count('approved_inventory_forms');
+    const groups = count('approved_record_groups');
     const pinned = (
       await budgetApprovedRecords(h.deps, { ...RECORDS, expectedSnapshot: fresh.snapshot })
     )._unsafeUnwrap();
     expect(pinned).toEqual(fresh);
-    expect(count('approved_inventory_forms')).toBe(forms);
+    expect(count('approved_record_groups')).toBe(groups);
+    expect(count('approved_inventory_forms')).toBe(0);
   });
 
   it('sees an execution republish in the catalog after the probe window', async () => {
@@ -332,6 +438,8 @@ describe('the response cache, keyed by the live snapshot', () => {
     slotDrift = null;
     const healthy = (await budgetNationalCatalog(h.deps))._unsafeUnwrap();
     expect(healthy.snapshots).toEqual(TODAY.seed);
-    expect(count('approved_inventory_forms')).toBe(3);
+    expect(count('approved_inventory_forms')).toBe(2);
+    expect(count('approved_record_groups')).toBe(1);
+    expect(count('approved_records_page')).toBe(0);
   });
 });

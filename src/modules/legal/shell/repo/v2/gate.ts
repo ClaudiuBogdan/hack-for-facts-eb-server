@@ -48,6 +48,12 @@ export interface StatedStatus {
   readonly join: (actId: RawBuilder<unknown>) => RawBuilder<unknown>;
   readonly of: (acts: 'a' | 'l') => RawBuilder<string>;
   readonly event: (events: 'e') => RawBuilder<SqlBool>;
+  /** The relation of a reference between two acts, where the old corpus takes a rejection or a promulgation for a repeal. */
+  readonly relation: (
+    relation: RawBuilder<unknown>,
+    sourceActId: RawBuilder<unknown>,
+    targetActId: RawBuilder<unknown>
+  ) => RawBuilder<string>;
 }
 
 /** What one query may read of the old corpus. */
