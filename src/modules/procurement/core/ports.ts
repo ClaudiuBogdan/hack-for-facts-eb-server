@@ -198,6 +198,11 @@ export interface ActiveGeneration extends PublishedGeneration {
    * Absent while D6 is off. Envelopes carry it as `disclosureKey`.
    */
   readonly disclosureKey?: string;
+  /**
+   * True when `disclosureKey` is `unavailable` because the list of public suppliers could not be
+   * READ for this request (PROC-GK3G), not because it is absent: nothing is said about a supplier.
+   */
+  readonly disclosureUnread?: true;
   /** Grains this request answers from another source; absent grains use this generation. */
   readonly grainSources?: Partial<Record<AnalysisGrain, GrainSource>>;
   /**

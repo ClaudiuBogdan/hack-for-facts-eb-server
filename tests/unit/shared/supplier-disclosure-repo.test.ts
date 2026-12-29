@@ -2,7 +2,7 @@
  * Site-wide D6 — the supplier disclosure port and the flows decorator: off
  * means no query and no change; on, the public set comes from the
  * supplier_disclosure view (read whole: every row is disclosed), is cached per data_as_of, and fails closed (absent table,
- * absent release, read error → empty). A non-public code's incoming
+ * absent release → empty; a failed read → an error, never an answer). A non-public code's incoming
  * direct-acquisition flows are excluded; outgoing flows and public codes are
  * untouched.
  */
@@ -35,7 +35,7 @@ const build = (world: World, clock = { t: 0 }) => {
   const captured: CapturedQuery[] = [];
   const db = makeCapturingDb(captured, {
     respond: (text) => {
-      if (world.fail && text.includes('supplier_disclosure')) throw new Error('boom');
+      if (world.fail && !text.startsWith('set ')) throw new Error('boom');
       if (text.includes('to_regclass')) return [{ release: world.tables, privacy: world.tables }];
       if (text.includes('max(data_as_of)')) return [{ as_of: world.asOf }];
       if (text.includes(DISCLOSURE)) return world.codes.map((code) => ({ code }));
@@ -102,10 +102,81 @@ describe('supplier disclosure port', () => {
   it.each([
     ['tables absent', { tables: false, asOf: 'a', codes: ['1'], fail: false }],
     ['no release row', { tables: true, asOf: null, codes: ['1'], fail: false }],
-    ['a read error', { tables: true, asOf: 'a', codes: ['1'], fail: true }],
   ] as const)('fails closed with %s', async (_label, world) => {
     const { port } = build({ ...world, codes: [...world.codes] });
     expect((await port(true).publicSupplierCodes())._unsafeUnwrap().size).toBe(0);
+  });
+
+  it('a failed read is an error to repeat: no older set in its place, and nothing remembered', async () => {
+    const world = {
+      tables: true,
+      asOf: '2026-11-18T03:10:00.000000Z',
+      codes: ['14399840'],
+      fail: false,
+    };
+    const { port } = build(world);
+    const disclosure = port(true);
+    expect((await disclosure.publicSupplierCodes())._unsafeUnwrap().has('14399840')).toBe(true);
+    world.fail = true;
+    for (const read of [
+      disclosure.publicSupplierCodes(),
+      disclosure.publicSupplierCodes({ fresh: true }),
+      disclosure.privacyAsOf(),
+    ]) {
+      const error = (await read)._unsafeUnwrapErr();
+      expect(error.type).toBe('ServiceUnavailable');
+      expect(error.message).toContain('repeat the request');
+    }
+    // At the same moment of the clock: the next request reads again.
+    world.fail = false;
+    expect((await disclosure.publicSupplierCodes())._unsafeUnwrap().has('14399840')).toBe(true);
+    expect((await disclosure.privacyAsOf())._unsafeUnwrap()).toBe(world.asOf);
+    // A publication that came during the failure and withholds the supplier is the next answer.
+    world.fail = true;
+    expect((await disclosure.publicSupplierCodes()).isErr()).toBe(true);
+    world.fail = false;
+    const served = world.asOf;
+    world.asOf = '2026-11-19T03:10:00.000000Z';
+    world.codes = [];
+    expect((await disclosure.publicSupplierCodes())._unsafeUnwrap().has('14399840')).toBe(false);
+    // And a failure does not forget what was served: an older publication still names nobody.
+    world.fail = true;
+    expect((await disclosure.publicSupplierCodes()).isErr()).toBe(true);
+    world.fail = false;
+    world.asOf = served;
+    world.codes = ['14399840'];
+    expect((await disclosure.publicSupplierCodes())._unsafeUnwrap().size).toBe(0);
+  });
+
+  it("logs a failed read once a minute, with the database's code and nothing of its message", async () => {
+    const warnings: unknown[] = [];
+    const clock = { t: 0 };
+    const failing: { code: string | undefined } = { code: '57014' };
+    const db = makeCapturingDb([], {
+      respond: (text) => {
+        if (!text.includes('to_regclass')) return [];
+        throw Object.assign(new Error('terminating 10.0.0.7 as 2000002'), {
+          code: failing.code,
+          detail: 'Key (code, name)=(2000002, EXEMPLU SRL)',
+        });
+      },
+    });
+    const disclosure = makeSupplierDisclosureRepo(db, true, () => clock.t, {
+      warn: (obj) => warnings.push(obj),
+    });
+    const answered = [await disclosure.publicSupplierCodes()];
+    clock.t = 59_000;
+    answered.push(await disclosure.publicSupplierCodes({ fresh: true }));
+    expect(warnings).toEqual([{ component: 'supplier-disclosure', code: '57014' }]);
+    clock.t = 61_000;
+    failing.code = undefined; // no connection within the limit: the driver gives no SQLSTATE
+    await disclosure.privacyAsOf();
+    expect(warnings[1]).toEqual({ component: 'supplier-disclosure', code: 'none' });
+    clock.t = 122_000;
+    failing.code = 'ECONNRESET'; // a code of the network, not of the database
+    await disclosure.privacyAsOf();
+    expect(warnings[2]).toEqual({ component: 'supplier-disclosure', code: 'none' });
+    expect(JSON.stringify([warnings, answered])).not.toMatch(/2000002|EXEMPLU|10\.0\.0\.7/u);
   });
 
   it('withholds everyone once the grant is revoked, even with a warm set and the same data_as_of', async () => {

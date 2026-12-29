@@ -1026,9 +1026,9 @@ describe('contract breakdowns from the money build (slice b)', () => {
         { key: PUBLIC, keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
       ]),
     });
-    // generation, the supplier read, its own fresh check, the authority read: all current; the
-    // final check after assembly sees a newer publication.
-    const later = d6Port([AS_OF, AS_OF, AS_OF, AS_OF, '2026-11-28T11:00:00.000000Z']);
+    // generation, the supplier read, its own fresh check: all current (the authority read needs no
+    // list); the final check after assembly sees a newer publication.
+    const later = d6Port([AS_OF, AS_OF, AS_OF, '2026-11-28T11:00:00.000000Z']);
     const { deps: d } = withDa(fake.port, new Map([[PUBLIC, { kind: 'company', name: 'X' }]]), {
       d6: later,
     });

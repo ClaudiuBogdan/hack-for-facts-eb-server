@@ -821,9 +821,16 @@ export const moneyTotals = async (
   let publicCodes: ReadonlySet<string> | null = null;
   if (d6 !== undefined) {
     const codes = await d6.publicSupplierCodes();
-    if (codes.isErr()) return err(codes.error);
-    publicCodes = codes.value;
-    disclosureKey = disclosureKeyOf(codes.value);
+    if (codes.isOk()) {
+      publicCodes = codes.value;
+      disclosureKey = disclosureKeyOf(codes.value);
+    } else if (requests.some((r) => r.filters.supplierCode !== null)) {
+      return err(codes.error);
+    } else {
+      // A total without a supplier needs the list for its key only: served, never cacheable.
+      publicCodes = new Set();
+      disclosureKey = 'unavailable';
+    }
   }
 
   // PROC-DG0B: the batch's supplier codes D6 lists, cleared by the names view in one read (after

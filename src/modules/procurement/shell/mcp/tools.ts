@@ -6,6 +6,7 @@
  * runtime-validated (the selective-filter rule, §3a(1)).
  */
 
+import { ok } from 'neverthrow';
 import { z } from 'zod';
 
 import {
@@ -257,7 +258,8 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
    * may have withheld the supplier after its rows were read, or the echo would
    * not match the key): it is re-read ONCE (the whole-page rule) and the supplier
    * echoed as withheld. The re-read starts after this check, so its own D6
-   * decisions read a publication at least as new.
+   * decisions read a publication at least as new. A check that cannot be read refuses the answer
+   * (PROC-GK3G): it says nothing about the supplier.
    */
   const finalChecked = async (
     scope: AnalysisScope,
@@ -268,17 +270,16 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
     if (!first.ok || disclosure?.enforced !== true || scope.supplierCui === undefined) return first;
     const code = scope.supplierCui;
     const codes = await disclosure.publicSupplierCodes({ fresh: true });
+    if (codes.isErr()) return errorFrom(`analysis_${shape}`, codes.error);
     // PROC-DG0B: and the names view clears it, as the answer's own canonicalScope requires.
     const cleared =
       deps.supplierClearance === undefined
-        ? undefined
+        ? ok<ReadonlySet<string>, ApiError>(new Set())
         : await deps.supplierClearance.clearedSupplierCodes([code]);
+    if (cleared.isErr()) return errorFrom(`analysis_${shape}`, cleared.error);
     if (
-      codes.isOk() &&
       codes.value.has(code) &&
       daKeysOf(first).every((key) => key === disclosureKeyOf(codes.value)) &&
-      cleared !== undefined &&
-      cleared.isOk() &&
       cleared.value.has(code)
     )
       return first;

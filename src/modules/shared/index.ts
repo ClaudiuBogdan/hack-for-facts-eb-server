@@ -216,7 +216,8 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     db,
     config.supplierDisclosureEnforced === true,
     config.logger ?? console,
-    procurement.db
+    procurement.db,
+    procurement.disclosureDb
   );
   const { supplierDisclosure, directPurchases, documentRepo } = disclosed;
   const flowsRepo = maskedFlowsRepo(disclosed.flowsRepo, naturalPersonForms);
