@@ -2,7 +2,7 @@ import { createHistogram, performance } from 'node:perf_hooks';
 
 import pg from 'pg';
 
-type PoolName = 'general' | 'procurement' | 'user';
+type PoolName = 'general' | 'procurement' | 'disclosure' | 'user';
 type Counts = Pick<pg.Pool, 'totalCount' | 'idleCount' | 'waitingCount'>;
 type OnConnect = Parameters<pg.Pool['connect']>[0];
 

@@ -136,45 +136,66 @@ export interface AnalysisDeps {
 }
 
 /**
- * Every key a request's blocks can be served under: the request generation's
- * and each per-grain source's (the v3 DA grain resolves its own generation).
+ * Every generation a request's blocks can be keyed by: its own and each per-grain source's (the v3
+ * DA grain resolves its own generation).
  */
-const servedKeys = (gen: ActiveGeneration): readonly (string | undefined)[] => [
-  gen.disclosureKey,
-  ...Object.values(gen.grainSources ?? {}).map((source) => source.generation.disclosureKey),
+const servedGenerations = (gen: ActiveGeneration): readonly ActiveGeneration[] => [
+  gen,
+  ...Object.values(gen.grainSources ?? {}).map((source) => source.generation),
 ];
+
+const UNAVAILABLE_KEY = 'unavailable';
 
 /**
  * The echoed scope: a supplier code D6 withholds, or the names view does not clear (PROC-DG0B),
- * is never repeated in a response.
- * The echo is shared by every block of the answer, so the code is echoed only when
- * the set that lists it public comes from the very publication EVERY block can be
- * keyed by (`servedKeys`): an echo decided under another state (a publish, or
- * supplier_privacy coming back or going away, mid-request) would not match some
- * block's key, so it says `withheld`.
+ * is never repeated in a response: it says `withheld`.
+ * The echo is shared by every block of the answer, so the code is echoed only when the list of
+ * public suppliers comes from the very publication EVERY block is keyed by (`servedGenerations`).
+ *
+ * `withheld` is a statement about the supplier, so it is made only on lists that were read
+ * (PROC-GK3G). A read that failed, and an answer keyed by another publication (a publish
+ * mid-request), refuse the request instead, to be repeated. A source without the list (no right to
+ * it) withholds, as before: repeating would not help. Every code is refused alike: all of that is
+ * decided before the code is looked up.
  */
 const echoScope = async (
   deps: AnalysisDeps,
   scope: AnalysisScope,
   gen: ActiveGeneration
-): Promise<string> => {
-  if (deps.supplierDisclosure?.enforced !== true || scope.supplierCui === undefined)
-    return canonicalScopeEcho(scope);
+): Promise<Result<string, ApiError>> => {
+  const code = scope.supplierCui;
+  if (deps.supplierDisclosure?.enforced !== true || code === undefined)
+    return ok(canonicalScopeEcho(scope));
   const codes = await deps.supplierDisclosure.publicSupplierCodes();
-  if (codes.isErr() || !codes.value.has(scope.supplierCui))
-    return canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
+  if (codes.isErr()) return err(codes.error);
   const key = disclosureKeyOf(codes.value);
-  if (!servedKeys(gen).every((served) => served === key))
-    return canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
+  const served = servedGenerations(gen);
+  const otherPublication = served.some(
+    ({ disclosureKey }) =>
+      disclosureKey !== undefined &&
+      disclosureKey !== key &&
+      disclosureKey !== UNAVAILABLE_KEY &&
+      key !== UNAVAILABLE_KEY
+  );
+  if (otherPublication || served.some((source) => source.disclosureUnread === true))
+    return err(
+      serviceUnavailable(
+        'the supplier privacy list was republished during this request; repeat the request',
+        'republished'
+      )
+    );
   // PROC-DG0B: and only a code the names view clears. Read after D6: a publish between the two
   // moves every block's key, and the blocks re-check D6 after their reads.
   const cleared =
     deps.supplierClearance === undefined
-      ? undefined
-      : await deps.supplierClearance.clearedSupplierCodes([scope.supplierCui]);
-  return cleared !== undefined && cleared.isOk() && cleared.value.has(scope.supplierCui)
-    ? canonicalScopeEcho(scope)
-    : canonicalScopeEcho({ ...scope, supplierCui: 'withheld' });
+      ? ok<ReadonlySet<string>, ApiError>(new Set())
+      : await deps.supplierClearance.clearedSupplierCodes([code]);
+  if (cleared.isErr()) return err(cleared.error);
+  const shown =
+    served.every((source) => source.disclosureKey === key) &&
+    codes.value.has(code) &&
+    cleared.value.has(code);
+  return ok(canonicalScopeEcho(shown ? scope : { ...scope, supplierCui: 'withheld' }));
 };
 
 /**
@@ -1146,7 +1167,9 @@ const statsWithGen = async (
     gen.capabilities
   );
   if (routesR.isErr()) return err(routesR.error);
-  const canonicalScope = await echoScope(deps, scope, gen);
+  const echo = await echoScope(deps, scope, gen);
+  if (echo.isErr()) return err(echo.error);
+  const canonicalScope = echo.value;
 
   const blocks: AnalysisStatsBlock[] = [];
   for (const route of routesR.value) {
@@ -1224,7 +1247,9 @@ const analysisSeriesRead = async (
     requestGen.capabilities
   );
   if (routesR.isErr()) return err(routesR.error);
-  const canonicalScope = await echoScope(deps, scope, requestGen);
+  const echo = await echoScope(deps, scope, requestGen);
+  if (echo.isErr()) return err(echo.error);
+  const canonicalScope = echo.value;
 
   const blocks: AnalysisSeriesBlock[] = [];
   for (const route of routesR.value) {
@@ -1872,7 +1897,9 @@ const analysisBreakdownRead = async (
     gcR.value.gen.capabilities
   );
   if (routesR.isErr()) return err(routesR.error);
-  const canonicalScope = await echoScope(deps, input.scope, gcR.value.gen);
+  const echo = await echoScope(deps, input.scope, gcR.value.gen);
+  if (echo.isErr()) return err(echo.error);
+  const canonicalScope = echo.value;
 
   const blocks: AnalysisBreakdownBlock[] = [];
   for (const route of routesR.value) {
@@ -1918,7 +1945,9 @@ const analysisConcentrationRead = async (
     requestGen.capabilities
   );
   if (routesR.isErr()) return err(routesR.error);
-  const canonicalScope = await echoScope(deps, input.scope, requestGen);
+  const echo = await echoScope(deps, input.scope, requestGen);
+  if (echo.isErr()) return err(echo.error);
+  const canonicalScope = echo.value;
 
   const blocks: AnalysisConcentrationBlock[] = [];
   for (const route of routesR.value) {
@@ -2290,7 +2319,9 @@ const analysisFacetsRead = async (
     if (routesR.isErr()) return err(routesR.error);
     routed.push({ dimension, routes: routesR.value });
   }
-  const canonicalScope = await echoScope(deps, input.scope, gcR.value.gen);
+  const echo = await echoScope(deps, input.scope, gcR.value.gen);
+  if (echo.isErr()) return err(echo.error);
+  const canonicalScope = echo.value;
 
   const blocks: AnalysisBreakdownBlock[] = [];
   for (const { dimension, routes } of routed) {
@@ -2463,7 +2494,9 @@ const analysisRecordsRead = async (
       )
     );
   }
-  const canonicalScope = await echoScope(deps, scope, gen);
+  const echo = await echoScope(deps, scope, gen);
+  if (echo.isErr()) return err(echo.error);
+  const canonicalScope = echo.value;
   const caveats = [
     ...gate.caveats,
     ...(grain === 'contract'
