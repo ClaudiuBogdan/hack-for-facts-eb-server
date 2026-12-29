@@ -22,6 +22,7 @@ import {
   type McpToolOutput,
 } from '@/modules/shared/index.js';
 
+import { nominalTotals, reportedInputError, reportedTransfers } from './reported-scope.js';
 import {
   BUDGET_BREAKDOWN_WIDGET_URI,
   BUDGET_COMPARISON_WIDGET_URI,
@@ -46,7 +47,6 @@ import {
 import { legacyDecimal, ZERO } from '../../core/legacy-analytics/decimal.js';
 import {
   BUDGET_RESOLVE_DIMS,
-  type BudgetRankingMetric,
   type EntityRankingQuery,
   type BudgetResolveDim,
 } from '../../core/types.js';
@@ -106,6 +106,18 @@ const UNITS: Readonly<Record<BudgetNormalization, string>> = {
   PER_CAPITA: 'RON per resident',
   PER_CAPITA_EURO: 'EUR per resident',
   PERCENT_GDP: '% of GDP',
+};
+
+// Resolve explicit currency through the existing euro modes. Passing currency or
+// inflationAdjusted to the repository would select a different factor pipeline.
+const executionNormalization = (
+  requested: BudgetNormalization,
+  currency: 'RON' | 'EUR' | null | undefined
+): BudgetNormalization | null => {
+  if (currency == null) return requested;
+  if (requested === 'PERCENT_GDP') return null;
+  if (currency === 'RON') return requested.endsWith('EURO') ? null : requested;
+  return requested.startsWith('PER_CAPITA') ? 'PER_CAPITA_EURO' : 'TOTAL_EURO';
 };
 
 const CLIENT_REPORT_TYPES: Readonly<Record<ExecutionReportType | CommitmentReportType, string>> = {
@@ -169,12 +181,6 @@ const rankingLink = (base: string, q: EntityRankingQuery): string | undefined =>
     pageSize: n(q.limit),
   });
   return `${base}/public-institutions?${query.toString().replaceAll('+', '%20')}`;
-};
-
-/** Read a string arg, falling back to a default when absent/empty (lint-safe). */
-const strOr = (args: Record<string, unknown>, key: string, dflt: string): string => {
-  const v = strArg(args, key);
-  return v === '' ? dflt : v;
 };
 
 /** Build a fact FilterInput from the pruning-triple + optional entity scope. */
@@ -250,36 +256,32 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     },
   };
 
-  // Reported views cannot remove transfers. Accept the existing explicit default.
-  const reportedOnly = z
-    .literal(false)
-    .nullish()
-    .describe('This reported view includes transfers.');
+  const positiveYear = z.number().int().positive().max(2_147_483_647);
+  const snapshotInput = z.strictObject({
+    ...nominalTotals,
+    frequency: z.literal('YEAR').nullish(),
+    cui: z.string().describe('The entity CUI/CIF (digits only).'),
+    year: positiveYear
+      .optional()
+      .describe('Reporting year. The default comes from dataset-wide availability.'),
+    reportType: z
+      .enum(EXECUTION_REPORT_TYPES)
+      .optional()
+      .describe('Execution report type (default EXECUTION_DETAILED).'),
+  });
   const entitySnapshot: KernelMcpTool = {
     name: 'get_budget_entity_snapshot',
     title: 'Annual budget execution by institution',
     description:
-      'Annual budget snapshot by CUI (execuție, venituri și cheltuieli). Defaults to the latest complete year and own detailed execution. Principal aggregates include funded institutions. Execution and commitments are separate, up to 500 rows each. With more than one row, the displayed sample cannot establish the total. Combined execution is available in get_budget_timeseries. The link and meta.executionSource identify the source, reporting scope and publisher portal.',
-    inputShape: {
-      excludeTransfers: reportedOnly,
-      cui: z.string().describe('The entity CUI/CIF (digits only).'),
-      year: z.number().int().optional().describe('Reporting year (default: latest complete year).'),
-      reportType: z
-        .enum(EXECUTION_REPORT_TYPES)
-        .optional()
-        .describe('Execution report type (default EXECUTION_DETAILED).'),
-    },
+      'Annual budget snapshot by CUI (execuție, venituri și cheltuieli). The default year is dataset-wide and does not guarantee complete reporting for this entity. Defaults to own detailed execution. Principal aggregates include funded institutions. Execution and commitments are separate, up to 500 rows each. With more than one row, the displayed sample cannot establish the total. Combined execution is available in get_budget_timeseries. The link and meta.executionSource identify the source, reporting scope and publisher portal.',
+    strictInput: true,
+    inputShape: snapshotInput.shape,
     async handler(args): Promise<McpToolOutput> {
-      if (!reportedOnly.safeParse(args['excludeTransfers']).success)
-        return mcpToolError(
-          'entity_snapshot',
-          invalidInput('This reported view includes transfers.', 'excludeTransfers')
-        );
-      const cui = budgetCui(args['cui']);
+      const parsed = snapshotInput.safeParse(args);
+      if (!parsed.success) return reportedInputError('entity_snapshot', parsed.error);
+      const cui = budgetCui(parsed.data.cui);
       if (cui === null) return invalidCui('entity_snapshot');
-      const yearArg = args['year'];
-      const year = typeof yearArg === 'number' ? Math.floor(yearArg) : undefined;
-      const reportType = strOr(args, 'reportType', 'EXECUTION_DETAILED') as ExecutionReportType;
+      const { year, reportType = 'EXECUTION_DETAILED' } = parsed.data;
       const summaryQ = {
         frequency: 'YEAR' as BudgetFrequency,
         reportType,
@@ -300,7 +302,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
           kind: 'entity_snapshot',
           query: { cui, year: year ?? null, reportType },
           item: { execution: null, commitments: null },
-          summary: `No ${reportType} execution row or commitment row for CUI ${cui} in ${year === undefined ? 'the latest complete year' : n(year)}.`,
+          summary: `No ${reportType} execution row or commitment row for CUI ${cui} in ${year === undefined ? 'the default reporting year' : n(year)}.`,
         };
       }
       const linkParams = new URLSearchParams({
@@ -349,81 +351,108 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     },
   };
 
+  const rankingInput = z.strictObject({
+    ...reportedTransfers,
+    currency: z
+      .enum(['RON', 'EUR'])
+      .nullish()
+      .describe('EUR selects the euro mode. GDP shares have no currency.'),
+    inflationAdjusted: z.literal(false).nullish(),
+    year: positiveYear.describe('Reporting year.'),
+    reportType: z.enum(EXECUTION_REPORT_TYPES).optional().describe('Default EXECUTION_DETAILED.'),
+    frequency: z
+      .enum(BUDGET_FREQUENCIES)
+      .optional()
+      .describe('Default YEAR. MONTH requires month and QUARTER requires quarter.'),
+    month: z.number().int().min(1).max(12).optional(),
+    quarter: z.number().int().min(1).max(4).optional(),
+    metric: z
+      .enum(['INCOME', 'EXPENSE', 'BALANCE'])
+      .optional()
+      .describe('Ranking metric (default EXPENSE).'),
+    normalization: z.enum(BUDGET_NORMALIZATIONS).optional(),
+    entityCuis: z.array(z.string()).optional().describe('Restrict to these entity CUIs.'),
+    mainCreditorCui: z.string().min(1).optional().describe('Restrict to one main creditor CUI.'),
+    excludeEntityCuis: z.array(z.string()).optional().describe('Exclude these entity CUIs.'),
+    countyCodes: z.array(z.string()).optional().describe('County abbreviations such as BV or TM.'),
+    regions: z.array(z.string()).optional().describe('Restrict to these development regions.'),
+    isUat: z.boolean().optional().describe('Filter UAT membership; false excludes UATs.'),
+    isTerritorialExecutive: z
+      .boolean()
+      .optional()
+      .describe('Filter geographic executive authorities; false excludes executives.'),
+    minPopulation: z.number().int().optional(),
+    maxPopulation: z.number().int().optional(),
+    ascending: z.boolean().optional().describe('Sort smallest amount first.'),
+    limit: z.number().int().min(1).max(100).optional().describe('Top-N (default 20).'),
+  });
   const rankBudget: KernelMcpTool = {
     name: 'rank_budget_entities',
     title: 'Clasament bugetar Transparenta.eu',
     ui: { resourceUri: BUDGET_RANKING_WIDGET_URI },
     description:
-      'Ranks public entities by execution income, expenses (cheltuieli) or balance for one period. Per-resident modes rank by perCapita, others by amount. The result names the ranking field and unit. Ascending shows the smallest first.',
-    inputShape: {
-      excludeTransfers: reportedOnly,
-      year: z.number().int().describe('Reporting year.'),
-      reportType: z.enum(EXECUTION_REPORT_TYPES).optional().describe('Default EXECUTION_DETAILED.'),
-      frequency: z.enum(BUDGET_FREQUENCIES).optional().describe('Default YEAR.'),
-      month: z.number().int().min(1).max(12).optional(),
-      quarter: z.number().int().min(1).max(4).optional(),
-      metric: z
-        .enum(['INCOME', 'EXPENSE', 'BALANCE'])
-        .optional()
-        .describe('Ranking metric (default EXPENSE).'),
-      normalization: z.enum(BUDGET_NORMALIZATIONS).optional(),
-      entityCuis: z.array(z.string()).optional().describe('Restrict to these entity CUIs.'),
-      mainCreditorCui: z.string().min(1).optional().describe('Restrict to one main creditor CUI.'),
-      excludeEntityCuis: z.array(z.string()).optional().describe('Exclude these entity CUIs.'),
-      countyCodes: z.array(z.string()).optional().describe('Restrict to these county codes.'),
-      regions: z.array(z.string()).optional().describe('Restrict to these development regions.'),
-      isUat: z.boolean().optional().describe('Filter UAT membership; false excludes UATs.'),
-      isTerritorialExecutive: z
-        .boolean()
-        .optional()
-        .describe('Filter geographic executive authorities; false excludes executives.'),
-      minPopulation: z.number().int().optional(),
-      maxPopulation: z.number().int().optional(),
-      ascending: z.boolean().optional().describe('Sort smallest amount first.'),
-      limit: z.number().int().min(1).max(100).optional().describe('Top-N (default 20).'),
-    },
+      'Ranks public entities by execution income, expenses (cheltuieli) or balance. Per-capita modes rank by perCapita, others by amount. Ascending shows the smallest first. Reports declaring zero without financial lines can be absent.',
+    strictInput: true,
+    inputShape: rankingInput.shape,
     async handler(args): Promise<McpToolOutput> {
-      if (!reportedOnly.safeParse(args['excludeTransfers']).success)
+      const parsed = rankingInput.safeParse(args);
+      if (!parsed.success) return reportedInputError('ranking', parsed.error);
+      const {
+        year,
+        metric = 'EXPENSE',
+        reportType = 'EXECUTION_DETAILED',
+        frequency = 'YEAR',
+        month,
+        quarter,
+        normalization: requested = 'TOTAL',
+        currency,
+        countyCodes,
+        regions,
+        isUat,
+        isTerritorialExecutive,
+        minPopulation,
+        maxPopulation,
+        ascending,
+        limit = 20,
+      } = parsed.data;
+      if (
+        (frequency === 'MONTH') !== (month !== undefined) ||
+        (frequency === 'QUARTER') !== (quarter !== undefined)
+      ) {
         return mcpToolError(
           'ranking',
-          invalidInput('This reported view includes transfers.', 'excludeTransfers')
+          invalidInput('Month and quarter must match the ranking frequency.', 'frequency')
         );
-      const year = intArg(args, 'year', 0);
-      if (year <= 0) return mcpToolError('ranking', invalidInput('year is required', 'year'));
-      const metric = strOr(args, 'metric', 'EXPENSE') as BudgetRankingMetric;
-      const reportType = strOr(args, 'reportType', 'EXECUTION_DETAILED') as ExecutionReportType;
-      const frequency = strOr(args, 'frequency', 'YEAR') as BudgetFrequency;
-      const normalization = strOr(args, 'normalization', 'TOTAL') as BudgetNormalization;
-      const entityCuis = budgetCuis(args['entityCuis']);
-      const mainCreditorCui = optionalCui(args['mainCreditorCui']);
-      const excludeEntityCuis = budgetCuis(args['excludeEntityCuis']);
+      }
+      if (
+        minPopulation !== undefined &&
+        maxPopulation !== undefined &&
+        minPopulation > maxPopulation
+      )
+        return mcpToolError(
+          'ranking',
+          invalidInput('Minimum population exceeds maximum population.', 'minPopulation')
+        );
+      const normalization = executionNormalization(requested, currency);
+      if (normalization === null)
+        return mcpToolError(
+          'ranking',
+          invalidInput('Currency conflicts with normalization.', 'currency')
+        );
+      const entityCuis = budgetCuis(parsed.data.entityCuis);
+      const mainCreditorCui = optionalCui(parsed.data.mainCreditorCui);
+      const excludeEntityCuis = budgetCuis(parsed.data.excludeEntityCuis);
       if (entityCuis === null || mainCreditorCui === null || excludeEntityCuis === null)
         return invalidCui('ranking');
-      const countyCodes = Array.isArray(args['countyCodes'])
-        ? (args['countyCodes'] as unknown[]).map(String)
-        : undefined;
-      const regions = Array.isArray(args['regions'])
-        ? (args['regions'] as unknown[]).map(String)
-        : undefined;
-      const isUat = typeof args['isUat'] === 'boolean' ? args['isUat'] : undefined;
-      const isTerritorialExecutive =
-        typeof args['isTerritorialExecutive'] === 'boolean'
-          ? args['isTerritorialExecutive']
-          : undefined;
-      const minPopulation = intArg(args, 'minPopulation', Number.NaN);
-      const maxPopulation = intArg(args, 'maxPopulation', Number.NaN);
-      const ascending = typeof args['ascending'] === 'boolean' ? args['ascending'] : undefined;
-      const month = intArg(args, 'month', Number.NaN);
-      const quarter = intArg(args, 'quarter', Number.NaN);
       const ranking: EntityRankingQuery = {
         year,
         reportType,
         frequency,
-        ...(Number.isInteger(month) && { month }),
-        ...(Number.isInteger(quarter) && { quarter }),
+        ...(month !== undefined && { month }),
+        ...(quarter !== undefined && { quarter }),
         metric,
         normalization,
-        limit: intArg(args, 'limit', 20),
+        limit,
         ...(entityCuis !== undefined && { entityCuis }),
         ...(mainCreditorCui !== undefined && { mainCreditorCui }),
         ...(excludeEntityCuis !== undefined && { excludeEntityCuis }),
@@ -431,8 +460,8 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
         ...(regions !== undefined && { regions }),
         ...(isUat !== undefined && { isUat }),
         ...(isTerritorialExecutive !== undefined && { isTerritorialExecutive }),
-        ...(Number.isFinite(minPopulation) && { minPopulation }),
-        ...(Number.isFinite(maxPopulation) && { maxPopulation }),
+        ...(minPopulation !== undefined && { minPopulation }),
+        ...(maxPopulation !== undefined && { maxPopulation }),
         ...(ascending !== undefined && { ascending }),
       };
       const res = await rankEntities(repo, ranking);
@@ -454,9 +483,9 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
         summary:
           `${n(res.value.length)} entities by ${metric} (${normalization}), ${ascending === true ? 'smallest' : 'largest'} first, ${n(year)}` +
           (frequency === 'MONTH'
-            ? ` month ${n(month)}`
+            ? ` month ${String(month)}`
             : frequency === 'QUARTER'
-              ? ` Q${n(quarter)}`
+              ? ` Q${String(quarter)}`
               : '') +
           `, ${reportType}` +
           (top !== undefined
@@ -863,14 +892,20 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     },
   };
 
-  const reportingYear = z.number().int().positive().max(2_147_483_647).nullish();
-  const seriesScope = z.object({
+  const reportingYear = positiveYear.nullish();
+  const seriesScope = z.strictObject({
     year: reportingYear.describe('One reporting year.'),
     yearFrom: reportingYear.describe('First reporting year, inclusive.'),
     yearTo: reportingYear.describe('Last reporting year, inclusive.'),
     currency: z.enum(['RON', 'EUR']).nullish(),
     inflationAdjusted: z.literal(false).nullish(),
-    excludeTransfers: reportedOnly,
+    ...reportedTransfers,
+    cui: z.string().describe('Entity CUI.'),
+    mainCreditorCui: z.string().optional().describe('Omitted includes all main creditors.'),
+    reportType: z.enum(EXECUTION_REPORT_TYPES).optional(),
+    metric: z.enum(['INCOME', 'EXPENSE', 'BALANCE']).optional().describe('Default EXPENSE.'),
+    frequency: z.enum(['MONTH', 'QUARTER', 'YEAR']).optional().describe('Default YEAR.'),
+    normalization: z.enum(BUDGET_NORMALIZATIONS).optional(),
   });
   const timeseries: KernelMcpTool = {
     name: 'get_budget_timeseries',
@@ -879,27 +914,23 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     ui: { resourceUri: BUDGET_TIMESERIES_WIDGET_URI },
     description:
       'Execution income, spending or balance for one entity by month, quarter or year (serie lunară, trimestrială sau anuală). Defaults to annual expenses, own detailed execution and all main creditors. Nominal RON, EUR or GDP share. Missing periods are gaps.',
-    inputShape: {
-      ...seriesScope.shape,
-      cui: z.string().describe('Entity CUI.'),
-      mainCreditorCui: z.string().optional().describe('Omitted includes all main creditors.'),
-      reportType: z.enum(EXECUTION_REPORT_TYPES).optional(),
-      metric: z.enum(['INCOME', 'EXPENSE', 'BALANCE']).optional().describe('Default EXPENSE.'),
-      frequency: z.enum(['MONTH', 'QUARTER', 'YEAR']).optional().describe('Default YEAR.'),
-      normalization: z.enum(BUDGET_NORMALIZATIONS).optional(),
-    },
+    inputShape: seriesScope.shape,
     async handler(args): Promise<McpToolOutput> {
-      const cui = budgetCui(args['cui']);
-      const creditor = optionalCui(args['mainCreditorCui']);
+      const parsed = seriesScope.safeParse(args);
+      if (!parsed.success) return reportedInputError('timeseries', parsed.error);
+      const cui = budgetCui(parsed.data.cui);
+      const creditor = optionalCui(parsed.data.mainCreditorCui);
       if (cui === null || creditor === null) return invalidCui('timeseries');
-      const reportType = strOr(args, 'reportType', 'EXECUTION_DETAILED') as ExecutionReportType;
-      const metric = strOr(args, 'metric', 'EXPENSE') as BudgetRankingMetric;
-      const frequency = strOr(args, 'frequency', 'YEAR') as BudgetFrequency;
-      const requested = strOr(args, 'normalization', 'TOTAL') as BudgetNormalization;
-      const scope = seriesScope.safeParse(args);
-      if (!scope.success)
-        return mcpToolError('timeseries', invalidInput('Invalid series options.'));
-      const { year, yearFrom, yearTo, currency } = scope.data;
+      const {
+        year,
+        yearFrom,
+        yearTo,
+        currency,
+        reportType = 'EXECUTION_DETAILED',
+        metric = 'EXPENSE',
+        frequency = 'YEAR',
+        normalization: requested = 'TOTAL',
+      } = parsed.data;
       const from = yearFrom ?? year;
       const to = yearTo ?? year;
       if (
@@ -913,22 +944,12 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
         ...(from != null && { yearFrom: from }),
         ...(to != null && { yearTo: to }),
       };
-      if (
-        (requested.endsWith('EURO') && currency != null && currency !== 'EUR') ||
-        (requested === 'PERCENT_GDP' && currency != null)
-      ) {
+      const normalization = executionNormalization(requested, currency);
+      if (normalization === null)
         return mcpToolError(
           'timeseries',
           invalidInput('Currency conflicts with normalization.', 'currency')
         );
-      }
-      // Reuse the euro modes so hosts that format by normalization keep the correct unit.
-      const normalization =
-        currency !== 'EUR'
-          ? requested
-          : requested.startsWith('PER_CAPITA')
-            ? 'PER_CAPITA_EURO'
-            : 'TOTAL_EURO';
       const res = await budgetTimeseries(repo, {
         ...bounds,
         entityCui: cui,

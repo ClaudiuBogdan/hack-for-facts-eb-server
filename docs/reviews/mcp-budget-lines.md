@@ -53,6 +53,18 @@ Keep the institution, year, report type and account category fixed. A prefix inc
 
 Snapshot, ranking, time series, commitment periods and commitment dashboard report transfers as filed. Those views refuse `excludeTransfers: true`. An omitted, null or false flag leaves the reported scope unchanged.
 
+## Selection checks
+
+The annual snapshot, ranking, execution time series, commitment periods and commitment dashboard reject unknown fields before reading amounts. A failed selection is not evidence that no reports exist. A retry should keep the original scope or explain which condition cannot be met.
+
+- Rankings use lists such as `countyCodes: ["CJ"]` and `entityCuis: ["810001"]`. An empty inclusion matches nothing. `limit` selects the top results. There is no second page on this tool. A zero report without financial lines can be absent from the ranking. Check the series for an individual institution before treating a missing ranking row as an absence of reporting.
+- Ranking `currency: "EUR"` selects the existing euro mode for totals or per-person amounts. RON conflicts with euro modes. GDP shares have no currency. When a conversion is unavailable, an unconverted ranking cannot stand in for it.
+- A snapshot is annual. Its default year comes from the dataset. One institution's report may end earlier. Snapshots and commitment periods return nominal RON totals. Commitment period filters select reporting endpoints. They do not split payments between months.
+- A dashboard's optional `year` can only restate the same single year as both bounds. For a range, `detailYear` selects the breakdown. Dashboard euro modes use EUR and GDP shares ignore currency and inflation options.
+- All five tools accept `includeTransfers: true` or null. An inverse flag requesting exclusion fails. An annual transfer exclusion by code is available through the classification aggregate.
+
+Use [the selection tests](../../tests/unit/budget/mcp-reported-scope.test.ts) to check unsupported filters, explicit defaults and query parity. These checks do not measure how often a model selects the right arguments.
+
 ## Time series
 
 `get_budget_timeseries` accepts a single `year` or inclusive `yearFrom` and `yearTo` bounds. Either end can be omitted. For example, `{"cui":"4305857","yearFrom":2023,"yearTo":2024,"frequency":"QUARTER","currency":"EUR"}` selects observed quarters in those two years. The link opens the last returned period only. No observation gives an empty series without a link. Missing observations, monetary factors and population can leave gaps. They do not establish zero.

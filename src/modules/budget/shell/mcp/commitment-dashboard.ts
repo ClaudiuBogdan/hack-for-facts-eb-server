@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { mcpToolError, invalidInput, type KernelMcpTool } from '@/modules/shared/index.js';
 
+import { reportedInputError, reportedTransfers } from './reported-scope.js';
 import {
   commitmentDashboard,
   type CommitmentDashboardRepo,
@@ -13,32 +14,46 @@ import {
 } from '../../core/constants.js';
 import { budgetMoneyPlan } from '../../core/money-options.js';
 
-const schema = z.object({
+const schema = z.strictObject({
   cui: z.string(),
   mainCreditorCui: z.string().optional(),
   detailYear: z.number().int(),
   yearFrom: z.number().int(),
+  year: z.number().int().nullish().describe('Optional single-year assertion matching both bounds.'),
   yearTo: z.number().int(),
   frequency: z.enum(BUDGET_FREQUENCIES),
   reportType: z.enum(COMMITMENT_REPORT_TYPES),
   normalization: z.enum(BUDGET_NORMALIZATIONS).default('TOTAL'),
   currency: z.enum(['RON', 'EUR', 'USD']).optional(),
   inflationAdjusted: z.boolean().optional(),
-  excludeTransfers: z.literal(false).nullish(),
+  ...reportedTransfers,
 });
 export const makeCommitmentDashboardTool = (repo: CommitmentDashboardRepo): KernelMcpTool => ({
   name: 'get_budget_commitment_dashboard',
   title: 'Budget commitments and payments',
   description:
-    'Commitments and payments (angajamente și plăți) include transfers. YEAR uses cumulative sector filings. MONTH and QUARTER show movements that can span periods. Budget and authority are snapshots at each sector’s endpoint and cannot be summed over periods. Only detailYear breaks down codes. Missing amounts stay null. Source filings are in get_budget_commitment_periods.',
+    'Commitments and payments (angajamente și plăți) include transfers. YEAR uses cumulative sector filings. MONTH and QUARTER show movements that can span periods. Budget and authority are snapshots at each sector’s endpoint and cannot be summed over periods. Only detailYear breaks down codes. Missing amounts stay null. Euro and GDP modes set the unit. GDP shares are not inflation-adjusted. Source filings are in get_budget_commitment_periods.',
+  strictInput: true,
   inputShape: schema.shape,
   async handler(args) {
     const parsed = schema.safeParse(args);
-    if (!parsed.success)
-      return mcpToolError('commitment_dashboard', invalidInput('Invalid dashboard query'));
-    const { mainCreditorCui, currency, inflationAdjusted, excludeTransfers, ...required } =
-      parsed.data;
+    if (!parsed.success) return reportedInputError('commitment_dashboard', parsed.error);
+    const {
+      year,
+      mainCreditorCui,
+      currency,
+      inflationAdjusted,
+      excludeTransfers,
+      includeTransfers,
+      ...required
+    } = parsed.data;
     void excludeTransfers;
+    void includeTransfers;
+    if (year != null && (year !== required.yearFrom || year !== required.yearTo))
+      return mcpToolError(
+        'commitment_dashboard',
+        invalidInput('Year must match both reporting bounds.', 'year')
+      );
     const request = {
       ...required,
       includePeriodEvidence: true as const,
