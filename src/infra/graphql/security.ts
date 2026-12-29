@@ -28,6 +28,7 @@ const MAX_QUERY_ALIASES = 50;
  */
 const MAX_ROOT_READS = new Map<string, { readonly max: number; readonly argument?: string }>([
   ['electionUatTable', { max: 4 }],
+  ['legalSearch', { max: 4 }],
   ['parliamentSpeechSearch', { max: 4 }],
   ['parliamentStenogramSessions', { max: 4, argument: 'q' }],
 ]);

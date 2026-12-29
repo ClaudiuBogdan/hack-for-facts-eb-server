@@ -11,6 +11,8 @@
  *   of the last whole year through December of the year in progress) holding at least half the
  *   median month of the last whole year; none when that median is empty. A month is finished
  *   when it is over in Romania: purchases arrive daily, so a running one can hold half already.
+ *   December of the year in progress never counts, however full: it would make that year whole,
+ *   which only `SEAP_WHOLE_YEAR` says.
  * - The page's cutoff is the earlier of the two populations' months.
  * - The page counts the year in progress through its cutoff when the cutoff falls in that year,
  *   and none of it otherwise: every whole year is counted whole.
@@ -23,7 +25,7 @@ import { serviceUnavailable, type ApiError } from '@/modules/shared/index.js';
 /**
  * The last year SEAP's data holds whole: direct purchases and contract awards, both through
  * December. Set by hand, never from the calendar, and moved together with the client's constant of
- * the same name. The year after it is the year in progress.
+ * the same name. The year after it is the year in progress, also once the calendar has ended it.
  */
 export const SEAP_WHOLE_YEAR = 2025;
 
@@ -68,8 +70,9 @@ const runningMonth = (now: Date): string =>
 
 /**
  * One population's cutoff (the client `cutoffMonth`): the newest finished month holding at least
- * half the median month of `year`; null when that year has no record. Integer math: a count is at least
- * half the median when twice the count is at least the median.
+ * half the median month of `year`, December of the year after it left out; null when `year` has no
+ * record. Integer math: a count is at least half the median when twice the count is at least the
+ * median.
  */
 export const seapCutoffMonth = (
   points: readonly MonthCount[],
@@ -84,7 +87,12 @@ export const seapCutoffMonth = (
   if (median === undefined || median <= 0) return null;
   const running = runningMonth(now);
   const full = points
-    .filter((point) => point.month < running && 2 * point.count >= median)
+    .filter(
+      (point) =>
+        point.month < running &&
+        point.month !== `${String(year + 1)}-12` &&
+        2 * point.count >= median
+    )
     .map((point) => point.month)
     .sort(byCodeUnit);
   return full[full.length - 1] ?? null;

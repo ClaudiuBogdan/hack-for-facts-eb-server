@@ -169,11 +169,23 @@ describe('the export of the NGO finder', () => {
       'content-disposition': 'attachment; filename="ong-registru-2026-11-02.csv"',
       'cache-control': 'private, no-store',
     });
-    expect(response.body).toContain('# Filtre: denumire: Șansă; număr în registru: 1/A/2001');
-    expect(response.body.split('\r\n').slice(-2)).toEqual([
+    expect(response.body.split('\r\n')).toEqual([
+      expect.stringMatching(/^\uFEFFNumăr în registru,Data în registru,/u),
       '7/A/2001,,ASOCIAȚIA EXEMPLU,Asociație,Inregistrat,da,CLUJ,Huedin,1000001,,Activă,,da,2025,1200,,,,,,,,,activă,2026-11-05',
       '',
     ]);
+  });
+
+  it('puts the notes above the same table when they are asked for', async () => {
+    const { send, records } = await setup();
+    const filter = { name: { contains: 'Șansă' } };
+    const table = (await send({ filter, includeNotes: false })).body.slice(1);
+    const { body } = await send({ filter, includeNotes: true });
+    expect(body).toMatch(/^\uFEFF# Organizații din Registrul național ONG/u);
+    expect(body).toContain('\r\n# Filtre: denumire: Șansă\r\n# Exportat la 20');
+    expect(body.endsWith(`\r\n${table}`)).toBe(true);
+    expect(records).toHaveLength(2);
+    expect(records[1]).toEqual(records[0]);
   });
 
   it('gives no file without a record', async () => {
@@ -232,6 +244,7 @@ describe('the export of the NGO finder', () => {
       [{ includeNeighbours: true }, 'includeNeighbours needs countyCode'],
       [{ filter: { colour: { eq: 'red' } } }, 'The request is not valid.'],
       [{ filter: { activity: { eq: 'sleeping' } } }, 'The request is not valid.'],
+      [{ includeNotes: 'yes' }, 'The request is not valid.'],
       ['[]', 'The request is not valid.'],
     ] as const) {
       const response = await send(payload);

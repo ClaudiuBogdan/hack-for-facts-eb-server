@@ -2,7 +2,11 @@ import { err, ok, type Result } from 'neverthrow';
 
 import { invalidInput, type ApiError, type CollectionFilterSpec } from '@/modules/shared/index.js';
 
-import { SPEECHES_MANDATE_KEYS_MAX, utcEpochDay } from './speech-input.js';
+import {
+  SPEECH_SEARCH_MANDATE_KEY_MAX,
+  SPEECHES_MANDATE_KEYS_MAX,
+  utcEpochDay,
+} from './speech-input.js';
 import { STENOGRAM_AVAILABILITIES, STENOGRAM_SOURCE_SYSTEMS, VOTE_CHAMBERS_OK } from './types.js';
 
 import type { SpeechSearchFilter } from './ports.js';
@@ -86,8 +90,16 @@ export const normalizeSpeechFilter = (
   }
   const keys = new Set(input.mandateKey?.in);
   if (input.mandateKey?.eq != null) keys.add(input.mandateKey.eq);
-  if (keys.size > SPEECHES_MANDATE_KEYS_MAX || [...keys].some((k) => k.trim() === '')) {
-    return err(invalidInput('Provide at most 20 nonempty mandate keys', 'mandateKey'));
+  if (
+    keys.size > SPEECHES_MANDATE_KEYS_MAX ||
+    [...keys].some((k) => k.trim() === '' || k.length > SPEECH_SEARCH_MANDATE_KEY_MAX)
+  ) {
+    return err(
+      invalidInput(
+        `Provide at most ${String(SPEECHES_MANDATE_KEYS_MAX)} nonempty mandate keys of at most ${String(SPEECH_SEARCH_MANDATE_KEY_MAX)} characters`,
+        'mandateKey'
+      )
+    );
   }
   const date = input.sessionDate;
   const lower = [date?.gte, date?.between?.from].filter((v): v is string => v != null);
