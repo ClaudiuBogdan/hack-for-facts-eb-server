@@ -208,6 +208,8 @@ behaviour unchanged.
   `legal-v2-test-acts-*` and `legal-v2-test-units-*` indexes. Both are required: without them word search is
   `ServiceUnavailable`, never the legacy engine, the Postgres retrieval or the embedder; exact citations still answer.
   Each index must carry its exporter contract in `_mapping._meta` and a `built_at` stamp.
+  - Input bounds, on either source: `q` at most 4,096 bytes; `actType` and `issuerSlug` at most 100 values of 1,024
+    characters. One GraphQL operation holds at most 4 `legalSearch` reads.
   - BM25 runs over names and titles (acts) and over `text`/`text.folded`, heading path and act name (units), with act
     type, issuer and year filters and `privacy_class = public`.
   - Every unit hit is verified against its `uses` in ONE statement before any text is served. The checks: a public,

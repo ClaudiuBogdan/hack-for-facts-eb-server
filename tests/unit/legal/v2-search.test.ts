@@ -26,7 +26,7 @@ import {
 } from '@/modules/legal/core/v2/search.js';
 import { makeLegalV2SearchEngine } from '@/modules/legal/shell/repo/v2/search-engine-v2.js';
 import { sharedUses } from '@/modules/legal/shell/repo/v2/search-verify-v2.js';
-import { upstreamError } from '@/modules/shared/index.js';
+import { type FilterInput, upstreamError } from '@/modules/shared/index.js';
 
 import type { LegalActsRepo } from '@/modules/legal/core/ports.js';
 import type { LegalActSummary } from '@/modules/legal/core/types.js';
@@ -1083,5 +1083,54 @@ describe('fail closed without the v2 indexes', () => {
     );
     expect(res._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
     expect(touched).toEqual([]);
+  });
+});
+
+describe('searchLegal input bounds', () => {
+  const search = async (q: string, filter: FilterInput = {}) => {
+    let requests = 0;
+    const engine = makeLegalV2SearchEngine(
+      { url: 'https://engine.test', actsIndex: 'acts', unitsIndex: 'units' },
+      () => {
+        requests += 1;
+        return Promise.resolve({ status: 500, text: '' });
+      }
+    );
+    const res = await searchLegal(
+      { v2Mode: true, v2Search: { engine }, acts: {}, clientBaseUrl: 'https://t' } as never,
+      { q, filter, channel: 'auto', includeHistorical: false, limit: 5 }
+    );
+    return { error: res._unsafeUnwrapErr(), requests };
+  };
+  const list = (n: number) => Array.from({ length: n }, (_, i) => `v${String(i)}`);
+
+  it.each<[string, string, FilterInput]>([
+    ['a text of 4,096 bytes', 'a'.repeat(4096), {}],
+    ['100 values', 'codul', { actType: { in: list(100) }, issuerSlug: { in: list(100) } }],
+    ['a value of 1,024 characters', 'codul', { issuerSlug: { eq: 'i'.repeat(1024) } }],
+  ])('sends %s to the engine', async (_name, q, filter) => {
+    expect((await search(q, filter)).requests).toBeGreaterThan(0);
+  });
+
+  it.each<[string, string, string, FilterInput]>([
+    ['a text of 4,097 bytes', 'q', 'a'.repeat(4097), {}],
+    ['a text of 2,049 two-byte letters', 'q', 'ă'.repeat(2049), {}],
+    ['a filter text of 4,097 bytes', 'q', 'codul', { q: { contains: 'a'.repeat(4097) } }],
+    ['101 act types', 'actType', 'codul', { actType: { in: list(101) } }],
+    ['101 issuers', 'issuerSlug', 'codul', { issuerSlug: { in: list(101) } }],
+    ['a long issuer', 'issuerSlug', 'codul', { issuerSlug: { eq: 'i'.repeat(1025) } }],
+    ['a long act type', 'actType', 'codul', { actType: { in: ['lege', 'i'.repeat(1025)] } }],
+    ['101 excluded types', 'actType', 'codul', { exclude: { actType: { in: list(101) } } }],
+    [
+      '101 values beside a citation',
+      'issuerSlug',
+      'legea 31/1990',
+      { issuerSlug: { in: list(101) } },
+    ],
+  ])('refuses %s, naming the field', async (_name, field, q, filter) => {
+    expect(await search(q, filter)).toMatchObject({
+      error: { type: 'InvalidInput', field },
+      requests: 0,
+    });
   });
 });

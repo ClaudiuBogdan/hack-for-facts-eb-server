@@ -96,8 +96,11 @@ describe('ranked speech requests', () => {
   it('validates filters and keeps an empty selection empty', () => {
     const keys = Array.from({ length: 20 }, (_, i) => 'm' + String(i));
     expect(normalizeSpeechFilter({ mandateKey: { in: keys } }).isOk()).toBe(true);
+    expect(normalizeSpeechFilter({ mandateKey: { eq: 'm'.repeat(64) } }).isOk()).toBe(true);
     for (const input of [
       { mandateKey: { in: keys, eq: 'extra' } },
+      { mandateKey: { eq: 'm'.repeat(65) } },
+      { mandateKey: { in: ['m', 'm'.repeat(65)] } },
       { sessionDate: { gte: '2025-02-29' } },
       { year: { eq: 0 } },
       { chamber: { eq: 'unknown' } },

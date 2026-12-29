@@ -56,7 +56,7 @@ export const getLegalActInput = {
 };
 
 export const searchLegalActsInput = {
-  q: z.string().describe('The natural-language or provision query.'),
+  q: z.string().describe('The natural-language or provision query, at most 4,096 bytes.'),
   filter: actsFilter.describe(
     'Filter legal acts by field and operator, e.g. { year: { eq: 2025 }, actType: { in: ["lege"] } }.'
   ),
