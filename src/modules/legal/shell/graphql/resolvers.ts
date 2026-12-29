@@ -22,7 +22,6 @@ import {
   invalidInput,
   makeBatchLoader,
   type ApiError,
-  type CursorPage,
   type FilterInput,
 } from '@/modules/shared/index.js';
 
@@ -68,6 +67,7 @@ import {
 } from '../repo/filter-helpers.js';
 
 import type {
+  LegalActPage,
   LegalActsRepo,
   LegalGraphRepo,
   LegalOutlineRepo,
@@ -911,7 +911,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
 // ── connection projection ──────────────────────────────────────────────────────
 
 const toActConnection = (
-  page: CursorPage<LegalAct>,
+  page: LegalActPage,
   filter: FilterInput,
   sort: LegalSortKey,
   dir: 'asc' | 'desc',
@@ -922,9 +922,14 @@ const toActConnection = (
   totalCount: null | (() => Promise<number | null>);
 } => {
   const fhash = fhashFor(legalActsSpec, filter);
-  const edges = page.items.map((node) => ({
+  const edges = page.items.map((node, i) => ({
     node,
-    cursor: buildNextCursor({ sort, dir, fhash, lastKeys: sortKeysOf(node, sort) }),
+    cursor: buildNextCursor({
+      sort,
+      dir,
+      fhash,
+      lastKeys: page.sortKeys?.[i] ?? sortKeysOf(node, sort),
+    }),
   }));
   return {
     edges,

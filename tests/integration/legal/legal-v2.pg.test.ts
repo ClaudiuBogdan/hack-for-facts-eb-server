@@ -81,7 +81,7 @@ import {
   RESOLVE_DOCUMENT_QUERY,
 } from '../../fixtures/legal/client-documents.js';
 
-import type { LegalActsRepo } from '@/modules/legal/core/ports.js';
+import type { CursorPageRequest, LegalActsRepo } from '@/modules/legal/core/ports.js';
 import type { TldfPhysicalRow } from '@/modules/legal/core/tldf/types.js';
 import type { FilterInput, KernelMcpTool, ProdDatabase } from '@/modules/shared/index.js';
 
@@ -2002,6 +2002,204 @@ run('legal_v2 on real DDL', () => {
         `update legal.acts set status = 'in-vigoare', status_evidence = '{}' where act_id in (10, 14)`
       );
       await q(`delete from legal.act_status_events where event_id in (910, 911)`);
+    }
+  });
+
+  it('reads a law cited by its own number as that law, where the old corpus links the ordinance', async () => {
+    const LAW = 'Legea nr. 10/2023 pentru aprobarea OUG nr. 5/2022';
+    const LOST = 'Legea nr. 8/2019 de aprobare a OG nr. 3/2019';
+    const key = (act: number, value: string, type: string) =>
+      q('update legal.acts set act_natural_key = $2, act_type = $3 where act_id = $1', [
+        act,
+        value,
+        type,
+      ]);
+    /** The key of an act in legal_v2, where the law is looked up. */
+    const held = (act: number, value: string) =>
+      q('update legal_v2.acts set act_natural_key = $2 where act_id = $1', [act, value]);
+    const { rows: kept } = await q(
+      'select act_id, act_natural_key, act_type, in_degree from legal.acts order by act_id'
+    );
+    interface Edge {
+      relation: string;
+      resolution: string;
+      targetRaw: string;
+      targetAct: unknown;
+    }
+    const read = async () => {
+      mount();
+      const act = (links: string) =>
+        `{ inDegree amendedAfterPublication versionProvenance { amendedAfterPublication }
+           timeline { label effectiveDate } ${links} }`;
+      const edges =
+        'edges { relation resolution confidence targetClass targetRaw targetAct { actId displayCitation } }';
+      const data = (await gql(`{
+        ordinance: legalAct(actId: "14") ${act(`links(direction: IN) { ${edges} }`)}
+        law: legalAct(actId: "10") ${act(`links(direction: IN) { ${edges} }
+          changes: links(direction: IN, relation: [MODIFICA, ABROGA]) { ${edges} }
+          mentions: links(direction: IN, relation: [FACE_REFERIRE]) { ${edges} }`)}
+        citing: legalAct(actId: "7") { links(direction: OUT, first: 50) { ${edges} } }
+        lost: legalAct(actId: "14") { links(direction: OUT) { ${edges} } }
+        other: legalAct(actId: "7") ${act(`links(direction: IN, first: 50) { ${edges} }`)}
+      }`)) as Record<string, Record<string, { edges: Edge[] }>>;
+      return {
+        data,
+        edges: (from: string, field = 'links') => (data[from]?.[field] as { edges: Edge[] }).edges,
+        said: (from: string) => data[from] as unknown as Record<string, unknown>,
+      };
+    };
+    try {
+      await key(14, 'oug:10:2023:', 'oug');
+      await key(10, 'lege:10:2023:', 'lege');
+      await key(7, 'og:8:2019:', 'og');
+      const before = await read();
+      await q(`update legal.acts set in_degree = in_degree + case act_id when 14 then 3 else 1 end
+                where act_id in (7, 14)`);
+      await q(
+        `insert into legal.act_references (source_document_id, ref_index, relation, target_raw,
+           target_class, target_act_id, resolution, confidence)
+         values ('D7', 91, 'aproba', $1, 'oug', 14, 'unique', 0.95),
+                ('D7', 92, 'modifica', $1, 'oug', 14, 'cluster', 0.9),
+                ('D7', 93, 'modifica', 'OUG nr. 10/2023', 'oug', 14, 'unique', 0.95),
+                ('D10b', 91, 'face-referire', 'Legea nr. 10/2023', 'lege', 10, 'unique', 0.9),
+                ('D7b', 91, 'face-referire', 'Legea nr. 10/2023', 'lege', 10, 'unique', 0.9),
+                ('D14', 91, 'abroga', $2, 'og', 7, 'unique', 0.95)`,
+        [LAW, LOST]
+      );
+      await q(
+        `insert into legal.act_status_events (event_id, act_id, event_kind, effective_date,
+           source_act_id, evidence, event_source, privacy_class)
+         values (940, 14, 'modificare', '2024-05-05', 7,
+                 '{"signal": "edge", "source_document_id": "D7", "ref_index": 92}', 'portal', 'public'),
+                (941, 14, 'modificare', '2024-06-06', 7,
+                 '{"signal": "edge", "source_document_id": "D7", "ref_index": 93}', 'portal', 'public')`
+      );
+      const now = await read();
+      const mention = {
+        relation: 'FACE_REFERIRE',
+        resolution: 'unique',
+        confidence: null,
+        targetClass: 'lege',
+        targetRaw: LAW,
+        targetAct: { actId: '10', displayCitation: 'Legea nr. 10/2023' },
+      };
+      const own = {
+        relation: 'MODIFICA',
+        resolution: 'unique',
+        confidence: 0.95,
+        targetClass: 'oug',
+        targetRaw: 'OUG nr. 10/2023',
+        targetAct: { actId: '14', displayCitation: 'Legea nr. 14/2024' },
+      };
+      const plain = {
+        relation: 'FACE_REFERIRE',
+        resolution: 'unique',
+        confidence: 0.9,
+        targetClass: 'lege',
+        targetRaw: 'Legea nr. 10/2023',
+        targetAct: { actId: '10', displayCitation: 'Legea nr. 10/2023' },
+      };
+      // the citing act opens the law, twice; what cites the ordinance itself stays
+      expect(now.edges('citing')).toEqual([...before.edges('citing'), mention, mention, own]);
+      // the law has them, as mentions only, between those linked to it before
+      expect(before.edges('law')).toEqual([]);
+      expect(now.edges('law')).toEqual([plain, mention, mention, plain]);
+      expect(now.edges('law', 'mentions')).toEqual(now.edges('law'));
+      expect(now.edges('law', 'changes')).toEqual(before.edges('law', 'changes'));
+      expect(now.edges('ordinance')).toEqual([...before.edges('ordinance'), own]);
+      // the numbers, the history and the feed follow
+      const count = (from: string, of: typeof now) => {
+        const act = of.said(from);
+        const amended = act['amendedAfterPublication'] as number;
+        expect(act['versionProvenance']).toEqual({ amendedAfterPublication: amended });
+        return [act['inDegree'] as number, amended];
+      };
+      const [cited = 0, amended = 0] = count('ordinance', before);
+      expect(count('ordinance', now)).toEqual([cited + 1, amended + 1]);
+      const [lawCited = 0, lawAmended = 0] = count('law', before);
+      expect(count('law', now)).toEqual([lawCited + 2, lawAmended]);
+      expect(count('other', now)).toEqual(count('other', before));
+      expect(now.said('law')['timeline']).toEqual(before.said('law')['timeline']);
+      const days = JSON.stringify(now.said('ordinance')['timeline']);
+      expect(days).toContain('2024-06-06');
+      expect(days).not.toContain('2024-05-05');
+      // a law that is not held: the words, no link, and nothing on the ordinance
+      expect(now.edges('lost')).toEqual([
+        ...before.edges('lost'),
+        {
+          relation: 'FACE_REFERIRE',
+          resolution: 'unresolved',
+          confidence: null,
+          targetClass: 'lege',
+          targetRaw: LOST,
+          targetAct: null,
+        },
+      ]);
+      expect(now.edges('other')).toEqual(before.edges('other'));
+      // a law that only legal_v2 holds (act 8)
+      await held(8, 'lege:8:2019:');
+      expect((await read()).edges('lost').at(-1)).toMatchObject({
+        resolution: 'unique',
+        targetRaw: LOST,
+        targetAct: { actId: '8' },
+      });
+      await held(8, 'lege:2:2021:');
+      // a law that may not be shown (act 9): the reference is not served at all
+      await held(9, 'lege:8:2019:');
+      expect((await read()).edges('lost')).toEqual(before.edges('lost'));
+      await held(9, 'lege:3:2022:');
+      // page by page: every reference once
+      const graph = makeLegalGraphRepo(db, makeV2BridgeGate(db));
+      const seen: string[] = [];
+      let after: string | null = null;
+      do {
+        const page: CursorPageRequest = { first: 1, ...(after !== null && { after }) };
+        const got = (await graph.incomingRefs('10', undefined, page))._unsafeUnwrap();
+        seen.push(...got.items.map((i) => `${i.edge.sourceDocumentId}/${String(i.edge.refIndex)}`));
+        after = got.next;
+      } while (after !== null && seen.length < 20);
+      expect(seen).toEqual(['D10b/91', 'D7/91', 'D7/92', 'D7b/91']);
+      // the list goes by the stored number and shows the right one: act by act, each once
+      const list = async (dir: string, first: number, from?: string) =>
+        (
+          (await gql(`{ legalActs(first: ${String(first)}, sort: IN_DEGREE, dir: ${dir}
+             ${from === undefined ? '' : `, after: "${from}"`}) {
+             edges { cursor node { actId } } pageInfo { hasNextPage endCursor } } }`)) as {
+            legalActs: {
+              edges: { cursor: string; node: { actId: string } }[];
+              pageInfo: { hasNextPage: boolean; endCursor: string };
+            };
+          }
+        ).legalActs;
+      for (const dir of ['DESC', 'ASC']) {
+        const all = (await list(dir, 50)).edges.map((e) => e.node.actId);
+        const walked: string[] = [];
+        let from: string | undefined;
+        for (let more = true; more && walked.length < 60;) {
+          const got = await list(dir, 1, from);
+          walked.push(...got.edges.map((e) => e.node.actId));
+          expect(got.edges.at(-1)?.cursor).toBe(got.pageInfo.endCursor);
+          from = got.pageInfo.endCursor;
+          more = got.pageInfo.hasNextPage;
+        }
+        expect(walked).toEqual(all);
+      }
+    } finally {
+      await q(`delete from legal.act_status_events where event_id in (940, 941)`);
+      await q(`delete from legal.act_references where ref_index in (91, 92, 93)`);
+      await held(8, 'lege:2:2021:');
+      await held(9, 'lege:3:2022:');
+      for (const row of kept as {
+        act_id: string;
+        act_natural_key: string;
+        act_type: string;
+        in_degree: number;
+      }[]) {
+        await q(
+          `update legal.acts set act_natural_key = $2, act_type = $3, in_degree = $4 where act_id = $1`,
+          [row.act_id, row.act_natural_key, row.act_type, row.in_degree]
+        );
+      }
     }
   });
 

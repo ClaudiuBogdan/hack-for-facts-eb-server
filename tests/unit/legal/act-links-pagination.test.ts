@@ -156,12 +156,13 @@ describe('links keyset — SQL shape', () => {
     await repo.incomingRefs('105735', undefined, { first: 50, after });
 
     const sql = lastSql();
-    // The doc key binds twice (one bind per interpolation) — $2 and $3 carry
+    // The act binds twice: its own references, and those linked to an ordinance of its number
+    // (misread-laws.ts). So does the doc key (one bind per interpolation) — $3 and $4 carry
     // the same value, as the parameter assertion below pins.
     expect(sql).toContain(
-      '(r.source_document_id > $2 or (r.source_document_id = $3 and r.ref_index > $4))'
+      '(r.source_document_id > $3 or (r.source_document_id = $4 and r.ref_index > $5))'
     );
-    expect(lastParams()).toEqual(['105735', 'doc-42', 'doc-42', 7, 51]);
+    expect(lastParams()).toEqual(['105735', '105735', 'doc-42', 'doc-42', 7, 51]);
   });
 
   it('clamps the page to 199 so the probe stays inside the 200-row hub guard', async () => {
@@ -268,7 +269,7 @@ describe('links keyset — paging across a ref_index tie', () => {
     ]);
     expect(page2.next).toBeNull(); // two rows, no probe → genuinely exhausted
     const second = executed[executed.length - 1];
-    expect(second?.parameters).toEqual(['105735', 'doc-a', 'doc-a', 1, 3]);
+    expect(second?.parameters).toEqual(['105735', '105735', 'doc-a', 'doc-a', 1, 3]);
   });
 
   it('OUT mints and honours the same tuple (constant source document)', async () => {

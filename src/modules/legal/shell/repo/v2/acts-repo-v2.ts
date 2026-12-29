@@ -21,7 +21,6 @@ import { err, ok, type Result } from 'neverthrow';
 
 import {
   type ApiError,
-  type CursorPage,
   type FilterInput,
   type ProdDatabase,
   buildNextCursor,
@@ -70,7 +69,12 @@ import { validateActsCursorKeys } from '../acts-repo.js';
 import { clampLimit, kernelConditions, keysetCursor, type SortCast } from '../filter-helpers.js';
 import { mapCitationKey } from '../mappers.js';
 
-import type { LegalActListOptions, LegalActsRepo, V2ActSelection } from '../../../core/ports.js';
+import type {
+  LegalActListOptions,
+  LegalActPage,
+  LegalActsRepo,
+  V2ActSelection,
+} from '../../../core/ports.js';
 import type { LegalActRef } from '../../../core/repo-base.js';
 import type {
   LegalAct,
@@ -889,9 +893,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
 
   // ── the directory ────────────────────────────────────────────────────────────
 
-  const listActs = async (
-    o: LegalActListOptions
-  ): Promise<Result<CursorPage<LegalAct>, ApiError>> => {
+  const listActs = async (o: LegalActListOptions): Promise<Result<LegalActPage, ApiError>> => {
     const limit = clampLimit(o.page.first, MAX_LIST);
     const fhash = fhashFor(legalActsSpec, o.filter);
     const sortInfo = SORT_EXPR[o.sort];
@@ -932,7 +934,10 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
       const found = await findActsByIds(pageRows.map((r) => r.act_id));
       if (found.isErr()) return err(found.error);
       const byId = new Map(found.value.map((a) => [a.actId, a]));
-      const items = pageRows.flatMap((r) => byId.get(r.act_id) ?? []);
+      // the list goes by the stored number of citations, an act shows it put right (misread-laws.ts)
+      const shown = pageRows.filter((r) => byId.has(r.act_id));
+      const items = shown.flatMap((r) => byId.get(r.act_id) ?? []);
+      const sortKeys = shown.map((r) => [r.sort_key ?? '', r.act_id]);
       const last = pageRows[pageRows.length - 1];
       const next =
         hasMore && last !== undefined
@@ -943,7 +948,7 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
               lastKeys: [last.sort_key ?? '', last.act_id],
             })
           : null;
-      return ok({ items, next });
+      return ok({ items, next, sortKeys });
     } catch (error) {
       return err(databaseError('listActs (legal_v2) failed', error));
     }

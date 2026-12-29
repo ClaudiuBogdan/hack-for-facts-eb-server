@@ -93,9 +93,14 @@ export interface LegalRecentChangesQuery extends LegalRecentChangesFilter {
   readonly page: CursorPageRequest;
 }
 
+/** `sortKeys`: what each item was sorted by, where that is not the value it shows. */
+export interface LegalActPage extends CursorPage<LegalAct> {
+  readonly sortKeys?: readonly (readonly string[])[];
+}
+
 export interface LegalActsRepo extends LegalRepoBase {
   /** Paged acts list. Cursor sort tuple ALWAYS ends in `act_id` (non-unique sorts). */
-  listActs(o: LegalActListOptions): Promise<Result<CursorPage<LegalAct>, ApiError>>;
+  listActs(o: LegalActListOptions): Promise<Result<LegalActPage, ApiError>>;
   /** Filtered COUNT over the same FROM/conditions as `listActs`. Resolved lazily — only when a connection's totalCount is actually selected. */
   countActs(filter: FilterInput): Promise<Result<number, ApiError>>;
   /**
