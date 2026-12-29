@@ -414,6 +414,22 @@ describe('A2 descriptions — source clocks, scoped as-of, stored legal-ref fiel
     expect(description).not.toMatch(/null act fields when unresolved/u);
   });
 
+  it('one case, the case list, the counts and one court say what is missing since November 2026', async () => {
+    const note =
+      'Since November 2026 the courts have been moving, one after another, to a new portal that we do not read yet: cases registered after a court moved are missing here, and its older cases lack the hearings and changes of stage since then. A case missing here may still exist at the court. Figures for 2026 are incomplete and do not compare with other years.';
+    const f = fixture();
+    const query = await describeType('Query');
+    for (const [tool, field] of [
+      ['get_judicial_case', 'judicialCase'],
+      ['list_judicial_cases', 'judicialCases'],
+      ['get_court_caseload', 'judicialCaseload'],
+      ['get_judicial_court', 'judicialCourt'],
+    ] as const) {
+      expect(f.tool(tool).description).toContain(` ${note}`);
+      expect(query.fields.find((x) => x.name === field)?.description).toContain(` ${note}`);
+    }
+  });
+
   it('as-of is described as a source-scoped stored maximum, not freshness', async () => {
     const t = await describeType('JudicialAsOf');
     expect(t.description).toMatch(/not dataset freshness/u);
