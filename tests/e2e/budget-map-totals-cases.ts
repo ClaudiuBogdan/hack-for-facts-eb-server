@@ -7,6 +7,7 @@ import { sql, Kysely, PostgresDialect } from 'kysely';
 import { afterAll, beforeAll, describe, expect } from 'vitest';
 
 import { cleanFilter } from '@/modules/budget/core/legacy-analytics/clean.js';
+import { makeLegacyAnalyticsRepo } from '@/modules/budget/shell/repo/legacy-analytics-repo.js';
 import {
   makeBudgetMapRepo,
   mapAnalyticsSql,
@@ -72,8 +73,15 @@ export function registerBudgetMapTotalsCases(
   const load = async (
     year: number,
     finished: string | null,
-    over: { readonly status?: string; readonly target?: string; readonly started?: string } = {}
+    over: {
+      readonly status?: string;
+      readonly target?: string;
+      readonly started?: string;
+      /** The report is an admitted one of the whole year, and it declares zero. */
+      readonly declaredZero?: true;
+    } = {}
   ) => {
+    const zero = over.declaredZero === true;
     const id = await run(
       over.target ?? 'budget.execution_line_items:partial',
       over.status ?? 'succeeded',
@@ -87,7 +95,9 @@ export function registerBudgetMapTotalsCases(
        is_interval,is_quarterly,is_latest_ytd,is_year_end)
       values ('execution',${year},${`stamp-${id}`},${PRINCIPAL},'main-creditor',${id},'111',2,1,repeat('b',64),
         'https://example.com/report',repeat('b',64),'fixture','fixture',repeat('b',64),repeat('b',64),${id}::bigint,
-        'values',false,'first',false,false,false,false,false,false)`.execute(db());
+        ${zero ? 'declared-zero' : 'values'},${zero},'first',false,false,false,false,${zero},${zero})`.execute(
+      db()
+    );
   };
   const clearLoads = async (): Promise<void> => {
     await sql`delete from budget.scope_periods where calendar_version = repeat('b',64)`.execute(
@@ -593,6 +603,27 @@ export function registerBudgetMapTotalsCases(
           expect(amount(next) - amount(before), moment).toBe(1000);
         }
       }
+    });
+
+    isolated('a chart does not see a load that commits after the check either', async () => {
+      await run(TOTALS, 'succeeded', REFRESH, REFRESH);
+      const chart = async (reader: Kysely<ProdDatabase>) =>
+        (await makeLegacyAnalyticsRepo(reader).legacyExecutionAggregate(query({}, '2019', '2022')))
+          ._unsafeUnwrap()
+          .rows.map((r) => [r.year, r.amount]);
+      const before = await chart(db());
+      expect(before.map(([year]) => year)).toEqual([2019, 2020, 2021]);
+      let loads = 0;
+      const reader = observed(async (statement) => {
+        if (!statement.includes('etl.load_runs') || loads > 0) return;
+        loads += 1;
+        // 2022 arrives: one institution spent, another one declares zero. The totals know neither.
+        await line(2022, '111', 'ch', '5.00');
+        await load(2022, '2026-12-20T12:00:00Z', { declaredZero: true });
+      });
+      expect(await chart(reader)).toEqual(before);
+      expect(loads).toBe(1);
+      expect(await chart(db())).toEqual([...before, [2022, '5.00']]);
     });
 
     isolated(

@@ -93,6 +93,7 @@ import { registerBudgetMoneyCases } from './budget-money-cases.js';
 import { registerBudgetObservedZeroCases } from './budget-observed-zero-cases.js';
 import { registerBudgetPeriodEligibilityCases } from './budget-period-eligibility-cases.js';
 import { registerBudgetRankingPopulationCases } from './budget-ranking-population-cases.js';
+import { registerBudgetSummaryChartCases } from './budget-summary-chart-cases.js';
 import { teardownDisposablePostgres } from './disposable-postgres.js';
 import { registerMapAnnualPopulationCases } from './map-annual-population-cases.js';
 
@@ -2958,6 +2959,8 @@ registerBudgetAnnualTableCases(it, rollbackTerritoryFixture);
 registerMapAnnualPopulationCases(it, rollbackTerritoryFixture);
 
 registerBudgetObservedZeroCases(it, rollbackTerritoryFixture);
+
+registerBudgetSummaryChartCases(it, rollbackTerritoryFixture);
 
 registerBudgetMapTotalsCases(it, () =>
   ready && db !== undefined && mainPool !== undefined ? { db, pool: mainPool } : undefined

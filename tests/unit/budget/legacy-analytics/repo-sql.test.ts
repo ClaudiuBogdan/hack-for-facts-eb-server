@@ -47,6 +47,9 @@ const filter = (over: Partial<LegacyAnalyticsFilter> = {}): LegacyAnalyticsFilte
   ...over,
 });
 
+/** The statement over the budget lines, not the one over a summary (which checks reports there). */
+const LINES = 'from budget.execution_line_items as eli';
+
 const run = async (
   f: LegacyAnalyticsFilter,
   rowsFor?: (sql: string) => unknown[]
@@ -62,7 +65,7 @@ const run = async (
     fundingSourceMap: { load: () => Promise.resolve(COMPAT) },
   });
   const result = await repo.legacyExecutionAggregate(cleanFilter(f)._unsafeUnwrap());
-  const aggregate = captured.find((c) => c.sql.includes('from budget.execution_line_items'));
+  const aggregate = captured.find((c) => c.sql.includes(LINES));
   if (aggregate === undefined) throw new Error('aggregate statement not captured');
   return { captured, aggregate, result };
 };
@@ -345,5 +348,159 @@ describe('legacy executionAnalytics aggregate SQL', () => {
     const value = result._unsafeUnwrap();
     expect(value.capped).toBe(true);
     expect(value.rows).toHaveLength(LEGACY_ANALYTICS_MAX_POINTS);
+  });
+});
+
+describe('a chart from the execution summaries', () => {
+  const SUMMARY = /from "budget"\."mv_execution_reported_(?:monthly|quarterly|annual)" as v/u;
+  const CHECK = 'anaf-extranet:read-models';
+  const read = async (
+    f: LegacyAnalyticsFilter,
+    summary: unknown[] = [],
+    lines: unknown[] = [],
+    current: () => boolean = () => true
+  ) => {
+    const captured: Captured[] = [];
+    const db = makeCapturingDb(captured, (sql) =>
+      sql.includes(CHECK)
+        ? [{ current: current() }]
+        : SUMMARY.test(sql)
+          ? summary
+          : sql.includes(LINES)
+            ? lines
+            : []
+    );
+    const repo = makeLegacyAnalyticsRepo(db, {
+      fundingSourceMap: { load: () => Promise.resolve(COMPAT) },
+    });
+    const result = await repo.legacyExecutionAggregate(cleanFilter(f)._unsafeUnwrap());
+    const sent = captured.filter((c) => SUMMARY.test(c.sql) || c.sql.includes(LINES));
+    return {
+      rows: result._unsafeUnwrap().rows,
+      sent,
+      checked: captured.some((c) => c.sql.includes(CHECK)),
+      statements: captured.map((c) => c.sql),
+      asked: sent.map((c) => (SUMMARY.test(c.sql) ? 'summary' : 'lines')),
+    };
+  };
+  const row = (month: number, amount: string, certain: boolean) => ({
+    year: 2022,
+    period_value: month,
+    amount,
+    certain,
+  });
+
+  it.each([
+    [
+      'MONTH',
+      { interval: { start: '2022-01', end: '2022-12' } },
+      'monthly',
+      'v.month as reporting_month',
+    ],
+    [
+      'QUARTER',
+      { interval: { start: '2022-Q1', end: '2022-Q4' } },
+      'quarterly',
+      'v.quarter as quarter',
+    ],
+    ['YEAR', { interval: { start: '2022', end: '2022' } }, 'annual', 'v.year as reporting_year'],
+  ] as const)(
+    '%s: a certain summary is the answer, and the lines are not read',
+    async (type, selection, view, period) => {
+      const { rows, asked, sent } = await read(
+        filter({ account_category: 'vn', report_period: { type, selection } }),
+        [row(1, '10.00', true), row(2, '-3.00', true)]
+      );
+      expect(asked).toEqual(['summary']);
+      expect(rows).toEqual([
+        { year: 2022, periodValue: 1, amount: '10.00' },
+        { year: 2022, periodValue: 2, amount: '-3.00' },
+      ]);
+      const sql = flat(sent[0]!.sql);
+      expect(sql).toContain(`from "budget"."mv_execution_reported_${view}" as v`);
+      expect(sql).toContain(period);
+      expect(sql).toContain('v."total_income" as amount');
+    }
+  );
+
+  it.each([
+    ['one period has only zeros', [row(1, '10.00', true), row(2, '0.00', false)]],
+    ['it holds nothing for the selection', []],
+  ])('reads the lines when the summary is not certain: %s', async (_label, summary) => {
+    const lines = [{ year: 2022, period_value: 1, amount: '10.00' }];
+    const { rows, asked } = await read(filter(), summary, lines);
+    expect(asked).toEqual(['summary', 'lines']);
+    expect(rows).toEqual([{ year: 2022, periodValue: 1, amount: '10.00' }]);
+  });
+
+  it('reads the lines while the summary is older than a load', async () => {
+    const { asked, checked } = await read(filter(), [row(1, '10.00', true)], [], () => false);
+    expect(checked).toBe(true);
+    expect(asked).toEqual(['lines']);
+  });
+
+  it('reads the lines in the same transaction when the check fails', async () => {
+    const lines = [{ year: 2022, period_value: 1, amount: '10.00' }];
+    const { asked, rows, statements } = await read(filter(), [row(1, '9.00', true)], lines, () => {
+      throw new Error('canceling statement due to statement timeout');
+    });
+    expect(asked).toEqual(['lines']);
+    expect(rows).toEqual([{ year: 2022, periodValue: 1, amount: '10.00' }]);
+    expect(statements.filter((statement) => statement.includes('savepoint'))).toEqual([
+      'savepoint summary_check',
+      'rollback to savepoint summary_check',
+    ]);
+    expect(statements.at(-3)).toBe('rollback to savepoint summary_check');
+    // The short limit of the check is not the limit of the lines.
+    expect(statements.at(-2)).toBe('set local statement_timeout = 30000');
+  });
+
+  it.each<[string, Partial<LegacyAnalyticsFilter>]>([
+    ['a report type', { report_type: 'Executie bugetara detaliata' }],
+    ['counties', { county_codes: ['CJ'] }],
+    ['several institutions', { entity_cuis: ['111', '222'] }],
+    ['a kind and a name', { entity_types: ['uat'], search: 'cluj' }],
+    ['a main creditor', { main_creditor_cui: '111' }],
+    ['a bound on the total', { aggregate_min_amount: 5 }],
+    [
+      'excluded institutions',
+      { exclude: { entity_cuis: ['111'], regions: ['Centru'], main_creditor_cui: '111' } },
+    ],
+    // Neither names a line that the chart would otherwise count.
+    ['an unknown funding source left out', { exclude: { funding_source_ids: ['999'] } }],
+    [
+      'economic codes left out of income',
+      { account_category: 'vn', exclude: { economic_codes: ['10'] } },
+    ],
+  ])('asks the summary for %s', async (_label, over) => {
+    expect((await read(filter(over), [row(1, '1.00', true)])).asked).toEqual(['summary']);
+  });
+
+  it.each<[string, Partial<LegacyAnalyticsFilter>]>([
+    ['one institution', { entity_cuis: ['111'] }],
+    ['a report', { report_ids: ['r1'] }],
+    ['functional codes', { functional_codes: ['65'] }],
+    ['a chapter', { functional_prefixes: ['65'] }],
+    ['economic codes', { economic_codes: ['10'] }],
+    ['an economic title', { economic_prefixes: ['10'] }],
+    ['a funding source', { funding_source_ids: ['2'] }],
+    ['a budget sector', { budget_sector_ids: ['2'] }],
+    ['an expense type', { expense_types: ['dezvoltare'] }],
+    ['a programme', { program_codes: ['P1'] }],
+    ['the least amount of a line', { item_min_amount: 5 }],
+    ['the largest amount of a line', { item_max_amount: 5 }],
+    ['a report left out', { exclude: { report_ids: ['r1'] } }],
+    ['functional codes left out', { exclude: { functional_codes: ['65'] } }],
+    ['a chapter left out', { exclude: { functional_prefixes: ['65'] } }],
+    ['economic codes left out', { exclude: { economic_codes: ['10'] } }],
+    ['an economic title left out', { exclude: { economic_prefixes: ['10'] } }],
+    ['a funding source left out', { exclude: { funding_source_ids: ['2'] } }],
+    ['a budget sector left out', { exclude: { budget_sector_ids: ['2'] } }],
+    ['expense types left out', { exclude: { expense_types: ['dezvoltare'] } }],
+    ['a programme left out', { exclude: { program_codes: ['P1'] } }],
+  ])('never asks the summary for %s', async (_label, over) => {
+    const { asked, checked } = await read(filter(over), [row(1, '1.00', true)]);
+    expect(asked).toEqual(['lines']);
+    expect(checked).toBe(false);
   });
 });
