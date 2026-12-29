@@ -127,6 +127,13 @@ const DDL = `
     display_citation text not null,
     status text not null
   );
+  create table legal.act_references (
+    source_document_id text not null,
+    ref_index smallint not null,
+    target_raw text not null,
+    target_class text not null,
+    target_act_id bigint
+  );
 `;
 
 const SEED = `
