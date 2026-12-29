@@ -632,9 +632,10 @@ describe('party joins', () => {
       buyer: text.includes(BUYER_JOIN),
       supplier: text.includes(SUPPLIER_JOIN),
     });
-    // A scope's totals (the stats select list) never name a supplier, so never join one.
+    // A scope's totals (the stats select list) name no party, so they join one only for a place.
     const isTotals = (text: string) => text.includes('as undated_value');
     const YEAR: AnalysisScope = { ...AUTHORITY, year: 2025 };
+    const NONE = { buyer: false, supplier: false };
     const shapes: readonly [
       string,
       (source: Parameters<Parameters<typeof run>[0]>[0]) => Promise<unknown>,
@@ -684,15 +685,18 @@ describe('party joins', () => {
       expect(reads.length, label).toBeGreaterThan(0);
       for (const text of reads) {
         expect(joins(text), label).toEqual(
-          isTotals(text) ? { ...expected, supplier: false } : expected
+          isTotals(text) && label !== 'by buyer county' ? NONE : expected
         );
       }
-      // A supplier shape still keys its suppliers through the join.
-      if (expected.supplier)
-        expect(
-          reads.some((text) => joins(text).supplier),
-          label
-        ).toBe(true);
+      // A shape that names a party still keys it through the join.
+      expect(
+        reads.some((text) => joins(text).buyer),
+        label
+      ).toBe(expected.buyer);
+      expect(
+        reads.some((text) => joins(text).supplier),
+        label
+      ).toBe(expected.supplier);
     }
   });
 
@@ -866,6 +870,10 @@ describe('party joins', () => {
         'cpv breakdown totals',
         (s) => s.breakdownFor(ROUTE, VALUE, GEN, 'cpvDivision', 10, 'value'),
       ],
+      [
+        'authority breakdown totals',
+        (s) => s.breakdownFor(ROUTE, VALUE, GEN, 'authority', 10, 'value'),
+      ],
     ];
     for (const [label, read] of reads) {
       const { data, result } = await run(read);
@@ -899,8 +907,8 @@ describe('party joins', () => {
       expect(stats, JSON.stringify(scope)).toHaveLength(1);
       expect(split(stats[0] ?? ''), JSON.stringify(scope)).toBe(false);
     }
-    // Totals that join a party or the buyer's place need the heap: one statement, as before.
-    for (const dimension of ['authority', 'buyerCounty', 'buyerRegion', 'buyerSiruta'] as const) {
+    // Totals that join the buyer's place need the heap: one statement, as before.
+    for (const dimension of ['buyerCounty', 'buyerRegion', 'buyerSiruta'] as const) {
       const { data, result } = await run((s) =>
         s.breakdownFor(ROUTE, VALUE, GEN, dimension, 10, 'value')
       );
@@ -1523,7 +1531,40 @@ describe('naming step 2b: the D6 column in the cache key and the after-read chec
   });
 });
 
-describe('supplier and buyer territory on live purchases', () => {
+describe('the totals of a live breakdown', () => {
+  const category: AnalysisScope = { grain: 'direct_acquisition', cpvDivision: '33', year: 2025 };
+  const scopes = {
+    authority: { ...category, supplierCui: '14399840' },
+    supplier: { ...category, valueMin: 1 },
+  };
+  const partiesJoined = (text: string) =>
+    /join "procurement_v3"\."da_parties_public" [bs]\b/u.test(text);
+
+  it.each(['authority', 'supplier'] as const)(
+    'by %s: read no party, which would add nothing to them',
+    async (dimension) => {
+      const { data, result } = await run(
+        (s) => s.breakdownFor(ROUTE, scopes[dimension], GEN, dimension, 3, 'value'),
+        { view: CLEARED_VIEW }
+      );
+      expect((result as { isOk: () => boolean }).isOk()).toBe(true);
+      const totals = data.filter(
+        (text) => text.includes('as min_month') || text.includes('as rows')
+      );
+      expect(totals.length).toBeGreaterThan(0);
+      for (const text of totals) {
+        expect(text).toContain('"da_purchases" p');
+        expect(partiesJoined(text)).toBe(false);
+      }
+      // The ranking itself still names its parties.
+      const ranking = data.filter((text) => text.includes('as key'));
+      expect(ranking).toHaveLength(1);
+      expect(partiesJoined(ranking[0]!)).toBe(true);
+    }
+  );
+});
+
+describe('a supplier on live purchases', () => {
   const scope: AnalysisScope = {
     grain: 'direct_acquisition',
     supplierCui: '0014399840',
@@ -1531,6 +1572,14 @@ describe('supplier and buyer territory on live purchases', () => {
     from: '2025-06',
     to: '2026-11',
   };
+  /** A supplier and a CPV code by institution: no monthly table holds the three. */
+  const withoutPlace: AnalysisScope = {
+    grain: 'direct_acquisition',
+    supplierCui: '0014399840',
+    from: '2025-06',
+    to: '2026-11',
+  };
+  const category: AnalysisScope = { ...withoutPlace, cpvDivision: '33' };
   const keys = [
     { source_name: 'current', portal_party_id: 'p1' },
     { source_name: 'current', portal_party_id: 'p2' },
@@ -1544,6 +1593,18 @@ describe('supplier and buyer territory on live purchases', () => {
     ['breakdown', (s) => s.breakdownFor(ROUTE, scope, GEN, 'cpvDivision', 10, 'value')],
     ['distincts', (s) => s.distinctSeriesFor(ROUTE, scope, GEN, 'authority', 'year')],
     ['concentration', (s) => s.concentrationFor(ROUTE, scope, GEN, 'value')],
+    [
+      'a category by institution',
+      (s) => s.breakdownFor(ROUTE, category, GEN, 'authority', 3, 'value'),
+    ],
+    [
+      'a category by county',
+      (s) => s.breakdownFor(ROUTE, category, GEN, 'buyerCounty', 3, 'value'),
+    ],
+    [
+      'a category’s institutions',
+      (s) => s.distinctSeriesFor(ROUTE, category, GEN, 'authority', 'year'),
+    ],
   ];
   it.each(reads)(
     '%s binds only cleared source and ID pairs once in the snapshot',
@@ -1552,6 +1613,7 @@ describe('supplier and buyer territory on live purchases', () => {
         view: CLEARED_VIEW,
         supplierKeys: keys,
         disclosedColumn: true,
+        rollups: ['da_rollup_supplier_cpv_month', 'da_rollup_authority_supplier_month'],
       });
       expect((result as { isOk: () => boolean }).isOk()).toBe(true);
       expect(isolation).toEqual(['repeatable read']);
@@ -1577,16 +1639,88 @@ describe('supplier and buyer territory on live purchases', () => {
     }
   );
 
-  it('fails closed without public keys or a readable gate', async () => {
+  it('joins the buyers of a category as one hash, after the keys and before any purchase', async () => {
+    const OFF = 'set local enable_nestloop = off';
+    for (const [label, read] of reads) {
+      const { captured } = await run(read, {
+        view: CLEARED_VIEW,
+        supplierKeys: keys,
+        rollups: ['da_rollup_supplier_cpv_month', 'da_rollup_authority_supplier_month'],
+      });
+      const at = (text: string) => captured.findIndex((q) => q.sql.includes(text));
+      // A locality keeps the planner's choice.
+      expect(at(OFF) >= 0, label).toBe(label.startsWith('a category') || label === 'concentration');
+      if (!label.startsWith('a category')) continue;
+      // After the supplier's keys, which keep the planner's choice, and before any purchase.
+      expect(at(OFF), label).toBeGreaterThan(at("pp.party_kind = 'supplier'"));
+      expect(at(OFF), label).toBeLessThan(at('"da_purchases" p'));
+    }
+  });
+
+  it('leaves one buyer’s category to the planner, which starts from the smaller side', async () => {
+    const one: AnalysisScope = { ...category, authorityCui: '4305857' };
+    for (const read of [
+      (s: Source) => s.statsFor(ROUTE, one, GEN),
+      (s: Source) => s.seriesFor(ROUTE, one, GEN, 'recordCount'),
+      (s: Source) => s.breakdownFor(ROUTE, one, GEN, 'cpvClass', 3, 'value'),
+    ]) {
+      const { captured } = await run(read, { view: CLEARED_VIEW, supplierKeys: keys });
+      const purchases = captured.filter((q) => q.sql.includes('"da_purchases" p'));
+      expect(purchases.length).toBeGreaterThan(0);
+      for (const { sql } of purchases) {
+        expect(sql).toContain('(p.source_name, p.supplier_party_id) in (select');
+        expect(sql).toContain('(p.source_name, p.buyer_party_id) in (select');
+      }
+      expect(captured.some((q) => q.sql.includes('enable_nestloop'))).toBe(false);
+    }
+  });
+
+  it('looks up no key for a category a monthly table answers', async () => {
+    const { captured } = await run((s) => s.statsFor(ROUTE, category, GEN), {
+      view: CLEARED_VIEW,
+      supplierKeys: keys,
+      rollups: ['da_rollup_supplier_cpv_month'],
+    });
+    expect(captured.some((q) => q.sql.includes("pp.party_kind = 'supplier'"))).toBe(false);
+    expect(captured.some((q) => q.sql.includes('"da_rollup_supplier_cpv_month" r'))).toBe(true);
+    expect(captured.some((q) => q.sql.includes('enable_nestloop'))).toBe(false);
+  });
+
+  it.each([
+    ['cpvDivision', '33'],
+    ['cpvGroup', '331'],
+    ['cpvClass', '3310'],
+    ['cpvCategory', '33100'],
+    ['cpvCode', '33100000'],
+  ])('binds the keys for a category at every level: %s', async (level, code) => {
+    const { captured, result } = await run(
+      (s) =>
+        s.breakdownFor(ROUTE, { ...withoutPlace, [level]: code }, GEN, 'authority', 3, 'value'),
+      { view: CLEARED_VIEW, supplierKeys: keys }
+    );
+    expect((result as { isOk: () => boolean }).isOk()).toBe(true);
+    const purchases = captured.filter((q) => q.sql.includes('"da_purchases" p'));
+    expect(purchases).toHaveLength(3);
+    for (const { sql } of purchases) expect(sql).toContain('p.supplier_party_id = any(');
+  });
+
+  it.each([
+    ['a locality', scope],
+    ['a category', category],
+  ])('fails closed without public keys or a readable gate: %s', async (_label, asked) => {
     for (const options of [
       { view: CLEARED_VIEW, supplierKeys: [] },
       { view: [], supplierKeys: keys },
       { view: CLEARED_VIEW, supplierKeys: keys, privacy: false },
       { view: CLEARED_VIEW, supplierKeys: keys, disclosedColumn: 'denied' as const },
     ]) {
-      const { captured } = await run((s) => s.statsFor(ROUTE, scope, GEN), options);
-      const facts = captured.find((q) => q.sql.includes('"da_purchases" p'));
-      expect(facts?.sql).toMatch(/(?:where|and) false\b/u);
+      const { captured } = await run(
+        (s) => s.breakdownFor(ROUTE, asked, GEN, 'buyerCounty', 3, 'value'),
+        options
+      );
+      const facts = captured.filter((q) => q.sql.includes('"da_purchases" p'));
+      expect(facts.length).toBeGreaterThan(0);
+      for (const { sql } of facts) expect(sql).toMatch(/(?:where|and) false\b/u);
       if (options.supplierKeys.length !== 0)
         expect(captured.some((q) => q.sql.includes("pp.party_kind = 'supplier'"))).toBe(false);
     }
