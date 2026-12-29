@@ -1,13 +1,33 @@
+import { budgetSeriesPath } from '../../../src/common/utils/budget-series-link.js';
 import { bootstrapWidget, type ToolEnvelope, type WidgetHost } from '../lib/bootstrap.js';
 import { measure, normalizedUnit } from '../lib/budget.js';
 import { entries, heading, notice, pager, record, source, text } from '../lib/card.js';
 import { reportName } from '../lib/classification.js';
+import { endpointLabel, movementNote } from '../lib/endpoint.js';
 import { esc, say } from '../lib/format.js';
 import { interactive } from '../lib/interactive.js';
+import { httpLink } from '../lib/links.js';
 import { Amount, amount, digits, magnitude, scaled } from '../lib/precise.js';
 import type { Decimal } from 'decimal.js';
 
 const size = 8;
+/** A cached result can carry a link for another point in the series. */
+function endpointLink(
+  raw: unknown,
+  query: Readonly<Record<string, unknown>>,
+  label: string
+): string | undefined {
+  const link = httpLink(raw);
+  const path = budgetSeriesPath(query, label);
+  if (!link || !path) return undefined;
+  const url = new URL(link);
+  const expected = new URL(path, url.origin);
+  // Compare independently of parameter order. Extra or duplicate fields can change the selected facts.
+  url.searchParams.sort();
+  expected.searchParams.sort();
+  return url.href === expected.href ? link : undefined;
+}
+
 /** Keep the time axis proportional and leave gaps where a period has no observations. */
 const periodNumber = (label: string, frequency: string): number | null => {
   if (frequency === 'YEAR' && /^\d{4}$/u.test(label)) return Number(label);
@@ -144,18 +164,82 @@ function render(output: ToolEnvelope, host: WidgetHost) {
           : frequency === 'QUARTER'
             ? say('trimestrial', 'quarterly')
             : say('lunar', 'monthly');
+      const endpoint = endpointLabel(q['period'], frequency, q['yearFrom']);
+      if (
+        q['period'] !== undefined &&
+        (!endpoint ||
+          q['yearFrom'] !== q['yearTo'] ||
+          !Array.isArray(output.items) ||
+          output.items.length !== points.length ||
+          points.length > 1 ||
+          (points.length === 1 &&
+            (labels[0] !== q['period'] ||
+              (output.meta?.['linkPeriod'] !== undefined &&
+                output.meta['linkPeriod'] !== q['period']))))
+      )
+        return notice(
+          say('Perioada nu poate fi confirmată.', 'The reporting period cannot be verified.')
+        );
       const top = heading(
-        measure(q['metric']) + ' · ' + unit(),
-        'CUI ' + cui + ' · ' + cadence,
+        measure(q['metric']) + ' · ' + (endpoint ?? unit()),
+        'CUI ' + cui + (endpoint ? (known.length ? '' : ' · ' + unit()) : ' · ' + cadence),
         chart ? (alternate ? say('Grafic', 'Chart') : say('Tabel', 'Table')) : undefined,
         alternate ? 'bars' : 'table'
       );
+      const actions: [string, string][] = [];
+      const endLabel = labels[labels.length - 1];
+      if (
+        !gdp &&
+        endLabel &&
+        values[values.length - 1] != null &&
+        ordered &&
+        output.meta?.['linkScope'] === 'latest_returned_period' &&
+        (output.meta['linkPeriod'] === undefined || output.meta['linkPeriod'] === endLabel)
+      ) {
+        const firstLabel = labels[0];
+        const from =
+          frequency === 'YEAR' &&
+          firstLabel &&
+          values[0] != null &&
+          firstLabel !== endLabel &&
+          firstLabel === String(q['yearFrom']) &&
+          endLabel === String(q['yearTo'])
+            ? endpointLink(output.meta['fromLink'], q, firstLabel)
+            : undefined;
+        const lastLink = endpointLink(output.link, q, endLabel);
+        if (from && lastLink) actions.push([say('Anul ', 'Year ') + firstLabel, from]);
+        if (lastLink)
+          actions.push([
+            from
+              ? say('Anul ', 'Year ') + endLabel
+              : endpoint
+                ? say('Vezi perioada', 'View period')
+                : say('Ultima perioadă afișată', 'Last returned period'),
+            lastLink,
+          ]);
+      }
+      const others = output.meta?.['otherPeriodsInYear'];
+      const available =
+        endpoint &&
+        points.length === 0 &&
+        Array.isArray(others) &&
+        others.length <= (frequency === 'QUARTER' ? 4 : 12) &&
+        others.every(
+          (v) => v !== q['period'] && endpointLabel(v, frequency, q['yearFrom']) !== null
+        )
+          ? [...new Set(others)].join(', ')
+          : undefined;
       const proof = source(
         reportName(q['reportType']),
         [
+          [say('Alte perioade', 'Other periods'), available],
           [say('Ordonator', 'Main creditor'), text(q['mainCreditorCui']) || say('Toți', 'All')],
-          [say('De la', 'From'), q['yearFrom'] ? String(q['yearFrom']) : undefined],
-          [say('Până la', 'Through'), q['yearTo'] ? String(q['yearTo']) : undefined],
+          ...(endpoint
+            ? [[say('Perioadă', 'Period'), text(q['period'])] as const]
+            : [
+                [say('De la', 'From'), q['yearFrom'] ? String(q['yearFrom']) : undefined] as const,
+                [say('Până la', 'Through'), q['yearTo'] ? String(q['yearTo']) : undefined] as const,
+              ]),
           [
             say('Acoperire', 'Coverage'),
             say(
@@ -173,11 +257,28 @@ function render(output: ToolEnvelope, host: WidgetHost) {
               : null,
           ],
         ],
-        !gdp && output.meta?.['linkScope'] === 'latest_returned_period' && points.length
-          ? [[say('Ultima perioadă afișată', 'Last returned period'), output.link]]
-          : [],
+        actions,
         say('cu transferuri', 'transfers included')
       );
+      if (endpoint) {
+        const value = values[0];
+        if (value == null)
+          return (
+            top +
+            notice(
+              say(
+                'Nu sunt date pentru perioada selectată. Suma rămâne necunoscută.',
+                'No value is available for this period. The amount is unknown.'
+              )
+            ) +
+            proof
+          );
+        return (
+          top +
+          `<div class="hero"><b>${esc(digits(value))}</b> <span>${esc(unit())}</span></div><p class="sub endpoint-note">${esc(movementNote(frequency, text(q['period'])))}</p>` +
+          proof
+        );
+      }
       if (!points.length)
         return top + notice(say('Nicio valoare disponibilă.', 'No values available.')) + proof;
       const table = `<table class="data"><thead><tr><th scope="col">${say('Perioada', 'Period')}</th><th scope="col">${say('Valoare', 'Value')}</th></tr></thead>
@@ -197,7 +298,11 @@ function render(output: ToolEnvelope, host: WidgetHost) {
             )
           )
         : '';
-      return top + body + note + proof;
+      const movement =
+        frequency === 'MONTH' || frequency === 'QUARTER'
+          ? `<p class="sub endpoint-note">${esc(movementNote(frequency))}</p>`
+          : '';
+      return top + body + note + movement + proof;
     },
     points.length,
     size

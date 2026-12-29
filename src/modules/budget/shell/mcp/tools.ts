@@ -11,6 +11,11 @@
 import { z } from 'zod';
 
 import {
+  budgetSeriesPath,
+  BUDGET_ENDPOINT,
+  EXECUTION_REPORT_ROUTES,
+} from '@/common/utils/budget-series-link.js';
+import {
   invalidInput,
   isWithheldOrganizationIdentifier,
   mcpToolError,
@@ -48,6 +53,7 @@ import { legacyDecimal, ZERO } from '../../core/legacy-analytics/decimal.js';
 import {
   BUDGET_RESOLVE_DIMS,
   type EntityRankingQuery,
+  type BudgetSeriesPoint,
   type BudgetResolveDim,
 } from '../../core/types.js';
 import {
@@ -121,9 +127,7 @@ const executionNormalization = (
 };
 
 const CLIENT_REPORT_TYPES: Readonly<Record<ExecutionReportType | CommitmentReportType, string>> = {
-  EXECUTION_DETAILED: 'DETAILED',
-  EXECUTION_AGG_PRINCIPAL: 'PRINCIPAL_AGGREGATED',
-  EXECUTION_AGG_SECONDARY: 'SECONDARY_AGGREGATED',
+  ...EXECUTION_REPORT_ROUTES,
   COMMITMENT_DETAILED: 'COMMITMENT_DETAILED',
   COMMITMENT_AGG_PRINCIPAL: 'COMMITMENT_PRINCIPAL_AGGREGATED',
   COMMITMENT_AGG_SECONDARY: 'COMMITMENT_SECONDARY_AGGREGATED',
@@ -894,6 +898,13 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
 
   const reportingYear = positiveYear.nullish();
   const seriesScope = z.strictObject({
+    period: z
+      .string()
+      .regex(BUDGET_ENDPOINT)
+      .optional()
+      .describe(
+        'One reporting endpoint, YYYY-MM or YYYY-Q1 through YYYY-Q4. Sets year and frequency.'
+      ),
     year: reportingYear.describe('One reporting year.'),
     yearFrom: reportingYear.describe('First reporting year, inclusive.'),
     yearTo: reportingYear.describe('Last reporting year, inclusive.'),
@@ -904,7 +915,10 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     mainCreditorCui: z.string().optional().describe('Omitted includes all main creditors.'),
     reportType: z.enum(EXECUTION_REPORT_TYPES).optional(),
     metric: z.enum(['INCOME', 'EXPENSE', 'BALANCE']).optional().describe('Default EXPENSE.'),
-    frequency: z.enum(['MONTH', 'QUARTER', 'YEAR']).optional().describe('Default YEAR.'),
+    frequency: z
+      .enum(['MONTH', 'QUARTER', 'YEAR'])
+      .optional()
+      .describe('Default YEAR unless set by period.'),
     normalization: z.enum(BUDGET_NORMALIZATIONS).optional(),
   });
   const timeseries: KernelMcpTool = {
@@ -913,7 +927,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     title: 'Evoluție bugetară Transparenta.eu',
     ui: { resourceUri: BUDGET_TIMESERIES_WIDGET_URI },
     description:
-      'Execution income, spending or balance for one entity by month, quarter or year (serie lunară, trimestrială sau anuală). Defaults to annual expenses, own detailed execution and all main creditors. Nominal RON, EUR or GDP share. Missing periods are gaps.',
+      'Execution income, spending or balance for one entity by month, quarter or year (serie lunară, trimestrială sau anuală). Defaults to annual expenses, own detailed execution and all main creditors. Nominal RON, EUR or GDP share, including transfers. The main link opens the last reported point. Monthly and quarterly amounts are movements that can span gaps.',
     inputShape: seriesScope.shape,
     async handler(args): Promise<McpToolOutput> {
       const parsed = seriesScope.safeParse(args);
@@ -922,23 +936,28 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
       const creditor = optionalCui(parsed.data.mainCreditorCui);
       if (cui === null || creditor === null) return invalidCui('timeseries');
       const {
+        period,
         year,
         yearFrom,
         yearTo,
         currency,
         reportType = 'EXECUTION_DETAILED',
         metric = 'EXPENSE',
-        frequency = 'YEAR',
         normalization: requested = 'TOTAL',
       } = parsed.data;
-      const from = yearFrom ?? year;
-      const to = yearTo ?? year;
+      const periodYear = period === undefined ? undefined : Number(period.slice(0, 4));
+      const periodFrequency =
+        period === undefined ? undefined : period.includes('Q') ? 'QUARTER' : 'MONTH';
+      const frequency = parsed.data.frequency ?? periodFrequency ?? 'YEAR';
+      const from = yearFrom ?? year ?? periodYear;
+      const to = yearTo ?? year ?? periodYear;
       if (
-        from != null &&
-        to != null &&
-        (from > to || (year != null && (from !== year || to !== year)))
+        (from != null && to != null && from > to) ||
+        (year != null && (from !== year || to !== year)) ||
+        (periodYear !== undefined &&
+          (from !== periodYear || to !== periodYear || frequency !== periodFrequency))
       ) {
-        return mcpToolError('timeseries', invalidInput('Conflicting reporting years.'));
+        return mcpToolError('timeseries', invalidInput('Conflicting reporting period.'));
       }
       const bounds = {
         ...(from != null && { yearFrom: from }),
@@ -960,51 +979,75 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
         normalization,
       });
       if (res.isErr()) return mcpToolError('timeseries', res.error);
-      const first = res.value[0];
-      const last = res.value[res.value.length - 1];
-      const query = new URLSearchParams({
-        period: frequency,
-        report_type: CLIENT_REPORT_TYPES[reportType],
-        normalization: normalization.startsWith('PER_CAPITA') ? 'per_capita' : 'total',
-        currency: normalization.endsWith('EURO') ? 'EUR' : 'RON',
-        inflation_adjusted: 'false',
-        show_period_growth: 'false',
-      });
-      if (creditor !== undefined) query.set('main_creditor_cui', creditor);
-      if (last !== undefined) {
-        query.set('year', n(last.period.year));
-        if (last.period.month !== null)
-          query.set('month', String(last.period.month).padStart(2, '0'));
-        if (last.period.quarter !== null) query.set('quarter', `Q${n(last.period.quarter)}`);
-      }
-
+      // A single endpoint reads at most one year's series. Never substitute the next observed point.
+      const items =
+        period === undefined
+          ? res.value
+          : res.value.filter((point) => point.periodLabel === period);
+      const first = items[0];
+      const last = items[items.length - 1];
+      const query = {
+        ...bounds,
+        ...(period !== undefined && { period }),
+        cui,
+        reportType,
+        metric,
+        frequency,
+        normalization,
+        ...(creditor !== undefined && { mainCreditorCui: creditor }),
+      };
+      const linkFor = (point: BudgetSeriesPoint | undefined) => {
+        if (point === undefined) return undefined;
+        const path = budgetSeriesPath(query, point.periodLabel);
+        return path === undefined ? undefined : clientBaseUrl + path;
+      };
+      const link = linkFor(last);
+      // A bounded annual comparison has two possible destinations. Never use an interior year for a missing bound.
+      const fromLink =
+        frequency === 'YEAR' &&
+        from != null &&
+        to != null &&
+        from < to &&
+        first?.period.year === from &&
+        last?.period.year === to
+          ? linkFor(first)
+          : undefined;
+      let summary = `${n(items.length)} point(s) of ${metric} (${normalization}) for ${cui}`;
+      if (first !== undefined) summary += `, ${first.periodLabel}=${first.amount}`;
+      else if (period !== undefined) summary += ` for ${period}`;
+      if (last !== undefined && last !== first) summary += ` … ${last.periodLabel}=${last.amount}`;
       return {
         ok: true,
         kind: 'timeseries',
-        query: {
-          ...bounds,
-          cui,
-          reportType,
-          metric,
-          frequency,
-          normalization,
-          ...(creditor !== undefined && { mainCreditorCui: creditor }),
-        },
-        ...(last !== undefined &&
-          normalization !== 'PERCENT_GDP' && { link: `${entityLink(cui)}?${query.toString()}` }),
-        items: res.value,
+        query,
+        ...(link !== undefined && { link }),
+        items,
         meta: {
           unit: UNITS[normalization],
           coverage:
-            'Observed periods only. Missing reports, population or conversion factors can leave gaps.',
-          ...(last !== undefined &&
-            normalization !== 'PERCENT_GDP' && { linkScope: 'latest_returned_period' }),
+            'Amounts include transfers. A reported 0 is an observation. Missing reports, population or conversion factors can leave gaps.',
+          ...(period !== undefined &&
+            items.length === 0 &&
+            res.value.length > 0 && {
+              otherPeriodsInYear: res.value.map((p) => p.periodLabel),
+            }),
+          ...(metric === 'BALANCE' && {
+            balanceScope:
+              'Income minus expenses. Cash reserves, arrears and debt are outside this measure.',
+          }),
+          ...(frequency !== 'YEAR' && {
+            movementScope:
+              'Each value is already the change since the preceding reporting boundary or year start. Gaps can extend it beyond one calendar period.',
+          }),
+          ...(fromLink !== undefined && { fromLink }),
+          ...(link !== undefined &&
+            last !== undefined && {
+              linkScope: 'latest_returned_period',
+              linkPeriod: last.periodLabel,
+              linkPurpose: 'navigation',
+            }),
         },
-        summary:
-          `${n(res.value.length)} point(s) of ${metric} (${normalization}) for ${cui}` +
-          (first !== undefined && last !== undefined
-            ? `; ${first.periodLabel}=${first.amount} … ${last.periodLabel}=${last.amount}.`
-            : '.'),
+        summary: summary + '.',
       };
     },
   };

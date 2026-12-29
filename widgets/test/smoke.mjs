@@ -269,6 +269,142 @@ try {
   await key(f, '[data-mode]');
   assert.equal(await f.locator('tbody td').first().innerText(), '0% din PIB');
 
+  const institutionPath =
+    origin +
+    '/entities/100?report_type=DETAILED&normalization=total&currency=RON&inflation_adjusted=false&show_period_growth=false';
+  const point = {
+    ok: true,
+    kind: 'timeseries',
+    query: {
+      cui: '100',
+      reportType: 'EXECUTION_DETAILED',
+      yearFrom: 2024,
+      yearTo: 2024,
+      metric: 'EXPENSE',
+      period: '2024-02',
+      frequency: 'MONTH',
+      normalization: 'TOTAL',
+    },
+    meta: { linkScope: 'latest_returned_period', linkPeriod: '2024-02' },
+    items: [{ periodLabel: '2024-02', amount: '0' }],
+    link: institutionPath + '&period=MONTH&year=2024&month=02',
+  };
+  f = await show('get_budget_timeseries', point);
+  assert.match(await text(f), /februarie 2024/);
+  assert.equal(await f.locator('.hero b').innerText(), '0');
+  assert.equal(await f.locator('a').getAttribute('href'), point.link);
+  assert.match(await text(f), /Variația este deja calculată/);
+  f = await show('get_budget_timeseries', {
+    ...point,
+    items: [{ periodLabel: '2024-02', amount: null }],
+  });
+  await no(f, '.hero, a');
+  assert.match(await text(f), /necunoscută/);
+  for (const link of [
+    point.link + '&month=07',
+    point.link + '&quarter=Q1',
+    point.link + '#',
+    point.link + '#stale',
+    point.link + '&main_creditor_cui=33',
+    point.link.replace('month=02', 'month=07'),
+    point.link.replace('RON', 'EUR'),
+    point.link.replace('=total', '=per_capita'),
+    point.link.replace('DETAILED', 'SECONDARY_AGGREGATED'),
+    point.link.replace('adjusted=false', 'adjusted=true'),
+    point.link.replace('growth=false', 'growth=true'),
+  ]) {
+    f = await show('get_budget_timeseries', { ...point, link });
+    await no(f, 'a');
+  }
+  f = await show('get_budget_timeseries', {
+    ...point,
+    query: { ...point.query, mainCreditorCui: '77' },
+  });
+  await no(f, 'a');
+  f = await show('get_budget_timeseries', {
+    ...point,
+    query: { ...point.query, period: '2024-01', normalization: 'PERCENT_GDP' },
+    items: [{ periodLabel: '2024-01', amount: '0' }],
+    meta: {},
+  });
+  await no(f, 'a');
+  assert.match(await text(f), /începutul anului/);
+  await send({ ...point, items: [{ periodLabel: '2024-06', amount: '777' }] });
+  await wait(f, 'Perioada nu poate fi confirmată');
+  assert.doesNotMatch(await text(f), /777/);
+  await no(f, 'a');
+  f = await show(
+    'get_budget_timeseries',
+    {
+      ...point,
+      query: { ...point.query, frequency: 'QUARTER', period: '2024-Q3' },
+      items: [],
+      link: undefined,
+      meta: { otherPeriodsInYear: ['2024-Q1', '2024-Q1', '2024-Q2'] },
+    },
+    { locale: 'en-GB', width: 328 }
+  );
+  assert.match(await text(f), /Q3 2024/);
+  assert.match(await text(f), /unknown/);
+  assert.match(await text(f), /RON/);
+  await key(f, '.proof summary');
+  assert.match(await text(f), /2024-Q1, 2024-Q2/);
+  assert.doesNotMatch(await text(f), /2024-Q1, 2024-Q1/);
+  await no(f, '.hero, a');
+
+  const firstUrl = institutionPath + '&period=YEAR&year=2022';
+  const lastUrl = institutionPath + '&period=YEAR&year=2025';
+  const annualSeries = {
+    ...point,
+    query: {
+      cui: '100',
+      reportType: 'EXECUTION_DETAILED',
+      yearFrom: 2022,
+      yearTo: 2025,
+      metric: 'EXPENSE',
+      frequency: 'YEAR',
+      normalization: 'TOTAL',
+    },
+    meta: { linkScope: 'latest_returned_period', linkPeriod: '2025', fromLink: firstUrl },
+    items: [
+      { periodLabel: '2022', amount: '12' },
+      { periodLabel: '2025', amount: '19' },
+    ],
+    link: lastUrl,
+  };
+  f = await show('get_budget_timeseries', annualSeries);
+  assert.deepEqual(await f.locator('a').evaluateAll((nodes) => nodes.map((node) => node.href)), [
+    firstUrl,
+    lastUrl,
+  ]);
+  await send({ ...annualSeries, meta: { ...annualSeries.meta, fromLink: lastUrl } });
+  await f.locator('a[href*="year=2022"]').waitFor({ state: 'detached' });
+  assert.equal(await f.locator('a').count(), 1);
+  assert.equal(await f.locator('a').getAttribute('href'), lastUrl);
+
+  f = await show('get_budget_timeseries', {
+    ...annualSeries,
+    query: { ...annualSeries.query, yearTo: 2026 },
+  });
+  assert.equal(await f.locator('a').count(), 1);
+  assert.equal(await f.locator('a').getAttribute('href'), lastUrl);
+  f = await show('get_budget_timeseries', {
+    ...annualSeries,
+    meta: { ...annualSeries.meta, linkPeriod: '2024' },
+  });
+  await no(f, 'a');
+  f = await show('get_budget_timeseries', {
+    ...point,
+    query: { ...point.query, frequency: 'QUARTER', period: undefined },
+    items: [
+      { periodLabel: '2024-Q1', amount: '25' },
+      { periodLabel: '2024-Q2', amount: '30' },
+    ],
+    meta: {},
+  });
+  assert.match(await text(f), /mai multe trimestre/);
+  await no(f, 'a');
+
   const side = { earliestEndMonth: 12, latestEndMonth: 12 };
   const change = {
     ok: true,

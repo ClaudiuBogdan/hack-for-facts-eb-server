@@ -177,6 +177,190 @@ describe('budget MCP financial results', () => {
     ).toBe(true);
   });
 
+  it.each([
+    ['2024-02', 'MONTH', 2, null, '0', 'month', '02'],
+    ['2024-Q2', 'QUARTER', null, 2, '-4.25', 'quarter', 'Q2'],
+  ] as const)(
+    'links one reported period %s and keeps the selected amount',
+    async (period, frequency, month, quarter, amount, key, part) => {
+      const seen: unknown[] = [];
+      const match = { period: { year: 2024, month, quarter }, periodLabel: period, amount };
+      const tool = toolFor(
+        {
+          executionTimeseries: async (q) => {
+            seen.push(q);
+            return ok([
+              match,
+              {
+                period: {
+                  year: 2024,
+                  month: month === null ? null : 12,
+                  quarter: quarter === null ? null : 4,
+                },
+                periodLabel: month === null ? '2024-Q4' : '2024-12',
+                amount: '930',
+              },
+            ]);
+          },
+        },
+        'get_budget_timeseries'
+      );
+      const input = kernelToolInputSchema(tool).parse({
+        cui: 'RO 831011',
+        mainCreditorCui: 'RO 810001',
+        period,
+        currency: 'EUR',
+        metric: 'INCOME',
+      });
+      const out = await tool.handler(input);
+      expect(seen).toEqual([
+        {
+          yearFrom: 2024,
+          yearTo: 2024,
+          entityCui: '831011',
+          mainCreditorCui: '810001',
+          frequency,
+          metric: 'INCOME',
+          normalization: 'TOTAL_EURO',
+          reportType: 'EXECUTION_DETAILED',
+        },
+      ]);
+      expect(out).toMatchObject({
+        query: { period, frequency },
+        items: [match],
+        meta: {
+          unit: 'EUR',
+          linkPeriod: period,
+          linkScope: 'latest_returned_period',
+          linkPurpose: 'navigation',
+          movementScope: expect.stringContaining('change'),
+        },
+      });
+      expect(out.summary).not.toContain('930');
+      const url = new URL(out.link!);
+      expect(url.pathname).toBe('/entities/831011');
+      expect(Object.fromEntries(url.searchParams)).toMatchObject({
+        period: frequency,
+        year: '2024',
+        [key]: part,
+        main_creditor_cui: '810001',
+        currency: 'EUR',
+        report_type: 'DETAILED',
+      });
+    }
+  );
+
+  it('keeps an absent endpoint empty without borrowing the nearest link', async () => {
+    const out = await call(
+      {
+        executionTimeseries: async () =>
+          ok([
+            {
+              period: { year: 2024, month: null, quarter: 4 },
+              periodLabel: '2024-Q4',
+              amount: '90',
+            },
+          ]),
+      },
+      'get_budget_timeseries',
+      { cui: '831011', year: 2024, period: '2024-Q3', frequency: 'QUARTER' }
+    );
+    expect(out).toMatchObject({ ok: true, items: [], query: { period: '2024-Q3' } });
+    expect(out.summary).toContain('2024-Q3');
+    expect(out.meta?.['otherPeriodsInYear']).toEqual(['2024-Q4']);
+    expect(out.link).toBeUndefined();
+    expect(out.meta).not.toHaveProperty('linkPeriod');
+  });
+
+  it.each([
+    { period: '2025-00' },
+    { period: '2025-13' },
+    { period: '2025-Q5' },
+    { period: '2025-02', year: 2024 },
+    { period: '2025-02', yearFrom: 2024 },
+    { period: '2025-Q2', yearTo: 2026 },
+    { period: '2025-Q1', frequency: 'MONTH' },
+    { period: '2025-02', frequency: 'YEAR' },
+    { period: '2025-02', includeTransfers: false },
+  ])('refuses invalid endpoint scope %j without a read', async (extra) => {
+    const out = await call({}, 'get_budget_timeseries', { cui: '831011', ...extra });
+    expect(out).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+  });
+
+  it.each([
+    [{ yearFrom: 2022, yearTo: 2025 }, true],
+    [{ yearFrom: 2021, yearTo: 2025 }, false],
+    [{ yearFrom: 2022, yearTo: 2026 }, false],
+    [{ yearFrom: 2022 }, false],
+    [{ yearFrom: 2022, yearTo: 2025, normalization: 'PERCENT_GDP' }, false],
+  ] as const)(
+    'only provides two annual destinations for observed bounds %j',
+    async (selection, pair) => {
+      const rows = [2022, 2023, 2025].map((year) => ({
+        period: { year, month: null, quarter: null },
+        periodLabel: String(year),
+        amount: '14',
+      }));
+      let calls = 0;
+      const out = await call(
+        {
+          executionTimeseries: async () => {
+            calls++;
+            return ok(rows);
+          },
+        },
+        'get_budget_timeseries',
+        { ...selection, cui: '835004', mainCreditorCui: '77' }
+      );
+      expect(calls).toBe(1);
+      expect(out.items).toEqual(rows);
+      if (pair) {
+        const first = new URL(String(out.meta?.['fromLink']));
+        expect(first.searchParams.get('year')).toBe('2022');
+        expect(first.searchParams.get('main_creditor_cui')).toBe('77');
+        first.searchParams.set('year', '2025');
+        expect(first.href).toBe(out.link);
+        expect(out.meta?.['linkPeriod']).toBe('2025');
+      } else expect(out.meta).not.toHaveProperty('fromLink');
+    }
+  );
+
+  it('keeps an empty fiscal year and a GDP-share balance out of monetary links', async () => {
+    const args = {
+      cui: '831011',
+      period: '2023-Q3',
+      metric: 'BALANCE',
+      normalization: 'PERCENT_GDP',
+    };
+    const empty = await call(
+      { executionTimeseries: async () => ok([]) },
+      'get_budget_timeseries',
+      args
+    );
+    expect(empty.items).toEqual([]);
+    expect(empty.meta).not.toHaveProperty('otherPeriodsInYear');
+    const share = await call(
+      {
+        executionTimeseries: async () =>
+          ok([
+            {
+              period: { year: 2023, month: null, quarter: 3 },
+              periodLabel: '2023-Q3',
+              amount: '-0.1',
+            },
+          ]),
+      },
+      'get_budget_timeseries',
+      args
+    );
+    expect(share.meta).toMatchObject({
+      unit: '% of GDP',
+      balanceScope: expect.stringContaining('debt'),
+    });
+    expect(share.link).toBeUndefined();
+    expect(share.meta).not.toHaveProperty('linkPeriod');
+  });
+
   it('opens the latest timeseries period with the report, creditor, currency and denominator', async () => {
     const repo: Partial<BudgetRepo> = {
       executionTimeseries: async () =>

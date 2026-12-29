@@ -71,6 +71,15 @@ Use [the selection tests](../../tests/unit/budget/mcp-reported-scope.test.ts) to
 
 Nominal RON and EUR amounts and their per-resident versions use the existing normalization modes. The separate GDP-share mode has no currency parameter. A contradictory unit, unsupported classification, USD or inflation request is refused on this tool. The GraphQL time series has wider monetary options. Older MCP charts could label USD as RON and omit the price basis, so those options require an end-to-end unit and price-year contract first.
 
+For one monthly or quarterly reporting point, use `period` in the same format as a returned `periodLabel`. It sets the year and frequency. Other dates and frequency, if provided, must match. The existing series reads at most one year's points for this request. A missing point gives no amount or link. If the same query found other periods that year, `meta.otherPeriodsInYear` lists their labels. A reported zero remains zero.
+
+| Question                                                | Arguments for `get_budget_timeseries`                   |
+| ------------------------------------------------------- | ------------------------------------------------------- |
+| Ce cheltuieli apar în raportarea din februarie 2024?    | `{"cui":"831011","period":"2024-02"}`                   |
+| What revenue is reported at the second quarter of 2024? | `{"cui":"831011","period":"2024-Q2","metric":"INCOME"}` |
+
+Monthly and quarterly values already represent changes from the preceding reporting boundary or the beginning of the year. Subtracting the previous point again can give the wrong amount. A gap may extend the movement beyond the named month or quarter. An endpoint alone cannot establish the exact dates covered. For a multi-point result, `meta.linkPeriod` identifies the one period the navigation link opens. It cannot verify a different point. A bounded annual comparison also has `meta.fromLink` when both requested years were observed. GDP shares have no entity-page link.
+
 ## Appropriations and payments
 
 `get_budget_commitment_dashboard` exposes the effective unit and inflation treatment. Annual rows report the latest admitted year-to-date observations. Compare observed sectors with sectors that have endpoints. A December record does not prove complete coverage. `meta.movementExceptions` flags monthly and quarterly movements that span different periods. A null boundary means there is no verified common boundary.
@@ -85,6 +94,12 @@ For a matched scope, divide the sum of payments by the corresponding positive ap
 - The existing disposable database suite registers [the MCP cases](../../tests/e2e/budget-mcp-cases.ts). With its pinned scrapper checkout and disposable PostgreSQL 18, run `TEST_E2E_REQUIRED=1 pnpm exec vitest run --config vitest.e2e.config.ts tests/e2e/budget-legacy-execution-analytics.test.ts`. The suite recreates schemas. Never use a serving database.
 - Check both Romanian and English, an exact code and a prefix, a negative correction, a page larger than the cap, missing coverage and an unrelated entity. Grade the arithmetic, requested scope, source URLs and extra unsupported claims separately. Use synthetic records for model testing. Keep accounts, provider transcripts and live data outside the repository.
 - Before a release, verify lookup latency on a representative directory, the registry dependency, mixed widget versions, and the complete client route. No new MCP tool ID or serving schema is required.
+
+### Verify the period cited in an answer
+
+Run `python3 -B -m unittest discover -s scripts/mcp-eval -p 'test_period_evidence.py'` to check the [citation helper](../../scripts/mcp-eval/period_evidence.py). Pass one successful structured time-series result, the answer and the expected website origin to `cited_periods`. It returns only the labels with a reported amount and a copied URL matching that selection. Check the requested metric, arithmetic, interval and uncertainty separately. The test makes no network requests.
+
+For example, a July link does not substantiate a February zero. A missing May point cannot establish zero expenditure or nonfiling. A Q2 point of 62 RON is already a movement. Subtracting a Q1 movement of 40 RON would give an unsupported 22 RON.
 
 ## Observations from 27 December 2026
 

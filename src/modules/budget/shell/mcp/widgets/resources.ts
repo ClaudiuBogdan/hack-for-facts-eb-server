@@ -39,6 +39,7 @@ export const makeBudgetMcpResources = (
     name: 'budget-timeseries-widget',
     uri: BUDGET_TIMESERIES_WIDGET_URI,
     previousUris: [
+      'ui://transparenta/budget-timeseries.8656194e51a4.html',
       'ui://transparenta/budget-timeseries.4ba45cd1d206.html',
       'ui://transparenta/budget-timeseries.47d0f23a85bb.html',
     ],
