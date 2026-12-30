@@ -31,6 +31,8 @@ const BodySchema = Type.Object(
     filter: Type.Optional(toTypeBox(ngoFinderFilterSpec)),
     includeNeighbours: Type.Optional(Type.Boolean()),
     includeNotes: Type.Optional(Type.Boolean()),
+    ownList: Type.Optional(Type.Array(Type.Array(Type.String()))),
+    ownListLabels: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 40 }))),
   },
   { additionalProperties: false }
 );
@@ -83,7 +85,7 @@ export const makeNgoFinderExportRoutes =
       if (finder === undefined || userId === undefined)
         return refuse(reply, 403, 'FORBIDDEN', 'Requires a permission.');
       const { body } = request;
-      if (!Value.Check(BodySchema, body))
+      if (!Value.Check(BodySchema, body) || body.ownList?.length !== body.ownListLabels?.length)
         return refuse(reply, 400, 'INVALID_INPUT', 'The request is not valid.');
       const address = callerAddress(request);
       const limit = address === undefined ? undefined : limiter.consume(address);
@@ -96,6 +98,8 @@ export const makeNgoFinderExportRoutes =
         filter: (body.filter ?? {}) as FilterInput,
         includeNeighbours: body.includeNeighbours ?? false,
         includeNotes: body.includeNotes ?? false,
+        ...(body.ownList !== undefined && { ownList: body.ownList }),
+        ...(body.ownListLabels !== undefined && { ownListLabels: body.ownListLabels }),
         exportedOn: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Bucharest' }),
       });
       if (result.isErr()) {

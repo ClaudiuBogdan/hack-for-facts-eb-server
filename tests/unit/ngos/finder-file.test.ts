@@ -61,6 +61,7 @@ const row: NgoFinderRow = {
     asOf: kind === 'tax_registration' ? '2026-11-05' : null,
     sourceUrl: null,
   })),
+  relation: null,
 };
 const asked = { filter: {}, includeNeighbours: false };
 const HEADER =
@@ -131,6 +132,31 @@ describe('the file of the NGO finder', () => {
       `2/A/2001,${cells}`,
       '',
     ]);
+  });
+
+  it("has a column for the user's own list only with one, in the user's labels", () => {
+    const listed = (relation: NgoFinderRow['relation']) => ({ ...row, relation });
+    const rows = [listed('group_1'), listed('group_2'), listed('none')];
+    const labels = ['=membru, vechi', 'rețea'];
+    const text = ngoFinderFile({ rows, ...edition }, null, labels).split('\r\n');
+    const cells = lines([row])[1] ?? '';
+    expect(text).toEqual([
+      `\uFEFF${HEADER},Relația cu lista mea`,
+      `${cells},"'=membru, vechi"`,
+      `${cells},rețea`,
+      `${cells},fără legătură`,
+      '',
+    ]);
+    const filter = { name: { contains: 'none' }, relation: { in: ['group_1', 'group_3', 'none'] } };
+    const question = { ...asked, filter };
+    const notes = ngoFinderFile(
+      { rows, ...edition },
+      { question, exportedOn: '2027-01-05' },
+      labels
+    );
+    expect(notes).toContain(
+      '\r\n# Filtre: denumire: none; relația cu lista mea: membru vechi sau group 3 sau fără legătură\r\n'
+    );
   });
 
   it('names a row without a published name in the words of the page', () => {

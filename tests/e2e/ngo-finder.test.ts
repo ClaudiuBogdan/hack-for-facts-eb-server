@@ -96,8 +96,83 @@ describe('the list of the NGO finder', () => {
         activity: 'active',
         activityReason: null,
         signals: SIGNALS,
+        relation: null,
       },
     ]);
+  });
+
+  it("says how each row stands to the user's own list, and filters and counts by it", async () => {
+    await rows([
+      { organization_cui: '2000002' },
+      {},
+      { organization_cui: null },
+      { organization_cui: '4000004', county_code: 'BH' },
+      { organization_cui: null, county_code: 'BH' },
+    ]);
+    const ownList = [['1000001'], [], ['2000002', '9000009']];
+    const listed = await page({ ownList });
+    expect(listed.items.map((item) => item.relation)).toEqual([
+      'group_3',
+      'group_1',
+      'none',
+      'none',
+      'none',
+    ]);
+    expect(listed.counts.relation).toEqual([
+      { value: 'none', count: 3 },
+      { value: 'group_1', count: 1 },
+      { value: 'group_3', count: 1 },
+    ]);
+    const without = { relation: { in: ['none', 'group_3'] }, countyCode: { eq: 'CJ' } };
+    const some = await page({ ownList, filter: without });
+    expect(some.items.map((item) => item.sortNumber)).toEqual([1, 3]);
+    expect(some).toMatchObject({ totalCount: 2, withoutCodeCount: 1 });
+    expect(some.counts.relation).toEqual([
+      { value: 'group_3', count: 1 },
+      { value: 'none', count: 1 },
+    ]);
+    const plain = await page();
+    expect(plain.items.every((item) => item.relation === null)).toBe(true);
+    expect([plain.counts.relation, plain.withoutCodeCount]).toEqual([null, 2]);
+    const file = (await finder().all({ filter: without, includeNeighbours: false, ownList }, 9))
+      ._unsafeUnwrap()
+      .rows.map((row) => row.relation);
+    expect(file).toEqual(['group_3', 'none']);
+  });
+
+  it('finds no code of a withheld name', async () => {
+    await rows([{}, { organization_cui: '3000003', name_withheld: true }]);
+    expect((await finder().approvedCodes())._unsafeUnwrap()).toEqual(new Set(['1000001']));
+  });
+
+  it('pages on with another list, because the cursor holds nothing of it', async () => {
+    await rows([{}, { organization_cui: '2000002' }]);
+    const after = (await page({ first: 1, ownList: [['1000001']] })).next ?? '';
+    expect(after).toBe((await page({ first: 1 })).next);
+    const next = await page({ first: 1, after, ownList: [['2000002']] });
+    expect(next.items.map((item) => [item.sortNumber, item.relation])).toEqual([[2, 'group_1']]);
+  });
+
+  it('gives a statement only the codes that stand in the finder, as values', async () => {
+    await rows([{}, { organization_cui: '3000003', privacy_class: 'restricted' }]);
+    const statements: { sql: string; parameters: readonly unknown[] }[] = [];
+    const watched = makeNgoFinderRepo(
+      new Kysely<ProdDatabase>({
+        dialect: new PostgresDialect({ pool }),
+        log: ({ query: { sql, parameters } }) => {
+          statements.push({ sql, parameters });
+        },
+      })
+    );
+    const ownList = [['1000001', '3000003', '9000009']];
+    const question = { filter: {}, includeNeighbours: false, ownList };
+    expect((await watched.page({ ...question, first: 5 }))._unsafeUnwrap().totalCount).toBe(1);
+    expect((await watched.all(question, 5))._unsafeUnwrap().totalCount).toBe(1);
+    expect((await watched.approvedCodes())._unsafeUnwrap()).toEqual(new Set(['1000001']));
+    const bound = JSON.stringify(statements.map(({ parameters }) => parameters));
+    expect(bound).toContain('1000001');
+    expect(bound).not.toMatch(/3000003|9000009/u);
+    expect(statements.map(({ sql }) => sql).join()).not.toMatch(/1000001|3000003|9000009/u);
   });
 
   it('filters by county, with its neighbours when asked, and counts unclear counties', async () => {
@@ -195,6 +270,7 @@ describe('the list of the NGO finder', () => {
         { value: 'active', count: 1 },
         { value: 'unclear', count: 1 },
       ],
+      relation: null,
     });
   });
 

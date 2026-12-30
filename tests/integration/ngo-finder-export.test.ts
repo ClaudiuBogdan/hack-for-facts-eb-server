@@ -47,6 +47,7 @@ const ROW: NgoFinderRow = {
       sourceUrl: null,
     },
   ],
+  relation: 'group_1',
 };
 const URL_PATH = '/api/v1/ngos/finder/export';
 const { provider, tokens, userIds } = createTestAuthProvider();
@@ -85,6 +86,7 @@ const setup = async (
       },
       repo: {
         page: () => Promise.reject(new Error('not the list')),
+        approvedCodes: () => Promise.reject(new Error('not the check')),
         all: (question, limit) => {
           steps.push('read');
           questions.push(question);
@@ -188,6 +190,19 @@ describe('the export of the NGO finder', () => {
     expect(records[1]).toEqual(records[0]);
   });
 
+  it("uses the user's own list for the file, and records only that its filter was used", async () => {
+    const { send, questions, records } = await setup();
+    const filter = { relation: { in: ['group_1'] } };
+    const list = { ownList: [['1000001'], []], ownListLabels: ['membru', 'rețea'] };
+    const { body } = await send({ filter, ...list });
+    expect(questions).toEqual([{ filter, includeNeighbours: false, ownList: list.ownList }]);
+    expect(body).toContain(',Relația cu lista mea\r\n7/A/2001,');
+    expect(body.endsWith(',membru\r\n')).toBe(true);
+    await send(list);
+    expect(records.map((record) => record.filters)).toEqual([{ relation: true }, {}]);
+    expect(JSON.stringify(records)).not.toMatch(/1000001|membru|rețea|group/u);
+  });
+
   it('gives no file without a record', async () => {
     const { send } = await setup({ recordFails: true });
     const response = await send({});
@@ -245,6 +260,13 @@ describe('the export of the NGO finder', () => {
       [{ filter: { colour: { eq: 'red' } } }, 'The request is not valid.'],
       [{ filter: { activity: { eq: 'sleeping' } } }, 'The request is not valid.'],
       [{ includeNotes: 'yes' }, 'The request is not valid.'],
+      [{ ownList: [['1000001']] }, 'The request is not valid.'],
+      [{ ownListLabels: ['membru'] }, 'The request is not valid.'],
+      [{ ownList: [['1000001']], ownListLabels: ['a', 'b'] }, 'The request is not valid.'],
+      [{ ownList: [['1000001']], ownListLabels: [''] }, 'The request is not valid.'],
+      [{ ownList: [['1000001']], ownListLabels: ['x'.repeat(41)] }, 'The request is not valid.'],
+      [{ ownList: [['x']], ownListLabels: ['membru'] }, 'ownList is not valid'],
+      [{ filter: { relation: { eq: 'none' } } }, 'relation needs ownList'],
       ['[]', 'The request is not valid.'],
     ] as const) {
       const response = await send(payload);

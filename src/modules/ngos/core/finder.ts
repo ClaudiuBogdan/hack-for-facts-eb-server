@@ -57,12 +57,17 @@ export const NGO_FINDER_WORDS = {
     'no_approved_cui',
   ],
   NgoFinderSource: ['ngo_register', 'finance_ministry', 'tax_office'],
+  /** The groups of the user's own list, by place, and not on it. */
+  NgoFinderRelation: ['group_1', 'group_2', 'group_3', 'group_4', 'group_5', 'none'],
 } as const;
 type Word<K extends keyof typeof NGO_FINDER_WORDS> = (typeof NGO_FINDER_WORDS)[K][number];
 
 const column = (name: string) => ({ alias: 'a', column: name });
 
-/** Over `ngo.registry_activity a`, one row per organization of one register edition. */
+/**
+ * Over `ngo.registry_activity a`, one row per organization of one register edition; the statement
+ * adds `relation`.
+ */
 export const ngoFinderFilterSpec: CollectionFilterSpec = {
   collection: 'ngo_finder',
   sort: { default: 'sortNumber', allowed: ['sortNumber'] },
@@ -127,6 +132,14 @@ export const ngoFinderFilterSpec: CollectionFilterSpec = {
       enumValues: NGO_FINDER_WORDS.NgoFinderActivity,
       column: column('activity'),
     },
+    {
+      name: 'relation',
+      type: 'enum',
+      ops: ['eq', 'in'],
+      enumValues: NGO_FINDER_WORDS.NgoFinderRelation,
+      column: column('relation'),
+      description: 'Only with ownList: its group by place, or none.',
+    },
   ],
 };
 
@@ -169,6 +182,8 @@ export interface NgoFinderRow {
   readonly activity: Word<'NgoFinderActivity'>;
   readonly activityReason: Word<'NgoFinderReason'> | null;
   readonly signals: readonly NgoFinderSignal[];
+  /** Null without the user's own list. A row without a fiscal code is never on it. */
+  readonly relation: Word<'NgoFinderRelation'> | null;
 }
 export interface NgoFinderCount {
   readonly value: string | null;
@@ -180,15 +195,22 @@ export interface NgoFinderPage {
   readonly totalCount: number;
   /** Null without a county filter. */
   readonly unclearCountyCount: number | null;
+  /** Matching rows without an approved fiscal code. */
+  readonly withoutCodeCount: number;
   readonly counts: Readonly<
     Record<'county' | 'category' | 'status' | 'activity', readonly NgoFinderCount[]>
-  >;
+  > & {
+    /** Null without the user's own list. */
+    readonly relation: readonly NgoFinderCount[] | null;
+  };
   readonly loadedYears: readonly number[];
   readonly snapshot: NgoRegistrySnapshot;
 }
 export interface NgoFinderQuestion {
   readonly filter: FilterInput;
   readonly includeNeighbours: boolean;
+  /** The user's own list: fiscal codes in groups. Used for one answer, never kept or logged. */
+  readonly ownList?: readonly (readonly string[])[];
 }
 export interface NgoFinderRequest extends NgoFinderQuestion {
   readonly first: number;
@@ -201,6 +223,8 @@ export type NgoFinderList = Pick<NgoFinderPage, 'totalCount' | 'loadedYears' | '
 export interface NgoFinderRepository {
   page(request: NgoFinderRequest): Promise<Result<NgoFinderPage, ApiError>>;
   all(question: NgoFinderQuestion, limit: number): Promise<Result<NgoFinderList, ApiError>>;
+  /** The approved fiscal codes of the finder's organizations. */
+  approvedCodes(): Promise<Result<ReadonlySet<string>, ApiError>>;
 }
 
 export const getNgoFinderPage = (
@@ -209,10 +233,44 @@ export const getNgoFinderPage = (
 ): Promise<Result<NgoFinderPage, ApiError>> => {
   if (request.first < 1 || request.first > 100)
     return Promise.resolve(err(invalidInput('first must be an integer from 1 to 100', 'first')));
-  const filter = finderRequestFilter(request.filter, request.includeNeighbours);
-  return filter.isErr()
-    ? Promise.resolve(err(filter.error))
-    : repo.page({ ...request, filter: filter.value });
+  const question = finderQuestion(request);
+  return question.isErr() ? Promise.resolve(err(question.error)) : repo.page(question.value);
+};
+
+const MAX_LIST_GROUPS = 5;
+const MAX_LIST_CODES = 20_000;
+const areCodes = (codes: readonly string[]): boolean =>
+  codes.length <= MAX_LIST_CODES && codes.every((code) => /^[0-9]{2,10}$/u.test(code));
+
+/** Which codes of the user's own list stand in the finder; compared here, not in a statement. */
+export const checkNgoFinderList = async (
+  repo: NgoFinderRepository,
+  codes: readonly string[]
+): Promise<Result<{ matched: number; notFound: readonly number[] }, ApiError>> => {
+  if (!areCodes(codes)) return err(invalidInput('codes is not valid', 'codes'));
+  return (await repo.approvedCodes()).map((approved) => {
+    const notFound = codes.flatMap((code, place) => (approved.has(code) ? [] : [place]));
+    return { matched: codes.length - notFound.length, notFound };
+  });
+};
+
+/** The checked question, its filter as the data is written. */
+export const finderQuestion = <Q extends NgoFinderQuestion>(question: Q): Result<Q, ApiError> => {
+  const { filter, includeNeighbours, ownList } = question;
+  const codes = ownList?.flat();
+  if (ownList === undefined || codes === undefined) {
+    if (filter['relation'] !== undefined)
+      return err(invalidInput('relation needs ownList', 'relation'));
+  } else if (
+    ownList.length > MAX_LIST_GROUPS ||
+    !areCodes(codes) ||
+    new Set(codes).size !== codes.length
+  )
+    return err(invalidInput('ownList is not valid', 'ownList'));
+  return finderRequestFilter(filter, includeNeighbours).map((checked) => ({
+    ...question,
+    filter: checked,
+  }));
 };
 
 /** The request's filter as the data is written. A value that would filter nothing is refused. */

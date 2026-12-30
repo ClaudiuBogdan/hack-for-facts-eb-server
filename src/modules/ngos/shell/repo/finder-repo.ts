@@ -81,6 +81,7 @@ const RowSchema = Type.Object(
       }),
       { minItems: 4, maxItems: 4 }
     ),
+    relation: nullable(word(NGO_FINDER_WORDS.NgoFinderRelation)),
   },
   { additionalProperties: false }
 );
@@ -93,7 +94,8 @@ const COLUMNS = sql`
   a.source_registry_status as "status", a.source_reports_public_utility as "publicUtility",
   a.county_code as "countyCode", a.county, a.locality, a.organization_cui as "cui",
   a.entry_count as "entryCount", a.conflicts, a.statement_state as "statementState", a.income,
-  a.income_trend as "incomeTrend", a.activity, a.activity_reason as "activityReason", a.signals`;
+  a.income_trend as "incomeTrend", a.activity, a.activity_reason as "activityReason", a.signals,
+  a.relation`;
 
 const notPublished = () =>
   serviceUnavailable('The NGO finder has no published data yet.', 'no_data');
@@ -138,11 +140,43 @@ const conditionsOf = (
   }));
 };
 
+const readApprovedCodes = async (trx: Kysely<ProdDatabase>): Promise<ReadonlySet<string>> => {
+  const { rows } = await sql<{ cui: string }>`select a.organization_cui as cui
+    from ngo.registry_activity a
+    where a.privacy_class = 'public' and not a.name_withheld
+      and a.organization_cui is not null`.execute(trx);
+  return new Set(rows.map(({ cui }) => cui));
+};
+/**
+ * The finder's rows, each with its relation to the user's own list. Only codes that stand in the
+ * finder are given to the statement. They are looked up and not joined, because half of the rows
+ * have no code, and a hash join puts those into one bucket.
+ */
+const relatedRows = async (
+  trx: Kysely<ProdDatabase>,
+  ownList: NgoFinderQuestion['ownList']
+): Promise<Condition> => {
+  if (ownList === undefined)
+    return sql`(select r.*, null::text as relation from ngo.registry_activity r) a`;
+  const approved = await readApprovedCodes(trx);
+  const groups = Object.fromEntries(
+    ownList.flatMap((codes, place) =>
+      codes
+        .filter((code) => approved.has(code))
+        .map((code) => [code, NGO_FINDER_WORDS.NgoFinderRelation[place]])
+    )
+  );
+  return sql`(select r.*,
+      coalesce(${JSON.stringify(groups)}::jsonb ->> r.organization_cui, 'none') as relation
+    from ngo.registry_activity r) a`;
+};
+
 interface CountRow {
   readonly dimension: 'all' | keyof NgoFinderPage['counts'];
   readonly value: string | null;
   readonly count: string;
   readonly unclear_county: string;
+  readonly without_code: string;
   readonly broken: boolean | null;
 }
 /**
@@ -152,25 +186,34 @@ interface CountRow {
  */
 const readCounts = async ({
   trx,
+  from,
   others,
   county,
+  withList,
 }: Read): Promise<
-  Result<Pick<NgoFinderPage, 'totalCount' | 'unclearCountyCount' | 'counts'>, ApiError>
+  Result<
+    Pick<NgoFinderPage, 'totalCount' | 'unclearCountyCount' | 'withoutCodeCount' | 'counts'>,
+    ApiError
+  >
 > => {
+  const inCounty = county ?? sql`true`;
   const { rows } = await sql<CountRow>`
-    select case grouping(a.county_code, a.entity_kind, a.source_registry_status, a.activity)
-        when 7 then 'county' when 11 then 'category' when 13 then 'status'
-        when 14 then 'activity' else 'all' end as dimension,
-      coalesce(a.county_code, a.entity_kind, a.source_registry_status, a.activity) as value,
-      count(*) filter (where ${county ?? sql`true`}) as count,
+    select case grouping(
+          a.county_code, a.entity_kind, a.source_registry_status, a.activity, a.relation)
+        when 15 then 'county' when 23 then 'category' when 27 then 'status'
+        when 29 then 'activity' when 30 then 'relation' else 'all' end as dimension,
+      coalesce(
+        a.county_code, a.entity_kind, a.source_registry_status, a.activity, a.relation) as value,
+      count(*) filter (where ${inCounty}) as count,
+      count(*) filter (where ${inCounty} and a.organization_cui is null) as without_code,
       count(*) filter (where a.county_code is null) as unclear_county,
       bool_or(a.name_withheld and (a.organization_cui is not null or a.normalized_name is not null
         or a.band_income is not null or a.income_trend is not null
         or a.income <> '[]'::jsonb)) as broken
-    from ngo.registry_activity a
+    from ${from}
     where ${others}
-    group by grouping sets (
-      (), (a.county_code), (a.entity_kind), (a.source_registry_status), (a.activity))
+    group by grouping sets ((), (a.county_code), (a.entity_kind), (a.source_registry_status),
+      (a.activity), (a.relation))
     order by count desc, value nulls last`.execute(trx);
   const all = rows.find((row) => row.dimension === 'all');
   const by = (dimension: CountRow['dimension']): NgoFinderCount[] =>
@@ -183,11 +226,13 @@ const readCounts = async ({
   return ok({
     totalCount: Number(all?.count ?? 0),
     unclearCountyCount: county === null ? null : Number(all?.unclear_county ?? 0),
+    withoutCodeCount: Number(all?.without_code ?? 0),
     counts: {
       county: by('county'),
       category: by('category'),
       status: by('status'),
       activity,
+      relation: withList ? by('relation') : null,
     },
   });
 };
@@ -199,6 +244,8 @@ const checkedRows = (rows: unknown): Result<Static<typeof RowsSchema>, ApiError>
 interface Read {
   readonly trx: Kysely<ProdDatabase>;
   readonly edition: NonNullable<Awaited<ReturnType<typeof readEdition>>>;
+  readonly from: Condition;
+  readonly withList: boolean;
   readonly others: Condition;
   readonly county: Condition | null;
 }
@@ -212,20 +259,21 @@ const answer = async <T>(
   try {
     return await withRegistrySnapshot(db, async (trx) => {
       const edition = await readEdition(trx);
-      return edition === undefined
-        ? err(notPublished())
-        : await read({ trx, edition, ...conditions.value });
+      if (edition === undefined) return err(notPublished());
+      const from = await relatedRows(trx, question.ownList);
+      const withList = question.ownList !== undefined;
+      return await read({ trx, edition, from, withList, ...conditions.value });
     });
   } catch (error) {
     return err(readError(error));
   }
 };
 const readRows = async (
-  { trx, others, county }: Read,
+  { trx, from, others, county }: Read,
   after: number,
   limit: number
 ): Promise<Result<NgoFinderRow[], ApiError>> => {
-  const { rows } = await sql<NgoFinderRow>`select ${COLUMNS} from ngo.registry_activity a
+  const { rows } = await sql<NgoFinderRow>`select ${COLUMNS} from ${from}
     where ${others} and ${county ?? sql`true`} and a.sort_number > ${after}
     order by a.sort_number limit ${limit}`.execute(trx);
   return checkedRows(rows);
@@ -265,6 +313,10 @@ export const makeNgoFinderRepo = (db: Kysely<ProdDatabase>): NgoFinderRepository
         snapshot: mapRegistrySnapshot(edition),
       });
     }),
+  approvedCodes: () =>
+    answer(db, { filter: {}, includeNeighbours: false }, async ({ trx }) =>
+      ok(await readApprovedCodes(trx))
+    ),
   all: (question, limit) =>
     answer<NgoFinderList>(db, question, async (read) => {
       const counts = await readCounts(read);

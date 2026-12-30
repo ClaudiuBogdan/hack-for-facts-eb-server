@@ -1,12 +1,13 @@
 import { CSV_UTF8_BOM, toCsvCell, toCsvRow } from '@/common/csv.js';
 
-import type {
+import {
   NGO_FINDER_WORDS,
-  NgoFinderList,
-  NgoFinderPage,
-  NgoFinderQuestion,
-  NgoFinderRow,
+  type NgoFinderList,
+  type NgoFinderPage,
+  type NgoFinderQuestion,
+  type NgoFinderRow,
 } from './finder.js';
+
 import type { FieldFilter, FilterValue } from '@/modules/shared/index.js';
 
 type Texts<K extends keyof typeof NGO_FINDER_WORDS> = Readonly<
@@ -65,6 +66,11 @@ const CATEGORY: Readonly<Record<string, string>> = {
   religious_association: 'Asociație religioasă',
   foreign_legal_person: 'Persoană juridică străină',
 };
+
+const RELATIONS = NGO_FINDER_WORDS.NgoFinderRelation;
+/** The user's label of the group; the groups go by place. */
+const relationText = (relation: (typeof RELATIONS)[number], labels: readonly string[]): string =>
+  relation === 'none' ? 'fără legătură' : (labels[RELATIONS.indexOf(relation)] ?? relation);
 
 const INCOME_COLUMNS = [1, 2, 3];
 const HEADER = [
@@ -146,8 +152,15 @@ const plain = (value: string | number | boolean): string =>
 /** The values of an operator; the finder's filter has no range objects. */
 const valuesOf = (value: FilterValue): readonly (string | number | boolean)[] =>
   typeof value !== 'object' ? [value] : 'length' in value ? value : [];
-const questionText = ({ filter, includeNeighbours }: NgoFinderQuestion): string => {
-  const parts = Object.entries(FILTERS).flatMap(([field, { label, words = {} }]) => {
+const questionText = (
+  { filter, includeNeighbours }: NgoFinderQuestion,
+  labels: readonly string[]
+): string => {
+  const groups = Object.fromEntries(
+    RELATIONS.map((relation) => [relation, plain(relationText(relation, labels))])
+  );
+  const filters = { ...FILTERS, relation: { label: 'relația cu lista mea', words: groups } };
+  const parts = Object.entries(filters).flatMap(([field, { label, words = {} }]) => {
     const operators = filter[field];
     if (operators === undefined) return [];
     const text = (operator: string): string =>
@@ -181,11 +194,15 @@ export interface NgoFinderFileRequest {
   readonly exportedOn: string;
 }
 /** With them the file explains itself without the page; import programs do not expect them. */
-const notes = (list: FileList, { question, exportedOn }: NgoFinderFileRequest): string[] => {
+const notes = (
+  list: FileList,
+  { question, exportedOn }: NgoFinderFileRequest,
+  labels: readonly string[]
+): string[] => {
   const years = list.loadedYears.map(String);
   return [
     '# Organizații din Registrul național ONG, listă filtrată pe transparenta.eu',
-    `# Filtre: ${questionText(question)}`,
+    `# Filtre: ${questionText(question, labels)}`,
     `# Exportat la ${exportedOn}; organizații în fișier: ${String(list.rows.length)}`,
     `# Registrul național ONG (Ministerul Justiției): exportul din ${editionDay(list.snapshot)}, ${list.snapshot.sourceUrl}`,
     ...(list.snapshot.isCurrent
@@ -203,12 +220,21 @@ const notes = (list: FileList, { question, exportedOn }: NgoFinderFileRequest): 
 export const ngoFinderFile = (
   list: FileList,
   /** Null: the first line names the columns. Else the notes stand above it. */
-  notesOn: NgoFinderFileRequest | null
-): string =>
-  CSV_UTF8_BOM +
-  [
-    ...(notesOn === null ? [] : notes(list, notesOn)),
-    toCsvRow(HEADER),
-    ...list.rows.map(line),
-    '',
-  ].join('\r\n');
+  notesOn: NgoFinderFileRequest | null,
+  /** The labels of the user's own list; without a list, the file has no column for it. */
+  labels?: readonly string[]
+): string => {
+  const withList = (cells: string, cell: (given: readonly string[]) => string): string =>
+    labels === undefined ? cells : `${cells},${toCsvCell(cell(labels))}`;
+  return (
+    CSV_UTF8_BOM +
+    [
+      ...(notesOn === null ? [] : notes(list, notesOn, labels ?? [])),
+      withList(toCsvRow(HEADER), () => 'Relația cu lista mea'),
+      ...list.rows.map((row) =>
+        withList(line(row), (given) => relationText(row.relation ?? 'none', given))
+      ),
+      '',
+    ].join('\r\n')
+  );
+};

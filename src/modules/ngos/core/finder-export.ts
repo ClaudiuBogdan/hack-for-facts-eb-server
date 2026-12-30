@@ -3,7 +3,7 @@ import { err, ok, type Result } from 'neverthrow';
 import { serviceUnavailable, type ApiError, type FilterInput } from '@/modules/shared/index.js';
 
 import { editionDay, ngoFinderFile } from './finder-file.js';
-import { finderRequestFilter, type NgoFinderQuestion, type NgoFinderRepository } from './finder.js';
+import { finderQuestion, type NgoFinderQuestion, type NgoFinderRepository } from './finder.js';
 
 export const MAX_EXPORT_ROWS = 50_000;
 
@@ -22,11 +22,11 @@ export interface TooManyRows {
   readonly rowCount: number;
 }
 
-/** Filters the visitor typed freely: only that one was used is recorded. */
-const TYPED = new Set(['name', 'locality', 'registryNumber']);
+/** Filters of the visitor's own words or list: only that one was used is recorded. */
+const OWN = new Set(['name', 'locality', 'registryNumber', 'relation']);
 const recordedFilters = (filter: FilterInput, includeNeighbours: boolean) => ({
   ...Object.fromEntries(
-    Object.entries(filter).map(([field, value]) => [field, TYPED.has(field) ? true : value])
+    Object.entries(filter).map(([field, value]) => [field, OWN.has(field) ? true : value])
   ),
   ...(includeNeighbours && { includeNeighbours }),
 });
@@ -39,25 +39,35 @@ export const exportNgoFinder = async (
     readonly userId: string;
     readonly includeNotes: boolean;
     readonly exportedOn: string;
+    /** One label for each group of `ownList`. */
+    readonly ownListLabels?: readonly string[];
   }
 ): Promise<Result<{ readonly name: string; readonly text: string }, ApiError | TooManyRows>> => {
-  const { includeNeighbours, userId, includeNotes, exportedOn } = request;
-  const filter = finderRequestFilter(request.filter, includeNeighbours);
-  if (filter.isErr()) return err(filter.error);
-  const read = await repo.all({ filter: filter.value, includeNeighbours }, MAX_EXPORT_ROWS);
+  const { includeNeighbours, ownList, userId, includeNotes, exportedOn } = request;
+  const question = finderQuestion({
+    filter: request.filter,
+    includeNeighbours,
+    ...(ownList !== undefined && { ownList }),
+  });
+  if (question.isErr()) return err(question.error);
+  const read = await repo.all(question.value, MAX_EXPORT_ROWS);
   if (read.isErr()) return err(read.error);
   const list = read.value;
   if (list.totalCount > MAX_EXPORT_ROWS)
     return err({ type: 'TooManyRows', rowCount: list.totalCount });
   const recorded = await exports.add({
     userId,
-    filters: recordedFilters(filter.value, includeNeighbours),
+    filters: recordedFilters(question.value.filter, includeNeighbours),
     rowCount: list.rows.length,
     dataEdition: list.snapshot.id,
   });
   if (recorded.isErr()) return err(serviceUnavailable('The export could not be recorded.'));
   return ok({
     name: `ong-registru-${editionDay(list.snapshot)}.csv`,
-    text: ngoFinderFile(list, includeNotes ? { question: request, exportedOn } : null),
+    text: ngoFinderFile(
+      list,
+      includeNotes ? { question: request, exportedOn } : null,
+      request.ownListLabels
+    ),
   });
 };
