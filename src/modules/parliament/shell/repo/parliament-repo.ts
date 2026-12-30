@@ -393,6 +393,12 @@ const BILL_PUBLIC = sql<SqlBool>`b.privacy_class = 'public'`;
 const billIsPublic = (column: string): RawBuilder<boolean> =>
   sql<boolean>`exists (select 1 from parliament.bills named
   where named.bill_key = ${sql.ref(column)} and named.privacy_class = 'public')`;
+/** The same for a row that may name no bill: its key is served when this holds. */
+const billKeyServed = (column: string): RawBuilder<boolean> =>
+  sql<boolean>`(${sql.ref(column)} is null or ${billIsPublic(column)})`;
+/** A vote can name two bills, its own and the resolved one; its bill fields are served when both are. */
+const VOTE_BILLS_SERVED = sql<boolean>`(${billKeyServed('v.bill_key')}
+  and ${billKeyServed('v.resolved_display_bill_key')})`;
 
 const VOTE_SELECT = [
   'v.vote_key',
@@ -413,23 +419,16 @@ const VOTE_SELECT = [
   // What the chamber printed for this division — for a division with no bill
   // link, this and the tally are all a card has.
   //
-  // COALESCED, and the fallback is the fix for "a filter you cannot see": the
-  // vote free-text search matches `source_title` (line ~2162), but only
-  // `vote_action` was ever DISPLAYED. So 7,753 divisions were searchable by a
-  // label the page never showed — you could match "Verificare prezenta" and get
-  // a card carrying only a bill title, with none of your words on it.
+  // TWO LABELS, the mapper gives one: `vote_action`, else `source_title`. The
+  // vote free-text search matches `source_title`, so the card has to show it too:
+  // otherwise a search for 'Verificare prezenta' gives a card without those words.
   //
-  // Safe as a fallback rather than a replacement, measured over all 20,871
-  // votes: `vote_action` is present on 11,630 and `source_title` on 19,383, and
-  // on every one of the 11,630 where both exist `source_title` CONTAINS
-  // `vote_action` (0 exceptions) — it is the same label plus a bill-reference
-  // prefix the card already shows. So preferring `vote_action` keeps the
-  // shorter, non-redundant text where we have it, and the 7,753 that had
-  // nothing gain the chamber's own words. No row loses anything.
-  sql<string | null>`coalesce(
-    ${attrText('v.attrs', 'vote_action')},
-    ${attrText('v.attrs', 'source_title')}
-  )`.as('vote_subject'),
+  // `vote_action` comes first, measured over all 20,871 votes: it is present on
+  // 11,630 and `source_title` on 19,383, and on every one of the 11,630 where both
+  // exist `source_title` CONTAINS `vote_action` (0 exceptions): the same label plus
+  // a bill-reference prefix. For that prefix it counts as one of the bill fields.
+  attrText('v.attrs', 'vote_action').as('vote_action'),
+  attrText('v.attrs', 'source_title').as('source_title'),
   // The division's printed date+time ('DD.MM.YYYY HH:MM', CDep's own TIME_VOT).
   // The only source of a clock time — `vote_date` is a DATE and carries none.
   attrText('v.attrs', 'vote_datetime_text').as('vote_datetime_text'),
@@ -455,6 +454,7 @@ const VOTE_SELECT = [
   'v.resolution_status',
   'v.resolution_method',
   'v.resolved_display_bill_key',
+  VOTE_BILLS_SERVED.as('bill_served'),
 ] as const;
 
 /** Speech projection reused by the offset list AND the cursor connection (dates `::text`). */
@@ -692,9 +692,14 @@ const BILL_SELECT = [
   // 'updated_desc' sort uses; surfaced flat so the client can show/verify recency.
   attrText('b.attrs', 'last_event_date').as('last_event_date'),
   // B1 canonicality (§3): is_canonical drives default list visibility; canonical_bill_key
-  // points a suppressed Senate twin at its canonical CDep key (null on a canonical row).
+  // points a suppressed Senate twin at its canonical CDep key (null on a canonical row,
+  // and when that bill is not public).
   'b.is_canonical',
-  'b.canonical_bill_key',
+  sql<
+    string | null
+  >`case when ${billIsPublic('b.canonical_bill_key')} then b.canonical_bill_key end`.as(
+    'canonical_bill_key'
+  ),
   // ── attrs.procedure: HOW the bill travels ────────────────────────────────
   // Published for the first time here. `procedure` is a jsonb OBJECT, and the old
   // TS whitelist kept primitives only, so these were fetched on every request and
@@ -2142,7 +2147,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       where i.agenda_key = a.agenda_key and i.is_current
         and i.privacy_class = 'public')`.as('item_count'),
     sql<number>`(select count(distinct i.bill_key)::int from parliament.sitting_agenda_items i
-      where i.agenda_key = a.agenda_key and i.is_current and i.bill_key is not null
+      where i.agenda_key = a.agenda_key and i.is_current and ${billIsPublic('i.bill_key')}
         and i.privacy_class = 'public')`.as('bill_count'),
     // Bills the agenda NAMES, whether or not we hold a dossier for one.
     //
@@ -2153,7 +2158,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     // names six bills and links three.
     sql<number>`(select count(distinct i.bill_label)::int from parliament.sitting_agenda_items i
       where i.agenda_key = a.agenda_key and i.is_current and i.bill_label is not null
-        and i.privacy_class = 'public')`.as('named_bill_count'),
+        and ${billKeyServed('i.bill_key')} and i.privacy_class = 'public')`.as('named_bill_count'),
   ];
 
   const agendaWhere = (filter: ParliamentAgendaFilter | null | undefined): RawBuilder<SqlBool> => {
@@ -2273,6 +2278,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
           'i.item_kind',
           'i.bill_key',
           'i.bill_label',
+          billKeyServed('i.bill_key').as('bill_served'),
           'i.bill_family',
           'i.title_text',
           'i.description_text',
@@ -2295,6 +2301,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
             where d.agenda_item_key = i.agenda_item_key
               and d.is_current
               and d.privacy_class = 'public'
+              and ${billKeyServed('d.bill_key')}
           ), '[]'::jsonb)`.as('documents'),
         ])
         .where('i.agenda_key', '=', agendaKey)
@@ -2542,6 +2549,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
           'bvl.confidence_label',
         ])
         .where('bvl.vote_key', '=', voteKey)
+        .where(billKeyServed('bvl.bill_key'))
         // See getBillVoteLinks: withdrawn claims are excluded, other statuses
         // are surfaced with their status intact.
         .where('bvl.resolution_status', '!=', 'retracted')
@@ -2579,7 +2587,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
       conds.push(
-        sql`(${foldedMatch(sql`v.title`, q)} or ${foldedMatch(sql`(v.attrs->>'source_title')`, q)})`
+        sql`(${foldedMatch(sql`v.title`, q)}
+          or (${foldedMatch(sql`(v.attrs->>'source_title')`, q)} and ${VOTE_BILLS_SERVED}))`
       );
     }
 
@@ -3223,6 +3232,9 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .whereRef('vo.vote_key', '=', 'vp.vote_key')
         .where('vo.privacy_class', '=', 'public')
         .innerJoin('parliament.votes as v', 'v.vote_key', 'vp.vote_key')
+        .leftJoin('parliament.bills as b', (join) =>
+          join.onRef('b.bill_key', '=', 'v.bill_key').on(BILL_PUBLIC)
+        )
         .select([
           'vp.position_key',
           'vp.vote_key',
@@ -3235,7 +3247,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
           sql<string | null>`v.vote_date::text`.as('vote_date'),
           'v.title',
           'v.outcome',
-          'v.bill_key',
+          'b.bill_key',
         ])
         .where(where)
         .execute();
@@ -4025,10 +4037,13 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         end)`;
         const rows = await db
           .selectFrom('parliament.member_initiatives as mi')
+          .leftJoin('parliament.bills as b', (join) =>
+            join.onRef('b.bill_key', '=', 'mi.bill_key').on(BILL_PUBLIC)
+          )
           .select([
             'mi.initiative_key',
             'mi.mandate_key',
-            'mi.bill_key',
+            'b.bill_key',
             'mi.title',
             'mi.status',
             'mi.promulgated_law_number',
@@ -4194,9 +4209,12 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .selectFrom('parliament.bill_act_links as bal')
         .innerJoin('parliament.bill_vote_links as bvl', 'bvl.bill_key', 'bal.bill_key')
         .innerJoin('parliament.votes as v', 'v.vote_key', 'bvl.vote_key')
+        .leftJoin('parliament.bills as b', (join) =>
+          join.onRef('b.bill_key', '=', 'bvl.bill_key').on(BILL_PUBLIC)
+        )
         .select([
           ...VOTE_SELECT,
-          'bvl.bill_key as bvl_bill_key',
+          'b.bill_key as bvl_bill_key',
           'bvl.role',
           'bvl.resolution_status as bvl_status',
           'bvl.confidence_label as bvl_conf',

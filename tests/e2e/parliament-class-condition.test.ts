@@ -53,6 +53,22 @@ const LINK_TABLES = `
   create table parliament.committee_bill_links (
     committee_document_key text not null, bill_key text, resolution_status text not null,
     privacy_class text not null default 'public');
+  create table parliament.bill_vote_links (
+    vote_key text not null, bill_key text, role text not null, resolution_status text not null,
+    confidence_label text);
+  create table parliament.vote_observations (
+    observation_key text primary key, vote_key text not null, source_row_index int not null default 0,
+    member_name text, group_name text, privacy_class text not null default 'public');
+  create table parliament.vote_positions (
+    position_key text primary key, vote_key text not null, representative_observation_key text not null,
+    mandate_key text, effective_choice text, position_status text not null default 'confirmed',
+    observation_count int not null default 1, observed_choices jsonb not null default '[]',
+    group_name_variant_count int not null default 1, is_current boolean not null default true,
+    privacy_class text not null default 'public');
+  create table parliament.member_initiatives (
+    initiative_key text primary key, mandate_key text not null, bill_key text, title text, status text,
+    promulgated_law_number text, promulgated_law_year int, registration_date_text text,
+    privacy_class text not null default 'public');
   create table parliament.bill_sitting_links (
     bill_key text not null, sitting_key text not null, agenda_item_key text not null,
     agenda_key text not null, relationship_kind text not null, resolution_status text not null,
@@ -77,10 +93,41 @@ const BILLS = `
     ('t:three:c',   'Three, third',    false, 't:three',   't:g4',   'restricted');
   insert into parliament.bill_act_links (bill_key, target_act_id, resolution_status) values
     ('t:open', 77, 'linked'), ('t:closed', 77, 'linked');
-  insert into parliament.votes (vote_key, chamber, vote_date, bill_key) values
-    ('t:vote:open',   'senat', '2026-01-01', 't:open'),
-    ('t:vote:closed', 'senat', '2026-01-02', 't:closed'),
-    ('t:vote:none',   'senat', '2026-01-03', null);
+  insert into parliament.votes
+    (vote_key, chamber, vote_date, title, pentru, bill_key, law_reference, resolution_status,
+     resolution_method, resolved_display_bill_key) values
+    ('t:vote:open',   'senat', '2026-01-01', 'First',  5, 't:open',   'L1/2026', 'resolved', 'key', 't:open'),
+    ('t:vote:closed', 'senat', '2026-01-02', 'Second', 6, 't:closed', 'L2/2026', 'resolved', 'key', 't:closed'),
+    ('t:vote:none',   'senat', '2026-01-03', 'Third',  7, null,       'L3/2026', 'no_bill',  null,  null);
+  -- Votes that name two bills, one of each class.
+  insert into parliament.votes
+    (vote_key, chamber, bill_key, law_reference, resolution_status, resolved_display_bill_key) values
+    ('t:vote:mixed:1', 'comun', 't:half',      'L4/2026', 'resolved', 't:half:twin'),
+    ('t:vote:mixed:2', 'comun', 't:half:twin', 'L4/2026', 'resolved', 't:half'),
+    -- Votes with the resolved bill only.
+    ('t:vote:only:1',  'comun', null,          'L1/2026', 'resolved', 't:open'),
+    ('t:vote:only:2',  'comun', null,          'L2/2026', 'resolved', 't:closed');
+  update parliament.votes set attrs = '{"source_title": "PL-x 1/2026, final vote"}' where vote_key = 't:vote:open';
+  update parliament.votes set attrs = '{"source_title": "PL-x 2/2026, final vote"}' where vote_key = 't:vote:closed';
+  update parliament.votes set attrs = '{"source_title": "PL-x 4/2026, final vote", "vote_action": "final vote"}'
+    where vote_key = 't:vote:mixed:1';
+  insert into parliament.bill_vote_links (vote_key, bill_key, role, resolution_status) values
+    ('t:vote:open',   't:open',   'final_adoption', 'linked'),
+    ('t:vote:closed', 't:closed', 'final_adoption', 'linked'),
+    ('t:vote:none',   null,       'final_adoption', 'unresolved');
+  insert into parliament.vote_observations (observation_key, vote_key, member_name) values
+    ('t:o:1', 't:vote:open', 'Invented One'), ('t:o:2', 't:vote:closed', 'Invented One'),
+    ('t:o:3', 't:vote:none', 'Invented One');
+  insert into parliament.vote_positions
+    (position_key, vote_key, representative_observation_key, mandate_key, effective_choice) values
+    ('t:p:1', 't:vote:open', 't:o:1', 't:m:1', 'pentru'),
+    ('t:p:2', 't:vote:closed', 't:o:2', 't:m:1', 'pentru'),
+    ('t:p:3', 't:vote:none', 't:o:3', 't:m:1', 'pentru');
+  insert into parliament.member_initiatives
+    (initiative_key, mandate_key, bill_key, title, registration_date_text) values
+    ('t:i:1', 't:m:1', 't:open', 'First', '03.01.2026'),
+    ('t:i:2', 't:m:1', 't:closed', 'Second', '02.01.2026'),
+    ('t:i:3', 't:m:1', null, 'Third', '01.01.2026');
   insert into parliament.votes (vote_key, chamber, vote_date, bill_key, privacy_class) values
     ('t:vote:own', 'senat', '2026-01-04', 't:open', 'restricted');
   insert into parliament.bill_step_links (bill_key, link_kind, target_key, resolution_status) values
@@ -100,7 +147,16 @@ const BILLS = `
   insert into parliament.sitting_agenda_items
     (agenda_item_key, agenda_key, row_index, item_kind, bill_key, bill_label, resolution_status) values
     ('t:item:open',   't:agenda', 1, 'debate', 't:open',   'PL-x 1/2026', 'linked'),
-    ('t:item:closed', 't:agenda', 2, 'debate', 't:closed', 'PL-x 2/2026', 'linked');
+    ('t:item:closed', 't:agenda', 2, 'debate', 't:closed', 'PL-x 2/2026', 'linked'),
+    ('t:item:none',   't:agenda', 3, 'debate', null,       'PL-x 3/2026', 'unresolved');
+  insert into parliament.sitting_agenda_item_documents
+    (agenda_item_document_key, agenda_item_key, ozitm, document_url, label, manifest_side) values
+    ('t:file:1', 't:item:open',   '1', 'https://example.invalid/f1', 'Report', 'project_file'),
+    ('t:file:2', 't:item:closed', '2', 'https://example.invalid/f2', 'Report', 'project_file');
+  insert into parliament.sitting_agenda_item_documents
+    (agenda_item_document_key, agenda_item_key, bill_key, ozitm, document_url, label, manifest_side) values
+    ('t:file:3', 't:item:none', 't:open',   '3', 'https://example.invalid/f3', 'Opinion', 'project_file'),
+    ('t:file:4', 't:item:none', 't:closed', '4', 'https://example.invalid/f4', 'Report',  'project_file');
   insert into parliament.bill_sitting_links
     (bill_key, sitting_key, agenda_item_key, agenda_key, relationship_kind, resolution_status) values
     ('t:open',   't:sitting', 't:item:open',   't:agenda', 'agenda', 'exact'),
@@ -187,5 +243,128 @@ describe('bills', () => {
       ]);
       expect(total).toBe(3);
     }
+  });
+});
+
+describe('the key of a bill on other rows', () => {
+  const withoutBill = {
+    billKey: null,
+    resolvedDisplayBillKey: null,
+    lawReference: null,
+    resolutionStatus: null,
+    resolutionMethod: null,
+  };
+  const withBill = {
+    billKey: 't:open',
+    resolvedDisplayBillKey: 't:open',
+    lawReference: 'L1/2026',
+    resolutionStatus: 'resolved',
+    resolutionMethod: 'key',
+  };
+
+  it('stands on a vote when the bill is public; the vote itself stays the same', async () => {
+    const page = await repo.listVotes({ chamber: { eq: 'senat' } }, 'voteDate', 'asc', {
+      first: 10,
+    });
+    expect(page._unsafeUnwrap().items).toMatchObject([
+      { ...withBill, title: 'First', kind: 'legislative', tally: { pentru: 5 } },
+      { ...withoutBill, title: 'Second', kind: 'legislative', tally: { pentru: 6 } },
+      // A vote that never had a bill keeps what the chamber printed.
+      { ...withoutBill, title: 'Third', lawReference: 'L3/2026', resolutionStatus: 'no_bill' },
+    ]);
+    const one = async (key: string) => (await repo.findVote(key))._unsafeUnwrap();
+    expect(await one('t:vote:open')).toMatchObject(withBill);
+    expect(await one('t:vote:closed')).toMatchObject({ ...withoutBill, title: 'Second' });
+    expect(await one('t:vote:mixed:1')).toMatchObject(withoutBill);
+    expect(await one('t:vote:mixed:2')).toMatchObject(withoutBill);
+    expect(await one('t:vote:only:1')).toMatchObject({
+      resolvedDisplayBillKey: 't:open',
+      lawReference: 'L1/2026',
+      resolutionStatus: 'resolved',
+    });
+    expect(await one('t:vote:only:2')).toMatchObject(withoutBill);
+    const legislative = await repo.listVotes({ kind: { eq: 'legislative' } }, 'voteDate', 'asc', {
+      first: 10,
+    });
+    expect(legislative._unsafeUnwrap().total).toBe(4);
+  });
+
+  it('stands in the printed label of a vote when the bill is public, and in the search', async () => {
+    const label = async (key: string) => (await repo.findVote(key))._unsafeUnwrap()?.voteSubject;
+    expect(await label('t:vote:open')).toBe('PL-x 1/2026, final vote');
+    expect(await label('t:vote:closed')).toBeNull();
+    expect(await label('t:vote:mixed:1')).toBe('final vote');
+    const search = async (text: string) => {
+      const page = await repo.listVotes({ q: { contains: text } }, 'voteKey', 'asc', { first: 10 });
+      const { items, total } = page._unsafeUnwrap();
+      return { keys: items.map((vote) => vote.voteKey), total };
+    };
+    expect(await search('1/2026')).toEqual({ keys: ['t:vote:open'], total: 1 });
+    expect(await search('2/2026')).toEqual({ keys: [], total: 0 });
+    expect(await search('4/2026')).toEqual({ keys: [], total: 0 });
+    expect(await search('Second')).toEqual({ keys: ['t:vote:closed'], total: 1 });
+  });
+
+  it('stands on the links of a vote when the bill is public', async () => {
+    const links = async (key: string) =>
+      (await repo.getVoteLinks(key))._unsafeUnwrap().map((link) => link.billKey);
+    expect(await links('t:vote:open')).toEqual(['t:open']);
+    expect(await links('t:vote:closed')).toEqual([]);
+    expect(await links('t:vote:none')).toEqual([null]);
+  });
+
+  it('stands on the votes of an act when the bill is public', async () => {
+    const votes = (await repo.votesForActId('77', []))._unsafeUnwrap();
+    expect(votes.map((row) => [row.vote.voteKey, row.vote.billKey, row.billKey])).toEqual([
+      ['t:vote:open', 't:open', 't:open'],
+      ['t:vote:closed', null, null],
+    ]);
+  });
+
+  it("stands on a member's votes and initiatives when the bill is public", async () => {
+    const votes = (await repo.listMemberVotes('t:m:1', { first: 10 }))._unsafeUnwrap();
+    expect(votes.items.map((vote) => [vote.voteKey, vote.billKey])).toEqual([
+      ['t:vote:none', null],
+      ['t:vote:closed', null],
+      ['t:vote:open', 't:open'],
+    ]);
+    expect(votes.total).toBe(3);
+    const initiatives = await repo.listMemberInitiatives('t:m:1', { page: 1, pageSize: 10 });
+    const { rows, total } = initiatives._unsafeUnwrap();
+    expect(rows.map((row) => [row.title, row.billKey])).toEqual([
+      ['First', 't:open'],
+      ['Second', null],
+      ['Third', null],
+    ]);
+    expect(total).toBe(3);
+  });
+
+  it('stands on an agenda item when the bill is public, and the counts agree', async () => {
+    const agenda = (await repo.getAgenda('t:agenda'))._unsafeUnwrap();
+    expect(agenda).toMatchObject({
+      itemCount: 3,
+      billCount: 1,
+      namedBillCount: 2,
+      items: [
+        {
+          agendaItemKey: 't:item:open',
+          billKey: 't:open',
+          billLabel: 'PL-x 1/2026',
+          documents: [{ label: 'Report' }],
+        },
+        { agendaItemKey: 't:item:closed', billKey: null, billLabel: null, documents: [] },
+        {
+          agendaItemKey: 't:item:none',
+          billLabel: 'PL-x 3/2026',
+          documents: [{ label: 'Opinion' }],
+        },
+      ],
+    });
+  });
+
+  it('stands on a twin when the canonical bill is public', async () => {
+    const twin = async (key: string) => (await repo.findBill(key))._unsafeUnwrap();
+    expect(await twin('t:pair:twin')).toMatchObject({ canonicalBillKey: 't:pair' });
+    expect(await twin('t:back:twin')).toMatchObject({ isCanonical: false, canonicalBillKey: null });
   });
 });

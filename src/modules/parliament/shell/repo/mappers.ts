@@ -300,6 +300,8 @@ export interface AgendaItemRow {
   item_kind: string;
   bill_key: string | null;
   bill_label: string | null;
+  /** The item's bill is public, or it names none. */
+  bill_served: boolean;
   bill_family: string | null;
   title_text: string | null;
   description_text: string | null;
@@ -319,8 +321,8 @@ export const mapAgendaItem = (r: AgendaItemRow): ParliamentAgendaItem => ({
   rowIndex: r.row_index,
   numberText: r.item_number_text,
   itemKind: r.item_kind,
-  billKey: r.bill_key,
-  billLabel: r.bill_label,
+  billKey: r.bill_served ? r.bill_key : null,
+  billLabel: r.bill_served ? r.bill_label : null,
   billFamily: r.bill_family,
   titleText: r.title_text,
   descriptionText: r.description_text,
@@ -332,7 +334,7 @@ export const mapAgendaItem = (r: AgendaItemRow): ParliamentAgendaItem => ({
   decisionalChamber: r.decisional_chamber,
   debateReservation: r.debate_reservation,
   resolutionStatus: r.resolution_status,
-  documents: toAgendaDocuments(r.documents),
+  documents: r.bill_served ? toAgendaDocuments(r.documents) : [],
 });
 
 export interface BillSchedulingRow {
@@ -421,14 +423,17 @@ export interface VoteRow {
    * see a key whose value the whitelist itself would strip.)
    */
   tally_mismatch: boolean;
-  /** attrs.vote_action / attrs.vote_datetime_text, extracted by name in VOTE_SELECT. */
-  vote_subject: string | null;
+  /** attrs.vote_action, attrs.source_title, attrs.vote_datetime_text, extracted by name in VOTE_SELECT. */
+  vote_action: string | null;
+  source_title: string | null;
   vote_datetime_text: string | null;
   /** Computed by `voteKindExpr` in VOTE_SELECT, not a stored column. */
   kind: string;
   resolution_status: string | null;
   resolution_method: string | null;
   resolved_display_bill_key: string | null;
+  /** Every bill the vote names is public, or it names none. */
+  bill_served: boolean;
 }
 
 export const mapVote = (r: VoteRow): ParliamentVote => ({
@@ -439,16 +444,16 @@ export const mapVote = (r: VoteRow): ParliamentVote => ({
   tally: tallyOf(r),
   outcome: r.outcome,
   divisionNumber: r.division_number,
-  billKey: r.bill_key,
-  lawReference: r.law_reference,
+  billKey: r.bill_served ? r.bill_key : null,
+  lawReference: r.bill_served ? r.law_reference : null,
   sourceUrl: r.source_url,
   tallyMismatch: r.tally_mismatch,
   kind: r.kind,
-  voteSubject: r.vote_subject,
+  voteSubject: r.vote_action ?? (r.bill_served ? r.source_title : null),
   voteDateTimeText: r.vote_datetime_text,
-  resolutionStatus: r.resolution_status,
-  resolutionMethod: r.resolution_method,
-  resolvedDisplayBillKey: r.resolved_display_bill_key,
+  resolutionStatus: r.bill_served ? r.resolution_status : null,
+  resolutionMethod: r.bill_served ? r.resolution_method : null,
+  resolvedDisplayBillKey: r.bill_served ? r.resolved_display_bill_key : null,
 });
 
 // ── member activity ──────────────────────────────────────────────────────────
