@@ -58,7 +58,7 @@ const LINK_TABLES = `
     confidence_label text);
   create table parliament.vote_observations (
     observation_key text primary key, vote_key text not null, source_row_index int not null default 0,
-    member_name text, group_name text, privacy_class text not null default 'public');
+    member_name text, group_name text, match_method text, privacy_class text not null default 'public');
   create table parliament.vote_positions (
     position_key text primary key, vote_key text not null, representative_observation_key text not null,
     mandate_key text, effective_choice text, position_status text not null default 'confirmed',
@@ -69,6 +69,17 @@ const LINK_TABLES = `
     initiative_key text primary key, mandate_key text not null, bill_key text, title text, status text,
     promulgated_law_number text, promulgated_law_year int, registration_date_text text,
     privacy_class text not null default 'public');
+  create table parliament.persons (
+    person_id bigint primary key, canonical_name text not null, normalized_name text not null,
+    birth_date date, confidence text not null default 'high', source_url text,
+    privacy_class text not null default 'public');
+  create table parliament.group_membership_intervals (
+    mandate_key text not null, group_id text not null, valid_from date not null, valid_to date,
+    source text not null default 'invented', vote_count int);
+  create table parliament.committee_memberships (
+    membership_key text primary key, membership_source text not null, committee_key text,
+    mandate_key text, senate_parlamentar_id text, role text, joined_date date, left_date date,
+    is_bureau boolean, source_url text not null default 'https://example.invalid/m');
   create table parliament.bill_sitting_links (
     bill_key text not null, sitting_key text not null, agenda_item_key text not null,
     agenda_key text not null, relationship_kind text not null, resolution_status text not null,
@@ -162,11 +173,41 @@ const BILLS = `
     ('t:open',   't:sitting', 't:item:open',   't:agenda', 'agenda', 'exact'),
     ('t:closed', 't:sitting', 't:item:closed', 't:agenda', 'agenda', 'exact');`;
 
+const MEMBERS = `
+  insert into parliament.persons (person_id, canonical_name, normalized_name, privacy_class) values
+    (11, 'Invented One', 'invented one', 'public'), (12, 'Invented Two', 'invented two', 'restricted');
+  insert into parliament.members
+    (mandate_key, chamber, legislature, full_name, group_id, group_name, constituency_name, person_id,
+     is_current, attrs, privacy_class) values
+    ('t:m:1', 'camera_deputatilor', '2024', 'Invented One', 'g-a', 'Group A', 'County A', 11, false, '{}', 'public'),
+    ('t:m:0', 'camera_deputatilor', '2020', 'Invented One', 'g-a', 'Group A', 'County A', 11, false, '{}', 'restricted'),
+    ('t:m:2', 'camera_deputatilor', '2024', 'Invented Two', 'g-a', 'Group A', 'County B', 12, true, '{}', 'restricted'),
+    ('t:m:3', 'senat', '2024', 'Invented Three', 'g-s', 'Group S', 'County A', null, true,
+      '{"senate_current_roster_parlamentar_id": "903"}', 'public'),
+    ('t:m:4', 'senat', '2024', 'Invented Four', 'g-t', 'Group T', 'County B', null, true,
+      '{"senate_current_roster_parlamentar_id": "904"}', 'restricted');
+  insert into parliament.group_membership_intervals (mandate_key, group_id, valid_from) values
+    ('t:m:1', 'g-a', '2024-12-20'), ('t:m:0', 'g-a', '2020-12-20');
+  insert into parliament.member_initiatives (initiative_key, mandate_key, bill_key, title) values
+    ('t:i:4', 't:m:2', 't:open', 'First'), ('t:i:5', 't:m:3', 't:open', 'First');
+  insert into parliament.vote_observations
+    (observation_key, vote_key, source_row_index, member_name, group_name) values
+    ('t:o:4', 't:vote:none', 1, 'INVENTED Two', 'Group A');
+  insert into parliament.vote_positions
+    (position_key, vote_key, representative_observation_key, mandate_key, effective_choice) values
+    ('t:p:4', 't:vote:none', 't:o:4', 't:m:2', 'impotriva');
+  insert into parliament.committee_memberships
+    (membership_key, membership_source, committee_key, mandate_key, senate_parlamentar_id, joined_date) values
+    ('t:s:1', 'cdep_committee',   't:committee', 't:m:1', null,  '2024-12-24'),
+    ('t:s:2', 'cdep_committee',   't:committee', 't:m:2', null,  '2024-12-23'),
+    ('t:s:3', 'senate_committee', 't:committee', null,    '903', '2024-12-22'),
+    ('t:s:4', 'senate_committee', 't:committee', null,    '904', '2024-12-21');`;
+
 beforeAll(async () => {
   container = await startDisposablePostgres('parliament_class_condition');
   if (container === undefined) return;
   const pool = new pg.Pool({ connectionString: container.getConnectionUri(), max: 4 });
-  await pool.query(`create schema parliament; ${DDL}; ${LINK_TABLES}; ${BILLS}`);
+  await pool.query(`create schema parliament; ${DDL}; ${LINK_TABLES}; ${BILLS}; ${MEMBERS}`);
   db = new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool }) });
   repo = makeParliamentRepo(db);
 }, 120_000);
@@ -366,5 +407,90 @@ describe('the key of a bill on other rows', () => {
     const twin = async (key: string) => (await repo.findBill(key))._unsafeUnwrap();
     expect(await twin('t:pair:twin')).toMatchObject({ canonicalBillKey: 't:pair' });
     expect(await twin('t:back:twin')).toMatchObject({ isCanonical: false, canonicalBillKey: null });
+  });
+});
+
+describe('members and persons', () => {
+  const names = (rows: readonly { readonly mandateKey: string }[]) =>
+    rows.map((row) => row.mandateKey);
+
+  it('finds a public member and a public person by key', async () => {
+    const member = async (key: string) => (await repo.findMember(key))._unsafeUnwrap();
+    expect(await member('t:m:1')).toMatchObject({ mandateKey: 't:m:1' });
+    expect(await member('t:m:2')).toBeNull();
+    const person = async (key: string) => (await repo.findPerson(key))._unsafeUnwrap();
+    expect(await person('11')).toMatchObject({ personId: '11' });
+    expect(await person('12')).toBeNull();
+    const found = (await repo.searchPersonsByName('invented', 10))._unsafeUnwrap();
+    expect(found.map((row) => row.personId)).toEqual(['11']);
+  });
+
+  it('gives the public mandates of a person, and the groups of those mandates', async () => {
+    expect(names((await repo.listPersonMandates('11'))._unsafeUnwrap())).toEqual(['t:m:1']);
+    const intervals = (await repo.listGroupIntervalsForPerson('11'))._unsafeUnwrap();
+    expect(intervals.map((row) => row.validFrom)).toEqual(['2024-12-20']);
+  });
+
+  it('lists and counts the same members, in the list and in each group', async () => {
+    const list = await repo.listMembers({}, 'mandateKey', { page: 1, pageSize: 10 });
+    const { rows, total } = list._unsafeUnwrap();
+    expect(names(rows)).toEqual(['t:m:1', 't:m:3']);
+    expect(total).toBe(2);
+    const counts = async (chamber?: string) =>
+      (await repo.listGroupCounts('2024', chamber))
+        ._unsafeUnwrap()
+        .map((group) => [group.name, group.memberCount])
+        .sort();
+    expect(await counts()).toEqual([
+      ['Group A', 1],
+      ['Group S', 1],
+    ]);
+    expect(await counts('camera_deputatilor')).toEqual([['Group A', 1]]);
+    expect(names((await repo.listGroupMembers('g-a', '2024'))._unsafeUnwrap())).toEqual(['t:m:1']);
+  });
+
+  it('offers the groups and constituencies of public members', async () => {
+    const groups = (await repo.resolveGroups('group', '2024', 10))._unsafeUnwrap();
+    expect(groups.map((group) => group.value)).toEqual(['Group A', 'Group S']);
+    expect((await repo.resolveConstituencies('county', 10))._unsafeUnwrap()).toEqual(['County A']);
+  });
+
+  it('gives the public initiators of a bill', async () => {
+    const initiators = (await repo.getBillInitiators(['t:open']))._unsafeUnwrap();
+    expect(names(initiators)).toEqual(['t:m:1', 't:m:3']);
+  });
+
+  it('keeps every ballot with its printed name, and names the member when public', async () => {
+    const ballots = (await repo.listVoteRecords('t:vote:none', { first: 10 }))._unsafeUnwrap();
+    expect(ballots.items).toMatchObject([
+      { mandateKey: 't:m:1', constituencyName: 'County A', memberName: 'Invented One' },
+      {
+        mandateKey: null,
+        constituencyName: null,
+        memberName: 'INVENTED Two',
+        groupName: 'Group A',
+        choice: 'impotriva',
+      },
+    ]);
+    const groups = (await repo.voteGroupBreakdown('t:vote:none'))._unsafeUnwrap();
+    expect(groups.find((group) => group.groupName === 'Group A')).toMatchObject({ impotriva: 1 });
+  });
+
+  it('keeps every seat of a committee, and names the member when public', async () => {
+    const seats = (await repo.listCommitteeRoster('t:committee'))._unsafeUnwrap();
+    expect(seats).toMatchObject([
+      { membershipKey: 't:s:1', member: { mandateKey: 't:m:1' } },
+      { membershipKey: 't:s:2', member: null },
+      { membershipKey: 't:s:3', member: { mandateKey: 't:m:3' } },
+      { membershipKey: 't:s:4', member: null },
+    ]);
+    const seatsOf = async (key: string) =>
+      (await repo.listMemberCommitteeMemberships(key))
+        ._unsafeUnwrap()
+        .map((row) => row.membershipKey);
+    expect(await seatsOf('t:m:1')).toEqual(['t:s:1']);
+    expect(await seatsOf('t:m:3')).toEqual(['t:s:3']);
+    expect(await seatsOf('t:m:2')).toEqual([]);
+    expect(await seatsOf('t:m:4')).toEqual([]);
   });
 });
