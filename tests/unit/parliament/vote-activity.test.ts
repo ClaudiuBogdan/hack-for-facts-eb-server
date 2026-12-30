@@ -136,8 +136,8 @@ describe('voteActivity — grain and predicate', () => {
   /**
    * Nor filter-bound. The year picker must keep offering every year that holds
    * divisions — otherwise a search makes years disappear from navigation — and a
-   * filtered, year-unbounded scan would reach vote_records (4.16M) on every
-   * keystroke now that the chart follows the list's filters.
+   * filtered, year-unbounded scan would read every title on each keystroke, now that
+   * the chart follows the list's filters.
    */
   it('does NOT filter-bound availableYears, but still applies privacy', async () => {
     const captured = await run({ q: { contains: 'buget' }, chamber: { eq: 'senat' } });

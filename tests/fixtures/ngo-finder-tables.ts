@@ -21,7 +21,10 @@ const TABLES = `
     normalized_locality text, conflicts text[] not null, organization_cui text,
     statement_state text not null, income jsonb not null, band_income numeric, income_trend text,
     activity text not null, activity_reason text, signals jsonb not null,
-    loaded_years integer[] not null, privacy_class text not null);`;
+    loaded_years integer[] not null, privacy_class text not null);
+  create table ngo.registry_out_of_focus (
+    organization_key text primary key, sort_number integer not null, out_of_focus text not null,
+    privacy_class text not null);`;
 
 export const SIGNALS = [
   ['registry_status', 'registered', null, '2026-11-02', 'ngo_register', 'https://rnong.just.ro/'],
@@ -76,6 +79,8 @@ export const COMPLETE_ROW = {
   privacy_class: 'public',
 };
 export type FinderTableRow = { [K in keyof typeof COMPLETE_ROW]: (typeof COMPLETE_ROW)[K] | null };
+/** With `out_of_focus`, the row is marked in the second relation. */
+type TestRow = Partial<FinderTableRow> & { readonly out_of_focus?: string };
 
 export const createFinderTables = async (pool: pg.Pool): Promise<void> => {
   await pool.query(TABLES);
@@ -89,12 +94,9 @@ export const createFinderTables = async (pool: pg.Pool): Promise<void> => {
 };
 
 /** Replaces the finder's rows; each gets its own key and place in the order. */
-export const setFinderRows = async (
-  pool: pg.Pool,
-  rows: readonly Partial<FinderTableRow>[]
-): Promise<void> => {
-  await pool.query('truncate ngo.registry_activity');
-  for (const [index, row] of rows.entries()) {
+export const setFinderRows = async (pool: pg.Pool, rows: readonly TestRow[]): Promise<void> => {
+  await pool.query('truncate ngo.registry_activity, ngo.registry_out_of_focus');
+  for (const [index, { out_of_focus: mark, ...row }] of rows.entries()) {
     const n = index + 1;
     const full = { ...COMPLETE_ROW, organization_key: `org-${String(n)}`, sort_number: n, ...row };
     const values = Object.entries(full).map(([name, value]) =>
@@ -105,5 +107,11 @@ export const setFinderRows = async (
        values (${values.map((_, i) => `$${String(i + 1)}`).join(',')})`,
       values
     );
+    if (mark !== undefined)
+      await pool.query(`insert into ngo.registry_out_of_focus values ($1, $2, $3, 'public')`, [
+        full.organization_key,
+        full.sort_number,
+        mark,
+      ]);
   }
 };

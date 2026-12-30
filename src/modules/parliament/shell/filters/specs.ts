@@ -12,7 +12,7 @@
  * VIRTUAL fields (repo-intercepted; the kernel composer SKIPS them, §15.6 / #60b):
  *   - votes.q / bills.q          → the title, any accent; votes.q may need a bound
  *   - votes.groupVote            → per-vote group PLURALITY, or bare PARTICIPATION
- *                                  when `choice` is omitted (vote_positions EXISTS;
+ *                                  when `choice` is omitted (vote_group_counts;
  *                                  COMPOSITE input — `group` required, `choice` not)
  *   - votes.kind                 → bill_key column + ORDERED title regexes
  *                                  (VOTE_KIND_TITLE_RULES; partition incl. a
@@ -29,8 +29,6 @@
  * rather than naming a non-existent index (the "no speculative index" rule).
  * Vote serving uses the current, public parliament.vote_positions projection.
  * Group names come from each position's representative immutable observation.
- * votes.groupVote remains bounded because group_name is intentionally not a
- * global search dimension.
  */
 
 import {
@@ -86,18 +84,10 @@ export const CONTROL_RESPONSE_EVIDENCE_STATES = [
 ] as const;
 
 /**
- * Bill INITIATIVE-KIND buckets (the client's badge), source-aware union
- * (re-verified vs transparenta_prod 2026-07-22 on the 22,896 canonical views):
- *   - CDep evidence: `attrs.procedure.tip_initiativa` by PREFIX —
- *       government    → ILIKE 'Proiect de Lege%'       (12,652)
- *       parliamentary → ILIKE 'Propunere legislativa%'  (8,085)
- *   - Senate evidence: `attrs.initiator_classification.value` (H-series Senate
- *     register projection; method initiators:guvern/members, confidence high) —
- *       government 1,064 / parliamentary 484. Senate bills carry NO procedure
- *     block, so before 2026-07-22 the CDep-only prefix silently omitted these
- *     1,548 classifiable bills (readiness-review fix, user decision).
- * The two evidence paths are non-overlapping on live data. Bills with neither
- * signal (2,159 canonical) match NEITHER value (explicit unknown; documented).
+ * Who initiated a bill (the `billType` filter): the two known values of
+ * `ParliamentBill.initiativeKind`, from the data side's projection
+ * `parliament.bill_initiative_kind` (public rows). A bill whose kind is
+ * `unknown`, or that has no public row yet, matches neither.
  */
 export const BILL_TYPES = ['government', 'parliamentary'] as const;
 
@@ -256,8 +246,8 @@ export const VOTES_VIRTUAL_FIELDS = ['q', 'groupVote', 'kind'] as const;
 export const MEMBERS_VIRTUAL_FIELDS = ['group', 'judet', 'q'] as const;
 // `year` is virtual: it must match plx_year OR senate_year (Codex BLOCKER #3 —
 // a non-virtual plx_year-only field silently drops Senate-only bills).
-// `billType`/`status` are virtual: they classify jsonb attrs (prefix on
-// procedure.tip_initiativa / bucket on status_text), not a plain column op.
+// `billType`/`status` are virtual: they read the data side's projections (one row
+// per bill), not a column of the bill.
 export const BILLS_VIRTUAL_FIELDS = [
   'q',
   'lastEventDate',
@@ -337,14 +327,13 @@ export const votesFilterSpec: CollectionFilterSpec = {
     // why `group` is `!` in the SDL and `choice` is not. `choice` is OPTIONAL because
     // its absence is a real, narrower question — "every vote this group balloted in"
     // — not half a predicate; a caller who omits `group` still gets an error at
-    // GraphQL validation. It is `virtual` because both readings are correlated
-    // subqueries over vote_records, not a column op the composer could compile.
+    // GraphQL validation. It is `virtual` because both readings are
+    // subqueries over vote_group_counts, not a column op the composer could compile.
     {
       name: 'groupVote',
       type: 'string',
       ops: [],
-      // Correlation column, like bills.hasLaw declares bill_key: the EXISTS joins
-      // vote_records on v.vote_key. The composer never reads it (virtual).
+      // Like bills.hasLaw declares bill_key. The composer never reads it (virtual).
       column: { alias: 'v', column: 'vote_key' },
       virtual: true,
       composite: [
@@ -367,7 +356,7 @@ export const votesFilterSpec: CollectionFilterSpec = {
         },
       ],
       description:
-        "Votes seen through ONE group's ballots. It has TWO readings, and which one runs depends on `choice`. (A) WITHOUT `choice` — PARTICIPATION: every vote on which the group cast at least one ballot, whatever that ballot was, `nu_a_votat` rows included (they are recorded ballots, not missing rows). This is the wider set: it is what a reader who picked a party but no stance means, and it does NOT equal the four stance-filtered sets added up, because a vote where the group TIED belongs to no stance yet the group was plainly there. (B) WITH `choice` — the group's PLURALITY stance. A group has no single stance in the data — a 91-member group splits — so the stance is DERIVED: the choice with the MOST vote_records rows for that group on that vote. Three rules, all deliberate: (1) the plurality is computed over ALL FOUR choices INCLUDING nu_a_votat, so \"the group mostly did not show up\" is expressible and a vote CAN be attributed to nu_a_votat; (2) a TIE for the plurality matches NEITHER tied choice — the group did not take that position, and picking one by sort order would invent a stance; (3) a group with no ballots on a vote never matches — which is exactly reading (A)'s test, so (B) is always a subset of (A). `group` is REQUIRED under both readings: a `choice` on its own would be \"votes with any pentru ballot anywhere\", which is nearly every vote, not a subset. DIFFERENT DENOMINATOR from the cohesion bar: parliamentVoteCohesion.forPct is a share of the group's BALLOT SLOTS across the window, this counts VOTES — do NOT present the filtered count as the bar's percentage. BOUNDEDNESS (both readings): there is NO index on vote_records.group_name or .choice — the predicate rides vote_records_pkey (vote_key, row_index) once per candidate vote, so it REQUIRES a chamber, voteDate or billKey bound (else INVALID_INPUT, never a silent 4.1M-ballot scan). Repo-intercepted.",
+        "Votes seen through ONE group's ballots. It has TWO readings, and which one runs depends on `choice`. (A) WITHOUT `choice` — PARTICIPATION: every vote on which the group cast at least one ballot, whatever that ballot was, `nu_a_votat` rows included (they are recorded ballots, not missing rows). This is the wider set: it is what a reader who picked a party but no stance means, and it does NOT equal the four stance-filtered sets added up, because a vote where the group TIED belongs to no stance yet the group was plainly there. (B) WITH `choice` — the group's PLURALITY stance. A group has no single stance in the data — a 91-member group splits — so the stance is DERIVED: the choice with the MOST ballots of that group on that vote. Three rules, all deliberate: (1) the plurality is computed over ALL FOUR choices INCLUDING nu_a_votat, a recorded choice and not an absence, so it can be the group's stance when it is the most frequent one; (2) a TIE for the plurality matches NEITHER tied choice — the group did not take that position, and picking one by sort order would invent a stance; (3) a group with no ballots on a vote never matches — which is exactly reading (A)'s test, so (B) is always a subset of (A). `group` is REQUIRED under both readings: a `choice` on its own would be \"votes with any pentru ballot anywhere\", which is nearly every vote, not a subset. DIFFERENT DENOMINATOR from the cohesion bar: parliamentVoteCohesion.forPct is a share of the group's BALLOT SLOTS across the window, this counts VOTES — do NOT present the filtered count as the bar's percentage. Repo-intercepted.",
     },
   ],
   sort: { default: 'voteDate', allowed: ['voteDate', 'voteKey'] },
@@ -667,7 +656,7 @@ export const billsFilterSpec: CollectionFilterSpec = {
       array: true,
       virtual: true,
       description:
-        'Initiative kind (the client badge), source-aware: government = CDep procedure.tip_initiativa starts with "Proiect de Lege" OR Senate initiator_classification.value = government; parliamentary = "Propunere legislativa" prefix OR Senate value parliamentary. Bills with neither signal match neither (explicit unknown). Repo-intercepted. Residual (no index).',
+        'Who initiated the bill: government or parliamentary, the same value as ParliamentBill.initiativeKind. A bill whose kind is unknown matches neither. Repo-intercepted.',
     },
     {
       name: 'status',

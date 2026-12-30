@@ -4,28 +4,28 @@
  * The field compiles TWO predicates, and `choice` picks which:
  *
  *   (A) NO `choice` — PARTICIPATION: every vote the group cast at least one ballot
- *       on. A bare semi-join, no argmax.
+ *       on.
  *   (B) WITH `choice` — the group's derived PLURALITY stance. "PSD voted pentru" is
- *       not a fact at group grain: members each hold a logical position. The three
- *       rules that make that derivation honest are what this file pins:
- *         1. PLURALITY over ALL FOUR choices — nu_a_votat included, so "the group
- *            mostly did not show up" is expressible and a vote CAN be attributed.
- *         2. A TIE matches NEITHER tied choice (strict `>` against every other
- *            choice) — the group did not take that position, and sort order must not
- *            invent one. This is also why (B) is a STRICT subset of (A).
+ *       not a fact at group grain: members each hold a logical position. The rules
+ *       that make that derivation honest are what this file pins:
+ *         1. PLURALITY over ALL FOUR choices — nu_a_votat included: it is a recorded
+ *            choice, and the stance when it is the most frequent one.
+ *         2. A TIE matches NEITHER tied choice — the group did not take that
+ *            position, and sort order must not invent one. This is also why (B) is a
+ *            STRICT subset of (A).
  *         3. EXACT group_name matching — source observations and parliamentGroups
  *            nomenclator disagree on vocabulary, and fuzzy-bridging would silently
  *            answer a different question.
  *
  * The SQL is compiled by the REAL Kysely query against a capturing driver, so the
- * predicate asserted here is the predicate that ships. The live-data proof that the
- * predicate says what it means is the parliament golden suite (integration).
+ * predicate asserted here is the predicate that ships. What it answers is tested on a
+ * real database in tests/e2e/parliament-group-votes.test.ts.
  */
 
-import { ok, type Result } from 'neverthrow';
-import { describe, expect, it, vi } from 'vitest';
+import { ok } from 'neverthrow';
+import { describe, expect, it } from 'vitest';
 
-import { listVotes, type ParliamentUsecaseDeps } from '@/modules/parliament/core/usecases.js';
+import { listVotes } from '@/modules/parliament/core/usecases.js';
 import { votesFilterSpec } from '@/modules/parliament/shell/filters/specs.js';
 import {
   buildGroupVoteCondition,
@@ -35,7 +35,6 @@ import {
   fhashFor,
   toConditionBuilders,
   toGraphQLInput,
-  type ApiError,
   type FilterInput,
 } from '@/modules/shared/index.js';
 
@@ -149,235 +148,68 @@ describe('groupVote — input validation (never a silently dropped predicate)', 
   });
 });
 
-describe('groupVote — the plurality predicate that ships', () => {
-  /** The bound values between the chamber bound and the `limit`. */
-  const predicateParams = (captured: Captured): readonly unknown[] =>
-    captured.parameters.slice(1, -1);
+describe('groupVote — the predicate that ships', () => {
+  const chamber = { eq: 'camera_deputatilor' };
+  const FROM_COUNTS =
+    'v.vote_key in (select c.vote_key from parliament.vote_group_counts c where c.group_name = $2';
 
-  it('requires the target choice to STRICTLY beat every one of the other three', async () => {
-    const captured = await compileVotes({
-      chamber: { eq: 'camera_deputatilor' },
-      groupVote: { group: 'PSD', choice: 'pentru' },
+  it.each(CHOICES)('%s must STRICTLY beat the other three, nu_a_votat included', async (choice) => {
+    const { sql, parameters } = await compileVotes({
+      chamber,
+      groupVote: { group: 'PSD', choice },
     });
-    // Exactly three rival comparisons — one per other choice.
-    const comparisons = captured.sql.match(/> count\(\*\) filter/gu) ?? [];
-    expect(comparisons).toHaveLength(3);
-    // TIE RULE: strict `>` only — a `>=` would let a tied group match BOTH sides of
-    // its own split (real case: cdep:37014, PSD 38 pentru / 38 nu_a_votat).
-    expect(captured.sql).not.toContain('>=');
-    expect(captured.sql).toContain('"gp"."position_status" = \'confirmed\'');
-    expect(captured.sql).toContain('"gp"."effective_choice" is not null');
-    // The bound values pair the target against each rival exactly once.
-    expect(predicateParams(captured)).toEqual([
-      'PSD',
-      'pentru', // the `> 0` guard
-      'pentru',
-      'impotriva',
-      'pentru',
-      'abtinere',
-      'pentru',
-      'nu_a_votat',
-    ]);
+    const others = CHOICES.filter((c) => c !== choice).map((c) => `sum("c"."${c}")`);
+    // A joint vote has one row per member chamber, hence the sums. `>` and not `>=`: a
+    // tied group took neither side (real case: cdep:37014, PSD 38 pentru / 38 nu_a_votat).
+    expect(sql).toContain(
+      `${FROM_COUNTS} group by c.vote_key having sum("c"."${choice}") > greatest(${others.join(', ')}))`
+    );
+    expect(parameters.slice(1, -1)).toEqual(['PSD']);
   });
 
-  it('counts nu_a_votat as a rival stance (plurality over ALL FOUR choices)', async () => {
-    const captured = await compileVotes({
-      chamber: { eq: 'camera_deputatilor' },
-      groupVote: { group: 'PSD', choice: 'pentru' },
-    });
-    const rivals = predicateParams(captured).filter((p) => p !== 'PSD' && p !== 'pentru');
-    expect(new Set(rivals)).toEqual(new Set(CHOICES.filter((c) => c !== 'pentru')));
+  it('without a choice asks only whether the group was there, conflicts included', async () => {
+    const { sql, parameters } = await compileVotes({ chamber, groupVote: { group: 'PSD' } });
+    expect(sql).toContain(`${FROM_COUNTS} and c.positions > 0)`);
+    expect(sql).not.toContain('having');
+    expect(parameters.slice(1, -1)).toEqual(['PSD']);
   });
 
-  it('attributes a vote TO nu_a_votat when that is the plurality', async () => {
-    const captured = await compileVotes({
-      chamber: { eq: 'camera_deputatilor' },
-      groupVote: { group: 'PSD', choice: 'nu_a_votat' },
-    });
-    expect(predicateParams(captured)).toEqual([
-      'PSD',
-      'nu_a_votat',
-      'nu_a_votat',
-      'pentru',
-      'nu_a_votat',
-      'impotriva',
-      'nu_a_votat',
-      'abtinere',
-    ]);
-  });
-
-  it('never matches a group that cast no ballots on the vote (the > 0 guard)', async () => {
-    const { sql } = await compileVotes({
-      chamber: { eq: 'camera_deputatilor' },
-      groupVote: { group: 'PSD', choice: 'pentru' },
-    });
-    expect(sql).toContain('having count(*) filter');
-    expect(sql).toMatch(/gp\.effective_choice = \$\d+\s*\) > 0 and/u);
-  });
-
-  it('matches group_name EXACTLY — no ilike, no fold, no slug bridging', async () => {
-    const captured = await compileVotes({
-      chamber: { eq: 'camera_deputatilor' },
-      // The ballot vocabulary, diacritics and all — passed through untouched.
+  it('passes the group name through untouched, diacritics and all', async () => {
+    const { sql, parameters } = await compileVotes({
+      chamber,
       groupVote: { group: 'Senatori neafiliați', choice: 'pentru' },
     });
-    expect(captured.sql).toMatch(/go\.group_name = \$\d+/u);
-    expect(captured.parameters).toContain('Senatori neafiliați');
-    expect(captured.sql).not.toContain('go.group_name ilike');
-    expect(captured.sql).not.toContain('translate(go.group_name');
-    expect(captured.sql).not.toContain('lower(go.group_name');
+    expect(sql).toContain(FROM_COUNTS);
+    expect(parameters).toContain('Senatori neafiliați');
   });
 
-  it('correlates current positions on vote_key and joins one representative observation', async () => {
-    const { sql } = await compileVotes({
-      chamber: { eq: 'camera_deputatilor' },
-      groupVote: { group: 'PSD', choice: 'pentru' },
-    });
-    expect(sql).toContain('exists (select 1 from parliament.vote_positions gp');
-    expect(sql).toContain('gp.vote_key = v.vote_key');
-    expect(sql).toContain('go.observation_key = gp.representative_observation_key');
-    expect(sql).toContain('"gp"."is_current" = true');
-    expect(sql).toContain('gp.group_name_variant_count = 1');
-    expect(sql).toContain('go.vote_key = gp.vote_key');
-    expect(sql).toContain("go.privacy_class = 'public'");
+  it('emits no predicate when groupVote is absent', async () => {
+    const { sql } = await compileVotes({ chamber });
+    expect(sql).not.toContain('vote_group_counts');
   });
 
-  it('emits no position predicate when groupVote is absent', async () => {
-    const { sql } = await compileVotes({ chamber: { eq: 'camera_deputatilor' } });
-    expect(sql).not.toContain('vote_positions');
-  });
-});
-
-describe('groupVote — the PARTICIPATION predicate (choice omitted)', () => {
-  it('is a bare semi-join on the group: no argmax, no tally, no having', async () => {
-    const captured = await compileVotes({
-      chamber: { eq: 'camera_deputatilor' },
-      groupVote: { group: 'PSD' },
-    });
-    expect(captured.sql).toContain('exists (select 1 from parliament.vote_positions gp');
-    expect(captured.sql).toContain('go.group_name = $2');
-    expect(captured.sql).toContain('"gp"."is_current" = true');
-    // The four-way tally belongs to the plurality reading only — participation must
-    // not pay for it, and must not inherit its tie rule.
-    expect(captured.sql).not.toContain('count(*) filter');
-    expect(captured.sql).not.toContain('having');
-    // The group is the ONLY bound value the predicate adds.
-    expect(captured.parameters.slice(1, -1)).toEqual(['PSD']);
-  });
-
-  it('never constrains effective choice or status — conflicts still participate', async () => {
-    const { sql } = await compileVotes({
-      chamber: { eq: 'camera_deputatilor' },
-      groupVote: { group: 'PSD' },
-    });
-    // Including nu_a_votat: those are RECORDED ballots, so the group was on the sheet.
-    expect(sql).not.toContain('effective_choice');
-    expect(sql).not.toContain('position_status');
-  });
-
-  it('matches group_name EXACTLY here too — no ilike, no fold', async () => {
-    const captured = await compileVotes({
-      chamber: { eq: 'camera_deputatilor' },
-      groupVote: { group: 'Senatori neafiliați' },
-    });
-    expect(captured.parameters).toContain('Senatori neafiliați');
-    expect(captured.sql).not.toContain('go.group_name ilike');
-    expect(captured.sql).not.toContain('lower(go.group_name');
-  });
-
-  it('the plurality predicate is the SAME scoped rows plus an argmax (B ⊂ A)', async () => {
-    const participation = await compileVotes({
-      chamber: { eq: 'camera_deputatilor' },
-      groupVote: { group: 'PSD' },
-    });
-    const plurality = await compileVotes({
-      chamber: { eq: 'camera_deputatilor' },
-      groupVote: { group: 'PSD', choice: 'pentru' },
-    });
-    // The plurality SQL is the participation SQL with a `having` appended, which is
-    // the structural reason a stance can only ever narrow the participation set.
-    const scoped = 'select 1 from parliament.vote_positions gp';
-    expect(participation.sql).toContain(scoped);
-    expect(plurality.sql).toContain(scoped);
-    expect(participation.sql).not.toContain('having');
-    expect(plurality.sql).toContain('having');
-  });
-});
-
-describe('groupVote — boundedness (there is no group_name/choice index)', () => {
-  const okp = <T>(v: T): Promise<Result<T, ApiError>> => Promise.resolve(ok(v));
-  const makeRepo = (over: Partial<ParliamentRepo>): ParliamentRepo =>
-    new Proxy({} as ParliamentRepo, {
-      get(_t, prop: string) {
-        return (
-          over[prop as keyof ParliamentRepo] ??
-          ((): never => {
-            throw new Error(`unexpected repo call: ${prop}`);
-          })
-        );
-      },
-    });
-  const deps = (repo: ParliamentRepo): ParliamentUsecaseDeps => ({ repo, meili: null });
-
-  it('refuses an UNBOUNDED groupVote list instead of scanning 4.1M ballots', async () => {
-    const r = await listVotes(deps(makeRepo({})), {
-      filter: { groupVote: { group: 'PSD', choice: 'pentru' } },
-      sort: 'voteDate',
-      dir: 'desc',
-      page: { first: 20 },
-      searchEngineUp: true,
-    });
-    expect(r.isErr()).toBe(true);
-    if (r.isErr()) {
-      expect(r.error.type).toBe('InvalidInput');
-      expect(r.error.message).toContain('groupVote');
-    }
-  });
-
-  it('accepts a chamber, a voteDate window, or a billKey as the bound', async () => {
-    for (const bound of [
-      { chamber: { eq: 'camera_deputatilor' } },
-      { voteDate: { between: { from: '2026-01-28', to: '2026-07-28' } } },
-      { billKey: { eq: '12760' } },
-    ]) {
-      const listVotesFn = vi.fn(() =>
-        okp({ items: [], next: null, total: 0, totalEstimated: false })
+  it.each([{ group: 'PSD' }, { group: 'PSD', choice: 'pentru' }])(
+    'needs no other bound: %j',
+    async (groupVote) => {
+      const asked: FilterInput[] = [];
+      const repo = {
+        listVotes: (filter: FilterInput) => {
+          asked.push(filter);
+          return Promise.resolve(ok({ items: [], next: null, total: 0, totalEstimated: false }));
+        },
+      } as unknown as ParliamentRepo;
+      const listed = await listVotes(
+        { repo, meili: null },
+        {
+          filter: { groupVote },
+          sort: 'voteDate',
+          dir: 'desc',
+          page: { first: 20 },
+          searchEngineUp: false,
+        }
       );
-      const r = await listVotes(deps(makeRepo({ listVotes: listVotesFn })), {
-        filter: { ...bound, groupVote: { group: 'PSD', choice: 'pentru' } },
-        sort: 'voteDate',
-        dir: 'desc',
-        page: { first: 20 },
-        searchEngineUp: true,
-      });
-      expect(r.isOk()).toBe(true);
-      expect(listVotesFn).toHaveBeenCalledOnce();
+      expect(listed.isOk()).toBe(true);
+      expect(asked).toEqual([{ groupVote }]);
     }
-  });
-
-  it('refuses an UNBOUNDED participation list too (same table, same missing index)', async () => {
-    const r = await listVotes(deps(makeRepo({})), {
-      filter: { groupVote: { group: 'PSD' } },
-      sort: 'voteDate',
-      dir: 'desc',
-      page: { first: 20 },
-      searchEngineUp: true,
-    });
-    expect(r.isErr()).toBe(true);
-    if (r.isErr()) {
-      expect(r.error.type).toBe('InvalidInput');
-      expect(r.error.message).toContain('groupVote');
-    }
-  });
-
-  it('an EMPTY chamber object is not a bound (it emits no predicate)', async () => {
-    const r = await listVotes(deps(makeRepo({})), {
-      filter: { chamber: {}, groupVote: { group: 'PSD', choice: 'pentru' } },
-      sort: 'voteDate',
-      dir: 'desc',
-      page: { first: 20 },
-      searchEngineUp: true,
-    });
-    expect(r.isErr()).toBe(true);
-  });
+  );
 });
