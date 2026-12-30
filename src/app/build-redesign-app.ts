@@ -957,6 +957,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
         analytics: { clickhouse: deps.companiesAnalytics.clickhouse, logger: app.log },
       }),
       sitemapShare: companiesShare,
+      logger: app.log,
     });
     // In-flight analytics reads are aborted when the owning scope closes.
     app.addHook('onClose', (_instance, done) => {

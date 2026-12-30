@@ -135,6 +135,7 @@ import {
   singleIdentifierKey,
   usesRegistryFilters,
   type CompanyRegistryEnvelope,
+  type RegistryUnavailableCause,
 } from '../../core/registry.js';
 import { markReportingForms } from '../../core/reporting-form.js';
 import {
@@ -581,6 +582,8 @@ export interface CompaniesRepoOptions {
    * `CAEN_DIVISION_MAX_COMPANIES`; the tests pass a small one.
    */
   readonly caenDivisionMaxCompanies?: number;
+  /** Told why the registry is unavailable, for the server's log. */
+  readonly registryUnavailable?: (cause: RegistryUnavailableCause) => void;
 }
 
 /**
@@ -2174,7 +2177,7 @@ export const makeCompaniesRepo = (
   };
 
   return {
-    captureRegistryScope: () => captureRegistryScope(db),
+    captureRegistryScope: () => captureRegistryScope(db, repoOptions.registryUnavailable),
     confirmRegistryScope: (scope, cuis) => confirmRegistryScope(db, scope, cuis),
     getProfileData,
     getFinancials,

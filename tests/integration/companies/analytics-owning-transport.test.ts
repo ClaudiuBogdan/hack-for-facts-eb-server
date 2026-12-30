@@ -193,7 +193,7 @@ describe('an analytics answer is decided again when its whole operation settled'
     world.holds.health?.open();
     const { body, text } = await pending;
     expect(body.data).toEqual({ s: null, h: { overall: 'fixture' } });
-    expect(body.errors).toEqual([staleAt('s', 'release 7 was withdrawn after a privacy change')]);
+    expect(body.errors).toEqual([staleAt('s', 'release 7 is no longer available')]);
     expect(text).not.toContain(FIGURE);
   });
 
@@ -205,7 +205,7 @@ describe('an analytics answer is decided again when its whole operation settled'
     world.holds.health?.open();
     const { body, text } = await pending;
     expect(body.data).toEqual({ s: null, h: { overall: 'fixture' } });
-    expect(body.errors).toEqual([staleAt('s', 'no longer the published source')]);
+    expect(body.errors).toEqual([staleAt('s', 'release 7 is no longer available')]);
     expect(text).not.toContain(FIGURE);
   });
 
@@ -217,7 +217,7 @@ describe('an analytics answer is decided again when its whole operation settled'
     world.holds.health?.open();
     const { body } = await pending;
     expect(body.data).toEqual({ r: null, h: { overall: 'fixture' } });
-    expect(body.errors).toEqual([staleAt('r', 'no longer the published source')]);
+    expect(body.errors).toEqual([staleAt('r', 'release 7 is no longer available')]);
   });
 
   it('every analytics root is decided on its own; an unconfirmable state is SERVICE_UNAVAILABLE', async () => {
@@ -237,7 +237,7 @@ describe('an analytics answer is decided again when its whole operation settled'
       expect(body.errors).toContainEqual(
         expect.objectContaining({
           path: [path],
-          message: 'companies analytics cannot confirm the current privacy state; retry later',
+          message: 'company statistics are not available now; try again later',
           extensions: expect.objectContaining({ code: 'SERVICE_UNAVAILABLE' }) as unknown,
         })
       );

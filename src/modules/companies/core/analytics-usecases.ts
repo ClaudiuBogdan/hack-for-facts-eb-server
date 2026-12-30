@@ -141,7 +141,19 @@ export interface CompanyAnalysisDeps {
   readonly labels: CompanyAnalysisLabelSource;
   /** The configured reader database; a release naming another one is refused. */
   readonly database: string;
+  /** Told why the guard refused an answer: for the server's log, never part of the answer. */
+  readonly guardRefused?: (cause: GuardRefusalCause) => void;
 }
+
+/**
+ * Why the guard (`confirmCurrent`) refused an answer, as a fixed code:
+ *  - state_unreadable: the current state could not be read;
+ *  - state_not_current: it was read, but not as a current reading of the primary;
+ *  - epoch_moved: the release was built under another epoch;
+ *  - source_moved: its ONRC edition is no longer the published source.
+ */
+export type GuardRefusalCause =
+  'state_unreadable' | 'state_not_current' | 'epoch_moved' | 'source_moved';
 
 /** null = the analytics reader is not configured on this server. */
 export type CompanyAnalysisContext = CompanyAnalysisDeps | null;
@@ -351,11 +363,12 @@ export interface ResolvedRelease {
   readonly pinned: boolean;
 }
 
-const privacyUnconfirmed = (): ApiError =>
-  serviceUnavailable('companies analytics cannot confirm the current privacy state; retry later');
+/** One sentence for every cause: which one it was is told to the log only (`guardRefused`). */
+const statisticsUnavailable = (): ApiError =>
+  serviceUnavailable('company statistics are not available now; try again later');
 
 /** Why a release no longer answers; null while it still does. */
-type Staleness = 'privacy' | 'source' | null;
+type Staleness = 'epoch_moved' | 'source_moved' | null;
 
 /**
  * Is the release still current? Its captured privacy epoch must equal the
@@ -366,7 +379,7 @@ type Staleness = 'privacy' | 'source' | null;
  * the pin comparison names that case and does not trust it alone.
  */
 const staleness = (release: CompanyAnalysisRelease, state: AnalyticsCurrentState): Staleness => {
-  if (state.epoch !== release.privacyEpoch) return 'privacy';
+  if (state.epoch !== release.privacyEpoch) return 'epoch_moved';
   const pin = release.ref.source;
   const onrc = state.onrc;
   const sourceHolds =
@@ -379,7 +392,7 @@ const staleness = (release: CompanyAnalysisRelease, state: AnalyticsCurrentState
     onrc.interpretationVersion === pin.interpretationVersion &&
     onrc.dimensionPolicyVersion === pin.dimensionPolicyVersion &&
     onrc.privacyPolicyVersion === pin.privacyPolicyVersion;
-  return sourceHolds ? null : 'source';
+  return sourceHolds ? null : 'source_moved';
 };
 
 /** One fresh reading, trusted only from the primary under READ COMMITTED. */
@@ -388,17 +401,17 @@ const readCurrent = async (
 ): Promise<Result<AnalyticsCurrentState, ApiError>> => {
   const reading = await deps.releases.currentState();
   // A failed read never forwards driver text: the answer is simply unavailable.
-  if (reading.isErr()) return err(privacyUnconfirmed());
+  if (reading.isErr()) {
+    deps.guardRefused?.('state_unreadable');
+    return err(statisticsUnavailable());
+  }
   const { epoch, inRecovery, isolation } = reading.value;
-  if (inRecovery || isolation !== 'read committed' || !PRIVACY_EPOCH_RE.test(epoch))
-    return err(privacyUnconfirmed());
+  if (inRecovery || isolation !== 'read committed' || !PRIVACY_EPOCH_RE.test(epoch)) {
+    deps.guardRefused?.('state_not_current');
+    return err(statisticsUnavailable());
+  }
   return ok(reading.value);
 };
-
-const staleMessage = (releaseId: string, why: Exclude<Staleness, null>): string =>
-  why === 'privacy'
-    ? `companies analytics release ${releaseId} was withdrawn after a privacy change`
-    : `companies analytics release ${releaseId} was exported from an ONRC edition that is no longer the published source`;
 
 /**
  * Fail closed unless the CURRENT state — one fresh statement on the primary,
@@ -419,19 +432,11 @@ export const confirmCurrent = async (
   if (state.isErr()) return err(state.error);
   const why = staleness(resolved.release, state.value);
   if (why === null) return ok(undefined);
-  if (resolved.pinned)
-    return err(
-      invalidInput(
-        `${staleMessage(resolved.release.ref.releaseId, why)}; re-read companyAnalysisRelease and repeat the request`,
-        'release'
-      )
-    );
+  deps.guardRefused?.(why);
   return err(
-    serviceUnavailable(
-      why === 'privacy'
-        ? 'the active companies analytics release was withdrawn after a privacy change; retry once a refreshed release is published'
-        : 'the active companies analytics release was exported from an ONRC edition that is no longer the published source; retry once a refreshed release is published'
-    )
+    resolved.pinned
+      ? pinRefused(resolved.release.ref.releaseId, 'is no longer available')
+      : statisticsUnavailable()
   );
 };
 

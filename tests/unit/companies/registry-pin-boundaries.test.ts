@@ -1223,7 +1223,7 @@ describe('scopeFromKey accepts exactly the keys the capture and the unavailable 
       UNPUBLISHED_SCOPE,
       WITHDRAWN_SCOPE,
       UNAVAILABLE_SCOPE,
-      unavailableRegistry('the company access (privacy) epoch is not readable'),
+      unavailableRegistry('another reason'),
     ]) {
       const key = registryScopeKey(scope);
       expect(registryScopeKey(scopeFromKey(key) ?? unavailableRegistry('x'))).toBe(key);
