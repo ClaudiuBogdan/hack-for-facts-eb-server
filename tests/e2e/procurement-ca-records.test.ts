@@ -17,6 +17,7 @@ import { Writable } from 'node:stream';
 import { makeExecutableSchema } from '@graphql-tools/schema';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import fastifyLib from 'fastify';
+import { graphql } from 'graphql';
 import { CompiledQuery, Kysely, PostgresDialect, sql, type RawBuilder } from 'kysely';
 import mercuriusPlugin from 'mercurius';
 import pg from 'pg';
@@ -1585,6 +1586,75 @@ describe('foreign contract-award winners (PROC-7MDE)', () => {
         drop column foreign_name`.execute(ownerDb());
     }
     expect((await winnersOf1007())[2]?.displayKind).toBe('unidentified');
+  });
+});
+
+describe('the partners of a joint award (ca_record_winners_public.group_partner)', () => {
+  const ownerDb = (): Kysely<ProdDatabase> => {
+    if (owner === undefined) throw new Error('no owner connection');
+    return owner;
+  };
+  const start = CA_PUBLIC_VIEWS_DDL.indexOf('create view procurement_v3.ca_record_winners_public');
+  const end = CA_PUBLIC_VIEWS_DDL.indexOf(';', start);
+  const view = CA_PUBLIC_VIEWS_DDL.slice(start, end);
+  // The fixture's own winners view, with the trailing column the data side adds.
+  const marked = view
+    .replace('create view', 'create or replace view')
+    .replace(
+      'end as supplier_disclosed',
+      "end as supplier_disclosed, w.winner_key = 'w3' as group_partner"
+    );
+  const query = `query($id: ID!) { procurementContractAward(recordId: $id) {
+    record { winners { order displayKind groupPartner } } } }`;
+  const read = async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: ['scalar Date', 'scalar DateTime', 'type Query { _: Boolean }', caRecordsTypeDefs],
+      resolvers: makeCaRecordsResolvers(deps),
+    });
+    const award = (await getCaRecord(deps, 'seap:ca:1007:1'))._unsafeUnwrap();
+    const answer = await graphql({
+      schema,
+      source: query,
+      variableValues: { id: 'seap:ca:1007:1' },
+    });
+    expect(answer.errors).toBeUndefined();
+    const tool = makeCaRecordsMcpTools(deps).find(
+      (t) => t.name === 'get_procurement_contract_award'
+    )!;
+    const output = await tool.handler({ recordId: 'seap:ca:1007:1' });
+    const data = answer.data as unknown as {
+      procurementContractAward: { record: { winners: { groupPartner: boolean | null }[] } };
+    };
+    const { item } = output as unknown as {
+      item: { record: { winners: { groupPartner?: boolean }[] } };
+    };
+    return {
+      winners: award.record.winners,
+      graphql: data.procurementContractAward.record.winners.map((w) => w.groupPartner),
+      tool: item.record.winners.map((w) => w.groupPartner),
+    };
+  };
+
+  it('is null while the view has no such column, then true for a partner and false for a winner', async () => {
+    const before = await read();
+    expect(before.graphql).toEqual([null, null, null]);
+    expect(before.tool).toEqual([undefined, undefined, undefined]);
+    try {
+      expect(marked).toContain('as group_partner');
+      await sql.raw(marked).execute(ownerDb());
+      const after = await read();
+      expect(after.graphql).toEqual([false, false, true]);
+      expect(after.tool).toEqual([false, false, true]);
+      // Nothing else about a winner changes (`toEqual` passes over an undefined key).
+      expect(after.winners.map((w) => ({ ...w, groupPartner: undefined }))).toEqual(before.winners);
+    } finally {
+      await sql`drop view procurement_v3.ca_record_winners_public`.execute(ownerDb());
+      await sql.raw(view).execute(ownerDb());
+      await sql`grant select on procurement_v3.ca_record_winners_public to ca_api, ca_nonames, ca_nod6`.execute(
+        ownerDb()
+      );
+    }
+    expect((await read()).graphql).toEqual([null, null, null]);
   });
 });
 
