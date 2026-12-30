@@ -70,6 +70,7 @@ import {
   type CompanyRegistryStatusObservation,
   type CompanyRegistryValue,
   type OnrcCaenSelector,
+  type RegistryUnavailableCause,
 } from '../../core/registry.js';
 
 import type {
@@ -184,7 +185,9 @@ const accessEpochSql = sql<
  * Unreadable, also partially → the typed `unavailable` envelope.
  */
 export const captureRegistryScope = async (
-  db: Db
+  db: Db,
+  /** Told why the registry is unavailable: for the server's log, never part of the envelope. */
+  registryUnavailable?: (cause: RegistryUnavailableCause) => void
 ): Promise<Result<CompanyRegistryEnvelope, ApiError>> => {
   try {
     const result = await sql<Record<string, unknown>>`
@@ -209,7 +212,8 @@ export const captureRegistryScope = async (
     const state = stateFromView(row.publication_state, row.edition_id);
     if (state === null) return err(databaseError('ONRC publication state is not recognized'));
     if (row.access_epoch === null) {
-      return ok(unavailableRegistry('the company access (privacy) epoch is not readable'));
+      registryUnavailable?.('epoch_unreadable');
+      return ok(unavailableRegistry());
     }
     const published = state === 'published';
     return ok({
@@ -226,7 +230,10 @@ export const captureRegistryScope = async (
       reason: REGISTRY_STATE_REASON[state],
     });
   } catch (error) {
-    if (isCapabilityError(error)) return ok(unavailableRegistry());
+    if (isCapabilityError(error)) {
+      registryUnavailable?.('registry_unreadable');
+      return ok(unavailableRegistry());
+    }
     return err(databaseError('ONRC registry scope capture failed', error));
   }
 };

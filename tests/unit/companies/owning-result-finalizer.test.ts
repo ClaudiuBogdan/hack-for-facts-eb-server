@@ -38,7 +38,7 @@ describe('owning-result finalizer error mapping', () => {
   it('keeps an InvalidInput message and its field (a stale analytics release)', async () => {
     const execution = await withheld(
       invalidInput(
-        'companies analytics release 7 was withdrawn after a privacy change; re-read companyAnalysisRelease and repeat the request',
+        'companies analytics release 7 is no longer available; re-read companyAnalysisRelease and repeat the request',
         'release'
       )
     );
@@ -46,7 +46,7 @@ describe('owning-result finalizer error mapping', () => {
     expect(execution.errors).toEqual([
       {
         message:
-          'companies analytics release 7 was withdrawn after a privacy change; re-read companyAnalysisRelease and repeat the request',
+          'companies analytics release 7 is no longer available; re-read companyAnalysisRelease and repeat the request',
         path: ['root'],
         extensions: { code: 'INVALID_INPUT', type: 'InvalidInput', field: 'release' },
       },

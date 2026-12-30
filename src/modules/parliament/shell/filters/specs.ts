@@ -84,18 +84,10 @@ export const CONTROL_RESPONSE_EVIDENCE_STATES = [
 ] as const;
 
 /**
- * Bill INITIATIVE-KIND buckets (the client's badge), source-aware union
- * (re-verified vs transparenta_prod 2026-07-22 on the 22,896 canonical views):
- *   - CDep evidence: `attrs.procedure.tip_initiativa` by PREFIX —
- *       government    → ILIKE 'Proiect de Lege%'       (12,652)
- *       parliamentary → ILIKE 'Propunere legislativa%'  (8,085)
- *   - Senate evidence: `attrs.initiator_classification.value` (H-series Senate
- *     register projection; method initiators:guvern/members, confidence high) —
- *       government 1,064 / parliamentary 484. Senate bills carry NO procedure
- *     block, so before 2026-07-22 the CDep-only prefix silently omitted these
- *     1,548 classifiable bills (readiness-review fix, user decision).
- * The two evidence paths are non-overlapping on live data. Bills with neither
- * signal (2,159 canonical) match NEITHER value (explicit unknown; documented).
+ * Who initiated a bill (the `billType` filter): the two known values of
+ * `ParliamentBill.initiativeKind`, from the data side's projection
+ * `parliament.bill_initiative_kind` (public rows). A bill whose kind is
+ * `unknown`, or that has no public row yet, matches neither.
  */
 export const BILL_TYPES = ['government', 'parliamentary'] as const;
 
@@ -254,8 +246,8 @@ export const VOTES_VIRTUAL_FIELDS = ['q', 'groupVote', 'kind'] as const;
 export const MEMBERS_VIRTUAL_FIELDS = ['group', 'judet', 'q'] as const;
 // `year` is virtual: it must match plx_year OR senate_year (Codex BLOCKER #3 —
 // a non-virtual plx_year-only field silently drops Senate-only bills).
-// `billType`/`status` are virtual: they classify jsonb attrs (prefix on
-// procedure.tip_initiativa / bucket on status_text), not a plain column op.
+// `billType`/`status` are virtual: they read the data side's projections (one row
+// per bill), not a column of the bill.
 export const BILLS_VIRTUAL_FIELDS = [
   'q',
   'lastEventDate',
@@ -665,7 +657,7 @@ export const billsFilterSpec: CollectionFilterSpec = {
       array: true,
       virtual: true,
       description:
-        'Initiative kind (the client badge), source-aware: government = CDep procedure.tip_initiativa starts with "Proiect de Lege" OR Senate initiator_classification.value = government; parliamentary = "Propunere legislativa" prefix OR Senate value parliamentary. Bills with neither signal match neither (explicit unknown). Repo-intercepted. Residual (no index).',
+        'Who initiated the bill: government or parliamentary, the same value as ParliamentBill.initiativeKind. A bill whose kind is unknown matches neither. Repo-intercepted.',
     },
     {
       name: 'status',

@@ -19,6 +19,9 @@ import {
 } from '@/modules/procurement/core/money-totals.js';
 import { serviceUnavailable } from '@/modules/shared/index.js';
 
+/** The one sentence of a refusal to repeat; the cause is the log's `reason` only. */
+const REPUBLISHED = 'this answer could not be confirmed; repeat the request';
+
 const request = (over: Partial<Parameters<typeof parseTotalsRequest>[0]> = {}): TotalsRequest =>
   parseTotalsRequest({
     id: 'r1',
@@ -668,7 +671,11 @@ describe('moneyTotals (batch)', () => {
         disclosure(['123'], 'v1', 'v2'),
         CLEARS
       );
-      expect(result._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+      expect(result._unsafeUnwrapErr()).toEqual({
+        type: 'ServiceUnavailable',
+        message: REPUBLISHED,
+        reason: 'supplier_list_moved',
+      });
     });
   });
 
@@ -726,9 +733,10 @@ describe('moneyTotals (batch)', () => {
           },
         }
       );
-      expect(result._unsafeUnwrapErr()).toMatchObject({
+      expect(result._unsafeUnwrapErr()).toEqual({
         type: 'ServiceUnavailable',
-        message: expect.stringContaining('repeat the request') as unknown,
+        message: REPUBLISHED,
+        reason: 'supplier_names_moved',
       });
       expect(JSON.stringify(result)).not.toContain('123');
     });

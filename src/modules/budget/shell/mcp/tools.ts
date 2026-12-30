@@ -77,8 +77,8 @@ const n = (x: number): string => String(x);
 const UNITS: Readonly<Record<BudgetNormalization, string>> = {
   TOTAL: 'RON',
   TOTAL_EURO: 'EUR',
-  PER_CAPITA: 'RON per resident',
-  PER_CAPITA_EURO: 'EUR per resident',
+  PER_CAPITA: 'RON per inhabitant (domicile on 1 January)',
+  PER_CAPITA_EURO: 'EUR per inhabitant (domicile on 1 January)',
   PERCENT_GDP: '% of GDP',
 };
 
@@ -291,7 +291,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     title: 'Clasament bugetar Transparenta.eu',
     ui: { resourceUri: BUDGET_RANKING_WIDGET_URI },
     description:
-      'Rank entities by execution income, expense or balance for one period. month applies to MONTH and quarter to QUARTER. The ranking uses perCapita for per-resident modes and amount otherwise. meta.rankField and meta.unit identify the field and its unit. Ascending returns the smallest values first.',
+      'Rank entities by execution income, expense or balance for one period. month applies to MONTH and quarter to QUARTER. The ranking uses perCapita for per-inhabitant modes (domicile on 1 January) and amount otherwise. meta.rankField and meta.unit identify the field and its unit. Ascending returns the smallest values first.',
     inputShape: {
       year: z.number().int().describe('Reporting year.'),
       reportType: z.enum(EXECUTION_REPORT_TYPES).optional().describe('Default EXECUTION_DETAILED.'),
@@ -489,7 +489,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     title: 'Evoluție bugetară Transparenta.eu',
     ui: { resourceUri: BUDGET_TIMESERIES_WIDGET_URI },
     description:
-      'Execution income, expenses or balance for one entity by month, quarter or year (serie lunară, trimestrială sau anuală). Defaults to yearly expenses and EXECUTION_DETAILED. Omit mainCreditorCui to include all main creditors. Check normalization for nominal RON, EUR, per resident or percentage of GDP.',
+      'Execution income, expenses or balance for one entity by month, quarter or year (serie lunară, trimestrială sau anuală). Defaults to yearly expenses and EXECUTION_DETAILED. Omit mainCreditorCui to include all main creditors. Check normalization for nominal RON, EUR, per inhabitant (domicile on 1 January) or percentage of GDP.',
     inputShape: {
       cui: z.string().describe('Entity CUI.'),
       mainCreditorCui: z

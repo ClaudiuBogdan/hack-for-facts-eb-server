@@ -566,3 +566,35 @@ describe('foreign contract-award winners (PROC-7MDE)', () => {
     expect(on).toContain('w.foreign_country, w.foreign_name');
   });
 });
+
+describe('the partners of a joint award', () => {
+  it('passes the mark of the view on, and nothing where the view has none', () => {
+    expect(toCaWinner(winner({ groupPartner: true })).groupPartner).toBe(true);
+    expect(toCaWinner(winner({ groupPartner: false })).groupPartner).toBe(false);
+    expect(toCaWinner(winner({ groupPartner: null }))).toEqual(toCaWinner(winner({})));
+    expect(toCaWinner(winner({}))).not.toHaveProperty('groupPartner');
+    // The mark changes nothing else, whatever the winner is shown as.
+    for (const overrides of [{}, { fiscalCode: null }, { supplierDisclosed: false }]) {
+      const { groupPartner, ...rest } = toCaWinner(winner({ ...overrides, groupPartner: true }));
+      expect(groupPartner).toBe(true);
+      expect(rest).toEqual(toCaWinner(winner(overrides)));
+    }
+  });
+
+  it('reads the mark only when the catalog shows the column', () => {
+    const db = new Kysely<ProdDatabase>({
+      dialect: {
+        createAdapter: () => new PostgresAdapter(),
+        createDriver: () => new DummyDriver(),
+        createIntrospector: (k) => new PostgresIntrospector(k),
+        createQueryCompiler: () => new PostgresQueryCompiler(),
+      },
+    });
+    const off = winnerRowsSql('seap', ['ca:1:1']).compile(db).sql;
+    expect(off).toContain('null::boolean as group_partner');
+    expect(off).not.toContain('w.group_partner');
+    expect(winnerRowsSql('seap', ['ca:1:1'], false, true).compile(db).sql).toContain(
+      'w.group_partner'
+    );
+  });
+});

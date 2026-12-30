@@ -440,7 +440,7 @@ export const parseRelease = (
     return err('release company-year count is missing');
   // A release without a captured privacy epoch cannot be guarded: never served.
   if (row.privacyEpoch === null || !PRIVACY_EPOCH_RE.test(row.privacyEpoch))
-    return err('release has no valid privacy epoch');
+    return err('release metadata is incomplete');
   if (!Value.Check(CoverageSchema, row.coverage)) return err('release coverage is malformed');
 
   const years: CompanyAnalysisYearCapability[] = [];
