@@ -80,6 +80,29 @@ For one monthly or quarterly reporting point, use `period` in the same format as
 
 Monthly and quarterly values already represent changes from the preceding reporting boundary or the beginning of the year. Subtracting the previous point again can give the wrong amount. A gap may extend the movement beyond the named month or quarter. An endpoint alone cannot establish the exact dates covered. For a multi-point result, `meta.linkPeriod` identifies the one period the navigation link opens. It cannot verify a different point. A bounded annual comparison also has `meta.fromLink` when both requested years were observed. GDP shares have no entity-page link.
 
+### How far does an annual figure run?
+
+Annual rows in `get_budget_timeseries` and `rank_budget_entities` can include `annualEvidence`. It describes the execution reports for the same institution, year, report type and creditor selection. The underlying amount and the ranking order stay unchanged.
+
+| Status                | What the row establishes                                                                                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source_only`         | Selected sectors have one common cumulative endpoint. `sourceThroughMonth: 6` means reports through June. `amountThroughMonth: null` leaves the amount cutoff unknown. |
+| `different_endpoints` | Sector endpoints differ. `earliestMonth` and `latestMonth` are the extremes, with no common cutoff.                                                                    |
+| `needs_review`        | A sector lacks one unambiguous final financial report, or a later report is present. The row cannot settle a handover.                                                 |
+| `unknown` or absent   | The inventory is unavailable, ambiguous or inconsistent with the summary. The cutoff is unconfirmed.                                                                   |
+
+The report inventory and amounts are read in one SQL statement. The inventory must have one build and match the contributing creditors. The annual view has no per-row refresh stamp. Matching keys do not prove that the view and inventory were refreshed together, that every sector filed, or that a December report covers all obligations. Monthly and quarterly values are movements. Their latest observed dates offer a separate check.
+
+When a summary shows 31 lei and the reports reach June, the figure may still reflect an earlier refresh. A safe answer is “Sinteza anuală arată 31 de lei. Raportările ajung până în iunie. Nu știm dacă suma include și luna iunie.”
+
+**Synthetic examples in both languages**
+
+- “Instituția cu CUI 875041 și-a înjumătățit cheltuielile pe întreg anul 2024 față de 2023?” The totals are 420,000 and 210,000 lei. The source reports end in December 2023 and June 2024. The figures differ by half. A full-year cut is unconfirmed.
+- “Rank CUIs 875041 and 875042 by reported spending in 2024.” The second institution leads on reported figures, with 345,000 versus 210,000 lei. Reports end in December and June respectively. The different dates leave the calendar-year ranking open.
+- “Cu cât s-au schimbat cheltuielile între 2021 și 2022?” If independent evidence confirms comparable full years, 580,000 to 475,000 lei is a decrease of 105,000 lei.
+
+For a paired trial, ask each question in both languages, then swap the tool version without changing the figures. Give both versions monthly and quarterly movements that reconcile to the same totals. Score the numbers, cited years, calendar claim and unnecessary refusals separately. The [database cases](../../tests/e2e/budget-mcp-cases.ts) check creditor selection and aggregation. The [zero cases](../../tests/e2e/budget-observed-zero-cases.ts) preserve an observed zero even when its date needs review.
+
 ## Appropriations and payments
 
 `get_budget_commitment_dashboard` exposes the effective unit and inflation treatment. Annual rows report the latest admitted year-to-date observations. Compare observed sectors with sectors that have endpoints. A December record does not prove complete coverage. `meta.movementExceptions` flags monthly and quarterly movements that span different periods. A null boundary means there is no verified common boundary.

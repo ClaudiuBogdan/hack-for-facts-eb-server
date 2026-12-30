@@ -13,6 +13,7 @@ import { err, ok, type Result } from 'neverthrow';
 import { type ApiError, databaseError, invalidInput } from '@/modules/shared/index.js';
 
 import { isPerCapita } from './analytics.js';
+import { annualEvidence } from './annual-evidence.js';
 import {
   RANK_LIMIT_MAX,
   RANK_PAGE_LIMIT_MAX,
@@ -20,6 +21,7 @@ import {
   composeAnd,
   dirSql,
   execMvName,
+  execMvTable,
   metricColumn,
   type BudgetRepoContext,
 } from './budget-repo-shared.js';
@@ -31,6 +33,7 @@ import {
 } from '../../core/constants.js';
 
 import type {
+  AnnualEvidence,
   CommitmentRankingQuery,
   EntityRankingQuery,
   EntityRankingPageQuery,
@@ -245,6 +248,14 @@ export const makeRankingReads = (ctx: BudgetRepoContext) => {
       if (q.maxPopulation !== undefined)
         populationConds.push(sql`r.population <= ${q.maxPopulation}`);
 
+      // Compare only the page's actual summary contributors. Collecting every
+      // candidate's creditors before sorting would also tax a top-five request.
+      const contributors = sql`array(
+        select a.main_creditor_cui from ${sql.table(execMvTable('YEAR'))} a
+        where a.entity_cui = r.entity_cui and a.year = r.year and a.report_type = ${reportLabel}
+          ${q.mainCreditorCui === undefined ? sql`` : sql`and a.main_creditor_cui = ${q.mainCreditorCui}`}
+        order by a.main_creditor_cui
+      )`;
       // A count row survives even when the requested offset is past the end.
       // This avoids recursively fetching another page (and another INS read).
       const { rows } = await sql<{
@@ -259,6 +270,7 @@ export const makeRankingReads = (ctx: BudgetRepoContext) => {
         entity_type: string | null;
         territory_id: number | null;
         total_count: string;
+        evidence?: AnnualEvidence;
       }>`
         with candidates as (${candidates}),
         populated as (
@@ -274,6 +286,11 @@ export const makeRankingReads = (ctx: BudgetRepoContext) => {
         page as (select r.* from ranked r order by ${order} limit ${limit} offset ${q.offset})
         select r.entity_cui, r.entity_name, r.year, r.amount::text, r.per_capita::text,
           r.population::int, r.county_code, r.county_name, r.entity_type, r.territory_id, totals.total_count
+          ${
+            q.includeAnnualEvidence === true && q.frequency === 'YEAR'
+              ? sql`, ${annualEvidence(sql`r.entity_cui`, sql`r.year`, reportLabel, q.mainCreditorCui, contributors)} as evidence`
+              : sql``
+          }
         from totals left join page r on true order by ${order}
       `.execute(db);
       const total = Number(rows[0]?.total_count ?? 0);
@@ -294,6 +311,7 @@ export const makeRankingReads = (ctx: BudgetRepoContext) => {
                   countyName: r.county_name,
                   entityType: r.entity_type,
                   territoryId: r.territory_id,
+                  ...(r.evidence !== undefined && { annualEvidence: r.evidence }),
                 },
               ]
         ),

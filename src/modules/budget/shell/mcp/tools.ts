@@ -390,6 +390,8 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     ascending: z.boolean().optional().describe('Sort smallest amount first.'),
     limit: z.number().int().min(1).max(100).optional().describe('Top-N (default 20).'),
   });
+  const annualScope =
+    'Months describe cumulative source reports. The summary amount has no confirmed cutoff and may lag. December alone cannot establish full-year coverage.';
   const rankBudget: KernelMcpTool = {
     name: 'rank_budget_entities',
     title: 'Clasament bugetar Transparenta.eu',
@@ -468,7 +470,10 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
         ...(maxPopulation !== undefined && { maxPopulation }),
         ...(ascending !== undefined && { ascending }),
       };
-      const res = await rankEntities(repo, ranking);
+      const res = await rankEntities(repo, {
+        ...ranking,
+        ...(frequency === 'YEAR' && { includeAnnualEvidence: true }),
+      });
       if (res.isErr()) return mcpToolError('ranking', res.error);
       const top = res.value[0];
       const rankField =
@@ -483,7 +488,11 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
         query: ranking,
         ...(link !== undefined && { link }),
         items: res.value,
-        meta: { rankField, unit: UNITS[normalization] },
+        meta: {
+          rankField,
+          unit: UNITS[normalization],
+          ...(top?.annualEvidence !== undefined && { annualScope }),
+        },
         summary:
           `${n(res.value.length)} entities by ${metric} (${normalization}), ${ascending === true ? 'smallest' : 'largest'} first, ${n(year)}` +
           (frequency === 'MONTH'
@@ -971,6 +980,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
         );
       const res = await budgetTimeseries(repo, {
         ...bounds,
+        ...(frequency === 'YEAR' && { includeAnnualEvidence: true }),
         entityCui: cui,
         ...(creditor !== undefined && { mainCreditorCui: creditor }),
         reportType,
@@ -1031,6 +1041,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
             res.value.length > 0 && {
               otherPeriodsInYear: res.value.map((p) => p.periodLabel),
             }),
+          ...(first?.annualEvidence !== undefined && { annualScope }),
           ...(metric === 'BALANCE' && {
             balanceScope:
               'Income minus expenses. Cash reserves, arrears and debt are outside this measure.',

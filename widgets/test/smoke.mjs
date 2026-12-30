@@ -269,6 +269,50 @@ try {
   await key(f, '[data-mode]');
   assert.equal(await f.locator('tbody td').first().innerText(), '0% din PIB');
 
+  const dated = (month) => ({
+    status: 'source_only',
+    sourceThroughMonth: month,
+    amountThroughMonth: null,
+  });
+  const series = {
+    ok: true,
+    kind: 'timeseries',
+    query: { ...q, cui: '100', metric: 'EXPENSE', frequency: 'YEAR' },
+    items: [
+      { periodLabel: '2023', amount: '420000', annualEvidence: dated(12) },
+      { periodLabel: '2024', amount: '210000', annualEvidence: dated(6) },
+    ],
+  };
+  f = await show('get_budget_timeseries', series);
+  assert.match(await text(f), /2024 · raportări până în iunie/);
+  await page.evaluate(() => window.current.bridge.setHostContext({ locale: 'en-GB' }));
+  await wait(f, '2024 · source reports through June');
+  assert.match(await text(f), /different months\. Totals may update later/);
+  await page.evaluate(() => window.current.bridge.setHostContext({ locale: 'ro-RO' }));
+  await wait(f, '2024 · raportări până în iunie');
+  await no(f, 'path.series');
+  await key(f, '[data-mode]');
+  assert.match(await f.locator('circle[data-index="1"] title').textContent(), /iunie/);
+  const changeDate = (annualEvidence) =>
+    send({ ...series, items: [series.items[0], { ...series.items[1], annualEvidence }] });
+  await changeDate({ status: 'different_endpoints' });
+  await wait(f, 'date diferite pe sectoare');
+  await changeDate(dated(13));
+  await wait(f, 'dată neconfirmată');
+  await changeDate(dated(12));
+  await wait(f, 'Raportarea din decembrie');
+  assert.equal(await f.locator('path.series').count(), 1);
+  f = await show('rank_budget_entities', {
+    ...ranking,
+    query: { ...ranking.query, frequency: 'YEAR' },
+    items: [{ ...ranking.items[0], annualEvidence: { status: 'needs_review' } }],
+  });
+  assert.match(await text(f), /rapoarte de verificat/);
+  await page.evaluate(() => window.current.bridge.setHostContext({ locale: 'en-GB' }));
+  await wait(f, 'reports need review');
+  await page.evaluate(() => window.current.bridge.setHostContext({ locale: 'ro-RO' }));
+  await wait(f, 'rapoarte de verificat');
+
   const institutionPath =
     origin +
     '/entities/100?report_type=DETAILED&normalization=total&currency=RON&inflation_adjusted=false&show_period_growth=false';

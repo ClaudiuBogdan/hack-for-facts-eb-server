@@ -145,7 +145,22 @@ export interface CommitmentEntitySummary {
 
 // ── time series (MV path) ─────────────────────────────────────────────────────
 
+/** Source report dates only. Even December does not certify complete annual coverage. */
+export type AnnualEvidence =
+  | {
+      readonly status: 'source_only';
+      readonly sourceThroughMonth: number;
+      readonly amountThroughMonth: null;
+    }
+  | {
+      readonly status: 'different_endpoints';
+      readonly earliestMonth: number;
+      readonly latestMonth: number;
+    }
+  | { readonly status: 'unknown' | 'needs_review' };
+
 export interface BudgetSeriesPoint {
+  readonly annualEvidence?: AnnualEvidence;
   readonly period: BudgetPeriod;
   readonly periodLabel: string; // 'YYYY' | 'YYYY-MM' | 'YYYY-Qn'
   readonly amount: Money; // normalized when requested
@@ -158,6 +173,7 @@ export type EntityRankingSort =
   'AMOUNT' | 'PER_CAPITA' | 'ENTITY_NAME' | 'ENTITY_TYPE' | 'POPULATION' | 'COUNTY';
 
 export interface RankedEntity {
+  readonly annualEvidence?: AnnualEvidence;
   readonly entityCui: string;
   readonly entityName: string | null;
   readonly reportType: ExecutionReportType;
@@ -392,6 +408,7 @@ export interface CommitmentSummaryQuery {
 
 /** Execution time series (MV path). `metric` selects the MV column (§0.4). */
 export interface TimeseriesQuery extends BudgetMoneyOptions {
+  readonly includeAnnualEvidence?: true;
   readonly entityCui: string;
   readonly mainCreditorCui?: string;
   readonly reportType: ExecutionReportType;
@@ -427,6 +444,7 @@ export interface CommitmentTimeseriesQuery {
 
 /** Bounded top-N ranking (MV path). NO cursor — rankings are top-N by definition. */
 export interface EntityRankingQuery extends BudgetMoneyOptions {
+  readonly includeAnnualEvidence?: true;
   readonly year: number;
   readonly reportType: ExecutionReportType;
   readonly frequency: BudgetFrequency;

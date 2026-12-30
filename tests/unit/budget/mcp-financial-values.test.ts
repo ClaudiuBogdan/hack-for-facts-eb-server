@@ -133,6 +133,40 @@ describe('budget MCP financial results', () => {
     expect(result.items).toEqual([entity]);
     expect(result.link).toBeUndefined();
   });
+  it('requests report endpoints internally and only for annual results', async () => {
+    const seen: (true | undefined)[] = [];
+    const repo: Partial<BudgetRepo> = {
+      rankEntities: async (q) => {
+        seen.push(q.includeAnnualEvidence);
+        return ok([]);
+      },
+      executionTimeseries: async (q) => {
+        seen.push(q.includeAnnualEvidence);
+        return ok([]);
+      },
+    };
+    for (const [name, args] of [
+      ['get_budget_timeseries', { cui: '1234' }],
+      ['rank_budget_entities', {}],
+    ] as const) {
+      const input = kernelToolInputSchema(toolFor(repo, name));
+      expect(input.safeParse({ ...args, year: 2024, includeAnnualEvidence: true }).success).toBe(
+        false
+      );
+      for (const period of [
+        {},
+        { frequency: 'MONTH', ...(name === 'rank_budget_entities' && { month: 6 }) },
+        { frequency: 'QUARTER', ...(name === 'rank_budget_entities' && { quarter: 2 }) },
+      ]) {
+        const result = await call(repo, name, { ...args, year: 2024, ...period });
+        expect(result).toMatchObject({ ok: true, items: [] });
+        expect(result.query).not.toHaveProperty('includeAnnualEvidence');
+        expect(result.meta).not.toHaveProperty('annualScope');
+      }
+    }
+    expect(seen).toEqual([true, undefined, undefined, true, undefined, undefined]);
+  });
+
   it('passes inclusive year bounds and an unambiguous EUR unit through the same query', async () => {
     const seen: unknown[] = [];
     const repo: Partial<BudgetRepo> = {

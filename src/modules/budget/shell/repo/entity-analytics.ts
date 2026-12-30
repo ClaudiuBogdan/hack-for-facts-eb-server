@@ -17,6 +17,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { isPerCapita } from './analytics.js';
+import { annualEvidence } from './annual-evidence.js';
 import {
   commitMvName,
   composeAnd,
@@ -337,6 +338,17 @@ export const makeEntityAnalyticsReads = (ctx: BudgetRepoContext) => {
           periodSelect.as('period'),
           sql<string>`(${normalizedAmountExpr})::text`.as('amount'),
         ])
+        .$if(q.includeAnnualEvidence === true && q.frequency === 'YEAR', (builder) =>
+          builder.select(
+            annualEvidence(
+              sql`${cui}`,
+              sql`mv.year`,
+              reportLabel,
+              creditor,
+              sql`array_agg(mv.main_creditor_cui order by mv.main_creditor_cui)`
+            ).as('evidence')
+          )
+        )
         .where(composeAnd(conds))
         .groupBy('mv.year')
         .groupBy(periodSelect)
@@ -350,9 +362,10 @@ export const makeEntityAnalyticsReads = (ctx: BudgetRepoContext) => {
         .orderBy(periodSelect, 'asc')
         .execute();
 
-      const points = rows.map((r) =>
-        seriesPoint(r.year, (r as { period: number | null }).period, q.frequency, r.amount)
-      );
+      const points = rows.map((r) => ({
+        ...seriesPoint(r.year, r.period, q.frequency, r.amount),
+        ...(r.evidence !== undefined && { annualEvidence: r.evidence }),
+      }));
       return ok(points);
     } catch (error) {
       return err(databaseError('executionTimeseries failed', error));

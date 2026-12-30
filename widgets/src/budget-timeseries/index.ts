@@ -1,4 +1,5 @@
 import { budgetSeriesPath } from '../../../src/common/utils/budget-series-link.js';
+import { annualDates } from '../lib/annual.js';
 import { bootstrapWidget, type ToolEnvelope, type WidgetHost } from '../lib/bootstrap.js';
 import { measure, normalizedUnit } from '../lib/budget.js';
 import { entries, heading, notice, pager, record, source, text } from '../lib/card.js';
@@ -50,6 +51,8 @@ function render(output: ToolEnvelope, host: WidgetHost) {
   const perPerson = norm.startsWith('PER_CAPITA');
   const gdp = norm === 'PERCENT_GDP';
   const labels = points.map((p) => text(p['periodLabel']));
+  let dates: ReturnType<typeof annualDates>;
+  const labelAt = (i: number) => (dates ? labels[i] + ' · ' + dates.labels[i] : labels[i]);
   const periods = labels.map((label) => periodNumber(label, frequency));
   const values = points.map((p) => amount(p['amount']));
   const first = periods[0],
@@ -82,7 +85,7 @@ function render(output: ToolEnvelope, host: WidgetHost) {
         py = y(value);
       path.push((previous !== null && t === previous + 1 ? 'L' : 'M') + px + ',' + py);
       dots.push(
-        `<circle data-index="${i}" cx="${px}" cy="${py}" r="${known.length > 70 ? 2.2 : 3.8}"><title>${esc(labels[i])} · ${esc(readout(i))}</title></circle>`
+        `<circle data-index="${i}" cx="${px}" cy="${py}" r="${known.length > 70 ? 2.2 : 3.8}"><title>${esc(labelAt(i))} · ${esc(readout(i))}</title></circle>`
       );
       previous = t;
     }
@@ -147,7 +150,7 @@ function render(output: ToolEnvelope, host: WidgetHost) {
         return;
       }
       const i = Number(nearest.dataset['index']);
-      tip.textContent = labels[i] + ' · ' + readout(i);
+      tip.textContent = labelAt(i) + ' · ' + readout(i);
       tip.hidden = false;
     },
     { signal: host.signal }
@@ -156,7 +159,9 @@ function render(output: ToolEnvelope, host: WidgetHost) {
   return interactive(
     host,
     ({ alternate, start }) => {
+      dates = annualDates(frequency, points);
       const chart = graph();
+      const tableOpen = dates?.preferTable ? !alternate : alternate;
       const cui = text(q['cui']);
       const cadence =
         frequency === 'YEAR'
@@ -183,8 +188,8 @@ function render(output: ToolEnvelope, host: WidgetHost) {
       const top = heading(
         measure(q['metric']) + ' · ' + (endpoint ?? unit()),
         'CUI ' + cui + (endpoint ? (known.length ? '' : ' · ' + unit()) : ' · ' + cadence),
-        chart ? (alternate ? say('Grafic', 'Chart') : say('Tabel', 'Table')) : undefined,
-        alternate ? 'bars' : 'table'
+        chart ? (tableOpen ? say('Grafic', 'Chart') : say('Tabel', 'Table')) : undefined,
+        tableOpen ? 'bars' : 'table'
       );
       const actions: [string, string][] = [];
       const endLabel = labels[labels.length - 1];
@@ -285,11 +290,11 @@ function render(output: ToolEnvelope, host: WidgetHost) {
     <tbody>${labels
       .slice(start, start + size)
       .map(
-        (label, i) =>
-          `<tr><th scope="row">${esc(label)}</th><td>${esc(readout(start + i))}</td></tr>`
+        (_, i) =>
+          `<tr><th scope="row">${esc(labelAt(start + i))}</th><td>${esc(readout(start + i))}</td></tr>`
       )
       .join('')}</tbody></table>`;
-      const body = chart && !alternate ? chart : table + pager(start, size, points.length);
+      const body = chart && !tableOpen ? chart : table + pager(start, size, points.length);
       const note = gaps
         ? notice(
             say(
@@ -302,7 +307,7 @@ function render(output: ToolEnvelope, host: WidgetHost) {
         frequency === 'MONTH' || frequency === 'QUARTER'
           ? `<p class="sub endpoint-note">${esc(movementNote(frequency))}</p>`
           : '';
-      return top + body + note + movement + proof;
+      return top + (dates?.note ?? '') + body + note + movement + proof;
     },
     points.length,
     size

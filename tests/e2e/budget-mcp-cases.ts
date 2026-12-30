@@ -1,4 +1,5 @@
 /** Synthetic questions on the pinned reporting schema. No model or source account is needed. */
+import { Decimal } from 'decimal.js';
 import { sql, type Kysely } from 'kysely';
 import { ok } from 'neverthrow';
 import { expect } from 'vitest';
@@ -210,12 +211,111 @@ export function registerBudgetMcpCases(
       expect(await read.handler({ ...q, groupBy: 'total' })).toMatchObject({ value: '985' });
     }));
 
+  it('keeps one endpoint per sector without multiplying the annual amounts', async () =>
+    fixture(async (db) => {
+      await sql`create table budget.scope_periods_execution_y2024
+        partition of budget.scope_periods_execution for values from (2024) to (2025)`.execute(db);
+      await sql`delete from budget.execution_line_items where entity_cui='111' and reporting_year=2024`.execute(
+        db
+      );
+      const run = (
+        await sql<{ run_id: string }>`insert into etl.load_runs(source_id,target_table)
+        values ('annual-fixture','budget.scope_periods') returning run_id`.execute(db)
+      ).rows[0]!.run_id;
+      await sql`insert into budget.reporting_calendar(calendar_version,stream,report_type,report_family,
+        reporting_year,months,valid_from,listing_sha256,source_url)
+        values (repeat('b',64),'execution',${detailed},'detailed',2024,array[6,12],now(),
+          repeat('b',64),'https://fixture.invalid/list')`.execute(db);
+      await sql`insert into budget.scope_periods(stream,reporting_year,report_id,report_type,report_family,
+          entity_cui,main_creditor_cui,budget_sector_id,reporting_month,calendar_version,source_url,
+          xml_sha256,parser_version,configuration_version,membership_sha256,admission_sha256,build_run_id,
+          observation,financially_admitted,continuity,is_latest_present,interval_start_month,months_covered,
+          is_monthly,is_interval,is_quarterly,is_latest_ytd,is_year_end,quarter_span_months)
+        select 'execution',2024,id,${detailed},'detailed','111',owner,sector,m,repeat('b',64),
+          'https://fixture.invalid/'||id,repeat('b',64),'fixture','fixture',repeat('b',64),repeat('b',64),
+          ${run}::bigint,'values',true,'first',true,1,m,false,true,false,true,m=12,m
+        from (values ('summer','111',2,6),('winter','222',5,12)) r(id,owner,sector,m)`.execute(db);
+      await sql`insert into budget.execution_line_items
+          (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,main_creditor_cui,
+           budget_sector_id,account_category,functional_code,economic_code,ytd_amount,monthly_amount,
+           is_monthly,is_quarterly,is_yearly,quarter)
+        select id,'line',1,2024,m,'111',${detailed},owner,sector,'ch','65','10',amount,amount,true,false,true,(m+2)/3
+        from (values ('spring','111',2,5,31),('winter','222',5,12,60)) r(id,owner,sector,m,amount)`.execute(
+        db
+      );
+      await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
+
+      // A newer report can arrive before the annual materialized view is refreshed.
+      await sql`update budget.execution_line_items set report_id='summer', reporting_month=6,
+        ytd_amount=40, monthly_amount=40 where report_id='spring'`.execute(db);
+      const stale = await tool(db, 'get_budget_timeseries').handler({
+        year: 2024,
+        cui: '111',
+        mainCreditorCui: '111',
+      });
+      expect(stale.items).toMatchObject([
+        {
+          annualEvidence: {
+            status: 'source_only',
+            sourceThroughMonth: 6,
+            amountThroughMonth: null,
+          },
+        },
+      ]);
+      expect(new Decimal((stale.items![0] as { amount: string }).amount).toString()).toBe('31');
+      expect(stale.meta?.['annualScope']).toContain('may lag');
+      await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
+
+      for (const [mainCreditorCui, expected, annualEvidence] of [
+        [undefined, '100', { status: 'different_endpoints', earliestMonth: 6, latestMonth: 12 }],
+        ['111', '40', { status: 'source_only', sourceThroughMonth: 6, amountThroughMonth: null }],
+        ['222', '60', { status: 'source_only', sourceThroughMonth: 12, amountThroughMonth: null }],
+      ] as const) {
+        const scope = { year: 2024, mainCreditorCui };
+        const series = await tool(db, 'get_budget_timeseries').handler({ ...scope, cui: '111' });
+        const rank = await tool(db, 'rank_budget_entities').handler({
+          ...scope,
+          entityCuis: ['111'],
+        });
+        for (const result of [series, rank]) {
+          expect(result.items).toMatchObject([{ annualEvidence }]);
+          expect(new Decimal((result.items![0] as { amount: string }).amount).toString()).toBe(
+            expected
+          );
+          expect(result.query).not.toHaveProperty('includeAnnualEvidence');
+        }
+      }
+      const readBoth = async () => [
+        await tool(db, 'get_budget_timeseries').handler({ cui: '111', year: 2024 }),
+        await tool(db, 'rank_budget_entities').handler({ entityCuis: ['111'], year: 2024 }),
+      ];
+      // The report inventory changed before its summary. The amount still has two creditors.
+      await sql`update budget.scope_periods set main_creditor_cui='111' where report_id='winter'`.execute(
+        db
+      );
+      for (const result of await readBoth())
+        expect(result.items).toMatchObject([{ annualEvidence: { status: 'unknown' } }]);
+
+      // Two sectors can also share the same summary row. A join on creditor would double it.
+      await sql`update budget.execution_line_items set main_creditor_cui='111' where report_id='winter'`.execute(
+        db
+      );
+      await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
+      for (const result of await readBoth()) {
+        expect(result.items).toMatchObject([{ annualEvidence: { status: 'different_endpoints' } }]);
+        expect(new Decimal((result.items![0] as { amount: string }).amount).toString()).toBe('100');
+      }
+    }));
+
   it('keeps the series and its latest-period link inside the requested years', async () =>
     fixture(async (db) => {
       await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
       const series = tool(db, 'get_budget_timeseries');
       const both = await series.handler({ cui: '111' });
-      expect(both.items).toMatchObject([{ periodLabel: '2023' }, { periodLabel: '2024' }]);
+      expect(both.items).toMatchObject([
+        { periodLabel: '2023', annualEvidence: { status: 'unknown' } },
+        { periodLabel: '2024', annualEvidence: { status: 'unknown' } },
+      ]);
       const earlier = await series.handler({ cui: '111', yearTo: 2023 });
       expect(earlier.items).toEqual(both.items?.slice(0, 1));
       expect(new URL(earlier.link!).searchParams.get('year')).toBe('2023');

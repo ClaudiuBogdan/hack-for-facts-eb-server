@@ -1,3 +1,4 @@
+import { annualDates } from '../lib/annual.js';
 import { bootstrapWidget, type ToolEnvelope, type WidgetHost } from '../lib/bootstrap.js';
 import { magnitudeScale, magnitudeWidth, measure, normalizedUnit } from '../lib/budget.js';
 import { entries, heading, notice, pager, record, source, text } from '../lib/card.js';
@@ -28,6 +29,7 @@ function render(output: ToolEnvelope, host: WidgetHost) {
   return interactive(
     host,
     ({ start, open }) => {
+      const dates = annualDates(q['frequency'], rows);
       const period = [
         q['year'],
         q['frequency'] === 'MONTH'
@@ -112,7 +114,7 @@ function render(output: ToolEnvelope, host: WidgetHost) {
             !value.isZero() &&
             value.toDecimalPlaces(norm === 'PERCENT_GDP' ? 8 : 2).isZero();
           return `<li class="${open === i ? 'expanded' : ''}"><button data-sel="${i}" aria-expanded="${i === open}" aria-controls="entry-${i}">
-      <span class="rank">${i + 1}</span><span class="identity">${esc(label)}<small>${esc([cui ? 'CUI ' + cui : '', text(r['countyName']) || text(r['countyCode'])].filter(Boolean).join(' · '))}</small></span>
+      <span class="rank">${i + 1}</span><span class="identity">${esc(label)}<small>${esc([cui ? 'CUI ' + cui : '', text(r['countyName']) || text(r['countyCode']), dates?.labels[i]].filter(Boolean).join(' · '))}</small></span>
       <span class="value">${esc(showExact ? normalized : view)}</span>
       <span class="track ${paired ? 'signed' : ''}" aria-hidden="true"><i class="${value?.lt(0) ? 'minus' : ''}" style="width:calc(${pct}% / ${paired ? 2 : 1})"></i></span>
      </button><div class="more" id="entry-${i}" ${i === open ? '' : 'hidden'}>
@@ -122,7 +124,11 @@ function render(output: ToolEnvelope, host: WidgetHost) {
         })
         .join('');
       return (
-        title + `<ol start="${start + 1}">${body}</ol>` + pager(start, size, rows.length) + proof
+        title +
+        (dates?.note ?? '') +
+        `<ol start="${start + 1}">${body}</ol>` +
+        pager(start, size, rows.length) +
+        proof
       );
     },
     rows.length,

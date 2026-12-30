@@ -113,6 +113,24 @@ export function registerBudgetObservedZeroCases(
       expect(await reported('QUARTER', ['2024-Q1', '2024-Q2'])).toEqual(['2024-Q1']);
       expect(await reported('YEAR', ['2024', '2025'])).toEqual(['2024']);
       const repo = makeBudgetRepo(db);
+      // A later unadmitted report exists. Keep the zero without claiming a cutoff.
+      const annual = {
+        reportType: 'EXECUTION_DETAILED',
+        metric: 'EXPENSE',
+        frequency: 'YEAR',
+        normalization: 'TOTAL',
+        yearFrom: 2024,
+        yearTo: 2024,
+        entityCui: '111',
+      } as const;
+      const before = (await repo.executionTimeseries(annual))._unsafeUnwrap();
+      const enriched = (
+        await repo.executionTimeseries({ ...annual, includeAnnualEvidence: true })
+      )._unsafeUnwrap();
+      expect(before).toHaveLength(1);
+      expect(before[0]).not.toHaveProperty('annualEvidence');
+      expect(new Decimal(before[0]!.amount).isZero()).toBe(true);
+      expect(enriched).toEqual([{ ...before[0], annualEvidence: { status: 'needs_review' } }]);
       const query = {
         reportType: 'EXECUTION_DETAILED' as const,
         metric: 'EXPENSE' as const,
