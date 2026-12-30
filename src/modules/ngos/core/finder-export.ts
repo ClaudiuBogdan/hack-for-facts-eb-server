@@ -2,8 +2,13 @@ import { err, ok, type Result } from 'neverthrow';
 
 import { serviceUnavailable, type ApiError, type FilterInput } from '@/modules/shared/index.js';
 
-import { editionDay, ngoFinderFile } from './finder-file.js';
-import { finderQuestion, type NgoFinderQuestion, type NgoFinderRepository } from './finder.js';
+import { CATEGORY, editionDay, ngoFinderFile } from './finder-file.js';
+import {
+  finderQuestion,
+  NGO_FINDER_WORDS,
+  type NgoFinderQuestion,
+  type NgoFinderRepository,
+} from './finder.js';
 
 export const MAX_EXPORT_ROWS = 50_000;
 
@@ -22,11 +27,24 @@ export interface TooManyRows {
   readonly rowCount: number;
 }
 
-/** Filters of the visitor's own words or list: only that one was used is recorded. */
-const OWN = new Set(['name', 'locality', 'registryNumber', 'relation']);
+/** The values a record may hold. Every other value or filter is recorded only as used. */
+const RECORDED: Readonly<Record<string, readonly unknown[]>> = {
+  category: Object.keys(CATEGORY),
+  status: ['Inregistrat', 'In Lichidare', 'Radiat', 'Dizolvata'],
+  publicUtility: [true, false],
+  incomeTrend: NGO_FINDER_WORDS.NgoFinderTrend,
+  activity: NGO_FINDER_WORDS.NgoFinderActivity,
+};
+const isRecorded = (field: string, value: unknown): boolean =>
+  field === 'countyCode'
+    ? /^[A-Z]{1,2}$/u.test(String(value))
+    : RECORDED[field]?.includes(value) === true;
 const recordedFilters = (filter: FilterInput, includeNeighbours: boolean) => ({
   ...Object.fromEntries(
-    Object.entries(filter).map(([field, value]) => [field, OWN.has(field) ? true : value])
+    Object.entries(filter).map(([field, operators]) => {
+      const values = Object.values(operators ?? {}).flat();
+      return [field, values.every((value) => isRecorded(field, value)) ? operators : true];
+    })
   ),
   ...(includeNeighbours && { includeNeighbours }),
 });

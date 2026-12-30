@@ -6,13 +6,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { registerCnpMask } from '@/app/cnp-mask.js';
 import { HIDDEN_SEARCH_WORD, makeHiddenNames } from '@/common/privacy/hidden-names.js';
 import { createTestAuthProvider } from '@/modules/auth/index.js';
+import {
+  ngoFinderFilterSpec,
+  type NgoFinderQuestion,
+  type NgoFinderRow,
+} from '@/modules/ngos/core/finder.js';
 import { makeNgoFinderExportRoutes } from '@/modules/ngos/shell/rest/finder-export-routes.js';
 import { databaseError, type FilterInput } from '@/modules/shared/index.js';
 
 import { buildAllSourcesApp } from '../fixtures/all-sources-app.js';
 
 import type { NgoFinderExportRecord } from '@/modules/ngos/core/finder-export.js';
-import type { NgoFinderQuestion, NgoFinderRow } from '@/modules/ngos/core/finder.js';
 
 const ROW: NgoFinderRow = {
   id: 'org-7',
@@ -201,6 +205,37 @@ describe('the export of the NGO finder', () => {
     await send(list);
     expect(records.map((record) => record.filters)).toEqual([{ relation: true }, {}]);
     expect(JSON.stringify(records)).not.toMatch(/1000001|membru|rețea|group/u);
+  });
+
+  it('records the value of a filter only where it has a fixed list', async () => {
+    const { send, records } = await setup();
+    const fixed = {
+      countyCode: { eq: 'B' },
+      category: { eq: 'foundation' },
+      status: { in: ['Inregistrat', 'In Lichidare', 'Radiat', 'Dizolvata'] },
+      publicUtility: { eq: false },
+      incomeTrend: { eq: 'rising' },
+      activity: { eq: 'active' },
+    };
+    const typed = {
+      name: { contains: 'exemplu' },
+      locality: { contains: 'huedin' },
+      registryNumber: { eq: '9/A/2001' },
+      cui: { eq: '9000009' },
+      income: { gte: '9000009' },
+      relation: { eq: 'none' },
+    };
+    const filter = { ...fixed, ...typed };
+    // A new filter needs its place in one of the two groups.
+    const all = ngoFinderFilterSpec.fields.map((field) => field.name);
+    expect(new Set(Object.keys(filter))).toEqual(new Set(all));
+    await send({ filter, ownList: [], ownListLabels: [] });
+    const used = Object.fromEntries(Object.keys(typed).map((field) => [field, true]));
+    expect(records.map((record) => record.filters)).toEqual([{ ...fixed, ...used }]);
+    // At the API these three are texts: a word that is not on the list is not recorded.
+    const words = { countyCode: { eq: 'Xyz' }, category: { eq: 'Xyz' } };
+    await send({ filter: { ...words, status: { in: ['Radiat', 'Xyz'] } } });
+    expect(records[1]?.filters).toEqual({ countyCode: true, category: true, status: true });
   });
 
   it('gives no file without a record', async () => {

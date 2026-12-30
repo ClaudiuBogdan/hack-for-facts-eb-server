@@ -59,7 +59,7 @@ const TAX: Readonly<Partial<Texts<'NgoFinderSignalValue'>>> = {
   no_approved_cui: 'fără CIF legat',
 };
 /** The register's forms; one that is not here stands in the file as the list gives it. */
-const CATEGORY: Readonly<Record<string, string>> = {
+export const CATEGORY: Readonly<Record<string, string>> = {
   association: 'Asociație',
   foundation: 'Fundație',
   federation: 'Federație',
