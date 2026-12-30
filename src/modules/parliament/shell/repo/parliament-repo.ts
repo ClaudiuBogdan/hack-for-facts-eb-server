@@ -876,21 +876,18 @@ const compositeMember = (f: Record<string, unknown>, name: string): unknown => {
  *  (A) NO `choice` — PARTICIPATION: every current logical position contributes,
  *      including conflicting and unknown positions.
  *
- *  (B) WITH `choice` — the group's PLURALITY stance on the vote, i.e. (A) plus an
- *      argmax. A group has no stance in the data — its members each cast a ballot —
- *      so the stance is DERIVED as the choice with the MOST confirmed effective
- *      positions for that group on that vote. Conflicts and unknowns never become a
- *      choice. Three rules are visible in the SQL below:
+ *  (B) WITH `choice` — the group's PLURALITY stance on the vote. A group has no
+ *      stance in the data — its members each cast a ballot — so the stance is DERIVED
+ *      as the choice with the MOST confirmed effective positions for that group on
+ *      that vote. Conflicts and unknowns never become a choice. Two rules:
  *
- *  1. PLURALITY over ALL FOUR choices, nu_a_votat included: "the group mostly did
- *     not show up" is a real, honest answer, so a vote CAN be attributed to
- *     nu_a_votat. Computing it over cast ballots only would silently re-attribute
- *     those votes to whatever the handful of attendees did.
- *  2. A TIE matches NEITHER tied choice — hence STRICT `>` against every other
- *     choice, not `>=`. Picking a winner by sort order would invent a position the
- *     group never took. (Real example: cdep:37014, PSD 38 pentru / 38 nu_a_votat.)
- *  3. A group with NO ballots on a vote never matches — the `> 0` guard, since an
- *     ungrouped aggregate over zero rows still yields one all-zeros row.
+ *  1. PLURALITY over ALL FOUR choices, nu_a_votat included: it is a recorded choice, so
+ *     it is the stance when it is the most frequent one. Without it, those votes would
+ *     go to whatever the other members of the group chose.
+ *  2. A TIE matches NEITHER tied choice — hence STRICT `>` over the other choices, not
+ *     `>=`. Picking a winner by sort order would invent a position the group never
+ *     took. (Real example: cdep:37014, PSD 38 pentru / 38 nu_a_votat.) The same `>`
+ *     keeps out a group whose counts are all zero.
  *
  * `group_name` is matched EXACTLY (surrounding whitespace trimmed, nothing else):
  * ballot observations and the parliamentGroups nomenclator disagree on vocabulary, and
@@ -922,46 +919,25 @@ export const buildGroupVoteCondition = (
       )
     );
   }
-  // Correlated on vote_key, using one representative immutable observation only
-  // for source group spelling. This prevents repeated captures from inflating the
-  // group's tally while preserving exact source vocabulary.
-  const scoped = sql`select 1
-                     from parliament.vote_positions gp
-                     join parliament.vote_observations go
-                       on go.observation_key = gp.representative_observation_key
-                      and go.vote_key = gp.vote_key
-                      and go.privacy_class = 'public'
-                     where gp.vote_key = v.vote_key
-                       and go.group_name = ${group}
-                       and gp.group_name_variant_count = 1
-                       and ${votePositionPopulation('gp')}`;
-  // (A) PARTICIPATION: the group appears on the ballot sheet at all. A bare semi-join
-  // — no `having`, so it stops at the first matching row instead of tallying four
-  // counts per candidate vote.
-  if (rawChoice === undefined) return ok(sql`exists (${scoped})`);
+  // The data side counts the current public positions per vote, member chamber and group
+  // at every load. A joint vote has a row for each chamber; a row whose last position
+  // went away stays, with zeros.
+  const counts = sql`select c.vote_key from parliament.vote_group_counts c
+                     where c.group_name = ${group}`;
+  if (rawChoice === undefined) return ok(sql`v.vote_key in (${counts} and c.positions > 0)`);
 
-  if (
-    typeof rawChoice !== 'string' ||
-    !VOTE_CHOICES.includes(rawChoice as (typeof VOTE_CHOICES)[number])
-  ) {
+  const choice = VOTE_CHOICES.find((c) => c === rawChoice);
+  if (choice === undefined) {
     return err(
       invalidInput(`groupVote.choice must be one of ${VOTE_CHOICES.join(', ')}`, 'groupVote.choice')
     );
   }
-
-  const tally = (choice: string): RawBuilder<unknown> =>
-    sql`count(*) filter (
-      where ${votePositionHasEffectiveChoice('gp')}
-        and gp.effective_choice = ${choice}
-    )`;
-  const target = tally(rawChoice);
-  const beatsEveryOther = VOTE_CHOICES.filter((c) => c !== rawChoice).map(
-    (c) => sql`${target} > ${tally(c)}`
-  );
-  // (B) PLURALITY: the same scoped rows, argmaxed.
+  // The count columns carry the names of the choices.
+  const tally = (c: string): RawBuilder<unknown> => sql`sum(${sql.ref(`c.${c}`)})`;
+  const others = VOTE_CHOICES.filter((c) => c !== choice).map(tally);
   return ok(
-    sql`exists (${scoped}
-                having ${target} > 0 and ${sql.join(beatsEveryOther, sql` and `)})`
+    sql`v.vote_key in (${counts} group by c.vote_key
+                       having ${tally(choice)} > greatest(${sql.join(others)}))`
   );
 };
 
@@ -984,7 +960,7 @@ export const buildGroupVoteCondition = (
  * The title is folded (lower + Romanian diacritics), so
  * `Prezenţa` and `prezenta` are one needle. No title index exists — this is a
  * sequential scan of a 20,745-row table (~65ms measured, count included), which
- * is why it needs no bound guard, unlike `groupVote`.
+ * is why it needs no bound guard.
  *
  * `foldedVoteTitle` and the SELECTED form of this partition (`voteKindExpr`) are
  * declared near the top of the file — `VOTE_SELECT` needs them at module init.
@@ -2656,11 +2632,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       // Capped count (the listSpeeches/listBills pattern): count(*) over a LIMIT
       // cap+1 subselect, issued CONCURRENTLY with the page query. Measured on prod
       // 2026-07-28: 7.6ms unfiltered, 1.1ms for kind:legislative, 65ms for a title
-      // rule — and 330-540ms for the heaviest ALLOWED groupVote filter (a
-      // chamber-only bound), where the page query alone already costs 344-515ms
-      // because its ORDER BY forces the same correlated aggregate over the same
-      // candidate set. The count therefore adds latency only up to the max of the
-      // two, never a second full pass.
+      // rule.
       const [rows, countRow] = await Promise.all([
         db
           .selectFrom('parliament.votes as v')
@@ -2754,9 +2726,8 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     // It is also NOT filter-bounded, for the same reason. It drives the year
     // picker, so applying the caller's filter both contradicts the sentence above
     // (a year the reader can still navigate to would vanish the moment they typed
-    // a search) and puts an unbounded, correlated scan of the 4.16M-row ballot
-    // table behind every keystroke, since `q`/`groupVote` reach vote_records and
-    // nothing here bounds the year. Privacy is the only predicate it keeps.
+    // a search) and scans every title behind each keystroke, since nothing here
+    // bounds the year. Privacy is the only predicate it keeps.
     const yearsWhere = composeWhere([VOTE_PUBLIC, sql`v.vote_date is not null`]);
 
     // Coverage is scoped to the chambers actually asked for (all of them when

@@ -276,7 +276,7 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
    * keyset predicate is excluded, so it does not shrink as the client pages),
    * CAPPED at 10,000 with `totalEstimated:true` flagging the cap — the same
    * contract as listSpeeches. The count is issued concurrently with the page and
-   * carries the same filter, `kind` partition and `groupVote` aggregate included.
+   * carries the same filter, `kind` partition and `groupVote` included.
    */
   listVotes(
     filter: FilterInput,
