@@ -44,7 +44,7 @@ const objectsAndQuery = /* GraphQL */ `
     PUBLISHED
     "No ONRC edition is published."
     UNPUBLISHED
-    "The active edition is not publicly accessible (access withdrawn or outside the accepted privacy policy)."
+    "The active edition is not available now."
     WITHDRAWN
     "This runtime cannot read the publication (migration or grant missing)."
     UNAVAILABLE
@@ -103,9 +103,9 @@ const objectsAndQuery = /* GraphQL */ `
     dimensionPolicyVersion: String
     "The legal-person eligibility policy every profile of the edition carries; null when the edition shows no public profile."
     eligibilityPolicyVersion: String
-    "Moves on every publish, rollback and access withdrawal."
+    "Version of the published edition; it changes whenever the published edition changes."
     publicationEpoch: BigInt
-    "Company access (privacy) epoch: every ONRC event and every public-company privacy change moves it."
+    "Version of what the API may show of the companies; it changes with every new edition and at other times. Compare it only for equality."
     accessEpoch: BigInt
     "Fixed text when not PUBLISHED."
     reason: String
@@ -819,7 +819,7 @@ const objectsAndQuery = /* GraphQL */ `
   }
   "Decided at read time by the data layer."
   enum CompanyMainActivityCurrentness {
-    "Every pin of the refresh (edition and publication epoch, privacy epoch, catalog, policies, corrections) and the company's full fiscal tuple still hold."
+    "Every pin of the refresh (edition and publication epoch, catalog, policies, corrections) and the company's full fiscal tuple still hold."
     CURRENT
     "The last assignment with its dates; inputs moved since. Never called current; no main flags."
     PENDING_REFRESH

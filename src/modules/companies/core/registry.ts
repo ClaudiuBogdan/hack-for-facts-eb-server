@@ -74,6 +74,13 @@ export interface CompanyRegistryEnvelope {
 export const REGISTRY_UNAVAILABLE_REASON =
   'the ONRC registry publication is not readable by this runtime (migration or grant missing)';
 
+/** Why the registry reads as unavailable, as a fixed code for the server's log. */
+export type RegistryUnavailableCause =
+  /** Its views, columns or grants are not readable by this runtime. */
+  | 'registry_unreadable'
+  /** The registry was read, its access epoch was not. */
+  | 'epoch_unreadable';
+
 export const unavailableRegistry = (reason: string = REGISTRY_UNAVAILABLE_REASON) =>
   ({
     source: 'onrc',
@@ -93,8 +100,7 @@ export const unavailableRegistry = (reason: string = REGISTRY_UNAVAILABLE_REASON
 export const REGISTRY_STATE_REASON: Readonly<Record<CompanyRegistryState, string | null>> = {
   published: null,
   unpublished: 'no ONRC edition is published (not an empty registry)',
-  withdrawn:
-    'the active ONRC edition is not publicly accessible (access withdrawn or outside the accepted privacy policy)',
+  withdrawn: 'the ONRC registry edition is not available now',
   unavailable: REGISTRY_UNAVAILABLE_REASON,
 };
 
@@ -181,7 +187,7 @@ export interface CompanyRegistryRecheck {
  * registry, it never degrades: the response is refused.
  */
 export const COMPANY_ACCESS_UNREADABLE_MESSAGE =
-  'company access (core organization privacy) could not be rechecked by this runtime; the response is withheld';
+  'company data could not be read now; try again later';
 
 /**
  * A read lost the ONRC registry capability under its pin: a view, column or
@@ -235,7 +241,7 @@ export interface Pinned<T> {
 }
 
 export const REGISTRY_MOVED_MESSAGE =
-  'the ONRC registry publication or company access changed during the request; retry';
+  'the ONRC registry data changed during the request; retry';
 
 /**
  * The errors by which the registry guard refuses an operation: a scope that

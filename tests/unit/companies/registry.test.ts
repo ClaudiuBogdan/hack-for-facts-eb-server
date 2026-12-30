@@ -23,6 +23,10 @@ import { ok } from 'neverthrow';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  COMPANY_ACCESS_UNREADABLE_MESSAGE,
+  REGISTRY_MOVED_MESSAGE,
+  REGISTRY_STATE_REASON,
+  REGISTRY_UNAVAILABLE_REASON,
   compatStatus,
   displayName,
   isOnrcQualifiedCui,
@@ -43,7 +47,11 @@ import {
 import { makeCompaniesContributor } from '@/modules/companies/shell/contributor.js';
 import { makeCompaniesResolvers } from '@/modules/companies/shell/graphql/resolvers.js';
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
-import { basisValue, profileFromRow } from '@/modules/companies/shell/repo/registry-sql.js';
+import {
+  basisValue,
+  captureRegistryScope,
+  profileFromRow,
+} from '@/modules/companies/shell/repo/registry-sql.js';
 
 import {
   MOVED_SCOPE,
@@ -186,6 +194,64 @@ describe('runPinned: pin once, recheck fresh, retry once', () => {
   });
 });
 
+describe('the registry’s fixed texts', () => {
+  it('say what the caller can do, not why', () => {
+    expect(REGISTRY_STATE_REASON.withdrawn).toBe('the ONRC registry edition is not available now');
+    expect(COMPANY_ACCESS_UNREADABLE_MESSAGE).toBe(
+      'company data could not be read now; try again later'
+    );
+    expect(REGISTRY_MOVED_MESSAGE).toBe(
+      'the ONRC registry data changed during the request; retry'
+    );
+  });
+
+  it('only the moved scope of these three asks for an immediate second read', () => {
+    const readAgain = /changed during the request|republished|repeat the request/u;
+    expect(REGISTRY_MOVED_MESSAGE).toMatch(readAgain);
+    for (const text of [REGISTRY_STATE_REASON.withdrawn, COMPANY_ACCESS_UNREADABLE_MESSAGE])
+      expect(text).not.toMatch(readAgain);
+  });
+
+  it('an unreadable registry gives one reason for every cause; the cause is told as a code', async () => {
+    const causes: string[] = [];
+    const told = (cause: string): void => {
+      causes.push(cause);
+    };
+    const row = {
+      publication_state: 'published',
+      edition_id: '7',
+      publication_epoch: '3',
+      source_snapshot_id: 'snapshot',
+      source_published_at: '2026-08-01',
+      interpretation_version: 'v1',
+      dimension_policy_version: 'v1',
+      eligibility_policy_version: 'v1',
+      access_epoch: null,
+    };
+    const noEpoch = await captureRegistryScope(
+      scriptedDb(() => [row]),
+      told
+    );
+    const noGrant = await captureRegistryScope(
+      scriptedDb(() => {
+        throw Object.assign(new Error('denied'), { code: '42501' });
+      }),
+      told
+    );
+    const read = await captureRegistryScope(
+      scriptedDb(() => [{ ...row, access_epoch: '11' }]),
+      told
+    );
+    for (const scope of [noEpoch, noGrant])
+      expect(scope._unsafeUnwrap()).toMatchObject({
+        state: 'unavailable',
+        reason: REGISTRY_UNAVAILABLE_REASON,
+      });
+    expect(read._unsafeUnwrap()).toMatchObject({ state: 'published', reason: null });
+    expect(causes).toEqual(['epoch_unreadable', 'registry_unreadable']);
+  });
+});
+
 describe('the edition input contract', () => {
   it('normalizes identifiers exactly like the edition: the 25 white-space code points out, upper-cased', () => {
     const nbsp = String.fromCodePoint(0xa0);
@@ -298,6 +364,9 @@ class ScriptedDriver extends DummyDriver {
     });
   }
 }
+
+const scriptedDb = (rowsFor: () => readonly unknown[]): Kysely<ProdDatabase> =>
+  new Kysely<ProdDatabase>({ dialect: dummyDialect(rowsFor) });
 
 const dummyDialect = (rowsFor: (sql: string) => readonly unknown[] = () => []) => ({
   createAdapter: () => new PostgresAdapter(),
