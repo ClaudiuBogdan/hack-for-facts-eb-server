@@ -476,8 +476,8 @@ describe('getBillDossierViewKeys — a dup_review mark quarantines the WHOLE gro
   it('blends a clean resolved pair', async () => {
     const repo = makeParliamentRepo(
       makeCannedDb([
-        { bill_key: 'A', is_canonical: true, dup_review: null },
-        { bill_key: 'B', is_canonical: false, dup_review: null },
+        { bill_key: 'A', is_canonical: true, dup_review: null, privacy_class: 'public' },
+        { bill_key: 'B', is_canonical: false, dup_review: null, privacy_class: 'public' },
       ])
     );
     expect((await repo.getBillDossierViewKeys('A'))._unsafeUnwrap()).toEqual(['A', 'B']);
@@ -488,8 +488,13 @@ describe('getBillDossierViewKeys — a dup_review mark quarantines the WHOLE gro
     // count rule alone would blend it. The mark must win.
     const repo = makeParliamentRepo(
       makeCannedDb([
-        { bill_key: 'A', is_canonical: true, dup_review: null },
-        { bill_key: 'B', is_canonical: false, dup_review: 'law_inconsistent' },
+        { bill_key: 'A', is_canonical: true, dup_review: null, privacy_class: 'public' },
+        {
+          bill_key: 'B',
+          is_canonical: false,
+          dup_review: 'law_inconsistent',
+          privacy_class: 'public',
+        },
       ])
     );
     expect((await repo.getBillDossierViewKeys('A'))._unsafeUnwrap()).toEqual(['A']);

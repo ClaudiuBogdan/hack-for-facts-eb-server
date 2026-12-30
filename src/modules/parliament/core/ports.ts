@@ -205,6 +205,7 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
    * Dossier view set: [billKey] plus its resolved-pair dup-group sibling (the
    * suppressed navetă twin) when and only when the group is exactly 2 views
    * with exactly 1 canonical. Ambiguous review groups return [billKey] alone.
+   * Only public views are named; an unknown or not public billKey returns [].
    */
   getBillDossierViewKeys(billKey: string): Promise<Result<readonly string[], ApiError>>;
   /**

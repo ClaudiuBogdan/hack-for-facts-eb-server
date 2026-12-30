@@ -388,6 +388,12 @@ const MEMBER_SELECT = [
   attrText('m.attrs', 'cv_pdf_url').as('cv_pdf_url'),
 ] as const;
 
+const BILL_PUBLIC = sql<SqlBool>`b.privacy_class = 'public'`;
+/** The bill whose key stands in `column` is public. */
+const billIsPublic = (column: string): RawBuilder<boolean> =>
+  sql<boolean>`exists (select 1 from parliament.bills named
+  where named.bill_key = ${sql.ref(column)} and named.privacy_class = 'public')`;
+
 const VOTE_SELECT = [
   'v.vote_key',
   'v.chamber',
@@ -1871,7 +1877,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     // PARLIAMENT_CONTRACT §3 (LOCKED): the default-visible bill list is the B1 CANONICAL
     // set only. Without this the list double-surfaces bicameral bills (22,248 suppressed
     // navetă twins as of the 2026-07-01 finish-wave). Applied to BOTH the rows and the
-    // count `where` (shared below). Explicit-key reads (findBill, lineage) stay unfiltered.
+    // count `where` (shared below). Explicit-key reads (findBill, lineage) give a twin too.
     const where = composeWhere([...condsRes.value, sql<boolean>`b.is_canonical`]);
     try {
       const rows = await db
@@ -1971,6 +1977,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .selectFrom('parliament.bills as b')
         .select(BILL_SELECT)
         .where('b.bill_key', '=', billKey)
+        .where(BILL_PUBLIC)
         .limit(1)
         .executeTakeFirst();
       return ok(row === undefined ? null : mapBill(row));
@@ -1983,25 +1990,29 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   // view, not a complete dossier — its suppressed navetă twin owns its own
   // events/documents/vote links (657k/38k/6.2k platform-wide, panel tie-break).
   // Returns every bill_key whose children belong in the requested bill's dossier:
-  //   - the bill itself, always;
+  //   - the bill itself; none when it is unknown or not public;
   //   - its dup-group siblings ONLY when the group is a RESOLVED PAIR (exactly
   //     2 views, exactly 1 canonical). Ambiguous multi-Senate review groups
   //     (3+ views or 0/2+ canonicals) stay single-view — they are review
   //     clusters, not accepted dossiers, and must never be blended.
+  // The class is asked AFTER the pair rule: the rule counts every view of the group.
   const getBillDossierViewKeys = async (
     billKey: string
   ): Promise<Result<readonly string[], ApiError>> => {
     try {
       const rows = await db
-        .selectFrom('parliament.bills as b')
-        .select(['b.bill_key', 'b.is_canonical'])
+        .selectFrom('parliament.bills as own')
+        .innerJoin('parliament.bills as b', (join) =>
+          join.on(sql<SqlBool>`b.bill_key = own.bill_key or b.dup_group_id = own.dup_group_id`)
+        )
+        .select(['b.bill_key', 'b.is_canonical', 'b.privacy_class'])
         // dup_review is deliberately UNBOUND in ParliamentBillsTable (internal
         // dedup provenance) — read it as a raw expression, not a binding.
         .select(sql<string | null>`b.dup_review`.as('dup_review'))
-        .where(
-          sql<SqlBool>`b.dup_group_id is not null and b.dup_group_id = (select b2.dup_group_id from parliament.bills b2 where b2.bill_key = ${billKey})`
-        )
+        .where('own.bill_key', '=', billKey)
         .execute();
+      const publicKeys = rows.filter((r) => r.privacy_class === 'public').map((r) => r.bill_key);
+      if (!publicKeys.includes(billKey)) return ok([]);
       const canonicalCount = rows.filter((r) => r.is_canonical).length;
       // A review mark on ANY member quarantines the WHOLE group. This makes the
       // "dup-review groups are never blended" promise self-enforcing rather
@@ -2013,8 +2024,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       const underReview = rows.some((r) => r.dup_review !== null);
       if (rows.length === 2 && canonicalCount === 1 && !underReview) {
         // Requested view first so downstream merges keep a stable anchor.
-        const keys = rows.map((r) => r.bill_key);
-        return ok([billKey, ...keys.filter((k) => k !== billKey)]);
+        return ok([billKey, ...publicKeys.filter((k) => k !== billKey)]);
       }
       return ok([billKey]);
     } catch (e) {
@@ -2311,6 +2321,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .innerJoin('parliament.sittings as st', 'st.sitting_key', 'l.sitting_key')
         .innerJoin('parliament.sitting_agendas as a', 'a.agenda_key', 'l.agenda_key')
         .innerJoin('parliament.sitting_agenda_items as i', 'i.agenda_item_key', 'l.agenda_item_key')
+        .innerJoin('parliament.bills as b', 'b.bill_key', 'l.bill_key')
         .select([
           'l.agenda_key',
           'l.agenda_item_key',
@@ -2326,6 +2337,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
                                   else 'cdep:' || st.stenogram_ids end`.as('stenogram_session_key'),
         ])
         .where('l.bill_key', '=', billKey)
+        .where(BILL_PUBLIC)
         // Default-deny across EVERY table the row exposes: a public link must
         // not leak a restricted agenda, sitting or point through its join.
         .where('l.privacy_class', '=', 'public')
@@ -2560,6 +2572,9 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     const built = toConditionBuilders(votesFilterSpec, physical as FilterInput);
     if (built.isErr()) return err(built.error);
     const conds: RawBuilder<unknown>[] = [...built.value];
+    if (fieldFilter(filter, 'billKey')?.['eq'] !== undefined) {
+      conds.push(billIsPublic('v.bill_key'));
+    }
 
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
@@ -4222,6 +4237,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .select(BILL_SELECT)
         .where(sql`bal.target_act_id`, '=', sql`${actId}::bigint`)
         .where('bal.resolution_status', '=', 'linked')
+        .where(BILL_PUBLIC)
         .execute();
       return ok(rows.map((r) => mapBill(r)));
     } catch (e) {
@@ -4237,6 +4253,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .select('v.vote_key')
         .where('v.bill_key', '=', billKey)
         .where('v.privacy_class', '=', 'public')
+        .where(billIsPublic('v.bill_key'))
         .limit(COHESION_VOTE_CAP + 1)
         .execute();
       return ok(rows.map((r) => r.vote_key));
@@ -4887,6 +4904,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .selectFrom('parliament.bills as b')
         .select([...BILL_SELECT, sql<string>`count(*) over ()`.as('total')])
         .where(linked)
+        .where(BILL_PUBLIC)
         .orderBy(billOrderBy('updated_desc'))
         .limit(cap)
         .execute();
@@ -4981,15 +4999,18 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
           //
           // The coalesce is the same one the bills union uses — a referral can be
           // filed against a suppressed twin, and the reader must land on the
-          // canonical dossier rather than a page that redirects away.
+          // canonical dossier rather than a page that redirects away. The class asked
+          // is that of the bill whose key is given.
           sql<string | null>`(
-            select coalesce(lb.canonical_bill_key, lb.bill_key)
+            select b.bill_key
             from parliament.committee_bill_links cbl
             join parliament.bills lb on lb.bill_key = cbl.bill_key
+            join parliament.bills b
+              on b.bill_key = coalesce(lb.canonical_bill_key, lb.bill_key) and ${BILL_PUBLIC}
             where cbl.committee_document_key = cd.committee_document_key
               and cbl.resolution_status = 'linked'
               and cbl.privacy_class = 'public'
-            order by coalesce(lb.canonical_bill_key, lb.bill_key)
+            order by b.bill_key
             limit 1
           )`.as('bill_key'),
           ord.as('ord'),

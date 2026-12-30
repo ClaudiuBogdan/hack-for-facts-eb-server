@@ -77,7 +77,8 @@ const DDL = `
     canonical_bill_key text,
     attrs jsonb not null default '{}'::jsonb,
     source_updated_at timestamptz,
-    updated_at timestamptz not null default now()
+    updated_at timestamptz not null default now(),
+    privacy_class text not null default 'public'
   );
   create table parliament.bill_lifecycle_current (
     bill_key text primary key,
@@ -261,9 +262,9 @@ describe('listCommitteeDocuments — privacy and one-bill-per-document, on real 
 
     const matches = res.value.items.filter((d) => d.committeeDocumentKey === 'doc-two-links');
     expect(matches).toHaveLength(1);
-    // Both link rows resolve to 'bill-public' or, through the twin, to
-    // 'bill-linked' — whichever is picked, it must be a CANONICAL key.
-    expect(['bill-public', 'bill-linked']).toContain(matches[0]?.billKey);
+    // The link rows resolve to 'bill-public' and, through the twin, to
+    // 'bill-linked': the first of the two CANONICAL keys is given.
+    expect(matches[0]?.billKey).toBe('bill-linked');
     // Cursors stay 1:1 with the nodes; a fan-out would have produced two edges
     // sharing one (ord, key) and a page boundary that skips a row.
     expect(res.value.cursors).toHaveLength(res.value.items.length);
