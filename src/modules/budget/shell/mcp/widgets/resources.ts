@@ -23,6 +23,7 @@ export const makeBudgetMcpResources = (
     name: 'budget-ranking-widget',
     uri: BUDGET_RANKING_WIDGET_URI,
     previousUris: [
+      'ui://transparenta/budget-ranking.33b248baa9e6.html',
       'ui://transparenta/budget-ranking.a7e9d5e91923.html',
       'ui://transparenta/budget-ranking.2f622c695905.html',
       'ui://transparenta/budget-ranking.36223f112e30.html',
