@@ -52,6 +52,9 @@ import { fakeAnalysisRepo, generation, statsRead as fakeStats, verdict } from '.
 
 import type { AnalysisScope } from '@/modules/procurement/core/analysis-scope.js';
 
+/** The one sentence of a refusal to repeat; the cause is the log's `reason` only. */
+const REPUBLISHED = 'this answer could not be confirmed; repeat the request';
+
 const row = (over: Partial<CaMoneyRow> = {}): CaMoneyRow => ({
   valueKind: 'awarded',
   status: 'awarded',
@@ -790,7 +793,27 @@ describe('the money-build contract source', () => {
     const result = await analysisStats(deps(fake.port, moved), {
       scope: { grain: 'contract', supplierCui: PUBLIC },
     });
-    expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(result._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
+  });
+
+  it('refuses a build it did not issue, with a code of its own for the log', async () => {
+    const source = makeCaMoneyAnalysisSource(fakePort().port, d6Port());
+    const gen = (await source.generation())._unsafeUnwrap();
+    if (gen === null) throw new Error('the fixture has a build');
+    const read = await source.statsFor(
+      { grain: 'contract', table: 'fact' } as never,
+      { grain: 'contract' },
+      { ...gen, buildId: '999' }
+    );
+    expect(read._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'money_build_moved',
+    });
   });
 
   it('serves the anchor series measures and abstains on distinct counts', async () => {
@@ -1198,6 +1221,9 @@ describe('contract breakdowns from the money build (slice b)', () => {
       await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier' })
     )._unsafeUnwrap()[0];
     expect(block?.meta.answerability).toBe('abstained');
+    expect(block?.meta.caveats).toContain(
+      'this supplier breakdown could not be read; try again later'
+    );
     expect(block?.buckets).toEqual([]);
     expect(fake.reads).toEqual([]);
     // The names view not readable (no registry fallback for contract rankings): abstains too.
@@ -1209,6 +1235,9 @@ describe('contract breakdowns from the money build (slice b)', () => {
       })
     )._unsafeUnwrap()[0];
     expect(noView?.meta.answerability).toBe('abstained');
+    expect(noView?.meta.caveats).toContain(
+      'this supplier breakdown could not be read; try again later'
+    );
     expect(noView?.buckets).toEqual([]);
     // A breakdown that shows no supplier code is unaffected.
     const cpv = (
@@ -1232,7 +1261,11 @@ describe('contract breakdowns from the money build (slice b)', () => {
       scope: { grain: 'contract' },
       dimension: 'supplier',
     });
-    expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(result._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
   });
 
   it('re-checks D6 after a facets answer is assembled, whatever block read last', async () => {
@@ -1251,7 +1284,11 @@ describe('contract breakdowns from the money build (slice b)', () => {
       scope: { grain: 'contract' },
       dimensions: ['supplier', 'authority'],
     });
-    expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(result._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
   });
 
   it('ranks only keys with a record in scope, by value only when a ranked key has money', () => {
@@ -1653,7 +1690,11 @@ describe('national supplier ranking skeletons (PROC-82X4 slice 1)', () => {
     w.state.held?.release();
     w.state.held = null;
     const read = await pending;
-    expect(read._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+    expect(read._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
   });
 
   it('runs at most the admitted full rankings at once, refusing as busy past the wait', async () => {
@@ -1737,8 +1778,9 @@ describe('the final names-gate check of a contract supplier answer (PROC-82X4 re
       },
       { scope: { grain: 'contract' }, dimension: 'supplier', topN: 10 }
     );
-    expect(refused._unsafeUnwrapErr()).toMatchObject({
+    expect(refused._unsafeUnwrapErr()).toEqual({
       type: 'ServiceUnavailable',
+      message: REPUBLISHED,
       reason: 'republished',
     });
     expect(JSON.stringify(refused._unsafeUnwrapErr())).not.toContain(PUBLIC);
@@ -1774,7 +1816,11 @@ describe('the final names-gate check of a contract supplier answer (PROC-82X4 re
       },
       { scope: { grain: 'contract' }, dimension: 'supplier', topN: 10 }
     );
-    expect(refused._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+    expect(refused._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
     expect(JSON.stringify(refused._unsafeUnwrapErr())).not.toContain(PUBLIC);
   });
 });

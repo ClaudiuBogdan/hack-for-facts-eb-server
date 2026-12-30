@@ -69,7 +69,7 @@ export const makeCommitmentDashboardTool = (repo: CommitmentDashboardRepo): Kern
       plan.mode === 'percent_gdp'
         ? '% of GDP'
         : request.normalization.startsWith('PER_CAPITA')
-          ? plan.currency + ' per resident'
+          ? plan.currency + ' per inhabitant (domicile on 1 January)'
           : plan.currency;
     const meta = {
       ...(movementExceptions !== undefined && {
