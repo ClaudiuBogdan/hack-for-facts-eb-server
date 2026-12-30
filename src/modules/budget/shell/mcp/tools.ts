@@ -103,8 +103,8 @@ const n = (x: number): string => String(x);
 const UNITS: Readonly<Record<BudgetNormalization, string>> = {
   TOTAL: 'RON',
   TOTAL_EURO: 'EUR',
-  PER_CAPITA: 'RON per resident',
-  PER_CAPITA_EURO: 'EUR per resident',
+  PER_CAPITA: 'RON per inhabitant (domicile on 1 January)',
+  PER_CAPITA_EURO: 'EUR per inhabitant (domicile on 1 January)',
   PERCENT_GDP: '% of GDP',
 };
 
@@ -354,7 +354,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     title: 'Clasament bugetar Transparenta.eu',
     ui: { resourceUri: BUDGET_RANKING_WIDGET_URI },
     description:
-      'Ranks public entities by execution income, expenses (cheltuieli) or balance for one period. Per-resident modes rank by perCapita, others by amount. The result names the ranking field and unit. Ascending shows the smallest first.',
+      'Ranks public entities by execution income, expenses (cheltuieli) or balance for one period. Per-inhabitant modes (domicile on 1 January) rank by perCapita, others by amount. The result names the ranking field and unit. Ascending shows the smallest first.',
     inputShape: {
       excludeTransfers: reportedOnly,
       year: z.number().int().describe('Reporting year.'),

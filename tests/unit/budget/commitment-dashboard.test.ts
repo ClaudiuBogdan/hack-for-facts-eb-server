@@ -166,8 +166,8 @@ describe('effective dashboard units and filing attribution', () => {
   it.each([
     ['TOTAL', 'USD', true, 'USD', true],
     ['TOTAL_EURO', 'RON', false, 'EUR', false],
-    ['PER_CAPITA', 'USD', false, 'USD per resident', false],
-    ['PER_CAPITA_EURO', 'USD', true, 'EUR per resident', true],
+    ['PER_CAPITA', 'USD', false, 'USD per inhabitant (domicile on 1 January)', false],
+    ['PER_CAPITA_EURO', 'USD', true, 'EUR per inhabitant (domicile on 1 January)', true],
     ['PERCENT_GDP', 'USD', true, '% of GDP', false],
   ] as const)(
     'reports %s in the effective units for %s',
