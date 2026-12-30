@@ -125,6 +125,7 @@ export interface ParliamentBillsTable {
   // derive recomputes the whole table every load and its divergence from attrs is a
   // BLOCKING gate term, so the column cannot go stale silently.
   decision_chamber: string | null;
+  privacy_class: string; // 'public' | 'restricted' (migration 20260701T171000)
   attrs: Jsonb;
   source_updated_at: Tstz | null;
   updated_at: Tstz | null;

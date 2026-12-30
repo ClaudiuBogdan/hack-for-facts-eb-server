@@ -35,6 +35,8 @@ beforeAll(async () => {
       division_number text, bill_key text, law_reference text, source_url text,
       resolution_status text, resolution_method text, resolved_display_bill_key text,
       privacy_class text not null default 'public', attrs jsonb not null default '{}');
+    create table parliament.bills (
+      bill_key text primary key, privacy_class text not null default 'public');
     create table parliament.vote_group_counts (
       vote_key text not null, member_chamber text not null, group_name text not null,
       pentru integer not null default 0, impotriva integer not null default 0,

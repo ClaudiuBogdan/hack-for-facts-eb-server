@@ -169,8 +169,8 @@ describe('kind — the buckets are an ordered, disjoint, exhaustive partition', 
   });
 
   it('an `in` of several buckets ORs the disjoint predicates', async () => {
-    const { page } = await compileVotes({ kind: { in: ['amendment', 'procedural'] } });
-    expect(page.sql).toContain(' or ');
+    const { page, count } = await compileVotes({ kind: { in: ['amendment', 'procedural'] } });
+    expect(count.sql).toContain(' or ');
     const amendment = VOTE_KIND_TITLE_RULES.find((r) => r.kind === 'amendment');
     const procedural = VOTE_KIND_TITLE_RULES.find((r) => r.kind === 'procedural');
     expect(page.parameters).toContain(amendment?.pattern);

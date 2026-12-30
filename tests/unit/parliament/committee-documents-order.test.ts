@@ -263,7 +263,7 @@ describe('listCommitteeDocuments — the privacy gate and the edge cursors', () 
     expect(text).toContain('from parliament.committee_bill_links cbl');
     expect(text).toContain('limit 1');
     // Deterministic pick, not an arbitrary one.
-    expect(text).toContain('order by coalesce(lb.canonical_bill_key, lb.bill_key)');
+    expect(text).toContain('order by b.bill_key');
   });
 
   it('mints one cursor per row, and an EDGE cursor replays like endCursor', async () => {
