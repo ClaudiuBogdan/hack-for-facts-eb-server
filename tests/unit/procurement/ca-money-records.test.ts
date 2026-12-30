@@ -36,7 +36,7 @@ import type { AnalysisScope } from '@/modules/procurement/core/analysis-scope.js
 import type { CaRecord } from '@/modules/procurement/core/ca-records.js';
 
 /** The one sentence of a refusal to repeat; the cause is the log's `reason` only. */
-const REPUBLISHED = 'the data was republished during this request; repeat the request';
+const REPUBLISHED = 'this answer could not be confirmed; repeat the request';
 
 const AS_OF = '2026-11-28T10:00:00.000000Z';
 const PUBLIC = '14837428';

@@ -20,7 +20,7 @@ import {
 import { serviceUnavailable } from '@/modules/shared/index.js';
 
 /** The one sentence of a refusal to repeat; the cause is the log's `reason` only. */
-const REPUBLISHED = 'the data was republished during this request; repeat the request';
+const REPUBLISHED = 'this answer could not be confirmed; repeat the request';
 
 const request = (over: Partial<Parameters<typeof parseTotalsRequest>[0]> = {}): TotalsRequest =>
   parseTotalsRequest({

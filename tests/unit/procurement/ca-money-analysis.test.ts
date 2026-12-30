@@ -53,7 +53,7 @@ import { fakeAnalysisRepo, generation, statsRead as fakeStats, verdict } from '.
 import type { AnalysisScope } from '@/modules/procurement/core/analysis-scope.js';
 
 /** The one sentence of a refusal to repeat; the cause is the log's `reason` only. */
-const REPUBLISHED = 'the data was republished during this request; repeat the request';
+const REPUBLISHED = 'this answer could not be confirmed; repeat the request';
 
 const row = (over: Partial<CaMoneyRow> = {}): CaMoneyRow => ({
   valueKind: 'awarded',
@@ -1221,7 +1221,9 @@ describe('contract breakdowns from the money build (slice b)', () => {
       await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier' })
     )._unsafeUnwrap()[0];
     expect(block?.meta.answerability).toBe('abstained');
-    expect(block?.meta.caveats).toContain('this supplier breakdown could not be read');
+    expect(block?.meta.caveats).toContain(
+      'this supplier breakdown could not be read; try again later'
+    );
     expect(block?.buckets).toEqual([]);
     expect(fake.reads).toEqual([]);
     // The names view not readable (no registry fallback for contract rankings): abstains too.
@@ -1233,6 +1235,9 @@ describe('contract breakdowns from the money build (slice b)', () => {
       })
     )._unsafeUnwrap()[0];
     expect(noView?.meta.answerability).toBe('abstained');
+    expect(noView?.meta.caveats).toContain(
+      'this supplier breakdown could not be read; try again later'
+    );
     expect(noView?.buckets).toEqual([]);
     // A breakdown that shows no supplier code is unaffected.
     const cpv = (
