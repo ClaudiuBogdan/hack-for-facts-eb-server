@@ -35,6 +35,9 @@ import { fakeAnalysisRepo } from './analysis-fakes.js';
 import type { AnalysisScope } from '@/modules/procurement/core/analysis-scope.js';
 import type { CaRecord } from '@/modules/procurement/core/ca-records.js';
 
+/** The one sentence of a refusal to repeat; the cause is the log's `reason` only. */
+const REPUBLISHED = 'the data was republished during this request; repeat the request';
+
 const AS_OF = '2026-11-28T10:00:00.000000Z';
 const PUBLIC = '14837428';
 const HIDDEN = '14837429';
@@ -483,7 +486,11 @@ describe('money-build contract records: a supplier scope’s fresh D6 check runs
     const answer = await analysisRecords(deps, {
       scope: { grain: 'contract', supplierCui: PUBLIC, year: 2025 },
     });
-    expect(answer._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(answer._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
     expect(fresh).toBeGreaterThan(0);
     expect(events.indexOf('details')).toBeGreaterThanOrEqual(0);
     // The last fresh D6 read follows the details read.
@@ -565,7 +572,10 @@ describe('money-build contract records: details the views do not hold', () => {
   it('answers a failed details read as its error (retryable), never a page without details', async () => {
     for (const failure of [
       timeoutError('Contract-award read timed out.'),
-      serviceUnavailable('the supplier names view changed during this request', 'republished'),
+      serviceUnavailable(
+        'contract-award data was republished during this request; repeat the request',
+        'republished'
+      ),
     ]) {
       const deps = depsOf(fakeBuild(FACTS).port, detailsPort([], err(failure)));
       const answer = await analysisRecords(deps, { scope: { grain: 'contract', year: 2025 } });
@@ -593,7 +603,11 @@ describe('money-build contract records: gates as the figures', () => {
       scope: { grain: 'contract', supplierCui: PUBLIC, year: 2025 },
     });
     expect(fresh).toBe(3);
-    expect(answer._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(answer._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
     // Without a supplier scope no extra read is made.
     fresh = 0;
     const plain = await analysisRecords(depsOf(fakeBuild(FACTS).port, detailsPort(), dropping), {
@@ -610,7 +624,11 @@ describe('money-build contract records: gates as the figures', () => {
     const answer = await analysisRecords(deps, {
       scope: { grain: 'contract', supplierCui: PUBLIC, year: 2025 },
     });
-    expect(answer._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(answer._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_scope_moved',
+    });
     expect(build.pages).toBe(0);
   });
 

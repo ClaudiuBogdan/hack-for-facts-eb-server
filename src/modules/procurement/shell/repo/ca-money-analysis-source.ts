@@ -56,6 +56,7 @@ import {
 } from '../../core/ca-money-analysis.js';
 import { CA_MONEY_DIMENSIONS } from '../../core/ca-money-scope.js';
 import { servedCaFloor } from '../../core/money-totals.js';
+import { dataRepublished } from '../../core/republished.js';
 import { clearsSupplierCode } from '../../core/supplier-naming.js';
 
 import type { AnalysisScope } from '../../core/analysis-scope.js';
@@ -85,11 +86,6 @@ export interface CaMoneyAnalysisSource {
   /** A supplier scope this source reads nothing for (not public now, or no ref in the build). */
   supplierWithheld(scope: AnalysisScope, gen: ActiveGeneration): Promise<Result<boolean, ApiError>>;
 }
-
-const REPUBLISHED = (): ApiError =>
-  serviceUnavailable(
-    'the supplier privacy list or the money build moved during this request; repeat the request'
-  );
 
 /** What a build id this source issued stands for. */
 interface Issued {
@@ -211,8 +207,7 @@ const shownCodesOf = (ranked: CaRanked): string[] =>
   );
 
 /** A supplier breakdown that cannot read the names gate: abstains, never shows a code unchecked. */
-const NAMES_UNAVAILABLE =
-  'this supplier breakdown is withheld: the supplier names gate could not be read, so no supplier code is shown';
+const NAMES_UNAVAILABLE = 'this supplier breakdown could not be read';
 
 export const makeCaMoneyAnalysisSource = (
   port: CaMoneyPort,
@@ -350,13 +345,14 @@ export const makeCaMoneyAnalysisSource = (
     listsSuppliers = false
   ): Promise<Result<{ readonly value: T; readonly withheld: boolean }, ApiError>> => {
     const source = issued.get(gen.buildId);
-    if (source === undefined) return err(REPUBLISHED());
+    if (source === undefined) return err(dataRepublished('money_build_moved'));
     let isPublic: ((code: string) => boolean) | null = null;
     if (d6 !== undefined && (listsSuppliers || query.filters.supplierCode !== null)) {
       const codes = await d6.publicSupplierCodes();
       if (codes.isErr()) return err(codes.error);
       // Every answer about a supplier is decided under the key its envelope names.
-      if (disclosureKeyOf(codes.value) !== (gen.disclosureKey ?? 'off')) return err(REPUBLISHED());
+      if (disclosureKeyOf(codes.value) !== (gen.disclosureKey ?? 'off'))
+        return err(dataRepublished('supplier_list_moved'));
       isPublic = (code) => codes.value.has(code);
     }
     const code = query.filters.supplierCode;
@@ -396,7 +392,8 @@ export const makeCaMoneyAnalysisSource = (
     if (d6 !== undefined && code !== null) {
       const fresh = await d6.publicSupplierCodes({ fresh: true });
       if (fresh.isErr()) return err(fresh.error);
-      if (disclosureKeyOf(fresh.value) !== gen.disclosureKey) return err(REPUBLISHED());
+      if (disclosureKeyOf(fresh.value) !== gen.disclosureKey)
+        return err(dataRepublished('supplier_list_moved'));
     }
     return ok({ value: value.value, withheld });
   };
@@ -539,7 +536,9 @@ export const makeCaMoneyAnalysisSource = (
     if (d6 === undefined) return ok(null);
     const fresh = await d6.publicSupplierCodes({ fresh: true });
     if (fresh.isErr()) return err(fresh.error);
-    return disclosureKeyOf(fresh.value) === gen.disclosureKey ? ok(null) : err(REPUBLISHED());
+    return disclosureKeyOf(fresh.value) === gen.disclosureKey
+      ? ok(null)
+      : err(dataRepublished('supplier_list_moved'));
   };
 
   /**
@@ -633,11 +632,12 @@ export const makeCaMoneyAnalysisSource = (
   ): Promise<Result<AnalysisBreakdownRead, ApiError>> => {
     // The skeleton was decided under the D6 set this request's key names.
     const source = issued.get(gen.buildId);
-    if (source === undefined) return err(REPUBLISHED());
+    if (source === undefined) return err(dataRepublished('money_build_moved'));
     if (d6 !== undefined) {
       const codes = await d6.publicSupplierCodes();
       if (codes.isErr()) return err(codes.error);
-      if (disclosureKeyOf(codes.value) !== gen.disclosureKey) return err(REPUBLISHED());
+      if (disclosureKeyOf(codes.value) !== gen.disclosureKey)
+        return err(dataRepublished('supplier_list_moved'));
     }
     const shownCodes = shownCodesOf(skeleton);
     const naming = await namesPort.clearedNamesOf(namesBuildId, shownCodes);
@@ -736,7 +736,7 @@ export const makeCaMoneyAnalysisSource = (
     if (read.isErr()) return err(read.error);
     // The gate found this supplier scope readable; withheld now means D6 or the names view moved
     // during the request: refused as retryable, never a page of zero (Sol round 2).
-    if (read.value.withheld) return err(REPUBLISHED());
+    if (read.value.withheld) return err(dataRepublished('supplier_scope_moved'));
     const { page: found, details } = read.value.value;
     return ok({
       total: String(found.total),
