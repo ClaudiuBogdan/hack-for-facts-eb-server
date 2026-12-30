@@ -31,6 +31,12 @@ export const publicEntityIdentitySql = (cuiColumn: string): RawBuilder<SqlBool> 
   sql<SqlBool>`(${organizationIdentifierIsServable(cuiColumn)}
     and (o.org_id is null or ${organizationRowIsPublic('o.privacy_class')}))`;
 
+/** The same rule on a fact line `eli`, for a filter by report: it names an institution by its report. */
+export const lineMayBeShown = (): RawBuilder<SqlBool> =>
+  sql<SqlBool>`(${organizationIdentifierIsServable('eli.entity_cui')}
+    and not exists (select from core.organizations o where o.cui = eli.entity_cui
+      and (${organizationRowIsPublic('o.privacy_class')}) is not true))`;
+
 /** Budget display policy; the caller joins organization evidence before using it. */
 export const budgetEntityNameSql = (cui: Cond): Cond =>
   sql`coalesce(e.name, case when ${organizationRowIsPublic('o.privacy_class')} then o.name end, ${cui})`;

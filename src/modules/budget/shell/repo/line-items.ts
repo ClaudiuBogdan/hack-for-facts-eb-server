@@ -12,6 +12,7 @@ import { err, ok, type Result } from 'neverthrow';
 import {
   type ApiError,
   type CursorPage,
+  type FilterInput,
   buildNextCursor,
   databaseError,
   decodeCursor,
@@ -54,6 +55,7 @@ import {
   type ExecutionRow,
 } from './mappers.js';
 import { availableSingleYearMoneyFactor } from './money-factor.js';
+import { readServableCodes, servableFactFilter, servableOrNull } from './servable-entities.js';
 import {
   ACCOUNT_CATEGORY_LABELS,
   EXECUTION_AMOUNT_COLUMN,
@@ -119,6 +121,13 @@ export const makeLineItemReads = (ctx: BudgetRepoContext) => {
     'eli.anomaly',
   ] as const;
 
+  /** The codes on these lines that may be shown. */
+  const servableOn = (rows: readonly ExecutionRow[]) =>
+    readServableCodes(
+      db,
+      rows.flatMap((r) => [r.entity_cui, r.main_creditor_cui ?? []].flat())
+    );
+
   const listExecutionLineItems = async (
     q: BudgetFactQuery
   ): Promise<Result<CursorPage<ExecutionLineItem>, ApiError>> => {
@@ -167,8 +176,14 @@ export const makeLineItemReads = (ctx: BudgetRepoContext) => {
       cursorKeys = decoded.value.keys;
     }
 
+    let filter: FilterInput;
+    try {
+      filter = await servableFactFilter(db, q.filter);
+    } catch (error) {
+      return err(databaseError('listExecutionLineItems failed', error));
+    }
     const fm = await fundingMap.load();
-    const translated = prepareFundingFactFilter(q.filter, fm.toStoredId);
+    const translated = prepareFundingFactFilter(filter, fm.toStoredId);
     const physical = omitFields(translated, [...BUDGET_FACT_VIRTUAL_FIELDS]);
     const built = toConditionBuilders(budgetFactKernelSpec, physical);
     if (built.isErr()) return err(built.error);
@@ -214,7 +229,21 @@ export const makeLineItemReads = (ctx: BudgetRepoContext) => {
           .orderBy(sql`eli.${sql.ref(amountCol)} ${dirSql(dir)} nulls last`)
           .orderBy('eli.execution_line_item_id', dir);
       }
-      const rows = (await query.limit(limit + 1).execute()) as ExecutionRow[];
+      query = query.limit(limit + 1);
+      // Every line names its institution, also when the filter names none. The codes of a page are
+      // asked after it is read; a page with one that may not be shown is read again without it.
+      let page = (await query.execute()) as ExecutionRow[];
+      let servable = await servableOn(page);
+      while (page.some((r) => !servable.has(r.entity_cui))) {
+        const withheld = page.flatMap((r) => (servable.has(r.entity_cui) ? [] : [r.entity_cui]));
+        query = query.where('eli.entity_cui', 'not in', [...new Set(withheld)]);
+        page = await query.execute();
+        servable = await servableOn(page);
+      }
+      const rows = page.map((r) => ({
+        ...r,
+        main_creditor_cui: servableOrNull(r.main_creditor_cui, servable),
+      }));
 
       const hasMore = rows.length > limit;
       const pageRows = hasMore ? rows.slice(0, limit) : rows;

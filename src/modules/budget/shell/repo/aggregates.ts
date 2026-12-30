@@ -46,6 +46,7 @@ import {
   resolveExecutionGate,
 } from './filter-helpers.js';
 import { singleYearMoneyFactor } from './money-factor.js';
+import { servableFactFilter, servableReportFilter } from './servable-entities.js';
 import { EXECUTION_AMOUNT_COLUMN, EXECUTION_REPORT_TYPE_LABELS } from '../../core/constants.js';
 import { BUDGET_FACT_VIRTUAL_FIELDS, budgetFactKernelSpec } from '../../core/filters.js';
 
@@ -140,16 +141,25 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
     if (money.isErr()) return err(money.error);
     const aggMult = money.value;
 
+    let filter: FilterInput;
+    try {
+      filter = await servableFactFilter(paired ?? db, q.filter);
+    } catch (error) {
+      return err(databaseError('aggregateByClassification failed', error));
+    }
+    const { rest, conditions: reportConds } = servableReportFilter(filter);
+
     // The pair reader must not borrow a second connection for an unused mapping.
     const translated =
-      q.filter['fundingSourceIds'] === undefined
-        ? normalizeFundingSourceCodes(q.filter)
-        : prepareFundingFactFilter(q.filter, (await fundingMap.load()).toStoredId);
+      rest['fundingSourceIds'] === undefined
+        ? normalizeFundingSourceCodes(rest)
+        : prepareFundingFactFilter(rest, (await fundingMap.load()).toStoredId);
     const physical = omitFields(translated, [...BUDGET_FACT_VIRTUAL_FIELDS]);
     const built = toConditionBuilders(budgetFactKernelSpec, physical);
     if (built.isErr()) return err(built.error);
 
     const conds: RawBuilder<unknown>[] = [...execGatePredicates(gate, 'eli'), ...built.value];
+    conds.push(...reportConds);
     conds.push(...amountRange(q.filter, gate.frequency, 'eli'));
     const tuple = periodTuple(q.filter, gate.frequency, 'eli');
     if (tuple !== undefined) conds.push(tuple);

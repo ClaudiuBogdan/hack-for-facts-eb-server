@@ -59,7 +59,13 @@ import {
 import { execMvTable } from './budget-repo-shared.js';
 import { FUNDING_SOURCE_NO_MATCH } from './filter-helpers.js';
 import { makeFundingSourceMap, type FundingSourceMapLoader } from './funding-source-map.js';
-import { inList, notInNullSafe, legacyEntityConditions } from './legacy-entity-predicates.js';
+import {
+  inList,
+  notInNullSafe,
+  legacyEntityConditions,
+  lineMayBeShown,
+} from './legacy-entity-predicates.js';
+import { servableQueries } from './servable-entities.js';
 import { totalsAreCurrent } from './stored-totals.js';
 import {
   EXECUTION_AMOUNT_COLUMN,
@@ -205,7 +211,8 @@ export const legacyAggregateConditions = (
   if (q.mainCreditorCui !== undefined) {
     conds.push(sql`${sql.ref('eli.main_creditor_cui')} = ${q.mainCreditorCui}`);
   }
-  if (q.reportIds !== undefined) conds.push(inList(sql.ref('eli.report_id'), q.reportIds));
+  if (q.reportIds !== undefined)
+    conds.push(inList(sql.ref('eli.report_id'), q.reportIds), lineMayBeShown());
   if (facts && q.fundingSourceIds !== undefined) {
     // PUBLIC (phoenix ordinal) → STORED id; an unknown public id selects nothing.
     const stored = q.fundingSourceIds.map((id) => toStoredFundingId(id) ?? FUNDING_SOURCE_NO_MATCH);
@@ -241,7 +248,9 @@ export const legacyAggregateConditions = (
   const ex = q.exclude;
   if (ex !== undefined) {
     if (ex.reportIds !== undefined) {
-      conds.push(sql`${sql.ref('eli.report_id')} not in (${sql.join(ex.reportIds)})`);
+      conds.push(
+        sql`(${sql.ref('eli.report_id')} not in (${sql.join(ex.reportIds)}) or not ${lineMayBeShown()})`
+      );
     }
     if (ex.mainCreditorCui !== undefined) {
       const col = sql.ref('eli.main_creditor_cui');
@@ -578,15 +587,17 @@ export const makeLegacyAnalyticsRepo = (
   };
 
   const legacyExecutionAggregate = async (
-    q: LegacyAggregateQuery
+    asked: LegacyAggregateQuery
   ): Promise<Result<LegacyAggregateResult, ApiError>> => {
     try {
       const needsFundingMap =
-        q.fundingSourceIds !== undefined || q.exclude?.fundingSourceIds !== undefined;
+        asked.fundingSourceIds !== undefined || asked.exclude?.fundingSourceIds !== undefined;
       const toStoredId = needsFundingMap
         ? (await fundingSourceMap.load()).toStoredId
         : (): number | undefined => undefined;
       const rows = await inTransaction(async (trx) => {
+        await STATEMENT_TIMEOUT_SQL.execute(trx);
+        const [q = asked] = await servableQueries(trx, [asked]);
         if (summaryCanAnswer(q, toStoredId) && (await summaryIsCurrent(trx, q))) {
           const summary = await rowsOf(trx, legacyAggregateSql(q, toStoredId, 'summary'));
           if (summary.length > 0 && summary.every((row) => row.certain === true)) return summary;
@@ -607,8 +618,16 @@ export const makeLegacyAnalyticsRepo = (
   const reportedPeriods: ReadReportedPeriods = async (series) => {
     try {
       const reported = series.map(() => new Set<string>());
-      for (const row of await inTransaction((trx) => rowsOf(trx, reportedPeriodsSql(series))))
-        reported[row.series]?.add(row.x);
+      const rows = await inTransaction(async (trx) => {
+        await STATEMENT_TIMEOUT_SQL.execute(trx);
+        const queries = await servableQueries(
+          trx,
+          series.map(({ query }) => query)
+        );
+        const asked = series.map((one, index) => ({ ...one, query: queries[index] ?? one.query }));
+        return rowsOf(trx, reportedPeriodsSql(asked));
+      });
+      for (const row of rows) reported[row.series]?.add(row.x);
       return ok(reported);
     } catch (error) {
       return err(readFailure(error));

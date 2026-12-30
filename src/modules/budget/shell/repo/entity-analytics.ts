@@ -31,6 +31,7 @@ import { executionObservedSummary } from './execution-observed-summary.js';
 import { transferExclusion } from './fact-predicates.js';
 import { execReportType } from './mappers.js';
 import { seriesMoneyFactor } from './money-factor.js';
+import { readServableCodes, servableOrNull } from './servable-entities.js';
 import {
   COMMITMENT_REPORT_TYPE_LABELS,
   EXECUTION_REPORT_TYPE_LABELS,
@@ -128,10 +129,17 @@ export const makeEntityAnalyticsReads = (ctx: BudgetRepoContext) => {
         .orderBy('mv.report_type', 'asc')
         .limit(500)
         .execute();
+      if (rows.length === 0) return ok([]);
+      const servable = await readServableCodes(db, [
+        cui,
+        ...rows.flatMap((r) => r.main_creditor_cui ?? []),
+      ]);
+      // An institution that may not be shown reads like one without figures.
+      if (!servable.has(cui)) return ok([]);
       return ok(
         rows.map((r) => ({
           entityCui: r.entity_cui,
-          mainCreditorCui: r.main_creditor_cui,
+          mainCreditorCui: servableOrNull(r.main_creditor_cui, servable),
           reportType: execReportType(r.report_type),
           period: { year: r.year, month: r.month ?? null, quarter: r.quarter ?? null },
           totalIncome: r.total_income,
@@ -240,6 +248,9 @@ export const makeEntityAnalyticsReads = (ctx: BudgetRepoContext) => {
     const col = metricColumn(q.metric);
     const perCapita = isPerCapita(q.normalization);
     try {
+      const named = creditor === undefined ? [cui] : [cui, creditor];
+      const servable = await readServableCodes(db, named);
+      if (!named.every((code) => servable.has(code))) return ok([]);
       const conds: RawBuilder<unknown>[] = [
         sql`mv.entity_cui = ${cui}`,
         sql`mv.report_type = ${reportLabel}`,

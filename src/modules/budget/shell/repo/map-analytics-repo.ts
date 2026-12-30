@@ -16,6 +16,7 @@ import {
 import { makeFundingSourceMap, type FundingSourceMapLoader } from './funding-source-map.js';
 import { legacyAggregateConditions } from './legacy-analytics-repo.js';
 import { mapPopulationFilter } from './map-population-filter.js';
+import { servableQueries } from './servable-entities.js';
 import { totalsAreCurrent, TotalsCheckError } from './stored-totals.js';
 import {
   BUCHAREST_COUNTY_CODE,
@@ -188,17 +189,21 @@ export const makeBudgetMapRepo = (
 ): BudgetMapRepo => {
   const fundingSourceMap = options?.fundingSourceMap ?? makeFundingSourceMap(db);
   return {
-    async yearlyAmounts(queries, granularity, linesOnly = false) {
+    async yearlyAmounts(asked, granularity, linesOnly = false) {
       try {
         // Loaded before the snapshot opens: it may need a connection of its own.
-        const needsFundingMap = queries.some(
+        const needsFundingMap = asked.some(
           (q) => q.fundingSourceIds !== undefined || q.exclude?.fundingSourceIds !== undefined
         );
         const mapping = needsFundingMap
           ? (await fundingSourceMap.load()).toStoredId
           : (): undefined => undefined;
-        const totalsQueries = linesOnly ? [] : queries.filter(canReadTotals);
-        const totalsYears = [...new Set(totalsQueries.flatMap((q) => groupedYears(q.period)))];
+        const fromTotals = asked.map((q) => !linesOnly && canReadTotals(q));
+        const totalsYears = [
+          ...new Set(
+            asked.flatMap((q, i) => (fromTotals[i] === true ? groupedYears(q.period) : []))
+          ),
+        ];
         const read = (checkTotals: boolean) =>
           db
             .transaction()
@@ -209,12 +214,12 @@ export const makeBudgetMapRepo = (
               if (checkTotals && !current) options?.onTotalsNotUsed?.();
               await sql`set local statement_timeout = 30000`.execute(trx);
               const amounts: (readonly BudgetMapYear[])[] = [];
-              for (const q of queries) {
+              for (const [index, q] of (await servableQueries(trx, asked)).entries()) {
                 const statement = mapAnalyticsSql(
                   q,
                   granularity,
                   mapping,
-                  current && totalsQueries.includes(q)
+                  current && fromTotals[index] === true
                 );
                 const decoded = decodeBudgetMapRows((await statement.execute(trx)).rows);
                 if (decoded.isErr()) return err(decoded.error);

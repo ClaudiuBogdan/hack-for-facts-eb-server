@@ -7,14 +7,16 @@ import {
   geographicPopulationSelectionSql,
   selectedPopulationAnchorIdsSql,
 } from './population-union.js';
+import { servableScope } from './servable-entities.js';
 
 import type { PopulationScope } from '../../core/legacy-analytics/types.js';
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
 export async function readGroupedPopulationAnchors(
   db: Kysely<ProdDatabase>,
-  scope: PopulationScope
+  asked: PopulationScope
 ): Promise<readonly number[] | null> {
+  const scope = await servableScope(db, asked);
   if (scope.kind === 'country') {
     const { rows } = await sql<{
       id: number;

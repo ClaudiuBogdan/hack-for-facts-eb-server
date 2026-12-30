@@ -31,6 +31,7 @@ import {
   geographicPopulationUnionSql,
   legacyEntityTerritorySelectionSql,
 } from './population-union.js';
+import { servableScope } from './servable-entities.js';
 import { legacyDecimal } from '../../core/legacy-analytics/decimal.js';
 
 import type { PopulationSource } from '../../core/legacy-analytics/ports.js';
@@ -97,9 +98,10 @@ export const makeLegacyPopulationRepo = (db: Db): PopulationSource => {
   };
 
   const scopedPopulation = async (
-    scope: PopulationScope
+    asked: PopulationScope
   ): Promise<Result<Decimal | null, ApiError>> => {
     try {
+      const scope = await servableScope(db, asked);
       switch (scope.kind) {
         case 'territoriesUnion':
         case 'countiesUnion':

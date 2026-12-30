@@ -20,6 +20,7 @@ import { makeFundingSourceMap } from './funding-source-map.js';
 import { legacyAggregateConditions } from './legacy-analytics-repo.js';
 import { mapTerritorySql, decodeBudgetMapRows } from './map-analytics-repo.js';
 import { mapPopulationFilter } from './map-population-filter.js';
+import { servableQueries } from './servable-entities.js';
 import { COMMITMENT_REPORT_TYPES, COMMITMENT_REPORT_TYPE_LABELS } from '../../core/constants.js';
 
 import type { CommitmentsMapRepo } from '../../core/legacy-analytics/commitments-map.js';
@@ -94,9 +95,10 @@ export const makeCommitmentsMapRepo = (db: Kysely<ProdDatabase>): CommitmentsMap
           .setAccessMode('read only')
           .execute(async (trx) => {
             await sql`set local statement_timeout=30000`.execute(trx);
+            const [asked = query] = await servableQueries(trx, [query]);
             return (
               await commitmentsMapSql(
-                query,
+                asked,
                 granularity,
                 metric,
                 excludeTransfers,
