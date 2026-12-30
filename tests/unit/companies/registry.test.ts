@@ -157,13 +157,20 @@ describe('runPinned: pin once, recheck fresh, retry once', () => {
     expect(confirmRegistryScope).toHaveBeenCalledWith(PUBLISHED_SCOPE, ['2816464']);
   });
 
-  it('a continuation bound to another scope is refused with restart, never switched', async () => {
-    const { repo } = sequencedRepo([NEXT_EDITION_SCOPE], [NEXT_EDITION_SCOPE]);
+  it.each([
+    ['another edition', NEXT_EDITION_SCOPE],
+    ['a registry that cannot be read', UNAVAILABLE_SCOPE],
+  ])('a continuation under %s is refused with restart, never switched', async (_label, now) => {
+    const { repo } = sequencedRepo([now], [now]);
     const read = vi.fn(async () => ok(1));
     const res = await runPinned(repo, read, () => [], {
       expectedKey: registryScopeKey(PUBLISHED_SCOPE),
     });
-    expect(res.isErr() && res.error).toMatchObject({ type: 'InvalidInput', field: 'cursor' });
+    expect(res.isErr() && res.error).toEqual({
+      type: 'InvalidInput',
+      message: 'company registry scope may have changed; restart pagination',
+      field: 'cursor',
+    });
     expect(read).not.toHaveBeenCalled();
   });
 
@@ -200,7 +207,9 @@ describe('the registry’s fixed texts', () => {
     expect(COMPANY_ACCESS_UNREADABLE_MESSAGE).toBe(
       'company data could not be read now; try again later'
     );
-    expect(REGISTRY_MOVED_MESSAGE).toBe('the ONRC registry data changed during the request; retry');
+    expect(REGISTRY_MOVED_MESSAGE).toBe(
+      'the company data may have changed during the request; retry'
+    );
   });
 
   it('only the moved scope of these three asks for an immediate second read', () => {

@@ -901,8 +901,7 @@ export const makeGlobalSearch = async (
 };
 
 /** The final decision could not be taken for served CUI identities (fail closed). */
-const COMPANY_CHECK_NOT_TAKEN_MESSAGE =
-  'the access of the served identities could not be rechecked; retry';
+const COMPANY_CHECK_NOT_TAKEN_MESSAGE = 'the search results could not be confirmed; retry';
 
 /**
  * The final decision for an answer about to be serialized (GraphQL: the
