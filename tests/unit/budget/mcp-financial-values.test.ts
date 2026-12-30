@@ -72,8 +72,8 @@ describe('budget MCP financial results', () => {
   it.each([
     ['TOTAL', 'amount', '3500.25', 'RON'],
     ['TOTAL_EURO', 'amount', '3500.25', 'EUR'],
-    ['PER_CAPITA', 'perCapita', '35.0025', 'RON per resident'],
-    ['PER_CAPITA_EURO', 'perCapita', '35.0025', 'EUR per resident'],
+    ['PER_CAPITA', 'perCapita', '35.0025', 'RON per inhabitant (domicile on 1 January)'],
+    ['PER_CAPITA_EURO', 'perCapita', '35.0025', 'EUR per inhabitant (domicile on 1 January)'],
     ['PERCENT_GDP', 'amount', '3500.25', '% of GDP'],
   ])('uses the ranking field and unit for %s', async (normalization, rankField, amount, unit) => {
     const result = await call({ rankEntities: async () => ok([entity]) }, 'rank_budget_entities', {
