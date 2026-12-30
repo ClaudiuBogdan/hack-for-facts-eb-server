@@ -1,8 +1,8 @@
 import { err, ok, type Result } from 'neverthrow';
 
-import { serviceUnavailable, type ApiError, type FilterInput } from '@/modules/shared/index.js';
+import { serviceUnavailable, type ApiError } from '@/modules/shared/index.js';
 
-import { CATEGORY, editionDay, ngoFinderFile } from './finder-file.js';
+import { CATEGORY, editionDay, ngoFinderFile, type NgoFinderFileRequest } from './finder-file.js';
 import {
   finderQuestion,
   NGO_FINDER_WORDS,
@@ -39,7 +39,7 @@ const isRecorded = (field: string, value: unknown): boolean =>
   field === 'countyCode'
     ? /^[A-Z]{1,2}$/u.test(String(value))
     : RECORDED[field]?.includes(value) === true;
-const recordedFilters = (filter: FilterInput, includeNeighbours: boolean) => ({
+const recordedFilters = ({ filter, includeNeighbours, hideOutOfFocus }: NgoFinderQuestion) => ({
   ...Object.fromEntries(
     Object.entries(filter).map(([field, operators]) => {
       const values = Object.values(operators ?? {}).flat();
@@ -47,24 +47,20 @@ const recordedFilters = (filter: FilterInput, includeNeighbours: boolean) => ({
     })
   ),
   ...(includeNeighbours && { includeNeighbours }),
+  ...(hideOutOfFocus && { hideOutOfFocus }),
 });
 
 /** Reads the whole list, records the export, and only then gives the file. */
 export const exportNgoFinder = async (
   repo: NgoFinderRepository,
   exports: NgoFinderExportLog,
-  request: NgoFinderQuestion & {
-    readonly userId: string;
-    readonly includeNotes: boolean;
-    readonly exportedOn: string;
-    /** One label for each group of `ownList`. */
-    readonly ownListLabels?: readonly string[];
-  }
+  request: NgoFinderFileRequest & { readonly userId: string }
 ): Promise<Result<{ readonly name: string; readonly text: string }, ApiError | TooManyRows>> => {
-  const { includeNeighbours, ownList, userId, includeNotes, exportedOn } = request;
+  const { filter, includeNeighbours, hideOutOfFocus, ownList, userId } = request;
   const question = finderQuestion({
-    filter: request.filter,
+    filter,
     includeNeighbours,
+    hideOutOfFocus,
     ...(ownList !== undefined && { ownList }),
   });
   if (question.isErr()) return err(question.error);
@@ -75,17 +71,13 @@ export const exportNgoFinder = async (
     return err({ type: 'TooManyRows', rowCount: list.totalCount });
   const recorded = await exports.add({
     userId,
-    filters: recordedFilters(question.value.filter, includeNeighbours),
+    filters: recordedFilters(question.value),
     rowCount: list.rows.length,
     dataEdition: list.snapshot.id,
   });
   if (recorded.isErr()) return err(serviceUnavailable('The export could not be recorded.'));
   return ok({
     name: `ong-registru-${editionDay(list.snapshot)}.csv`,
-    text: ngoFinderFile(
-      list,
-      includeNotes ? { question: request, exportedOn } : null,
-      request.ownListLabels
-    ),
+    text: ngoFinderFile(list, request),
   });
 };

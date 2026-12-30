@@ -30,6 +30,7 @@ const BodySchema = Type.Object(
   {
     filter: Type.Optional(toTypeBox(ngoFinderFilterSpec)),
     includeNeighbours: Type.Optional(Type.Boolean()),
+    hideOutOfFocus: Type.Optional(Type.Boolean()),
     includeNotes: Type.Optional(Type.Boolean()),
     ownList: Type.Optional(Type.Array(Type.Array(Type.String()))),
     ownListLabels: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 40 }))),
@@ -97,6 +98,7 @@ export const makeNgoFinderExportRoutes =
         userId,
         filter: (body.filter ?? {}) as FilterInput,
         includeNeighbours: body.includeNeighbours ?? false,
+        hideOutOfFocus: body.hideOutOfFocus ?? false,
         includeNotes: body.includeNotes ?? false,
         ...(body.ownList !== undefined && { ownList: body.ownList }),
         ...(body.ownListLabels !== undefined && { ownListLabels: body.ownListLabels }),

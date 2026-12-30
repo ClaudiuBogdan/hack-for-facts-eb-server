@@ -84,6 +84,8 @@ export const ngoFinderTypeDefs =
     signals: [NgoFinderSignal!]!
     "The row's group in ownList, by place, or none; none for every row without a cui. Null without ownList."
     relation: NgoFinderRelation
+    "The group by which the organization is out of the finder's focus. Null: in focus."
+    outOfFocus: NgoFinderOutOfFocus
   }
   type NgoFinderCount { "Null: unclear." value: String count: Int! }
   type NgoFinderCounts {
@@ -103,6 +105,8 @@ export const ngoFinderTypeDefs =
     unclearCountyCount: Int
     "Matching rows without an approved fiscal code."
     withoutCodeCount: Int!
+    "Matching rows that are out of focus, shown or not. All other numbers are of the rows shown."
+    outOfFocusCount: Int!
     "Counts of the matching rows. Null: not available."
     counts: NgoFinderCounts
     "The newest three years whose statements are loaded, newest first."
@@ -127,6 +131,8 @@ export const ngoFinderTypeDefs =
       20,000 in all. Used for this answer only. Send it as a variable.
       """
       ownList: [[String!]!]
+      "Hides the organizations out of focus."
+      hideOutOfFocus: Boolean = false
       first: Int = 20
       after: String
     ): NgoFinderConnection!
@@ -144,6 +150,7 @@ export interface NgoFinderArgs {
   readonly filter?: FilterInput | null;
   readonly includeNeighbours?: boolean | null;
   readonly ownList?: readonly (readonly string[])[] | null;
+  readonly hideOutOfFocus?: boolean | null;
   readonly first?: number | null;
   readonly after?: string | null;
 }
@@ -191,6 +198,7 @@ export const makeNgoFinderResolvers = (
           filter: withoutNulls(args.filter),
           includeNeighbours: args.includeNeighbours ?? false,
           ...(args.ownList == null ? {} : { ownList: args.ownList }),
+          hideOutOfFocus: args.hideOutOfFocus ?? false,
           first: args.first ?? 20,
           ...(args.after == null ? {} : { after: args.after }),
         });

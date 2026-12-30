@@ -54,6 +54,7 @@ const page: NgoFinderPage = {
           },
         ],
         relation: 'group_2',
+        outOfFocus: 'mutual_aid',
       },
     },
   ],
@@ -61,6 +62,7 @@ const page: NgoFinderPage = {
   totalCount: 41,
   unclearCountyCount: 3,
   withoutCodeCount: 8,
+  outOfFocusCount: 6,
   counts: {
     county: [{ value: null, count: 41 }],
     category: [],
@@ -128,17 +130,18 @@ describe('Query.ngoFinder', () => {
   it('answers a page with its total, counts and edition', async () => {
     const { requests, result } = await ask(`ngoFinder(
       filter: { countyCode: { eq: "CJ" }, name: { contains: "Șansă" }, cui: null, status: { eq: null } }
-      includeNeighbours: true ownList: [["1000001"], ["2000002"]] first: 5 after: "cursor-2") {
-      totalCount withoutCodeCount unclearCountyCount loadedYears snapshot { id }
+      includeNeighbours: true hideOutOfFocus: true ownList: [["1000001"], ["2000002"]] first: 5 after: "cursor-2") {
+      totalCount withoutCodeCount outOfFocusCount unclearCountyCount loadedYears snapshot { id }
       counts { county { value count } activity { value count } relation { value count } }
       pageInfo { hasNextPage endCursor }
-      edges { cursor node { id cui conflicts relation activity activityReason
+      edges { cursor node { id cui conflicts relation outOfFocus activity activityReason
         income { fiscalYear amount suspected } signals { kind value asOf source } } } }`);
     expect(requests).toEqual([
       {
         filter: { countyCode: { eq: 'CJ' }, name: { contains: 'sansa' } },
         includeNeighbours: true,
         ownList: [['1000001'], ['2000002']],
+        hideOutOfFocus: true,
         first: 5,
         after: 'cursor-2',
       },
@@ -148,6 +151,7 @@ describe('Query.ngoFinder', () => {
         ngoFinder: {
           totalCount: 41,
           withoutCodeCount: 8,
+          outOfFocusCount: 6,
           unclearCountyCount: 3,
           loadedYears: [2025, 2024, 2023],
           snapshot: { id: 'edition-2' },
@@ -165,6 +169,7 @@ describe('Query.ngoFinder', () => {
                 cui: '1000001',
                 conflicts: ['status', 'locality'],
                 relation: 'group_2',
+                outOfFocus: 'mutual_aid',
                 activity: 'unclear',
                 activityReason: 'status_disagrees',
                 income: [{ fiscalYear: 2025, amount: '0', suspected: null }],
@@ -182,6 +187,13 @@ describe('Query.ngoFinder', () => {
         },
       },
     });
+  });
+
+  it('takes no neighbours and hides nothing unless asked', async () => {
+    for (const args of ['', '(includeNeighbours: null, hideOutOfFocus: null)'])
+      expect((await ask(`ngoFinder${args} { totalCount }`)).requests).toEqual([
+        { filter: {}, includeNeighbours: false, hideOutOfFocus: false, first: 20 },
+      ]);
   });
 
   it('refuses before it looks at the request, and reads nothing', async () => {

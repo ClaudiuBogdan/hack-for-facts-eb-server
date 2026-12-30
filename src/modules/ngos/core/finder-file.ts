@@ -66,10 +66,31 @@ export const CATEGORY: Readonly<Record<string, string>> = {
   religious_association: 'Asociație religioasă',
   foreign_legal_person: 'Persoană juridică străină',
 };
+const OUT_OF_FOCUS: Texts<'NgoFinderOutOfFocus'> = {
+  religious: 'culte și asociații religioase',
+  hunting_fishing: 'vânătoare și pescuit',
+  inter_municipal: 'dezvoltare intercomunitară',
+  mutual_aid: 'ajutor reciproc',
+  breeders_growers: 'crescători și cultivatori',
+  owners_tenants: 'proprietari și chiriași',
+};
 
 const RELATIONS = NGO_FINDER_WORDS.NgoFinderRelation;
+type FileList = Omit<NgoFinderList, 'totalCount'>;
+/** The question as the visitor set it, and what the file needs beside it. */
+export interface NgoFinderFileRequest extends NgoFinderQuestion {
+  /** Lines about the question, the sources and the empty cells, above the columns' names. */
+  readonly includeNotes: boolean;
+  readonly exportedOn: string;
+  /** One label for each group of `ownList`. */
+  readonly ownListLabels?: readonly string[];
+}
+
 /** The user's label of the group; the groups go by place. */
-const relationText = (relation: (typeof RELATIONS)[number], labels: readonly string[]): string =>
+const relationText = (
+  relation: (typeof RELATIONS)[number],
+  labels: readonly string[] = []
+): string =>
   relation === 'none' ? 'fără legătură' : (labels[RELATIONS.indexOf(relation)] ?? relation);
 
 const INCOME_COLUMNS = [1, 2, 3];
@@ -152,12 +173,13 @@ const plain = (value: string | number | boolean): string =>
 /** The values of an operator; the finder's filter has no range objects. */
 const valuesOf = (value: FilterValue): readonly (string | number | boolean)[] =>
   typeof value !== 'object' ? [value] : 'length' in value ? value : [];
-const questionText = (
-  { filter, includeNeighbours }: NgoFinderQuestion,
-  labels: readonly string[]
-): string => {
+const questionText = ({
+  filter,
+  includeNeighbours,
+  ownListLabels,
+}: NgoFinderFileRequest): string => {
   const groups = Object.fromEntries(
-    RELATIONS.map((relation) => [relation, plain(relationText(relation, labels))])
+    RELATIONS.map((relation) => [relation, plain(relationText(relation, ownListLabels))])
   );
   const filters = { ...FILTERS, relation: { label: 'relația cu lista mea', words: groups } };
   const parts = Object.entries(filters).flatMap(([field, { label, words = {} }]) => {
@@ -187,23 +209,18 @@ const questionText = (
 export const editionDay = ({ capturedAt }: NgoFinderPage['snapshot']): string =>
   capturedAt.slice(0, 10);
 
-type FileList = Pick<NgoFinderList, 'rows' | 'loadedYears' | 'snapshot'>;
-/** What the notes repeat of the request: the question as the visitor set it, and the day. */
-export interface NgoFinderFileRequest {
-  readonly question: NgoFinderQuestion;
-  readonly exportedOn: string;
-}
 /** With them the file explains itself without the page; import programs do not expect them. */
-const notes = (
-  list: FileList,
-  { question, exportedOn }: NgoFinderFileRequest,
-  labels: readonly string[]
-): string[] => {
+const notes = (list: FileList, request: NgoFinderFileRequest): string[] => {
   const years = list.loadedYears.map(String);
   return [
     '# Organizații din Registrul național ONG, listă filtrată pe transparenta.eu',
-    `# Filtre: ${questionText(question, labels)}`,
-    `# Exportat la ${exportedOn}; organizații în fișier: ${String(list.rows.length)}`,
+    `# Filtre: ${questionText(request)}`,
+    `# Exportat la ${request.exportedOn}; organizații în fișier: ${String(list.rows.length)}`,
+    ...(request.hideOutOfFocus
+      ? [
+          `# Ascunse la cerere: ${String(list.outOfFocusCount)} organizații care se potrivesc filtrelor, din șase grupuri stabilite după tip sau nume.`,
+        ]
+      : []),
     `# Registrul național ONG (Ministerul Justiției): exportul din ${editionDay(list.snapshot)}, ${list.snapshot.sourceUrl}`,
     ...(list.snapshot.isCurrent
       ? []
@@ -217,22 +234,25 @@ const notes = (
 };
 
 /** The whole CSV file of a filtered list, in Romanian. */
-export const ngoFinderFile = (
-  list: FileList,
-  /** Null: the first line names the columns. Else the notes stand above it. */
-  notesOn: NgoFinderFileRequest | null,
-  /** The labels of the user's own list; without a list, the file has no column for it. */
-  labels?: readonly string[]
-): string => {
-  const withList = (cells: string, cell: (given: readonly string[]) => string): string =>
-    labels === undefined ? cells : `${cells},${toCsvCell(cell(labels))}`;
+export const ngoFinderFile = (list: FileList, request: NgoFinderFileRequest): string => {
+  const { ownListLabels: labels, hideOutOfFocus } = request;
+  const row = (cells: string, relation: string, group: string): string =>
+    [
+      cells,
+      ...(labels === undefined ? [] : [toCsvCell(relation)]),
+      ...(hideOutOfFocus ? [] : [toCsvCell(group)]),
+    ].join(',');
   return (
     CSV_UTF8_BOM +
     [
-      ...(notesOn === null ? [] : notes(list, notesOn, labels ?? [])),
-      withList(toCsvRow(HEADER), () => 'Relația cu lista mea'),
-      ...list.rows.map((row) =>
-        withList(line(row), (given) => relationText(row.relation ?? 'none', given))
+      ...(request.includeNotes ? notes(list, request) : []),
+      row(toCsvRow(HEADER), 'Relația cu lista mea', 'Grup (după tip sau nume)'),
+      ...list.rows.map((item) =>
+        row(
+          line(item),
+          relationText(item.relation ?? 'none', labels),
+          item.outOfFocus === null ? '' : OUT_OF_FOCUS[item.outOfFocus]
+        )
       ),
       '',
     ].join('\r\n')

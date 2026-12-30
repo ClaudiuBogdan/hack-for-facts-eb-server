@@ -59,6 +59,14 @@ export const NGO_FINDER_WORDS = {
   NgoFinderSource: ['ngo_register', 'finance_ministry', 'tax_office'],
   /** The groups of the user's own list, by place, and not on it. */
   NgoFinderRelation: ['group_1', 'group_2', 'group_3', 'group_4', 'group_5', 'none'],
+  NgoFinderOutOfFocus: [
+    'religious',
+    'hunting_fishing',
+    'inter_municipal',
+    'mutual_aid',
+    'breeders_growers',
+    'owners_tenants',
+  ],
 } as const;
 type Word<K extends keyof typeof NGO_FINDER_WORDS> = (typeof NGO_FINDER_WORDS)[K][number];
 
@@ -184,6 +192,8 @@ export interface NgoFinderRow {
   readonly signals: readonly NgoFinderSignal[];
   /** Null without the user's own list. A row without a fiscal code is never on it. */
   readonly relation: Word<'NgoFinderRelation'> | null;
+  /** The group by which the row is out of the finder's focus; null: in focus. */
+  readonly outOfFocus: Word<'NgoFinderOutOfFocus'> | null;
 }
 export interface NgoFinderCount {
   readonly value: string | null;
@@ -197,6 +207,8 @@ export interface NgoFinderPage {
   readonly unclearCountyCount: number | null;
   /** Matching rows without an approved fiscal code. */
   readonly withoutCodeCount: number;
+  /** Matching rows that are out of focus, shown or not; the other numbers are of the rows shown. */
+  readonly outOfFocusCount: number;
   readonly counts: Readonly<
     Record<'county' | 'category' | 'status' | 'activity', readonly NgoFinderCount[]>
   > & {
@@ -211,13 +223,17 @@ export interface NgoFinderQuestion {
   readonly includeNeighbours: boolean;
   /** The user's own list: fiscal codes in groups. Used for one answer, never kept or logged. */
   readonly ownList?: readonly (readonly string[])[];
+  readonly hideOutOfFocus: boolean;
 }
 export interface NgoFinderRequest extends NgoFinderQuestion {
   readonly first: number;
   readonly after?: string;
 }
 /** Every matching row in the list's order; none when there are more than `limit`. */
-export type NgoFinderList = Pick<NgoFinderPage, 'totalCount' | 'loadedYears' | 'snapshot'> & {
+export type NgoFinderList = Pick<
+  NgoFinderPage,
+  'totalCount' | 'outOfFocusCount' | 'loadedYears' | 'snapshot'
+> & {
   readonly rows: readonly NgoFinderRow[];
 };
 export interface NgoFinderRepository {

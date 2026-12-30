@@ -56,7 +56,12 @@ const codes = (count: number) => Array.from({ length: count }, (_, n) => String(
 
 describe("the user's own list", () => {
   const ask = (ownList?: readonly (readonly string[])[], filter: FilterInput = {}) =>
-    finderQuestion({ filter, includeNeighbours: false, ...(ownList !== undefined && { ownList }) });
+    finderQuestion({
+      filter,
+      includeNeighbours: false,
+      hideOutOfFocus: false,
+      ...(ownList !== undefined && { ownList }),
+    });
 
   it('is taken with up to five groups and 20,000 codes, empty groups too', () => {
     const lists = [[], [['12'], [], ['1234567890']], [codes(19_999), [], [], [], ['12']]];
@@ -64,6 +69,7 @@ describe("the user's own list", () => {
       expect(ask(ownList)._unsafeUnwrap()).toEqual({
         filter: {},
         includeNeighbours: false,
+        hideOutOfFocus: false,
         ownList,
       });
   });

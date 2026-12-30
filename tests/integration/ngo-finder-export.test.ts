@@ -52,6 +52,7 @@ const ROW: NgoFinderRow = {
     },
   ],
   relation: 'group_1',
+  outOfFocus: 'mutual_aid',
 };
 const URL_PATH = '/api/v1/ngos/finder/export';
 const { provider, tokens, userIds } = createTestAuthProvider();
@@ -98,7 +99,8 @@ const setup = async (
           return Promise.resolve(
             ok({
               totalCount: total,
-              rows: total > limit ? [] : [ROW],
+              outOfFocusCount: 1,
+              rows: total > limit || question.hideOutOfFocus ? [] : [ROW],
               loadedYears: [2025, 2024, 2023],
               snapshot: {
                 id: 'edition-2',
@@ -152,6 +154,7 @@ describe('the export of the NGO finder', () => {
       {
         filter: { ...filter, name: { contains: 'sansa' }, locality: { contains: 'huedin' } },
         includeNeighbours: true,
+        hideOutOfFocus: false,
       },
     ]);
     // What was typed freely is recorded only as used.
@@ -177,7 +180,7 @@ describe('the export of the NGO finder', () => {
     });
     expect(response.body.split('\r\n')).toEqual([
       expect.stringMatching(/^\uFEFFNumăr în registru,Data în registru,/u),
-      '7/A/2001,,ASOCIAȚIA EXEMPLU,Asociație,Inregistrat,da,CLUJ,Huedin,1000001,,Activă,,da,2025,1200,,,,,,,,,activă,2026-11-05',
+      '7/A/2001,,ASOCIAȚIA EXEMPLU,Asociație,Inregistrat,da,CLUJ,Huedin,1000001,,Activă,,da,2025,1200,,,,,,,,,activă,2026-11-05,ajutor reciproc',
       '',
     ]);
   });
@@ -199,9 +202,12 @@ describe('the export of the NGO finder', () => {
     const filter = { relation: { in: ['group_1'] } };
     const list = { ownList: [['1000001'], []], ownListLabels: ['membru', 'rețea'] };
     const { body } = await send({ filter, ...list });
-    expect(questions).toEqual([{ filter, includeNeighbours: false, ownList: list.ownList }]);
-    expect(body).toContain(',Relația cu lista mea\r\n7/A/2001,');
-    expect(body.endsWith(',membru\r\n')).toBe(true);
+    const { ownList } = list;
+    expect(questions).toEqual([
+      { filter, includeNeighbours: false, hideOutOfFocus: false, ownList },
+    ]);
+    expect(body).toContain(',Relația cu lista mea,Grup (după tip sau nume)\r\n7/A/2001,');
+    expect(body.endsWith(',membru,ajutor reciproc\r\n')).toBe(true);
     await send(list);
     expect(records.map((record) => record.filters)).toEqual([{ relation: true }, {}]);
     expect(JSON.stringify(records)).not.toMatch(/1000001|membru|rețea|group/u);
@@ -238,6 +244,15 @@ describe('the export of the NGO finder', () => {
     expect(records[1]?.filters).toEqual({ countyCode: true, category: true, status: true });
   });
 
+  it('hides marked rows and their column when asked, and records it', async () => {
+    const { send, questions, records } = await setup();
+    const { body } = await send({ hideOutOfFocus: true });
+    expect(questions).toEqual([{ filter: {}, includeNeighbours: false, hideOutOfFocus: true }]);
+    expect(records.map(({ filters }) => filters)).toEqual([{ hideOutOfFocus: true }]);
+    expect(body.endsWith(',Starea la ANAF,La data\r\n')).toBe(true);
+    expect((await send({})).body).toContain(',Grup (după tip sau nume)\r\n7/A/2001,');
+  });
+
   it('gives no file without a record', async () => {
     const { send } = await setup({ recordFails: true });
     const response = await send({});
@@ -253,7 +268,11 @@ describe('the export of the NGO finder', () => {
     const { send, questions, steps } = await setup({ hiddenName: 'Exemplescu Hadasa' });
     await send({ filter: { name: { contains: 'hadasa EXEMPLESCU' } } });
     expect(questions).toEqual([
-      { filter: { name: { contains: HIDDEN_SEARCH_WORD } }, includeNeighbours: false },
+      {
+        filter: { name: { contains: HIDDEN_SEARCH_WORD } },
+        includeNeighbours: false,
+        hideOutOfFocus: false,
+      },
     ]);
     steps.length = 0;
     const response = await send({ filter: { name: { contains: '1800101401237' } } });

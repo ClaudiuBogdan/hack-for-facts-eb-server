@@ -82,6 +82,7 @@ const RowSchema = Type.Object(
       { minItems: 4, maxItems: 4 }
     ),
     relation: nullable(word(NGO_FINDER_WORDS.NgoFinderRelation)),
+    outOfFocus: nullable(word(NGO_FINDER_WORDS.NgoFinderOutOfFocus)),
   },
   { additionalProperties: false }
 );
@@ -95,15 +96,17 @@ const COLUMNS = sql`
   a.county_code as "countyCode", a.county, a.locality, a.organization_cui as "cui",
   a.entry_count as "entryCount", a.conflicts, a.statement_state as "statementState", a.income,
   a.income_trend as "incomeTrend", a.activity, a.activity_reason as "activityReason", a.signals,
-  a.relation`;
+  a.relation, a.out_of_focus as "outOfFocus"`;
 
 const notPublished = () =>
   serviceUnavailable('The NGO finder has no published data yet.', 'no_data');
 const notAsAgreed = () =>
   databaseError('NGO finder data does not match its agreed fields and words.');
+/** A relation that is not there, not granted yet, or created and never refreshed. */
+const NOT_READABLE = new Set<unknown>(['42P01', '42501', '55000']);
 const readError = (error: unknown): ApiError => {
   const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : null;
-  if (code === '42P01') return notPublished();
+  if (NOT_READABLE.has(code)) return notPublished();
   if (code === '57014') return timeoutError('NGO finder read timed out');
   return databaseError('NGO finder read failed', error);
 };
@@ -124,9 +127,12 @@ const readEdition = async (trx: Kysely<ProdDatabase>) => {
 };
 
 type Condition = ReturnType<typeof sql>;
-const conditionsOf = (
-  request: NgoFinderQuestion
-): Result<{ readonly others: Condition; readonly county: Condition | null }, ApiError> => {
+interface Conditions {
+  readonly others: Condition;
+  readonly county: Condition | null;
+  readonly focus: Condition;
+}
+const conditionsOf = (request: NgoFinderQuestion): Result<Conditions, ApiError> => {
   const code = request.filter['countyCode']?.['eq'];
   return toConditionBuilders(ngoFinderFilterSpec, request.filter).map((conditions) => ({
     others: sql.join([sql`a.privacy_class = 'public'`, ...conditions], sql` and `),
@@ -137,6 +143,7 @@ const conditionsOf = (
           ? sql`(a.county_code = ${code} or a.county_code in (
               select n.neighbour_code from core.county_neighbours n where n.county_code = ${code}))`
           : sql`a.county_code = ${code}`,
+    focus: request.hideOutOfFocus ? sql`a.out_of_focus is null` : sql`true`,
   }));
 };
 
@@ -148,16 +155,20 @@ const readApprovedCodes = async (trx: Kysely<ProdDatabase>): Promise<ReadonlySet
   return new Set(rows.map(({ cui }) => cui));
 };
 /**
- * The finder's rows, each with its relation to the user's own list. Only codes that stand in the
- * finder are given to the statement. They are looked up and not joined, because half of the rows
- * have no code, and a hash join puts those into one bucket.
+ * The finder's rows, each with its group out of focus and its relation to the user's own list.
+ * The groups stand in a second relation, which is refreshed together with the first. Of the list,
+ * only codes that stand in the finder are given to the statement. They are looked up and not
+ * joined, because half of the rows have no code, and a hash join puts those into one bucket.
  */
 const relatedRows = async (
   trx: Kysely<ProdDatabase>,
   ownList: NgoFinderQuestion['ownList']
 ): Promise<Condition> => {
-  if (ownList === undefined)
-    return sql`(select r.*, null::text as relation from ngo.registry_activity r) a`;
+  const withRelation = (relation: Condition): Condition => sql`(
+    select r.*, f.out_of_focus, ${relation} as relation from ngo.registry_activity r
+    left join ngo.registry_out_of_focus f
+      on f.organization_key = r.organization_key and f.privacy_class = 'public') a`;
+  if (ownList === undefined) return withRelation(sql`null::text`);
   const approved = await readApprovedCodes(trx);
   const groups = Object.fromEntries(
     ownList.flatMap((codes, place) =>
@@ -166,9 +177,9 @@ const relatedRows = async (
         .map((code) => [code, NGO_FINDER_WORDS.NgoFinderRelation[place]])
     )
   );
-  return sql`(select r.*,
-      coalesce(${JSON.stringify(groups)}::jsonb ->> r.organization_cui, 'none') as relation
-    from ngo.registry_activity r) a`;
+  return withRelation(
+    sql`coalesce(${JSON.stringify(groups)}::jsonb ->> r.organization_cui, 'none')`
+  );
 };
 
 interface CountRow {
@@ -177,10 +188,12 @@ interface CountRow {
   readonly count: string;
   readonly unclear_county: string;
   readonly without_code: string;
+  readonly out_of_focus: string;
   readonly broken: boolean | null;
 }
 /**
- * Total and counts in one scan; an unclear county is counted beside the county's condition. The
+ * Total and counts in one scan; an unclear county and the rows out of focus are counted beside
+ * their conditions. The
  * scan passes every row the filter finds, so it also finds a withheld name that still carries
  * what would identify the organization, on this page or not.
  */
@@ -190,9 +203,13 @@ const readCounts = async ({
   others,
   county,
   withList,
+  focus,
 }: Read): Promise<
   Result<
-    Pick<NgoFinderPage, 'totalCount' | 'unclearCountyCount' | 'withoutCodeCount' | 'counts'>,
+    Pick<
+      NgoFinderPage,
+      'totalCount' | 'unclearCountyCount' | 'withoutCodeCount' | 'outOfFocusCount' | 'counts'
+    >,
     ApiError
   >
 > => {
@@ -204,9 +221,10 @@ const readCounts = async ({
         when 29 then 'activity' when 30 then 'relation' else 'all' end as dimension,
       coalesce(
         a.county_code, a.entity_kind, a.source_registry_status, a.activity, a.relation) as value,
-      count(*) filter (where ${inCounty}) as count,
-      count(*) filter (where ${inCounty} and a.organization_cui is null) as without_code,
-      count(*) filter (where a.county_code is null) as unclear_county,
+      count(*) filter (where ${inCounty} and ${focus}) as count,
+      count(*) filter (where ${inCounty} and ${focus} and a.organization_cui is null) as without_code,
+      count(*) filter (where a.county_code is null and ${focus}) as unclear_county,
+      count(*) filter (where ${inCounty} and a.out_of_focus is not null) as out_of_focus,
       bool_or(a.name_withheld and (a.organization_cui is not null or a.normalized_name is not null
         or a.band_income is not null or a.income_trend is not null
         or a.income <> '[]'::jsonb)) as broken
@@ -227,6 +245,7 @@ const readCounts = async ({
     totalCount: Number(all?.count ?? 0),
     unclearCountyCount: county === null ? null : Number(all?.unclear_county ?? 0),
     withoutCodeCount: Number(all?.without_code ?? 0),
+    outOfFocusCount: Number(all?.out_of_focus ?? 0),
     counts: {
       county: by('county'),
       category: by('category'),
@@ -241,13 +260,11 @@ const checkedRows = (rows: unknown): Result<Static<typeof RowsSchema>, ApiError>
   Value.Check(RowsSchema, rows) ? ok(rows) : err(notAsAgreed());
 
 /** One view of the data for all reads of an answer. */
-interface Read {
+interface Read extends Conditions {
   readonly trx: Kysely<ProdDatabase>;
   readonly edition: NonNullable<Awaited<ReturnType<typeof readEdition>>>;
   readonly from: Condition;
   readonly withList: boolean;
-  readonly others: Condition;
-  readonly county: Condition | null;
 }
 const answer = async <T>(
   db: Kysely<ProdDatabase>,
@@ -269,12 +286,13 @@ const answer = async <T>(
   }
 };
 const readRows = async (
-  { trx, from, others, county }: Read,
+  { trx, from, others, county, focus }: Read,
   after: number,
   limit: number
 ): Promise<Result<NgoFinderRow[], ApiError>> => {
   const { rows } = await sql<NgoFinderRow>`select ${COLUMNS} from ${from}
-    where ${others} and ${county ?? sql`true`} and a.sort_number > ${after}
+    where ${others} and ${county ?? sql`true`} and ${focus}
+      and a.sort_number > ${after}
     order by a.sort_number limit ${limit}`.execute(trx);
   return checkedRows(rows);
 };
@@ -287,7 +305,12 @@ export const makeNgoFinderRepo = (db: Kysely<ProdDatabase>): NgoFinderRepository
         sort: ngoFinderFilterSpec.sort.default,
         dir: 'asc' as const,
         fhash: filterHash(
-          `${edition.source_snapshot_id}:${String(request.includeNeighbours)}:${fhashFor(ngoFinderFilterSpec, request.filter)}`
+          [
+            edition.source_snapshot_id,
+            request.includeNeighbours,
+            request.hideOutOfFocus,
+            fhashFor(ngoFinderFilterSpec, request.filter),
+          ].join(':')
         ),
       };
       let last = 0;
@@ -314,17 +337,18 @@ export const makeNgoFinderRepo = (db: Kysely<ProdDatabase>): NgoFinderRepository
       });
     }),
   approvedCodes: () =>
-    answer(db, { filter: {}, includeNeighbours: false }, async ({ trx }) =>
+    answer(db, { filter: {}, includeNeighbours: false, hideOutOfFocus: false }, async ({ trx }) =>
       ok(await readApprovedCodes(trx))
     ),
   all: (question, limit) =>
     answer<NgoFinderList>(db, question, async (read) => {
       const counts = await readCounts(read);
       if (counts.isErr()) return err(counts.error);
-      const { totalCount } = counts.value;
+      const { totalCount, outOfFocusCount } = counts.value;
       const rows = totalCount > limit ? ok([]) : await readRows(read, 0, limit);
       return rows.map((all) => ({
         totalCount,
+        outOfFocusCount,
         rows: all,
         loadedYears: read.edition.loaded_years,
         snapshot: mapRegistrySnapshot(read.edition),
