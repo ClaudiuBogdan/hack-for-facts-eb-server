@@ -35,6 +35,7 @@ import {
   publicPartyName,
   servedFreeText,
 } from './free-text-rule.js';
+import { servedCurrency } from './portal-currency.js';
 import { servedSupplierName, undisclosedNaming, type SupplierNaming } from './supplier-naming.js';
 
 import type { KnownNames } from '@/common/privacy/private-person.js';
@@ -505,7 +506,7 @@ export const toCaLot = (row: CaLotRow, names: KnownNames = NO_NAMES): Result<CaL
     title: publicFreeText(row.title, names),
     cpvCode: row.cpvCode,
     estimatedValue: row.estimatedValue,
-    currency: row.currency,
+    currency: servedCurrency(row.currency),
     isEuFunded: row.isEuFunded,
     cancelledStatus: row.cancelledStatus,
   });
@@ -577,7 +578,7 @@ export const toCaRecord = (
     headStatus: row.caHeadStatus,
     amountLei: row.amountLei,
     nativeAmount: row.nativeAmount,
-    currency: row.currency,
+    currency: servedCurrency(row.currency),
     fxSource: row.fxSource,
     vatBasis: row.vatBasis,
     amountOrigin: row.amountOrigin,

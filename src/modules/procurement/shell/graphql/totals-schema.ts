@@ -75,6 +75,7 @@ export const totalsTypeDefs = /* GraphQL */ `
   }
 
   type ProcurementTotalsCurrency {
+    "RON, EUR or USD as the portal names it; portal:<number> for a number we have no name for."
     currency: String!
     "Sum as published, in that currency (decimal string)."
     sum: String!

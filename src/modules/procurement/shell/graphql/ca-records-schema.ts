@@ -89,6 +89,7 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     title: String
     cpvCode: String
     estimatedValue: String
+    "RON, EUR or USD as the portal names it; portal:<number> for a number we have no name for. Null: none stated."
     currency: String
     isEuFunded: Boolean
     cancelledStatus: String
@@ -113,6 +114,7 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     headStatus: String
     amountLei: String
     nativeAmount: String
+    "RON, EUR or USD as the portal names it; portal:<number> for a number we have no name for. Null: none stated."
     currency: String
     fxSource: String
     vatBasis: String!
