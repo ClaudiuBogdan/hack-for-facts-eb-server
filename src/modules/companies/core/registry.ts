@@ -240,8 +240,7 @@ export interface Pinned<T> {
   readonly scope: CompanyRegistryEnvelope;
 }
 
-export const REGISTRY_MOVED_MESSAGE =
-  'the ONRC registry data changed during the request; retry';
+export const REGISTRY_MOVED_MESSAGE = 'the ONRC registry data changed during the request; retry';
 
 /**
  * The errors by which the registry guard refuses an operation: a scope that

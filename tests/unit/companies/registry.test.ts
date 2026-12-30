@@ -200,9 +200,7 @@ describe('the registry’s fixed texts', () => {
     expect(COMPANY_ACCESS_UNREADABLE_MESSAGE).toBe(
       'company data could not be read now; try again later'
     );
-    expect(REGISTRY_MOVED_MESSAGE).toBe(
-      'the ONRC registry data changed during the request; retry'
-    );
+    expect(REGISTRY_MOVED_MESSAGE).toBe('the ONRC registry data changed during the request; retry');
   });
 
   it('only the moved scope of these three asks for an immediate second read', () => {
