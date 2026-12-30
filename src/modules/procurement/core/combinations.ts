@@ -345,7 +345,7 @@ export const routeAnalysis = (
   ) {
     return err(
       invalidInput(
-        'supplier geography is withheld: the organization registry does not currently classify every servable supplier identifier as public',
+        'supplier geography is not available for this analysis',
         supplierPlaceField ?? 'dimension'
       )
     );

@@ -1445,7 +1445,7 @@ export const RESOLVE_SCOPE_MALFORMED_MESSAGE =
 
 /** The pinned scope is not the expected one (refused before the resolve read). */
 export const RESOLVE_SCOPE_CHANGED_MESSAGE =
-  'company registry scope changed (publication, rollback, withdrawal or access) since registryScope was issued; read the current scope and resolve again';
+  'company registry scope may have changed since registryScope was issued; read the current scope and resolve again';
 
 /** CAEN and COUNTY read independent catalogs: there is no registry scope to bind. */
 export const RESOLVE_SCOPE_NOT_APPLICABLE_MESSAGE =

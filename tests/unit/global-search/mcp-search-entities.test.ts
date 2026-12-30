@@ -345,10 +345,7 @@ describe('search_entities — structured envelope', () => {
     const tools = buildTools(
       { hits: [makeHit()] },
       {
-        confirm: () =>
-          err(
-            serviceUnavailable('the access of the served identities could not be rechecked; retry')
-          ),
+        confirm: () => err(serviceUnavailable('the search results could not be confirmed; retry')),
       }
     );
     const res = await getSearchTool(tools).handler({ query: 'acme' });
@@ -357,7 +354,7 @@ describe('search_entities — structured envelope', () => {
       kind: 'entity_search',
       errorType: 'ServiceUnavailable',
       errorCode: 'SERVICE_UNAVAILABLE',
-      error: 'the access of the served identities could not be rechecked; retry',
+      error: 'the search results could not be confirmed; retry',
     });
   });
 

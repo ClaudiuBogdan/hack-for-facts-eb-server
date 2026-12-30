@@ -759,9 +759,7 @@ describe('searchEntities — an overdue rebuild of the index', () => {
 // The owning-result final decision (company scope / served identity access)
 // ─────────────────────────────────────────────────────────────────────────────
 
-const REFUSAL = serviceUnavailable(
-  'the access of the served identities could not be rechecked; retry'
-);
+const REFUSAL = serviceUnavailable('the search results could not be confirmed; retry');
 const rootInfo = { path: { key: 'searchEntities', prev: undefined } } as GraphQLResolveInfo;
 
 describe('searchEntities — final GraphQL composition', () => {

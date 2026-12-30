@@ -240,7 +240,7 @@ export interface Pinned<T> {
   readonly scope: CompanyRegistryEnvelope;
 }
 
-export const REGISTRY_MOVED_MESSAGE = 'the ONRC registry data changed during the request; retry';
+export const REGISTRY_MOVED_MESSAGE = 'the company data may have changed during the request; retry';
 
 /**
  * The errors by which the registry guard refuses an operation: a scope that
@@ -356,8 +356,7 @@ export const runPinned = async <T>(
     if (options.expectedKey !== undefined && registryScopeKey(scope) !== options.expectedKey) {
       return err({
         type: 'InvalidInput',
-        message:
-          'company registry scope changed (publication, rollback, withdrawal or access); restart pagination',
+        message: 'company registry scope may have changed; restart pagination',
         field: 'cursor',
       });
     }

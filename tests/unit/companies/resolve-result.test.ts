@@ -229,6 +229,14 @@ describe('an expected scope is validated inside the pin, before the resolve read
   );
 });
 
+describe('the text of a refused registryScope', () => {
+  it('holds for a scope that moved and for one that could not be read', () => {
+    expect(RESOLVE_SCOPE_CHANGED_MESSAGE).toBe(
+      'company registry scope may have changed since registryScope was issued; read the current scope and resolve again'
+    );
+  });
+});
+
 describe('a publication between the read and the recheck', () => {
   /** Captures `current`; the first recheck publishes edition 8, later ones hold. */
   const publishingDuringFirstRead = () => {

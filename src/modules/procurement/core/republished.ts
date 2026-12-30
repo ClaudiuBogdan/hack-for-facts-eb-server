@@ -1,8 +1,7 @@
 /**
- * The one refusal of an answer that could not be confirmed once it was read:
- * its data moved, or the last check could not be read. The caller repeats the
- * request. It says one sentence for all; which part it was is the log's
- * `reason`, a fixed code no response carries.
+ * The one refusal of an answer that could not be confirmed, before or after its
+ * data was read. The caller repeats the request. It says one sentence whatever
+ * the cause; the log's `reason` is a fixed code that no response carries.
  */
 
 import {
