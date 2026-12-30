@@ -2610,9 +2610,13 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     const perVote: RawBuilder<unknown>[] = [];
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
+      // A vote is found by its title, by its short label, and by the long label (with the bill's
+      // number) when that is served.
       const inTitle = foldedMatch(sql`v.title`, q);
-      conds.push(sql`(${inTitle} or ${foldedMatch(sql`(v.attrs->>'source_title')`, q)})`);
-      perVote.push(sql`(${inTitle} or ${VOTE_BILLS_SERVED})`);
+      const inShortLabel = foldedMatch(sql`(v.attrs->>'vote_action')`, q);
+      const inLongLabel = foldedMatch(sql`(v.attrs->>'source_title')`, q);
+      conds.push(sql`(${inTitle} or ${inShortLabel} or ${inLongLabel})`);
+      perVote.push(sql`(${inShortLabel} or ${VOTE_BILLS_SERVED} or ${inTitle})`);
     }
 
     // groupVote (virtual, COMPOSITE): the group's PLURALITY stance on the vote.

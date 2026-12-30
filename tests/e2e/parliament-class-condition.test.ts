@@ -120,9 +120,12 @@ const BILLS = `
     ('t:vote:only:2',  'comun', null,          'L2/2026', 'resolved', 't:closed');
   update parliament.votes set attrs = '{"source_title": "PL-x 1/2026, final vote"}' where vote_key = 't:vote:open';
   update parliament.votes set attrs = '{"source_title": "PL-x 2/2026, final vote"}' where vote_key = 't:vote:closed';
-  update parliament.votes set attrs = '{"source_title": "PL-x 4/2026, final vote", "vote_action": "final vote"}'
+  update parliament.votes set attrs = '{"source_title": "PL-x 4/2026, whole text, final vote", "vote_action": "FINAL vóte"}'
     where vote_key = 't:vote:mixed:1';
-  update parliament.votes set attrs = '{"source_title": "PL-x 1/2026, final vote"}' where vote_key = 't:vote:only:1';
+  update parliament.votes set vote_date = '2026-03-01',
+    attrs = '{"source_title": "PL-x 5/2026", "vote_action": "Own motion"}' where vote_key = 't:vote:mixed:2';
+  update parliament.votes set attrs = '{"source_title": "PL-x 1/2026, final vote", "vote_action": "final vote"}'
+    where vote_key = 't:vote:only:1';
   update parliament.votes set attrs = '{"source_title": "PL-x 2/2026, final vote"}' where vote_key = 't:vote:only:2';
   -- Two more for the order: the newest has the first key, the other one shares its date with t:vote:open.
   insert into parliament.votes (vote_key, chamber, vote_date, attrs) values
@@ -340,7 +343,7 @@ describe('the key of a bill on other rows', () => {
     const label = async (key: string) => (await repo.findVote(key))._unsafeUnwrap()?.voteSubject;
     expect(await label('t:vote:open')).toBe('PL-x 1/2026, final vote');
     expect(await label('t:vote:closed')).toBeNull();
-    expect(await label('t:vote:mixed:1')).toBe('final vote');
+    expect(await label('t:vote:mixed:1')).toBe('FINAL vóte');
     const search = async (text: string) => {
       const page = await repo.listVotes({ q: { contains: text } }, 'voteKey', 'asc', { first: 10 });
       const { items, total } = page._unsafeUnwrap();
@@ -348,7 +351,14 @@ describe('the key of a bill on other rows', () => {
     };
     expect(await search('1/2026')).toEqual({ keys: ['t:vote:only:1', 't:vote:open'], total: 2 });
     expect(await search('2/2026')).toEqual({ keys: [], total: 0 });
+    // Its short label is shown, so the search finds it by that one, whatever the capitals and accents.
+    const byShortLabel = await search('final vote');
+    expect(byShortLabel.keys).toContain('t:vote:mixed:1');
+    expect(byShortLabel).toMatchObject({ total: byShortLabel.keys.length });
     expect(await search('4/2026')).toEqual({ keys: [], total: 0 });
+    expect(await search('whole text')).toEqual({ keys: [], total: 0 });
+    expect(await search('own motion')).toEqual({ keys: ['t:vote:mixed:2'], total: 1 });
+    expect(await search('5/2026')).toEqual({ keys: [], total: 0 });
     expect(await search('Second')).toEqual({ keys: ['t:vote:closed'], total: 1 });
   });
 
@@ -359,6 +369,8 @@ describe('the key of a bill on other rows', () => {
     };
     expect(await days('1/2026')).toEqual(['2026-01-01']);
     expect(await days('2/2026')).toEqual([]);
+    expect(await days('own motion')).toEqual(['2026-03-01']);
+    expect(await days('5/2026')).toEqual([]);
     expect(await days('Second')).toEqual(['2026-01-02']);
   });
 
@@ -371,17 +383,19 @@ describe('the key of a bill on other rows', () => {
       const { items, next, total } = page._unsafeUnwrap();
       return { keys: items.map((vote) => vote.voteKey), next, total };
     };
-    const [a, tie, open, undated] = ['t:vote:a', 't:vote:tie', 't:vote:open', 't:vote:only:1'];
+    const [a, tie, open] = ['t:vote:a', 't:vote:tie', 't:vote:open'];
+    // Without a date.
+    const [mixed, only] = ['t:vote:mixed:1', 't:vote:only:1'];
     for (const [sort, dir, keys] of [
-      ['voteDate', 'desc', [a, tie, open, undated]],
-      ['voteDate', 'asc', [undated, open, tie, a]],
-      ['voteKey', 'desc', [tie, open, undated, a]],
-      ['voteKey', 'asc', [a, undated, open, tie]],
+      ['voteDate', 'desc', [a, tie, open, only, mixed]],
+      ['voteDate', 'asc', [mixed, only, open, tie, a]],
+      ['voteKey', 'desc', [tie, open, only, mixed, a]],
+      ['voteKey', 'asc', [a, mixed, only, open, tie]],
     ] as const) {
       let after: string | undefined;
       for (const [index, key] of keys.entries()) {
         const page = await read(sort, dir, after);
-        expect(page).toMatchObject({ keys: [key], total: 4 });
+        expect(page).toMatchObject({ keys: [key], total: 5 });
         expect(page.next === null).toBe(index === keys.length - 1);
         after = page.next ?? undefined;
       }

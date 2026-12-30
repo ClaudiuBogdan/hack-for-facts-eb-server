@@ -37,5 +37,9 @@ it('sorts the matching votes by date and key, then looks up bills in that order 
   expect(end).toBeGreaterThan(start);
   expect(page.slice(start, end)).not.toContain('parliament.bills');
   expect(page.slice(end)).toContain(LOOK_UP);
+  // The short label is asked before the bills: most votes need no look-up.
+  const perVote = page.slice(page.indexOf(' where ', end));
+  expect(perVote.indexOf("(v.attrs->>'vote_action') ~")).toBeGreaterThan(0);
+  expect(perVote.indexOf("(v.attrs->>'vote_action') ~")).toBeLessThan(perVote.indexOf(LOOK_UP));
   expect(page).toMatch(/ order by m\.sort_date desc, m\.vote_key desc limit \$\d+$/u);
 });
