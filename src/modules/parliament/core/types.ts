@@ -243,7 +243,8 @@ export interface ParliamentBill {
   // The same value the `status` filter matches and the stage counts group by.
   readonly status: string;
   // DERIVED by the data side's initiative projection (bill_initiative_kind):
-  // government | parliamentary | unknown, and the rule that produced it.
+  // government | parliamentary | unknown, and the rule that produced it. The value
+  // the `billType` filter matches (`billType` above is the source's own words).
   readonly initiativeKind: string | null;
   readonly initiativeKindMethod: string | null;
   /** The date of the promulgation decree; null when no date is known, or the bill is not a law. */

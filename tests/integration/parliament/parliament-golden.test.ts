@@ -860,7 +860,7 @@ d('Parliament golden (live prod)', () => {
       return { total: data.parliamentBills.total, estimated: data.parliamentBills.totalEstimated };
     };
 
-    // billType (initiative-kind badge), prefix on procedure.tip_initiativa. The kernel
+    // billType: who initiated the bill, the value initiativeKind serves. The kernel
     // renders enum filter fields as GraphQL String (literal-union validated server-side).
     const government = await bills('{billType:{eq:"government"}}');
     const parliamentary = await bills('{billType:{eq:"parliamentary"}}');
@@ -917,12 +917,18 @@ d('Parliament golden (live prod)', () => {
     for (const filter of [
       '{status:{eq:"rejected"}}',
       '{status:{eq:"in_progress"}}',
-      '{billType:{eq:"parliamentary"}}',
+      '{billType:{eq:"parliamentary"}, status:{eq:"rejected"}}',
     ]) {
       const bucket = await billsMeta(filter);
       expect(bucket.estimated).toBe(false); // an EXACT count → a genuine filtered subset
       expect(bucket.total).toBeLessThan(baseMeta.total); // strictly smaller than the capped base
     }
+    // The same for billType alone: ignored, this count would be the whole rejected bucket.
+    const parliamentaryRejected = await bills(
+      '{billType:{eq:"parliamentary"}, status:{eq:"rejected"}}'
+    );
+    expect(parliamentaryRejected).toBeGreaterThan(0);
+    expect(parliamentaryRejected).toBeLessThan(rejected);
     // Strict cross-bucket ordering: rejected (exact ~6.4k) < promulgated (larger became-law
     // bucket). A status-ignoring repo returns base for both → equal → this fails.
     expect(await bills('{status:{eq:"rejected"}}')).toBeLessThan(

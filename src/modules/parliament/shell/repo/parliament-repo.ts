@@ -1811,33 +1811,16 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       );
     }
 
-    // billType (virtual enum): source-aware initiative kind. CDep evidence =
-    // PREFIX on procedure.tip_initiativa; Senate evidence =
-    // attrs.initiator_classification.value (Senate register projection; the two
-    // paths are non-overlapping on live data — re-verified 2026-07-22; the
-    // CDep-only prefix silently omitted 1,548 classifiable Senate bills).
-    // Multiple values are OR-ed (in:[government,parliamentary] keeps either).
-    // Bills with neither signal match neither value (NULL ILIKE → NULL).
+    // billType (virtual enum): who initiated the bill, from the public projection
+    // row that `initiativeKind` serves. `unknown`, or no public row, matches neither.
     const billTypeVals = enumSelection(fieldFilter(filter, 'billType'), BILL_TYPES);
     if (billTypeVals.isErr()) return err(billTypeVals.error);
     if (billTypeVals.value.matchNothing)
       conds.push(sql`false`); // explicit in:[] → match nothing (#60h)
     else if (billTypeVals.value.values.length > 0) {
-      // Read through `attrText`, the SAME expression BILL_SELECT serves these two
-      // keys with. A second, raw `->>` copy here would be free to disagree with the
-      // value the card renders — the filter could bucket a bill whose billType reads
-      // null, or miss one it displays. (Live today: 0 of 41,990 bills hold a
-      // non-string or whitespace-padded value in either key, so this unifies a
-      // divergence that has not happened yet.)
-      const tipInitiativa = attrText('b.attrs', 'procedure', 'tip_initiativa');
-      const initiatorValue = attrText('b.attrs', 'initiator_classification', 'value');
-      const pred = (v: string): RawBuilder<unknown> =>
-        v === 'government'
-          ? sql`(${tipInitiativa} ilike 'Proiect de Lege%'
-                 or ${initiatorValue} = 'government')`
-          : sql`(${tipInitiativa} ilike 'Propunere legislativa%'
-                 or ${initiatorValue} = 'parliamentary')`;
-      conds.push(sql`(${sql.join(billTypeVals.value.values.map(pred), sql` or `)})`);
+      conds.push(sql`exists (select 1 from parliament.bill_initiative_kind k
+        where k.bill_key = b.bill_key and k.privacy_class = 'public'
+          and k.initiative_kind in (${sql.join(billTypeVals.value.values)}))`);
     }
 
     // status (virtual enum): the bill's stage from the data side's lifecycle
