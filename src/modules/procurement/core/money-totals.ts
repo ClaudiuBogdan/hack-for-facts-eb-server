@@ -33,6 +33,7 @@ import {
 
 import { CA_FLOOR_DAY } from './ca-records.js';
 import { carriesPersonalCode, hasPersonCodeRun, searchTextRefusal } from './free-text-rule.js';
+import { servedCurrency } from './portal-currency.js';
 import { dataRepublished } from './republished.js';
 
 import type { SupplierClearancePort } from './supplier-naming.js';
@@ -541,7 +542,8 @@ export const composeTotals = (
         ? [...currencies.entries()]
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([currency, v]) => ({
-              currency,
+              // Named here, after the sums and their order; a sum always says a currency.
+              currency: servedCurrency(currency) ?? currency,
               sum: baniToLei(v.sum),
               count: v.count.toString(),
             }))

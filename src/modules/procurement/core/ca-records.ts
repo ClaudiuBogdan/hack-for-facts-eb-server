@@ -35,6 +35,7 @@ import {
   publicPartyName,
   servedFreeText,
 } from './free-text-rule.js';
+import { servedCurrency } from './portal-currency.js';
 import { servedSupplierName, undisclosedNaming, type SupplierNaming } from './supplier-naming.js';
 
 import type { KnownNames } from '@/common/privacy/private-person.js';
@@ -171,6 +172,8 @@ export interface CaWinnerRow extends CaKey {
    */
   readonly foreignCountry?: string | null;
   readonly foreignName?: string | null;
+  /** A partner of the listed winner, read from the bidding documents; null or absent: not known. */
+  readonly groupPartner?: boolean | null;
 }
 
 export interface CaLotRow extends CaKey {
@@ -240,6 +243,8 @@ export interface CaWinner {
   readonly disclosed: boolean | null;
   /** `foreign` winners only (PROC-7MDE): the winner's country, ISO 3166-1 alpha-2. */
   readonly country?: string;
+  /** True: a partner read from the bidding documents; false: listed by the award notice; absent: not known. */
+  readonly groupPartner?: boolean;
 }
 
 export interface CaDescription {
@@ -420,9 +425,16 @@ const WITHHELD: Omit<CaWinner, 'order'> = {
  * hidden): a D6 code with its naming (company, person_masked or code_only). A code outside D6 is
  * shown as a company with the view's registry name when the view names it (owner, 25 Nov: the
  * contract-award gate is widened for registry-named companies seen only in awards), else by code
- * only or masked (naming step 2b).
+ * only or masked (naming step 2b). The view's partner mark is passed on beside it and changes nothing.
  */
 export const toCaWinner = (row: CaWinnerRow): CaWinner => {
+  const winner = shownWinner(row);
+  return typeof row.groupPartner === 'boolean'
+    ? { ...winner, groupPartner: row.groupPartner }
+    : winner;
+};
+
+const shownWinner = (row: CaWinnerRow): CaWinner => {
   const order = row.winnerOrder;
   if (row.fiscalCode === null) {
     // PROC-7MDE (owner, 30 Nov): a winner with no code and a foreign portal country is shown with
@@ -494,7 +506,7 @@ export const toCaLot = (row: CaLotRow, names: KnownNames = NO_NAMES): Result<CaL
     title: publicFreeText(row.title, names),
     cpvCode: row.cpvCode,
     estimatedValue: row.estimatedValue,
-    currency: row.currency,
+    currency: servedCurrency(row.currency),
     isEuFunded: row.isEuFunded,
     cancelledStatus: row.cancelledStatus,
   });
@@ -566,7 +578,7 @@ export const toCaRecord = (
     headStatus: row.caHeadStatus,
     amountLei: row.amountLei,
     nativeAmount: row.nativeAmount,
-    currency: row.currency,
+    currency: servedCurrency(row.currency),
     fxSource: row.fxSource,
     vatBasis: row.vatBasis,
     amountOrigin: row.amountOrigin,

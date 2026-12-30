@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { makeBudgetRepo } from '@/modules/budget/shell/repo/budget-repo.js';
 
+import { everyCodeIsPublic } from '../../fixtures/budget-codes.js';
 import { makeCapturingDb } from '../../fixtures/capturing-db.js';
 
 interface CapturedQuery {
@@ -308,7 +309,7 @@ describe('budget ranking repository filters', () => {
 
   it('collapses creditor-grain rows to one execution series point per period', async () => {
     const captured: CapturedQuery[] = [];
-    const repo = makeBudgetRepo(makeCapturingDb(captured));
+    const repo = makeBudgetRepo(makeCapturingDb(captured, { respond: everyCodeIsPublic }));
 
     const result = await repo.executionTimeseries({
       entityCui: '4270740',
@@ -321,8 +322,9 @@ describe('budget ranking repository filters', () => {
     });
 
     expect(result.isOk()).toBe(true);
-    expect(captured).toHaveLength(1);
-    const sql = flat(captured[0]!.sql);
+    // The named code first, then the one read of the figures.
+    expect(captured).toHaveLength(2);
+    const sql = flat(captured[1]!.sql);
     expect(sql).toContain('sum(coalesce(mv."total_expense",0))');
     expect(sql).toContain('group by "mv"."year", null::int');
     expect(sql).not.toContain('coalesce(mv."total_expense",0) *');
@@ -330,7 +332,7 @@ describe('budget ranking repository filters', () => {
 
   it('treats a missing per-capita denominator as no data, not zero', async () => {
     const captured: CapturedQuery[] = [];
-    const repo = makeBudgetRepo(makeCapturingDb(captured));
+    const repo = makeBudgetRepo(makeCapturingDb(captured, { respond: everyCodeIsPublic }));
 
     const result = await repo.executionTimeseries({
       entityCui: '4270740',
@@ -343,7 +345,7 @@ describe('budget ranking repository filters', () => {
     });
 
     expect(result.isOk()).toBe(true);
-    const sql = flat(captured[0]!.sql);
+    const sql = flat(captured[1]!.sql);
     expect(sql).toMatch(/having .* > 0/u);
     expect(sql).not.toContain('else 0::numeric');
   });

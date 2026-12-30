@@ -9,10 +9,11 @@ import { makeBudgetRepo } from '@/modules/budget/shell/repo/budget-repo.js';
 import { makeBudgetDiscoveryRepo } from '@/modules/budget/shell/repo/discovery-repo.js';
 import { kernelToolInputSchema } from '@/modules/shared/index.js';
 
+import { everyCodeIsPublic } from '../../fixtures/budget-codes.js';
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 const setup = () => {
   const calls: CapturedQuery[] = [];
-  const db = makeCapturingDb(calls);
+  const db = makeCapturingDb(calls, { respond: everyCodeIsPublic });
   const repo = makeBudgetRepo(db);
   const tools = makeBudgetMcpTools({
     repo,

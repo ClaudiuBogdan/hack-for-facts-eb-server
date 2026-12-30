@@ -16,6 +16,7 @@ import {
 import { makeFundingSourceMap, type FundingSourceMapLoader } from './funding-source-map.js';
 import { legacyAggregateConditions, legacyJoinNeeds } from './legacy-analytics-repo.js';
 import { budgetEntityNameSql } from './legacy-entity-predicates.js';
+import { servableQueries } from './servable-entities.js';
 import { EXECUTION_AMOUNT_COLUMN } from '../../core/constants.js';
 import { legacyDecimal } from '../../core/legacy-analytics/decimal.js';
 
@@ -290,23 +291,25 @@ export const makeGroupedAnalyticsRepo = (
   const fundingMap = options.fundingSourceMap ?? makeFundingSourceMap(db);
   const run = async <T>(
     grouping: Grouping,
-    query: GroupedQuery,
+    asked: GroupedQuery,
     map: (row: DbRow) => T
   ): Promise<Result<GroupedPage<T>, ApiError>> => {
-    if (query.moneyMultipliers.size === 0)
+    if (asked.moneyMultipliers.size === 0)
       return ok({
         nodes: [],
-        pageInfo: { totalCount: 0, hasNextPage: false, hasPreviousPage: query.offset > 0 },
+        pageInfo: { totalCount: 0, hasNextPage: false, hasPreviousPage: asked.offset > 0 },
       });
     try {
       const needsMap =
-        query.filter.fundingSourceIds !== undefined ||
-        query.filter.exclude?.fundingSourceIds !== undefined;
+        asked.filter.fundingSourceIds !== undefined ||
+        asked.filter.exclude?.fundingSourceIds !== undefined;
       const funding = needsMap
         ? (await fundingMap.load()).toStoredId
         : (): number | undefined => undefined;
       const read = async (trx: Db): Promise<Result<readonly DbRow[], ApiError>> => {
         await sql`set local statement_timeout = 30000`.execute(trx);
+        const [filter = asked.filter] = await servableQueries(trx, [asked.filter]);
+        const query = { ...asked, filter };
         let relation = options.populationRelation;
         let native: NativePopulationQuery | undefined;
         if (grouping === 'entity' && options.annualPopulationRelation !== undefined) {
@@ -417,8 +420,8 @@ export const makeGroupedAnalyticsRepo = (
         nodes,
         pageInfo: {
           totalCount,
-          hasNextPage: query.offset + nodes.length < totalCount,
-          hasPreviousPage: query.offset > 0,
+          hasNextPage: asked.offset + nodes.length < totalCount,
+          hasPreviousPage: asked.offset > 0,
         },
       });
     } catch (error) {
