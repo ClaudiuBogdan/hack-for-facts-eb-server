@@ -122,6 +122,12 @@ const BILLS = `
   update parliament.votes set attrs = '{"source_title": "PL-x 2/2026, final vote"}' where vote_key = 't:vote:closed';
   update parliament.votes set attrs = '{"source_title": "PL-x 4/2026, final vote", "vote_action": "final vote"}'
     where vote_key = 't:vote:mixed:1';
+  update parliament.votes set attrs = '{"source_title": "PL-x 1/2026, final vote"}' where vote_key = 't:vote:only:1';
+  update parliament.votes set attrs = '{"source_title": "PL-x 2/2026, final vote"}' where vote_key = 't:vote:only:2';
+  -- Two more for the order: the newest has the first key, the other one shares its date with t:vote:open.
+  insert into parliament.votes (vote_key, chamber, vote_date, attrs) values
+    ('t:vote:a',   'comun', '2026-02-01', '{"source_title": "PL-x 8/2026, final vote"}'),
+    ('t:vote:tie', 'comun', '2026-01-01', '{"source_title": "PL-x 9/2026, final vote"}');
   insert into parliament.bill_vote_links (vote_key, bill_key, role, resolution_status) values
     ('t:vote:open',   't:open',   'final_adoption', 'linked'),
     ('t:vote:closed', 't:closed', 'final_adoption', 'linked'),
@@ -340,10 +346,46 @@ describe('the key of a bill on other rows', () => {
       const { items, total } = page._unsafeUnwrap();
       return { keys: items.map((vote) => vote.voteKey), total };
     };
-    expect(await search('1/2026')).toEqual({ keys: ['t:vote:open'], total: 1 });
+    expect(await search('1/2026')).toEqual({ keys: ['t:vote:only:1', 't:vote:open'], total: 2 });
     expect(await search('2/2026')).toEqual({ keys: [], total: 0 });
     expect(await search('4/2026')).toEqual({ keys: [], total: 0 });
     expect(await search('Second')).toEqual({ keys: ['t:vote:closed'], total: 1 });
+  });
+
+  it('counts the days of a search like the list does', async () => {
+    const days = async (text: string) => {
+      const activity = await repo.voteActivity(2026, { q: { contains: text } });
+      return activity._unsafeUnwrap().days.map((day) => day.date);
+    };
+    expect(await days('1/2026')).toEqual(['2026-01-01']);
+    expect(await days('2/2026')).toEqual([]);
+    expect(await days('Second')).toEqual(['2026-01-02']);
+  });
+
+  it('walks a search page by page, each vote once, with one total', async () => {
+    const read = async (sort: string, dir: 'asc' | 'desc', after?: string) => {
+      const page = await repo.listVotes({ q: { contains: 'final vote' } }, sort, dir, {
+        first: 1,
+        ...(after === undefined ? {} : { after }),
+      });
+      const { items, next, total } = page._unsafeUnwrap();
+      return { keys: items.map((vote) => vote.voteKey), next, total };
+    };
+    const [a, tie, open, undated] = ['t:vote:a', 't:vote:tie', 't:vote:open', 't:vote:only:1'];
+    for (const [sort, dir, keys] of [
+      ['voteDate', 'desc', [a, tie, open, undated]],
+      ['voteDate', 'asc', [undated, open, tie, a]],
+      ['voteKey', 'desc', [tie, open, undated, a]],
+      ['voteKey', 'asc', [a, undated, open, tie]],
+    ] as const) {
+      let after: string | undefined;
+      for (const [index, key] of keys.entries()) {
+        const page = await read(sort, dir, after);
+        expect(page).toMatchObject({ keys: [key], total: 4 });
+        expect(page.next === null).toBe(index === keys.length - 1);
+        after = page.next ?? undefined;
+      }
+    }
   });
 
   it('stands on the links of a vote when the bill is public', async () => {

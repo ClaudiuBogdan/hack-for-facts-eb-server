@@ -391,16 +391,24 @@ const MEMBER_SELECT = [
 const MEMBER_PUBLIC = sql<SqlBool>`m.privacy_class = 'public'`;
 const PERSON_PUBLIC = sql<SqlBool>`p.privacy_class = 'public'`;
 const BILL_PUBLIC = sql<SqlBool>`b.privacy_class = 'public'`;
-/** The bill whose key stands in `column` is public. */
+/**
+ * The bill whose key stands in `column` is public; false without such a bill. Written as a look-up
+ * by key: for `exists (…)` PostgreSQL chose to read the whole table of bills, once for each
+ * condition (measured with 42,580 bills: the first page of votes took 113 ms, with this form 32).
+ */
 const billIsPublic = (column: string): RawBuilder<boolean> =>
-  sql<boolean>`exists (select 1 from parliament.bills named
-  where named.bill_key = ${sql.ref(column)} and named.privacy_class = 'public')`;
+  sql<boolean>`((select named.privacy_class from parliament.bills named
+  where named.bill_key = ${sql.ref(column)}) is not distinct from 'public')`;
 /** The same for a row that may name no bill: its key is served when this holds. */
 const billKeyServed = (column: string): RawBuilder<boolean> =>
   sql<boolean>`(${sql.ref(column)} is null or ${billIsPublic(column)})`;
-/** A vote can name two bills, its own and the resolved one; its bill fields are served when both are. */
+/**
+ * A vote can name two bills, its own and the resolved one; its bill fields are served when both are.
+ * Mostly the two are the same, then one look-up is enough.
+ */
 const VOTE_BILLS_SERVED = sql<boolean>`(${billKeyServed('v.bill_key')}
-  and ${billKeyServed('v.resolved_display_bill_key')})`;
+  and (v.resolved_display_bill_key is not distinct from v.bill_key
+    or ${billKeyServed('v.resolved_display_bill_key')}))`;
 
 const VOTE_SELECT = [
   'v.vote_key',
@@ -2577,7 +2585,13 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
-  const buildVoteConditions = (filter: FilterInput): Result<RawBuilder<unknown>[], ApiError> => {
+  /**
+   * `all` is the filter. The page alone takes it in two parts: `matches`, then `perVote`, which
+   * needs the vote's bills, for one sorted vote after the other until the page is full.
+   */
+  const buildVoteConditions = (
+    filter: FilterInput
+  ): Result<Record<'all' | 'matches' | 'perVote', readonly RawBuilder<unknown>[]>, ApiError> => {
     const physical: Record<string, unknown> = {};
     for (const key of ['chamber', 'outcome', 'voteDate', 'billKey'] as const) {
       // Read as unknown: FilterInput omits null, but a GraphQL nullable field CAN arrive
@@ -2593,12 +2607,12 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       conds.push(billIsPublic('v.bill_key'));
     }
 
+    const perVote: RawBuilder<unknown>[] = [];
     const q = containsValue(fieldFilter(filter, 'q'));
     if (q !== undefined && q.trim() !== '') {
-      conds.push(
-        sql`(${foldedMatch(sql`v.title`, q)}
-          or (${foldedMatch(sql`(v.attrs->>'source_title')`, q)} and ${VOTE_BILLS_SERVED}))`
-      );
+      const inTitle = foldedMatch(sql`v.title`, q);
+      conds.push(sql`(${inTitle} or ${foldedMatch(sql`(v.attrs->>'source_title')`, q)})`);
+      perVote.push(sql`(${inTitle} or ${VOTE_BILLS_SERVED})`);
     }
 
     // groupVote (virtual, COMPOSITE): the group's PLURALITY stance on the vote.
@@ -2610,7 +2624,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     const kind = buildVoteKindCondition(fieldFilter(filter, 'kind'));
     if (kind.isErr()) return err(kind.error);
     if (kind.value !== null) conds.push(kind.value);
-    return ok(conds);
+    return ok({ all: [...conds, ...perVote], matches: conds, perVote });
   };
 
   const listVotes = async (
@@ -2628,9 +2642,10 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     // (else `total` would shrink page by page). Same split as listSpeeches.
     // §2.6 default-deny: the list was the ONE vote reader without VOTE_PUBLIC —
     // dormant while all 20,745 live votes are public, fail-open the moment one
-    // is not. Applied to baseConds so the page AND the total share it.
-    const baseConds = [...condsRes.value, VOTE_PUBLIC];
-    const conds = [...baseConds];
+    // is not. The page AND the total ask it.
+    const { all, matches, perVote } = condsRes.value;
+    const baseConds = [...all, VOTE_PUBLIC];
+    const conds = [...matches, VOTE_PUBLIC];
     const fhash = fhashFor(votesFilterSpec, filter);
     const limit = Math.min(Math.max(page.first, 1), 100);
 
@@ -2639,7 +2654,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     // NULL-date boundary. We coalesce NULL date → '' in BOTH: on a DESC sort '' is
     // the minimum, so NULL-date votes sort LAST (== `NULLS LAST`); on ASC they sort
     // FIRST (== `NULLS FIRST`). `vote_date::text` is YYYY-MM-DD → lexical == chrono.
-    const dateKey = sql`coalesce(v.vote_date::text, '')`;
+    const dateKey = sql<string>`coalesce(v.vote_date::text, '')`;
     const cmp = dir === 'desc' ? sql`<` : sql`>`;
     const byKeyOnly = sort === 'voteKey';
     if (page.after !== undefined) {
@@ -2656,11 +2671,17 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         conds.push(sql`(${dateKey}, v.vote_key) ${cmp} (${kDate ?? ''}, ${kKey ?? ''})`);
       }
     }
-    const where = composeWhere(conds);
     const dirSql = dir === 'desc' ? sql`desc` : sql`asc`;
-    const order = byKeyOnly
-      ? sql`v.vote_key ${dirSql}`
-      : sql`${dateKey} ${dirSql}, v.vote_key ${dirSql}`;
+    // Narrow rows are sorted first. The full rows and the look-ups of `perVote` follow in that
+    // order, so the plan can stop when the page is full.
+    const matching = db
+      .selectFrom('parliament.votes as v')
+      .select(['v.vote_key', (byKeyOnly ? sql<string>`''` : dateKey).as('sort_date')])
+      .where(composeWhere(conds))
+      .orderBy(
+        byKeyOnly ? sql`v.vote_key ${dirSql}` : sql`${dateKey} ${dirSql}, v.vote_key ${dirSql}`
+      )
+      .as('m');
     try {
       // Capped count (the listSpeeches/listBills pattern): count(*) over a LIMIT
       // cap+1 subselect, issued CONCURRENTLY with the page query. Measured on prod
@@ -2668,10 +2689,13 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       // rule.
       const [rows, countRow] = await Promise.all([
         db
-          .selectFrom('parliament.votes as v')
+          .selectFrom(matching)
+          .innerJoin('parliament.votes as v', 'v.vote_key', 'm.vote_key')
           .select(VOTE_SELECT)
-          .where(where)
-          .orderBy(order)
+          .where(composeWhere(perVote))
+          .orderBy(
+            byKeyOnly ? sql`m.vote_key ${dirSql}` : sql`m.sort_date ${dirSql}, m.vote_key ${dirSql}`
+          )
           .limit(limit + 1)
           .execute(),
         db
@@ -2744,7 +2768,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   ): Promise<Result<ParliamentVoteActivity, ApiError>> => {
     const condsRes = buildVoteConditions(filter);
     if (condsRes.isErr()) return err(condsRes.error);
-    const baseConds = [...condsRes.value, VOTE_PUBLIC];
+    const baseConds = [...condsRes.value.all, VOTE_PUBLIC];
     const yearStart = `${String(year)}-01-01`;
     const yearEnd = `${String(year)}-12-31`;
     const daysWhere = composeWhere([
