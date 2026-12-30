@@ -207,7 +207,7 @@ const shownCodesOf = (ranked: CaRanked): string[] =>
   );
 
 /** A supplier breakdown that cannot read the names gate: abstains, never shows a code unchecked. */
-const NAMES_UNAVAILABLE = 'this supplier breakdown could not be read';
+const NAMES_UNAVAILABLE = 'this supplier breakdown could not be read; try again later';
 
 export const makeCaMoneyAnalysisSource = (
   port: CaMoneyPort,

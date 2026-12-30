@@ -42,7 +42,7 @@ import type { SupplierClearancePort } from '@/modules/procurement/core/supplier-
 import type { ProcurementDirectAcquisition } from '@/modules/procurement/core/types.js';
 
 /** The one sentence of a refusal to repeat; the cause is the log's `reason` only. */
-const REPUBLISHED = 'the data was republished during this request; repeat the request';
+const REPUBLISHED = 'this answer could not be confirmed; repeat the request';
 
 /** PROC-DG0B: the names view clears every code asked (these fixtures' suppliers are named). */
 const CLEAR_ALL: SupplierClearancePort = {
