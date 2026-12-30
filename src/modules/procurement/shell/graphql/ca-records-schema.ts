@@ -78,6 +78,8 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     disclosed: Boolean
     "foreign winners only: the country, ISO 3166-1 alpha-2 (e.g. TR). Null for every other kind."
     country: String
+    "True: a partner in a joint award, read from the bidding documents. False: a winner the award notice lists. Null: not known."
+    groupPartner: Boolean
   }
 
   "A lot of a contract award. estimatedValue is an estimate as published, never a total."
