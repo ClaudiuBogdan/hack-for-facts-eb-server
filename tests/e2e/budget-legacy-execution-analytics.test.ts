@@ -95,6 +95,7 @@ import { registerBudgetOrganisationClassCases } from './budget-organisation-clas
 import { registerBudgetPeriodEligibilityCases } from './budget-period-eligibility-cases.js';
 import { registerBudgetRankingPopulationCases } from './budget-ranking-population-cases.js';
 import { registerBudgetSharedFilterClassCases } from './budget-shared-filter-class-cases.js';
+import { registerBudgetSingleInstitutionClassCases } from './budget-single-institution-class-cases.js';
 import { registerBudgetSummaryChartCases } from './budget-summary-chart-cases.js';
 import { teardownDisposablePostgres } from './disposable-postgres.js';
 import { registerMapAnnualPopulationCases } from './map-annual-population-cases.js';
@@ -2964,6 +2965,7 @@ registerBudgetObservedZeroCases(it, rollbackTerritoryFixture);
 
 registerBudgetOrganisationClassCases(it, rollbackTerritoryFixture);
 registerBudgetSharedFilterClassCases(it, rollbackTerritoryFixture);
+registerBudgetSingleInstitutionClassCases(it, rollbackTerritoryFixture);
 
 registerBudgetSummaryChartCases(it, rollbackTerritoryFixture);
 

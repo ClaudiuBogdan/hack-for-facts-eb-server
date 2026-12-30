@@ -46,7 +46,11 @@ import {
   resolveExecutionGate,
 } from './filter-helpers.js';
 import { singleYearMoneyFactor } from './money-factor.js';
-import { servableFactFilter, servableReportFilter } from './servable-entities.js';
+import {
+  readServableCodes,
+  servableFactFilter,
+  servableReportFilter,
+} from './servable-entities.js';
 import { EXECUTION_AMOUNT_COLUMN, EXECUTION_REPORT_TYPE_LABELS } from '../../core/constants.js';
 import { BUDGET_FACT_VIRTUAL_FIELDS, budgetFactKernelSpec } from '../../core/filters.js';
 
@@ -310,8 +314,13 @@ export const makeAggregateReads = (ctx: BudgetRepoContext) => {
           population.population
         order by territory.id asc
       `.execute(db);
+      const servable = await readServableCodes(
+        db,
+        result.rows.map((row) => row.entity_cui)
+      );
+      const rows = result.rows.filter((row) => servable.has(row.entity_cui));
       return ok(
-        result.rows.map((row) => ({
+        rows.map((row) => ({
           territoryId: row.territory_id,
           entityCui: row.entity_cui,
           uatName: row.uat_name,

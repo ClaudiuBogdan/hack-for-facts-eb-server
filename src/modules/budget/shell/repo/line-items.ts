@@ -121,12 +121,32 @@ export const makeLineItemReads = (ctx: BudgetRepoContext) => {
     'eli.anomaly',
   ] as const;
 
-  /** The codes on these lines that may be shown. */
-  const servableOn = (rows: readonly ExecutionRow[]) =>
-    readServableCodes(
-      db,
-      rows.flatMap((r) => [r.entity_cui, r.main_creditor_cui ?? []].flat())
-    );
+  /**
+   * These lines without those of an institution that may not be shown, and without the code of
+   * such a main creditor. Every line names its institution, also when the filter names none, so
+   * the codes are asked after the lines are read; a page that loses one is read again without it.
+   */
+  const servableLines = async <
+    R extends { readonly entity_cui: string; readonly main_creditor_cui: string | null },
+  >(
+    read: (withheld: readonly string[]) => Promise<readonly R[]>
+  ): Promise<readonly R[]> => {
+    const withheld: string[] = [];
+    for (;;) {
+      const page = await read(withheld);
+      const servable = await readServableCodes(
+        db,
+        page.flatMap((r) => [r.entity_cui, r.main_creditor_cui ?? []].flat())
+      );
+      const failing = page.flatMap((r) => (servable.has(r.entity_cui) ? [] : [r.entity_cui]));
+      if (failing.length === 0)
+        return page.map((r) => ({
+          ...r,
+          main_creditor_cui: servableOrNull(r.main_creditor_cui, servable),
+        }));
+      withheld.push(...new Set(failing));
+    }
+  };
 
   const listExecutionLineItems = async (
     q: BudgetFactQuery
@@ -229,21 +249,13 @@ export const makeLineItemReads = (ctx: BudgetRepoContext) => {
           .orderBy(sql`eli.${sql.ref(amountCol)} ${dirSql(dir)} nulls last`)
           .orderBy('eli.execution_line_item_id', dir);
       }
-      query = query.limit(limit + 1);
-      // Every line names its institution, also when the filter names none. The codes of a page are
-      // asked after it is read; a page with one that may not be shown is read again without it.
-      let page = (await query.execute()) as ExecutionRow[];
-      let servable = await servableOn(page);
-      while (page.some((r) => !servable.has(r.entity_cui))) {
-        const withheld = page.flatMap((r) => (servable.has(r.entity_cui) ? [] : [r.entity_cui]));
-        query = query.where('eli.entity_cui', 'not in', [...new Set(withheld)]);
-        page = await query.execute();
-        servable = await servableOn(page);
-      }
-      const rows = page.map((r) => ({
-        ...r,
-        main_creditor_cui: servableOrNull(r.main_creditor_cui, servable),
-      }));
+      const page = query.limit(limit + 1);
+      const rows = await servableLines(
+        async (withheld) =>
+          (await (
+            withheld.length === 0 ? page : page.where('eli.entity_cui', 'not in', withheld)
+          ).execute()) as ExecutionRow[]
+      );
 
       const hasMore = rows.length > limit;
       const pageRows = hasMore ? rows.slice(0, limit) : rows;
@@ -346,15 +358,20 @@ export const makeLineItemReads = (ctx: BudgetRepoContext) => {
     const accountLabel = ACCOUNT_CATEGORY_LABELS[q.accountCategory];
     if (!/^\d+$/u.test(q.id)) return err(invalidInput('id must be a bigint', 'id'));
     try {
-      const row = (await db
+      const read = db
         .selectFrom('budget.execution_line_items as eli')
         .select([...execSelect, ...execAmountSelect])
         .where('eli.reporting_year', '=', q.year)
         .where('eli.report_type', '=', reportLabel)
         .where('eli.account_category', '=', accountLabel)
         .where('eli.execution_line_item_id', '=', q.id)
-        .limit(1)
-        .executeTakeFirst()) as ExecutionRow | undefined;
+        .limit(1);
+      const [row] = await servableLines(
+        async (withheld) =>
+          (await (
+            withheld.length === 0 ? read : read.where('eli.entity_cui', 'not in', withheld)
+          ).execute()) as ExecutionRow[]
+      );
       if (row === undefined) return ok(null);
       const fm = await fundingMap.load();
       return ok(withPublicFunding([mapExecutionLineItem(row)], fm)[0] ?? null);
@@ -396,8 +413,15 @@ export const makeLineItemReads = (ctx: BudgetRepoContext) => {
       cursorKeys = decoded.value.keys;
     }
 
+    let filter: FilterInput;
+    try {
+      filter = await servableFactFilter(db, q.filter);
+    } catch (error) {
+      return err(databaseError('listCommitmentLineItems failed', error));
+    }
+
     const fm = await fundingMap.load();
-    const translated = prepareFundingFactFilter(q.filter, fm.toStoredId);
+    const translated = prepareFundingFactFilter(filter, fm.toStoredId);
     const physical = omitFields(translated, [...BUDGET_COMMITMENT_VIRTUAL_FIELDS]);
     const built = toConditionBuilders(budgetCommitmentFactKernelSpec, physical);
     if (built.isErr()) return err(built.error);
@@ -456,7 +480,13 @@ export const makeLineItemReads = (ctx: BudgetRepoContext) => {
           .orderBy(sql`cli.${sql.ref(sortCol)} ${dirSql(dir)} nulls last`)
           .orderBy('cli.commitment_line_item_id', dir);
       }
-      const rows = (await query.limit(limit + 1).execute()) as CommitmentRow[];
+      const page = query.limit(limit + 1);
+      const rows = await servableLines(
+        async (withheld) =>
+          (await (
+            withheld.length === 0 ? page : page.where('cli.entity_cui', 'not in', withheld)
+          ).execute()) as CommitmentRow[]
+      );
 
       const hasMore = rows.length > limit;
       const pageRows = hasMore ? rows.slice(0, limit) : rows;

@@ -219,7 +219,19 @@ export const makeEntityAnalyticsReads = (ctx: BudgetRepoContext) => {
         .orderBy('mv.report_type', 'asc')
         .limit(500)
         .execute();
-      return ok(rows.map((r) => mapCommitmentSummaryRow(r as Record<string, unknown>)));
+      const servable = await readServableCodes(db, [
+        cui,
+        ...rows.flatMap((r) => r.main_creditor_cui ?? []),
+      ]);
+      if (!servable.has(cui)) return ok([]);
+      return ok(
+        rows.map((r) =>
+          mapCommitmentSummaryRow({
+            ...r,
+            main_creditor_cui: servableOrNull(r.main_creditor_cui, servable),
+          })
+        )
+      );
     } catch (error) {
       return err(databaseError('getCommitmentSummary failed', error));
     }
@@ -483,8 +495,9 @@ export const makeEntityAnalyticsReads = (ctx: BudgetRepoContext) => {
     const cui = normalizeCui(q.entityCui);
     if (cui === null) return err(invalidInput('invalid CUI format', 'entityCui'));
     const reportLabel = COMMITMENT_REPORT_TYPE_LABELS[q.reportType];
-    if (q.excludeTransfers === true) return commitmentFactTimeseries(q, cui, reportLabel);
     try {
+      if (!(await readServableCodes(db, [cui])).has(cui)) return ok([]);
+      if (q.excludeTransfers === true) return await commitmentFactTimeseries(q, cui, reportLabel);
       const conds: RawBuilder<unknown>[] = [
         sql`mv.entity_cui = ${cui}`,
         sql`mv.report_type = ${reportLabel}`,
