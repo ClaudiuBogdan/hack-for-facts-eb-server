@@ -17,7 +17,14 @@ import {
   analysisStats,
 } from '@/modules/procurement/core/analysis-usecases.js';
 
-import { BUILD_ID, fakeAnalysisRepo, generation, statsRead, verdict } from './analysis-fakes.js';
+import {
+  BUILD_ID,
+  PUBLISHED_CAPABILITIES,
+  fakeAnalysisRepo,
+  generation,
+  statsRead,
+  verdict,
+} from './analysis-fakes.js';
 
 import type { AnalysisRepo } from '@/modules/procurement/core/ports.js';
 
@@ -171,11 +178,51 @@ describe('analysisSeries — buckets, laws, undated rules', () => {
       )
     )._unsafeUnwrap();
     const call = calls.find((c) => c.method === 'distinctSeriesFor');
-    expect(call?.params).toEqual(['supplier', 'quarter']); // the REPO buckets
+    expect(call?.params).toEqual(['supplier', 'quarter', false]); // the REPO buckets
     expect(blocks[0]?.points).toEqual([{ bucket: '2024-Q1', value: '12' }]);
     expect(blocks[0]?.meta.caveats.some((c) => c.includes('never be summed across buckets'))).toBe(
       true
     );
+  });
+
+  it.each([
+    ['distinctCountedSuppliers', 'supplier'],
+    ['distinctCountedAuthorities', 'authority'],
+  ] as const)('%s asks for the parties of counted purchases only', async (measure, key) => {
+    const { repo, calls } = fakeAnalysisRepo({
+      generation: generation(undefined, { ...PUBLISHED_CAPABILITIES, directAcquisitionV3: true }),
+      distinct: [
+        {
+          bucket: '2025',
+          value: '2',
+          recordCount: '5',
+          withValue: '3',
+          valueAwardedSum: null,
+        },
+      ],
+    });
+    const blocks = (
+      await analysisSeries(
+        { analysisRepo: repo },
+        { scope: { grain: 'direct_acquisition' }, bucket: 'year', measure }
+      )
+    )._unsafeUnwrap();
+    expect(calls.find((c) => c.method === 'distinctSeriesFor')?.params).toEqual([
+      key,
+      'year',
+      true,
+    ]);
+    expect(blocks[0]?.measure).toBe(measure);
+    expect(blocks[0]?.points).toEqual([{ bucket: '2025', value: '2' }]);
+  });
+
+  it('refuses the parties of counted purchases on contracts by name', async () => {
+    const { repo } = fakeAnalysisRepo();
+    const result = await analysisSeries(
+      { analysisRepo: repo },
+      { scope: { grain: 'contract' }, bucket: 'year', measure: 'distinctCountedSuppliers' }
+    );
+    expect(result._unsafeUnwrapErr().message).toContain("not declared for grain 'contract'");
   });
 
   it('rejects a ratio measure for series (stats-only per the policy table)', async () => {
@@ -288,6 +335,7 @@ describe('analysisBreakdown — topN contract', () => {
 describe('analysisConcentration — basis forcing + Decimal outputs', () => {
   const read = {
     supplierCount: 3,
+    countedSupplierCount: 2,
     positiveSupplierCount: 3,
     measureTotal: '1000.00',
     top1Measure: '600.00',
@@ -311,6 +359,7 @@ describe('analysisConcentration — basis forcing + Decimal outputs', () => {
     const block = blocks[0];
     expect(block?.basis).toBe('value');
     expect(block?.supplierCount).toBe(3);
+    expect(block?.countedSupplierCount).toBe(2);
     expect(block?.top1Share).toBe('0.6000');
     expect(block?.top5Share).toBe('1.0000');
     expect(block?.hhi).toBe('0.4600'); // 0.36 + 0.09 + 0.01
@@ -327,6 +376,7 @@ describe('analysisConcentration — basis forcing + Decimal outputs', () => {
     )._unsafeUnwrap();
     expect(blocks[0]?.basis).toBe('value');
     expect(blocks[0]?.totalRon).toBeNull();
+    expect(blocks[0]?.countedSupplierCount).toBeNull();
     expect(blocks[0]?.meta.answerability).toBe('abstained');
     expect(blocks[0]?.meta.reason).toBe('SPEND_COVERAGE_BELOW_GATE');
     expect(calls.some((c) => c.method === 'concentrationFor')).toBe(false);
@@ -439,6 +489,7 @@ describe('null money is preserved end-to-end (S8)', () => {
     const { repo } = fakeAnalysisRepo({
       concentration: {
         supplierCount: 2,
+        countedSupplierCount: null,
         positiveSupplierCount: 0,
         measureTotal: '0.00',
         top1Measure: '0.00',
@@ -465,6 +516,7 @@ describe('concentration semantics (S7)', () => {
     const { repo } = fakeAnalysisRepo({
       concentration: {
         supplierCount: 3,
+        countedSupplierCount: null,
         positiveSupplierCount: 2,
         measureTotal: '1000.00',
         top1Measure: '600.00',
@@ -585,6 +637,65 @@ describe('one generation per request (S1)', () => {
       { scope: { grain: 'contract' }, dimension: 'supplier', topN: 3300 }
     );
     expect(result._unsafeUnwrapErr().message).toContain('topN must be an integer from 1 to 100');
+  });
+});
+
+describe('a ranking by counted purchases (PROC-NZ8X)', () => {
+  const release1 = generation(undefined, { ...PUBLISHED_CAPABILITIES, directAcquisitionV3: true });
+  const DA = { grain: 'direct_acquisition' } as const;
+
+  it('asks for it, says so, and takes each share from the counted purchases', async () => {
+    const { repo, calls } = fakeAnalysisRepo({
+      generation: release1,
+      breakdown: {
+        buckets: [
+          { kind: 'top', key: '1001', recordCount: '4', withValue: '3', valueAwardedSum: '30' },
+          { kind: 'top', key: '1002', recordCount: '9', withValue: '1', valueAwardedSum: '90' },
+          { kind: 'other', key: null, recordCount: '2', withValue: '0', valueAwardedSum: '0' },
+        ],
+        totals: statsRead({ rows: '15', withValue: '4', valueAwardedSum: '120' }),
+      },
+    });
+    const block = (
+      await analysisBreakdown(
+        { analysisRepo: repo },
+        { scope: DA, dimension: 'authority', topN: 2, rankBy: 'countedCount' }
+      )
+    )._unsafeUnwrap()[0];
+    expect(calls.find((call) => call.method === 'breakdownFor')?.params[2]).toBe('countedCount');
+    expect(block?.rankedBy).toBe('countedCount');
+    expect(block?.meta.policyKey).toBe('direct_acquisition.withValueCount');
+    expect(block?.buckets.map((bucket) => bucket.shareOfScope)).toEqual([
+      '0.7500',
+      '0.2500',
+      '0.0000',
+    ]);
+  });
+
+  it('refuses it by name, before any read, unless the scope names direct purchases', async () => {
+    const unread = (): never => {
+      throw new Error('read before the refusal');
+    };
+    const repo = { ...fakeAnalysisRepo().repo, activeGeneration: unread, qualityFor: unread };
+    // Value bounds route a scope without a grain to direct purchases alone: still not named.
+    for (const scope of [{ grain: 'contract' }, {}, { valueMin: 0 }] as const) {
+      const asked = { scope, rankBy: 'countedCount' } as const;
+      for (const refused of [
+        await analysisBreakdown({ analysisRepo: repo }, { ...asked, dimension: 'supplier' }),
+        await analysisFacets({ analysisRepo: repo }, { ...asked, dimensions: ['supplier'] }),
+      ])
+        expect(refused._unsafeUnwrapErr()).toMatchObject({ type: 'InvalidInput', field: 'rankBy' });
+    }
+  });
+
+  it('refuses it on a build that does not count purchases', async () => {
+    const { repo, calls } = fakeAnalysisRepo({ generation: generation() });
+    const refused = await analysisBreakdown(
+      { analysisRepo: repo },
+      { scope: DA, dimension: 'authority', rankBy: 'countedCount' }
+    );
+    expect(refused._unsafeUnwrapErr()).toMatchObject({ type: 'InvalidInput', field: 'rankBy' });
+    expect(calls.some((call) => call.method === 'breakdownFor')).toBe(false);
   });
 });
 
@@ -743,6 +854,7 @@ describe('association-withheld disclosure (user decision 2026-07-25, finding 2)'
       quality: ALLOW_ALL,
       concentration: {
         supplierCount: 2,
+        countedSupplierCount: null,
         positiveSupplierCount: 2,
         measureTotal: '100.00',
         top1Measure: '60.00',
@@ -827,6 +939,7 @@ describe('association-withheld disclosure (user decision 2026-07-25, finding 2)'
     const { repo } = fakeAnalysisRepo({
       concentration: {
         supplierCount: 2,
+        countedSupplierCount: null,
         positiveSupplierCount: 2,
         measureTotal: '100',
         top1Measure: '60',

@@ -22,6 +22,7 @@ import {
   JUDICIAL_DECISION_PRIVACY_CLASSES,
   JUDICIAL_DECISION_SUBJECT_KINDS,
   JUDICIAL_ISSUING_BODY_KINDS,
+  JUDICIAL_MISSING_CASES_NOTE,
   JUDICIAL_SOURCE_OPENED_AT_BASES,
 } from '../../core/types.js';
 import {
@@ -422,11 +423,11 @@ const objectsAndQuery = /* GraphQL */ `
   extend type Query {
     "All courts in the reference hierarchy. Cheap reference list."
     judicialCourts(filter: JudicialCourtsFilter): [JudicialCourt!]!
-    "A court by institution code, with its direct children."
+    "A court by institution code, with its direct children. ${JUDICIAL_MISSING_CASES_NOTE}"
     judicialCourt(institutionCode: String!): JudicialCourt
-    "A case by numeric caseId OR natural key (institutionCode + caseNumber). Composes name-gated detail. caseId is decimal digits up to 9223372036854775807 (otherwise INVALID_INPUT); a valid id that matches no case returns null."
+    "A case by numeric caseId OR natural key (institutionCode + caseNumber). Composes name-gated detail. caseId is decimal digits up to 9223372036854775807 (otherwise INVALID_INPUT); a valid id that matches no case returns null. ${JUDICIAL_MISSING_CASES_NOTE}"
     judicialCase(caseId: BigInt, institutionCode: String, caseNumber: String): JudicialCaseDetail
-    "Case directory. Cursor-only (6.16M cases); REQUIRES a court or period bound."
+    "Case directory. Cursor-only (6.16M cases); REQUIRES a court or period bound. ${JUDICIAL_MISSING_CASES_NOTE}"
     judicialCases(
       filter: JudicialCasesFilter
       sort: JudicialCaseSort = modifiedAt
@@ -434,7 +435,7 @@ const objectsAndQuery = /* GraphQL */ `
       first: Int = 20
       after: String
     ): JudicialCaseConnection!
-    "Court caseload analytics (JD-2). Deterministic SQL; requires a court/level/period bound. groupBy year uses the session calendar year of the source-dependent sourceOpenedAt; counts over several sources combine different source clocks."
+    "Court caseload analytics (JD-2). Deterministic SQL; requires a court/level/period bound. groupBy year uses the session calendar year of the source-dependent sourceOpenedAt; counts over several sources combine different source clocks. ${JUDICIAL_MISSING_CASES_NOTE}"
     judicialCaseload(
       groupBy: JudicialAggregateGroupBy!
       filter: JudicialCasesFilter

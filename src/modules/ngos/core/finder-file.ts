@@ -1,6 +1,12 @@
 import { CSV_UTF8_BOM, toCsvCell, toCsvRow } from '@/common/csv.js';
 
-import type { NGO_FINDER_WORDS, NgoFinderPage, NgoFinderQuestion, NgoFinderRow } from './finder.js';
+import type {
+  NGO_FINDER_WORDS,
+  NgoFinderList,
+  NgoFinderPage,
+  NgoFinderQuestion,
+  NgoFinderRow,
+} from './finder.js';
 import type { FieldFilter, FilterValue } from '@/modules/shared/index.js';
 
 type Texts<K extends keyof typeof NGO_FINDER_WORDS> = Readonly<
@@ -168,20 +174,17 @@ const questionText = ({ filter, includeNeighbours }: NgoFinderQuestion): string 
 export const editionDay = ({ capturedAt }: NgoFinderPage['snapshot']): string =>
   capturedAt.slice(0, 10);
 
-/** The whole CSV file of a filtered list, in Romanian; it explains itself without the page. */
-export const ngoFinderFile = (
-  list: {
-    readonly rows: readonly NgoFinderRow[];
-    readonly loadedYears: NgoFinderPage['loadedYears'];
-    readonly snapshot: NgoFinderPage['snapshot'];
-  },
-  /** As the visitor set it. */
-  question: NgoFinderQuestion,
-  exportedOn: string
-): string => {
+type FileList = Pick<NgoFinderList, 'rows' | 'loadedYears' | 'snapshot'>;
+/** What the notes repeat of the request: the question as the visitor set it, and the day. */
+export interface NgoFinderFileRequest {
+  readonly question: NgoFinderQuestion;
+  readonly exportedOn: string;
+}
+/** With them the file explains itself without the page; import programs do not expect them. */
+const notes = (list: FileList, { question, exportedOn }: NgoFinderFileRequest): string[] => {
   const years = list.loadedYears.map(String);
   return [
-    `${CSV_UTF8_BOM}# Organizații din Registrul național ONG, listă filtrată pe transparenta.eu`,
+    '# Organizații din Registrul național ONG, listă filtrată pe transparenta.eu',
     `# Filtre: ${questionText(question)}`,
     `# Exportat la ${exportedOn}; organizații în fișier: ${String(list.rows.length)}`,
     `# Registrul național ONG (Ministerul Justiției): exportul din ${editionDay(list.snapshot)}, ${list.snapshot.sourceUrl}`,
@@ -193,8 +196,19 @@ export const ngoFinderFile = (
     '# Starea fiscală: ANAF; data este pe fiecare rând',
     '# Veniturile sunt în lei, neajustate cu inflația. O celulă goală înseamnă necunoscut, nu zero.',
     `# Tendința compară anii ${years.slice(0, -1).join(', ')} și ${years.at(-1) ?? ''}, dacă îi avem pe toți. O celulă goală înseamnă fără tendință, nu venituri constante.`,
+  ];
+};
+
+/** The whole CSV file of a filtered list, in Romanian. */
+export const ngoFinderFile = (
+  list: FileList,
+  /** Null: the first line names the columns. Else the notes stand above it. */
+  notesOn: NgoFinderFileRequest | null
+): string =>
+  CSV_UTF8_BOM +
+  [
+    ...(notesOn === null ? [] : notes(list, notesOn)),
     toCsvRow(HEADER),
     ...list.rows.map(line),
     '',
   ].join('\r\n');
-};

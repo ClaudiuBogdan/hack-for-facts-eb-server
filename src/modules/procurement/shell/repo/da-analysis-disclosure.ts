@@ -33,6 +33,7 @@ import type {
   AnalysisBreakdownBucketRow,
   AnalysisRecordRow,
   AnalysisRepo,
+  BreakdownRanking,
 } from '../../core/ports.js';
 import type { SupplierClearancePort } from '../../core/supplier-naming.js';
 
@@ -56,12 +57,11 @@ export const withDaAnalysisDisclosure = (
 
   const codes = async () => disclosure.publicSupplierCodes();
   const freshCodes = async () => disclosure.publicSupplierCodes({ fresh: true });
-  /** Whether the names view clears the code now; unreadable or absent clears nothing. */
-  const clears = async (code: string): Promise<boolean> => {
-    if (clearance === undefined) return false;
-    const read = await clearance.clearedSupplierCodes([code]);
-    return read.isOk() && read.value.has(code);
-  };
+  /** Whether the names view clears the code now; absent it clears nothing, a failed read is an error. */
+  const clears = async (code: string): Promise<Result<boolean, ApiError>> =>
+    clearance === undefined
+      ? ok(false)
+      : (await clearance.clearedSupplierCodes([code])).map((cleared) => cleared.has(code));
 
   /**
    * The answer's envelope carries the generation's disclosureKey (read when the
@@ -98,7 +98,9 @@ export const withDaAnalysisDisclosure = (
     const hidden = { ...scope, supplierCui: NO_SUPPLIER_MATCH };
     const before = await codes();
     if (before.isErr()) return err(before.error);
-    if (code !== undefined && (!before.value.has(code) || !(await clears(code)))) {
+    const clearedBefore = code === undefined ? ok(true) : await clears(code);
+    if (clearedBefore.isErr()) return err(clearedBefore.error);
+    if (code !== undefined && !(before.value.has(code) && clearedBefore.value)) {
       const result = await read(hidden);
       return result.isErr()
         ? err(result.error)
@@ -108,7 +110,9 @@ export const withDaAnalysisDisclosure = (
     if (result.isErr()) return err(result.error);
     const after = await freshCodes();
     if (after.isErr()) return err(after.error);
-    if (code === undefined || (after.value.has(code) && (await clears(code))))
+    const clearedAfter = code === undefined ? ok(true) : await clears(code);
+    if (clearedAfter.isErr()) return err(clearedAfter.error);
+    if (code === undefined || (after.value.has(code) && clearedAfter.value))
       return servedUnder(gen, { value: result.value, codes: after.value });
     const again = await read(hidden);
     return again.isErr()
@@ -131,7 +135,7 @@ export const withDaAnalysisDisclosure = (
   const mergeWithheld = (
     buckets: readonly AnalysisBreakdownBucketRow[],
     publicCodes: ReadonlySet<string>,
-    rankedBy: 'value' | 'count'
+    rankedBy: BreakdownRanking
   ): AnalysisBreakdownBucketRow[] => {
     const named: AnalysisBreakdownBucketRow[] = [];
     const hidden: AnalysisBreakdownBucketRow[] = [];
@@ -157,7 +161,11 @@ export const withDaAnalysisDisclosure = (
             ),
           };
     const measure = (b: AnalysisBreakdownBucketRow) =>
-      new Decimal(rankedBy === 'value' ? (b.valueAwardedSum ?? '0') : b.recordCount);
+      new Decimal(
+        { value: b.valueAwardedSum ?? '0', count: b.recordCount, countedCount: b.withValue }[
+          rankedBy
+        ]
+      );
     const tops = [...named, ...(withheld === null ? [] : [withheld])].sort((a, b) =>
       measure(b).comparedTo(measure(a))
     );
@@ -190,14 +198,17 @@ export const withDaAnalysisDisclosure = (
         ...gen.value,
         capabilities: { ...gen.value.capabilities, daSupplierPrivacy: true },
         disclosureKey: asOf.isOk() && asOf.value !== null ? asOf.value : 'unavailable',
+        ...(asOf.isErr() && { disclosureUnread: true as const }),
       });
     },
     statsFor: (route, scope, gen) =>
       plain(route.grain, scope, gen, (s) => repo.statsFor(route, s, gen)),
     seriesFor: (route, scope, gen, measure) =>
       plain(route.grain, scope, gen, (s) => repo.seriesFor(route, s, gen, measure)),
-    distinctSeriesFor: (route, scope, gen, key, bucket) =>
-      plain(route.grain, scope, gen, (s) => repo.distinctSeriesFor(route, s, gen, key, bucket)),
+    distinctSeriesFor: (route, scope, gen, key, bucket, counted) =>
+      plain(route.grain, scope, gen, (s) =>
+        repo.distinctSeriesFor(route, s, gen, key, bucket, counted)
+      ),
     concentrationFor: (route, scope, gen, basis) =>
       plain(route.grain, scope, gen, (s) => repo.concentrationFor(route, s, gen, basis)),
     breakdownFor: async (route, scope, gen, dimension, topN, rankBy) => {

@@ -51,6 +51,7 @@ import {
 } from './io.js';
 import {
   JUDICIAL_DECISION_PAGE_DEFAULT,
+  JUDICIAL_MISSING_CASES_NOTE,
   isJudicialAggregateGroupBy,
   isJudicialDecisionPageSize,
   isJudicialDirectId,
@@ -225,8 +226,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
   const getJudicialCase: KernelMcpTool = {
     name: 'get_judicial_case',
     title: 'Court case details',
-    description:
-      'One case (dosar) by ID or court code and case number, with hearings, appeals, party roles, legal references and possible links. Empty lineage means no match in the files held. No party names, legal forms or hearing outcomes. sourceOpenedAt depends on the source. asOf is the latest modification stored for that source. It cannot date an individual case or establish freshness. personPartyCount includes unknown parties.',
+    description: `One case (dosar) by ID or court code and case number, with hearings, appeals, party roles, legal references and possible links. Empty lineage means no match in the files held. No party names, legal forms or hearing outcomes. sourceOpenedAt depends on the source. asOf is the latest modification stored for that source. It cannot date an individual case or establish freshness. personPartyCount includes unknown parties. ${JUDICIAL_MISSING_CASES_NOTE}`,
     inputShape: getJudicialCaseInput,
     async handler(args): Promise<McpToolOutput> {
       const caseIdArg = optionalDirectId(args, 'caseId');
@@ -277,8 +277,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
   const getCourtCaseloadTool: KernelMcpTool = {
     name: 'get_court_caseload',
     title: 'Court caseloads',
-    description:
-      'Case counts (dosare) by court, category, level or year with denominator and coverage. Requires a court, level or period. Year means the session calendar year of the source-dependent sourceOpenedAt and can combine different source dates.',
+    description: `Case counts (dosare) by court, category, level or year with denominator and coverage. Requires a court, level or period. Year means the session calendar year of the source-dependent sourceOpenedAt and can combine different source dates. ${JUDICIAL_MISSING_CASES_NOTE}`,
     inputShape: getCourtCaseloadInput,
     async handler(args): Promise<McpToolOutput> {
       const groupBy = args['groupBy'];
@@ -422,8 +421,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
   const getCourtTool: KernelMcpTool = {
     name: 'get_judicial_court',
     title: 'Court and subordinate courts',
-    description:
-      'One court (instanță) by exact institution code and its immediate subordinate courts. An unknown code returns no item.',
+    description: `One court (instanță) by exact institution code and its immediate subordinate courts. An unknown code returns no item. ${JUDICIAL_MISSING_CASES_NOTE}`,
     inputShape: getJudicialCourtInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {
@@ -454,8 +452,7 @@ export const makeJudicialMcpTools = (deps: JudicialMcpDeps): readonly KernelMcpT
   const listCasesTool: KernelMcpTool = {
     name: 'list_judicial_cases',
     title: 'Court case list',
-    description:
-      'Latest known cases (dosare) by court, level, year or modification date. At least one bound is required. Year uses a source-dependent date. Pages default to 20 cases, most recently modified first.',
+    description: `Latest known cases (dosare) by court, level, year or modification date. At least one bound is required. Year uses a source-dependent date. Pages default to 20 cases, most recently modified first. ${JUDICIAL_MISSING_CASES_NOTE}`,
     inputShape: listJudicialCasesInput,
     strictInput: true,
     async handler(args): Promise<McpToolOutput> {

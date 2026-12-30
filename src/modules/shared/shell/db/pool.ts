@@ -164,7 +164,7 @@ const JIT_OFF_ON_CONNECT = turnJitOff as NonNullable<pg.PoolConfig['onConnect']>
 
 export const createProdDb = (
   config: ProdDbConfig,
-  name: 'general' | 'procurement' = 'general'
+  name: 'general' | 'procurement' | 'disclosure' = 'general'
 ): ProdDb => {
   const max = config.max ?? 15;
   // pg-pool does not preconnect `min` clients; after real traffic it retains
@@ -212,27 +212,42 @@ export const createProdDb = (
 
 /** The procurement pool's size: its reads are few and bounded (one module). */
 const PROCUREMENT_POOL_MAX = 5;
+/** The supplier list's: one short read per request that needs it. */
+const DISCLOSURE_POOL_MAX = 2;
 
 /**
  * The procurement module's database (PRJ-54YB): its own pool and login when `connectionString`
  * is set, else the kernel's own `db`, the same pool and login as today. `close` destroys only a
  * pool this opened. The URL is never logged. Its own pool does not ask for `jit: 'off'`: its
  * aggregates may gain from JIT, so it keeps the server default (CQA-22).
+ *
+ * `disclosureDb` is the same address and login on connections of its own, for the list of suppliers
+ * that may be named (PROC-GK3G).
  */
 export const procurementDbFor = (
   kernelDb: Kysely<ProdDatabase>,
   config: { readonly connectionString?: string; readonly ssl?: boolean }
-): { readonly db: Kysely<ProdDatabase>; close(): Promise<void> } => {
-  if (config.connectionString === undefined) {
-    return { db: kernelDb, close: () => Promise.resolve() };
+): {
+  readonly db: Kysely<ProdDatabase>;
+  readonly disclosureDb: Kysely<ProdDatabase>;
+  close(): Promise<void>;
+} => {
+  const { connectionString } = config;
+  if (connectionString === undefined) {
+    return { db: kernelDb, disclosureDb: kernelDb, close: () => Promise.resolve() };
   }
-  const { db } = createProdDb(
-    {
-      connectionString: config.connectionString,
-      max: PROCUREMENT_POOL_MAX,
-      ...(config.ssl !== undefined && { ssl: config.ssl }),
+  const open = (max: number, name: 'procurement' | 'disclosure') =>
+    createProdDb(
+      { connectionString, max, ...(config.ssl !== undefined && { ssl: config.ssl }) },
+      name
+    ).db;
+  const db = open(PROCUREMENT_POOL_MAX, 'procurement');
+  const disclosureDb = open(DISCLOSURE_POOL_MAX, 'disclosure');
+  return {
+    db,
+    disclosureDb,
+    close: async () => {
+      await Promise.all([db.destroy(), disclosureDb.destroy()]);
     },
-    'procurement'
-  );
-  return { db, close: () => db.destroy() };
+  };
 };

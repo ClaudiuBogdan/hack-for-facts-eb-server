@@ -103,7 +103,9 @@ const countEntries = (grain: AnalysisGrain): PolicyEntry[] => [
   }),
   entry(grain, 'withValueCount', {
     law: 'additive',
-    legalShapes: ['stats', 'series'],
+    // Ranked by on direct acquisitions release 1 only: its counted purchases (PROC-NZ8X).
+    legalShapes:
+      grain === 'direct_acquisition' ? ['stats', 'series', 'breakdown'] : ['stats', 'series'],
     gateClass: 'count',
     doc: 'Canonical records carrying an awarded value (the avg denominator).',
   }),
@@ -150,6 +152,22 @@ const distinctEntries = (grain: 'contract' | 'direct_acquisition' | 'calloff'): 
     legalShapes: ['series'],
     gateClass: 'count',
     doc: 'COUNT(DISTINCT authority) per bucket from the key-retaining edge rollup; never summed across buckets.',
+  }),
+];
+
+/** Direct acquisitions release 1 says of each purchase whether it is counted (PROC-G0YS). */
+const countedPartyEntries: PolicyEntry[] = [
+  entry('direct_acquisition', 'distinctCountedSuppliers', {
+    law: 'distinct',
+    legalShapes: ['series'],
+    gateClass: 'count',
+    doc: 'COUNT(DISTINCT supplier) per bucket over counted purchases only; never summed across buckets.',
+  }),
+  entry('direct_acquisition', 'distinctCountedAuthorities', {
+    law: 'distinct',
+    legalShapes: ['series'],
+    gateClass: 'count',
+    doc: 'COUNT(DISTINCT authority) per bucket over counted purchases only; never summed across buckets.',
   }),
 ];
 
@@ -252,6 +270,7 @@ export const POLICY_TABLE: readonly PolicyEntry[] = [
   ...moneyEntries('direct_acquisition'),
   ...distinctEntries('contract'),
   ...distinctEntries('direct_acquisition'),
+  ...countedPartyEntries,
   ...valueBasisEntries,
 ];
 
@@ -281,14 +300,14 @@ export const moneyAnchorMeasure = (grain: AnalysisGrain): MeasureId =>
  */
 export const anchorPolicy = (
   grain: AnalysisGrain,
-  measure: 'recordCount' | 'valueAwardedSum' | 'valueCeilingSum'
+  measure: 'recordCount' | 'withValueCount' | 'valueAwardedSum' | 'valueCeilingSum'
 ): PolicyEntry =>
   byKey.get(`${grain}.${measure}`) ??
   byKey.get(`${grain}.${moneyAnchorMeasure(grain)}`) ??
   entry(grain, measure, {
     law: 'additive',
     legalShapes: ['stats'],
-    gateClass: measure === 'recordCount' ? 'count' : 'spend',
+    gateClass: measure === 'recordCount' || measure === 'withValueCount' ? 'count' : 'spend',
     doc: 'synthesized fallback (unreachable — every grain declares an anchor entry)',
   });
 

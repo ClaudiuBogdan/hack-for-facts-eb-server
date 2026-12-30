@@ -1,5 +1,5 @@
 /** Native execution map aggregation; no pagination, implicit executive filter or floats. */
-import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
+import { sql, type Kysely, type RawBuilder } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
 import {
@@ -16,6 +16,7 @@ import {
 import { makeFundingSourceMap, type FundingSourceMapLoader } from './funding-source-map.js';
 import { legacyAggregateConditions } from './legacy-analytics-repo.js';
 import { mapPopulationFilter } from './map-population-filter.js';
+import { totalsAreCurrent, TotalsCheckError } from './stored-totals.js';
 import {
   BUCHAREST_COUNTY_CODE,
   BUCHAREST_SIRUTA_CODE,
@@ -64,12 +65,8 @@ export const mapTerritorySql = (granularity: BudgetMapGranularity) => {
   return { key, coverage, countyJoin };
 };
 
-/**
- * The stored yearly totals were compared with the budget lines for every year up to `lastYear`, after the
- * full refresh that began at `refreshBegan`; that refresh or a later one is needed. A further year is added
- * here only after the same comparison.
- */
-const COMPARED_TOTALS = { refreshBegan: '2026-12-14T10:38:10Z', firstYear: 2016, lastYear: 2025 };
+/** The years for which the stored yearly totals were compared with the lines; a further year is added here only after that. */
+const COMPARED_YEARS = { first: 2016, last: 2025 };
 
 /** What the stored totals can answer. A filter that is not named here, also a new one, reads the lines. */
 const TOTALS_FILTERS: ReadonlySet<string> = new Set<keyof LegacyAggregateQuery>([
@@ -104,42 +101,10 @@ export const canReadTotals = (q: LegacyAggregateQuery): boolean => {
     !mostlyZero &&
     q.frequency === 'YEAR' &&
     years.length > 0 &&
-    years.every((y) => y >= COMPARED_TOTALS.firstYear && y <= COMPARED_TOTALS.lastYear) &&
+    years.every((y) => y >= COMPARED_YEARS.first && y <= COMPARED_YEARS.last) &&
     Object.entries(q).every(([field, value]) => value === undefined || TOTALS_FILTERS.has(field))
   );
 };
-
-/**
- * Whether the stored totals are as new as the lines of these years: the last full refresh began after every
- * load had ended. A load notes its end shortly before it commits, hence the ten minutes; they are a margin,
- * not a guarantee.
- * - The loads that wrote a report of these years, under any name.
- * - Every recorded load of the lines, whatever its years and its outcome: it can have removed lines and left no
- *   report behind. Left out are only the dead ones of before the compared refresh, also when their record was
- *   closed later.
- * A load without an end counts as newer. A change made without a load is not seen before the next refresh.
- */
-const totalsAreCurrentSql = (years: readonly number[]) => sql<{ current: boolean }>`
-  with refresh as (
-    select max(started_at) as began from etl.load_runs
-    where source_id = 'anaf-extranet' and target_table = 'anaf-extranet:read-models' and status = 'succeeded'
-  ), loads as (
-    select distinct build_run_id from budget.scope_periods
-    where stream = 'execution' and reporting_year in (${sql.join(years)})
-  )
-  select coalesce(refresh.began >= ${COMPARED_TOTALS.refreshBegan}::timestamptz, false) and not exists (
-    select 1 from loads left join etl.load_runs run on run.run_id = loads.build_run_id
-    where coalesce(run.finished_at, 'infinity') + interval '10 minutes' > refresh.began
-  ) and not exists (
-    select 1 from etl.load_runs run
-    where run.source_id = 'anaf-extranet'
-      and run.target_table in ('budget.execution_line_items', 'budget.execution_line_items:partial')
-      and not (run.started_at < ${COMPARED_TOTALS.refreshBegan}::timestamptz
-        and run.status in ('running', 'abandoned'))
-      and coalesce(run.finished_at, 'infinity') + interval '10 minutes' > refresh.began
-  ) as current
-  from refresh
-`;
 
 /**
  * The stored totals under the names of the lines. A total of 0 counts only if a line of that kind exists.
@@ -211,21 +176,6 @@ export const decodeBudgetMapRows = (
     });
   }
   return ok(values);
-};
-
-/** The check on the stored totals failed; the snapshot it ran in is lost with it. */
-class TotalsCheckError extends Error {}
-
-const totalsAreCurrent = async (
-  trx: Transaction<ProdDatabase>,
-  years: readonly number[]
-): Promise<boolean> => {
-  try {
-    await sql`set local statement_timeout = 1000`.execute(trx);
-    return (await totalsAreCurrentSql(years).execute(trx)).rows[0]?.current === true;
-  } catch (cause) {
-    throw new TotalsCheckError('The stored budget totals could not be checked', { cause });
-  }
 };
 
 export const makeBudgetMapRepo = (

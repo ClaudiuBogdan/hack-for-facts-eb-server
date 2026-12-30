@@ -30,3 +30,5 @@ export const utcEpochDay = (s: unknown): number | null => {
  * near-global scan out of thousands of "bounds" (codex round-3 MAJOR).
  */
 export const SPEECHES_MANDATE_KEYS_MAX = 20;
+/** Length cap of one mandate key in the ranked search; the longest has 11 characters. */
+export const SPEECH_SEARCH_MANDATE_KEY_MAX = 64;

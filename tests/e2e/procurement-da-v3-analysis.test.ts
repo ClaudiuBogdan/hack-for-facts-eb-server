@@ -452,11 +452,29 @@ describe('with supplier_disclosure and the public party views', () => {
       ['2025', '2'],
       ['2026', '1'],
     ]);
+    // The one purchase of 2021 is not counted: a year with records and no counted party (PROC-G0YS).
+    const counted = (
+      await analysisSeries(deps, {
+        scope: DA,
+        measure: 'distinctCountedSuppliers',
+        bucket: 'year',
+      })
+    )._unsafeUnwrap()[0];
+    expect(counted?.points.map((point) => [point.bucket, point.value])).toEqual([
+      ['2021', '0'],
+      ['2025', '2'],
+      ['2026', '1'],
+    ]);
     const concentration = (
       await analysisConcentration(deps, { scope: DA, basis: 'value' })
     )._unsafeUnwrap()[0];
     expect(concentration?.supplierCount).toBe(2);
+    expect(concentration?.countedSupplierCount).toBe(2);
     noLeak(concentration);
+    const uncounted = (
+      await analysisConcentration(deps, { scope: { ...DA, year: 2021 }, basis: 'value' })
+    )._unsafeUnwrap()[0];
+    expect(uncounted).toMatchObject({ supplierCount: 1, countedSupplierCount: 0 });
   });
 
   it('lists records by counted value with the D6 shape and the CPV label in the title’s place', async () => {
@@ -810,6 +828,13 @@ describe('rollups answer exactly as the live rows', () => {
     { authorityCui: '1000001', cpvDivision: '44' },
   ];
 
+  const DISTINCT = [
+    'distinctAuthorities',
+    'distinctSuppliers',
+    'distinctCountedAuthorities',
+    'distinctCountedSuppliers',
+  ] as const;
+
   /**
    * The battery's requests in order, each flagged when the analysis contract refuses it by design:
    * a distinct count, breakdown or concentration over a key the scope already fixes (a CPV scope
@@ -831,9 +856,9 @@ describe('rollups answer exactly as the live rows', () => {
         return dimension in extra;
       };
       out.push(false, false, false);
-      for (const measure of ['distinctAuthorities', 'distinctSuppliers'] as const)
+      for (const measure of DISTINCT)
         for (let bucket = 0; bucket < 3; bucket += 1)
-          out.push(measure === 'distinctAuthorities' ? authority : supplier);
+          out.push(measure.endsWith('Authorities') ? authority : supplier);
       for (const dimension of [
         'authority',
         'supplier',
@@ -857,7 +882,7 @@ describe('rollups answer exactly as the live rows', () => {
       out.push(await analysisStats(d, { scope }));
       out.push(await analysisSeries(d, { scope, measure: 'valueAwardedSum', bucket: 'month' }));
       out.push(await analysisSeries(d, { scope, measure: 'recordCount', bucket: 'year' }));
-      for (const measure of ['distinctAuthorities', 'distinctSuppliers'] as const)
+      for (const measure of DISTINCT)
         for (const bucket of ['month', 'quarter', 'year'] as const)
           out.push(await analysisSeries(d, { scope, measure, bucket }));
       for (const dimension of [
@@ -885,6 +910,96 @@ describe('rollups answer exactly as the live rows', () => {
       out.push(await analysisRecords(d, { scope, sort: 'value_desc', pageSize: 5 }));
     }
     return out;
+  };
+
+  /**
+   * PROC-NZ8X: the first places by counted purchases, against the older ranking by records over a
+   * scope that holds counted purchases only. The older ranking of the full scope names others.
+   */
+  const expectCountedRanking = async (d: AnalysisDeps): Promise<void> => {
+    let others = 0;
+    for (const extra of COUNTED_SCOPES) {
+      for (const [dimension, fixed] of [
+        ['authority', 'authorityCui'],
+        ['supplier', 'supplierCui'],
+      ] as const) {
+        if (fixed in extra) continue;
+        const buckets = async (
+          scope: Record<string, unknown>,
+          rankBy: 'count' | 'countedCount',
+          topN: number
+        ) => {
+          const block = (
+            await analysisBreakdown(d, { scope: { ...DA, ...scope }, dimension, topN, rankBy })
+          )._unsafeUnwrap()[0];
+          expect(block?.rankedBy).toBe(rankBy);
+          return block?.buckets ?? [];
+        };
+        const places = async (...asked: Parameters<typeof buckets>) =>
+          (await buckets(...asked))
+            .filter((bucket) => bucket.kind === 'top' && bucket.withValueCount !== '0')
+            .map((bucket) => [bucket.key, bucket.withValueCount]);
+        // Another order of the same population: every record is still in the answer.
+        const records = async (rankBy: 'count' | 'countedCount') =>
+          (await buckets(extra, rankBy, 2)).reduce((n, b) => n + Number(b.recordCount), 0);
+        expect(await records('countedCount')).toBe(await records('count'));
+        for (const topN of [1, 2]) {
+          const got = await places(extra, 'countedCount', topN);
+          expect(got, `${JSON.stringify(extra)} ${dimension} ${String(topN)}`).toEqual(
+            await places({ valueMin: 0, ...extra }, 'count', topN)
+          );
+          if (JSON.stringify(got) !== JSON.stringify(await places(extra, 'count', topN)))
+            others += 1;
+        }
+      }
+    }
+    // Ranked by every record, some first places are other ones, or the comparison proves nothing.
+    expect(others).toBeGreaterThan(0);
+  };
+
+  /**
+   * PROC-G0YS: the parties of counted purchases, against the older counts over a scope that holds
+   * counted purchases only (a value of at least 0, read from the rows). A period with records and no
+   * counted purchase is 0 here and no point there.
+   */
+  const expectCountedParties = async (d: AnalysisDeps): Promise<void> => {
+    let fewer = 0;
+    for (const extra of COUNTED_SCOPES) {
+      const scope = { ...DA, ...extra };
+      const countedOnly = { valueMin: 0, ...scope };
+      const label = JSON.stringify(extra);
+      for (const [counted, every, fixed] of [
+        ['distinctCountedAuthorities', 'distinctAuthorities', 'authorityCui'],
+        ['distinctCountedSuppliers', 'distinctSuppliers', 'supplierCui'],
+      ] as const) {
+        if (fixed in extra) continue;
+        for (const bucket of ['month', 'quarter', 'year'] as const) {
+          const points = async (over: typeof scope, measure: typeof counted | typeof every) =>
+            (await analysisSeries(d, { scope: over, measure, bucket }))._unsafeUnwrap()[0]
+              ?.points ?? [];
+          const got = await points(scope, counted);
+          const all = await points(scope, every);
+          const reference = new Map(
+            (await points(countedOnly, every)).map((point) => [point.bucket, point.value])
+          );
+          expect(got, `${label} ${counted} ${bucket}`).toEqual(
+            all.map((point) => ({
+              bucket: point.bucket,
+              value: reference.get(point.bucket) ?? '0',
+            }))
+          );
+          if (JSON.stringify(got) !== JSON.stringify(all)) fewer += 1;
+        }
+      }
+      if ('supplierCui' in extra) continue;
+      const block = async (over: typeof scope) =>
+        (await analysisConcentration(d, { scope: over, basis: 'value' }))._unsafeUnwrap()[0];
+      expect((await block(scope))?.countedSupplierCount, label).toBe(
+        (await block(countedOnly))?.supplierCount
+      );
+    }
+    // Refused and expired offers alone name some party here, or the comparison proves nothing.
+    expect(fewer).toBeGreaterThan(0);
   };
 
   /**
@@ -978,6 +1093,12 @@ describe('rollups answer exactly as the live rows', () => {
         ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
       });
       expect(rolled.length).toBe(live.length);
+      await expectCountedParties({
+        ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
+      });
+      await expectCountedRanking({
+        ...daDeps(makeDaV3AnalysisSource(logged, noNaturalPersonForms)),
+      });
       // Parity of answers, not of failures: every live answer is a real one.
       const failures = (answers: unknown[]) =>
         answers.flatMap((answer, index) => {
@@ -1007,7 +1128,7 @@ describe('rollups answer exactly as the live rows', () => {
       );
       expect(batteryRefusals()).toHaveLength(live.length);
       expect(refused.map(([index]) => index)).toEqual(expectedRefused);
-      expect(expectedRefused).toHaveLength(68);
+      expect(expectedRefused).toHaveLength(92);
       for (let index = 0; index < live.length; index += 1)
         expect({ index, answer: rolled[index] }).toEqual({ index, answer: live[index] });
       // Every rollup and the pinned geography were read, not just present (a rollup the login

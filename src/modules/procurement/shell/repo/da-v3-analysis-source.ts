@@ -99,6 +99,7 @@ import type {
   ActiveGeneration,
   AnalysisBreakdownBucketRow,
   AnalysisRepo,
+  BreakdownRanking,
   AnalysisStatsRead,
   CaSupplierNamesPort,
   ConcentrationRead,
@@ -405,6 +406,8 @@ interface Facts {
   rows(pred: Sql): Sql;
   /** Counted purchases matching `pred`. */
   counted(pred: Sql): Sql;
+  /** Whether a row holds a counted purchase (a rollup's row: at least one). */
+  readonly hasCounted: Sql;
   /** Σ counted value of counted purchases matching `pred` (NULL when none summed). */
   money(pred: Sql): Sql;
   readonly authority: Sql;
@@ -470,6 +473,7 @@ const liveFacts = (ctx: Ctx, geo: boolean, pointReads: boolean, joins: PartyJoin
     base: servedPurchase(ctx.servedFrom),
     rows: (pred) => sql`count(*) filter (where ${pred})`,
     counted: (pred) => sql`count(*) filter (where ${pred} and p.counted)`,
+    hasCounted: sql`p.counted`,
     money: (pred) => sql`sum(p.counted_value) filter (where ${pred} and p.counted)`,
     authority: sql`case when b.fiscal_code_status = 'valid' then b.fiscal_code_clean end`,
     authorityScope: (code) =>
@@ -534,6 +538,7 @@ const rollupFacts = (ctx: Ctx, table: string, keys: readonly RollupKey[], geo = 
     base: sql`r.purchases > 0`,
     rows: (pred) => sql`coalesce(sum(r.purchases) filter (where ${pred}), 0)`,
     counted: (pred) => sql`coalesce(sum(r.counted_purchases) filter (where ${pred}), 0)`,
+    hasCounted: sql`r.counted_purchases > 0`,
     money: (pred) => sql`sum(r.counted_value) filter (where ${pred} and r.counted_purchases > 0)`,
     authority: sql`r.authority_cui`,
     authorityScope: (code) => sql`r.authority_cui = ${code}`,
@@ -749,9 +754,10 @@ const compile = (
   dimension?: string,
   live = false,
   pointReads = false,
-  // False for a read that never names the supplier (a breakdown's or concentration's scope
-  // totals): the supplier is not joined, whatever the dimension (same rollup choice).
-  readsSupplier = true
+  // False for a read that names no party (a breakdown's or concentration's scope totals): neither
+  // is joined, whatever the dimension (same rollup choice). A party is at most one row per purchase,
+  // so leaving it out changes no count and no sum.
+  readsParty = true
 ): Result<Compiled, ApiError> => {
   for (const [field, message] of REFUSED_SCOPE)
     if (scope[field] !== undefined) return err(invalidInput(message, field));
@@ -764,8 +770,8 @@ const compile = (
   // The parties the live aggregate reads: the buyer for its code or geography, the supplier
   // for its key. A records page (pointReads) probes both for each row it lists.
   const joins: PartyJoins = {
-    buyer: pointReads || geo || dimension === 'authority',
-    supplier: pointReads || (readsSupplier && dimension === 'supplier'),
+    buyer: pointReads || geo || (readsParty && dimension === 'authority'),
+    supplier: pointReads || (readsParty && dimension === 'supplier'),
   };
   const f =
     rollup === null
@@ -905,14 +911,25 @@ const withBuyerKeys = async (ctx: Ctx, scope: AnalysisScope, dimension: string):
 };
 
 /**
- * A buyer territory with a supplier forces live facts. With both filters, the party subquery hides the
- * supplier's size from the planner and can turn one dated lookup into a scan of all years.
+ * A supplier with a buyer territory, or with a CPV code where no monthly table holds the scope and
+ * the dimension, is read from the purchases: by the supplier's party ids, looked up first. With one
+ * buyer's code beside the category the planner starts from the smaller side: that stays its choice.
  * Bind only the keys the existing gate permits, after name clearance and before any
  * aggregate in this repeatable-read transaction. Other scopes retain their current plans.
  */
-const withTerritorySupplierKeys = async (ctx: Ctx, scope: AnalysisScope): Promise<Ctx> => {
+const withSupplierKeys = async (
+  ctx: Ctx,
+  scope: AnalysisScope,
+  dimension?: string
+): Promise<Ctx> => {
+  const liveCategory =
+    scope.authorityCui === undefined &&
+    [scope.cpvDivision, scope.cpvGroup, scope.cpvClass, scope.cpvCategory, scope.cpvCode].some(
+      (code) => code !== undefined
+    ) &&
+    chooseRollup(ctx, scope, dimension) === null;
   if (
-    scope.buyerSiruta === undefined ||
+    (scope.buyerSiruta === undefined && !liveCategory) ||
     scope.supplierCui === undefined ||
     !ctx.privacy ||
     ctx.clearedSupplier !== withoutLeadingZeros(scope.supplierCui)
@@ -923,6 +940,8 @@ const withTerritorySupplierKeys = async (ctx: Ctx, scope: AnalysisScope): Promis
     where pp.party_kind = 'supplier' and pp.fiscal_code_status = 'valid'
       and pp.fiscal_code_clean = ${ctx.clearedSupplier}${disclosedPartySql(ctx.disclosedColumn)}
     order by 1, 2`.execute(ctx.trx);
+  // The buyers join as one hash for the rest of this transaction (as `hashSupplierJoin`).
+  if (scope.buyerSiruta === undefined) await sql`set local enable_nestloop = off`.execute(ctx.trx);
   return { ...ctx, supplierKeys: keys.rows };
 };
 
@@ -1479,7 +1498,7 @@ export const makeDaV3AnalysisSource = (
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
         async (snap) => {
-          const ctx = await withTerritorySupplierKeys(snap, scope);
+          const ctx = await withSupplierKeys(snap, scope);
           const c = compile(ctx, scope);
           if (c.isErr()) return err(c.error);
           return ok(await readStats(ctx, c.value, scope));
@@ -1496,7 +1515,7 @@ export const makeDaV3AnalysisSource = (
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
         async (snap) => {
-          const ctx = await withTerritorySupplierKeys(snap, scope);
+          const ctx = await withSupplierKeys(snap, scope);
           const c = compile(ctx, scope);
           if (c.isErr()) return err(c.error);
           const f = c.value.facts;
@@ -1603,17 +1622,20 @@ export const makeDaV3AnalysisSource = (
     scope,
     gen,
     key,
-    bucket
+    bucket,
+    counted
   ) =>
-    cached(gen.buildId, scope, ['distinct', key, bucket], (seen) =>
+    cached(gen.buildId, scope, ['distinct', key, bucket, counted], (seen) =>
       snapshot(
         db,
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
         async (snap) => {
-          const ctx = await withTerritorySupplierKeys(snap, scope);
           const dimension = key === 'supplier' ? 'supplier' : 'authority';
+          const ctx = await withSupplierKeys(snap, scope, dimension);
+          // The stored counts of the whole release are over every record, never the counted ones.
           if (
+            !counted &&
             windowOnly(scope) &&
             windowAligned(scope, bucket) &&
             ctx.rollups.has(DISTINCT_ROLLUP) &&
@@ -1639,6 +1661,7 @@ export const makeDaV3AnalysisSource = (
           if (grouped.isErr()) return err(grouped.error);
           const { c, key: keyExpr } = grouped.value;
           const f = c.facts;
+          const counting = counted ? sql`case when ${f.hasCounted} then ${keyExpr} end` : keyExpr;
           const result = await sql<{
             bucket: string | null;
             value: string;
@@ -1647,7 +1670,7 @@ export const makeDaV3AnalysisSource = (
             awarded: string | null;
           }>`
           select ${grouped.value.bucket(bucket)} as bucket,
-                 count(distinct ${keyExpr})::text as value,
+                 count(distinct ${counting})::text as value,
                  (${f.rows(sql`true`)})::text as record_count,
                  (${f.counted(sql`true`)})::text as with_value,
                  ${countedSum(f, sql`true`)} as awarded
@@ -1685,7 +1708,7 @@ export const makeDaV3AnalysisSource = (
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
         async (snap) => {
-          const scopedKeys = await withTerritorySupplierKeys(snap, scope);
+          const scopedKeys = await withSupplierKeys(snap, scope, dimension);
           const ctx =
             dimension === 'supplier'
               ? await withBuyerKeys(scopedKeys, scope, dimension)
@@ -1702,7 +1725,7 @@ export const makeDaV3AnalysisSource = (
           if (grouped.isErr()) return err(grouped.error);
           const { c, key } = grouped.value;
           const f = c.facts;
-          // The scope's totals never name a supplier: compiled without the supplier join.
+          // The scope's totals name no party: compiled without the party joins.
           const whole = compile(ctx, scope, dimension, false, false, false);
           if (whole.isErr()) return err(whole.error);
           const totals = await readStats(ctx, whole.value, scope);
@@ -1721,9 +1744,13 @@ export const makeDaV3AnalysisSource = (
           }`.execute(ctx.trx);
           const unknown = unknownR.rows[0] ?? { cnt: '0', wv: '0', awarded: '0.00' };
           const valueBearing = BigInt(totals.withValue) - BigInt(unknown.wv);
-          const rankedBy: 'value' | 'count' =
-            rankBy === 'value' && valueBearing > 0n ? 'value' : 'count';
-          const rank = rankedBy === 'value' ? sql`coalesce(${f.money(dated)}, 0)` : f.rows(dated);
+          const rankedBy: BreakdownRanking =
+            rankBy === 'value' && valueBearing <= 0n ? 'count' : rankBy;
+          const rank = {
+            value: sql`coalesce(${f.money(dated)}, 0)`,
+            count: f.rows(dated),
+            countedCount: f.counted(dated),
+          }[rankedBy];
           const top = await sql<{ key: string; cnt: string; wv: string; awarded: string }>`
           select ${key} as key,
                  (${f.rows(dated)})::text as cnt,
@@ -1781,7 +1808,7 @@ export const makeDaV3AnalysisSource = (
         gen.buildId,
         async (snap) => {
           const ctx = await withBuyerKeys(
-            await withTerritorySupplierKeys(snap, scope),
+            await withSupplierKeys(snap, scope, 'supplier'),
             scope,
             'supplier'
           );
@@ -1803,6 +1830,7 @@ export const makeDaV3AnalysisSource = (
           const fmt = (x: Sql) => sql`coalesce(${x}, 0)::text`;
           const result = await sql<{
             supplier_count: string;
+            counted_suppliers: string;
             positive: string;
             total: string;
             top1: string;
@@ -1811,13 +1839,14 @@ export const makeDaV3AnalysisSource = (
             unknown: string | null;
           }>`
           with g as (
-            select ${keyR.value.key} as key, ${measure} as m
+            select ${keyR.value.key} as key, ${measure} as m, ${f.counted(dated)} > 0 as has_counted
             ${f.from}
             where ${where}
             group by 1
             ${datedHaving(c)}
           ), pos as (select m from g where key is not null and m > 0)
           select (select count(*) from g where key is not null)::text as supplier_count,
+                 (select count(*) from g where key is not null and has_counted)::text as counted_suppliers,
                  (select count(*) from pos)::text as positive,
                  ${fmt(sql`(select sum(m) from pos)`)} as total,
                  ${fmt(sql`(select max(m) from pos)`)} as top1,
@@ -1827,12 +1856,14 @@ export const makeDaV3AnalysisSource = (
           const row = result.rows[0];
           if (row === undefined) return err(databaseError('concentration returned no row'));
           const count = Number(row.supplier_count);
+          const countedSuppliers = Number(row.counted_suppliers);
           const positive = Number(row.positive);
-          if (!Number.isSafeInteger(count) || !Number.isSafeInteger(positive))
+          if (![count, countedSuppliers, positive].every(Number.isSafeInteger))
             return err(databaseError('concentration supplier count is not an exact integer'));
           const unknownIsZero = row.unknown === null || new Decimal(row.unknown).isZero();
           return ok({
             supplierCount: count,
+            countedSupplierCount: countedSuppliers,
             positiveSupplierCount: positive,
             measureTotal: row.total,
             top1Measure: row.top1,

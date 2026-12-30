@@ -116,7 +116,7 @@ export const BASIS_COVERAGE_ROWS = [
  * exercise the repo's value→count fallback (no value-bearing rows in scope).
  */
 export type FakeBreakdownRead = Omit<AnalysisBreakdownRead, 'rankedBy'> & {
-  readonly rankedBy?: 'value' | 'count';
+  readonly rankedBy?: AnalysisBreakdownRead['rankedBy'];
 };
 
 export interface RecordedCall {
@@ -168,8 +168,8 @@ export const fakeAnalysisRepo = (options: FakeAnalysisRepoOptions = {}): FakeAna
       record('seriesFor', route, [measure]);
       return okp(options.series ?? []);
     },
-    distinctSeriesFor: (route, _scope, _buildId, key, bucket) => {
-      record('distinctSeriesFor', route, [key, bucket]);
+    distinctSeriesFor: (route, _scope, _buildId, key, bucket, counted) => {
+      record('distinctSeriesFor', route, [key, bucket, counted]);
       return okp(options.distinct ?? []);
     },
     breakdownFor: (route, _scope, _buildId, dimension, topN, rankBy) => {
@@ -185,6 +185,7 @@ export const fakeAnalysisRepo = (options: FakeAnalysisRepoOptions = {}): FakeAna
       return okp(
         options.concentration ?? {
           supplierCount: 0,
+          countedSupplierCount: null,
           positiveSupplierCount: 0,
           measureTotal: '0',
           top1Measure: '0',

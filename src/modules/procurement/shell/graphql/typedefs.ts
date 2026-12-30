@@ -656,8 +656,11 @@ export const procurementTypeDefs = /* GraphQL */ `
   }
   "Breakdown/facets bucket ranking basis. Default: value where the spend gate allows, else count."
   enum ProcurementRankBy {
+    "Every record: on direct acquisitions a refused or an expired offer counts too."
     count
     value
+    "Direct acquisitions release 1 only: the counted purchases, the ranking to show beside withValueCount."
+    countedCount
   }
   enum ProcurementAnswerability {
     served
@@ -688,8 +691,18 @@ export const procurementTypeDefs = /* GraphQL */ `
     valueModAdjustedSum
     valueAwardedMatchedSum
     avgValueAwarded
+    "Every record's suppliers: on direct acquisitions a refused or an expired offer names one too."
     distinctSuppliers
+    "Every record's institutions, as distinctSuppliers."
     distinctAuthorities
+    """
+    Direct acquisitions release 1 only: suppliers with at least one counted purchase in the period,
+    the ones to show beside a counted value or withValueCount. A period with records and no
+    counted purchase is 0. As every distinct count, never to be added across periods.
+    """
+    distinctCountedSuppliers
+    "Institutions with at least one counted purchase, as distinctCountedSuppliers."
+    distinctCountedAuthorities
   }
   enum ProcurementBreakdownDimension {
     authority
@@ -954,6 +967,12 @@ export const procurementTypeDefs = /* GraphQL */ `
     grain: ProcurementAnalysisGrain!
     basis: String!
     supplierCount: Int
+    """
+    Direct acquisitions release 1: the suppliers with at least one counted purchase in scope, the
+    number to show beside a counted value. supplierCount also holds those a refused or an expired
+    offer alone names. Null on every other grain.
+    """
+    countedSupplierCount: Int
     top1Share: String
     top5Share: String
     hhi: String

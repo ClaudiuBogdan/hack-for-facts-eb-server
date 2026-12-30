@@ -59,6 +59,7 @@ import {
   type StatusEventRow,
   type SummaryRow,
 } from './mappers.js';
+import { eventMisread, linkedRight } from './misread-laws.js';
 import {
   oldEventDay,
   optionalActVisible,
@@ -414,7 +415,8 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
           'e.event_source',
         ])
         .where('e.act_id', '=', actId)
-        .where(statusEventIsPublic('e'));
+        .where(statusEventIsPublic('e'))
+        .where(sql<SqlBool>`not ${eventMisread('e')}`);
       if (gate !== undefined) {
         const { act, stated } = await gate.read();
         q = q
@@ -815,6 +817,7 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
         .select(sql<string>`count(*)`.as('cnt'))
         .where('r.target_act_id', '=', actId)
         .where('r.relation', 'in', [...AMENDMENT_RELATIONS])
+        .where(linkedRight('r'))
         .where(bridge?.publicDocument(sql.ref('r.source_document_id')) ?? sql<SqlBool>`true`)
         .executeTakeFirst();
       return ok(Number(row?.cnt ?? 0));
@@ -837,6 +840,7 @@ export const makeLegalActsRepo = (db: Db, gate?: LegalBridgeGate): LegalActsRepo
           AMENDMENT_RELATIONS.map((rel) => sql`${rel}`),
           sql`, `
         )})
+        and ${linkedRight('r')}
         and ${bridge?.publicDocument(sql.ref('r.source_document_id')) ?? sql`true`}) as amended`;
 
   /**

@@ -350,7 +350,12 @@ money_geo.
 - **Distinct counts:**
   - for a window-only scope with a month or year bucket aligned to the window, they come from `da_rollup_distinct`,
     where the supplier count is public suppliers plus one if any supplier is withheld (as live);
-  - other distinct counts use `count(distinct)` over the covering rollup.
+  - other distinct counts use `count(distinct)` over the covering rollup;
+  - the parties of counted purchases only (`distinctCountedSuppliers`, `distinctCountedAuthorities`, and
+    `countedSupplierCount` of the concentration; PROC-G0YS) are always worked out from the covering rollup or the
+    rows: `da_rollup_distinct` counts every record, refused and expired offers included.
+- **Ranking by number** (`rankBy`): `count` orders by every record, `countedCount` by the counted purchases alone (PROC-NZ8X),
+  from the same tables and before the cut to `topN`: the order to show beside `withValueCount`. Release 1 only.
 - **Zero rows never count.** Every rollup read filters `purchases > 0`, so a zeroed row never contributes a key, a
   month or a count.
 - **D6 again on read.** supplier_ref is joined to `supplier_disclosure` on supplier_id. The code comes from there,
@@ -364,7 +369,7 @@ money_geo.
   the live reads join it too, so stats and records place a buyer the same way. Without it, live reads join
   today's kernel tables, and a geography-scoped records page counts its total live so the page agrees with
   itself.
-- **Distinct suppliers** (window-only) trust da_rollup_distinct, which cannot be re-checked per key on read. It is
+- **Distinct suppliers** over every record (window-only) trust da_rollup_distinct, which cannot be re-checked per key on read. It is
   built in the same transaction as supplier_privacy, and the build stops on a restricted key in a non-zero row,
   so a valid publication cannot over-count. An invalid one could add one to a count, but never serves a code.
 - **Tests.** The e2e suite builds the rollups from a varied seed with the agreed rules, then requires every

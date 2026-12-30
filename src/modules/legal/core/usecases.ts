@@ -65,6 +65,7 @@ import { V2_CONSOLIDATION_CAVEAT, searchLegalV2Engine, type V2SearchDeps } from 
 
 import type {
   CursorPageRequest,
+  LegalActPage,
   LegalActsRepo,
   LegalGraphRepo,
   LegalOutlineOptions,
@@ -93,7 +94,7 @@ const SORT_DB: Record<
 export const listActs = (
   repo: LegalActsRepo,
   args: { filter: FilterInput; sort: LegalSortKey; dir: 'asc' | 'desc'; page: CursorPageRequest }
-): Promise<Result<CursorPage<LegalAct>, ApiError>> =>
+): Promise<Result<LegalActPage, ApiError>> =>
   repo.listActs({ filter: args.filter, sort: SORT_DB[args.sort], dir: args.dir, page: args.page });
 
 /**
@@ -828,10 +829,42 @@ const repeatsCitationYear = (filter: FilterInput, year: number): boolean => {
   );
 };
 
+/** Search input bounds. The longest official title has 2,428 bytes, the longest issuer key 992 characters. */
+const SEARCH_Q_MAX_BYTES = 4096;
+const SEARCH_LIST_MAX = 100;
+const SEARCH_VALUE_MAX = 1024;
+
+const searchInputProblem = ({ q, filter }: LegalRetrievalQuery): ApiError | null => {
+  for (const text of [q, ...Object.values<unknown>(filter['q'] ?? {})]) {
+    if (typeof text === 'string' && new TextEncoder().encode(text).length > SEARCH_Q_MAX_BYTES) {
+      return invalidInput(`q accepts at most ${String(SEARCH_Q_MAX_BYTES)} bytes`, 'q');
+    }
+  }
+  for (const field of ['actType', 'issuerSlug']) {
+    for (const ops of [filter[field], filter.exclude?.[field]]) {
+      for (const value of Object.values(ops ?? {})) {
+        const values: readonly unknown[] = Array.isArray(value) ? value : [value];
+        if (
+          values.length > SEARCH_LIST_MAX ||
+          values.some((v) => typeof v === 'string' && v.length > SEARCH_VALUE_MAX)
+        ) {
+          return invalidInput(
+            `${field} accepts at most ${String(SEARCH_LIST_MAX)} values of at most ${String(SEARCH_VALUE_MAX)} characters`,
+            field
+          );
+        }
+      }
+    }
+  }
+  return null;
+};
+
 export const searchLegal = async (
   deps: LegalSearchDeps,
   query: LegalRetrievalQuery
 ): Promise<Result<LegalSearchResult, ApiError>> => {
+  const problem = searchInputProblem(query);
+  if (problem !== null) return err(problem);
   const caveats: string[] = [];
   const exact = parseExactCitation(query.q);
   const filtered = Object.values(query.filter).some((value) => value !== undefined);

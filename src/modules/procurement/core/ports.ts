@@ -199,6 +199,11 @@ export interface ActiveGeneration extends PublishedGeneration {
    * Absent while D6 is off. Envelopes carry it as `disclosureKey`.
    */
   readonly disclosureKey?: string;
+  /**
+   * True when `disclosureKey` is `unavailable` because the list of public suppliers could not be
+   * READ for this request (PROC-GK3G), not because it is absent: nothing is said about a supplier.
+   */
+  readonly disclosureUnread?: true;
   /** Grains this request answers from another source; absent grains use this generation. */
   readonly grainSources?: Partial<Record<AnalysisGrain, GrainSource>>;
   /**
@@ -277,6 +282,12 @@ export interface AnalysisBreakdownBucketRow {
 }
 
 /** Buckets + the scope totals — from ONE statement, so they reconcile by construction. */
+/**
+ * What a breakdown is ranked and cut by: money, every record, or the counted purchases alone (direct
+ * acquisitions release 1, PROC-NZ8X), the ranking to show beside withValueCount.
+ */
+export type BreakdownRanking = 'value' | 'count' | 'countedCount';
+
 export interface AnalysisBreakdownRead {
   readonly buckets: readonly AnalysisBreakdownBucketRow[];
   readonly totals: AnalysisStatsRead;
@@ -287,7 +298,7 @@ export interface AnalysisBreakdownRead {
    * BEFORE applying top-N and reports `count` here. Never a relabeling: the
    * returned population is the count-ranked one.
    */
-  readonly rankedBy: 'value' | 'count';
+  readonly rankedBy: BreakdownRanking;
   /**
    * The money-build contract grain's supplier breakdowns: the naming of every ranked code, read
    * before ranking under the publication the answer is keyed by (no second lookup).
@@ -300,6 +311,8 @@ export interface AnalysisBreakdownRead {
 export interface ConcentrationRead {
   /** DISTINCT KNOWN suppliers in scope (zero-basis suppliers included). */
   readonly supplierCount: number;
+  /** Those with a counted purchase; null on a source that does not count purchases (PROC-G0YS). */
+  readonly countedSupplierCount: number | null;
   /** Known suppliers whose basis measure is strictly positive. */
   readonly positiveSupplierCount: number;
   /**
@@ -459,13 +472,17 @@ export interface AnalysisRepo {
     generation: ActiveGeneration,
     measure: MeasureId
   ): Promise<Result<readonly AnalysisSeriesRow[], ApiError>>;
-  /** Per-bucket COUNT(DISTINCT key) — the repo buckets; core never re-buckets distincts. */
+  /**
+   * Per-bucket COUNT(DISTINCT key) — the repo buckets; core never re-buckets distincts.
+   * `counted`: only keys with a counted purchase, on direct acquisitions release 1 (PROC-G0YS).
+   */
   distinctSeriesFor(
     route: AnalysisRoute,
     scope: AnalysisScope,
     generation: ActiveGeneration,
     key: 'supplier' | 'authority',
-    bucket: SeriesBucket
+    bucket: SeriesBucket,
+    counted: boolean
   ): Promise<Result<readonly AnalysisDistinctRow[], ApiError>>;
   breakdownFor(
     route: AnalysisRoute,
@@ -473,7 +490,7 @@ export interface AnalysisRepo {
     generation: ActiveGeneration,
     dimension: string,
     topN: number,
-    rankBy: 'value' | 'count'
+    rankBy: BreakdownRanking
   ): Promise<Result<AnalysisBreakdownRead, ApiError>>;
   concentrationFor(
     route: AnalysisRoute,

@@ -24,6 +24,7 @@ import { HELD_COLUMNS } from './held-status.js';
 import { v2DisplayCitation } from '../../../core/v2/display-citation.js';
 import { parseDocumentRef, type V2DocumentRef, type V2FormState } from '../../../core/v2/forms.js';
 import { asObject, toStatus } from '../mappers.js';
+import { inDegree } from '../misread-laws.js';
 
 import type { LegalActSummary } from '../../../core/types.js';
 import type { V2ActIdentity, V2LegacyFacts, V2HeldStatus } from '../../../core/v2/bridge.js';
@@ -274,7 +275,7 @@ export const v2ActSelect = (bridge: BridgeRead) => sql`
                where jsonb_typeof(x.v) = 'number'
                  and ${bridge.act(sql`(x.v #>> '{}')::numeric::bigint`)}), '[]'::jsonb))
        else l.status_evidence end as status_evidence,
-  (${oldEntryDay('l')})::text as entry_into_force, l.in_degree,
+  (${oldEntryDay('l')})::text as entry_into_force, ${inDegree('l')} as in_degree,
   ${HELD_COLUMNS}
 `;
 

@@ -171,6 +171,7 @@ describe('concentration with no supplier-attributable money', () => {
   /** Ten dated known suppliers, none of them holding attributable money. */
   const zeroConcentration: ConcentrationRead = {
     supplierCount: 10,
+    countedSupplierCount: null,
     positiveSupplierCount: 0,
     measureTotal: '0.00',
     top1Measure: '0.00',

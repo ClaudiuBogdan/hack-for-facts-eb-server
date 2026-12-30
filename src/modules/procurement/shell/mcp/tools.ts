@@ -6,6 +6,7 @@
  * runtime-validated (the selective-filter rule, §3a(1)).
  */
 
+import { ok } from 'neverthrow';
 import { z } from 'zod';
 
 import {
@@ -51,7 +52,12 @@ import { publicPartyName } from '../../core/free-text-rule.js';
 import { resolveCpv, searchContracts, searchDirectAcquisitions } from '../../core/usecases.js';
 import { withDisplayTitles } from '../records-display.js';
 
-import type { AnalysisRepo, DaSupplierNamesPort, ProcurementRepo } from '../../core/ports.js';
+import type {
+  AnalysisRepo,
+  BreakdownRanking,
+  DaSupplierNamesPort,
+  ProcurementRepo,
+} from '../../core/ports.js';
 import type { SupplierClearancePort } from '../../core/supplier-naming.js';
 
 export interface ProcurementMcpDeps {
@@ -270,7 +276,8 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
    * may have withheld the supplier after its rows were read, or the echo would
    * not match the key): it is re-read ONCE (the whole-page rule) and the supplier
    * echoed as withheld. The re-read starts after this check, so its own D6
-   * decisions read a publication at least as new.
+   * decisions read a publication at least as new. A check that cannot be read refuses the answer
+   * (PROC-GK3G): it says nothing about the supplier.
    */
   const finalChecked = async (
     scope: AnalysisScope,
@@ -281,17 +288,16 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
     if (!first.ok || disclosure?.enforced !== true || scope.supplierCui === undefined) return first;
     const code = scope.supplierCui;
     const codes = await disclosure.publicSupplierCodes({ fresh: true });
+    if (codes.isErr()) return errorFrom(`analysis_${shape}`, codes.error);
     // PROC-DG0B: and the names view clears it, as the answer's own canonicalScope requires.
     const cleared =
       deps.supplierClearance === undefined
-        ? undefined
+        ? ok<ReadonlySet<string>, ApiError>(new Set())
         : await deps.supplierClearance.clearedSupplierCodes([code]);
+    if (cleared.isErr()) return errorFrom(`analysis_${shape}`, cleared.error);
     if (
-      codes.isOk() &&
       codes.value.has(code) &&
       daKeysOf(first).every((key) => key === disclosureKeyOf(codes.value)) &&
-      cleared !== undefined &&
-      cleared.isOk() &&
       cleared.value.has(code)
     )
       return first;
@@ -476,17 +482,17 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
         .enum(MEASURE_IDS)
         .optional()
         .describe(
-          'Series measure. For a ceiling-only contract selection, valueCeilingSum is the framework limit.'
+          'Series measure. For a ceiling-only contract selection, valueCeilingSum is the framework limit. distinctSuppliers and distinctAuthorities also count parties of refused or expired direct purchases; the distinctCounted measures do not.'
         ),
       // Core owns the shared integer/range contract so GraphQL and MCP return
       // the same InvalidInput category/message for explicit numeric values.
       topN: z.number().optional(),
       basis: z.enum(['count', 'value']).optional().describe('For concentration; default count.'),
       rankBy: z
-        .enum(['count', 'value'])
+        .enum(['count', 'value', 'countedCount'])
         .optional()
         .describe(
-          'Breakdown ranking. Mixed awards and ceilings use counts. Otherwise the default is value where available.'
+          'Breakdown ranking. Mixed awards and ceilings use counts. Otherwise the default is value where available. count ranks by every record, refused and expired direct purchases included; countedCount, on direct acquisitions only, by the counted ones.'
         ),
     },
     async handler(args): Promise<McpToolOutput> {
@@ -505,7 +511,7 @@ export const makeProcurementMcpTools = (deps: ProcurementMcpDeps): readonly Kern
       const answer = async (): Promise<McpToolOutput> => {
         const topNValue = args['topN'];
         const topN = typeof topNValue === 'number' ? topNValue : undefined;
-        const rankBy = optStr(args, 'rankBy') as 'count' | 'value' | undefined;
+        const rankBy = optStr(args, 'rankBy') as BreakdownRanking | undefined;
         const build = optStr(args, 'build');
         const pin = build === undefined ? {} : { build };
 

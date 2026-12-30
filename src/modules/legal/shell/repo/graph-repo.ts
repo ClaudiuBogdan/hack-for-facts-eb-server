@@ -29,6 +29,7 @@ import {
 
 import { LINKS_SORT, linksFhash } from './filter-helpers.js';
 import { mapAct, mapExternalAct, mapReferenceEdge, type ActRow } from './mappers.js';
+import { goesTo, readAs, targetAct } from './misread-laws.js';
 import {
   oldEntryDay,
   optionalActVisible,
@@ -55,24 +56,33 @@ const ANCHOR_SORT = 'edge_id';
 
 const clampLinksPage = (n: number): number => Math.min(Math.max(Math.floor(n), 1), MAX_LINKS_PAGE);
 
+const asksMentions = (asked: readonly LegalRelation[] | undefined): boolean =>
+  asked === undefined || asked.length === 0 || asked.includes('face-referire');
+
 /**
  * The stored relations to read for the asked ones: a stored repeal may be stated as a rejection
- * or as a mere reference (gate.ts, `StatedStatus.relation`).
+ * (gate.ts, `StatedStatus.relation`). Any of them may be read as a mention, so a request for
+ * mentions is not narrowed by what is stored.
  */
 const storedRelations = (asked: readonly LegalRelation[]): LegalRelation[] =>
-  asked.includes('respinge') || asked.includes('face-referire')
-    ? [...new Set<LegalRelation>([...asked, 'abroga'])]
-    : [...asked];
+  asked.includes('respinge') ? [...new Set<LegalRelation>([...asked, 'abroga'])] : [...asked];
 
-/** What a reference is served as: the stored relation, or the one the bridge states (gate.ts). */
+/**
+ * What a reference is served as: the stored relation, or the one the bridge states (gate.ts), or
+ * a mention where it was read for the wrong act (misread-laws.ts).
+ */
 const statedRelation = (
   bridge: BridgeRead | undefined,
   sourceActId: 'a.act_id' | 'sd.act_id'
 ): RawBuilder<string> => {
   const stored = sql.ref<string>('r.relation');
-  return bridge === undefined
-    ? sql<string>`${stored}`
-    : bridge.stated.relation(stored, sql.ref(sourceActId), sql.ref('r.target_act_id'));
+  return readAs(
+    'r',
+    bridge === undefined
+      ? sql<string>`${stored}`
+      : bridge.stated.relation(stored, sql.ref(sourceActId), sql.ref('r.target_act_id')),
+    sql<string>`'face-referire'`
+  );
 };
 
 /**
@@ -81,6 +91,7 @@ const statedRelation = (
  * WHERE, before paging and counting.
  */
 export const makeLegalGraphRepo = (db: Db, gate?: LegalBridgeGate): LegalGraphRepo => {
+  const target = targetAct('r');
   /** `relation`: what the reference is served as; the stored one without a gate. */
   const selectRefs = (relation: RawBuilder<string>) =>
     db
@@ -90,12 +101,16 @@ export const makeLegalGraphRepo = (db: Db, gate?: LegalBridgeGate): LegalGraphRe
         'r.ref_index',
         relation.as('relation'),
         'r.target_raw',
-        'r.target_class',
-        'r.target_act_id',
+        readAs('r', sql<string>`r.target_class`, sql<string>`'lege'`).as('target_class'),
+        target.as('target_act_id'),
         'r.target_external_act_id',
         'r.target_fragment',
-        'r.resolution',
-        'r.confidence',
+        readAs(
+          'r',
+          sql<string>`r.resolution`,
+          sql<string>`case when ${target} is null then 'unresolved' else 'unique' end`
+        ).as('resolution'),
+        readAs('r', sql<number | null>`r.confidence`, sql<number | null>`null`).as('confidence'),
         'r.resolver_version',
       ]);
 
@@ -144,14 +159,13 @@ export const makeLegalGraphRepo = (db: Db, gate?: LegalBridgeGate): LegalGraphRe
         .innerJoin('legal.acts as a', 'a.canonical_document_id', 'r.source_document_id')
         .where('a.act_id', '=', actId);
       if (bridge !== undefined) {
-        q = q
-          .where(bridge.act(sql.ref('a.act_id')))
-          .where(optionalActVisible(bridge.act, sql.ref('r.target_act_id')));
+        q = q.where(bridge.act(sql.ref('a.act_id'))).where(optionalActVisible(bridge.act, target));
       }
       if (relations !== undefined && relations.length > 0) {
-        q = q
-          .where('r.relation', 'in', storedRelations(relations))
-          .where(relation, 'in', [...relations]);
+        if (!asksMentions(relations)) {
+          q = q.where('r.relation', 'in', storedRelations(relations));
+        }
+        q = q.where(relation, 'in', [...relations]);
       }
       if (cursor !== null) q = q.where(afterPk(cursor));
       const rows = await q
@@ -196,24 +210,27 @@ export const makeLegalGraphRepo = (db: Db, gate?: LegalBridgeGate): LegalGraphRe
       // canonical document alone lost it, and the timeline then named the
       // target as its own amender (archived reference 105215/0).
       const bridge = await gate?.read();
+      const mentions = asksMentions(relations);
       const relation = statedRelation(bridge, 'sd.act_id');
       let q = selectRefs(relation)
         .leftJoin('legal.act_documents as sd', 'sd.document_id', 'r.source_document_id')
         .leftJoin('legal.acts as sa', 'sa.act_id', 'sd.act_id')
-        .where('r.target_act_id', '=', actId);
+        .where(goesTo('r', actId, mentions));
       if (bridge !== undefined) {
         // The citing act — resolved through act_documents, so a NON-canonical
         // citing document counts too (as the amendment count does) — must be
         // public in legal_v2; a citing document with no act cannot be checked
         // and is not served.
         q = q
-          .where(bridge.act(sql.ref('r.target_act_id')))
+          // the stored target where it is the asked act: the same act, and the faster plan
+          .where(bridge.act(mentions ? sql`${actId}::bigint` : sql.ref('r.target_act_id')))
           .where(bridge.document(sql.ref('r.source_document_id')));
       }
       if (relations !== undefined && relations.length > 0) {
-        q = q
-          .where('r.relation', 'in', storedRelations(relations))
-          .where(relation, 'in', [...relations]);
+        if (!asksMentions(relations)) {
+          q = q.where('r.relation', 'in', storedRelations(relations));
+        }
+        q = q.where(relation, 'in', [...relations]);
       }
       if (cursor !== null) q = q.where(afterPk(cursor));
       const rows = await q

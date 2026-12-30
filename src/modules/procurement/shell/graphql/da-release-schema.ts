@@ -36,8 +36,9 @@ export const daReleaseTypeDefs = /* GraphQL */ `
     "Site-wide D6 is enforced (its own switch, independent of enabled)."
     privacyEnforced: Boolean!
     """
-    The supplier_privacy publication in force; null when D6 is off or its source is absent (every
-    DA supplier is then withheld). Key caches by (privacyEnforced, privacyAsOf, dataAsOf):
+    The supplier_privacy publication in force. Null when D6 is off, when its source is absent (every
+    DA supplier is then withheld), and when it could not be read (an answer that needs it is then an
+    error to repeat). Key caches by (privacyEnforced, privacyAsOf, dataAsOf):
     privacyAsOf is null both while D6 is off and while it is on but unreadable; never cache a DA
     answer received while privacyEnforced is true and privacyAsOf is null. Supplier names come from
     the live registry and can be withdrawn without any key moving: keys cover codes, counts and

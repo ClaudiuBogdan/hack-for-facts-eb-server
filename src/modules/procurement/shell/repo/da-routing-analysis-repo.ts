@@ -159,12 +159,12 @@ export const makeDaRoutingAnalysisRepo = (
         : isCa(route.grain) && ca !== undefined
           ? ca.seriesFor(route, scope, gen, measure)
           : base.seriesFor(route, scope, gen, measure),
-    distinctSeriesFor: (route, scope, gen, key, bucket) =>
+    distinctSeriesFor: (route, scope, gen, key, bucket, counted) =>
       isDa(route.grain) && da !== undefined
-        ? da.distinctSeriesFor(route, scope, gen, key, bucket)
+        ? da.distinctSeriesFor(route, scope, gen, key, bucket, counted)
         : isCa(route.grain)
           ? notServed()
-          : base.distinctSeriesFor(route, scope, gen, key, bucket),
+          : base.distinctSeriesFor(route, scope, gen, key, bucket, counted),
     breakdownFor: (route, scope, gen, dimension, topN, rankBy) =>
       isDa(route.grain) && da !== undefined
         ? da.breakdownFor(route, scope, gen, dimension, topN, rankBy)

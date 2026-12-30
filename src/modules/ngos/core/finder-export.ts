@@ -35,9 +35,13 @@ const recordedFilters = (filter: FilterInput, includeNeighbours: boolean) => ({
 export const exportNgoFinder = async (
   repo: NgoFinderRepository,
   exports: NgoFinderExportLog,
-  request: NgoFinderQuestion & { readonly userId: string; readonly exportedOn: string }
+  request: NgoFinderQuestion & {
+    readonly userId: string;
+    readonly includeNotes: boolean;
+    readonly exportedOn: string;
+  }
 ): Promise<Result<{ readonly name: string; readonly text: string }, ApiError | TooManyRows>> => {
-  const { includeNeighbours, userId } = request;
+  const { includeNeighbours, userId, includeNotes, exportedOn } = request;
   const filter = finderRequestFilter(request.filter, includeNeighbours);
   if (filter.isErr()) return err(filter.error);
   const read = await repo.all({ filter: filter.value, includeNeighbours }, MAX_EXPORT_ROWS);
@@ -54,6 +58,6 @@ export const exportNgoFinder = async (
   if (recorded.isErr()) return err(serviceUnavailable('The export could not be recorded.'));
   return ok({
     name: `ong-registru-${editionDay(list.snapshot)}.csv`,
-    text: ngoFinderFile(list, request, request.exportedOn),
+    text: ngoFinderFile(list, includeNotes ? { question: request, exportedOn } : null),
   });
 };
