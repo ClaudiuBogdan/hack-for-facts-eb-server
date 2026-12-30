@@ -602,7 +602,7 @@ const objectsAndQuery = /* GraphQL */ `
     finalLawYear: Int
     "RAW source status string (CDEP/Senate status_text, e.g. 'Lege 423/2023 …', 'respins'). May contain glued tokens/typos on the cdep side — use the 'status' FILTER (promulgated/rejected/withdrawn/lapsed/in_progress, v2 2026-07-22) for the normalized lifecycle signal (M11)."
     statusText: String
-    "RAW source initiative type (procedure.tip_initiativa, e.g. 'Proiect de Lege …' / 'Propunere legislativa …'). The billType FILTER buckets this into government/parliamentary using the CDep prefix OR the Senate initiator_classification evidence (source-aware since 2026-07-22); bills with neither signal match NEITHER bucket. null when the source has no procedure block."
+    "RAW source initiative type (procedure.tip_initiativa, e.g. 'Proiect de Lege …' / 'Propunere legislativa …'), in the source's own words; null when the source has no procedure block. The billType FILTER does not read it: that filter matches initiativeKind."
     billType: String
     "Date of the most recent timeline event (attrs.last_event_date). This is the key the default 'updated_desc' sort uses — exposed so the client can show/verify recency."
     lastEventDate: Date
@@ -640,17 +640,17 @@ const objectsAndQuery = /* GraphQL */ `
     governmentENumber: String
     "The year of the Government's 'E' registration (8,852 bills). STRING for the same reason as governmentENumber."
     governmentEYear: String
-    "DERIVED BY US, NOT PRINTED BY THE CHAMBER: who initiated the bill — 'government' (9,919) or 'parliamentary' (9,365), on 19,284 of 41,990 bills. Computed by rule from the initiators list, which is itself served on this type, so a reader can check the conclusion against its inputs. Read initiatorTypeMethod for WHICH rule produced it; present this as our classification, never as a source statement."
+    "DERIVED BY US, NOT PRINTED BY THE CHAMBER: who initiated the bill — 'government' or 'parliamentary', null where the source's list of initiators does not say. Computed by rule from that list; the initiators field on this type returns only the members in it, never the Government. Read initiatorTypeMethod for WHICH rule produced it; present this as our classification, never as a source statement."
     initiatorType: String
-    "Confidence in initiatorType. Constant 'high' on all 19,284 classified bills today, because the only rules in use are deterministic — so it is NOT a graded score and a UI should not render it as one while that holds."
+    "Confidence in initiatorType. Constant 'high' on every classified bill today, because the only rules in use are deterministic — so it is NOT a graded score and a UI should not render it as one while that holds."
     initiatorTypeConfidence: String
-    "WHICH rule produced initiatorType — 'initiators:guvern' (9,919) or 'initiators:members' (9,365). The honesty field: it names the evidence, so a reader can tell why we say what we say. Open vocabulary."
+    "WHICH rule produced initiatorType — 'initiators:guvern' or 'initiators:members'. The honesty field: it names the evidence, so a reader can tell why we say what we say. Open vocabulary."
     initiatorTypeMethod: String
     "The bill's stage, from the data side's versioned lifecycle projection (parliament.bill_lifecycle_current): in_progress | promulgated (became law) | rejected | withdrawn | lapsed, or unknown when the projection has no row for the bill yet. The SAME value the status filter matches and parliamentBillStatusCounts groups by, so a row, its filter and its count always agree. statusText stays the source's own words."
     status: String!
-    "DERIVED BY THE DATA SIDE, NOT PRINTED BY THE CHAMBER: the initiative kind from the versioned projection parliament.bill_initiative_kind — government | parliamentary | unknown (no classifiable source signal). Unlike initiatorType it covers new bills. Present it as our classification, with initiativeKindMethod as the evidence."
+    "DERIVED BY THE DATA SIDE, NOT PRINTED BY THE CHAMBER: the initiative kind from the versioned projection parliament.bill_initiative_kind — government | parliamentary | unknown (no classifiable source signal). Unlike initiatorType it covers new bills. The SAME value the billType filter matches, so a row and its filter always agree; unknown matches neither value of the filter. Present it as our classification, with initiativeKindMethod as the evidence."
     initiativeKind: String
-    "WHICH rule produced initiativeKind (e.g. cdep_tip_initiativa_prefix, initiators:guvern, no_classifiable_source_signal)."
+    "WHICH rule produced initiativeKind (e.g. initiators:guvern, initiators:members, no_classifiable_source_signal). Open vocabulary: the data side adds and renames rules, so do not branch on a name you do not know."
     initiativeKindMethod: String
     "The date of the promulgation decree, not of publication in Monitorul Oficial, from the decree event in the bill's own timeline or in the other chamber's copy. null when no date is known (read promulgatedAtBasis) and on a bill that is not a law. The two chambers print different dates for some laws, mostly by a week or less."
     promulgatedAt: Date
