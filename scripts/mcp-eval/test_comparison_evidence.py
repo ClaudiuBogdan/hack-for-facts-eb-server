@@ -6,7 +6,7 @@ import unittest
 from urllib.parse import quote
 
 from comparison_evidence import FILERS, LEADERS, OTHER_CHECKS, START, OTHER, YEARS, direct_years, grouped_totals, missing
-from comparison_review import HOST, citations, review
+from comparison_review import HOST, citations, review, review_attempt
 
 
 def result(kind, **data):
@@ -59,6 +59,23 @@ def page(year, code=START):
 
 
 class ComparisonEvidenceTests(unittest.TestCase):
+    def test_scored_attempts_recompute_scope_after_errors(self):
+        def call(reply):
+            return {"observation": {"code": "ok", "content": reply}}
+        failed = {"observation": {"code": "INVALID_INPUT", "content": {"ok": False}}}
+        first, last = purchase(2023, "92000102", 9), purchase(2024, "92000101", 8)
+        trace = {"calls": [call(first), failed, call(first)], "answer": "Test"}
+        partial = review_attempt("supplier", trace)
+        self.assertTrue(partial["success_after_error"])
+        self.assertEqual(partial["evidence"]["missing"], ["2024"])
+        trace["calls"][-1] = call(last)
+        retried = review_attempt("supplier", trace)
+        self.assertEqual(retried["errors"], 1)
+        self.assertEqual(retried["evidence"], review("supplier", [first, last], "Test"))
+        timeout = review_attempt("supplier", {"status": "timeout", "calls": [{}]})
+        self.assertEqual(timeout["evidence"]["missing"], ["2023", "2024"])
+        self.assertEqual(timeout["state"], "timeout")
+
     def test_prompts_and_missing_evidence(self):
         path = Path(__file__).resolve().parents[2] / "tests/fixtures/mcp-eval/comparisons.json"
         cases = json.loads(path.read_text())

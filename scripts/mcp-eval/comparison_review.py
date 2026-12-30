@@ -2,7 +2,8 @@
 
 Read one JSON object with task, replies and answer on stdin. The replies must
 be successful or failed structured tool results in order, not transport logs.
-Print only missing evidence identifiers and citation counts. Read the answer
+Alternatively use task and attempt for a trial including errors. Report only
+aggregate evidence and operational fields. Read the answer
 separately for arithmetic, scope, unsupported claims and necessary uncertainty.
 """
 import json
@@ -11,6 +12,7 @@ import sys
 from urllib.parse import parse_qs, urlparse
 
 from comparison_evidence import OTHER, START, PROJECTS, YEARS, missing
+from trial_evidence import assess_attempt
 
 HOST = "https://fixture.invalid/"
 BUDGET = {
@@ -105,13 +107,25 @@ def review(task, replies, answer):
     return {"missing": sorted(missing(task, replies)), **citations(task, replies, answer)}
 
 
+def review_attempt(task, attempt):
+    def evidence(calls, answer):
+        return review(task, [c["observation"]["content"] for c in calls], answer)
+
+    return assess_attempt(attempt, evidence)
+
+
 if __name__ == "__main__":
     try:
         case = json.load(sys.stdin)
-        if not isinstance(case["replies"], list) or not isinstance(case["answer"], str):
-            raise ValueError()
-        result = review(case["task"], case["replies"], case["answer"])
+        if "attempt" in case:
+            result = review_attempt(case["task"], case["attempt"])
+        else:
+            if not isinstance(case["replies"], list) or not isinstance(case["answer"], str):
+                raise ValueError()
+            result = review(case["task"], case["replies"], case["answer"])
     except (KeyError, TypeError, ValueError, AttributeError, IndexError):
         sys.exit("Expected a known comparison task, structured replies and an answer.")
     print(json.dumps(result, sort_keys=True))
-    sys.exit(1 if result["missing"] or result["extraLinks"] or result["missingLinks"] else 0)
+    facts = result.get("evidence", result)
+    failed = result.get("state", "delivered") != "delivered"
+    sys.exit(1 if failed or facts["missing"] or facts["extraLinks"] or facts["missingLinks"] else 0)

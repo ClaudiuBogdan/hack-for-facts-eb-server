@@ -102,6 +102,16 @@ For one exercise from `comparisons.json`, pass a JSON object with `task`, `repli
 
 Reviewers check the figures, effective query, interpretation, unsupported additions and citation scope separately. A well-qualified answer can still lack requested evidence. A correct number retrieved for the wrong buyer is unsupported. Compare the same task and language before changing an interface. Count retries, full-session input tokens and structured UTF-8 bytes separately. Repeating a development question is a regression check. It cannot replace a fresh question.
 
+### Failed attempts and linked amounts
+
+Keep a row for every scheduled attempt. For the comparison reviewer an alternative input is `{"task":"supplier","attempt":{"status":"timeout","calls":[{}]}}`. An attempt can include `started`, `listed`, `over_limit`, `interrupted` and `answer`. Each call contains `observation.code` and `observation.content`, the structured result. The reviewer recomputes evidence using successful observations only. An absent observation counts as an error. A later successful call only establishes recovery when the intended scope is supported. Preserve the earlier attempts when retrying.
+
+[Trial evidence](../../scripts/mcp-eval/trial_evidence.py) also provides an optional cell check for the [fixed 2023 and 2025 balance tables](../../scripts/mcp-eval/test_trial_evidence.py). Pass the language, ordered expected rows and successful time-series results to `balance_table`. It checks each displayed amount against its own source, including entity, year, units and selection. Score rank separately. A reversed ranking can still cite the right numbers. URL coverage alone cannot catch swapped citations. Other formats return `needs_review`. Check surrounding claims separately even if the table passes.
+
+```sh
+python3 -B -m unittest discover -s scripts/mcp-eval -p 'test_trial_evidence.py'
+```
+
 ## Check an OpenCode menu change
 
 This optional macOS check requires the local OpenCode CLI at `~/.opencode/bin/opencode`. Use the version printed by the check in any comparison. A temporary client and a loopback responder simulate a model that selects a fixture operation whenever the next request offers it. No model account is required.
