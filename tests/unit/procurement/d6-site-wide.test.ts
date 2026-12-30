@@ -41,6 +41,9 @@ import type {
 import type { SupplierClearancePort } from '@/modules/procurement/core/supplier-naming.js';
 import type { ProcurementDirectAcquisition } from '@/modules/procurement/core/types.js';
 
+/** The one sentence of a refusal to repeat; the cause is the log's `reason` only. */
+const REPUBLISHED = 'the data was republished during this request; repeat the request';
+
 /** PROC-DG0B: the names view clears every code asked (these fixtures' suppliers are named). */
 const CLEAR_ALL: SupplierClearancePort = {
   clearedSupplierCodes: (codes) => Promise.resolve(ok(new Set(codes))),
@@ -747,8 +750,11 @@ describe('ClickHouse DA grain: an answer is served only under the key it was dec
       gated.recordsFor(DA_ROUTE, {}, GEN, { sort: 'date_desc', offset: 0, limit: 10 } as never),
     ]) {
       const result = await read;
-      expect(result.isErr() && result.error.type).toBe('ServiceUnavailable');
-      expect(result.isErr() && result.error.message).toContain('repeat the request');
+      expect(result.isErr() && result.error).toEqual({
+        type: 'ServiceUnavailable',
+        message: REPUBLISHED,
+        reason: 'supplier_list_moved',
+      });
     }
   });
 
@@ -894,9 +900,10 @@ describe('the scope echo matches the key the answer is served under', () => {
       },
       { scope: { grain: 'contract', supplierCui: COMPANY } }
     );
-    expect(result._unsafeUnwrapErr()).toMatchObject({
+    expect(result._unsafeUnwrapErr()).toEqual({
       type: 'ServiceUnavailable',
-      message: expect.stringContaining('repeat the request') as unknown,
+      message: REPUBLISHED,
+      reason: 'republished',
     });
     expect(JSON.stringify(result)).not.toContain(COMPANY);
     expect(calls).toBe(2);
@@ -944,7 +951,11 @@ describe('the scope echo matches the key the answer is served under', () => {
       expect(block.meta.canonicalScope).toContain(`supplierCui=${COMPANY}`);
     for (const asked of [answerUnder(NEXT), answerUnder('unavailable', true)]) {
       const error = (await asked)._unsafeUnwrapErr();
-      expect(error.message).toContain('repeat the request');
+      expect(error).toEqual({
+        type: 'ServiceUnavailable',
+        message: REPUBLISHED,
+        reason: 'republished',
+      });
       expect(JSON.stringify(error)).not.toContain(COMPANY);
     }
     // A source without a right to the list withholds: repeating would not help.

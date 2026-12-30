@@ -19,13 +19,13 @@ import { err, ok, type Result } from 'neverthrow';
 
 import {
   disclosureKeyOf,
-  serviceUnavailable,
   type PublicSupplierCodes,
   type ApiError,
   type SupplierDisclosurePort,
 } from '@/modules/shared/index.js';
 
 import { DA_NATURAL_PERSON_BUCKET } from '../../core/constants.js';
+import { dataRepublished } from '../../core/republished.js';
 
 import type { AnalysisScope } from '../../core/analysis-scope.js';
 import type {
@@ -75,11 +75,7 @@ export const withDaAnalysisDisclosure = (
   ): Result<{ value: T; codes: PublicSupplierCodes }, ApiError> =>
     disclosureKeyOf(decided.codes) === gen.disclosureKey
       ? ok(decided)
-      : err(
-          serviceUnavailable(
-            'the supplier privacy list was republished during this request; repeat the request'
-          )
-        );
+      : err(dataRepublished('supplier_list_moved'));
 
   /**
    * Run a DA read on a scope D6 allows: a non-public supplier code matches
