@@ -13,6 +13,7 @@
  * `announcement_contacts_private`, `is_personal_recipient`, `attrs`, or `*_raw`.
  */
 
+import { Decimal } from 'decimal.js';
 import { sql, type Kysely, type RawBuilder, type SqlBool } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
@@ -89,6 +90,7 @@ import {
 import { projectKeyOf, type BuyerProject } from '../../core/firm-contracts.js';
 import {
   PNRR_GRAIN_NOTE,
+  PNRR_PAYMENT_COUNTY_NOTE,
   type PnrrAcquisition,
   type PnrrAcquisitionDetail,
   type PnrrCommitment,
@@ -118,6 +120,7 @@ import {
   type PnrrLaneFreshness,
   type PnrrMoneyFact,
   type PnrrOverview,
+  type PnrrCoverage,
   type PnrrPlaceProfile,
   type PnrrPlaceSummary,
   type PnrrProject,
@@ -2597,7 +2600,13 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
   });
 
   const percent = (covered: number, total: number): number | null =>
-    total === 0 ? null : Math.round((covered / total) * 10_000) / 100;
+    total === 0
+      ? null
+      : new Decimal(covered)
+          .times(100)
+          .div(total)
+          .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+          .toNumber();
 
   /**
    * One overview statement for both bindings. A scoped release reads its
@@ -2916,6 +2925,23 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     // A scoped release selects null for every ORDS fact; legacy reads them.
     const ords = (fact: RawBuilder<unknown>): RawBuilder<unknown> =>
       scopedReleaseId === null ? fact : sql`null`;
+    // All payment measurements use the same filtered rows. Never put a legacy
+    // payment view in the SQL for a release that withholds these facts.
+    const payments =
+      scopedReleaseId === null
+        ? sql`select count(*) as payment_count,
+          count(p.amount_lei) as payment_lei_count,
+          count(p.payment_date) as payment_dated_count,
+          count(p.amount_lei) filter (where p.payment_date is null) as undated_lei_count,
+          sum(p.amount_lei)::text as payment_net_ron
+        from pnrr.api_payments p
+        where p.county_siruta = ${countySiruta}
+          and (${scope.componentCode}::text is null or p.component_code = ${scope.componentCode})
+          and (${scope.beneficiaryCui}::text is null or p.beneficiary_cui = ${scope.beneficiaryCui})
+          and (${scope.from}::date is null or p.payment_date >= ${scope.from}::date)
+          and (${scope.to}::date is null or p.payment_date <= ${scope.to}::date)`
+        : sql`select null::bigint as payment_count, null::bigint as payment_lei_count,
+          null::bigint as payment_dated_count, null::bigint as undated_lei_count, null::text as payment_net_ron`;
     const countyFallback =
       scopedReleaseId === null
         ? sql`(select max(county_name) from pnrr.api_payments where county_siruta = ${countySiruta}),
@@ -2926,6 +2952,9 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       const result = await sql<{
         county_name: string | null;
         payment_count: string | null;
+        payment_lei_count: string | null;
+        payment_dated_count: string | null;
+        undated_lei_count: string | null;
         payment_net_ron: string | null;
         commitment_count: string | null;
         additive_commitment_count: string | null;
@@ -2942,20 +2971,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
         )
         select
           coalesce(cc.county_name, ${countyFallback}) as county_name,
-          ${ords(sql`(select count(*) from pnrr.api_payments p
-            where p.county_siruta = ${countySiruta}
-              and (${scope.componentCode}::text is null or p.component_code = ${scope.componentCode})
-              and (${scope.beneficiaryCui}::text is null or p.beneficiary_cui = ${scope.beneficiaryCui})
-              and (${scope.from}::date is null or p.payment_date >= ${scope.from}::date)
-              and (${scope.to}::date is null or p.payment_date <= ${scope.to}::date))`)}
-            as payment_count,
-          ${ords(sql`(select sum(amount_lei)::text from pnrr.api_payments p
-            where p.county_siruta = ${countySiruta}
-              and (${scope.componentCode}::text is null or p.component_code = ${scope.componentCode})
-              and (${scope.beneficiaryCui}::text is null or p.beneficiary_cui = ${scope.beneficiaryCui})
-              and (${scope.from}::date is null or p.payment_date >= ${scope.from}::date)
-              and (${scope.to}::date is null or p.payment_date <= ${scope.to}::date))`)}
-            as payment_net_ron,
+          payments.*,
           ${ords(sql`(select count(*) from pnrr.api_commitments c
             where c.county_siruta = ${countySiruta}
               and (${scope.componentCode}::text is null or c.component_code = ${scope.componentCode})
@@ -2991,32 +3007,54 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
             and p.county_siruta = ${countySiruta} and p.locality_name is not null
             and ${progressScope(scope, null)})
             as source_locality_label_count
-        from canonical_county cc
+        from canonical_county cc cross join (${payments}) payments
       `.execute(db);
       const row = result.rows[0];
       if (row === undefined) return ok(null);
       const commitmentCount = countOrNull(row.commitment_count);
       const additiveCount = countOrNull(row.additive_commitment_count);
+      const paymentCount = countOrNull(row.payment_count);
+      const coverage: PnrrCoverage[] = [];
+      const cover = (field: string, covered: number | null, total: number | null) => {
+        if (
+          covered !== null &&
+          total !== null &&
+          Number.isSafeInteger(covered) &&
+          Number.isSafeInteger(total) &&
+          covered >= 0 &&
+          covered <= total
+        )
+          coverage.push({ field, covered, total, percent: percent(covered, total) });
+      };
+      cover('commitment.additiveValue', additiveCount, commitmentCount);
+      cover('payment.amountLei', countOrNull(row.payment_lei_count), paymentCount);
+      // A date filter already discarded rows without a date.
+      if (scope.from == null && scope.to == null) {
+        const dated = countOrNull(row.payment_dated_count);
+        cover('payment.paymentDate', dated, paymentCount);
+        // Equal date and amount counts say nothing about which rows overlap.
+        if (paymentCount !== null && dated !== null && dated < paymentCount)
+          cover(
+            'payment.undatedAmountLei',
+            countOrNull(row.undated_lei_count),
+            paymentCount - dated
+          );
+      }
+      const meta = answerMeta(
+        { ...scope, countySiruta },
+        release.value,
+        coverage,
+        ['uat_inferred_count_only'],
+        scopedReleaseId !== null
+      );
       return ok({
-        meta: answerMeta(
-          { ...scope, countySiruta },
-          release.value,
-          commitmentCount === null || additiveCount === null
-            ? []
-            : [
-                {
-                  field: 'commitment.additiveValue',
-                  covered: additiveCount,
-                  total: commitmentCount,
-                  percent: percent(additiveCount, commitmentCount),
-                },
-              ],
-          ['uat_inferred_count_only'],
-          scopedReleaseId !== null
-        ),
+        meta:
+          paymentCount === null
+            ? meta
+            : { ...meta, caveats: [...meta.caveats, PNRR_PAYMENT_COUNTY_NOTE] },
         countySiruta,
         countyName: row.county_name,
-        paymentCount: countOrNull(row.payment_count),
+        paymentCount,
         paymentNetRon: row.payment_net_ron,
         commitmentCount,
         additiveCommitmentCount: additiveCount,

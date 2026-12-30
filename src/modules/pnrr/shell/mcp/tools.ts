@@ -23,6 +23,7 @@ import {
 import { pnrrProgressWidgetUri } from './widgets/pnrr-progress.gen.js';
 import {
   PNRR_GRAIN_NOTE,
+  PNRR_PAYMENT_COUNTY_NOTE,
   PAYMENT_GROUP_LIMIT,
   PROJECT_HISTORY_LIMIT,
   type PnrrProject,
@@ -553,9 +554,10 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
 
   const getCounty: KernelMcpTool = {
     name: 'get_pnrr_county',
+    strictInput: true,
     title: 'PNRR payments and commitments by county',
     description:
-      'Payments and commitments (plăți și angajamente) for one county SIRUTA, separated by source role. Source locality labels support counts only and do not resolve to UATs.',
+      'County totals by SIRUTA across all dates. Payments (plăți) and commitments (angajamente) are separate. Payment date filters are available in aggregate_pnrr_payments. Locality labels do not resolve to UATs.',
     inputShape: {
       countySiruta: z
         .string()
@@ -574,14 +576,39 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       if (result.isErr()) return mcpToolError('county', result.error);
       const releaseAfter = await currentRelease(release.releaseId);
       if ('ok' in releaseAfter) return releaseAfter;
+      const profile = result.value;
+      const count = profile?.paymentCount;
+      const payment = (field: string, total = count) =>
+        profile?.meta.coverage.find((entry) => entry.field === field && entry.total === total)
+          ?.covered;
+      const lei = payment('payment.amountLei');
+      const dated = payment('payment.paymentDate');
+      const undated = count != null && dated !== undefined ? count - dated : undefined;
+      const undatedLei = payment('payment.undatedAmountLei', undated);
+      const summary =
+        profile === null
+          ? 'No county profile returned.'
+          : count == null
+            ? 'Payment figures are unavailable in this release.'
+            : count === 0
+              ? 'No payment rows in this selection.'
+              : 'Payment records across all dates.' +
+                (lei === undefined ? '' : ` ${n(lei)} of ${n(count)} rows report RON.`) +
+                (undated === undefined
+                  ? ''
+                  : ` ${n(undated)} undated${undatedLei === undefined ? '' : ` (${n(undatedLei)} with RON)`}.`);
       return {
         ok: true,
         kind: 'county',
         query: { countySiruta },
-        item: result.value,
+        item: profile,
         link: `${clientBaseUrl}/pnrr?view=map`,
-        meta: { linkScope: 'county_map' },
-        summary: `PNRR county ${countySiruta}: source-role-qualified facts; source locality labels are count-only and not treated as resolved UATs.`,
+        meta: {
+          linkScope: 'county_map',
+          linkPurpose: 'navigation',
+          ...(count != null && { paymentGeography: 'payment_record_county' }),
+        },
+        summary: `PNRR county ${countySiruta}. ${summary} Locality labels are counts only. The link opens the general map.`,
       };
     },
   };
@@ -828,13 +855,13 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       const releaseAfter = await legacyReleaseAfter(release.releaseId);
       if (releaseAfter !== null) return releaseAfter;
       const rows = res.value;
+      const partialLei = rows.some((r) => r.leiCount !== undefined && r.leiCount < r.count);
       let leiSummary = '';
       if (rows.length > 0) {
         const only = rows.length === 1 ? rows[0] : undefined;
         if (rows.every((r) => r.totalLei === null))
           leiSummary = ' No lei amounts reported (net RON unavailable).';
-        else if (rows.some((r) => r.leiCount !== undefined && r.leiCount < r.count))
-          leiSummary = ' RON coverage is partial (leiCount of count).';
+        else if (partialLei) leiSummary = ' RON coverage is partial (leiCount of count).';
         else if (only !== undefined && only.totalLei !== null)
           leiSummary = ` ${only.label ?? only.key} = ${only.totalLei} lei net cash.`;
         else leiSummary = ' Each net amount covers one group.';
@@ -857,7 +884,14 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
             ? ' Group limit reached. More groups may exist.'
             : '') +
           leiSummary +
-          (partialEur ? ' EUR coverage is partial (eurCount of count).' : ''),
+          (partialEur ? ' EUR coverage is partial (eurCount of count).' : '') +
+          ((partialLei || partialEur) &&
+          rows.some((r) => r.totalLei !== null && r.totalEur !== null)
+            ? ' RON and EUR are separate group totals. The same row can contribute to both.'
+            : '') +
+          (groupBy === 'county' || filter['countySiruta'] !== undefined
+            ? ' ' + PNRR_PAYMENT_COUNTY_NOTE
+            : ''),
       };
     },
   };

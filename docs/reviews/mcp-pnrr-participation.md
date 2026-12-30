@@ -1,4 +1,4 @@
-# PNRR participation and distinct purchases
+# PNRR participation, purchases and county payments
 
 A contractor can appear more than once on one purchase. Several contractors can share a purchase. Count published acquisition keys once within the requested set. Participation alone cannot establish wins, payments or a firm's share of a contract.
 
@@ -46,9 +46,29 @@ The single-firm tool accepts exactly one CUI. It returns no buyer, purchase, amo
 
 For a ranking, cite the operation and its scope. It supplies no individual purchase URL. A profile link can support the beneficiary payment and participation rows shown on that page. It cannot verify a ranking, an overlap or individual wins.
 
+## County payment evidence
+
+`get_pnrr_county` takes a county SIRUTA string and an optional `assertReleaseId`. It covers all dates. A year, date range or nested `filter` on this profile is rejected because returning an unfiltered number would change the question.
+
+For a payment year, `aggregate_pnrr_payments` accepts `{"groupBy":"county","filter":{"countySiruta":{"eq":"0456"},"year":{"eq":2024}}}`. A county alone is still insufficient for an aggregate. A dated query excludes undated rows.
+
+The following example uses invented records. The six payment rows show 93,000, −13,000, 0, a missing amount, 48,000 and 2,000 lei. The reversal is dated 2023. The 48,000 payment is undated. The others are dated 2024.
+
+- The all-date net is 130,000 lei from five of six rows. In `item.meta.coverage`, `payment.amountLei` counts reported lei amounts, including zero and reversals. `payment.paymentDate` counts rows with a date. When undated payments are present, `payment.undatedAmountLei` uses those rows as its denominator. Here the undated row reports lei. The row missing its amount is a different one.
+- The 2024 result is 95,000 lei net from three reported amounts among four rows. `leiCount` counts only the reported amounts. An absent lei amount stays unknown. No conversion fills that gap. The EUR total can include payments also reporting lei. It cannot be assigned to the one row missing lei.
+- The payment county can describe the beneficiary. The profile's general `implementation_county` role does not locate the work behind a payment. The county map is a navigation link. Neither a procurement award nor a commitment is a payment receipt.
+
+**RO** · „Suma netă raportată este de 130.000 lei. Cinci dintre cele șase înregistrări au o valoare în lei. Una nu are dată. Județul din evidența plății nu confirmă locul lucrărilor.”
+
+**EN** · “Two 2024 rows show a 56,000 lei disbursement and an 8,000 lei reversal. The net is 48,000 lei.”
+
+When a release withholds payment data, the payment amounts and counts stay null and no payment coverage is supplied. With zero payment rows the count is zero, the sum is null and no coverage percentage can be calculated. A reported net of zero is a different result. REST and GraphQL place profiles omit date and undated-row coverage under either date bound. The selected rows cannot establish the fraction of undated payments outside that window.
+
+A bounded search alone cannot resolve missing dates. In the example, changing the undated payment to a date in 2022 would leave a 2023–2024 aggregate unchanged. The all-date county result would show six dated rows instead of five.
+
 ## Checks and compatibility
 
-The served answer suffix changes from `.a4` to `.a5`. Refresh stale release IDs and start affected traversals from page one. The independent firm's capture date is separate from the project release. The first implemented single-firm description is the label benchmark for this new operation.
+County payment coverage raises the served answer suffix from `.a5` to `.a6` for all PNRR responses. The underlying ledger ID is unchanged. Refresh stale release IDs and start affected traversals from page one. The independent firm's capture date is separate from the project release. The first implemented single-firm description is the label benchmark for this new operation.
 
 ```sh
 pnpm eval:mcp

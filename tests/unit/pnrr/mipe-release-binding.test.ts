@@ -45,6 +45,7 @@ import {
   buildNextCursor,
   fhashFor,
   filterHash,
+  kernelToolInputSchema,
   type ApiError,
   type ProdDatabase,
 } from '@/modules/shared/index.js';
@@ -57,7 +58,7 @@ import type { Result } from 'neverthrow';
 const MIPE_RELEASE_ID = 'pnrr-release-v1:pnrr-v2-20261115T090000Z-0a1b2c3d4e5f';
 const NEXT_RELEASE_ID = 'pnrr-release-v1:pnrr-v2-20261116T090000Z-1b2c3d4e5f6a';
 /** A release id as the answers give it: the ledger's, then the version of the answers. */
-const served = (releaseId: string): string => `${releaseId}.a5`;
+const served = (releaseId: string): string => `${releaseId}.a6`;
 const MIPE_SOURCE_AS_OF = '2026-10-15 00:00:00+00';
 const ORDS_CAPTURE_AS_OF = '2026-11-02 07:41:12.5+00';
 const OPAQUE_KEY = 'pnrr-project-v1:5b0f9c1e2d3a4b5c8d9e0f1a2b3c4d5e';
@@ -253,6 +254,7 @@ interface Script extends LedgerState {
   /** The dashboard snapshot's aggregated cell arrays, as the driver parses the JSON value. */
   readonly snapshot?: readonly unknown[];
   readonly releaseProgress?: readonly Record<string, unknown>[];
+  readonly county?: Record<string, unknown>;
   readonly entities?: readonly Record<string, unknown>[];
   readonly fundingCalls?: readonly Record<string, unknown>[];
   readonly capabilities?: readonly Record<string, unknown>[];
@@ -316,6 +318,8 @@ const scriptedRepo = (script: Script) => {
     return lanes.map((lane) => ({ ...base, ...lane, lane_warnings: lane.warnings }));
   };
   const factRows = (s: string, params: readonly unknown[]): readonly unknown[] => {
+    if (script.county !== undefined && s.includes('from canonical_county cc'))
+      return [script.county];
     if (s.includes('missing_progress_link_count')) return [VERIFICATION_ROW];
     if (s.includes('is_current_observation')) return [{ observations: script.snapshot ?? [] }];
     if (s.includes('api_release_project_history_v1')) {
@@ -430,6 +434,200 @@ const factReads = (statements: readonly string[], needle: string): string[] =>
   statements.filter((statement) => !isLedgerStatement(statement) && statement.includes(needle));
 
 type Read = (repo: PnrrRepository) => Promise<Result<unknown, ApiError>>;
+
+describe('PNRR county payment evidence', () => {
+  const county = {
+    county_name: 'Example',
+    payment_count: '7',
+    payment_lei_count: '6',
+    payment_dated_count: '6',
+    undated_lei_count: '1',
+    payment_net_ron: '130.00',
+    commitment_count: '1',
+    additive_commitment_count: '1',
+    unresolved_commitment_count: '0',
+    additive_commitment_ron: '400',
+    project_observation_count: '2',
+    source_locality_label_count: '1',
+  };
+  const lookup = (repo: PnrrRepository) =>
+    makePnrrMcpTools({ repo, clientBaseUrl: 'https://fixture.invalid' }).find(
+      (t) => t.name === 'get_pnrr_county'
+    )!;
+  const args = { countySiruta: '10' };
+
+  it('counts source amounts and dates on the same payment rows, apart from commitments', async () => {
+    const { repo, statements } = scriptedRepo({ ...LEGACY_SCRIPT, county });
+    const tool = lookup(repo);
+    const input = kernelToolInputSchema(tool);
+    expect(
+      input.safeParse({ ...args, assertReleaseId: served(LEGACY_ACTIVE.release_id) }).success
+    ).toBe(true);
+    for (const filter of [
+      { year: 2024 },
+      { from: '2024-01-01' },
+      { filter: { year: { eq: 2024 } } },
+    ]) {
+      expect(input.safeParse({ ...args, ...filter }).success).toBe(false);
+    }
+    const result = await tool.handler({
+      ...args,
+      assertReleaseId: served(LEGACY_ACTIVE.release_id),
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      meta: {
+        linkScope: 'county_map',
+        linkPurpose: 'navigation',
+        paymentGeography: 'payment_record_county',
+      },
+      item: {
+        paymentCount: 7,
+        paymentNetRon: '130.00',
+        additiveCommitmentRon: '400',
+        meta: {
+          release: { releaseId: served(LEGACY_ACTIVE.release_id) },
+          scope: { geographyRole: 'implementation_county' },
+          coverage: [
+            { field: 'commitment.additiveValue', covered: 1, total: 1, percent: 100 },
+            { field: 'payment.amountLei', covered: 6, total: 7, percent: 85.71 },
+            { field: 'payment.paymentDate', covered: 6, total: 7, percent: 85.71 },
+            { field: 'payment.undatedAmountLei', covered: 1, total: 1, percent: 100 },
+          ],
+          caveats: expect.arrayContaining([expect.stringContaining('beneficiary')]),
+        },
+      },
+    });
+    expect(result.summary).toContain('6 of 7 rows report RON. 1 undated (1 with RON).');
+    const [query] = factReads(statements, 'canonical_county');
+    expect(query).toContain('count(p.payment_date)');
+    expect(query).toContain('count(p.amount_lei)');
+    expect(query).toContain('sum(p.amount_lei)');
+    expect(query).toContain('count(p.amount_lei) filter (where p.payment_date is null)');
+  });
+
+  it('distinguishes overlapping gaps even with identical date and amount counts', async () => {
+    const { repo } = scriptedRepo({
+      ...LEGACY_SCRIPT,
+      county: { ...county, undated_lei_count: '0' },
+    });
+    const result = await lookup(repo).handler(args);
+    expect(result.summary).toContain('6 of 7 rows report RON. 1 undated (0 with RON).');
+    expect(result.item).toMatchObject({
+      meta: {
+        coverage: expect.arrayContaining([
+          { field: 'payment.undatedAmountLei', covered: 0, total: 1, percent: 0 },
+        ]),
+      },
+    });
+  });
+
+  it.each([
+    ['0', '0', null, null],
+    ['2', '0', null, 0],
+    ['2', '2', '0.00', 100],
+  ] as const)(
+    'preserves %s rows, %s reported amounts and a net of %s',
+    async (total, covered, net, percent) => {
+      const { repo } = scriptedRepo({
+        ...LEGACY_SCRIPT,
+        county: {
+          ...county,
+          payment_count: total,
+          payment_lei_count: covered,
+          payment_dated_count: total,
+          payment_net_ron: net,
+        },
+      });
+      const profile = (
+        await repo.getPlaceProfile('10', { ...SCOPE, grain: 'place', from: '2024-01-01' })
+      )._unsafeUnwrap();
+      expect(profile?.paymentNetRon).toBe(net);
+      expect(profile?.meta.coverage).toEqual([
+        expect.objectContaining({ field: 'commitment.additiveValue' }),
+        { field: 'payment.amountLei', total: Number(total), covered: Number(covered), percent },
+      ]);
+    }
+  );
+
+  it('keeps an unbounded empty county distinct from a withheld release', async () => {
+    const { repo } = scriptedRepo({
+      ...LEGACY_SCRIPT,
+      county: {
+        ...county,
+        payment_count: '0',
+        payment_lei_count: '0',
+        payment_dated_count: '0',
+        undated_lei_count: '0',
+        payment_net_ron: null,
+      },
+    });
+    const result = await lookup(repo).handler(args);
+    expect(result.summary).toContain('No payment rows');
+    expect(result.item).toMatchObject({
+      paymentCount: 0,
+      paymentNetRon: null,
+      meta: {
+        coverage: [
+          { field: 'commitment.additiveValue' },
+          { field: 'payment.amountLei', total: 0, covered: 0, percent: null },
+          { field: 'payment.paymentDate', total: 0, covered: 0, percent: null },
+        ],
+      },
+    });
+  });
+
+  it('does not imply date coverage from a window with only an end date', async () => {
+    const { repo } = scriptedRepo({
+      ...LEGACY_SCRIPT,
+      county: { ...county, payment_dated_count: '7', undated_lei_count: '0' },
+    });
+    const result = (
+      await repo.getPlaceProfile('10', { ...SCOPE, grain: 'place', to: '2024-12-31' })
+    )._unsafeUnwrap();
+    expect(result?.meta.coverage.map((c) => c.field)).toEqual([
+      'commitment.additiveValue',
+      'payment.amountLei',
+    ]);
+  });
+
+  it('withholds ORDS coverage alongside ORDS amounts in a scoped release', async () => {
+    const { repo, statements } = scriptedRepo({
+      ...READY_MIPE,
+      county: {
+        ...county,
+        payment_count: null,
+        payment_lei_count: null,
+        payment_dated_count: null,
+        undated_lei_count: null,
+        payment_net_ron: null,
+        commitment_count: null,
+        additive_commitment_count: null,
+        unresolved_commitment_count: null,
+        additive_commitment_ron: null,
+      },
+    });
+    const result = await lookup(repo).handler(args);
+    expect(result).toMatchObject({
+      ok: true,
+      item: { paymentCount: null, paymentNetRon: null, meta: { coverage: [] } },
+    });
+    expect(result.meta).not.toHaveProperty('paymentGeography');
+    expect(result.summary).not.toMatch(/undated|rows report/);
+    expect(legacyOrPrivateReads(statements)).toEqual([]);
+  });
+
+  it('does not attach evidence after a release changes during a read', async () => {
+    const { repo } = scriptedRepo({
+      ...LEGACY_SCRIPT,
+      county,
+      flip: { on: 'canonical_county', to: MIPE_LEDGER },
+    });
+    const result = await lookup(repo).handler(args);
+    expect(result.ok).toBe(false);
+    expect(result.item).toBeUndefined();
+  });
+});
 
 const WITHHELD_READS: readonly (readonly [string, Read])[] = [
   ['payments list', (r) => r.listPayments({}, { first: 5 })],
@@ -1715,7 +1913,8 @@ describe('the version in the served release id', () => {
     `${ledgerId}.a2`,
     `${ledgerId}.a3`,
     `${ledgerId}.a4`,
-    `${served(ledgerId)}.a5`,
+    `${ledgerId}.a5`,
+    `${served(ledgerId)}.a6`,
   ];
 
   /** Every release id of an answer, at any depth. */
@@ -1728,7 +1927,7 @@ describe('the version in the served release id', () => {
   /** An answer names the one served id only, wherever the ledger's id stands in its text. */
   const expectOneId = (answer: unknown, ledgerId: string): void => {
     for (const rest of JSON.stringify(answer).split(ledgerId).slice(1))
-      expect(rest).toMatch(/^\.a5(?!\.a)/u);
+      expect(rest).toMatch(/^\.a6(?!\.a)/u);
     for (const id of releaseIds(answer)) expect(id).toBe(served(ledgerId));
   };
   const ARGS = {
@@ -1745,7 +1944,7 @@ describe('the version in the served release id', () => {
   };
   /** The statements ask for the ledger's id. */
   const expectLedgerIds = (parameters: readonly (readonly unknown[])[]): void => {
-    expect(JSON.stringify(parameters)).not.toContain('.a5');
+    expect(JSON.stringify(parameters)).not.toContain('.a6');
   };
 
   const rest = async (repo: PnrrRepository) => {

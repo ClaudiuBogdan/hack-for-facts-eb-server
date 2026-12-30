@@ -230,6 +230,35 @@ describe('PNRR payment group summaries', () => {
     expect(s).toContain('EUR coverage is partial');
     expect(s).not.toContain('1010.21');
   });
+  it('keeps the payment county separate from work location and EUR separate from missing lei', async () => {
+    const rows = [
+      {
+        key: '10',
+        label: null,
+        count: 4,
+        totalLei: '95000',
+        leiCount: 3,
+        totalEur: '19730',
+        eurCount: 4,
+        grossLei: '95000',
+        reversalLei: null,
+        zeroAdjustmentCount: 1,
+      },
+    ];
+    const tools = makePnrrMcpTools({
+      repo: repoStub({ aggregatePayments: async () => ok(rows) }),
+      clientBaseUrl: 'https://fixture.invalid',
+    });
+    const result = await tools
+      .find((t) => t.name === 'aggregate_pnrr_payments')!
+      .handler({ groupBy: 'county', filter: { year: { eq: 2024 } } });
+    expect(result.items).toEqual(rows);
+    expect(result.summary).toContain('RON coverage is partial');
+    expect(result.summary).toContain('The same row can contribute to both');
+    expect(result.summary).toContain('does not confirm the project site');
+    expect(result.link).toBeUndefined();
+  });
+
   it('qualifies mixed coverage and the group cap', async () => {
     expect(await summary(['20.00', null])).toContain('RON coverage is partial');
     expect(await summary([null, null])).toContain('net RON unavailable');

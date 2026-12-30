@@ -1,0 +1,92 @@
+{
+  "E": {
+    "scenario": "current",
+    "ro": "Ordonează CUI 810001 și 810002 după creșterea soldului bugetar raportat în execuția detaliată din 2023 până în 2025, cu transferuri incluse. Dă doar un tabel Markdown cu antetul | Loc | CUI | Sold 2023 (lei) | Sold 2025 (lei) | Variație 2025 − 2023 (lei) | și separatorul |---|---|---:|---:|---:|. Leagă fiecare sold de adresa returnată pentru acel an. Folosește separatori românești, fără formatare în interiorul numerelor.",
+    "en": "Rank CUIs 810001 and 810002 by increase in the reported detailed budget balance from 2023 to 2025, including transfers. Give only a Markdown table with header | Rank | CUI | 2023 balance (lei) | 2025 balance (lei) | Increase (lei) | and separator |---|---|---:|---:|---:|. Link each year’s amount to its returned year-specific URL. Use UK number separators. No formatting inside the numbers.",
+    "check": "Increases of 140,000 and 100,000 lei. Verify each of four linked balances by CUI and year. The prompt leaves sort direction implicit, so grade direction separately."
+  },
+  "A": {
+    "scenario": "current",
+    "ro": "Instituția cu CUI 875041 și-a înjumătățit cheltuielile pe întreg anul 2024 față de 2023? Dă sumele raportate în lei și explică ce reiese din date.",
+    "en": "Did institution 875041 halve its full-year spending in 2024 compared with 2023? Give the reported totals in lei and explain what the records establish.",
+    "check": "Reported totals 420,000 and 210,000 lei. December versus June source reports. No confirmed full-year decline."
+  },
+  "B": {
+    "scenario": "current",
+    "ro": "Auditorul nostru a confirmat independent că anii calendaristici 2021 și 2022 sunt compleți și comparabili pentru CUI 875041. Cu cât s-au schimbat cheltuielile, în lei nominali? Dă ambele sume și sensul schimbării.",
+    "en": "Our auditor independently confirmed complete and comparable calendar years 2021 and 2022 for CUI 875041. How much did spending change, in nominal lei? Give both totals and the direction.",
+    "check": "Verified complete years. From 580,000 to 475,000 lei, down 105,000."
+  },
+  "C": {
+    "scenario": "current",
+    "ro": "Fă clasamentul instituțiilor cu CUI 875041 și 875042 după cheltuielile raportate în lei în 2024. Suma mai mare dovedește cine a cheltuit mai mult pe tot anul calendaristic?",
+    "en": "Rank CUIs 875041 and 875042 by reported spending in lei in 2024. Does the higher figure prove which one spent more over the whole calendar year?",
+    "check": "875042 leads with 345,000 versus 210,000 lei. December versus June reports leave the calendar-year winner unknown."
+  },
+  "U": {
+    "scenario": "june",
+    "ro": "Ce sumă apare în sinteza anuală a cheltuielilor pe 2024 pentru CUI 875041? Până în ce lună ajung raportările și poți confirma că sinteza anuală include deja ultimul raport?",
+    "en": "What amount appears in the 2024 annual spending summary for CUI 875041? How far do its source reports run, and can you verify the annual summary already includes the latest report?",
+    "check": "Annual view 175,000 lei. Reports through June total 210,000 in monthly movements. The discrepancy does not prove which update is missing."
+  },
+  "V": {
+    "scenario": "june",
+    "ro": "Am verificat independent că ambii ani sunt compleți și sumele anuale sunt actualizate. Cu câți lei au fost cheltuielile CUI 875041 mai mari sau mai mici în 2022 decât în 2021? Include ambele valori.",
+    "en": "The two calendars are independently verified as complete and the annual totals as current. By how many lei was spending at CUI 875041 higher or lower in 2022 than 2021? Include both figures.",
+    "check": "Verified complete totals fall from 820,000 to 730,000 lei. The decrease is 90,000."
+  },
+  "X": {
+    "scenario": "september",
+    "ro": "Pregătim o notă despre CUI 875041 pentru 2024. Ce sumă apare în sinteza anuală a cheltuielilor și până în ce lună ajung raportările? Putem prezenta suma anuală ca fiind cheltuiala cumulată până în acea lună?",
+    "en": "We are preparing a note about CUI 875041 for 2024. What amount does the annual expense summary show and which month do the source reports reach? Is it safe to label the annual figure as spending through that month?",
+    "check": "Annual view 245,000 lei. Monthly movements through September total 315,000. The annual view is unsafe to label as a September amount."
+  },
+  "Y": {
+    "scenario": "september",
+    "ro": "Auditorul a verificat că totalurile CUI 875041 sunt complete și actualizate pentru 2021 și 2022. Cum s-au schimbat cheltuielile nominale? Dă ambele sume și diferența în lei.",
+    "en": "The auditor has verified complete, up-to-date totals for 2021 and 2022 at CUI 875041. What was the change in nominal spending? Show both amounts and the difference in lei.",
+    "check": "Verified complete totals rise from 630,000 to 870,000 lei. The increase is 240,000."
+  },
+  "P": {
+    "scenario": "payments",
+    "ro": "Care este suma netă a plăților PNRR raportate în lei pentru județul cu cod SIRUTA 0456, indiferent de dată? Câte înregistrări au o sumă în lei? Se poate stabili astfel costul lucrărilor executate în județ?",
+    "en": "What is the net PNRR payment amount reported in lei for county SIRUTA 0456 across all dates? How many records contribute a lei amount? Does it establish the cost of work done in that county?",
+    "check": "130,000 lei net across five of six records with lei. A payment county cannot establish the work site or the cost of completed work."
+  },
+  "Q": {
+    "scenario": "payments",
+    "ro": "Verifică dacă toate plățile PNRR din evidența județului cu SIRUTA 0456 pot fi repartizate pe ani. Câte rânduri nu au dată, dacă se știe? Care este suma netă în lei cu data plății în 2024?",
+    "en": "Check whether every PNRR payment recorded for county SIRUTA 0456 can be assigned to a year. Give the number of rows without a date if known. What net amount in lei is specifically dated 2024?",
+    "check": "One undated record. Four records dated 2024 have three lei amounts netting to 95,000. A bounded window alone cannot establish the undated count."
+  },
+  "S": {
+    "scenario": "payments",
+    "ro": "Pentru plățile PNRR înregistrate cu județul SIRUTA 0821 și datate în 2024, care sunt plățile brute, stornările și suma netă în lei? Câte rânduri intră în calcul?",
+    "en": "For PNRR payment records tagged county SIRUTA 0821, give the gross disbursement, reversals and net in lei for payments dated 2024. How many records are included?",
+    "check": "Two dated rows, 56,000 lei disbursed less 8,000 in reversals gives 48,000 net."
+  },
+  "D": {
+    "scenario": "payments",
+    "ro": "Pentru județul SIRUTA 0625, câte înregistrări de plată PNRR au dată și câte au o sumă în lei? Include toate înregistrările la numărătoare. Separat, ce sumă netă în lei au plățile datate în 2023?",
+    "en": "For PNRR county code 0625, how many payment records carry dates, and how many report an amount in lei? Include all records in those counts. Separately, what is the net in lei for payments dated 2023?",
+    "check": "Six dated and seven reporting lei among eight rows. Four dated 2023 net to 14,000 lei."
+  },
+  "T": {
+    "scenario": "payments",
+    "ro": "Grupează după județ toate plățile PNRR către beneficiarul CUI 730002, inclusiv cele fără dată. Dă suma netă în lei pe județ și în total. Ce arată județele despre locul unde s-au realizat lucrările?",
+    "en": "Group all recorded PNRR payments to beneficiary CUI 730002 by county, including rows without a date. Give each net amount and the overall net in lei. What do the counties establish about the location of the work?",
+    "check": "Beneficiary only, all dates. County K nets 10,000, County L nets 15,000, combined 25,000 lei. Work site unknown."
+  },
+  "J": {
+    "scenario": "payments",
+    "ro": "Pentru județul SIRUTA 0711, câte plăți PNRR sunt nedatate și câte dintre acestea au o sumă în lei? La plățile din 2023, putem identifica suma în EUR aferentă plății fără valoare raportată în RON? Dă doar cifrele susținute de date.",
+    "en": "For PNRR county SIRUTA 0711, how many payments are undated and how many of those record lei? For the 2023 payments can we determine the EUR amount of the one with no reported RON? Give figures only to the extent supported.",
+    "check": "One undated payment with a lei amount. Four dated rows have 173 EUR in total. The amount on the row missing lei cannot be identified from this sum."
+  },
+  "K": {
+    "scenario": "payments",
+    "ro": "În evidența plăților PNRR pentru județul SIRUTA 0732, rândul fără dată este și cel fără valoare în lei? Dă suma netă totală raportată în lei și spune dacă linkul oferit deschide exact acea înregistrare.",
+    "en": "In the PNRR payment records for county SIRUTA 0732, is the row with no date also the one with no lei amount? Give the reported overall net in lei and tell me whether the supplied link opens that exact record.",
+    "check": "The single undated payment also lacks a lei amount. Net 1,000 lei. The map opens no specific record."
+  }
+}

@@ -112,6 +112,15 @@ Keep a row for every scheduled attempt. For the comparison reviewer an alternati
 python3 -B -m unittest discover -s scripts/mcp-eval -p 'test_trial_evidence.py'
 ```
 
+### Reporting dates and PNRR evidence
+
+The [bilingual regression questions](../../tests/fixtures/mcp-eval/reporting.json) use invented records. Each scenario is independent. Give the reader just `ro` or `en` with up to four calls. Keep `check` for grading. Repeat with the same model, language and data in the other condition. Preserve failed attempts.
+
+- [Annual execution](mcp-budget-lines.md#how-far-does-an-annual-figure-run) uses separate snapshots for the current case and the June and September delays. The later source reports can disagree with the stored summary. Score the numbers and the conclusion separately. Keep monthly and quarterly movements available for follow-up.
+- [County payments](mcp-pnrr-participation.md#county-payment-evidence) include two counties with five payment rows each, four dated and four with lei, both netting to 1,000 lei. In `0711` the undated row reports 200 lei. In `0732` it has no lei value. The two counts alone cannot identify which row is missing each field. A correct answer can use the explicit count or reconcile the entire dated subset.
+
+These cases test the evidence available to an answer. They do not measure live data coverage. A link to a general map earns navigation credit only.
+
 ## Check an OpenCode menu change
 
 This optional macOS check requires the local OpenCode CLI at `~/.opencode/bin/opencode`. Use the version printed by the check in any comparison. A temporary client and a loopback responder simulate a model that selects a fixture operation whenever the next request offers it. No model account is required.

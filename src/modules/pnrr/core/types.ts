@@ -704,6 +704,9 @@ export interface PnrrMeasure {
 /** Maximum returned groups. Reaching the limit cannot establish complete coverage. */
 export const PAYMENT_GROUP_LIMIT = 500;
 
+export const PNRR_PAYMENT_COUNTY_NOTE =
+  'The county on a payment record can refer to the beneficiary. It does not confirm the project site.';
+
 export interface PnrrPaymentAggRow {
   readonly key: string;
   readonly label: string | null;
