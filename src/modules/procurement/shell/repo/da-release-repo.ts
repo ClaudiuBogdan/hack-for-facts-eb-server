@@ -57,7 +57,9 @@ import {
   SUPPLIER_DISCLOSURE_NAME,
   SUPPLIER_DISCLOSURE_READABLE_SQL,
   supplierNamesByCode,
-  clearedSupplierCodes,
+  isClearedByRows,
+  namesLookupError,
+  supplierClearanceRowSql,
   SUPPLIER_NAMES_NAME,
 } from './da-v3-sql.js';
 import { DA_LIST_MAX_DEPTH } from '../../core/da-release-usecases.js';
@@ -117,6 +119,28 @@ const attempt = async <T>(run: () => Promise<T>): Promise<Result<T, ApiError>> =
     return ok(await run());
   } catch (error) {
     return err(readError(error));
+  }
+};
+
+const REPUBLISHED = (reason: 'republished' | 'not_readable' = 'republished'): ApiError =>
+  serviceUnavailable(
+    'direct-acquisition data was republished during this request; repeat the request',
+    reason
+  );
+
+const isPermissionDenied = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && 'code' in error && error.code === '42501';
+
+/**
+ * A look-up that asks only for what the opening of the snapshot could read. Refused all the same, the
+ * right was lost since: the answer is the one the check at the end gives for that, whatever was
+ * asked for.
+ */
+const attemptGranted = async <T>(run: () => Promise<T>): Promise<Result<T, ApiError>> => {
+  try {
+    return ok(await run());
+  } catch (error) {
+    return err(isPermissionDenied(error) ? REPUBLISHED('not_readable') : readError(error));
   }
 };
 
@@ -262,6 +286,8 @@ interface Columns {
   readonly supplierDisclosed: boolean;
   /** The column's probed state, so the after-read check can see a change (see `probeRelease`). */
   readonly disclosedColumn: DisclosedColumn;
+  /** Whether this login might read the names view when the snapshot opened. */
+  readonly namesReadable: boolean;
   readonly listedNow: boolean;
   /** `da_items.superseded_at`: lines the sync no longer sees; only current lines are served. */
   readonly itemSupersededAt: boolean;
@@ -393,43 +419,6 @@ interface PartyKey {
   portal_party_id: string;
 }
 
-/**
- * The public party rows of one code: what the filter's `partyIds` subquery reads, as rows. A
- * supplier's rows are read before the names view is asked, for any code; a grant on the view lost
- * meanwhile (SQLSTATE 42501) reads as no party, which matches nothing, exactly what an uncleared
- * code answers, so the error cannot tell which codes the view clears (PROC-NPT7 review). The
- * read runs under a savepoint so the snapshot stays usable after a denied statement.
- */
-const partyKeys = async (
-  trx: Db,
-  kind: 'buyer' | 'supplier',
-  code: string,
-  columns: Columns
-): Promise<PartyKey[]> => {
-  const read = async () =>
-    (
-      await sql<PartyKey>`
-      select pp.source_name, pp.portal_party_id from ${PARTIES} pp
-      where pp.party_kind = ${kind} and pp.fiscal_code_status = 'valid'
-        and pp.fiscal_code_clean = ${withoutLeadingZeros(code)}${
-          kind === 'supplier' ? disclosedPartySql(columns.supplierDisclosed) : sql``
-        }`.execute(trx)
-    ).rows;
-  if (kind === 'buyer') return read();
-  // A savepoint, so a denied read leaves the snapshot usable for the statements after it.
-  await sql`savepoint supplier_party_keys`.execute(trx);
-  try {
-    const rows = await read();
-    await sql`release savepoint supplier_party_keys`.execute(trx);
-    return rows;
-  } catch (error) {
-    await sql`rollback to savepoint supplier_party_keys`.execute(trx);
-    await sql`release savepoint supplier_party_keys`.execute(trx);
-    if (isPermissionDenied(error)) return [];
-    throw error;
-  }
-};
-
 /** One supplier's purchases: its distinct ids at the portal, and the filter's whole condition. */
 interface SupplierRows {
   readonly ids: readonly string[];
@@ -447,11 +436,8 @@ interface ResolvedWhere {
   readonly pair?: RawBuilder<unknown>;
 }
 
-const isPermissionDenied = (error: unknown): boolean =>
-  typeof error === 'object' && error !== null && 'code' in error && error.code === '42501';
-
 /**
- * One supplier code's public party rows (`partyKeys`) as a condition on relation `alias`
+ * One supplier code's public party rows as a condition on relation `alias`
  * (purchases `p` or the per-party rollup `r`): its (source_name, supplier_party_id) keys, bound as
  * ids per source. Read in the caller's snapshot, from the same view and with the same D6 condition
  * as the filter's subquery, so the rows are the same; no key matches nothing (PROC-NPT7).
@@ -473,11 +459,15 @@ const supplierIdsCondition = (keys: readonly PartyKey[], alias: 'p' | 'r'): RawB
 };
 
 /**
- * A supplier filter's party keys and its clearance, in this order and for ANY code (PROC-NPT7
- * review round 2): every key lookup (the pair's buyer too) runs before the names view is asked, so
- * a lookup that errors or waits (a lost grant, a lock) does so whether or not the view clears the
- * code, and the answer cannot tell which codes it clears. Null: nothing matches (D6 not readable,
- * a state of the snapshot, not of the code; or the code not cleared).
+ * A supplier filter's party keys, with the pair's buyer, and the code's clearance, in ONE statement
+ * for ANY code (PROC-NPT7 review round 2): each statement is a trip to the database on a connection
+ * others wait for, and a statement that fails or waits (a lost grant, a lock) does so whether or not
+ * the names view clears the code, so nobody can tell from it which codes the view clears. A grant
+ * lost since the opening is an error for every code alike.
+ * PROC-DG0B: a supplier code filters only when the names view clears it in this snapshot (one
+ * publication with the rows); otherwise nothing matches, exactly as for a code D6 withholds.
+ * Null: nothing matches (D6 or the names view not readable at the opening, a state of the snapshot,
+ * not of the code; or the code not cleared).
  */
 const supplierFilterKeys = async (
   trx: Db,
@@ -485,14 +475,37 @@ const supplierFilterKeys = async (
   columns: Columns,
   buyerCode?: string
 ): Promise<{ readonly suppliers: PartyKey[]; readonly buyers: PartyKey[] | null } | null> => {
-  if (!columns.supplierDisclosure) return null;
-  const buyers = buyerCode === undefined ? null : await partyKeys(trx, 'buyer', buyerCode, columns);
-  const suppliers = await partyKeys(trx, 'supplier', code, columns);
-  // PROC-DG0B: a supplier code filters only when the names view clears it in this snapshot (one
-  // publication with the rows); otherwise nothing matches, exactly as for a code D6 withholds.
-  const clean = withoutLeadingZeros(code);
-  if (!(await clearedSupplierCodes(trx, [clean])).has(clean)) return null;
-  return { suppliers, buyers };
+  if (!columns.supplierDisclosure || !columns.namesReadable) return null;
+  const partyRows = (kind: 'buyer' | 'supplier', value: string) => sql`
+      select ${kind}::text as kind, pp.source_name, pp.portal_party_id, null::boolean as code_shown
+      from ${PARTIES} pp
+      where pp.party_kind = ${kind} and pp.fiscal_code_status = 'valid'
+        and pp.fiscal_code_clean = ${withoutLeadingZeros(value)}${
+          kind === 'supplier' ? disclosedPartySql(columns.supplierDisclosed) : sql``
+        }`;
+  const lookUp = sql<{
+    kind: 'buyer' | 'supplier' | 'clearance';
+    source_name: string | null;
+    portal_party_id: string | null;
+    code_shown: boolean | null;
+  }>`${buyerCode === undefined ? sql`` : sql`${partyRows('buyer', buyerCode)} union all`}
+      ${partyRows('supplier', code)} union all
+      ${supplierClearanceRowSql(withoutLeadingZeros(code))}
+      order by 1, 2, 3`;
+  const { rows } = await lookUp.execute(trx).catch((error: unknown) => {
+    throw namesLookupError(error);
+  });
+  if (!isClearedByRows(rows.filter((row) => row.kind === 'clearance'))) return null;
+  const keysOf = (kind: 'buyer' | 'supplier'): PartyKey[] =>
+    rows.flatMap((row) =>
+      row.kind === kind && row.source_name !== null && row.portal_party_id !== null
+        ? [{ source_name: row.source_name, portal_party_id: row.portal_party_id }]
+        : []
+    );
+  return {
+    suppliers: keysOf('supplier'),
+    buyers: buyerCode === undefined ? null : keysOf('buyer'),
+  };
 };
 
 /**
@@ -1000,6 +1013,7 @@ const nameSupplier = (party: DaPartyRecord, naming: SupplierNaming | undefined):
 
 const withSupplierNames = async <T>(
   trx: Db,
+  columns: Columns,
   items: readonly T[],
   supplierOf: (item: T) => DaPartyRecord | null,
   withSupplier: (item: T, supplier: DaPartyRecord) => T
@@ -1012,7 +1026,7 @@ const withSupplierNames = async <T>(
   };
   const codes = items.flatMap((item) => named(item)?.fiscalCode ?? []);
   if (codes.length === 0) return ok([...items]);
-  const names = await attempt(() => supplierNamesByCode(trx, codes));
+  const names = await attemptGranted(() => supplierNamesByCode(trx, codes, columns.namesReadable));
   if (names.isErr()) return err(names.error);
   return ok(
     items.map((item) => {
@@ -1025,9 +1039,10 @@ const withSupplierNames = async <T>(
   );
 };
 
-const namePurchases = (trx: Db, rows: readonly DaPurchaseRecord[]) =>
+const namePurchases = (trx: Db, columns: Columns, rows: readonly DaPurchaseRecord[]) =>
   withSupplierNames(
     trx,
+    columns,
     rows,
     (row) => row.supplier,
     (row, supplier) => ({ ...row, supplier })
@@ -1089,6 +1104,7 @@ const allTimeSupplierTotals = async (
   if (count.isErr()) return err(count.error);
   const groups = await withSupplierNames(
     trx,
+    columns,
     page.value.map((row) => toGroupRecord(row, 'supplier')),
     (group) => group.party,
     (group, party) => ({ ...group, party })
@@ -1136,7 +1152,7 @@ const makeReader = (
   supplierPrivacyTable: () => columns.supplierDisclosure,
 
   listPurchases: async (query) => {
-    const resolved = await attempt(() => resolvedWhereOf(trx, query.filter, columns));
+    const resolved = await attemptGranted(() => resolvedWhereOf(trx, query.filter, columns));
     if (resolved.isErr()) return err(resolved.error);
     const { where, supplier, pair } = resolved.value;
     const offset = offsetFor(query);
@@ -1196,7 +1212,7 @@ const makeReader = (
     const total = query.withTotal === false ? ok(null) : await countUpToDepth(trx, where);
     if (total.isErr()) return err(total.error);
     const capped = total.value !== null && total.value > DA_LIST_MAX_DEPTH;
-    const named = await namePurchases(trx, rows.value.map(toPurchaseRecord));
+    const named = await namePurchases(trx, columns, rows.value.map(toPurchaseRecord));
     if (named.isErr()) return err(named.error);
     return ok({
       rows: named.value,
@@ -1222,7 +1238,7 @@ const makeReader = (
       return row === undefined ? null : toPurchaseRecord(row);
     });
     if (found.isErr() || found.value === null) return found;
-    const named = await namePurchases(trx, [found.value]);
+    const named = await namePurchases(trx, columns, [found.value]);
     return named.map((rows) => rows[0] ?? null);
   },
 
@@ -1291,7 +1307,7 @@ const makeReader = (
     const parties =
       !viaRollup || supplierCode === undefined
         ? ok(sql`true`)
-        : await attempt(async () => {
+        : await attemptGranted(async () => {
             const resolved = await supplierFilterKeys(trx, supplierCode, columns);
             return resolved === null ? sql`false` : supplierIdsCondition(resolved.suppliers, 'r');
           });
@@ -1299,7 +1315,7 @@ const makeReader = (
     const from = viaRollup ? rollupFrom(query.filter, parties.value) : groupsFrom(query.groupBy);
     const resolved = viaRollup
       ? ok({ where: sql`true` })
-      : await attempt(() => resolvedWhereOf(trx, query.filter, columns));
+      : await attemptGranted(() => resolvedWhereOf(trx, query.filter, columns));
     if (resolved.isErr()) return err(resolved.error);
     const { where } = resolved.value;
     const measures = viaRollup ? ROLLUP_MEASURES : MEASURES;
@@ -1358,6 +1374,7 @@ const makeReader = (
     if (count.isErr()) return err(count.error);
     const groups = await withSupplierNames(
       trx,
+      columns,
       grouped.value.map((row) => toGroupRecord(row, groupBy)),
       (group) => (groupBy === 'supplier' ? group.party : null),
       (group, party) => ({ ...group, party })
@@ -1461,6 +1478,7 @@ const openRead = async (trx: Db, settled: boolean): Promise<Opening> => {
       itemUnitShown: has('itemUnitShown'),
       supplierDisclosed: disclosedColumn === 'readable',
       disclosedColumn,
+      namesReadable: row?.names_view === true,
       servedFrom: release?.first_day ?? DIRECT_PURCHASES_FROM,
     },
     names: row?.names_view === true,
@@ -1470,12 +1488,6 @@ const openRead = async (trx: Db, settled: boolean): Promise<Opening> => {
 
 const disabled = (): ApiError =>
   serviceUnavailable('Direct acquisitions release 1 is not enabled on this server.', 'not_enabled');
-
-const REPUBLISHED = (reason: 'republished' | 'not_readable' = 'republished'): ApiError =>
-  serviceUnavailable(
-    'direct-acquisition data was republished during this request; repeat the request',
-    reason
-  );
 
 /**
  * The release, the supplier_disclosure grant and the D6 column's state RIGHT NOW, in one

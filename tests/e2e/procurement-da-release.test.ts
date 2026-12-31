@@ -623,6 +623,49 @@ describe('after the public views and the pending columns exist, under the approv
     }
     expect((await read(async () => undefined)).isOk()).toBe(true);
   });
+
+  it('answers every code alike when a right is taken away between the opening and the look-up', async () => {
+    if (db === undefined) throw new Error('no database');
+    const owner = db;
+    const CODES = [COMPANY.fiscalCode ?? '', SOLE_TRADER.fiscalCode ?? '', '9999999'];
+    const buyerFiscalCode = PURCHASES[0]?.buyer?.fiscalCode ?? '';
+    for (const table of ['da_parties_public', 'supplier_names_public']) {
+      const relation = sql.table(`procurement_v3.${table}`);
+      const answers: unknown[] = [];
+      for (const supplierFiscalCode of CODES)
+        for (const filter of [{ supplierFiscalCode }, { supplierFiscalCode, buyerFiscalCode }])
+          try {
+            const read = await deps().repo.snapshot(
+              async (opened) => {
+                await sql`revoke select on ${relation} from procurement_api_read`.execute(owner);
+                return opened.listPurchases({
+                  sort: 'finalizationDesc',
+                  filter,
+                  page: 1,
+                  pageSize: 5,
+                });
+              },
+              { settle: true }
+            );
+            answers.push(read._unsafeUnwrapErr());
+          } finally {
+            await sql`grant select on ${relation} to procurement_api_read`.execute(owner);
+          }
+      expect(answers).toHaveLength(6);
+      for (const answer of answers) expect(answer, table).toEqual(answers[0]);
+      expect(answers[0], table).toMatchObject({
+        type: 'ServiceUnavailable',
+        message: expect.stringContaining('repeat the request') as unknown,
+      });
+    }
+    // Withheld and unknown stay the same answer with every right in place, too.
+    const [withheld, unknown] = await Promise.all(
+      CODES.slice(1).map((supplierFiscalCode) =>
+        listDaPurchases(deps(), { ...ALL, filter: { supplierFiscalCode } })
+      )
+    );
+    expect(withheld?._unsafeUnwrap()).toEqual(unknown?._unsafeUnwrap());
+  });
 });
 
 describe('PROC-DG0B: a supplier code is filtered and shown only with the names view clearing it', () => {
