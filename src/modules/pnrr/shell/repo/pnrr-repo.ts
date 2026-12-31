@@ -3212,6 +3212,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
         left join payment_stats ps using (county_siruta)
         left join commitment_stats cs using (county_siruta)
         left join progress_stats prs using (county_siruta)
+        where ${scope.countySiruta}::text is null or co.county_siruta = ${scope.countySiruta}
         order by co.county_name, co.county_siruta
       `.execute(db);
       return ok(

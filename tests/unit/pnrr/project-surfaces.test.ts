@@ -287,6 +287,20 @@ describe('PNRR project API surfaces', () => {
       expect(vi.mocked(repo.getProjectFacets).mock.calls).toEqual([[FILTER]]);
     });
 
+    it.each(['/projects/mipe-dashboard-record:abc', '/projects/mipe-dashboard-record:abc/history'])(
+      '%s: refuses a scope, which one project does not have',
+      async (path) => {
+        const repo = repoStub();
+        const plain = await get(repo, path, { assertReleaseId: RELEASE.releaseId });
+        expect(plain.response.statusCode).toBe(200);
+        for (const query of [{ from: '2030-01-01', to: '2030-12-31' }, { countySiruta: '39' }]) {
+          const { response } = await get(repo, path, query);
+          expect(response.statusCode).toBe(400);
+          expect(response.json()).toMatchObject({ ok: false, error: 'InvalidInput' });
+        }
+      }
+    );
+
     it.each(['/projects', '/projects/facets'])(
       '%s: refuses what it cannot apply instead of ignoring it',
       async (path) => {

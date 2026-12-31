@@ -662,7 +662,8 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
       if (!PNRR_RESOLVE_DIMS.includes(dim))
         return mcpToolError('resolve', invalidInput(`unknown dim '${dim}'`, 'dim'));
       const q = strArg(args, 'q');
-      const res = await resolvePnrrFilters(repo, dim, q, intArg(args, 'limit', 10));
+      const limit = intArg(args, 'limit', 10);
+      const res = await resolvePnrrFilters(repo, dim, q, limit);
       if (res.isErr()) return mcpToolError('resolve', res.error);
       const releaseAfter = await legacyReleaseAfter(release.releaseId);
       if (releaseAfter !== null) return releaseAfter;
@@ -671,7 +672,10 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         kind: 'resolve',
         query: { dim, q },
         items: res.value,
-        summary: `Found ${n(res.value.length)} match(es) for «${q}» as ${dim}.`,
+        summary:
+          res.value.length < limit
+            ? `Found ${n(res.value.length)} match(es) for «${q}» as ${dim}.`
+            : `The first ${n(res.value.length)} match(es) for «${q}» as ${dim}; there may be more.`,
       };
     },
   };

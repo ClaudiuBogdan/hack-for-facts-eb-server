@@ -346,6 +346,7 @@ export const makePnrrRestRoutes =
       },
       async (request, reply) => {
         if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: false })) return;
         const result = await getPnrrProjectHistory(repo, request.params.key);
         if (result.isErr()) return sendError(reply, result.error);
         if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
@@ -446,6 +447,7 @@ export const makePnrrRestRoutes =
       },
       async (request, reply) => {
         if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: false })) return;
         const result = await getPnrrProject(repo, request.params.key);
         if (result.isErr()) return sendError(reply, result.error);
         if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;

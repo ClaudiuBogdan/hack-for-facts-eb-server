@@ -52,6 +52,9 @@ const TEXT_COLUMNS =
 const SETUP = `
   create schema pnrr; create schema etl;
   create table pnrr.components (component_code text, component_name text);
+  create schema core;
+  create table core.territories (county_siruta_code text, county_name text);
+  insert into core.territories values ('0', 'Alba'), ('1', 'Arad'), ('1', 'Arad'), ('2', 'Bihor');
   create table pnrr.stored (${TEXT_COLUMNS}, snapshot_date date, total_value numeric,
     eu_value numeric, national_public_value numeric, vat_value numeric, ineligible_value numeric,
     financial_progress numeric, physical_progress numeric, retrieved_at timestamptz,
@@ -436,4 +439,34 @@ describe('a row that repeats the money of another row of its project', () => {
       ['twice-old', null],
     ]);
   });
+});
+
+it('gives the one county that the scope asks for, else every county', async () => {
+  await pool!.query(`update pnrr.stored set release_lane = 'mipe_projects'`);
+  const counties = async (countySiruta: string | null) =>
+    (
+      await reader().listPlaces({
+        grain: 'place',
+        measure: 'amount',
+        componentCode: null,
+        beneficiaryCui: null,
+        countySiruta,
+        from: null,
+        to: null,
+        timeRole: 'snapshot_date',
+        geographyRole: 'implementation_county',
+        currency: null,
+        resolutionPolicyVersion: 'pnrr-resolution-v1',
+      })
+    )
+      ._unsafeUnwrap()
+      .map((row) => [row.countyName, row.projectObservationCount]);
+  // 300 projects, one in five for each code from 0 to 4.
+  expect(await counties(null)).toEqual([
+    ['Alba', 60],
+    ['Arad', 60],
+    ['Bihor', 60],
+  ]);
+  expect(await counties('1')).toEqual([['Arad', 60]]);
+  expect(await counties('99')).toEqual([]);
 });
