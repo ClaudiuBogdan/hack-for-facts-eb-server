@@ -120,6 +120,8 @@ const cues: Readonly<Record<string, string>> = {
   get_parliament_vote:
     'division rollcall cdep nominal grup grupul grupuri grupurilor group groups amendment amendament',
   rank_parliament_vote_cohesion: 'cohesion coeziune',
+  compare_parliament_groups:
+    'together opposite alignment agreed disagreed impreuna opus diferit votat',
   get_parliament_speech_context: 'context intervention interventie',
   search_parliament_speeches: 'speech speeches discurs discursuri',
   get_court_caseload: 'caseload count opened categorii deschise volum cate',

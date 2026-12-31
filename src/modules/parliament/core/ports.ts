@@ -8,6 +8,7 @@
  * `mandate_key` (vote_records_mandate_idx). The driving index is named per method.
  */
 
+import type { GroupComparisonReader } from './group-comparison.js';
 import type {
   ParliamentActivityCounts,
   ParliamentAiBillMetadata,
@@ -120,7 +121,7 @@ export interface BallotResolution {
   readonly resolved: number;
 }
 
-export interface ParliamentRepo extends ParliamentStenogramRepo {
+export interface ParliamentRepo extends ParliamentStenogramRepo, GroupComparisonReader {
   // ── members / groups / persons ──────────────────────────────────────────────
   latestLegislature(): Promise<Result<string | null, ApiError>>;
   listMembers(

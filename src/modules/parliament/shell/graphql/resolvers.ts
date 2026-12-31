@@ -30,6 +30,7 @@ import {
   COMMITTEE_DOCUMENT_PAGE_LIMIT,
   PARLIAMENT_BALLOT_PAGE_LIMIT,
 } from '../../core/constants.js';
+import { compareParliamentGroups, type GroupComparisonInput } from '../../core/group-comparison.js';
 import { searchParliamentSpeeches } from '../../core/speech-search.js';
 import {
   parliamentStenogramErrorCode,
@@ -692,6 +693,9 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
             ...(args.includeBallots !== undefined && { includeBallots: args.includeBallots }),
           })
         ),
+
+      parliamentGroupComparison: async (_r: unknown, args: GroupComparisonInput) =>
+        unwrap(await compareParliamentGroups(deps.repo, args)),
 
       parliamentVoteCohesion: async (
         _r: unknown,

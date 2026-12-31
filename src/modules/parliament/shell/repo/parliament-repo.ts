@@ -141,6 +141,7 @@ import {
   votesFilterSpec,
 } from '../filters/specs.js';
 
+import type { GroupComparisonReader, RecordedDivision } from '../../core/group-comparison.js';
 import type {
   BallotResolution,
   CommitteeDocumentPage,
@@ -410,6 +411,8 @@ const VOTE_BILLS_SERVED = sql<boolean>`(${billKeyServed('v.bill_key')}
   and (v.resolved_display_bill_key is not distinct from v.bill_key
     or ${billKeyServed('v.resolved_display_bill_key')}))`;
 
+const voteTallyMismatch = sql<boolean>`coalesce(jsonb_typeof(v.attrs->'tally_mismatch') <> 'null', false)`;
+
 const VOTE_SELECT = [
   'v.vote_key',
   'v.chamber',
@@ -452,9 +455,7 @@ const VOTE_SELECT = [
   // because `->` returns jsonb 'null' — not SQL NULL — when the key holds a null.
   // Live today all 925 values are objects, so this changes no row; it keeps the
   // predicate correct if the loader ever writes a null.
-  sql<boolean>`coalesce(jsonb_typeof(v.attrs->'tally_mismatch') <> 'null', false)`.as(
-    'tally_mismatch'
-  ),
+  voteTallyMismatch.as('tally_mismatch'),
   // What the chamber was voting ON, for the 8,408 divisions with no bill link
   // and no printed subject — where title and tally are all a card otherwise has.
   voteKindExpr.as('kind'),
@@ -3162,63 +3163,172 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
+  // The comparison and a single vote must use exactly the same public positions.
+  const readGroupPositions = async (
+    reader: Db,
+    keys: readonly string[],
+    names?: readonly string[]
+  ) => {
+    const byVote = new Map<
+      string,
+      {
+        positions: ParliamentVoteGroupBreakdown[];
+        unattributed: number;
+        unattributedConflict: boolean;
+      }
+    >();
+    if (keys.length === 0) return byVote;
+    // Both sides must be public and belong to this roll call. A position
+    // without an admitted observation cannot affect totals or uncertainty.
+    const label = sql<
+      string | null
+    >`case when vp.group_name_variant_count=1 then vo.group_name end`;
+    const groups = reader
+      .selectFrom('parliament.vote_positions as vp')
+      .innerJoin(
+        'parliament.vote_observations as vo',
+        'vo.observation_key',
+        'vp.representative_observation_key'
+      )
+      .whereRef('vo.vote_key', '=', 'vp.vote_key')
+      .where('vo.privacy_class', '=', 'public')
+      .select([
+        'vp.vote_key',
+        label.as('group_name'),
+        sql<string>`count(*)`.as('total'),
+        sql<string>`count(*) filter (
+            where ${votePositionHasEffectiveChoice('vp')}
+              and vp.effective_choice = 'pentru'
+          )`.as('pentru'),
+        sql<string>`count(*) filter (
+            where ${votePositionHasEffectiveChoice('vp')}
+              and vp.effective_choice = 'impotriva'
+          )`.as('impotriva'),
+        sql<string>`count(*) filter (
+            where ${votePositionHasEffectiveChoice('vp')}
+              and vp.effective_choice = 'abtinere'
+          )`.as('abtinere'),
+        sql<string>`count(*) filter (
+            where ${votePositionHasEffectiveChoice('vp')}
+              and vp.effective_choice = 'nu_a_votat'
+          )`.as('nu_a_votat'),
+        sql<string>`count(*) filter (
+            where vp.position_status = 'conflicting_choice'
+          )`.as('conflicting'),
+        sql<string>`count(*) filter (
+            where vp.position_status in ('unknown_marker', 'identity_conflict')
+          )`.as('unknown'),
+      ])
+      .where('vp.vote_key', 'in', keys)
+      .where(votePositionPopulation('vp'))
+      .groupBy('vp.vote_key')
+      .groupBy(label);
+
+    const rows = await (
+      names === undefined
+        ? groups.where('vp.group_name_variant_count', '=', 1)
+        : groups.where(
+            sql<SqlBool>`(${label} in (${sql.join(names)}) or nullif(btrim(${label}),'') is null)`
+          )
+    )
+      .orderBy(sql`count(*) desc`)
+      .execute();
+    for (const r of rows) {
+      const row = byVote.get(r.vote_key) ?? {
+        positions: [],
+        unattributed: 0,
+        unattributedConflict: false,
+      };
+      byVote.set(r.vote_key, row);
+      const unknown =
+        Number(r.total) -
+        Number(r.pentru) -
+        Number(r.impotriva) -
+        Number(r.abtinere) -
+        Number(r.nu_a_votat) -
+        Number(r.conflicting);
+      // Future or malformed categories must not silently disappear from
+      // the comparison. Preserve the existing single-vote projection.
+      const unresolved = Math.max(Number(r.unknown), unknown);
+      if (names !== undefined && (r.group_name === null || r.group_name.trim() === '')) {
+        row.unattributed += Number(r.total);
+        if (Number(r.conflicting) + unresolved > 0) row.unattributedConflict = true;
+        continue;
+      }
+      row.positions.push({
+        groupName: r.group_name,
+        pentru: Number(r.pentru),
+        impotriva: Number(r.impotriva),
+        abtinere: Number(r.abtinere),
+        nuAVotat: Number(r.nu_a_votat),
+        conflicting: Number(r.conflicting),
+        unknown: names === undefined ? Number(r.unknown) : unresolved,
+      });
+    }
+    return byVote;
+  };
+
   const voteGroupBreakdown = async (
     voteKey: string
   ): Promise<Result<readonly ParliamentVoteGroupBreakdown[], ApiError>> => {
     try {
-      const rows = await db
-        .selectFrom('parliament.vote_positions as vp')
-        .innerJoin(
-          'parliament.vote_observations as vo',
-          'vo.observation_key',
-          'vp.representative_observation_key'
-        )
-        .whereRef('vo.vote_key', '=', 'vp.vote_key')
-        .where('vo.privacy_class', '=', 'public')
-        .select([
-          'vo.group_name',
-          sql<string>`count(*) filter (
-            where ${votePositionHasEffectiveChoice('vp')}
-              and vp.effective_choice = 'pentru'
-          )`.as('pentru'),
-          sql<string>`count(*) filter (
-            where ${votePositionHasEffectiveChoice('vp')}
-              and vp.effective_choice = 'impotriva'
-          )`.as('impotriva'),
-          sql<string>`count(*) filter (
-            where ${votePositionHasEffectiveChoice('vp')}
-              and vp.effective_choice = 'abtinere'
-          )`.as('abtinere'),
-          sql<string>`count(*) filter (
-            where ${votePositionHasEffectiveChoice('vp')}
-              and vp.effective_choice = 'nu_a_votat'
-          )`.as('nu_a_votat'),
-          sql<string>`count(*) filter (
-            where vp.position_status = 'conflicting_choice'
-          )`.as('conflicting'),
-          sql<string>`count(*) filter (
-            where vp.position_status in ('unknown_marker', 'identity_conflict')
-          )`.as('unknown'),
-        ])
-        .where('vp.vote_key', '=', voteKey)
-        .where(votePositionPopulation('vp'))
-        .where('vp.group_name_variant_count', '=', 1)
-        .groupBy('vo.group_name')
-        .orderBy(sql`count(*) desc`)
-        .execute();
-      return ok(
-        rows.map((r) => ({
-          groupName: r.group_name,
-          pentru: Number(r.pentru),
-          impotriva: Number(r.impotriva),
-          abtinere: Number(r.abtinere),
-          nuAVotat: Number(r.nu_a_votat),
-          conflicting: Number(r.conflicting),
-          unknown: Number(r.unknown),
-        }))
-      );
+      return ok((await readGroupPositions(db, [voteKey])).get(voteKey)?.positions ?? []);
     } catch (e) {
       return err(databaseError('voteGroupBreakdown failed', e));
+    }
+  };
+
+  const comparisonDivisions: GroupComparisonReader['comparisonDivisions'] = async (input) => {
+    try {
+      // Pin the roll calls and ballot counts to the same snapshot. A wider
+      // window is rejected before position reads, never silently truncated.
+      return await db
+        .transaction()
+        .setIsolationLevel('repeatable read')
+        .setAccessMode('read only')
+        .execute(async (trx) => {
+          // findVote exposes public divisions even when mapVote masks their
+          // bill. This projection includes no bill identifiers or descriptions.
+          const votes = await trx
+            .selectFrom('parliament.votes as v')
+            .select([
+              'v.vote_key',
+              sql<string>`v.vote_date::text`.as('day'),
+              voteTallyMismatch.as('mismatch'),
+            ])
+            .where('v.chamber', '=', input.chamber)
+            .where('v.privacy_class', '=', 'public')
+            .where(sql`v.vote_date`, '>=', sql`${input.from}::date`)
+            .where(sql`v.vote_date`, '<=', sql`${input.to}::date`)
+            .orderBy('v.vote_date', 'asc')
+            .orderBy('v.vote_key', 'asc')
+            .limit(COHESION_VOTE_CAP + 1)
+            .execute();
+          if (votes.length > COHESION_VOTE_CAP)
+            return err(
+              invalidInput(
+                `More than ${String(COHESION_VOTE_CAP)} public votes. Narrow the date range.`,
+                'to'
+              )
+            );
+          const positions = await readGroupPositions(
+            trx,
+            votes.map((v) => v.vote_key),
+            input.groups
+          );
+          return ok(
+            votes.map((v): RecordedDivision => ({
+              voteKey: v.vote_key,
+              day: v.day,
+              tallyMismatch: v.mismatch,
+              positions: positions.get(v.vote_key)?.positions ?? [],
+              unattributed: positions.get(v.vote_key)?.unattributed ?? 0,
+              unattributedConflict: positions.get(v.vote_key)?.unattributedConflict ?? false,
+            }))
+          );
+        });
+    } catch (e) {
+      return err(databaseError('comparisonDivisions failed', e));
     }
   };
 
@@ -5185,6 +5295,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     listVotesForBill,
     listVoteRecords,
     voteGroupBreakdown,
+    comparisonDivisions,
     ballotResolution,
     listMemberVotes,
     memberVoteActivity,

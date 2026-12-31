@@ -343,8 +343,11 @@ export const DATASETS = {
         'get_parliament_law_lineage',
         'resolve_parliament_filters',
         'get_parliament_member_activity',
+      ],
+      'parliament-votes': [
         'rank_parliament_vote_cohesion',
         'get_parliament_vote',
+        'compare_parliament_groups',
       ],
     },
     companions: [],

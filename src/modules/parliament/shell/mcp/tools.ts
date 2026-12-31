@@ -14,6 +14,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import {
+  groupComparisonInput,
   getParliamentLawLineageInput,
   getParliamentMemberActivityInput,
   getParliamentSpeechContextInput,
@@ -25,6 +26,7 @@ import {
   searchParliamentSpeechesInput,
   searchParliamentStenogramSessionsInput,
 } from './io.js';
+import { compareParliamentGroups } from '../../core/group-comparison.js';
 import { SPEECH_SEARCH_SIZE } from '../../core/speech-search-query.js';
 import { searchParliamentSpeeches } from '../../core/speech-search.js';
 import {
@@ -307,6 +309,50 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     },
   };
 
+  const comparisonTool: KernelMcpTool = {
+    name: 'compare_parliament_groups',
+    title: 'Parliamentary groups on the same votes',
+    description:
+      'How often two groups voted the same way or opposite ways (voturi comune). Compares clear for/against leads in one chamber, up to 500 public votes. Counts, exclusions and linked examples.',
+    strictInput: true,
+    inputShape: groupComparisonInput.shape,
+    async handler(args) {
+      const kind = PARLIAMENT_MCP_KINDS.comparison;
+      const parsed = groupComparisonInput.safeParse(args);
+      if (!parsed.success)
+        return mcpToolError(
+          kind,
+          invalidInput('Expected two group labels, chamber and inclusive dates.')
+        );
+      const res = await compareParliamentGroups(deps.repo, parsed.data);
+      if (res.isErr()) return mcpToolError(kind, res.error);
+      const { examples, groups, chamber, from, to, ...item } = res.value;
+      return {
+        ok: true,
+        kind,
+        query: { groups, chamber, from, to },
+        item,
+        ...(item.comparable === 0 &&
+          item.firstExcluded !== null && {
+            link: voteLink({ chamber, voteKey: item.firstExcluded.voteKey }),
+          }),
+        items: examples.map((v) => ({ ...v, link: voteLink({ chamber, voteKey: v.voteKey }) })),
+        meta: {
+          method:
+            'Each public roll call counts once. For or against must lead all four recorded choices outright for both groups. Abstention and non-vote leads have no direction.',
+          coverage:
+            'Public positions attributed to these exact labels at the vote. The lead in each group must exceed the count of unattributed public positions. A failure in one group excludes the vote. Coverage may be incomplete. Non-votes do not establish absence.',
+          examples:
+            'Earliest two per comparable outcome. If none qualify, the main link identifies the first exclusion. Links support individual votes, not the derived rate.',
+        },
+        summary:
+          item.comparable === 0
+            ? 'No comparable votes. Direction agreement is unavailable.'
+            : 'Same direction among comparable votes only. This does not establish an alliance or continuous membership.',
+      };
+    },
+  };
+
   const cohesionTool: KernelMcpTool = {
     name: 'rank_parliament_vote_cohesion',
     title: 'Parliamentary voting cohesion',
@@ -367,6 +413,11 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         query: { billKey, chamber, from, to, ...(group !== undefined && { group }) },
         items,
         ...(link !== undefined && { link }),
+        ...(items.some((row) => row.absentPct > 0) && {
+          meta: {
+            absentPct: 'Recorded nu_a_votat (did not vote). Physical attendance is unknown.',
+          },
+        }),
         summary: items.length === 0 ? 'No matching group data.' : summary.join(' '),
       };
     },
@@ -698,6 +749,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     voteTool,
     activityTool,
     cohesionTool,
+    comparisonTool,
     speechesTool,
     stenogramSessionsTool,
     stenogramTranscriptTool,
