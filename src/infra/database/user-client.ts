@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 
-import { Kysely, PostgresDialect } from 'kysely';
-
 import { makeDatabasePool } from './pool-metrics.js';
+import { openTrackedDatabase } from './readiness.js';
 
 import type { UserDatabase } from './user/types.js';
+import type { Kysely } from 'kysely';
 import type pg from 'pg';
 
 interface UserDataClientConfig {
@@ -62,4 +62,4 @@ export const makeUserDataPool = (
 
 /** Dedicated writable user-data pool; never initializes a serving or legacy database. */
 export const makeUserDataClient = (config: UserDataClientConfig): Kysely<UserDatabase> =>
-  new Kysely<UserDatabase>({ dialect: new PostgresDialect({ pool: makeUserDataPool(config) }) });
+  openTrackedDatabase(makeUserDataPool(config));

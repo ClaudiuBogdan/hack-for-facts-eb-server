@@ -46,6 +46,7 @@ import { makeNaturalPersonFormRepo } from './shell/repo/natural-person-form-repo
 import { makeReadSearchRefreshOverdue } from './shell/repo/search-refresh-repo.js';
 import { makeDisclosedReadRepos } from './shell/repo/supplier-disclosure-repo.js';
 import { makeTerritoryRepo } from './shell/repo/territory-repo.js';
+import { makePoolCheck, type PoolCheck } from '../../infra/database/readiness.js';
 
 import type { SearchPolicy } from './core/filters/search-policy.js';
 import type {
@@ -173,6 +174,8 @@ export interface Kernel {
   readonly mcpTools: readonly KernelMcpTool[];
   health(): Promise<HealthReport>;
   servingDatabaseHealth(): Promise<ServiceStatus>;
+  /** Whether the general pool answers visitors, for the traffic gate. */
+  servingDatabaseReady(): Promise<PoolCheck>;
   close(): Promise<void>;
 }
 
@@ -477,6 +480,7 @@ export const makeKernel = async (config: KernelConfig): Promise<Kernel> => {
     mcpTools,
     health,
     servingDatabaseHealth,
+    servingDatabaseReady: makePoolCheck(db, 4000),
     async close(): Promise<void> {
       hiddenNames.close();
       await procurement.close();

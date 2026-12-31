@@ -13,6 +13,8 @@ import {
   type ServiceStatus,
 } from '../modules/shared/index.js';
 
+import type { PoolCheck } from '../infra/database/readiness.js';
+
 export interface PublicServiceStatus {
   readonly status: ServiceStatus['status'];
   readonly latencyMs?: number;
@@ -37,6 +39,12 @@ export const publicServiceStatus = (s: ServiceStatus): PublicServiceStatus => {
     ...(reason !== undefined && { reason }),
   };
 };
+
+/** A pool of its own login, as `/api/v1/ready` shows it. */
+export const publicPoolStatus = ({ ok, ms }: PoolCheck) => ({
+  status: ok ? ('healthy' as const) : ('unhealthy' as const),
+  latencyMs: ms,
+});
 
 /** The sanitized body plus the raw per-dependency errors for the log. */
 export const publicHealthReport = (

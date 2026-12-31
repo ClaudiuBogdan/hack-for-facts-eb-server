@@ -20,13 +20,14 @@
  * precision.
  */
 
-import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
 
 import { withPreparedStatements } from './prepared-statements.js';
 import { makeDatabasePool } from '../../../../infra/database/pool-metrics.js';
+import { openTrackedDatabase } from '../../../../infra/database/readiness.js';
 
 import type { ProdDatabase } from './types.js';
+import type { Kysely } from 'kysely';
 
 const { types } = pg;
 
@@ -203,9 +204,7 @@ export const createProdDb = (
     console.error('[prod-db pool] idle client error (recovered):', error.message);
   });
 
-  const db = new Kysely<ProdDatabase>({
-    dialect: new PostgresDialect({ pool: withPreparedStatements(pool) }),
-  });
+  const db = openTrackedDatabase<ProdDatabase>(pool, withPreparedStatements(pool));
 
   return { db, pool };
 };
