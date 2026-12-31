@@ -98,7 +98,7 @@ export const parseCitation = (raw: string): (LegalCitationKey & { issuerSlug: st
   const text = normalize(raw);
   // <typeword> ... <number>/<year>  e.g. "legea 227/2015", "oug 57 / 2019"
   // and never the end of a longer number: "1234567/2020" is no 34567/2020
-  const m = /^([a-z]+)\b.*?(?<!\d[. ]*)(\d{1,5})\s*\/\s*(\d{4})\b/u.exec(text);
+  const m = /^([a-z]+)\b.*?(?<!\d[. ]{0,3})(\d{1,5})\s*\/\s*(\d{4})\b/u.exec(text);
   if (m === null) return null;
   const [, typeWord, num, year] = m;
   const actType = TYPE_ALIASES[typeWord ?? ''];
