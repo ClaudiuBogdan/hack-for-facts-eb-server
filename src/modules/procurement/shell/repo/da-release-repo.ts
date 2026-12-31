@@ -438,6 +438,11 @@ interface ResolvedWhere {
   readonly where: RawBuilder<unknown>;
   /** The filter names one supplier with public party rows, and no buyer. */
   readonly supplier?: SupplierRows;
+  /**
+   * The filter names one buyer and one supplier, and no single purchase by its code or number: the
+   * condition on their ids alone.
+   */
+  readonly pair?: RawBuilder<unknown>;
 }
 
 const isPermissionDenied = (error: unknown): boolean =>
@@ -532,7 +537,9 @@ const resolvedWhereOf = async (
           ),
           sql` or `
         )})`;
-  return { where: sql`${whereOf(rest, columns)} and ${pair}` };
+  const where = sql`${whereOf(rest, columns)} and ${pair}`;
+  // One purchase by its own code or number: its index finds it, the pair need not be gathered.
+  return rest.code === undefined && rest.nativeId === undefined ? { where, pair } : { where };
 };
 
 /**
@@ -559,6 +566,30 @@ const supplierPageIds = (
     where p.supplier_party_id = party.id and ${where} and ${keyed}
     order by ${order}
     limit ${limit + offset}) p
+  order by ${order}
+  limit ${limit} offset ${offset}`;
+
+/**
+ * The ids of one page of a pair's purchases: gathered by the ids of both parties first (the fence),
+ * then filtered, ordered and cut. PostgreSQL never joins two index reads that share a condition:
+ * with the day beside the ids it read one party's whole side (dev, 31 Dec: an ordinary purchase's
+ * older neighbours 487 ms, 11 ms this way; the largest pair's were cut off at the timeout). The
+ * list's count keeps one statement: it needs no order and stops at its cap. The columns by name:
+ * the filters', the orders' and the ids', since the API may not read every column of the table.
+ */
+const pairPageIds = (
+  pair: RawBuilder<unknown>,
+  where: RawBuilder<unknown>,
+  order: RawBuilder<unknown>,
+  limit: number,
+  offset: number
+): RawBuilder<unknown> => sql`
+  select p.purchase_id
+  from (
+    select p.purchase_id, p.source_name, p.buyer_party_id, p.supplier_party_id, p.finalization_day,
+      p.outcome, p.counted, p.counted_value, p.category_code
+    from ${PURCHASES} p where ${pair} offset 0) p
+  where ${where}
   order by ${order}
   limit ${limit} offset ${offset}`;
 
@@ -1102,7 +1133,7 @@ const makeReader = (
   listPurchases: async (query) => {
     const resolved = await attempt(() => resolvedWhereOf(trx, query.filter, columns));
     if (resolved.isErr()) return err(resolved.error);
-    const { where, supplier } = resolved.value;
+    const { where, supplier, pair } = resolved.value;
     const offset = offsetFor(query);
     const limit = Math.max(0, Math.min(query.pageSize, DA_LIST_MAX_DEPTH - offset));
     const phases = LIST_PHASES[query.sort];
@@ -1112,12 +1143,18 @@ const makeReader = (
       n: number,
       skip: number
     ) =>
-      sql<PurchaseRow>`
+      pair === undefined
+        ? sql<PurchaseRow>`
             ${purchaseSelect(columns)}
             where ${where} and ${extra}
             order by ${order}
             limit ${n}
-            offset ${skip}`.execute(trx);
+            offset ${skip}`.execute(trx)
+        : sql<PurchaseRow>`
+            ${purchaseSelect(columns)}
+            where p.purchase_id = any(array(
+              ${pairPageIds(pair, sql`${where} and ${extra}`, order, n, skip)}))
+            order by ${order}`.execute(trx);
     const keyedPage = () =>
       supplier === undefined || query.sort === 'countedValueDesc'
         ? page(phases.keyed, phases.keyedOrder, limit, offset)
