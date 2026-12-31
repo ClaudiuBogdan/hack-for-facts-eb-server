@@ -466,8 +466,8 @@ neither blocks the dev push:
 
 The owner-approved grant gives the API's login no legacy relation (`procurement.*` records, `analysis_generations`,
 `etl.load_runs`, `core.organizations`, the legacy ClickHouse facts), except the public CPV labels
-(`procurement.cpv_divisions`, `procurement.cpv_codes`). `PROCUREMENT_LEGACY_ENABLED` (default `true`; only `true` or
-`false` are accepted) retires the legacy reads before the login loses its broad rights:
+(`procurement.cpv_divisions`, `procurement.cpv_codes`). `PROCUREMENT_LEGACY_ENABLED` (default `false` since 2026-12-31; only `true`
+or `false` are accepted) retires the legacy reads before the login loses its broad rights:
 
 - `false`: legacy records and entity-360 procurement presence answer ServiceUnavailable without a query. The legacy
   analysis grains (every grain the DA v3 reader does not answer) read nothing legacy: with DA v3 off they answer
@@ -480,18 +480,18 @@ The owner-approved grant gives the API's login no legacy relation (`procurement.
   ServiceUnavailable, never a database error. The DA v3 geography fallback (kernel `core.*` and `companies_v2`
   tables) is outside the grant; it runs only when `da_buyer_geography` is not readable, which the grant prevents.
 - The grants are additive while the login keeps its broad read rights (`pg_read_all_data`); the API's login shares
-  one pool with every kernel module, so the narrow login (PRJ-54YB) needs every module's inventory first. Set the
-  flag to `false` when the login loses its broad rights, not before (root's GO).
+  one pool with every kernel module, so the narrow login (PRJ-54YB) needs every module's inventory first. The
+  flag was set to `false` when the login lost its broad rights (root's GO).
 
 ### The legacy DA list (retired on Chronos dev, owner 23 Nov)
 
-`PROCUREMENT_LEGACY_DA_LIST_ENABLED` (default `true`; only `true` or `false` are accepted) retires the legacy
+`PROCUREMENT_LEGACY_DA_LIST_ENABLED` (default `false` since 2026-12-31; only `true` or `false` are accepted) retires the legacy
 direct-acquisition list alone: GraphQL `procurementDirectAcquisitions` answers ServiceUnavailable ("use
 procurementDaPurchases") without a query, and the MCP tool `search_procurement_direct_acquisitions` is not registered.
 The list names buyers from the raw authority name, so a buyer the release masks stayed named there (PROC-KR9T); the
 release routes (`procurementDa*`) replace it. The list is refused before the resolver validates its arguments, so every
 schema-valid request gets the same answer (one GraphQL itself rejects, such as `page: "0"`, is still a 400). The legacy DA detail, every other legacy read and the release are unaffected. It is
-`false` on Chronos dev only. The ConfigMap is not hash-named, so the flag takes effect only when the Deployment rolls
+`false` on every deployment. The ConfigMap is not hash-named, so the flag takes effect only when the Deployment rolls
 to an image that reads it (the CI pin after the feature commit), synced as ConfigMap plus Deployment together.
 Rollback is the revert, its CI pin and the same ConfigMap plus Deployment sync; a ConfigMap-only sync leaves running
 pods on the old value.

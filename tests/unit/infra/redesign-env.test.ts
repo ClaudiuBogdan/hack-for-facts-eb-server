@@ -195,8 +195,8 @@ describe('direct-acquisition switches', () => {
     ).toMatchObject({ supplierDisclosureEnforced: true, daV3Enabled: true });
   });
 
-  it('serves legacy by default and retires it only on the exact value false', () => {
-    expect(loadRedesignConfig(base).procurement?.legacyEnabled).toBeUndefined();
+  it('retires legacy by default and serves it only on the exact value true', () => {
+    expect(loadRedesignConfig(base).procurement).toMatchObject({ legacyEnabled: false });
     expect(
       loadRedesignConfig({ ...base, PROCUREMENT_LEGACY_ENABLED: 'true' }).procurement?.legacyEnabled
     ).toBeUndefined();
@@ -205,8 +205,8 @@ describe('direct-acquisition switches', () => {
     ).toMatchObject({ legacyEnabled: false });
   });
 
-  it('serves the legacy DA list by default and retires it only on the exact value false', () => {
-    expect(loadRedesignConfig(base).procurement?.legacyDaListEnabled).toBeUndefined();
+  it('retires the legacy DA list by default and serves it only on the exact value true', () => {
+    expect(loadRedesignConfig(base).procurement).toMatchObject({ legacyDaListEnabled: false });
     expect(
       loadRedesignConfig({ ...base, PROCUREMENT_LEGACY_DA_LIST_ENABLED: 'true' }).procurement
         ?.legacyDaListEnabled
@@ -260,6 +260,28 @@ describe('direct-acquisition switches', () => {
       );
     }
   );
+});
+
+describe('settings whose missing value is the safe one', () => {
+  const base = { PROD_DATABASE_URL: 'postgres://reader@example.invalid/transparenta_prod' };
+
+  it('reads legislation from legal_v2 unless legacy is asked for', () => {
+    expect(loadRedesignConfig(base).legalSource).toBe('v2');
+    expect(loadRedesignConfig({ ...base, LEGAL_SOURCE: 'legacy' }).legalSource).toBe('legacy');
+    expect(() => loadRedesignConfig({ ...base, LEGAL_SOURCE: 'old' })).toThrow();
+  });
+
+  it('asks for a sign-in after the first page unless the value is exactly false', () => {
+    expect(loadRedesignConfig(base).pagingAuthEnforced).toBe(true);
+    for (const value of ['true', 'True', '1', '', 'False']) {
+      expect(loadRedesignConfig({ ...base, PAGING_AUTH_ENFORCED: value }).pagingAuthEnforced).toBe(
+        true
+      );
+    }
+    expect(loadRedesignConfig({ ...base, PAGING_AUTH_ENFORCED: 'false' }).pagingAuthEnforced).toBe(
+      false
+    );
+  });
 });
 
 describe('PROCUREMENT_CA_ANALYSIS_ENABLED (PROC-KB0Z)', () => {

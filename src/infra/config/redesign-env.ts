@@ -2,8 +2,8 @@
  * Redesign entrypoint config (foundation §10).
  *
  * Validates ONLY the kernel-owned env. The redesign server must NOT require the
- * legacy BUDGET/INS/USER/Clerk envs. Throws on a missing required var so boot
- * fails fast. Secrets are never logged.
+ * legacy BUDGET/INS/USER envs, nor Clerk's when PAGING_AUTH_ENFORCED=false.
+ * Throws on a missing required var so boot fails fast. Secrets are never logged.
  */
 
 import { Type, type Static } from '@sinclair/typebox';
@@ -15,7 +15,7 @@ import { isTrustedHttpsOrigin } from '../../common/utils/trusted-https-origin.js
 import type { QueueRedisHealthConfig } from '../queue/redis-health.js';
 
 const RedesignEnvSchema = Type.Object({
-  // Postgres is the only hard requirement — the server must boot and /health
+  // Postgres is the only hard requirement of this loader — the server must boot and /health
   // must be able to report aux services down rather than crashing at boot.
   PROD_DATABASE_URL: Type.String({ minLength: 1 }),
   PROD_MEILI_HOST: Type.String({ default: '' }),
@@ -53,7 +53,7 @@ const RedesignEnvSchema = Type.Object({
   ELECTIONS_ENABLED: Type.Optional(Type.String()),
   /** 'true' offers the case list by legal act (GraphQL, REST, MCP). Off by default. */
   JUDICIAL_CASES_BY_ACT_ENABLED: Type.Optional(Type.String()),
-  /** Paging access (owner, 1 Dec 2026): 'true' gates later pages of index lists. Off by default. */
+  /** Paging access (owner, 1 Dec 2026): later pages of index lists are gated unless 'false'. */
   PAGING_AUTH_ENFORCED: Type.Optional(Type.String()),
   TRANSPARENTA_MCP_OAUTH_RESOURCE: Type.Optional(Type.String({ minLength: 1 })),
   OPENAI_APPS_CHALLENGE: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9_-]+$' })),
@@ -160,13 +160,13 @@ export interface ProcurementComposition {
   readonly caAnalysisEnabled?: boolean;
   /**
    * The legacy procurement reads (records, legacy analysis, entity-360 presence);
-   * on unless PROCUREMENT_LEGACY_ENABLED=false. Off, they answer ServiceUnavailable
+   * off unless PROCUREMENT_LEGACY_ENABLED=true. Off, they answer ServiceUnavailable
    * without a query (SEC-GRANTS-PROC-2211: the public-only grant covers none of them).
    */
   readonly legacyEnabled?: boolean;
   /**
    * The legacy direct-acquisition list (GraphQL `procurementDirectAcquisitions`, MCP
-   * `search_procurement_direct_acquisitions`); on unless PROCUREMENT_LEGACY_DA_LIST_ENABLED=false.
+   * `search_procurement_direct_acquisitions`); off unless PROCUREMENT_LEGACY_DA_LIST_ENABLED=true.
    * Off, the list answers ServiceUnavailable without a query and the MCP tool is not listed.
    */
   readonly legacyDaListEnabled?: boolean;
@@ -225,13 +225,13 @@ export interface RedesignConfig {
   readonly anafSecondaryLinksEnabled?: boolean;
   readonly electionsEnabled?: boolean;
   readonly judicialCasesByActEnabled?: boolean;
-  /** PAGING_AUTH_ENFORCED: anonymous callers read only the first page of gated lists. */
+  /** Anonymous callers read only the first page of gated lists; on unless PAGING_AUTH_ENFORCED=false. */
   readonly pagingAuthEnforced: boolean;
   readonly mcpOAuthResource?: string;
   readonly openaiAppsChallenge?: string;
   readonly legalSearch?: LegalSearchComposition;
   readonly parliamentSearch?: ParliamentSearchComposition;
-  /** LEGAL_SOURCE: which schema serves acts, versions and text (default 'legacy'). */
+  /** LEGAL_SOURCE: which schema serves acts, versions and text (default 'v2'). */
   readonly legalSource?: 'legacy' | 'v2';
   /** Standalone (Chronos) server only; the embedded loader never reads these keys. */
   readonly companiesAnalytics?: CompaniesAnalyticsComposition;
@@ -536,8 +536,8 @@ const composeEmbeddedKernel = (e: EmbeddedKernelEnv): EmbeddedKernelConfig => {
   }
   const procurement: ProcurementComposition = {
     ...(daWindow > 0 && { daListMaxWindowDays: daWindow }),
-    ...(legacy === 'false' && { legacyEnabled: false }),
-    ...(legacyDaList === 'false' && { legacyDaListEnabled: false }),
+    ...(legacy !== 'true' && { legacyEnabled: false }),
+    ...(legacyDaList !== 'true' && { legacyDaListEnabled: false }),
     ...(e.PROCUREMENT_DA_V3_ENABLED === 'true' && { daV3Enabled: true }),
     ...(caRecords === 'true' && { caRecordsEnabled: true }),
     ...(e.PROCUREMENT_TOTALS_V2 === 'true' && { totalsV2Enabled: true }),
@@ -655,7 +655,7 @@ const composeEmbeddedKernel = (e: EmbeddedKernelEnv): EmbeddedKernelConfig => {
     judicialCasesByActEnabled: e.JUDICIAL_CASES_BY_ACT_ENABLED === 'true',
     ...(parliamentSearch !== undefined && { parliamentSearch }),
     ...(legalSearch !== undefined && { legalSearch }),
-    ...(e.LEGAL_SOURCE !== undefined && { legalSource: e.LEGAL_SOURCE }),
+    legalSource: e.LEGAL_SOURCE ?? 'v2',
   };
 };
 
@@ -826,7 +826,7 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
 
   return {
     ...composeEmbeddedKernel(e),
-    pagingAuthEnforced: e.PAGING_AUTH_ENFORCED === 'true',
+    pagingAuthEnforced: e.PAGING_AUTH_ENFORCED !== 'false',
     ngoFinderEnabled: e.NGO_FINDER_ENABLED === 'true',
     ...(mcpOAuthResource !== undefined && { mcpOAuthResource }),
     ...(e.OPENAI_APPS_CHALLENGE !== undefined && { openaiAppsChallenge: e.OPENAI_APPS_CHALLENGE }),

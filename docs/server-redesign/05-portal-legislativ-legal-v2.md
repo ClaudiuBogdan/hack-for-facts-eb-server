@@ -1,13 +1,13 @@
 # Legislation on legal_v2 (LEGAL_SOURCE=v2)
 
-Status: built 2026-11-20 for Chronos dev, off by default (`LEGAL_SOURCE=legacy`). The design is the data platform's
+Status: built 2026-11-20 for Chronos dev; the default since 2026-12-31 (`LEGAL_SOURCE=v2`). The design is the data platform's
 `docs/domains/legislation/refactoring/dev-legal-v2-surface.md` (scrapper repo). This page records what the API does.
 
 ## The switch
 
 `LEGAL_SOURCE=v2` changes the legal module's acts, outline and render repositories and its search engine. The GraphQL
-schema, the REST routes and the MCP tools stay the same for both sources. `legacy` (the default) leaves today's
-behaviour unchanged.
+schema, the REST routes and the MCP tools stay the same for both sources. `legacy` reads the `legal`
+schema alone, as before v2.
 
 | What                                                                                                                                                          | Source on v2                                                                                                          |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
