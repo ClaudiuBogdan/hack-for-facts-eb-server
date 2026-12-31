@@ -75,6 +75,7 @@ const roots = new Set([
   'pnrrProjects',
   'pnrrCurrentRelease',
   'pnrrProjectFacets',
+  'procurementDaPurchases',
   'procurementDaRelease',
   'procurementContract',
   'procurementContractAwardWinnerSummary',

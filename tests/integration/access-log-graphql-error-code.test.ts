@@ -47,6 +47,7 @@ const coded = (code: string, message = 'refused') =>
 const SLICE = {
   source: 'access-code-test',
   typeDefs: `extend type Query {
+    procurementDaPurchases: String
     procurementDaRelease: String
     pnrrProjectFacets: String
     pnrrCurrentRelease: String
@@ -64,6 +65,7 @@ const SLICE = {
 
 const RESOLVERS = {
   Query: {
+    procurementDaPurchases: () => 'ok',
     procurementDaRelease: () => 'ok',
     pnrrCurrentRelease: () => 'ok',
     pnrrProjectFacets: (): never => {
@@ -219,10 +221,13 @@ describe('graphql.error.code on the production access record', () => {
 
   it('keeps normalized release fields and codes without caller aliases', async () => {
     const [access] = await records([
-      post('{ ZQMARKER: procurementDaRelease pnrrCurrentRelease pnrrProjectFacets }'),
+      post(
+        '{ ZQMARKER: procurementDaRelease procurementDaPurchases pnrrCurrentRelease pnrrProjectFacets }'
+      ),
     ]);
     expect(access).toMatchObject({
-      'graphql.root_fields': 'pnrrCurrentRelease,pnrrProjectFacets,procurementDaRelease',
+      'graphql.root_fields':
+        'pnrrCurrentRelease,pnrrProjectFacets,procurementDaPurchases,procurementDaRelease',
       'graphql.error.code': 'RELEASE_MISMATCH',
     });
   });
