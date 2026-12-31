@@ -1792,6 +1792,138 @@ describe('rollups answer exactly as the live rows', () => {
     }
   });
 
+  it('pages one buyer by value per party id exactly as the single ORDER BY, across sources and shared ids', async () => {
+    // A buyer-only scope in value order reads each of the code's party ids through the buyer-value
+    // index (limit + offset rows each), then sorts and pages. 1000077 has two ids in the current
+    // source, one of them in the archive too; its second id is another buyer's (1000078) in the
+    // archive, with the largest values, which the scope must never list. Values repeat (ties go by
+    // purchase id) and every seventh purchase is not counted: those follow, by id.
+    if (db === undefined || container === undefined) throw new Error('no database');
+    const ARCHIVE = 'elicitatie_istoric_api_pub';
+    const BUYER_CODE = '1000077';
+    const statements: { sql: string; parameters: readonly unknown[] }[] = [];
+    const logged = new Kysely<ProdDatabase>({
+      dialect: new PostgresDialect({
+        pool: new pg.Pool({ connectionString: container.getConnectionUri(), max: 1 }),
+      }),
+      log: (event) => {
+        if (event.query.sql.includes('p.purchase_id as id'))
+          statements.push({ sql: event.query.sql, parameters: event.query.parameters });
+      },
+    });
+    try {
+      await sql`insert into procurement_v3.da_parties
+          (source_name, party_kind, portal_party_id, fiscal_code_clean, fiscal_code_status, name_as_written)
+        values (${SOURCE}, 'buyer', 'bv1', ${BUYER_CODE}, 'valid', 'B'),
+               (${SOURCE}, 'buyer', 'bv2', ${BUYER_CODE}, 'valid', 'B'),
+               (${ARCHIVE}, 'buyer', 'bv1', ${BUYER_CODE}, 'valid', 'B'),
+               (${ARCHIVE}, 'buyer', 'bv2', '1000078', 'valid', 'C')`.execute(db);
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
+           category_code, buyer_party_id, supplier_party_id)
+        select 'pbv-' || r.tag || '-' || g, r.source, 'accepted', date '2023-01-01' + (g * 7) % 900,
+               g % 7 <> 0, case when g % 7 <> 0 then r.base + (g * r.step) % 13 end, false,
+               '44110000-4', r.id, 'filler-bv'
+        from (values (${SOURCE}, 'bv1', 'a', 10, 5, 30),
+                     (${SOURCE}, 'bv2', 'b', 12, 3, 25),
+                     (${ARCHIVE}, 'bv1', 'c', 14, 11, 20),
+                     (${ARCHIVE}, 'bv2', 'd', 1000, 7, 40)) as r(source, id, tag, base, step, n),
+             generate_series(1, r.n) g`.execute(db);
+      const source = makeDaV3AnalysisSource(logged, noNaturalPersonForms);
+      const gen = (await source.generation())._unsafeUnwrap();
+      if (gen === null) throw new Error('no generation');
+      for (const [sort, direction] of [
+        ['value_desc', 'desc'],
+        ['value_asc', 'asc'],
+      ] as const) {
+        const expected = (
+          await sql<{ id: string }>`select p.purchase_id as id from procurement_v3.da_purchases p
+            where (p.source_name, p.buyer_party_id) in (select d.source_name, d.portal_party_id
+              from procurement_v3.da_parties d
+              where d.party_kind = 'buyer' and d.fiscal_code_clean = ${BUYER_CODE})
+            order by p.counted_value ${sql.raw(direction)} nulls last,
+                     p.purchase_id ${sql.raw(direction)}`.execute(db)
+        ).rows.map((row) => row.id);
+        expect(expected).toHaveLength(75);
+        for (const limit of [1, 4, 20]) {
+          const pages: string[][] = [];
+          const want: string[][] = [];
+          for (let offset = 0; offset < expected.length + limit; offset += limit) {
+            const page = await source.recordsFor(DA, { ...DA, authorityCui: BUYER_CODE }, gen, {
+              sort,
+              offset,
+              limit,
+            });
+            pages.push(page._unsafeUnwrap().rows.map((row) => row.id));
+            want.push(expected.slice(offset, offset + limit));
+          }
+          expect({ sort, limit, pages }).toEqual({ sort, limit, pages: want });
+        }
+      }
+      expect(statements.some((s) => s.sql.includes('cross join lateral'))).toBe(true);
+      // Never the purchases without a value, a date order, or a scope with anything beside the buyer.
+      for (const s of statements.filter((s) => s.sql.includes('not (p.counted')))
+        expect(s.sql).not.toContain('cross join lateral');
+      statements.length = 0;
+      for (const [scope, sort] of [
+        [{ ...DA, authorityCui: BUYER_CODE }, 'date_desc'],
+        [{ ...DA, authorityCui: BUYER_CODE, year: 2024 }, 'value_desc'],
+        [{ ...DA, authorityCui: BUYER_CODE, supplierCui: '2000002' }, 'value_desc'],
+      ] as const)
+        await source.recordsFor(DA, scope, gen, { sort, offset: 0, limit: 4 });
+      expect(statements.length).toBeGreaterThan(2);
+      for (const s of statements) expect(s.sql).not.toContain('cross join lateral');
+
+      // With the platform's index and a buyer of many purchases: each id's rows come in the index's
+      // order and stop at the page, never all of them.
+      await sql`create index da_purchases_buyer_counted_value_idx on procurement_v3.da_purchases
+        (buyer_party_id, counted_value desc, purchase_id desc) where counted`.execute(db);
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
+           category_code, buyer_party_id, supplier_party_id)
+        select 'pbv-f-' || g, ${SOURCE}, 'accepted', date '2020-01-01' + g % 2000, true, g % 5000, false,
+               '44110000-4', case when g % 2 = 0 then 'bv1' else 'filler-b' || g % 2000 end, 'filler-bv'
+        from generate_series(1, 40000) g`.execute(db);
+      await sql`analyze procurement_v3.da_purchases`.execute(db);
+      for (const sort of ['value_desc', 'value_asc'] as const) {
+        statements.length = 0;
+        await source.recordsFor(DA, { ...DA, authorityCui: BUYER_CODE }, gen, {
+          sort,
+          offset: 0,
+          limit: 5,
+        });
+        const page = statements.find((s) => s.sql.includes('cross join lateral'));
+        if (page === undefined) throw new Error('no per-party statement');
+        const ran = await logged.executeQuery<Record<string, unknown>>(
+          CompiledQuery.raw(`explain (analyze, format json) ${page.sql}`, [...page.parameters])
+        );
+        let rowsRead = 0;
+        const count = (node: Readonly<Record<string, unknown>>): void => {
+          if (node['Relation Name'] === 'da_purchases')
+            rowsRead +=
+              (Number(node['Actual Rows']) + Number(node['Rows Removed by Filter'] ?? 0)) *
+              Number(node['Actual Loops']);
+          const children = node['Plans'];
+          if (Array.isArray(children))
+            for (const child of children as Readonly<Record<string, unknown>>[]) count(child);
+        };
+        count((ran.rows[0]?.['QUERY PLAN'] as { Plan: Record<string, unknown> }[])[0]?.Plan ?? {});
+        expect(rowsRead, sort).toBeGreaterThan(0);
+        expect(rowsRead, sort).toBeLessThan(200);
+      }
+    } finally {
+      await logged.destroy();
+      await sql`drop index if exists procurement_v3.da_purchases_buyer_counted_value_idx`.execute(
+        db
+      );
+      await sql`delete from procurement_v3.da_purchases where purchase_id like 'pbv-%'`.execute(db);
+      await sql`delete from procurement_v3.da_parties where portal_party_id in ('bv1', 'bv2')`.execute(
+        db
+      );
+      await sql`analyze procurement_v3.da_purchases`.execute(db);
+    }
+  });
+
   it('breaks a buyer down by supplier through its bound party ids, across sources and a shared id', async () => {
     // PROC-5AZG (owner, 6 Dec 2026): a live supplier breakdown or concentration with a buyer code
     // binds the code's party ids, read first, per source. 1000006 has an id in each source (rb6,
