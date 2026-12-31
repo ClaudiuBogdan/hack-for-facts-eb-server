@@ -18,6 +18,7 @@ import {
   PostgresQueryCompiler,
   type DatabaseConnection,
 } from 'kysely';
+import { ok, type Result } from 'neverthrow';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { pnrrProjectsFilterSpec } from '@/modules/pnrr/core/filters.js';
@@ -53,7 +54,6 @@ import {
 import { projectOfOneRow } from '../../fixtures/pnrr-project-rows.js';
 
 import type { PnrrRepository } from '@/modules/pnrr/core/ports.js';
-import type { Result } from 'neverthrow';
 
 // ── fixtures ──────────────────────────────────────────────────────────────────
 
@@ -1282,6 +1282,53 @@ describe('activation of a scoped release during a legacy read', () => {
     // The entity-360 contributor path, which bypasses the resolvers.
     const presence = await makePnrrContributor(transition().repo).presenceFor(CUI);
     expect(presence.isErr()).toBe(true);
+  });
+
+  const C5 = { componentCode: { eq: 'C5' } };
+  it.each([
+    ['pnrrEntities', 'listEntities', { cui: CUI }, {}],
+    ['pnrrPayments', 'listPayments', { paymentDate: '2025-01-01', paymentKey: 'k' }, C5],
+    [
+      'pnrrCommitments',
+      'listCommitments',
+      { commitmentDate: '2025-01-01', commitmentKey: 'k' },
+      C5,
+    ],
+    ['pnrrAcquisitions', 'listAcquisitions', { signedAt: '2025-01-01', acquisitionKey: 'k' }, C5],
+    ['pnrrContractors', 'listContractors', { contractorKey: 'k' }, { acquisitionKey: { eq: 'k' } }],
+  ] as const)(
+    '%s: the next page takes the cursor of an edge',
+    async (field, list, node, filter) => {
+      const page = async () => ok({ items: [node], next: 'more' });
+      const { Query } = makePnrrResolvers({
+        repo: { ...scriptedRepo(LEGACY_SCRIPT).repo, [list]: page },
+        registry: createContributorRegistry(),
+      }) as { Query: Record<string, (root: unknown, args: object) => Promise<never>> };
+      for (const assertReleaseId of [undefined, served(LEGACY_ACTIVE.release_id)]) {
+        const { pageInfo } = (await Query[field]!(null, { filter, first: 1, assertReleaseId })) as {
+          pageInfo: { endCursor: string };
+        };
+        const next = await scriptedRepo(LEGACY_SCRIPT).repo[list](filter, {
+          first: 1,
+          after: pageInfo.endCursor,
+          ...(assertReleaseId !== undefined && { releaseId: assertReleaseId }),
+        });
+        expect(next.isErr() ? next.error : 'ok').toBe('ok');
+      }
+    }
+  );
+
+  it('refuses a filter the organization answer does not follow', async () => {
+    const app = createFastify({ logger: false });
+    apps.push(app);
+    await app.register(
+      makePnrrRestRoutes({ repo: scriptedRepo({ ...LEGACY_SCRIPT, entities: [ENTITY_ROW] }).repo }),
+      { prefix: '/api/v1/pnrr' }
+    );
+    const url = `/api/v1/pnrr/organizations/${CUI}`;
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
+    for (const query of ['from=2025-01-01', 'to=2025-12-31', 'componentCode=C5', 'currency=EUR'])
+      expect((await app.inject({ method: 'GET', url: `${url}?${query}` })).statusCode).toBe(400);
   });
 
   it('returns 503 over REST when the legacy release is replaced mid-request', async () => {
