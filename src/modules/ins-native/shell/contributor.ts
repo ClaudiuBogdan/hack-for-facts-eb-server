@@ -5,9 +5,9 @@ import {
   resolveInsEntityContext,
   type InsEntityContext,
   type InsEntityContextDeps,
+  type InsRepoSource,
 } from '../core/entity-context.js';
 
-import type { InsRepo } from '../core/ports.js';
 import type {
   ApiError,
   EntityProfileSlice,
@@ -25,7 +25,7 @@ export interface InsEntityProfileSlice extends EntityProfileSlice {
 
 /** Bind this factory to the operation repo for GraphQL, or the ordinary repo for registry calls. */
 export const makeInsContributor = (
-  repo: InsRepo,
+  repo: InsRepoSource,
   deps: InsContributorDeps = {}
 ): SourceContributor & {
   profileSlice(cui: string): Promise<Result<InsEntityProfileSlice | null, ApiError>>;
