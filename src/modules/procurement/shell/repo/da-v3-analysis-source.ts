@@ -41,7 +41,9 @@ import { err, ok, type Result } from 'neverthrow';
 import {
   alwaysServedPurchase,
   databaseError,
-  firstServedDay,
+  DIRECT_PURCHASES_FROM,
+  FIRST_DAY_READABLE_SQL,
+  FIRST_DAY_SQL,
   invalidInput,
   isWithheldOrganizationIdentifier,
   PURCHASES,
@@ -214,7 +216,7 @@ interface PartyKey {
  * schema: it must carry `supplier_ref` and supplier_disclosure its `supplier_id`.
  * A table still on an earlier shape is skipped, so those reads stay live.
  */
-const snapshotAccessSql = () => {
+const openingSql = (timeoutMs: number) => {
   const names = [...DA_V3_ROLLUPS.map((r) => r.table), 'da_rollup_distinct', BUYER_GEOGRAPHY];
   const supplierKeyed = DA_V3_ROLLUPS.filter((r) => r.keys.includes('supplier')).map(
     (r) => r.table
@@ -223,14 +225,23 @@ const snapshotAccessSql = () => {
   const hasColumn = (table: Sql, column: string) => sql`exists (
       select 1 from pg_attribute a
       where a.attrelid = ${table} and a.attname = ${column} and a.attnum > 0 and not a.attisdropped)`;
-  // All three catalog checks share this snapshot. Never retain their answers across reads.
+  // The read's settings and all it asks the catalogue, in ONE statement: each statement is a trip to
+  // the database, on a connection others wait for. Catalogue only, each table and column looked up by
+  // name, so nothing missing or not readable makes it fail. Never retain its answers across reads.
+  // No JIT: the planner's join estimates through the barrier views run thousands of times too high,
+  // so even a 30 ms read paid about 220 ms compiling (prod, 22 Nov; PROC-C4HN). The settings hold
+  // from the next statement on.
   return sql<{
     disclosed_column: string;
     disclosure_readable: boolean;
+    first_day_readable: boolean;
     readable_rollups: string[];
   }>`
-    select ${DISCLOSED_COLUMN_STATE_SQL} as disclosed_column,
+    select set_config('statement_timeout', ${String(timeoutMs)}::text, true),
+      set_config('jit', 'off', true),
+      ${DISCLOSED_COLUMN_STATE_SQL} as disclosed_column,
       ${SUPPLIER_DISCLOSURE_READABLE_SQL} as disclosure_readable,
+      ${FIRST_DAY_READABLE_SQL} as first_day_readable,
       array(select n from unnest(${names}::text[]) n
     where coalesce(has_table_privilege(to_regclass(${schema} || n), 'SELECT'), false)
       and (not (n = any(${supplierKeyed}::text[]))
@@ -238,20 +249,28 @@ const snapshotAccessSql = () => {
                and ${hasColumn(sql`to_regclass(${SUPPLIER_DISCLOSURE_NAME})`, 'supplier_id')}))) as readable_rollups`;
 };
 
-const probeSnapshotAccess = async (trx: Db) => {
-  const result = await SNAPSHOT_ACCESS_SQL.execute(trx);
+const openSnapshot = async (trx: Db, timeoutMs: number) => {
+  const result = await openingSql(timeoutMs).execute(trx);
   const row = result.rows[0];
   const column = disclosedColumnOf(row?.disclosed_column);
   return {
     column,
     privacy: column !== 'denied' && row?.disclosure_readable === true,
     rollups: new Set(row?.readable_rollups),
+    withFirstDay: row?.first_day_readable === true,
   };
 };
 
 /** `data_as_of` in epoch microseconds: digits, so a client can pin it as a build. */
 const BUILD_ID_SQL = sql`(extract(epoch from max(data_as_of)) * 1000000)::bigint::text`;
 const AS_OF_SQL = sql`to_char(max(data_as_of) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+/** What a snapshot opens on: its publication, its first served day, each only where it is needed. */
+const openedReleaseSql = (withBuild: boolean, withFirstDay: boolean) =>
+  sql<{ build_id: string | null; first_day: string | null }>`
+    select ${withBuild ? BUILD_ID_SQL : sql`null::text`} as build_id,
+           ${withFirstDay ? FIRST_DAY_SQL : sql`null::text`} as first_day
+    from ${RELEASE}`;
 
 /**
  * Filled by a read's snapshot: whether supplier_disclosure was readable (names possible), and the
@@ -277,17 +296,13 @@ const snapshot = async <T>(
       .setIsolationLevel('repeatable read')
       .setAccessMode('read only')
       .execute(async (trx) => {
-        // One statement: each is a trip to the database, on a connection others wait for.
-        // No JIT: the planner's join estimates through the barrier views run thousands of times
-        // too high, so even a 30 ms read paid about 220 ms compiling (prod, 22 Nov; PROC-C4HN).
-        await sql`select set_config('statement_timeout', ${sql.lit(String(timeoutMs))}, true),
-          set_config('jit', 'off', true)`.execute(trx);
-        if (expectBuild !== null) {
-          const current = await sql<{ build_id: string | null }>`
-            select ${BUILD_ID_SQL} as build_id from ${RELEASE}`.execute(trx);
-          if (current.rows[0]?.build_id !== expectBuild) return err(REPUBLISHED());
-        }
-        const { column, privacy, rollups } = await probeSnapshotAccess(trx);
+        const { column, privacy, rollups, withFirstDay } = await openSnapshot(trx, timeoutMs);
+        // The publication of this snapshot and its first served day, in one more.
+        const release =
+          expectBuild !== null || withFirstDay
+            ? (await openedReleaseSql(expectBuild !== null, withFirstDay).execute(trx)).rows[0]
+            : undefined;
+        if (expectBuild !== null && release?.build_id !== expectBuild) return err(REPUBLISHED());
         if (seen !== undefined) {
           seen.privacy = privacy;
           seen.column = column;
@@ -302,7 +317,7 @@ const snapshot = async <T>(
           trx,
           privacy,
           rollups,
-          servedFrom: await firstServedDay(trx),
+          servedFrom: release?.first_day ?? DIRECT_PURCHASES_FROM,
           disclosedColumn: column === 'readable',
           ...(cleared !== undefined && { clearedSupplier: cleared }),
         });
@@ -373,8 +388,7 @@ export const DA_V3_ROLLUPS: readonly {
 ];
 const DISTINCT_ROLLUP = 'da_rollup_distinct';
 
-const SNAPSHOT_ACCESS_SQL = snapshotAccessSql();
-registerPreparedStatement('da_snapshot_access', SNAPSHOT_ACCESS_SQL);
+registerPreparedStatement('da_opening', openingSql(0));
 
 /**
  * The buyer's locality (SIRUTA) as a rollup key, derived at read time (owner, 11 Dec 2026): the

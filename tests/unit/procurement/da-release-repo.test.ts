@@ -64,24 +64,12 @@ const run = async (
         parameters.includes('supplier')
       )
         return [{ source_name: 'seap', portal_party_id: '900' }];
-      if (text.includes('as disclosed_column') && !text.includes('as as_of'))
-        return [
-          {
-            disclosed_column:
-              probe.disclosed === true
-                ? 'readable'
-                : probe.disclosed === 'denied'
-                  ? 'denied'
-                  : 'absent',
-          },
-        ];
       if (text.includes('as usable')) return [{ usable: probe.allTime === true }];
       if (text.includes('as fresh')) return [{ fresh: probe.allTime === true }];
-      if (text.includes('has_table_privilege')) return [{ present: probe.supplier_disclosure }];
       if (text.includes('as description_readable')) {
         return [{ description_readable: probe.descriptionReadable === true }];
       }
-      if (text.includes('from pg_attribute')) {
+      if (text.includes('as pending_columns')) {
         const present: [string, string, boolean | undefined][] = [
           ['da_purchases', 'listed_now', probe.listed_now],
           ['da_items', 'superseded_at', probe.superseded_at],
@@ -92,9 +80,22 @@ const run = async (
           ['da_items', 'item_unit_shown', probe.shown],
           ['da_items', 'item_unit_public', probe.shown],
         ];
-        return present
-          .filter(([, , on]) => on === true)
-          .map(([table, column]) => ({ table_name: table, column_name: column }));
+        return [
+          {
+            pending_columns: present
+              .filter(([, , on]) => on === true)
+              .map(([table, column]) => `${table}.${column}`),
+            disclosed_column:
+              probe.disclosed === true
+                ? 'readable'
+                : probe.disclosed === 'denied'
+                  ? 'denied'
+                  : 'absent',
+            disclosure_readable: probe.supplier_disclosure,
+            names_view: probe.names === true,
+            first_day_readable: false,
+          },
+        ];
       }
       if (respond !== undefined) return respond(text);
       // PROC-DG0B: the names view clears the test supplier (a named row that shows its code).
@@ -192,7 +193,9 @@ describe('snapshot', () => {
       const { captured, transactions, result } = await run(read);
       expect(result.isOk()).toBe(true);
       expect(transactions).toEqual(['repeatable read read only']);
-      expect(captured[0]?.sql).toMatch(/^set local statement_timeout = \d+$/u);
+      expect(captured[0]?.sql).toMatch(
+        /^\s*select set_config\('statement_timeout', '\d+', true\),/u
+      );
     }
   );
 
@@ -207,6 +210,99 @@ describe('snapshot', () => {
     // Only the public views: never the party table or the classification table.
     expect(sql).not.toContain('"da_parties"');
     expect(sql).not.toContain('supplier_privacy');
+  });
+});
+
+describe('the opening of a read', () => {
+  const opened = (row: Record<string, unknown> | null) => {
+    const captured: CapturedQuery[] = [];
+    const db = makeCapturingDb(captured, {
+      respond: (text) => {
+        if (text.includes('as pending_columns')) return row === null ? [] : [row];
+        if (text.includes('as as_of')) return [{ as_of: 'A', first_day: '2017-01-01' }];
+        if (text.includes('as total')) return [{ total: '0' }];
+        return [];
+      },
+    });
+    return { captured, repo: makeDaReleaseRepo(db, true) };
+  };
+  const ALL_READABLE = {
+    pending_columns: ['da_purchases.listed_now'],
+    disclosed_column: 'readable',
+    disclosure_readable: true,
+    names_view: true,
+    first_day_readable: true,
+  };
+  const list = { sort: 'finalizationDesc' as const, filter: {}, ...PAGE };
+
+  it('is two statements, the catalogue and the publication, before the first purchase', async () => {
+    const { captured, repo } = opened(ALL_READABLE);
+    await repo.snapshot(
+      async (reader) => {
+        expect((await reader.dataAsOf())._unsafeUnwrap()).toBe('A');
+        return reader.listPurchases(list);
+      },
+      { settle: true }
+    );
+    const texts = captured.map(({ sql }) => sql.replaceAll('"', ''));
+    expect(texts[0]).toMatch(/set_config.*as names_view.*as first_day_readable/su);
+    // It asks the catalogue only: a table that is missing or not readable cannot make it fail.
+    expect(
+      [...(texts[0] ?? '').matchAll(/(?:from|join) (\S+)/gu)].map((match) => match[1])
+    ).toEqual(['pg_attribute', 'pg_class', 'pg_namespace', 'pg_attribute', 'pg_attribute']);
+    expect(texts[1]).toMatch(/as as_of.*max\(da_day_from\).*from procurement_v3\.da_release/su);
+    expect(texts[2]).toContain('from procurement_v3.da_purchases p');
+    expect(texts[2]).toContain("'2017-01-01'::date");
+    // The end of a settled read asks everything again.
+    expect(texts.at(-1)).toMatch(/as privacy.*as disclosed_column.*as names_view/su);
+  });
+
+  it('reads the publication and the day only where the read needs them', async () => {
+    const plain = opened({ ...ALL_READABLE, first_day_readable: false });
+    await plain.repo.snapshot((reader) => reader.listPurchases(list));
+    expect(plain.captured.some(({ sql }) => sql.includes('"da_release"'))).toBe(false);
+    expect(plain.captured[1]?.sql).toContain("'2018-01-01'::date");
+    // A read that is not settled needs no right on the publication's time to know the day.
+    const dayOnly = opened(ALL_READABLE);
+    await dayOnly.repo.snapshot((reader) => reader.listPurchases(list));
+    expect(dayOnly.captured[1]?.sql).toContain('max(da_day_from)');
+    expect(dayOnly.captured[1]?.sql).not.toContain('data_as_of');
+  });
+
+  it.each([
+    ['no answer', null],
+    ['nothing but nulls', Object.fromEntries(Object.keys(ALL_READABLE).map((key) => [key, null]))],
+    ['an unknown state of the column', { ...ALL_READABLE, disclosed_column: 'x' }],
+    [
+      'a list of disclosed suppliers it may not read',
+      { ...ALL_READABLE, disclosure_readable: null },
+    ],
+  ])('%s withholds every supplier', async (_label, row) => {
+    const { captured, repo } = opened(row);
+    const read = await repo.snapshot(async (reader) =>
+      (await reader.listPurchases({ ...list, filter: { supplierFiscalCode: '14399840' } })).map(
+        (page) => ({ page, listed: reader.supplierPrivacyTable() })
+      )
+    );
+    expect(read._unsafeUnwrap()).toEqual({
+      page: { rows: [], total: 0, capped: false },
+      listed: false,
+    });
+    const pages = captured.filter(({ sql }) => sql.includes('"da_purchases" p'));
+    expect(pages.some(({ sql }) => sql.includes('p.purchase_id'))).toBe(true);
+    for (const { sql } of pages) expect(sql).toMatch(/where false\b/u);
+  });
+
+  it('that fails is an error of the service, never a read', async () => {
+    const captured: CapturedQuery[] = [];
+    const db = makeCapturingDb(captured, {
+      respond: () => {
+        throw Object.assign(new Error('denied'), { code: '42501' });
+      },
+    });
+    const read = await makeDaReleaseRepo(db, true).snapshot((reader) => reader.listPurchases(list));
+    expect(read._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(captured).toHaveLength(1);
   });
 });
 
@@ -816,12 +912,16 @@ describe('settled snapshots (the after-read rule)', () => {
   const settledRead = async (world: World, after: (world: World) => void, settle: boolean) => {
     const db = makeCapturingDb([], {
       respond: (text, parameters) => {
-        if (
-          text.includes('as disclosed_column') &&
-          !text.includes('as build_id') &&
-          !text.includes('as as_of')
-        )
-          return [{ disclosed_column: world.column ?? 'absent' }];
+        if (text.includes('as pending_columns'))
+          return [
+            {
+              pending_columns: [],
+              disclosed_column: world.column ?? 'absent',
+              disclosure_readable: world.privacy,
+              names_view: world.names ?? false,
+              first_day_readable: false,
+            },
+          ];
         if (text.includes('as privacy')) {
           if (text.includes('sha256(') && world.descriptionReadable !== true) {
             throw Object.assign(new Error('description grant revoked'), { code: '42501' });
@@ -842,7 +942,6 @@ describe('settled snapshots (the after-read rule)', () => {
             },
           ];
         }
-        if (text.includes('as names_view')) return [{ names_view: world.names ?? false }];
         if (text.includes('as description_readable')) {
           return [{ description_readable: world.descriptionReadable ?? false }];
         }
@@ -857,7 +956,6 @@ describe('settled snapshots (the after-read rule)', () => {
             },
           ];
         }
-        if (text.includes('has_table_privilege')) return [{ present: world.privacy }];
         if (text.includes('as data_as_of')) return [{ data_as_of: world.asOf }];
         if (text.includes('as as_of')) return [{ as_of: world.asOf }];
         return [];

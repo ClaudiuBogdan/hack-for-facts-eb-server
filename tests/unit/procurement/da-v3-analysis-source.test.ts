@@ -146,16 +146,15 @@ describe('snapshots', () => {
   it('reads in one read-only repeatable-read transaction that first re-checks the publication', async () => {
     const { captured, isolation } = await run((s) => s.statsFor(ROUTE, AUTHORITY, GEN));
     expect(isolation).toEqual(['repeatable read read only']);
-    // The settings of the transaction in one statement: each one is a trip to the database.
-    expect(captured[0]?.sql.replace(/\s+/gu, ' ')).toBe(
-      "select set_config('statement_timeout', '15000', true), set_config('jit', 'off', true)"
+    // Two statements before the read's own: each one is a trip to the database. The settings with all
+    // the catalogue is asked, then the publication.
+    expect(captured[0]?.sql.replace(/\s+/gu, ' ').trim()).toMatch(
+      /^select set_config\('statement_timeout', \$1::text, true\), set_config\('jit', 'off', true\), .* as disclosed_column, .* as disclosure_readable, .* as first_day_readable, .* as readable_rollups$/u
     );
+    expect(captured[0]?.parameters[0]).toBe('15000');
     expect(captured[1]?.sql).toContain('as build_id');
-    const catalog = captured.filter((q) => q.sql.includes('as readable_rollups'));
-    expect(catalog).toHaveLength(1);
-    expect(catalog[0]?.sql).toContain('as disclosure_readable');
-    expect(catalog[0]?.sql).toContain('as disclosed_column');
-    expect(captured[2]).toBe(catalog[0]);
+    expect(captured.filter((q) => q.sql.includes('as readable_rollups'))).toHaveLength(1);
+    expect(captured[2]?.sql).toContain('da_purchases');
   });
 
   it('refuses a read when the publication moved since the request resolved it', async () => {
