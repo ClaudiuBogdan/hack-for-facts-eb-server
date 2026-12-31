@@ -33,6 +33,8 @@ export interface CapturingDbOptions {
    * argument, not a statement, so it is invisible to `respond`.
    */
   readonly onBeginTransaction?: (settings: TransactionSettings) => void;
+  /** Called when a connection is given back: another read may have it. */
+  readonly onReleaseConnection?: () => void;
 }
 
 export const makeCapturingDb = <DB = ProdDatabase>(
@@ -62,7 +64,7 @@ export const makeCapturingDb = <DB = ProdDatabase>(
     },
     commitTransaction: () => Promise.resolve(),
     rollbackTransaction: () => Promise.resolve(),
-    releaseConnection: () => Promise.resolve(),
+    releaseConnection: () => Promise.resolve(options.onReleaseConnection?.()),
     destroy: () => Promise.resolve(),
   };
   return new Kysely<DB>({

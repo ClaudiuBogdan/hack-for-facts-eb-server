@@ -86,9 +86,16 @@ export interface DaReleaseRepo {
    * if, after it, the release is still the one it read and, when supplier_privacy
    * was readable in it, still readable; otherwise a retryable unavailable error
    * (the release was republished, repeat the request).
+   *
+   * `serve` turns what was read into what is served, when that needs another read (the forms of
+   * the name mask): once the snapshot's connection is free again, and before the check of
+   * `settle`, which stays the last step. Its answer is the snapshot's.
    */
   snapshot<T>(
     read: (reader: DaReleaseReader) => Promise<Result<T, ApiError>>,
-    options?: { readonly settle?: boolean }
+    options?: {
+      readonly settle?: boolean;
+      readonly serve?: (read: T) => Promise<Result<T, ApiError>>;
+    }
   ): Promise<Result<T, ApiError>>;
 }
