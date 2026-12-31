@@ -75,6 +75,7 @@ import {
   makeBudgetRepo,
   makeBudgetMapRepo,
   makeNativeBudgetFactors,
+  makeNativeExchangeRates,
   makeNativeMapPopulation,
   type BudgetMapPopulationSource,
   makeFactorSetSource,
@@ -712,11 +713,17 @@ export const registerRedesignSurface = async (
     sitemapSources.push(...elections.sitemapSources);
   }
 
+  // The pinned factor set, admitted only while its promotion is recorded (the legacy pin
+  // below deliberately reads without the promotion requirement).
+  const nativeBudgetFactors = makeNativeBudgetFactors(
+    makeFactorSetReader(kernel.db, { requirePromotion: true })
+  );
   if (enabledModules.includes('pnrr')) {
     const pnrr = makePnrrModule({
       db: kernel.db,
       registry: kernel.contributors,
       naturalPersonForms: kernel.naturalPersonForms,
+      exchangeRates: makeNativeExchangeRates(nativeBudgetFactors),
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
     });
     kernel.contributors.register(pnrr.contributor);
@@ -783,11 +790,6 @@ export const registerRedesignSurface = async (
     moduleMcpResources.push(...insNative.mcpResources);
     sitemapSources.push(...insNative.sitemapSources);
   }
-  // Factor set 2, admitted only while its promotion is recorded (the legacy pin
-  // below deliberately reads without the promotion requirement).
-  const nativeBudgetFactors = makeNativeBudgetFactors(
-    makeFactorSetReader(kernel.db, { requirePromotion: true })
-  );
   if (enabledModules.includes('budget')) {
     // The kernel build serves budget ONLY with the native composition: exact-
     // year population through the shared port and the promoted factor set. A
