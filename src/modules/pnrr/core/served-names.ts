@@ -53,9 +53,8 @@ export const PNRR_NAME_PAIRS: readonly NamePair[] = [
   { code: 'contractorCui', name: 'contractorName' },
 ];
 
-/** The kernel's mask, for a whole name and for one word that repeats a part of it. */
+/** The kernel's mask, for one word that repeats a part of a name. */
 const MASK: RepeatedNameMask = {
-  name: maskPersonName,
   word: maskPersonWord,
   kept: isKeptPersonWord,
   practice: isPracticeName,

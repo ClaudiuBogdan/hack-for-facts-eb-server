@@ -242,8 +242,8 @@ describe('searchEntities resolver — happy path', () => {
     for (const request of ['the first request', 'the request answered from the cache']) {
       const result = await resolver(deps)(null, { q: 'testescu' }, ctx());
       const masked = result.hits.find((hit) => hit.docKey === '123');
-      expect(masked?.title, request).toBe('TE*****U FI***V PFA');
-      expect(masked?.company?.name).toBe('TE*****U FI***V PFA');
+      expect(masked?.title, request).toBe('T*** F*** PFA');
+      expect(masked?.company?.name).toBe('T*** F*** PFA');
       expect(JSON.stringify(result.hits)).not.toMatch(/TESTESCU|FICTIV|ACME OLD/u);
       // A hit of another form on the same page is served as before.
       expect(result.hits.some((hit) => hit.title === ngoHit().title)).toBe(true);
@@ -343,8 +343,8 @@ describe('searchEntities — a masked hit keeps the shape the web client reads',
     });
     const hit = answer.hits[0];
     expectReadableCompanyDocument(hit, '123');
-    expect(hit?.title).toBe('TE*****U FI***V PFA');
-    expect(hit?.company?.name).toBe('TE*****U FI***V PFA');
+    expect(hit?.title).toBe('T*** F*** PFA');
+    expect(hit?.company?.name).toBe('T*** F*** PFA');
     // The subtitle of a company document is built by the API; the index address is not served.
     expect(hit?.subtitle).toMatch(/^PFA/u);
     expect(hit?.url).toBeNull();

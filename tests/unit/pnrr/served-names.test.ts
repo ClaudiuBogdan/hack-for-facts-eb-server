@@ -23,7 +23,7 @@ import type { PnrrRepository } from '@/modules/pnrr/core/ports.js';
 const PERSON = '9921001';
 const COMPANY = '9921004';
 const NAME = 'TESTESCU FICTIV PFA';
-const MASKED = 'TE*****U FI***V PFA';
+const MASKED = 'T*** F*** PFA';
 const COMPANY_NAME = 'ALFA TEST SRL';
 
 const forms = (answer: 'ok' | 'fails' = 'ok') => {
@@ -57,7 +57,7 @@ const servedBoth = (code: string, name: string, method = '') => [
   { [code]: COMPANY, [name]: COMPANY_NAME, amount: '2.00' },
   {
     [code]: null,
-    [name]: CONTRACTS.includes(method) ? 'NO CO*E NA*E' : 'NO CODE NAME',
+    [name]: CONTRACTS.includes(method) ? 'N*** C*** N***' : 'NO CODE NAME',
     amount: '3.00',
   },
 ];
@@ -111,7 +111,7 @@ describe('the PNRR repository every surface gets', () => {
     };
     const maskedPerson = {
       ...person,
-      beneficiaryName: 'Șe***n Fi***v',
+      beneficiaryName: 'Ș*** F***',
       contractTitle: null,
       contractTitleWithheld: 'privacy',
     };
@@ -172,8 +172,8 @@ describe('the PNRR repository every surface gets', () => {
       beneficiaryType: MIXED,
       contractTitle: 'Împădurire pentru Qastor Qarbinescu',
     });
-    expect(served?.beneficiaryName).toBe('QA*******U QA***R RE**A NA******A A PA******R');
-    expect(served?.beneficiaryType).toBe('QA*******U QA***R RE**A NA******A A PA******R');
+    expect(served?.beneficiaryName).toBe('Q*** Q*** R*** N*** A*** P***');
+    expect(served?.beneficiaryType).toBe('Q*** Q*** R*** N*** A*** P***');
     expect(served).toMatchObject({ contractTitle: null, contractTitleWithheld: 'privacy' });
     expect(JSON.stringify(served)).not.toMatch(/qarbinescu|qastor/iu);
   });
@@ -190,7 +190,7 @@ describe('the PNRR repository every surface gets', () => {
       beneficiaryType,
       contractTitle: null,
     });
-    expect(served).toMatchObject({ beneficiaryName: 'QA*******U QA***R', beneficiaryType });
+    expect(served).toMatchObject({ beneficiaryName: 'Q*** Q***', beneficiaryType });
   });
 
   it.each([
@@ -219,15 +219,11 @@ describe('the PNRR repository every surface gets', () => {
     const TYPE = 'ASOCIATIE COMPOSESORALA';
 
     it.each([
-      ['a person first', 'QARBINESCU QASTOR\nOBSTEA EXEMPLU', 'QA*******U QA***R\nOBSTEA EXEMPLU'],
-      ['a person last', 'OBSTEA EXEMPLU\nQARBINESCU QASTOR', 'OBSTEA EXEMPLU\nQA*******U QA***R'],
-      [
-        'empty lines',
-        ' QARBINESCU QASTOR \r\n\r\nOBSTEA EXEMPLU',
-        'QA*******U QA***R\nOBSTEA EXEMPLU',
-      ],
-      ['a line of short words', 'QA QO\nOBSTEA EXEMPLU', null],
-      ['a body in two lines', 'OBSTEA\nEXEMPLU', 'OBSTEA\nEX****U'],
+      ['a person first', 'QARBINESCU QASTOR\nOBSTEA EXEMPLU', 'Q*** Q***\nOBSTEA EXEMPLU'],
+      ['a person last', 'OBSTEA EXEMPLU\nQARBINESCU QASTOR', 'OBSTEA EXEMPLU\nQ*** Q***'],
+      ['empty lines', ' QARBINESCU QASTOR \r\n\r\nOBSTEA EXEMPLU', 'Q*** Q***\nOBSTEA EXEMPLU'],
+      ['a line of short words', 'QA QO\nOBSTEA EXEMPLU', 'Q*** Q***\nOBSTEA EXEMPLU'],
+      ['a body in two lines', 'OBSTEA\nEXEMPLU', 'OBSTEA\nE***'],
     ])('is read line by line, whatever the type says: %s', async (_what, name, shown) => {
       expect(
         await servedProject({
@@ -293,9 +289,9 @@ describe('the PNRR repository every surface gets', () => {
     expect(result.kind).toBe('snapshot');
     if (result.kind !== 'snapshot') return;
     expect(result.snapshot.observations.map((row) => row.beneficiaryName)).toEqual([
-      'Fi***v Ex****u',
-      'Fi***v Ex****u',
-      'Fi***v Ex****u',
+      'F*** E***',
+      'F*** E***',
+      'F*** E***',
     ]);
     expect(result.snapshot.observations.map((row) => row.beneficiaryGroupKey)).toEqual([
       'obs-0',
@@ -318,7 +314,7 @@ describe('the PNRR repository every surface gets', () => {
       forms().repo
     );
     expect((await repo.getProject('project'))._unsafeUnwrap()?.contractTitle).toBe(
-      'Lucrări pentru Ex****u Fi***v'
+      'Lucrări pentru E*** F***'
     );
   });
 
@@ -339,7 +335,7 @@ describe('the PNRR repository every surface gets', () => {
       beneficiaryCui: PERSON,
       beneficiaryName: MASKED,
       beneficiaryType: null,
-      contractTitle: 'Lucrări cu FI***V TE*****U, în zona centrală',
+      contractTitle: 'Lucrări cu F*** T***, în zona centrală',
     });
   });
 
@@ -360,7 +356,7 @@ describe('the PNRR repository every surface gets', () => {
     const uncoded = { ...row, commitmentKey: 'c3', beneficiaryCui: null };
     const served = {
       beneficiaryName: MASKED,
-      contractTitle: 'Lucrări cu FI***V TE*****U, în zona centrală',
+      contractTitle: 'Lucrări cu F*** T***, în zona centrală',
     };
     const withheld = {
       beneficiaryName: MASKED,
@@ -400,8 +396,8 @@ describe('the PNRR repository every surface gets', () => {
     };
     const served = {
       ...row,
-      beneficiaryName: 'Q*B TE*****U PFA',
-      contractTitle: 'Lucrări pentru Te*****u Q*B, în zona ABC',
+      beneficiaryName: 'Q*** T*** PFA',
+      contractTitle: 'Lucrări pentru T*** Q***, în zona ABC',
     };
     const repo = maskedPnrrRepo(
       answering({
@@ -432,70 +428,98 @@ describe('the PNRR repository every surface gets', () => {
         'Dotarea unui cabinet medical individual, etapa I'
       )
     ).toEqual([
-      'CABINET MEDICAL INDIVIDUAL QA***N TE**A',
+      'CABINET MEDICAL INDIVIDUAL Q*** T***',
       'Dotarea unui cabinet medical individual, etapa I',
     ]);
   });
 
   it.each([
     // The title leaves the words of the practice out, shortens them, or has all of them.
-    ['CABINET MEDICAL INDIVIDUAL TESTESCU QAB', 'Dotare spatiu Testescu Qab', 'Te*****u Q*b'],
-    ['CABINET MEDICAL INDIVIDUAL TESTESCU QAB', 'Dotare CMI Qab Testescu', 'CMI Q*b Te*****u'],
-    ['C.M.I. TESTESCU QAB', 'Dotare cabinet medical Testescu Qab', 'medical Te*****u Q*b'],
-    ['CMI QARBIN TESTA', 'Cabinet medical individual Qarbin Testa', 'individual Qa***n Te**a'],
+    ['CABINET MEDICAL INDIVIDUAL TESTESCU QAB', 'Dotare spatiu Testescu Qab', 'T*** Q***'],
+    ['CABINET MEDICAL INDIVIDUAL TESTESCU QAB', 'Dotare CMI Qab Testescu', 'CMI Q*** T***'],
+    ['C.M.I. TESTESCU QAB', 'Dotare cabinet medical Testescu Qab', 'medical T*** Q***'],
+    ['CMI QARBIN TESTA', 'Cabinet medical individual Qarbin Testa', 'individual Q*** T***'],
     // One surname, an academic title, a word of a trade that is on no list.
-    ['CABINET MEDICAL TESTESCU', 'Dotare CMI Testescu', 'CMI Te*****u'],
-    ['CMI DR. TESTESCU QAB', 'Dotare spatiu Testescu Qab', 'spatiu Te*****u Q*b'],
-    ['CABINET CHIRURGICAL QARBIN', 'Dotare cabinet Qarbin', 'cabinet Qa***n'],
-    ['CABINET CHIRURGICAL QARBIN', 'Dotare spatiu Qarbin', 'spatiu Qa***n'],
+    ['CABINET MEDICAL TESTESCU', 'Dotare CMI Testescu', 'CMI T***'],
+    ['CMI DR. TESTESCU QAB', 'Dotare spatiu Testescu Qab', 'spatiu T*** Q***'],
+    ['CABINET CHIRURGICAL QARBIN', 'Dotare cabinet Qarbin', 'cabinet Q***'],
+    ['CABINET CHIRURGICAL QARBIN', 'Dotare spatiu Qarbin', 'spatiu Q***'],
     // The words of a form beside the name, also where the form is written in an unusual way.
     [
       'ASOCIATIE FAMILIALA TESTESCU QARBIN',
       'Dotare asociatia familiala Testescu',
-      'familiala Te*****u',
+      'familiala T***',
     ],
-    ['ASOCIATIA FAMILIALA TESTESCU QARBIN AF', 'Dotare familiala Testescu', 'familiala Te*****u'],
-    [
-      'INTREPRINDEREA TESTESCU QARBIN II',
-      'Dotare intreprinderea Testescu',
-      'intreprinderea Te*****u',
-    ],
-    ['TESTESCU QARBIN PERSOANA AUTORIZATA', 'Persoana autorizata Testescu', 'autorizata Te*****u'],
+    ['ASOCIATIA FAMILIALA TESTESCU QARBIN AF', 'Dotare familiala Testescu', 'familiala T***'],
+    ['INTREPRINDEREA TESTESCU QARBIN II', 'Dotare intreprinderea Testescu', 'intreprinderea T***'],
+    ['TESTESCU QARBIN PERSOANA AUTORIZATA', 'Persoana autorizata Testescu', 'autorizata T***'],
     // A form that is written against the name.
-    ['INTREPRINDERE INDIVIDUALA-TESTESCU', 'Dotare Testescu', 'Dotare Te*****u'],
-    ['TESTESCU-INTREPRINDERE INDIVIDUALA', 'Dotare Testescu', 'Dotare Te*****u'],
-    ['TESTESCU QAB,PERSOANA FIZICA', 'Dotare Qab, sat, Testescu', 'Q*b, sat, Te*****u'],
-    ['PERSOANA FIZICA AUTORIZATA/TESTESCU QARBIN', 'Testescu pentru Qarbin', 'pentru Qa***n'],
+    ['INTREPRINDERE INDIVIDUALA-TESTESCU', 'Dotare Testescu', 'Dotare T***'],
+    ['TESTESCU-INTREPRINDERE INDIVIDUALA', 'Dotare Testescu', 'Dotare T***'],
+    ['TESTESCU QAB,PERSOANA FIZICA', 'Dotare Qab, sat, Testescu', 'Q***, sat, T***'],
+    ['PERSOANA FIZICA AUTORIZATA/TESTESCU QARBIN', 'Testescu pentru Qarbin', 'pentru Q***'],
     // One short surname of a practice, beside a word that says what it is.
-    ['CMI QAB TESTESCU', 'Dotare C.M.I. Qab', 'C.M.I. Q*b'],
-    ['C.M.I. DR. QAB TESTESCU', 'Dotare P.F.I. Dr. Qab', 'P.F.I. Dr. Q*b'],
+    ['CMI QAB TESTESCU', 'Dotare C.M.I. Qab', 'C.M.I. Q***'],
+    ['C.M.I. DR. QAB TESTESCU', 'Dotare P.F.I. Dr. Qab', 'P.F.I. Dr. Q***'],
     // Words of a practice that hide no other word by its place.
-    ['CMI QAB TESTESCU', 'Dotare P.F.I. Qab', 'P.F.I. Q*b'],
-    ['CMI QAB TESTESCU', 'Dotare birou Qab', 'birou Q*b'],
-    ['CMI QAB TESTESCU', 'Dotare doctor Qab', 'doctor Q*b'],
-    ['CMI QAB TESTESCU', 'Dotare spatiu dr. Qab', 'dr. Q*b'],
-    ['CMI DR. QAB TESTESCU', 'Dotare spatiu Dr. Qab', 'Dr. Q*b'],
-    ['CMI DR. QAB XIW', 'Dotare cabinet Dr. Qab Xiw', 'cabinet Dr. *** ***'],
-    ['C M I QAB XIW', 'Dotare C M I Qab Xiw, etapa I', 'C M I *** ***, etapa I'],
-    ['C M I,QAB', 'Spatiu doctor Qab', 'doctor Q*b'],
-    ['C M I/QAB TESTESCU', 'Qab, sat, Testescu', 'sat, Te*****u'],
-    ['C. M. I. TESTESCU', 'Dotare spatiu Testescu, etapa I', 'Te*****u, etapa I'],
-    ['CABINET VETERINAR-CHIRURG QAB', 'Dotare cabinet Qab', 'cabinet Q*b'],
-    ['CMI DR. QAB TESTESCU', 'Dotare cabinet Dr. Qab', 'Dr. Q*b'],
-    ['CMI QAB TESTESCU', 'Dotare cabinet Qab T.', 'cabinet Q*b T.'],
-    ['CMI QAB XIW', 'Dotare cabinet Dr. Qab', 'Dr. ***'],
+    ['CMI QAB TESTESCU', 'Dotare P.F.I. Qab', 'P.F.I. Q***'],
+    ['CMI QAB TESTESCU', 'Dotare birou Qab', 'birou Q***'],
+    ['CMI QAB TESTESCU', 'Dotare doctor Qab', 'doctor Q***'],
+    ['CMI QAB TESTESCU', 'Dotare spatiu dr. Qab', 'dr. Q***'],
+    ['CMI DR. QAB TESTESCU', 'Dotare spatiu Dr. Qab', 'Dr. Q***'],
+    ['CMI DR. QAB XIW', 'Dotare cabinet Dr. Qab Xiw', 'cabinet Dr. Q*** X***'],
+    ['C M I QAB XIW', 'Dotare C M I Qab Xiw, etapa I', 'C M I Q*** X***, etapa I'],
+    ['C M I,QAB', 'Spatiu doctor Qab', 'doctor Q***'],
+    ['C M I/QAB TESTESCU', 'Qab, sat, Testescu', 'sat, T***'],
+    ['C. M. I. TESTESCU', 'Dotare spatiu Testescu, etapa I', 'T***, etapa I'],
+    ['CABINET VETERINAR-CHIRURG QAB', 'Dotare cabinet Qab', 'cabinet Q***'],
+    ['CMI DR. QAB TESTESCU', 'Dotare cabinet Dr. Qab', 'Dr. Q***'],
+    ['CMI QAB TESTESCU', 'Dotare cabinet Qab T.', 'cabinet Q*** T.'],
+    ['CMI QAB XIW', 'Dotare cabinet Dr. Qab', 'Dr. Q***'],
     // Another spelling: with or without the Romanian letters, a hyphen, capitals, the other order.
-    ['CABINET MEDICAL SUTESCU-QARBIN', 'Dotare cabinet Șuțescu Qarbin', 'Șu****u Qa***n'],
-    ['CMI ȘUTESCU QAB', 'Dotare CMI QAB SUTESCU', 'CMI Q*B SU****U'],
-    // Only short words: the code stands in for the name, and stars for its words.
-    ['CMI QAB XIW', 'Dotare cabinet Qab Xiw', 'cabinet *** ***'],
-    ['C.M.I. QAB XIW', 'Dotare C.M.I. Qab Xiw, etapa I', 'C.M.I. *** ***, etapa I'],
-    ['CABINET MEDICAL DE FAMILIE QAB XIW', 'Medicina de familie Qab Xiw', 'de familie *** ***'],
+    ['CABINET MEDICAL SUTESCU-QARBIN', 'Dotare cabinet Șuțescu Qarbin', 'Ș*** Q***'],
+    ['CMI ȘUTESCU QAB', 'Dotare CMI QAB SUTESCU', 'CMI Q*** S***'],
+    // The abbreviation written with spaces says what the other word is, too.
+    ['C M I EXPERT QXZ PFA', 'Proiect Qxz', 'Proiect Q***'],
+    // Its short words are hidden beside its other words, and nowhere else.
+    ['TESTESCU QO QAB PFA', 'Dotare spatiu Testescu Qo Qab', 'spatiu T*** Q*** Q***'],
+    ['CMI DR. QARBIN QO', 'Dotare cabinet Dr. Qarbin Qo', 'Dr. Q*** Q***'],
+    ['CMI QO XI', 'Dotare CMI Dr. Qo', 'Dr. Q***'],
+    ['QO XI PFA', 'Dotare Xi Qo', 'Dotare X*** Q***'],
+    ['QO XI PFA', 'Dotare qo xi', 'Dotare q*** x***'],
+    ['CMI QASTOR DE QO', 'Dotare CMI Qastor de Qo', 'CMI Q*** de Q***'],
+    ['CMI QO', 'Dotare CMI Qo', 'CMI Q***'],
+    ['CMI QO', 'Dotare CMI qo', 'CMI q***'],
+    ['QASTOR-QO PFA', 'Ferma Qastor-qo', 'Ferma Q***'],
+    ['QO-QASTOR PFA', 'Ferma qo-Qastor', 'Ferma q***'],
+    ['QO PFA', 'Dotare PFA qo', 'PFA q***'],
+    ['QO XI PFA', 'Dotare PFA Qo Z. Xi', 'PFA Q*** Z. X***'],
+    [
+      'TESTESCU A. QARBIN PFA',
+      'Modernizare a fermei Testescu Qarbin, etapa I',
+      'a fermei T*** Q***, etapa I',
+    ],
+    [
+      'TESTESCU I. QARBIN PFA',
+      'Dezvoltare ferma Testescu Qarbin, etapa I',
+      'ferma T*** Q***, etapa I',
+    ],
+    ['CMI QARBIN E', 'Dotare CMI Qarbin, corp E', 'CMI Q***, corp E'],
+    ['QARBIN LA PFA', 'Dotare Qarbin la ferma', 'Dotare Q*** la ferma'],
+    // Only a hyphen or an apostrophe joins the parts of a word.
+    ['CMI DR. QARBIN', 'Dotare Cabinet Qarbin/Qastor/Qopa', 'Cabinet Q***/Q***/Q***'],
+    ['TESTESCU QARBIN PFA', 'Testescu/2022/Qarbin utilaje', 'T***/2022/Q*** utilaje'],
+    // The parts of one word show one letter, as the word does in the name.
+    ['QASTOR-XIW QARBIN PFA', 'Ferma Qastor-Xiw Qarbin', 'Ferma Q*** Q***'],
+    // Only short words: hidden like any other.
+    ['CMI QAB XIW', 'Dotare cabinet Qab Xiw', 'cabinet Q*** X***'],
+    ['C.M.I. QAB XIW', 'Dotare C.M.I. Qab Xiw, etapa I', 'C.M.I. Q*** X***, etapa I'],
+    ['CABINET MEDICAL DE FAMILIE QAB XIW', 'Medicina de familie Qab Xiw', 'de familie Q*** X***'],
     // A sole trader with an initial, whose title leaves it out.
-    ['TESTESCU A QAB PFA', 'Dotare spatiu Testescu Qab', 'spatiu Te*****u Q*b'],
-    ['TESTESCU A QAB PFA', 'Testescu pentru Qab', 'pentru Q*b'],
+    ['TESTESCU A QAB PFA', 'Dotare spatiu Testescu Qab', 'spatiu T*** Q***'],
+    ['TESTESCU A QAB PFA', 'Testescu pentru Qab', 'pentru Q***'],
     // A part of a compound name, with an initial between.
-    ['QARBIN TESTESCU A QAB PFA', 'Dotare spatiu Testescu A Qab', 'spatiu Te*****u A Q*b'],
+    ['QARBIN TESTESCU A QAB PFA', 'Dotare spatiu Testescu A Qab', 'spatiu T*** A*** Q***'],
   ])('hides the person of %s in the title "%s"', async (name, title, end) => {
     const [, served] = await servedTitle(name, title);
     expect(served?.endsWith(end)).toBe(true);
@@ -518,27 +542,27 @@ describe('the PNRR repository every surface gets', () => {
 
     it.each([
       // One marker, or two.
-      ['CMI DR QASTOR ANA digitalizare', 'CMI DR QA***R A*A digitalizare'],
-      ['Dotare CMI Qastor Elena și CMI Qarbin', 'Dotare CMI Qa***r El**a și CMI Qa***n'],
-      ['MODERNIZAREA CABINETELOR DR. QARBIN SI DR. QOPA', 'DR. QA***N SI DR. QO*A'],
-      ['CABINET MEDICAL Q.T. QARBIN - TESTA ȘI DR. QOPA X. QASTOR-QU', 'ȘI DR. QO*A X. QA***R-QU'],
-      ['ACHIZIȚIE ECHIPAMENTE MEDICALE DR QOP', 'MEDICALE DR Q*P'],
+      ['CMI DR QASTOR ANA digitalizare', 'CMI DR Q*** A*** digitalizare'],
+      ['Dotare CMI Qastor Elena și CMI Qarbin', 'Dotare CMI Q*** E*** și CMI Q***'],
+      ['MODERNIZAREA CABINETELOR DR. QARBIN SI DR. QOPA', 'DR. Q*** SI DR. Q***'],
+      ['CABINET MEDICAL Q.T. QARBIN - TESTA ȘI DR. QOPA X. QASTOR-QU', 'ȘI DR. Q*** X. Q***-QU'],
+      ['ACHIZIȚIE ECHIPAMENTE MEDICALE DR QOP', 'MEDICALE DR Q***'],
       // The marker in any case and form, and against the name.
-      ['Renovare cabinet medical în sat, dr.Qastor Elena', 'în sat, dr.Qa***r El**a'],
-      ['Reabilitarea cabinetelor dr Qarbin si dr Qastor din Qurtea', 'dr Qa***r din Qurtea'],
-      ['Dotarea cabinetului Qastor', 'cabinetului Qa***r'],
-      ['Dotare C.M.I. Qastor', 'C.M.I. Qa***r'],
-      ['Dotare C M I Qastor', 'C M I Qa***r'],
+      ['Renovare cabinet medical în sat, dr.Qastor Elena', 'în sat, dr.Q*** E***'],
+      ['Reabilitarea cabinetelor dr Qarbin si dr Qastor din Qurtea', 'dr Q*** din Qurtea'],
+      ['Dotarea cabinetului Qastor', 'cabinetului Q***'],
+      ['Dotare C.M.I. Qastor', 'C.M.I. Q***'],
+      ['Dotare C M I Qastor', 'C M I Q***'],
       // What a practice is stands between.
       ['Dotare cabinet medical individual de familie', 'cabinet medical individual de familie'],
-      ['Dotare cabinet medical individual Qastor', 'medical individual Qa***r'],
-      ['Dotare cabinet stomatologic Dr. Qastor', 'cabinet stomatologic Dr. Qa***r'],
+      ['Dotare cabinet medical individual Qastor', 'medical individual Q***'],
+      ['Dotare cabinet stomatologic Dr. Qastor', 'cabinet stomatologic Dr. Q***'],
       // It ends at a comma, a bracket, a joining word in any case, and after four words.
-      ['Dotare cabinet Qastor, Etapa Finala', 'cabinet Qa***r, Etapa Finala'],
-      ['Dotare cabinet Qastor (Etapa Finala)', 'cabinet Qa***r (Etapa Finala)'],
-      ['DOTARE CMI QASTOR CU ECHIPAMENTE MEDICALE', 'CMI QA***R CU ECHIPAMENTE MEDICALE'],
-      ['DOTARE CMI QASTOR PRIN ACHIZITIE', 'CMI QA***R PRIN ACHIZITIE'],
-      ['DOTARE CMI QASTOR ELENA ANA MARIA ECHIPAMENTE', 'QA***R EL**A A*A MA**A ECHIPAMENTE'],
+      ['Dotare cabinet Qastor, Etapa Finala', 'cabinet Q***, Etapa Finala'],
+      ['Dotare cabinet Qastor (Etapa Finala)', 'cabinet Q*** (Etapa Finala)'],
+      ['DOTARE CMI QASTOR CU ECHIPAMENTE MEDICALE', 'CMI Q*** CU ECHIPAMENTE MEDICALE'],
+      ['DOTARE CMI QASTOR PRIN ACHIZITIE', 'CMI Q*** PRIN ACHIZITIE'],
+      ['DOTARE CMI QASTOR ELENA ANA MARIA ECHIPAMENTE', 'Q*** E*** A*** M*** ECHIPAMENTE'],
     ])('hides it after its marker: "%s"', async (text, end) => {
       expect((await title('CMI DR. QARBIN TESTA', text))?.endsWith(end)).toBe(true);
     });
@@ -557,13 +581,13 @@ describe('the PNRR repository every surface gets', () => {
       ...['CMI', 'Dr', 'doctor'],
       ...['cabinet', 'cabinetul', 'cabinetului', 'cabinete', 'cabinetele', 'cabinetelor'],
     ])('knows the marker "%s"', async (marker) => {
-      expect(await title('CMI QARBIN', `Dotare ${marker} Qastor`)).toBe(`Dotare ${marker} Qa***r`);
+      expect(await title('CMI QARBIN', `Dotare ${marker} Qastor`)).toBe(`Dotare ${marker} Q***`);
     });
 
-    it('needs no word of a practice in the name, and hides whole where the name has no mask', async () => {
-      expect(await title('QADU I. DANA', 'Cabinet Qadu')).toBe('Cabinet Qa*u');
-      expect(await title('CMI QAB XIW', 'Cabinet Qastor')).toBe('Cabinet ***');
-      expect(await title('CABINET MEDICAL INDIVIDUAL', 'Cabinet Qastor')).toBe('Cabinet ***');
+    it('needs no word of a practice in the name, and hides a word that the name does not have', async () => {
+      expect(await title('QADU I. DANA', 'Cabinet Qadu')).toBe('Cabinet Q***');
+      expect(await title('CMI QAB XIW', 'Cabinet Qastor')).toBe('Cabinet Q***');
+      expect(await title('CABINET MEDICAL INDIVIDUAL', 'Cabinet Qastor')).toBe('Cabinet Q***');
     });
 
     it('hides the same words in a row whose type says a person too', async () => {
@@ -581,13 +605,13 @@ describe('the PNRR repository every surface gets', () => {
       );
       const read = (await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap();
       expect(new Set(read.items.map((item) => item.contractTitle))).toEqual(
-        new Set(['DOTARE CMI QA***R EL**A A*A MA**A ECHIPAMENTE'])
+        new Set(['DOTARE CMI Q*** E*** A*** M*** ECHIPAMENTE'])
       );
     });
 
     it('does not need a place, and leaves the title of a company alone', async () => {
       const none = { countyName: null, localityName: null };
-      expect(await title('CMI QARBIN', 'Dotare cabinet Qluj', none)).toBe('Dotare cabinet Ql*j');
+      expect(await title('CMI QARBIN', 'Dotare cabinet Qluj', none)).toBe('Dotare cabinet Q***');
       const row = {
         beneficiaryCui: COMPANY,
         beneficiaryName: COMPANY_NAME,
@@ -632,14 +656,12 @@ describe('the PNRR repository every surface gets', () => {
       }),
       forms().repo
     );
-    const served = page(
-      rows.map((row) => ({ ...row, beneficiaryName: 'Te*****u Fi***v Al******a PFA' }))
-    );
+    const served = page(rows.map((row) => ({ ...row, beneficiaryName: 'T*** F*** A*** PFA' })));
     expect((await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(served);
     expect((await repo.listCommitments(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(served);
   });
 
-  it('hides a name of only short words that a title repeats, for which no name is served', async () => {
+  it('hides a name of only short words that a title repeats', async () => {
     const row = {
       beneficiaryCui: PERSON,
       beneficiaryName: 'QAB XIW PFA',
@@ -654,11 +676,14 @@ describe('the PNRR repository every surface gets', () => {
       }),
       forms().repo
     );
-    const hidden = { beneficiaryName: null, contractTitle: 'Lucrări pentru *** ***, în zona ABC' };
+    const hidden = {
+      beneficiaryName: 'Q*** X*** PFA',
+      contractTitle: 'Lucrări pentru X*** Q***, în zona ABC',
+    };
     expect((await repo.listProjects(NO_FILTER, NO_PAGE))._unsafeUnwrap()).toEqual(
       page([
         { ...row, ...hidden },
-        { ...partial, beneficiaryName: null },
+        { ...partial, beneficiaryName: 'Q*** X*** PFA' },
       ])
     );
     expect((await repo.getCommitment('c1'))._unsafeUnwrap()).toEqual({ ...row, ...hidden });
@@ -715,7 +740,7 @@ describe('the PNRR repository every surface gets', () => {
         expect(one).toMatchObject({
           ...row,
           ...over,
-          beneficiaryName: 'Te*****u Fi***v',
+          beneficiaryName: 'T*** F***',
           contractTitle: null,
           contractTitleWithheld: 'privacy',
         });
@@ -788,7 +813,7 @@ describe('the PNRR repository every surface gets', () => {
     });
     expect(
       (await repo.getProjectHistory('p1'))._unsafeUnwrap().map((row) => row.beneficiaryName)
-    ).toEqual([MASKED, 'Te*****u']);
+    ).toEqual([MASKED, 'T***']);
     expect((await repo.getCommitment('c1'))._unsafeUnwrap()).toMatchObject({
       beneficiaryName: MASKED,
     });
@@ -821,7 +846,7 @@ describe('the PNRR repository every surface gets', () => {
       announcement: { applicantCui: PERSON, applicantName: MASKED, projectName: 'Proiect' },
       lots: [{ lotKey: 'l1' }],
       contractors: [
-        { contractorCui: PERSON, contractorName: 'Te*****u Fi***v' },
+        { contractorCui: PERSON, contractorName: 'T*** F***' },
         { contractorCui: null, contractorName: 'FOREIGN LTD' },
       ],
     });

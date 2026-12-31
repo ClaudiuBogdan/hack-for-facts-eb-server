@@ -28,7 +28,7 @@ const COMPANY = '9921004' as Cui;
 const ROOT = '9921005' as Cui;
 
 const PERSON_NAME = 'TESTESCU FICTIV PFA';
-const PERSON_MASKED = 'TE*****U FI***V PFA';
+const PERSON_MASKED = 'T*** F*** PFA';
 
 /** A forms read that takes PERSON, and records what it was asked. */
 const forms = (answer: 'ok' | 'fails' = 'ok') => {
@@ -159,11 +159,11 @@ describe('the identity repository every caller gets', () => {
     expect(served).toMatchObject({
       cui: PERSON,
       name: PERSON_MASKED,
-      normalizedName: 'te*****u fi***v pfa',
+      normalizedName: 't*** f*** pfa',
       countyName: 'Cluj',
     });
     // The listed keys with plain values, and the source name masked; nothing else.
-    expect(served?.attrs).toEqual({ source_name: 'Te*****u Fi***v', minted: true, category: 'x' });
+    expect(served?.attrs).toEqual({ source_name: 'T*** F***', minted: true, category: 'x' });
     expect(JSON.stringify(served)).not.toMatch(/TESTESCU|Testescu Fictiv|testescu/u);
     expect(f.asked).toEqual([[PERSON]]);
   });
@@ -240,7 +240,7 @@ describe('the identity repository every caller gets', () => {
       forms().repo
     );
     expect((await repo.searchByName('testescu', 5))._unsafeUnwrap()).toMatchObject([
-      { cui: PERSON, name: PERSON_MASKED, normalizedName: 'te*****u fi***v pfa' },
+      { cui: PERSON, name: PERSON_MASKED, normalizedName: 't*** f*** pfa' },
     ]);
     expect((await repo.resolve('testescu fictiv'))._unsafeUnwrap()).toMatchObject({
       org: { name: PERSON_MASKED },
@@ -437,7 +437,7 @@ describe('the flows repository every caller gets', () => {
     const page = (await repo.listFlows(ROOT, { direction: 'out', limit: 3 }))._unsafeUnwrap();
     expect(page.items.map((item) => [item.payerName, item.payeeName])).toEqual([
       ['ROOT TEST SA', PERSON_MASKED],
-      ['Te*****u Fi***v', 'ALFA TEST SRL'],
+      ['T*** F***', 'ALFA TEST SRL'],
       ['ROOT TEST SA', 'NO CODE NAME'],
     ]);
     expect(page.next).toBe('cursor-1');
@@ -539,10 +539,7 @@ describe('withMaskedNamePairs', () => {
         { beneficiaryCui: COMPANY, beneficiaryName: 'ALFA TEST SRL', amount: '5.00' },
       ],
       byKey: new Map([
-        [
-          'k',
-          [{ cui: PERSON, name: 'Te*****u Fi***v', nested: { cui: ROOT, name: 'ROOT TEST SA' } }],
-        ],
+        ['k', [{ cui: PERSON, name: 'T*** F***', nested: { cui: ROOT, name: 'ROOT TEST SA' } }]],
       ]),
     });
     expect(f.asked).toEqual([[PERSON, COMPANY, ROOT]]);

@@ -115,8 +115,8 @@ describe('global search: hits of a natural-person form', () => {
     const company = result.hits.find((hit) => hit.docKey === '123');
     expect(company).toMatchObject({
       docType: 'company',
-      title: 'TE*****U FI***V PFA',
-      company: { name: 'TE*****U FI***V PFA', legalForm: 'PFA' },
+      title: 'T*** F*** PFA',
+      company: { name: 'T*** F*** PFA', legalForm: 'PFA' },
     });
     // Nothing of the index document travels with a masked hit.
     expect(company?.attrs).toEqual({});
@@ -150,7 +150,7 @@ describe('global search: hits of a natural-person form', () => {
     const ngo = result.hits.find((hit) => hit.docKey === '789');
     expect(ngo).toMatchObject({
       docType: 'ngo',
-      title: 'TE*****U FI***V',
+      title: 'T*** F***',
       snippet: null,
     });
     expect(ngo?.attrs).toEqual({});
@@ -173,7 +173,7 @@ describe('global search: hits of a natural-person form', () => {
       await makeGlobalSearch({ ...deps, meiliClient: meili.client }, { q: 'cabinet' })
     )._unsafeUnwrap();
     expect(result.hits.map(({ docType, title }) => ({ docType, title }))).toEqual([
-      { docType: 'pnrr_entity', title: 'CABINET MEDICAL INDIVIDUAL TE*****U FI***V' },
+      { docType: 'pnrr_entity', title: 'CABINET MEDICAL INDIVIDUAL T*** F***' },
     ]);
     expect(JSON.stringify(result)).not.toMatch(/TESTESCU|Testescu|FICTIV/u);
   });
@@ -211,7 +211,7 @@ describe('global search: hits of a natural-person form', () => {
     // The registry now says the code is a natural-person form; the page comes from the cache.
     persons.push('123');
     const second = (await makeGlobalSearch(deps, { q: 'testescu' }))._unsafeUnwrap();
-    expect(second.hits.find((hit) => hit.docKey === '123')?.title).toBe('TE*****U FI***V PFA');
+    expect(second.hits.find((hit) => hit.docKey === '123')?.title).toBe('T*** F*** PFA');
     expect(meili.searchEntities).toHaveBeenCalledTimes(1);
     expect(f.asked).toHaveLength(2);
   });

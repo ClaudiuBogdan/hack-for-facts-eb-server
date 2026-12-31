@@ -766,7 +766,7 @@ describe('a contract-award record’s details for a records row', () => {
   });
   it('never names a person buyer by code', () => {
     for (const [displayKind, name] of [
-      ['person_masked', 'Io** Po****'],
+      ['person_masked', 'I*** P***'],
       ['unknown', null],
     ] as const) {
       const one = caMoneyRecordDetailOf(

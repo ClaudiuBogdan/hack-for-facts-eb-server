@@ -112,7 +112,7 @@ describe('search highlights (repository edge)', () => {
       row('2', '14399840', 'COMUNA EXEMPLU', CODED_NAME),
       row('3', '14399840', CODED_NAME, null),
       // Served masked (a person's code, or no code): the indexed raw name is never quoted.
-      row('4', SYNTHETIC_CNP, 'COMUNA EXEMPLU', 'PO*****U ION'),
+      row('4', SYNTHETIC_CNP, 'COMUNA EXEMPLU', 'P*** I***'),
       row('5', null, 'COMUNA EXEMPLU', ORDINARY_NAME),
     ];
     expect([...codedNamesOf(rows, 'contract_id')].map(([id, fields]) => [id, [...fields]])).toEqual(
@@ -260,7 +260,7 @@ describe('MCP record search tools', () => {
     item('2', null, CODED_NAME),
     // A CNP-shaped code (kernel P0 containment) never leaves the tool either; the repository
     // already served the person's name masked.
-    item('3', SYNTHETIC_CNP, 'PO*****U ION'),
+    item('3', SYNTHETIC_CNP, 'P*** I***'),
   ];
   const repo = {
     listContracts: () => Promise.resolve(ok({ items: ITEMS, next: null })),
@@ -289,7 +289,7 @@ describe('MCP record search tools', () => {
     ).toEqual([
       ['1', '14399840', ORDINARY_NAME],
       ['2', null, null],
-      ['3', null, 'PO*****U ION'],
+      ['3', null, 'P*** I***'],
     ]);
   });
 
@@ -507,7 +507,7 @@ describe("a person's supplier name in analysis records", () => {
                 contractId: '2',
                 displayTitle: null,
                 supplierCui: SYNTHETIC_CNP,
-                supplierName: 'PO*****U ION',
+                supplierName: 'P*** I***',
               },
             ],
           ])
@@ -545,7 +545,7 @@ describe("a person's supplier name in analysis records", () => {
     });
     expect(gql.items.map((item) => item['supplier'])).toEqual([
       { cui: '14399840', name: ORDINARY_NAME, displayName: ORDINARY_NAME, displayKind: null },
-      { cui: null, name: 'PO*****U ION', displayName: 'PO*****U ION', displayKind: null },
+      { cui: null, name: 'P*** I***', displayName: 'P*** I***', displayKind: null },
     ]);
     expect(JSON.stringify(gql)).not.toContain('POPESCU');
 
@@ -557,7 +557,7 @@ describe("a person's supplier name in analysis records", () => {
     const out = await tool?.handler({ shape: 'records', scope: { grain: 'contract' } });
     expect(namesById(out?.items as Record<string, unknown>[])).toEqual([
       ['1', 'Primaria Sibiu', ORDINARY_NAME],
-      ['2', 'Primaria Sibiu', 'PO*****U ION'],
+      ['2', 'Primaria Sibiu', 'P*** I***'],
     ]);
     expect(JSON.stringify(out)).not.toContain('POPESCU');
     expect(JSON.stringify(out)).not.toContain('supplierPerson');
