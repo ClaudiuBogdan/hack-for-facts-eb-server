@@ -685,6 +685,54 @@ describe('moneyTotals (batch)', () => {
       expect(answer?.disclosureKey).toBe('2026-11-20T00:00:00.000000Z');
     });
 
+    it.each([true, false])(
+      'checks each supplier read under the same publication (still public: %s)',
+      async (staysPublic) => {
+        const { p, reads } = port({
+          supplierRef: (_build, code) => Promise.resolve(ok(code === '999' ? null : `ref-${code}`)),
+        });
+        const seen: boolean[] = [];
+        const before = disclosure(['123', '456', '999']);
+        const after = disclosure(staysPublic ? ['123', '456'] : ['123']);
+        const result = await moneyTotals(
+          p,
+          ['123', '00456', '999'].map((supplierCode, i) => ({
+            id: String(i),
+            filters: { ...ca, supplierCode },
+          })),
+          {
+            ...before,
+            publicSupplierCodes: (options) => {
+              const fresh = options?.fresh === true;
+              seen.push(fresh);
+              return (fresh ? after : before).publicSupplierCodes();
+            },
+          },
+          CLEARS
+        );
+        expect(seen).toEqual([false, true]);
+        expect(reads.map((r) => r.supplierRef).sort()).toEqual(['ref-123', 'ref-456']);
+        if (staysPublic) {
+          // The build had no reference for 999. Its absence cannot invalidate the other reads.
+          const items = result._unsafeUnwrap();
+          expect(items.map((item) => item.filtersApplied.supplierCode)).toEqual([
+            '123',
+            '456',
+            null,
+          ]);
+          expect(items[2]?.notes.map((n) => n.key)).toEqual(['withheld_d6']);
+        } else {
+          expect(result).toMatchObject({
+            error: {
+              type: 'ServiceUnavailable',
+              message: REPUBLISHED,
+              reason: 'supplier_list_moved',
+            },
+          });
+        }
+      }
+    );
+
     it('asks for a repeat when the list is republished during a supplier read', async () => {
       const { p } = port();
       const result = await moneyTotals(

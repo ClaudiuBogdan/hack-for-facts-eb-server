@@ -922,7 +922,10 @@ export const moneyTotals = async (
   if (d6 !== undefined && readASupplier) {
     const fresh = await d6.publicSupplierCodes({ fresh: true });
     if (fresh.isErr()) return err(fresh.error);
-    if (disclosureKeyOf(fresh.value) !== disclosureKey) {
+    if (
+      disclosureKeyOf(fresh.value) !== disclosureKey ||
+      [...readCodes].some((code) => !fresh.value.has(code))
+    ) {
       return err(dataRepublished('supplier_list_moved'));
     }
   }

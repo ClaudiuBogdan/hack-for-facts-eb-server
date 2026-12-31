@@ -65,6 +65,35 @@ In `contractAmounts`, each individual supplier sum already excludes `unattribute
 
 With reported turnover of 1,250,000 RON the numerical ratio is 38%. The two sources do not establish the buyer's share of revenue, dependence or payment. Award dates, revenue recognition, annual filing periods and VAT treatment can differ. The two datasets have independent publication schedules. Keep each result's source, scope and year with its own figure.
 
+### Why some awards do not count
+
+The count `withValueCount` describes records contributing to a sum. A lower count alone cannot identify how many contracts lacked a price. Joint prices are already outside the individual subtotal.
+
+Where available, `aggregate_procurement_totals` can distinguish the first applicable reason for each exclusion. For the invented company, the following request covers the inclusive calendar year.
+
+```json
+{
+  "requests": [
+    {
+      "id": "contracts",
+      "filters": {
+        "procurementKinds": ["contract_award"],
+        "contractKinds": ["ordinary", "call_off"],
+        "buyerCode": "860101",
+        "supplierCode": "870202",
+        "from": "2024-01-01",
+        "to": "2024-12-31"
+      },
+      "valueKinds": ["awarded"]
+    }
+  ]
+}
+```
+
+Read `association_unattributed` and `no_value` separately. A joint record without a price can appear under `no_value` alone. The exclusion counts cannot establish every underlying condition.
+
+Check the returned scope, publication, time coverage and notes before comparing figures. A zero sum with no counted award rows differs from a zero price on a counted award. A withheld result cannot establish an absence of awards. If a final check detects a changed publication or lost eligibility for a supplier whose facts were read, the server refuses the entire batch. A retry may see a different publication.
+
 ### Interpreting payment counts
 
 The beneficiary ledger and the profile can cover the same activity. Their amounts must stay separate. A profile counts incoming public flows. On a yearly `pnrr_payment` row, `pnrrPayment.flowRows` gives the number of stored flows and `pnrrPayment.countBasis` explains the row's `count`. GraphQL clients can select the same fields under `Company.publicMoney.byYear`.
