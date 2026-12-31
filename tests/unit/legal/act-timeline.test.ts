@@ -612,6 +612,66 @@ describe('getActTimeline — each change once (LEG-BJN2, LEG-TCE6)', () => {
     expect(await timeline([change], [], { ...LAW, status: 'abrogat' })).toHaveLength(1);
   });
 
+  it('an act the old corpus lacks shows the repeal its text states, and nothing else as known', async () => {
+    const repealed = {
+      ...LAW,
+      bridged: false,
+      status: 'abrogat',
+      statusEvidence: { signal: 'held_text', effective_date: '2007-07-26', abrogated_by: [234] },
+    };
+    const none = { ...LAW, bridged: false };
+    const surfaces = async (act: Record<string, unknown>): Promise<unknown[]> => {
+      const acts = {
+        findActById: async () => ok(act),
+        getStatusEvents: () => {
+          throw new Error('the old record is not read');
+        },
+      };
+      const graph = {
+        incomingRefs: () => {
+          throw new Error('the old record is not read');
+        },
+      };
+      const resolvers = makeLegalResolvers({ acts, graph } as never) as unknown as Record<
+        string,
+        Record<string, (parent: unknown) => Promise<unknown>>
+      >;
+      const tool = makeLegalMcpTools({
+        acts,
+        graph,
+        searchDeps: {} as never,
+        resolveDeps: {} as never,
+        clientBaseUrl: 'https://transparenta.eu',
+      } as never).find((t) => t.name === 'get_legal_act_timeline');
+      const out = (await tool?.handler({ actId: '1' })) as {
+        items: readonly { effectiveDate: string }[];
+        meta: unknown;
+        summary: string;
+      };
+      return [
+        await resolvers['LegalAct']?.['timeline']?.(act),
+        await resolvers['LegalAct']?.['timelineComplete']?.(act),
+        out.items.map((e) => e.effectiveDate),
+        out.meta,
+        out.summary,
+      ];
+    };
+    expect(await surfaces(repealed)).toEqual([
+      [expect.objectContaining({ change: 'abrogare-totala', relatedActId: '234' })],
+      false,
+      ['2007-07-26'],
+      { complete: false, known: false },
+      expect.stringContaining('repealed from 2007-07-26; the rest of its timeline is unknown'),
+    ]);
+    expect(await surfaces(none)).toEqual([
+      null,
+      null,
+      [],
+      { complete: null, known: false },
+      expect.stringContaining('timeline unknown'),
+    ]);
+  });
+
   it('keeps another act, kind or day apart', async () => {
     expect(
       await lines(

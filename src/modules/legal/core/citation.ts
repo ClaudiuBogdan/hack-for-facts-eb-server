@@ -108,6 +108,10 @@ export const parseCitation = (raw: string): (LegalCitationKey & { issuerSlug: st
   return { actType, actNumber: num, actYear: y, issuerSlug: '' };
 };
 
+/** "HG 1/2016", "HG1/2016" and "Hotărârea Guvernului nr. 1/2016" name the issuer too, which the key leaves out. */
+export const namesGovernmentDecision = (raw: string): boolean =>
+  /^hg(?![a-z])/u.test(normalize(raw));
+
 /**
  * The query IS one citation: a type word, an optional "nr.", the number and the
  * year, and nothing else. Issuer words ("ordinul ministrului finanțelor nr.
