@@ -27,9 +27,12 @@ export const manualTime = (start = 1_800_000_000_000): ManualTime => {
   let now = start;
   let next = 0;
   const timers = new Map<number, { at: number; run: () => void }>();
-  /** Let every promise already started run to its end (real event-loop turns, not the clock). */
+  /**
+   * Let every promise already started run to its end (real event-loop turns, not the clock): the
+   * work over a list of several pieces takes a turn for each.
+   */
   const flush = async (): Promise<void> => {
-    for (let i = 0; i < 5; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+    for (let i = 0; i < 40; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
   };
   return {
     now: () => now,
