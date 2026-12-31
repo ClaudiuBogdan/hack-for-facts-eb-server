@@ -90,7 +90,9 @@ Where available, `aggregate_procurement_totals` can distinguish the first applic
 }
 ```
 
-Read `association_unattributed` and `no_value` separately. A joint record without a price can appear under `no_value` alone. The exclusion counts cannot establish every underlying condition.
+Each excluded fact has one reason. The first matching check wins. A joint award without a usable amount can fall under `not_additive` before the supplier check runs. `no_value` is a separate, later check for an otherwise additive row. Neither reason establishes that the original document lacked a price. Exclusion counts cannot establish every underlying condition.
+
+An undated award lacks the date needed for the selection. It says nothing about a payment date. A withheld supplier filter may also mean no usable mapping was found. The result does not establish a supplier's legal form. Records with a withheld supplier in a disclosure already contribute to the total.
 
 Check the returned scope, publication, time coverage and notes before comparing figures. A zero sum with no counted award rows differs from a zero price on a counted award. A withheld result cannot establish an absence of awards. If a final check detects a changed publication or lost eligibility for a supplier whose facts were read, the server refuses the entire batch. A retry may see a different publication.
 

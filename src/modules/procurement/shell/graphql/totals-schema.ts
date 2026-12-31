@@ -58,7 +58,7 @@ export const totalsTypeDefs = /* GraphQL */ `
     key: String!
     labelRo: String!
     labelEn: String!
-    "The label table's one-line meaning; null when the build has no label for the key."
+    "What the key means for totals. Null if the build has no matching label."
     meaningRo: String
     meaningEn: String
   }
