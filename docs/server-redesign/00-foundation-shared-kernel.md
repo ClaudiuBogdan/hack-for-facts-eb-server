@@ -1108,7 +1108,7 @@ sitemap files.
     build fails it).
 - **Build controls:** one build at a time per pod, across all types; a request joins a waiting
   build. A pod's first builds start at its first sitemap request, after a random stagger of up to
-  90 seconds. A list lives 24 hours and is refreshed at 20 hours plus up to an hour of jitter, the
+  5 seconds. A list lives 24 hours and is refreshed at 20 hours plus up to an hour of jitter, the
   old list serving until the new one is published. Each build has a 120-second deadline (the
   companies: 15 minutes), which
   every read of it races (a stalled read fails the build and frees the queue); the deadline, or the
