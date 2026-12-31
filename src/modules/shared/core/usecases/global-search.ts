@@ -78,6 +78,7 @@ import {
 } from '../search-generation.js';
 import {
   MAX_SERVED_CUI_DIGITS,
+  PARLIAMENT_ENTITY_DOC_TYPES,
   SEARCH_ENTITY_DOC_TYPES,
   SEARCH_ENTITY_ROLES,
   type OrgNameMatch,
@@ -460,10 +461,11 @@ const personFormIdentity = (hit: SearchHit, cui: string): SearchHit => {
 
 /** Documents whose text is legislation: it goes through the legislation mask, ids and links stay. */
 const ACT_DOC_TYPES: ReadonlySet<string> = new Set(['legal_act', 'mo_act']);
+const PARLIAMENT_DOC_TYPES: ReadonlySet<string> = new Set(PARLIAMENT_ENTITY_DOC_TYPES);
 
 /** Legislation with the whole rule, parliament with its part on identity cards, others as they are. */
 const maskedTextHit = (hit: SearchHit): SearchHit => {
-  const cardsOnly = hit.docType.startsWith('parliament_');
+  const cardsOnly = PARLIAMENT_DOC_TYPES.has(hit.docType) || hit.docType.startsWith('parliament_');
   if (!cardsOnly && !ACT_DOC_TYPES.has(hit.docType)) return hit;
   const options = { near: true, cardsOnly };
   return {

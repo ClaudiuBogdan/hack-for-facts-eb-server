@@ -526,6 +526,9 @@ export interface SearchFacet {
 // Entity-grade search doc types (§4.5) — mirrors the scrapper `entities` index
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** The parliament's kinds of entry in that index: their text follows the parliament's text rule. */
+export const PARLIAMENT_ENTITY_DOC_TYPES = ['member', 'bill', 'committee'] as const;
+
 /**
  * The `doc_type` set of the `entities` Meili palette index — the allowlist for
  * global-search filters. KEEP IN SYNC with `PALETTE_DOC_TYPES` in the scrapper's
@@ -551,9 +554,7 @@ export const SEARCH_ENTITY_DOC_TYPES = [
   'ngo',
   'organization_unclassified',
   'pnrr_entity',
-  'member',
-  'bill',
-  'committee',
+  ...PARLIAMENT_ENTITY_DOC_TYPES,
   'legal_act',
   'mo_act',
   'ins_dataset',

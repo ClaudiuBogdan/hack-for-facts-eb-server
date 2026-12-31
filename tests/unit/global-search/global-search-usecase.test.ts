@@ -284,9 +284,14 @@ describe('makeGlobalSearch — Meili ok path', () => {
     const { deps } = makeDeps({
       meili: ok(
         meiliResult({
-          hits: ['mo_act', 'parliament_speech_segment', 'bill'].map((docType) =>
-            makeHit({ ...over, docType })
-          ),
+          hits: [
+            'mo_act',
+            'member',
+            'bill',
+            'committee',
+            'parliament_speech_segment',
+            'ins_dataset',
+          ].map((docType) => makeHit({ ...over, docType })),
         })
       ),
     });
@@ -299,8 +304,9 @@ describe('makeGlobalSearch — Meili ok path', () => {
       attrs: { label },
     });
     expect(hits[0]).toMatchObject(served(`${card}, nr. ${CNP_PLACEHOLDER}`));
-    expect(hits[1]).toMatchObject(served(`${card}, nr. ${OTHER}`));
-    expect(hits[2]).toMatchObject({ title: text, snippet: `seria ${CARD}` });
+    expect(hits).toHaveLength(6);
+    for (const hit of hits.slice(1, 5)) expect(hit).toMatchObject(served(`${card}, nr. ${OTHER}`));
+    expect(hits[5]).toMatchObject({ title: text, snippet: `seria ${CARD}` });
   });
 
   it('passes q + filter + facets + clamped limit to the meili client', async () => {
