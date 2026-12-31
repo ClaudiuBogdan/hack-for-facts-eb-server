@@ -24,13 +24,14 @@ import {
   normalizeOffset,
   owningResultGuardOf,
   responsePathOf,
+  selectedFieldNames,
+  selectedSubfieldNames,
   serviceUnavailable,
   type ApiError,
   type ContributorRegistry,
   type FilterInput,
 } from '@/modules/shared/index.js';
 
-import { selectedFieldNames, selectedSubfieldNames } from './selected-fields.js';
 import {
   confirmAnafSecondaryLinks,
   lookupAnafSecondaryLinks,
