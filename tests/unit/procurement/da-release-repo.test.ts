@@ -323,6 +323,76 @@ describe('a supplier filter alone reads by resolved party ids (PROC-NPT7)', () =
   });
 });
 
+describe('a buyer and a supplier: their purchases are gathered first', () => {
+  const PAIR = { buyerFiscalCode: '4305857', supplierFiscalCode: '14399840' };
+  const lists = async (
+    filter: Parameters<DaReleaseReader['listPurchases']>[0]['filter'],
+    sort: Parameters<DaReleaseReader['listPurchases']>[0]['sort']
+  ) => {
+    const { captured } = await run(
+      (r) => r.listPurchases({ sort, filter, ...PAGE }),
+      undefined,
+      (text) => {
+        if (text.trim().startsWith('select pp.source_name, pp.portal_party_id from'))
+          return [{ source_name: 'seap', portal_party_id: '900' }];
+        if (text.trim().startsWith('select pp.party_kind'))
+          return [
+            { party_kind: 'buyer', source_name: 'seap', portal_party_id: '900' },
+            { party_kind: 'supplier', source_name: 'seap', portal_party_id: '900' },
+          ];
+        if (text.includes('supplier_names_public')) return [CLEARED_ROW];
+        if (text.includes('as total')) return [{ total: '0' }];
+        return [];
+      }
+    );
+    const texts = captured.map(({ sql }) => sql.replaceAll('"', '').replace(/\s+/gu, ' '));
+    return {
+      pages: texts.filter((text) => text.includes('p.purchase_id, p.native_id')),
+      counts: texts.filter((text) => text.includes('as total')),
+    };
+  };
+
+  it.each(['finalizationDesc', 'finalizationAsc', 'countedValueDesc'] as const)(
+    '%s: by both ids alone behind the fence, then the days, the order and the page',
+    async (sort) => {
+      const { pages, counts } = await lists(
+        { ...PAIR, finalizationTo: '2025-06-30', outcomes: ['accepted'] },
+        sort
+      );
+      expect(pages.length).toBeGreaterThan(0);
+      for (const page of pages) {
+        const [, gathered = '', rest = ''] =
+          /from \( select p\.purchase_id, [^*]*? from procurement_v3\.da_purchases p where (.*?) offset 0\) p (where .*)$/u.exec(
+            page
+          ) ?? [];
+        expect(gathered).toContain('p.buyer_party_id = any(');
+        expect(gathered).toContain('p.supplier_party_id = any(');
+        expect(gathered).not.toMatch(/finalization_day|outcome|counted/u);
+        expect(rest).toMatch(
+          /p\.finalization_day <= .*p\.outcome = any.*order by .* limit .* offset /u
+        );
+      }
+      // The total has no order and stops at its cap: one statement, as before.
+      expect(counts).toHaveLength(1);
+      expect(counts[0]).not.toContain('offset 0');
+    }
+  );
+
+  it('one party alone, none, or one purchase by its code or number reads as before', async () => {
+    for (const filter of [
+      { ...PAIR, code: 'DA1' },
+      { ...PAIR, nativeId: '1' },
+      { buyerFiscalCode: PAIR.buyerFiscalCode },
+      { supplierFiscalCode: PAIR.supplierFiscalCode },
+      {},
+    ]) {
+      const { pages } = await lists(filter, 'finalizationDesc');
+      expect(pages.length).toBeGreaterThan(0);
+      for (const page of pages) expect(page).not.toMatch(/from \( select p\.purchase_id/u);
+    }
+  });
+});
+
 describe('joins and D6', () => {
   /** A fenced lateral probe of the public party view for one purchase's buyer or supplier. */
   const lateralProbe = (alias: string, kind: string, column: string) =>
