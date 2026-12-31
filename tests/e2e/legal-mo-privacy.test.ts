@@ -169,6 +169,9 @@ const SEED = `
     -- RESTRICTED, the ONLY row of its issuer: discovery must not surface the issuer.
     ('restricted-b', 1, 'decizie', '4', 2020, 2020, 'presedintele-romaniei', 'Titlu restricționat', 12, 'unique', 'restricted');
 
+  -- signed before it was printed: the day of the issue is the day of publication
+  update legal.mo_act_publications set act_date = '2020-01-20' where mo_act_key = 'pub-a';
+
   insert into legal.mo_lifecycle_edges
     (edge_id, source_mo_act_key, relation, target_raw, target_act_type, target_act_number,
      target_act_year, target_act_id, target_mo_act_key, resolution, method, privacy_class)
@@ -372,6 +375,8 @@ describe('Monitorul counts and discovery — measured under the same gate', () =
     const summary = value(await repo!.getIssuerSummary('guvernul-romaniei'));
     expect(summary?.publicationCount).toBe(3);
     expect(summary?.topActTypes).toEqual(['ordin', 'hotarare']);
+    // the day of the issue, not of the signing
+    expect(summary?.lastIssueDate).toBe('2020-02-01');
     expect(summary?.byPartCode).toEqual([{ partCode: 'PI', count: 3 }]);
     expect(value(await repo!.getIssuerSummary('presedintele-romaniei'))).toBeNull();
     expect(value(await repo!.countPublicationsByPartForIssuer('presedintele-romaniei'))).toEqual(
@@ -394,6 +399,8 @@ describe('Monitorul counts and discovery — measured under the same gate', () =
 describe('Monitorul issues, edges and status events — gated on their own class', () => {
   it('a restricted issue is not served by lookup, browse or year range', async () => {
     expect(value(await repo!.getIssueById('2'))).toBeNull();
+    const several = value(await repo!.getIssuesByIds(['1', '2', '1', '9']));
+    expect(several.map((issue) => issue.moIssueId)).toEqual(['1']);
     expect(value(await repo!.findIssueByCoordinates('PI', '7', 1999))).toBeNull();
     const list = value(
       await repo!.listIssues({ year: { eq: 1999 } }, { page: 1, pageSize: 10 }, 'issue_date_desc')
