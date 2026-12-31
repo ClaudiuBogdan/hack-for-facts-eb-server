@@ -28,9 +28,12 @@ export interface InsEntityContextDeps {
   readonly territoryForCui?: (cui: Cui) => Promise<Result<Territory | null, ApiError>>;
 }
 
-/** Kernel anchor is a separate read; INS bridge and coverage share one snapshot. */
+/** A repository, or how to get the one of an operation: asked for only once there is an area. */
+export type InsRepoSource = InsRepo | (() => Promise<Result<InsRepo, ApiError>>);
+
+/** Kernel anchor is a separate read, done first; INS bridge and coverage share one snapshot. */
 export const resolveInsEntityContext = async (
-  repo: InsRepo,
+  source: InsRepoSource,
   deps: InsEntityContextDeps,
   rawCui: string
 ): Promise<Result<InsEntityContext | null, ApiError>> => {
@@ -44,6 +47,9 @@ export const resolveInsEntityContext = async (
   if (anchor.isErr()) return err(anchor.error);
   if (anchor.value === null) return ok(null);
   const territory = anchor.value;
+  const opened = typeof source === 'function' ? await source() : ok(source);
+  if (opened.isErr()) return err(opened.error);
+  const repo = opened.value;
   return repo.withSnapshot(async (snapshot) => {
     const resolved = await resolveInsEntityTerritory(snapshot, territory);
     if (resolved.isErr()) return err(resolved.error);
