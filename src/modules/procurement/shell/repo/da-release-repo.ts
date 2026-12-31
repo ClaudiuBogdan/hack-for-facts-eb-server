@@ -27,11 +27,14 @@ import { err, ok, type Result } from 'neverthrow';
 
 import {
   databaseError,
-  firstServedDay,
+  DIRECT_PURCHASES_FROM,
+  FIRST_DAY_READABLE_SQL,
+  FIRST_DAY_SQL,
   offsetFor,
   PURCHASES,
   PURCHASES_NAME,
   PURCHASES_TABLE,
+  registerPreparedStatement,
   servedPurchase,
   serviceUnavailable,
   timeoutError,
@@ -48,12 +51,11 @@ import {
   DISCLOSED_COLUMN_STATE_SQL,
   disclosedColumnOf,
   namedSupplierSql,
-  probeSupplierDisclosedColumn,
   type DisclosedColumn,
-  probeSupplierDisclosure,
   undisclosedSupplierSql,
   purchaseParties,
   SUPPLIER_DISCLOSURE_NAME,
+  SUPPLIER_DISCLOSURE_READABLE_SQL,
   supplierNamesByCode,
   clearedSupplierCodes,
   SUPPLIER_NAMES_NAME,
@@ -438,6 +440,11 @@ interface ResolvedWhere {
   readonly where: RawBuilder<unknown>;
   /** The filter names one supplier with public party rows, and no buyer. */
   readonly supplier?: SupplierRows;
+  /**
+   * The filter names one buyer and one supplier, and no single purchase by its code or number: the
+   * condition on their ids alone.
+   */
+  readonly pair?: RawBuilder<unknown>;
 }
 
 const isPermissionDenied = (error: unknown): boolean =>
@@ -532,7 +539,9 @@ const resolvedWhereOf = async (
           ),
           sql` or `
         )})`;
-  return { where: sql`${whereOf(rest, columns)} and ${pair}` };
+  const where = sql`${whereOf(rest, columns)} and ${pair}`;
+  // One purchase by its own code or number: its index finds it, the pair need not be gathered.
+  return rest.code === undefined && rest.nativeId === undefined ? { where, pair } : { where };
 };
 
 /**
@@ -559,6 +568,30 @@ const supplierPageIds = (
     where p.supplier_party_id = party.id and ${where} and ${keyed}
     order by ${order}
     limit ${limit + offset}) p
+  order by ${order}
+  limit ${limit} offset ${offset}`;
+
+/**
+ * The ids of one page of a pair's purchases: gathered by the ids of both parties first (the fence),
+ * then filtered, ordered and cut. PostgreSQL never joins two index reads that share a condition:
+ * with the day beside the ids it read one party's whole side (dev, 31 Dec: an ordinary purchase's
+ * older neighbours 487 ms, 11 ms this way; the largest pair's were cut off at the timeout). The
+ * list's count keeps one statement: it needs no order and stops at its cap. The columns by name:
+ * the filters', the orders' and the ids', since the API may not read every column of the table.
+ */
+const pairPageIds = (
+  pair: RawBuilder<unknown>,
+  where: RawBuilder<unknown>,
+  order: RawBuilder<unknown>,
+  limit: number,
+  offset: number
+): RawBuilder<unknown> => sql`
+  select p.purchase_id
+  from (
+    select p.purchase_id, p.source_name, p.buyer_party_id, p.supplier_party_id, p.finalization_day,
+      p.outcome, p.counted, p.counted_value, p.category_code
+    from ${PURCHASES} p where ${pair} offset 0) p
+  where ${where}
   order by ${order}
   limit ${limit} offset ${offset}`;
 
@@ -1087,10 +1120,13 @@ interface ShownDescription {
 const makeReader = (
   trx: Db,
   columns: Columns,
+  /** The publication as the opening read it in this snapshot; undefined when it did not. */
+  openedAsOf: string | null | undefined,
   markDescriptionRead: (description: ShownDescription) => void
 ): DaReleaseReader => ({
   dataAsOf: () =>
     attempt(async () => {
+      if (openedAsOf !== undefined) return openedAsOf;
       const result = await sql<{ data_as_of: string | null }>`
         select ${AS_OF_SQL} as data_as_of
         from ${RELEASE}`.execute(trx);
@@ -1102,7 +1138,7 @@ const makeReader = (
   listPurchases: async (query) => {
     const resolved = await attempt(() => resolvedWhereOf(trx, query.filter, columns));
     if (resolved.isErr()) return err(resolved.error);
-    const { where, supplier } = resolved.value;
+    const { where, supplier, pair } = resolved.value;
     const offset = offsetFor(query);
     const limit = Math.max(0, Math.min(query.pageSize, DA_LIST_MAX_DEPTH - offset));
     const phases = LIST_PHASES[query.sort];
@@ -1112,12 +1148,18 @@ const makeReader = (
       n: number,
       skip: number
     ) =>
-      sql<PurchaseRow>`
+      pair === undefined
+        ? sql<PurchaseRow>`
             ${purchaseSelect(columns)}
             where ${where} and ${extra}
             order by ${order}
             limit ${n}
-            offset ${skip}`.execute(trx);
+            offset ${skip}`.execute(trx)
+        : sql<PurchaseRow>`
+            ${purchaseSelect(columns)}
+            where p.purchase_id = any(array(
+              ${pairPageIds(pair, sql`${where} and ${extra}`, order, n, skip)}))
+            order by ${order}`.execute(trx);
     const keyedPage = () =>
       supplier === undefined || query.sort === 'countedValueDesc'
         ? page(phases.keyed, phases.keyedOrder, limit, offset)
@@ -1341,37 +1383,88 @@ const PENDING_COLUMNS = [
   ['da_items', 'item_unit_public', 'itemUnitShown'],
 ] as const satisfies readonly (readonly [string, string, keyof Columns])[];
 
-/** Which pending contract columns exist yet. Catalog reads only. */
-const probeColumns = async (trx: Db): Promise<Columns> => {
-  const result = await sql<{ table_name: string; column_name: string }>`
-    select c.relname as table_name, a.attname as column_name
-    from pg_attribute a
-    join pg_class c on c.oid = a.attrelid
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = ${DA_RELEASE_SCHEMA} and not a.attisdropped and a.attnum > 0
-      and c.relname = any(${[...new Set(PENDING_COLUMNS.map(([table]) => table))]}::text[])
-      and a.attname = any(${[...new Set(PENDING_COLUMNS.map(([, column]) => column))]}::text[])`.execute(
-    trx
-  );
-  const present = new Set(result.rows.map((row) => `${row.table_name}.${row.column_name}`));
+/** PROC-DG0B: whether this login may read the names view (its clearance gates every code). */
+const NAMES_VIEW_READABLE_SQL = sql`coalesce(
+             has_table_privilege(to_regclass(${SUPPLIER_NAMES_NAME}), 'SELECT'),
+             false
+           )`;
+
+/** What a read knows before its first purchase. */
+interface Opening {
+  readonly columns: Columns;
+  /** Whether this login may read the names view. */
+  readonly names: boolean;
+  /** The publication of the snapshot; undefined when the opening had no need to read it. */
+  readonly asOf: string | null | undefined;
+}
+
+/**
+ * The opening of a read: its time limit and everything it asks the catalogue, in ONE statement, for
+ * each statement is a trip to the database on a connection others wait for (nine trips before the
+ * first purchase, 31 Dec). Catalogue only, each table and column looked up by name, so nothing that
+ * is missing or may not be read makes it fail, and never kept: every read asks anew. The time limit
+ * holds from the next statement on.
+ */
+const OPENING_SQL = sql<{
+  pending_columns: string[] | null;
+  disclosed_column: string | null;
+  disclosure_readable: boolean | null;
+  names_view: boolean | null;
+  first_day_readable: boolean | null;
+}>`
+    select set_config('statement_timeout', ${sql.lit(String(STATEMENT_TIMEOUT_MS))}, true),
+           array(
+             select c.relname || '.' || a.attname
+             from pg_attribute a
+             join pg_class c on c.oid = a.attrelid
+             join pg_namespace n on n.oid = c.relnamespace
+             where n.nspname = ${DA_RELEASE_SCHEMA} and not a.attisdropped and a.attnum > 0
+               and c.relname = any(${[...new Set(PENDING_COLUMNS.map(([table]) => table))]}::text[])
+               and a.attname = any(${[...new Set(PENDING_COLUMNS.map(([, column]) => column))]}::text[])
+           ) as pending_columns,
+           ${DISCLOSED_COLUMN_STATE_SQL} as disclosed_column,
+           ${SUPPLIER_DISCLOSURE_READABLE_SQL} as disclosure_readable,
+           ${NAMES_VIEW_READABLE_SQL} as names_view,
+           ${FIRST_DAY_READABLE_SQL} as first_day_readable`;
+
+registerPreparedStatement('purchases_opening', OPENING_SQL);
+
+/** Opens a read. `settled` reads name suppliers and are checked against the publication at the end. */
+const openRead = async (trx: Db, settled: boolean): Promise<Opening> => {
+  const row = (await OPENING_SQL.execute(trx)).rows[0];
+  const present = new Set(row?.pending_columns);
   // A key is present only when EVERY column it needs is (a shown text needs its flag too).
   const has = (key: keyof Columns): boolean =>
     PENDING_COLUMNS.filter(([, , k]) => k === key).every(([table, column]) =>
       present.has(`${table}.${column}`)
     );
-  const disclosedColumn = await probeSupplierDisclosedColumn(trx);
-  // An unreadable gate column withholds every supplier (never the row-presence rule).
-  const supplierDisclosure = disclosedColumn !== 'denied' && (await probeSupplierDisclosure(trx));
+  const disclosedColumn = disclosedColumnOf(row?.disclosed_column);
+  const withFirstDay = row?.first_day_readable === true;
+  // Only what the read needs: each part asks for its own right.
+  const release =
+    settled || withFirstDay
+      ? (
+          await sql<{ as_of: string | null; first_day: string | null }>`
+      select ${settled ? AS_OF_SQL : sql`null::text`} as as_of,
+             ${withFirstDay ? FIRST_DAY_SQL : sql`null::text`} as first_day
+      from ${RELEASE}`.execute(trx)
+        ).rows[0]
+      : undefined;
   return {
-    supplierDisclosure,
-    listedNow: has('listedNow'),
-    itemSupersededAt: has('itemSupersededAt'),
-    titleShown: has('titleShown'),
-    itemNameShown: has('itemNameShown'),
-    itemUnitShown: has('itemUnitShown'),
-    supplierDisclosed: disclosedColumn === 'readable',
-    disclosedColumn,
-    servedFrom: await firstServedDay(trx),
+    columns: {
+      // An unreadable gate column withholds every supplier (never the row-presence rule).
+      supplierDisclosure: disclosedColumn !== 'denied' && row?.disclosure_readable === true,
+      listedNow: has('listedNow'),
+      itemSupersededAt: has('itemSupersededAt'),
+      titleShown: has('titleShown'),
+      itemNameShown: has('itemNameShown'),
+      itemUnitShown: has('itemUnitShown'),
+      supplierDisclosed: disclosedColumn === 'readable',
+      disclosedColumn,
+      servedFrom: release?.first_day ?? DIRECT_PURCHASES_FROM,
+    },
+    names: row?.names_view === true,
+    asOf: settled ? release?.as_of : undefined,
   };
 };
 
@@ -1434,12 +1527,6 @@ const probeRelease = async (
   };
 };
 
-/** PROC-DG0B: whether this login may read the names view (its clearance gates every code). */
-const NAMES_VIEW_READABLE_SQL = sql`coalesce(
-             has_table_privilege(to_regclass(${SUPPLIER_NAMES_NAME}), 'SELECT'),
-             false
-           )`;
-
 export const makeDaReleaseRepo = (db: Db, enabled: boolean): DaReleaseRepo => ({
   enabled,
   snapshot: async (read, options) => {
@@ -1457,20 +1544,13 @@ export const makeDaReleaseRepo = (db: Db, enabled: boolean): DaReleaseRepo => ({
         .setIsolationLevel('repeatable read')
         .setAccessMode('read only')
         .execute(async (trx) => {
-          await sql`set local statement_timeout = ${sql.lit(STATEMENT_TIMEOUT_MS)}`.execute(trx);
-          const columns = await probeColumns(trx);
-          if (options?.settle === true) {
-            const release = await sql<{ as_of: string | null }>`
-              select ${AS_OF_SQL} as as_of from ${RELEASE}`.execute(trx);
-            seen.asOf = release.rows[0]?.as_of ?? null;
-            seen.privacy = columns.supplierDisclosure;
-            seen.column = columns.disclosedColumn;
-            const names = await sql<{ names_view: boolean | null }>`
-              select ${NAMES_VIEW_READABLE_SQL} as names_view`.execute(trx);
-            seen.names = names.rows[0]?.names_view === true;
-          }
+          const { columns, names, asOf } = await openRead(trx, options?.settle === true);
+          seen.asOf = asOf ?? null;
+          seen.privacy = columns.supplierDisclosure;
+          seen.column = columns.disclosedColumn;
+          seen.names = names;
           return read(
-            makeReader(trx, columns, (description) => {
+            makeReader(trx, columns, asOf, (description) => {
               seen.description = description;
             })
           );

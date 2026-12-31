@@ -9,7 +9,12 @@ import {
 import pg from 'pg';
 
 type StatementName =
-  'supplier_code' | 'supplier_codes' | 'supplier_name' | 'supplier_names' | 'da_snapshot_access';
+  | 'supplier_code'
+  | 'supplier_codes'
+  | 'supplier_name'
+  | 'supplier_names'
+  | 'da_opening'
+  | 'purchases_opening';
 
 const names = new Map<string, StatementName>();
 

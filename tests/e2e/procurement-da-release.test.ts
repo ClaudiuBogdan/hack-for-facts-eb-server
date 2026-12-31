@@ -581,6 +581,48 @@ describe('after the public views and the pending columns exist, under the approv
     expect(JSON.stringify(bySupplier)).not.toContain(SECRET);
     expect(bySupplier.groups[0]?.party?.name).toBe(COMPANY_REGISTRY_NAME);
   });
+
+  it('refuses a read when a right is taken away between its opening and its end', async () => {
+    if (db === undefined) throw new Error('no database');
+    const owner = db;
+    const read = (during: () => Promise<unknown>) =>
+      deps().repo.snapshot(
+        async (opened) => {
+          const page = await opened.listPurchases({
+            sort: 'finalizationDesc',
+            filter: { supplierFiscalCode: COMPANY.fiscalCode ?? '' },
+            page: 1,
+            pageSize: 5,
+          });
+          expect(page._unsafeUnwrap().rows.length).toBeGreaterThan(0);
+          await during();
+          return page;
+        },
+        { settle: true }
+      );
+    expect((await read(async () => undefined)).isOk()).toBe(true);
+    for (const table of ['supplier_disclosure', 'supplier_names_public']) {
+      const relation = sql.table(`procurement_v3.${table}`);
+      try {
+        const refused = await read(() =>
+          sql`revoke select on ${relation} from procurement_api_read`.execute(owner)
+        );
+        expect(refused._unsafeUnwrapErr(), table).toMatchObject({
+          type: 'ServiceUnavailable',
+          reason: 'not_readable',
+        });
+        // The next read finds the right gone at its opening: the supplier is withheld.
+        const next = await listDaPurchases(deps(), {
+          ...ALL,
+          filter: { supplierFiscalCode: COMPANY.fiscalCode ?? '' },
+        });
+        expect(next._unsafeUnwrap().items, table).toEqual([]);
+      } finally {
+        await sql`grant select on ${relation} to procurement_api_read`.execute(owner);
+      }
+    }
+    expect((await read(async () => undefined)).isOk()).toBe(true);
+  });
 });
 
 describe('PROC-DG0B: a supplier code is filtered and shown only with the names view clearing it', () => {
