@@ -15,6 +15,7 @@
  */
 
 import { GraphQLError } from 'graphql';
+import { ok, type Result } from 'neverthrow';
 
 import { GRAPHQL_ERROR_CODE, type ApiError } from '@/modules/shared/index.js';
 
@@ -66,7 +67,7 @@ export interface InsLegacyResolverDeps {
   readonly repo: InsRepo;
   readonly territoryForCui?: InsContributorDeps['territoryForCui'];
   /** App-owned operation repository; standalone resolver tests may use repo. */
-  readonly repoForContext?: (context: unknown) => Promise<InsRepo>;
+  readonly repoForContext?: (context: unknown) => Promise<Result<InsRepo, ApiError>>;
 }
 
 const toGraphqlError = (error: ApiError): GraphQLError =>
@@ -571,8 +572,16 @@ const latestPeriodOf = (o: InsObservationView | null): string | null =>
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const makeInsLegacyResolvers = (deps: InsLegacyResolverDeps): Record<string, unknown> => {
-  const repoFor = (context: unknown): Promise<InsRepo> =>
-    deps.repoForContext?.(context) ?? Promise.resolve(deps.repo);
+  const openRepo = (context: unknown): Promise<Result<InsRepo, ApiError>> =>
+    deps.repoForContext?.(context) ?? Promise.resolve(ok(deps.repo));
+  const repoFor = async (context: unknown): Promise<InsRepo> => {
+    const opened = await openRepo(context);
+    if (opened.isErr())
+      throw new GraphQLError(opened.error.message, {
+        extensions: { code: opened.error.type === 'Timeout' ? 'TIMEOUT' : 'SERVICE_UNAVAILABLE' },
+      });
+    return opened.value;
+  };
 
   const dimensionsFor = async (repo: InsRepo, datasetCode: string): Promise<GqlDimension[]> => {
     const dims = await listDimensions(repo, datasetCode);
@@ -661,7 +670,7 @@ export const makeInsLegacyResolvers = (deps: InsLegacyResolverDeps): Record<stri
   return {
     Entity: {
       ins: async (parent: { cui: string }, _args: unknown, context: unknown) => {
-        const contributor = makeInsContributor(await repoFor(context), {
+        const contributor = makeInsContributor(() => openRepo(context), {
           ...(deps.territoryForCui === undefined ? {} : { territoryForCui: deps.territoryForCui }),
         });
         const profile = await contributor.profileSlice(parent.cui);

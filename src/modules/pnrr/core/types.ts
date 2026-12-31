@@ -244,6 +244,17 @@ export type PnrrDashboardObservation = Pick<
 };
 
 /**
+ * Average exchange rates of the year of the source's list, or of the newest year that has them:
+ * lei for one unit, as decimal text. `months` counts the months from January that they cover.
+ */
+export interface PnrrExchangeRates {
+  readonly year: number;
+  readonly months: number;
+  readonly ronPerEur: string;
+  readonly ronPerUsd: string;
+}
+
+/**
  * The dashboard server's fixed input for one active scoped MIPE release: the
  * release, its publisher-reported national figures and every public
  * observation of the release's own MIPE projects snapshot, canonical or not.
@@ -251,6 +262,8 @@ export type PnrrDashboardObservation = Pick<
 export interface PnrrDashboardSnapshot {
   readonly release: PnrrRelease;
   readonly program: PnrrOverview['program'];
+  /** Null while the rates cannot be read: the reader then converts nothing. */
+  readonly exchangeRates: PnrrExchangeRates | null;
   readonly observations: readonly PnrrDashboardObservation[];
 }
 

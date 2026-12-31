@@ -10,7 +10,7 @@
 
 import './shell/db/schema.js';
 
-import { GraphQLError } from 'graphql';
+import { err, type Result } from 'neverthrow';
 
 import { makeInsContributor, type InsContributorDeps } from './shell/contributor.js';
 import { makeInsLegacyResolvers } from './shell/graphql/legacy/resolvers.js';
@@ -32,6 +32,7 @@ import type {
   GraphqlSlice,
   KernelMcpTool,
   AnnualPopulationPort,
+  ApiError,
   ProdDatabase,
   SitemapListSource,
   SourceContributor,
@@ -87,22 +88,18 @@ export const makeInsNativeModule = (deps: InsNativeModuleDeps): InsNativeModule 
       repo,
       ...(deps.territoryForCui === undefined ? {} : { territoryForCui: deps.territoryForCui }),
       ...(deps.repo === undefined && {
-        repoForContext: async (context: unknown): Promise<InsRepo> => {
+        repoForContext: async (context: unknown): Promise<Result<InsRepo, ApiError>> => {
           const session = (context as { insReadSession?: InsReadSession } | null)?.insReadSession;
-          if (session === undefined) {
-            throw new GraphQLError('INS operation session unavailable', {
-              extensions: { code: 'SERVICE_UNAVAILABLE' },
+          if (session === undefined)
+            return err({
+              type: 'ServiceUnavailable',
+              message: 'INS operation session unavailable',
             });
-          }
-          const result = await session.getRepo();
-          if (result.isErr()) {
-            throw new GraphQLError(result.error.message, {
-              extensions: {
-                code: result.error.type === 'Timeout' ? 'TIMEOUT' : 'SERVICE_UNAVAILABLE',
-              },
-            });
-          }
-          return result.value;
+          return (await session.getRepo()).mapErr((error) =>
+            error.type === 'Timeout'
+              ? error
+              : { type: 'ServiceUnavailable', message: error.message }
+          );
         },
       }),
     }),

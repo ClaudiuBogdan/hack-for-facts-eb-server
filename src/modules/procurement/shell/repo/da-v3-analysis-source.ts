@@ -190,8 +190,8 @@ interface Ctx {
   readonly supplierKeys?: readonly PartyKey[];
   /**
    * PROC-5AZG: the read's buyer code (leading zeros dropped) and its public party keys, read in
-   * this snapshot by `withBuyerKeys`. A live buyer scope of that code binds these ids instead of
-   * the party-id subquery.
+   * this snapshot by `withBuyerKeys` or `withPairKeys`. A live buyer scope of that code binds these
+   * ids instead of the party-id subquery.
    */
   readonly buyerKeys?: { readonly code: string; readonly keys: readonly PartyKey[] };
 }
@@ -428,6 +428,18 @@ interface Facts {
 const partyIds = (kind: 'buyer' | 'supplier', column: Sql, code: string, gate: Sql = sql``): Sql =>
   sql`(p.source_name, ${column}) in (select pp.source_name, pp.portal_party_id from ${PARTIES} pp
       where pp.party_kind = ${kind} and pp.fiscal_code_status = 'valid' and pp.fiscal_code_clean = ${code}${gate})`;
+
+/** One party's rows, read id by id: its ids, and the column of the purchases that holds them. */
+interface PartyRows {
+  readonly ids: Sql;
+  readonly column: Sql;
+}
+
+/** The distinct ids of one valid party code; its own (source, id) pairs are the scope's condition. */
+const partyIdsOf = (kind: 'buyer' | 'supplier', code: string, gate: Sql = sql``): Sql =>
+  sql`select distinct pp.portal_party_id from ${PARTIES} pp
+      where pp.party_kind = ${kind} and pp.fiscal_code_status = 'valid'
+        and pp.fiscal_code_clean = ${code}${gate}`;
 
 /** Match each ID only within its own source. Both columns come from fixed SQL fragments. */
 const partyIdsCondition = (keys: readonly PartyKey[], column: Sql): Sql => {
@@ -715,14 +727,14 @@ const windowOn = (day: Sql, scope: AnalysisScope): { dated: Sql; bounded: boolea
     : { dated: sql`true`, bounded: false };
 };
 
-/** A scope of one supplier code and no other filter (`grain` only picks the source; PROC-Z6GX). */
-const isSupplierOnly = (
-  scope: AnalysisScope
-): scope is AnalysisScope & { readonly supplierCui: string } =>
-  scope.supplierCui !== undefined &&
-  Object.entries(scope).every(
-    ([field, value]) => value === undefined || field === 'supplierCui' || field === 'grain'
+/** The code of a scope of one party and no other filter (`grain` only picks the source), else null. */
+const onlyParty = (scope: AnalysisScope, party: 'supplierCui' | 'authorityCui'): string | null => {
+  const code = scope[party];
+  const alone = Object.entries(scope).every(
+    ([field, value]) => value === undefined || field === party || field === 'grain'
   );
+  return code !== undefined && alone ? withoutLeadingZeros(code) : null;
+};
 
 /**
  * Compile a scope over the facts that answer it: the smallest covering rollup,
@@ -908,6 +920,52 @@ const withSupplierKeys = async (
   // The buyers join as one hash for the rest of this transaction (as `hashSupplierJoin`).
   if (scope.buyerSiruta === undefined) await sql`set local enable_nestloop = off`.execute(ctx.trx);
   return { ...ctx, supplierKeys: keys.rows };
+};
+
+/** What the scope of `withPairKeys` may hold: one buyer, one supplier and a window. */
+const PAIR_FIELDS: ReadonlySet<string> = new Set([
+  'grain',
+  'authorityCui',
+  'supplierCui',
+  'year',
+  'from',
+  'to',
+]);
+
+/**
+ * A records page of one buyer and one supplier, largest first, binds both sides' party ids, read
+ * first, as `withBuyerKeys` does. With subqueries the page was read from the supplier's side alone:
+ * every purchase of a national supplier in the window was fetched to keep the buyer's few (dev,
+ * 31 Dec: 114,174 pages for the largest pair, 2,170 this way, and never more for smaller ones).
+ * Bound, the planner reads the smaller side, or meets the indexes of both.
+ * Largest first only: in date order bound ids can make the planner walk the table by day, which is
+ * worse than the subqueries. Any other order or filter keeps them.
+ * The supplier's ids are read only once the names view cleared its code; any other code keeps
+ * matching nothing.
+ */
+const withPairKeys = async (ctx: Ctx, scope: AnalysisScope, sort: string): Promise<Ctx> => {
+  if (
+    sort !== 'value_desc' ||
+    scope.authorityCui === undefined ||
+    scope.supplierCui === undefined ||
+    Object.entries(scope).some(
+      ([field, value]) => value !== undefined && !PAIR_FIELDS.has(field)
+    ) ||
+    !ctx.privacy ||
+    ctx.clearedSupplier !== withoutLeadingZeros(scope.supplierCui)
+  )
+    return ctx;
+  const code = withoutLeadingZeros(scope.authorityCui);
+  const keys = await sql<PartyKey & { readonly party_kind: string }>`
+    select pp.party_kind, pp.source_name, pp.portal_party_id from ${PARTIES} pp
+    where pp.party_kind = 'buyer' and pp.fiscal_code_status = 'valid' and pp.fiscal_code_clean = ${code}
+    union all
+    select pp.party_kind, pp.source_name, pp.portal_party_id from ${PARTIES} pp
+    where pp.party_kind = 'supplier' and pp.fiscal_code_status = 'valid'
+      and pp.fiscal_code_clean = ${ctx.clearedSupplier}${disclosedPartySql(ctx.disclosedColumn)}
+    order by 1, 2, 3`.execute(ctx.trx);
+  const of = (kind: string) => keys.rows.filter((key) => key.party_kind === kind);
+  return { ...ctx, buyerKeys: { code, keys: of('buyer') }, supplierKeys: of('supplier') };
 };
 
 const supplierRows = (
@@ -1858,7 +1916,8 @@ export const makeDaV3AnalysisSource = (
       db,
       STATEMENT_TIMEOUT_MS,
       gen.buildId,
-      async (ctx) => {
+      async (opened) => {
+        const ctx = await withPairKeys(opened, scope, page.sort);
         // The page lists purchases (live rows, parties probed per row); its total is a count
         // (a rollup when one covers it, else the live rows joined plainly).
         const c = compile(ctx, scope, undefined, true, true);
@@ -1902,28 +1961,40 @@ export const makeDaV3AnalysisSource = (
         // not by (source, id): a supplier mostly keeps one id across both sources and the index
         // has no source; `where` still keeps only the code's own (source, id) pairs. Only for a code
         // the scope reads at all (PROC-DG0B): otherwise the page stays as it was, matching nothing.
-        const code = isSupplierOnly(scope) ? withoutLeadingZeros(scope.supplierCui) : null;
-        const supplierCode = ctx.privacy && ctx.clearedSupplier === code ? code : null;
+        const code = onlyParty(scope, 'supplierCui');
+        const supplierRows: PartyRows | null =
+          code !== null && ctx.privacy && ctx.clearedSupplier === code
+            ? {
+                ids: partyIdsOf('supplier', code, disclosedPartySql(ctx.disclosedColumn)),
+                column: sql`p.supplier_party_id`,
+              }
+            : null;
+        // One buyer code and nothing else, in value order, the same way through the platform's
+        // (buyer_party_id, counted_value, purchase_id) index: as one join every purchase of the
+        // buyer was read and sorted (dev, 31 Dec: 95,000 purchases, cut off at 15 s; 6 ms this way).
+        const buyer = onlyParty(scope, 'authorityCui');
+        const buyerRows: PartyRows | null =
+          buyer === null
+            ? null
+            : { ids: partyIdsOf('buyer', buyer), column: sql`p.buyer_party_id` };
         const rowsFrom = (
           extra: Sql,
           order: Sql,
           limit: number,
           offset: number,
-          perParty: boolean
+          each: PartyRows | null
         ): Sql =>
           geoScoped
             ? sql`${from}
         where ${where} and ${extra}`
-            : perParty && supplierCode !== null
+            : each !== null
               ? sql`from (
           select ${columns}
-          from (select distinct pp.portal_party_id from ${PARTIES} pp
-                where pp.party_kind = 'supplier' and pp.fiscal_code_status = 'valid'
-                  and pp.fiscal_code_clean = ${supplierCode}${disclosedPartySql(ctx.disclosedColumn)}) ids
+          from (${each.ids}) ids
           cross join lateral (
             select ${columns}
             from ${PURCHASES} p
-            where p.supplier_party_id = ids.portal_party_id and ${where} and ${extra}
+            where ${each.column} = ids.portal_party_id and ${where} and ${extra}
             order by ${order}
             limit ${limit + offset}) p
           order by ${order}
@@ -1936,7 +2007,13 @@ export const makeDaV3AnalysisSource = (
           order by ${order}
           limit ${limit} offset ${offset}) p
         ${purchaseParties(true, undefined, ctx.disclosedColumn)}`;
-        const pageOf = (extra: Sql, order: Sql, limit: number, offset: number, perParty = false) =>
+        const pageOf = (
+          extra: Sql,
+          order: Sql,
+          limit: number,
+          offset: number,
+          each: PartyRows | null = null
+        ) =>
           sql<RecordRow>`
         select p.purchase_id as id,
                p.finalization_day::text as date,
@@ -1950,7 +2027,7 @@ export const makeDaV3AnalysisSource = (
                p.outcome as status,
                case when p.category_code ~ '^[0-9]{8}' then left(p.category_code, 8) end as cpv_code,
                p.category_as_written as cpv_label
-        ${rowsFrom(extra, order, limit, offset, perParty)}
+        ${rowsFrom(extra, order, limit, offset, each)}
         order by ${order}
         ${geoScoped ? sql`limit ${limit} offset ${offset}` : sql``}`.execute(ctx.trx);
         // Every order runs in two phases, the same order as `key desc|asc nulls last,
@@ -1971,8 +2048,10 @@ export const makeDaV3AnalysisSource = (
           : desc
             ? sql`p.counted_value desc, p.purchase_id desc`
             : sql`p.counted_value asc, p.purchase_id asc`;
-        // Only phase 1 in date order goes per party (PROC-Z6GX): the supplier-day index serves it.
-        const first = (await pageOf(keyed, keyedOrder, page.limit, page.offset, byDate)).rows;
+        // Only phase 1 goes per party: a supplier's in date order (PROC-Z6GX), a buyer's in value
+        // order, each served by its index.
+        const each = byDate ? supplierRows : buyerRows;
+        const first = (await pageOf(keyed, keyedOrder, page.limit, page.offset, each)).rows;
         let rows: RecordRow[] = first;
         if (first.length < page.limit) {
           // The keyed rows before this page: offset + what it read, unless it read none, then

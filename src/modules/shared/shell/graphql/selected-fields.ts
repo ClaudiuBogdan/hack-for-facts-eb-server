@@ -1,5 +1,5 @@
 /**
- * Companies GraphQL — the fields an operation selects under the field being
+ * Shared Kernel — the fields a GraphQL operation selects under the field being
  * resolved, as GraphQL execution will collect them: every field node of the
  * response key (aliases and repeated selections merged by the executor),
  * named fragments and inline fragments followed, `@skip` / `@include`

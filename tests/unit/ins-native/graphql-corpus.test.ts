@@ -29,6 +29,7 @@ import {
   type GraphQLScalarType,
   type GraphQLSchema,
 } from 'graphql';
+import { ok, type Result } from 'neverthrow';
 import { describe, expect, it, vi } from 'vitest';
 
 import { PeriodDateScalar } from '@/modules/budget/shell/graphql/legacy/resolvers.js';
@@ -36,7 +37,7 @@ import { budgetLegacyTypeDefs } from '@/modules/budget/shell/graphql/legacy/type
 import { listLatestValues } from '@/modules/ins-native/core/usecases.js';
 import { makeInsNativeModule } from '@/modules/ins-native/index.js';
 import { makeInsLegacyResolvers } from '@/modules/ins-native/shell/graphql/legacy/resolvers.js';
-import { baseTypeDefs, scalarResolvers } from '@/modules/shared/index.js';
+import { baseTypeDefs, scalarResolvers, type ApiError } from '@/modules/shared/index.js';
 
 import { toFakeInsVariables, toFakeInsWorld } from '../../fixtures/ins-native/corpus-world.js';
 import { makeFakeRepo } from '../../fixtures/ins-native/fake-repo.js';
@@ -101,7 +102,7 @@ const PAGE_INFO_EXTENSION = /* GraphQL */ `
 `;
 
 const buildTestSchema = (
-  repoForContext?: (context: unknown) => Promise<InsRepo>
+  repoForContext?: (context: unknown) => Promise<Result<InsRepo, ApiError>>
 ): GraphQLSchema => {
   const module = makeInsNativeModule({
     db: {} as never,
@@ -188,7 +189,7 @@ describe('golden-master INS corpus over the native slice (fake repository)', () 
       },
     };
     const scoped = buildTestSchema(async () =>
-      makeFakeRepo({ extraDefaultObservations: [alternative] })
+      ok(makeFakeRepo({ extraDefaultObservations: [alternative] }))
     );
     const result = await graphql({
       schema: scoped,
@@ -214,7 +215,7 @@ describe('golden-master INS corpus over the native slice (fake repository)', () 
     const scopedRepo = makeFakeRepo();
     const accessor = vi.fn(async (received: unknown) => {
       expect(received).toBe(context);
-      return scopedRepo;
+      return ok(scopedRepo);
     });
     const scopedSchema = buildTestSchema(accessor);
     for (const entry of entries) {

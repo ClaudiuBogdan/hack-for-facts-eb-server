@@ -73,6 +73,7 @@ import {
   makeBudgetRepo,
   makeBudgetMapRepo,
   makeNativeBudgetFactors,
+  makeNativeExchangeRates,
   makeNativeMapPopulation,
   type BudgetMapPopulationSource,
   makeFactorSetSource,
@@ -343,8 +344,15 @@ const SHARED_DEFAULT_MODULES = [
   'ins-native',
 ] as const;
 
+/**
+ * How long an unused connection is kept: just above the hour for which the proxies in front keep
+ * theirs, so that they close first. If their hour is raised, this goes above it.
+ */
+const KEEP_ALIVE_MS = 3_700_000;
+
 export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<RedesignApp> => {
   const app = fastifyLib({
+    keepAliveTimeout: KEEP_ALIVE_MS,
     logger: { level: deps.logLevel ?? 'info' },
     disableRequestLogging: true,
     // A URL the router cannot decode is answered outside the hooks: never echo it (CNP mask),
@@ -355,6 +363,11 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
     // (X/F15). Off only for a directly exposed process. The per-caller limits count
     // by `callerAddress`.
     trustProxy: fastifyTrustProxy(deps.trustProxy),
+  });
+  // A connection whose last request ends during the shutdown is not kept: it would hold it up.
+  app.addHook('preClose', (done) => {
+    app.server.keepAliveTimeout = 1;
+    done();
   });
   // Paging access (PAGING_AUTH_ENFORCED): the REST gates and the cache headers go on every route,
   // the usage signals' own included, so this route hook comes first. It adds no request hook.
@@ -674,11 +687,17 @@ export const registerRedesignSurface = async (
     sitemapSources.push(...elections.sitemapSources);
   }
 
+  // The pinned factor set, admitted only while its promotion is recorded (the legacy pin
+  // below deliberately reads without the promotion requirement).
+  const nativeBudgetFactors = makeNativeBudgetFactors(
+    makeFactorSetReader(kernel.db, { requirePromotion: true })
+  );
   if (enabledModules.includes('pnrr')) {
     const pnrr = makePnrrModule({
       db: kernel.db,
       registry: kernel.contributors,
       naturalPersonForms: kernel.naturalPersonForms,
+      exchangeRates: makeNativeExchangeRates(nativeBudgetFactors),
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
     });
     kernel.contributors.register(pnrr.contributor);
@@ -743,11 +762,6 @@ export const registerRedesignSurface = async (
     moduleMcpTools.push(...insNative.mcpTools);
     sitemapSources.push(...insNative.sitemapSources);
   }
-  // Factor set 2, admitted only while its promotion is recorded (the legacy pin
-  // below deliberately reads without the promotion requirement).
-  const nativeBudgetFactors = makeNativeBudgetFactors(
-    makeFactorSetReader(kernel.db, { requirePromotion: true })
-  );
   if (enabledModules.includes('budget')) {
     // The kernel build serves budget ONLY with the native composition: exact-
     // year population through the shared port and the promoted factor set. A

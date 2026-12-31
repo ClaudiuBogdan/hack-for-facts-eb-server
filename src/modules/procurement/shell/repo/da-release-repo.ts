@@ -384,7 +384,7 @@ interface PartyKey {
 
 /**
  * The public party rows of one code: what the filter's `partyIds` subquery reads, as rows. A
- * supplier's rows are read only once the names view cleared its code; a grant on the view lost
+ * supplier's rows are read before the names view is asked, for any code; a grant on the view lost
  * meanwhile (SQLSTATE 42501) reads as no party, which matches nothing, exactly what an uncleared
  * code answers, so the error cannot tell which codes the view clears (PROC-NPT7 review). The
  * read runs under a savepoint so the snapshot stays usable after a denied statement.
@@ -418,6 +418,18 @@ const partyKeys = async (
     throw error;
   }
 };
+
+/** One supplier's purchases: its distinct ids at the portal, and the filter's whole condition. */
+interface SupplierRows {
+  readonly ids: readonly string[];
+  readonly where: RawBuilder<unknown>;
+}
+
+interface ResolvedWhere {
+  readonly where: RawBuilder<unknown>;
+  /** The filter names one supplier with public party rows, and no buyer. */
+  readonly supplier?: SupplierRows;
+}
 
 const isPermissionDenied = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && 'code' in error && error.code === '42501';
@@ -474,23 +486,26 @@ const supplierFilterKeys = async (
  * rows read, 1.9 s, and two such pages at once reached the 10 s timeout on dev, 25 Nov). With the
  * ids bound, it reads the buyer-day index with real estimates (186 ms; 3 ms for a small pair).
  * The ids are read in the same snapshot, from the same view and with the same D6 condition as the
- * subqueries, so the rows are the same. A filter with one code or none keeps the subqueries.
+ * subqueries, so the rows are the same. A filter with a buyer alone, or no code, keeps the subquery.
  */
 const resolvedWhereOf = async (
   trx: Db,
   filter: DaPurchaseFilter,
   columns: Columns
-): Promise<RawBuilder<unknown>> => {
+): Promise<ResolvedWhere> => {
   const { buyerFiscalCode, supplierFiscalCode, ...rest } = filter;
-  if (supplierFiscalCode === undefined) return whereOf(filter, columns);
+  if (supplierFiscalCode === undefined) return { where: whereOf(filter, columns) };
   const resolved = await supplierFilterKeys(trx, supplierFiscalCode, columns, buyerFiscalCode);
-  if (resolved === null) return sql`false`;
+  if (resolved === null) return { where: sql`false` };
   const { suppliers } = resolved;
   // PROC-NPT7: a supplier alone is resolved to its party ids too. Through the subquery the planner
   // estimated a 127k-purchase supplier at about 700 rows and the all-years read hit the 10 s
   // timeout; with the ids bound it reads the supplier-day index with real estimates (0.3 s warm).
-  if (resolved.buyers === null)
-    return sql`${whereOf(rest, columns)} and ${supplierIdsCondition(suppliers, 'p')}`;
+  if (resolved.buyers === null) {
+    const where = sql`${whereOf(rest, columns)} and ${supplierIdsCondition(suppliers, 'p')}`;
+    const ids = [...new Set(suppliers.map((key) => key.portal_party_id))];
+    return { where, ...(ids.length > 0 && { supplier: { ids, where } }) };
+  }
   const buyers = resolved.buyers;
   const idsOf = (keys: readonly PartyKey[], source: string) =>
     keys.filter((key) => key.source_name === source).map((key) => key.portal_party_id);
@@ -508,13 +523,40 @@ const resolvedWhereOf = async (
           ),
           sql` or `
         )})`;
-  return sql`${whereOf(rest, columns)} and ${pair}`;
+  return { where: sql`${whereOf(rest, columns)} and ${pair}` };
 };
 
 /** Whole-table aggregates (totals): plain joins, so the view is built once per statement. */
 const SCOPE_FROM = sql`
   from ${PURCHASES} p
   ${purchaseParties(false)}`;
+
+/**
+ * The ids of one page of a supplier's purchases in date order: each of its ids at the portal gives
+ * at most limit + offset matching rows, in the order of the supplier-day index, and only those are
+ * sorted. One condition on all its ids hides that order, so the page read every purchase of the
+ * supplier (dev, 31 Dec: five of 6,000 read 6,009 pages, 133 this way).
+ * By id, not by (source, id): a supplier mostly keeps one id across both sources and the index has
+ * no source, so the newest rows of the older source lie behind all rows of the newer one. `where`
+ * still keeps only the code's own (source, id) pairs.
+ */
+const supplierPageIds = (
+  { ids, where }: SupplierRows,
+  keyed: RawBuilder<unknown>,
+  order: RawBuilder<unknown>,
+  limit: number,
+  offset: number
+): RawBuilder<unknown> => sql`
+  select p.purchase_id
+  from unnest(${ids}::text[]) as party(id)
+  cross join lateral (
+    select p.purchase_id, p.finalization_day
+    from ${PURCHASES} p
+    where p.supplier_party_id = party.id and ${where} and ${keyed}
+    order by ${order}
+    limit ${limit + offset}) p
+  order by ${order}
+  limit ${limit} offset ${offset}`;
 
 /**
  * A list's capped count, with no party join: no filter reads the joined `b` or `s` (a party filter
@@ -559,6 +601,23 @@ const exactCount = (text: string | undefined): Result<number, ApiError> => {
   return /^[0-9]+$/u.test(text ?? '') && Number.isSafeInteger(value)
     ? ok(value)
     : err(databaseError('Direct acquisitions count is not an exact integer.'));
+};
+
+/** How many purchases match, one past the list's depth at most. */
+const countUpToDepth = async (
+  trx: Db,
+  where: RawBuilder<unknown>
+): Promise<Result<number, ApiError>> => {
+  const counted = await attempt(
+    async () =>
+      (
+        await sql<{ total: string }>`
+          select count(*)::text as total from (
+            select 1 ${COUNT_FROM} where ${where} limit ${DA_LIST_MAX_DEPTH + 1}
+          ) as capped`.execute(trx)
+      ).rows[0]?.total
+  );
+  return counted.andThen(exactCount);
 };
 
 // ── Supplier totals from the per-party rollup (PROC-AP75) ────────────────────
@@ -1031,7 +1090,7 @@ const makeReader = (
   listPurchases: async (query) => {
     const resolved = await attempt(() => resolvedWhereOf(trx, query.filter, columns));
     if (resolved.isErr()) return err(resolved.error);
-    const where = resolved.value;
+    const { where, supplier } = resolved.value;
     const offset = offsetFor(query);
     const limit = Math.max(0, Math.min(query.pageSize, DA_LIST_MAX_DEPTH - offset));
     const phases = LIST_PHASES[query.sort];
@@ -1047,8 +1106,16 @@ const makeReader = (
             order by ${order}
             limit ${n}
             offset ${skip}`.execute(trx);
+    const keyedPage = () =>
+      supplier === undefined || query.sort === 'countedValueDesc'
+        ? page(phases.keyed, phases.keyedOrder, limit, offset)
+        : sql<PurchaseRow>`
+            ${purchaseSelect(columns)}
+            where p.purchase_id = any(array(
+              ${supplierPageIds(supplier, phases.keyed, phases.keyedOrder, limit, offset)}))
+            order by ${phases.keyedOrder}`.execute(trx);
     const rows = await attempt(async () => {
-      const keyed = (await page(phases.keyed, phases.keyedOrder, limit, offset)).rows;
+      const keyed = (await keyedPage()).rows;
       if (keyed.length >= limit) return keyed;
       // The keyed rows before this page: exactly offset + what it read, unless it read none, then
       // counted (capped at the offset, all the carry needs), with no party join: a party filter
@@ -1072,19 +1139,9 @@ const makeReader = (
       return [...keyed, ...rest];
     });
     if (rows.isErr()) return err(rows.error);
-    const counted = await attempt(
-      async () =>
-        (
-          await sql<{ total: string }>`
-            select count(*)::text as total from (
-              select 1 ${COUNT_FROM} where ${where} limit ${DA_LIST_MAX_DEPTH + 1}
-            ) as capped`.execute(trx)
-        ).rows[0]?.total
-    );
-    if (counted.isErr()) return err(counted.error);
-    const total = exactCount(counted.value);
+    const total = query.withTotal === false ? ok(null) : await countUpToDepth(trx, where);
     if (total.isErr()) return err(total.error);
-    const capped = total.value > DA_LIST_MAX_DEPTH;
+    const capped = total.value !== null && total.value > DA_LIST_MAX_DEPTH;
     const named = await namePurchases(trx, rows.value.map(toPurchaseRecord));
     if (named.isErr()) return err(named.error);
     return ok({
@@ -1187,10 +1244,10 @@ const makeReader = (
     if (parties.isErr()) return err(parties.error);
     const from = viaRollup ? rollupFrom(query.filter, parties.value) : SCOPE_FROM;
     const resolved = viaRollup
-      ? ok(sql`true`)
+      ? ok({ where: sql`true` })
       : await attempt(() => resolvedWhereOf(trx, query.filter, columns));
     if (resolved.isErr()) return err(resolved.error);
-    const where = resolved.value;
+    const { where } = resolved.value;
     const measures = viaRollup ? ROLLUP_MEASURES : MEASURES;
     const overall = await attempt(
       async () =>

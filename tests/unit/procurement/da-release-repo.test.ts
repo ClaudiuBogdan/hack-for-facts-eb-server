@@ -222,6 +222,7 @@ describe('a supplier filter alone reads by resolved party ids (PROC-NPT7)', () =
             { source_name: 'seap', portal_party_id: '900' },
             { source_name: 'seap', portal_party_id: '901' },
             { source_name: 'archive', portal_party_id: 'a-9' },
+            { source_name: 'archive', portal_party_id: '900' },
           ];
         if (text.includes('supplier_names_public')) return [CLEARED_ROW];
         if (text.includes('as total')) return [{ total: '0' }];
@@ -233,8 +234,11 @@ describe('a supplier filter alone reads by resolved party ids (PROC-NPT7)', () =
       /\(\("p"\."source_name" = \$\d+ and "p"\."supplier_party_id" = any\(\$\d+::text\[\]\)\) or \("p"\."source_name" = \$\d+ and "p"\."supplier_party_id" = any\(\$\d+::text\[\]\)\)\)/u
     );
     expect(ids?.parameters).toEqual(
-      expect.arrayContaining(['seap', ['900', '901'], 'archive', ['a-9']])
+      expect.arrayContaining(['seap', ['900', '901'], 'archive', ['a-9', '900']])
     );
+    // The page reads each id once, also one that the code has in both sources.
+    const page = multi.captured.find((q) => q.sql.includes('as party(id)'));
+    expect(page?.parameters[0]).toEqual(['900', '901', 'a-9']);
     const none = await run(
       (r) =>
         r.listPurchases({
@@ -384,9 +388,12 @@ describe('joins and D6', () => {
     expect(sql).toMatch(
       /select pp\.source_name, pp\.portal_party_id from "procurement_v3"\."da_parties_public" pp\s+where pp\.party_kind = \$\d+ and pp\.fiscal_code_status = 'valid'\s+and pp\.fiscal_code_clean = \$\d+/u
     );
+    // The page: each id by itself, no deeper than the page, under the same condition on (source, id)
+    // as the count of all of them.
     expect(sql).toMatch(
-      /where true and \(\("p"\."source_name" = \$\d+ and "p"\."supplier_party_id" = any\(\$\d+::text\[\]\)\)\) and p\.finalization_day is not null\s+order by/u
+      /where p\.supplier_party_id = party\.id and true and \(\("p"\."source_name" = \$\d+ and "p"\."supplier_party_id" = any\(\$\d+::text\[\]\)\)\) and p\.finalization_day is not null\s+order by p\.finalization_day desc, p\.purchase_id desc\s+limit \$\d+\) p/u
     );
+    expect(sql).toContain('where true and (("p"."source_name" = $');
     expect(sql).not.toContain('(p.source_name, p.supplier_party_id) in (select');
   });
 

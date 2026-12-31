@@ -2,7 +2,10 @@
 export {
   NATIVE_FACTOR_SET_DIGEST,
   NATIVE_FACTOR_SET_ID,
+  NATIVE_OPEN_RATES,
   makeNativeBudgetFactors,
+  makeNativeExchangeRates,
+  type YearlyExchangeRates,
 } from './factors.js';
 export { makeNativeBudgetRepo, type NativeBudgetRepoDeps } from './budget-repo.js';
 export {
