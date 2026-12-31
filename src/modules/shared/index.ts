@@ -491,6 +491,7 @@ export * from './core/errors.js';
 export { DIRECT_PURCHASE_FLOW, DIRECT_PURCHASES_FROM } from './core/direct-purchases.js';
 export { describeKind, describeSum, listKinds } from './core/flow-totals.js';
 export * from './core/types.js';
+export * from './core/service-status.js';
 export * from './core/pagination.js';
 export * from './core/paging-access.js';
 export * from './core/sitemap.js';

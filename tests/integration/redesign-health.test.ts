@@ -70,6 +70,28 @@ describe('redesign health probes', () => {
     expect(body.postgres.error).toBeUndefined();
   });
 
+  it('gives GraphQL health the status and the reason of /api/v1/health', async () => {
+    if (app === undefined) throw new Error('app not built');
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/graphql',
+      payload: {
+        query: '{ health { overall postgres { status error } meilisearch { status error } } }',
+      },
+    });
+    const { health } = res.json<{
+      data: {
+        health: Record<'postgres' | 'meilisearch', { status: string; error: string | null }>;
+      };
+    }>().data;
+    const rest = (await inject('/api/v1/health')).json<{
+      postgres: { status: string; reason: string };
+    }>();
+    expect(rest.postgres).toMatchObject({ status: 'error', reason: 'error' });
+    expect(health.postgres).toEqual({ status: 'error', error: rest.postgres.reason });
+    expect(health.meilisearch).toEqual({ status: 'disabled', error: null });
+  });
+
   it('gates /api/v1/ready on the serving DB', async () => {
     const res = await inject('/api/v1/ready');
     expect(res.statusCode).toBe(503);
