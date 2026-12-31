@@ -443,9 +443,10 @@ describe('getActTimeline — a repeal that only a link claims', () => {
       open('7'),
     ]);
     const ahead = { signal: 'reviewed_text', repealed_from: '2999-01-01', repealed_by: [7] };
+    // the line of the whole repeal has its day, so it stands before the one without any
     expect(await labels({ status: 'modificat', statusEvidence: ahead })).toEqual([
-      open('126'),
       whole('7'),
+      open('126'),
     ]);
   });
 
@@ -546,6 +547,27 @@ describe('getActTimeline — each change once (LEG-BJN2, LEG-TCE6)', () => {
       relatedActId: '96',
       evidence: { k: 0 },
     });
+  });
+
+  it('shows a whole repeal on the day the text gives, not on the first day of its act', async () => {
+    const repealed = {
+      ...LAW,
+      status: 'abrogat',
+      statusEvidence: { signal: 'held_text', effective_date: '2026-06-19', abrogated_by: [18] },
+    };
+    const repeal: Edge = ['abroga', '18', '2026-03-26'];
+    const change: Edge = ['modifica', '18', '2026-03-26'];
+    const shown = ['2026-06-19', 'abrogare prin Legea nr. 18/2006'];
+    // another change by the same act keeps that act's own day, and the lines stand in order
+    expect(await lines([repeal, change], [], repealed)).toEqual([
+      ['2026-03-26', 'modificare prin Legea nr. 18/2006', null],
+      [...shown, null],
+    ]);
+    // the Portal's event of either day is the same repeal
+    for (const day of ['2026-03-26', '2026-06-19'])
+      expect(await lines([repeal], [['abrogare-totala', '18', day]], repealed)).toEqual([
+        [...shown, 'portal'],
+      ]);
   });
 
   it('keeps another act, kind or day apart', async () => {

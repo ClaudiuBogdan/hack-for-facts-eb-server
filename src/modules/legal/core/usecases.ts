@@ -364,6 +364,8 @@ export const getActTimeline = async (
   }
 
   const wholeRepeals = wholeRepealSources(act, edgesComplete ? edges : []);
+  // The day that the text gives for the whole repeal: often not the repealing act's own first day.
+  const repealedFrom = act !== null && wholeRepeals.size > 0 ? statedRepeal(act)?.from : undefined;
   // One line per changing act, kind and day (LEG-BJN2). A reference whose act we do not hold
   // stays a line of its own: two of them may be two acts.
   interface Change {
@@ -386,10 +388,11 @@ export const getActTimeline = async (
     if (change === undefined) {
       const what = referenceChange(edge.relation, wholeRepeals.has(sourceAct?.actId ?? ''));
       const actCitation = sourceAct?.displayCitation ?? edge.targetRaw;
+      const day = what === 'abrogare-totala' ? (repealedFrom ?? effectiveDate) : effectiveDate;
       change = {
         entry: {
           kind: 'amendment',
-          effectiveDate,
+          effectiveDate: day,
           label: `${REFERENCE_NOUNS[what] ?? what} prin ${actCitation}`,
           change: what,
           actCitation,
@@ -403,6 +406,9 @@ export const getActTimeline = async (
       };
       changes.push(change);
       if (key !== null) byKey.set(key, change);
+      // the Portal's event of the same repeal can carry either day
+      if (sourceAct !== null && day !== effectiveDate)
+        byKey.set(changeKey(sourceAct.actId, edge.relation, day), change);
     }
     if (isFragment(edge.targetFragment)) change.parts.add(edge.targetFragment ?? '');
   }
