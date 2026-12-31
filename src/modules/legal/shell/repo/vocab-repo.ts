@@ -24,10 +24,15 @@ type Db = Kysely<ProdDatabase>;
 const cap = (n: number): number => Math.min(Math.max(Math.floor(n), 1), 50);
 const esc = (s: string): string => s.replace(/[\\%_]/gu, (m) => `\\${m}`);
 
-/** `gate` (legal_v2 bridge only): counts cover public legal_v2 acts only. */
+/**
+ * `gate` (legal_v2 bridge only): counts cover public legal_v2 acts only. Kinds and issuers are
+ * legal_v2's own then, as in the list they filter: the old corpus lacks every newer act.
+ */
 export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRepo => {
-  const actGate = (bridge: BridgeRead | undefined): RawBuilder<SqlBool> =>
-    bridge?.act(sql.ref('a.act_id')) ?? sql<SqlBool>`true`;
+  const acts =
+    gate === undefined
+      ? sql`legal.acts a where true`
+      : sql`legal_v2.acts a where a.privacy_class = 'public' and not a.ended`;
   // Summary-based counts also need the old document's own render rows public.
   const docGate = (bridge: BridgeRead | undefined): RawBuilder<SqlBool> =>
     bridge === undefined
@@ -48,20 +53,11 @@ export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRe
         .replace(/[̀-ͯ]/gu, '')
         .toLowerCase()
         .replace(/\s+/gu, '-');
-      const rows = await db
-        .selectFrom('legal.acts as a')
-        .select(['a.issuer_slug', sql<string>`count(*)`.as('cnt')])
-        .where('a.issuer_slug', 'is not', null)
-        .where(actGate(await gate?.read()))
-        .where(
-          // Parenthesized: Kysely does not wrap a raw predicate, so a bare OR
-          // would escape the AND-ed conditions (the privacy gate among them).
-          sql<boolean>`(a.issuer_slug ilike ${`%${esc(folded)}%`} escape '\\' or a.issuer_slug ilike ${pattern} escape '\\')`
-        )
-        .groupBy('a.issuer_slug')
-        .orderBy(sql`count(*) desc`)
-        .limit(capped)
-        .execute();
+      const { rows } = await sql<{ issuer_slug: string | null; cnt: string }>`
+        select a.issuer_slug, count(*) as cnt from ${acts} and a.issuer_slug is not null
+           and (a.issuer_slug ilike ${`%${esc(folded)}%`} escape '\\' or a.issuer_slug ilike ${pattern} escape '\\')
+         group by 1 order by count(*) desc limit ${capped}
+      `.execute(db);
       return ok(
         rows
           .filter((r): r is { issuer_slug: string; cnt: string } => r.issuer_slug !== null)
@@ -85,7 +81,8 @@ export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRe
     const capped = cap(limit);
     const pattern = `%${esc(q.trim())}%`;
     try {
-      const bridge = await gate?.read();
+      // a kind is counted in legal_v2 alone and needs nothing of the old corpus
+      const bridge = dim === 'act_type' ? undefined : await gate?.read();
       if (dim === 'act_type' || dim === 'status') {
         const statusOf = dim === 'status' ? bridge : undefined;
         // On the bridge a status hint counts the acts the status filter finds.
@@ -97,7 +94,7 @@ export const makeLegalVocabRepo = (db: Db, gate?: LegalBridgeGate): LegalVocabRe
               : sql`coalesce(${statusOf.stated.of('a')}, 'necunoscut')`;
         const from =
           statusOf === undefined
-            ? sql`legal.acts a where ${actGate(bridge)}`
+            ? acts
             : sql`legal_v2.acts v ${statusOf.oldAct('a', sql.ref('v.act_id'))}
                   ${statusOf.stated.join(sql.ref('v.act_id'))}
                   where v.privacy_class = 'public' and not v.ended`;

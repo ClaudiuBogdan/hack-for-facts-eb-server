@@ -2645,7 +2645,8 @@ run('legal_v2 on real DDL', () => {
       ]);
       const acts = (d: Record<string, unknown>) =>
         parseInt((d['kind'] as { hint: string }[])[0]?.hint ?? '', 10);
-      expect(acts(data) - acts(before.data)).toBe(-1);
+      // a kind is counted in legal_v2, which holds the act as before; the old record adds nothing
+      expect(acts(data)).toBe(acts(before.data));
       expect((data['cited'] as { caveats: string[] }).caveats[0]).toBe(`Legea nr. 1/2020: ${NOTE}`);
       for (const { summary } of said) expect(summary).toContain(`unknown (${NOTE.slice(0, -1)})`);
       expect(said[0]?.item).toMatchObject({
@@ -3153,6 +3154,15 @@ run('legal_v2 on real DDL', () => {
         for (const change of await feedOf(repos)) {
           expect(change.status).toBe(byPage[change.actId] ?? 'necunoscut');
         }
+        // so do the suggested kinds and issuers, for laws the old corpus lacks too
+        for (const [dim, find] of [
+          ['act_type', (key: string) => vocab.resolveEnum('act_type', key, 50)],
+          ['issuer', (key: string) => vocab.resolveIssuers(key.replace(/-/gu, ' '), 50)],
+        ] as const)
+          for (const { key, count } of (await repo.countActsBy(dim, {}))._unsafeUnwrap()) {
+            const hit = (await find(key))._unsafeUnwrap().find((h) => h.value === key);
+            expect([dim, key, hit?.hint]).toEqual([dim, key, `${String(count)} acte`]);
+          }
         // the filter's hint counts the acts the filter finds
         for (const { key, count } of (await repo.countActsBy('status', {}))._unsafeUnwrap()) {
           const hint = (await vocab.resolveEnum('status', key, 9))
