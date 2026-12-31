@@ -14,6 +14,8 @@ import { err, type Result } from 'neverthrow';
 
 import {
   appResource,
+  makeConcurrencyGate,
+  retryAfterSecondsOf,
   type GraphqlSlice,
   type KernelMcpResource,
   type KernelMcpTool,
@@ -38,7 +40,11 @@ import {
 } from './shell/population/admissions.js';
 import { makeInsAnnualPopulationPort } from './shell/population/port.js';
 import { makeInsRepo } from './shell/repo/ins-repo.js';
-import { makeInsReadSession, type InsReadSession } from './shell/repo/read-session.js';
+import {
+  INS_OPERATION_PLACES,
+  makeInsReadSession,
+  type InsReadSession,
+} from './shell/repo/read-session.js';
 import { makeInsSitemapSources } from './shell/repo/sitemap-keys.js';
 
 import type { AnnualPopulationAdmission } from './core/annual-population.js';
@@ -63,6 +69,8 @@ export interface InsNativeModuleDeps {
 export interface InsNativeModule {
   readonly repo: InsRepo;
   readonly createReadSession: () => InsReadSession;
+  /** The session of one GraphQL operation: it waits for one of `INS_OPERATION_PLACES`. */
+  readonly createOperationSession: () => InsReadSession;
   /** Kernel population port bound to this module's admitted publications (X/F6). */
   readonly population: AnnualPopulationPort;
   readonly graphqlSlice: GraphqlSlice;
@@ -79,9 +87,11 @@ export const INS_NATIVE_SOURCE = 'ins';
 export const makeInsNativeModule = (deps: InsNativeModuleDeps): InsNativeModule => {
   const repo = deps.repo ?? makeInsRepo(deps.db);
   const clientBaseUrl = deps.clientBaseUrl ?? 'https://transparenta.eu';
+  const places = makeConcurrencyGate(INS_OPERATION_PLACES);
   return {
     repo,
     createReadSession: () => makeInsReadSession(deps.db),
+    createOperationSession: () => makeInsReadSession(deps.db, places),
     population: makeInsAnnualPopulationPort({
       db: deps.db,
       admission: deps.populationAdmission ?? NATIVE_MAP_POPULATION_ADMISSION,
@@ -104,7 +114,7 @@ export const makeInsNativeModule = (deps: InsNativeModuleDeps): InsNativeModule 
               message: 'INS operation session unavailable',
             });
           return (await session.getRepo()).mapErr((error) =>
-            error.type === 'Timeout'
+            error.type === 'Timeout' || retryAfterSecondsOf(error) !== undefined
               ? error
               : { type: 'ServiceUnavailable', message: error.message }
           );

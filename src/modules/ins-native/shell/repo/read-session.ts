@@ -1,6 +1,13 @@
 import { sql } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
+import {
+  busyRetryLater,
+  type ApiError,
+  type ConcurrencyGate,
+  type ConcurrencyGateOptions,
+} from '@/modules/shared/index.js';
+
 import { makeInsSnapshotRepo } from './ins-repo.js';
 import {
   dbError,
@@ -12,7 +19,6 @@ import {
 } from './snapshot.js';
 
 import type { InsRepo } from '../../core/ports.js';
-import type { ApiError } from '@/modules/shared/index.js';
 
 /** One operation owns one lazily acquired, read-only publication snapshot. */
 export interface InsReadSession {
@@ -24,7 +30,19 @@ export interface InsReadSession {
 // deadline stops new work; PostgreSQL's transaction limit bounds admitted SQL.
 export const INS_OPERATION_TIMEOUT_MS = 30_000;
 
-export const makeInsReadSession = (db: Db): InsReadSession => {
+/**
+ * How many GraphQL operations of one copy read INS at the same time. Each holds one connection of
+ * the shared pool from its first INS field to its end; the others wait here, without one.
+ */
+export const INS_OPERATION_PLACES: ConcurrencyGateOptions = {
+  maxConcurrent: 3,
+  maxQueued: 100,
+  queueWaitMs: 10_000,
+};
+const NO_PLACE = busyRetryLater('Too many INS questions at the moment. Try again shortly.', 5);
+
+/** With `places`, the session is opened once one of them is free, and gives it back at its end. */
+export const makeInsReadSession = (db: Db, places?: ConcurrencyGate): InsReadSession => {
   // Promise executors run synchronously, before either resolver is used.
   let publish!: (value: Result<InsRepo, ApiError>) => void;
   const ready = new Promise<Result<InsRepo, ApiError>>((resolve) => {
@@ -63,10 +81,37 @@ export const makeInsReadSession = (db: Db): InsReadSession => {
       void close(); // lifetime converts transaction failures to a handled Result.
     }, INS_OPERATION_TIMEOUT_MS);
     deadline.unref();
+    lifetime = places === undefined ? open() : openInPlace(places);
+  };
+
+  const openInPlace = async (gate: ConcurrencyGate): Promise<Result<void, ApiError>> => {
+    const asked = gate.acquire();
+    const place = await Promise.race([asked, finished]);
+    if (place === undefined || closing) {
+      // Closed while it waited: nothing was opened, and the place goes on as soon as it comes.
+      void asked.then((late) => {
+        if (late.isOk()) late.value.release();
+        return undefined;
+      });
+      return ok(undefined);
+    }
+    if (place.isErr()) {
+      closedError = NO_PLACE;
+      void close();
+      return ok(undefined);
+    }
+    try {
+      return await open();
+    } finally {
+      place.value.release();
+    }
+  };
+
+  const open = (): Promise<Result<void, ApiError>> =>
     // The callback transaction's connection provider releases in finally, even
     // when BEGIN or transaction cleanup fails. Do not use a controlled Kysely
     // transaction here: its public API cannot release after those failures.
-    lifetime = openSnapshot(db, async (trx) => {
+    openSnapshot(db, async (trx) => {
       await sql`set local transaction_timeout = ${sql.lit(INS_TRANSACTION_TIMEOUT_MS)}`.execute(
         trx
       );
@@ -126,7 +171,6 @@ export const makeInsReadSession = (db: Db): InsReadSession => {
         return err(error);
       }
     );
-  };
 
   return {
     async getRepo() {
