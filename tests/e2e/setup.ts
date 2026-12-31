@@ -22,6 +22,8 @@ import { beforeAll, afterAll } from 'vitest';
 
 import { setupTestDatabase, teardownTestDatabase } from '../infra/test-db.js';
 
+import './quiet-stop.js';
+
 /**
  * Check if Docker daemon is running and accessible.
  * Returns true if Docker is available, false otherwise.
