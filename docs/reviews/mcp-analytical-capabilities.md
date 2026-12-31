@@ -129,6 +129,31 @@ A capture date records the observation. It cannot date the work. The tool withho
 
 Financial progress is distinct from beneficiary receipts and supplier invoices. The projection preserves reported payment fields including zeros and nulls. Full physical progress alone does not certify completion.
 
+## Check a budget bulletin revision
+
+A selection records which file the service used for a month. Its predecessor can point to an older version of the same month. A later selection may even restore an earlier file. This history alone cannot date a Ministry publication. For a company, the [ONRC comparison](mcp-company-money.md#check-onrc-changes) instead uses two source publication dates.
+
+The optional `compare-bulletin-selections` example works in Romanian or English. In a tool-only host these shorter questions can be asked in ordinary chat.
+
+> **RO** · Pentru buletinul BGC din iunie 2025 există o selecție anterioară legată direct de cea curentă? Dacă da, verifică în același instantaneu valoarea veniturilor totale din ambele selecții. Citează fișierele și celulele. Ce se poate stabili despre variație?
+
+> **EN** · Does the June 2025 BGC bulletin have a directly linked prior selection? If it does, check both cumulative revenue amounts against the same snapshot. Cite the available documents and cells. What change can be established?
+
+1. `get_budget_execution_releases` with `input.months` set to `{"type":"MONTH","selection":{"dates":["2025-06"]}}` and `input.revisionsPerMonth` set to 3 shows the current selection and up to two predecessors. Match `previousSelectionId` to the selection ID, not to the release ID. Stop if that link is missing. The preceding calendar month answers a different question.
+2. `list_budget_execution_observations` accepts one `input.source.selectionIds` value and the returned `expectedSnapshot` at the top level. Read each of the two identified selections separately for `inputs: "BGC"`, `itemIds: "mfin.bgc.revenue.total"`, `periodRoles: "CURRENT"`, `measures: "AMOUNT"` and `dispositions: ["FACT", "BLANK", "UNRESOLVED", "NONFINANCIAL"]` inside `input`. A stale snapshot requires a fresh chain. A fact-only result cannot establish that a cell was blank. A grouped read omits structured locators. A workbook address may still be visible in its key. A PDF key need not contain a page number.
+3. The BGC catalog identifies current amounts for the general consolidated budget. The row label can also occur in a GDP share or in Sinteza. Those cells have a different scope. Check the report family, measure, accounting period, component and unit. Record finality and source changes separately. If rows are ambiguous, incomplete, unpriced or cover different intervals, withhold a like-for-like delta. Report a printed zero as a value.
+4. Subtract the predecessor from the current amount using exact decimal strings. The [synthetic cases](../../tests/fixtures/mcp-eval/bulletin-revisions.json) include a five-place result, a restored file and two unchanged amounts whose evidence differs. The month is illustrative. No particular live revision is assumed.
+
+### Replay the evidence checks
+
+```sh
+node_modules/.bin/vitest run tests/integration/budget/national-api.test.ts tests/unit/shared/mcp-optional-surfaces.test.ts
+python3 -B -m unittest discover -s scripts/mcp-eval -p 'test_bulletin_evidence.py'
+node --import tsx scripts/mcp-eval/optional-surfaces.ts
+```
+
+For the fixed synthetic workbooks, `scripts/mcp-eval/bulletin_evidence.py` reads `{"task":"blank","attempt":...}` on standard input. Each attempt includes `status`, `calls` and `answer`. Each call wraps the structured reply as `{"observation":{"code":"ok","content":...}}`. Run with only the question in `ro` or `en`, then separately with the matching `method`. The checker counts source observations, file links, cell evidence and snapshot preconditions without printing the reply. `more` means a page indicated additional rows. Check later pages and any conflicts manually. No count establishes the quality of the answer or the association of a link with the correct statement. See the [synthetic examples](../../scripts/mcp-eval/test_bulletin_evidence.py) for the expected shape.
+
 ## Reproduce the checks
 
 The [bilingual cases](../../tests/fixtures/mcp-eval/comparisons.json) contain synthetic user questions, possible routes and answer criteria. A correct alternate route must retain the same population and evidence. The checks run locally with the project's installed dependencies.
