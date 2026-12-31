@@ -10,7 +10,7 @@
  *   search_legal_acts        (query)     → kind 'legal_search'
  *   get_legal_act_links      (query)     → kind 'legal_links'
  *   get_legal_act_timeline   (query)     → kind 'legal_timeline'
- *   get_legal_node           (query)     → kind 'legal_node' (label+kind+char range+deep link; NO node text)
+ *   get_legal_node           (query)     → kind 'legal_node' (locator and optional short public article)
  *   count_legal_acts         (query)     → kind 'legal_act_counts'
  *   get_legal_recent_changes (query)     → kind 'legal_recent_changes'
  *
@@ -110,11 +110,19 @@ export const getLegalActTimelineInput = {
 };
 
 export const getLegalNodeInput = {
+  includeText: z
+    .boolean()
+    .nullish()
+    .describe(
+      'Read one complete short public article from an exact v2 form (f plus digits). Off by default.'
+    ),
   documentId: z.string().describe('Identifier of the document containing the node.'),
   path: z
     .string()
     .describe('Exact node path within this document. Article numbers can repeat in annexes.'),
 };
+
+export const getLegalNodeSchema = z.strictObject(getLegalNodeInput);
 
 export const countLegalActsInput = {
   groupBy: z

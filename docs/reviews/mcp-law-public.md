@@ -20,7 +20,7 @@ For passage discovery we tried law-specific section searches and then quoted phr
 
 - Law 143, “Articolul 9 se modifică” and 119/2011 found the replacement wording in r9. The outgoing approval reference did not give the cited issue in the target name.
 - Law 300, “La articolul 5 alineatul (3), litera b)” and 302/2004 missed the requested point. An outgoing reference did supply the republication details. Other articles cannot establish Article II.
-- Law 267, “stat trimiţător înseamnă România” found two matching passages in r23 and r41. These are separate locations. A node is a locator, with no passage body of its own.
+- Law 267, “stat trimiţător înseamnă România” found two matching passages in r23 and r41. These are separate locations. In that study the node call returned a locator alone. That remains the default.
 
 These bounded queries do not measure exhaustive search recall. No index change follows from a single miss.
 
@@ -86,3 +86,22 @@ python3 -B scripts/mcp-eval/law_review.py "$out" --labels "$out/labels.json" > "
 Use one JSON object in `labels.json` keyed by packet key. Each value holds booleans for `publication`, `edition`, `files`, `votes` and `citations`. Keep omissions false. Group eligible rows by `split`, sum successes and calls, and take medians of token and time fields. Report incomplete and uncovered sessions separately. The runner stops on an interruption. Preserve the file and continue only unstarted slots. Never silently replace a session.
 
 Before another paired run, add observed incoming references and search routes, verify both models receive the tools, freeze the scoring rules and use fresh laws in both languages. Continue to offer one-turn use. If exact English lookup regresses, revert its narrow parser change and tests together. The replay is opt-in and does not change the hosted tool list.
+
+## Verify wording in a named edition
+
+For a matching section in `search_legal_acts`, keep the exact `documentId` and `nodePath` together. Article numbers can repeat in annexes. The search snippet may omit a deadline, exception or qualification. In `get_legal_node` the argument is named `path`. For example, for the invented document in the [database test](../../tests/integration/legal/legal-v2.pg.test.ts) the request is
+
+```json
+{ "documentId": "f9711", "path": "a4", "includeText": true }
+```
+
+- A successful read carries `items[0].text`, the selected form and version in `meta.edition`, a public generation identifier and a reader link for the exact form and path. The portal URL can lead to a later capture. Visible names may be masked. Do not treat a replacement as a verbatim quotation.
+- The optional read is limited to complete short articles in structured public v2 forms. The document must be one readable whole unit and one chunk up to 256 KiB. The article limit is 2,000 UTF-16 code units. A hidden provision, graphic, editorial strike, identity mask, failed content check or insufficient visibility can preclude text. An article is never shortened to fit.
+- `exact_form_required` means that the supplied ID does not pin a form. A legacy page number can resolve differently later. `unsupported_source` means the assembly lacks the v2 reader. `unavailable` gives no private reason. None proves the provision absent. Calling without `includeText` still supplies the ordinary locator where available. Unknown arguments such as `asOf` are rejected.
+- This is evidence for one edition as read. Consolidations can be unofficial. It does not establish when the wording took effect, that it currently applies, or that a checklist of amendments is complete.
+
+**RO** · În forma indicată, de când curge termenul? Citează excepția în întregime și arată forma, articolul și sursa. Dacă textul nu este verificabil, spune ce lipsește.
+
+**EN** · In the specified edition, when does the period start? Quote the whole exception. Identify the edition, provision and source. If the wording is unavailable, state the gap.
+
+See [article controls](../../tests/unit/legal/article-text.test.ts) for coverage of text boundaries, masking, withheld readings and the two response paths. A user can ask where a provision is without requesting its text.

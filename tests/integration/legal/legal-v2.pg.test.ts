@@ -58,6 +58,7 @@ import { makeLegalMcpTools } from '@/modules/legal/shell/mcp/tools.js';
 import { makeLegalActsRepo } from '@/modules/legal/shell/repo/acts-repo.js';
 import { makeLegalGraphRepo } from '@/modules/legal/shell/repo/graph-repo.js';
 import { makeLegalActsRepoV2 } from '@/modules/legal/shell/repo/v2/acts-repo-v2.js';
+import { makeV2ArticleReader } from '@/modules/legal/shell/repo/v2/article-v2.js';
 import { makeV2BridgeGate } from '@/modules/legal/shell/repo/v2/held-status.js';
 import {
   makeLegalOutlineRepoV2,
@@ -342,6 +343,7 @@ run('legal_v2 on real DDL', () => {
       ],
     });
     tools = makeLegalMcpTools({
+      article: makeV2ArticleReader(db, gate),
       acts,
       graph,
       outline,
@@ -3393,6 +3395,119 @@ run('legal_v2 on real DDL', () => {
       }
     }
   );
+  it('only reads a whole article while the form, nested provisions and category are public', async () => {
+    // Like the surrounding fixture, this runs in an empty throwaway database.
+    // The classification reader needs just this four-table shape.
+    const article = 'Articolul 4\nHarta se publică în 8 zile.';
+    const masthead = 'Lege de probă';
+    const start = masthead.length + 1;
+    const text = masthead + '\n' + article;
+    const hash = createHash('sha256').update(text).digest('hex');
+    const body = JSON.stringify({
+      format: 'tldf-unit',
+      format_version: '1',
+      offset_unit: 'utf16_code_unit',
+      contains_non_bmp: false,
+      shape: 'standard_articles',
+      marks: [],
+      blocks: [
+        {
+          id: 'title',
+          kind: 'titlu_act',
+          type: 'TAC',
+          span: [0, masthead.length],
+          content: [{ text: masthead, span: [0, masthead.length] }],
+        },
+        {
+          id: 'a4',
+          kind: 'articol',
+          type: 'ART',
+          span: [start, text.length],
+          label: 'Articolul 4',
+          content: [{ text: article, span: [start, text.length], sep: '\n' }],
+        },
+      ],
+    });
+    const read = async () =>
+      tools
+        .find((t) => t.name === 'get_legal_node')!
+        .handler({ documentId: 'f9711', path: 'a4', includeText: true });
+    await q(`create schema legal_v2_analytics;
+        create table legal_v2_analytics.current_insights_layer as select 1 as layer_id,true as singleton;
+        create table legal_v2_analytics.insights_layer as select 1 as layer_id,now() as published_at,
+          '{"rules":{"felul":"fixture"},"values":{"weak_bases":[]}}'::jsonb as method;
+        create table legal_v2_analytics.insight_act as select 1 as layer_id,7::bigint as act_id,
+          'rule-making'::text as felul_group,'lege'::text as felul_kind,'text'::text as felul_basis;
+        create table legal_v2_analytics.act_class_added as select 'fixture'::text as rules_version,
+           act_id,felul_group,felul_kind,felul_basis from legal_v2_analytics.insight_act where false;`);
+    try {
+      await q('set session_replication_role = replica');
+      await q(`insert into legal_v2.forms(form_id,act_id,form_kind,form_key,accepted,body_resolved,
+       portal_order_date,caveat,portal_label_date,privacy_class)
+       values(9711,7,'consolidation','cons:test',true,true,'2026-01-01','unofficial_consolidation','2026-01-01','public')`);
+      await q(
+        `insert into legal_v2.text_units(unit_id,capture_ref_id,custody_lane,page_id,route,
+        requested_url,body_sha256,captured_at,parse_lane,parse_source_id,parse_build_id,parse_result_digest,
+        parse_run_id,certificate_id,content_parser_version,compiler_version,load_run_id,text_sha256,
+        content_digest,render_state,sealed)
+       overriding system value values(9711,9711,'l','9711','afis','https://fixture.invalid/law','b',now(),
+        'afis','9711','build','r',1,1,'v9','v1',1,$1,'cd','structured',true)`,
+        [hash]
+      );
+      await q(`insert into legal_v2.unit_render values(9711,0,$1,0,$2,'public')`, [
+        body,
+        text.length,
+      ]);
+      await q(
+        `insert into legal_v2.unit_provisions (unit_id,provision_seq,kind,citation_path,
+         address_state,label_raw,char_start,char_end,address,content_key,privacy_class)
+        values (9711,0,'articol',null,'unnumbered','Articolul 4',$1,$2,'art:4','k1:fixture','public'),
+               (9711,1,'alineat',null,'unnumbered',null,$1+12,$2,null,null,'restricted')`,
+        [start, text.length]
+      );
+      await q(`insert into legal_v2.form_components(form_id,ordinal,slot,unit_id) values(9711,0,'whole',9711);
+        insert into legal_v2.form_current values(9711,'cd',1,'public');
+        insert into legal_v2.form_sources(binding_id,subject_kind,act_id,form_id,page_id,route,capture_ref_id,
+          requested_url,body_sha256,is_latest,status,method,component_slot)
+          values(9711,'capture',7,9711,'9711','afis',9711,'https://fixture.invalid/law','b',true,'bound','rule','whole')`);
+      const withheld = await read();
+      expect(withheld).toMatchObject({ ok: true, items: [], meta: { textStatus: 'unavailable' } });
+      await q(`update legal_v2.unit_provisions set privacy_class='public' where unit_id=9711`);
+      const shown = await read();
+      expect(shown).toMatchObject({
+        ok: true,
+        items: [{ path: 'a4', text: article }],
+        meta: {
+          actId: '7',
+          generationToken: 'gen1:f9711:1:v1',
+          edition: { versionKind: 'consolidare', caveat: 'unofficial_consolidation' },
+        },
+      });
+      expect(JSON.stringify(shown)).not.toContain(hash);
+      await q(`update legal_v2_analytics.insight_act set felul_group='individual'`);
+      expect(await read()).toEqual(withheld);
+      await q(`update legal_v2_analytics.insight_act set felul_group='rule-making';
+        update legal_v2.unit_render set body=repeat(' ',270000)||body where unit_id=9711`);
+      expect(await read()).toEqual(withheld);
+      await q('update legal_v2.unit_render set body=$1 where unit_id=9711', [body]);
+      expect((await read()).items).toHaveLength(1);
+      await q(`update legal_v2.forms set privacy_class='restricted' where form_id=9711`);
+      expect(await read()).toEqual(withheld);
+    } finally {
+      try {
+        await q(`delete from legal_v2.form_sources where binding_id=9711;
+         delete from legal_v2.form_current where form_id=9711;
+         delete from legal_v2.form_components where form_id=9711;
+         delete from legal_v2.unit_provisions where unit_id=9711;
+         delete from legal_v2.unit_render where unit_id=9711;
+         delete from legal_v2.text_units where unit_id=9711;
+         delete from legal_v2.forms where form_id=9711;
+         drop schema legal_v2_analytics cascade;`);
+      } finally {
+        await q('set session_replication_role = default');
+      }
+    }
+  });
 });
 
 /** The fixture, written with triggers off. */
