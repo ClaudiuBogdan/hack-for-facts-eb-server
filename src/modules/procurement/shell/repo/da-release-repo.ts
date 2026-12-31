@@ -1539,7 +1539,7 @@ export const makeDaReleaseRepo = (db: Db, enabled: boolean): DaReleaseRepo => ({
         column: 'absent' as DisclosedColumn,
         names: false,
       };
-      const result = await db
+      const stored = await db
         .transaction()
         .setIsolationLevel('repeatable read')
         .setAccessMode('read only')
@@ -1555,6 +1555,8 @@ export const makeDaReleaseRepo = (db: Db, enabled: boolean): DaReleaseRepo => ({
             })
           );
         });
+      const result =
+        stored.isErr() || options?.serve === undefined ? stored : await options.serve(stored.value);
       if (options?.settle !== true || result.isErr()) return result;
       const now = await probeRelease(db, seen.description);
       // A D6 column that appeared, went or changed grant during the read: repeat the request.
