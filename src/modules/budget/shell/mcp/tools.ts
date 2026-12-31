@@ -405,9 +405,9 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
   });
   const benchmark: KernelMcpTool = {
     name: 'benchmark_budget_expenses',
-    title: 'Local spending per inhabitant',
+    title: 'Local expenses per inhabitant',
     description:
-      'Position, ties and median for one authority among reporting UAT executives. Annual detailed expenses per inhabitant (cheltuieli pe locuitor) in nominal RON including transfers.',
+      'Position and ties for one authority among reporting UAT executives, plus their median. Optional county, region and population filters. Annual detailed expenses per inhabitant by domicile (cheltuieli pe locuitor), nominal RON with transfers.',
     strictInput: true,
     inputShape: peerInput.shape,
     async handler(args) {
