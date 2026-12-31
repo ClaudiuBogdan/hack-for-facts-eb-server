@@ -59,3 +59,15 @@ five MCP handlers, GraphQL schema and private Fastify plugin were exercised.
 The deployed MCP endpoint, grants and external clients remain unqualified.
 Source-side receipt checks and measurements are in the scraper's Eurostat
 pilot runbook. No automatic refresh is scheduled.
+
+## Before expansion
+
+The disposable pilot uses numeric keyset positions for series and offsets
+for catalogue and member pages. The release pin is required on continuation.
+A position is not signed or bound to the rest of the filters. Bind cursors to
+the release, query and access scope before introducing restricted series.
+Keep the six-product public allowlist until that work and the source review
+are complete.
+
+The all-sources fixture opts into Eurostat so schema and paging inventory
+checks can discover it. The standalone runtime still defaults to off.
