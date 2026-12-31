@@ -146,16 +146,15 @@ describe('snapshots', () => {
   it('reads in one read-only repeatable-read transaction that first re-checks the publication', async () => {
     const { captured, isolation } = await run((s) => s.statsFor(ROUTE, AUTHORITY, GEN));
     expect(isolation).toEqual(['repeatable read read only']);
-    // The settings of the transaction in one statement: each one is a trip to the database.
-    expect(captured[0]?.sql.replace(/\s+/gu, ' ')).toBe(
-      "select set_config('statement_timeout', '15000', true), set_config('jit', 'off', true)"
+    // Two statements before the read's own: each one is a trip to the database. The settings with all
+    // the catalogue is asked, then the publication.
+    expect(captured[0]?.sql.replace(/\s+/gu, ' ').trim()).toMatch(
+      /^select set_config\('statement_timeout', \$1::text, true\), set_config\('jit', 'off', true\), .* as disclosed_column, .* as disclosure_readable, .* as first_day_readable, .* as readable_rollups$/u
     );
+    expect(captured[0]?.parameters[0]).toBe('15000');
     expect(captured[1]?.sql).toContain('as build_id');
-    const catalog = captured.filter((q) => q.sql.includes('as readable_rollups'));
-    expect(catalog).toHaveLength(1);
-    expect(catalog[0]?.sql).toContain('as disclosure_readable');
-    expect(catalog[0]?.sql).toContain('as disclosed_column');
-    expect(captured[2]).toBe(catalog[0]);
+    expect(captured.filter((q) => q.sql.includes('as readable_rollups'))).toHaveLength(1);
+    expect(captured[2]?.sql).toContain('da_purchases');
   });
 
   it('refuses a read when the publication moved since the request resolved it', async () => {
@@ -1416,6 +1415,125 @@ describe('the publication-keyed cache', () => {
     const { state, source } = world();
     await Promise.all([unfiltered(source), unfiltered(source), unfiltered(source)]);
     expect(state.rowsReads).toBe(1);
+  });
+
+  describe('questions with an institution or a firm', () => {
+    const filtered = (
+      source: ReturnType<typeof makeDaV3AnalysisSource>,
+      scope: Partial<AnalysisScope> = {}
+    ) => source.statsFor(ROUTE, { ...AUTHORITY, ...scope }, GEN);
+    /** The probes after the last read of rows. */
+    const settling = (captured: readonly CapturedQuery[]): number => {
+      const texts = captured.map((query) => query.sql);
+      const rows = texts.map((text) => text.includes('as rows')).lastIndexOf(true);
+      return texts.slice(rows + 1).filter((text) => text.includes('as build_id')).length;
+    };
+
+    it('equal ones that arrive together share one read, and each is settled by itself', async () => {
+      const { state, captured, source } = world();
+      const answers = await Promise.all([filtered(source), filtered(source), filtered(source)]);
+      expect(state.rowsReads).toBe(1);
+      expect(answers.every((answer) => answer.isOk())).toBe(true);
+      expect(settling(captured)).toBe(3);
+    });
+
+    it('nothing is kept: a later one reads again, and so does any other question', async () => {
+      const { state, source } = world();
+      await filtered(source);
+      await filtered(source);
+      expect(state.rowsReads).toBe(2);
+      await Promise.all([
+        filtered(source),
+        filtered(source, { year: 2025 }),
+        filtered(source, { authorityCui: '4267117' }),
+      ]);
+      expect(state.rowsReads).toBe(5);
+    });
+
+    it('a publish during the shared read refuses every one of them', async () => {
+      const { state, source } = world();
+      state.publishAfterRows = true;
+      const answers = await Promise.all([filtered(source), filtered(source)]);
+      expect(state.rowsReads).toBe(1);
+      for (const answer of answers)
+        expect(answer.isErr() && answer.error.message).toContain('republished');
+    });
+
+    /** Two equal questions, the second asked while the first reads its rows. */
+    const second = async (scope: Partial<AnalysisScope>, disclosure: readonly boolean[]) => {
+      let reads = 0;
+      let readable = disclosure[0] === true;
+      let later: ReturnType<typeof filtered> | undefined;
+      const source: ReturnType<typeof makeDaV3AnalysisSource> = makeDaV3AnalysisSource(
+        makeCapturingDb([], {
+          respond: (text) => {
+            if (text.includes('as rows')) {
+              reads += 1;
+              readable = disclosure[1] === true;
+              later ??= filtered(source, scope);
+              return [{ rows: '0', with_value: '0', awarded: null, undated_count: '0' }];
+            }
+            if (text.includes('as build_id'))
+              return [
+                { build_id: BUILD, as_of: null, privacy: readable, disclosed_column: 'absent' },
+              ];
+            if (text.includes('as disclosed_column'))
+              return [
+                {
+                  disclosed_column: 'absent',
+                  disclosure_readable: readable,
+                  readable_rollups: [],
+                },
+              ];
+            return [];
+          },
+        }),
+        noNaturalPersonForms
+      );
+      const first = await filtered(source, scope);
+      return { first, later: await later, reads };
+    };
+
+    it('a question with a supplier is never shared: its clearance belongs to its own read', async () => {
+      expect((await second({ supplierCui: '14399840' }, [true, true])).reads).toBe(2);
+      expect((await second({}, [true, true])).reads).toBe(1);
+    });
+
+    it('a gate that opened during the read refuses the one that joined, not the first', async () => {
+      const { first, later, reads } = await second({}, [false, true]);
+      expect(reads).toBe(1);
+      expect(first.isOk()).toBe(true);
+      expect(later?.isErr() === true && later.error.message).toContain('republished');
+    });
+
+    it('a failed read is not kept either', async () => {
+      let fail = true;
+      const { state } = world();
+      const db = makeCapturingDb([], {
+        respond: (text) => {
+          if (text.includes('as rows')) {
+            state.rowsReads += 1;
+            if (fail) throw new Error('canceling statement due to statement timeout');
+          }
+          if (text.includes('as build_id'))
+            return [{ build_id: BUILD, as_of: null, privacy: true, disclosed_column: 'absent' }];
+          if (text.includes('as disclosed_column'))
+            return [
+              { disclosed_column: 'absent', disclosure_readable: true, readable_rollups: [] },
+            ];
+          return text.includes('as rows')
+            ? [{ rows: '0', with_value: '0', awarded: null, undated_count: '0' }]
+            : [];
+        },
+      });
+      const source = makeDaV3AnalysisSource(db, noNaturalPersonForms);
+      const failed = await Promise.all([filtered(source), filtered(source)]);
+      expect(failed.every((answer) => answer.isErr())).toBe(true);
+      expect(state.rowsReads).toBe(1);
+      fail = false;
+      expect((await filtered(source)).isOk()).toBe(true);
+      expect(state.rowsReads).toBe(2);
+    });
   });
 
   it('never keeps a fill whose build stopped being current while it ran', async () => {

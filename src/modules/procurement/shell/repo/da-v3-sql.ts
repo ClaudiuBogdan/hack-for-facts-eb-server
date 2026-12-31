@@ -147,28 +147,12 @@ export const DISCLOSED_COLUMN_STATE_SQL = sql`(
 export const disclosedColumnOf = (value: unknown): DisclosedColumn =>
   value === 'absent' || value === 'readable' ? value : 'denied';
 
-/** The column's state in this transaction. Catalog reads only. */
-export const probeSupplierDisclosedColumn = async (
-  trx: Kysely<ProdDatabase>
-): Promise<DisclosedColumn> => {
-  const result = await sql<{
-    disclosed_column: string | null;
-  }>`select ${DISCLOSED_COLUMN_STATE_SQL} as disclosed_column`.execute(trx);
-  return disclosedColumnOf(result.rows[0]?.disclosed_column);
-};
-
 /**
  * Whether `supplier_disclosure` exists AND this login may read it (a revoked
  * grant leaves the catalog entry in place). Not readable: every supplier is withheld.
  */
 export const SUPPLIER_DISCLOSURE_READABLE_SQL = sql`coalesce(
   has_table_privilege(to_regclass(${SUPPLIER_DISCLOSURE_NAME}), 'SELECT'), false)`;
-
-export const probeSupplierDisclosure = async (trx: Kysely<ProdDatabase>): Promise<boolean> => {
-  const result = await sql<{ present: boolean }>`
-    select ${SUPPLIER_DISCLOSURE_READABLE_SQL} as present`.execute(trx);
-  return result.rows[0]?.present === true;
-};
 
 /** Codes per name statement (a page holds at most a few hundred). */
 const NAME_LOOKUP_CHUNK = 500;

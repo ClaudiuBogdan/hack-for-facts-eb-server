@@ -34,7 +34,7 @@ const capture = (failure?: string) => {
 };
 
 describe('supplier statements', () => {
-  it('uses a stable, distinct name for each lookup and the snapshot access probe', async () => {
+  it('uses a stable, distinct name for each lookup and the opening of a read', async () => {
     const { db, calls } = capture();
     try {
       const source = makeDaV3AnalysisSource(db, noNaturalPersonForms);
@@ -44,16 +44,16 @@ describe('supplier statements', () => {
       }
       const named = calls.filter((call) => call.name !== undefined);
       expect(named.map((call) => call.name)).toEqual([
-        'da_snapshot_access',
+        'da_opening',
         'supplier_code',
         'supplier_name',
-        'da_snapshot_access',
+        'da_opening',
         'supplier_codes',
         'supplier_names',
-        'da_snapshot_access',
+        'da_opening',
         'supplier_code',
         'supplier_name',
-        'da_snapshot_access',
+        'da_opening',
         'supplier_codes',
         'supplier_names',
       ]);

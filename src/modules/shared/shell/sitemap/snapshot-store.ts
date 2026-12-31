@@ -32,6 +32,7 @@ import { randomInt } from 'node:crypto';
 
 import { err, type Result } from 'neverthrow';
 
+import { inPieces } from './pieces.js';
 import { serviceUnavailable, type ApiError } from '../../core/errors.js';
 import {
   ELEVEN_DIGIT_RUN,
@@ -39,6 +40,7 @@ import {
   SITEMAP_TYPES,
   candidatesOf,
   checkFinalList,
+  keptKeys,
   orderKeys,
   partsFor,
   screenKeys,
@@ -314,7 +316,7 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
       );
       if (answer.isErr()) throw new BuildFailure(answer.error);
       sourceFacts = answer.value.facts;
-      const screened = screenKeys(spec, answer.value.keys);
+      const screened = await inPieces(screenKeys(spec, answer.value.keys));
       Object.assign(counts, screened.counts);
       let keys = screened.kept;
       if (spec.organizationCodes) {
@@ -322,30 +324,32 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
           await within(deps.guards.directoryAllowed(spec, keys, live)),
           'directory'
         );
-        const afterDirectory = keys.filter((k) => allowed.has(k));
+        const afterDirectory = await inPieces(keptKeys(keys, (k) => allowed.has(k)));
         counts.droppedDirectory = keys.length - afterDirectory.length;
         const persons = step(
           await within(deps.guards.personCodes(afterDirectory, live)),
           'persons'
         );
-        keys = afterDirectory.filter((k) => !persons.has(k));
+        keys = await inPieces(keptKeys(afterDirectory, (k) => !persons.has(k)));
         counts.droppedPerson = afterDirectory.length - keys.length;
       }
       if (spec.organizationCodes && spec.nameMarkerGuard) {
         const marked = step(await within(deps.guards.nameMarked(keys, live)), 'name markers');
-        const unmarked = keys.filter((k) => !marked.has(k));
+        const unmarked = await inPieces(keptKeys(keys, (k) => !marked.has(k)));
         counts.droppedNameMarker = keys.length - unmarked.length;
         keys = unmarked;
       }
       if (spec.organizationCodes && spec.pageNameGuard) {
         const unnamed = step(await within(deps.guards.unnamed(keys, live)), 'page names');
-        const named = keys.filter((k) => !unnamed.has(k));
+        const named = await inPieces(keptKeys(keys, (k) => !unnamed.has(k)));
         counts.droppedNameless = keys.length - named.length;
         keys = named;
       }
-      const ordered = orderKeys(spec, keys);
+      const ordered = await inPieces(orderKeys(spec, keys));
       counts.rows = ordered.length;
-      counts.finalLongRun = ordered.filter((k) => ELEVEN_DIGIT_RUN.test(k)).length;
+      counts.finalLongRun = (
+        await inPieces(keptKeys(ordered, (k) => ELEVEN_DIGIT_RUN.test(k)))
+      ).length;
       if (spec.organizationCodes) {
         // The after-check asks the function and then the directory rule again, over exactly the
         // list to be published: a natural-person form or a code turned non-public during the
@@ -367,11 +371,16 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
             'page names after-check'
           ).size;
         }
+      }
+      const checked = await inPieces(checkFinalList(spec, ordered, counts.finalPersons));
+      if (spec.organizationCodes) {
         const stillAllowed = step(
           await within(deps.guards.directoryAllowed(spec, ordered, live)),
           'directory after-check'
         );
-        counts.finalDirectoryRefused = ordered.filter((k) => !stillAllowed.has(k)).length;
+        // The allowed ones among the codes asked, and the list holds each code once (`checked`): as
+        // many as the list means every one of it. No walk over the list after this answer.
+        counts.finalDirectoryRefused = ordered.length - stillAllowed.size;
       }
       if (counts.finalDirectoryRefused !== 0) {
         throw new BuildFailure('a code the directory rule refuses on the final list');
@@ -382,7 +391,6 @@ export const makeSitemapStore = (deps: SitemapStoreDeps): SitemapStore => {
       if (counts.finalNameless !== 0) {
         throw new BuildFailure('a code its page cannot name on the final list');
       }
-      const checked = checkFinalList(spec, ordered, counts.finalPersons);
       if (checked.isErr()) throw new BuildFailure(checked.error);
       if (!live()) throw new BuildFailure('deadline');
       if (closed) throw new BuildFailure('closed');

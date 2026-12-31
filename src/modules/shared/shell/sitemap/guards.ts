@@ -70,15 +70,23 @@ interface DirectoryRow {
   readonly public_entity: unknown;
 }
 
-/** The codes in batches, each code once (a batch's answer must name each of its codes once). */
-const batches = (codes: readonly string[], size = SITEMAP_GUARD_BATCH): string[][] => {
-  const unique = [...new Set(codes)];
-  const out: string[][] = [];
-  for (let i = 0; i < unique.length; i += size) {
-    out.push(unique.slice(i, i + size));
+/**
+ * The codes in batches, each code once (a batch's answer must name each of its codes once). Made one
+ * at a time: a whole list of them at once would keep the thread.
+ */
+function* batches(codes: readonly string[], size = SITEMAP_GUARD_BATCH): Generator<string[]> {
+  const seen = new Set<string>();
+  let batch: string[] = [];
+  for (const code of codes) {
+    if (seen.has(code)) continue;
+    seen.add(code);
+    batch.push(code);
+    if (batch.length < size) continue;
+    yield batch;
+    batch = [];
   }
-  return out;
-};
+  if (batch.length > 0) yield batch;
+}
 
 export const makeSitemapGuards = (
   db: Kysely<ProdDatabase>,
