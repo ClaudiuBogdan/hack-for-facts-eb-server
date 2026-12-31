@@ -31,7 +31,20 @@ const TYPE_ALIASES: Record<string, string> = {
   decizia: 'decizie',
   decret: 'decret',
   decretul: 'decret',
+  decretlege: 'decret-lege',
 };
+
+/**
+ * Kinds that people write out in full, each as its one type word. Read by its first word,
+ * "Ordonanța de urgență nr. 4/2026" was OG 4/2026, and 1,406 numbers belong to both an OG
+ * and an OUG (2026-12-31). "Hotărârea Guvernului" is read as "HG" is.
+ */
+const WRITTEN_OUT: readonly (readonly [RegExp, string])[] = [
+  [/^ordonanta de urgenta(?: a guvernului(?: romaniei)?)?(?= )/u, 'oug'],
+  [/^ordonanta guvernului(?: romaniei)?(?= )/u, 'og'],
+  [/^hotararea? (?:de guvern|guvernului(?: romaniei)?)(?= )/u, 'hg'],
+  [/^decret(?:ul)?[ -]lege(?= )/u, 'decretlege'],
+];
 
 const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/gu, '').toLowerCase();
 
@@ -44,6 +57,9 @@ export const normalizeAlias = (raw: string): string => fold(raw).replace(/\s+/gu
 
 const DIN_YEAR =
   /(\d) din (?:\d{1,2} (?:ianuarie|februarie|martie|aprilie|mai|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie) )?(\d{4})\b/u;
+
+/** "nr. 3.993/2020": the Gazette's dot in a number, which no stored number has. */
+const THOUSANDS = /\b(\d{1,2})\.(\d{3})(?= ?\/)/u;
 
 /**
  * One spelling per citation: folded, "nr." dropped with or without a space
@@ -62,11 +78,13 @@ const normalize = (raw: string): string => {
     dotted !== undefined && joined !== undefined && TYPE_ALIASES[joined] !== undefined
       ? `${joined} ${text.slice(dotted.length)}`
       : text;
-  return head
+  const spaced = head
     .replace(/\bnr *\.?/gu, ' ')
     .replace(/\s+/gu, ' ')
     .replace(DIN_YEAR, '$1/$2')
+    .replace(THOUSANDS, '$1$2')
     .trim();
+  return WRITTEN_OUT.reduce((words, [kind, word]) => words.replace(kind, word), spaced);
 };
 
 /**

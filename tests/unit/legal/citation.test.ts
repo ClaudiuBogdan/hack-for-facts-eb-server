@@ -99,6 +99,18 @@ describe('parseExactCitation (I-21)', () => {
     ['Legea nr. 227 din 8 septembrie 2015', 'lege', '227', 2015],
     ['OUG nr. 57 din 03 iulie 2019', 'oug', '57', 2019],
     ['Hotărârea 1 din 11 ianuarie 2016.', 'hotarare', '1', 2016],
+    // the kinds as people write them out
+    ['Ordonanța de urgență nr. 4/2026', 'oug', '4', 2026],
+    ['Ordonanţa de urgenţă a Guvernului nr. 57/2019', 'oug', '57', 2019],
+    ['Ordonanța Guvernului nr. 2/2001', 'og', '2', 2001],
+    ['Hotărârea Guvernului nr. 1/2016', 'hotarare', '1', 2016],
+    ['Hotărârea Guvernului României nr. 1/2016', 'hotarare', '1', 2016],
+    ['Hotărârea de Guvern nr. 1 din 11 ianuarie 2016', 'hotarare', '1', 2016],
+    ['Decretul-lege nr. 118/1990', 'decret-lege', '118', 1990],
+    ['decret lege 118/1990', 'decret-lege', '118', 1990],
+    // the Gazette prints a dot in numbers from 1.000 on; read past it, this was order 993
+    ['Ordinul nr. 3.993/2020', 'ordin', '3993', 2020],
+    ['Hotărârea Guvernului nr. 1.146 din 18 septembrie 2007', 'hotarare', '1146', 2007],
   ])('"%s" is one citation', (q, actType, actNumber, actYear) => {
     expect(parseExactCitation(q)).toEqual({ actType, actNumber, actYear, issuerSlug: '' });
     expect(parseCitation(q)).toEqual({ actType, actNumber, actYear, issuerSlug: '' });
@@ -108,6 +120,7 @@ describe('parseExactCitation (I-21)', () => {
     'ordinul ministrului finanțelor nr. 1/2020',
     'legea 227/2015 și legea 95/2006',
     'legea 227/2015 art. 5',
+    'legea 3.99/2015',
     'cota de tva 19/2020',
     'art. 5 din legea 227/2015',
     'legea 227 din 8 brumar 2015',
@@ -117,6 +130,8 @@ describe('parseExactCitation (I-21)', () => {
     'Law 143/2012 of another country',
     'Law on taxes 143/2012',
     '50/1991',
+    'Hotărârea Guvernului Republicii Moldova nr. 1/2016',
+    'Hotărârea Consiliului Local nr. 1/2016',
   ])('"%s" is not one citation', (q) => {
     expect(parseExactCitation(q)).toBeNull();
   });
