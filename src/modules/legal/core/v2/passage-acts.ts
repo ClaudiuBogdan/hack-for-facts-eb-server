@@ -1,6 +1,6 @@
 /**
  * What the passage rule needs to know of the acts a search found: whether the act is open, on
- * sanctions, about single persons or judged strictly. Open: the act page's category rule passes
+ * sanctions, about single persons or grants an aid. Open: the act page's category rule passes
  * and no title line holds a person marker, the wider set, whatever the page's indexing says. All
  * are read from the newest version of each act alone: a search asks for up to a hundred acts, and
  * the heavily amended ones have more than a hundred versions. The first two were the same from all
@@ -9,7 +9,7 @@
  */
 import { ok, type Result } from 'neverthrow';
 
-import { judgedStrictly, onSanctions, type PassageAct } from './search-passages.js';
+import { grantsAid, onSanctions, type PassageAct } from './search-passages.js';
 import {
   categoryOpen,
   foldDiacritics,
@@ -71,7 +71,7 @@ export const makePassageActs = (
                     !mastheads.some((m) => holdsPersonMarker(mastheadText(m))),
                   sanctions: !read || onSanctions(text),
                   individual: aboutPersons(placement, text),
-                  strict: judgedStrictly(text),
+                  aid: grantsAid(text),
                 },
               ] as const;
             })

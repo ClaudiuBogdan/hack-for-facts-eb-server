@@ -309,7 +309,7 @@ run('legal_v2 on real DDL', () => {
               new Map(
                 ids.map((id) => [
                   id,
-                  { open: true, sanctions: false, individual: false, strict: false },
+                  { open: true, sanctions: false, individual: false, aid: false },
                 ])
               )
             )

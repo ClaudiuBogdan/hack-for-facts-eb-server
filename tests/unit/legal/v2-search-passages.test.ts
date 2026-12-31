@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   asksForPerson,
+  grantsAid,
   holdsMasked,
-  judgedStrictly,
   namesRelative,
   namesPerson,
   onSanctions,
@@ -14,7 +14,7 @@ import {
   type PassageAct,
 } from '@/modules/legal/core/v2/search-passages.js';
 
-const open: PassageAct = { open: true, sanctions: false, individual: false, strict: false };
+const open: PassageAct = { open: true, sanctions: false, individual: false, aid: false };
 
 describe('namesPerson', () => {
   it.each([
@@ -330,20 +330,22 @@ describe('namesRelative', () => {
   });
 });
 
-describe('judgedStrictly', () => {
+describe('grantsAid', () => {
   it.each([
     'privind acordarea unui ajutor financiar',
     'pentru acordarea unor ajutoare',
     'Acordarea unui mic ajutor',
+    'pentru acordarea de ajutoare de urgență unor familii',
   ])('knows the act by its title: %s', (text) => {
-    expect(judgedStrictly(text)).toBe(true);
+    expect(grantsAid(text)).toBe(true);
   });
-  it.each(['privind ajutorul de stat', 'privind condițiile de acordare a ajutorului social'])(
-    'takes no other act for one: %s',
-    (text) => {
-      expect(judgedStrictly(text)).toBe(false);
-    }
-  );
+  it.each([
+    'privind ajutorul de stat',
+    'privind condițiile de acordare a ajutorului social',
+    'privind acordarea de ajutoare pentru încălzirea locuinței',
+  ])('takes no other act for one: %s', (text) => {
+    expect(grantsAid(text)).toBe(false);
+  });
 });
 
 describe('onSanctions', () => {
@@ -410,7 +412,10 @@ describe('passageOf', () => {
   const persons: PassageAct = { ...open, open: false, individual: true };
   const pardon = 'Xantor Qvelbec, condamnat la 2 ani închisoare';
   const born = 'Xantor Qvelbec, născut la 1 ianuarie 1900';
-  const strict: PassageAct = { ...open, strict: true };
+  const aid: PassageAct = { ...open, aid: true };
+  const closedAid: PassageAct = { ...closed, aid: true };
+  const personsAid: PassageAct = { ...persons, aid: true };
+  const row = 'Xantor Qvelbec 500 lei Yrsol Mendrak 300 lei';
 
   // the rule as agreed on 2026-12-24: [match, act, passage, any other search, a person's name]
   it.each([
@@ -446,17 +451,19 @@ describe('passageOf', () => {
     ['article', closed, born, 'place', 'act'],
     ['provision', open, 'pașaport nr. 0000000, Qvelbec', 'place', 'act'],
     ['article', open, 'fondator Xantor, domiciliat în str. Q nr. 1', 'place', 'act'],
-    // an act judged strictly
-    ['article', strict, 'Se acordă un ajutor domnului Xantor', 'place', 'act'],
-    ['article', strict, 'ajutor minorului Zyx Qvelbec', 'place', 'act'],
-    ['article', strict, 'din orașul Q, str. X nr. 1, pentru tratament', 'place', 'act'],
-    ['article', strict, 'din orașul Q, bl. A2, sc. 1, ap. 5', 'place', 'act'],
+    // an act that grants an aid: no passage, whatever it says and whatever its kind; the hit stays
+    ['article', aid, row, 'place', 'act'],
+    ['article', aid, 'Se acordă un ajutor județului Q', 'place', 'act'],
+    ['article', closedAid, row, 'place', 'act'],
+    ['article', personsAid, row, 'place', 'act'],
+    ['provision', aid, row, 'place', 'act'],
+    ['provision', closedAid, row, 'act', 'act'],
+    ['text', aid, row, 'place', 'act'],
     ['article', open, 'sediul în orașul Q, str. X nr. 1', 'shown', 'shown'],
     // a relative, a child or a patient by name, in every act
     ['article', open, 'tratamentul pacientei Zyx Qvelbec', 'place', 'act'],
     ['article', open, 'familiile pacienților din Q', 'shown', 'shown'],
-    ['article', strict, 'Se acordă un ajutor județului Q', 'shown', 'shown'],
-    ['article', strict, 'Ministerul Familiei, prin Direcția de Sănătate', 'shown', 'shown'],
+    ['article', open, 'Ministerul Familiei, prin Direcția de Sănătate', 'shown', 'shown'],
   ] as const)('%s, %o, "%s": %s, for a person %s', (where, act, passage, other, person) => {
     expect(passageOf(passage, where, act, false)).toBe(other);
     expect(passageOf(passage, where, act, true)).toBe(person);
@@ -494,6 +501,6 @@ describe('passageOf', () => {
     expect(passageOf(null, 'article', closed, false)).toBe('place');
     expect(passageOf(null, 'article', closed, true)).toBe('act');
     expect(passageOf(null, 'text', open, false)).toBe('place');
-    expect(passageOf(null, 'article', { ...open, strict: true }, true)).toBe('act');
+    expect(passageOf(null, 'article', aid, true)).toBe('act');
   });
 });
