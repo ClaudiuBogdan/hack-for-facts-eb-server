@@ -69,6 +69,19 @@ describe('parseCitation — identifier router', () => {
     expect(parseCitation('codul fiscal')).toBeNull(); // alias, not a numbered citation
   });
 
+  it.each([
+    'Legea 1234567/2020',
+    'Legea 1.23/2020',
+    'Legea 1.234.567/2020',
+    'Legea 1.2345/2020',
+    'Legea 1. 234/2020',
+    'Legea 1 . 234/2020',
+    'Legea 1 234/2020',
+  ])('does not take the end of a longer number for the number: %s', (q) => {
+    expect(parseCitation(q)).toBeNull();
+    expect(parseExactCitation(q)).toBeNull();
+  });
+
   it('returns null for an unknown type word or out-of-range year', () => {
     expect(parseCitation('frobnicate 227/2015')).toBeNull();
     expect(parseCitation('legea 227/1700')).toBeNull();
@@ -111,6 +124,8 @@ describe('parseExactCitation (I-21)', () => {
     // the Gazette prints a dot in numbers from 1.000 on; read past it, this was order 993
     ['Ordinul nr. 3.993/2020', 'ordin', '3993', 2020],
     ['Hotărârea Guvernului nr. 1.146 din 18 septembrie 2007', 'hotarare', '1146', 2007],
+    ['Ordinul nr.1.234 din 2020', 'ordin', '1234', 2020],
+    ['Legea 12.345/2020', 'lege', '12345', 2020],
   ])('"%s" is one citation', (q, actType, actNumber, actYear) => {
     expect(parseExactCitation(q)).toEqual({ actType, actNumber, actYear, issuerSlug: '' });
     expect(parseCitation(q)).toEqual({ actType, actNumber, actYear, issuerSlug: '' });

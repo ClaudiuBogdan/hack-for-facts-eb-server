@@ -59,7 +59,7 @@ const DIN_YEAR =
   /(\d) din (?:\d{1,2} (?:ianuarie|februarie|martie|aprilie|mai|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie) )?(\d{4})\b/u;
 
 /** "nr. 3.993/2020": the Gazette's dot in a number, which no stored number has. */
-const THOUSANDS = /\b(\d{1,2})\.(\d{3})(?= ?\/)/u;
+const THOUSANDS = /(?<!\d\.?)(\d{1,2})\.(\d{3})(?= ?\/)/u;
 
 /**
  * One spelling per citation: folded, "nr." dropped with or without a space
@@ -97,7 +97,8 @@ const normalize = (raw: string): string => {
 export const parseCitation = (raw: string): (LegalCitationKey & { issuerSlug: string }) | null => {
   const text = normalize(raw);
   // <typeword> ... <number>/<year>  e.g. "legea 227/2015", "oug 57 / 2019"
-  const m = /^([a-z]+)\b.*?(\d{1,5})\s*\/\s*(\d{4})\b/u.exec(text);
+  // and never the end of a longer number: "1234567/2020" is no 34567/2020
+  const m = /^([a-z]+)\b.*?(?<!\d[. ]*)(\d{1,5})\s*\/\s*(\d{4})\b/u.exec(text);
   if (m === null) return null;
   const [, typeWord, num, year] = m;
   const actType = TYPE_ALIASES[typeWord ?? ''];
