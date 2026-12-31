@@ -125,6 +125,7 @@ import {
   type PnrrOverview,
   type PnrrPlaceProfile,
   type PnrrPlaceSummary,
+  type PnrrExchangeRates,
   type PnrrProject,
   type PnrrProjectFacets,
   type PnrrRelease,
@@ -515,7 +516,10 @@ const kernelConditions = (
   return ok(composeWhere(built.value));
 };
 
-export const makePnrrRepo = (db: Db): PnrrRepository => {
+export const makePnrrRepo = (
+  db: Db,
+  exchangeRates: (year: number) => Promise<PnrrExchangeRates | null> = () => Promise.resolve(null)
+): PnrrRepository => {
   let projectV1Availability: Promise<boolean> | undefined;
   const hasProjectV1 = (): Promise<boolean> => {
     projectV1Availability ??= sql<{ available: boolean }>`
@@ -2950,7 +2954,12 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       }
       return ok({
         kind: 'snapshot',
-        snapshot: { release, program: programOf(program), observations },
+        snapshot: {
+          release,
+          program: programOf(program),
+          exchangeRates: await exchangeRates(Number(sourceDate.slice(0, 4))).catch(() => null),
+          observations,
+        },
       });
     } catch (error) {
       return err(databaseError('getDashboardSnapshot failed', error));
