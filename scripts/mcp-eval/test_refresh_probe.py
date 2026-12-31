@@ -24,6 +24,27 @@ class RefreshTests(unittest.TestCase):
         self.assertIsNone(probe.call_for("list-first", 1, old))
         self.assertIsNotNone(probe.call_for("list-first", 1, new))
 
+    def test_second_request_loses_only_the_buyer(self):
+        names = ["transparenta_read_fixture"]
+        batch = probe.call_for("batch", 0, names)
+        args = json.loads(batch["tool_calls"][0]["function"]["arguments"])
+        self.assertIn("batch", probe.FILTERS)
+        self.assertIn("batch-valid", probe.FILTERS)
+        self.assertIn("batch-wide", probe.FILTERS)
+        first, second = args["requests"]
+        self.assertEqual((first["id"], second["id"]), ("a", "b"))
+        self.assertEqual(first["filters"], {"buyerCode": "860101", "supplierCode": "870202"})
+        self.assertEqual(second["filters"], {"buyerCui": "860102", "supplierCode": "870202"})
+        self.assertEqual(probe.compare_input("batch", args), "preserved")
+        del second["filters"]["buyerCui"]
+        self.assertEqual(probe.compare_input("batch", args), "stripped")
+        self.assertEqual(probe.compare_input("batch-valid", args), "changed")
+        second["filters"]["buyerCode"] = "860102"
+        self.assertEqual(probe.compare_input("batch", args), "changed")
+        self.assertEqual(probe.compare_input("batch-valid", args), "preserved")
+        args["requests"].reverse()
+        self.assertEqual(probe.compare_input("batch-valid", args), "changed")
+
     def test_compare_input_by_json_shape(self):
         names = ["transparenta_read_fixture"]
         for mode in probe.FILTERS:
@@ -49,7 +70,13 @@ class RefreshTests(unittest.TestCase):
     def test_filter_probe_separates_rejection_from_stripping(self):
         for mode, args, expected, failed in [
             ("valid", probe.filter_args("valid"), "preserved", False),
+            ("batch-valid", probe.filter_args("batch-valid"), "preserved", False),
+            ("batch-wide", probe.filter_args("batch-wide"), "preserved", False),
+            ("batch", probe.filter_args("batch"), "preserved", True),
+            ("batch", probe.filter_args("batch-wide"), "stripped", False),
+            ("batch", probe.filter_args("valid"), "changed", True),
             ("nested", probe.filter_args("nested"), "preserved", True),
+            ("top", probe.filter_args("top"), "preserved", True),
             ("top", probe.filter_args("valid"), "stripped", False),
             ("top", {"scope": {"other": 123}}, "changed", True),
         ]:
@@ -58,6 +85,12 @@ class RefreshTests(unittest.TestCase):
                 schema = read()["result"]["tools"][0]["inputSchema"]
                 self.assertFalse(schema["additionalProperties"])
                 self.assertFalse(schema["properties"]["scope"]["additionalProperties"])
+                if mode.startswith("batch"):
+                    self.assertFalse(schema["properties"]["requests"]["items"]["additionalProperties"])
+                    filters = schema["properties"]["requests"]["items"]["properties"]["filters"]
+                    self.assertFalse(filters["additionalProperties"])
+                    self.assertIn("buyerCode", filters["properties"])
+                    self.assertNotIn("buyerCui", filters["properties"])
                 send({"id": 2, "method": "tools/call",
                       "params": {"name": probe.READ, "arguments": args}})
                 reply = read()["result"]

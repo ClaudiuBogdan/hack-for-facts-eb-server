@@ -205,20 +205,31 @@ The second checks example arguments against the advertised schemas and sends the
 
 The server can validate only the arguments it receives. A provider request can contain a field the client drops. An existing lookup may then return an ordinary success for a different scope.
 
-The optional macOS check uses an isolated OpenCode client, a scripted model on loopback and one synthetic operation. It sends a valid nested selection with `false` and `null`, then separate inputs with an undeclared top-level or nested key. It uses no account or external service.
+The optional macOS check uses an isolated OpenCode client, a scripted model on loopback and one synthetic operation. It covers `false`, `null`, undeclared top-level and nested fields, and a pair of rows where only the second buyer condition changes. It uses no account or external service.
 
 ```sh
 python3 -B -m unittest discover -s scripts/mcp-eval -p test_refresh_probe.py
 python3 -B scripts/mcp-eval/startup_probe.py --arguments
 ```
 
-- `preserved` means the fixture received the same decoded fields, values and types. Key order is ignored. The check distinguishes an integer from its decimal representation. The fixture accepts the valid control and rejects intact invalid requests.
-- `stripped` means a request with an extra field arrived as the exact valid control. The server cannot recover the missing restriction.
+- `preserved` means the fixture received the same decoded fields, values and types. Key order is ignored. The check distinguishes an integer from its decimal representation. The fixture accepts the valid controls and rejects intact invalid requests.
+- `stripped` means a request with an extra field arrived as its corresponding valid control. The server cannot recover the missing restriction.
 - `changed` means another transformation. `unobserved` and `multiple` cannot prove delivery of one intact request. A client can reject invalid input before sending it.
 
-A nonzero exit means at least one path failed to demonstrate intact delivery. OpenCode 2.6.4 using the prestarted local fixture (`warm` with the legacy protocol) retained the valid case and stripped both undeclared keys. In that run the fixture accepted all three delivered inputs. The rejection case runs separately in the protocol tests. Treat this as a host diagnostic. A direct SDK rejection tests a different boundary. Always score the returned selection and answer separately.
+A nonzero exit means at least one path failed to demonstrate intact delivery. In a local OpenCode 2.6.4 run (`warm` with the legacy protocol), all three valid requests arrived intact. The undeclared top-level, nested and second-row keys were stripped. All six delivered requests were accepted by the fixture. The three invalid inputs would have been rejected if delivered intact. The rejection case runs separately in the protocol tests. Treat this as a host diagnostic. A direct SDK rejection tests a different boundary. Always score the returned selection and answer separately.
 
-For example, `get_company_financials` accepts `fiscalYear`. If a client drops an unsupported `year`, the method returns history. A 2024 claim still needs a reported 2024 filing. For procurement, check the exact buyer and supplier in the returned query before attributing an amount to either one.
+The batch control distinguishes two legitimate requests. In `batch-valid` each row selects a different buyer. In `batch-wide` the second row intentionally selects the supplier across buyers. In `batch` the second row instead uses the unsupported `buyerCui`. A `stripped` outcome means only that condition disappeared, making the request indistinguishable from `batch-wide`. A successful first row tells you nothing about the second.
+
+The buyer’s total and the supplier’s total alone do not tell you how much this buyer awarded this supplier. For a joint selection, check each result against the question.
+
+| Tool                           | Requested fields                                                     | Returned evidence                                                                                         |
+| ------------------------------ | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `aggregate_procurement_totals` | `requests[].filters.buyerCode` and `requests[].filters.supplierCode` | Match each row in `items` by `id`. Read its `filtersApplied.buyerCode` and `filtersApplied.supplierCode`. |
+| `aggregate_procurement`        | `scope.authorityCui` and `scope.supplierCui`                         | Read `query.scope.authorityCui` and `query.scope.supplierCui`.                                            |
+
+A `withheld_d6` note on a totals row means the supplier selection could not be served. The supplier code is hidden. That row cannot confirm a supplier amount. A null supplier code alone cannot establish that the client removed a filter.
+
+For example, `get_company_financials` accepts `fiscalYear`. If a client drops an unsupported `year`, the method returns history. A 2024 claim still needs a reported 2024 filing.
 
 ## Check an OpenCode menu change
 

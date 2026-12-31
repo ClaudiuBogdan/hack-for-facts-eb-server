@@ -9,7 +9,9 @@ import time
 EXPAND = "expand_tools"
 READ = "read_fixture"
 MODES = ("initial", "reply-first", "list-first")
-FILTERS = ("valid", "top", "nested")
+# Known invalid probe -> legitimate broader input after losing one key.
+STRIPPED = {"top": "valid", "nested": "valid", "batch": "batch-wide"}
+FILTERS = ("valid", "top", "nested", "batch-valid", "batch-wide", "batch")
 FILTER_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "properties": {
@@ -17,6 +19,16 @@ FILTER_SCHEMA = {
                   "properties": {"year": {"type": "integer"}}, "required": ["year"]},
         "includeText": {"type": "boolean"},
         "fiscalYear": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "requests": {
+            "type": "array", "items": {
+                "type": "object", "additionalProperties": False, "required": ["id", "filters"],
+                "properties": {"id": {"type": "string"}, "filters": {
+                    "type": "object", "additionalProperties": False,
+                    "properties": {"buyerCode": {"type": "string"}, "supplierCode": {"type": "string"}},
+                    "required": ["supplierCode"],
+                }},
+            },
+        },
     },
     "required": ["scope"],
 }
@@ -28,6 +40,14 @@ def filter_args(mode):
         args["excludeTransfers"] = True
     elif mode == "nested":
         args["scope"]["buyerCui"] = "860101"
+    elif mode in ("batch-valid", "batch-wide", "batch"):
+        second = {"supplierCode": "870202"}
+        if mode != "batch-wide":
+            second["buyerCui" if mode == "batch" else "buyerCode"] = "860102"
+        args["requests"] = [
+            {"id": "a", "filters": {"buyerCode": "860101", "supplierCode": "870202"}},
+            {"id": "b", "filters": second},
+        ]
     return args
 
 
@@ -36,7 +56,7 @@ def compare_input(mode, args):
     value = json.dumps(args, sort_keys=True)
     if value == json.dumps(filter_args(mode), sort_keys=True):
         return "preserved"
-    if mode != "valid" and value == json.dumps(filter_args("valid"), sort_keys=True):
+    if mode in STRIPPED and value == json.dumps(filter_args(STRIPPED[mode]), sort_keys=True):
         return "stripped"
     return "changed"
 
@@ -137,9 +157,9 @@ def serve(mode, timeout=1.5):
                 if mode in FILTERS:
                     state = compare_input(mode, args.get("arguments"))
                     log(root, "input:" + state)
-                    # Only the exact valid object is safe to accept. Losing an extra
-                    # field produces that same object, which is the failure under test.
-                    reply(i, state, failed=state == "changed" or (mode != "valid" and state == "preserved"))
+                    # An unknown key may vanish before dispatch. The resulting
+                    # request then matches its corresponding valid control.
+                    reply(i, state, failed=state == "changed" or (mode in STRIPPED and state == "preserved"))
                     continue
                 if active == READ:
                     log(root, "read")
