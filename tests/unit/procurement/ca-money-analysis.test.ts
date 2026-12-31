@@ -430,7 +430,13 @@ const daGen = {
 const withDa = (
   port: CaMoneyPort,
   names: ReadonlyMap<string, { kind: string; name: string | null }>,
-  options: { withNames?: boolean; viewless?: boolean; d6?: SupplierDisclosurePort } = {}
+  options: {
+    withNames?: boolean;
+    viewless?: boolean;
+    d6?: SupplierDisclosurePort;
+    /** Runs when a look-up of the current release has ended, before any figure reads. */
+    afterLookUp?: () => void;
+  } = {}
 ) => {
   const asked: { build: string; codes: readonly string[] }[] = [];
   const notIn = () => Promise.resolve(err(serviceUnavailable('not in this test')));
@@ -471,7 +477,11 @@ const withDa = (
       analysisRepo: makeDaRoutingAnalysisRepo(
         fakeAnalysisRepo({ generation: null }).repo,
         {
-          generation: () => Promise.resolve(ok(daGen)),
+          generation: async () => {
+            await new Promise((resolve) => setImmediate(resolve));
+            options.afterLookUp?.();
+            return ok(daGen);
+          },
           statsFor: notIn,
           seriesFor: notIn,
           distinctSeriesFor: notIn,
@@ -1265,6 +1275,55 @@ describe('contract breakdowns from the money build (slice b)', () => {
       type: 'ServiceUnavailable',
       message: REPUBLISHED,
       reason: 'supplier_list_moved',
+    });
+  });
+
+  describe('with one look-up of the release shared by two callers', () => {
+    const COMPANY_KEYS = keys([
+      { key: PUBLIC, keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
+    ]);
+    const NAMES = new Map([[PUBLIC, { kind: 'company', name: 'ALFA TEST SRL' }]]);
+    const rank = (d: ReturnType<typeof withDa>['deps']) =>
+      analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier' });
+
+    it('refuses a figure of a firm and a ranking when the supplier list is published in between', async () => {
+      // The look-up sees the first publication; everything after it sees the next one.
+      const moved = d6Port([AS_OF, '2026-11-28T11:00:00.000000Z']);
+      const { deps: d } = withDa(
+        fakePort({ keyRows: COMPANY_KEYS, refs: { [PUBLIC]: '7' } }).port,
+        NAMES,
+        { d6: moved }
+      );
+      const answers = await Promise.all([
+        analysisStats(d, { scope: { grain: 'contract', supplierCui: PUBLIC } }),
+        rank(d),
+      ]);
+      for (const answer of answers) {
+        expect(answer._unsafeUnwrapErr()).toMatchObject({
+          type: 'ServiceUnavailable',
+          message: REPUBLISHED,
+        });
+      }
+    });
+
+    it('names no firm in a ranking when the right to the names is taken away in between', async () => {
+      let lookUps = 0;
+      const options: NonNullable<Parameters<typeof withDa>[2]> = {
+        afterLookUp: () => {
+          lookUps += 1;
+          options.viewless = true;
+        },
+      };
+      const { deps: d } = withDa(fakePort({ keyRows: COMPANY_KEYS }).port, NAMES, options);
+      const answers = await Promise.all([rank(d), rank(d)]);
+      expect(lookUps).toBe(1);
+      for (const answer of answers) {
+        expect(JSON.stringify(answer)).not.toContain('ALFA TEST SRL');
+        expect(JSON.stringify(answer)).not.toContain(PUBLIC);
+      }
+      // With the right in place the same ranking names it.
+      const named = withDa(fakePort({ keyRows: COMPANY_KEYS }).port, NAMES).deps;
+      expect(JSON.stringify(await rank(named))).toContain('ALFA TEST SRL');
     });
   });
 

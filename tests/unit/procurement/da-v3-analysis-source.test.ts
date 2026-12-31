@@ -10,8 +10,10 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { makeDaRoutingAnalysisRepo } from '@/modules/procurement/shell/repo/da-routing-analysis-repo.js';
 import { makeDaV3AnalysisSource } from '@/modules/procurement/shell/repo/da-v3-analysis-source.js';
 
+import { fakeAnalysisRepo } from './analysis-fakes.js';
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 import { SYNTHETIC_CNP } from '../../fixtures/procurement/personal-code.js';
@@ -165,6 +167,46 @@ describe('snapshots', () => {
     // Logged as a republish (the log reason), not as a grant fault.
     expect(error.reason).toBe('republished');
     expect(data).toEqual([]);
+  });
+
+  it('refuses every figure of a shared look-up when the publication moves before they read', async () => {
+    const captured: CapturedQuery[] = [];
+    let build = BUILD;
+    const db = makeCapturingDb(captured, {
+      respond: (text) => {
+        if (text.includes('as as_of')) {
+          const answer = [{ build_id: build, as_of: '2026-11-18T03:10:00.123456Z' }];
+          // The platform publishes right after this look-up.
+          build = '1763500000000000';
+          return answer;
+        }
+        if (text.includes('as build_id')) return [{ build_id: build, privacy: true }];
+        if (text.includes('as disclosed_column'))
+          return [{ disclosed_column: 'absent', disclosure_readable: true, readable_rollups: [] }];
+        return [];
+      },
+    });
+    const analysisRepo = makeDaRoutingAnalysisRepo(
+      fakeAnalysisRepo({ generation: null }).repo,
+      makeDaV3AnalysisSource(db, noNaturalPersonForms)
+    );
+    const figures = await Promise.all(
+      ['4305857', '4305858', '4305859'].map((authorityCui) =>
+        analysisRepo
+          .activeGeneration()
+          .then((gen) =>
+            analysisRepo.statsFor(
+              ROUTE,
+              { grain: 'direct_acquisition', authorityCui },
+              gen._unsafeUnwrap()!.grainSources!.direct_acquisition!.generation
+            )
+          )
+      )
+    );
+    expect(captured.filter(({ sql }) => sql.includes('as as_of'))).toHaveLength(1);
+    for (const figure of figures) {
+      expect(figure._unsafeUnwrapErr()).toMatchObject({ reason: 'republished' });
+    }
   });
 
   it('logs a failed after-read probe as a grant fault, with the same answer', async () => {

@@ -425,3 +425,81 @@ describe('frameworkRole while the base build is not read (legacy retired)', () =
     expect(widened.isErr() && widened.error.type).toBe('InvalidInput');
   });
 });
+
+describe('one look-up of the current release for the figures asked at the same moment', () => {
+  type Look = Result<ActiveGeneration | null, ApiError>;
+  /** A purchase source whose look-ups end when the test says so. */
+  const held = () => {
+    const ends: ((look: Look) => void)[] = [];
+    const base = fakeAnalysisRepo({ generation: null });
+    const da = fakeSource();
+    const source: DaV3AnalysisSource = {
+      ...da.source,
+      generation: () =>
+        new Promise<Look>((resolve) => {
+          ends.push(resolve);
+        }),
+    };
+    let clock = 0;
+    const repo = makeDaRoutingAnalysisRepo(base.repo, source, undefined, undefined, () => clock);
+    const ask = () =>
+      analysisStats({ analysisRepo: repo }, { scope: { grain: 'direct_acquisition' } });
+    return { ends, ask, calls: da.calls, at: (ms: number) => (clock = ms) };
+  };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  it('reads the release once for eight figures, and again for the next one', async () => {
+    const { ends, ask, calls } = held();
+    const eight = Array.from({ length: 8 }, ask);
+    await settle();
+    expect(ends).toHaveLength(1);
+    ends[0]?.(ok(daGeneration()));
+    for (const figure of await Promise.all(eight)) expect(figure.isOk()).toBe(true);
+    // Each figure still reads by itself, with the release it was given.
+    expect(calls).toEqual(Array.from({ length: 8 }, () => `statsFor:${DA_BUILD}`));
+
+    const next = ask();
+    await settle();
+    expect(ends).toHaveLength(2);
+    ends[1]?.(ok(daGeneration()));
+    expect((await next).isOk()).toBe(true);
+  });
+
+  it('does not remember a look-up that failed', async () => {
+    const { ends, ask } = held();
+    const [one, two] = [ask(), ask()];
+    await settle();
+    expect(ends).toHaveLength(1);
+    ends[0]?.(err(serviceUnavailable('down')));
+    const failed = (await Promise.all([one, two])).map((result) =>
+      result.isOk() ? result.value.blocks.map((block) => block.meta.answerability) : 'refused'
+    );
+    expect(failed[1]).toEqual(failed[0]);
+    expect(failed[0]).not.toEqual(['served']);
+
+    const after = ask();
+    await settle();
+    expect(ends).toHaveLength(2);
+    ends[1]?.(ok(daGeneration()));
+    expect((await after)._unsafeUnwrap().blocks[0]?.meta.answerability).toBe('served');
+  });
+
+  it('lets nobody wait for a look-up that is already a second old', async () => {
+    const { ends, ask, at } = held();
+    const slow = ask();
+    at(999);
+    const joined = ask();
+    at(1_000);
+    const own = ask();
+    await settle();
+    expect(ends).toHaveLength(2);
+    // The old one ends first: the newer one is still the one to join.
+    ends[0]?.(ok(daGeneration()));
+    await Promise.all([slow, joined]);
+    const third = ask();
+    await settle();
+    expect(ends).toHaveLength(2);
+    ends[1]?.(ok(daGeneration()));
+    expect((await Promise.all([own, third])).every((result) => result.isOk())).toBe(true);
+  });
+});
