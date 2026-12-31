@@ -111,7 +111,8 @@ const run = async (
         ];
       return [];
     },
-    onBeginTransaction: (settings) => transactions.push(settings.isolationLevel),
+    onBeginTransaction: ({ isolationLevel, accessMode }) =>
+      transactions.push(`${String(isolationLevel)} ${String(accessMode)}`),
   });
   const repo = makeDaReleaseRepo(db, true);
   const result = await repo.snapshot(async (reader) => {
@@ -190,9 +191,8 @@ describe('snapshot', () => {
     async (_name, read) => {
       const { captured, transactions, result } = await run(read);
       expect(result.isOk()).toBe(true);
-      expect(transactions).toEqual(['repeatable read']);
-      expect(captured[0]?.sql).toBe('set transaction read only');
-      expect(captured[1]?.sql).toMatch(/^set local statement_timeout = \d+$/u);
+      expect(transactions).toEqual(['repeatable read read only']);
+      expect(captured[0]?.sql).toMatch(/^set local statement_timeout = \d+$/u);
     }
   );
 

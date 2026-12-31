@@ -33,9 +33,12 @@ const DISCLOSURE = 'from "procurement_v3"."supplier_disclosure"';
 
 const build = (world: World, clock = { t: 0 }) => {
   const captured: CapturedQuery[] = [];
+  const openings: string[] = [];
   const db = makeCapturingDb(captured, {
+    onBeginTransaction: ({ isolationLevel, accessMode }) =>
+      openings.push(`${String(isolationLevel)} ${String(accessMode)}`),
     respond: (text) => {
-      if (world.fail && !text.startsWith('set ')) throw new Error('boom');
+      if (world.fail) throw new Error('boom');
       if (text.includes('to_regclass')) return [{ release: world.tables, privacy: world.tables }];
       if (text.includes('max(data_as_of)')) return [{ as_of: world.asOf }];
       if (text.includes(DISCLOSURE)) return world.codes.map((code) => ({ code }));
@@ -44,6 +47,7 @@ const build = (world: World, clock = { t: 0 }) => {
   });
   return {
     captured,
+    openings,
     port: (enforced: boolean) => makeSupplierDisclosureRepo(db, enforced, () => clock.t),
   };
 };
@@ -56,6 +60,13 @@ describe('supplier disclosure port', () => {
     const { captured, port } = build({ tables: true, asOf: 'a', codes: ['1'], fail: false });
     expect((await port(false).publicSupplierCodes())._unsafeUnwrap().size).toBe(0);
     expect(captured).toHaveLength(0);
+  });
+
+  it('opens its read-only transaction in one message and sets nothing else', async () => {
+    const { captured, openings, port } = build({ tables: true, asOf: 'a', codes: [], fail: false });
+    await port(true).publicSupplierCodes();
+    expect(openings).toEqual(['repeatable read read only']);
+    expect(captured.filter(({ sql }) => sql.startsWith('set '))).toEqual([]);
   });
 
   it('loads the public codes and caches them per data_as_of', async () => {

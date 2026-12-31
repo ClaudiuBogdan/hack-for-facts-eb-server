@@ -883,8 +883,8 @@ export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
       const result = await db
         .transaction()
         .setIsolationLevel('repeatable read')
+        .setAccessMode('read only')
         .execute(async (trx) => {
-          await sql`set transaction read only`.execute(trx);
           await sql`set local statement_timeout = ${sql.lit(timeoutMs)}`.execute(trx);
           const access = await probeAccess(trx, true);
           seen.access = access;
@@ -905,8 +905,8 @@ export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
       const { now, descriptionsCurrent } = await db
         .transaction()
         .setIsolationLevel('repeatable read')
+        .setAccessMode('read only')
         .execute(async (trx) => {
-          await sql`set transaction read only`.execute(trx);
           await sql`set local statement_timeout = ${sql.lit(timeoutMs)}`.execute(trx);
           const now = await probeAccess(trx, false);
           for (const { key, rows } of descriptionsRead) {

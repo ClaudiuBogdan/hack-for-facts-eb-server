@@ -275,12 +275,13 @@ const snapshot = async <T>(
     return await db
       .transaction()
       .setIsolationLevel('repeatable read')
+      .setAccessMode('read only')
       .execute(async (trx) => {
-        await sql`set transaction read only`.execute(trx);
-        await sql`set local statement_timeout = ${sql.lit(timeoutMs)}`.execute(trx);
+        // One statement: each is a trip to the database, on a connection others wait for.
         // No JIT: the planner's join estimates through the barrier views run thousands of times
         // too high, so even a 30 ms read paid about 220 ms compiling (prod, 22 Nov; PROC-C4HN).
-        await sql`set local jit = off`.execute(trx);
+        await sql`select set_config('statement_timeout', ${sql.lit(String(timeoutMs))}, true),
+          set_config('jit', 'off', true)`.execute(trx);
         if (expectBuild !== null) {
           const current = await sql<{ build_id: string | null }>`
             select ${BUILD_ID_SQL} as build_id from ${RELEASE}`.execute(trx);

@@ -1398,8 +1398,8 @@ export const makeDaReleaseRepo = (db: Db, enabled: boolean): DaReleaseRepo => ({
       const result = await db
         .transaction()
         .setIsolationLevel('repeatable read')
+        .setAccessMode('read only')
         .execute(async (trx) => {
-          await sql`set transaction read only`.execute(trx);
           await sql`set local statement_timeout = ${sql.lit(STATEMENT_TIMEOUT_MS)}`.execute(trx);
           const columns = await probeColumns(trx);
           if (options?.settle === true) {
