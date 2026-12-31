@@ -137,11 +137,11 @@ const objectsAndQuery = /* GraphQL */ `
     citationKeys: [LegalCitationKey!]!
     "legal_v2 only: the warnings the act page shows, each with its official Portal link (owner, 2026-11-29: public with warnings). Only what the other fields cannot express: newer_version_not_served (only when newerNotAvailable is 0), text_may_differ, annex_not_served. Empty when none, and on the legacy source."
     notices: [LegalActNotice!]!
-    "legal_v2 only: the act's Felul placement in the current published insights layer. Null on the legacy source, for an act that layer does not place and for one with a withheldReason."
+    "legal_v2 only: the act's Felul placement in the current published insights layer, else the class given to an act loaded after it. Null on the legacy source, for an act neither places and for one with a withheldReason."
     felul: LegalActFelul
-    "Whether the act page may be indexed (owner, 2026-12-04). Fails closed: OPEN only for a firm (not weak) placement in rule-making, budget-property-organisation, procedure or reports-notices in the current insights layer; CLOSED for every other group (individual and court included), a weak or missing placement, the legacy source, and an act whose masthead (the subtitle or a plain line under the title) holds a form of address, a citizenship decision or the correction of an award on any of its served forms (owner, 2026-12-25). OPEN means only that these rules passed: it does not check the act's text for masked CNPs. Null only when the placement could not be read (an errors entry says why): read null as CLOSED."
+    "Whether the act page may be indexed (owner, 2026-12-04). Fails closed: OPEN only for a firm (not weak) placement in rule-making, budget-property-organisation, procedure or reports-notices, in the current insights layer or among the classes given to acts loaded after it; CLOSED for every other group (individual and court included), a weak or missing placement, the legacy source, and an act whose masthead (the subtitle or a plain line under the title) holds a form of address, a citizenship decision or the correction of an award on any of its served forms (owner, 2026-12-25). OPEN means only that these rules passed: it does not check the act's text for masked CNPs. Null only when the placement could not be read (an errors entry says why): read null as CLOSED."
     indexing: LegalActIndexing
-    "Why indexing is OPEN or CLOSED, decided with it (owner, 2026-12-04): OPEN for an OPEN act; PERSON_MARKER when a served form's masthead holds a form of address, a citizenship decision or the correction of an award (the acts the client noindexes); else the category's reason: INDIVIDUAL, COURT, WEAK (any group placed on a weak basis), UNPLACED, OTHER_GROUP (a group not allowlisted), NOT_PLACED (not in the current insights layer), LEGACY_SOURCE; or SEVERAL_ACTS (see withheldReason), before any other. The masthead is read only for a category-open act, so a category-closed act keeps its category reason. Null only when a read failed (an errors entry says why): fail closed. Treat a value you do not know as closed."
+    "Why indexing is OPEN or CLOSED, decided with it (owner, 2026-12-04): OPEN for an OPEN act; PERSON_MARKER when a served form's masthead holds a form of address, a citizenship decision or the correction of an award (the acts the client noindexes); else the category's reason: INDIVIDUAL, COURT, WEAK (any group placed on a weak basis), UNPLACED, OTHER_GROUP (a group not allowlisted), NOT_PLACED (neither in the current insights layer nor classed since), LEGACY_SOURCE; or SEVERAL_ACTS (see withheldReason), before any other. The masthead is read only for a category-open act, so a category-closed act keeps its category reason. Null only when a read failed (an errors entry says why): fail closed. Treat a value you do not know as closed."
     indexingReason: LegalActIndexingReason
     "Exact number of the act's document expressions (act_documents rows)."
     versionCount: Int!
@@ -254,7 +254,7 @@ const objectsAndQuery = /* GraphQL */ `
     chunkCount: Int
   }
 
-  "legal_v2: an act's Felul placement (legal_v2_analytics.insight_act, current published layer)."
+  "legal_v2: an act's Felul placement (legal_v2_analytics: the current published layer, else the class given to an act loaded after it)."
   type LegalActFelul {
     group: String!
     kind: String!
@@ -453,7 +453,7 @@ const objectsAndQuery = /* GraphQL */ `
     kind: String!
   }
 
-  "A passage a search found; charStart/charEnd locate it in the document's rendered clean text (REST render route). legal_v2: checked against the text served now. snippet is null where a result list does not carry the passage: open the document at the range instead. nodePath and nodeLabel are null for text that stands in no provision."
+  "A passage a search found; charStart/charEnd locate it in the document's rendered clean text (REST render route). legal_v2: checked against the text served now. snippet is null where a result list does not carry the passage. nodePath and nodeLabel are null for text that stands in no provision."
   type LegalSectionHit {
     act: LegalAct!
     documentId: String!
