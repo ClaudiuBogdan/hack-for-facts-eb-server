@@ -75,6 +75,14 @@ import {
   type ScopedReleaseBinding,
 } from './mipe-release-binding.js';
 import {
+  combinedRows,
+  isCurrentProjectRow,
+  projectPage,
+  repeatingRows,
+  withAllRows,
+  type CombinedRow,
+} from './project-rows.js';
+import {
   pnrrAcquisitionsFilterSpec,
   pnrrCommitmentsFilterSpec,
   pnrrContractorsFilterSpec,
@@ -83,6 +91,7 @@ import {
   pnrrPaymentsFilterSpec,
   pnrrProjectsFilterSpec,
   normalizePnrrFilter,
+  normalizePnrrScopedFilter,
 } from '../../core/filters.js';
 import { projectKeyOf, type BuyerProject } from '../../core/firm-contracts.js';
 import {
@@ -1415,6 +1424,8 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     retrieved_at: string;
     linked_commitment_key: string | null;
     commitment_aggregation_state: string | null;
+    /** Only where the project's rows were added up. */
+    source_row_count?: string;
   }
 
   const projectSelect = [
@@ -1487,6 +1498,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       projectKeyVersion:
         row.project_key_version === 'project_key_v1' ? 'project_key_v1' : 'mipe_observation_v1',
       sourceObservationId: row.observation_id,
+      sourceRowCount: Number(row.source_row_count ?? 1),
       snapshotId: row.snapshot_id,
       snapshotDate: row.snapshot_date,
       endpointName: row.endpoint_name,
@@ -1569,6 +1581,43 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       : query.where(sql<boolean>`p.release_id = ${scopedReleaseId}`);
   };
 
+  /** A page of the older readers' projects, as whole rows first (`projectPageSource`). */
+  const legacyProjects = async (
+    relation: string,
+    conds: readonly RawBuilder<unknown>[],
+    limit: number
+  ): Promise<readonly PnrrProject[]> => {
+    // The limit again: the join can give a row of the page more than once.
+    const rows = (await projectRows(projectPageSource(relation, conds, limit), null)
+      .orderBy(PROJECT_LIST_ORDER)
+      .limit(limit)
+      .execute()) as readonly ProjectRow[];
+    return rows.map(mapProject);
+  };
+
+  /** Projects of a scoped release, each with the values over all its rows (`project-rows.ts`). */
+  const scopedProjects = async (
+    page: Parameters<typeof projectPage>[0]
+  ): Promise<readonly PnrrProject[]> => {
+    const rows = await db
+      .with(
+        (cte) => cte('page').materialized(),
+        () => projectPage(page)
+      )
+      .with('combined', () => combinedRows(page.releaseId))
+      .selectFrom(projectSource('pnrr.api_projects_v1'))
+      .innerJoin('combined', 'combined.observation_id', 'p.observation_id')
+      .leftJoin('pnrr.api_commitments as c', (join) => join.on(sql<SqlBool>`false`))
+      .select(projectSelect)
+      .selectAll('combined')
+      .where(sql<boolean>`p.release_id = ${page.releaseId}`)
+      // The page's ids as a list: the view reads those rows by their key.
+      .where(sql<boolean>`p.observation_id = any(array(select page.observation_id from page))`)
+      .orderBy(page.order)
+      .execute();
+    return rows.map((row) => mapProject(withAllRows(row as ProjectRow & CombinedRow)));
+  };
+
   /** Current projects: the v1 view for a scoped release, else the legacy relation available. */
   const currentProjectRelation = async (binding: ReadBinding): Promise<string> =>
     binding.kind === 'mipe' || (await hasProjectV1())
@@ -1595,7 +1644,7 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     page: CursorPageRequest,
     releaseId?: string
   ): Promise<Result<CursorPage<PnrrProject>, ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrScopedFilter(rawFilter, pnrrProjectsFilterSpec);
     if (normalized.isErr()) return err(normalized.error);
     const f = normalized.value;
     const limit = clampFirst(page.first);
@@ -1612,38 +1661,49 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     }
     const kernel = kernelConditions(pnrrProjectsFilterSpec, f);
     if (kernel.isErr()) return err(kernel.error);
-    const conds: RawBuilder<unknown>[] = [kernel.value];
-    if (cursorKeys?.length === 2) {
-      conds.push(
-        descNullsLastCursor(
-          'p.snapshot_date',
-          'p.observation_id',
-          cursorKeys[0] ?? '',
-          cursorKeys[1] ?? ''
-        )
-      );
-    }
+    // The beneficiary is part of a project's identity: its rows are chosen before they are grouped.
+    const beneficiary = kernelConditions(
+      pnrrProjectsFilterSpec,
+      f['beneficiaryCui'] === undefined ? {} : { beneficiaryCui: f['beneficiaryCui'] }
+    );
+    if (beneficiary.isErr()) return err(beneficiary.error);
+    const after =
+      cursorKeys?.length === 2
+        ? descNullsLastCursor(
+            'p.snapshot_date',
+            'p.observation_id',
+            cursorKeys[0] ?? '',
+            cursorKeys[1] ?? ''
+          )
+        : sql`true`;
     try {
-      conds.push(sql`p.record_kind = 'project_progress'`);
-      if (scopedId !== null) conds.push(sql`p.release_id = ${scopedId}`);
-      const source = projectPageSource(await currentProjectRelation(binding), conds, limit + 1);
-      // The limit again: the join can give a row of the page more than once.
-      const rows = (await projectRows(source, scopedId)
-        .orderBy(PROJECT_LIST_ORDER)
-        .limit(limit + 1)
-        .execute()) as readonly ProjectRow[];
+      const rows =
+        scopedId === null
+          ? await legacyProjects(
+              await currentProjectRelation(binding),
+              [kernel.value, after, sql`p.record_kind = 'project_progress'`],
+              limit + 1
+            )
+          : await scopedProjects({
+              releaseId: scopedId,
+              rows: beneficiary.value,
+              anyRow: kernel.value,
+              after,
+              order: PROJECT_LIST_ORDER,
+              limit: limit + 1,
+            });
       const hasMore = rows.length > limit;
-      const pageRows = hasMore ? rows.slice(0, limit) : rows;
-      const last = pageRows[pageRows.length - 1];
+      const items = hasMore ? rows.slice(0, limit) : rows;
+      const last = items[items.length - 1];
       return ok({
-        items: pageRows.map(mapProject),
+        items,
         next:
           hasMore && last !== undefined
             ? buildNextCursor({
                 sort: 'snapshot_date',
                 dir: 'desc',
                 fhash,
-                lastKeys: [last.snapshot_date, last.observation_id],
+                lastKeys: [last.snapshotDate, last.sourceObservationId],
               })
             : null,
       });
@@ -1658,7 +1718,16 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
   ): Promise<Result<PnrrProject | null, ApiError>> => {
     try {
       const relation = await currentProjectRelation(binding);
-      const row = (await projectRows(projectSource(relation), scopedIdOf(binding))
+      if (binding.kind === 'mipe') {
+        const [project] = await scopedProjects({
+          releaseId: binding.releaseId,
+          anyRow: projectKeyMatch(key, relation, binding),
+          order: sql`p.snapshot_date desc, p.observation_id`,
+          limit: 1,
+        });
+        return ok(project ?? null);
+      }
+      const row = (await projectRows(projectSource(relation), null)
         .where(projectKeyMatch(key, relation, binding))
         .orderBy('p.snapshot_date', 'desc')
         .orderBy('p.observation_id', 'asc')
@@ -1674,75 +1743,63 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
     binding: ReadBinding,
     rawFilter: FilterInput
   ): Promise<Result<PnrrProjectFacets, ApiError>> => {
-    const normalized = normalizePnrrFilter(rawFilter);
+    const normalized = normalizePnrrScopedFilter(rawFilter, pnrrProjectsFilterSpec);
     if (normalized.isErr()) return err(normalized.error);
     const kernel = kernelConditions(pnrrProjectsFilterSpec, normalized.value);
     if (kernel.isErr()) return err(kernel.error);
-    const relation = await currentProjectRelation(binding);
     const scopedReleaseId = scopedIdOf(binding);
-    const where = composeWhere([
-      kernel.value,
-      sql`p.record_kind = 'project_progress'`,
-      ...(scopedReleaseId === null ? [] : [sql`p.release_id = ${scopedReleaseId}`]),
-    ]);
+    // A project counts once under every value that one of its matching rows has.
+    const matching =
+      scopedReleaseId === null
+        ? sql`select p.*, p.observation_id as project
+            from ${sql.table(await currentProjectRelation(binding))} p
+            where ${kernel.value} and p.record_kind = 'project_progress'`
+        : sql`select p.*, p.project_key_v1 as project
+            from pnrr.api_release_project_history_v1 p
+            where ${kernel.value} and ${isCurrentProjectRow(scopedReleaseId)}`;
     interface FacetRow {
+      facet: 'total' | 'component' | 'measure' | 'status' | 'county';
       value: string;
       label: string | null;
       count: string;
     }
     try {
-      const [total, components, measures, statuses, counties] = await Promise.all([
-        sql<{ count: string }>`
-          select count(*)::text as count
-          from ${sql.table(relation)} p
-          where ${where}
-        `.execute(db),
-        sql<FacetRow>`
-          select p.component_code as value,
-            max(cp.component_name) as label, count(*)::text as count
-          from ${sql.table(relation)} p
-          left join pnrr.components cp
-            on cp.component_code = p.component_code
-          where ${where} and p.component_code is not null
-          group by p.component_code
-          order by count(*) desc, p.component_code
-        `.execute(db),
-        sql<FacetRow>`
-          select p.measure_raw as value, null::text as label,
-            count(*)::text as count
-          from ${sql.table(relation)} p
-          where ${where} and p.measure_raw is not null
-          group by p.measure_raw
-          order by count(*) desc, p.measure_raw
-        `.execute(db),
-        sql<FacetRow>`
-          select p.status_raw as value, p.status_raw as label,
-            count(*)::text as count
-          from ${sql.table(relation)} p
-          where ${where} and p.status_raw is not null
-          group by p.status_raw
-          order by count(*) desc, p.status_raw
-        `.execute(db),
-        sql<FacetRow>`
-          select p.county_siruta as value, max(p.county_name) as label,
-            count(*)::text as count
-          from ${sql.table(relation)} p
-          where ${where} and p.county_siruta is not null
-          group by p.county_siruta
-          order by count(*) desc, p.county_siruta
-        `.execute(db),
-      ]);
-      const mapFacet = (row: FacetRow) => ({
-        value: row.value,
-        label: row.label,
-        count: Number(row.count),
-      });
+      const { rows } = await sql<FacetRow>`
+        with matching as materialized (
+          select m.project, m.component_code, m.measure_raw, m.status_raw, m.county_siruta,
+            m.county_name
+          from (${matching}) m
+        ), facets as (
+          select 'total' as facet, '' as value, null::text as label,
+            count(distinct project) as projects
+          from matching
+          union all
+          select 'component', p.component_code, max(cp.component_name), count(distinct p.project)
+          from matching p left join pnrr.components cp on cp.component_code = p.component_code
+          where p.component_code is not null group by p.component_code
+          union all
+          select 'measure', measure_raw, null, count(distinct project)
+          from matching where measure_raw is not null group by measure_raw
+          union all
+          select 'status', status_raw, status_raw, count(distinct project)
+          from matching where status_raw is not null group by status_raw
+          union all
+          select 'county', county_siruta, max(county_name), count(distinct project)
+          from matching where county_siruta is not null group by county_siruta
+        )
+        select facet, value, label, projects::text as count
+        from facets order by projects desc, value
+      `.execute(db);
+      const facet = (name: FacetRow['facet']) =>
+        rows
+          .filter((row) => row.facet === name)
+          .map(({ value, label, count }) => ({ value, label, count: Number(count) }));
       return ok({
-        totalCount: Number(total.rows[0]?.count ?? 0),
-        components: components.rows.map(mapFacet),
-        measures: measures.rows.map(mapFacet),
-        statuses: statuses.rows.map(mapFacet),
-        counties: counties.rows.map(mapFacet),
+        totalCount: facet('total')[0]?.count ?? 0,
+        components: facet('component'),
+        measures: facet('measure'),
+        statuses: facet('status'),
+        counties: facet('county'),
       });
     } catch (error) {
       return err(databaseError('getProjectFacets failed', error));
@@ -2878,13 +2935,18 @@ export const makePnrrRepo = (db: Db): PnrrRepository => {
       if (!Array.isArray(cells)) {
         return err(databaseError('getDashboardSnapshot returned no observation aggregate'));
       }
+      const repeating = await repeatingRows(binding.releaseId).execute(db);
+      const repeats = new Map(repeating.rows.map((row) => [row.observation_id, row.repeated_id]));
       const observations: PnrrDashboardObservation[] = [];
       for (const item of cells as readonly unknown[]) {
         const observation = decodeDashboardObservation(item);
         if (observation === null) {
           return err(databaseError('getDashboardSnapshot returned a malformed observation'));
         }
-        observations.push(observation);
+        const repeated = repeats.get(observation.sourceObservationId) ?? null;
+        observations.push(
+          repeated === null ? observation : { ...observation, repeatsObservationId: repeated }
+        );
       }
       return ok({
         kind: 'snapshot',

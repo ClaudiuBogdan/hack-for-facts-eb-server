@@ -24,6 +24,7 @@ const PROJECT: PnrrProject = {
   projectKey: 'mipe-dashboard-record:abc',
   projectKeyVersion: 'mipe_observation_v1',
   sourceObservationId: 'mipe-dashboard-record:abc',
+  sourceRowCount: 1,
   snapshotId: 'snapshot-1',
   snapshotDate: '2026-06-09',
   endpointName: 'progres_tehnic_proiecte',

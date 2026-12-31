@@ -216,9 +216,13 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
   const getProject: KernelMcpTool = {
     name: 'get_pnrr_project',
     description:
-      'Get one current public MIPE project-progress observation. The key is release-scoped until project_key_v1 membership is persisted.',
+      "One current PNRR project (fișa proiectului) by its key in the selected release. totalValueRon, euContributionRon, nationalPublicValueRon, vatRon and ineligibleValueRon are the sums of the project's rows in the ministry's list (sourceRowCount). Any other value is null when the rows differ; only the title, the locality and the source ids then come from one of the rows. get_pnrr_project_history gives every row.",
     inputShape: {
-      key: z.string().min(1).max(512).describe('Current MIPE observation key.'),
+      key: z
+        .string()
+        .min(1)
+        .max(512)
+        .describe("The project's key (projectKey), as list_pnrr_projects gives it."),
       assertReleaseId: z.string().optional().describe('Optimistic consistency token.'),
     },
     async handler(args): Promise<McpToolOutput> {
@@ -243,7 +247,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         summary:
           result.value === null
             ? `No current PNRR project record for ${key}.`
-            : `Current MIPE project observation ${key}; project identity remains release-scoped until project_key_v1 is persisted.`,
+            : `Current PNRR project ${key}, from ${n(result.value.sourceRowCount)} row(s) of the ministry's list.`,
       };
     },
   };
@@ -251,7 +255,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
   const listProjects: KernelMcpTool = {
     name: 'list_pnrr_projects',
     description:
-      'List current public MIPE project-progress observations with stable release-bound cursor pagination.',
+      "Lists current PNRR projects (proiecte PNRR) from the ministry's progress list. totalValueRon, euContributionRon, nationalPublicValueRon, vatRon and ineligibleValueRon are the sums of a project's rows (sourceRowCount). Any other value is null when the rows differ; only the title, the locality and the source ids then come from one of the rows. A project is found when one of its rows matches the whole filter. Each cursor belongs to one release.",
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
@@ -287,7 +291,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         item: { next: result.value.next, releaseId: release.releaseId },
         link: projectsLink(clientBaseUrl, filterArg(args)),
         meta: { linkScope: 'dashboard_projects' },
-        summary: `${n(result.value.items.length)} MIPE project observation(s); keys and cursor are bound to release ${release.releaseId}.`,
+        summary: `${n(result.value.items.length)} PNRR project(s); keys and cursor are bound to release ${release.releaseId}.`,
       };
     },
   };
@@ -295,7 +299,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
   const getProjectFacets: KernelMcpTool = {
     name: 'get_pnrr_project_facets',
     description:
-      'Get exact component, measure, status and county counts for the same filtered PNRR project slice used by the project list.',
+      'Project counts by component (componentă), measure, status and county under the same filters as the PNRR project list. A project counts once under every value that one of its matching rows has.',
     inputShape: {
       filter: z
         .record(z.string(), z.unknown())
@@ -317,7 +321,7 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         item: result.value,
         link: projectsLink(clientBaseUrl, filterArg(args)),
         meta: { linkScope: 'dashboard_projects' },
-        summary: `${n(result.value.totalCount)} project observation(s) in the filtered slice; facet counts use the identical server-owned filter kernel.`,
+        summary: `${n(result.value.totalCount)} project(s) in the filtered slice; facet counts use the identical server-owned filter kernel.`,
       };
     },
   };

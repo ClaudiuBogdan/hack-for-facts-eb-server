@@ -20,6 +20,7 @@ import {
   invalidInput,
   isWithheldOrganizationIdentifier,
   normalizeCui,
+  validateFilterKeys,
   type ApiError,
   type CollectionFilterSpec,
   type FilterInput,
@@ -77,6 +78,30 @@ export const normalizePnrrFilter = (input: FilterInput): Result<FilterInput, Api
   const normalizedExclude = normalizeContainer(exclude);
   if (normalizedExclude.isErr()) return err(normalizedExclude.error);
   return ok({ ...top.value, exclude: normalizedExclude.value } as FilterInput);
+};
+
+// Check the open filters before the compiler removes virtual predicates such as year.
+export const normalizePnrrScopedFilter = (
+  input: FilterInput,
+  spec: CollectionFilterSpec
+): Result<FilterInput, ApiError> => {
+  const keys = validateFilterKeys(spec, input);
+  if (keys.isErr()) return err(keys.error);
+  for (const [name, value] of [...Object.entries(input), ...Object.entries(input.exclude ?? {})]) {
+    if (value === undefined || name === 'exclude') continue;
+    if (CUI_FILTER_FIELDS.has(name) && value['eq'] === undefined && value['in'] === undefined)
+      return err(invalidInput('Expected eq with one CUI or in with a list of CUIs', name));
+    if (
+      spec === pnrrContractorsFilterSpec &&
+      value['eq'] === undefined &&
+      value['in'] === undefined
+    )
+      return err(invalidInput('Expected a contractor filter condition', name));
+    const eq = value['eq'];
+    if (name === 'year' && typeof eq === 'string' && !/^\d{4}$/u.test(eq.trim()))
+      return err(invalidInput('year must be YYYY', name));
+  }
+  return normalizePnrrFilter(input);
 };
 
 /** C1–C16 (the 16 live components). */
