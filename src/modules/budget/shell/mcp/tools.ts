@@ -51,6 +51,7 @@ import {
   type ExecutionReportType,
 } from '../../core/constants.js';
 import { legacyDecimal, ZERO } from '../../core/legacy-analytics/decimal.js';
+import { populationChange } from '../../core/population-change.js';
 import {
   BUDGET_RESOLVE_DIMS,
   type EntityRankingQuery,
@@ -977,6 +978,12 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
 
   const reportingYear = positiveYear.nullish();
   const seriesScope = z.strictObject({
+    explainPopulationChange: z
+      .boolean()
+      .nullish()
+      .describe(
+        'Split the reported expense change into population and per-person effects by symmetric midpoints. Requires yearFrom and yearTo in nominal RON, detailed expenses and all creditors. Includes the original population years.'
+      ),
     period: z
       .string()
       .regex(BUDGET_ENDPOINT)
@@ -1048,7 +1055,28 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
           'timeseries',
           invalidInput('Currency conflicts with normalization.', 'currency')
         );
+      const explain = parsed.data.explainPopulationChange === true;
+      if (
+        explain &&
+        (from == null ||
+          to == null ||
+          from >= to ||
+          to > 9999 ||
+          frequency !== 'YEAR' ||
+          normalization !== 'TOTAL' ||
+          reportType !== 'EXECUTION_DETAILED' ||
+          metric !== 'EXPENSE' ||
+          creditor !== undefined)
+      )
+        return mcpToolError(
+          'timeseries',
+          invalidInput(
+            'Specify yearFrom before yearTo for detailed annual expenses in nominal RON, all creditors.',
+            'explainPopulationChange'
+          )
+        );
       const res = await budgetTimeseries(repo, {
+        ...(explain && { includePopulationChange: true }),
         ...bounds,
         ...(frequency === 'YEAR' && { includeAnnualEvidence: true }),
         entityCui: cui,
@@ -1068,6 +1096,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
       const last = items[items.length - 1];
       const query = {
         ...bounds,
+        ...(explain && { explainPopulationChange: true }),
         ...(period !== undefined && { period }),
         cui,
         reportType,
@@ -1111,6 +1140,9 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
             res.value.length > 0 && {
               otherPeriodsInYear: res.value.map((p) => p.periodLabel),
             }),
+          ...(explain &&
+            from != null &&
+            to != null && { populationChange: populationChange(items, from, to) }),
           ...(first?.annualEvidence !== undefined && { annualScope }),
           ...(metric === 'BALANCE' && {
             balanceScope:

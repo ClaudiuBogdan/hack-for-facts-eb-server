@@ -61,6 +61,18 @@ In the [bilingual example](../../tests/fixtures/mcp-eval/expense-changes.json), 
 
 Run `pnpm exec vitest run tests/unit/budget/compare-lines.test.ts` to check both the reconciliation and a September versus December comparison.
 
+### Split a reported change into two amounts
+
+“Cum se împarte diferența dintre cheltuielile raportate în 2023 și 2024 între schimbarea populației și cea a sumei pe locuitor?” For this calculation add `explainPopulationChange: true` to `get_budget_timeseries` with `cui`, `yearFrom` and `yearTo`. The defaults select annual, detailed expenses including transfers for all creditors in nominal RON. A different scope requires a separate analysis. Omitting the option preserves the ordinary series.
+
+In the [bilingual example](../../tests/fixtures/mcp-eval/population-change.json) reported expenses rise by 5,432,361.56 RON while population by domicile on 1 January falls by 1,450. The population term is −3,129,081.23 RON. The amount per inhabitant term is +8,561,442.79 RON. Both terms describe the total change in lei. They cannot establish its causes.
+
+- `meta.populationChange` uses the change in population times the arithmetic mean of the two unrounded per-person amounts. Round this term to bani with ties to even. The remainder is the per-person term. No intermediate year enters the calculation.
+- The two endpoints need distinct direct observations for their respective years and matching source months. A carried population, a territory sum without verified membership, a missing value or conflicting dates leaves `components` null. Check each `appliedPopulation` for its original year and provisional status.
+- The reported amounts can lag the source reports. Equal months cannot establish equal reporting coverage. `meta.fromLink` opens the first selection and `link` opens the last. The calculation itself is derived.
+
+Run `pnpm exec vitest run tests/unit/budget/population-change.test.ts` to check both signed terms, unknown observations, incompatible requests and unchanged default calls.
+
 ## Compare firms and purchases
 
 `aggregate_companies` and `aggregate_procurement` use shape-specific options. A valid option belonging to another shape can change the meaning of the request. The handlers identify incompatible fields without echoing their contents. An unsupported combination must be corrected before any figure is used.

@@ -5,8 +5,10 @@ import { ok } from 'neverthrow';
 import { expect } from 'vitest';
 
 import { makeBudgetMcpTools } from '@/modules/budget/shell/mcp/tools.js';
+import { makeNativeBudgetRepo } from '@/modules/budget/shell/native/budget-repo.js';
 import { makeBudgetRepo } from '@/modules/budget/shell/repo/budget-repo.js';
 import { makeBudgetDiscoveryRepo } from '@/modules/budget/shell/repo/discovery-repo.js';
+import { readCuratedPopulation } from '@/modules/shared/shell/population/curated-annual-population.js';
 
 import { noNaturalPersonForms } from '../fixtures/natural-person-forms.js';
 
@@ -357,6 +359,82 @@ export function registerBudgetMcpCases(
         expect(result.items).toMatchObject([{ annualEvidence: { status: 'different_endpoints' } }]);
         expect(new Decimal((result.items![0] as { amount: string }).amount).toString()).toBe('100');
       }
+    }));
+
+  it('uses the executive’s published annual cells and withholds a carried change', async () =>
+    fixture(async (db) => {
+      // The fixture is already one transaction, rolled back after this case.
+      const repo = makeNativeBudgetRepo({
+        db,
+        factors: { yearly: async () => ok(new Map()) },
+        population: {
+          withSnapshot: async (run) =>
+            run({
+              trx: db,
+              cells: (ids, years) => readCuratedPopulation(db, ids, years),
+            }),
+        },
+      });
+      const series = makeBudgetMcpTools({
+        repo,
+        discovery: makeBudgetDiscoveryRepo(db, noNaturalPersonForms),
+        clientBaseUrl: 'https://fixture.invalid',
+      }).find((t) => t.name === 'get_budget_timeseries')!;
+      const read = () =>
+        series.handler({ cui: '111', yearFrom: 2023, yearTo: 2024, explainPopulationChange: true });
+      await sql`create table budget.scope_periods_execution_both
+        partition of budget.scope_periods_execution for values from (2023) to (2025)`.execute(db);
+      const run = (
+        await sql<{ run_id: string }>`insert into etl.load_runs(source_id,target_table)
+        values ('population-fixture','budget.scope_periods') returning run_id`.execute(db)
+      ).rows[0]!.run_id;
+      await sql`insert into budget.reporting_calendar(calendar_version,stream,report_type,report_family,
+        reporting_year,months,valid_from,listing_sha256,source_url)
+        select repeat(v,64),'execution',${detailed},'detailed',y,array[12],now(),
+          repeat(v,64),'https://fixture.invalid/calendar' from (values (2023,'b'),(2024,'c')) a(y,v)`.execute(
+        db
+      );
+      await sql`insert into budget.scope_periods(stream,reporting_year,report_id,report_type,report_family,
+          entity_cui,main_creditor_cui,budget_sector_id,reporting_month,calendar_version,source_url,
+          xml_sha256,parser_version,configuration_version,membership_sha256,admission_sha256,build_run_id,
+          observation,financially_admitted,continuity,is_latest_present,interval_start_month,months_covered,
+          is_monthly,is_interval,is_quarterly,is_latest_ytd,is_year_end,quarter_span_months)
+        select 'execution',y,'population-'||y,${detailed},'detailed','111','111',2,12,repeat(v,64),
+          'https://fixture.invalid/'||y,repeat(v,64),'fixture','fixture',repeat(v,64),repeat(v,64),
+          ${run}::bigint,'values',true,'first',true,1,12,false,true,false,true,true,12
+        from (values (2023,'b'),(2024,'c')) a(y,v)`.execute(db);
+      await sql`delete from budget.execution_line_items where entity_cui='111' and reporting_year in (2023,2024)`.execute(
+        db
+      );
+      await sql`insert into budget.execution_line_items
+          (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,main_creditor_cui,
+           budget_sector_id,account_category,functional_code,economic_code,ytd_amount,monthly_amount,
+           is_monthly,is_quarterly,is_yearly,quarter)
+        select 'population-'||y,'line',1,y,12,'111',${detailed},'111',2,'ch','65','10',1000,1000,true,false,true,4
+        from (values (2023),(2024)) a(y)`.execute(db);
+      await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
+      expect((await read()).meta?.['populationChange']).toMatchObject({
+        components: null,
+        reason: 'population_basis_not_aligned',
+      });
+      await sql`update core.population_annual set population=case applied_year when 2023 then 100 else 80 end,
+       calculation='SOURCE',reference_year=applied_year,source_code='INS_TEMPO_POP107D',
+       source_url='https://fixture.invalid/population',source_sha256=repeat('a',64),
+       publication_status='DEFINITIVE',source_locator='{}'::jsonb
+       where territory_id=(select territory_id from core.public_entities where cui='111')`.execute(
+        db
+      );
+      expect((await read()).meta?.['populationChange']).toMatchObject({
+        changeInPersons: '-20',
+        components: { populationRon: '-225.00', perInhabitantRon: '225.00' },
+      });
+      await sql`update core.population_annual set population=100,reference_year=2023,source_year_min=2023,
+        source_year_max=2023,carried_count=1 where applied_year=2024 and
+        territory_id=(select territory_id from core.public_entities where cui='111')`.execute(db);
+      expect((await read()).meta?.['populationChange']).toEqual({
+        components: null,
+        reason: 'carried_population',
+      });
     }));
 
   it('keeps the series and its latest-period link inside the requested years', async () =>
