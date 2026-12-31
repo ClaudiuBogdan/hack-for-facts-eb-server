@@ -314,6 +314,29 @@ describe('the response hook', () => {
       expect(written).toBeLessThan(N);
     });
 
+    it('tells the log when it comes near its cap, and only then', async () => {
+      const near = 'cnp mask: answer in pieces near its cap';
+      const long = 'x'.repeat(1_000_000);
+      const ask = async (n: number) => {
+        const log = capturingLogger();
+        const app = await serve({ rows: Array.from({ length: n }, () => long) }, log);
+        const answer = await app.inject('/pieces');
+        return { answer, told: log.lines.filter((line) => line.includes(near)) };
+      };
+      expect((await ask(1)).told).toEqual([]);
+      const large = await ask(51);
+      expect(large.answer.statusCode).toBe(200);
+      expect(large.told).toHaveLength(1);
+      expect(parse(large.told[0] ?? '')).toMatchObject({
+        level: 40,
+        route: '/pieces',
+        bytes: large.answer.rawPayload.length,
+      });
+      const over = await ask(68);
+      expect(over.answer.statusCode).toBe(500);
+      expect(over.told).toEqual([]);
+    });
+
     it('is refused whole when one piece cannot be made', async () => {
       const own = {
         toJSON: () => {

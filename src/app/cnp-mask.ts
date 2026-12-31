@@ -57,6 +57,8 @@ declare module 'fastify' {
 const REGISTERED = 'cnpMaskRegistered';
 /** The largest stream body the hook buffers to mask; a larger one fails closed. */
 export const CNP_MASK_STREAM_CAP_BYTES = 64 * 1024 * 1024;
+/** An answer in pieces from this size on is told to the log, before the cap refuses it. */
+const NEAR_CAP_BYTES = 48 * 1024 * 1024;
 const WEBHOOK_PREFIX = '/api/v1/webhooks/';
 const GRAPHQL_PATH = '/api/v1/graphql';
 const MCP_PATH = '/api/v1/mcp';
@@ -338,6 +340,15 @@ const maskPieces = async (
   } catch {
     return failClosed(request, reply, 'stream');
   }
+  if (bytes >= NEAR_CAP_BYTES)
+    request.log.warn(
+      {
+        route: request.routeOptions.url ?? 'unmatched',
+        bytes,
+        capBytes: CNP_MASK_STREAM_CAP_BYTES,
+      },
+      'cnp mask: answer in pieces near its cap'
+    );
   if (cnps > 0) logCnpMasked(request, cnps);
   if (hidden > 0) request.log.info({ count: hidden, requestNos: [...requestNos] }, 'Names hidden');
   void reply.header('content-length', bytes);
