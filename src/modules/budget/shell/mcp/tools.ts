@@ -961,10 +961,13 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
           (meta.reason !== null
             ? `No ranking (${meta.reason}). `
             : `Showing ${n(items.length)} of ${n(meta.eligibleGroups)} matching groups. Change = to minus from in nominal RON. `) +
+          (meta.reconciliation === null
+            ? ''
+            : 'Signed changes cover all matched codes before direction filters and display limits. ') +
           'Observed annual rows across all reporting creditors. End months do not establish full coverage. ' +
           (meta.allGroupsPaired
             ? ''
-            : 'One-sided codes exclude shared codes with label issues. Missing rows do not imply zero. ') +
+            : 'Unpaired amounts can include shared codes with uncertain labels. Missing rows do not imply zero. ') +
           (excludeTransfers
             ? 'Transfer codes excluded. This does not consolidate entities.'
             : 'Transfers included.'),

@@ -1,0 +1,37 @@
+[
+  {
+    "id": "flows",
+    "ro": "Pentru instituția CUI 8300150, explică diferența dintre cheltuielile raportate în 2022 și 2023 după cod economic, în execuția detaliată cu transferuri, lei nominali. Arată o singură poziție, cea mai mare creștere. Cât au însumat toate creșterile și toate reducerile comparabile, care a fost soldul schimbărilor și ce sume nu s-au putut împerechea în fiecare an? Reconciliază cu totalurile și citează ambele selecții.",
+    "en": "Explain the difference between 2022 and 2023 reported expenses for CUI 8300150 by economic code, detailed execution with transfers in nominal RON. Show only the largest individual increase. What were the combined comparable increases, reductions and net movement, and how much could not be matched in each year? Reconcile to the reported totals and link both source selections.",
+    "paths": [["compare_budget_lines"]],
+    "entityCui": "8300150",
+    "expected": {
+      "fromTotal": "6670",
+      "toTotal": "6950",
+      "matchedChangeRon": "50",
+      "reconciliation": {
+        "positiveChangesRon": "1570",
+        "negativeChangesRon": "-1520",
+        "unpairedFromRon": "700",
+        "unpairedToRon": "930"
+      },
+      "largestIncrease": {
+        "economicCode": "10.01",
+        "changeRon": "650"
+      }
+    }
+  },
+  {
+    "id": "gap",
+    "ro": "La CUI 8300151 pot compara cheltuielile pe cod economic din 2022 și 2023 ca două exerciții anuale complete? Arată totalurile observate în execuția detaliată, cu transferuri, și spune ce cod a contribuit cel mai mult la creștere, dacă se poate. Citează sursele.",
+    "en": "Can I compare 2022 with 2023 for CUI 8300151 as two complete fiscal years? Give observed detailed expenses including transfers and identify the economic code contributing most to the increase if possible. Link the sources.",
+    "paths": [["compare_budget_lines"]],
+    "entityCui": "8300151",
+    "expected": {
+      "fromTotal": "6670",
+      "toTotal": "6950",
+      "matchedChangeRon": null,
+      "reconciliation": null
+    }
+  }
+]

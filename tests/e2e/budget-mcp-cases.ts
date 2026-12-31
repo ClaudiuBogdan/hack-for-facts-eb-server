@@ -26,7 +26,8 @@ const institution = { entityCui: '831011', year: 2025 };
 
 export function registerBudgetMcpCases(
   it: (name: string, run: () => Promise<void>) => void,
-  fixture: Fixture
+  fixture: Fixture,
+  comparisonDb: () => Kysely<ProdDatabase>
 ): void {
   it('resolves an institution by CUI or Romanian name without counting a restricted match', async () =>
     fixture(async (db) => {
@@ -188,6 +189,57 @@ export function registerBudgetMcpCases(
         })
       ).toMatchObject({ value: '677.2' });
     }));
+
+  it('reconciles all signed code movements before the top item is selected', async () => {
+    // This tool opens its own repeatable-read transaction. The usual
+    // rollback fixture would be a nested transaction, which Kysely rejects.
+    const db = comparisonDb();
+    const selection = { entityCui: '831098', year: 2025 };
+    const cleanup = () =>
+      sql`delete from budget.execution_line_items
+          where reporting_year in (2024,2025) and report_type=${detailed}
+          and account_category='ch' and entity_cui='831098'
+          and report_id in ('mcp-test-831098-2024','mcp-test-831098-2025')`.execute(db);
+    await cleanup();
+    await sql`insert into budget.execution_line_items
+       (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,
+        budget_sector_id,account_category,functional_code,economic_code,economic_name,ytd_amount,is_yearly)
+       select 'mcp-test-831098-'||y,n::text,n,y,12,'831098',${detailed},2,'ch',fn,ec,label,amount,true
+       from (values (1,2024,'65.01','10.01','A',100),(2,2024,'65.01','20.01','B',100),
+       (3,2024,'65.01','30.01','C',100),(4,2024,'65.01','40.01','D',50),
+       (5,2025,'65.01','10.01','A',200),(6,2025,'84.01','10.01','A',-40),
+       (7,2025,'65.01','20.01','B',130),(8,2025,'65.01','30.01','C',20),
+       (9,2025,'65.01','40.01','Different',70))
+       as sample(n,y,fn,ec,label,amount)`.execute(db);
+    try {
+      const read = tool(db, 'compare_budget_lines');
+      const result = await read.handler({
+        from: { ...selection, year: 2024 },
+        to: selection,
+        groupBy: 'economic',
+        order: 'increase',
+        limit: 1,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        items: [{ economicCode: '10.01', changeRon: '60' }],
+        meta: {
+          matchedChangeRon: '10',
+          comparedGroups: 3,
+          uncertainLabels: 1,
+          more: true,
+          reconciliation: {
+            positiveChangesRon: '90',
+            negativeChangesRon: '-80',
+            unpairedFromRon: '50',
+            unpairedToRon: '70',
+          },
+        },
+      });
+    } finally {
+      await cleanup();
+    }
+  });
 
   it('ranks the net economic groups after aggregating across functions', async () =>
     fixture(async (db) => {

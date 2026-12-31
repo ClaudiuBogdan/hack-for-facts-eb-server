@@ -53,6 +53,14 @@ In this example, code `20.01` rises from 20 to 770 lei and `20.02` falls from 50
 
 For national budgets, `get_budget_approved_series` distinguishes each year's own approval from different editions' forecasts for the same target year. `get_budget_national_execution_series` covers a separate consolidated budget series. Keep budget credits, commitment credits, cumulative execution and period differences separate. A shared printed label does not establish a denominator for an execution rate.
 
+### Explain the net movement
+
+`compare_budget_lines` reports signed increases and decreases in `meta.reconciliation` across **all** matched codes, even for an increases-only result with a display limit. Add `positiveChangesRon` and `negativeChangesRon` to recover `matchedChangeRon`. The second amount already carries its negative sign. The two unpaired amounts include one-sided items, missing codes and uncertain labels. They describe each selection separately. A measured zero is different from null, which means there are no unpaired rows on that side. With no safe match or incompatible reporting cutoffs the entire breakdown is null.
+
+In the [bilingual example](../../tests/fixtures/mcp-eval/expense-changes.json), the largest rise is 650 RON. Across all paired groups the signed changes are +1,570 and −1,520 RON, leaving +50 RON. Unpaired amounts are 700 and 930 RON respectively. This reconciles the observed totals, 6,670 and 6,950 RON, without treating any missing code as a zero or attributing a policy cause.
+
+Run `pnpm exec vitest run tests/unit/budget/compare-lines.test.ts` to check both the reconciliation and a September versus December comparison.
+
 ## Compare firms and purchases
 
 `aggregate_companies` and `aggregate_procurement` use shape-specific options. A valid option belonging to another shape can change the meaning of the request. The handlers identify incompatible fields without echoing their contents. An unsupported combination must be corrected before any figure is used.
