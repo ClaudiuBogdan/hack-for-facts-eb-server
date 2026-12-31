@@ -1002,7 +1002,7 @@ describe('the PNRR module', () => {
     );
     expect(source.match(/makePnrrRepo\(/gu)).toHaveLength(1);
     expect(source).toContain(
-      'const repo = maskedPnrrRepo(makePnrrRepo(deps.db), deps.naturalPersonForms);'
+      'const repo = maskedPnrrRepo(makePnrrRepo(deps.db, deps.exchangeRates), deps.naturalPersonForms);'
     );
   });
 });

@@ -33,6 +33,7 @@ import { makePnrrRepo } from './shell/repo/pnrr-repo.js';
 import { makePnrrRestRoutes } from './shell/rest/routes.js';
 
 import type { PnrrRepository } from './core/ports.js';
+import type { PnrrExchangeRates } from './core/types.js';
 import type { FastifyPluginAsync } from 'fastify';
 import type { Kysely } from 'kysely';
 
@@ -41,6 +42,8 @@ export interface PnrrModuleDeps {
   readonly registry: ContributorRegistry;
   /** The registry forms behind the name mask (`core/served-names`). */
   readonly naturalPersonForms: NaturalPersonFormRepo;
+  /** The average exchange rates of a year, for the dashboard snapshot; absent: it has none. */
+  readonly exchangeRates?: (year: number) => Promise<PnrrExchangeRates | null>;
   /** Client base URL for MCP deep links (defaults to the public site). */
   readonly clientBaseUrl?: string;
 }
@@ -57,7 +60,7 @@ export interface PnrrModule {
 
 export const makePnrrModule = (deps: PnrrModuleDeps): PnrrModule => {
   // The one repository every surface of the module reads through, with party names as served.
-  const repo = maskedPnrrRepo(makePnrrRepo(deps.db), deps.naturalPersonForms);
+  const repo = maskedPnrrRepo(makePnrrRepo(deps.db, deps.exchangeRates), deps.naturalPersonForms);
   const contributor = makePnrrContributor(repo);
   const clientBaseUrl = deps.clientBaseUrl ?? 'https://transparenta.eu';
 
