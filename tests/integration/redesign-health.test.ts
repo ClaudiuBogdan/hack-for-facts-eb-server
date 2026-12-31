@@ -14,12 +14,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { rootCertificates } from 'node:tls';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { err } from 'neverthrow';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { buildRedesignApp } from '@/app/build-redesign-app.js';
+import { openTrackedDatabase, RECENT_READ_MS, type PoolCheck } from '@/infra/database/readiness.js';
 
 import type { Kernel } from '@/modules/shared/index.js';
 import type { FastifyInstance } from 'fastify';
+import type pg from 'pg';
 
 describe('redesign health probes', () => {
   let app: FastifyInstance | undefined;
@@ -107,6 +110,9 @@ describe('redesign health probes', () => {
   });
 });
 
+const signingSecret = `whsec_${Buffer.from('fixture webhook secret').toString('base64')}`;
+const ANSWERED: PoolCheck = { ok: true, reason: 'answered', ms: 1, lastReadMs: 1 };
+
 describe('configured critical dependencies', () => {
   const unreachable = 'postgres://unused:unused@127.0.0.1:1/unused';
 
@@ -133,7 +139,7 @@ describe('configured critical dependencies', () => {
           }),
         });
         try {
-          built.kernel.servingDatabaseHealth = async () => ({ status: 'ok' });
+          built.kernel.servingDatabaseReady = async () => ANSWERED;
           let diagnosticCalls = 0;
           built.kernel.health = async () => {
             diagnosticCalls += 1;
@@ -164,4 +170,97 @@ describe('configured critical dependencies', () => {
     },
     60_000
   );
+});
+
+describe('a failed readiness check', () => {
+  it('writes one line that says which pool failed and why, and no connection detail', async () => {
+    const { app, kernel } = await buildRedesignApp({
+      logLevel: 'silent',
+      modules: [],
+      kernelConfig: {
+        loadHiddenNames: () => Promise.resolve([]),
+        prodDatabaseUrl: 'postgres://reader:secret@127.0.0.1:1/unused',
+        procurementDatabaseUrl: 'postgres://buyer:secret@127.0.0.1:1/unused',
+        meiliHost: '',
+        meiliApiKey: '',
+        opensearchUrl: '',
+      },
+    });
+    try {
+      const warn = vi.spyOn(app.log, 'warn');
+      kernel.servingDatabaseReady = async () => ANSWERED;
+      const response = await app.inject('/api/v1/ready');
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toMatchObject({
+        ready: false,
+        postgres: { status: 'ok' },
+        procurementDatabase: { status: 'unhealthy' },
+      });
+      expect(warn.mock.calls).toEqual([
+        [
+          {
+            event: 'ready_failed',
+            postgres: ANSWERED,
+            procurementDatabase: {
+              ok: false,
+              reason: 'error',
+              ms: expect.any(Number),
+              lastReadMs: null,
+            },
+          },
+          'Readiness check failed',
+        ],
+      ]);
+      expect(response.body).not.toMatch(/secret|127\.0\.0\.1|ECONNREFUSED/u);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('comes from the user data alone too, once no read of it succeeded any more', async () => {
+    let works = true;
+    const answer = () =>
+      works ? Promise.resolve({ command: 'SELECT', rows: [] }) : Promise.reject(new Error('gone'));
+    const pool = {
+      options: {},
+      connect: () => Promise.resolve({ query: answer, release: () => undefined }),
+      query: answer,
+      end: () => Promise.resolve(),
+    };
+    const { app, kernel } = await buildRedesignApp({
+      logLevel: 'silent',
+      modules: [],
+      kernelConfig: {
+        loadHiddenNames: () => Promise.resolve([]),
+        prodDatabaseUrl: 'postgres://unused:unused@127.0.0.1:1/unused',
+        meiliHost: '',
+        meiliApiKey: '',
+        opensearchUrl: '',
+      },
+      authProvider: {
+        verifyToken: async () => err({ type: 'InvalidTokenError' as const, message: 'test' }),
+      },
+      userData: { db: openTrackedDatabase(pool as unknown as pg.Pool), signingSecret },
+    });
+    const clock = vi.spyOn(performance, 'now');
+    try {
+      kernel.servingDatabaseReady = async () => ANSWERED;
+      works = false;
+      // The start has read the user data: that shows for five seconds that they answer.
+      expect((await app.inject('/api/v1/ready')).statusCode).toBe(200);
+      const later = performance.now() + RECENT_READ_MS;
+      clock.mockImplementation(() => later);
+      const failed = await app.inject('/api/v1/ready');
+      expect(failed.statusCode).toBe(503);
+      expect(failed.json()).toMatchObject({
+        postgres: { status: 'ok' },
+        userDatabase: { status: 'unhealthy' },
+      });
+      works = true;
+      expect((await app.inject('/api/v1/ready')).statusCode).toBe(200);
+    } finally {
+      clock.mockRestore();
+      await app.close();
+    }
+  });
 });

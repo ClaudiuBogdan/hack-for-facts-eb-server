@@ -54,11 +54,12 @@ import {
   withPagingDenialFormatter,
 } from './paging-guard.js';
 import { PAGED_SURFACES } from './paging-registry.js';
-import { publicHealthReport, publicServiceStatus } from './public-health.js';
+import { publicHealthReport, publicPoolStatus } from './public-health.js';
 import { registerUsageSignals, usageSignalFrameworkErrors } from './usage-signals.js';
 import { registerUserStoreRoutes } from './user-store-routes.js';
 import { isTrustedHttpsOrigin } from '../common/utils/trusted-https-origin.js';
 import { fastifyTrustProxy, type TrustProxySetting } from '../infra/config/trust-proxy.js';
+import { makePoolCheck } from '../infra/database/readiness.js';
 import {
   makeGraphQLErrorFormatter,
   makeGraphQLValidationRules,
@@ -360,6 +361,9 @@ const SHARED_DEFAULT_MODULES = [
  */
 const KEEP_ALIVE_MS = 3_700_000;
 
+/** How long the traffic gate waits for an answer of the purchases' or the user-data pool. */
+const POOL_CHECK_LIMIT_MS = 3_000;
+
 export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<RedesignApp> => {
   const app = fastifyLib({
     keepAliveTimeout: KEEP_ALIVE_MS,
@@ -630,6 +634,12 @@ export const registerRedesignSurface = async (
     // Verify required tombstone storage before registering the deletion receiver.
     await userDb.selectFrom('userdataanonymizationaudit').select('user_id_hash').limit(0).execute();
   }
+  const userDataReady =
+    deps.userData === undefined ? undefined : makePoolCheck(deps.userData.db, POOL_CHECK_LIMIT_MS);
+  const procurementDbReady =
+    deps.kernelConfig.procurementDatabaseUrl === undefined
+      ? undefined
+      : makePoolCheck(kernel.procurementDb, POOL_CHECK_LIMIT_MS);
   const procurementDbHealth =
     deps.kernelConfig.procurementDatabaseUrl === undefined
       ? undefined
@@ -1442,21 +1452,36 @@ ${DATASETS_LIST_TYPEDEFS}`,
   });
 
   app.get('/api/v1/ready', { logLevel: 'silent' }, async (_request, reply) => {
-    const [postgres, dependencies] = await Promise.all([
-      kernel.servingDatabaseHealth(),
-      configuredDependencyHealth(),
+    const [postgres, userDatabase, procurementDatabase, queueRedis] = await Promise.all([
+      kernel.servingDatabaseReady(),
+      userDataReady?.(),
+      procurementDbReady?.(),
+      queueRedisHealth?.check(),
     ]);
+    const pools = {
+      postgres,
+      ...(userDatabase !== undefined && { userDatabase }),
+      ...(procurementDatabase !== undefined && { procurementDatabase }),
+    };
     const ready =
-      postgres.status === 'ok' &&
-      Object.values(dependencies).every((dependency) => dependency.status === 'healthy');
+      Object.values(pools).every((pool) => pool.ok) &&
+      (queueRedis === undefined || queueRedis.status === 'healthy');
+    if (!ready) {
+      app.log.warn({ event: 'ready_failed', ...pools, queueRedis }, 'Readiness check failed');
+    }
+    const { ok: answers, ms: latencyMs, reason } = postgres;
     return reply
       .header('Cache-Control', 'no-store')
       .code(ready ? 200 : 503)
       .send({
         ready,
         overall: ready ? 'healthy' : 'degraded',
-        postgres: publicServiceStatus(postgres),
-        ...dependencies,
+        postgres: answers ? { status: 'ok', latencyMs } : { status: 'error', latencyMs, reason },
+        ...(userDatabase !== undefined && { userDatabase: publicPoolStatus(userDatabase) }),
+        ...(procurementDatabase !== undefined && {
+          procurementDatabase: publicPoolStatus(procurementDatabase),
+        }),
+        ...(queueRedis !== undefined && { queueRedis }),
       });
   });
 
