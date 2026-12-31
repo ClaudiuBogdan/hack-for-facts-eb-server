@@ -384,7 +384,7 @@ interface PartyKey {
 
 /**
  * The public party rows of one code: what the filter's `partyIds` subquery reads, as rows. A
- * supplier's rows are read only once the names view cleared its code; a grant on the view lost
+ * supplier's rows are read before the names view is asked, for any code; a grant on the view lost
  * meanwhile (SQLSTATE 42501) reads as no party, which matches nothing, exactly what an uncleared
  * code answers, so the error cannot tell which codes the view clears (PROC-NPT7 review). The
  * read runs under a savepoint so the snapshot stays usable after a denied statement.
@@ -419,10 +419,10 @@ const partyKeys = async (
   }
 };
 
-/** One supplier's purchases: its public party rows, and the filter's conditions beside them. */
+/** One supplier's purchases: its distinct ids at the portal, and the filter's whole condition. */
 interface SupplierRows {
-  readonly keys: readonly PartyKey[];
-  readonly others: RawBuilder<unknown>;
+  readonly ids: readonly string[];
+  readonly where: RawBuilder<unknown>;
 }
 
 interface ResolvedWhere {
@@ -486,7 +486,7 @@ const supplierFilterKeys = async (
  * rows read, 1.9 s, and two such pages at once reached the 10 s timeout on dev, 25 Nov). With the
  * ids bound, it reads the buyer-day index with real estimates (186 ms; 3 ms for a small pair).
  * The ids are read in the same snapshot, from the same view and with the same D6 condition as the
- * subqueries, so the rows are the same. A filter with one code or none keeps the subqueries.
+ * subqueries, so the rows are the same. A filter with a buyer alone, or no code, keeps the subquery.
  */
 const resolvedWhereOf = async (
   trx: Db,
@@ -502,11 +502,9 @@ const resolvedWhereOf = async (
   // estimated a 127k-purchase supplier at about 700 rows and the all-years read hit the 10 s
   // timeout; with the ids bound it reads the supplier-day index with real estimates (0.3 s warm).
   if (resolved.buyers === null) {
-    const others = whereOf(rest, columns);
-    return {
-      where: sql`${others} and ${supplierIdsCondition(suppliers, 'p')}`,
-      ...(suppliers.length > 0 && { supplier: { keys: suppliers, others } }),
-    };
+    const where = sql`${whereOf(rest, columns)} and ${supplierIdsCondition(suppliers, 'p')}`;
+    const ids = [...new Set(suppliers.map((key) => key.portal_party_id))];
+    return { where, ...(ids.length > 0 && { supplier: { ids, where } }) };
   }
   const buyers = resolved.buyers;
   const idsOf = (keys: readonly PartyKey[], source: string) =>
@@ -534,26 +532,27 @@ const SCOPE_FROM = sql`
   ${purchaseParties(false)}`;
 
 /**
- * The ids of one page of a supplier's purchases in date order: each of its parties is read through
- * the supplier-day index no deeper than the page, and only those rows are sorted. One condition on
- * all its parties hides that index's order, so the page read every purchase of the supplier (dev,
- * 31 Dec: five of 4,000 took 1.1 s, 3 ms this way).
+ * The ids of one page of a supplier's purchases in date order: each of its ids at the portal gives
+ * at most limit + offset matching rows, in the order of the supplier-day index, and only those are
+ * sorted. One condition on all its ids hides that order, so the page read every purchase of the
+ * supplier (dev, 31 Dec: five of 6,000 read 6,009 pages, 133 this way).
+ * By id, not by (source, id): a supplier mostly keeps one id across both sources and the index has
+ * no source, so the newest rows of the older source lie behind all rows of the newer one. `where`
+ * still keeps only the code's own (source, id) pairs.
  */
 const supplierPageIds = (
-  { keys, others }: SupplierRows,
+  { ids, where }: SupplierRows,
   keyed: RawBuilder<unknown>,
   order: RawBuilder<unknown>,
   limit: number,
   offset: number
 ): RawBuilder<unknown> => sql`
   select p.purchase_id
-  from unnest(${keys.map((key) => key.source_name)}::text[],
-              ${keys.map((key) => key.portal_party_id)}::text[]) as party(source_name, id)
+  from unnest(${ids}::text[]) as party(id)
   cross join lateral (
     select p.purchase_id, p.finalization_day
     from ${PURCHASES} p
-    where p.source_name = party.source_name and p.supplier_party_id = party.id
-      and ${others} and ${keyed}
+    where p.supplier_party_id = party.id and ${where} and ${keyed}
     order by ${order}
     limit ${limit + offset}) p
   order by ${order}
