@@ -151,7 +151,9 @@ export const ANALYSIS_SCOPE_ZOD_SHAPE = {
   grain: z
     .enum(ANALYSIS_GRAINS)
     .optional()
-    .describe('direct_acquisition covers direct purchases. Omitted includes all supported grains.'),
+    .describe(
+      'Records require scope.grain (contract or direct_acquisition). Stats default to all supported grains.'
+    ),
   from: z.string().optional().describe('YYYY-MM, inclusive (XOR year).'),
   to: z.string().optional().describe('YYYY-MM, inclusive (XOR year).'),
   year: z.number().int().optional(),
