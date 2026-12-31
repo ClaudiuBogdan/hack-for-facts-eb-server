@@ -1288,6 +1288,54 @@ run('legal_v2 on real DDL', () => {
     }
   });
 
+  it('links a page without an owner to the act whose version it is', async () => {
+    const trx = await db.startTransaction().execute();
+    try {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`update legal_v2.unit_links set target_page_id = '5999',
+        href = '~/../../../Public/DetaliiDocumentAfis/5999#A3', target_fragment = 'A3' where unit_id = 2`.execute(
+        trx
+      );
+      await sql`insert into legal_v2.page_acts values ('5999', null, 'no_current_owner', 'public')`.execute(
+        trx
+      );
+      await sql`insert into legal_v2.form_sources (binding_id, subject_kind, act_id, form_id, page_id,
+        route, capture_ref_id, requested_url, body_sha256, is_latest, status, method, component_slot)
+        values (5999, 'capture', 12, 120, '5999', 'afis', 5999, 'u', 'b', true, 'bound', 'rule', 'whole')`.execute(
+        trx
+      );
+      const link = async () => {
+        const read = await makeLegalRenderSourceV2(trx).read('f101', 0);
+        const { marks } = read._unsafeUnwrap().tldf as { marks: { link?: unknown }[] };
+        return marks[0]?.link;
+      };
+      expect(await link()).toEqual({
+        kind: 'act',
+        target_act_id: 12,
+        target_document_id: 'f120',
+        target_fragment: 'A3',
+        href: 'https://legislatie.just.ro/Public/DetaliiDocumentAfis/5999#A3',
+      });
+      // no guess where raw names several acts, and nothing of what is not public or has ended
+      for (const change of [
+        sql`update legal_v2.page_acts set basis = 'several_acts' where page_id = '5999'`,
+        sql`update legal_v2.page_acts set privacy_class = 'restricted' where page_id = '5999'`,
+        sql`update legal_v2.form_sources set privacy_class = 'restricted' where page_id = '5999'`,
+        sql`update legal_v2.form_sources set status = 'conflicting' where page_id = '5999'`,
+        sql`update legal_v2.forms set privacy_class = 'restricted' where form_id = 120`,
+        sql`update legal_v2.acts set privacy_class = 'restricted' where act_id = 12`,
+        sql`update legal_v2.forms set ended = true where form_id = 120`,
+      ]) {
+        await sql`savepoint before_change`.execute(trx);
+        await change.execute(trx);
+        expect(await link()).toEqual({ kind: 'act' });
+        await sql`rollback to savepoint before_change`.execute(trx);
+      }
+    } finally {
+      await trx.rollback().execute();
+    }
+  });
+
   it('requires the whole unit to be the sole component', async () => {
     const trx = await db.startTransaction().execute();
     try {
