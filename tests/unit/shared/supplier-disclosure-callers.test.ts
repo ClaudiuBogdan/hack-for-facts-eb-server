@@ -15,7 +15,12 @@ import { makeCaMoneyAnalysisSource } from '@/modules/procurement/shell/repo/ca-m
 import { withDaAnalysisDisclosure } from '@/modules/procurement/shell/repo/da-analysis-disclosure.js';
 import { withDaDisclosure } from '@/modules/procurement/shell/repo/da-disclosure-repo.js';
 import { makeProcurementPresenceRepo } from '@/modules/procurement/shell/repo/presence-repo.js';
-import { serviceUnavailable, type ApiError, type FlowsRepo, type SupplierDisclosurePort  } from '@/modules/shared/index.js';
+import {
+  serviceUnavailable,
+  type ApiError,
+  type FlowsRepo,
+  type SupplierDisclosurePort,
+} from '@/modules/shared/index.js';
 import { withSupplierDisclosure } from '@/modules/shared/shell/repo/supplier-disclosure-repo.js';
 
 import { makeCapturingDb } from '../../fixtures/capturing-db.js';
@@ -146,8 +151,7 @@ const REFUSED: readonly [string, (code: string) => Promise<Result<unknown, ApiEr
   ],
   [
     'the older purchase search',
-    (supplierCui) =>
-      legacyLists.searchDirectAcquisitionsOffset({ supplierCui }, {} as never),
+    (supplierCui) => legacyLists.searchDirectAcquisitionsOffset({ supplierCui }, {} as never),
   ],
   [
     'the count on a company',
