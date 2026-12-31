@@ -12,6 +12,8 @@ export interface PublicAuditReportRow {
   audited_body: string | null;
   county: string | null;
   entity_cui: string | null;
+  /** `core.public_entities.name` of `entity_cui`. */
+  entity_name: string | null;
   documents: unknown;
   source_url: string;
   catalogue_read_on: string | null;
@@ -20,6 +22,6 @@ export interface PublicAuditReportRow {
 declare module '@/modules/shared/shell/db/types.js' {
   interface ProdDatabase {
     // eslint-disable-next-line @typescript-eslint/naming-convention -- Schema-qualified Kysely table key.
-    'court_of_accounts.public_audit_reports': PublicAuditReportRow;
+    'court_of_accounts.public_audit_reports': Omit<PublicAuditReportRow, 'entity_name'>;
   }
 }
