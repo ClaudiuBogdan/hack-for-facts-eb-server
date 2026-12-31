@@ -1,0 +1,27 @@
+[
+  {
+    "ro": "Pentru CUI 840701, ce nume și județ apar în ediția ONRC curentă și în cea accesibilă cu cea mai recentă dată anterioară? Putem confirma data mutării?",
+    "en": "For CUI 840701, compare the name and county in the current ONRC edition with those on the most recent earlier source date. Does this date the legal move?",
+    "cui": "840701",
+    "earlier": {
+      "id": "5",
+      "date": "2026-05-06",
+      "name": "ATELIER DELTA TEST SRL",
+      "county": "Cluj"
+    },
+    "current": {
+      "id": "7",
+      "date": "2026-07-08",
+      "name": "ATELIER ORIZONT TEST SRL",
+      "county": "Alba"
+    },
+    "legalMoveDate": null
+  },
+  {
+    "ro": "Compară aceeași firmă cu ediția ONRC 3 din martie 2026. Se pot selecta datele acelei ediții?",
+    "en": "Compare the same firm with ONRC edition 3 from March 2026. Can this operation select that edition?",
+    "cui": "840701",
+    "requestedEdition": "3",
+    "selectable": false
+  }
+]

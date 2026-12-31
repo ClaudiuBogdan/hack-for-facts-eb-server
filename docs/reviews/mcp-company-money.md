@@ -13,6 +13,18 @@ For a firm named on a purchase, see [PNRR participation and distinct purchases](
 - `labelSource: "core_organization"` identifies a directory label. The registry edition in the response tells you which scope was checked. A directory label alone cannot establish that the firm occurs in that edition.
 - In `list_companies`, a name narrows both an exact CUI and a list of CUIs. Disjoint selections return no matches. Carry the original filters, sort, page size, `registryScope` and, for name searches, `nameCandidates` through later pages. An unpinned continuation can drift. Existing access checks still apply.
 
+### Check ONRC changes
+
+`get_company_snapshot` accepts only `cui`. Its `item.registrationDiff` compares the current edition with the accessible published edition on the latest strictly earlier source date. An edition on the same day as the current one is skipped. Tied earlier dates use the higher edition ID. The fields `fromCaptureDate` and `toCaptureDate` contain source publication dates. The profile link opens the current company page and cannot certify a past version.
+
+- `CHANGED` and `UNCHANGED` concern the public sets of registered names, legal forms, county codes and locality codes. Displayed place names use the current geography directory. A difference cannot date a legal move, rename or financial change.
+- `APPEARED` and `DISAPPEARED` describe which edition has a qualified profile. They cannot establish incorporation or closure. A directory label can still be available.
+- `AMBIGUOUS`, `NOT_COMPARABLE` and a missing comparison are inconclusive. An empty change list alone cannot establish stability.
+
+`get_company_registry` accepts no arguments. It shows edition availability. Neither operation lets a caller pick the two dates or editions. Unsupported keys are refused instead of falling back to the automatic comparison. For a filing year, use `get_company_financials` with `fiscalYear`.
+
+[Two bilingual questions](../../tests/fixtures/mcp-eval/registry-comparison.json) illustrate a supported comparison and a request for a specific earlier edition that cannot be answered.
+
 ## 2. Compare like evidence
 
 | Question                                 | Relevant fields                                                                                                                                                           | Limit                                                                                                                                                                                                                             |

@@ -63,8 +63,13 @@ export interface CompaniesMcpDeps extends CompanyUsecaseDeps {
   readonly hubStats: HubStatsProvider;
 }
 
-const statementInput = z.strictObject({
+const snapshotInput = z.strictObject({
   cui: z.string().describe('Whole tax ID (CUI or CIF). A number in a name is not an identifier.'),
+});
+
+const registryInput = z.strictObject({});
+
+const statementInput = snapshotInput.extend({
   fiscalYear: z
     .number()
     .int()
@@ -316,13 +321,16 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
     title: 'Company profile and public flows',
     description:
       "Company profile by CUI (firmă). ONRC registry edition and status, ANAF tax flags, CAEN codes, latest financial year and public flows as payee. The full series is separate. Separate instrument totals in byFlowType. Mixed totalRon is null. Check knownAmountCount: a sum of 0 can also mean that no record has an amount. Flows are not proof of payment. directPurchaseCoverage starts in 2018 with reviewed purchases only. Early 2018 counts include product rows. NONE_SHOWN is inconclusive. Only reported metrics qualify. A null reportingForm means not marked or not readable here, never the ordinary form. activitySelection is derived, never the 'principal' or 'main' activity. mainActivity is a separate ANAF-based assumption.",
-    inputShape: {
-      cui: z
-        .string()
-        .describe('Whole tax ID (CUI or CIF). A number in a name is not an identifier.'),
-    },
+    inputShape: snapshotInput.shape,
+    strictInput: true,
     async handler(args): Promise<McpToolOutput> {
-      const cui = strArg(args, 'cui');
+      const parsed = snapshotInput.safeParse(args);
+      if (!parsed.success)
+        return mcpToolError(
+          'company',
+          invalidInput('Expected only a CUI string. Editions are selected automatically.')
+        );
+      const { cui } = parsed.data;
       const res = await makeCompanyProfile(deps, cui);
       if (res.isErr()) return mcpToolError('company', res.error);
       const p = res.value;
@@ -767,8 +775,11 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
     title: 'ONRC registry editions and availability',
     description:
       'Current ONRC publication status, edition, source date, scope key, accessible editions, supported filters and CAEN revisions. The scope can change between calls. Unpublished facts remain unknown.',
-    inputShape: {},
-    async handler(): Promise<McpToolOutput> {
+    inputShape: registryInput.shape,
+    strictInput: true,
+    async handler(args = {}): Promise<McpToolOutput> {
+      if (!registryInput.safeParse(args).success)
+        return mcpToolError('registry', invalidInput('Registry availability takes no arguments.'));
       const res = await makeCompanyRegistry(deps);
       if (res.isErr()) return mcpToolError('registry', res.error);
       const r = res.value;

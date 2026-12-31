@@ -4,15 +4,21 @@ import { expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { COMPANY_FINANCIAL_METRICS } from '@/modules/companies/core/types.js';
+import { diffRegistryEditions } from '@/modules/companies/core/usecases.js';
 import { makeCompaniesMcpTools } from '@/modules/companies/shell/mcp/tools.js';
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 import { makePnrrMcpTools } from '@/modules/pnrr/shell/mcp/tools.js';
 import { makePnrrRepo } from '@/modules/pnrr/shell/repo/pnrr-repo.js';
-import { createMcpHttpDispatcher, serviceUnavailable } from '@/modules/shared/index.js';
+import {
+  createMcpHttpDispatcher,
+  kernelToolInputSchema,
+  serviceUnavailable,
+} from '@/modules/shared/index.js';
 import { createKernelMcpServer } from '@/modules/shared/shell/mcp/server.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 import example from '../../fixtures/mcp-eval/award-turnover.json' with { type: 'json' };
+import editions from '../../fixtures/mcp-eval/registry-comparison.json' with { type: 'json' };
 import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 import { statementSource } from '../../unit/companies/qualification-fixtures.js';
 import { PUBLISHED_SCOPE, MOVED_SCOPE, recheckOf } from '../../unit/companies/registry-fixtures.js';
@@ -404,4 +410,149 @@ it('does not attach a different year, trajectory or publisher to absent or ambig
     },
   });
   expect(chosen.summary).toContain('ANAF links');
+});
+
+it('compares dated registration evidence without assigning a legal event date', async () => {
+  const pair = editions[0];
+  if (pair?.current === undefined) throw new Error('Missing comparison example');
+  const { current, earlier, cui } = pair;
+  const captured: CapturedQuery[] = [];
+  const db = makeCapturingDb(captured, {
+    respond(sql) {
+      if (sql.includes('onrc_published_editions'))
+        return [{ edition_id: earlier.id, source_published_at: earlier.date }];
+      if (sql.includes('onrc_published_profiles'))
+        return [earlier, current].map((row) => ({
+          edition_id: row.id,
+          p_legal_form: 'SRL',
+          p_eligibility_reason: 'eligible',
+        }));
+      if (sql.includes('onrc_published_identity_observations')) {
+        return [earlier, current].flatMap((row) => [
+          { edition_id: row.id, field: 'legalName', key: row.name, display: null },
+          {
+            edition_id: row.id,
+            field: 'county',
+            key: row === earlier ? 'CJ' : 'AB',
+            display: row.county,
+          },
+        ]);
+      }
+      return [];
+    },
+  });
+  try {
+    const repo = makeCompaniesRepo(db, noNaturalPersonForms);
+    const data = await repo.getRegistrationDiffData(cui, PUBLISHED_SCOPE);
+    if (data.isErr()) throw new Error(data.error.type);
+    expect(captured[0]?.sql).toMatch(/e\.source_published_at\s+<\s*\(/u);
+    expect(captured[0]?.sql).toMatch(
+      /order by e\.source_published_at desc, e\.edition_id desc\s+limit 1\s*$/u
+    );
+    expect(captured).toHaveLength(3);
+    expect(captured[0]?.parameters).toEqual([current.id, current.id]);
+    expect(captured[1]?.sql).toContain('from companies_v2.onrc_published_profiles');
+    expect(captured[2]?.sql).toContain('from companies_v2.onrc_published_identity_observations');
+    for (const q of captured.slice(1)) {
+      expect(q.parameters).toEqual(expect.arrayContaining([current.id, earlier.id, cui]));
+    }
+    expect(diffRegistryEditions(data.value)).toEqual({
+      status: 'changed',
+      reason: null,
+      fromEditionId: earlier.id,
+      toEditionId: current.id,
+      fromCaptureDate: earlier.date,
+      toCaptureDate: current.date,
+      changes: [
+        { field: 'legalName', from: earlier.name, to: current.name },
+        { field: 'county', from: earlier.county, to: current.county },
+      ],
+    });
+  } finally {
+    await db.destroy();
+  }
+});
+
+it('refuses unsupported edition selectors before reading a different edition', async () => {
+  const request = editions[1];
+  if (request?.requestedEdition === undefined) throw new Error('Missing registry example');
+  const { cui, requestedEdition } = request;
+  let reads = 0;
+  const repo = stubRepo({
+    captureRegistryScope: async () => {
+      reads++;
+      return ok(PUBLISHED_SCOPE);
+    },
+  });
+  const tools = makeCompaniesMcpTools({
+    repo,
+    flowsRepo: stubFlows(),
+    meili: null,
+    clientBaseUrl: 'https://fixture.invalid',
+    hubStats: { get: async () => err(serviceUnavailable('unused')) },
+  });
+  const api = createMcpHttpDispatcher(() => createKernelMcpServer(tools));
+  const call = async (name: string, args?: Record<string, unknown>) =>
+    api.dispatch({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, ...(args !== undefined && { arguments: args }) },
+    });
+  try {
+    const listed = await api.dispatch({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+    for (const name of ['get_company_registry', 'get_company_snapshot']) {
+      expect(listed?.result).toMatchObject({
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name,
+            inputSchema: expect.objectContaining({ additionalProperties: false }),
+          }),
+        ]),
+      });
+    }
+    const registry = tools.find((t) => t.name === 'get_company_registry');
+    if (registry === undefined) throw new Error('Missing registry');
+    // JavaScript callers of the zero-argument method can omit the argument entirely.
+    expect(await Reflect.apply(registry.handler, registry, [null])).toMatchObject({
+      ok: false,
+      errorCode: 'INVALID_INPUT',
+    });
+    for (const [name, args] of [
+      ['get_company_snapshot', { cui, editionId: requestedEdition }],
+      ['get_company_snapshot', { cui, fromCaptureDate: '2026-03-16' }],
+      ['get_company_snapshot', { cui, year: 2024 }],
+      ['get_company_snapshot', { cui, compareToEdition: requestedEdition }],
+      ['get_company_registry', { editionId: requestedEdition }],
+      ['get_company_snapshot', { cui, editionId: null }],
+      ['get_company_registry', { editionId: null }],
+      ['get_company_registry', { fromCaptureDate: '2026-03-16' }],
+      ['get_company_registry', { year: 2024 }],
+      ['get_company_registry', { cui }],
+    ] as const) {
+      const tool = tools.find((t) => t.name === name);
+      if (tool === undefined) throw new Error('Missing registry tool');
+      expect(kernelToolInputSchema(tool).safeParse(args).success).toBe(false);
+      expect(await tool.handler(args)).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+      expect((await call(name, args))?.result).toMatchObject({ isError: true });
+    }
+    expect(reads).toBe(0);
+    expect(await Reflect.apply(registry.handler, registry, [])).toMatchObject({
+      ok: true,
+      kind: 'registry',
+    });
+    for (const args of [undefined, {}]) {
+      expect((await call('get_company_registry', args))?.result).toMatchObject({
+        structuredContent: { ok: true, kind: 'registry' },
+      });
+    }
+    for (const id of [cui, 'RO ' + cui, 'CIF ' + cui]) {
+      expect((await call('get_company_snapshot', { cui: id }))?.result).toMatchObject({
+        structuredContent: { ok: true, kind: 'company' },
+      });
+    }
+    expect(reads).toBe(6);
+  } finally {
+    await api.close();
+  }
 });
