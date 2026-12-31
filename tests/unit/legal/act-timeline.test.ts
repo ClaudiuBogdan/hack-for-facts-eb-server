@@ -56,7 +56,12 @@ const pagedGraph = (
   return { graph, calls };
 };
 
-const LAW = { actId: '66150', actType: 'lege', issuerSlug: 'parlamentul-romaniei' };
+const LAW = {
+  actId: '66150',
+  actType: 'lege',
+  issuerSlug: 'parlamentul-romaniei',
+  statusEvidence: {},
+};
 
 const baseWith = (events: number, target: Record<string, unknown> | null = LAW): LegalRepoBase =>
   ({
@@ -164,7 +169,7 @@ describe('timeline surfaces — one read, completeness exposed', () => {
     const acts = {
       ...baseWith(0),
       resolveActRef: async () => ok({ actId: '1', displayCitation: 'Act 1' }),
-      findActById: async () => ok({ actId: '1', displayCitation: 'Act 1' }),
+      findActById: async () => ok({ actId: '1', displayCitation: 'Act 1', statusEvidence: {} }),
       resolveActCandidates: async () => ok([{ actId: '1', displayCitation: 'Act 1' }]),
     };
     const tool = makeLegalMcpTools({
@@ -223,6 +228,7 @@ describe('getActTimeline — court reports are not amendments (I-28)', () => {
     displayCitation: name,
     entryIntoForce: '2021-01-01',
     issuerSlug: ISSUERS[name][0],
+    statusEvidence: {},
   });
   const ref = (relation: string, source: Issuer | null) =>
     ({
@@ -568,6 +574,42 @@ describe('getActTimeline — each change once (LEG-BJN2, LEG-TCE6)', () => {
       expect(await lines([repeal], [['abrogare-totala', '18', day]], repealed)).toEqual([
         [...shown, 'portal'],
       ]);
+  });
+
+  it('shows the whole repeal that only a held text states, once', async () => {
+    const repealed = {
+      ...LAW,
+      status: 'abrogat',
+      statusEvidence: { signal: 'held_text', effective_date: '2026-08-25', abrogated_by: [18] },
+    };
+    const change: Edge = ['modifica', '7', '2024-05-10'];
+    const [first, line, ...more] = await timeline([change], [], repealed);
+    expect(first?.change).toBe('modificare');
+    expect(line).toEqual({
+      kind: 'status_event',
+      effectiveDate: '2026-08-25',
+      label: 'abrogare totală',
+      change: 'abrogare-totala',
+      actCitation: null,
+      parts: 0,
+      eventSource: null,
+      relatedActId: '18',
+      evidence: null,
+    });
+    expect(more).toEqual([]);
+    // a reference or an event that says it already is the only line
+    expect(await timeline([['abroga', '18', '2026-08-25']], [], repealed)).toHaveLength(1);
+    expect(await timeline([], [['abrogare-totala', '18', '2026-08-25']], repealed)).toHaveLength(1);
+    // the Portal's bare mark gets the day and the act that the text gives
+    const [marked, ...others] = await timeline([], [['abrogare-totala', null, null]], repealed);
+    expect([marked?.effectiveDate, marked?.relatedActId, marked?.eventSource]).toEqual([
+      '2026-08-25',
+      '18',
+      'portal',
+    ]);
+    expect(others).toEqual([]);
+    // a status from the previous corpus states no repeal of its own
+    expect(await timeline([change], [], { ...LAW, status: 'abrogat' })).toHaveLength(1);
   });
 
   it('keeps another act, kind or day apart', async () => {

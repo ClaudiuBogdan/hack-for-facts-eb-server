@@ -365,7 +365,7 @@ export const getActTimeline = async (
 
   const wholeRepeals = wholeRepealSources(act, edgesComplete ? edges : []);
   // The day that the text gives for the whole repeal: often not the repealing act's own first day.
-  const repealedFrom = act !== null && wholeRepeals.size > 0 ? statedRepeal(act)?.from : undefined;
+  const stated = act === null ? null : statedRepeal(act);
   // One line per changing act, kind and day (LEG-BJN2). A reference whose act we do not hold
   // stays a line of its own: two of them may be two acts.
   interface Change {
@@ -388,7 +388,7 @@ export const getActTimeline = async (
     if (change === undefined) {
       const what = referenceChange(edge.relation, wholeRepeals.has(sourceAct?.actId ?? ''));
       const actCitation = sourceAct?.displayCitation ?? edge.targetRaw;
-      const day = what === 'abrogare-totala' ? (repealedFrom ?? effectiveDate) : effectiveDate;
+      const day = what === 'abrogare-totala' ? (stated?.from ?? effectiveDate) : effectiveDate;
       change = {
         entry: {
           kind: 'amendment',
@@ -432,15 +432,21 @@ export const getActTimeline = async (
       change.event ??= e;
       continue;
     }
+    // The Portal's bare mark, without a day and an act: a held text can give both.
+    const bare =
+      e.eventSource === 'portal' &&
+      e.eventKind === 'abrogare-totala' &&
+      e.effectiveDate === null &&
+      e.sourceActId === null;
     entries.push({
       kind: 'status_event',
-      effectiveDate: e.effectiveDate,
+      effectiveDate: bare ? (stated?.from ?? null) : e.effectiveDate,
       label: EVENT_NOUNS[e.eventKind] ?? e.eventKind.replaceAll('-', ' '),
       change: e.eventKind,
       actCitation: null,
       parts: 0,
       eventSource: e.eventSource,
-      relatedActId: e.sourceActId,
+      relatedActId: bare ? (stated?.by ?? null) : e.sourceActId,
       evidence: e.evidence,
     });
   }
@@ -451,6 +457,20 @@ export const getActTimeline = async (
       parts: parts.size,
       eventSource: event?.eventSource ?? null,
       evidence: event?.evidence ?? null,
+    });
+  }
+  // The old references and events lack the repeals of newer acts; the act's card says them.
+  if (stated !== null && !entries.some((e) => e.change === 'abrogare-totala')) {
+    entries.push({
+      kind: 'status_event',
+      effectiveDate: stated.from,
+      label: 'abrogare totală',
+      change: 'abrogare-totala',
+      actCitation: null,
+      parts: 0,
+      eventSource: null,
+      relatedActId: stated.by,
+      evidence: null,
     });
   }
   // Stable sort by date (nulls last), then by kind for determinism.
