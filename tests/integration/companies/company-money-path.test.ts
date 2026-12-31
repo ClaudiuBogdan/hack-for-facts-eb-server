@@ -1,5 +1,5 @@
 /** Synthetic cross-source investigation. Actual MCP dispatch and SQL compilation, no service. */
-import { err } from 'neverthrow';
+import { err, ok } from 'neverthrow';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -12,8 +12,10 @@ import { createMcpHttpDispatcher, serviceUnavailable } from '@/modules/shared/in
 import { createKernelMcpServer } from '@/modules/shared/shell/mcp/server.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
+import example from '../../fixtures/mcp-eval/award-turnover.json' with { type: 'json' };
 import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 import { statementSource } from '../../unit/companies/qualification-fixtures.js';
+import { PUBLISHED_SCOPE, MOVED_SCOPE, recheckOf } from '../../unit/companies/registry-fixtures.js';
 import { stubFlows, stubRepo } from '../../unit/companies/repo-fixtures.js';
 
 const name = 'Meridian 73';
@@ -132,6 +134,32 @@ it('carries the county-qualified CUI into an earlier filing and a later payment 
         ],
       },
     });
+    // This comparison deliberately queries the earlier edition.
+    for (const bad of [{ year: 2024 }, { fiscalYear: '2024' }, { fiscalYear: 2024.25 }]) {
+      const response = await dispatcher.dispatch({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'get_company_financials', arguments: { cui, ...bad } },
+      });
+      expect(response?.result).toMatchObject({ isError: true });
+    }
+    const scoped = await call('get_company_financials', { cui, fiscalYear: 2024 });
+    expect(scoped).toMatchObject({
+      query: { cui, fiscalYear: 2024 },
+      link: statementSource(2024, '831112').url,
+      meta: { linkScope: 'selected_statement_publisher' },
+      item: { cui, fiscalYear: 2024, years: [{ year: 2024, turnover: '53321.17' }] },
+    });
+    expect(scoped).not.toHaveProperty('item.trajectory');
+    expect(scoped).not.toHaveProperty('item.latest');
+    expect(JSON.stringify(scoped)).not.toContain('61000.10');
+    expect(await call('get_company_financials', { cui, fiscalYear: null })).toEqual(result);
+    const missing = await call('get_company_financials', { cui, fiscalYear: 2020 });
+    expect(missing).toMatchObject({ item: { years: [], qualityFlags: null } });
+    expect(missing).not.toHaveProperty('link');
+    expect(JSON.stringify(missing)).not.toContain('61000.10');
+
     const paid = await call('aggregate_pnrr_payments', {
       groupBy: 'year',
       filter: { beneficiaryCui: { eq: cui }, year: { eq: 2025 } },
@@ -161,4 +189,219 @@ it('carries the county-qualified CUI into an earlier filing and a later payment 
     await dispatcher.close();
     await db.destroy();
   }
+});
+
+it('selects statement-year evidence only after the parent recheck', async () => {
+  const cui = '831112';
+  const db = makeCapturingDb([], {
+    respond: (sql) =>
+      sql.includes('from "companies_v2"."financials" as "fin"')
+        ? [
+            filing(2025, '45300.40'),
+            filing(2024, '0'),
+            {
+              ...filing(2023, '77777.77'),
+              q_statuses: COMPANY_FINANCIAL_METRICS.map(() => 'missing'),
+            },
+          ]
+        : [],
+  });
+  const real = makeCompaniesRepo(db, noNaturalPersonForms);
+  const results: string[] = [];
+  const flag = (year: number) => ({
+    year,
+    flagCode: 'test',
+    metricName: 'turnover',
+    severity: 'review',
+    numericValue: null,
+    thresholdValue: null,
+  });
+  const make = (mode = 'ok') =>
+    makeCompaniesMcpTools({
+      repo: stubRepo({
+        getFinancials: real.getFinancials,
+        getFinancialQualityAssessment: async () => {
+          results.push('advisory');
+          return mode === 'no-flags'
+            ? err(serviceUnavailable('unavailable'))
+            : ok({
+                assessedAt: '2026-03-01',
+                assessedYears: [2024, 2025],
+                flags: [flag(2024), flag(2025)],
+              });
+        },
+        confirmRegistryScope: async () => {
+          results.push('recheck');
+          return ok(
+            recheckOf(
+              mode === 'moved' ? MOVED_SCOPE : PUBLISHED_SCOPE,
+              mode === 'withheld' ? [cui] : []
+            )
+          );
+        },
+        getLongFormOnlyStatements: async () =>
+          ok(
+            mode === 'unknown'
+              ? null
+              : [
+                  {
+                    year: 2016,
+                    sourceSystem: 'mfp',
+                    filerClass: 'ir',
+                    sourceSnapshotId: 'mfp:sample:2016:ir',
+                    resourceUrl: null,
+                  },
+                ]
+          ),
+        getIfrsFormSeries: async () =>
+          ok(
+            mode === 'unknown'
+              ? null
+              : {
+                  years: [
+                    {
+                      year: 2016,
+                      sourceSystem: 'mfp',
+                      reportingForm: 'ifrs' as const,
+                      formEvidence: 'mfp_filer_class_ir',
+                      turnover: '882.18',
+                      netProfit: null,
+                      netLoss: null,
+                      netResult: null,
+                      employees: null,
+                      sourceUrl: null,
+                      sourceSnapshotId: 'mfp:sample:2016:ir',
+                      sourceRowNumber: '9',
+                      statementProfileHash: 'a2'.repeat(32),
+                      metricRuleVersion: 'anaf-bilant-metric-v1',
+                    },
+                  ],
+                  marks: [],
+                }
+          ),
+      }),
+      flowsRepo: stubFlows(),
+      meili: null,
+      clientBaseUrl: 'https://fixture.invalid',
+      hubStats: { get: async () => err(serviceUnavailable('unused')) },
+    }).find((t) => t.name === 'get_company_financials')!;
+  const ask = { cui, fiscalYear: 2024 };
+  try {
+    for (const other of [
+      { year: 2024 },
+      { fiscalYear: '2024' },
+      { fiscalYear: 0 },
+      { fiscalYear: 2024.25 },
+      { cui: 'Shop 831112' },
+    ]) {
+      expect(await make().handler({ ...ask, ...other })).toMatchObject({
+        ok: false,
+        errorCode: 'INVALID_INPUT',
+      });
+    }
+    expect(results).toHaveLength(0);
+    const zero = await make().handler(ask);
+    expect(results).toEqual(['advisory', 'recheck']);
+    expect(zero.summary).toContain('turnover 0 RON');
+    expect(zero.item).toMatchObject({
+      years: [{ turnover: '0' }],
+      qualityFlags: [flag(2024)],
+      longFormOnly: [],
+      ifrsFormYears: [],
+    });
+    const notReported = await make().handler({ ...ask, fiscalYear: 2023 });
+    expect(notReported.summary).toContain('n/a (missing)');
+    expect(notReported.summary).not.toContain('77777');
+    expect(notReported.item).toMatchObject({ qualityFlags: [] });
+    expect(notReported.meta?.['qualification']).toContain('No flag means unassessed');
+    const alternatives = await make().handler({ ...ask, fiscalYear: 2016 });
+    expect(alternatives.item).toMatchObject({
+      years: [],
+      longFormOnly: [{ year: 2016 }],
+      ifrsFormYears: [{ year: 2016, turnover: '882.18' }],
+    });
+    expect(alternatives.summary).toContain('unqualified');
+    expect(alternatives.link).toBeUndefined();
+    expect(alternatives.item).toMatchObject({ qualityFlags: null });
+    expect((await make('no-flags').handler(ask)).item).toMatchObject({ qualityFlags: null });
+    expect((await make('unknown').handler(ask)).item).toMatchObject({
+      longFormOnly: null,
+      ifrsFormYears: null,
+    });
+    for (const mode of ['moved', 'withheld']) {
+      const refused = await make(mode).handler(ask);
+      expect(refused).toMatchObject({ ok: false, errorCode: 'SERVICE_UNAVAILABLE' });
+      expect(refused.item).toBeUndefined();
+      expect(refused.link).toBeUndefined();
+    }
+  } finally {
+    await db.destroy();
+  }
+});
+
+it('does not attach a different year, trajectory or publisher to absent or ambiguous evidence', async () => {
+  const make = (rows: readonly unknown[]) => {
+    const db = makeCapturingDb([], {
+      respond: (sql) => (sql.includes('from "companies_v2"."financials" as "fin"') ? rows : []),
+    });
+    const real = makeCompaniesRepo(db, noNaturalPersonForms);
+    const tool = makeCompaniesMcpTools({
+      repo: stubRepo({ getFinancials: real.getFinancials }),
+      meili: null,
+      flowsRepo: stubFlows(),
+      clientBaseUrl: 'https://fixture.invalid',
+      hubStats: { get: async () => err(serviceUnavailable('unused')) },
+    }).find((t) => t.name === 'get_company_financials')!;
+    return { tool, db };
+  };
+  const read = async (rows: readonly unknown[], year = 2024, cui = '831112') => {
+    const { tool, db } = make(rows);
+    try {
+      return await tool.handler({ cui, fiscalYear: year });
+    } finally {
+      await db.destroy();
+    }
+  };
+  const absent = await read([]);
+  expect(absent.ok).toBe(true);
+  expect(absent.item).toBeUndefined();
+  expect(absent.link).toBeUndefined();
+  const noUrl = await read([
+    { ...filing(2024, '0'), source_url: null, resource_url: 'https://fixture.invalid/unrelated' },
+  ]);
+  expect(noUrl.link).toBeUndefined();
+  expect(noUrl.summary).not.toContain('ANAF links');
+  const two = await read([filing(2024, '46'), filing(2024, '37')]);
+  expect(two.link).toBeUndefined();
+  expect(two.summary).toContain('no unique');
+  expect(two.item).not.toHaveProperty('latest');
+  const resource = 'https://fixture.invalid/ministry/file';
+  const bulk = await read(
+    [{ ...filing(2017, '83'), source_system: 'mfp', source_url: null, resource_url: resource }],
+    2017
+  );
+  expect(bulk).toMatchObject({ link: resource, meta: { linkScope: 'selected_resource_file' } });
+  expect(bulk.summary).not.toContain('ANAF links');
+  const chosen = await read(
+    [{ ...filing(example.year, example.turnoverRon), cui: example.supplier }],
+    example.year,
+    example.supplier
+  );
+  expect(chosen).toMatchObject({
+    link: statementSource(example.year, example.supplier).url,
+    meta: { linkScope: 'selected_statement_publisher' },
+    item: {
+      cui: example.supplier,
+      years: [
+        {
+          year: example.year,
+          turnover: example.turnoverRon,
+          qualification: {
+            metrics: expect.arrayContaining([{ metric: 'turnover', status: 'reported' }]),
+          },
+        },
+      ],
+    },
+  });
+  expect(chosen.summary).toContain('ANAF links');
 });

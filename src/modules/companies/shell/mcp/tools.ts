@@ -63,6 +63,17 @@ export interface CompaniesMcpDeps extends CompanyUsecaseDeps {
   readonly hubStats: HubStatsProvider;
 }
 
+const statementInput = z.strictObject({
+  cui: z.string().describe('Whole tax ID (CUI or CIF). A number in a name is not an identifier.'),
+  fiscalYear: z
+    .number()
+    .int()
+    .min(1)
+    .max(9999)
+    .nullish()
+    .describe('One filing year. Omit for the history and latest statement.'),
+});
+
 const strArg = (args: Record<string, unknown>, key: string): string => {
   const v = args[key];
   return typeof v === 'string' ? v : '';
@@ -392,14 +403,17 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
     name: 'get_company_financials',
     title: 'Company financial statements by year',
     description:
-      'Annual statements (bilanțuri) by CUI, latest year and change from the previous series entry. A CUI need not represent a company. Known non-public organizations are excluded. Only reported metrics qualify, with net result from qualification.netResult. Missing flags give no assurance. A null reportingForm means unmarked, never the ordinary form. Years across a form change, missing year or unmarked year lack a comparable basis. Different forms or intervening years in ifrsFormYears or longFormOnly (filerClass ir) can trigger reporting_form_changed. longFormOnly records filings outside the series, even when years is empty. IFRS file figures are unqualified. A null figure means no value, never zero. IFRS blanks or layouts without exactly one verified rule return null. Null lists mean unknown, empty lists mean none.',
-    inputShape: {
-      cui: z
-        .string()
-        .describe('Whole tax ID (CUI or CIF). A number in a name is not an identifier.'),
-    },
+      'Annual statements (bilanțuri) by CUI, one fiscal year or the full series with the latest change. A CUI need not represent a company. Known non-public organizations are excluded. Only reported metrics qualify, with net result from qualification.netResult. Missing flags give no assurance. A null reportingForm means unmarked, never the ordinary form. Years across a form change, missing year or unmarked year lack a comparable basis. Different forms or intervening years in ifrsFormYears or longFormOnly (filerClass ir) can trigger reporting_form_changed. longFormOnly records filings outside the series, even when years is empty. IFRS file figures are unqualified. A null figure means no value, never zero. IFRS blanks or layouts without exactly one verified rule return null. Null lists mean unknown, empty lists mean none.',
+    inputShape: statementInput.shape,
+    strictInput: true,
     async handler(args): Promise<McpToolOutput> {
-      const cui = strArg(args, 'cui');
+      const parsed = statementInput.safeParse(args);
+      if (!parsed.success)
+        return mcpToolError(
+          'financials',
+          invalidInput('Expected a whole tax ID and an optional fiscal year.')
+        );
+      const { cui, fiscalYear } = parsed.data;
       // The statements and the advisory assessment are read under ONE pin, so
       // the parent is rechecked once after both (an assessment failure is null
       // beside the statements, never an error: H2).
@@ -410,9 +424,69 @@ export const makeCompaniesMcpTools = (deps: CompaniesMcpDeps): readonly KernelMc
         return {
           ok: true,
           kind: 'financials',
-          query: { cui },
-          summary: `No financials for CUI ${cui}.`,
+          query: { cui, ...(fiscalYear != null && { fiscalYear }) },
+          summary:
+            fiscalYear == null
+              ? `No financials for CUI ${cui}.`
+              : 'No public statement returned for this CUI and year.',
         };
+      // Select only after the pinned history and its disclosure recheck.
+      // No other year's summary, trajectory or advisory flags belong here.
+      if (fiscalYear != null) {
+        const years = f.years.filter((row) => row.year === fiscalYear);
+        const longFormOnly = f.longFormOnly?.filter((row) => row.year === fiscalYear) ?? null;
+        const ifrsFormYears = f.ifrsFormYears?.filter((row) => row.year === fiscalYear) ?? null;
+        const one = years.length === 1 ? years[0] : undefined;
+        // assessedYears is corpus-wide. It cannot say whether this
+        // statement was assessed. Empty means no dated warning returned.
+        const flags =
+          one !== undefined
+            ? (res.value.qualityAssessment?.flags.filter((flag) => flag.year === fiscalYear) ??
+              null)
+            : null;
+        const link = one?.source.url;
+        const publisher =
+          one?.source.urlKind === 'anaf_statement'
+            ? 'selected_statement_publisher'
+            : 'selected_resource_file';
+        return {
+          ok: true,
+          kind: 'financials',
+          query: { cui, fiscalYear },
+          ...(link != null && { link }),
+          item: {
+            cui: parseCuiLiteral(cui),
+            fiscalYear,
+            years,
+            longFormOnly,
+            ifrsFormYears,
+            qualityFlags: flags,
+          },
+          meta: {
+            ...(link != null && { linkScope: publisher }),
+            qualification:
+              'Only reported metrics in years qualify. IFRS-file observations are unqualified. Historical flags are advisory. No flag means unassessed, never clean.',
+          },
+          summary:
+            (one !== undefined
+              ? `Fiscal ${String(fiscalYear)} turnover ${qualifiedFigure(one, 'turnover', ' RON')}.`
+              : years.length > 1
+                ? 'Multiple observations, no unique typed statement.'
+                : 'No typed statement returned for this fiscal year.') +
+            (link != null && publisher === 'selected_statement_publisher'
+              ? ' ANAF links are current queries and can differ from the capture.'
+              : '') +
+            ((longFormOnly?.length ?? 0) > 0
+              ? ' Long-format filing outside the typed series.'
+              : '') +
+            ((ifrsFormYears?.length ?? 0) > 0
+              ? ' Separate IFRS-file figures are unqualified.'
+              : '') +
+            (longFormOnly === null || ifrsFormYears === null
+              ? ' Alternative form coverage is unknown.'
+              : ''),
+        };
+      }
       const ifrsYears = f.ifrsFormYears?.length ?? 0;
       return {
         ok: true,
