@@ -605,6 +605,8 @@ export {
 } from './shell/middleware/rate-limiter.js';
 export {
   alwaysServedPurchase,
+  FIRST_DAY_READABLE_SQL,
+  FIRST_DAY_SQL,
   firstServedDay,
   PURCHASES,
   PURCHASES_NAME,

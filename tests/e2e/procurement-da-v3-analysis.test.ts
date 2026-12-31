@@ -584,10 +584,10 @@ describe('with supplier_disclosure and the public party views', () => {
       for (let i = 0; i < 6; i++) await check(true);
       const plans = await sql<{ name: string }>`
         select name from pg_prepared_statements
-        where name in ('da_snapshot_access', 'supplier_code', 'supplier_name') and generic_plans > 0
+        where name in ('da_opening', 'supplier_code', 'supplier_name') and generic_plans > 0
         order by name`.execute(api);
       expect(plans.rows.map((row) => row.name)).toEqual([
-        'da_snapshot_access',
+        'da_opening',
         'supplier_code',
         'supplier_name',
       ]);

@@ -79,7 +79,7 @@ describe('the module serves release meta over GraphQL (its own resolver wiring)'
             !text.includes('as build_id') &&
             !text.includes('as as_of')
           )
-            return [{ disclosed_column: 'absent' }];
+            return [{ disclosed_column: 'absent', disclosure_readable: true }];
           if (text.includes('as privacy'))
             return [{ as_of: AS_OF, privacy: true, disclosed_column: 'absent' }];
           if (text.includes('has_table_privilege')) return [{ present: true }];
@@ -176,7 +176,7 @@ describe('PROC-DNZ3: the module serves DA party names through the kernel name ma
             !text.includes('as build_id') &&
             !text.includes('as as_of')
           )
-            return [{ disclosed_column: 'absent' }];
+            return [{ disclosed_column: 'absent', disclosure_readable: true }];
           if (text.includes('as privacy'))
             return [{ as_of: AS_OF, privacy: true, disclosed_column: 'absent' }];
           if (text.includes('has_table_privilege')) return [{ present: true }];
