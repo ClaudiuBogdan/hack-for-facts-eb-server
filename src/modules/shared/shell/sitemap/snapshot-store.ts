@@ -86,7 +86,10 @@ export interface SitemapTimers {
 }
 
 export interface SitemapStoreOptions {
-  /** The longest random wait of a pod's first builds. */
+  /**
+   * The longest random wait of a pod's first builds. Short: production's startup probe waits for the
+   * lists, so a new pod serves nobody before them, and a rollout starts one pod at a time.
+   */
   readonly startStaggerMaxMs: number;
   /** The age at which a list is rebuilt (before it expires at 24 hours). */
   readonly refreshAfterMs: number;
@@ -101,7 +104,7 @@ export interface SitemapStoreOptions {
 }
 
 export const SITEMAP_STORE_DEFAULTS: SitemapStoreOptions = {
-  startStaggerMaxMs: 90_000,
+  startStaggerMaxMs: 5_000,
   refreshAfterMs: 20 * 60 * 60 * 1000,
   refreshJitterMs: 60 * 60 * 1000,
   deadlineMs: 120_000,

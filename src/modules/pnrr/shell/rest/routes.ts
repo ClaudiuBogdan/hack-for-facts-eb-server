@@ -473,6 +473,7 @@ export const makePnrrRestRoutes =
       },
       async (request, reply) => {
         if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: false })) return;
         const cui = parseCuiLiteral(request.params.cui);
         if (cui === null || isWithheldOrganizationIdentifier(cui)) {
           return reply.code(400).send({
