@@ -246,6 +246,27 @@ describe('the engine transport', () => {
     expect(calls).toContain('GET /legal-v2-test-acts-20261118/_mapping');
   });
 
+  it('asks again after a mapping read that failed, and keeps one that worked', async () => {
+    let failing = true;
+    let reads = 0;
+    const engine = makeLegalV2SearchEngine(
+      { url: 'https://os', actsIndex: 'legal-v2-test-acts-1', unitsIndex: 'u' },
+      (_method, path) => {
+        if (!path.endsWith('/_mapping')) return Promise.resolve({ status: 200, text: answer([]) });
+        reads++;
+        return Promise.resolve({
+          status: failing ? 503 : 200,
+          text: failing ? '' : mapping('legal-v2-test/acts/1'),
+        });
+      }
+    );
+    expect((await engine.searchActs('x', {}, 5)).isErr()).toBe(true);
+    failing = false;
+    for (let i = 0; i < 2; i++)
+      expect((await engine.searchActs('x', {}, 5))._unsafeUnwrap().asOf).not.toBe('');
+    expect(reads).toBe(2);
+  });
+
   it('reads the text before a passage, and shows none that its text does not hold', async () => {
     const text = `${'x '.repeat(200)}unu doi trei patru cinci șase șapte\nopt impozitul pe teren`;
     const found = [
