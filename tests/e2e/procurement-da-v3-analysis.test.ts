@@ -1621,6 +1621,175 @@ describe('rollups answer exactly as the live rows', () => {
     }
   });
 
+  it('pages one buyer and one supplier, largest first only, by both bound party ids, exactly as the single ORDER BY', async () => {
+    // The supplier is large, the buyer is not, and they meet rarely. The archive id of each is
+    // somebody else's in the current source: neither may bring a purchase.
+    if (db === undefined || container === undefined) throw new Error('no database');
+    const ARCHIVE = 'elicitatie_istoric_api_pub';
+    const owner = db;
+    const PAIR = { authorityCui: '1000088', supplierCui: '2000088' };
+    const statements: { sql: string; parameters: readonly unknown[] }[] = [];
+    const logged = new Kysely<ProdDatabase>({
+      dialect: new PostgresDialect({
+        pool: new pg.Pool({ connectionString: container.getConnectionUri(), max: 1 }),
+      }),
+      log: (event) => {
+        if (event.query.sql.includes('p.purchase_id as id'))
+          statements.push({ sql: event.query.sql, parameters: event.query.parameters });
+      },
+    });
+    try {
+      await sql`insert into procurement_v3.da_parties
+          (source_name, party_kind, portal_party_id, fiscal_code_clean, fiscal_code_status, name_as_written)
+        values (${SOURCE}, 'buyer', 'pb1', ${PAIR.authorityCui}, 'valid', 'B'),
+               (${ARCHIVE}, 'buyer', 'pb2', ${PAIR.authorityCui}, 'valid', 'B'),
+               (${SOURCE}, 'buyer', 'pb2', '1000089', 'valid', 'C'),
+               (${SOURCE}, 'supplier', 'ps1', ${PAIR.supplierCui}, 'valid', 'S'),
+               (${ARCHIVE}, 'supplier', 'ps2', ${PAIR.supplierCui}, 'valid', 'S'),
+               (${SOURCE}, 'supplier', 'ps2', '2000089', 'valid', 'T')`.execute(db);
+      await sql`insert into procurement_v3.supplier_privacy (fiscal_code_clean, public, supplier_kind)
+        values (${PAIR.supplierCui}, true, 'company'), ('2000089', true, 'company')`.execute(db);
+      await sql`insert into procurement_v3.supplier_names_public
+          (fiscal_code_clean, naming, display_name, code_shown)
+        values (${PAIR.supplierCui}, 'withheld', null, true)`.execute(db);
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
+           category_code, buyer_party_id, supplier_party_id)
+        select 'pp-' || r.tag || '-' || g, r.source, 'accepted',
+               case when r.tag = 'a' and g % 10 = 0 then null else date '2024-01-01' + (g * 7) % 700 end,
+               g % 7 <> 0, case when g % 7 <> 0 then r.base + g % 5 end, false, '44110000-4',
+               case r.side when 's' then 'other-b' || g % 500 else r.buyer end,
+               case r.side when 'b' then 'other-s' || g % 500 else r.supplier end
+        from (values ('a', ${SOURCE}, 'pb1', 'ps1', '', 10, 30),
+                     ('b', ${ARCHIVE}, 'pb2', 'ps2', '', 20, 15),
+                     ('c', ${SOURCE}, 'pb2', 'ps1', '', 900, 9),
+                     ('d', ${SOURCE}, 'pb1', 'ps2', '', 900, 9),
+                     ('e', ${SOURCE}, 'pb1', '', 'b', 500, 300),
+                     ('f', ${SOURCE}, '', 'ps1', 's', 500, 9000)) as r(tag, source, buyer, supplier, side, base, n),
+             generate_series(1, r.n) g`.execute(db);
+      // The platform's two party indexes: neither holds the source.
+      await sql`create index da_purchases_buyer_day_idx on procurement_v3.da_purchases
+        (buyer_party_id, finalization_day)`.execute(db);
+      await sql`create index da_purchases_supplier_day_idx on procurement_v3.da_purchases
+        (supplier_party_id, finalization_day)`.execute(db);
+      await sql`analyze procurement_v3.da_purchases`.execute(db);
+      // The rollup of both parties holds none of these rows: without it the totals are counted live.
+      await sql`alter table procurement_v3.da_rollup_authority_supplier_month
+        rename to f_pair_rollup_aside`.execute(db);
+      const source = makeDaV3AnalysisSource(logged, noNaturalPersonForms);
+      const gen = (await source.generation())._unsafeUnwrap();
+      if (gen === null) throw new Error('no generation');
+      const plain = async (order: string, within: string): Promise<string[]> =>
+        (
+          await sql<{ id: string }>`select p.purchase_id as id from procurement_v3.da_purchases p
+            where (p.source_name, p.buyer_party_id) in (select d.source_name, d.portal_party_id
+                from procurement_v3.da_parties d
+                where d.party_kind = 'buyer' and d.fiscal_code_clean = ${PAIR.authorityCui})
+              and (p.source_name, p.supplier_party_id) in (select d.source_name, d.portal_party_id
+                from procurement_v3.da_parties d
+                where d.party_kind = 'supplier' and d.fiscal_code_clean = ${PAIR.supplierCui})
+              and ${sql.raw(within)} order by ${sql.raw(order)}`.execute(owner)
+        ).rows.map((row) => row.id);
+      for (const [sort, order] of [
+        ['value_desc', 'p.counted_value desc nulls last, p.purchase_id desc'],
+        ['value_asc', 'p.counted_value asc nulls last, p.purchase_id asc'],
+        ['date_desc', 'p.finalization_day desc nulls last, p.purchase_id desc'],
+      ] as const)
+        for (const [scope, within, size] of [
+          [{ ...DA, ...PAIR }, 'true', 45],
+          [
+            { ...DA, ...PAIR, from: '2024-02', to: '2024-06' },
+            "p.finalization_day >= date '2024-02-01' and p.finalization_day < date '2024-07-01'",
+            null,
+          ],
+        ] as const) {
+          const expected = await plain(order, within);
+          if (size !== null) expect(expected).toHaveLength(size);
+          expect(expected.length).toBeGreaterThan(10);
+          const pages: { total: string; ids: string[] }[] = [];
+          const want: typeof pages = [];
+          for (let offset = 0; offset < expected.length + 4; offset += 4) {
+            const page = await source.recordsFor(DA, scope, gen, { sort, offset, limit: 4 });
+            const { total, rows } = page._unsafeUnwrap();
+            pages.push({ total, ids: rows.map((row) => row.id) });
+            want.push({
+              total: String(expected.length),
+              ids: expected.slice(offset, offset + 4),
+            });
+          }
+          expect({ sort, within, pages }).toEqual({ sort, within, pages: want });
+        }
+      // Largest first, the page looks no party up; every other order or filter reads as before.
+      statements.length = 0;
+      for (const [scope, sort] of [
+        [{ ...DA, ...PAIR }, 'date_desc'],
+        [{ ...DA, ...PAIR }, 'value_asc'],
+        [{ ...DA, ...PAIR, cpvDivision: '44' }, 'value_desc'],
+      ] as const)
+        await source.recordsFor(DA, scope, gen, { sort, offset: 0, limit: 4 });
+      expect(statements.length).toBeGreaterThan(2);
+      for (const s of statements)
+        expect(s.sql).toContain('in (select pp.source_name, pp.portal_party_id');
+      // The page reads the smaller side, not the supplier's thousands.
+      statements.length = 0;
+      await source.recordsFor(DA, { ...DA, ...PAIR, from: '2024-01', to: '2025-12' }, gen, {
+        sort: 'value_desc',
+        offset: 0,
+        limit: 20,
+      });
+      const page = statements[0];
+      if (page === undefined) throw new Error('no page statement');
+      for (const s of statements)
+        expect(s.sql).not.toContain('in (select pp.source_name, pp.portal_party_id');
+      const ran = await logged.executeQuery<Record<string, unknown>>(
+        CompiledQuery.raw(`explain (analyze, format json) ${page.sql}`, [...page.parameters])
+      );
+      let fetched = 0;
+      const count = (node: Readonly<Record<string, unknown>>): void => {
+        if (node['Relation Name'] === 'da_purchases')
+          fetched +=
+            (Number(node['Actual Rows']) +
+              Number(node['Rows Removed by Filter'] ?? 0) +
+              Number(node['Rows Removed by Index Recheck'] ?? 0)) *
+            Number(node['Actual Loops']);
+        const children = node['Plans'];
+        if (Array.isArray(children))
+          for (const child of children as Readonly<Record<string, unknown>>[]) count(child);
+      };
+      count((ran.rows[0]?.['QUERY PLAN'] as { Plan: Record<string, unknown> }[])[0]?.Plan ?? {});
+      expect(fetched).toBeGreaterThan(0);
+      expect(fetched).toBeLessThan(500);
+
+      // A supplier the names view does not clear: nothing, and its ids are not bound.
+      statements.length = 0;
+      const withheld = await source.recordsFor(
+        DA,
+        { ...DA, authorityCui: PAIR.authorityCui, supplierCui: '2000089' },
+        gen,
+        { sort: 'value_desc', offset: 0, limit: 4 }
+      );
+      expect(withheld._unsafeUnwrap().rows).toEqual([]);
+      for (const s of statements) expect(JSON.stringify(s.parameters)).not.toContain('ps2');
+    } finally {
+      await logged.destroy();
+      await sql`alter table if exists procurement_v3.f_pair_rollup_aside
+        rename to da_rollup_authority_supplier_month`.execute(db);
+      await sql`drop index if exists procurement_v3.da_purchases_buyer_day_idx`.execute(db);
+      await sql`drop index if exists procurement_v3.da_purchases_supplier_day_idx`.execute(db);
+      await sql`delete from procurement_v3.da_purchases where purchase_id like 'pp-%'`.execute(db);
+      await sql`delete from procurement_v3.da_parties where portal_party_id in ('pb1', 'pb2', 'ps1', 'ps2')`.execute(
+        db
+      );
+      await sql`delete from procurement_v3.supplier_names_public where fiscal_code_clean = ${PAIR.supplierCui}`.execute(
+        db
+      );
+      await sql`delete from procurement_v3.supplier_privacy where fiscal_code_clean in (${PAIR.supplierCui}, '2000089')`.execute(
+        db
+      );
+      await sql`analyze procurement_v3.da_purchases`.execute(db);
+    }
+  });
+
   it('breaks a buyer down by supplier through its bound party ids, across sources and a shared id', async () => {
     // PROC-5AZG (owner, 6 Dec 2026): a live supplier breakdown or concentration with a buyer code
     // binds the code's party ids, read first, per source. 1000006 has an id in each source (rb6,

@@ -47,12 +47,15 @@ const run = async (
     /** PROC-5AZG: the buyer code's public party keys, as the key lookup reads them. */
     supplierKeys?: readonly { source_name: string; portal_party_id: string }[];
     buyerKeys?: readonly { source_name: string; portal_party_id: string }[];
+    /** Both sides' public party keys, as a records page of a pair reads them. */
+    pairKeys?: readonly Record<string, string>[];
   } = {}
 ) => {
   const captured: CapturedQuery[] = [];
   const isolation: unknown[] = [];
   const db = makeCapturingDb(captured, {
     respond: (text) => {
+      if (text.trimStart().startsWith('select pp.party_kind')) return options.pairKeys ?? [];
       if (text.trimStart().startsWith('select pp.source_name, pp.portal_party_id'))
         return (
           (text.includes("pp.party_kind = 'supplier'")
@@ -1903,5 +1906,67 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
     });
     expect([...(cleared as Set<string>)]).toEqual([]);
     expect(none.captured).toEqual([]);
+  });
+});
+
+describe('a records page of one buyer and one supplier, largest first only', () => {
+  const PAIR = { ...ROUTE, authorityCui: '4305857', supplierCui: '14399840' };
+  const page = (
+    view: readonly Record<string, unknown>[],
+    scope: Partial<AnalysisScope> = {},
+    sort: 'value_desc' | 'value_asc' | 'date_desc' = 'value_desc'
+  ) =>
+    run((s) => s.recordsFor(ROUTE, { ...PAIR, ...scope }, GEN, { sort, offset: 0, limit: 25 }), {
+      view,
+      pairKeys: [
+        { party_kind: 'buyer', source_name: 'seap', portal_party_id: 'b-1' },
+        { party_kind: 'supplier', source_name: 'seap', portal_party_id: 's-1' },
+        { party_kind: 'supplier', source_name: 'archive', portal_party_id: 's-2' },
+      ],
+    });
+  const lookUp = 'select pp.party_kind, pp.source_name, pp.portal_party_id';
+
+  it('binds the ids of both, each within its own source, and looks none up in the page', async () => {
+    const { captured } = await page(CLEARED_VIEW);
+    const texts = captured.map((query) => query.sql);
+    const keys = texts.findIndex((text) => text.includes(lookUp));
+    // The supplier's clearance first, then the ids, then the page.
+    const cleared = texts.findIndex((text) => text.includes('v.code_shown'));
+    expect(cleared).toBeGreaterThanOrEqual(0);
+    expect(cleared).toBeLessThan(keys);
+    const pages = captured.filter((query) => query.sql.includes('p.purchase_id as id'));
+    expect(captured.indexOf(pages[0]!)).toBeGreaterThan(keys);
+    for (const { sql, parameters } of pages) {
+      expect(sql).not.toContain('in (select pp.source_name, pp.portal_party_id');
+      expect(parameters.slice(0, 6)).toEqual([
+        'seap',
+        ['b-1'],
+        'seap',
+        ['s-1'],
+        'archive',
+        ['s-2'],
+      ]);
+    }
+  });
+
+  it.each([
+    ['newest first', {}, 'date_desc'],
+    ['smallest first', {}, 'value_asc'],
+    ['a category beside them', { cpvDivision: '44' }, 'value_desc'],
+    ['a county beside them', { buyerCounty: 'CJ' }, 'value_desc'],
+  ] as const)('%s: reads as before', async (_label, scope, sort) => {
+    const { captured } = await page(CLEARED_VIEW, scope, sort);
+    expect(captured.some((query) => query.sql.includes(lookUp))).toBe(false);
+    const pages = captured.filter((query) => query.sql.includes('p.purchase_id as id'));
+    expect(pages.length).toBeGreaterThan(0);
+    for (const { sql } of pages) expect(sql).toContain('in (select pp.source_name');
+  });
+
+  it('never looks up the ids of a supplier the names view does not clear', async () => {
+    const { captured } = await page([]);
+    expect(captured.some((query) => query.sql.includes(lookUp))).toBe(false);
+    const pages = captured.filter((query) => query.sql.includes('p.purchase_id as id'));
+    expect(pages.length).toBeGreaterThan(0);
+    for (const { sql } of pages) expect(sql).toMatch(/ and false\b/u);
   });
 });
