@@ -55,6 +55,7 @@ const cues: Readonly<Record<string, string>> = {
   aggregate_budget_by_classification:
     'defalca functionale clasificatii breakdown functional classifications capitole economic economice grupe categorii categories groups transfer transferuri transferurile transfers',
   rank_budget_entities: 'rank ranking top clasament primele primelor',
+  benchmark_budget_expenses: 'median mediana ties locul pozitia benchmark peers position',
   get_ngo_registry_coverage: 'coverage completeness import complet importate observatii',
   get_ngo_registry_record: 'observation record historical observatie inregistrarea istorica',
   get_ngo_registry_profile:

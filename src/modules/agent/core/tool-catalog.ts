@@ -179,7 +179,7 @@ export const DATASETS = {
         'rank_budget_entities',
         'aggregate_budget_by_classification',
       ],
-      'budget-comparison': ['compare_budget_lines'],
+      'budget-comparison': ['compare_budget_lines', 'benchmark_budget_expenses'],
     },
     companions: ['search_reference_public_entities'],
   },

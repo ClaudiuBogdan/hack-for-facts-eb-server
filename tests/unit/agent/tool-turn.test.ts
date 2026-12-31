@@ -10,6 +10,7 @@ import { makeToolRouter } from '@/modules/agent/shell/tools/tool-turn.js';
 import { coverage, measure } from '../../../scripts/mcp-eval/report.js';
 import analytical from '../../fixtures/mcp-eval/analytical.json' with { type: 'json' };
 import { challenges } from '../../fixtures/mcp-eval/challenges.js';
+import expenseBenchmark from '../../fixtures/mcp-eval/expense-benchmark.json' with { type: 'json' };
 import groupComparison from '../../fixtures/mcp-eval/group-comparison.json' with { type: 'json' };
 import { validation } from '../../fixtures/mcp-eval/validation.js';
 import { syntheticCnp } from '../../fixtures/parliament/synthetic-cnp.js';
@@ -130,7 +131,11 @@ describe('bounded bilingual selection', () => {
   });
   it('admits a complete tool path for each bilingual analytical case', () => {
     const index = buildToolIndex(names);
-    for (const { ro, en, paths } of [...Object.values(analytical), ...groupComparison]) {
+    for (const { ro, en, paths } of [
+      ...Object.values(analytical),
+      ...groupComparison,
+      ...expenseBenchmark,
+    ]) {
       for (const question of [ro, en]) {
         const view = index.select(question);
         expect(view.initial.length).toBeLessThanOrEqual(PACK_SIZE);

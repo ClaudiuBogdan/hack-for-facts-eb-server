@@ -11,6 +11,7 @@
  * method follows §0.4 (no `account_category` predicate on MV reads).
  */
 
+import type { ExpenseBenchmarkReader } from './benchmark.js';
 import type { AccountCategory, ExecutionReportType } from './constants.js';
 import type {
   AggregatedBudgetRow,
@@ -52,7 +53,7 @@ import type {
 import type { ApiError, CursorPage, FilterInput, SourcePresence } from '@/modules/shared/index.js';
 import type { Result } from 'neverthrow';
 
-export interface BudgetRepo {
+export interface BudgetRepo extends ExpenseBenchmarkReader {
   // ── line-item facts (fact path; §0.3 pruning triple MANDATORY) ──
   listExecutionLineItems(
     q: BudgetFactQuery

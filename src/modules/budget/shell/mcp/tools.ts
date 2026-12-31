@@ -34,6 +34,7 @@ import {
   BUDGET_RANKING_WIDGET_URI,
   BUDGET_TIMESERIES_WIDGET_URI,
 } from './widgets/resources.js';
+import { benchmarkExpenses } from '../../core/benchmark.js';
 import { compareBudgetLines } from '../../core/compare-lines.js';
 import {
   ACCOUNT_CATEGORIES,
@@ -392,6 +393,72 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
   });
   const annualScope =
     'Months describe cumulative source reports. The summary amount has no confirmed cutoff and may lag. December alone cannot establish full-year coverage.';
+  const peerLabels = z.array(z.string().trim().min(1).max(64)).min(1).max(16);
+  const peerInput = z.strictObject({
+    cui: z.string().describe('Target CUI. The rest of the selection remains in the comparison.'),
+    year: z.number().int().min(1900).max(2300),
+    countyCodes: peerLabels.optional().describe('County abbreviations such as BV or TM.'),
+    regions: peerLabels.optional().describe('Development regions.'),
+    minPopulation: z.number().int().positive().max(2147483647).optional(),
+    maxPopulation: z.number().int().positive().max(2147483647).optional(),
+  });
+  const benchmark: KernelMcpTool = {
+    name: 'benchmark_budget_expenses',
+    title: 'Local spending per inhabitant',
+    description:
+      'Position, ties and median for one authority among reporting UAT executives. Annual detailed expenses per inhabitant (cheltuieli pe locuitor) in nominal RON including transfers.',
+    strictInput: true,
+    inputShape: peerInput.shape,
+    async handler(args) {
+      const kind = 'budget_peer_position';
+      const parsed = peerInput.safeParse(args);
+      if (!parsed.success)
+        return mcpToolError(
+          kind,
+          invalidInput(
+            'Expected one CUI, reporting year and optional geographic or population bounds.'
+          )
+        );
+      const { cui, year, countyCodes, regions, minPopulation, maxPopulation } = parsed.data;
+      const result = await benchmarkExpenses(repo, {
+        cui,
+        year,
+        ...(countyCodes !== undefined && { countyCodes }),
+        ...(regions !== undefined && { regions }),
+        ...(minPopulation !== undefined && { minPopulation }),
+        ...(maxPopulation !== undefined && { maxPopulation }),
+      });
+      if (result.isErr()) return mcpToolError(kind, result.error);
+      const { scope, target, ...cohort } = result.value;
+      const path =
+        target === null ? undefined : budgetSeriesPath({ ...scope, cui: target.cui }, String(year));
+      const link = rankingLink(clientBaseUrl, { ...scope, limit: 20 });
+      return {
+        ok: true,
+        kind,
+        query: scope,
+        item:
+          target === null
+            ? null
+            : { ...target, ...(path !== undefined && { entityLink: clientBaseUrl + path }) },
+        meta: {
+          cohort,
+          basis:
+            'Nominal RON including transfers. Sector halls count separately. Domicile population on 1 January, source year not provided. Equal unrounded amounts per inhabitant share a rank. The unweighted median includes the target if eligible.',
+          coverage:
+            'Source months apply only to the target. Peer months were not checked. Report dates do not certify amount cutoffs or a complete year.',
+          linkPurpose:
+            'The list opens related filters. The derived position and median are not printed there.',
+        },
+        ...(link !== undefined && { link }),
+        summary:
+          target === null
+            ? 'No position available for this target in the public selection.'
+            : 'Descending position by reported spending per inhabitant across the eligible selection.',
+      };
+    },
+  };
+
   const rankBudget: KernelMcpTool = {
     name: 'rank_budget_entities',
     title: 'Clasament bugetar Transparenta.eu',
@@ -1063,5 +1130,5 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     },
   };
 
-  return [resolveFilter, entitySnapshot, rankBudget, aggregate, timeseries, comparison];
+  return [resolveFilter, entitySnapshot, rankBudget, aggregate, timeseries, comparison, benchmark];
 };

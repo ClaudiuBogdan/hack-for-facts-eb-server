@@ -2,6 +2,28 @@
 
 A comparison needs a common population, reporting period, unit and counting rule. The examples below use invented records. The [guide to five other datasets](mcp-analytical-domains.md) covers enterprise ownership, election geography, INS series, municipal disclosures and NGO identity.
 
+## Place a municipality in a spending comparison
+
+`benchmark_budget_expenses` and GraphQL `budgetExpenseBenchmark` calculate one authority's position among reporting UAT executive authorities before taking a page. Example in Romanian, “Unde se situează primăria față de celelalte autorități cu 4.100–7.185 locuitori din regiunea Centru?”
+
+```json
+{
+  "cui": "8300133",
+  "year": 2024,
+  "regions": ["Centru"],
+  "minPopulation": 4100,
+  "maxPopulation": 7185
+}
+```
+
+- The measure is annual detailed execution of expenses, all creditors, transfers included, in nominal RON per inhabitant. Population is by domicile on 1 January. This read does not disclose the original population observation year.
+- County abbreviations, development regions and inclusive population bounds restrict the comparison. The target CUI does not. County councils are excluded. Bucharest and its sector halls are separate reporting authorities. Never sum their populations to infer a unique service population.
+- The rank is one plus the number strictly above the target. Ties use unrounded values and include the target. The median weights each eligible authority once. A missing or nonpositive population cannot enter the denominator. A reported zero with eligible population can.
+- `targetSourceMonths` describes only contributors to the target. The amounts have no certified cutoff. The operation does not check the other authorities' reporting months or establish comparable full years. Higher spending alone cannot establish service quality or efficiency.
+- An absent target has no position. The result gives no individual exclusion reason. Use the institution link for the reported figure. The list link is related navigation. Neither page certifies the derived rank.
+
+In the [bilingual synthetic example](../../tests/fixtures/mcp-eval/expense-benchmark.json), three authorities occupy position 112 among 238. The unweighted median is 2,440.005 RON per inhabitant. A lookup outside the selected region gives an unavailable position and retains the region's own median. Run `pnpm exec vitest run tests/unit/budget/expense-benchmark.test.ts tests/unit/agent/tool-turn.test.ts` to replay both examples.
+
 ## Find the largest budget changes
 
 “La capitolul 65, ce categorii economice au crescut sau au scăzut cel mai mult față de anul trecut, fără transferuri?” asks about the size of changes. `compare_budget_lines` ranks signed differences by their magnitude across two complete selections. `aggregate_budget_by_classification` ranks totals within one selection.

@@ -66,6 +66,13 @@ export function makeNativeBudgetRepo(deps: NativeBudgetRepoDeps): BudgetRepo {
         snapshotRepo(snapshot, ready.value).rankEntities(query)
       );
     },
+    benchmarkExpenses: async (query) => {
+      const ready = await prepare('PER_CAPITA');
+      if (ready.isErr()) return err(ready.error);
+      return deps.population.withSnapshot((snapshot) =>
+        snapshotRepo(snapshot, ready.value).benchmarkExpenses(query)
+      );
+    },
     rankEntitiesPage: async (query) => {
       const ready = await prepare(query.normalization, query);
       if (ready.isErr()) return err(ready.error);

@@ -22,6 +22,7 @@ import {
   type FilterInput,
 } from '@/modules/shared/index.js';
 
+import { benchmarkExpenses, type ExpenseBenchmarkQuery } from '../../core/benchmark.js';
 import {
   BUDGET_FREQUENCIES,
   EXECUTION_REPORT_TYPES,
@@ -328,6 +329,9 @@ export const makeBudgetResolvers = (deps: BudgetResolverDeps): Record<string, un
             ...(args.yearTo !== undefined && { yearTo: args.yearTo }),
           })
         ),
+
+      budgetExpenseBenchmark: async (_r: unknown, args: ExpenseBenchmarkQuery) =>
+        unwrap(await benchmarkExpenses(repo, args)),
 
       budgetEntityRanking: async (
         _r: unknown,
