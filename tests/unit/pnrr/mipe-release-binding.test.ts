@@ -50,6 +50,8 @@ import {
   type ProdDatabase,
 } from '@/modules/shared/index.js';
 
+import { projectOfOneRow } from '../../fixtures/pnrr-project-rows.js';
+
 import type { PnrrRepository } from '@/modules/pnrr/core/ports.js';
 import type { Result } from 'neverthrow';
 
@@ -58,7 +60,7 @@ import type { Result } from 'neverthrow';
 const MIPE_RELEASE_ID = 'pnrr-release-v1:pnrr-v2-20261115T090000Z-0a1b2c3d4e5f';
 const NEXT_RELEASE_ID = 'pnrr-release-v1:pnrr-v2-20261116T090000Z-1b2c3d4e5f6a';
 /** A release id as the answers give it: the ledger's, then the version of the answers. */
-const served = (releaseId: string): string => `${releaseId}.a6`;
+const served = (releaseId: string): string => `${releaseId}.a7`;
 const MIPE_SOURCE_AS_OF = '2026-10-15 00:00:00+00';
 const ORDS_CAPTURE_AS_OF = '2026-11-02 07:41:12.5+00';
 const OPAQUE_KEY = 'pnrr-project-v1:5b0f9c1e2d3a4b5c8d9e0f1a2b3c4d5e';
@@ -321,12 +323,20 @@ const scriptedRepo = (script: Script) => {
     if (script.county !== undefined && s.includes('from canonical_county cc'))
       return [script.county];
     if (s.includes('missing_progress_link_count')) return [VERIFICATION_ROW];
+    if (s.includes('::text as count')) return [];
+    if (s.startsWith('with "page"')) {
+      return (script.projects ?? [])
+        .filter(
+          (row) => !s.includes('p.project_key_v1 = $') || params.includes(row['project_key_v1'])
+        )
+        .map(projectOfOneRow);
+    }
+    if (s.includes(' as repeated_id ')) return [];
     if (s.includes('is_current_observation')) return [{ observations: script.snapshot ?? [] }];
     if (s.includes('api_release_project_history_v1')) {
       return (script.history ?? []).filter((row) => params.includes(row['project_key_v1']));
     }
     if (s.includes('api_release_progress_v1')) return script.releaseProgress ?? [];
-    if (s.includes('::text as count')) return [];
     if (s.includes('"pnrr"."api_projects_v1"') || s.includes('"pnrr"."api_progress_current"')) {
       return (script.projects ?? []).filter(
         (row) => !s.includes('p.project_key_v1 = $') || params.includes(row['project_key_v1'])
@@ -912,14 +922,16 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
     });
     expect(page.next).not.toBeNull();
 
-    const index = statements.findIndex(
-      (s) =>
-        !isLedgerStatement(s) && s.includes('from ( select p.* from "pnrr"."api_projects_v1" p')
-    );
+    const index = statements.findIndex((s) => s.startsWith('with "page"'));
     expect(statements[index]).toContain('left join "pnrr"."api_commitments" as "c" on false');
-    // The page is pinned to the release, and so is the select over it.
-    expect(statements[index]).toContain("p.record_kind = 'project_progress' and p.release_id = $1");
-    expect(parameters[index]).toEqual([MIPE_RELEASE_ID, 2, 'project_progress', MIPE_RELEASE_ID, 2]);
+    // The page, the rows added up and the select over them are pinned to the release.
+    const pinned = statements[index]?.matchAll(/p\.release_id = \$(\d+)/gu) ?? [];
+    expect([...pinned].map(([, n]) => parameters[index]?.[Number(n) - 1])).toEqual([
+      MIPE_RELEASE_ID,
+      MIPE_RELEASE_ID,
+      MIPE_RELEASE_ID,
+    ]);
+    expect(statements[index]?.match(/and p\.is_current_observation/gu)).toHaveLength(2);
     expect(legacyOrPrivateReads(statements)).toEqual([]);
 
     const resumed = await repo.listProjects(
@@ -940,9 +952,10 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
     const scoped = statements
       .map((statement, i) => ({ statement, params: parameters[i] ?? [] }))
       .filter(
-        ({ statement }) => !isLedgerStatement(statement) && statement.includes('api_projects_v1')
+        ({ statement }) =>
+          !isLedgerStatement(statement) && statement.includes('api_release_project_history_v1')
       );
-    expect(scoped).toHaveLength(6);
+    expect(scoped).toHaveLength(2);
     for (const { params } of scoped) expect(params).toContain(MIPE_RELEASE_ID);
     expect(legacyOrPrivateReads(statements)).toEqual([]);
   });
@@ -1091,7 +1104,7 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
     await repo.listProjects({}, { first: 5 });
     expect(statements.slice(warm)).toEqual([
       expect.stringContaining('serving_views_present'),
-      expect.stringContaining('from ( select p.* from "pnrr"."api_projects_v1" p'),
+      expect.stringMatching(/^with "page"/u),
       "select release_id from etl.pnrr_releases where release_state = 'active'",
     ]);
     const beforeStatus = statements.length;
@@ -1571,7 +1584,12 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
     // current observations at the projects lane's source date (no prior
     // dates), canonical or not, unbounded, no whole-row JSON, the CUI mask.
     const reads = snapshotReads(statements);
-    expect(reads).toEqual([observationStatement('$1', '$2')]);
+    // The second read finds the rows that repeat another row's money, in the same release.
+    expect(reads).toEqual([
+      observationStatement('$1', '$2'),
+      expect.stringMatching(/ as repeated_id from pnrr\.api_release_project_history_v1 p /u),
+    ]);
+    expect(parameters[statements.indexOf(reads[1] ?? '')]).toContain(MIPE_RELEASE_ID);
     expect(parameters[statements.indexOf(reads[0] ?? '')]).toEqual([
       MIPE_RELEASE_ID,
       MIPE_SOURCE_AS_OF,
@@ -1914,7 +1932,7 @@ describe('the version in the served release id', () => {
     `${ledgerId}.a3`,
     `${ledgerId}.a4`,
     `${ledgerId}.a5`,
-    `${served(ledgerId)}.a6`,
+    `${served(ledgerId)}.a7`,
   ];
 
   /** Every release id of an answer, at any depth. */
@@ -1927,7 +1945,7 @@ describe('the version in the served release id', () => {
   /** An answer names the one served id only, wherever the ledger's id stands in its text. */
   const expectOneId = (answer: unknown, ledgerId: string): void => {
     for (const rest of JSON.stringify(answer).split(ledgerId).slice(1))
-      expect(rest).toMatch(/^\.a6(?!\.a)/u);
+      expect(rest).toMatch(/^\.a7(?!\.a)/u);
     for (const id of releaseIds(answer)) expect(id).toBe(served(ledgerId));
   };
   const ARGS = {
@@ -1944,7 +1962,7 @@ describe('the version in the served release id', () => {
   };
   /** The statements ask for the ledger's id. */
   const expectLedgerIds = (parameters: readonly (readonly unknown[])[]): void => {
-    expect(JSON.stringify(parameters)).not.toContain('.a6');
+    expect(JSON.stringify(parameters)).not.toContain('.a7');
   };
 
   const rest = async (repo: PnrrRepository) => {

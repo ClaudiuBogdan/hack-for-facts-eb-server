@@ -22,6 +22,8 @@ import { makePnrrModule } from '@/modules/pnrr/index.js';
 import { createContributorRegistry } from '@/modules/shared/core/usecases/registry.js';
 import { baseTypeDefs, mergeGraphqlSlices, type ProdDatabase } from '@/modules/shared/index.js';
 
+import { projectOfOneRow } from '../../fixtures/pnrr-project-rows.js';
+
 const TITLE = 'Panouri la locuinta din Exemplu';
 const PERSON_CODE = '9921001';
 const COMPANY_CODE = '9921004';
@@ -118,6 +120,7 @@ const moduleOver = (contract: Contract, scoped: boolean, statements: string[] = 
         },
       ];
     if (text.includes('etl.')) return [];
+    if (text.trimStart().startsWith('with "page"')) return [projectOfOneRow(project(contract))];
     if (text.includes('is_current_observation')) return [{ observations: [cells(contract)] }];
     if (/from "?pnrr"?\."?api_commitments/u.test(text)) return [commitment(contract)];
     if (text.includes('indicator_row_count')) return [{ indicator_row_count: '1' }];

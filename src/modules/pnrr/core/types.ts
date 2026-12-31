@@ -238,6 +238,8 @@ export type PnrrDashboardObservation = Pick<
   readonly beneficiaryGroupKey?: string;
   /** When aliases of the unmasked label shared the dashboard's normalized grouping. */
   readonly beneficiaryNormalizedGroupKey?: string;
+  /** Only on a row that repeats another row's money: that row's `sourceObservationId`. Not to be added up. */
+  readonly repeatsObservationId?: string;
 };
 
 /**
@@ -419,14 +421,15 @@ export interface PnrrCommitmentSnapshot {
 export const PROJECT_HISTORY_LIMIT = 2000;
 
 /**
- * One public MIPE project-progress observation. `projectKey` is release-scoped
- * observation identity until persisted project_key_v1 membership is available.
- * Progress values are source ratios (1 = 100%), not percentages.
+ * One project of the MIPE progress list, or one row of it in the project's history. A project of a
+ * scoped release has the values over all its rows (`shell/repo/project-rows.ts`); `sourceRowCount`
+ * says how many. Progress values are source ratios (1 = 100%), not percentages.
  */
 export interface PnrrProject {
   readonly projectKey: string;
   readonly projectKeyVersion: 'mipe_observation_v1' | 'project_key_v1';
   readonly sourceObservationId: string;
+  readonly sourceRowCount: number;
   readonly snapshotId: string;
   readonly snapshotDate: IsoDate;
   readonly endpointName: string;
