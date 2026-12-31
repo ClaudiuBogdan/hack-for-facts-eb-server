@@ -8,8 +8,7 @@
  *  - any act: no passage that tells the birth, the home, the age or the papers of a person, or that
  *    names a relative, a child or a patient, and none in which the mask hides a number;
  *  - outside articles, and in the other acts: none that tells of a sentence or an arrest either;
- *  - some kinds of acts are judged strictly: inside articles as outside them, and streets as homes;
- *  - an act on sanctions, known by its title or subject: no passage;
+ *  - an act on sanctions, or one that grants an aid, known by its title or subject: no passage;
  *  - an act about single persons, known by its kind or its title lines: no passage, whatever it says;
  *  - when the search is a person's name: the act alone for all text outside articles and wherever a
  *    passage is held back.
@@ -27,8 +26,8 @@ export interface PassageAct {
   readonly sanctions: boolean;
   /** About single persons: an appointment, a decoration, a pardon. */
   readonly individual: boolean;
-  /** Judged inside articles as outside them (`judgedStrictly`). */
-  readonly strict: boolean;
+  /** Grants an aid (`grantsAid`). */
+  readonly aid: boolean;
 }
 
 /**
@@ -211,8 +210,8 @@ const SANCTIONS_RE = new RegExp(
   'u'
 );
 
-const STRICT_RE =
-  /(?<!\p{L})acordar(?:ea|ii) un(?:ui|or) (?:\p{L}+ )?ajuto(?:r|are|arelor|rului)(?!\p{L})/u;
+const AID_RE =
+  /(?<!\p{L})acordar(?:ea|ii) (?:un(?:ui|or) (?:\p{L}+ )?ajuto(?:r|are|arelor|rului)|de ajuto(?:r|are) de urgenta)(?!\p{L})/u;
 
 const RELATIVES =
   'familia familiei familiile familiilor minorul minorului minora minorei minorii minorilor copilul copilului copila ' +
@@ -238,19 +237,9 @@ const RELATIVE_RE = new RegExp(
 export const namesRelative = (passage: string): boolean =>
   readings(passage).some((text) => RELATIVE_RE.test(text));
 
-/** A street with its number, or a flat with its block. */
-const STREET_RE = new RegExp(
-  `${word('str|strada|bd|bld|bdul|b-dul|bulevardul|aleea|calea|sos|soseaua|splaiul|intrarea|cartierul|cart')}[^;]{0,45}?${word('nr|bl')}\\.? ?\\p{L}?-?\\d|${word('bl|sc|et')}\\.? ?[\\p{L}\\d-]{1,5},[^;]{0,25}?${word('ap')}\\.? ?\\d`,
-  'u'
-);
-
-/** An address stands in the passage. */
-export const tellsStreet = (passage: string): boolean =>
-  readings(passage).some((text) => STREET_RE.test(foldDiacritics(text).replace(/\s+/gu, ' ')));
-
-/** The title or subject of an act that is judged strictly. */
-export const judgedStrictly = (titleOrSubject: string): boolean =>
-  STRICT_RE.test(foldDiacritics(titleOrSubject).replace(/\s+/gu, ' '));
+/** The title or subject of an act that grants an aid: no passage of its is shown (owner, 2026-12-31). */
+export const grantsAid = (titleOrSubject: string): boolean =>
+  AID_RE.test(foldDiacritics(titleOrSubject).replace(/\s+/gu, ' '));
 
 /** The title or subject of an act on sanctions: such lists change, so no passage of theirs is shown. */
 export const onSanctions = (titleOrSubject: string): boolean =>
@@ -276,7 +265,8 @@ export const passageOf = (
   const held =
     act.sanctions ||
     act.individual ||
-    (snippet === null ? closed || act.strict : heldByText(snippet, before, act, closed));
+    act.aid ||
+    (snippet === null ? closed : heldByText(snippet, before, closed));
   if (held) return person ? 'act' : 'place';
   return snippet === null ? 'place' : 'shown';
 };
@@ -285,7 +275,7 @@ export const passageOf = (
  * What the passage says, by itself and with the text before it: more context only ever holds back
  * more. A name counts from the last words before the passage, a home or a birth from all of them.
  */
-const heldByText = (snippet: string, before: string, act: PassageAct, closed: boolean): boolean => {
+const heldByText = (snippet: string, before: string, closed: boolean): boolean => {
   const all = [snippet, before + snippet];
   const near = before.split(/(?<=\s)(?=\S)/u).slice(-WORDS_BEFORE);
   const names = [snippet, near.join('') + snippet];
@@ -293,8 +283,6 @@ const heldByText = (snippet: string, before: string, act: PassageAct, closed: bo
     holdsMasked(snippet) ||
     all.some(tellsPrivate) ||
     names.some(namesRelative) ||
-    (closed && all.some(tellsSentence)) ||
-    ((closed || act.strict) && names.some(namesPerson)) ||
-    (act.strict && all.some(tellsStreet))
+    (closed && (all.some(tellsSentence) || names.some(namesPerson)))
   );
 };

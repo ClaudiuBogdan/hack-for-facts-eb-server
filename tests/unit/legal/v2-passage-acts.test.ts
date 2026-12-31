@@ -107,33 +107,33 @@ describe('makePassageActs', () => {
     const ids = Array.from({ length: 20 }, (_, i) => String(i + 1));
     const read = (await facts!(ids))._unsafeUnwrap();
     expect(Object.fromEntries(read)).toEqual({
-      1: { open: true, sanctions: false, individual: false, strict: false },
-      2: { open: true, sanctions: true, individual: false, strict: false },
+      1: { open: true, sanctions: false, individual: false, aid: false },
+      2: { open: true, sanctions: true, individual: false, aid: false },
       // no kind yet: a decree may be about single persons, an order goes by its text
-      3: { open: false, sanctions: false, individual: false, strict: false },
-      12: { open: false, sanctions: false, individual: true, strict: false },
+      3: { open: false, sanctions: false, individual: false, aid: false },
+      12: { open: false, sanctions: false, individual: true, aid: false },
       // a person marker in the title lines: not open here, although the act page may be indexed
-      4: { open: false, sanctions: false, individual: true, strict: false },
+      4: { open: false, sanctions: false, individual: true, aid: false },
       // no readable version: nothing of it is shown
-      5: { open: false, sanctions: true, individual: false, strict: false },
-      6: { open: true, sanctions: true, individual: false, strict: false },
-      7: { open: false, sanctions: true, individual: false, strict: false },
+      5: { open: false, sanctions: true, individual: false, aid: false },
+      6: { open: true, sanctions: true, individual: false, aid: false },
+      7: { open: false, sanctions: true, individual: false, aid: false },
       // about single persons by its kind, also when the placement is weak
-      8: { open: false, sanctions: false, individual: true, strict: false },
-      9: { open: false, sanctions: false, individual: true, strict: false },
+      8: { open: false, sanctions: false, individual: true, aid: false },
+      9: { open: false, sanctions: false, individual: true, aid: false },
       // closed for another reason
-      10: { open: false, sanctions: false, individual: false, strict: false },
-      11: { open: false, sanctions: false, individual: false, strict: false },
+      10: { open: false, sanctions: false, individual: false, aid: false },
+      11: { open: false, sanctions: false, individual: false, aid: false },
       // a person marker counts whatever the kind: none, weak, court, unplaced
-      13: { open: false, sanctions: false, individual: true, strict: false },
-      14: { open: false, sanctions: false, individual: true, strict: false },
-      15: { open: false, sanctions: false, individual: true, strict: false },
-      16: { open: false, sanctions: false, individual: true, strict: false },
+      13: { open: false, sanctions: false, individual: true, aid: false },
+      14: { open: false, sanctions: false, individual: true, aid: false },
+      15: { open: false, sanctions: false, individual: true, aid: false },
+      16: { open: false, sanctions: false, individual: true, aid: false },
       // a decree without a certain kind; one of a firm kind goes by it
-      17: { open: false, sanctions: false, individual: true, strict: false },
-      18: { open: false, sanctions: false, individual: true, strict: false },
-      19: { open: true, sanctions: false, individual: false, strict: false },
-      20: { open: true, sanctions: false, individual: false, strict: true },
+      17: { open: false, sanctions: false, individual: true, aid: false },
+      18: { open: false, sanctions: false, individual: true, aid: false },
+      19: { open: true, sanctions: false, individual: false, aid: false },
+      20: { open: true, sanctions: false, individual: false, aid: true },
     });
     expect(asked).toEqual([[ids, { newestOnly: true }]]);
   });

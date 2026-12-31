@@ -477,7 +477,7 @@ export const registerPagingIdentity = (
 ): void => {
   if (authProvider === undefined) {
     throw new Error(
-      'PAGING_AUTH_ENFORCED needs the Clerk verifier (CLERK_JWT_KEY, issuer, parties)'
+      'Paging access needs the Clerk verifier (CLERK_JWT_KEY, issuer, parties); a local start without it sets PAGING_AUTH_ENFORCED=false'
     );
   }
   app.addHook('onRequest', async (request) => {

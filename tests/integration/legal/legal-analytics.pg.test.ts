@@ -105,6 +105,10 @@ const MIGRATIONS: readonly (readonly [string, string])[] = [
     '20261116T100020__legal_v2_insights_schema.ts',
     '8dc27262f6863a97fa7786a3b95eac947fd01e4a18367539c2c8831f1e2939cd',
   ],
+  [
+    '20261225T210000__legal_v2_added_act_classes.ts',
+    'bf344251bf9857da123ced56abaa7f885871843090a22b4308c903ef13a243d3',
+  ],
 ];
 
 /** The old corpus: only what the act repo and the bridged title read. */
@@ -214,7 +218,7 @@ run('legal analytics on the real DDL', () => {
       const actual = createHash('sha256').update(fs.readFileSync(full)).digest('hex');
       if (actual !== pin) throw new Error(`migration drift: ${name} ${actual}`);
       // The insights tables come later: the first assertion reads before they exist.
-      if (name.includes('insights')) continue;
+      if (name.includes('insights') || name.includes('added_act_classes')) continue;
       const mod = (await import(pathToFileURL(full).href)) as {
         up: (d: Kysely<unknown>) => Promise<void>;
       };
@@ -232,11 +236,13 @@ run('legal analytics on the real DDL', () => {
     const missing = await getLegalAnalytics(fresh(), 'head', {});
     expect(missing._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
     const root = process.env['SCRAPPER_REPO_ROOT'] ?? '';
-    const full = path.join(root, 'src', 'db', 'prod-migrations', MIGRATIONS[2]?.[0] ?? '');
-    const mod = (await import(pathToFileURL(full).href)) as {
-      up: (d: Kysely<unknown>) => Promise<void>;
-    };
-    await mod.up(db as unknown as Kysely<unknown>);
+    for (const [name] of MIGRATIONS.slice(2)) {
+      const full = path.join(root, 'src', 'db', 'prod-migrations', name);
+      const mod = (await import(pathToFileURL(full).href)) as {
+        up: (d: Kysely<unknown>) => Promise<void>;
+      };
+      await mod.up(db as unknown as Kysely<unknown>);
+    }
     const empty = await getLegalAnalytics(fresh(), 'summary', {});
     expect(empty._unsafeUnwrapErr()).toMatchObject({
       type: 'ServiceUnavailable',
@@ -503,6 +509,30 @@ run('legal analytics on the real DDL', () => {
     // OPEN only for the firm rule-making acts; the weak, court, unplaced and unknown ones are CLOSED.
     const indexing = ['1', '2', '3', '4', '6', '7'].map((id) => actIndexing(read.value.get(id)));
     expect(indexing).toEqual(['OPEN', 'OPEN', 'CLOSED', 'CLOSED', 'CLOSED', 'CLOSED']);
+  });
+
+  it('gives an act loaded after the layer its added class, by the rules of the layer only', async () => {
+    await q(`insert into legal_v2_analytics.act_class_added
+               (act_id, rules_version, felul_group, felul_kind, felul_basis) values
+               (7, 'felul-test', 'rule-making', 'new_rules', 'instrument'),
+               (8, 'felul-test', 'rule-making', 'new_rules', 'fallback'),
+               (9, 'felul-older', 'rule-making', 'new_rules', 'instrument'),
+               (4, 'felul-test', 'rule-making', 'new_rules', 'instrument')`);
+    const acts = makeLegalActsRepoV2({ db, legacy: {} as never });
+    const read = await acts.felulForActs?.(['4', '7', '8', '9']);
+    if (read === undefined || read.isErr()) throw new Error('felulForActs failed');
+    expect(Object.fromEntries(read.value)).toEqual({
+      // the layer's own row wins
+      '4': { group: 'court', kind: 'court', weak: false },
+      '7': { group: 'rule-making', kind: 'new_rules', weak: false },
+      '8': { group: 'rule-making', kind: 'new_rules', weak: true },
+    });
+    expect(['4', '7', '8', '9'].map((id) => actIndexing(read.value.get(id)))).toEqual([
+      'CLOSED',
+      'OPEN',
+      'CLOSED',
+      'CLOSED',
+    ]);
   });
 
   it('stops naming an act restricted after a warm read, without a new layer', async () => {

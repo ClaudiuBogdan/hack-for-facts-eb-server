@@ -31,10 +31,10 @@ describe('loadRedesignConfig — composition settings', () => {
     expect(loadEmbeddedKernelConfig(enabled).anafSecondaryLinksEnabled).toBe(true);
   });
 
-  it('defaults: proxy trusted, no ClickHouse, no search paths, no DA window', () => {
+  it('defaults: proxy trusted, no ClickHouse, no search paths, no DA window, no legacy reads', () => {
     const c = loadRedesignConfig(base);
     expect(c.trustProxy).toBe(true);
-    expect(c.procurement).toEqual({});
+    expect(c.procurement).toEqual({ legacyEnabled: false, legacyDaListEnabled: false });
     expect(c.legalSearch).toBeUndefined();
   });
 
@@ -180,6 +180,7 @@ describe('loadEmbeddedKernelConfig — the legacy composer ignores standalone-on
       'electionsEnabled',
       'judicialCasesByActEnabled',
       'kernel',
+      'legalSource',
       'ngoRegistryEnabled',
       'procurement',
       'publicEnterprisesEnabled',

@@ -388,7 +388,7 @@ describe('searchLegalV2Engine', () => {
               (id) =>
                 [
                   id,
-                  { open: true, sanctions: false, individual: false, strict: false, ...not[id] },
+                  { open: true, sanctions: false, individual: false, aid: false, ...not[id] },
                 ] as const
             )
           )

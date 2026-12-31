@@ -946,8 +946,8 @@ masked on every surface** — GraphQL, REST, MCP and search hits.
 
 ### 15.9 Paging access — later pages of index lists need a signed-in user (owner, 1 Dec 2026)
 
-Behind `PAGING_AUTH_ENFORCED` (off by default; redesign entrypoint only, the legacy one refuses
-to start with it): an anonymous caller reads only the first page of a **gated** list, at most 100
+Behind `PAGING_AUTH_ENFORCED` (on unless `false`; redesign entrypoint only, the legacy one refuses
+to start with `true`): an anonymous caller reads only the first page of a **gated** list, at most 100
 rows. A larger requested size, or a larger implicit default, is trimmed to 100. A later page, a
 non-zero offset or any continuation token is refused with `AUTH_REQUIRED`. A signed-in caller,
 verified by the Clerk verifier, pages as before. A missing, expired or invalid token reads as

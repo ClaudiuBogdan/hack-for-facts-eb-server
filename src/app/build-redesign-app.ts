@@ -226,7 +226,7 @@ export interface BuildRedesignAppDeps {
   /** Legal search engine connection, validated by the entrypoint. */
   readonly legalSearch?: LegalSearchComposition;
   readonly parliamentSearch?: ParliamentSearchComposition;
-  /** LEGAL_SOURCE: 'legacy' (default) or 'v2' (legal_v2 + the bridge from legal). */
+  /** LEGAL_SOURCE: 'v2' (legal_v2 + the bridge from legal; the setting's default) or 'legacy'. */
   readonly legalSource?: 'legacy' | 'v2';
   /**
    * The companies analytics reader (dedicated ClickHouse user and database),
@@ -249,7 +249,7 @@ export interface BuildRedesignAppDeps {
   readonly authProvider?: AuthProvider;
   readonly mcpOAuth?: McpOAuth;
   /**
-   * Paging access (owner decision, 1 Dec 2026; env PAGING_AUTH_ENFORCED, off by default): an
+   * Paging access (owner decision, 1 Dec 2026; env PAGING_AUTH_ENFORCED, on by default): an
    * anonymous caller reads only the first page of a gated list, at most 100 rows. Needs
    * `authProvider`; on without it the surface refuses to start. Off, nothing of it is installed.
    */
