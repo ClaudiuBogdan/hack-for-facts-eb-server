@@ -282,7 +282,7 @@ export const makeCatalogReads = (ctx: BudgetRepoContext) => {
       if (q.search !== undefined && q.search.trim() !== '') {
         const pattern = `%${q.search.replace(/[\\%_]/gu, (m) => `\\${m}`)}%`;
         query = query.where(
-          sql<SqlBool>`fs.source_code ilike ${pattern} escape '\\' or fs.source_description ilike ${pattern} escape '\\'`
+          sql<SqlBool>`(fs.source_code ilike ${pattern} escape '\\' or fs.source_description ilike ${pattern} escape '\\')`
         );
       }
       const rows = await query.orderBy('fs.source_id', 'asc').execute();

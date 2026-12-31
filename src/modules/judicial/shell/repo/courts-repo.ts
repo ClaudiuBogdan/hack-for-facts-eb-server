@@ -8,6 +8,7 @@ import { err, ok, type Result } from 'neverthrow';
 
 import {
   databaseError,
+  foldedPattern,
   toConditionBuilders,
   type ApiError,
   type ProdDatabase,
@@ -112,15 +113,12 @@ export const makeJudicialCourtRepo = (db: Db): JudicialCourtRepo => {
     q: string,
     limit: number
   ): Promise<Result<readonly JudicialCourt[], ApiError>> => {
-    const needle = q.trim();
-    if (needle === '') return ok([]);
+    const pattern = foldedPattern(q);
+    if (pattern === '') return ok([]);
     const capped = Math.min(Math.max(Math.floor(limit), 1), 50);
-    const pattern = '%' + needle.replace(/[\\%_]/gu, (m) => `\\${m}`) + '%';
     try {
       const rows = await baseSelect()
-        .where(
-          sql<boolean>`(co.locality ilike ${pattern} escape '\\' or co.institution_code ilike ${pattern} escape '\\')`
-        )
+        .where(sql<boolean>`(co.locality ~ ${pattern} or co.institution_code ~ ${pattern})`)
         .orderBy('co.ordinal', 'asc')
         .limit(capped)
         .execute();
