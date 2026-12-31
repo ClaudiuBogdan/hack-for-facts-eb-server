@@ -12,6 +12,7 @@ import { makeMcpOAuth } from './app/mcp-oauth.js';
 import { keepRunningAfterUnhandledFailures } from './app/unhandled-failures.js';
 import { loadRedesignConfig } from './infra/config/redesign-env.js';
 import { makeUserDataClient } from './infra/database/user-client.js';
+import { reportThread } from './infra/runtime/thread-window.js';
 import { clerkCookieScope, makeConfiguredJWTProvider } from './modules/auth/index.js';
 
 const main = async (): Promise<void> => {
@@ -105,6 +106,7 @@ const main = async (): Promise<void> => {
     const address = await app.listen({ port: config.port, host: config.host });
     // From here on: a server that cannot start still ends.
     keepRunningAfterUnhandledFailures(app.log);
+    reportThread();
     const cap = kernel.searchCapabilities.engines;
     app.log.info(
       { address, meili: cap.meili, opensearch: cap.opensearch },

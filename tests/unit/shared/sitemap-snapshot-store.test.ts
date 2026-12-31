@@ -19,6 +19,7 @@ import {
 } from '@/modules/shared/core/sitemap.js';
 import {
   makeSitemapStore,
+  SITEMAP_STORE_DEFAULTS,
   type SitemapGuards,
   type SitemapStoreOptions,
 } from '@/modules/shared/shell/sitemap/snapshot-store.js';
@@ -761,6 +762,16 @@ describe('sitemap snapshot: the queue', () => {
     expect(courts.calls).toBe(0);
     await t.advance(60_000);
     expect(courts.calls).toBe(1);
+  });
+
+  it('has a new pod build within seconds: its startup probe waits for the lists', async () => {
+    const t = manualTime();
+    const courts = source('courts', ['TRIB']);
+    const { startStaggerMaxMs } = SITEMAP_STORE_DEFAULTS;
+    const { store } = storeWith([courts], guards(), t, { startStaggerMaxMs }, (max) => max);
+    store.start();
+    await t.advance(10_000);
+    expect(store.index().kind).toBe('ready');
   });
 
   it('waits for the stagger before the first build of a pod', async () => {

@@ -10,6 +10,7 @@ import {
   maskedDaReleaseRepo,
   servedDaRecordRows,
 } from '@/modules/procurement/core/da-served-names.js';
+import { makeDaReleaseRepo } from '@/modules/procurement/shell/repo/da-release-repo.js';
 import {
   maskPersonName,
   serviceUnavailable,
@@ -17,6 +18,7 @@ import {
   type NaturalPersonFormRepo,
 } from '@/modules/shared/index.js';
 
+import { makeCapturingDb } from '../../fixtures/capturing-db.js';
 import { BUYER, COMPANY, PURCHASES } from '../../fixtures/procurement/da-release.js';
 
 import type {
@@ -95,9 +97,10 @@ const repoOf = (
   return {
     options,
     enabled: true,
-    snapshot: (read, option) => {
+    snapshot: async (read, option) => {
       options.push(option);
-      return read(reader);
+      const first = await read(reader);
+      return first.isErr() || option?.serve === undefined ? first : option.serve(first.value);
     },
   };
 };
@@ -206,8 +209,159 @@ describe('maskedDaReleaseRepo', () => {
     const inner = repoOf([ROW]);
     const repo = maskedDaReleaseRepo(inner, formsOf([]));
     await repo.snapshot((reader) => reader.dataAsOf(), { settle: true });
-    expect(inner.options).toEqual([{ settle: true }]);
+    expect(inner.options).toEqual([{ settle: true, serve: expect.any(Function) as unknown }]);
     expect(repo.enabled).toBe(true);
+  });
+});
+
+describe('the mask and the snapshot', () => {
+  const PERSON = PERSON_BUYER.fiscalCode ?? '';
+  /** The purchases' repository over a driver, and what happened in which order. */
+  const over = (asOfAtTheEnd = 'A') => {
+    const events: string[] = [];
+    const db = makeCapturingDb([], {
+      onBeginTransaction: () => events.push('begin'),
+      onReleaseConnection: () => events.push('released'),
+      respond: (text) => {
+        if (text.includes('as privacy')) {
+          events.push('check');
+          return [
+            {
+              as_of: asOfAtTheEnd,
+              privacy: true,
+              disclosed_column: 'absent',
+              names_view: true,
+              description_current: true,
+            },
+          ];
+        }
+        if (text.includes('as pending_columns'))
+          return [
+            {
+              pending_columns: [],
+              disclosed_column: 'absent',
+              disclosure_readable: true,
+              names_view: true,
+              first_day_readable: false,
+            },
+          ];
+        if (text.includes('as as_of')) return [{ as_of: 'A', first_day: null }];
+        if (text.includes('p.purchase_id, p.native_id')) {
+          events.push('list');
+          return [
+            {
+              purchase_id: ROW.purchaseId,
+              b_portal_party_id: 'b',
+              b_fiscal_code_clean: PERSON,
+              b_fiscal_code_status: 'valid',
+              b_name_as_written: PERSON_BUYER.name,
+              s_portal_party_id: null,
+            },
+          ];
+        }
+        if (text.includes('as total')) return [{ total: '1' }];
+        return [];
+      },
+    });
+    const forms: NaturalPersonFormRepo = {
+      naturalPersonCodes: () => {
+        events.push('forms');
+        return Promise.resolve(ok(new Set([PERSON])));
+      },
+    };
+    return { events, repo: maskedDaReleaseRepo(makeDaReleaseRepo(db, true), forms) };
+  };
+
+  it('asks the forms once the connection is free, and before the check at the end', async () => {
+    const { events, repo } = over();
+    const list = value(
+      await repo.snapshot((reader) => reader.listPurchases(QUERY), { settle: true })
+    );
+    expect(list.rows[0]?.buyer?.name).toBe(maskPersonName(PERSON_BUYER.name));
+    // The check at the end is a statement of its own, on a connection of its own.
+    expect(events.filter((event) => event !== 'list')).toEqual([
+      'begin',
+      'released',
+      'forms',
+      'check',
+      'released',
+    ]);
+  });
+
+  it('refuses an answer whose publication moved while the forms were read', async () => {
+    const { events, repo } = over('B');
+    const read = await repo.snapshot((reader) => reader.listPurchases(QUERY), { settle: true });
+    expect(read._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(events.slice(-3)).toEqual(['forms', 'check', 'released']);
+  });
+
+  it('gives the caller each read again in its order, the names masked, and reads nothing twice', async () => {
+    let lists = 0;
+    const inner = repoOf([ROW]);
+    const counted: DaReleaseRepo = {
+      enabled: true,
+      snapshot: (read, options) =>
+        inner.snapshot(
+          (reader) =>
+            read({
+              ...reader,
+              listPurchases: (query) => {
+                lists += 1;
+                return Promise.resolve(
+                  ok({ rows: query.page === 1 ? [ROW] : [], total: query.page, capped: false })
+                );
+              },
+            }),
+          options
+        ),
+    };
+    const seen: (string | null | undefined)[] = [];
+    const totals = value(
+      await maskedDaReleaseRepo(counted, formsOf([PERSON])).snapshot(async (reader) => {
+        const first = value(await reader.listPurchases(QUERY));
+        const second = value(await reader.listPurchases({ ...QUERY, page: 2 }));
+        seen.push(first.rows[0]?.buyer?.name);
+        return ok([first.total, second.total, reader.supplierPrivacyTable()]);
+      })
+    );
+    expect(totals).toEqual([1, 2, true]);
+    expect(lists).toBe(2);
+    expect(seen).toEqual([PERSON_BUYER.name, maskPersonName(PERSON_BUYER.name)]);
+  });
+
+  it('refuses a read that asks something else once it sees the masked names', async () => {
+    const repo = maskedDaReleaseRepo(repoOf([ROW]), formsOf([PERSON]));
+    const read = await repo.snapshot(async (reader) => {
+      const { rows } = value(await reader.listPurchases(QUERY));
+      const page = rows[0]?.buyer?.name === PERSON_BUYER.name ? 1 : 2;
+      return reader.listPurchases({ ...QUERY, page });
+    });
+    expect(read._unsafeUnwrapErr().message).toContain('differs from its first run');
+  });
+
+  it("runs the caller's own last step after the mask, and keeps its refusal", async () => {
+    const repo = maskedDaReleaseRepo(repoOf([ROW]), formsOf([PERSON]));
+    const seen: unknown[] = [];
+    const read = await repo.snapshot((reader) => reader.listPurchases(QUERY), {
+      serve: (list) => {
+        seen.push(list.rows[0]?.buyer?.name);
+        return Promise.resolve(err(serviceUnavailable('refused')));
+      },
+    });
+    expect(seen).toEqual([maskPersonName(PERSON_BUYER.name)]);
+    expect(read._unsafeUnwrapErr().message).toBe('refused');
+  });
+
+  it('serves nothing when the repository does not run its last step', async () => {
+    const inner = repoOf([ROW]);
+    const forgetful: DaReleaseRepo = {
+      enabled: true,
+      snapshot: (read) => inner.snapshot(read),
+    };
+    const read = await maskedDaReleaseRepo(forgetful, formsOf([PERSON])).snapshot((reader) =>
+      reader.listPurchases(QUERY)
+    );
+    expect(read.isErr()).toBe(true);
   });
 });
 
