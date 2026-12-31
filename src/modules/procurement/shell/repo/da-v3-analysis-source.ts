@@ -1363,10 +1363,14 @@ export const makeDaV3AnalysisSource = (
   const settled = async <T>(
     build: string,
     result: Result<T, ApiError>,
-    seen: ReadSeen
+    seen: ReadSeen,
+    joined = false
   ): Promise<Result<T, ApiError>> => {
     if (result.isErr()) return result;
     const now = await probeNow(build);
+    // A read that began before this request saw the gate as it was then: a grant that came back in
+    // between would have this request answered with everything withheld.
+    if (joined && now.privacy && !seen.privacy) return err(REPUBLISHED());
     // A D6 column that appeared, went or changed grant during the read: repeat the request.
     const sameColumn = seen.column === undefined || seen.column === now.column;
     if (now.failed) return err(REPUBLISHED('not_readable'));
@@ -1382,12 +1386,41 @@ export const makeDaV3AnalysisSource = (
   /** Fills in flight, keyed like the cache: identical concurrent misses share one read. */
   const filling = new Map<string, Promise<Result<unknown, ApiError>>>();
 
+  /** Buyers' reads in flight, by question: nothing is kept once one has ended. */
+  const reading = new Map<string, Promise<{ result: Result<unknown, ApiError>; seen: ReadSeen }>>();
+
+  /**
+   * A question about one buyer: equal ones that arrive while it is being read share that one read,
+   * and each is settled by itself (the publication and the gate as they are after it). Many readers
+   * of one address ask the same thing within seconds. Never with a supplier in the scope: its code
+   * is cleared inside the read, and a clearance withdrawn meanwhile must reach every later request.
+   */
+  const sharedRead = async <T>(
+    build: string,
+    question: string,
+    load: (seen: ReadSeen) => Promise<Result<T, ApiError>>
+  ): Promise<Result<T, ApiError>> => {
+    let read = reading.get(question);
+    const joined = read !== undefined;
+    if (read === undefined) {
+      const seen: ReadSeen = { privacy: false };
+      read = load(seen)
+        .then((result) => ({ result, seen }))
+        .finally(() => reading.delete(question));
+      reading.set(question, read);
+    }
+    const { result, seen } = await read;
+    return settled(build, result as Result<T, ApiError>, seen, joined);
+  };
+
   const cached = async <T>(
     build: string,
     scope: AnalysisScope,
     key: unknown,
     load: (seen: ReadSeen) => Promise<Result<T, ApiError>>
   ): Promise<Result<T, ApiError>> => {
+    if (scope.supplierCui === undefined && !UNFILTERED(scope))
+      return sharedRead(build, JSON.stringify([build, key, scope]), load);
     const seen: ReadSeen = { privacy: false };
     if (!UNFILTERED(scope)) return settled(build, await load(seen), seen);
     const column = await cacheable(build);
