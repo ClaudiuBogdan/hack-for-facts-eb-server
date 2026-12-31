@@ -117,7 +117,7 @@ describe('configured critical dependencies', () => {
   const unreachable = 'postgres://unused:unused@127.0.0.1:1/unused';
 
   it.each([undefined, 'procurementDatabase', 'queueRedis'] as const)(
-    'gates readiness on %s and keeps optional search outside the gate',
+    'gates readiness on the databases alone, with %s failing',
     async (failed) => {
       const fixture = await mkdtemp(join(tmpdir(), 'redesign-health-'));
       try {
@@ -152,9 +152,11 @@ describe('configured critical dependencies', () => {
             };
           };
           const response = await built.app.inject('/api/v1/ready');
-          expect(response.statusCode).toBe(failed === undefined ? 200 : 503);
+          // The queue carries background work: its state is shown, and pages go on without it.
+          const ready = failed !== 'procurementDatabase';
+          expect(response.statusCode).toBe(ready ? 200 : 503);
           expect(response.json()).toMatchObject({
-            ready: failed === undefined,
+            ready,
             ...(failed !== undefined && { [failed]: { status: 'unhealthy' } }),
           });
           expect((await built.app.inject('/api/v1/live')).statusCode).toBe(200);
