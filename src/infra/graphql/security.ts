@@ -27,6 +27,7 @@ const MAX_QUERY_ALIASES = 50;
  * only the reads that pass it count.
  */
 const MAX_ROOT_READS = new Map<string, { readonly max: number; readonly argument?: string }>([
+  ['courtAuditReports', { max: 4 }],
   ['electionUatTable', { max: 4 }],
   ['legalSearch', { max: 4 }],
   ['parliamentSpeechSearch', { max: 4 }],

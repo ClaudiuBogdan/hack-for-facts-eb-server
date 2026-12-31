@@ -117,6 +117,8 @@ describe('court audits', () => {
     expect(calls).toEqual([]);
     expect((await list({ filter: { year: { eq: 2024 } } })).isOk()).toBe(true);
     expect((await list({ filter: { q: { contains: 'Iași' } } })).isOk()).toBe(true);
+    // A sign outside the basic plane counts as one.
+    expect((await list({ filter: { q: { contains: `${'x'.repeat(99)}😀` } } })).isOk()).toBe(true);
   });
 
   it('declares valid SDL and passes only real filters on', async () => {

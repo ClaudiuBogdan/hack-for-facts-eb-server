@@ -37,7 +37,8 @@ the words of its letterhead, as in the site search: "primăria X", "consiliul lo
 No sign of the reader's reaches the database as a pattern (`core/search.ts`).
 
 Measured on the dev database on 28 December 2026 (10,541 reports): 135 to 150 ms for any search, the longest included, 15 ms
-without one. The names are folded on every search; past about 50,000 reports store them folded instead.
+without one. The names are folded on every search; past about 50,000 reports store them folded instead. One operation may read
+the list at most four times (`infra/graphql/security.ts`).
 
 ## 3. Not there yet
 

@@ -85,7 +85,7 @@ describe('the list of audit reports', () => {
     return [page.total, page.items.map(({ id }) => id).join(' ')];
   };
 
-  it('pages newest first, without a gap or a repeat, as a login that may read only the view', async () => {
+  it('pages newest first, without a gap or a repeat, as a login that may read only the view and the register', async () => {
     expect(await ids({ pageSize: 4 })).toEqual([7, '7 6 5 4']);
     expect(await ids({ pageSize: 4, page: 2 })).toEqual([7, '3 2 9']);
     expect(await ids({ pageSize: 4, page: 3 })).toEqual([7, '']);

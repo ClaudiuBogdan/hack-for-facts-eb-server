@@ -30,7 +30,7 @@ export const listCourtAuditReports = (
   if (
     q !== undefined &&
     (typeof q !== 'string' ||
-      q.length > MAX_SEARCH_LENGTH ||
+      Array.from(q).length > MAX_SEARCH_LENGTH ||
       searchWords(q).join('').length < MIN_SEARCH_LETTERS)
   )
     return Promise.resolve(
