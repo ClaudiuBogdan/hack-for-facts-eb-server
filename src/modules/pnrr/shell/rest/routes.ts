@@ -1,3 +1,4 @@
+import { JsonPieces } from '@/infra/http/json-pieces.js';
 import {
   isWithheldOrganizationIdentifier,
   parseCuiLiteral,
@@ -296,7 +297,10 @@ export const makePnrrRestRoutes =
             currentReleaseId: result.value.currentReleaseId,
           });
         }
-        return reply.send({ ok: true, data: result.value.snapshot });
+        // Tens of thousands of rows: written in pieces, so that other answers go out in between.
+        return reply
+          .type('application/json; charset=utf-8')
+          .send(new JsonPieces({ ok: true, data: result.value.snapshot }));
       }
     );
 

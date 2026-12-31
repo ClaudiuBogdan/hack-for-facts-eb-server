@@ -5,6 +5,8 @@
  *   any compression, ETag or cache header logic, so a cached or compressed body is the masked one.
  *   A body the hook cannot read (already encoded, a binary type, a stream over the cap, an unknown
  *   payload) is never passed through: the answer becomes a 500 with no-store.
+ *   An answer in pieces (`JsonPieces`) is masked piece by piece, the thread free between two of
+ *   them, and sent once every piece is masked.
  * - Inputs: a valid CNP in a URL (path or query), or in the body of a GraphQL, MCP, agent or NGO
  *   export request (also through a unicode escape or an exponent literal), is refused with a 400 that says
  *   nothing about whether the code exists. Webhooks are not inputs a caller types and are left
@@ -21,6 +23,9 @@
  * mounts on a child scope finds the decorator and skips.
  */
 
+import { Readable } from 'node:stream';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+
 import { Kind, parse, visit, type ASTNode } from 'graphql';
 
 import { maskGraphqlResponse } from '../common/privacy/amounts.js';
@@ -33,6 +38,7 @@ import {
   purchaseInputHoldsCnp,
   toolInputHoldsCnp,
 } from '../common/privacy/cnp.js';
+import { JsonPieces } from '../infra/http/json-pieces.js';
 
 import type { HiddenNames } from '../common/privacy/hidden-names.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -279,6 +285,65 @@ const failClosed = (request: FastifyRequest, reply: FastifyReply, reason: string
 const maskText = (mode: 'json' | 'text', text: string) =>
   mode === 'json' ? maskCnpJson(text) : maskCnpRuns(text);
 
+const logCnpMasked = (request: FastifyRequest, count: number): void => {
+  request.log.info(
+    {
+      route: request.routeOptions.url ?? 'unmatched',
+      cnpMasked: count,
+      cnpMaskVersion: CNP_MASK_VERSION,
+    },
+    'cnp mask: runs masked'
+  );
+};
+
+/**
+ * Masks an answer in pieces as the whole would be: a cut lies between two JSON values, and neither a
+ * run of digits nor a name reaches from one value into the next. Nothing is sent before the last
+ * piece is masked, so a piece that cannot be made or read still makes the whole answer a 500.
+ */
+const maskPieces = async (
+  request: FastifyRequest,
+  reply: FastifyReply,
+  pieces: JsonPieces
+): Promise<unknown> => {
+  const names = request.hiddenNames;
+  const masked: Buffer[] = [];
+  const requestNos = new Set<string>();
+  let [bytes, cnps, hidden] = [0, 0, 0];
+  try {
+    for await (const piece of pieces as AsyncIterable<string>) {
+      const cnp = maskCnpJson(piece);
+      cnps += cnp.count;
+      let { text } = cnp;
+      if (names?.hasNames === true) {
+        const found = names.mask(text);
+        hidden += found.count;
+        for (const requestNo of found.requestNos) requestNos.add(requestNo);
+        text = found.value;
+      }
+      const buffer = Buffer.from(text, 'utf8');
+      bytes += buffer.length;
+      if (bytes > CNP_MASK_STREAM_CAP_BYTES) {
+        pieces.destroy();
+        return failClosed(request, reply, 'stream');
+      }
+      masked.push(buffer);
+      await nextTurn();
+      // Nobody waits for the rest any more: neither made nor masked.
+      if (reply.raw.destroyed) {
+        pieces.destroy();
+        return failClosed(request, reply, 'stream');
+      }
+    }
+  } catch {
+    return failClosed(request, reply, 'stream');
+  }
+  if (cnps > 0) logCnpMasked(request, cnps);
+  if (hidden > 0) request.log.info({ count: hidden, requestNos: [...requestNos] }, 'Names hidden');
+  void reply.header('content-length', bytes);
+  return Readable.from(masked, { objectMode: false });
+};
+
 /**
  * Masks one payload. A Buffer is read as latin1 (one char per byte): digits, quotes and
  * backslashes are ASCII and a multibyte UTF-8 byte is never one of them, so the bytes outside a
@@ -294,6 +359,8 @@ export const maskPayload = async (
   if (encoding !== undefined && String(encoding).toLowerCase() !== 'identity')
     return failClosed(request, reply, 'encoded');
   const mode = modeOf(String(reply.getHeader('content-type') ?? ''));
+  if (payload instanceof JsonPieces && mode === 'json' && routeOf(request) !== GRAPHQL_PATH)
+    return maskPieces(request, reply, payload);
 
   let body: string | Buffer;
   if (typeof payload === 'string' || Buffer.isBuffer(payload)) body = payload;
@@ -322,14 +389,7 @@ export const maskPayload = async (
       : maskText(mode, text);
   let result = body;
   if (masked.count > 0) {
-    request.log.info(
-      {
-        route: request.routeOptions.url ?? 'unmatched',
-        cnpMasked: masked.count,
-        cnpMaskVersion: CNP_MASK_VERSION,
-      },
-      'cnp mask: runs masked'
-    );
+    logCnpMasked(request, masked.count);
     result = typeof body === 'string' ? masked.text : Buffer.from(masked.text, 'latin1');
   }
   if (request.hiddenNames?.hasNames === true) {

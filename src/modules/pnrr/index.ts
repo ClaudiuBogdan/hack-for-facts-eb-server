@@ -9,6 +9,8 @@
 
 import './shell/db/schema.js';
 
+import { setImmediate as nextTurn } from 'node:timers/promises';
+
 import {
   appResource,
   type ContributorRegistry,
@@ -60,7 +62,11 @@ export interface PnrrModule {
 
 export const makePnrrModule = (deps: PnrrModuleDeps): PnrrModule => {
   // The one repository every surface of the module reads through, with party names as served.
-  const repo = maskedPnrrRepo(makePnrrRepo(deps.db, deps.exchangeRates), deps.naturalPersonForms);
+  const repo = maskedPnrrRepo(
+    makePnrrRepo(deps.db, deps.exchangeRates),
+    deps.naturalPersonForms,
+    () => nextTurn()
+  );
   const contributor = makePnrrContributor(repo);
   const clientBaseUrl = deps.clientBaseUrl ?? 'https://transparenta.eu';
 
