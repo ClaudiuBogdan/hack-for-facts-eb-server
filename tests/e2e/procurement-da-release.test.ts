@@ -1395,7 +1395,8 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
         ('archive', 'buyer', 'buyer-arch', ${buyerCode}, 'valid'),
         ('archive', 'supplier', 'sup-arch', ${companyCode}, 'valid'),
         ('third', 'buyer', 'buyer-third', ${buyerCode}, 'valid'),
-        (${SOURCE}, 'supplier', 'sup-alt', ${companyCode}, 'valid')`.execute(owner);
+        (${SOURCE}, 'supplier', 'sup-alt', ${companyCode}, 'valid'),
+        ('archive', 'supplier', 'sup-alt', ${companyCode}, 'valid')`.execute(owner);
     // Volume: the company as a national supplier (12,000 purchases over 1,200 other buyers), 40
     // dated and 12 undated purchases of the pair, the cross-source rows, and the platform's two
     // party-day indexes.
@@ -1422,10 +1423,20 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
         ('x-sup-alt', ${SOURCE}, 'x-sup-alt', 'DA-X-SUP-ALT', 'accepted', true, 10, date '2025-02-07', ${buyer.portalPartyId}, 'sup-alt')`.execute(
       owner
     );
+    // An id the company keeps in both sources: many newer purchases in the main one, a few old ones
+    // in the archive.
+    await sql`insert into procurement_v3.da_purchases
+        (purchase_id, source_name, native_id, code, outcome, counted, counted_value, finalization_day,
+         buyer_party_id, supplier_party_id)
+      select 'alt' || g, case when g <= 4 then 'archive' else ${SOURCE} end, 'alt-' || g, 'DA-ALT-' || g,
+        'accepted', true, g, case when g <= 4 then date '2019-01-01' + g else date '2024-06-01' + g % 500 end,
+        'vb-' || g % 1200, 'sup-alt'
+      from generate_series(1, 6000) g`.execute(owner);
+    // The platform's indexes: neither holds the source.
     await sql`create index da_purchases_buyer_day_idx on procurement_v3.da_purchases
-      (source_name, buyer_party_id, finalization_day)`.execute(owner);
+      (buyer_party_id, finalization_day)`.execute(owner);
     await sql`create index da_purchases_supplier_day_idx on procurement_v3.da_purchases
-      (source_name, supplier_party_id, finalization_day)`.execute(owner);
+      (supplier_party_id, finalization_day)`.execute(owner);
     await sql`analyze procurement_v3.da_purchases`.execute(owner);
     // The month rollup an earlier test built predates these rows: it is marked stale, so supplier
     // totals here read the purchases (by resolved ids), as the platform's marker would say.
@@ -1792,7 +1803,7 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
         ]);
       }
 
-      // A page reads each of the supplier's parties no deeper than the page, not its 12,000 purchases.
+      // A page reads a few rows of each of the supplier's ids, not its thousands of purchases.
       for (const sort of ['finalizationDesc', 'finalizationAsc'] as const) {
         statements.length = 0;
         await listDaPurchases(api(), {
