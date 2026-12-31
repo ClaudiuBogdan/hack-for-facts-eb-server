@@ -784,6 +784,7 @@ export const registerRedesignSurface = async (
   // budget denominators. INS context uses the full canonical
   // geographic anchor, including county/NUTS level.
   let createInsSession: (() => InsReadSession) | undefined;
+  let createInsOperationSession: (() => InsReadSession) | undefined;
   let insPopulation: AnnualPopulationPort | undefined;
   if (enabledModules.includes('ins-native')) {
     const insNative = makeInsNativeModule({
@@ -792,6 +793,7 @@ export const registerRedesignSurface = async (
       territoryForCui: (cui) => kernel.identityRepo.territoryForCui(cui),
     });
     createInsSession = insNative.createReadSession;
+    createInsOperationSession = insNative.createOperationSession;
     insPopulation = makeCuratedAnnualPopulationPort(kernel.db);
     moduleSlices.push(annualPopulationGraphql);
     moduleResolvers.push(annualPopulationResolvers(insPopulation));
@@ -1210,9 +1212,9 @@ ${DATASETS_LIST_TYPEDEFS}`,
       ? undefined
       : makeGraphQLContext({ authProvider: deps.authProvider });
   const insLifecycle =
-    createInsSession === undefined
+    createInsOperationSession === undefined
       ? undefined
-      : makeInsGraphqlLifecycle(app, createInsSession, authContext);
+      : makeInsGraphqlLifecycle(app, createInsOperationSession, authContext);
   // Every request also carries its own owning-result guard: resolvers of
   // guarded facts register final decisions that run once execution settled.
   const graphqlContext = withOwningResultGuard(insLifecycle?.context ?? authContext);

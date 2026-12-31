@@ -17,7 +17,7 @@
 import { GraphQLError } from 'graphql';
 import { ok, type Result } from 'neverthrow';
 
-import { GRAPHQL_ERROR_CODE, type ApiError } from '@/modules/shared/index.js';
+import { GRAPHQL_ERROR_CODE, retryAfterSecondsOf, type ApiError } from '@/modules/shared/index.js';
 
 import {
   dimensionCode,
@@ -70,12 +70,19 @@ export interface InsLegacyResolverDeps {
   readonly repoForContext?: (context: unknown) => Promise<Result<InsRepo, ApiError>>;
 }
 
+/** When to ask again, as every retryable refusal says it. */
+const retryExtension = (error: ApiError): { readonly retryAfterSeconds?: number } => {
+  const retryAfterSeconds = retryAfterSecondsOf(error);
+  return retryAfterSeconds === undefined ? {} : { retryAfterSeconds };
+};
+
 const toGraphqlError = (error: ApiError): GraphQLError =>
   new GraphQLError(error.message, {
     extensions: {
       code: GRAPHQL_ERROR_CODE[error.type],
       type: error.type,
       ...(error.type === 'InvalidInput' && error.field !== undefined && { field: error.field }),
+      ...retryExtension(error),
     },
   });
 
@@ -578,7 +585,10 @@ export const makeInsLegacyResolvers = (deps: InsLegacyResolverDeps): Record<stri
     const opened = await openRepo(context);
     if (opened.isErr())
       throw new GraphQLError(opened.error.message, {
-        extensions: { code: opened.error.type === 'Timeout' ? 'TIMEOUT' : 'SERVICE_UNAVAILABLE' },
+        extensions: {
+          code: opened.error.type === 'Timeout' ? 'TIMEOUT' : 'SERVICE_UNAVAILABLE',
+          ...retryExtension(opened.error),
+        },
       });
     return opened.value;
   };
