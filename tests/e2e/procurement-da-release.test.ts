@@ -1696,13 +1696,14 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
           {
             supplierFiscalCode: companyCode,
             finalizationFrom: '2024-03-05',
-            finalizationTo: '2025-07-09',
+            finalizationTo: '2025-02-07',
             outcomes: ['accepted' as const],
           },
-          sql`p.finalization_day >= date '2024-03-05' and p.finalization_day <= date '2025-07-09'
+          sql`p.finalization_day >= date '2024-03-05' and p.finalization_day <= date '2025-02-07'
             and p.outcome = 'accepted'`,
         ],
       ] as const;
+      const exact: string[] = [];
       for (const [label, filter, where] of supplierCases) {
         const want = (
           await sql<{ id: string }>`select p.purchase_id as id ${supplierScope(where)}
@@ -1712,6 +1713,7 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
         // The first pages, a page deep in the list and the last page a list may reach: same rows;
         // the total is exact up to the list's depth, a capped lower bound past it.
         const reachable = Math.min(want.length, 10_000);
+        if (want.length <= 10_000 && want.length % 50 !== 0) exact.push(label);
         for (const page of [1, 2, 37, Math.ceil(reachable / 50)]) {
           const answer = (
             await listDaPurchases(api(), { filter, sort: 'finalizationDesc', page, pageSize: 50 })
@@ -1760,6 +1762,8 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
           },
         ]);
       }
+      // One case at least stays under the cap: an exact total and a last page that is not full.
+      expect(exact).toEqual(['with a day range and outcomes']);
       // No subquery over the parties is left on any statement of a supplier-only read.
       statements.length = 0;
       await listDaPurchases(api(), {

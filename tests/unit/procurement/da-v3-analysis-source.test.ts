@@ -1914,10 +1914,12 @@ describe('a records page of one buyer and one supplier, largest first only', () 
   const page = (
     view: readonly Record<string, unknown>[],
     scope: Partial<AnalysisScope> = {},
-    sort: 'value_desc' | 'value_asc' | 'date_desc' = 'value_desc'
+    sort: 'value_desc' | 'value_asc' | 'date_desc' = 'value_desc',
+    disclosedColumn: boolean | 'denied' = false
   ) =>
     run((s) => s.recordsFor(ROUTE, { ...PAIR, ...scope }, GEN, { sort, offset: 0, limit: 25 }), {
       view,
+      disclosedColumn,
       pairKeys: [
         { party_kind: 'buyer', source_name: 'seap', portal_party_id: 'b-1' },
         { party_kind: 'supplier', source_name: 'seap', portal_party_id: 's-1' },
@@ -1959,7 +1961,25 @@ describe('a records page of one buyer and one supplier, largest first only', () 
     expect(captured.some((query) => query.sql.includes(lookUp))).toBe(false);
     const pages = captured.filter((query) => query.sql.includes('p.purchase_id as id'));
     expect(pages.length).toBeGreaterThan(0);
-    for (const { sql } of pages) expect(sql).toContain('in (select pp.source_name');
+    for (const { sql } of pages) {
+      expect(sql).toContain('(p.source_name, p.buyer_party_id) in (select pp.source_name');
+      expect(sql).toContain('(p.source_name, p.supplier_party_id) in (select pp.source_name');
+    }
+  });
+
+  it('looks up only the disclosed ids of the supplier once the column is readable', async () => {
+    const { captured } = await page(CLEARED_VIEW, {}, 'value_desc', true);
+    const keys = captured.filter((query) => query.sql.includes(lookUp));
+    expect(keys).toHaveLength(1);
+    const [buyer, supplier] = (keys[0]?.sql ?? '').split('union all');
+    expect(buyer).not.toContain('supplier_disclosed');
+    expect(supplier).toContain("pp.party_kind = 'supplier'");
+    expect(supplier).toContain('and pp.supplier_disclosed is true');
+  });
+
+  it('looks up nothing while the column is denied', async () => {
+    const { captured } = await page(CLEARED_VIEW, {}, 'value_desc', 'denied');
+    expect(captured.some((query) => query.sql.includes(lookUp))).toBe(false);
   });
 
   it('never looks up the ids of a supplier the names view does not clear', async () => {

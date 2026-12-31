@@ -1728,8 +1728,10 @@ describe('rollups answer exactly as the live rows', () => {
       ] as const)
         await source.recordsFor(DA, scope, gen, { sort, offset: 0, limit: 4 });
       expect(statements.length).toBeGreaterThan(2);
-      for (const s of statements)
-        expect(s.sql).toContain('in (select pp.source_name, pp.portal_party_id');
+      for (const s of statements) {
+        expect(s.sql).toContain('(p.source_name, p.buyer_party_id) in (select pp.source_name');
+        expect(s.sql).toContain('(p.source_name, p.supplier_party_id) in (select pp.source_name');
+      }
       // The page reads the smaller side, not the supplier's thousands.
       statements.length = 0;
       await source.recordsFor(DA, { ...DA, ...PAIR, from: '2024-01', to: '2025-12' }, gen, {
