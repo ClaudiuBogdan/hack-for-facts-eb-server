@@ -306,6 +306,10 @@
       "get_budget_national_execution_series": {
         "ro": "Cum a evoluat lună de lună deficitul bugetului general consolidat în 2023?",
         "en": "How did the consolidated general budget deficit change month by month in 2023?"
+      },
+      "benchmark_budget_expenses": {
+        "ro": "În 2024, între autoritățile din regiunea Centru cu 4100–7185 locuitori, ce loc are CUI 8300133 după cheltuielile pe locuitor?",
+        "en": "For 2024 expenses per inhabitant, where did CUI 8300133 rank among reporting authorities in Centru with 4100–7185 inhabitants?"
       }
     }
   },
@@ -538,6 +542,10 @@
       "get_parliament_speech_context": {
         "ro": "Ce s-a spus imediat înainte și după luarea de cuvânt cu identificatorul 123?",
         "en": "What was said just before and after the speech with ID 123?"
+      },
+      "compare_parliament_groups": {
+        "ro": "În Camera Deputaților, între 3 și 13 noiembrie 2025, la câte voturi comparabile au mers în aceeași direcție grupurile Alfa și Delta?",
+        "en": "In the Chamber of Deputies between 3 and 13 November 2025, on how many comparable votes did groups Alfa and Delta align?"
       }
     }
   },

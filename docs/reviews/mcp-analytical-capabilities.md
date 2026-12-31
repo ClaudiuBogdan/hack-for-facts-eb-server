@@ -163,6 +163,19 @@ The [bilingual regression questions](../../tests/fixtures/mcp-eval/reporting.jso
 
 These cases test the evidence available to an answer. They do not measure live data coverage. A link to a general map earns navigation credit only.
 
+## Check discovery and argument coverage
+
+Run these checks locally from the server root. Neither command needs an account or a live source.
+
+```sh
+node --import tsx scripts/mcp-eval/route-metrics.ts
+node --import tsx scripts/mcp-eval/check-execution.ts
+```
+
+The first command compares the original labels with the current ones on the same catalog. New operations use their introductory titles and descriptions as their first reference. The bilingual [routing cases](../../tests/fixtures/mcp-eval/routing.json) distinguish initial selection, reachability through expansion and a separate word ranking. None measures an actual answer.
+
+The second checks example arguments against the advertised schemas and sends them through the local HTTP handler with dummy backends. It also checks the optional fiscal year, population calculation and short article. An expected connection failure tells us the input reached a backend boundary. Supplier disclosure remains enabled. The direct-acquisition probe accepts its specific unreadable-publication failure. An unrelated unavailability still fails. Use the domain tests for the actual evidence, arithmetic and privacy decisions.
+
 ## Check an OpenCode menu change
 
 This optional macOS check requires the local OpenCode CLI at `~/.opencode/bin/opencode`. Use the version printed by the check in any comparison. A temporary client and a loopback responder simulate a model that selects a fixture operation whenever the next request offers it. No model account is required.
