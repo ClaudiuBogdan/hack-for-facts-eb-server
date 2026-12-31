@@ -45,6 +45,7 @@ import {
   UNVERIFIED,
   makeFakeDaRepo,
   type FakeDaRepoOptions,
+  type SnapshotLog,
 } from '../../fixtures/procurement/da-release.js';
 import { HIDDEN, SERVED, TEXT } from '../../fixtures/procurement/text-mask.js';
 
@@ -628,5 +629,73 @@ describe('PROC-VDWQ: a GraphQL answer naming a DA supplier is never cacheable', 
       await surfaces.app.close();
       await closed.app.close();
     }
+  });
+});
+
+describe('a list of purchases is counted only for a reader that asks for the number', () => {
+  const log: SnapshotLog = { opened: 0, reads: [] };
+  let surfaces: Surfaces;
+  beforeAll(async () => {
+    surfaces = await build({ log });
+  });
+  afterAll(async () => {
+    await surfaces.app.close();
+  });
+
+  const listReads = async (ask: () => Promise<unknown>): Promise<string[]> => {
+    log.reads.length = 0;
+    await ask();
+    return log.reads.map((read) => read.method).filter((method) => method.startsWith('list'));
+  };
+  const PAGE_FIELDS = 'page pageSize dataAsOf countedValueBasis meta { disclosureKey }';
+
+  it.each([
+    ['the rows alone', `{ procurementDaPurchases { ${PAGE_FIELDS} items { code } } }`],
+    [
+      'the number left out by a directive',
+      'query($n: Boolean = false) { procurementDaPurchases { items { code } total @include(if: $n) hasMore @skip(if: true) } }',
+    ],
+  ])('GraphQL, %s: not counted', async (_label, query) => {
+    const answer = await gql(surfaces, query);
+    expect(answer.body.errors).toBeUndefined();
+    expect(await listReads(() => gql(surfaces, query))).toEqual(['listPurchases, uncounted']);
+  });
+
+  it.each([
+    ['total', '{ procurementDaPurchases { items { code } total } }'],
+    ['totalCapped alone', '{ procurementDaPurchases { totalCapped } }'],
+    ['hasMore under another name', '{ list: procurementDaPurchases { more: hasMore } }'],
+    [
+      'total in a fragment',
+      '{ procurementDaPurchases { ...Count } } fragment Count on ProcurementDaPurchasePage { ... { total } }',
+    ],
+    [
+      'total by a directive',
+      'query($n: Boolean = true) { procurementDaPurchases { items { code } total @include(if: $n) } }',
+    ],
+  ])('GraphQL, %s: counted', async (_label, query) => {
+    const answer = await gql(surfaces, query);
+    expect(answer.body.errors).toBeUndefined();
+    expect(await listReads(() => gql(surfaces, query))).toEqual(['listPurchases']);
+  });
+
+  it('counts each list of one question by itself, with the same rows either way', async () => {
+    const query =
+      '{ plain: procurementDaPurchases { items { purchaseId } } counted: procurementDaPurchases { items { purchaseId } total } }';
+    const { data } = (await gql(surfaces, query)).body;
+    const [plain, counted] = [data?.['plain'], data?.['counted']] as { items: unknown[] }[];
+    expect(counted?.items).toEqual(plain?.items);
+    expect(plain?.items.length).toBeGreaterThan(0);
+    expect((await listReads(() => gql(surfaces, query))).sort()).toEqual([
+      'listPurchases',
+      'listPurchases, uncounted',
+    ]);
+  });
+
+  it("REST and the assistants' tool always count", async () => {
+    expect(await listReads(() => rest(surfaces, '/purchases'))).toEqual(['listPurchases']);
+    expect(
+      await listReads(() => callTool(surfaces.deps, 'list_procurement_da_purchases', {}))
+    ).toEqual(['listPurchases']);
   });
 });

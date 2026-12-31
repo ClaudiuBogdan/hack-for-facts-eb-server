@@ -43,12 +43,14 @@ export interface DaPurchaseListQuery {
   readonly sort: DaListSort;
   readonly page: number;
   readonly pageSize: number;
+  /** False: the rows alone, uncounted. */
+  readonly withTotal?: boolean;
 }
 
 export interface DaPurchaseListRecords {
   readonly rows: readonly DaPurchaseRecord[];
-  /** Exact up to `cap`; `capped` when more rows match. */
-  readonly total: number;
+  /** Exact up to `cap`; `capped` when more rows match. Null: the query asked for no total. */
+  readonly total: number | null;
   readonly capped: boolean;
 }
 

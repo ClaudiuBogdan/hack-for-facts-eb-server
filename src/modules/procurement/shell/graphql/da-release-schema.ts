@@ -6,16 +6,17 @@
  * SERVICE_UNAVAILABLE. Same usecases as REST and MCP.
  */
 
-import { GraphQLError } from 'graphql';
+import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 
 import { withLoggedReason } from '@/infra/graphql/security.js';
-import { GRAPHQL_ERROR_CODE, type ApiError } from '@/modules/shared/index.js';
+import { GRAPHQL_ERROR_CODE, selectedFieldNames, type ApiError } from '@/modules/shared/index.js';
 
 import { markNoStore } from './no-store.js';
 import {
   daPurchaseTotals,
   daReleaseStatus,
   getDaPurchase,
+  listDaPurchaseRows,
   listDaPurchases,
   type DaReleaseDeps,
 } from '../../core/da-release-usecases.js';
@@ -349,6 +350,13 @@ const withMeta = <T extends { readonly disclosureKey: string }>(answer: T) => ({
   meta: { disclosureKey: answer.disclosureKey },
 });
 
+/** Whether the question selects a field that needs the number of matching purchases. */
+const asksForTotal = (info: GraphQLResolveInfo | undefined): boolean => {
+  if (info === undefined) return true;
+  const selected = selectedFieldNames(info);
+  return ['total', 'totalCapped', 'hasMore'].some((field) => selected.has(field));
+};
+
 export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
   ProcurementDaParty: {
     // PROC-DG0B: a supplier's code is shown only while the names view clears it, which no key
@@ -385,17 +393,17 @@ export const makeDaReleaseResolvers = (deps: DaReleaseDeps) => ({
     procurementDaPurchases: async (
       _root: unknown,
       args: PageArgs & { filter?: unknown; sort?: string | null },
-      context: unknown
+      context: unknown,
+      info?: GraphQLResolveInfo
     ) => {
       supplierFilterNoStore(args.filter, context);
+      const request = {
+        filter: withoutNulls(args.filter),
+        sort: args.sort ?? null,
+        ...pageOf(args),
+      };
       return withMeta(
-        unwrap(
-          await listDaPurchases(deps, {
-            filter: withoutNulls(args.filter),
-            sort: args.sort ?? null,
-            ...pageOf(args),
-          })
-        )
+        unwrap(await (asksForTotal(info) ? listDaPurchases : listDaPurchaseRows)(deps, request))
       );
     },
     procurementDaPurchase: async (

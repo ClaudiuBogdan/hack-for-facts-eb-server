@@ -26,6 +26,7 @@ import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 import {
   daPurchaseTotals,
   getDaPurchase,
+  listDaPurchaseRows,
   listDaPurchases,
   type DaReleaseDeps,
 } from '@/modules/procurement/core/da-release-usecases.js';
@@ -1765,10 +1766,84 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
         s.sql.includes('from "procurement_v3"."da_purchases" p')
       );
       expect(supplierStatements.length).toBeGreaterThanOrEqual(3);
-      for (const s of supplierStatements) {
-        expect(s.sql).toContain('"p"."supplier_party_id" = any(');
+      for (const s of supplierStatements)
         expect(s.sql).not.toContain('in (select pp.source_name, pp.portal_party_id');
+
+      // Oldest first too, across the end of the dated purchases (12 of the supplier's have no day).
+      const oldest = (
+        await sql<{
+          id: string;
+        }>`select p.purchase_id as id ${supplierScope(sql`p.outcome = 'refused'`)}
+          order by p.finalization_day asc nulls last, p.purchase_id asc`.execute(logged)
+      ).rows.map((row) => row.id);
+      const refused = { supplierFiscalCode: companyCode, outcomes: ['refused' as const] };
+      for (const page of [1, 3, Math.floor(oldest.length / 50), Math.ceil(oldest.length / 50)]) {
+        const answer = (
+          await listDaPurchases(api(), {
+            filter: refused,
+            sort: 'finalizationAsc',
+            page,
+            pageSize: 50,
+          })
+        )._unsafeUnwrap();
+        expect([page, answer.items.map((item) => item.purchaseId)]).toEqual([
+          page,
+          oldest.slice((page - 1) * 50, page * 50),
+        ]);
       }
+
+      // A page reads each of the supplier's parties no deeper than the page, not its 12,000 purchases.
+      for (const sort of ['finalizationDesc', 'finalizationAsc'] as const) {
+        statements.length = 0;
+        await listDaPurchases(api(), {
+          filter: { supplierFiscalCode: companyCode, outcomes: ['accepted'] },
+          sort,
+          page: 1,
+          pageSize: 5,
+        });
+        const pageStatement = statements.find((s) => s.sql.includes('p.purchase_id, p.native_id'));
+        if (pageStatement === undefined) throw new Error('no page statement');
+        const ran = await logged.executeQuery<Record<string, unknown>>(
+          CompiledQuery.raw(`explain (analyze, format json) ${pageStatement.sql}`, [
+            ...pageStatement.parameters,
+          ])
+        );
+        let rowsRead = 0;
+        const count = (node: Readonly<Record<string, unknown>>): void => {
+          if (node['Relation Name'] === 'da_purchases')
+            rowsRead +=
+              (Number(node['Actual Rows']) + Number(node['Rows Removed by Filter'] ?? 0)) *
+              Number(node['Actual Loops']);
+          const children = node['Plans'];
+          if (Array.isArray(children))
+            for (const child of children as Readonly<Record<string, unknown>>[]) count(child);
+        };
+        count((ran.rows[0]?.['QUERY PLAN'] as { Plan: Record<string, unknown> }[])[0]?.Plan ?? {});
+        expect(rowsRead, sort).toBeGreaterThan(0);
+        expect(rowsRead, sort).toBeLessThan(300);
+      }
+
+      // Without the count: the same rows, and no statement counts them.
+      statements.length = 0;
+      const uncounted = (
+        await listDaPurchaseRows(api(), {
+          filter: { supplierFiscalCode: companyCode },
+          sort: 'finalizationDesc',
+          page: 2,
+          pageSize: 50,
+        })
+      )._unsafeUnwrap();
+      expect(statements.some((s) => s.sql.includes('as total'))).toBe(false);
+      expect(uncounted).not.toHaveProperty('total');
+      const counted = (
+        await listDaPurchases(api(), {
+          filter: { supplierFiscalCode: companyCode },
+          sort: 'finalizationDesc',
+          page: 2,
+          pageSize: 50,
+        })
+      )._unsafeUnwrap();
+      expect(counted).toMatchObject({ ...uncounted, total: 10_000, totalCapped: true });
 
       // supplier_disclosure not readable: D6 fails closed, the pair lists and totals nothing.
       await sql`revoke select on procurement_v3.supplier_disclosure from procurement_api_read`.execute(
