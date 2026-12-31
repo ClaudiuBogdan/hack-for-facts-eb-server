@@ -251,7 +251,13 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
 
       companies: async (
         _r: unknown,
-        args: { filter?: FilterInput; q?: string; sort?: string; first?: number; after?: string }
+        args: {
+          filter?: FilterInput;
+          q?: string | null;
+          sort?: string;
+          first?: number;
+          after?: string;
+        }
       ) => {
         const filter = args.filter ?? {};
         const sort = GQL_SORT[args.sort ?? 'NAME'] ?? 'name';
@@ -270,7 +276,7 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
         // The name query selects the candidate population on its own, so it is
         // part of the cursor identity too (CQA-26): exactly the string the
         // candidate resolution receives, a blank `q` being no query.
-        const nameQuery = args.q !== undefined && args.q.trim() !== '' ? args.q : undefined;
+        const nameQuery = args.q != null && args.q.trim() !== '' ? args.q : undefined;
         const fhash =
           fhashFor(companiesFilterSpec, normForHash.value) +
           (nameQuery === undefined ? '' : `.q${filterHash(nameQuery)}`);
@@ -335,7 +341,7 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
         const res = unwrap(
           await makeCompanyList(deps, {
             filter,
-            ...(args.q !== undefined && { q: args.q }),
+            ...(args.q != null && { q: args.q }),
             sort,
             page,
             ...(expectedScopeKey !== undefined && { expectedScopeKey }),

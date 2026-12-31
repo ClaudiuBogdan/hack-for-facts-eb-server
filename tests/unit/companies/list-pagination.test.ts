@@ -125,6 +125,11 @@ describe('companies connection next-page signal (CQA-17)', () => {
     expect(seen).toEqual([20, 20, 10]);
   });
 
+  it('reads an explicit null for the name as no name', async () => {
+    const query = companiesQuery(pagingRepo(CANDIDATES));
+    expect(await query({ q: null, first: 20 })).toEqual(await query({ first: 20 }));
+  });
+
   it('a below-cap name query stays exact and undisclosed', async () => {
     const hits = CANDIDATES.slice(0, 3);
     const page = await companiesQuery(pagingRepo(CANDIDATES, { hits }))({ q: 'rare', first: 20 });
