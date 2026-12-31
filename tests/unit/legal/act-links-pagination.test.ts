@@ -22,7 +22,7 @@ import {
   type Driver,
   type QueryResult,
 } from 'kysely';
-import { ok } from 'neverthrow';
+import { err, ok } from 'neverthrow';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { makeLegalResolvers } from '@/modules/legal/shell/graphql/resolvers.js';
@@ -315,10 +315,11 @@ const inEdge = (doc: string, refIndex: number): LegalIncomingEdge => ({
 });
 
 const linksResolverWith = (
-  graph: Partial<LegalGraphRepo>
+  graph: Partial<LegalGraphRepo>,
+  findActsByIds: () => Promise<unknown> = () => Promise.resolve(ok([]))
 ): ((parent: unknown, args: Record<string, unknown>) => Promise<unknown>) => {
   const r = makeLegalResolvers({
-    acts: { findActsByIds: () => Promise.resolve(ok([])) } as never,
+    acts: { findActsByIds } as never,
     graph: graph as never,
     outline: {} as never,
     render: {} as never,
@@ -381,6 +382,27 @@ describe('LegalAct.links resolver — the endCursor contract', () => {
       fhash: linksFhash('out', '105735', ['modifica', 'abroga']),
     });
     expect(decoded._unsafeUnwrap().keys).toEqual(['100023', '5']);
+  });
+
+  it('reads the citing act of a legal_v2 edge only when the question asks for it', async () => {
+    let reads = 0;
+    const links = linksResolverWith(
+      {
+        incomingRefs: () =>
+          Promise.resolve(ok({ items: [{ ...inEdge('doc-a', 3), sourceActId: '7' }], next: null })),
+      },
+      () => {
+        reads += 1;
+        return Promise.resolve(err({ type: 'Database', message: 'the read failed' }));
+      }
+    );
+    const conn = (await links({ ...parent, bridged: true }, { direction: 'IN' })) as {
+      edges: readonly { sourceAct: () => Promise<unknown> }[];
+    };
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(reads).toBe(0);
+    await expect(conn.edges[0]?.sourceAct()).rejects.toThrow();
+    expect(reads).toBe(1);
   });
 
   it('an empty page answers endCursor null — nothing to point at', async () => {

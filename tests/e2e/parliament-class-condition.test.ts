@@ -29,61 +29,9 @@ const it = (name: string, test: () => Promise<void>): void => {
 };
 
 // The serving database's own DDL for bills, members and agendas; the link tables carry the columns read here.
-const DDL = readFileSync(
-  path.resolve(__dirname, '../fixtures/parliament/parliament-lists-ddl.sql'),
-  'utf8'
-);
-
-const LINK_TABLES = `
-  create table parliament.votes (
-    vote_key text primary key, chamber text not null, vote_date date, title text,
-    pentru int, impotriva int, abtinere int, nu_a_votat int, present int, outcome text,
-    division_number int, bill_key text, law_reference text, source_url text,
-    resolution_status text, resolution_method text, resolved_display_bill_key text,
-    privacy_class text not null default 'public', attrs jsonb not null default '{}');
-  create table parliament.bill_act_links (
-    bill_key text not null, target_act_id bigint, resolution_status text not null);
-  create table parliament.bill_step_links (
-    bill_key text not null, link_kind text not null, target_key text,
-    resolution_status text not null);
-  create table parliament.committee_documents (
-    committee_document_key text primary key, committee_key text, doc_type text, doc_date date,
-    title text, document_url text, source_url text not null default 'https://example.invalid/d',
-    privacy_class text not null default 'public');
-  create table parliament.committee_bill_links (
-    committee_document_key text not null, bill_key text, resolution_status text not null,
-    privacy_class text not null default 'public');
-  create table parliament.bill_vote_links (
-    vote_key text not null, bill_key text, role text not null, resolution_status text not null,
-    confidence_label text);
-  create table parliament.vote_observations (
-    observation_key text primary key, vote_key text not null, source_row_index int not null default 0,
-    member_name text, group_name text, match_method text, privacy_class text not null default 'public');
-  create table parliament.vote_positions (
-    position_key text primary key, vote_key text not null, representative_observation_key text not null,
-    mandate_key text, effective_choice text, position_status text not null default 'confirmed',
-    observation_count int not null default 1, observed_choices jsonb not null default '[]',
-    group_name_variant_count int not null default 1, is_current boolean not null default true,
-    privacy_class text not null default 'public');
-  create table parliament.member_initiatives (
-    initiative_key text primary key, mandate_key text not null, bill_key text, title text, status text,
-    promulgated_law_number text, promulgated_law_year int, registration_date_text text,
-    privacy_class text not null default 'public');
-  create table parliament.persons (
-    person_id bigint primary key, canonical_name text not null, normalized_name text not null,
-    birth_date date, confidence text not null default 'high', source_url text,
-    privacy_class text not null default 'public');
-  create table parliament.group_membership_intervals (
-    mandate_key text not null, group_id text not null, valid_from date not null, valid_to date,
-    source text not null default 'invented', vote_count int);
-  create table parliament.committee_memberships (
-    membership_key text primary key, membership_source text not null, committee_key text,
-    mandate_key text, senate_parlamentar_id text, role text, joined_date date, left_date date,
-    is_bureau boolean, source_url text not null default 'https://example.invalid/m');
-  create table parliament.bill_sitting_links (
-    bill_key text not null, sitting_key text not null, agenda_item_key text not null,
-    agenda_key text not null, relationship_kind text not null, resolution_status text not null,
-    privacy_class text not null default 'public');`;
+const DDL = ['parliament-lists-ddl.sql', 'parliament-links-ddl.sql']
+  .map((file) => readFileSync(path.resolve(__dirname, '../fixtures/parliament', file), 'utf8'))
+  .join(';\n');
 
 const BILLS = `
   insert into parliament.bills
@@ -197,6 +145,14 @@ const MEMBERS = `
       '{"senate_current_roster_parlamentar_id": "904"}', 'restricted');
   insert into parliament.group_membership_intervals (mandate_key, group_id, valid_from) values
     ('t:m:1', 'g-a', '2024-12-20'), ('t:m:0', 'g-a', '2020-12-20');
+  insert into parliament.parliamentary_groups (group_id, chamber, name) values
+    ('g-a', 'camera_deputatilor', 'Group A');
+  insert into parliament.member_declarations
+    (declaration_id, mandate_key, declaration_type, declaration_date, label, privacy_class) values
+    (3, 't:m:1', 'assets', '2025-06-01', 'Earlier, second', 'public'),
+    (2, 't:m:1', 'assets', '2025-06-01', 'Earlier, first', 'public'),
+    (4, 't:m:1', 'assets', '2026-06-01', 'Later', 'public'),
+    (5, 't:m:1', 'assets', '2026-07-01', 'Not public', 'restricted');
   insert into parliament.member_initiatives (initiative_key, mandate_key, bill_key, title) values
     ('t:i:4', 't:m:2', 't:open', 'First'), ('t:i:5', 't:m:3', 't:open', 'First');
   insert into parliament.vote_observations
@@ -216,7 +172,7 @@ beforeAll(async () => {
   container = await startDisposablePostgres('parliament_class_condition');
   if (container === undefined) return;
   const pool = new pg.Pool({ connectionString: container.getConnectionUri(), max: 4 });
-  await pool.query(`create schema parliament; ${DDL}; ${LINK_TABLES}; ${BILLS}; ${MEMBERS}`);
+  await pool.query(`create schema parliament; ${DDL}; ${BILLS}; ${MEMBERS}`);
   db = new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool }) });
   repo = makeParliamentRepo(db);
 }, 120_000);
@@ -404,7 +360,7 @@ describe('the key of a bill on other rows', () => {
 
   it('stands on the links of a vote when the bill is public', async () => {
     const links = async (key: string) =>
-      (await repo.getVoteLinks(key))._unsafeUnwrap().map((link) => link.billKey);
+      ((await repo.getVoteLinks([key]))._unsafeUnwrap().get(key) ?? []).map((link) => link.billKey);
     expect(await links('t:vote:open')).toEqual(['t:open']);
     expect(await links('t:vote:closed')).toEqual([]);
     expect(await links('t:vote:none')).toEqual([null]);
@@ -541,12 +497,73 @@ describe('members and persons', () => {
       { membershipKey: 't:s:4', member: null },
     ]);
     const seatsOf = async (key: string) =>
-      (await repo.listMemberCommitteeMemberships(key))
-        ._unsafeUnwrap()
-        .map((row) => row.membershipKey);
+      ((await repo.listMemberCommitteeMemberships([key]))._unsafeUnwrap().get(key) ?? []).map(
+        (row) => row.membershipKey
+      );
     expect(await seatsOf('t:m:1')).toEqual(['t:s:1']);
     expect(await seatsOf('t:m:3')).toEqual(['t:s:3']);
     expect(await seatsOf('t:m:2')).toEqual([]);
     expect(await seatsOf('t:m:4')).toEqual([]);
+  });
+});
+
+describe('one read for a whole list', () => {
+  /** One key twice, one that is not public and one that nobody has. */
+  const votes = ['t:vote:closed', 't:vote:open', 't:vote:own', 't:vote:unknown', 't:vote:open'];
+  const members = ['t:m:3', 't:m:2', 't:m:1', 't:m:unknown', 't:m:1'];
+
+  it('finds votes, bills, members, persons and groups by their keys', async () => {
+    const voteOf = (await repo.findVotes(votes))._unsafeUnwrap();
+    expect([...voteOf.keys()].sort()).toEqual(['t:vote:closed', 't:vote:open']);
+    expect(voteOf.get('t:vote:open')).toMatchObject({ billKey: 't:open', title: 'First' });
+    expect(voteOf.get('t:vote:closed')).toMatchObject({ billKey: null, title: 'Second' });
+    const billOf = (await repo.findBills(['t:closed', 't:open', 't:pair:twin']))._unsafeUnwrap();
+    expect([...billOf.keys()].sort()).toEqual(['t:open', 't:pair:twin']);
+    expect(billOf.get('t:open')?.title).toBe('Open');
+    const memberOf = (await repo.findMembers(members))._unsafeUnwrap();
+    expect([...memberOf.keys()].sort()).toEqual(['t:m:1', 't:m:3']);
+    expect(memberOf.get('t:m:3')?.fullName).toBe('Invented Three');
+    const personOf = (await repo.findPersons(['12', '11', 'no number', '99']))._unsafeUnwrap();
+    expect([...personOf]).toMatchObject([['11', { canonicalName: 'Invented One' }]]);
+    // The number decides, not how it is written.
+    const sameNumber = (await repo.findPersons(['11', '011']))._unsafeUnwrap();
+    expect([...sameNumber.keys()].sort()).toEqual(['011', '11']);
+    expect((await repo.findPerson('011'))._unsafeUnwrap()?.personId).toBe('11');
+    // A group is found whatever the capitals of the key that asks for it.
+    const groupOf = (await repo.findGroups(['G-A', 'g-a', 'g-none']))._unsafeUnwrap();
+    expect([...groupOf.keys()].sort()).toEqual(['G-A', 'g-a']);
+    expect(groupOf.get('G-A')).toMatchObject({ groupId: 'g-a', name: 'Group A' });
+  });
+
+  it('gives each vote its own bills and its own group results', async () => {
+    const links = (await repo.getVoteLinks(votes))._unsafeUnwrap();
+    expect([...links].map(([key, rows]) => [key, rows.map((row) => row.billKey)])).toEqual([
+      ['t:vote:open', ['t:open']],
+    ]);
+    const groups = (
+      await repo.voteGroupBreakdowns(['t:vote:none', 't:vote:open', 't:vote:unknown'])
+    )._unsafeUnwrap();
+    expect([...groups.keys()].sort()).toEqual(['t:vote:none', 't:vote:open']);
+    expect(groups.get('t:vote:none')).toMatchObject([
+      { groupName: 'Group A', impotriva: 1, pentru: 0 },
+      { groupName: null, impotriva: 0, pentru: 1 },
+    ]);
+    expect(groups.get('t:vote:open')).toMatchObject([{ groupName: null, pentru: 1 }]);
+  });
+
+  it('gives each member what is theirs, in a fixed order', async () => {
+    const intervals = (await repo.listGroupIntervals(members))._unsafeUnwrap();
+    expect(intervals.get('t:m:1')).toMatchObject([{ groupId: 'g-a', validFrom: '2024-12-20' }]);
+    const seats = (await repo.listMemberCommitteeMemberships(members))._unsafeUnwrap();
+    expect(
+      [...seats].map(([key, rows]) => [key, rows.map((row) => row.membershipKey)]).sort()
+    ).toEqual([
+      ['t:m:1', ['t:s:1']],
+      ['t:m:3', ['t:s:3']],
+    ]);
+    const declarations = (await repo.listMemberDeclarations(members))._unsafeUnwrap();
+    expect([...declarations].map(([key, rows]) => [key, rows.map((row) => row.label)])).toEqual([
+      ['t:m:1', ['Later', 'Earlier, first', 'Earlier, second']],
+    ]);
   });
 });

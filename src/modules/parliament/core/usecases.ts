@@ -38,7 +38,6 @@ import {
   transcriptUnavailable,
   type MemberActivityKind,
   type ParliamentActLineage,
-  type ParliamentActivityCounts,
   type ParliamentBallot,
   type ParliamentBill,
   type ParliamentAgendaDetail,
@@ -175,18 +174,6 @@ export const getMember = async (
   deps: ParliamentUsecaseDeps,
   mandateKey: string
 ): Promise<Result<ParliamentMember | null, ApiError>> => deps.repo.findMember(mandateKey);
-
-/**
- * The member's five activity totals. ONE bounded round trip (see
- * `ParliamentRepo.memberActivityCounts`). Ancillary by contract: callers must
- * degrade to an explicit "unavailable" on error and MUST NOT substitute zeros —
- * a fabricated `0` is indistinguishable from a real "never spoke".
- */
-export const getMemberActivityCounts = (
-  deps: ParliamentUsecaseDeps,
-  mandateKey: string
-): Promise<Result<ParliamentActivityCounts, ApiError>> =>
-  deps.repo.memberActivityCounts(mandateKey);
 
 /**
  * A person's career totals: the bounded per-mandate counts, summed (one round trip per mandate;

@@ -120,6 +120,14 @@ export interface BallotResolution {
   readonly resolved: number;
 }
 
+/**
+ * A read for a whole list in one statement: what each key has. A key the read has nothing for is
+ * absent. The one-key form beside it, where there is one, is the same read.
+ */
+type ReadByKey<Value> = (
+  keys: readonly string[]
+) => Promise<Result<ReadonlyMap<string, Value>, ApiError>>;
+
 export interface ParliamentRepo extends ParliamentStenogramRepo {
   // ── members / groups / persons ──────────────────────────────────────────────
   latestLegislature(): Promise<Result<string | null, ApiError>>;
@@ -129,6 +137,7 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
     page: OffsetParams
   ): Promise<Result<OffsetResult<ParliamentMember>, ApiError>>; // bounded by legislature
   findMember(mandateKey: string): Promise<Result<ParliamentMember | null, ApiError>>; // members_pkey
+  readonly findMembers: ReadByKey<ParliamentMember>;
   // `current` (SC-1) restricts composition counts / roster to currently-seated
   // members; omit/false = ALL mandate rows. Composition/roster ONLY (never attribution).
   listGroupCounts(
@@ -156,17 +165,16 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
     current?: boolean
   ): Promise<Result<readonly ParliamentMember[], ApiError>>;
   /**
-   * Resolve a single group by its `group_id` slug against the `parliamentary_groups`
+   * Resolve groups by their `group_id` slugs against the `parliamentary_groups`
    * registry (73 rows; covers historical/migrated groups like POT/PIR that no longer
    * have a current member). Used by the `ParliamentGroupInterval.group` resolver (the
-   * interval row carries only the slug). Slug-keyed → unambiguous; null if unknown.
+   * interval row carries only the slug). Slug-keyed → unambiguous; absent if unknown.
    */
-  findGroup(groupId: string): Promise<Result<ParliamentGroup | null, ApiError>>;
+  readonly findGroups: ReadByKey<ParliamentGroup>;
   findPerson(personId: string): Promise<Result<ParliamentPerson | null, ApiError>>; // persons_pkey
+  readonly findPersons: ReadByKey<ParliamentPerson>;
   listPersonMandates(personId: string): Promise<Result<readonly ParliamentMember[], ApiError>>; // members_person_idx
-  listGroupIntervals(
-    mandateKey: string
-  ): Promise<Result<readonly ParliamentGroupInterval[], ApiError>>; // pk prefix
+  readonly listGroupIntervals: ReadByKey<readonly ParliamentGroupInterval[]>; // pk prefix
   /** Cross-mandate group history for a whole person (union over its mandates). */
   listGroupIntervalsForPerson(
     personId: string
@@ -201,6 +209,7 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
   /** Distinct laws promulgated between two days, both included. */
   promulgatedLaws(from: string, to: string): Promise<Result<ParliamentPromulgatedLaws, ApiError>>;
   findBill(billKey: string): Promise<Result<ParliamentBill | null, ApiError>>; // bills_pkey
+  readonly findBills: ReadByKey<ParliamentBill>;
   /**
    * Dossier view set: [billKey] plus its resolved-pair dup-group sibling (the
    * suppressed navetă twin) when and only when the group is exactly 2 views
@@ -267,7 +276,7 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
    * `getBillVoteLinks`: reaching it from the bill would mean already knowing
    * which bill, which is exactly what a vote-detail page does not.
    */
-  getVoteLinks(voteKey: string): Promise<Result<readonly ParliamentBillVoteLink[], ApiError>>;
+  readonly getVoteLinks: ReadByKey<readonly ParliamentBillVoteLink[]>;
 
   // ── votes / records ───────────────────────────────────────────────────────────
   // The repo derives the cursor `fhash` from the spec + filter internally (it owns
@@ -288,6 +297,7 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
     Result<CursorPage<ParliamentVote> & { total: number; totalEstimated: boolean }, ApiError>
   >;
   findVote(voteKey: string): Promise<Result<ParliamentVote | null, ApiError>>; // votes_pkey
+  readonly findVotes: ReadByKey<ParliamentVote>;
   /** Dossier child family — see the view-set contract above `getBillEvents`. */
   listVotesForBill(
     billKeys: readonly string[]
@@ -305,6 +315,8 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
   voteGroupBreakdown(
     voteKey: string
   ): Promise<Result<readonly ParliamentVoteGroupBreakdown[], ApiError>>; // pk prefix, group_by
+  /** Adds up the ballots of every vote named: ask for a bounded part of a long list at a time. */
+  readonly voteGroupBreakdowns: ReadByKey<readonly ParliamentVoteGroupBreakdown[]>;
   ballotResolution(voteKey: string): Promise<Result<BallotResolution, ApiError>>; // count(*) + count(mandate_key)
 
   // ── member activity (always parented by mandate_key) ──────────────────────────
@@ -373,6 +385,8 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
    * degrade the counts, never the member (see `getMember`).
    */
   memberActivityCounts(mandateKey: string): Promise<Result<ParliamentActivityCounts, ApiError>>;
+  /** Adds up every member's ballots: ask for a bounded part of a long list at a time. */
+  readonly membersActivityCounts: ReadByKey<ParliamentActivityCounts>;
   listMemberControlItems(
     mandateKey: string,
     page: OffsetParams
@@ -430,9 +444,7 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
     mandateKey: string,
     page: OffsetParams
   ): Promise<Result<OffsetResult<ParliamentInitiative>, ApiError>>;
-  listMemberDeclarations(
-    mandateKey: string
-  ): Promise<Result<readonly ParliamentDeclarationMeta[], ApiError>>;
+  readonly listMemberDeclarations: ReadByKey<readonly ParliamentDeclarationMeta[]>;
 
   // ── global speeches (stenograme; bounded — the ONLY index on parliament.speeches
   //    is (mandate_key, spoken_at desc); there is NO date index) ─────────────────
@@ -588,10 +600,8 @@ export interface ParliamentRepo extends ParliamentStenogramRepo {
     page: CursorPageRequest
   ): Promise<Result<CommitteeDocumentPage, ApiError>>;
   committeeMeetingsCount(committeeKey: string): Promise<Result<number, ApiError>>;
-  /** A member's committee seats (cdep by mandate_key; senate_committee via the attr join when the member is a current senator). */
-  listMemberCommitteeMemberships(
-    mandateKey: string
-  ): Promise<Result<readonly ParliamentCommitteeMembership[], ApiError>>;
+  /** Members' committee seats (cdep by mandate_key; senate_committee via the attr join when the member is a current senator). */
+  readonly listMemberCommitteeMemberships: ReadByKey<readonly ParliamentCommitteeMembership[]>;
 }
 
 /**

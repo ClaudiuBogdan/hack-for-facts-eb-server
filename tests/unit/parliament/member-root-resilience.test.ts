@@ -23,7 +23,7 @@
 import { err, ok, type Result } from 'neverthrow';
 import { describe, expect, it, vi } from 'vitest';
 
-import { getMember, getMemberActivityCounts } from '@/modules/parliament/core/usecases.js';
+import { getMember } from '@/modules/parliament/core/usecases.js';
 import { makeParliamentResolvers } from '@/modules/parliament/shell/graphql/resolvers.js';
 import { databaseError, type ApiError } from '@/modules/shared/index.js';
 
@@ -136,22 +136,22 @@ describe('parliamentMember root — an ancillary failure cannot 404 a valid memb
 
 describe('ParliamentMember.activityCounts — honest unavailable, never invented zeros', () => {
   it('resolves the counts in a single repo call', async () => {
-    const memberActivityCounts = vi.fn(() => okp(COUNTS));
-    const counts = await memberFields(makeRepo({ memberActivityCounts }))['activityCounts']?.(
+    const membersActivityCounts = vi.fn(() => okp(new Map([['1:2024:7', COUNTS]])));
+    const counts = await memberFields(makeRepo({ membersActivityCounts }))['activityCounts']?.(
       { mandateKey: '1:2024:7' },
       {}
     );
 
     expect(counts).toEqual(COUNTS);
-    expect(memberActivityCounts).toHaveBeenCalledTimes(1);
-    expect(memberActivityCounts).toHaveBeenCalledWith('1:2024:7');
+    expect(membersActivityCounts).toHaveBeenCalledTimes(1);
+    expect(membersActivityCounts).toHaveBeenCalledWith(['1:2024:7']);
   });
 
   it('returns null — not a zero-filled object — when the counts read fails', async () => {
-    const memberActivityCounts = vi.fn(() =>
-      errp<ParliamentActivityCounts>('memberActivityCounts failed')
+    const membersActivityCounts = vi.fn(() =>
+      errp<ReadonlyMap<string, ParliamentActivityCounts>>('membersActivityCounts failed')
     );
-    const counts = await memberFields(makeRepo({ memberActivityCounts }))['activityCounts']?.(
+    const counts = await memberFields(makeRepo({ membersActivityCounts }))['activityCounts']?.(
       { mandateKey: '1:2024:7' },
       {}
     );
@@ -169,11 +169,11 @@ describe('ParliamentMember.activityCounts — honest unavailable, never invented
   });
 
   it('never throws out of the field resolver (a throw would null the member)', async () => {
-    const memberActivityCounts = vi.fn(() =>
-      errp<ParliamentActivityCounts>('memberActivityCounts failed')
+    const membersActivityCounts = vi.fn(() =>
+      errp<ReadonlyMap<string, ParliamentActivityCounts>>('membersActivityCounts failed')
     );
     await expect(
-      memberFields(makeRepo({ memberActivityCounts }))['activityCounts']?.(
+      memberFields(makeRepo({ membersActivityCounts }))['activityCounts']?.(
         { mandateKey: '1:2024:7' },
         {}
       )
@@ -187,18 +187,5 @@ describe('ParliamentMember.activityCounts — honest unavailable, never invented
     );
 
     expect(counts).toEqual(COUNTS);
-  });
-});
-
-describe('getMemberActivityCounts — one bounded round trip', () => {
-  it('delegates straight to the repo', async () => {
-    const memberActivityCounts = vi.fn(() => okp(COUNTS));
-    const r = await getMemberActivityCounts(
-      { repo: makeRepo({ memberActivityCounts }), meili: null },
-      '2:2024:100'
-    );
-
-    expect(r._unsafeUnwrap()).toEqual(COUNTS);
-    expect(memberActivityCounts).toHaveBeenCalledWith('2:2024:100');
   });
 });

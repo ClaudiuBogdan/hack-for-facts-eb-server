@@ -681,7 +681,7 @@ describe('person ids', () => {
     await repo.listPersonMandates(id);
     await repo.listGroupIntervalsForPerson(id);
     expect(captured).toHaveLength(3);
-    for (const query of captured) expect(query.parameters).toContain(id);
+    for (const query of captured) expect(query.parameters.flat()).toContain(id);
   });
 });
 

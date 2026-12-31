@@ -470,7 +470,7 @@ export interface ParliamentBallot {
   // constituencyName is JOINed from the resolved member (mandate_key → members):
   // null when the ballot is unresolved (mandateKey null) OR the member has no
   // recorded constituency. Surfaced flat so the client's vote-detail "județ" column
-  // needs no per-ballot member fetch (the N+1 the `ballot.member` resolver would be).
+  // need not ask for the member.
   readonly constituencyName: string | null;
 }
 

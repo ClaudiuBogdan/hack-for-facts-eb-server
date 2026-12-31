@@ -78,7 +78,6 @@ import {
 } from '../../core/constants.js';
 import {
   COHESION_VOTE_CAP,
-  type ParliamentActivityCounts,
   type ParliamentAiBillMetadata,
   type ParliamentAiControlItemMetadata,
   type ParliamentBallot,
@@ -93,7 +92,6 @@ import {
   type ParliamentCommitteeMembership,
   type ParliamentControlItem,
   type ParliamentDataFreshness,
-  type ParliamentDeclarationMeta,
   type ParliamentGroup,
   type ParliamentGroupCohesion,
   type ParliamentGroupInterval,
@@ -114,7 +112,6 @@ import {
   type ParliamentSpeechSearchDepth,
   type ParliamentAgendaFilter,
   type ParliamentVote,
-  type ParliamentVoteGroupBreakdown,
 } from '../../core/types.js';
 import {
   BILL_STATUSES,
@@ -240,6 +237,32 @@ const NAME_WORDS_MAX = 20;
 
 /** `person_id` is a bigint: any other text names no person, and would fail inside the query. */
 const isPersonId = (id: string): boolean => /^[0-9]{1,18}$/u.test(id);
+
+/** The rows whose key is one of `keys`. The order of the keys is not kept. */
+const anyOf = (keys: readonly string[], col: string): RawBuilder<SqlBool> =>
+  sql<SqlBool>`${sql.ref(col)} = any(${keys}::text[])`;
+
+/** What each key has, in the order of the rows; a key without a row is absent. */
+const byKey = <Row, Value>(
+  rows: readonly Row[],
+  keyOf: (row: Row) => string,
+  valueOf: (row: Row) => Value
+): Map<string, Value[]> => {
+  const out = new Map<string, Value[]>();
+  for (const row of rows) {
+    const values = out.get(keyOf(row));
+    if (values === undefined) out.set(keyOf(row), [valueOf(row)]);
+    else values.push(valueOf(row));
+  }
+  return out;
+};
+
+/** One key's answer of a read for many keys. */
+const forOne = <Value, None>(
+  read: Result<ReadonlyMap<string, Value>, ApiError>,
+  key: string,
+  none: None
+): Result<Value | None, ApiError> => read.map((found) => found.get(key) ?? none);
 
 const escapeLike = (s: string): string => s.replace(/[\\%_]/gu, (m) => `\\${m}`);
 
@@ -380,10 +403,8 @@ const MEMBER_SELECT = [
   // `senate_current_roster_alias_evidence` (internal match evidence) and eight
   // sibling provenance keys that must never reach a public surface.
   //
-  // This projection also fans out further than any other: `ParliamentBallot.member`
-  // resolves through `findMember` PER BALLOT, so `ballots(first:500){member{…}}`
-  // runs this select 500 times (the N+1 itself is tracked separately). A bill's
-  // initiators reach 268. Per-row waste is multiplied by those factors.
+  // This projection also fans out further than any other: a page of ballots reaches
+  // 500 members, a bill's initiators 268. Per-row waste is multiplied by those factors.
   attrText('m.attrs', 'profile_url').as('profile_url'),
   attrText('m.attrs', 'cv_pdf_url').as('cv_pdf_url'),
 ] as const;
@@ -1279,22 +1300,21 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
-  const findMember = async (
-    mandateKey: string
-  ): Promise<Result<ParliamentMember | null, ApiError>> => {
+  const findMembers: ParliamentRepo['findMembers'] = async (mandateKeys) => {
     try {
-      const row = await db
+      const rows = await db
         .selectFrom('parliament.members as m')
         .select(MEMBER_SELECT)
-        .where('m.mandate_key', '=', mandateKey)
+        .where(anyOf(mandateKeys, 'm.mandate_key'))
         .where(MEMBER_PUBLIC)
-        .limit(1)
-        .executeTakeFirst();
-      return ok(row === undefined ? null : mapMember(row));
+        .execute();
+      return ok(new Map(rows.map((row) => [row.mandate_key, mapMember(row)])));
     } catch (e) {
-      return err(databaseError('findMember failed', e));
+      return err(databaseError('findMembers failed', e));
     }
   };
+  const findMember: ParliamentRepo['findMember'] = async (mandateKey) =>
+    forOne(await findMembers([mandateKey]), mandateKey, null);
 
   const listSeats = async (
     legislature: string,
@@ -1475,25 +1495,35 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
-  const findGroup = async (groupId: string): Promise<Result<ParliamentGroup | null, ApiError>> => {
+  const findGroups: ParliamentRepo['findGroups'] = async (groupIds) => {
     try {
       // Resolve against the parliamentary_groups REGISTRY (73 rows, slug-keyed) — it
       // covers historical/migrated groups (POT, PIR) that no longer appear in any
       // current member's group_id, which is why ParliamentGroupInterval.group needs it
-      // (H1b/M7). Slug-keyed → exactly one row; case-insensitive for safety.
-      const row = await db
+      // (H1b/M7). Slug-keyed → at most one row per key; case-insensitive for safety.
+      const rows = await db
         .selectFrom('parliament.parliamentary_groups as pg')
         .select(['pg.group_id', 'pg.chamber', 'pg.name'])
-        .where(sql<boolean>`lower(pg.group_id) = ${groupId.toLowerCase()}`)
-        .limit(1)
-        .executeTakeFirst();
+        .where(
+          sql<boolean>`lower(pg.group_id) = any(${groupIds.map((id) => id.toLowerCase())}::text[])`
+        )
+        .execute();
+      const groups = new Map(
+        rows.map((row) => [
+          row.group_id.toLowerCase(),
+          { groupId: row.group_id, chamber: row.chamber, name: row.name, memberCount: null },
+        ])
+      );
       return ok(
-        row === undefined
-          ? null
-          : { groupId: row.group_id, chamber: row.chamber, name: row.name, memberCount: null }
+        new Map(
+          groupIds.flatMap((id) => {
+            const group = groups.get(id.toLowerCase());
+            return group === undefined ? [] : [[id, group] as const];
+          })
+        )
       );
     } catch (e) {
-      return err(databaseError('findGroup failed', e));
+      return err(databaseError('findGroups failed', e));
     }
   };
 
@@ -1507,23 +1537,34 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     'p.source_url',
   ] as const;
 
-  const findPerson = async (
-    personId: string
-  ): Promise<Result<ParliamentPerson | null, ApiError>> => {
-    if (!isPersonId(personId)) return ok(null);
+  const findPersons: ParliamentRepo['findPersons'] = async (personIds) => {
+    const ids = personIds.filter(isPersonId);
+    if (ids.length === 0) return ok(new Map());
     try {
-      const row = await db
+      const rows = await db
         .selectFrom('parliament.persons as p')
         .select(PERSON_SELECT)
-        .where(sql`p.person_id`, '=', personId)
+        .where(sql<SqlBool>`p.person_id = any(${ids}::bigint[])`)
         .where(PERSON_PUBLIC)
-        .limit(1)
-        .executeTakeFirst();
-      return ok(row === undefined ? null : mapPerson(row as PersonRow));
+        .execute();
+      // One number can be written in several ways ("7", "007"): each key gets its person.
+      const persons = new Map(
+        rows.map((row) => [BigInt(row.person_id), mapPerson(row as PersonRow)])
+      );
+      return ok(
+        new Map(
+          ids.flatMap((id) => {
+            const person = persons.get(BigInt(id));
+            return person === undefined ? [] : [[id, person] as const];
+          })
+        )
+      );
     } catch (e) {
-      return err(databaseError('findPerson failed', e));
+      return err(databaseError('findPersons failed', e));
     }
   };
+  const findPerson: ParliamentRepo['findPerson'] = async (personId) =>
+    forOne(await findPersons([personId]), personId, null);
 
   const listPersonMandates = async (
     personId: string
@@ -1552,17 +1593,16 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     'gi.vote_count',
   ] as const;
 
-  const listGroupIntervals = async (
-    mandateKey: string
-  ): Promise<Result<readonly ParliamentGroupInterval[], ApiError>> => {
+  const listGroupIntervals: ParliamentRepo['listGroupIntervals'] = async (mandateKeys) => {
     try {
       const rows = await db
         .selectFrom('parliament.group_membership_intervals as gi')
         .select(GROUP_INTERVAL_SELECT)
-        .where('gi.mandate_key', '=', mandateKey)
+        .where(anyOf(mandateKeys, 'gi.mandate_key'))
         .orderBy('gi.valid_from', 'asc')
+        .orderBy('gi.group_id', 'asc')
         .execute();
-      return ok(rows.map(mapGroupInterval));
+      return ok(byKey(rows, (row) => row.mandate_key, mapGroupInterval));
     } catch (e) {
       return err(databaseError('listGroupIntervals failed', e));
     }
@@ -1992,20 +2032,21 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
-  const findBill = async (billKey: string): Promise<Result<ParliamentBill | null, ApiError>> => {
+  const findBills: ParliamentRepo['findBills'] = async (billKeys) => {
     try {
-      const row = await db
+      const rows = await db
         .selectFrom('parliament.bills as b')
         .select(BILL_SELECT)
-        .where('b.bill_key', '=', billKey)
+        .where(anyOf(billKeys, 'b.bill_key'))
         .where(BILL_PUBLIC)
-        .limit(1)
-        .executeTakeFirst();
-      return ok(row === undefined ? null : mapBill(row));
+        .execute();
+      return ok(new Map(rows.map((row) => [row.bill_key, mapBill(row)])));
     } catch (e) {
-      return err(databaseError('findBill failed', e));
+      return err(databaseError('findBills failed', e));
     }
   };
+  const findBill: ParliamentRepo['findBill'] = async (billKey) =>
+    forOne(await findBills([billKey]), billKey, null);
 
   // Dossier view set (2026-07-22 readiness fix): a canonical bill is a display
   // view, not a complete dossier — its suppressed navetă twin owns its own
@@ -2069,9 +2110,6 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
    * own within-view order — without it, "keeps first" would be whatever order
    * the planner happened to emit.
    */
-  const anyOfViews = (billKeys: readonly string[], col: string): RawBuilder<SqlBool> =>
-    sql<SqlBool>`${sql.ref(col)} = any(${billKeys}::text[])`;
-
   const viewRank = (billKeys: readonly string[], col: string): RawBuilder<number> =>
     sql<number>`array_position(${billKeys}::text[], ${sql.ref(col)})`;
 
@@ -2119,7 +2157,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
             where l.bill_key = e.bill_key and l.step_position = e.position
           ), '[]'::jsonb)`.as('links'),
         ])
-        .where(anyOfViews(billKeys, 'e.bill_key'))
+        .where(anyOf(billKeys, 'e.bill_key'))
         .orderBy(viewRank(billKeys, 'e.bill_key'))
         .orderBy('e.position', 'asc')
         .execute();
@@ -2384,7 +2422,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       const rows = await db
         .selectFrom('parliament.bill_documents as d')
         .select(['d.bill_key', 'd.url', 'd.label', 'd.kind', 'd.position'])
-        .where(anyOfViews(billKeys, 'd.bill_key'))
+        .where(anyOf(billKeys, 'd.bill_key'))
         .orderBy(viewRank(billKeys, 'd.bill_key'))
         .orderBy('d.position', 'asc')
         // Tiebreak to a TOTAL order: the primary key is (bill_key, url), so
@@ -2425,7 +2463,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
             'view_row'
           )
         )
-        .where(anyOfViews(billKeys, 'mi.bill_key'))
+        .where(anyOf(billKeys, 'mi.bill_key'))
         .where(MEMBER_PUBLIC);
       const rows = await db
         .selectFrom(ranked.as('t'))
@@ -2480,7 +2518,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
           'bal.confidence_label',
           'bal.primary_method',
         ])
-        .where(anyOfViews(billKeys, 'bal.bill_key'))
+        .where(anyOf(billKeys, 'bal.bill_key'))
         .orderBy(viewRank(billKeys, 'bal.bill_key'))
         // Total order WITHIN a view, matching `bill_act_links_current_uq` minus
         // its leading bill_key. Act links carry no natural sequence, so before
@@ -2513,7 +2551,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
           'bvl.resolution_status',
           'bvl.confidence_label',
         ])
-        .where(anyOfViews(billKeys, 'bvl.bill_key'))
+        .where(anyOf(billKeys, 'bvl.bill_key'))
         // 'retracted' means the resolver no longer derives this edge. Excluded
         // rather than filtered to 'linked' because this surface deliberately
         // EXPOSES resolutionStatus — a candidate/ambiguous edge is informative
@@ -2545,16 +2583,14 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
 
   // ── votes / records ───────────────────────────────────────────────────────────
   /**
-   * The edge set of ONE division. Served by `bill_vote_links_current_uq`, the
+   * The edge set of each division named. Served by `bill_vote_links_current_uq`, the
    * unique index on (vote_key, coalesce(bill_key,'')) — its leading column is
-   * vote_key, so no new index is needed (verified on prod: Index Scan, 0.12ms).
+   * vote_key, so no new index is needed.
    *
    * Unbounded on purpose: the observed maximum is two bills per vote, so a LIMIT
    * would be a cap with nothing to cap.
    */
-  const getVoteLinks = async (
-    voteKey: string
-  ): Promise<Result<readonly ParliamentBillVoteLink[], ApiError>> => {
+  const getVoteLinks: ParliamentRepo['getVoteLinks'] = async (voteKeys) => {
     try {
       const rows = await db
         .selectFrom('parliament.bill_vote_links as bvl')
@@ -2565,20 +2601,26 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
           'bvl.resolution_status',
           'bvl.confidence_label',
         ])
-        .where('bvl.vote_key', '=', voteKey)
+        .where(anyOf(voteKeys, 'bvl.vote_key'))
         .where(billKeyServed('bvl.bill_key'))
         // See getBillVoteLinks: withdrawn claims are excluded, other statuses
         // are surfaced with their status intact.
         .where('bvl.resolution_status', '!=', 'retracted')
+        // Unique within a vote (`bill_vote_links_current_uq`), so the order never depends on the plan.
+        .orderBy('bvl.bill_key', 'asc')
         .execute();
       return ok(
-        rows.map((r) => ({
-          voteKey: r.vote_key,
-          billKey: r.bill_key,
-          role: r.role,
-          resolutionStatus: r.resolution_status,
-          confidenceLabel: r.confidence_label ?? 'none',
-        }))
+        byKey(
+          rows,
+          (r) => r.vote_key,
+          (r) => ({
+            voteKey: r.vote_key,
+            billKey: r.bill_key,
+            role: r.role,
+            resolutionStatus: r.resolution_status,
+            confidenceLabel: r.confidence_label ?? 'none',
+          })
+        )
       );
     } catch (e) {
       return err(databaseError('getVoteLinks failed', e));
@@ -2740,20 +2782,21 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
-  const findVote = async (voteKey: string): Promise<Result<ParliamentVote | null, ApiError>> => {
+  const findVotes: ParliamentRepo['findVotes'] = async (voteKeys) => {
     try {
-      const row = await db
+      const rows = await db
         .selectFrom('parliament.votes as v')
         .select(VOTE_SELECT)
-        .where('v.vote_key', '=', voteKey)
+        .where(anyOf(voteKeys, 'v.vote_key'))
         .where('v.privacy_class', '=', 'public')
-        .limit(1)
-        .executeTakeFirst();
-      return ok(row === undefined ? null : mapVote(row));
+        .execute();
+      return ok(new Map(rows.map((row) => [row.vote_key, mapVote(row)])));
     } catch (e) {
-      return err(databaseError('findVote failed', e));
+      return err(databaseError('findVotes failed', e));
     }
   };
+  const findVote: ParliamentRepo['findVote'] = async (voteKey) =>
+    forOne(await findVotes([voteKey]), voteKey, null);
 
   /**
    * Chamber-scope per-day division counts + the capture coverage behind them.
@@ -3051,7 +3094,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
             'view_row'
           )
         )
-        .where(anyOfViews(billKeys, 'v.bill_key'))
+        .where(anyOf(billKeys, 'v.bill_key'))
         .where('v.privacy_class', '=', 'public');
       const rows = await db
         .selectFrom(ranked.as('t'))
@@ -3162,9 +3205,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
-  const voteGroupBreakdown = async (
-    voteKey: string
-  ): Promise<Result<readonly ParliamentVoteGroupBreakdown[], ApiError>> => {
+  const voteGroupBreakdowns: ParliamentRepo['voteGroupBreakdowns'] = async (voteKeys) => {
     try {
       const rows = await db
         .selectFrom('parliament.vote_positions as vp')
@@ -3176,6 +3217,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .whereRef('vo.vote_key', '=', 'vp.vote_key')
         .where('vo.privacy_class', '=', 'public')
         .select([
+          'vp.vote_key',
           'vo.group_name',
           sql<string>`count(*) filter (
             where ${votePositionHasEffectiveChoice('vp')}
@@ -3200,27 +3242,34 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
             where vp.position_status in ('unknown_marker', 'identity_conflict')
           )`.as('unknown'),
         ])
-        .where('vp.vote_key', '=', voteKey)
+        .where(anyOf(voteKeys, 'vp.vote_key'))
         .where(votePositionPopulation('vp'))
         .where('vp.group_name_variant_count', '=', 1)
-        .groupBy('vo.group_name')
+        .groupBy(['vp.vote_key', 'vo.group_name'])
         .orderBy(sql`count(*) desc`)
+        .orderBy('vo.group_name', 'asc')
         .execute();
       return ok(
-        rows.map((r) => ({
-          groupName: r.group_name,
-          pentru: Number(r.pentru),
-          impotriva: Number(r.impotriva),
-          abtinere: Number(r.abtinere),
-          nuAVotat: Number(r.nu_a_votat),
-          conflicting: Number(r.conflicting),
-          unknown: Number(r.unknown),
-        }))
+        byKey(
+          rows,
+          (r) => r.vote_key,
+          (r) => ({
+            groupName: r.group_name,
+            pentru: Number(r.pentru),
+            impotriva: Number(r.impotriva),
+            abtinere: Number(r.abtinere),
+            nuAVotat: Number(r.nu_a_votat),
+            conflicting: Number(r.conflicting),
+            unknown: Number(r.unknown),
+          })
+        )
       );
     } catch (e) {
-      return err(databaseError('voteGroupBreakdown failed', e));
+      return err(databaseError('voteGroupBreakdowns failed', e));
     }
   };
+  const voteGroupBreakdown: ParliamentRepo['voteGroupBreakdown'] = async (voteKey) =>
+    forOne(await voteGroupBreakdowns([voteKey]), voteKey, []);
 
   const ballotResolution = async (voteKey: string): Promise<Result<BallotResolution, ApiError>> => {
     try {
@@ -3457,37 +3506,36 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
    * (so `activityCounts.votes` still equals the unfiltered connection `total`).
    * `vote_positions` stays parent-bounded by `mandate_key` (§3.1).
    */
-  const memberActivityCounts = async (
-    mandateKey: string
-  ): Promise<Result<ParliamentActivityCounts, ApiError>> => {
+  const membersActivityCounts: ParliamentRepo['membersActivityCounts'] = async (mandateKeys) => {
     // The speeches sub-count MUST use the same population rule as the speech lists, or
     // the member profile's "interventions" badge inflates by the legacy over-split
     // factor while the list beneath it shows the canonical turns. This count also feeds
     // `careerTotals.speeches` on the person view.
     const speechConds = composeWhere([
-      sql`s.mandate_key = ${mandateKey}`,
+      sql`s.mandate_key = k.mandate_key`,
       sql`s.quarantined = false`,
       SPEECH_PUBLIC,
       ...populationConds(await speechPopulation()),
     ]);
     try {
       const r = await sql<{
+        mandate_key: string;
         votes: string;
         control_items: string;
         speeches: string;
         initiatives: string;
         declarations: string;
       }>`
-        select
+        select k.mandate_key,
           (select count(*)
              from parliament.vote_positions vp
              join parliament.votes v on v.vote_key = vp.vote_key
-            where vp.mandate_key = ${mandateKey}
+            where vp.mandate_key = k.mandate_key
               and ${votePositionPopulation('vp')}
               and ${VOTE_PUBLIC})                                    as votes,
           (select count(*)
              from parliament.control_items c
-            where c.mandate_key = ${mandateKey}
+            where c.mandate_key = k.mandate_key
               and ${CONTROL_NO_MOTION}
               and ${CONTROL_PUBLIC})                                  as control_items,
           (select count(*)
@@ -3495,26 +3543,39 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
             where ${speechConds})                                     as speeches,
           (select count(*)
              from parliament.member_initiatives mi
-            where mi.mandate_key = ${mandateKey}
+            where mi.mandate_key = k.mandate_key
               and ${INITIATIVE_PUBLIC})                               as initiatives,
           (select count(*)
              from parliament.member_declarations d
-            where d.mandate_key = ${mandateKey}
+            where d.mandate_key = k.mandate_key
               and ${DECLARATION_PUBLIC})                              as declarations
+        from unnest(${mandateKeys}::text[]) as k(mandate_key)
       `.execute(db);
-      const row = r.rows[0];
-      if (row === undefined) return err(databaseError('memberActivityCounts returned no row'));
-      return ok({
-        votes: Number(row.votes),
-        controlItems: Number(row.control_items),
-        speeches: Number(row.speeches),
-        initiatives: Number(row.initiatives),
-        declarations: Number(row.declarations),
-      });
+      return ok(
+        new Map(
+          r.rows.map((row) => [
+            row.mandate_key,
+            {
+              votes: Number(row.votes),
+              controlItems: Number(row.control_items),
+              speeches: Number(row.speeches),
+              initiatives: Number(row.initiatives),
+              declarations: Number(row.declarations),
+            },
+          ])
+        )
+      );
     } catch (e) {
-      return err(databaseError('memberActivityCounts failed', e));
+      return err(databaseError('membersActivityCounts failed', e));
     }
   };
+  const memberActivityCounts: ParliamentRepo['memberActivityCounts'] = async (mandateKey) =>
+    (await membersActivityCounts([mandateKey])).andThen((counts) => {
+      const own = counts.get(mandateKey);
+      return own === undefined
+        ? err(databaseError('memberActivityCounts returned no row'))
+        : ok(own);
+    });
 
   const offsetActivity = async <T>(
     label: string,
@@ -4107,23 +4168,23 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
       page
     );
 
-  const listMemberDeclarations = async (
-    mandateKey: string
-  ): Promise<Result<readonly ParliamentDeclarationMeta[], ApiError>> => {
+  const listMemberDeclarations: ParliamentRepo['listMemberDeclarations'] = async (mandateKeys) => {
     try {
       const rows = await db
         .selectFrom('parliament.member_declarations as d')
         .select([
+          'd.mandate_key',
           'd.declaration_type',
           sql<string | null>`d.declaration_date::text`.as('declaration_date'),
           'd.label',
           'd.file_url',
         ])
-        .where('d.mandate_key', '=', mandateKey)
+        .where(anyOf(mandateKeys, 'd.mandate_key'))
         .where(sql<SqlBool>`${DECLARATION_PUBLIC}`)
         .orderBy('d.declaration_date', 'desc')
+        .orderBy('d.declaration_id', 'asc')
         .execute();
-      return ok(rows.map(mapDeclaration));
+      return ok(byKey(rows, (row) => row.mandate_key, mapDeclaration));
     } catch (e) {
       return err(databaseError('listMemberDeclarations failed', e));
     }
@@ -4836,20 +4897,21 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     }
   };
 
-  const listMemberCommitteeMemberships = async (
-    mandateKey: string
-  ): Promise<Result<readonly ParliamentCommitteeMembership[], ApiError>> => {
+  const listMemberCommitteeMemberships: ParliamentRepo['listMemberCommitteeMemberships'] = async (
+    mandateKeys
+  ) => {
     try {
-      // The member's committee seats: cdep by mandate_key; senate_committee via the
-      // attr join when this member is a CURRENTLY-SEATED senator. The committee is
+      // Each member's committee seats: cdep by mandate_key; senate_committee via the
+      // attr join when the member is a CURRENTLY-SEATED senator. The committee is
       // the soft-link (nullable). No member_name / group / role_raw (PDL-003).
       const rows = await db
         .selectFrom('parliament.committee_memberships as cm')
         .innerJoin('parliament.members as m', (join) =>
-          join.on(sql<boolean>`m.mandate_key = ${mandateKey}`).on(MEMBER_PUBLIC)
+          join.on(anyOf(mandateKeys, 'm.mandate_key')).on(MEMBER_PUBLIC)
         )
         .leftJoin('parliament.committees as co', 'co.committee_key', 'cm.committee_key')
         .select([
+          'm.mandate_key as seat_of',
           ...COMMITTEE_SELECT,
           'cm.membership_key',
           'cm.role as membership_role',
@@ -4861,36 +4923,39 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
         .where('cm.membership_source', 'in', ['cdep_committee', 'senate_committee'])
         .where(SENATE_ROSTER_JOIN)
         .orderBy(
-          sql`(cm.left_date is null) desc, cm.joined_date desc nulls last, co.name asc nulls last`
+          sql`(cm.left_date is null) desc, cm.joined_date desc nulls last, co.name asc nulls last,
+            cm.membership_key asc`
         )
-        // Empirically safe: a member holds single-digit committee seats (measured live
-        // 2026-07-06; busiest members ≤ a handful) — the 200 cap never truncates.
-        .limit(200)
+        // No cap: a member holds single-digit committee seats (measured live 2026-07-06).
         .execute();
       return ok(
-        rows.map((r) => {
-          const row = r as CommitteeMembershipCoreRow & {
-            committee_key: string | null;
-            chamber: string | null;
-            name: string | null;
-            legislature: string | null;
-            committee_type: string | null;
-            source_url: string | null;
-          };
-          // The committee soft-link (null only if the FK was unresolved).
-          const committee =
-            row.committee_key !== null && row.source_url !== null
-              ? mapCommittee({
-                  committee_key: row.committee_key,
-                  chamber: row.chamber,
-                  name: row.name ?? '',
-                  legislature: row.legislature,
-                  committee_type: row.committee_type,
-                  source_url: row.source_url,
-                })
-              : null;
-          return mapCommitteeMembership(row, committee, null);
-        })
+        byKey(
+          rows,
+          (r) => r.seat_of,
+          (r) => {
+            const row = r as CommitteeMembershipCoreRow & {
+              committee_key: string | null;
+              chamber: string | null;
+              name: string | null;
+              legislature: string | null;
+              committee_type: string | null;
+              source_url: string | null;
+            };
+            // The committee soft-link (null only if the FK was unresolved).
+            const committee =
+              row.committee_key !== null && row.source_url !== null
+                ? mapCommittee({
+                    committee_key: row.committee_key,
+                    chamber: row.chamber,
+                    name: row.name ?? '',
+                    legislature: row.legislature,
+                    committee_type: row.committee_type,
+                    source_url: row.source_url,
+                  })
+                : null;
+            return mapCommitteeMembership(row, committee, null);
+          }
+        )
       );
     } catch (e) {
       return err(databaseError('listMemberCommitteeMemberships failed', e));
@@ -5153,12 +5218,14 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     latestLegislature,
     listMembers,
     findMember,
+    findMembers,
     listGroupCounts,
     listSeats,
     listConstituencies,
     listGroupMembers,
-    findGroup,
+    findGroups,
     findPerson,
+    findPersons,
     listPersonMandates,
     listGroupIntervals,
     listGroupIntervalsForPerson,
@@ -5170,6 +5237,7 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     billStatusCounts,
     promulgatedLaws,
     findBill,
+    findBills,
     getBillDossierViewKeys,
     getBillEvents,
     listAgendas,
@@ -5182,15 +5250,18 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
     listVotes,
     getVoteLinks,
     findVote,
+    findVotes,
     listVotesForBill,
     listVoteRecords,
     voteGroupBreakdown,
+    voteGroupBreakdowns,
     ballotResolution,
     listMemberVotes,
     memberVoteActivity,
     voteActivity,
     billActivity,
     memberActivityCounts,
+    membersActivityCounts,
     listMemberControlItems,
     listMemberSpeeches,
     listMemberSpeechesCursor,

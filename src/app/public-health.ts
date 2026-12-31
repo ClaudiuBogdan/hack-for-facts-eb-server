@@ -6,9 +6,12 @@
  * TLS and pool details), which belongs in the log, not in a public body. The
  * public body keeps status + latency and a coded reason.
  */
-import type { HealthReport, ServiceStatus } from '../modules/shared/index.js';
-
-export type PublicServiceReason = 'timeout' | 'error';
+import {
+  publicServiceReason,
+  type HealthReport,
+  type PublicServiceReason,
+  type ServiceStatus,
+} from '../modules/shared/index.js';
 
 export interface PublicServiceStatus {
   readonly status: ServiceStatus['status'];
@@ -26,13 +29,14 @@ export interface PublicHealthReport {
 
 const DEPENDENCIES = ['postgres', 'meilisearch', 'opensearch', 'synthetic'] as const;
 
-export const publicServiceStatus = (s: ServiceStatus): PublicServiceStatus => ({
-  status: s.status,
-  ...(s.latencyMs !== undefined && { latencyMs: s.latencyMs }),
-  ...(s.status === 'error' && {
-    reason: s.error === 'health probe timeout' ? 'timeout' : 'error',
-  }),
-});
+export const publicServiceStatus = (s: ServiceStatus): PublicServiceStatus => {
+  const reason = publicServiceReason(s);
+  return {
+    status: s.status,
+    ...(s.latencyMs !== undefined && { latencyMs: s.latencyMs }),
+    ...(reason !== undefined && { reason }),
+  };
+};
 
 /** The sanitized body plus the raw per-dependency errors for the log. */
 export const publicHealthReport = (

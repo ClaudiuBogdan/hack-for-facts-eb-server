@@ -777,7 +777,8 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
               sourceAct: isV2(parent)
                 ? citing === null
                   ? null
-                  : actLoader.load(citing)
+                  : // Read when the question selects it.
+                    () => actLoader.load(citing)
                 : sourceAct,
             };
           }),
@@ -903,7 +904,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
         parent.targetExternalActId === null
           ? null
           : unwrap(await getExternalAct(graph, parent.targetExternalActId)),
-      // sourceAct is provided eagerly by the incoming-edge resolver above.
+      // sourceAct is provided by the incoming-edge resolver above.
     },
 
     LegalSectionHit: {

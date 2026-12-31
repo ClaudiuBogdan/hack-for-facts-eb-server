@@ -212,7 +212,7 @@ async function executeContextQuery(repo: InsRepo, lookup = identity().territoryF
   const operation = { requestId: 'one-operation' };
   const selected = vi.fn(async (context: unknown) => {
     expect(context).toBe(operation);
-    return repo;
+    return ok(repo);
   });
   const unbound = new Proxy({} as InsRepo, {
     get: () => {
@@ -261,6 +261,37 @@ describe('native entity INS GraphQL projection', () => {
     expect((await module.contributor.profileSlice?.('123'))?._unsafeUnwrap()).toMatchObject({
       data: { territoryCode: '54975', datasetCount: 1 },
     });
+  });
+  it('asks for the operation repository only once the area is known, and never without one', async () => {
+    let sessions = 0;
+    const ask = (area: Promise<Territory | null>): Promise<unknown> => {
+      sessions = 0;
+      const { Entity } = makeInsLegacyResolvers({
+        repo: repository(),
+        territoryForCui: async () => ok(await area),
+        repoForContext: async () => {
+          sessions += 1;
+          return ok(repository());
+        },
+      }) as { Entity: { ins: (...args: unknown[]) => Promise<unknown> } };
+      return Entity.ins({ cui: '123' }, {}, {});
+    };
+    let know!: (area: Territory) => void;
+    const answer = ask(new Promise((resolve) => (know = resolve)));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(sessions).toBe(0);
+    know(anchor());
+    expect(await answer).toMatchObject({ territoryCode: '54975', datasetCount: 1 });
+    expect(sessions).toBe(1);
+    expect(await ask(Promise.resolve(null))).toBeNull();
+    expect(sessions).toBe(0);
+  });
+  it('answers an unopened session as an error, not as a throw', async () => {
+    for (const type of ['Timeout', 'ServiceUnavailable'] as const) {
+      const refused = { type, message: 'refused' };
+      const contributor = makeInsContributor(async () => err(refused), identity());
+      expect((await contributor.profileSlice('123'))._unsafeUnwrapErr()).toEqual(refused);
+    }
   });
   it('surfaces a bridge failure as a field error while preserving unrelated native data', async () => {
     const repo = repository();
