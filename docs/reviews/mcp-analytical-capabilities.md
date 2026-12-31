@@ -201,6 +201,25 @@ The first command compares the original labels with the current ones on the same
 
 The second checks example arguments against the advertised schemas and sends them through the local HTTP handler with dummy backends. It also checks the optional fiscal year, population calculation and short article. An expected connection failure tells us the input reached a backend boundary. Supplier disclosure remains enabled. The direct-acquisition probe accepts its specific unreadable-publication failure. An unrelated unavailability still fails. Use the domain tests for the actual evidence, arithmetic and privacy decisions.
 
+## Check which filters reach a tool
+
+The server can validate only the arguments it receives. A provider request can contain a field the client drops. An existing lookup may then return an ordinary success for a different scope.
+
+The optional macOS check uses an isolated OpenCode client, a scripted model on loopback and one synthetic operation. It sends a valid nested selection with `false` and `null`, then separate inputs with an undeclared top-level or nested key. It uses no account or external service.
+
+```sh
+python3 -B -m unittest discover -s scripts/mcp-eval -p test_refresh_probe.py
+python3 -B scripts/mcp-eval/startup_probe.py --arguments
+```
+
+- `preserved` means the fixture received the same decoded fields, values and types. Key order is ignored. The check distinguishes an integer from its decimal representation. The fixture accepts the valid control and rejects intact invalid requests.
+- `stripped` means a request with an extra field arrived as the exact valid control. The server cannot recover the missing restriction.
+- `changed` means another transformation. `unobserved` and `multiple` cannot prove delivery of one intact request. A client can reject invalid input before sending it.
+
+A nonzero exit means at least one path failed to demonstrate intact delivery. OpenCode 2.6.4 using the prestarted local fixture (`warm` with the legacy protocol) retained the valid case and stripped both undeclared keys. In that run the fixture accepted all three delivered inputs. The rejection case runs separately in the protocol tests. Treat this as a host diagnostic. A direct SDK rejection tests a different boundary. Always score the returned selection and answer separately.
+
+For example, `get_company_financials` accepts `fiscalYear`. If a client drops an unsupported `year`, the method returns history. A 2024 claim still needs a reported 2024 filing. For procurement, check the exact buyer and supplier in the returned query before attributing an amount to either one.
+
 ## Check an OpenCode menu change
 
 This optional macOS check requires the local OpenCode CLI at `~/.opencode/bin/opencode`. Use the version printed by the check in any comparison. A temporary client and a loopback responder simulate a model that selects a fixture operation whenever the next request offers it. No model account is required.

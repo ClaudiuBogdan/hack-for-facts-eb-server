@@ -9,6 +9,43 @@ import time
 EXPAND = "expand_tools"
 READ = "read_fixture"
 MODES = ("initial", "reply-first", "list-first")
+FILTERS = ("valid", "top", "nested")
+FILTER_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "scope": {"type": "object", "additionalProperties": False,
+                  "properties": {"year": {"type": "integer"}}, "required": ["year"]},
+        "includeText": {"type": "boolean"},
+        "fiscalYear": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+    },
+    "required": ["scope"],
+}
+
+
+def filter_args(mode):
+    args = {"scope": {"year": 2024}, "includeText": False, "fiscalYear": None}
+    if mode == "top":
+        args["excludeTransfers"] = True
+    elif mode == "nested":
+        args["scope"]["buyerCui"] = "860101"
+    return args
+
+
+def compare_input(mode, args):
+    # JSON separates booleans from integers even when Python equality does not.
+    value = json.dumps(args, sort_keys=True)
+    if value == json.dumps(filter_args(mode), sort_keys=True):
+        return "preserved"
+    if mode != "valid" and value == json.dumps(filter_args("valid"), sort_keys=True):
+        return "stripped"
+    return "changed"
+
+
+def delivery(events):
+    results = [s.partition(":")[2] for s in events if s.startswith("input:")]
+    if len(results) != 1:
+        return "multiple" if results else "unobserved"
+    return results[0]
 
 
 def log(root, event):
@@ -17,12 +54,14 @@ def log(root, event):
 
 
 def call_for(mode, step, names):
-    op = EXPAND if mode != "initial" and step == 0 else READ
-    if step > int(mode != "initial") or "transparenta_" + op not in names:
+    expand = mode in ("list-first", "reply-first")
+    op = EXPAND if expand and step == 0 else READ
+    args = filter_args(mode) if mode in FILTERS else {}
+    if step > int(expand) or "transparenta_" + op not in names:
         return None
     return {"role": "assistant", "tool_calls": [
         {"index": 0, "id": f"probe{step}", "type": "function",
-         "function": {"name": "transparenta_" + op, "arguments": "{}"}}]}
+         "function": {"name": "transparenta_" + op, "arguments": json.dumps(args)}}]}
 
 
 def observed(mode, requests, events):
@@ -45,7 +84,8 @@ def observed(mode, requests, events):
 def serve(mode, timeout=1.5):
     """Single switch. Wait only for a list received after the notification."""
     root = Path.cwd()
-    active = READ if mode == "initial" else EXPAND
+    active = READ if mode == "initial" or mode in FILTERS else EXPAND
+    schema = FILTER_SCHEMA if mode in FILTERS else {"type": "object", "properties": {}}
     pending = None
     buffer = b""
 
@@ -88,12 +128,19 @@ def serve(mode, timeout=1.5):
                 marker = "new-list" if active == READ else "old-list"
                 log(root, "queued-list" if pending is not None and not eligible else marker)
                 send(id=i, result={"tools": [{"name": active, "description": "Synthetic probe",
-                                              "inputSchema": {"type": "object", "properties": {}}}]})
+                                              "inputSchema": schema}]})
                 if eligible and pending is not None:
                     log(root, "reply")
                     reply(pending[0], "Ready")
                     pending = None
             elif method == "tools/call" and args.get("name") == active and pending is None:
+                if mode in FILTERS:
+                    state = compare_input(mode, args.get("arguments"))
+                    log(root, "input:" + state)
+                    # Only the exact valid object is safe to accept. Losing an extra
+                    # field produces that same object, which is the failure under test.
+                    reply(i, state, failed=state == "changed" or (mode != "valid" and state == "preserved"))
+                    continue
                 if active == READ:
                     log(root, "read")
                     reply(i, "OK")
@@ -111,6 +158,6 @@ def serve(mode, timeout=1.5):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in MODES or sys.argv[2] != "--warm":
-        sys.exit("Run the startup probe with --refresh")
+    if len(sys.argv) != 3 or sys.argv[1] not in MODES + FILTERS or sys.argv[2] != "--warm":
+        sys.exit("Run the startup probe with --refresh or --arguments")
     serve(sys.argv[1])
