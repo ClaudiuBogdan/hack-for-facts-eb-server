@@ -1463,12 +1463,9 @@ ${DATASETS_LIST_TYPEDEFS}`,
       ...(userDatabase !== undefined && { userDatabase }),
       ...(procurementDatabase !== undefined && { procurementDatabase }),
     };
-    const ready =
-      Object.values(pools).every((pool) => pool.ok) &&
-      (queueRedis === undefined || queueRedis.status === 'healthy');
-    if (!ready) {
-      app.log.warn({ event: 'ready_failed', ...pools, queueRedis }, 'Readiness check failed');
-    }
+    // The queue carries background work: pages are served without it, so its state is only shown.
+    const ready = Object.values(pools).every((pool) => pool.ok);
+    if (!ready) app.log.warn({ event: 'ready_failed', ...pools }, 'Readiness check failed');
     const { ok: answers, ms: latencyMs, reason } = postgres;
     return reply
       .header('Cache-Control', 'no-store')
