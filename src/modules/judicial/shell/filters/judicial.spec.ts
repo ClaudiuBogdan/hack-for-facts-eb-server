@@ -279,8 +279,8 @@ export const judicialDecisionsSpec: CollectionFilterSpec = {
 /**
  * The `judicial_decision_subject_links` collection, at LINK grain. ANCHOR RULE
  * (enforced in the repo): EXACTLY ONE of `decisionId.eq`, or the complete
- * `subjectKind.eq` + `subjectRef.eq` pair. `validationStatus` only narrows an
- * anchored read. Sort: linkId DESC only.
+ * `subjectKind.eq` + `subjectRef.eq` pair. Only accepted links are served;
+ * `validationStatus` narrows an anchored read of them. Sort: linkId DESC only.
  */
 export const judicialDecisionSubjectLinksSpec: CollectionFilterSpec = {
   collection: 'judicial_decision_subject_links',

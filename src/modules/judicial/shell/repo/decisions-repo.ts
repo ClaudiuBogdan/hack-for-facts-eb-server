@@ -68,6 +68,8 @@ type Db = Kysely<ProdDatabase>;
 // ── selections (named stored columns only) ─────────────────────────────────────
 
 const publicDecision = sql`d.privacy_class = 'public'`;
+/** A subject link is served once it is accepted; a status filter narrows the accepted ones only. */
+const acceptedLink = sql`l.validation_status = 'accepted'`;
 
 const DECISION_SELECT = sql`
   d.decision_id::text as decision_id, d.issuing_body, d.source_system, d.source_ref,
@@ -576,7 +578,7 @@ export const makeJudicialDecisionRepo = (db: Db): JudicialDecisionRepo => {
                ${exactTimestampText(sql`l.updated_at`)} as updated_at
         from justice.decision_subject_links l
         join justice.decisions d on d.decision_id = l.decision_id and ${publicDecision}
-        where ${composeWhere(conds)}
+        where ${acceptedLink} and ${composeWhere(conds)}
         order by l.link_id desc
         limit ${limit + 1}
       `.execute(db);
