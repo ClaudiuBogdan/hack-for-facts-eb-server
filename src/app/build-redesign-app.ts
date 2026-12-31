@@ -361,6 +361,7 @@ const SHARED_DEFAULT_MODULES = [
  */
 const KEEP_ALIVE_MS = 3_700_000;
 
+const READY_PATH = '/api/v1/ready';
 /** How long the traffic gate waits for an answer of the purchases' or the user-data pool. */
 const POOL_CHECK_LIMIT_MS = 3_000;
 
@@ -391,7 +392,9 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
   // from a request hook).
   registerUsageSignals(app);
 
-  app.addHook('onResponse', async (_request, reply) => {
+  app.addHook('onResponse', async (request, reply) => {
+    // Readiness failures are logged separately.
+    if (reply.statusCode === 503 && request.routeOptions.url === READY_PATH) return;
     if (reply.statusCode >= 500 && reply.statusCode <= 599) {
       app.log.error({ event: 'transparenta.http.5xx' }, 'HTTP server error');
     }
@@ -1451,7 +1454,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
     return reply.code(200).send({ ...publicReport, ...dependencies });
   });
 
-  app.get('/api/v1/ready', { logLevel: 'silent' }, async (_request, reply) => {
+  app.get(READY_PATH, { logLevel: 'silent' }, async (_request, reply) => {
     const [postgres, userDatabase, procurementDatabase, queueRedis] = await Promise.all([
       kernel.servingDatabaseReady(),
       userDataReady?.(),

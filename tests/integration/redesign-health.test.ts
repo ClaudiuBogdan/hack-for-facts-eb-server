@@ -188,8 +188,10 @@ describe('a failed readiness check', () => {
         opensearchUrl: '',
       },
     });
+    app.get('/api/v1/fails', (_request, reply) => reply.code(503).send());
     try {
       const warn = vi.spyOn(app.log, 'warn');
+      const error = vi.spyOn(app.log, 'error');
       kernel.servingDatabaseReady = async () => ANSWERED;
       const response = await app.inject('/api/v1/ready');
       expect(response.statusCode).toBe(503);
@@ -214,6 +216,13 @@ describe('a failed readiness check', () => {
         ],
       ]);
       expect(response.body).not.toMatch(/secret|127\.0\.0\.1|ECONNREFUSED/u);
+      expect(error).not.toHaveBeenCalled();
+      const line = [{ event: 'transparenta.http.5xx' }, 'HTTP server error'];
+      expect((await app.inject('/api/v1/fails')).statusCode).toBe(503);
+      expect(error.mock.calls).toEqual([line]);
+      kernel.servingDatabaseReady = () => Promise.reject(new Error('unexpected'));
+      expect((await app.inject('/api/v1/ready')).statusCode).toBe(500);
+      expect(error.mock.calls.filter(([, text]) => text === line[1])).toHaveLength(2);
     } finally {
       await app.close();
     }
