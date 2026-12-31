@@ -1,0 +1,114 @@
+/**
+ * Eurostat MCP tools, over the same reads as REST and GraphQL. The zod shapes describe the
+ * arguments to a host; `decodeRequest` (in the reader) stays the rule. Callers are rate limited
+ * by the `/api/v1/mcp` route.
+ */
+import { z } from 'zod';
+
+import { mcpToolError, type KernelMcpTool } from '@/modules/shared/index.js';
+
+import { MCP_MAX_BYTES, type EurostatReader } from './reader.js';
+import { DEFAULT_LIMIT, MAX_LIMIT } from './requests.js';
+
+import type { Operation } from '../core/types.js';
+
+const publication = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/u)
+  .optional()
+  .describe('Release id from an earlier answer. Omit for the current release.');
+const code = z.string().min(1).max(64).describe('Dataset code from search_eurostat_datasets.');
+const filters = z
+  .record(z.string().min(1).max(64), z.string().min(1).max(128))
+  .describe('Axis name to member code, e.g. {"geo":"RO","unit":"PC_GDP"}.');
+const period = z.string().min(4).max(16).optional().describe('One period, e.g. 2024 or 2024-Q1.');
+const page = {
+  limit: z.number().int().min(1).max(MAX_LIMIT).default(DEFAULT_LIMIT),
+  after: z
+    .number()
+    .int()
+    .min(0)
+    .default(0)
+    .describe('The next value of the previous page. Send its publication too.'),
+};
+
+const CELLS =
+  'A null value with status=missing means Eurostat has no value there, never zero. flag holds the Eurostat flags (p provisional, e estimated, b break in series).';
+
+export const makeEurostatMcpTools = (reader: EurostatReader): readonly KernelMcpTool[] => {
+  const tool = (
+    operation: Operation,
+    summary: string,
+    definition: Pick<KernelMcpTool, 'name' | 'title' | 'description' | 'inputShape'>
+  ): KernelMcpTool => ({
+    ...definition,
+    strictInput: true,
+    async handler(args) {
+      const kind = `eurostat_${operation}`;
+      const answer = await reader.read(operation, args, MCP_MAX_BYTES);
+      if (answer.isErr()) return mcpToolError(kind, answer.error);
+      const { input, value } = answer.value;
+      return { ok: true, kind, query: input, item: value, summary };
+    },
+  });
+
+  return [
+    tool(
+      'search',
+      'Datasets of one published Eurostat release. available=false means only the catalog entry is here; use sourceUrl for the values.',
+      {
+        name: 'search_eurostat_datasets',
+        title: 'Search Eurostat datasets',
+        description:
+          'Finds Eurostat datasets (statistici europene) by code or title words in the published catalog. Reports whether the values are available here and links to the official page. A null hasRomania or hasUnion means not known.',
+        inputShape: {
+          q: z.string().max(200).optional().describe('Dataset code or title words.'),
+          publication,
+          ...page,
+        },
+      }
+    ),
+    tool('describe', 'Structure and source of one Eurostat dataset in one published release.', {
+      name: 'describe_eurostat_dataset',
+      title: 'Describe a Eurostat dataset',
+      description:
+        'One Eurostat dataset: its axes, periods, series and missing-value counts, source link and whether its values are available here. Read it before asking for series.',
+      inputShape: { code, publication },
+    }),
+    tool('members', 'Member codes of one axis. next is null on the last page.', {
+      name: 'list_eurostat_dimension_values',
+      title: 'List Eurostat dimension values',
+      description:
+        'The member codes of one axis (geo, unit, na_item, …) of a Eurostat dataset, for use as filters.',
+      inputShape: {
+        code,
+        axis: z
+          .string()
+          .min(1)
+          .max(64)
+          .describe('Axis name from describe_eurostat_dataset, or time for the periods.'),
+        publication,
+        ...page,
+      },
+    }),
+    tool('series', `Series of one published release. ${CELLS}`, {
+      name: 'get_eurostat_series',
+      title: 'Get Eurostat series',
+      description: `Values over time of a Eurostat dataset for the given axis filters. ${CELLS} Each series has its own unit; do not add series together.`,
+      inputShape: { code, filters: filters.optional(), period, publication, ...page },
+    }),
+    tool('compare', `Two series that differ only by geography. ${CELLS}`, {
+      name: 'compare_eurostat_series',
+      title: 'Compare Eurostat geographies',
+      description:
+        'Compares one Eurostat series with the same series of a peer geography, e.g. RO with EU27_2020. The filters must pin every axis, geo included, to one member.',
+      inputShape: {
+        code,
+        filters,
+        peer: z.string().min(1).max(128).describe('The geo member to compare with.'),
+        period,
+        publication,
+      },
+    }),
+  ];
+};

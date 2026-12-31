@@ -417,6 +417,36 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'graphql',
+    name: 'Query.eurostatDatasets',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'limit' },
+      { kind: 'offset', path: 'after' },
+    ],
+    reason: 'Statistics (Eurostat): chart series and pickers, not an index list.',
+  },
+  {
+    transport: 'graphql',
+    name: 'Query.eurostatDimensionValues',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'limit' },
+      { kind: 'offset', path: 'after' },
+    ],
+    reason: 'Statistics (Eurostat): chart series and pickers, not an index list.',
+  },
+  {
+    transport: 'graphql',
+    name: 'Query.eurostatSeries',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'limit' },
+      { kind: 'offset', path: 'after' },
+    ],
+    reason: 'Statistics (Eurostat): chart series and pickers, not an index list.',
+  },
+  {
+    transport: 'graphql',
     name: 'Query.functionalClassifications',
     access: 'open',
     args: [
@@ -1198,6 +1228,16 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'mcp',
+    name: 'get_eurostat_series',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'limit' },
+      { kind: 'offset', path: 'after' },
+    ],
+    reason: 'Statistics (Eurostat): chart series and pickers, not an index list.',
+  },
+  {
+    transport: 'mcp',
     name: 'get_ins_series',
     access: 'open',
     args: [
@@ -1327,6 +1367,16 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
       { kind: 'page', path: 'page' },
       { kind: 'size', path: 'pageSize' },
     ],
+  },
+  {
+    transport: 'mcp',
+    name: 'list_eurostat_dimension_values',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'limit' },
+      { kind: 'offset', path: 'after' },
+    ],
+    reason: 'Statistics (Eurostat): chart series and pickers, not an index list.',
   },
   {
     transport: 'mcp',
@@ -1564,6 +1614,16 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
   },
   {
     transport: 'mcp',
+    name: 'search_eurostat_datasets',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'limit' },
+      { kind: 'offset', path: 'after' },
+    ],
+    reason: 'Statistics (Eurostat): chart series and pickers, not an index list.',
+  },
+  {
+    transport: 'mcp',
     name: 'search_ins_datasets',
     access: 'open',
     args: [{ kind: 'size', path: 'limit' }],
@@ -1695,6 +1755,36 @@ export const PAGED_SURFACES: readonly PagedSurface[] = [
     access: 'open',
     args: [],
     reason: 'Unpaged public UAT analysis for one occurrence and office.',
+  },
+  {
+    transport: 'rest',
+    name: 'GET /api/v1/eurostat/members',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'query.limit' },
+      { kind: 'offset', path: 'query.after' },
+    ],
+    reason: 'Statistics (Eurostat): chart series and pickers, not an index list.',
+  },
+  {
+    transport: 'rest',
+    name: 'GET /api/v1/eurostat/search',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'query.limit' },
+      { kind: 'offset', path: 'query.after' },
+    ],
+    reason: 'Statistics (Eurostat): chart series and pickers, not an index list.',
+  },
+  {
+    transport: 'rest',
+    name: 'GET /api/v1/eurostat/series',
+    access: 'open',
+    args: [
+      { kind: 'size', path: 'query.limit' },
+      { kind: 'offset', path: 'query.after' },
+    ],
+    reason: 'Statistics (Eurostat): chart series and pickers, not an index list.',
   },
   {
     transport: 'rest',
@@ -2062,6 +2152,17 @@ export const SAME_DATA_GROUPS: readonly (readonly string[])[] = [
   ],
   ['graphql Query.parliamentStenogramSessions', 'mcp search_parliament_stenogram_sessions'],
   ['graphql Query.parliamentStenogramSession', 'mcp get_parliament_stenogram_session'],
+  [
+    'graphql Query.eurostatDatasets',
+    'mcp search_eurostat_datasets',
+    'rest GET /api/v1/eurostat/search',
+  ],
+  [
+    'graphql Query.eurostatDimensionValues',
+    'mcp list_eurostat_dimension_values',
+    'rest GET /api/v1/eurostat/members',
+  ],
+  ['graphql Query.eurostatSeries', 'mcp get_eurostat_series', 'rest GET /api/v1/eurostat/series'],
   ['graphql Query.electionIssueDescriptions', 'rest GET /api/v1/elections/issue-descriptions'],
   ['graphql Query.electionUatTable', 'rest GET /api/v1/elections/uat-table'],
   ['graphql Query.electionEvents', 'mcp list_election_events', 'rest GET /api/v1/elections/events'],

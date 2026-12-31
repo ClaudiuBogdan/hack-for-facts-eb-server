@@ -92,6 +92,7 @@ import {
   makeDatasetsListResolvers,
 } from '../modules/datasets/index.js';
 import { makeElectionsModule } from '../modules/elections/index.js';
+import { EUROSTAT_REST_PREFIX, makeEurostatModule } from '../modules/eurostat/index.js';
 import { makeDbHealthChecker } from '../modules/health/index.js';
 import { makeInsNativeModule, type InsReadSession } from '../modules/ins-native/index.js';
 import { makeJudicialModule, makeUsualCounts } from '../modules/judicial/index.js';
@@ -191,6 +192,7 @@ export interface BuildRedesignAppDeps {
     | 'public-enterprises'
     | 'court-audits'
     | 'elections'
+    | 'eurostat'
     | 'pnrr'
     | 'reference'
     | 'budget'
@@ -218,6 +220,8 @@ export interface BuildRedesignAppDeps {
   readonly anafSecondaryLinksEnabled?: boolean;
   /** Enabled only after the Elections catalog reads are plan-qualified on the serving DB. */
   readonly electionsEnabled?: boolean;
+  /** Enabled only after schema `eurostat` holds a published release (env EUROSTAT_ENABLED). */
+  readonly eurostatEnabled?: boolean;
   /** Offer the judicial case list by legal act (GraphQL, REST, MCP). Off by default. */
   readonly judicialCasesByActEnabled?: boolean;
   /** Procurement composition (ClickHouse, record-list search, DA window), validated by the entrypoint. */
@@ -339,6 +343,7 @@ const SHARED_DEFAULT_MODULES = [
   'public-enterprises',
   'court-audits',
   'elections',
+  'eurostat',
   'pnrr',
   'reference',
   'budget',
@@ -649,6 +654,7 @@ export const registerRedesignSurface = async (
   let judicialRoutes: import('fastify').FastifyPluginAsync | undefined;
   let electionsRoutes: import('fastify').FastifyPluginAsync | undefined;
   let ngoRoutes: import('fastify').FastifyPluginCallback | undefined;
+  let eurostatRoutes: import('fastify').FastifyPluginCallback | undefined;
   // The sitemap candidates of the enabled modules' pages (kernel `/api/v1/sitemap`, step 1).
   const sitemapSources: SitemapListSource[] = [];
   let procurementDaRoutes: import('fastify').FastifyPluginAsync | undefined;
@@ -710,6 +716,14 @@ export const registerRedesignSurface = async (
     moduleMcpTools.push(...elections.mcpTools);
     electionsRoutes = elections.restPlugin;
     sitemapSources.push(...elections.sitemapSources);
+  }
+
+  if (enabledModules.includes('eurostat') && deps.eurostatEnabled === true) {
+    const eurostat = makeEurostatModule({ db: kernel.db, logger: app.log });
+    moduleSlices.push(eurostat.graphqlSlice);
+    moduleResolvers.push(eurostat.graphqlResolvers);
+    moduleMcpTools.push(...eurostat.mcpTools);
+    eurostatRoutes = eurostat.restPlugin;
   }
 
   if (enabledModules.includes('pnrr')) {
@@ -1253,6 +1267,9 @@ ${DATASETS_LIST_TYPEDEFS}`,
   }
   if (electionsRoutes !== undefined) {
     await app.register(electionsRoutes, { prefix: '/api/v1/elections' });
+  }
+  if (eurostatRoutes !== undefined) {
+    await app.register(eurostatRoutes, { prefix: EUROSTAT_REST_PREFIX });
   }
 
   // ── Sitemap key lists (owner-approved design and storage, 1 Dec 2026; step 1) ──

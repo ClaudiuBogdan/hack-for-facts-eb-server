@@ -51,6 +51,8 @@ const RedesignEnvSchema = Type.Object({
   PUBLIC_ENTERPRISES_ENABLED: Type.Optional(Type.String()),
   ANAF_SECONDARY_LINKS_ENABLED: Type.Optional(Type.String()),
   ELECTIONS_ENABLED: Type.Optional(Type.String()),
+  /** 'true' serves the Eurostat module; standalone server only. Off by default. */
+  EUROSTAT_ENABLED: Type.Optional(Type.String()),
   /** 'true' offers the case list by legal act (GraphQL, REST, MCP). Off by default. */
   JUDICIAL_CASES_BY_ACT_ENABLED: Type.Optional(Type.String()),
   /** Paging access (owner, 1 Dec 2026): 'true' gates later pages of index lists. Off by default. */
@@ -224,6 +226,8 @@ export interface RedesignConfig {
   readonly publicEnterprisesEnabled?: boolean;
   readonly anafSecondaryLinksEnabled?: boolean;
   readonly electionsEnabled?: boolean;
+  /** The Eurostat module; standalone server only. */
+  readonly eurostatEnabled?: boolean;
   readonly judicialCasesByActEnabled?: boolean;
   /** PAGING_AUTH_ENFORCED: anonymous callers read only the first page of gated lists. */
   readonly pagingAuthEnforced: boolean;
@@ -293,6 +297,7 @@ const parseIntOr = (raw: string | undefined, fallback: number): number => {
  * the platform's `env.ts` accepts cannot fail the platform boot.
  */
 const STANDALONE_ONLY_KEYS = [
+  'EUROSTAT_ENABLED',
   'PORT',
   'HOST',
   'LOG_LEVEL',
@@ -828,6 +833,7 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
     ...composeEmbeddedKernel(e),
     pagingAuthEnforced: e.PAGING_AUTH_ENFORCED === 'true',
     ngoFinderEnabled: e.NGO_FINDER_ENABLED === 'true',
+    eurostatEnabled: e.EUROSTAT_ENABLED === 'true',
     ...(mcpOAuthResource !== undefined && { mcpOAuthResource }),
     ...(e.OPENAI_APPS_CHALLENGE !== undefined && { openaiAppsChallenge: e.OPENAI_APPS_CHALLENGE }),
     ...(companiesAnalytics !== undefined && { companiesAnalytics }),

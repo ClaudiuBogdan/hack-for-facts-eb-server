@@ -1,0 +1,169 @@
+/** Catalogue search, and the structure of one dataset. */
+import { sql } from 'kysely';
+
+import { foldDiacritics } from '@/modules/shared/index.js';
+
+import {
+  EurostatError,
+  loadDataset,
+  pageOf,
+  servedMetadata,
+  toMetadata,
+  type Release,
+  type Trx,
+} from './release.js';
+import { periodSpans } from '../../core/observations.js';
+
+import type { Input, Responses } from '../../core/types.js';
+
+/** Words that say nothing about a topic. The rest must all be in `search_text`. */
+const STOP_WORDS = new Set(
+  'a al ale and by care cu de din for from in la of on per pe pentru si the to'.split(' ')
+);
+const SAMPLE = 10;
+/** The name `members` accepts for the periods, which are not a source axis. */
+const TIME = 'time';
+
+const wordsOf = (folded: string): readonly string[] => {
+  const words = [...new Set(folded.split(/[\s,;:()"'?!]+/u).filter((word) => word !== ''))];
+  const topical = words.filter((word) => !STOP_WORDS.has(word));
+  return topical.length > 0 ? topical : words;
+};
+
+interface HitRow {
+  readonly code: string;
+  readonly title: string;
+  readonly source_url: string;
+  readonly updated: string;
+  readonly metadata: Readonly<Record<string, unknown>>;
+  readonly available: boolean;
+}
+
+/**
+ * Order: the exact code, codes that start with the text, the whole phrase from the start of a
+ * word ("rent" also matches "current", but lower), then the other matches; within each, datasets
+ * with values first. The indexed search text starts with the folded product code.
+ */
+export const search = async (
+  trx: Trx,
+  release: Release,
+  input: Input
+): Promise<Responses['search']> => {
+  const { limit, after } = pageOf(input);
+  const typed = (input.q ?? '').trim();
+  const codeText = typed.toUpperCase();
+  const phrase = foldDiacritics(typed).replace(/\s+/gu, ' ');
+  const words = wordsOf(phrase);
+  const everyWord = sql.join(
+    words.map((word) => {
+      const literal = word.replace(/[!%_]/gu, '!$&');
+      return sql`d.search_text like ${'%' + literal + '%'} escape '!'`;
+    }),
+    sql` and `
+  );
+  const matches =
+    typed === ''
+      ? sql`true`
+      : words.length === 0
+        ? sql`starts_with(d.code, ${codeText})`
+        : everyWord;
+  const preferred = phrase === 'pensii' ? 'SPR_EXP_PENS' : phrase === 'taxe' ? 'GOV_10A_TAXAG' : '';
+  const { rows } = await sql<HitRow>`
+    select d.code, d.title, d.source_url, d.updated, ${servedMetadata} as metadata,
+           exists (
+             select 1 from eurostat.product p
+             where p.publication_id = d.publication_id and p.code = d.code
+               and p.privacy_class = 'public'
+           ) as available
+    from eurostat.dataset d
+    where d.publication_id = ${release.id} and d.privacy_class = 'public' and ${matches}
+    order by d.code = ${codeText} desc, starts_with(d.code, ${codeText}) desc, d.code = ${preferred} desc,
+             strpos(' ' || d.search_text, ${` ${phrase}`}) > 0 desc, available desc,
+             d.code collate "C"
+    limit ${limit + 1} offset ${after}`.execute(trx);
+  return {
+    publication: release.id,
+    items: rows.slice(0, limit).map((row) => ({
+      code: row.code,
+      title: row.title,
+      sourceUrl: row.source_url,
+      updated: row.updated,
+      available: row.available,
+      metadata: toMetadata(row.metadata),
+    })),
+    next: rows.length > limit ? after + limit : null,
+  };
+};
+
+export const describe = async (
+  trx: Trx,
+  release: Release,
+  input: Input
+): Promise<Responses['describe']> => {
+  const loaded = await loadDataset(trx, release, input);
+  if (loaded.answer !== null) return loaded.answer;
+  const { dataset, family, metadata, product } = loaded;
+  const { rows: axes } = await sql<{ axis: string; count: number; sample: string[] }>`
+    select a.axis, jsonb_array_length(p.members -> a.axis) as count,
+           array(
+             select m.code
+             from jsonb_array_elements_text(p.members -> a.axis) with ordinality as m(code, position)
+             where m.position <= ${SAMPLE}
+             order by m.position
+           ) as sample
+    from eurostat.product p
+    cross join lateral unnest(p.axes) with ordinality as a(axis, position)
+    where p.publication_id = ${release.id} and p.code = ${dataset.code}
+    order by a.position`.execute(trx);
+  return {
+    ...dataset,
+    family,
+    metadata,
+    axes,
+    periods: periodSpans(product.periods),
+    counts: {
+      series: product.series_count,
+      numeric: product.numeric_count,
+      flagged: product.flagged_count,
+      missing: product.missing_count,
+      flaggedMissing: product.flagged_missing_count,
+    },
+  };
+};
+
+/** The members of one axis. That a member exists does not mean it has a series with every other. */
+export const members = async (
+  trx: Trx,
+  release: Release,
+  input: Input
+): Promise<Responses['members']> => {
+  const { limit, after } = pageOf(input);
+  const loaded = await loadDataset(trx, release, input);
+  if (loaded.answer !== null) return loaded.answer;
+  const { dataset, product } = loaded;
+  const axis = input.axis ?? '';
+  const pageFrom = (codes: readonly string[], total: number) => ({
+    ...dataset,
+    axis,
+    total,
+    items: codes.map((code) => ({ code })),
+    next: after + limit < total ? after + limit : null,
+  });
+  if (axis === TIME)
+    return pageFrom(product.periods.slice(after, after + limit), product.periods.length);
+  if (!product.axes.includes(axis))
+    throw new EurostatError(400, `axis must be one of: ${[...product.axes, TIME].join(', ')}.`);
+  const { rows } = await sql<{ total: number; codes: string[] }>`
+    select jsonb_array_length(p.members -> ${axis}::text) as total,
+           array(
+             select m.code
+             from jsonb_array_elements_text(p.members -> ${axis}::text)
+               with ordinality as m(code, position)
+             order by m.position
+             limit ${limit} offset ${after}
+           ) as codes
+    from eurostat.product p
+    where p.publication_id = ${release.id} and p.code = ${dataset.code}`.execute(trx);
+  const row = rows[0];
+  return pageFrom(row?.codes ?? [], row?.total ?? 0);
+};

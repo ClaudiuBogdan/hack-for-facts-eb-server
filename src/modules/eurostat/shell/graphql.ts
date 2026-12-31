@@ -1,0 +1,155 @@
+/**
+ * Eurostat GraphQL: the REST reads under the same names of arguments. The catalog page is typed;
+ * the other answers carry the REST object as `payload`, so the two never differ.
+ */
+import { GraphQLError } from 'graphql';
+
+import {
+  callerAddress,
+  GRAPHQL_ERROR_CODE,
+  invalidInput,
+  retryAfterSecondsOf,
+  type ApiError,
+  type RateLimiter,
+} from '@/modules/shared/index.js';
+
+import { HTTP_MAX_BYTES, type EurostatReader } from './reader.js';
+
+import type { Operation } from '../core/types.js';
+
+export const eurostatTypeDefs = /* GraphQL */ `
+  type EurostatDatasetMetadata {
+    paths: [String!]!
+    "Whether the dataset covers Romania. Null means not known, never no."
+    hasRomania: Boolean
+    "Whether the dataset covers a European Union aggregate. Null means not known, never no."
+    hasUnion: Boolean
+    start: String
+    end: String
+  }
+  type EurostatDatasetHit {
+    code: ID!
+    title: String!
+    "The official Eurostat page."
+    sourceUrl: String
+    updated: String
+    "True when this release holds the dataset's values. False: only its catalog entry is here."
+    available: Boolean!
+    metadata: EurostatDatasetMetadata!
+  }
+  type EurostatDatasetPage {
+    "The release this page was read from. Send it back with a later page."
+    publication: ID!
+    items: [EurostatDatasetHit!]!
+    "The next page's after; null on the last page."
+    next: Int
+  }
+  type EurostatAnswer {
+    "The release this answer was read from."
+    publication: ID!
+    "The same object as the REST route of this read."
+    payload: JSON!
+  }
+  "One axis pinned to one member code, e.g. geo and RO."
+  input EurostatAxisFilter {
+    axis: String!
+    member: String!
+  }
+  extend type Query {
+    "The published Eurostat catalog. Without publication, the current release."
+    eurostatDatasets(
+      q: String
+      publication: ID
+      limit: Int = 20
+      after: Int = 0
+    ): EurostatDatasetPage!
+    "One dataset: axes, periods, counts, source and whether its values are available."
+    eurostatDataset(code: ID!, publication: ID): EurostatAnswer!
+    "The member codes of one axis, or the periods for axis time."
+    eurostatDimensionValues(
+      code: ID!
+      axis: String!
+      publication: ID
+      limit: Int = 20
+      after: Int = 0
+    ): EurostatAnswer!
+    "The series matching the filters, by ordinal, with their source flags."
+    eurostatSeries(
+      code: ID!
+      filters: [EurostatAxisFilter!]
+      period: String
+      publication: ID
+      limit: Int = 20
+      after: Int = 0
+    ): EurostatAnswer!
+    "One exactly filtered series beside the same series of a peer geography."
+    eurostatComparison(
+      code: ID!
+      filters: [EurostatAxisFilter!]!
+      peer: String!
+      period: String
+      publication: ID
+    ): EurostatAnswer!
+    "The prepared series of the explorer page."
+    eurostatExplorer(publication: ID): EurostatAnswer!
+  }
+`;
+
+export interface Context {
+  readonly reply?: { readonly request?: { readonly headers?: Readonly<Record<string, unknown>> } };
+}
+type Args = Readonly<Record<string, unknown>>;
+
+const fail = (error: ApiError): never => {
+  const retryAfterSeconds = retryAfterSecondsOf(error);
+  throw new GraphQLError(error.message, {
+    extensions: {
+      code: GRAPHQL_ERROR_CODE[error.type],
+      ...(error.type === 'InvalidInput' && error.field !== undefined && { field: error.field }),
+      ...(retryAfterSeconds !== undefined && { retryAfterSeconds }),
+    },
+  });
+};
+
+/** The filter list as the shared axis-to-member object; an axis given twice is refused. */
+const withFilters = (args: Args): Args => {
+  const list = args['filters'] as readonly { axis: string; member: string }[] | null | undefined;
+  if (list === undefined || list === null) return args;
+  const pairs = new Map(list.map(({ axis, member }) => [axis, member]));
+  if (pairs.size !== list.length)
+    return fail(invalidInput('An axis may be filtered only once.', 'filters'));
+  return { ...args, filters: Object.fromEntries(pairs) };
+};
+
+export const makeEurostatResolvers = (deps: {
+  readonly reader: EurostatReader;
+  readonly limiter: RateLimiter;
+}) => {
+  const read = async (operation: Operation, args: Args, context?: Context): Promise<object> => {
+    // Per field, not per request: an aliased field is a read of its own.
+    const address = callerAddress(context?.reply?.request ?? {});
+    const limit = address === undefined ? undefined : deps.limiter.consume(`eurostat:${address}`);
+    if (limit?.allowed === false)
+      throw new GraphQLError('Too many Eurostat requests; retry later.', {
+        extensions: { code: 'RATE_LIMITED', retryAfterMs: limit.retryAfterMs },
+      });
+    const answer = await deps.reader.read(operation, withFilters(args), HTTP_MAX_BYTES);
+    return answer.isOk() ? answer.value.value : fail(answer.error);
+  };
+  const payload =
+    (operation: Operation) => async (_root: unknown, args: Args, context?: Context) => {
+      const value = await read(operation, args, context);
+      return { publication: (value as { publication: string }).publication, payload: value };
+    };
+  return {
+    Query: {
+      eurostatDatasets: (_root: unknown, args: Args, context?: Context) =>
+        read('search', args, context),
+      eurostatDataset: payload('describe'),
+      eurostatDimensionValues: payload('members'),
+      eurostatSeries: payload('series'),
+      eurostatComparison: payload('compare'),
+      eurostatExplorer: payload('explorer'),
+    },
+  };
+};
