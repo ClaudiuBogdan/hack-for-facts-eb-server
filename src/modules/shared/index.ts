@@ -546,6 +546,7 @@ export {
 export { baseTypeDefs } from './shell/graphql/typedefs.js';
 export { scalarResolvers, scalarTypeDefs } from './shell/graphql/scalars.js';
 export { makeBatchLoader, type BatchLoader } from './shell/graphql/dataloaders.js';
+export { selectedFieldNames, selectedSubfieldNames } from './shell/graphql/selected-fields.js';
 export type {
   KernelMcpResource,
   KernelMcpTool,

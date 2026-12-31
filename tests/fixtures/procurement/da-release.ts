@@ -327,7 +327,7 @@ export const makeFakeDaRepo = (options: FakeDaRepoOptions = {}): DaReleaseRepo =
         },
         supplierPrivacyTable: () => privacyTable,
         listPurchases: (query) => {
-          note('listPurchases');
+          note(query.withTotal === false ? 'listPurchases, uncounted' : 'listPurchases');
           const rows = purchases
             .filter((row) => matches(row, query.filter, privacyTable))
             .sort((a, b) => {
@@ -344,7 +344,7 @@ export const makeFakeDaRepo = (options: FakeDaRepoOptions = {}): DaReleaseRepo =
           return Promise.resolve(
             ok({
               rows: rows.slice(offset, offset + query.pageSize),
-              total: rows.length,
+              total: query.withTotal === false ? null : rows.length,
               capped: false,
             })
           );
