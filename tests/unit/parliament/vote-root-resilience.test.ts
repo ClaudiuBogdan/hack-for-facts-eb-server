@@ -57,13 +57,13 @@ describe('parliamentVote root', () => {
 describe('ParliamentVote fields', () => {
   it('loads group breakdown only when the field is selected', async () => {
     const breakdown: readonly ParliamentVoteGroupBreakdown[] = [];
-    const voteGroupBreakdown = vi.fn(() => okp(breakdown));
-    const value = await fields(makeRepo({ voteGroupBreakdown }), 'ParliamentVote')[
+    const voteGroupBreakdowns = vi.fn(() => okp(new Map([[VOTE.voteKey, breakdown]])));
+    const value = await fields(makeRepo({ voteGroupBreakdowns }), 'ParliamentVote')[
       'groupBreakdown'
     ]?.(VOTE, {});
 
     expect(value).toEqual(breakdown);
-    expect(voteGroupBreakdown).toHaveBeenCalledWith(VOTE.voteKey);
+    expect(voteGroupBreakdowns).toHaveBeenCalledWith([VOTE.voteKey]);
   });
 
   it('clamps a ballot request to the measured 500-row bound', async () => {

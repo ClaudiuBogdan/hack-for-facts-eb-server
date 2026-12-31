@@ -76,7 +76,14 @@ const run = async (
 };
 
 const COUNT_ROW = [
-  { votes: '1', control_items: '0', speeches: '6252', initiatives: '0', declarations: '0' },
+  {
+    mandate_key: '1:2024:7',
+    votes: '1',
+    control_items: '0',
+    speeches: '6252',
+    initiatives: '0',
+    declarations: '0',
+  },
 ];
 
 /** Every anonymous speech collection/activity path the rule must cover, uniformly. */
@@ -304,10 +311,12 @@ describe('no count inflation — a page and its total share an IDENTICAL populat
         (repo) => repo.memberActivityCounts('1:2024:7'),
         COUNT_ROW
       );
-      // The five-total statement holds five sub-selects, so its placeholders are
-      // numbered $1..$5 while the list's start at $1. Normalise the ORDINAL only — the
-      // predicate text itself must match exactly.
-      const aggregate = anonymizePlaceholders(flat(counts[0]?.sql ?? ''));
+      // The five-total statement counts for several members, each in its own row `k`, where
+      // the list names the one member. Beside that the predicate text must match exactly.
+      const aggregate = anonymizePlaceholders(flat(counts[0]?.sql ?? '')).replace(
+        's.mandate_key = k.mandate_key',
+        's.mandate_key = $?'
+      );
       const listWhere = anonymizePlaceholders(whereOf(list[0]!));
       for (const term of listWhere.split(' and ')) {
         expect(aggregate, term).toContain(term.trim());

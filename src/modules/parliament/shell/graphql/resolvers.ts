@@ -19,12 +19,14 @@ import {
   buildNextCursor,
   fhashFor,
   filterHash,
+  makeBatchLoader,
   type ApiError,
   type CursorPage,
   type FilterInput,
   type LegalActByIdLoader,
 } from '@/modules/shared/index.js';
 
+import { DOSSIER_CHILD_READ_CONCURRENCY, makeConcurrencyGate } from '../../core/concurrency.js';
 import {
   COMMITTEE_DOCUMENT_PAGE_DEFAULT,
   COMMITTEE_DOCUMENT_PAGE_LIMIT,
@@ -62,7 +64,6 @@ import {
   getDataFreshness,
   getLineageForAct,
   getMember,
-  getMemberActivityCounts,
   getMemberControlItems,
   getMemberInitiatives,
   getMemberSpeeches,
@@ -112,7 +113,7 @@ import {
   votesFilterSpec,
 } from '../filters/specs.js';
 
-import type { CommitteeDocumentPage } from '../../core/ports.js';
+import type { CommitteeDocumentPage, ParliamentRepo } from '../../core/ports.js';
 import type { SpeechSearchInput } from '../../core/speech-search-query.js';
 import type { Result } from 'neverthrow';
 
@@ -194,6 +195,82 @@ interface CommitteeDetailParent {
   linkedOnce?: Promise<{ bills: readonly ParliamentBill[]; total: number }>;
 }
 
+/** Votes, and members, whose ballots one statement adds up: it has 15 seconds for all of them. */
+const VOTES_ADDED_UP_AT_ONCE = 50;
+const MEMBERS_ADDED_UP_AT_ONCE = 10;
+
+/** The question's HTTP response is closed: nobody waits for the answer any more. */
+const callerHasGone = (ctx: unknown): boolean =>
+  (ctx as { readonly reply?: { readonly raw?: { readonly destroyed?: boolean } } } | undefined)
+    ?.reply?.raw?.destroyed === true;
+
+/**
+ * One read for every row of a list, instead of one per row. The reads of one question run at most
+ * `DOSSIER_CHILD_READ_CONCURRENCY` at a time; those still waiting when the caller has gone are not
+ * started.
+ */
+const makeListReads = (repo: ParliamentRepo, ctx: unknown) => {
+  const gate = makeConcurrencyGate(DOSSIER_CHILD_READ_CONCURRENCY);
+  const read =
+    <Value>(
+      many: (keys: readonly string[]) => Promise<Result<ReadonlyMap<string, Value>, ApiError>>
+    ) =>
+    async (keys: readonly string[]): Promise<ReadonlyMap<string, Value>> =>
+      unwrap(
+        await gate(() =>
+          callerHasGone(ctx) ? Promise.reject(new Error('the caller has gone')) : many(keys)
+        )
+      );
+  return {
+    members: makeBatchLoader(
+      read((keys) => repo.findMembers(keys)),
+      null
+    ),
+    persons: makeBatchLoader(
+      read((keys) => repo.findPersons(keys)),
+      null
+    ),
+    groups: makeBatchLoader(
+      read((keys) => repo.findGroups(keys)),
+      null
+    ),
+    bills: makeBatchLoader(
+      read((keys) => repo.findBills(keys)),
+      null
+    ),
+    votes: makeBatchLoader(
+      read((keys) => repo.findVotes(keys)),
+      null
+    ),
+    voteLinks: makeBatchLoader(
+      read((keys) => repo.getVoteLinks(keys)),
+      []
+    ),
+    groupIntervals: makeBatchLoader(
+      read((keys) => repo.listGroupIntervals(keys)),
+      []
+    ),
+    declarations: makeBatchLoader(
+      read((keys) => repo.listMemberDeclarations(keys)),
+      []
+    ),
+    committeeSeats: makeBatchLoader(
+      read((keys) => repo.listMemberCommitteeMemberships(keys)),
+      []
+    ),
+    groupBreakdowns: makeBatchLoader(
+      read((keys) => repo.voteGroupBreakdowns(keys)),
+      [],
+      VOTES_ADDED_UP_AT_ONCE
+    ),
+    activityCounts: makeBatchLoader(
+      read((keys) => repo.membersActivityCounts(keys)),
+      null,
+      MEMBERS_ADDED_UP_AT_ONCE
+    ),
+  };
+};
+
 export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<string, unknown> => {
   const { legalActLoader } = deps;
 
@@ -226,6 +303,19 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
     }
     return scope;
   };
+  /** One set for each question (its context, as above): a failed read leaves other questions alone. */
+  const listReads = new WeakMap<object, ReturnType<typeof makeListReads>>();
+  const withoutContext = {};
+  const lists = (ctx: unknown): ReturnType<typeof makeListReads> => {
+    const key = typeof ctx === 'object' && ctx !== null ? ctx : withoutContext;
+    let reads = listReads.get(key);
+    if (reads === undefined) {
+      reads = makeListReads(deps.repo, ctx);
+      listReads.set(key, reads);
+    }
+    return reads;
+  };
+
   const voteConnection = (
     page: CursorPage<ParliamentVote> & { total: number; totalEstimated: boolean },
     sort: string,
@@ -804,24 +894,33 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
               name: parent.groupName ?? parent.groupId,
               memberCount: null,
             },
-      person: async (parent: { personId: string | null }) =>
-        parent.personId === null ? null : unwrap(await deps.repo.findPerson(parent.personId)),
-      groupIntervals: async (parent: { mandateKey: string; groupIntervals?: unknown }) =>
+      person: (parent: { personId: string | null }, _args: unknown, ctx: unknown) =>
+        parent.personId === null ? null : lists(ctx).persons.load(parent.personId),
+      groupIntervals: (
+        parent: { mandateKey: string; groupIntervals?: unknown },
+        _args: unknown,
+        ctx: unknown
+      ) =>
         parent.groupIntervals !== undefined
           ? parent.groupIntervals
-          : unwrap(await deps.repo.listGroupIntervals(parent.mandateKey)),
+          : lists(ctx).groupIntervals.load(parent.mandateKey),
       /**
-       * ANCILLARY + NULLABLE. One bounded query. On a read failure this returns
+       * ANCILLARY + NULLABLE. On a read failure this returns
        * `null` — "counts unavailable" — instead of throwing (which non-null
        * propagation would turn into `parliamentMember: null`, a false 404) and
        * instead of the old fabricated all-zero object (indistinguishable from a
        * member who genuinely never voted or spoke).
        */
-      activityCounts: async (parent: { mandateKey: string; activityCounts?: unknown }) => {
-        if (parent.activityCounts !== undefined) return parent.activityCounts;
-        const counts = await getMemberActivityCounts(deps, parent.mandateKey);
-        return counts.isErr() ? null : counts.value;
-      },
+      activityCounts: (
+        parent: { mandateKey: string; activityCounts?: unknown },
+        _args: unknown,
+        ctx: unknown
+      ) =>
+        parent.activityCounts !== undefined
+          ? parent.activityCounts
+          : lists(ctx)
+              .activityCounts.load(parent.mandateKey)
+              .catch(() => null),
       votes: async (
         parent: { mandateKey: string },
         args: { first?: number; after?: string; filter?: FilterInput }
@@ -907,11 +1006,11 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
         );
         return { initiatives: res.rows, total: res.total, totalEstimated: res.estimated };
       },
-      declarations: async (parent: { mandateKey: string }) =>
-        unwrap(await deps.repo.listMemberDeclarations(parent.mandateKey)),
+      declarations: (parent: { mandateKey: string }, _args: unknown, ctx: unknown) =>
+        lists(ctx).declarations.load(parent.mandateKey),
       // B2: lazy — only hit when the client selects committeeMemberships.
-      committeeMemberships: async (parent: { mandateKey: string }) =>
-        unwrap(await deps.repo.listMemberCommitteeMemberships(parent.mandateKey)),
+      committeeMemberships: (parent: { mandateKey: string }, _args: unknown, ctx: unknown) =>
+        lists(ctx).committeeSeats.load(parent.mandateKey),
     },
 
     ParliamentSpeech: {
@@ -922,10 +1021,10 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
         parent.fullText !== undefined
           ? parent.fullText
           : unwrap(await deps.repo.getSpeechFullText(parent.speechKey)),
-      // member is LAZY (the ParliamentControlItem.member pattern): one findMember
-      // lookup, only when selected; a NULL-mandate turn resolves null.
-      member: async (parent: { mandateKey: string | null }) =>
-        parent.mandateKey === null ? null : unwrap(await deps.repo.findMember(parent.mandateKey)),
+      // member is LAZY (the ParliamentControlItem.member pattern): looked up only
+      // when selected; a NULL-mandate turn resolves null.
+      member: (parent: { mandateKey: string | null }, _args: unknown, ctx: unknown) =>
+        parent.mandateKey === null ? null : lists(ctx).members.load(parent.mandateKey),
       // context is LAZY and NARROWLY tolerant. A speech read must not fail merely
       // because the canonical projection is not deployed on this database, so THAT one
       // condition resolves null (the dedicated parliamentSpeechContext root reports it
@@ -948,8 +1047,8 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
     ParliamentStenogramSegment: {
       // Lazy member resolution, same shape as ParliamentSpeech.member: an unmatched
       // speaker (guest, minister) has a null mandateKey and resolves null.
-      member: async (parent: { mandateKey: string | null }) =>
-        parent.mandateKey === null ? null : unwrap(await deps.repo.findMember(parent.mandateKey)),
+      member: (parent: { mandateKey: string | null }, _args: unknown, ctx: unknown) =>
+        parent.mandateKey === null ? null : lists(ctx).members.load(parent.mandateKey),
     },
 
     ParliamentGroupInterval: {
@@ -957,8 +1056,8 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
       // graphql-js default resolver → parent.group (undefined) → null for 100% of
       // intervals. Resolve the interval's groupId slug via the parliamentary_groups
       // registry (covers historical/migrated groups like POT/PIR — M7).
-      group: async (parent: { groupId: string }) =>
-        unwrap(await deps.repo.findGroup(parent.groupId)),
+      group: (parent: { groupId: string }, _args: unknown, ctx: unknown) =>
+        lists(ctx).groups.load(parent.groupId),
     },
 
     ParliamentPerson: {
@@ -1053,19 +1152,20 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
     },
 
     ParliamentBillVoteLink: {
-      vote: async (parent: { voteKey: string }) => unwrap(await deps.repo.findVote(parent.voteKey)),
+      vote: (parent: { voteKey: string }, _args: unknown, ctx: unknown) =>
+        lists(ctx).votes.load(parent.voteKey),
       // Reached from the VOTE side, where `billKey` is an opaque string: a
       // vote-detail page needs the bill's TITLE and number to say anything at
       // all about what was on the floor.
-      bill: async (parent: { billKey?: string | null }) =>
-        parent.billKey == null ? null : unwrap(await deps.repo.findBill(parent.billKey)),
+      bill: (parent: { billKey?: string | null }, _args: unknown, ctx: unknown) =>
+        parent.billKey == null ? null : lists(ctx).bills.load(parent.billKey),
     },
 
     ParliamentVote: {
       // Every bill this division touches, WITH the edge's role. `billKey` holds
       // at most one and carries no role; 1,502 divisions link to two.
-      voteLinks: async (parent: { voteKey: string }) =>
-        unwrap(await deps.repo.getVoteLinks(parent.voteKey)),
+      voteLinks: (parent: { voteKey: string }, _args: unknown, ctx: unknown) =>
+        lists(ctx).voteLinks.load(parent.voteKey),
       // Derived from the COUNTS THEMSELVES, not from `outcome` — the point of the
       // field is to stop laundering a two-number comparison through a word that
       // reads as the bill's fate. Null counts stay null: a vote whose tally the
@@ -1089,10 +1189,14 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
       // whatever the chamber printed under "Subiect vot", which is often a
       // motion but just as legitimately a document version, an amendment, an
       // article, or a debate-time allocation. The storage name is historical.
-      groupBreakdown: async (parent: { voteKey: string; groupBreakdownData?: unknown }) =>
+      groupBreakdown: (
+        parent: { voteKey: string; groupBreakdownData?: unknown },
+        _args: unknown,
+        ctx: unknown
+      ) =>
         parent.groupBreakdownData !== undefined
           ? parent.groupBreakdownData
-          : unwrap(await deps.repo.voteGroupBreakdown(parent.voteKey)),
+          : lists(ctx).groupBreakdowns.load(parent.voteKey),
       ballots: async (parent: { voteKey: string }, args: { first?: number; after?: string }) => {
         const page = {
           first: clampFirst(args.first, PARLIAMENT_BALLOT_PAGE_LIMIT),
@@ -1105,7 +1209,7 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
        * The vote-to-bill assertion, and the ONE place the resolution contract is
        * enforced on the read path.
        *
-       * Previously this returned `findBill(parent.billKey)` — the legacy column —
+       * Previously this returned the bill of `parent.billKey` — the legacy column —
        * which asserted a bill for rows the resolver had deliberately refused to
        * resolve, and asserted nothing for 860 rows it HAD resolved. Now the bill
        * comes from `resolvedDisplayBillKey` and only for a status that actually
@@ -1119,36 +1223,40 @@ export const makeParliamentResolvers = (deps: ParliamentResolverDeps): Record<st
        * There is deliberately NO fallback to `billKey` when the resolved key is
        * absent: falling back is exactly the false assertion this removes.
        */
-      bill: async (parent: {
-        resolutionStatus: string | null;
-        resolvedDisplayBillKey: string | null;
-      }) => {
+      bill: (
+        parent: {
+          resolutionStatus: string | null;
+          resolvedDisplayBillKey: string | null;
+        },
+        _args: unknown,
+        ctx: unknown
+      ) => {
         const billKey = assertedBillKeyForVote(parent);
-        if (billKey === null) return null;
-        return unwrap(await deps.repo.findBill(billKey));
+        return billKey === null ? null : lists(ctx).bills.load(billKey);
       },
     },
 
     ParliamentMemberVote: {
-      vote: async (parent: { voteKey: string }) => unwrap(await deps.repo.findVote(parent.voteKey)),
+      vote: (parent: { voteKey: string }, _args: unknown, ctx: unknown) =>
+        lists(ctx).votes.load(parent.voteKey),
     },
 
     ParliamentControlItem: {
-      member: async (parent: { mandateKey: string | null }) =>
-        parent.mandateKey === null ? null : unwrap(await deps.repo.findMember(parent.mandateKey)),
+      member: (parent: { mandateKey: string | null }, _args: unknown, ctx: unknown) =>
+        parent.mandateKey === null ? null : lists(ctx).members.load(parent.mandateKey),
       // B1: lazy — NON-AUTHORITATIVE AI metadata (public rows only), fetched on select.
       aiMetadata: async (parent: { itemKey: string }) =>
         unwrap(await deps.repo.findControlItemAiMetadata(parent.itemKey)),
     },
 
     ParliamentInitiative: {
-      bill: async (parent: { billKey: string | null }) =>
-        parent.billKey === null ? null : unwrap(await deps.repo.findBill(parent.billKey)),
+      bill: (parent: { billKey: string | null }, _args: unknown, ctx: unknown) =>
+        parent.billKey === null ? null : lists(ctx).bills.load(parent.billKey),
     },
 
     ParliamentBallot: {
-      member: async (parent: { mandateKey: string | null }) =>
-        parent.mandateKey === null ? null : unwrap(await deps.repo.findMember(parent.mandateKey)),
+      member: (parent: { mandateKey: string | null }, _args: unknown, ctx: unknown) =>
+        parent.mandateKey === null ? null : lists(ctx).members.load(parent.mandateKey),
     },
 
     ParliamentBallotConnection: {
