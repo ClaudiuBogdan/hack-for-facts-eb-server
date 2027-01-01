@@ -26,6 +26,12 @@ type Reads = {
 
 /** The chart series the loader prepared from the same release. */
 const explorer = async (trx: Trx, release: Release): Promise<Responses['explorer']> => {
+  if (release.kind !== 'full')
+    throw new EurostatError(
+      404,
+      'This Eurostat release holds only the catalogue, without explorer series.',
+      'CATALOGUE_ONLY'
+    );
   const { rows } = await sql<{ explorer: unknown }>`
     select p.explorer from eurostat.publication p where p.id = ${release.id}`.execute(trx);
   const prepared = rows[0]?.explorer;
@@ -45,7 +51,8 @@ export const createEurostatRepository = (db: Kysely<ProdDatabase>): EurostatRepo
         await sql`set transaction read only`.execute(trx);
         await sql`set local statement_timeout = ${sql.lit(STATEMENT_TIMEOUT_MS)}`.execute(trx);
         await sql`set local jit = off`.execute(trx);
-        const release = await resolveRelease(trx, input.publication);
+        const pointer = operation === 'explorer' ? 'full' : 'catalogue';
+        const release = await resolveRelease(trx, input.publication, pointer);
         return READS[operation](trx, release, input);
       }),
 });

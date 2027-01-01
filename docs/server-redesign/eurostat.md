@@ -1,11 +1,39 @@
 # Eurostat pilot
 
 The standalone redesign API includes [Eurostat](../../src/modules/eurostat/index.ts)
-only when `EUROSTAT_ENABLED=true`. Leave it off until the scraper owns a validated
-release, the API reader has restricted read access, and rights are approved.
-The API makes no upstream requests. There is no write path or extraction
-queue in the server. An unavailable current release returns 503. An unknown
-pin returns 404.
+only when `EUROSTAT_ENABLED=true`. Leave it off until the [rollout](#rollout)
+conditions are met. The API makes no upstream requests. There is no write path
+or extraction queue in the server.
+
+## Releases
+
+The catalogue can be published before the datasets with values are ready.
+`eurostat.publication.kind` says what a release holds.
+
+| Kind | Holds | Pointers it moves |
+| --- | --- | --- |
+| `full` | catalogue, values, explorer series | `current_release` and `current_catalogue` |
+| `catalogue` | catalogue only | `current_catalogue` |
+
+Without `publication`, the explorer reads `current_release` and every other read
+uses `current_catalogue`. With `publication`, a read uses exactly that published
+release. No read falls back to another release or mixes two of them.
+
+`available` describes only the release that was read. It is always false in a
+catalogue release, even when an older full release has the values.
+
+| State | REST | GraphQL code |
+| --- | --- | --- |
+| The pointer for the read is not set | 503 `ServiceUnavailable` | `SERVICE_UNAVAILABLE` |
+| The explorer has only a catalogue, by default or by pin | 404 `CATALOGUE_ONLY` | `CATALOGUE_ONLY` |
+| The pinned release is not published | 404 `NotFound` | `NOT_FOUND` |
+| The full release has no explorer series | 503 `ServiceUnavailable` | `SERVICE_UNAVAILABLE` |
+
+REST puts the name in `error`, beside `ok: false`, `message` and `requestId`.
+After `CATALOGUE_ONLY` a client can still offer the catalogue. The explorer
+counts as having only a catalogue when `current_release` is not set but
+`current_catalogue` is. With neither, it returns 503. The access log records
+`CATALOGUE_ONLY` as `OTHER`.
 
 ## Reads
 
@@ -21,8 +49,24 @@ under `Query`. The MCP server registers five read tools.
 | compare | eurostatComparison | compare_eurostat_series |
 | explorer | eurostatExplorer | UI projection only |
 
-1. Search with `q=șomaj` or a code. Read `available` before requesting values.
-   Catalogue coverage by country does not establish an observation.
+A search page has these fields on all three transports:
+
+| Field | Meaning |
+| --- | --- |
+| `publication` | The release the items were read from. |
+| `fullPublication` | The latest full release, whichever release was searched. Null when none is published. It is an id to pin; the items do not come from it. |
+| `total` | The exact number of public datasets in `publication`. Given only on the first page (`after` is 0) of a search without text. Null otherwise, which means not counted, never zero. |
+| `items` | The datasets, each with its own `available`. |
+| `next` | The `after` of the next page. Null on the last page. |
+
+1. Search with `q=șomaj` or a code; an exact code comes first. Omit `q` to
+   browse the whole catalogue by page, datasets with values first. Read
+   `available` before requesting values. Catalogue coverage by country does not
+   establish an observation. If `available` is false and `fullPublication` is
+   set and differs from `publication`, search again with `publication` set to
+   `fullPublication`, and send that id in the next steps. Otherwise read the
+   values at `sourceUrl`. The MCP tools give the same guidance. Only search
+   returns `fullPublication`.
 2. Describe `code=UNE_RT_A` and inspect `axis=age` with members. Keep the
    returned `publication` for subsequent requests. Use `next` as `after`
    until null. A positive cursor needs a pin.
@@ -42,8 +86,8 @@ under `Query`. The MCP server registers five read tools.
 
 A missing cell retains its flag and null. An absent series has no cells.
 Decimal observations and differences are strings. The explorer alone reads
-a small numeric chart projection. No implicit total or currency conversion
-is applied.
+a small numeric chart projection. Observations are never summed or converted
+between currencies.
 
 ## Limits and qualification
 
@@ -56,9 +100,36 @@ limits and rate settings need a concurrency rehearsal before deployment.
 
 On 31 December 2026 a disposable database supplied all six reads. The
 five MCP handlers, GraphQL schema and private Fastify plugin were exercised.
-The deployed MCP endpoint, grants and external clients remain unqualified.
+That run came before catalogue releases, `fullPublication` and `total`, so it
+does not cover them. The deployed MCP endpoint, grants and external clients remain unqualified.
 Source-side receipt checks and measurements are in the scraper's Eurostat
 pilot runbook. No automatic refresh is scheduled.
+
+## Rollout
+
+Each step needs the one before it. Migrations and publishing belong to the
+scraper; deployment and activation need their own approval.
+
+1. Migrate the database: add `publication.kind` (default `full`), create
+   `current_catalogue`, and point it at the existing full release, if any.
+2. Give the API role read access to `publication`, `current_release`,
+   `current_catalogue`, `dataset`, `product` and `series`. Search reads both
+   pointers.
+3. Publish a validated release with approved rights. A catalogue release is
+   enough to start; the explorer then returns `CATALOGUE_ONLY`.
+4. Deploy this API version and set `EUROSTAT_ENABLED=true`. Without step 1 its
+   reads fail.
+5. Check the running API: an empty search returns `total`, `fullPublication` is
+   an id or null as expected, and the explorer returns series or
+   `CATALOGUE_ONLY`.
+6. Release the client that uses `fullPublication`, `total` and `CATALOGUE_ONLY`.
+
+To roll back, take back the client first, then the API. Keep the new column and
+table while this API version runs.
+
+Check these cases before activation: only a catalogue, a catalogue newer than
+the full release, both pointers on one release, a pin to an older release, and
+no release at all.
 
 ## Before expansion
 

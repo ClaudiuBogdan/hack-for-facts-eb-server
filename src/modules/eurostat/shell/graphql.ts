@@ -9,11 +9,10 @@ import {
   GRAPHQL_ERROR_CODE,
   invalidInput,
   retryAfterSecondsOf,
-  type ApiError,
   type RateLimiter,
 } from '@/modules/shared/index.js';
 
-import { HTTP_MAX_BYTES, type EurostatReader } from './reader.js';
+import { HTTP_MAX_BYTES, type EurostatFailure, type EurostatReader } from './reader.js';
 
 import type { Operation } from '../core/types.js';
 
@@ -40,6 +39,10 @@ export const eurostatTypeDefs = /* GraphQL */ `
   type EurostatDatasetPage {
     "The release this page was read from. Send it back with a later page."
     publication: ID!
+    "The latest release with values, to send as publication when this one has none. The items are not read from it. Null when none is published."
+    fullPublication: ID
+    "The number of datasets in this release. Only on the first page without q; otherwise null, which means not counted."
+    total: Int
     items: [EurostatDatasetHit!]!
     "The next page's after; null on the last page."
     next: Int
@@ -56,7 +59,7 @@ export const eurostatTypeDefs = /* GraphQL */ `
     member: String!
   }
   extend type Query {
-    "The published Eurostat catalog. Without publication, the current release."
+    "The published Eurostat catalog. Without publication, the latest catalog, which can be newer than the latest release with values. Without q, every dataset, by page."
     eurostatDatasets(
       q: String
       publication: ID
@@ -90,7 +93,7 @@ export const eurostatTypeDefs = /* GraphQL */ `
       period: String
       publication: ID
     ): EurostatAnswer!
-    "The prepared series of the explorer page."
+    "The prepared series of the explorer page. Without publication, the latest release with values. Error code CATALOGUE_ONLY: only a catalog is published."
     eurostatExplorer(publication: ID): EurostatAnswer!
   }
 `;
@@ -100,11 +103,11 @@ export interface Context {
 }
 type Args = Readonly<Record<string, unknown>>;
 
-const fail = (error: ApiError): never => {
+const fail = (error: EurostatFailure): never => {
   const retryAfterSeconds = retryAfterSecondsOf(error);
   throw new GraphQLError(error.message, {
     extensions: {
-      code: GRAPHQL_ERROR_CODE[error.type],
+      code: error.code ?? GRAPHQL_ERROR_CODE[error.type],
       ...(error.type === 'InvalidInput' && error.field !== undefined && { field: error.field }),
       ...(retryAfterSeconds !== undefined && { retryAfterSeconds }),
     },

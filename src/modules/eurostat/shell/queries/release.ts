@@ -1,7 +1,13 @@
 /** What every read starts from: one published release, and one dataset in it. */
 import { sql, type Transaction } from 'kysely';
 
-import type { DatasetMetadata, Input, LoadedDataset, NotLoadedResponse } from '../../core/types.js';
+import type {
+  CatalogueOnlyCode,
+  DatasetMetadata,
+  Input,
+  LoadedDataset,
+  NotLoadedResponse,
+} from '../../core/types.js';
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
 export type Trx = Transaction<ProdDatabase>;
@@ -10,7 +16,9 @@ export type Trx = Transaction<ProdDatabase>;
 export class EurostatError extends Error {
   constructor(
     readonly status: number,
-    message: string
+    message: string,
+    /** Set when a caller must tell this refusal from others of the same status. */
+    readonly code: CatalogueOnlyCode | null = null
   ) {
     super(message);
     this.name = 'EurostatError';
@@ -19,6 +27,8 @@ export class EurostatError extends Error {
 
 export interface Release {
   readonly id: string;
+  /** Only a `full` release has values and explorer series. */
+  readonly kind: string;
   readonly publishedAt: string;
 }
 
@@ -26,22 +36,57 @@ const RELEASE_ID = /^[0-9a-f]{64}$/u;
 const ISO = sql.lit('YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 const publishedAt = sql`to_char(p.published_at at time zone 'UTC', ${ISO}) as "publishedAt"`;
 
-/** The pinned release, or the current one. A pin that is not published never becomes another. */
-export const resolveRelease = async (trx: Trx, pinned: string | undefined): Promise<Release> => {
+/** A full release moves both pointers; a catalogue release moves only `current_catalogue`. */
+const POINTERS = {
+  catalogue: sql`eurostat.current_catalogue`,
+  full: sql`eurostat.current_release`,
+} as const;
+export type Pointer = keyof typeof POINTERS;
+
+const currentRelease = async (trx: Trx, pointer: Pointer): Promise<Release | undefined> => {
+  const { rows } = await sql<Release>`
+    select p.id, p.kind, ${publishedAt}
+    from ${POINTERS[pointer]} c
+    join eurostat.publication p on p.id = c.publication_id
+    where c.singleton and p.published_at is not null`.execute(trx);
+  return rows[0];
+};
+
+/** The id of the latest full release, for a caller to pin. Null when none is published. */
+export const fullPublicationOf = async (trx: Trx): Promise<string | null> => {
+  const release = await currentRelease(trx, 'full');
+  return release?.kind === 'full' ? release.id : null;
+};
+
+/**
+ * The pinned release, or the one the pointer names. Neither ever becomes another release: a pin
+ * that is not published and a pointer that is not set are refused.
+ */
+export const resolveRelease = async (
+  trx: Trx,
+  pinned: string | undefined,
+  pointer: Pointer
+): Promise<Release> => {
   if (pinned === undefined) {
-    const { rows } = await sql<Release>`
-      select p.id, ${publishedAt}
-      from eurostat.current_release c
-      join eurostat.publication p on p.id = c.publication_id
-      where c.singleton and p.published_at is not null`.execute(trx);
-    if (rows[0] === undefined)
-      throw new EurostatError(503, 'No Eurostat release is published on this server.');
-    return rows[0];
+    const current = await currentRelease(trx, pointer);
+    if (current !== undefined) return current;
+    if (pointer === 'full' && (await currentRelease(trx, 'catalogue')) !== undefined)
+      throw new EurostatError(
+        404,
+        'Only the Eurostat catalogue is published on this server; no release with values is.',
+        'CATALOGUE_ONLY'
+      );
+    throw new EurostatError(
+      503,
+      pointer === 'full'
+        ? 'No Eurostat release is published on this server.'
+        : 'No Eurostat catalogue is published on this server.'
+    );
   }
   if (!RELEASE_ID.test(pinned))
     throw new EurostatError(400, 'publication must be a release id from an earlier answer.');
   const { rows } = await sql<Release>`
-    select p.id, ${publishedAt}
+    select p.id, p.kind, ${publishedAt}
     from eurostat.publication p
     where p.id = ${pinned} and p.published_at is not null`.execute(trx);
   if (rows[0] === undefined)
@@ -130,7 +175,8 @@ export const loadDataset = async (trx: Trx, release: Release, input: Input): Pro
     where p.publication_id = ${release.id} and p.code = ${code} and p.privacy_class = 'public'`.execute(
     trx
   );
-  const product = products.rows[0];
+  // A catalogue release has no values, whatever rows it may carry.
+  const product = release.kind === 'full' ? products.rows[0] : undefined;
   const metadata = toMetadata(row.metadata);
   const common = {
     publication: release.id,

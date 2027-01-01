@@ -16,7 +16,9 @@ const publication = z
   .string()
   .regex(/^[0-9a-f]{64}$/u)
   .optional()
-  .describe('Release id from an earlier answer. Omit for the current release.');
+  .describe(
+    'Release id: publication or fullPublication of a search_eurostat_datasets answer. Omit for the latest catalog, which may hold no values. Keep the same id in every call about one dataset.'
+  );
 const code = z.string().min(1).max(64).describe('Dataset code from search_eurostat_datasets.');
 const filters = z
   .record(z.string().min(1).max(64), z.string().min(1).max(128))
@@ -34,6 +36,10 @@ const page = {
 
 const CELLS =
   'A null value with status=missing means Eurostat has no value there, never zero. flag holds the Eurostat flags (p provisional, e estimated, b break in series).';
+
+/** How to get from a catalog without values to the release that has them. */
+const FIND_VALUES =
+  'available=false means the release that was read has no values for the dataset. If fullPublication in the search answer is not null and differs from publication, search again with publication set to fullPublication (omit q to list the datasets with values first), then send that id to the other Eurostat tools. Otherwise read the values at sourceUrl.';
 
 export const makeEurostatMcpTools = (reader: EurostatReader): readonly KernelMcpTool[] => {
   const tool = (
@@ -53,26 +59,21 @@ export const makeEurostatMcpTools = (reader: EurostatReader): readonly KernelMcp
   });
 
   return [
-    tool(
-      'search',
-      'Datasets of one published Eurostat release. available=false means only the catalog entry is here; use sourceUrl for the values.',
-      {
-        name: 'search_eurostat_datasets',
-        title: 'Search Eurostat datasets',
-        description:
-          'Finds Eurostat datasets (statistici europene) by code or title words in the published catalog. Reports whether the values are available here and links to the official page. A null hasRomania or hasUnion means not known.',
-        inputShape: {
-          q: z.string().max(200).optional().describe('Dataset code or title words.'),
-          publication,
-          ...page,
-        },
-      }
-    ),
+    tool('search', `Datasets of one published Eurostat release. ${FIND_VALUES}`, {
+      name: 'search_eurostat_datasets',
+      title: 'Search Eurostat datasets',
+      description: `Finds Eurostat datasets (statistici europene) by code or title words in the published catalog. Reports whether the values are available here and links to the official page. The latest catalog can be newer than the latest release with values. ${FIND_VALUES} A null hasRomania or hasUnion means not known.`,
+      inputShape: {
+        q: z.string().max(200).optional().describe('Dataset code or title words. Omit to browse.'),
+        publication,
+        ...page,
+      },
+    }),
     tool('describe', 'Structure and source of one Eurostat dataset in one published release.', {
       name: 'describe_eurostat_dataset',
       title: 'Describe a Eurostat dataset',
       description:
-        'One Eurostat dataset: its axes, periods, series and missing-value counts, source link and whether its values are available here. Read it before asking for series.',
+        'One Eurostat dataset: its axes, periods, series and missing-value counts, source link and whether its values are available here. Read it before asking for series. If available=false, search again with publication set to the fullPublication of search_eurostat_datasets.',
       inputShape: { code, publication },
     }),
     tool('members', 'Member codes of one axis. next is null on the last page.', {

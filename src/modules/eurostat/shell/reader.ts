@@ -19,7 +19,7 @@ import {
 import { EurostatError, type EurostatRepository } from './repository.js';
 import { decodeRequest } from './requests.js';
 
-import type { Input, Operation } from '../core/types.js';
+import type { CatalogueOnlyCode, Input, Operation } from '../core/types.js';
 
 /** At most 4 of the shared pool's connections, however many fields one GraphQL request repeats. */
 const GATE = { maxConcurrent: 4, maxQueued: 16, queueWaitMs: 2000 } as const;
@@ -37,20 +37,24 @@ export interface EurostatAnswer {
   readonly text: string;
 }
 
+/** A kernel error; `code`, when set, is the more exact name REST and GraphQL give the caller. */
+export type EurostatFailure = ApiError & { readonly code?: CatalogueOnlyCode };
+
 export interface EurostatReader {
   read(
     operation: Operation,
     raw: Readonly<Record<string, unknown>>,
     maxBytes: number
-  ): Promise<Result<EurostatAnswer, ApiError>>;
+  ): Promise<Result<EurostatAnswer, EurostatFailure>>;
 }
 
 const sqlState = (error: unknown): unknown =>
   typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
 
-const toApiError = (error: unknown): ApiError => {
+const toFailure = (error: unknown): EurostatFailure => {
   if (error instanceof EurostatError) {
-    if (error.status === 404) return notFound(error.message);
+    if (error.status === 404)
+      return { ...notFound(error.message), ...(error.code !== null && { code: error.code }) };
     if (error.status >= 400 && error.status < 500) return invalidInput(error.message);
     if (error.status === 503) return serviceUnavailable(error.message);
     return databaseError(FAILED, error);
@@ -87,7 +91,7 @@ export const makeEurostatReader = (deps: {
           );
         return ok({ input: decoded.value, value, text });
       } catch (error) {
-        const mapped = toApiError(error);
+        const mapped = toFailure(error);
         if (!(error instanceof EurostatError) || mapped.type === 'Database')
           deps.logger?.error({ err: error, operation }, '[eurostat] read failed');
         return err(mapped);

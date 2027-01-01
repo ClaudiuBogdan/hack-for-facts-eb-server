@@ -3,17 +3,17 @@
  *
  * A success is the repository's own object, `publication` included, with no `{ ok, data }`
  * envelope: that is the contract the client reads. An error is the usual
- * `{ ok:false, error, message, field?, requestId }`. Every reply is `no-store`.
+ * `{ ok:false, error, message, field?, requestId }`. The explorer's 404 has `error:
+ * 'CATALOGUE_ONLY'` when a catalogue is published without values. Every reply is `no-store`.
  */
 import {
   callerAddress,
   httpStatusFor,
   retryAfterSecondsOf,
-  type ApiError,
   type RateLimiter,
 } from '@/modules/shared/index.js';
 
-import { HTTP_MAX_BYTES, type EurostatReader } from './reader.js';
+import { HTTP_MAX_BYTES, type EurostatFailure, type EurostatReader } from './reader.js';
 import { decodeQuery, OPERATIONS, querystringOf } from './requests.js';
 
 import type { FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastify';
@@ -48,12 +48,12 @@ export const makeEurostatRestPlugin =
       });
     });
 
-    const fail = (request: FastifyRequest, reply: FastifyReply, error: ApiError) => {
+    const fail = (request: FastifyRequest, reply: FastifyReply, error: EurostatFailure) => {
       const retryAfter = retryAfterSecondsOf(error);
       if (retryAfter !== undefined) void reply.header('retry-after', String(retryAfter));
       return reply.code(httpStatusFor(error)).send({
         ok: false,
-        error: error.type,
+        error: error.code ?? error.type,
         message: error.message,
         ...(error.type === 'InvalidInput' && error.field !== undefined && { field: error.field }),
         requestId: request.id,

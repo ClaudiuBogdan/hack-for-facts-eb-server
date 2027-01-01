@@ -1,7 +1,8 @@
 /**
  * Eurostat: a published catalog and approved bulk datasets of schema `eurostat`, read from one
- * published release per answer (the current one, or the one the caller pins). REST, GraphQL and
- * MCP share one request check, one concurrency gate and one repository.
+ * published release per answer: the one the caller pins, else the latest catalogue (for the
+ * explorer, the latest full release). REST, GraphQL and MCP share one request check, one
+ * concurrency gate and one repository.
  *
  * The app builds this module only when `EUROSTAT_ENABLED=true`; otherwise it adds no route, no
  * GraphQL field and no tool. The REST plugin also runs on a bare Fastify app, mounted under

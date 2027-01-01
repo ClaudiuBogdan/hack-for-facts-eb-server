@@ -5,6 +5,7 @@ import { foldDiacritics } from '@/modules/shared/index.js';
 
 import {
   EurostatError,
+  fullPublicationOf,
   loadDataset,
   pageOf,
   servedMetadata,
@@ -39,6 +40,15 @@ interface HitRow {
   readonly available: boolean;
 }
 
+/** The release's public datasets: exactly what an empty search pages through. */
+const countDatasets = async (trx: Trx, release: Release): Promise<number | null> => {
+  const { rows } = await sql<{ total: number }>`
+    select count(*)::int as total
+    from eurostat.dataset d
+    where d.publication_id = ${release.id} and d.privacy_class = 'public'`.execute(trx);
+  return rows[0]?.total ?? null;
+};
+
 /**
  * Order: the exact code, codes that start with the text, the whole phrase from the start of a
  * word ("rent" also matches "current", but lower), then the other matches; within each, datasets
@@ -70,7 +80,7 @@ export const search = async (
   const preferred = phrase === 'pensii' ? 'SPR_EXP_PENS' : phrase === 'taxe' ? 'GOV_10A_TAXAG' : '';
   const { rows } = await sql<HitRow>`
     select d.code, d.title, d.source_url, d.updated, ${servedMetadata} as metadata,
-           exists (
+           ${release.kind === 'full'}::boolean and exists (
              select 1 from eurostat.product p
              where p.publication_id = d.publication_id and p.code = d.code
                and p.privacy_class = 'public'
@@ -83,6 +93,8 @@ export const search = async (
     limit ${limit + 1} offset ${after}`.execute(trx);
   return {
     publication: release.id,
+    fullPublication: await fullPublicationOf(trx),
+    total: typed === '' && after === 0 ? await countDatasets(trx, release) : null,
     items: rows.slice(0, limit).map((row) => ({
       code: row.code,
       title: row.title,

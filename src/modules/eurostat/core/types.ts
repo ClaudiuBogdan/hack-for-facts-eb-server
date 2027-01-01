@@ -1,7 +1,10 @@
 /**
  * Eurostat reads: requests and answers. Every answer names the one published release it was read
- * from. These states stay apart:
+ * from. A `full` release has a catalogue, values and explorer series; a `catalogue` release has
+ * only the catalogue. These states stay apart:
  *
+ * - nothing published: an error (503);
+ * - a catalogue but no explorer series: an error (404) with the code `CATALOGUE_ONLY`;
  * - a code outside the catalogue: an error (404);
  * - a catalogued dataset whose values are not in the release: `available: false`, no items;
  * - an axis, member or period the dataset does not have: an error (400);
@@ -10,10 +13,13 @@
  */
 export type Operation = 'search' | 'describe' | 'members' | 'series' | 'compare' | 'explorer';
 
+/** The explorer was asked of a catalogue without values. The catalogue reads still answer. */
+export type CatalogueOnlyCode = 'CATALOGUE_ONLY';
+
 export interface Input {
   readonly q?: string | undefined;
   readonly code?: string | undefined;
-  /** A published release id. Absent: the current release. */
+  /** A published release id. Absent: the latest catalogue; for the explorer, the latest full one. */
   readonly publication?: string | undefined;
   readonly axis?: string | undefined;
   readonly peer?: string | undefined;
@@ -40,12 +46,24 @@ export interface DatasetHit {
   /** The official Eurostat page. */
   readonly sourceUrl: string;
   readonly updated: string;
+  /** Whether this release has the values. Another release may differ. */
   readonly available: boolean;
   readonly metadata: DatasetMetadata;
 }
 
 export interface SearchResponse {
+  /** The release every item, and its `available`, was read from. */
   readonly publication: string;
+  /**
+   * The latest full release, whichever release was searched: a pin to send, not a source of these
+   * items. Null when none is published.
+   */
+  readonly fullPublication: string | null;
+  /**
+   * Every public dataset of `publication`. Only on the first page of a search without text; null
+   * elsewhere means not counted, never zero.
+   */
+  readonly total: number | null;
   readonly items: readonly DatasetHit[];
   readonly next: number | null;
 }
