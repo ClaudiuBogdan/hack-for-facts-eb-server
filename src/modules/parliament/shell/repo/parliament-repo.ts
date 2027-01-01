@@ -613,6 +613,25 @@ const SPEECH_CANONICAL_PREFERRED = sql`(
       and ss.privacy_class = 'public'
   )
 )`;
+/**
+ * A sitting of the Senate held twice is read from its leading copy: its transcript got a second key
+ * when it moved on its day's list. The data side marks such copies with a group key that begins with
+ * `senat:`; until it has marked any, no answer changes. The other copies go only when the leading one
+ * is public, and still open by their key. A joint sitting keeps every copy: the two houses write
+ * down and name the speakers independently.
+ */
+const SPEECH_FROM_LEADING_COPY = sql`(
+  s.stenogram_session_key is null
+  or s.stenogram_session_key not in (
+    select copy.session_key
+    from parliament.stenogram_sessions copy
+    join parliament.stenogram_sessions lead on lead.duplicate_group_key = copy.duplicate_group_key
+    where copy.duplicate_group_key like 'senat:%'
+      and copy.is_preferred_capture = false
+      and lead.is_preferred_capture
+      and lead.privacy_class = 'public'
+  )
+)`;
 /** Same gate on the 1:1 transcript side table (§6) — a text row carries its own class. */
 const SPEECH_TEXT_PUBLIC = sql`t.privacy_class = 'public'`;
 const CONTROL_PUBLIC = sql`c.privacy_class = 'public'`;
@@ -1108,7 +1127,9 @@ export const makeParliamentRepo = (db: Db): ParliamentRepo => {
   const populationConds = (
     population: ParliamentSpeechPopulation
   ): readonly RawBuilder<unknown>[] =>
-    population === 'CANONICAL_PREFERRED' ? [SPEECH_CANONICAL_PREFERRED] : [];
+    population === 'CANONICAL_PREFERRED'
+      ? [SPEECH_CANONICAL_PREFERRED, SPEECH_FROM_LEADING_COPY]
+      : [];
 
   // `parliament.speech_texts` is created by a parallel backfill that may be running
   // RIGHT NOW, so we probe USABILITY (can we read full_text?), not mere catalog

@@ -772,7 +772,7 @@ const objectsAndQuery = /* GraphQL */ `
     "Opaque version token for the stored sitting. It changes whenever the loader rewrites the sitting's stored row (sometimes with no visible change) and is not a hash of the text. Null without a capture."
     captureDigest: String
     sourceUpdatedAt: String
-    "Shared by every capture of ONE real-world sitting (a joint sitting both houses publish: 'joint:<date>'); null for a sitting with a single capture."
+    "Shared by every capture of ONE real-world sitting: a joint sitting both houses publish ('joint:<date>'), or a Senate sitting whose transcript got a second key ('senat:<date>:<opening hour>'). Speech counts and lists read a 'senat:' group from its leading capture when that one is public, and a joint sitting from every capture; that changes nothing while no 'senat:' group is marked. Ranked speech search has its own rule. null for a sitting with a single capture."
     duplicateGroupKey: String
     "Within a duplicate group, true for the ONE capture to lead with (decided by the data side on speaker evidence), false for the others; null for a single-capture sitting. parliamentStenogramSessions prefers these captures unless includeAlternateCaptures is set. A speaker found only in another capture can still match there. Every capture stays openable by key."
     isPreferredCapture: Boolean

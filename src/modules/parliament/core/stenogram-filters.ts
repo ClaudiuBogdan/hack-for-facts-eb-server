@@ -86,7 +86,7 @@ export const stenogramSessionsFilterSpec: CollectionFilterSpec = {
       column: { alias: 'ss', column: 'is_preferred_capture' },
       virtual: true,
       description:
-        'eq:true lists EVERY capture of a joint sitting. By default a sitting held twice or three times (both houses publish a joint sitting) lists once, as its preferred capture (isPreferredCapture); under a mandateKey filter a non-preferred capture still lists when it holds a listed speaker its preferred capture does not. Repo-intercepted.',
+        'eq:true lists EVERY capture of a sitting held more than once. By default such a sitting (a joint one both houses publish, or a Senate transcript that got a second key) lists once, as its preferred capture (isPreferredCapture) when that one is public and meets the filter; under a mandateKey filter a non-preferred capture still lists when it holds a listed speaker its preferred capture does not. Repo-intercepted.',
     },
   ],
   sort: { default: 'sessionDate', allowed: ['sessionDate'] },
