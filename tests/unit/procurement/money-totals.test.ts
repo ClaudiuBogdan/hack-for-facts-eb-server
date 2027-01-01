@@ -471,6 +471,73 @@ describe('composeTotals', () => {
     expect(answer.explanation.textRo).toContain('Excluse: Anulat (1, 5.00 lei).');
   });
 
+  it('explains only the first exclusion without inferring payment, price or supplier type', () => {
+    const input = request({
+      filters: { procurementKinds: ['contract_award'], from: '2024-01-01' },
+    });
+    const rows = [
+      fact({ dated: false, inRange: false }),
+      fact({ additive: false, hasAmount: false, jointWin: true, sumBani: 0n }),
+      fact({ additive: false, sumBani: 300n }),
+      fact({ withheldSupplier: true, sumBani: 0n }),
+      fact({ status: 'cancelled' }),
+    ];
+    // Current source meanings for the three affected row keys.
+    const labels = LABELS.map((l) => {
+      if (l.key === 'undated')
+        return {
+          ...l,
+          meaningRo: 'Înregistrări fără data la care s-au cheltuit banii.',
+          meaningEn: 'Records without the day the money was spent.',
+        };
+      if (l.key === 'not_additive')
+        return {
+          ...l,
+          meaningRo: 'Valori doar afișate, care nu intră în totaluri.',
+          meaningEn: 'Values shown only, left out of totals.',
+        };
+      if (l.key === 'withheld_supplier')
+        return {
+          ...l,
+          meaningRo: 'Nu afișăm numele și codul acestui furnizor, pentru că nu este o firmă.',
+          meaningEn: 'We do not show this supplier’s name and code, because it is not a company.',
+        };
+      return { ...l, meaningRo: 'Sursa', meaningEn: 'Source' };
+    });
+    const a = composeTotals(input, rows, labels, '17');
+    expect(a.totals[0]).toMatchObject({ recordCount: '1', sumLei: '0.00' });
+    expect(a.exclusions).toMatchObject([
+      {
+        key: 'not_additive',
+        count: '2',
+        valueLei: '3.00',
+        labelEn: 'Not additive',
+        meaningRo: 'Înregistrarea este marcată ca neînsumabilă. Suma în lei poate lipsi.',
+        meaningEn: 'The record is marked non-additive. Its lei amount may be missing.',
+      },
+      { key: 'status:cancelled', meaningRo: 'Sursa', meaningEn: 'Source' },
+      {
+        key: 'undated',
+        labelRo: 'Fără dată',
+        meaningRo: 'Lipsește data necesară pentru această selecție.',
+        meaningEn: 'The date required for this selection is missing.',
+      },
+    ]);
+    expect(a.disclosures).toMatchObject([
+      {
+        key: 'withheld_supplier',
+        count: '1',
+        valueLei: '0.00',
+        meaningRo: 'Valoarea este inclusă. Identitatea furnizorului nu este afișată.',
+        meaningEn: 'The amount is included. Supplier identity is withheld.',
+      },
+    ]);
+    const noLabels = composeTotals(input, rows, [], '17');
+    for (const entry of [...noLabels.disclosures, ...noLabels.exclusions]) {
+      expect(entry).toMatchObject({ meaningRo: null, meaningEn: null });
+    }
+  });
+
   it('shows a missing label as its key, never a guessed text', () => {
     const answer = composeTotals(request(), [fact({ status: 'withdrawn' })], [], '17');
     expect(answer.exclusions[0]).toMatchObject({ key: 'status:withdrawn', labelEn: 'withdrawn' });
@@ -684,6 +751,54 @@ describe('moneyTotals (batch)', () => {
       expect(reads[0]?.supplierRef).toBe('ref-123');
       expect(answer?.disclosureKey).toBe('2026-11-20T00:00:00.000000Z');
     });
+
+    it.each([true, false])(
+      'checks each supplier read under the same publication (still public: %s)',
+      async (staysPublic) => {
+        const { p, reads } = port({
+          supplierRef: (_build, code) => Promise.resolve(ok(code === '999' ? null : `ref-${code}`)),
+        });
+        const seen: boolean[] = [];
+        const before = disclosure(['123', '456', '999']);
+        const after = disclosure(staysPublic ? ['123', '456'] : ['123']);
+        const result = await moneyTotals(
+          p,
+          ['123', '00456', '999'].map((supplierCode, i) => ({
+            id: String(i),
+            filters: { ...ca, supplierCode },
+          })),
+          {
+            ...before,
+            publicSupplierCodes: (options) => {
+              const fresh = options?.fresh === true;
+              seen.push(fresh);
+              return (fresh ? after : before).publicSupplierCodes();
+            },
+          },
+          CLEARS
+        );
+        expect(seen).toEqual([false, true]);
+        expect(reads.map((r) => r.supplierRef).sort()).toEqual(['ref-123', 'ref-456']);
+        if (staysPublic) {
+          // The build had no reference for 999. Its absence cannot invalidate the other reads.
+          const items = result._unsafeUnwrap();
+          expect(items.map((item) => item.filtersApplied.supplierCode)).toEqual([
+            '123',
+            '456',
+            null,
+          ]);
+          expect(items[2]?.notes.map((n) => n.key)).toEqual(['withheld_d6']);
+        } else {
+          expect(result).toMatchObject({
+            error: {
+              type: 'ServiceUnavailable',
+              message: REPUBLISHED,
+              reason: 'supplier_list_moved',
+            },
+          });
+        }
+      }
+    );
 
     it('asks for a repeat when the list is republished during a supplier read', async () => {
       const { p } = port();

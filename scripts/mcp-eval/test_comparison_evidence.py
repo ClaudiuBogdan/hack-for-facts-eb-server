@@ -192,7 +192,7 @@ class ComparisonEvidenceTests(unittest.TestCase):
 
     def test_missing_vote_totals_differ_from_reported_zero(self):
         r = result("vote", item={"voteKey": "senat:902-AAA", "voteDate": "2032-05-01",
-                                 "tally": {"pentru": None, "impotriva": None}, "outcome": None,
+                                 "tally": {"pentru": None, "impotriva": None},
                                  "sourceUrl": None, "groupBreakdown": []})
         self.assertFalse(missing("unknownVote", [r]))
         r["item"]["tally"]["pentru"] = 0

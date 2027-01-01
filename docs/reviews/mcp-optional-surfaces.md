@@ -6,7 +6,7 @@ See [MCP Apps](../../widgets/README.md) for the current tool bindings. The measu
 
 ## Offline discovery
 
-The [pilot](../../scripts/mcp-eval/optional-surfaces.ts) retrieved all seven published prompts in both languages through the local HTTP fixture. It ran the in-process selector on each returned question, with a second trial adding the published English title. The explicit trial scoped each question to its [primary dataset](../../tests/fixtures/mcp-eval/optional-prompts.ts). No model chose a tool or wrote an answer.
+The original [pilot](../../scripts/mcp-eval/optional-surfaces.ts) retrieved the seven prompts available at the time in both languages through the local HTTP fixture. It ran the in-process selector on each returned question, with a second trial adding the published English title. The explicit trial scoped each question to its [primary dataset](../../tests/fixtures/mcp-eval/optional-prompts.ts). No model chose a tool or wrote an answer.
 
 Each cell counts questions with **all example dependencies** available initially or after at most one permitted expansion. This measures a routing ceiling. A usable answer can require fewer tools, especially when the first step is clarification. Conversely, an agent has only four data reads per turn even if six operations are available.
 
@@ -25,6 +25,10 @@ The last two columns measure compact UTF-8 JSON arrays of description strings an
 - **Locality.** The title brought `search_entities` into the initial Romanian selection. It was already reachable. There is no demonstrated gain in overall reach.
 - **Law.** In Romanian the missing operations fell into two different packs, legal links and Gazette publications. In English one Gazette expansion sufficed. The staged trial below separates these questions.
 - **Explicit scopes.** Annual filings exclude registry resolution. Ask for the CUI when needed. Legislation excludes Gazette publication lookup. A host limited to that scope should identify the missing evidence and offer a separate, user-selected scope where available. Do not silently widen access. These gaps concern the example dependencies, not upstream availability.
+
+## National budget bulletins
+
+The optional [bulletin example](mcp-analytical-capabilities.md#check-a-budget-bulletin-revision) is the eighth question. It requires the release chain and the observation reader. It is absent when either is unavailable to the model. The seven-question comparison above predates this addition. Listing and reading a prompt make no data calls.
 
 ## A law across two user questions
 
@@ -154,11 +158,11 @@ The [held-out investigations](mcp-law-holdout.md) use independent laws with diff
 
 ## Host compatibility
 
-The [dispatcher tests](../../tests/unit/shared/mcp-optional-surfaces.test.ts) exercise all seven minimal registries. Removing each required operation or making it app-only hid the affected prompt and prevented direct retrieval in all 42 cases. Disabled examples and unsupported languages also failed safely. No prompt ran a data handler.
+The [dispatcher tests](../../tests/unit/shared/mcp-optional-surfaces.test.ts) exercise all eight minimal registries. Removing each required operation or making it app-only hid the affected prompt and prevented direct retrieval in all 46 cases. Disabled examples and unsupported languages also failed safely. No prompt ran a data handler.
 
-The prompt list measured 1,663 bytes, one selected prompt 155–228 bytes, the resource list 2,920 bytes and the bilingual evidence guide 951 bytes. The five individual HTML reads totaled 2,246,355 bytes. These are compact JSON result sizes without transport envelopes. Fetch a widget only for rendering. Avoid putting its HTML in model context.
+With eight examples and nine widgets, the prompt list measured 1,936 bytes, one selected prompt 155–585 bytes, the resource list 5,284 bytes and the bilingual evidence guide 951 bytes. The nine individual HTML reads totaled 4,584,359 bytes. These are compact JSON result sizes without transport envelopes. Fetch a widget only for rendering. Avoid putting its HTML in model context.
 
-The full fixture verified the tool-to-resource bindings for entity search, entity snapshot, budget ranking, classification breakdown and timeseries. [Existing controls](../../tests/unit/shared/mcp-apps-ui.test.ts) cover legacy addresses, aliases and widget network restrictions. With counting fakes, tools/list and all five text and structured responses stayed identical with optional surfaces on or off. A missing resource returned a protocol error. Hosts can still display the original text without repeating the data call. Refused tool calls returned `AUTH_REQUIRED` without executing the handler. This checks transport behavior with synthetic data. It does not test browser rendering or real source responses.
+The full fixture verified all nine tool-to-resource bindings. The original fallback trial used entity search, entity snapshot, budget ranking, classification breakdown and timeseries. [Existing controls](../../tests/unit/shared/mcp-apps-ui.test.ts) cover legacy addresses, aliases and widget network restrictions. With counting fakes, tools/list and all five text and structured responses stayed identical with optional surfaces on or off. A missing resource returned a protocol error. Hosts can still display the original text without repeating the data call. Refused tool calls returned `AUTH_REQUIRED` without executing the handler. This checks transport behavior with synthetic data. It does not test browser rendering or real source responses.
 
 ## Reproduce
 

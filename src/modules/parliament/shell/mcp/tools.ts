@@ -14,6 +14,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import {
+  groupComparisonInput,
   getParliamentLawLineageInput,
   getParliamentMemberActivityInput,
   getParliamentSpeechContextInput,
@@ -25,6 +26,7 @@ import {
   searchParliamentSpeechesInput,
   searchParliamentStenogramSessionsInput,
 } from './io.js';
+import { compareParliamentGroups } from '../../core/group-comparison.js';
 import { SPEECH_SEARCH_SIZE } from '../../core/speech-search-query.js';
 import { searchParliamentSpeeches } from '../../core/speech-search.js';
 import {
@@ -81,6 +83,15 @@ const chamberSource = (value: string | null): string | null => {
     : null;
 };
 
+/**
+ * A vote as a tool gives it: counts, role and choice, without `outcome`, our own comparison of two counts. A caller
+ * cannot see that from the value, and it is not the result of the vote where a law needs more than half of all members.
+ */
+const withoutOutcome = <T extends { readonly outcome: string | null }>({
+  outcome: _outcome,
+  ...vote
+}: T): Omit<T, 'outcome'> => vote;
+
 export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly KernelMcpTool[] => {
   const { clientBaseUrl } = deps;
   const voteLink = (vote: { chamber: string; voteKey: string }) =>
@@ -128,7 +139,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     name: 'get_parliament_law_lineage',
     title: 'Bills and final votes behind a law',
     description:
-      'Bills and votes linked to a legal act by ID. Votes include the chamber, tally, vote page and any linked bill key. The main link is the act page.',
+      'Bills and votes linked to a legal act by ID. Votes include the chamber, tally, vote page and any linked bill key. The counts alone do not say whether a vote carried. The main link is the act page.',
     strictInput: true,
     inputShape: getParliamentLawLineageInput,
     async handler(args): Promise<McpToolOutput> {
@@ -157,7 +168,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         };
       }
       const votes = lineage.votes.map((vote) => ({
-        ...vote,
+        ...withoutOutcome(vote),
         // Joint sittings use the Chamber route. The full vote key identifies the record.
         link: voteLink(vote),
       }));
@@ -191,7 +202,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     name: 'get_parliament_vote',
     title: 'Recorded votes by parliamentary group',
     description:
-      'One parliamentary vote (vot nominal) by exact key. Reported tally, motion, group counts, conflicts and any official source. The division result alone does not establish a bill’s fate or individual attendance.',
+      'One parliamentary vote (vot nominal) by exact key. Reported tally, motion, group counts, conflicts and any official source. The counts alone do not establish whether the motion carried, a bill’s fate or individual attendance.',
     strictInput: true,
     inputShape: parliamentVoteInput.shape,
     async handler(args): Promise<McpToolOutput> {
@@ -227,7 +238,6 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           voteDate: vote.voteDate,
           title: vote.title,
           voteSubject: vote.voteSubject,
-          outcome: vote.outcome,
           tally: vote.tally,
           tallyMismatch: vote.tallyMismatch,
           sourceUrl: chamberSource(vote.sourceUrl),
@@ -240,7 +250,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           (groupBreakdown.length === 0
             ? 'No group breakdown was returned. '
             : 'Group counts cover public positions with an unambiguous group attribution. ') +
-          'Did not vote is not absence. The outcome concerns the motion.',
+          'Did not vote is not absence. The counts alone do not say whether the motion carried: some laws need more than half of all members.',
       };
     },
   };
@@ -298,11 +308,56 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         meta: { sampled: true },
         item: {
           ...bundle,
+          votes: bundle.votes.map(withoutOutcome),
           mandates: bundle.mandates.map((m) => ({ ...m, link: memberLink(m.mandateKey) })),
         },
         summary:
           `${name} — sample shown: ${counts.join(', ')}. Totals unknown.` +
           (bundle.mandates.length > 1 ? ' The member and top link cover one mandate only.' : ''),
+      };
+    },
+  };
+
+  const comparisonTool: KernelMcpTool = {
+    name: 'compare_parliament_groups',
+    title: 'Parliamentary groups on the same votes',
+    description:
+      'How often two groups voted the same way or opposite ways (voturi comune). Compares clear for/against leads in one chamber, up to 500 public votes. Counts, exclusions and linked examples.',
+    strictInput: true,
+    inputShape: groupComparisonInput.shape,
+    async handler(args) {
+      const kind = PARLIAMENT_MCP_KINDS.comparison;
+      const parsed = groupComparisonInput.safeParse(args);
+      if (!parsed.success)
+        return mcpToolError(
+          kind,
+          invalidInput('Expected two group labels, chamber and inclusive dates.')
+        );
+      const res = await compareParliamentGroups(deps.repo, parsed.data);
+      if (res.isErr()) return mcpToolError(kind, res.error);
+      const { examples, groups, chamber, from, to, ...item } = res.value;
+      return {
+        ok: true,
+        kind,
+        query: { groups, chamber, from, to },
+        item,
+        ...(item.comparable === 0 &&
+          item.firstExcluded !== null && {
+            link: voteLink({ chamber, voteKey: item.firstExcluded.voteKey }),
+          }),
+        items: examples.map((v) => ({ ...v, link: voteLink({ chamber, voteKey: v.voteKey }) })),
+        meta: {
+          method:
+            'Each public roll call counts once. For or against must lead all four recorded choices outright for both groups. Abstention and non-vote leads have no direction.',
+          coverage:
+            'Public positions attributed to these exact labels at the vote. The lead in each group must exceed the count of unattributed public positions. A failure in one group excludes the vote. Coverage may be incomplete. Non-votes do not establish absence.',
+          examples:
+            'Earliest two per comparable outcome. If none qualify, the main link identifies the first exclusion. Links support individual votes, not the derived rate.',
+        },
+        summary:
+          item.comparable === 0
+            ? 'No comparable votes. Direction agreement is unavailable.'
+            : 'Same direction among comparable votes only. This does not establish an alliance or continuous membership.',
       };
     },
   };
@@ -367,6 +422,11 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         query: { billKey, chamber, from, to, ...(group !== undefined && { group }) },
         items,
         ...(link !== undefined && { link }),
+        ...(items.some((row) => row.absentPct > 0) && {
+          meta: {
+            absentPct: 'Recorded nu_a_votat (did not vote). Physical attendance is unknown.',
+          },
+        }),
         summary: items.length === 0 ? 'No matching group data.' : summary.join(' '),
       };
     },
@@ -698,6 +758,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     voteTool,
     activityTool,
     cohesionTool,
+    comparisonTool,
     speechesTool,
     stenogramSessionsTool,
     stenogramTranscriptTool,

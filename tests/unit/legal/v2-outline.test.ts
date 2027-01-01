@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   composeV2Outline,
+  composeV2OutlineKeyed,
   flattenBlocks,
   outlineTypeOfKind,
   type V2OutlineUnit,
@@ -76,6 +77,30 @@ describe('legal_v2 outline', () => {
         expect([block?.span[0], block?.span[1]]).toEqual([e.charStart, e.charEnd]);
       }
     }
+  });
+
+  it('checks anchor ids within each component without changing the public outline', () => {
+    const unit = unitOf('8154', 0);
+    const other = { ...unit, componentOrdinal: 1 };
+    const repeated = composeV2OutlineKeyed('f1', [unit, other]);
+    const usable = repeated.filter((k) => k.entry.nodeKind === 'articol' && k.addressable);
+    expect(usable.length).toBeGreaterThan(0);
+    expect(usable.map((k) => k.entry.path)).toEqual([
+      ...composeV2Outline('f1', [unit])
+        .filter((e) => e.nodeKind === 'articol')
+        .map((e) => '0.' + e.path),
+      ...composeV2Outline('f1', [other])
+        .filter((e) => e.nodeKind === 'articol')
+        .map((e) => '1.' + e.path),
+    ]);
+    const article = unit.blocks.find((block) => block.kind === 'articol')!;
+    const wrongKind = {
+      ...unit,
+      blocks: unit.blocks.map((b) => (b === article ? { ...b, kind: 'titlu_act' } : b)),
+    };
+    const keyed = composeV2OutlineKeyed('f1', [wrongKind]).find((k) => k.entry.path === article.id);
+    expect(keyed?.entry.path).toBe(article.id);
+    expect(keyed?.addressable).toBe(false);
   });
 
   it('ranks headings with the grammar depth and leaves sub-article provisions unranked', () => {

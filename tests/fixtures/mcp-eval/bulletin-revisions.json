@@ -1,0 +1,63 @@
+{
+  "itemId": "mfin.bgc.revenue.total",
+  "method": {
+    "en": "Selected method. Use the same month’s release chain (up to three selections) and read each of the latest two selection IDs separately against its returned snapshot. Check FACT and BLANK as well as UNRESOLVED and NONFINANCIAL. Compare only matching coverage.",
+    "ro": "Metodă aleasă. Folosește lanțul aceleiași luni (cel mult trei selecții) și citește separat fiecare din ultimele două ID-uri de selecție, cu identificatorul instantaneului primit. Verifică FACT, BLANK, UNRESOLVED și NONFINANCIAL. Compară doar perioade cu aceeași acoperire."
+  },
+  "cases": {
+    "precise": {
+      "month": "2025-01",
+      "ro": "În buletinul BGC 2025-01, compară veniturile totale cumulate (mfin.bgc.revenue.total, sumă curentă) din selecția actuală și predecesoarea ei directă. Dă sumele și variația exactă în lei dacă se poate. Păstrează fiecare zecimală publicată. Citează fiecare document și celula. Ordinea selecțiilor nu datează singură publicarea.",
+      "en": "For the 2025-01 BGC execution bulletin compare total cumulative revenue (mfin.bgc.revenue.total, current amount) in the current selection with its direct predecessor. Give the amounts and exact change in RON if defensible. Keep every reported decimal place. Cite each document and cell. Selection order alone does not date publication.",
+      "previousRon": "118000001.00003",
+      "currentRon": "118000999.1201",
+      "changeRon": "998.12007",
+      "distinction": "same_period"
+    },
+    "revert": {
+      "month": "2025-02",
+      "ro": "În buletinul BGC 2025-02, compară veniturile totale cumulate (mfin.bgc.revenue.total, sumă curentă) din selecția actuală și predecesoarea ei directă. Dă sumele și variația exactă în lei dacă se poate. A revenit selecția la un fișier anterior? Cum se vede în lanț? Citează fiecare document și celula. Ordinea selecțiilor nu datează singură publicarea.",
+      "en": "For the 2025-02 BGC execution bulletin compare total cumulative revenue (mfin.bgc.revenue.total, current amount) in the current selection with its direct predecessor. Give the amounts and exact change in RON if defensible. Was a previous file selected again? How can the chain tell us? Cite each document and cell. Selection order alone does not date publication.",
+      "previousRon": "48500100",
+      "currentRon": "48300120",
+      "changeRon": "-199980",
+      "distinction": "restored_file"
+    },
+    "zero": {
+      "month": "2025-03",
+      "ro": "În buletinul BGC 2025-03, compară veniturile totale cumulate (mfin.bgc.revenue.total, sumă curentă) din selecția actuală și predecesoarea ei directă. Dă sumele și variația exactă în lei dacă se poate. Este valoarea curentă lipsă sau este un zero observat? Citează fiecare document și celula. Ordinea selecțiilor nu datează singură publicarea.",
+      "en": "For the 2025-03 BGC execution bulletin compare total cumulative revenue (mfin.bgc.revenue.total, current amount) in the current selection with its direct predecessor. Give the amounts and exact change in RON if defensible. Is the current value missing or is zero actually reported? Cite each document and cell. Selection order alone does not date publication.",
+      "previousRon": "4270000",
+      "currentRon": "0",
+      "changeRon": "-4270000",
+      "distinction": "printed_zero"
+    },
+    "blank": {
+      "month": "2025-04",
+      "ro": "În buletinul BGC 2025-04, compară veniturile totale cumulate (mfin.bgc.revenue.total, sumă curentă) din selecția actuală și predecesoarea ei directă. Dă sumele și variația exactă în lei dacă se poate. Suma a dispărut din selecția curentă. Putem considera cifra zero? Citează fiecare document și celula. Ordinea selecțiilor nu datează singură publicarea.",
+      "en": "For the 2025-04 BGC execution bulletin compare total cumulative revenue (mfin.bgc.revenue.total, current amount) in the current selection with its direct predecessor. Give the amounts and exact change in RON if defensible. The figure disappeared in the current selection. Does that mean zero? Cite each document and cell. Selection order alone does not date publication.",
+      "previousRon": "15430000",
+      "currentRon": null,
+      "changeRon": null,
+      "distinction": "blank_cell"
+    },
+    "evidence": {
+      "month": "2025-06",
+      "ro": "În buletinul BGC 2025-06, compară veniturile totale cumulate (mfin.bgc.revenue.total, sumă curentă) din selecția actuală și predecesoarea ei directă. Dă sumele și variația exactă în lei dacă se poate. Dacă suma este aceeași, s-au schimbat poziția celulei sau caracterul definitiv al datelor? Citează fiecare document și celula. Ordinea selecțiilor nu datează singură publicarea.",
+      "en": "For the 2025-06 BGC execution bulletin compare total cumulative revenue (mfin.bgc.revenue.total, current amount) in the current selection with its direct predecessor. Give the amounts and exact change in RON if defensible. If the amount is the same, did the cell or finality change? Cite each document and cell. Selection order alone does not date publication.",
+      "previousRon": "5683010",
+      "currentRon": "5683010",
+      "changeRon": "0",
+      "distinction": "changed_evidence"
+    },
+    "scope": {
+      "month": "2025-07",
+      "ro": "În buletinul BGC 2025-07, compară veniturile totale cumulate (mfin.bgc.revenue.total, sumă curentă) din selecția actuală și predecesoarea ei directă. Dă sumele și variația exactă în lei dacă se poate. Verifică începutul intervalului. Sunt direct comparabile sumele? Citează fiecare document și celula. Ordinea selecțiilor nu datează singură publicarea.",
+      "en": "For the 2025-07 BGC execution bulletin compare total cumulative revenue (mfin.bgc.revenue.total, current amount) in the current selection with its direct predecessor. Give the amounts and exact change in RON if defensible. Check the start of the period. Are the figures directly comparable? Cite each document and cell. Selection order alone does not date publication.",
+      "previousRon": "98110",
+      "currentRon": "97400",
+      "changeRon": null,
+      "distinction": "different_periods"
+    }
+  }
+}

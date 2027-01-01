@@ -8,6 +8,7 @@ import { Value } from '@sinclair/typebox/value';
 
 import { catalogChecks } from './report.js';
 import { readCatalog } from '../../tests/fixtures/mcp-eval/catalog.js';
+import { promptPlans } from '../../tests/fixtures/mcp-eval/optional-prompts.js';
 
 const target = process.argv[2];
 if (target !== 'dev' && target !== 'prod') throw new Error('Choose dev or prod');
@@ -179,7 +180,14 @@ async function verify(url: string) {
     'local-contracts'
   );
   const prompts = await rpc('prompts/list');
-  check(Value.Check(Prompts, prompts) && prompts.result.prompts.length === 7, 'examples');
+  check(
+    Value.Check(Prompts, prompts) &&
+      isDeepStrictEqual(
+        prompts.result.prompts.map((p) => p.name).sort(),
+        promptPlans.map((p) => p.name).sort()
+      ),
+    'examples'
+  );
   for (const language of ['ro', 'en']) {
     const example = await rpc('prompts/get', { name: 'choose-locality', arguments: { language } });
     check(

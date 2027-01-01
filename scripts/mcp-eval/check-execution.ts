@@ -111,6 +111,45 @@ for (const [name, probe] of [...Object.entries(cases), ...extra, ...alternatives
   }
 }
 
+// Recheck new projections even when the ordinary call has its own pilot.
+const optIns: [string, { args: object }][] = [
+  ['get_company_financials', { args: { cui: '870202', fiscalYear: 2024 } }],
+  ['get_legal_node', { args: { documentId: 'f9711', path: 'a4', includeText: true } }],
+  ['get_legal_node', { args: { documentId: 'f9711', articleNumber: '4' } }],
+  ['get_legal_node', { args: { documentId: 'f9711', articleNumber: 4, paragraphNumber: 1 } }],
+  [
+    'get_legal_node',
+    { args: { documentId: 'f9711', articleNumber: 4, paragraphNumber: '1', includeText: true } },
+  ],
+  ['resolve_pnrr_filters', { args: { dim: 'county', q: 'Mureș', limit: 1 } }],
+  ['get_pnrr_project_history', { args: { key: 'PR77', view: 'progress' } }],
+  [
+    'get_budget_timeseries',
+    {
+      args: {
+        cui: '8300140',
+        yearFrom: 2023,
+        yearTo: 2024,
+        metric: 'EXPENSE',
+        reportType: 'EXECUTION_DETAILED',
+        frequency: 'YEAR',
+        normalization: 'TOTAL',
+        includeTransfers: true,
+        explainPopulationChange: true,
+      },
+    },
+  ],
+];
+for (const [name, probe] of optIns) {
+  const descriptor = tools.find((t) => t.name === name);
+  if (
+    descriptor === undefined ||
+    !z.fromJSONSchema(descriptor.inputSchema).safeParse(probe.args).success
+  )
+    throw new Error('Invalid opt-in request for ' + name);
+  probes.push([name, probe]);
+}
+
 // Fresh test app per batch. Leave the transport rate limit and paging checks enabled.
 const batchSize = 20;
 const observed = new Map<string, number>();
@@ -132,10 +171,25 @@ for (let start = 0; start < probes.length; start += batchSize) {
       if (response.statusCode !== 200)
         throw new Error('HTTP ' + String(response.statusCode) + ' for ' + name);
       const value = response.json<{
-        result?: { structuredContent?: { ok?: boolean; errorType?: string; errorCode?: string } };
+        result?: {
+          structuredContent?: {
+            ok?: boolean;
+            kind?: string;
+            errorType?: string;
+            errorCode?: string;
+            error?: string;
+          };
+        };
       }>().result?.structuredContent;
       const kind = value?.ok === true ? 'localResult' : (value?.errorType ?? value?.errorCode);
       const expectedBackend =
+        // The supplier publication cannot be checked on the dummy DB. Keep disclosure enabled.
+        (name === 'search_procurement_direct_acquisitions' &&
+          value?.ok === false &&
+          value.kind === 'da_list' &&
+          value.errorType === 'ServiceUnavailable' &&
+          value.errorCode === 'SERVICE_UNAVAILABLE' &&
+          value.error === 'this part could not be read; repeat the request') ||
         (kind === 'INTERNAL_SERVER_ERROR' && name === 'aggregate_budget_by_classification') ||
         (kind === 'SEARCH_UNAVAILABLE' && name === 'search_parliament_speeches') ||
         (kind === 'TRANSCRIPT_UNAVAILABLE' &&
@@ -162,6 +216,7 @@ process.stdout.write(
     checkedInputs: probes.length,
     argumentCases: extra.length,
     alternativeInputs: alternatives.length,
+    optionalInputs: optIns.length,
     priorTools: prior.size,
     localOutcomes: Object.fromEntries(observed),
     note: 'Dummy backends. These outcomes do not establish retrieval or data availability.',

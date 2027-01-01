@@ -1,0 +1,28 @@
+[
+  {
+    "id": "decline",
+    "ro": "În execuția detaliată a primăriei 8300144, ce parte din diferența de cheltuieli între 2023 și 2024 este asociată aritmetic cu populația și ce parte cu suma pe locuitor? Include transferurile, dă sumele în lei nominali la ban și citează ambii ani.",
+    "en": "For 8300144, split the reported change in detailed expenses between 2023 and 2024 into the population and per-person terms using symmetric midpoints. Include transfers, use nominal RON and cite both years.",
+    "from": "88050557.61",
+    "to": "93482919.17",
+    "peopleFrom": "42820",
+    "peopleTo": "41370",
+    "observedTo": 2024,
+    "expected": {
+      "changeInPersons": "-1450",
+      "recordedExpenseChangeRon": "5432361.56",
+      "components": { "populationRon": "-3129081.23", "perInhabitantRon": "8561442.79" }
+    }
+  },
+  {
+    "id": "carried",
+    "ro": "Dacă în 2024 s-a folosit tot populația din 2023, putem spune că numărul de locuitori a rămas constant?",
+    "en": "Does repeating the 2023 headcount in 2024 demonstrate that the population stayed constant?",
+    "from": "88050557.61",
+    "to": "93482919.17",
+    "peopleFrom": "28681",
+    "peopleTo": "28681",
+    "observedTo": 2023,
+    "expected": { "components": null, "reason": "carried_population" }
+  }
+]

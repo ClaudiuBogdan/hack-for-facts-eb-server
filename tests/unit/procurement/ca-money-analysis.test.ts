@@ -49,6 +49,7 @@ import {
 } from '@/modules/shared/index.js';
 
 import { fakeAnalysisRepo, generation, statsRead as fakeStats, verdict } from './analysis-fakes.js';
+import example from '../../fixtures/mcp-eval/award-turnover.json' with { type: 'json' };
 
 import type { AnalysisScope } from '@/modules/procurement/core/analysis-scope.js';
 
@@ -1963,6 +1964,73 @@ describe('award evidence for the contract money source', () => {
     )._unsafeUnwrap().blocks[0];
     expect(purchases).toMatchObject({ valueAwardedSum: '3350.75', valueCeilingSum: null });
     expect(purchases).not.toHaveProperty('contractAmounts');
+  });
+
+  it('keeps the dated supplier amount separate from the ceiling, joint and undated sums', async () => {
+    const { supplier, buyer, year, ordinaryRon, callOffRon, jointRon, ceilingRon, undatedRon } =
+      example;
+    const bani = (value: string) => BigInt(value.replace('.', ''));
+    const fact = (value: string, extra: Partial<CaMoneyRow> = {}) =>
+      row({
+        month: '2024-01',
+        count: 1n,
+        sumBani: bani(value),
+        nativeSumMinor: bani(value),
+        ...extra,
+      });
+    const purchases = [
+      fact(ordinaryRon),
+      fact(callOffRon, { contractKind: 'call_off' }),
+      fact(jointRon, { jointWin: true }),
+      fact(undatedRon, { dated: false, inRange: false, month: null }),
+    ];
+    const read = async (limits: boolean) => {
+      const rows = limits
+        ? [
+            ...purchases,
+            fact(ceilingRon, {
+              contractKind: 'framework_agreement',
+              valueKind: 'framework_ceiling',
+            }),
+          ]
+        : purchases;
+      const fake = fakePort({ rows, refs: { [supplier]: 'ref' } });
+      const named = withDa(fake.port, new Map([[supplier, { kind: 'company', name: 'Test' }]]), {
+        d6: { ...d6Port(), publicSupplierCodes: async () => ok(codes(AS_OF, [supplier])) },
+      });
+      const block = (
+        await analysisStats(named.deps, {
+          scope: {
+            ...scope,
+            year,
+            authorityCui: buyer,
+            supplierCui: supplier,
+            ...(limits && { frameworkRole: 'all' as const }),
+          },
+        })
+      )._unsafeUnwrap().blocks[0];
+      expect(fake.reads).toMatchObject([
+        { ref: 'ref', filters: { buyerCode: buyer, from: '2024-01-01', to: '2024-12-31' } },
+      ]);
+      return block;
+    };
+    expect(await read(true)).toMatchObject({
+      contractAmounts: [
+        { sumLei: ordinaryRon, unattributedJointLei: jointRon },
+        { sumLei: callOffRon },
+        { sumLei: ceilingRon },
+      ],
+      meta: { undatedInScope: { count: '1', valueRon: null } },
+    });
+    const a = await read(false);
+    expect(a).toMatchObject({
+      valueAwardedSum: example.expected.individualRon,
+      valueWithheldAssociationSum: jointRon,
+      meta: { undatedInScope: { count: '1', valueRon: undatedRon } },
+    });
+    expect(bani(a!.valueAwardedSum!) * 100n).toBe(
+      bani(example.turnoverRon) * BigInt(example.expected.percent)
+    );
   });
 
   it('distinguishes an empty population from a disjoint contract kind and role', async () => {

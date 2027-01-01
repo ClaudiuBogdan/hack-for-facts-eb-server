@@ -9,7 +9,7 @@ import type {
   ElectionResultRecord,
   ElectionResultRequest,
   ElectionResultScopesRequest,
-  ElectionScopeFiguresRecord,
+  ElectionScopePageRecord,
   ElectionUatTableRecord,
   ElectionUatTableRequest,
 } from './types.js';
@@ -55,7 +55,7 @@ export interface ElectionsRepository {
    */
   listResultScopes(
     request: ElectionResultScopesRequest
-  ): Promise<Result<ElectionRecordPage<ElectionScopeFiguresRecord> | null, ApiError>>;
+  ): Promise<Result<ElectionScopePageRecord | null, ApiError>>;
   /** The current public roster and its contest-scoped figures in one snapshot. */
   uatTable(
     request: ElectionUatTableRequest

@@ -189,28 +189,73 @@ const voteShare = (
     ? share(tally.value, valid.value, 'valid_votes_same_scope')
     : null;
 
+export interface ParticipationBlocker {
+  readonly reason:
+    | 'DIASPORA_SCOPE'
+    | 'FIGURE_MISSING'
+    | 'FIGURE_SUSPECT'
+    | 'FIGURE_INCOMPLETE'
+    | 'FIGURE_ISSUE'
+    | 'COVERAGE_MISMATCH'
+    | 'ZERO_REGISTERED';
+  readonly measure: 'voted' | 'registered' | null;
+  /** Public issue code, without detail; only for FIGURE_ISSUE. */
+  readonly issue: string | null;
+}
+
 /**
- * voted / registered of one place, only when both are complete, unflagged and
- * comparable. Never for the diaspora: its registration does not bound its
+ * Reasons the voted / registered rate is unavailable for a place. Empty when
+ * it is. Never for the diaspora: its registration does not bound its
  * participation (supplementary lists).
  */
+export const participationBlockers = (
+  place: Pick<ElectionPlace, 'placeType'>,
+  turnout: readonly ElectionTurnoutFigure[]
+): readonly ParticipationBlocker[] => {
+  const blockers: ParticipationBlocker[] = [];
+  const add = (
+    reason: ParticipationBlocker['reason'],
+    measure: ParticipationBlocker['measure'] = null,
+    issue: string | null = null
+  ): void => {
+    blockers.push({ reason, measure, issue });
+  };
+
+  if (place.placeType === 'diaspora') add('DIASPORA_SCOPE');
+  const voted = turnout.find((figure) => figure.measure === 'voted');
+  const registered = turnout.find((figure) => figure.measure === 'registered');
+  for (const [measure, figure] of [
+    ['voted', voted],
+    ['registered', registered],
+  ] as const) {
+    if (figure === undefined) {
+      add('FIGURE_MISSING', measure);
+      continue;
+    }
+    if (figure.status === 'SUSPECT') add('FIGURE_SUSPECT', measure);
+    if (figure.geographicCompleteness !== 'complete') add('FIGURE_INCOMPLETE', measure);
+    // An historical boundary warning concerns comparison across elections.
+    // Both components of this rate describe the same contemporary UAT.
+    const blocking = figure.issues.filter(
+      (issue) => !(place.placeType === 'uat' && issue === 'HISTORICAL_UAT_BOUNDARIES')
+    );
+    for (const code of new Set(blocking.map((issue) => issue.split(':', 1)[0] ?? issue)))
+      add('FIGURE_ISSUE', measure, code);
+  }
+  if (voted !== undefined && registered !== undefined && !sameCoverage(voted, registered))
+    add('COVERAGE_MISMATCH');
+  if (registered?.value === '0') add('ZERO_REGISTERED', 'registered');
+  return blockers;
+};
+
 const participation = (
   place: ElectionPlace,
   turnout: readonly ElectionTurnoutFigure[]
 ): ElectionShare | null => {
-  if (place.placeType === 'diaspora') return null;
   const voted = turnout.find((figure) => figure.measure === 'voted');
   const registered = turnout.find((figure) => figure.measure === 'registered');
   if (voted === undefined || registered === undefined) return null;
-  const clean = (figure: ElectionTurnoutFigure) =>
-    figure.geographicCompleteness === 'complete' &&
-    figure.status !== 'SUSPECT' &&
-    // An historical boundary warning concerns comparison across elections.
-    // Both components of this rate describe the same contemporary UAT.
-    figure.issues.every(
-      (issue) => place.placeType === 'uat' && issue === 'HISTORICAL_UAT_BOUNDARIES'
-    );
-  if (!clean(voted) || !clean(registered) || !sameCoverage(voted, registered)) return null;
+  if (participationBlockers(place, turnout).length > 0) return null;
   return share(voted.value, registered.value, 'registered_same_scope');
 };
 

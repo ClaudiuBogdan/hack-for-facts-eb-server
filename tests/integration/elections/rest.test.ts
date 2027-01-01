@@ -214,6 +214,25 @@ describe('elections REST reads', () => {
     ).toBe(404);
   });
 
+  it('returns annulment once in results metadata even without places', async () => {
+    const base = makeFakeElectionsRepo();
+    const target = await restApp({
+      ...base,
+      listResultScopes: async (request) =>
+        (await base.listResultScopes(request)).map((page) =>
+          page === null ? null : { ...page, occurrenceStatus: 'held', contestStatus: 'annulled' }
+        ),
+    });
+    const read = await get(
+      `/results?occurrenceKey=${q(OCCURRENCE)}&office=county_council&scopeType=county&contestKey=${q(COUNCIL)}`,
+      target
+    );
+    expect(read.body).toMatchObject({
+      data: [],
+      meta: { occurrenceStatus: 'held', contestStatus: 'annulled', totalCounts: 'places' },
+    });
+  });
+
   it('lists competitors filtered by kind', async () => {
     const res = await get(`/competitors?eventKey=${q(EVENT)}&kinds=party&pageSize=1`);
     expect(res.status, res.raw).toBe(200);

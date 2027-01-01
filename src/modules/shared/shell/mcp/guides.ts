@@ -17,6 +17,13 @@ const examples = [
     title: 'Compare annual municipal spending',
   },
   {
+    id: 'compare-bulletin-selections',
+    needs: ['get_budget_execution_releases', 'list_budget_execution_observations'],
+    ro: 'Pentru buletinul de execuție BGC din iunie 2025, există o predecesoare directă a selecției curente? Dacă da, compară veniturile totale cumulate (mfin.bgc.revenue.total, sumă curentă) în lei. Urmărește lanțul aceleiași luni, până la trei selecții. Citește separat cele două ID-uri pe același instantaneu, inclusiv FACT, BLANK, UNRESOLVED și NONFINANCIAL. Calculează variația numai dacă acoperirea coincide. Citează fișierele și celulele disponibile. Ordinea selecțiilor nu datează publicarea.',
+    en: 'Does the current selection of the June 2025 BGC execution bulletin have a direct predecessor? If so, compare cumulative total revenue (mfin.bgc.revenue.total, current amount) in RON. Follow the same month’s chain up to three selections. Read both selection IDs separately against the same snapshot with FACT, BLANK, UNRESOLVED and NONFINANCIAL. Give the change only for matching coverage. Cite the available files and cells. Selection order alone does not date publication.',
+    title: 'Compare selections of a national budget bulletin',
+  },
+  {
     id: 'choose-locality',
     needs: ['search_entities'],
     ro: 'Cât a cheltuit Primăria Săcele? Ajută-mă să aleg județul, anul și tipul de execuție înainte de calcul.',

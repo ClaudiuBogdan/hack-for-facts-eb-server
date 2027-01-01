@@ -420,19 +420,54 @@ export const exclusionOf = (
   return null;
 };
 
+// These keys cover more cases than the source label descriptions imply.
+// Neither a missing supplier mapping nor an unavailable filter reveals entity type.
+const TOTALS_MEANINGS: ReadonlyMap<string, Pick<Labelled, 'meaningRo' | 'meaningEn'>> = new Map([
+  [
+    'exclusion:undated',
+    {
+      meaningRo: 'Lipsește data necesară pentru această selecție.',
+      meaningEn: 'The date required for this selection is missing.',
+    },
+  ],
+  [
+    'exclusion:not_additive',
+    {
+      meaningRo: 'Înregistrarea este marcată ca neînsumabilă. Suma în lei poate lipsi.',
+      meaningEn: 'The record is marked non-additive. Its lei amount may be missing.',
+    },
+  ],
+  [
+    'exclusion:withheld_d6',
+    {
+      meaningRo: 'Filtrul de furnizor nu a putut fi folosit. Motivul nu este precizat.',
+      meaningEn: 'The supplier filter could not be served. The reason is unspecified.',
+    },
+  ],
+  [
+    'disclosure:withheld_supplier',
+    {
+      meaningRo: 'Valoarea este inclusă. Identitatea furnizorului nu este afișată.',
+      meaningEn: 'The amount is included. Supplier identity is withheld.',
+    },
+  ],
+]);
+
 const labelFor = (
   labels: ReadonlyMap<string, MoneyLabel>,
   labelSet: string,
   key: string
 ): Labelled => {
-  const found = labels.get(`${labelSet}:${key}`);
-  // A missing label is shown as its key: never a guessed text.
+  const id = `${labelSet}:${key}`;
+  const found = labels.get(id);
+  // The key stays visible if this build has no label. Do not invent a meaning for it.
+  const meaning = found === undefined ? undefined : (TOTALS_MEANINGS.get(id) ?? found);
   return {
     key,
     labelRo: found?.labelRo ?? key,
     labelEn: found?.labelEn ?? key,
-    meaningRo: found?.meaningRo ?? null,
-    meaningEn: found?.meaningEn ?? null,
+    meaningRo: meaning?.meaningRo ?? null,
+    meaningEn: meaning?.meaningEn ?? null,
   };
 };
 
@@ -922,7 +957,10 @@ export const moneyTotals = async (
   if (d6 !== undefined && readASupplier) {
     const fresh = await d6.publicSupplierCodes({ fresh: true });
     if (fresh.isErr()) return err(fresh.error);
-    if (disclosureKeyOf(fresh.value) !== disclosureKey) {
+    if (
+      disclosureKeyOf(fresh.value) !== disclosureKey ||
+      [...readCodes].some((code) => !fresh.value.has(code))
+    ) {
       return err(dataRepublished('supplier_list_moved'));
     }
   }

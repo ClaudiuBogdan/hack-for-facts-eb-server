@@ -305,11 +305,11 @@ export const makeElectionsRestPlugin =
       totalCounts: string
     ) => {
       if (result.isErr()) return sendError(request, reply, result.error);
-      const { items, page, pageSize, total, hasMore } = result.value;
+      const { items, page, pageSize, total, hasMore, ...metadata } = result.value;
       return reply.status(200).send({
         ok: true as const,
         data: items,
-        meta: { page: { page, pageSize, total }, hasMore, totalCounts },
+        meta: { page: { page, pageSize, total }, hasMore, totalCounts, ...metadata },
         requestId: request.id,
       });
     };

@@ -50,7 +50,7 @@ import {
   type ElectionResult,
   type ElectionResultRequest,
   type ElectionResultScopesRequest,
-  type ElectionScopeFigures,
+  type ElectionScopePage,
   type ElectionUatTableRequest,
 } from './types.js';
 import { buildUatTable, MAX_UAT_ACTORS } from './uat-table.js';
@@ -284,7 +284,7 @@ export const getElectionResult = async (
 export const listElectionResultScopes = async (
   deps: ElectionsDeps,
   request: ElectionResultScopesRequest
-): Promise<Result<ElectionPage<ElectionScopeFigures>, ApiError>> => {
+): Promise<Result<ElectionScopePage, ApiError>> => {
   const bad =
     checkResultRequest(request) ??
     (member(ELECTION_PLACE_TYPES, request.scopeType)
@@ -300,11 +300,16 @@ export const listElectionResultScopes = async (
   if (records.isErr()) return err(records.error);
   if (records.value === null)
     return err(notFound('Election occurrence or contest not found.', 'result'));
+  const { occurrenceStatus = null, contestStatus = null } = records.value;
+  if (occurrenceStatus !== null && !member(ELECTION_STATUSES, occurrenceStatus))
+    return err(unexpected('occurrence status'));
+  if (contestStatus !== null && !member(ELECTION_STATUSES, contestStatus))
+    return err(unexpected('contest status'));
   return toPage(records.value, request, (record) => {
     const parts = parsePlaceKey(record.place.placeKey);
     if (parts?.placeType !== request.scopeType) return err(unexpected('result scope'));
     return toScopeFigures(record, request.contestKey !== null, request.occurrenceKey);
-  });
+  }).map((page) => ({ ...page, occurrenceStatus, contestStatus }));
 };
 
 /** Competitors of one event's generation; NotFound when the event is not published. */

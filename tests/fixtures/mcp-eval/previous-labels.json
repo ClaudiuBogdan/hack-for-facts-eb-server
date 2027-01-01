@@ -494,5 +494,13 @@
   "resolve_judicial_decision_filters": {
     "title": "Resolve Judicial Decision Filters",
     "description": "Resolve a decision filter value: issuingBody (stored bodies by key/label), sourceSystem (distinct stored values), subjectKind (the five kinds), validationStatus (the four recorded status labels, not approvals)."
+  },
+  "compare_parliament_groups": {
+    "title": "Parliamentary groups on the same votes",
+    "description": "How often two groups voted the same way or opposite ways (voturi comune). Compares clear for/against leads in one chamber, up to 500 public votes. Counts, exclusions and linked examples."
+  },
+  "benchmark_budget_expenses": {
+    "title": "Local spending per inhabitant",
+    "description": "Position, ties and median for one authority among reporting UAT executives. Annual detailed expenses per inhabitant (cheltuieli pe locuitor) in nominal RON including transfers."
   }
 }

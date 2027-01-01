@@ -10,7 +10,7 @@
  *   search_legal_acts        (query)     → kind 'legal_search'
  *   get_legal_act_links      (query)     → kind 'legal_links'
  *   get_legal_act_timeline   (query)     → kind 'legal_timeline'
- *   get_legal_node           (query)     → kind 'legal_node' (label+kind+char range+deep link; NO node text)
+ *   get_legal_node           (query)     → kind 'legal_node' (locator and optional short public article)
  *   count_legal_acts         (query)     → kind 'legal_act_counts'
  *   get_legal_recent_changes (query)     → kind 'legal_recent_changes'
  *
@@ -110,11 +110,32 @@ export const getLegalActTimelineInput = {
 };
 
 export const getLegalNodeInput = {
+  includeText: z
+    .boolean()
+    .nullish()
+    .describe(
+      'Read a short article or paragraph from an exact f-form, by path or unambiguous number. Off by default.'
+    ),
   documentId: z.string().describe('Identifier of the document containing the node.'),
   path: z
     .string()
-    .describe('Exact node path within this document. Article numbers can repeat in annexes.'),
+    .optional()
+    .describe('Exact node path in this edition, as an alternative to articleNumber.'),
+  articleNumber: z
+    .union([z.string().trim().min(1).max(32), z.number().int().positive()])
+    .optional()
+    .describe(
+      'Exact number such as 39 or "5^1". Up to five locations in one f-form. Numbers may repeat in annexes.'
+    ),
+  paragraphNumber: z
+    .union([z.string().regex(/^[1-9][0-9]{0,2}$/u), z.number().int().min(1).max(999)])
+    .optional()
+    .describe(
+      'Numbered paragraph (alineat) of the article. Its location may be available without verified text.'
+    ),
 };
+
+export const getLegalNodeSchema = z.strictObject(getLegalNodeInput);
 
 export const countLegalActsInput = {
   groupBy: z

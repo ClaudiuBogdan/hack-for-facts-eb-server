@@ -4,7 +4,8 @@ import { invalidInput, type ApiError } from '../errors.js';
 
 import type { CollectionFilterSpec } from './types.js';
 
-const isCalendarDate = (value: unknown): value is string => {
+/** A day as `YYYY-MM-DD` that the calendar has. */
+export const isCalendarDate = (value: unknown): value is string => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value) || value.startsWith('0000-'))
     return false;
   const time = Date.parse(value);

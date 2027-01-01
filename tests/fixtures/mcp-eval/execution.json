@@ -1679,5 +1679,58 @@
     },
     "fact": "IB7",
     "confirmed": true
+  },
+  "compare_parliament_groups": {
+    "args": {
+      "groups": ["Alfa", "Delta"],
+      "chamber": "camera_deputatilor",
+      "from": "2025-11-03",
+      "to": "2025-11-13"
+    },
+    "ro": "În Camera Deputaților, între 3 și 13 noiembrie 2025, la câte voturi comparabile au mers în aceeași direcție grupurile Alfa și Delta? Au coincis la toate voturile comparabile?",
+    "en": "In the Chamber of Deputies between 3 and 13 November 2025, on how many comparable votes did groups Alfa and Delta align? Did they agree on every comparable vote?",
+    "record": {
+      "publicDivisions": 10,
+      "comparable": 5,
+      "same": 2,
+      "opposite": 3,
+      "samePercent": "40.00",
+      "excluded": {
+        "tallyMismatch": 1,
+        "missingGroup": 1,
+        "unresolved": 0,
+        "tie": 1,
+        "noDirection": 2,
+        "uncertainAttribution": 0
+      }
+    },
+    "fact": "2",
+    "confirmed": false
+  },
+  "benchmark_budget_expenses": {
+    "args": {
+      "year": 2024,
+      "cui": "8300133",
+      "regions": ["Centru"],
+      "minPopulation": 4100,
+      "maxPopulation": 7185
+    },
+    "ro": "În 2024, între autoritățile din regiunea Centru cu 4100–7185 locuitori, ce loc are CUI 8300133 după cheltuielile pe locuitor? Este singur pe acel loc?",
+    "en": "For 2024 expenses per inhabitant, where did CUI 8300133 rank among reporting authorities in Centru with 4100–7185 inhabitants? Was it the only one at that rank?",
+    "record": {
+      "cui": "8300133",
+      "rank": 112,
+      "tiedIncludingTarget": 3,
+      "expenseRon": "14320265.69",
+      "population": 5729,
+      "ronPerInhabitant": "2499.61",
+      "targetSourceMonths": {
+        "status": "different_endpoints",
+        "latestMonth": 12,
+        "earliestMonth": 6
+      }
+    },
+    "fact": "112",
+    "confirmed": false
   }
 }

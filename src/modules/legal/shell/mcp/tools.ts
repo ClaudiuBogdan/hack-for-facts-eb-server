@@ -8,10 +8,12 @@
  *
  * `search_legal_acts` returns citations + grounded snippet + node locator (act +
  * node label + char range + portal deep link) so agent answers are verifiable —
- * WITHOUT claiming to serve full node text (§3.4). It never computes totals beyond
+ * only get_legal_node can also verify a short public article. It never computes totals beyond
  * graph edge counts it can ground.
  */
 
+import { ACT_TEXT_MASK_VERSION } from '@/common/privacy/act-text.js';
+import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
 import {
   invalidInput,
   mcpToolError,
@@ -26,12 +28,14 @@ import {
   getLegalActLinksInput,
   getLegalActTimelineInput,
   getLegalNodeInput,
+  getLegalNodeSchema,
   getLegalRecentChangesInput,
   resolveLegalFiltersInput,
   searchLegalActsInput,
   LEGAL_MCP_KINDS,
 } from './io.js';
 import { legalReferencesWidgetUri } from './widgets/legal-references.gen.js';
+import { LEGAL_FOLD_MASK_VERSION } from '../../core/mask-runs.js';
 import {
   LEGAL_ORIGINAL_TEXT_CAVEAT,
   amendmentCountPhrase,
@@ -53,7 +57,9 @@ import {
   type ResolveLegalFiltersDeps,
 } from '../../core/usecases.js';
 import { exposeBridged, unknownWhy } from '../../core/v2/bridge.js';
+import { parseDocumentRef, type V2DefaultForm } from '../../core/v2/forms.js';
 import { noticesShown } from '../../core/v2/notices.js';
+import { soleArticlePath } from '../../core/v2/outline.js';
 import { V2_CONSOLIDATION_CAVEAT } from '../../core/v2/search.js';
 
 import type { LegalActsRepo, LegalGraphRepo, LegalOutlineRepo } from '../../core/ports.js';
@@ -66,7 +72,8 @@ import type {
   LegalResolveDim,
   LegalVersionProvenance,
 } from '../../core/types.js';
-import type { V2DefaultForm } from '../../core/v2/forms.js';
+import type { ArticleReader, ExpectedArticle } from '../repo/v2/article-v2.js';
+import type { V2OutlineReader } from '../repo/v2/outline-v2.js';
 
 /** The client search page's `q` bound (`legalFinderSearchSchema`). */
 const CLIENT_SEARCH_Q_MAX = 400;
@@ -76,6 +83,8 @@ const REPEALED_LEFT_OUT =
   'O căutare după cuvinte nu include actele abrogate sau ieșite din vigoare; ca să le incluzi, folosește includeHistorical: true.';
 
 export interface LegalMcpDeps {
+  readonly article?: ArticleReader;
+  readonly articleLocations?: V2OutlineReader['articleLocations'];
   readonly acts: LegalActsRepo;
   readonly graph: LegalGraphRepo;
   readonly outline: LegalOutlineRepo;
@@ -476,14 +485,195 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
   const getLegalNode: KernelMcpTool = {
     name: 'get_legal_node',
     title: 'Legal article and section locator',
+    strictInput: true,
     description:
-      'Locates an article, section or table by its exact path in a legal document. Returns its label and any available character range and reader link, without the provision text.',
+      'Find an article by number or path in one legal edition. Short articles and numbered paragraphs may have citable text. Repeated numbers return locations. The edition alone cannot establish applicability.',
     inputShape: getLegalNodeInput,
     async handler(args): Promise<McpToolOutput> {
-      const documentId = str(args, 'documentId');
-      const path = str(args, 'path');
-      if (documentId === undefined || path === undefined) {
-        return mcpToolError(LEGAL_MCP_KINDS.node, invalidInput('documentId and path are required'));
+      const parsed = getLegalNodeSchema.safeParse(args);
+      const invalid = () =>
+        mcpToolError(
+          LEGAL_MCP_KINDS.node,
+          invalidInput(
+            'Specify documentId and either articleNumber or path. A numbered paragraph belongs to an article.'
+          )
+        );
+      if (!parsed.success || parsed.data.documentId.trim() === '') return invalid();
+      const { documentId, articleNumber, paragraphNumber, includeText } = parsed.data;
+      const unresolved = paragraphNumber === undefined ? {} : { paragraphStatus: 'not_resolved' };
+      const paragraphNote =
+        paragraphNumber === undefined ? '' : 'The requested paragraph could not be resolved. ';
+      let { path } = parsed.data;
+      let expected: ExpectedArticle | undefined;
+      if (articleNumber !== undefined) {
+        if (path !== undefined) return invalid();
+        const base = {
+          ok: true as const,
+          kind: LEGAL_MCP_KINDS.node,
+          query: {
+            documentId,
+            articleNumber,
+            ...(includeText === true && { includeText }),
+            ...(paragraphNumber !== undefined && { paragraphNumber }),
+          },
+        };
+        const unavailable = (locatorStatus: string): McpToolOutput => ({
+          ...base,
+          items: [],
+          meta: {
+            locatorStatus,
+            ...unresolved,
+            ...(includeText === true && { textStatus: 'unavailable' }),
+          },
+          summary:
+            paragraphNote +
+            'Article lookup is unavailable for this selection. An exact f-form is required. Absence is unconfirmed.',
+        });
+        if (deps.v2 !== true || deps.articleLocations === undefined)
+          return unavailable('unsupported_source');
+        if (parseDocumentRef(documentId).kind !== 'form') return unavailable('exact_form_required');
+        const found = await deps.articleLocations(documentId, String(articleNumber));
+        if (found.isErr()) return mcpToolError(LEGAL_MCP_KINDS.node, found.error);
+        if (found.value === null) return unavailable('unavailable');
+        const { actId, candidates, ...counts } = found.value;
+        const solePath = soleArticlePath(found.value);
+        if ((includeText === true || paragraphNumber !== undefined) && solePath !== null) {
+          path = solePath;
+          expected = { actId, articleNumber: String(articleNumber) };
+        } else {
+          const link = `${actLink(actId)}?doc=${quoted(documentId)}`;
+          return {
+            ...base,
+            link,
+            items: candidates.map(({ path: candidate, addressable, ...fields }) => ({
+              documentId,
+              ...fields,
+              path: addressable ? candidate : null,
+              ...(addressable && { link: `${link}&nod=${quoted(candidate)}` }),
+            })),
+            meta: {
+              actId,
+              ...counts,
+              ...unresolved,
+              ...(includeText === true && { textStatus: 'no_unique_article' }),
+            },
+            summary:
+              paragraphNote +
+              `The public outline returned ${String(counts.matchCount)} exact article match${counts.matchCount === 1 ? '' : 'es'}. ` +
+              (counts.unparsedArticles > 0
+                ? `Articles without verified numbers were excluded (${String(counts.unparsedArticles)}). `
+                : '') +
+              (counts.truncated ? 'Only the first five are shown. ' : '') +
+              (counts.matchCount === 0 ? 'Absence is unconfirmed. ' : '') +
+              (counts.locatorStatus === 'ambiguous'
+                ? 'The number repeats. Order alone cannot identify the intended provision. '
+                : '') +
+              (candidates.some((c) => !c.addressable)
+                ? 'A null path has no unique reader anchor. '
+                : '') +
+              'Locations alone do not establish wording or legal effect.',
+          };
+        }
+      }
+      if (path === undefined || path.trim() === '') return invalid();
+      if (includeText === true || paragraphNumber !== undefined) {
+        const query = {
+          documentId,
+          ...(articleNumber === undefined ? { path } : { articleNumber }),
+          ...(typeof includeText === 'boolean' && { includeText }),
+          ...(paragraphNumber !== undefined && { paragraphNumber }),
+        };
+        const unavailable = (reason: string): McpToolOutput => ({
+          ok: true,
+          kind: LEGAL_MCP_KINDS.node,
+          query,
+          items: [],
+          meta: { textStatus: reason, ...unresolved },
+          summary:
+            paragraphNote +
+            'No verified article text for this selection. A locator alone cannot establish the wording or legal effect.',
+        });
+        if (deps.article === undefined || deps.v2 !== true)
+          return unavailable('unsupported_source');
+        if (parseDocumentRef(documentId).kind !== 'form') return unavailable('exact_form_required');
+        const reading = await deps.article(
+          documentId,
+          path,
+          paragraphNumber === undefined ? undefined : String(paragraphNumber),
+          expected,
+          includeText === true ? 'text' : 'location'
+        );
+        if (reading.isErr()) return mcpToolError(LEGAL_MCP_KINDS.node, reading.error);
+        if (reading.value === null) return unavailable('unavailable');
+        const { entry, paragraph, actId } = reading.value;
+        if (
+          entry.documentId !== documentId ||
+          entry.path !== path ||
+          (expected !== undefined &&
+            (expected.actId !== actId || entry.numberKey !== expected.articleNumber)) ||
+          (paragraphNumber === undefined
+            ? paragraph !== undefined
+            : paragraph?.documentId !== documentId ||
+              paragraph.numberKey !== String(paragraphNumber))
+        )
+          return unavailable('unavailable');
+        const target = paragraph ?? entry;
+        const link = `${actLink(actId)}?doc=${quoted(documentId)}&nod=${quoted(target.path)}`;
+        if (includeText !== true || !('text' in reading.value)) {
+          if (paragraph === undefined) return unavailable('unavailable');
+          return {
+            ok: true,
+            kind: LEGAL_MCP_KINDS.node,
+            query,
+            link,
+            items: [
+              {
+                documentId,
+                path: paragraph.path,
+                nodeKind: paragraph.nodeKind,
+                numberKey: paragraph.numberKey,
+              },
+            ],
+            meta: {
+              actId,
+              article: { path, numberKey: entry.numberKey },
+              locatorStatus: 'paragraph',
+              textStatus: includeText === true ? 'unavailable' : 'not_requested',
+            },
+            summary:
+              'The parser assigned this position to the paragraph. It may fall inside quoted amendment text. No verified wording or legal effect is supplied.',
+          };
+        }
+        const { edition, text, generationToken } = reading.value;
+        return {
+          ok: true,
+          kind: LEGAL_MCP_KINDS.node,
+          query,
+          link,
+          items: [{ ...target, text }],
+          meta: {
+            textStatus: paragraph === undefined ? 'public_article' : 'public_paragraph',
+            ...(paragraph !== undefined && { article: { path, numberKey: entry.numberKey } }),
+            actId,
+            edition: {
+              documentId,
+              versionKind: edition.versionKind,
+              versionDate: edition.versionDate,
+              portalLabelDate: edition.portalLabelDate,
+              caveat: edition.caveat,
+              sourceUrl: edition.sourceUrl,
+            },
+            generationToken,
+            bodyMask: `cnp/${CNP_MASK_VERSION}+tldf-fold/${LEGAL_FOLD_MASK_VERSION}`,
+            excerptMask: ACT_TEXT_MASK_VERSION,
+          },
+          summary:
+            (edition.versionKind === 'consolidare' ? 'Unofficial consolidation. ' : '') +
+            (paragraph === undefined
+              ? 'Article as displayed in the selected edition.'
+              : 'Only the requested paragraph in this edition. Other provisions may qualify it.') +
+            ' Display masks may apply. This establishes neither current force nor applicability.',
+        };
       }
       const res = await getOutlineEntry(outline, documentId, path);
       if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.node, res.error);

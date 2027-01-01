@@ -23,6 +23,7 @@ import { formDocumentId, parseDocumentRef } from '../../../core/v2/forms.js';
 import {
   composePresentationBlocks,
   composeV2OutlineKeyed,
+  locateArticleNumber,
   flattenBlocks,
   type V2BlockRef,
   type V2OutlineUnit,
@@ -65,6 +66,7 @@ interface OutlineGateRow {
 interface FormOutline {
   readonly documentId: string;
   readonly entries: LegalOutlineEntry[];
+  readonly unbound: ReadonlySet<string>;
   readonly blocks: readonly V2BlockRef[];
   /** `v2ProvisionKey(ordinal, seq)` → the outline path of that provision. */
   readonly paths: ReadonlyMap<string, string>;
@@ -86,6 +88,13 @@ export interface V2ProvisionPaths {
 /** The outline repo, and the provision paths search shares with it (one cache). */
 export interface V2OutlineReader {
   readonly repo: LegalOutlineRepo;
+  /** A bounded projection of the same public outline, including its act binding. */
+  readonly articleLocations: (
+    documentId: string,
+    number: string
+  ) => Promise<
+    Result<({ actId: string } & ReturnType<typeof locateArticleNumber>) | null, ApiError>
+  >;
   /** The outline path of each public provision of a readable form; null when not readable. */
   readonly provisionPaths: (
     documentId: string
@@ -123,7 +132,7 @@ const OUTLINE_CACHE_SIZE = 64;
 
 export const makeLegalOutlineRepoV2 = (db: Db): LegalOutlineRepo => makeV2OutlineReader(db).repo;
 
-export const makeV2OutlineReader = (db: Db): V2OutlineReader => {
+export const makeV2OutlineReader = (db: Db, mode?: 'single-unit-anchors'): V2OutlineReader => {
   const cache = new Map<string, FormOutline>();
   const remember = (key: string, value: FormOutline): void => {
     cache.delete(key);
@@ -188,11 +197,20 @@ export const makeV2OutlineReader = (db: Db): V2OutlineReader => {
         blocks: r.bodies.flatMap((body) => flattenBlocks(storedOutlineBlocks(body))),
       }));
       const keyed = composeV2OutlineKeyed(id, units);
+      // Preserve the ordinary outline and search paths. Only citations need
+      // proof that the block id, kind and span identify the same provision.
+      if (mode === 'single-unit-anchors' && units.length !== 1) return ok(null);
+      const unbound = new Set(keyed.filter((k) => !k.addressable).map((k) => k.entry.path));
+      const paths = new Map<string, string>();
+      for (const { key, entry } of keyed) {
+        if (mode === undefined || !unbound.has(entry.path)) paths.set(key, entry.path);
+      }
       const value: FormOutline = {
         documentId: id,
         entries: keyed.map((k) => k.entry),
+        unbound,
         blocks: composePresentationBlocks(units),
-        paths: new Map(keyed.map((k) => [k.key, k.entry.path])),
+        paths,
         compositionDigest: first.composition_digest,
         actId: first.act_id,
         unitIds: new Map(result.rows.map((r) => [r.ordinal, r.unit_id])),
@@ -288,5 +306,14 @@ export const makeV2OutlineReader = (db: Db): V2OutlineReader => {
           }
     );
 
-  return { repo: { outline, entryByPath }, provisionPaths };
+  const articleLocations: V2OutlineReader['articleLocations'] = async (documentId, number) => {
+    const form = await outlineFor(documentId);
+    return form.map((value) =>
+      value?.documentId === documentId
+        ? { actId: value.actId, ...locateArticleNumber(value.entries, number, value.unbound) }
+        : null
+    );
+  };
+
+  return { repo: { outline, entryByPath }, provisionPaths, articleLocations };
 };

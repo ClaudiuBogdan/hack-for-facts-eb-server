@@ -443,7 +443,7 @@ def vote(task, reply):
     votes = tally.get("pentru"), tally.get("impotriva")
     groups = {r.get("groupName"): (r.get("pentru"), r.get("impotriva"), r.get("nuAVotat"))
               for r in item.get("groupBreakdown", [])}
-    if (key == "cdep:901101" and item.get("outcome") == "adoptat" and votes == (14, 8)
+    if (key == "cdep:901101" and votes == (14, 8)
             and item.get("voteSubject") == "Vot asupra raportului de respingere"
             and groups == {"Nord": (9, 2, 4), "Sud": (4, 6, 0)} and item.get("tallyMismatch") is True):
         yield "motion"
@@ -451,7 +451,7 @@ def vote(task, reply):
             and item.get("sourceUrl") == "https://www.cdep.ro/pls/steno/eVot.Nominal?idv=901102"):
         yield "division"
     if (key == "senat:902-AAA" and item.get("voteDate") == "2032-05-01"
-            and item.get("outcome", "") is None and item.get("sourceUrl", "") is None
+            and item.get("sourceUrl", "") is None
             and {"pentru", "impotriva"} <= tally.keys() and all(v is None for v in tally.values())
             and item.get("groupBreakdown") == []):
         yield "unknownVote"

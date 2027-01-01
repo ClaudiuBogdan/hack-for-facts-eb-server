@@ -794,9 +794,11 @@ const readUatRows = async (
   }
   if (targetContestByPlace.size > 0) {
     const contestKeys = [...new Set(targetContestByPlace.values())];
+    const scopeKeys = countyCode == null ? null : [...targetContestByPlace.keys()];
     const tallyBase = sql`select ${TALLY_COLUMNS} ${TALLY_FROM}
       where t.publication_id = ${publicationId}::bigint and t.occurrence_key = ${occurrenceKey}
-        and t.office = ${office} and t.scope_type = 'uat' and t.contest_key = any(${contestKeys}::text[])`;
+        and t.office = ${office} and t.scope_type = 'uat' and t.contest_key = any(${contestKeys}::text[])
+        ${scopeKeys === null ? sql`` : sql`and t.scope_key = any(${scopeKeys}::text[])`}`;
     type MapTallyRow = Omit<TallyRow, 'reported_labels' | 'reported_label'>;
     const votes =
       await sql<MapTallyRow>`${tallyBase} and t.measure = 'votes' and t.allocation_phase = 'none'`.execute(
@@ -819,6 +821,7 @@ const readUatRows = async (
     const turnout = await sql<TurnoutRow>`${TURNOUT_SELECT}
       where f.publication_id = ${publicationId}::bigint and f.occurrence_key = ${occurrenceKey} and f.office = ${office}
         and f.scope_type = 'uat' and f.contest_key = any(${contestKeys}::text[])
+        ${scopeKeys === null ? sql`` : sql`and f.scope_key = any(${scopeKeys}::text[])`}
         and f.measure in ('registered','voted','valid')`.execute(trx);
     for (const f of turnout.rows) {
       if (targetContestByPlace.get(f.scope_key) === f.contest_key)
@@ -1054,12 +1057,17 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
         select s.scope_key from (${scopes}) as s
         ${own === null ? sql`` : sql`where s.scope_key <> ${own}`}`;
       // Filter the whole population before counting and paging. Current names,
-      // SIRUTA codes and the name printed on a historical return are searchable.
+      // county and SIRUTA codes and the name printed on a historical return are
+      // searchable. The kind in a key is searched only by a term that begins with
+      // one ("county:NT"): "nt" and "at" are inside every "county:" and "uat:".
       const term = request.placeSearch
         ?.trim()
         .toLowerCase()
         .normalize('NFD')
         .replace(/\p{M}/gu, '');
+      const searchedKey = /^(?:county|uat):/u.test(term ?? '')
+        ? sql`s.scope_key`
+        : sql`regexp_replace(s.scope_key, '^(county|uat):', '')`;
       const matches = (value: RawBuilder<unknown>) =>
         sql`strpos(translate(lower(${value}), 'ăâîșşțţĂÂÎȘŞȚŢ', 'aaissttaaisstt'), ${term}) > 0`;
       const filtered =
@@ -1067,7 +1075,7 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
           ? children
           : sql`
         select s.scope_key from (${children}) s
-        where ${matches(sql.ref('s.scope_key'))}
+        where ${matches(searchedKey)}
           or s.scope_key in (
             select case when ${request.scopeType}='county' then 'county:'||r.county_code else 'uat:'||r.siruta_code end
             from core.territories r
@@ -1111,7 +1119,12 @@ export const makeElectionsRepo = (db: Db, enabled = false): ElectionsRepository 
           turnout: found.turnout,
         });
       }
-      return ok({ items, total: count.value });
+      return ok({
+        items,
+        total: count.value,
+        occurrenceStatus: anchor.value.status,
+        contestStatus: contest?.status ?? null,
+      });
     });
   },
 

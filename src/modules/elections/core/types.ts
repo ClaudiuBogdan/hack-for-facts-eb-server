@@ -68,7 +68,7 @@ export const ELECTION_SOURCE_LEVELS = ['pv_lines', 'published_total'] as const;
 export const ELECTION_FINALITIES = ['final', 'provisional', 'unknown'] as const;
 export const ELECTION_COUNTED_POPULATIONS = ['all', 'linked_only'] as const;
 export const ELECTION_COMPLETENESS = ['complete', 'partial'] as const;
-/** VERIFIED: equals a separately published figure. UNCHECKED: no counterpart. SUSPECT: known defect. */
+/** VERIFIED: independently confirmed. UNCHECKED: not independently confirmed. SUSPECT: known defect. */
 export const ELECTION_FIGURE_STATUSES = ['VERIFIED', 'UNCHECKED', 'SUSPECT'] as const;
 export const ELECTION_COVERAGE_STATES = [
   'usable',
@@ -251,6 +251,11 @@ export interface ElectionRecordPage<T> {
   readonly items: readonly T[];
   /** Exact filtered count from the same snapshot. */
   readonly total: number;
+}
+
+export interface ElectionScopePageRecord extends ElectionRecordPage<ElectionScopeFiguresRecord> {
+  readonly occurrenceStatus?: string;
+  readonly contestStatus?: string | null;
 }
 
 // ── Requests ──
@@ -465,6 +470,11 @@ export interface ElectionScopeFigures {
   /** voted / registered of this scope, when both are comparable. */
   readonly participation: ElectionShare | null;
   readonly race: ElectionRace | null;
+}
+
+export interface ElectionScopePage extends ElectionPage<ElectionScopeFigures> {
+  readonly occurrenceStatus: ElectionStatus | null;
+  readonly contestStatus: ElectionStatus | null;
 }
 
 export interface ElectionResult extends ElectionScopeFigures {

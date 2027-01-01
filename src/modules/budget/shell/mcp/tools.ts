@@ -34,6 +34,7 @@ import {
   BUDGET_RANKING_WIDGET_URI,
   BUDGET_TIMESERIES_WIDGET_URI,
 } from './widgets/resources.js';
+import { benchmarkExpenses } from '../../core/benchmark.js';
 import { compareBudgetLines } from '../../core/compare-lines.js';
 import {
   ACCOUNT_CATEGORIES,
@@ -50,6 +51,7 @@ import {
   type ExecutionReportType,
 } from '../../core/constants.js';
 import { legacyDecimal, ZERO } from '../../core/legacy-analytics/decimal.js';
+import { populationChange } from '../../core/population-change.js';
 import {
   BUDGET_RESOLVE_DIMS,
   type EntityRankingQuery,
@@ -392,6 +394,72 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
   });
   const annualScope =
     'Months describe cumulative source reports. The summary amount has no confirmed cutoff and may lag. December alone cannot establish full-year coverage.';
+  const peerLabels = z.array(z.string().trim().min(1).max(64)).min(1).max(16);
+  const peerInput = z.strictObject({
+    cui: z.string().describe('Target CUI. The rest of the selection remains in the comparison.'),
+    year: z.number().int().min(1900).max(2300),
+    countyCodes: peerLabels.optional().describe('County abbreviations such as BV or TM.'),
+    regions: peerLabels.optional().describe('Development regions.'),
+    minPopulation: z.number().int().positive().max(2147483647).optional(),
+    maxPopulation: z.number().int().positive().max(2147483647).optional(),
+  });
+  const benchmark: KernelMcpTool = {
+    name: 'benchmark_budget_expenses',
+    title: 'Local expenses per inhabitant',
+    description:
+      'Position and ties for one authority among reporting UAT executives, plus their median. Optional county, region and population filters. Annual detailed expenses per inhabitant by domicile (cheltuieli pe locuitor), nominal RON with transfers.',
+    strictInput: true,
+    inputShape: peerInput.shape,
+    async handler(args) {
+      const kind = 'budget_peer_position';
+      const parsed = peerInput.safeParse(args);
+      if (!parsed.success)
+        return mcpToolError(
+          kind,
+          invalidInput(
+            'Expected one CUI, reporting year and optional geographic or population bounds.'
+          )
+        );
+      const { cui, year, countyCodes, regions, minPopulation, maxPopulation } = parsed.data;
+      const result = await benchmarkExpenses(repo, {
+        cui,
+        year,
+        ...(countyCodes !== undefined && { countyCodes }),
+        ...(regions !== undefined && { regions }),
+        ...(minPopulation !== undefined && { minPopulation }),
+        ...(maxPopulation !== undefined && { maxPopulation }),
+      });
+      if (result.isErr()) return mcpToolError(kind, result.error);
+      const { scope, target, ...cohort } = result.value;
+      const path =
+        target === null ? undefined : budgetSeriesPath({ ...scope, cui: target.cui }, String(year));
+      const link = rankingLink(clientBaseUrl, { ...scope, limit: 20 });
+      return {
+        ok: true,
+        kind,
+        query: scope,
+        item:
+          target === null
+            ? null
+            : { ...target, ...(path !== undefined && { entityLink: clientBaseUrl + path }) },
+        meta: {
+          cohort,
+          basis:
+            'Nominal RON including transfers. Sector halls count separately. Domicile population on 1 January, source year not provided. Equal unrounded amounts per inhabitant share a rank. The unweighted median includes the target if eligible.',
+          coverage:
+            'Source months apply only to the target. Peer months were not checked. Report dates do not certify amount cutoffs or a complete year.',
+          linkPurpose:
+            'The list opens related filters. The derived position and median are not printed there.',
+        },
+        ...(link !== undefined && { link }),
+        summary:
+          target === null
+            ? 'No position available for this target in the public selection.'
+            : 'Descending position by reported spending per inhabitant across the eligible selection.',
+      };
+    },
+  };
+
   const rankBudget: KernelMcpTool = {
     name: 'rank_budget_entities',
     title: 'Clasament bugetar Transparenta.eu',
@@ -894,10 +962,13 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
           (meta.reason !== null
             ? `No ranking (${meta.reason}). `
             : `Showing ${n(items.length)} of ${n(meta.eligibleGroups)} matching groups. Change = to minus from in nominal RON. `) +
+          (meta.reconciliation === null
+            ? ''
+            : 'Signed changes cover all matched codes before direction filters and display limits. ') +
           'Observed annual rows across all reporting creditors. End months do not establish full coverage. ' +
           (meta.allGroupsPaired
             ? ''
-            : 'One-sided codes exclude shared codes with label issues. Missing rows do not imply zero. ') +
+            : 'Unpaired amounts can include shared codes with uncertain labels. Missing rows do not imply zero. ') +
           (excludeTransfers
             ? 'Transfer codes excluded. This does not consolidate entities.'
             : 'Transfers included.'),
@@ -907,6 +978,12 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
 
   const reportingYear = positiveYear.nullish();
   const seriesScope = z.strictObject({
+    explainPopulationChange: z
+      .boolean()
+      .nullish()
+      .describe(
+        'Split the reported expense change into population and per-person effects by symmetric midpoints. Requires yearFrom and yearTo in nominal RON, detailed expenses and all creditors. Includes the original population years.'
+      ),
     period: z
       .string()
       .regex(BUDGET_ENDPOINT)
@@ -978,7 +1055,28 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
           'timeseries',
           invalidInput('Currency conflicts with normalization.', 'currency')
         );
+      const explain = parsed.data.explainPopulationChange === true;
+      if (
+        explain &&
+        (from == null ||
+          to == null ||
+          from >= to ||
+          to > 9999 ||
+          frequency !== 'YEAR' ||
+          normalization !== 'TOTAL' ||
+          reportType !== 'EXECUTION_DETAILED' ||
+          metric !== 'EXPENSE' ||
+          creditor !== undefined)
+      )
+        return mcpToolError(
+          'timeseries',
+          invalidInput(
+            'Specify yearFrom before yearTo for detailed annual expenses in nominal RON, all creditors.',
+            'explainPopulationChange'
+          )
+        );
       const res = await budgetTimeseries(repo, {
+        ...(explain && { includePopulationChange: true }),
         ...bounds,
         ...(frequency === 'YEAR' && { includeAnnualEvidence: true }),
         entityCui: cui,
@@ -998,6 +1096,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
       const last = items[items.length - 1];
       const query = {
         ...bounds,
+        ...(explain && { explainPopulationChange: true }),
         ...(period !== undefined && { period }),
         cui,
         reportType,
@@ -1026,6 +1125,17 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
       if (first !== undefined) summary += `, ${first.periodLabel}=${first.amount}`;
       else if (period !== undefined) summary += ` for ${period}`;
       if (last !== undefined && last !== first) summary += ` … ${last.periodLabel}=${last.amount}`;
+      const change =
+        explain && from != null && to != null ? populationChange(items, from, to) : undefined;
+      if (change !== undefined && 'periodEvidence' in change) {
+        summary +=
+          '. Population breakdown unavailable. ' +
+          (change.periodEvidence === 'source_month_unverified'
+            ? 'At least one reporting cutoff is unverified. The source months may or may not match'
+            : change.periodEvidence === 'mixed_months_within_year'
+              ? 'Sector months differ within at least one year. This does not verify the other cutoff'
+              : 'Source reports end in different months across the two years');
+      }
       return {
         ok: true,
         kind: 'timeseries',
@@ -1041,6 +1151,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
             res.value.length > 0 && {
               otherPeriodsInYear: res.value.map((p) => p.periodLabel),
             }),
+          ...(change !== undefined && { populationChange: change }),
           ...(first?.annualEvidence !== undefined && { annualScope }),
           ...(metric === 'BALANCE' && {
             balanceScope:
@@ -1063,5 +1174,5 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
     },
   };
 
-  return [resolveFilter, entitySnapshot, rankBudget, aggregate, timeseries, comparison];
+  return [resolveFilter, entitySnapshot, rankBudget, aggregate, timeseries, comparison, benchmark];
 };

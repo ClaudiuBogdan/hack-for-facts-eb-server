@@ -70,7 +70,7 @@ export const electionsTypeDefs =
   ${enumOf('ElectionCountedPopulation', ELECTION_COUNTED_POPULATIONS)}
   ${enumOf('ElectionCompleteness', ELECTION_COMPLETENESS)}
   """
-  VERIFIED: equals a separately published figure. UNCHECKED: no published counterpart.
+  VERIFIED: equals a separately published figure. UNCHECKED means the figure has not been independently confirmed.
   SUSPECT: a known defect (see issues).
   """
   ${enumOf('ElectionFigureStatus', ELECTION_FIGURE_STATUSES)}
@@ -342,6 +342,8 @@ export const electionsTypeDefs =
   }
 
   type ElectionScopeFiguresPage {
+    occurrenceStatus: ElectionStatus
+    contestStatus: ElectionStatus
     items: [ElectionScopeFigures!]!
     page: Int!
     pageSize: Int!

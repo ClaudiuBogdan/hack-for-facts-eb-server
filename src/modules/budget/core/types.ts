@@ -157,9 +157,29 @@ export type AnnualEvidence =
       readonly earliestMonth: number;
       readonly latestMonth: number;
     }
-  | { readonly status: 'unknown' | 'needs_review' };
+  | {
+      readonly status: 'unknown' | 'needs_review';
+      /** First failed source check. Older readers may supply the status alone. */
+      readonly reason?:
+        | 'no_matching_periods'
+        | 'mixed_source_runs'
+        | 'repeated_sector_month'
+        | 'creditor_scope_mismatch'
+        | 'latest_marker_count'
+        | 'latest_report_unconfirmed';
+    };
+
+export interface AppliedPopulation {
+  readonly persons: string;
+  readonly calculation: 'SOURCE' | 'TERRITORY_SUM';
+  readonly sourceYearMin: number;
+  readonly sourceYearMax: number;
+  readonly carriedCount: number;
+  readonly provisionalCount: number;
+}
 
 export interface BudgetSeriesPoint {
+  readonly appliedPopulation?: AppliedPopulation | null;
   readonly annualEvidence?: AnnualEvidence;
   readonly period: BudgetPeriod;
   readonly periodLabel: string; // 'YYYY' | 'YYYY-MM' | 'YYYY-Qn'
@@ -408,6 +428,7 @@ export interface CommitmentSummaryQuery {
 
 /** Execution time series (MV path). `metric` selects the MV column (§0.4). */
 export interface TimeseriesQuery extends BudgetMoneyOptions {
+  readonly includePopulationChange?: true;
   readonly includeAnnualEvidence?: true;
   readonly entityCui: string;
   readonly mainCreditorCui?: string;

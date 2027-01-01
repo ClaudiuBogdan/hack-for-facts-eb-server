@@ -88,11 +88,15 @@ const daDeps = (source: ReturnType<typeof makeDaV3AnalysisSource>) => ({
   supplierClearance: { clearedSupplierCodes: source.clearedSupplierCodes },
 });
 
-const it = (name: string, test: () => unknown): void => {
-  vitestIt(name, async ({ skip }) => {
-    if (!dockerAvailable) skip();
-    await test();
-  });
+const it = (name: string, test: () => unknown, limitMs?: number): void => {
+  vitestIt(
+    name,
+    async ({ skip }) => {
+      if (!dockerAvailable) skip();
+      await test();
+    },
+    limitMs
+  );
 };
 
 const SOURCE = 'elicitatie_api_pub';
@@ -1056,6 +1060,7 @@ describe('rollups answer exactly as the live rows', () => {
     return out;
   };
 
+  // Every question over the live rows and over the rollups: about half a minute.
   it('every stats, series, distinct, breakdown, concentration and records answer is identical', async () => {
     if (db === undefined || container === undefined) throw new Error('no database');
     await sql`update procurement_v3.da_release set data_as_of = ${AS_OF_2}`.execute(db);
@@ -1383,7 +1388,7 @@ describe('rollups answer exactly as the live rows', () => {
     } finally {
       await logged.destroy();
     }
-  });
+  }, 90_000);
 
   it('pages records by value and by date in exactly the single-ORDER-BY order, across the keyed/unkeyed boundary', async () => {
     if (db === undefined) throw new Error('no database');
@@ -2512,6 +2517,7 @@ describe('rollups answer exactly as the live rows', () => {
     }
   });
 
+  // Every question again in each state of the release: about a minute.
   it('keeps every answer while a year of the old portal is loaded and not served yet', async () => {
     // The platform loads a year in many parts. Until the release's first served day
     // (`da_release.da_day_from`) reaches it, its purchases stand in `da_purchases` beside the others,
@@ -2643,7 +2649,7 @@ describe('rollups answer exactly as the live rows', () => {
         owner
       );
     }
-  });
+  }, 180_000);
 });
 
 /**

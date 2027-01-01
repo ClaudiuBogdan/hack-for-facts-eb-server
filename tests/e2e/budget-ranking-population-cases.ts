@@ -53,6 +53,54 @@ export function registerBudgetRankingPopulationCases(
     };
     return { anchors, selections, repo: makeBudgetRepo(db, { populationRelation }) };
   };
+  it('benchmarks municipal executives using the annual anchors and excludes the legacy county flag', async () =>
+    fixture(async (db) => {
+      const { repo } = await prepare(db);
+      const selection = { year: 2023, cui: '111', countyCodes: ['CJ'] };
+      const read = (await repo.benchmarkExpenses(selection))._unsafeUnwrap();
+      // This fixture calls both the county council (444) and Cluj (111)
+      // UATs. Only the latter is anchored to a municipal territory.
+      expect(read).toMatchObject({
+        eligible: 1,
+        target: { cui: '111', rank: 1, tiedIncludingTarget: 1, population: 1 },
+      });
+      const facts = await sql<{ amount: string }>`select sum(ytd_amount)::text as amount
+        from budget.execution_line_items
+        where reporting_year=2023 and report_type='Executie bugetara detaliata'
+          and account_category='ch' and is_yearly and entity_cui='111'`.execute(db);
+      expect(new Decimal(read.medianRonPerInhabitant!).eq(facts.rows[0]!.amount)).toBe(true);
+      const outside = (await repo.benchmarkExpenses({ ...selection, cui: '444' }))._unsafeUnwrap();
+      expect(outside.target).toBeNull();
+      expect(outside.eligible).toBe(read.eligible);
+    }));
+
+  it('shares a competition rank for equal ratios with different PostgreSQL division scales', async () =>
+    fixture(async (db) => {
+      // The second test institution is a municipal executive in this transaction only.
+      await sql`update core.public_entities set is_uat=true,is_territorial_executive=true where cui='222'`.execute(
+        db
+      );
+      await sql`update budget.execution_line_items set ytd_amount=case
+          when entity_cui='222' then 30010 when functional_code='65.02.04' then 3001 else 0 end
+          where reporting_year=2023 and report_type='Executie bugetara detaliata'
+          and is_yearly and account_category='ch' and entity_cui in ('111','222')`.execute(db);
+      await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
+      const repo = makeBudgetRepo(db, {
+        populationRelation: async () =>
+          ok(sql`
+        select territory_id,2023 as year,case when cui='111' then 3000 else 30000 end::numeric as population
+        from core.public_entities where cui in ('111','222')`),
+      });
+      for (const cui of ['111', '222']) {
+        const result = (await repo.benchmarkExpenses({ cui, year: 2023 }))._unsafeUnwrap();
+        expect(result).toMatchObject({
+          eligible: 2,
+          target: { cui, rank: 1, tiedIncludingTarget: 2 },
+        });
+        expect(result.target?.ronPerInhabitant).toBe(result.medianRonPerInhabitant);
+      }
+    }));
+
   for (const frequency of ['YEAR', 'QUARTER', 'MONTH'] as const) {
     it(`annual ranking uses source money and selected-year population at ${frequency} grain`, async () =>
       fixture(async (db) => {

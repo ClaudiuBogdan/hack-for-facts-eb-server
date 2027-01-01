@@ -130,7 +130,12 @@ export function registerBudgetObservedZeroCases(
       expect(before).toHaveLength(1);
       expect(before[0]).not.toHaveProperty('annualEvidence');
       expect(new Decimal(before[0]!.amount).isZero()).toBe(true);
-      expect(enriched).toEqual([{ ...before[0], annualEvidence: { status: 'needs_review' } }]);
+      expect(enriched).toEqual([
+        {
+          ...before[0],
+          annualEvidence: { status: 'needs_review', reason: 'latest_report_unconfirmed' },
+        },
+      ]);
       const query = {
         reportType: 'EXECUTION_DETAILED' as const,
         metric: 'EXPENSE' as const,

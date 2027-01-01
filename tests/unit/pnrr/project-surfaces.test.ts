@@ -502,6 +502,40 @@ describe('PNRR history observations', () => {
     expect(progress.summary).toContain('neither completion nor payment');
   });
 
+  it('preserves one observed zero and its provenance without a delivery or payment inference', async () => {
+    const row = {
+      ...opening,
+      contractNumber: 'CT-910',
+      physicalProgressRatio: 0,
+      financialProgressRatio: 0.8739,
+      paidEur: null,
+      paymentCount: null,
+    };
+    const out = await history([row])();
+    expect(out).toMatchObject({
+      items: [
+        {
+          snapshotDate: row.snapshotDate,
+          retrievedAt: row.retrievedAt,
+          sourceObservationId: row.sourceObservationId,
+          sourceUrl: row.sourceUrl,
+          contractNumber: 'CT-910',
+          physicalPercent: '0',
+          financialPercent: '87.39',
+          paidEur: null,
+          paymentCount: null,
+        },
+      ],
+      meta: { reason: 'one_date', physicalChangePoints: null, financialChangePoints: null },
+    });
+    expect(out.summary).toContain('Only one observation date');
+    expect(out.summary).toContain('cannot rule out delivery');
+    const missing = await history([
+      { ...row, contractNumber: null, physicalProgressRatio: null },
+    ])();
+    expect(missing.items?.[0]).toMatchObject({ contractNumber: null, physicalPercent: null });
+    expect(missing.summary).not.toContain('0%');
+  });
   it('keeps reported receipts, counts and missing amounts distinct from progress', async () => {
     const read = history([
       { ...opening, paidEur: null, receivedAmountRon: null, receivedEur: null, paymentCount: null },
@@ -522,6 +556,7 @@ describe('PNRR history observations', () => {
       meta: { financialChangePoints: '53.5' },
     });
     expect(result.summary).toContain('separate from settlement');
+    expect(result.summary).toContain('that figure is unknown');
   });
 
   it('does not clamp, coalesce missing observations or sum cumulative values', async () => {
@@ -538,6 +573,36 @@ describe('PNRR history observations', () => {
     });
   });
 
+  it('does not claim a trend from dates alone and respects each measure independently', async () => {
+    const absent = await history([
+      { ...opening, physicalProgressRatio: null, financialProgressRatio: null },
+      latest,
+    ])();
+    expect(absent.meta).toMatchObject({
+      reason: null,
+      physicalChangePoints: null,
+      financialChangePoints: null,
+    });
+    expect(absent.summary).toContain('Both changes are unavailable');
+    const financial = await history([{ ...opening, physicalProgressRatio: null }, latest])();
+    expect(financial.meta).toMatchObject({
+      physicalChangePoints: null,
+      financialChangePoints: '53.5',
+    });
+    expect(financial.summary).toContain('Physical change is unavailable');
+    const physical = await history([opening, { ...latest, financialProgressRatio: null }])();
+    expect(physical.summary).toContain('Financial change is unavailable');
+    const equal = await history([
+      opening,
+      {
+        ...latest,
+        physicalProgressRatio: opening.physicalProgressRatio,
+        financialProgressRatio: opening.financialProgressRatio,
+      },
+    ])();
+    expect(equal.meta).toMatchObject({ physicalChangePoints: '0', financialChangePoints: '0' });
+    expect(equal.summary).toContain('percentage points');
+  });
   it('does not select a winner for same-day observations, even at the sample limit', async () => {
     const read = history([
       ...Array.from({ length: 7 }, (_, i) => ({ ...opening, sourceObservationId: String(i) })),
@@ -554,6 +619,7 @@ describe('PNRR history observations', () => {
         financialChangePoints: null,
       },
     });
+    expect(result.summary).toContain('Retrieval order cannot resolve');
     expect(result.items?.slice(-2)).toMatchObject([
       { physicalPercent: '67' },
       { physicalPercent: '71' },

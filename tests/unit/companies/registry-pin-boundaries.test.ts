@@ -829,6 +829,49 @@ const diffRepo = (values: readonly { edition_id: string; field: string; key: str
   });
 
 describe('the two-edition diff never compares incomplete value sets', () => {
+  it('keeps the same public edition comparison for formatted tax identifiers', async () => {
+    const { repo } = diffRepo([
+      { edition_id: '6', field: 'legalName', key: 'EARLIER TEST SRL' },
+      { edition_id: '7', field: 'legalName', key: PROFILE_ROW.p_name },
+    ]);
+    const handler = mcpTool(mcpDeps(repo), 'get_company_snapshot');
+    const expected = {
+      status: 'CHANGED',
+      fromEditionId: '6',
+      toEditionId: '7',
+      fromCaptureDate: '2026-05-06',
+      toCaptureDate: '2026-07-08',
+      changes: [{ field: 'LEGAL_NAME', from: 'EARLIER TEST SRL', to: PROFILE_ROW.p_name }],
+    };
+    for (const cui of [CUI, 'RO' + CUI, 'RO ' + CUI, 'CUI ' + CUI, 'CIF ' + CUI, ' ' + CUI + ' ']) {
+      expect(await handler.handler({ cui })).toMatchObject({
+        ok: true,
+        item: { cui: CUI, registrationDiff: expected },
+      });
+    }
+  });
+  it('preserves inconclusive and presence-only statuses on the public profile', async () => {
+    const earlier = side('6', true, true, ['A']);
+    const current = side('7', true, true, ['A']);
+    for (const [from, to, status] of [
+      [earlier, current, 'UNCHANGED'],
+      [side('6', false, true), current, 'APPEARED'],
+      [earlier, side('7', false, true), 'DISAPPEARED'],
+      [side('6', true, true, ['A', 'B']), current, 'AMBIGUOUS'],
+      [null, current, 'NOT_COMPARABLE'],
+    ] as const) {
+      const repo = stubRepo({
+        getProfileData: async (_c, scope) => ok(profileUnder(scope)),
+        getRegistrationDiffData: async () => ok(diffData(from, to)),
+      });
+      const handler = mcpTool(mcpDeps(repo), 'get_company_snapshot');
+      expect(await handler.handler({ cui: CUI })).toMatchObject({
+        ok: true,
+        item: { registrationDiff: { status, changes: [] } },
+      });
+    }
+  });
+
   it('an incomplete side is NOT_COMPARABLE (evidence_bound_exceeded); presence outcomes stay presence-only', () => {
     for (const [earlier, later] of [
       [side('6', true, false, ['A']), side('7', true, true, ['A'])],
