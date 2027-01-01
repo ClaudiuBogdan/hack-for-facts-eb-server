@@ -65,7 +65,7 @@ import {
   validEntityTags,
 } from '../filters/meili-array.js';
 import { searchQueryProblem, TOO_MANY_TERMS, type SearchPolicy } from '../filters/search-policy.js';
-import { secondTries, taxCodeOf } from '../filters/second-try.js';
+import { secondTries, taxCodeOf, wholeName } from '../filters/second-try.js';
 import { maskPersonName } from '../person-name-mask.js';
 import { asksForPerson, PERSON_NAME_KEY_VERSION } from '../person-name-search.js';
 import { projectedCompanyValues } from '../projected-company-values.js';
@@ -582,10 +582,12 @@ interface CandidateFetch {
   readonly after: GenerationControlReading;
 }
 
+/** One search for `input.q`. In a second try that can be only the first words of `name`. */
 const searchOnce = async (
   deps: GlobalSearchDeps,
   input: GlobalSearchInput,
-  secondTry: boolean
+  secondTry: boolean,
+  name = input.q
 ): Promise<Result<GlobalSearchResult, ApiError>> => {
   const { meiliClient, meiliIndexes, logger } = deps;
   const startedAt = Date.now();
@@ -757,6 +759,7 @@ const searchOnce = async (
       facets: ['doc_type'],
       limit,
       ...(offset !== undefined && { offset }),
+      name,
     });
     // Nothing to witness when the engine did not answer.
     const after: GenerationControlReading = result.isOk()
@@ -771,6 +774,7 @@ const searchOnce = async (
       registryScopeKey,
       policy: deps.searchPolicy ?? 'baseline',
       q: input.q,
+      name,
       docTypes: [...docTypes].sort(),
       county: county ?? null,
       roles: [...roles].sort(),
@@ -870,9 +874,13 @@ const searchOnce = async (
     personForms: forms.isOk() ? forms.value : new Set<string>(),
   };
 
-  // Absent, from the counts too.
+  // Absent, from the counts too; while the forms cannot be read, every identity of the page.
   const hasKeys = witness.witnessed && witness.control.nameKeyVersion === PERSON_NAME_KEY_VERSION;
-  const unasked = candidates.filter(isUnaskedPerson(input.q, context.personForms, hasKeys));
+  const unasked = candidates.filter(
+    forms.isOk()
+      ? isUnaskedPerson(name, forms.value, hasKeys)
+      : (hit) => identityKeyOf(hit).kind === 'cui'
+  );
   const hits = candidates
     .filter((hit) => !unasked.includes(hit))
     .flatMap((hit) => serveCandidate(hit, context) ?? [])
@@ -931,11 +939,9 @@ export const makeGlobalSearch = async (
   if (!foundNothing(typed)) return typed;
   let last = typed;
   for (const searchedFor of secondTries(input.q)) {
-    last = (await searchOnce(deps, { ...input, q: searchedFor }, true)).map((result) => ({
-      ...result,
-      query: input.q,
-      searchedFor,
-    }));
+    last = (await searchOnce(deps, { ...input, q: searchedFor }, true, wholeName(input.q))).map(
+      (result) => ({ ...result, query: input.q, searchedFor })
+    );
     if (!foundNothing(last)) return last;
   }
   // Nothing in any form: the answer to the text as typed, or, where that was refused, to its first words.

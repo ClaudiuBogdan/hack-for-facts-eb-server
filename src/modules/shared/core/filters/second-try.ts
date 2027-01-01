@@ -57,6 +57,15 @@ const firstWords = (text: string): string => {
   return kept;
 };
 
+const isTooLong = (text: string): boolean => searchTerms(text).length > MAX_SEARCH_TERMS;
+
+/** The name that a second try searches for, with all its words: also those past the engine's limit. */
+export const wholeName = (q: string): string => {
+  const typed = q.trim().replace(/\s+/gu, ' ');
+  const text = isTooLong(typed) ? typed.replace(MARKS, ' ').trim() : typed;
+  return text.replace(COMPANY_PREFIX, '').replace(LEGAL_FORM, '');
+};
+
 /**
  * What to search for, in this order, when a search finds nothing as typed: the
  * forms of a name or number that people copy from an invoice or a letterhead
@@ -66,12 +75,10 @@ const firstWords = (text: string): string => {
  */
 export const secondTries = (q: string): readonly string[] => {
   const typed = q.trim().replace(/\s+/gu, ' ');
-  const tooLong = searchTerms(typed).length > MAX_SEARCH_TERMS;
+  const tooLong = isTooLong(typed);
   if (typed.includes(HIDDEN_SEARCH_WORD) || (typed.includes('"') && !tooLong)) return [];
   const text = tooLong ? typed.replace(MARKS, ' ').trim() : typed;
-  const forms = numberForms(text) ?? [
-    firstWords(text.replace(COMPANY_PREFIX, '').replace(LEGAL_FORM, '')),
-  ];
+  const forms = numberForms(text) ?? [firstWords(wholeName(q))];
   // "J99 / 123 / 1000" is no other form than "J99/123/1000": the engine reads the same words.
   const unspaced = (form: string): string => form.replaceAll(' ', '');
   return forms.filter((form) => unspaced(form) !== unspaced(typed) && searchTerms(form).length > 0);

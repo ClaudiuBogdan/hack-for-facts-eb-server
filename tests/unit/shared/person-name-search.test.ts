@@ -135,6 +135,17 @@ describe('the entities index by name', () => {
     ]);
   });
 
+  it('takes the key from the whole name when it asks for the first words of it', async () => {
+    const { client, asked } = index();
+    const name = 'sutan qarbin ana';
+    await searchEntitiesByName(client, control(1), 'sutan qarbin', 'e', { ...options, name });
+    expect(asked.map(({ q, filter }) => [q, (filter as readonly string[]).at(-1)])).toEqual([
+      ['', `name_key = "${personNameKey(name) ?? ''}"`],
+      ['sutan qarbin', 'name_key NOT EXISTS'],
+    ]);
+    expect(personNameKey(name)).not.toBe(personNameKey('sutan qarbin'));
+  });
+
   it('asks as before in an index without the keys', async () => {
     for (const [reading, q] of [
       [control(null), 'RO9921001'],

@@ -43,30 +43,33 @@ export const searchEntitiesByName = async (
     readonly facets?: readonly string[];
     readonly limit: number;
     readonly offset?: number;
+    /** The whole name asked for, where `q` is only its first words. */
+    readonly name?: string;
   }
 ): Promise<Result<EntitiesSearchResult, ApiError>> => {
   const hasKeys =
     control.state === 'valid' && control.control.nameKeyVersion === PERSON_NAME_KEY_VERSION;
-  if (!hasKeys) return client.searchEntities(q, index, options);
+  const { name = q, ...asked } = options;
+  if (!hasKeys) return client.searchEntities(q, index, asked);
 
-  const { filter, limit, offset = 0 } = options;
+  const { filter, limit, offset = 0 } = asked;
   const code = taxCodeOf(q);
   if (code !== undefined) {
     const whole = `name_key NOT EXISTS OR identifiers = "${code}" OR identifier_exact = "${code}"`;
-    return client.searchEntities(q, index, { ...options, filter: [...filter, whole] });
+    return client.searchEntities(q, index, { ...asked, filter: [...filter, whole] });
   }
-  const key = personNameKey(q);
+  const key = personNameKey(name);
   const byKey =
     key === null
       ? ok(NOTHING)
       : await client.searchEntities('', index, {
-          ...options,
+          ...asked,
           filter: [...filter, `name_key = "${key}"`],
         });
   if (byKey.isErr()) return err(byKey.error);
   const named = byKey.value;
   const byText = await client.searchEntities(q, index, {
-    ...options,
+    ...asked,
     filter: [...filter, 'name_key NOT EXISTS'],
     limit: limit - named.hits.length,
     offset: Math.max(0, offset - named.estimatedTotalHits),
