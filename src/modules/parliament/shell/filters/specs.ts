@@ -281,7 +281,8 @@ export const votesFilterSpec: CollectionFilterSpec = {
       ops: ['eq', 'isNull'],
       column: { alias: 'v', column: 'outcome' },
       enumValues: [...VOTE_OUTCOMES],
-      description: 'Vote-level result (adoptat | respins | null). NOT the bill outcome (§2.4).',
+      description:
+        "Our own comparison of the counts: 'adoptat' when more members voted pentru than impotriva, 'respins' otherwise, null without a count of pentru. Not the result of the vote or of the bill.",
     },
     {
       name: 'voteDate',
@@ -392,7 +393,8 @@ export const memberVotesFilterSpec: CollectionFilterSpec = {
       ops: ['eq', 'isNull'],
       column: { alias: 'v', column: 'outcome' },
       enumValues: [...VOTE_OUTCOMES],
-      description: 'Vote-level result (adoptat | respins | null). NOT the bill outcome (§2.4).',
+      description:
+        "Our own comparison of the counts: 'adoptat' when more members voted pentru than impotriva, 'respins' otherwise, null without a count of pentru. Not the result of the vote or of the bill.",
     },
     {
       name: 'choice',

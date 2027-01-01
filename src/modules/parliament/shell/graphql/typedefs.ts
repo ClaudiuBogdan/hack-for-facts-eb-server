@@ -279,14 +279,14 @@ const objectsAndQuery = /* GraphQL */ `
     voteDateTimeText: String
     title: String
     tally: ParliamentTally!
-    "DEPRECATED and MISNAMED — this is NOT the bill's fate. The loader computes it as (pentru greater than impotriva) and nothing else; the source publishes no outcome word for either chamber. On a REJECTION motion it therefore inverts: 2,995 of the 3,009 divisions that bill_vote_links calls 'final_rejection' carry outcome='adoptat' (measured 2026-07-28). It also ignores the constitutional-majority rule, so it is not even a valid 'did the motion carry' test for an organic law. Read tallyRelation for what the number actually says, and voteLinks.role for the procedural meaning."
+    "DEPRECATED and MISNAMED — this is NOT the bill's fate. The loader computes it as (pentru greater than impotriva) and nothing else. On a REJECTION motion it therefore inverts: 2,995 of the 3,009 divisions that bill_vote_links calls 'final_rejection' carry outcome='adoptat' (measured 2026-07-28). It is not the result of the vote and can differ from the one the chamber prints: it ignores the constitutional-majority rule, so it is not even a valid 'did the motion carry' test for an organic law. Read tallyRelation for what the number actually says, and voteLinks.role for the procedural meaning."
     outcome: ParliamentVoteOutcome
       @deprecated(
-        reason: "Reads as a bill outcome but only compares two counts, and inverts on rejection motions (2,995/3,009). Use tallyRelation for the tally fact and voteLinks.role for the motion - and COMPOSE them, because neither is the bill's fate alone."
+        reason: "Reads as a bill outcome but only compares two counts, and inverts on rejection motions (2,995/3,009). Use tallyRelation for the tally fact and voteLinks.role for the motion; neither, nor the two together, is the bill's fate."
       )
     "What the tally literally says, named for what it measures: whether more members voted 'pentru' than 'impotriva'. Carries NO claim about the bill — a chamber voting to REJECT a bill produces for_exceeds_against. Null when the source published no counts."
     tallyRelation: ParliamentTallyRelation
-    "The chamber's OWN LABEL for what this division was about — what cdep.ro prints as 'Subiect vot'. It is whatever the chamber wrote there: a motion ('raport de respingere (a legii)'), a document version ('Text initial'), an amendment and sometimes its author, an article or annexe, a procedural item ('Retragerea de pe ordinea de zi a votului final'), or a debate-time allocation. Read it before title: for a bill-linked division, title is the BILL's title, identical across every division on that bill, so two of them cannot be told apart by title alone. It carries NO claim about whether anything carried — for that, read voteLinks.role for the motion and tallyRelation for whether it carried, and compose the two. Extracted from the chamber's own vote header by the display derive; null where no label could be read. COALESCED over two source keys since 2026-08-06: the chamber's short action label where there is one (11,630 votes), else the full printed title (a further 7,753) — the latter is what the free-text vote SEARCH has always matched on, so before this a division could be found by a label the page never displayed. Where both exist the full title contains the short one verbatim (0 exceptions in 11,630), so the shorter, less redundant text is preferred and no division loses a label. Coverage: 11,630 → 19,383 of 20,871."
+    "The chamber's OWN LABEL for what this division was about — what cdep.ro prints as 'Subiect vot'. It is whatever the chamber wrote there: a motion ('raport de respingere (a legii)'), a document version ('Text initial'), an amendment and sometimes its author, an article or annexe, a procedural item ('Retragerea de pe ordinea de zi a votului final'), or a debate-time allocation. Read it before title: for a bill-linked division, title is the BILL's title, identical across every division on that bill, so two of them cannot be told apart by title alone. It carries NO claim about whether anything carried: voteLinks.role names the motion and tallyRelation compares the counts, which alone do not decide a law that needs more than half of all members. Extracted from the chamber's own vote header by the display derive; null where no label could be read. COALESCED over two source keys since 2026-08-06: the chamber's short action label where there is one (11,630 votes), else the full printed title (a further 7,753) — the latter is what the free-text vote SEARCH has always matched on, so before this a division could be found by a label the page never displayed. Where both exist the full title contains the short one verbatim (0 exceptions in 11,630), so the shorter, less redundant text is preferred and no division loses a label. Coverage: 11,630 → 19,383 of 20,871."
     voteSubject: String
     "Which bucket of the vote-kind partition this division falls in — the SAME classification the 'kind' FILTER accepts, computed in SQL from one shared rule set, so kind:X returns exactly the rows whose kind reads X. Never null: the partition is exhaustive and 'unclassified' is a served bucket, not a hole. Read it when voteSubject is null, which is the normal case off the legislative bucket (93.4% of legislative divisions carry a subject; 3-8% elsewhere) — there the TITLE is already the motion and the kind is what places it. See the 'kind' filter field for the per-bucket rules, their measured sizes, and the known misfilings."
     kind: ParliamentVoteKind!
@@ -299,7 +299,7 @@ const objectsAndQuery = /* GraphQL */ `
     resolutionStatus: String
     "How the resolution was reached, for readers who need to weigh it: 'agree' (both event and attrs evidence, 9,448), 'attrs_only' (2,168) and 'event_only' (860) are single-source and uncorroborated, 'agree_disambiguated' (38), 'resolved_by_event_tally' (3), 'no_evidence' (8,341, paired with unresolved), 'conflict_event_ambiguous_no_attrs' (18). Null while unstamped."
     resolutionMethod: String
-    "Bill-link OBSERVATIONS for this division, WITH the role of each edge - the only place a vote states what it was procedurally FOR. These are EVIDENCE, not the answer: for the authoritative vote-to-bill statement read resolutionStatus and bill. A vote whose resolutionStatus is 'conflict' still lists 2-3 links here spanning DIFFERENT dossiers (18 votes measured 2026-08-08), and presenting any one of them as the bill would assert something the resolver explicitly refused to. Prefer it to billKey: that column holds at most one bill and carries no role, while 1,502 divisions link to two. Empty for the 8,408 divisions with no bill link at all. IMPORTANT: role names the MOTION ON THE FLOOR, not the result. A final_adoption motion can be voted DOWN (441 links) and a final_rejection motion can FAIL (8). The bill's fate is role composed with tallyRelation, never either alone."
+    "Bill-link OBSERVATIONS for this division, WITH the role of each edge - the only place a vote states what it was procedurally FOR. These are EVIDENCE, not the answer: for the authoritative vote-to-bill statement read resolutionStatus and bill. A vote whose resolutionStatus is 'conflict' still lists 2-3 links here spanning DIFFERENT dossiers (18 votes measured 2026-08-08), and presenting any one of them as the bill would assert something the resolver explicitly refused to. Prefer it to billKey: that column holds at most one bill and carries no role, while 1,502 divisions link to two. Empty for the 8,408 divisions with no bill link at all. IMPORTANT: role names the MOTION ON THE FLOOR, not the result. A final_adoption motion can be voted DOWN (441 links) and a final_rejection motion can FAIL (8). Role and tallyRelation together are still not the bill's fate: some laws need more than half of all members."
     voteLinks: [ParliamentBillVoteLink!]!
     lawReference: String
     "Official cdep.ro / senat.ro page for this division (source-traceability §6). Null on rows the backfill has not reached."
@@ -317,6 +317,7 @@ const objectsAndQuery = /* GraphQL */ `
     chamber: String!
     voteDate: Date
     title: String
+    "Our own comparison of the counts: 'adoptat' when more members voted pentru than impotriva. Not the result of the vote or of the bill. Read vote.tally and vote.voteLinks.role."
     outcome: ParliamentVoteOutcome
     choice: ParliamentVoteChoice
     positionStatus: ParliamentVotePositionStatus!
@@ -402,9 +403,11 @@ const objectsAndQuery = /* GraphQL */ `
     date: Date!
     "Divisions held that day within the filtered set — the SAME rows parliamentVotes lists. A DIVISION count, not a ballot count, so a busy day reads in the hundreds rather than the tens of thousands its ballots would."
     total: Int!
+    "Divisions where more members voted pentru than impotriva: our own comparison of the counts, not the result of the vote or of a bill."
     adoptat: Int!
+    "Divisions with counts where no more members voted pentru than impotriva: our own comparison, not the result of the vote or of a bill."
     respins: Int!
-    "Divisions whose source published a tally but no result (202 rows corpus-wide). NOT 'amânat' — the source simply says nothing."
+    "Divisions without a count of pentru, so without that comparison (202 rows corpus-wide). NOT 'amânat'."
     faraRezultat: Int!
     camera: Int!
     senat: Int!
@@ -585,7 +588,7 @@ const objectsAndQuery = /* GraphQL */ `
     billKey: ID
     "The bill this edge points at. Null when the key resolves to no bill row. Reachable from the VOTE side (ParliamentVote.voteLinks), where billKey alone identifies nothing to a reader."
     bill: ParliamentBill
-    "What was ON THE FLOOR, not what happened to it: 'final_adoption' is a motion to adopt the bill, which can be and has been voted DOWN. Compose with the division's tallyRelation to get the chamber's decision."
+    "What was ON THE FLOOR, not what happened to it: 'final_adoption' is a motion to adopt the bill, which can be and has been voted DOWN. The division's tallyRelation says whether more members voted pentru than impotriva, not whether the motion carried: some laws need more than half of all members."
     role: String!
     resolutionStatus: String!
     confidenceLabel: String!
@@ -985,6 +988,7 @@ const objectsAndQuery = /* GraphQL */ `
     chamber: String!
     voteDate: Date
     role: String!
+    "Our own comparison of the counts: 'adoptat' when more members voted pentru than impotriva. Not the result of the vote or of the bill. Read tally and role."
     outcome: ParliamentVoteOutcome
     resolutionStatus: String!
     confidenceLabel: String!

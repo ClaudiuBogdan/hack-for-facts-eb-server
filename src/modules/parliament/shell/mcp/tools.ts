@@ -65,6 +65,15 @@ const boolArg = (args: Record<string, unknown>, key: string): boolean => args[ke
 const n = (x: number): string => String(x);
 const voteCount = (x: number | null): string => (x === null ? 'unreported' : String(x));
 
+/**
+ * A vote as a tool gives it: counts, role and choice, without `outcome`, our own comparison of two counts. A caller
+ * cannot see that from the value, and it is not the result of the vote where a law needs more than half of all members.
+ */
+const withoutOutcome = <T extends { readonly outcome: string | null }>({
+  outcome: _outcome,
+  ...vote
+}: T): Omit<T, 'outcome'> => vote;
+
 export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly KernelMcpTool[] => {
   const { clientBaseUrl } = deps;
 
@@ -103,7 +112,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
   const lineageTool: KernelMcpTool = {
     name: 'get_parliament_law_lineage',
     description:
-      'For a numeric legal act_id (not a citation): the bills that became it and the final adoption/rejection votes (with tally + person-resolution).',
+      'For a numeric legal act_id (not a citation): the bills that became it and the final adoption/rejection votes (with tally + person-resolution). The counts alone do not say whether a vote carried.',
     inputShape: getParliamentLawLineageInput,
     async handler(args): Promise<McpToolOutput> {
       const actId = strArg(args, 'actId');
@@ -149,7 +158,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         kind: PARLIAMENT_MCP_KINDS.lineage,
         query: { actId },
         link: `${clientBaseUrl}/legislation/acts/${actId}`,
-        item: lineage,
+        item: { ...lineage, votes: lineage.votes.map(withoutOutcome) },
         summary:
           (summaryParts.length > 0 ? summaryParts.join('; ') : `Lineage for act ${actId}.`) +
           (lineage.caveats.length > 0 ? ` (${lineage.caveats.join(' ')})` : ''),
@@ -207,7 +216,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         ...(linkKey !== undefined && {
           link: `${clientBaseUrl}/parlament/membri/${encodeURIComponent(linkKey)}`,
         }),
-        item: bundle,
+        item: { ...bundle, votes: bundle.votes.map(withoutOutcome) },
         summary: `${name}: ${counts.join(', ')} (sampled).`,
       };
     },
