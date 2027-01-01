@@ -115,6 +115,14 @@ for (const [name, probe] of [...Object.entries(cases), ...extra, ...alternatives
 const optIns: [string, { args: object }][] = [
   ['get_company_financials', { args: { cui: '870202', fiscalYear: 2024 } }],
   ['get_legal_node', { args: { documentId: 'f9711', path: 'a4', includeText: true } }],
+  ['get_legal_node', { args: { documentId: 'f9711', articleNumber: '4' } }],
+  ['get_legal_node', { args: { documentId: 'f9711', articleNumber: 4, paragraphNumber: 1 } }],
+  [
+    'get_legal_node',
+    { args: { documentId: 'f9711', articleNumber: 4, paragraphNumber: '1', includeText: true } },
+  ],
+  ['resolve_pnrr_filters', { args: { dim: 'county', q: 'Mureș', limit: 1 } }],
+  ['get_pnrr_project_history', { args: { key: 'PR77', view: 'progress' } }],
   [
     'get_budget_timeseries',
     {

@@ -1125,6 +1125,17 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
       if (first !== undefined) summary += `, ${first.periodLabel}=${first.amount}`;
       else if (period !== undefined) summary += ` for ${period}`;
       if (last !== undefined && last !== first) summary += ` … ${last.periodLabel}=${last.amount}`;
+      const change =
+        explain && from != null && to != null ? populationChange(items, from, to) : undefined;
+      if (change !== undefined && 'periodEvidence' in change) {
+        summary +=
+          '. Population breakdown unavailable. ' +
+          (change.periodEvidence === 'source_month_unverified'
+            ? 'At least one reporting cutoff is unverified. The source months may or may not match'
+            : change.periodEvidence === 'mixed_months_within_year'
+              ? 'Sector months differ within at least one year. This does not verify the other cutoff'
+              : 'Source reports end in different months across the two years');
+      }
       return {
         ok: true,
         kind: 'timeseries',
@@ -1140,9 +1151,7 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
             res.value.length > 0 && {
               otherPeriodsInYear: res.value.map((p) => p.periodLabel),
             }),
-          ...(explain &&
-            from != null &&
-            to != null && { populationChange: populationChange(items, from, to) }),
+          ...(change !== undefined && { populationChange: change }),
           ...(first?.annualEvidence !== undefined && { annualScope }),
           ...(metric === 'BALANCE' && {
             balanceScope:

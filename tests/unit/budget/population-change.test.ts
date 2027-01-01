@@ -59,6 +59,34 @@ describe('reported annual expense change', () => {
       components: { populationRon: '0.02', perInhabitantRon: '-0.05' },
     });
   });
+  it('distinguishes unverified months from known differences without inventing a cutoff', () => {
+    for (const [annualEvidence, periodEvidence] of [
+      [undefined, 'source_month_unverified'],
+      [{ status: 'unknown' }, 'source_month_unverified'],
+      [{ status: 'needs_review' }, 'source_month_unverified'],
+      [{ ...to.annualEvidence, sourceThroughMonth: 13 }, 'source_month_unverified'],
+      [{ ...to.annualEvidence, sourceThroughMonth: 9 }, 'different_months_between_years'],
+      [
+        { status: 'different_endpoints', earliestMonth: 7, latestMonth: 12 },
+        'mixed_months_within_year',
+      ],
+    ] as const) {
+      const point = {
+        period: to.period,
+        periodLabel: to.periodLabel,
+        amount: to.amount,
+        appliedPopulation: to.appliedPopulation,
+      };
+      expect(
+        split([from, annualEvidence === undefined ? point : { ...point, annualEvidence }])
+      ).toMatchObject({
+        components: null,
+        reason: 'reporting_endpoints_not_aligned',
+        periodEvidence,
+      });
+    }
+  });
+
   it('leaves incompatible sources, absent years and invalid amounts uncomputed', () => {
     for (const rows of [[from], [from, to, to], [from, { ...to, periodLabel: '2024-12' }]]) {
       expect(split(rows).components).toBeNull();
@@ -93,7 +121,10 @@ function setup(mode = 'ok') {
         return [from, to].map((p) => ({
           year: p.period.year,
           amount: p.amount,
-          evidence: p.annualEvidence,
+          evidence:
+            mode === 'unknown'
+              ? { status: 'unknown', reason: 'creditor_scope_mismatch' }
+              : p.annualEvidence,
           period: null,
         }));
       if (sql.includes('"core"."public_entities" as "e"'))
@@ -153,6 +184,20 @@ describe('optional population evidence', () => {
     expect(anchor?.sql).toContain('"is_territorial_executive"');
     expect(anchor?.parameters).toContain('public');
     expect(JSON.stringify(answer)).not.toContain('opaque-marker');
+  });
+  it('retains the source reason and amounts without asserting different months', async () => {
+    const { tool } = setup('unknown');
+    const answer = await tool.handler(ask);
+    expect(answer.items?.[0]).toMatchObject({
+      amount: from.amount,
+      annualEvidence: { status: 'unknown', reason: 'creditor_scope_mismatch' },
+    });
+    expect(answer.meta?.['populationChange']).toMatchObject({
+      components: null,
+      periodEvidence: 'source_month_unverified',
+    });
+    expect(answer.summary).toContain('unverified');
+    expect(answer.summary).not.toContain('different months');
   });
   it('refuses scope substitutions without reading anything', async () => {
     const { reads, tool } = setup();

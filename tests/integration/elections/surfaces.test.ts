@@ -350,6 +350,65 @@ describe('elections GraphQL and MCP parity', () => {
     }
   });
 
+  it('distinguishes postal flags and the list total from a UAT boundary warning', async () => {
+    const read = async (issues: Partial<Record<string, string[]>>) => {
+      const inner = makeFakeElectionsRepo();
+      const tools = makeElectionsMcpTools({
+        repo: {
+          ...inner,
+          result: async (request) =>
+            (await inner.result(request)).map((row) =>
+              row === null
+                ? null
+                : {
+                    ...row,
+                    turnout: row.turnout.map((figure) => ({
+                      ...figure,
+                      issues: issues[figure.measure] ?? figure.issues,
+                    })),
+                  }
+            ),
+        },
+      });
+      return tools
+        .find((entry) => entry.name === 'get_election_result')!
+        .handler({
+          occurrenceKey: OCCURRENCE,
+          office: 'mayor',
+          scopeKey: 'uat:1017',
+          contestKey: MAYOR,
+        });
+    };
+    const history = 'HISTORICAL_UAT_BOUNDARIES';
+
+    const blocked = await read({
+      voted: [history, 'POSTAL_VOTED_ENVELOPES'],
+      registered: [history, 'POSTAL_REGISTRATIONS_NOT_IN_SOURCE'],
+    });
+    expect(blocked.item).toMatchObject({
+      participation: null,
+      race: { leader: { votes: '600', share: { percent: '63.16' } } },
+    });
+    expect(blocked.meta).toMatchObject({
+      turnoutBlockers: [
+        { reason: 'FIGURE_ISSUE', measure: 'voted', issue: 'POSTAL_VOTED_ENVELOPES' },
+        {
+          reason: 'FIGURE_ISSUE',
+          measure: 'registered',
+          issue: 'POSTAL_REGISTRATIONS_NOT_IN_SOURCE',
+        },
+        { reason: 'FIGURE_ISSUE', measure: 'registered', issue: 'PROTOCOL_LIST_TOTAL' },
+      ],
+    });
+    expect(blocked.summary).toContain('outer postal envelopes');
+    expect(blocked.summary).toContain('omits postal registrations');
+
+    const local = await read({ voted: [history], registered: [history] });
+    expect(local.meta?.['turnoutBlockers']).toEqual([
+      { reason: 'FIGURE_ISSUE', measure: 'registered', issue: 'PROTOCOL_LIST_TOTAL' },
+    ]);
+  });
+
   it('qualifies local and combined turnout while keeping valid vote shares', async () => {
     const inner = makeFakeElectionsRepo();
     const tools = makeElectionsMcpTools({
@@ -423,7 +482,11 @@ describe('elections GraphQL and MCP parity', () => {
   it('identifies a place within a contest separately from its full jurisdiction and an office aggregate', async () => {
     const input = { occurrenceKey: OCCURRENCE, office: 'county_council', contestKey: COUNCIL };
     const local = await callTool('get_election_result', { ...input, scopeKey: 'uat:1017' });
+    const turnoutBlockers = [
+      { reason: 'FIGURE_ISSUE', measure: 'registered', issue: 'PROTOCOL_LIST_TOTAL' },
+    ];
     expect(local['meta']).toEqual({
+      turnoutBlockers,
       resultScope: 'contest breakdown',
       jurisdictionKey: 'county:AB',
     });
@@ -433,6 +496,7 @@ describe('elections GraphQL and MCP parity', () => {
     });
     const county = await callTool('get_election_result', { ...input, scopeKey: 'county:AB' });
     expect(county['meta']).toEqual({
+      turnoutBlockers,
       resultScope: 'contest jurisdiction',
       jurisdictionKey: 'county:AB',
     });
@@ -441,7 +505,11 @@ describe('elections GraphQL and MCP parity', () => {
       office: 'mayor',
       scopeKey: 'county:AB',
     });
-    expect(aggregate['meta']).toEqual({ resultScope: 'office aggregate', jurisdictionKey: null });
+    expect(aggregate['meta']).toEqual({
+      resultScope: 'office aggregate',
+      jurisdictionKey: null,
+      turnoutBlockers,
+    });
     const missing = await callTool('get_election_result', { ...input, scopeKey: 'uat:1026' });
     expect(missing['summary']).toContain('Turnout rate unavailable');
   });

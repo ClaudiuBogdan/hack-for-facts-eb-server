@@ -343,12 +343,42 @@ export function registerBudgetMcpCases(
         await tool(db, 'get_budget_timeseries').handler({ cui: '111', year: 2024 }),
         await tool(db, 'rank_budget_entities').handler({ entityCuis: ['111'], year: 2024 }),
       ];
+      const expectReason = async (status: string, reason: string) => {
+        for (const result of await readBoth()) {
+          expect(result.items).toMatchObject([{ annualEvidence: { status, reason } }]);
+          expect(new Decimal((result.items![0] as { amount: string }).amount).toString()).toBe(
+            '100'
+          );
+        }
+      };
+      // One financial marker per sector across all creditors. A missing
+      // marker and two claims to a sector-month are different evidence gaps.
+      await sql`update budget.scope_periods set is_latest_ytd=false where report_id='summer'`.execute(
+        db
+      );
+      await expectReason('needs_review', 'latest_marker_count');
+      await sql`update budget.scope_periods set budget_sector_id=2,reporting_month=6,months_covered=6,
+        quarter_span_months=6,is_year_end=false where report_id='winter'`.execute(db);
+      await expectReason('unknown', 'repeated_sector_month');
+      // When failures overlap, the earliest failed check is the explanation.
+      await sql`with next_run as (insert into etl.load_runs(source_id,target_table)
+        values ('annual-fixture-next','budget.scope_periods') returning run_id)
+        update budget.scope_periods set build_run_id=(select run_id from next_run)
+        where report_id='winter'`.execute(db);
+      await expectReason('unknown', 'mixed_source_runs');
+      await sql`update budget.scope_periods set build_run_id=${run}::bigint,budget_sector_id=5,
+        reporting_month=12,months_covered=12,quarter_span_months=12,is_year_end=true
+        where report_id='winter'`.execute(db);
+
+      await sql`update budget.scope_periods set is_latest_ytd=true where report_id='summer'`.execute(
+        db
+      );
+
       // The report inventory changed before its summary. The amount still has two creditors.
       await sql`update budget.scope_periods set main_creditor_cui='111' where report_id='winter'`.execute(
         db
       );
-      for (const result of await readBoth())
-        expect(result.items).toMatchObject([{ annualEvidence: { status: 'unknown' } }]);
+      await expectReason('unknown', 'creditor_scope_mismatch');
 
       // Two sectors can also share the same summary row. A join on creditor would double it.
       await sql`update budget.execution_line_items set main_creditor_cui='111' where report_id='winter'`.execute(
@@ -443,8 +473,14 @@ export function registerBudgetMcpCases(
       const series = tool(db, 'get_budget_timeseries');
       const both = await series.handler({ cui: '111' });
       expect(both.items).toMatchObject([
-        { periodLabel: '2023', annualEvidence: { status: 'unknown' } },
-        { periodLabel: '2024', annualEvidence: { status: 'unknown' } },
+        {
+          periodLabel: '2023',
+          annualEvidence: { status: 'unknown', reason: 'no_matching_periods' },
+        },
+        {
+          periodLabel: '2024',
+          annualEvidence: { status: 'unknown', reason: 'no_matching_periods' },
+        },
       ]);
       const earlier = await series.handler({ cui: '111', yearTo: 2023 });
       expect(earlier.items).toEqual(both.items?.slice(0, 1));

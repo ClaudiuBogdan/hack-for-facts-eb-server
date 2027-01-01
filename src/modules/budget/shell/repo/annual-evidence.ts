@@ -17,12 +17,18 @@ export const annualEvidence = (
   contributors: RawBuilder<unknown>
 ): RawBuilder<AnnualEvidence> => sql<AnnualEvidence>`(
   select case
-    when count(*) = 0 or min(first_run) <> max(last_run) or bool_or(ambiguous)
-      then jsonb_build_object('status', 'unknown')
-    when bool_or(markers <> 1 or endpoint is distinct from last_report)
-      then jsonb_build_object('status', 'needs_review')
+    when count(*) = 0
+      then jsonb_build_object('status', 'unknown', 'reason', 'no_matching_periods')
+    when min(first_run) <> max(last_run)
+      then jsonb_build_object('status', 'unknown', 'reason', 'mixed_source_runs')
+    when bool_or(ambiguous)
+      then jsonb_build_object('status', 'unknown', 'reason', 'repeated_sector_month')
+    when bool_or(markers <> 1)
+      then jsonb_build_object('status', 'needs_review', 'reason', 'latest_marker_count')
+    when bool_or(endpoint is distinct from last_report)
+      then jsonb_build_object('status', 'needs_review', 'reason', 'latest_report_unconfirmed')
     when array_agg(distinct owner_cui order by owner_cui) is distinct from ${contributors}
-      then jsonb_build_object('status', 'unknown')
+      then jsonb_build_object('status', 'unknown', 'reason', 'creditor_scope_mismatch')
     when min(endpoint) <> max(endpoint)
       then jsonb_build_object('status', 'different_endpoints',
         'earliestMonth', min(endpoint), 'latestMonth', max(endpoint))

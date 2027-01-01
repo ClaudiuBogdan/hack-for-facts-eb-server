@@ -68,7 +68,7 @@ Run `pnpm exec vitest run tests/unit/budget/compare-lines.test.ts` to check both
 In the [bilingual example](../../tests/fixtures/mcp-eval/population-change.json) reported expenses rise by 5,432,361.56 RON while population by domicile on 1 January falls by 1,450. The population term is −3,129,081.23 RON. The amount per inhabitant term is +8,561,442.79 RON. Both terms describe the total change in lei. They cannot establish its causes.
 
 - `meta.populationChange` uses the change in population times the arithmetic mean of the two unrounded per-person amounts. Round this term to bani with ties to even. The remainder is the per-person term. No intermediate year enters the calculation.
-- The two endpoints need distinct direct observations for their respective years and matching source months. A carried population, a territory sum without verified membership, a missing value or conflicting dates leaves `components` null. Check each `appliedPopulation` for its original year and provisional status.
+- See the [annual reporting checks](mcp-budget-lines.md#how-far-does-an-annual-figure-run) for reasons a split can be unavailable. The two endpoints need distinct direct observations for their respective years and matching source months. A carried population, a territory sum without verified membership, a missing value or conflicting dates leaves `components` null. Check each `appliedPopulation` for its original year and provisional status.
 - The reported amounts can lag the source reports. Equal months cannot establish equal reporting coverage. `meta.fromLink` opens the first selection and `link` opens the last. The calculation itself is derived.
 
 Run `pnpm exec vitest run tests/unit/budget/population-change.test.ts` to check both signed terms, unknown observations, incompatible requests and unchanged default calls.
@@ -117,15 +117,21 @@ The direct-purchase operator `aggregate_procurement_da_totals` can group a year 
 | How often does a phrase appear? | `search_parliament_speeches` with `recent` reports applied search depth, record population and whether the count reached a cap.                                          | The search uses a literal accent-sensitive substring. Titles and summaries can match by themselves. A mandate or a window of at most 92 days permits searching available transcripts. |
 | Is the first act unique?        | `search_legal_acts` can supply `moreVerifiedActs: true` for a further distinct public act beyond the displayed page.                                                     | An omitted indicator leaves additional matches unknown. It never certifies uniqueness or an exact corpus total.                                                                       |
 
+For a published law, [find the article and paragraph in the chosen edition](mcp-law-public.md#verify-wording-in-a-named-edition). The vote and the published text answer different questions.
+
 Vote links lead to the exact division when available. A missing chamber link says only that the tool supplied none. The speech listing and legislative search links provide navigation. They cannot substantiate a filtered count on their own.
 
 Legacy speech records can split a speaking turn. A canonical-preferred read retains an older record without a public redirect to a public sitting. Overlap remains possible. Even an exact fraction of matching records describes the stated search rule only. A share of speeches about a topic requires an agreed definition and comparable, uncapped observations over the same population. Ranked results alone cannot supply either total.
 
 ## Inspect PNRR captures
 
+`resolve_pnrr_filters` with `{ "dim": "county", "q": "mures" }` gives priority to the full county label Mureș, including Romanian spelling variants. A wider page may also contain Maramureș. Check the selected label and SIRUTA code in the same release. A county name need not identify a unique project.
+
 `get_pnrr_project_history` returns its records by default. The optional `view` value `progress` gives the observed boundary dates and values, with at most six captures. Source ratios use 1 for 100 percent. A movement from 20 percent to 100 percent is 80 percentage points.
 
 A capture date records the observation. It cannot date the work. The tool withholds an unsupported change for tied observations, an unconfirmed project identity, a single date or the history bound. A missing baseline for one measure keeps that measure's change unknown. The oldest-first 2,000-record bound can hide later captures.
+
+The progress view includes `contractNumber` and `retrievedAt` for each displayed observation. Compare them with the source record before treating another document as a correction. The link opens the project. A zero physical rate in one capture cannot rule out delivery before or after it.
 
 Financial progress is distinct from beneficiary receipts and supplier invoices. The projection preserves reported payment fields including zeros and nulls. Full physical progress alone does not certify completion.
 

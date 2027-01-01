@@ -96,6 +96,8 @@ const progressEndpoints = (rows: readonly PnrrProject[]) => {
     projectKeyVersion: row.projectKeyVersion,
     snapshotDate: row.snapshotDate,
     snapshotId: row.snapshotId,
+    retrievedAt: row.retrievedAt,
+    contractNumber: row.contractNumber,
     status: row.status,
     sourceUrl: row.sourceUrl,
     physicalPercent: percent(row.physicalProgressRatio),
@@ -130,6 +132,32 @@ const progressEndpoints = (rows: readonly PnrrProject[]) => {
     },
   };
 };
+
+function progressSummary({
+  reason,
+  physicalChangePoints,
+  financialChangePoints,
+}: ReturnType<typeof progressEndpoints>['meta']) {
+  switch (reason) {
+    case 'no_observation':
+      return 'No source observation was returned.';
+    case 'history_limit':
+      return 'The available page cannot establish an endpoint change.';
+    case 'identity_unconfirmed':
+      return 'The observations cannot be tied to the same project and source.';
+    case 'one_date':
+      return 'Only one observation date. No trend can be established.';
+    case 'multiple_observations_on_boundary':
+      return 'Multiple observations share a boundary date. Retrieval order cannot resolve them.';
+  }
+  if (physicalChangePoints === null && financialChangePoints === null)
+    return 'Both changes are unavailable because endpoint values are missing.';
+  if (physicalChangePoints === null)
+    return 'Physical change is unavailable. Financial change is in percentage points.';
+  if (financialChangePoints === null)
+    return 'Financial change is unavailable. Physical change is in percentage points.';
+  return 'Observed endpoint changes in percentage points.';
+}
 
 export interface PnrrMcpDeps {
   readonly repo: PnrrRepository;
@@ -470,10 +498,13 @@ export const makePnrrMcpTools = (deps: PnrrMcpDeps): readonly KernelMcpTool[] =>
         ...common,
         ...endpoints,
         summary:
-          (endpoints.meta.reason === null
-            ? 'Observed endpoint changes in percentage points.'
-            : 'No reliable endpoint change. ' + endpoints.meta.reason + '.') +
-          ' Capture dates do not date the work. Progress alone proves neither completion nor payment. Financial progress is separate from settlement. A missing payment field leaves the amount and payment status unknown.' +
+          progressSummary(endpoints.meta) +
+          (endpoints.items.length > 0
+            ? ' Snapshot and retrieval dates do not date the work. Progress alone proves neither completion nor payment. Financial progress is separate from settlement. A null amount or count means that figure is unknown.'
+            : '') +
+          (endpoints.items.some((item) => item.physicalPercent === '0')
+            ? ' Reported 0% physical progress cannot rule out delivery.'
+            : '') +
           note,
       };
     },

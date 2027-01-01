@@ -91,6 +91,10 @@ Annual rows in `get_budget_timeseries` and `rank_budget_entities` can include `a
 | `needs_review`        | A sector lacks one unambiguous final financial report, or a later report is present. The row cannot settle a handover.                                                 |
 | `unknown` or absent   | The inventory is unavailable, ambiguous or inconsistent with the summary. The cutoff is unconfirmed.                                                                   |
 
+When available, `annualEvidence.reason` gives the first failed inventory check. `no_matching_periods` means no period matched the scope. `mixed_source_runs` and `repeated_sector_month` indicate conflicting records. `creditor_scope_mismatch` means the creditor sets disagree. `latest_marker_count` and `latest_report_unconfirmed` concern the last report in a sector. None measures missing money. An older response can omit the reason.
+
+With `explainPopulationChange: true`, a withheld split can also return `meta.populationChange.periodEvidence`. `source_month_unverified` leaves the comparison open. `mixed_months_within_year` identifies different sector cutoffs in at least one year. `different_months_between_years` requires two known, unequal cutoffs. The reported totals remain available.
+
 The report inventory and amounts are read in one SQL statement. The inventory must have one build and match the contributing creditors. The annual view has no per-row refresh stamp. Matching keys do not prove that the view and inventory were refreshed together, that every sector filed, or that a December report covers all obligations. Monthly and quarterly values are movements. Their latest observed dates offer a separate check.
 
 When a summary shows 31 lei and the reports reach June, the figure may still reflect an earlier refresh. A safe answer is “Sinteza anuală arată 31 de lei. Raportările ajung până în iunie. Nu știm dacă suma include și luna iunie.”

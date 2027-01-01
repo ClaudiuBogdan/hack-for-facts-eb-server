@@ -1,6 +1,15 @@
 import { legacyDecimal } from './legacy-analytics/decimal.js';
 
-import type { BudgetSeriesPoint } from './types.js';
+import type { AnnualEvidence, BudgetSeriesPoint } from './types.js';
+
+const validMonth = (month: number) => Number.isInteger(month) && month >= 1 && month <= 12;
+const sourceMonth = (e?: AnnualEvidence) =>
+  e?.status === 'source_only' && validMonth(e.sourceThroughMonth) ? e.sourceThroughMonth : null;
+const mixedMonths = (e?: AnnualEvidence) =>
+  e?.status === 'different_endpoints' &&
+  validMonth(e.earliestMonth) &&
+  validMonth(e.latestMonth) &&
+  e.earliestMonth < e.latestMonth;
 
 // The money input can retain SQL scale. Keep cents exact and leave headroom
 // for both population multiplications under the pinned 40-digit policy.
@@ -29,17 +38,18 @@ export function populationChange(points: readonly BudgetSeriesPoint[], from: num
     !annual(b)
   )
     return missing('missing_or_ambiguous_endpoint');
-  const ma = a.annualEvidence,
-    mb = b.annualEvidence;
-  if (
-    ma?.status !== 'source_only' ||
-    mb?.status !== 'source_only' ||
-    ma.sourceThroughMonth !== mb.sourceThroughMonth ||
-    !Number.isInteger(ma.sourceThroughMonth) ||
-    ma.sourceThroughMonth < 1 ||
-    ma.sourceThroughMonth > 12
-  )
-    return missing('reporting_endpoints_not_aligned');
+  const ma = sourceMonth(a.annualEvidence),
+    mb = sourceMonth(b.annualEvidence);
+  if (ma === null || ma !== mb)
+    return {
+      ...missing('reporting_endpoints_not_aligned'),
+      periodEvidence:
+        mixedMonths(a.annualEvidence) || mixedMonths(b.annualEvidence)
+          ? 'mixed_months_within_year'
+          : ma === null || mb === null
+            ? 'source_month_unverified'
+            : 'different_months_between_years',
+    };
   const p = a.appliedPopulation,
     q = b.appliedPopulation;
   if (

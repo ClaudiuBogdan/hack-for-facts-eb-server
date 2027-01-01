@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   mapTallies,
   mapTurnout,
+  participationBlockers,
   percentOf,
   publicIssues,
   raceOf,
@@ -392,6 +393,41 @@ describe('participation', () => {
       })
     );
     expect(result.tallies[0]?.share?.percent).toBe('75.00');
+  });
+
+  it('explains only the checks which block turnout, retaining unchecked and historical UAT controls', () => {
+    const blockers = (key: string, turnout: ElectionTurnoutRecord[]) => {
+      const row = toScopeFigures(
+        { place: place(key), tallies: [], turnout },
+        false,
+        'ro:presidential:2025:2025-05-18'
+      )._unsafeUnwrap();
+      const reasons = participationBlockers(row.place, row.turnout);
+      expect(row.participation === null).toBe(reasons.length > 0);
+      return reasons;
+    };
+    const voted = figure('voted', '120');
+    const registered = figure('registered', '200', { status: 'UNCHECKED' });
+    expect(blockers('national', [voted, registered])).toEqual([]);
+    expect(
+      blockers('uat:1017', [{ ...voted, issues: ['HISTORICAL_UAT_BOUNDARIES'] }, registered])
+    ).toEqual([]);
+    expect(
+      blockers('national', [{ ...voted, issues: ['POSTAL_VOTED_ENVELOPES'] }, registered])
+    ).toEqual([{ measure: 'voted', reason: 'FIGURE_ISSUE', issue: 'POSTAL_VOTED_ENVELOPES' }]);
+    expect(
+      blockers('national', [
+        { ...voted, includesDiaspora: registered.includesDiaspora !== true },
+        registered,
+      ])
+    ).toMatchObject([{ reason: 'COVERAGE_MISMATCH' }]);
+    expect(blockers('national', [voted])).toMatchObject([
+      { reason: 'FIGURE_MISSING', measure: 'registered' },
+    ]);
+    expect(blockers('national', [voted, { ...registered, value: '0' }])).toMatchObject([
+      { reason: 'ZERO_REGISTERED' },
+    ]);
+    expect(blockers('diaspora', [voted, registered])).toMatchObject([{ reason: 'DIASPORA_SCOPE' }]);
   });
 
   it('preserves genuine zero counts for both registration bases', () => {
