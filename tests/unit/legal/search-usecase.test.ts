@@ -293,6 +293,24 @@ describe('searchLegal — a citation number is a candidate set (I-21)', () => {
     limit,
   });
 
+  it("puts the Government's own decision first when the citation names the Government", async () => {
+    const other = { ...card, actId: '2', displayCitation: 'Hotărârea nr. 9/2022' };
+    const hg = {
+      ...card,
+      actId: '1',
+      displayCitation: 'HG nr. 9/2022',
+      status: 'abrogat' as const,
+    };
+    const deps = makeDeps({
+      getActCard: async (ref) => ok([other, hg].find((c) => c.actId === ref.actId) ?? null),
+      findActsByCitationNumber: async () => ok([other, hg].map(asAct)),
+    });
+    const order = async (q: string) =>
+      (await searchLegal(deps, ask(q)))._unsafeUnwrap().acts.map((hit) => hit.act.actId);
+    expect(await order('HG9/2022')).toEqual(['1', '2']);
+    expect(await order('hotărârea 9/2022')).toEqual(['2', '1']);
+  });
+
   it('returns every holder of the number, with an exact total and an ambiguity caveat', async () => {
     const out = (await searchLegal(ordinDeps(ordin1of2020), ask('ordinul 1/2020')))._unsafeUnwrap();
     expect(out.acts.map((hit) => hit.act.actId)).toEqual(ordin1of2020.map((c) => c.actId));

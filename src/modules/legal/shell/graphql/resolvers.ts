@@ -829,9 +829,13 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
         };
       },
       timeline: async (parent: LegalAct) =>
-        parent.bridged === false ? null : unwrap(await timelineOf(parent)).entries,
+        parent.bridged === false && statedRepeal(parent) === null
+          ? null
+          : unwrap(await timelineOf(parent)).entries,
       timelineComplete: async (parent: LegalAct) =>
-        parent.bridged === false ? null : unwrap(await timelineOf(parent)).complete,
+        parent.bridged === false && statedRepeal(parent) === null
+          ? null
+          : unwrap(await timelineOf(parent)).complete,
       resolveDocument: async (parent: LegalAct, args: { documentId: string }) => {
         if (acts.resolveDocumentForAct === undefined) return null;
         return unwrap(await acts.resolveDocumentForAct(parent.actId, args.documentId));

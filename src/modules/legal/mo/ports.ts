@@ -59,6 +59,8 @@ export interface MoPublicationAggInput {
 export interface MonitorulRepo {
   // ── issue browsing ──────────────────────────────────────────────────────────
   getIssueById(moIssueId: string): Promise<Result<MoIssue | null, ApiError>>;
+  /** The public issues among these ids, in one read. */
+  getIssuesByIds(moIssueIds: readonly string[]): Promise<Result<readonly MoIssue[], ApiError>>;
   /**
    * Resolve a portal mo_part/mo_number/mo_date triple to an issue (consumer side
    * of the act↔gazette correlation). `partCode` is passed by the caller (portal

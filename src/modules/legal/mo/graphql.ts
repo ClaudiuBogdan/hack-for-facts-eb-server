@@ -423,16 +423,9 @@ export const makeMonitorulResolvers = (deps: MonitorulGraphqlDeps): Record<strin
   }, null);
 
   const issueLoader = makeBatchLoader<MoIssue | null>(async (ids) => {
-    const map = new Map<string, MoIssue>();
-    // mo_issue_id point lookups; small fan-out — batch via individual gets is fine,
-    // but prefer one query: reuse getIssueById per id is N — instead use a set fetch.
-    await Promise.all(
-      ids.map(async (id) => {
-        const r = await repo.getIssueById(id);
-        if (r.isOk() && r.value !== null) map.set(id, r.value);
-      })
-    );
-    return map;
+    const res = await repo.getIssuesByIds(ids);
+    if (res.isErr()) throw toGraphqlError(res.error);
+    return new Map(res.value.map((issue) => [issue.moIssueId, issue]));
   }, null);
 
   // LegalAct.gazette* loaders (batch by act_id → Map<actId, T[]>).

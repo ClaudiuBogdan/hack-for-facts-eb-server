@@ -384,14 +384,29 @@ interface BodyRow {
   components: BodyComponent[];
 }
 
-/** Link and asset ordinals belong to the supplying unit. Links go in the envelope or manifest. */
+/**
+ * Link and asset ordinals belong to the supplying unit. Links go in the envelope or manifest.
+ *
+ * The act of a link is the owner of its page. A version of an act that the Portal files on a
+ * page of its own has no owner in `page_acts` (`no_current_owner`); its act is the act of the
+ * version that the page is bound to. That was 1.55 of 5.8 million links on 2026-12-31, each page
+ * bound to one act.
+ */
 const UNIT_LINKS_SQL = sql`
   select json_agg(json_build_object(
            'ordinal', l.ordinal, 'href', l.href, 'target_fragment', l.target_fragment,
-           'target_act_id', (
+           'target_act_id', coalesce((
              select ta.act_id::text from legal_v2.page_acts pa
                join legal_v2.acts ta on ta.act_id = pa.act_id and ta.privacy_class = 'public'
-              where pa.page_id = l.target_page_id and pa.privacy_class = 'public'),
+              where pa.page_id = l.target_page_id and pa.privacy_class = 'public'), (
+             select ta.act_id::text from legal_v2.page_acts pa
+               join legal_v2.form_sources s on s.page_id = pa.page_id
+               join legal_v2.forms tf on tf.form_id = s.form_id and tf.privacy_class = 'public'
+               join legal_v2.acts ta on ta.act_id = tf.act_id and ta.privacy_class = 'public'
+              where pa.page_id = l.target_page_id and pa.basis = 'no_current_owner'
+                and pa.privacy_class = 'public' and not tf.ended and not ta.ended
+                and s.route = 'afis' and s.subject_kind = 'capture' and s.is_latest and s.status = 'bound'
+                and s.privacy_class = 'public' limit 1)),
            'target_form_id', (
              select tf.form_id::text from legal_v2.form_sources s
                join legal_v2.forms tf on tf.form_id = s.form_id and tf.privacy_class = 'public'

@@ -31,7 +31,20 @@ const TYPE_ALIASES: Record<string, string> = {
   decizia: 'decizie',
   decret: 'decret',
   decretul: 'decret',
+  decretlege: 'decret-lege',
 };
+
+/**
+ * Kinds that people write out in full, each as its one type word. Read by its first word,
+ * "Ordonanța de urgență nr. 4/2026" was OG 4/2026, and 1,406 numbers belong to both an OG
+ * and an OUG (2026-12-31). "Hotărârea Guvernului" is read as "HG" is.
+ */
+const WRITTEN_OUT: readonly (readonly [RegExp, string])[] = [
+  [/^ordonanta de urgenta(?: a guvernului(?: romaniei)?)?(?= )/u, 'oug'],
+  [/^ordonanta guvernului(?: romaniei)?(?= )/u, 'og'],
+  [/^hotararea? (?:de guvern|guvernului(?: romaniei)?)(?= )/u, 'hg'],
+  [/^decret(?:ul)?[ -]lege(?= )/u, 'decretlege'],
+];
 
 const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/gu, '').toLowerCase();
 
@@ -44,6 +57,9 @@ export const normalizeAlias = (raw: string): string => fold(raw).replace(/\s+/gu
 
 const DIN_YEAR =
   /(\d) din (?:\d{1,2} (?:ianuarie|februarie|martie|aprilie|mai|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie) )?(\d{4})\b/u;
+
+/** "nr. 3.993/2020": the Gazette's dot in a number, which no stored number has. */
+const THOUSANDS = /(?<!\d\.?)(\d{1,2})\.(\d{3})(?= ?\/)/u;
 
 /**
  * One spelling per citation: folded, "nr." dropped with or without a space
@@ -62,11 +78,13 @@ const normalize = (raw: string): string => {
     dotted !== undefined && joined !== undefined && TYPE_ALIASES[joined] !== undefined
       ? `${joined} ${text.slice(dotted.length)}`
       : text;
-  return head
+  const spaced = head
     .replace(/\bnr *\.?/gu, ' ')
     .replace(/\s+/gu, ' ')
     .replace(DIN_YEAR, '$1/$2')
+    .replace(THOUSANDS, '$1$2')
     .trim();
+  return WRITTEN_OUT.reduce((words, [kind, word]) => words.replace(kind, word), spaced);
 };
 
 /**
@@ -79,7 +97,8 @@ const normalize = (raw: string): string => {
 export const parseCitation = (raw: string): (LegalCitationKey & { issuerSlug: string }) | null => {
   const text = normalize(raw);
   // <typeword> ... <number>/<year>  e.g. "legea 227/2015", "oug 57 / 2019"
-  const m = /^([a-z]+)\b.*?(\d{1,5})\s*\/\s*(\d{4})\b/u.exec(text);
+  // and never the end of a longer number: "1234567/2020" is no 34567/2020
+  const m = /^([a-z]+)\b.*?(?<!\d[. ]{0,3})(\d{1,5})\s*\/\s*(\d{4})\b/u.exec(text);
   if (m === null) return null;
   const [, typeWord, num, year] = m;
   const actType = TYPE_ALIASES[typeWord ?? ''];
@@ -88,6 +107,10 @@ export const parseCitation = (raw: string): (LegalCitationKey & { issuerSlug: st
   if (y < 1850 || y > 2100) return null;
   return { actType, actNumber: num, actYear: y, issuerSlug: '' };
 };
+
+/** "HG 1/2016", "HG1/2016" and "Hotărârea Guvernului nr. 1/2016" name the issuer too, which the key leaves out. */
+export const namesGovernmentDecision = (raw: string): boolean =>
+  /^hg(?![a-z])/u.test(normalize(raw));
 
 /**
  * The query IS one citation: a type word, an optional "nr.", the number and the

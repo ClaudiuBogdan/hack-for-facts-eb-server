@@ -170,7 +170,8 @@ export const makeLegalV2SearchEngine = (
     } catch (error) {
       value = err(upstreamError('mapping read failed', 'opensearch', error));
     }
-    metaCache.set(index, { value, expiresAt: Date.now() + META_TTL_MS });
+    // a failed read is not kept: one short fault would stop the search for the whole time
+    if (value.isOk()) metaCache.set(index, { value, expiresAt: Date.now() + META_TTL_MS });
     return value;
   };
 

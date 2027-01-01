@@ -20,7 +20,12 @@ import type { MonitorulRepo } from '@/modules/legal/mo/ports.js';
 import type { MoActPublication, MoIssue } from '@/modules/legal/mo/types.js';
 
 const BASE = 'https://transparenta.eu';
-const ACT = { actId: '66150', displayCitation: 'Legea nr. 227/2015', status: 'modificat' };
+const ACT = {
+  actId: '66150',
+  displayCitation: 'Legea nr. 227/2015',
+  status: 'modificat',
+  statusEvidence: {},
+};
 const page = ok({ items: [], next: null });
 
 const acts = {
