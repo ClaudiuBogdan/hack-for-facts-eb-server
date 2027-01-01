@@ -19,6 +19,7 @@ import {
   guardServedFacts,
   invalidInput,
   isAccessRefusal,
+  isCalendarDate,
   makeEntityProfileSlice,
   normalizeCui,
   normalizeOffset,
@@ -492,8 +493,11 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
       // The same read as publicMoney, whichever of the two is selected.
       directPurchaseCoverage: (parent: object) =>
         unwrap(partsOf(parent)?.directPurchaseCoverage ?? notPrepared()),
-      pnrrCommitmentsAsOf: (parent: object) =>
-        unwrap(partsOf(parent)?.pnrrCommitmentsAsOf ?? notPrepared()),
+      // A day or none, never an error of its own: what fails the money is publicMoney's error.
+      pnrrCommitmentsAsOf: (parent: object) => {
+        const day = partsOf(parent)?.pnrrCommitmentsAsOf?.unwrapOr(null);
+        return isCalendarDate(day) ? day : null;
+      },
       // Advisory quality flags — same pattern.
       financialQualityAssessment: (parent: object) =>
         unwrap(partsOf(parent)?.financialQualityAssessment ?? notPrepared()),

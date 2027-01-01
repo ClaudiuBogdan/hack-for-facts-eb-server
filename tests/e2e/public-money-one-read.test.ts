@@ -676,6 +676,22 @@ describe("the day of the list a party's PNRR commitments were taken from", () =>
     expect(await dayOf(LISTED)).toBeNull();
   });
 
+  it('is none for a release whose list has no day', async () => {
+    await receipts({ release: RELEASE_A });
+    const set = (day: string | null) =>
+      sql`update etl.pnrr_release_lanes set as_of = ${day}::timestamptz
+           where release_id = ${RELEASE_A} and lane = 'mipe_projects'`.execute(db!);
+    try {
+      for (const day of [null, 'infinity', '-infinity']) {
+        await set(day);
+        expect(await dayOf(LISTED)).toBeNull();
+      }
+    } finally {
+      await set('2026-03-01T22:30:00Z');
+    }
+    expect(await dayOf(LISTED)).toBe('2026-03-01');
+  });
+
   it('is none for rows of the list before it, alone or beside new ones, and without commitments', async () => {
     await receipts({ release: RELEASE_A, mode: 'switch' });
     expect(await dayOf(LISTED)).toBe('2026-03-01');
