@@ -15,7 +15,9 @@ import { buildApp } from '@/app/build-app.js';
 import { buildRedesignApp, registerCompression } from '@/app/build-redesign-app.js';
 import { cnpSafeFrameworkErrors, registerCnpMask } from '@/app/cnp-mask.js';
 import { CNP_PLACEHOLDER, inputHoldsCnp } from '@/common/privacy/cnp.js';
+import { makeHiddenNames } from '@/common/privacy/hidden-names.js';
 import { makeGraphQLPlugin } from '@/infra/graphql/index.js';
+import { JsonPieces } from '@/infra/http/json-pieces.js';
 
 import { makeTestConfig } from '../fixtures/builders.js';
 import { makeFakeBudgetDb, makeFakeDatasetRepo } from '../fixtures/fakes.js';
@@ -182,6 +184,173 @@ describe('the response hook', () => {
     const stream = await app.inject({ method: 'GET', url: '/probe/stream' });
     expect(stream.statusCode).toBe(200);
     expect(stream.body).toBe(`a,${CNP_PLACEHOLDER},b\n`);
+  });
+
+  describe('an answer in pieces', () => {
+    /** Codes and names in every place of a row, so also at the edges of each piece. */
+    const rows = Array.from({ length: 1_700 }, (_, i) => {
+      const kinds = [
+        A,
+        Number(B),
+        `x ${B} y`,
+        'Qvarzel Testescu',
+        'Testescu',
+        'Qvarzel',
+        `${A}.45`,
+      ];
+      return {
+        first: kinds[i % 7],
+        text: `Lângă Testescu-Qvarzel ${String(i)}`,
+        last: kinds[(i + 3) % 7],
+      };
+    });
+    const names = {
+      version: '1',
+      ...makeHiddenNames([
+        { requestNo: 'x1', name: 'Qvarzel Testescu', context: null },
+        { requestNo: 'x2', name: 'Fictivescu Beta', context: null },
+      ]),
+    };
+    const serve = async (
+      value: Record<string, unknown>,
+      logger?: ReturnType<typeof capturingLogger>
+    ) => {
+      const app = fastifyLib({ logger: logger?.logger ?? false });
+      apps.push(app);
+      await registerCompression(app);
+      registerCnpMask(app).read = () => names;
+      app.get('/whole', () => value);
+      app.get('/pieces', (_request, reply) =>
+        reply.type('application/json; charset=utf-8').send(new JsonPieces(value))
+      );
+      return app;
+    };
+
+    it('is masked as the whole is, to the byte, and as often', async () => {
+      const log = capturingLogger();
+      const app = await serve({ ok: true, data: { note: A, rows, end: B } }, log);
+      const [whole, pieces] = [await app.inject('/whole'), await app.inject('/pieces')];
+      expect(whole.body).toContain(CNP_PLACEHOLDER);
+      expect(whole.body).toContain('[nume');
+      expect(whole.body).not.toContain('Testescu-Qvarzel');
+      expect(pieces.statusCode).toBe(200);
+      expect(pieces.body).toBe(whole.body);
+      for (const header of ['content-type', 'content-length', 'cache-control'])
+        expect(pieces.headers[header], header).toBe(whole.headers[header]);
+      const counted = log.lines
+        .map((line) => parse(line) as Record<string, unknown>)
+        .filter((line) => 'cnpMasked' in line || 'requestNos' in line)
+        .map(({ cnpMasked, count, requestNos }) => ({ cnpMasked, count, requestNos }));
+      expect(counted).toHaveLength(4);
+      expect(counted.slice(2)).toEqual(counted.slice(0, 2));
+    });
+
+    it('is compressed after the mask', async () => {
+      const app = await serve({ rows });
+      const [whole, pieces] = [
+        await app.inject('/whole'),
+        await app.inject({ url: '/pieces', headers: { 'accept-encoding': 'gzip' } }),
+      ];
+      expect(pieces.headers['content-encoding']).toBe('gzip');
+      expect(gunzipSync(pieces.rawPayload).toString('utf8')).toBe(whole.body);
+    });
+
+    /** Rows that say when they are written. */
+    const watched = (n: number, onRow: (i: number) => void) =>
+      Array.from({ length: n }, (_, i) => ({
+        toJSON: () => {
+          onRow(i);
+          return { i, text: 'x'.repeat(200) };
+        },
+      }));
+
+    it('lets others have the thread between any two parts of its rows', async () => {
+      let turn = 0;
+      let running = true;
+      const count = (): void => {
+        turn += 1;
+        if (running) setImmediate(count);
+      };
+      const turnOf = new Map<number, number>();
+      const app = await serve({ rows: watched(1_700, (i) => turnOf.set(i, turn)) });
+      setImmediate(count);
+      await app.inject('/pieces');
+      running = false;
+      const parts = [0, 500, 1_000, 1_500].map((i) => turnOf.get(i) ?? -1);
+      for (const [n, at] of parts.entries())
+        if (n > 0) expect(at).toBeGreaterThan(parts[n - 1] ?? 0);
+      expect(turnOf.get(499)).toBe(turnOf.get(0));
+    });
+
+    it('stops when the caller has left', async () => {
+      const N = 60_000;
+      let written = 0;
+      let leave = (): void => undefined;
+      const app = await serve({
+        rows: watched(N, (i) => {
+          written += 1;
+          if (i === 600) leave();
+        }),
+      });
+      const address = new URL(await app.listen({ port: 0, host: '127.0.0.1' }));
+      await new Promise<void>((resolve) => {
+        const request = httpRequest({
+          host: address.hostname,
+          port: address.port,
+          path: '/pieces',
+        });
+        request.on('error', () => {
+          resolve();
+        });
+        leave = () => request.destroy(new Error('left'));
+        request.end();
+      });
+      await expect.poll(() => written, { timeout: 5_000 }).toBeGreaterThan(600);
+      let before = -1;
+      while (before !== written) {
+        before = written;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(written).toBeLessThan(N);
+    });
+
+    it('tells the log when it comes near its cap, and only then', async () => {
+      const near = 'cnp mask: answer in pieces near its cap';
+      const long = 'x'.repeat(1_000_000);
+      const ask = async (n: number) => {
+        const log = capturingLogger();
+        const app = await serve({ rows: Array.from({ length: n }, () => long) }, log);
+        const answer = await app.inject('/pieces');
+        return { answer, told: log.lines.filter((line) => line.includes(near)) };
+      };
+      expect((await ask(1)).told).toEqual([]);
+      const large = await ask(51);
+      expect(large.answer.statusCode).toBe(200);
+      expect(large.told).toHaveLength(1);
+      expect(parse(large.told[0] ?? '')).toMatchObject({
+        level: 40,
+        route: '/pieces',
+        bytes: large.answer.rawPayload.length,
+      });
+      const over = await ask(68);
+      expect(over.answer.statusCode).toBe(500);
+      expect(over.told).toEqual([]);
+    });
+
+    it('is refused whole when one piece cannot be made', async () => {
+      const own = {
+        toJSON: () => {
+          throw new Error(A);
+        },
+      };
+      const app = await serve({ rows: [...rows, own] });
+      const answer = await app.inject('/pieces');
+      expect(answer.statusCode).toBe(500);
+      expect(answer.headers['cache-control']).toBe('no-store');
+      expect(answer.body).toContain('could not be checked');
+      expect(answer.body).not.toContain('Lângă');
+      expect(answer.body).not.toContain(A);
+    });
   });
 
   it('fails closed on a body it cannot read: an encoded one, a binary type', async () => {

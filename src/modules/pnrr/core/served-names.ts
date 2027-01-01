@@ -17,6 +17,8 @@
  * `contractTitleWithheld` says so.
  */
 
+import { err, ok, type Result } from 'neverthrow';
+
 import {
   isKeptPersonWord,
   isPracticeName,
@@ -43,7 +45,6 @@ import {
 
 import type { PnrrRepository } from './ports.js';
 import type { PnrrDashboardObservation, PnrrProject, PnrrResolveHit } from './types.js';
-import type { Result } from 'neverthrow';
 
 /** Every party name of the PNRR answers, with the field that holds its code. */
 export const PNRR_NAME_PAIRS: readonly NamePair[] = [
@@ -124,9 +125,14 @@ function preserveBeneficiaryGroups(
   });
 }
 
+/** The rows of a snapshot masked at a time; other answers go out in between. */
+const ROWS_AT_A_TIME = 500;
+
 export const maskedPnrrRepo = (
   repo: PnrrRepository,
-  forms: NaturalPersonFormRepo
+  forms: NaturalPersonFormRepo,
+  /** Lets the thread serve others for a moment. */
+  pause: () => Promise<void> = () => Promise.resolve()
 ): PnrrRepository => {
   const served = async <T>(read: Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> => {
     const result = await read;
@@ -182,17 +188,35 @@ export const maskedPnrrRepo = (
       ? { ...row, ...titleOfUncodedPerson(title) }
       : row;
   };
-  const maskContracts = async <T extends ContractName>(rows: readonly T[]) => {
-    const masked = await withMaskedNames(
-      forms,
-      rows,
-      (row) => (typeof row.beneficiaryName === 'string' ? [row.beneficiaryCui] : []),
-      (row, isPerson) => (isPerson(row.beneficiaryCui) ? maskContract(row) : row)
+  const codesOf = (row: ContractName) =>
+    typeof row.beneficiaryName === 'string' ? [row.beneficiaryCui] : [];
+  const maskContracts = async <T extends ContractName>(rows: readonly T[], by = forms) => {
+    const masked = await withMaskedNames(by, rows, codesOf, (row, isPerson) =>
+      isPerson(row.beneficiaryCui) ? maskContract(row) : row
     );
     // The rows still as they were read, and only those: a title is masked once.
     return masked.map((served) =>
       served.map((row, index) => (row === rows[index] ? serveContract(row) : row))
     );
+  };
+  /** As `maskContracts`, a part of the rows at a time, over one read of the forms for all of them. */
+  const maskManyContracts = async <T extends ContractName>(
+    rows: readonly T[]
+  ): Promise<Result<readonly T[], ApiError>> => {
+    const codes = new Set<string>();
+    for (const code of rows.flatMap(codesOf)) if (code !== null && code !== '') codes.add(code);
+    const persons =
+      codes.size === 0 ? ok(new Set<string>()) : await forms.naturalPersonCodes([...codes]);
+    if (persons.isErr()) return err(persons.error);
+    const known = { ...forms, naturalPersonCodes: () => Promise.resolve(ok(persons.value)) };
+    const all: T[] = [];
+    for (let start = 0; start < rows.length; start += ROWS_AT_A_TIME) {
+      const part = await maskContracts(rows.slice(start, start + ROWS_AT_A_TIME), known);
+      if (part.isErr()) return err(part.error);
+      all.push(...part.value);
+      await pause();
+    }
+    return ok(all);
   };
   return {
     listEntities: (f, page) => served(repo.listEntities(f, page)),
@@ -247,7 +271,7 @@ export const maskedPnrrRepo = (
       const result = await repo.getDashboardSnapshot(assertReleaseId);
       if (result.isErr() || result.value.kind !== 'snapshot') return result;
       const { snapshot } = result.value;
-      const masked = await maskContracts(snapshot.observations);
+      const masked = await maskManyContracts(snapshot.observations);
       return masked.map((observations) => ({
         kind: 'snapshot' as const,
         snapshot: {

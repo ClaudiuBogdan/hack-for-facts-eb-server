@@ -1,3 +1,4 @@
+import { JsonPieces } from '@/infra/http/json-pieces.js';
 import {
   isWithheldOrganizationIdentifier,
   parseCuiLiteral,
@@ -232,7 +233,7 @@ export const makePnrrRestRoutes =
         const releaseId = await assertRelease(repo, request.query.assertReleaseId, reply, {
           allowAbstained: true,
         });
-        if (releaseId === null) return;
+        if (releaseId === null) return reply;
         const result = await getPnrrCapabilities(repo);
         if (result.isErr()) return sendError(reply, result.error);
         if (result.value.some((capability) => capability.releaseId !== releaseId)) {
@@ -243,10 +244,10 @@ export const makePnrrRestRoutes =
             expectedReleaseId: releaseId,
             currentReleaseId: result.value[0]?.releaseId ?? 'unknown',
           });
-          return;
+          return reply;
         }
         if ((await assertRelease(repo, releaseId, reply, { allowAbstained: true })) === null)
-          return;
+          return reply;
         return reply.send({ ok: true, data: result.value });
       }
     );
@@ -255,9 +256,10 @@ export const makePnrrRestRoutes =
       '/overview',
       { schema: { ...schemas, querystring: PnrrScopeQuerySchema } },
       async (request, reply) => {
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
-        if (rejectInvalidScopeCui(request.query, reply)) return;
-        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
+        if (rejectInvalidScopeCui(request.query, reply)) return reply;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return reply;
         const result = await getPnrrOverview(
           repo,
           scopeOf(request.query, {
@@ -267,7 +269,8 @@ export const makePnrrRestRoutes =
             geographyRole: 'implementation_county',
           })
         );
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
         return result.isErr()
           ? sendError(reply, result.error)
           : reply.send({ ok: true, data: result.value });
@@ -294,7 +297,10 @@ export const makePnrrRestRoutes =
             currentReleaseId: result.value.currentReleaseId,
           });
         }
-        return reply.send({ ok: true, data: result.value.snapshot });
+        // Tens of thousands of rows: written in pieces, so that other answers go out in between.
+        return reply
+          .type('application/json; charset=utf-8')
+          .send(new JsonPieces({ ok: true, data: result.value.snapshot }));
       }
     );
 
@@ -303,8 +309,8 @@ export const makePnrrRestRoutes =
       { schema: { ...schemas, querystring: PnrrProjectsQuerySchema } },
       async (request, reply) => {
         const releaseId = await assertRelease(repo, request.query.assertReleaseId, reply);
-        if (releaseId === null) return;
-        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return;
+        if (releaseId === null) return reply;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return reply;
         const result = await listPnrrProjects(
           repo,
           projectFilterOf(request.query),
@@ -314,7 +320,8 @@ export const makePnrrRestRoutes =
           },
           releaseId
         );
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
         return result.isErr()
           ? sendError(reply, result.error)
           : reply.send({ ok: true, data: result.value });
@@ -325,10 +332,12 @@ export const makePnrrRestRoutes =
       '/projects/facets',
       { schema: { ...schemas, querystring: PnrrProjectsQuerySchema } },
       async (request, reply) => {
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
-        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return reply;
         const result = await getPnrrProjectFacets(repo, projectFilterOf(request.query));
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
         return result.isErr()
           ? sendError(reply, result.error)
           : reply.send({ ok: true, data: result.value });
@@ -345,11 +354,13 @@ export const makePnrrRestRoutes =
         },
       },
       async (request, reply) => {
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
-        if (rejectUnsupportedScope(request.query, reply, { allowFilters: false })) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: false })) return reply;
         const result = await getPnrrProjectHistory(repo, request.params.key);
         if (result.isErr()) return sendError(reply, result.error);
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
         if (result.value.length === 0) {
           return reply.code(404).send({
             ok: false,
@@ -366,7 +377,7 @@ export const makePnrrRestRoutes =
       { schema: { ...schemas, querystring: PnrrOrganizationsQuerySchema } },
       async (request, reply) => {
         const releaseId = await assertRelease(repo, request.query.assertReleaseId, reply);
-        if (releaseId === null) return;
+        if (releaseId === null) return reply;
         const filter: Record<string, unknown> = {};
         if (request.query.q !== undefined) filter['q'] = { contains: request.query.q };
         if (request.query.role !== undefined) filter['role'] = { eq: request.query.role };
@@ -387,7 +398,8 @@ export const makePnrrRestRoutes =
           ...(request.query.after !== undefined && { after: request.query.after }),
           releaseId,
         });
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
         return result.isErr()
           ? sendError(reply, result.error)
           : reply.send({ ok: true, data: result.value });
@@ -406,7 +418,7 @@ export const makePnrrRestRoutes =
         { schema: { ...schemas, querystring: PnrrPageQuerySchema } },
         async (request, reply) => {
           const releaseId = await assertRelease(repo, request.query.assertReleaseId, reply);
-          if (releaseId === null) return;
+          if (releaseId === null) return reply;
           const result = await read(
             {
               first: request.query.first ?? 20,
@@ -414,7 +426,8 @@ export const makePnrrRestRoutes =
             },
             releaseId
           );
-          if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+          if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+            return reply;
           return result.isErr()
             ? sendError(reply, result.error)
             : reply.send({ ok: true, data: result.value });
@@ -446,11 +459,13 @@ export const makePnrrRestRoutes =
         },
       },
       async (request, reply) => {
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
-        if (rejectUnsupportedScope(request.query, reply, { allowFilters: false })) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: false })) return reply;
         const result = await getPnrrProject(repo, request.params.key);
         if (result.isErr()) return sendError(reply, result.error);
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
         if (result.value === null) {
           return reply.code(404).send({
             ok: false,
@@ -472,8 +487,9 @@ export const makePnrrRestRoutes =
         },
       },
       async (request, reply) => {
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
-        if (rejectUnsupportedScope(request.query, reply, { allowFilters: false })) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: false })) return reply;
         const cui = parseCuiLiteral(request.params.cui);
         if (cui === null || isWithheldOrganizationIdentifier(cui)) {
           return reply.code(400).send({
@@ -488,7 +504,8 @@ export const makePnrrRestRoutes =
         ]);
         if (entity.isErr()) return sendError(reply, entity.error);
         if (profile.isErr()) return sendError(reply, profile.error);
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
         if (entity.value === null || profile.value === null) {
           return reply.code(404).send({
             ok: false,
@@ -516,9 +533,10 @@ export const makePnrrRestRoutes =
         },
       },
       async (request, reply) => {
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
-        if (rejectInvalidScopeCui(request.query, reply)) return;
-        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
+        if (rejectInvalidScopeCui(request.query, reply)) return reply;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return reply;
         const result = await getPnrrPlaceProfile(
           repo,
           request.params.siruta,
@@ -530,7 +548,8 @@ export const makePnrrRestRoutes =
           })
         );
         if (result.isErr()) return sendError(reply, result.error);
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
         if (result.value === null) {
           return reply.code(404).send({
             ok: false,
@@ -546,9 +565,10 @@ export const makePnrrRestRoutes =
       '/counties',
       { schema: { ...schemas, querystring: PnrrScopeQuerySchema } },
       async (request, reply) => {
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
-        if (rejectInvalidScopeCui(request.query, reply)) return;
-        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
+        if (rejectInvalidScopeCui(request.query, reply)) return reply;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: true })) return reply;
         const result = await listPnrrPlaces(
           repo,
           scopeOf(request.query, {
@@ -558,7 +578,8 @@ export const makePnrrRestRoutes =
             geographyRole: 'implementation_county',
           })
         );
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
         return result.isErr()
           ? sendError(reply, result.error)
           : reply.send({ ok: true, data: result.value });
@@ -569,9 +590,10 @@ export const makePnrrRestRoutes =
       '/verification',
       { schema: { ...schemas, querystring: PnrrScopeQuerySchema } },
       async (request, reply) => {
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
-        if (rejectInvalidScopeCui(request.query, reply)) return;
-        if (rejectUnsupportedScope(request.query, reply, { allowFilters: false })) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
+        if (rejectInvalidScopeCui(request.query, reply)) return reply;
+        if (rejectUnsupportedScope(request.query, reply, { allowFilters: false })) return reply;
         const result = await getPnrrVerification(
           repo,
           scopeOf(request.query, {
@@ -581,7 +603,8 @@ export const makePnrrRestRoutes =
             geographyRole: 'implementation_county',
           })
         );
-        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null) return;
+        if ((await assertRelease(repo, request.query.assertReleaseId, reply)) === null)
+          return reply;
         return result.isErr()
           ? sendError(reply, result.error)
           : reply.send({ ok: true, data: result.value });

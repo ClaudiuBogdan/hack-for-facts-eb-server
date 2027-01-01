@@ -176,6 +176,37 @@ describe('PNRR release-bound capabilities', () => {
     expect(response.statusCode).toBe(200);
   });
 
+  it('answers a refused request once, also when the answer is still being prepared', async () => {
+    const sent: string[] = [];
+    const lines: string[] = [];
+    const app = createFastify({
+      logger: { level: 'warn', stream: { write: (line: string) => void lines.push(line) } },
+    });
+    apps.push(app);
+    // A step between the refusal and the wire, as the server's own.
+    app.addHook('onSend', async (request, _reply, payload) => {
+      sent.push(request.url);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return payload;
+    });
+    await app.register(makePnrrRestRoutes({ repo: makeRepo() }), { prefix: '/pnrr' });
+    const refused = [
+      ...['/overview', '/projects', '/projects/facets', '/organizations/16054368'].map(
+        (path) => [`/pnrr${path}?currency=EUR`, 400] as const
+      ),
+      ['/pnrr/organizations/16054368?componentCode=C5', 400] as const,
+      ['/pnrr/capabilities?assertReleaseId=another', 409] as const,
+      ['/pnrr/projects?assertReleaseId=another', 409] as const,
+    ];
+    for (const [url, status] of refused) {
+      const answer = await app.inject(url);
+      expect(answer.statusCode, url).toBe(status);
+      expect(answer.json(), url).toMatchObject({ ok: false });
+    }
+    expect(sent).toEqual(refused.map(([url]) => url));
+    expect(lines).toEqual([]);
+  });
+
   it('rejects capabilities when the release changes during the read', async () => {
     const changed = { ...RELEASE, releaseId: 'pnrr-v2:next-release' };
     const repo = makeRepo();

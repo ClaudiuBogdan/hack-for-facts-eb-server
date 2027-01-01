@@ -142,6 +142,46 @@ describe('the PNRR repository every surface gets', () => {
     expect(f.asked).toEqual([[COMPANY], [COMPANY]]);
   });
 
+  it('masks a long snapshot a part at a time, as the whole, over one read of the forms', async () => {
+    const kinds = [
+      { beneficiaryCui: PERSON, beneficiaryName: 'TESTESCU FICTIV' },
+      { beneficiaryCui: COMPANY, beneficiaryName: COMPANY_NAME },
+      {
+        beneficiaryCui: null,
+        beneficiaryName: 'Șerban Fictiv',
+        beneficiaryType: 'Persoană fizică',
+      },
+      { beneficiaryCui: null, beneficiaryName: null },
+    ];
+    const observations = Array.from({ length: 1_702 }, (_, i) => ({
+      sourceObservationId: `obs-${String(10_000 - i)}`,
+      contractTitle: `Lucrare ${String(i)}`,
+      // The person whom only the registry's code tells stands in the later parts alone.
+      ...kinds[i % 4 === 0 && i < 900 ? 1 : i % 4],
+    }));
+    const f = forms();
+    let pauses = 0;
+    const source = answering({
+      getDashboardSnapshot: async () => ok({ kind: 'snapshot', snapshot: { observations } }),
+      getProjectHistory: async () => ok(observations),
+    });
+    const repo = maskedPnrrRepo(source, f.repo, async () => {
+      pauses += 1;
+    });
+    const read = (await repo.getDashboardSnapshot())._unsafeUnwrap();
+    if (read.kind !== 'snapshot') throw new Error('no snapshot');
+    expect(f.asked).toEqual([[COMPANY, PERSON]]);
+    expect(read.snapshot.observations[900]?.beneficiaryName).toBe('TE*****U FI***V');
+    expect(pauses).toBe(4);
+    // The history masks all its rows at once; the groups of an uncoded name span the parts.
+    const whole = (await repo.getProjectHistory('any'))._unsafeUnwrap();
+    expect(read.snapshot.observations).toEqual(
+      whole.map((row, i) => (i % 4 === 2 ? { ...row, beneficiaryGroupKey: 'obs-8302' } : row))
+    );
+    const refused = maskedPnrrRepo(source, forms('fails').repo);
+    expect((await refused.getDashboardSnapshot()).isErr()).toBe(true);
+  });
+
   /** A row through every read of a project, and what the reads make of it. */
   const servedProject = async (row: Record<string, unknown>) => {
     const source = { sourceObservationId: 'obs-1', ...row };
@@ -1001,8 +1041,8 @@ describe('the PNRR module', () => {
       'utf8'
     );
     expect(source.match(/makePnrrRepo\(/gu)).toHaveLength(1);
-    expect(source).toContain(
-      'const repo = maskedPnrrRepo(makePnrrRepo(deps.db, deps.exchangeRates), deps.naturalPersonForms);'
+    expect(source.replace(/\s+/gu, ' ')).toContain(
+      'const repo = maskedPnrrRepo( makePnrrRepo(deps.db, deps.exchangeRates), deps.naturalPersonForms, () => nextTurn() );'
     );
   });
 });

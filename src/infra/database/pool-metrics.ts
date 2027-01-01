@@ -1,4 +1,4 @@
-import { createHistogram, performance } from 'node:perf_hooks';
+import { createHistogram, performance, type RecordableHistogram } from 'node:perf_hooks';
 
 import pg from 'pg';
 
@@ -9,9 +9,14 @@ type OnConnect = Parameters<pg.Pool['connect']>[0];
 const INTERVAL_MS = 15_000;
 const MAX_WAIT_US = 1_200_000_000;
 
-/** One fixed-memory histogram per pool. No SQL, request attributes or error text leave the process. */
+const record = (histogram: RecordableHistogram, elapsedMs: number): void => {
+  histogram.record(Math.min(MAX_WAIT_US, Math.max(1, Math.round(elapsedMs * 1000))));
+};
+
+/** Two fixed-memory histograms per pool: how long callers waited, how long connections were held. No SQL, request attributes or error text leave the process. */
 export class PoolWindow {
   private readonly wait = createHistogram({ highest: MAX_WAIT_US, figures: 2 });
+  private readonly hold = createHistogram({ highest: MAX_WAIT_US, figures: 2 });
   private busyPeak = 0;
   private waitingPeak = 0;
   private contended = 0;
@@ -50,13 +55,18 @@ export class PoolWindow {
       }
       return;
     }
-    this.wait.record(Math.min(MAX_WAIT_US, Math.max(1, Math.round(elapsedMs * 1000))));
+    record(this.wait, elapsedMs);
+  }
+
+  /** A connection came back after this time: the trips of its caller, and all that lay between. */
+  held(elapsedMs: number): void {
+    record(this.hold, elapsedMs);
   }
 
   take(pool: Counts) {
     this.observe(pool);
-    const us = (percentile: number) =>
-      this.wait.count === 0 ? 0 : Math.min(MAX_WAIT_US, this.wait.percentile(percentile));
+    const us = (percentile: number, of = this.wait) =>
+      of.count === 0 ? 0 : Math.min(MAX_WAIT_US, of.percentile(percentile));
     const metrics = {
       name: this.name,
       limit: this.limit,
@@ -74,8 +84,11 @@ export class PoolWindow {
       p95_us: us(95),
       p99_us: us(99),
       max_us: us(100),
+      held_p95_us: us(95, this.hold),
+      held_p99_us: us(99, this.hold),
     };
     this.wait.reset();
+    this.hold.reset();
     this.busyPeak = 0;
     this.waitingPeak = 0;
     this.contended = 0;
@@ -105,6 +118,16 @@ export class MeasuredPool extends pg.Pool {
   ) {
     super(options);
     this.window = new PoolWindow(name, this.options.max);
+    const since = new WeakMap<pg.PoolClient, number>();
+    this.on('acquire', (client) => {
+      since.set(client, performance.now());
+    });
+    this.on('release', (_error, client) => {
+      const start = since.get(client);
+      if (start === undefined) return;
+      since.delete(client);
+      this.window.held(performance.now() - start);
+    });
     this.timer = setInterval(() => {
       try {
         report(this.takeMetrics());
