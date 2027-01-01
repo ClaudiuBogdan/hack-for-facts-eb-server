@@ -33,7 +33,7 @@ const PG_BIGINT_MAX = 9223372036854775807n;
 const CANONICAL_BIGINT = '^(0|[1-9][0-9]{0,18})$';
 const POSITIVE_BIGINT = '^[1-9][0-9]{0,18}$';
 
-/** The 18 keys of the contract table (§1); an omitted or extra key is not a control. */
+/** The 18 keys of the contract table (§1), and one that an older index does not have; any other is no control. */
 const ControlSchema = Type.Object(
   {
     id: Type.Literal(PALETTE_GENERATION_CONTROL_ID),
@@ -57,6 +57,7 @@ const ControlSchema = Type.Object(
     entity_count: Type.Integer({ minimum: 0 }),
     company_count: Type.Integer({ minimum: 0 }),
     company_value_digest: Type.String({ pattern: '^[0-9a-f]{64}$' }),
+    name_key_version: Type.Optional(Type.Integer({ minimum: 1 })),
   },
   { additionalProperties: false }
 );
@@ -74,6 +75,8 @@ export interface PaletteGenerationControl {
   readonly entityCount: number;
   readonly companyCount: number;
   readonly companyValueDigest: string;
+  /** The form of the index's `name_key` (`searchEntitiesByName`); null for an index without it. */
+  readonly nameKeyVersion: number | null;
 }
 
 /**
@@ -148,6 +151,7 @@ export const parseGenerationControl = (raw: unknown): GenerationControlReading =
       entityCount: raw.entity_count,
       companyCount: raw.company_count,
       companyValueDigest: raw.company_value_digest,
+      nameKeyVersion: raw.name_key_version ?? null,
     },
   };
 };
@@ -173,7 +177,8 @@ export const sameGeneration = (a: PaletteGenerationControl, b: PaletteGeneration
   a.sourcePublishedAt === b.sourcePublishedAt &&
   a.entityCount === b.entityCount &&
   a.companyCount === b.companyCount &&
-  a.companyValueDigest === b.companyValueDigest;
+  a.companyValueDigest === b.companyValueDigest &&
+  a.nameKeyVersion === b.nameKeyVersion;
 
 /**
  * The generation two control reads (before and after one candidate fetch)

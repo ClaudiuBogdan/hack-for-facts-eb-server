@@ -106,7 +106,11 @@ describe('generation control parsing (18 keys, strict)', () => {
         entityCount: 4200000,
         companyCount: 3900000,
         companyValueDigest: '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0',
+        nameKeyVersion: null,
       },
+    });
+    expect(parseGenerationControl({ ...CONTROL_A, name_key_version: 1 })).toMatchObject({
+      control: { nameKeyVersion: 1 },
     });
     expect(parseGenerationControl({ ...CONTROL_A, onrc_source_published_at: null }).state).toBe(
       'valid'
@@ -118,6 +122,7 @@ describe('generation control parsing (18 keys, strict)', () => {
     ['an old control version', { control_version: 'palette-generation-control-v0' }, 'unsupported'],
     ['a newer projection version', { projection_version: 'palette-company-v2' }, 'unsupported'],
     ['an extra key', { title: 'x' }, 'malformed'],
+    ['a name key version in words', { name_key_version: '1' }, 'malformed'],
     ['a public privacy class', { privacy_class: 'public' }, 'malformed'],
     ['a leading-zero edition', { onrc_edition_id: '042' }, 'malformed'],
     ['edition 0', { onrc_edition_id: '0' }, 'malformed'],

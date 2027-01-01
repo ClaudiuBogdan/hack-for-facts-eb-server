@@ -38,6 +38,7 @@ import { err, ok, type Result } from 'neverthrow';
 import { buildEntitiesFilter } from '@/modules/shared/core/filters/index.js';
 import {
   MAX_SERVED_CUI_DIGITS,
+  asksForPerson,
   databaseError,
   invalidInput,
   isCountyTerritory,
@@ -47,6 +48,7 @@ import {
   offsetFor,
   organizationRowIsPublic,
   readGenerationControl,
+  searchEntitiesByName,
   toConditionBuilders,
   witnessGeneration,
   type ApiError,
@@ -171,6 +173,8 @@ type Db = Kysely<import('@/modules/shared/index.js').ProdDatabase>;
 
 const LIST_TOTAL_CAP = 10_000;
 const NAME_FALLBACK_SCAN = 200;
+/** The most companies a name resolves to, and the candidates the index is asked for. */
+const MAX_NAME_HITS = 50;
 
 /** What each caenDivision refusal tells the caller: the rule, and what to change. */
 const CAEN_DIVISION_REFUSALS: Readonly<
@@ -1511,18 +1515,24 @@ export const makeCompaniesRepo = (
 
   // ── resolution / discovery ──────────────────────────────────────────────────
   /**
-   * Labels for spine-validated candidates: the pinned edition's qualified name
-   * when it has one, else the core organization name, attributed either way.
-   * Search-index text is never a label and never presence evidence.
+   * The first `limit` spine-validated candidates with their labels: the pinned edition's qualified
+   * name when it has one, else the core organization name, attributed either way.
+   * Search-index text is never a label and never presence evidence. A name that is served masked is
+   * a candidate only when the search asks for it in full, and no other counts toward the limit.
    */
   const labelHits = async (
-    candidates: readonly { cui: string; coreName: string; score: number | null }[],
+    q: string,
+    found: readonly { cui: string; coreName: string; score: number | null }[],
+    limit: number,
     scope: CompanyRegistryEnvelope
   ): Promise<Result<CompanyNameHit[], ApiError>> => {
-    if (candidates.length === 0) return ok([]);
+    if (found.length === 0) return ok([]);
     // Every candidate, also one outside the edition's namespace: its directory name is served.
-    const forms = await naturalPersonForms.naturalPersonCodes(candidates.map((c) => c.cui));
+    const forms = await naturalPersonForms.naturalPersonCodes(found.map((c) => c.cui));
     if (forms.isErr()) return err(forms.error);
+    const candidates = found
+      .filter((c) => !forms.value.has(c.cui) || asksForPerson(q, c.cui, c.coreName))
+      .slice(0, limit);
     const onrcNames = isPublished(scope)
       ? await readQualifiedNames(
           db,
@@ -1559,7 +1569,7 @@ export const makeCompaniesRepo = (
   ): Promise<Result<{ hits: readonly CompanyNameHit[]; degraded: boolean }, ApiError>> => {
     const refusal = companyNamesRefusal(scope);
     if (refusal !== null) return err(refusal);
-    const capped = Math.min(Math.max(Math.floor(limit), 1), 50);
+    const capped = Math.min(Math.max(Math.floor(limit), 1), MAX_NAME_HITS);
     // PRIMARY: the palette index, filtered to identities that play the
     // `company` ROLE. `roles` rather than `doc_type`: the palette collapses
     // one document per identity, so a CUI that is also a public entity
@@ -1571,10 +1581,11 @@ export const makeCompaniesRepo = (
     let engineNotCurrent = true;
     if (meili !== null) {
       const before = await readGenerationControl(meili, meiliEntitiesIndex);
-      const m = await meili.searchEntities(q, meiliEntitiesIndex, {
+      const m = await searchEntitiesByName(meili, before, q, meiliEntitiesIndex, {
         policy: 'baseline',
         filter: buildEntitiesFilter({ roles: ['company'] }),
-        limit: capped,
+        // More than are shown: a name that is served masked can fall out (`labelHits`).
+        limit: MAX_NAME_HITS,
       });
       const witness = m.isOk()
         ? witnessGeneration(before, await readGenerationControl(meili, meiliEntitiesIndex))
@@ -1619,7 +1630,7 @@ export const makeCompaniesRepo = (
               const coreName = nameByCui.get(o.cui);
               return coreName === undefined ? [] : [{ cui: o.cui, coreName, score: o.score }];
             });
-            const hits = await labelHits(candidates.slice(0, capped), scope);
+            const hits = await labelHits(q, candidates, capped, scope);
             if (hits.isErr()) return err(hits.error);
             if (hits.value.length > 0) return ok({ hits: hits.value, degraded: engineNotCurrent });
           } catch (error) {
@@ -1629,7 +1640,7 @@ export const makeCompaniesRepo = (
         // A witnessed engine with no company-role hit for this query → pg fallback.
       }
     }
-    // pg fallback when no usable candidates remain: capped,
+    // pg fallback when no usable candidates remain (the words in the registry's order): capped,
     // kind='company'-scoped, TS diacritic fold. No unaccent,
     // no trigram-index reliance (§15.7). The LIMIT caps the matches returned,
     // not the rows visited: a scan can still cover the whole table, within the
@@ -1677,9 +1688,8 @@ export const makeCompaniesRepo = (
         // Equal scores keep CUI order, independent of the order rows arrive in.
         .sort((a, b) =>
           b.score !== a.score ? b.score - a.score : a.cui < b.cui ? -1 : a.cui > b.cui ? 1 : 0
-        )
-        .slice(0, capped);
-      const hits = await labelHits(ranked, scope);
+        );
+      const hits = await labelHits(q, ranked, capped, scope);
       if (hits.isErr()) return err(hits.error);
       return ok({ hits: hits.value, degraded: engineNotCurrent });
     } catch (error) {

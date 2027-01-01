@@ -286,7 +286,7 @@ describe('search_entities — structured envelope', () => {
       { scopes: [{ scopeKey: SCOPE_B, published: true }] },
       { naturalPersonCodes: async () => ok(new Set(['123', '77'])) }
     );
-    const res = await getSearchTool(tools).handler({ query: 'testescu' });
+    const res = await getSearchTool(tools).handler({ query: 'testescu fictiv' });
 
     expect(res.ok).toBe(true);
     expect(res.meta).toMatchObject({

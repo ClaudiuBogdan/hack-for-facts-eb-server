@@ -817,7 +817,8 @@ const INTROSPECTION = `
   { schema: __schema { queryType { name } types { kind name possibleTypes { name }
       inputFields { name type { ...Ref } } enumValues { name }
       fields { name args { name type { ...Ref } } type { ...Ref } } } } }
-  fragment Ref on __Type { kind name ofType { kind name ofType { kind name ofType { kind name } } } }`;
+  fragment Ref on __Type { kind name ofType { kind name ofType { kind name ofType { kind name
+    ofType { kind name ofType { kind name ofType { kind name } } } } } } }`;
 
 const namedType = (ref: TypeRef): string =>
   ref.name ?? (ref.ofType === null ? '' : namedType(ref.ofType));
@@ -1006,6 +1007,8 @@ interface SweepCase {
   readonly call: () => Promise<Answer>;
   /** Texts the answer must show: masked spellings, and names served in full. */
   readonly shows: readonly string[];
+  /** What it leaves out: a masked name is not found by a part of it. */
+  readonly absent?: readonly string[];
   /** Invented words the request itself carries (a query); the answer may repeat only these. */
   readonly typed?: readonly string[];
 }
@@ -1063,7 +1066,7 @@ const CASES: readonly SweepCase[] = [
     shows: [SERVED.sealedOrganization, SERVED.laterOrganization, CONTROL_NAME],
   },
   {
-    id: 'graphql referenceResolve: the sole trader of a sealed edition by one word of the stored name',
+    id: 'graphql referenceResolve: the sole trader of a sealed edition not by one word of the stored name',
     call: () =>
       graphql(`
         {
@@ -1076,13 +1079,15 @@ const CASES: readonly SweepCase[] = [
           }
         }
       `),
-    shows: [SERVED.sealedOrganization],
+    shows: [],
+    absent: [SERVED.sealedOrganization],
     typed: ['xappfold'],
   },
   {
-    id: 'mcp resolve_entity: the sole trader of a sealed edition by one word of the stored name',
+    id: 'mcp resolve_entity: the sole trader of a sealed edition not by one word of the stored name',
     call: () => tool('resolve_entity', { query: 'xappfold' }),
-    shows: [SERVED.sealedOrganization],
+    shows: [],
+    absent: [SERVED.sealedOrganization],
     typed: ['xappfold'],
   },
   {
@@ -1092,7 +1097,7 @@ const CASES: readonly SweepCase[] = [
     shows: [SERVED.organization, SERVED.folded, SERVED.sourceName],
   },
   {
-    id: 'graphql referenceResolve: an organization by one word of the stored name',
+    id: 'graphql referenceResolve: an organization not by one word of the stored name',
     call: () =>
       graphql(`
         {
@@ -1105,13 +1110,15 @@ const CASES: readonly SweepCase[] = [
           }
         }
       `),
-    shows: [SERVED.organization],
+    shows: [],
+    absent: [SERVED.organization],
     typed: ['xfolded'],
   },
   {
-    id: 'mcp resolve_reference_filter: an organization by one word of the stored name',
+    id: 'mcp resolve_reference_filter: an organization not by one word of the stored name',
     call: () => tool('resolve_reference_filter', { dim: 'organization', q: 'xfolded' }),
-    shows: [SERVED.organization],
+    shows: [],
+    absent: [SERVED.organization],
     typed: ['xfolded'],
   },
   {
@@ -1120,9 +1127,10 @@ const CASES: readonly SweepCase[] = [
     shows: [SERVED.organization],
   },
   {
-    id: 'mcp resolve_entity: by one word of the stored name',
+    id: 'mcp resolve_entity: not by one word of the stored name',
     call: () => tool('resolve_entity', { query: 'xfolded' }),
-    shows: [SERVED.organization],
+    shows: [],
+    absent: [SERVED.organization],
     typed: ['xfolded'],
   },
   {
@@ -1177,12 +1185,13 @@ const CASES: readonly SweepCase[] = [
     shows: [`"cui":"${TWO_FORMS}"`, SERVED.twoRegistry, CONTROL_NAME],
   },
   {
-    id: 'graphql companyResolve: a code with two forms, by one word of the stored name',
+    id: 'graphql companyResolve: a code with two forms, not by one word of the stored name',
     call: () =>
       graphql(
         `{ companyResolve(dim: NAME, q: "xsevfold") { ${everythingOf('CompanyResolveHit')} } }`
       ),
-    shows: [`"cui":"${TWO_FORMS}"`, SERVED.twoRegistry],
+    shows: [],
+    absent: [`"cui":"${TWO_FORMS}"`, SERVED.twoRegistry],
     typed: ['xsevfold'],
   },
   ...TWO_FORMS_NUMBERS.map((number) => ({
@@ -1209,9 +1218,10 @@ const CASES: readonly SweepCase[] = [
     shows: [TWO_FORMS, SERVED.twoRegistry, CONTROL_NAME],
   },
   {
-    id: 'mcp resolve_entity: a code with two forms, by one word of the stored name',
+    id: 'mcp resolve_entity: a code with two forms, not by one word of the stored name',
     call: () => tool('resolve_entity', { query: 'xsevfold' }),
-    shows: [SERVED.twoOrganization],
+    shows: [],
+    absent: [SERVED.twoOrganization],
     typed: ['xsevfold'],
   },
 
@@ -1359,6 +1369,18 @@ const CASES: readonly SweepCase[] = [
     shows: [SHORT_NAME, SERVED.short],
   },
   {
+    id: 'mcp resolve_entity: a sole trader by the whole name, as the register writes it',
+    call: () => tool('resolve_entity', { query: 'zab xiw' }),
+    shows: [SHORT_NAME, SERVED.short],
+    typed: ['zab xiw'],
+  },
+  {
+    id: 'mcp list_companies: a sole trader by the whole name',
+    call: () => tool('list_companies', { q: 'zab xiw' }),
+    shows: [SHORT_NAME, SERVED.short],
+    typed: ['zab xiw'],
+  },
+  {
     id: 'mcp get_entity_snapshot: a sole trader with a short name',
     call: () => tool('get_entity_snapshot', { cui: SHORT_NAME }),
     shows: [SHORT_NAME, SERVED.short],
@@ -1444,62 +1466,69 @@ const CASES: readonly SweepCase[] = [
     ],
   },
   {
-    id: 'graphql companies: the sole trader only a sealed edition knows, by one word of the stored name',
+    id: 'graphql companies: the sole trader only a sealed edition knows, not by one word of the stored name',
     call: () =>
       graphql(`{ companies(q: "xappfold", first: 10) { ${everythingOf('CompanyConnection')} } }`),
-    shows: [`"cui":"${PERSON_SEALED}"`, SERVED.sealedOrganization],
+    shows: [],
+    absent: [`"cui":"${PERSON_SEALED}"`, SERVED.sealedOrganization],
     typed: ['xappfold'],
   },
   {
-    id: 'graphql companies: found by one word of the stored name',
+    id: 'graphql companies: not by one word of the stored name',
     call: () =>
       graphql(`{ companies(q: "xfolded", first: 10) { ${everythingOf('CompanyConnection')} } }`),
-    shows: [SERVED.registry],
+    shows: [],
+    absent: [SERVED.registry],
     typed: ['xfolded'],
   },
   {
-    id: 'graphql companyResolve: by one word of the stored name',
+    id: 'graphql companyResolve: not by one word of the stored name',
     call: () =>
       graphql(
         `{ companyResolve(dim: NAME, q: "xfolded") { ${everythingOf('CompanyResolveHit')} } }`
       ),
-    shows: [SERVED.registry],
+    shows: [],
+    absent: [SERVED.registry],
     typed: ['xfolded'],
   },
   {
-    id: 'graphql companyResolveResult: by one word of the stored name',
+    id: 'graphql companyResolveResult: not by one word of the stored name',
     call: () =>
       graphql(
         `{ companyResolveResult(dim: NAME, q: "xfolded") { ${everythingOf('CompanyResolveResult')} } }`
       ),
-    shows: [SERVED.registry],
+    shows: [],
+    absent: [SERVED.registry],
     typed: ['xfolded'],
   },
   {
-    id: 'graphql companyResolve: the sole trader only a sealed edition knows, by one word',
+    id: 'graphql companyResolve: the sole trader only a sealed edition knows, not by one word',
     call: () =>
       graphql(
         `{ companyResolve(dim: NAME, q: "xappfold") { ${everythingOf('CompanyResolveHit')} } }`
       ),
-    shows: [`"cui":"${PERSON_SEALED}"`, SERVED.sealedOrganization],
+    shows: [],
+    absent: [`"cui":"${PERSON_SEALED}"`, SERVED.sealedOrganization],
     typed: ['xappfold'],
   },
   {
-    id: 'graphql companyResolve: a code that only a sealed edition reads as a sole trader, by one word',
+    id: 'graphql companyResolve: a code that only a sealed edition reads as a sole trader, not by one word',
     call: () =>
       graphql(
         `{ companyResolve(dim: NAME, q: "xturnfold") { ${everythingOf('CompanyResolveHit')} } }`
       ),
-    shows: [`"cui":"${PERSON_LATER}"`, SERVED.laterRegistry],
+    shows: [],
+    absent: [`"cui":"${PERSON_LATER}"`, SERVED.laterRegistry],
     typed: ['xturnfold'],
   },
   {
-    id: 'graphql companyResolve: a sole trader the edition does not name, by one word',
+    id: 'graphql companyResolve: a sole trader the edition does not name, not by one word',
     call: () =>
       graphql(
         `{ companyResolve(dim: NAME, q: "xdirect") { ${everythingOf('CompanyResolveHit')} } }`
       ),
-    shows: [SERVED.directory],
+    shows: [],
+    absent: [SERVED.directory],
     typed: ['xdirect'],
   },
   {
@@ -1562,21 +1591,24 @@ const CASES: readonly SweepCase[] = [
     ],
   },
   {
-    id: 'mcp resolve_company_filter: the sole trader only a sealed edition knows, by one word',
+    id: 'mcp resolve_company_filter: the sole trader only a sealed edition knows, not by one word',
     call: () => tool('resolve_company_filter', { dim: 'name', q: 'xappfold' }),
-    shows: [PERSON_SEALED, SERVED.sealedOrganization],
+    shows: [],
+    absent: [PERSON_SEALED, SERVED.sealedOrganization],
     typed: ['xappfold'],
   },
   {
-    id: 'mcp list_companies: found by one word of the stored name',
+    id: 'mcp list_companies: not by one word of the stored name',
     call: () => tool('list_companies', { q: 'xfolded' }),
-    shows: [SERVED.registry],
+    shows: [],
+    absent: [SERVED.registry],
     typed: ['xfolded'],
   },
   {
-    id: 'mcp resolve_company_filter: by one word of the stored name',
+    id: 'mcp resolve_company_filter: not by one word of the stored name',
     call: () => tool('resolve_company_filter', { dim: 'name', q: 'xfolded' }),
-    shows: [SERVED.registry],
+    shows: [],
+    absent: [SERVED.registry],
     typed: ['xfolded'],
   },
   {
@@ -1607,19 +1639,11 @@ const GRAPHQL_FIELDS_ANSWERING_BY_CODE: readonly string[] = [
 const GRAPHQL_LISTS_NAMING_A_SOLE_TRADER: readonly string[] = [
   'entity',
   'referenceOrganization',
-  'referenceResolve',
-  'primariiResolve',
   'company',
   'companies',
-  'companyResolve',
-  'companyResolveResult',
 ];
 const MCP_LISTS_NAMING_A_SOLE_TRADER: readonly string[] = [
-  'resolve_entity',
   'get_entity_snapshot',
-  'resolve_reference_filter',
-  'resolve_primarii_filters',
-  'resolve_company_filter',
   'get_company_snapshot',
   'list_companies',
 ];
@@ -1639,6 +1663,7 @@ const GRAPHQL_FIELDS_ANSWERING_WITHOUT_AN_EDITION: readonly string[] = [
 ];
 const MCP_TOOLS_ANSWERING_WITHOUT_AN_EDITION: readonly string[] = [
   'get_pnrr_entity',
+  'get_pnrr_firm_participation',
   'get_reference_public_entity',
   'get_primarii_entity_transparency',
   'get_company_financials',
@@ -1650,6 +1675,7 @@ const MCP_TOOLS_ANSWERING_WITHOUT_AN_EDITION: readonly string[] = [
 const MCP_TOOLS_ANSWERING_BY_CODE: readonly string[] = [
   'get_entity_snapshot',
   'get_pnrr_entity',
+  'get_pnrr_firm_participation',
   'get_reference_public_entity',
   'get_primarii_entity_transparency',
   'get_company_snapshot',
@@ -2086,6 +2112,7 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
       expect(answer.succeeded, answer.body.slice(0, 600)).toBe(true);
       expect(inventedWordsIn(answer.body, sweepCase.typed)).toEqual([]);
       for (const text of sweepCase.shows) expect(answer.body).toContain(text);
+      for (const text of sweepCase.absent ?? []) expect(answer.body).not.toContain(text);
     }
   );
 

@@ -267,3 +267,10 @@ export const maskPersonName = (name: string | null): string | null => {
   const words = plain.split(' ').map((word) => serveWord(word, kinds));
   return words.some((word) => word.hidden) ? words.map((word) => word.text).join(' ') : null;
 };
+
+/** The words of a name that `maskPersonName` hides, as the name writes them. */
+export const hiddenPersonWords = (name: string): readonly string[] => {
+  const plain = plainOf(name);
+  const kinds = wordsOf(plain);
+  return plain.split(' ').filter((word) => serveWord(word, kinds).hidden);
+};

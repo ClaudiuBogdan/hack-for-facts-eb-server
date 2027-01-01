@@ -515,6 +515,8 @@ export {
   NATURAL_PERSON_LEGAL_FORMS,
   type RegistryForm,
 } from './core/person-name-mask.js';
+export { asksForPerson } from './core/person-name-search.js';
+export { searchEntitiesByName } from './core/search-entities-by-name.js';
 export {
   makeEntity360,
   makeEntityProfileSlice,
