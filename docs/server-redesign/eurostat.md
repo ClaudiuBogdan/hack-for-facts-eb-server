@@ -17,8 +17,10 @@ or a release with no translation keeps the English response and search index.
 The scraper publishes one complete, immutable translation per catalogue.
 The bilingual index includes English and Romanian in the same row so a
 mixed-language query still uses the trigram index. Load and verify it before
-opening discovery to users. Initial activation can change result order on an
-already open catalogue. Restart pagination at activation.
+opening discovery to users. Send the first page's `searchVersion` alongside `publication` on every later
+page. This pins the original search or a specific translation digest even if
+translations are activated during a visit. Older clients without this argument
+should restart pagination at activation.
 
 ## Releases
 

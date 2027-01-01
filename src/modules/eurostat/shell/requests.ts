@@ -42,7 +42,15 @@ const page = {
 const strict = { additionalProperties: false };
 
 const REQUESTS: Readonly<Record<Operation, TObject>> = {
-  search: Type.Object({ ...pin, q: Type.Optional(Text), ...page }, strict),
+  search: Type.Object(
+    {
+      ...pin,
+      searchVersion: Type.Optional(Type.Union([Type.Literal('original'), Publication])),
+      q: Type.Optional(Text),
+      ...page,
+    },
+    strict
+  ),
   describe: Type.Object({ ...pin, code: Code }, strict),
   members: Type.Object({ ...pin, code: Code, axis: Axis, ...page }, strict),
   series: Type.Object(

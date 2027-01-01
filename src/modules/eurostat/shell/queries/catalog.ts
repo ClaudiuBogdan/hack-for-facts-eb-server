@@ -67,14 +67,30 @@ export const search = async (
   const words = wordsOf(phrase);
   // An overlay is published for all public codes at once. Choose one indexed
   // projection per release, including while the migration or grant is pending.
-  const bilingual =
-    release.canReadRomanian &&
-    (
-      await sql<{ ready: boolean }>`
-    select exists(select from eurostat.dataset_ro where publication_id=${release.id}
-      and privacy_class='public') as ready`.execute(trx)
-    ).rows[0]?.ready === true;
-  const text = bilingual ? sql`ro.search_text` : sql`d.search_text`;
+  let version = 'original';
+  if (release.canReadRomanian && input.searchVersion !== 'original') {
+    const { rows } = await sql<{ digest: string }>`
+      select digest from eurostat.dataset_ro
+      where publication_id=${release.id} and privacy_class='public' limit 1`.execute(trx);
+    version = rows[0]?.digest ?? 'original';
+  }
+  if (input.searchVersion !== undefined && input.searchVersion !== version)
+    throw new EurostatError(
+      400,
+      'That translation is unavailable for this release. Restart the search.'
+    );
+  const selected = { ...release, canReadRomanian: version !== 'original' };
+  const text = selected.canReadRomanian ? sql`ro.search_text` : sql`d.search_text`;
+  // Romanian "mediu" can mean either average or environment. "Venit mediu"
+  // must not match environmental tax revenues, even when both words occur.
+  const income =
+    /\bvenit[a-z]*(?: (?:net|brut)[a-z]*)? (?:mediu|medie|medii)\b/u.test(phrase) ||
+    /^(?:income (?:average|mean)|(?:average|mean) income)$/u.test(phrase);
+  // A breakdown by income group does not make the indicator an income measure.
+  const average = income
+    ? sql`split_part(lower(d.title), ' by ', 1) ~ '(^|[^a-z])(mean|average)([^a-z]|$)'
+          and split_part(lower(d.title), ' by ', 1) ~ '(^|[^a-z])incomes?([^a-z]|$)'`
+    : sql`true`;
   const everyWord = sql.join(
     words.map((word) => {
       const literal = word.replace(/[!%_]/gu, '!$&');
@@ -97,20 +113,21 @@ export const search = async (
           ? 'UNE_RT_A'
           : '';
   const { rows } = await sql<HitRow>`
-    select d.code, d.title, d.source_url, d.updated, ${servedMetadata(release)} as metadata,
+    select d.code, d.title, d.source_url, d.updated, ${servedMetadata(selected)} as metadata,
            ${release.kind === 'full'}::boolean and exists (
              select 1 from eurostat.product p
              where p.publication_id = d.publication_id and p.code = d.code
                and p.privacy_class = 'public'
            ) as available
-    from eurostat.dataset d ${translationJoin(release)}
-    where d.publication_id = ${release.id} and d.privacy_class = 'public' and ${matches}
+    from eurostat.dataset d ${translationJoin(selected)}
+    where d.publication_id = ${release.id} and d.privacy_class = 'public' and ${matches} and ${average}
     order by d.code = ${codeText} desc, starts_with(d.code, ${codeText}) desc, d.code = ${preferred} desc,
              strpos(' ' || ${text}, ${` ${phrase}`}) > 0 desc, available desc,
              d.code collate "C"
     limit ${limit + 1} offset ${after}`.execute(trx);
   return {
     publication: release.id,
+    searchVersion: version,
     fullPublication: await fullPublicationOf(trx),
     total: typed === '' && after === 0 ? await countDatasets(trx, release) : null,
     items: rows.slice(0, limit).map((row) => ({

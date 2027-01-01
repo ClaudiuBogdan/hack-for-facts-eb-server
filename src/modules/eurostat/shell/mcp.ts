@@ -64,6 +64,11 @@ export const makeEurostatMcpTools = (reader: EurostatReader): readonly KernelMcp
       title: 'Search Eurostat datasets',
       description: `Finds Eurostat datasets (statistici europene) by code or title words in the published catalog. Reports whether the values are available here and links to the official page. The latest catalog can be newer than the latest release with values. ${FIND_VALUES} A null hasRomania or hasUnion means not known.`,
       inputShape: {
+        searchVersion: z
+          .string()
+          .max(64)
+          .optional()
+          .describe('Send the first page’s searchVersion with publication when paging.'),
         q: z.string().max(200).optional().describe('Dataset code or title words. Omit to browse.'),
         publication,
         ...page,

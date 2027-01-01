@@ -45,6 +45,8 @@ export const eurostatTypeDefs = /* GraphQL */ `
     metadata: EurostatDatasetMetadata!
   }
   type EurostatDatasetPage {
+    "Pin with publication so the search index does not change between pages."
+    searchVersion: String!
     "The release this page was read from. Send it back with a later page."
     publication: ID!
     "The latest release with values, to send as publication when this one has none. The items are not read from it. Null when none is published."
@@ -69,6 +71,7 @@ export const eurostatTypeDefs = /* GraphQL */ `
   extend type Query {
     "The published Eurostat catalog. Without publication, the latest catalog, which can be newer than the latest release with values. Without q, every dataset, by page."
     eurostatDatasets(
+      searchVersion: String
       q: String
       publication: ID
       limit: Int = 20

@@ -18,6 +18,7 @@ export type CatalogueOnlyCode = 'CATALOGUE_ONLY';
 
 export interface Input {
   readonly q?: string | undefined;
+  readonly searchVersion?: string | undefined;
   readonly code?: string | undefined;
   /** A published release id. Absent: the latest catalogue; for the explorer, the latest full one. */
   readonly publication?: string | undefined;
@@ -59,6 +60,7 @@ export interface DatasetHit {
 }
 
 export interface SearchResponse {
+  readonly searchVersion: string;
   /** The release every item, and its `available`, was read from. */
   readonly publication: string;
   /**
