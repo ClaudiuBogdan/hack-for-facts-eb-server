@@ -875,6 +875,40 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
     expect(vi.mocked(world.flows.getIncomingMoney).mock.calls).toEqual([[CUI, 50]]);
   });
 
+  it("gives a day or none for the commitments' list, and never an error of its own", async () => {
+    const world = makeWorld();
+    const app = await buildApp(world);
+    const shown = (await world.flows.getIncomingMoney(CUI, 50))._unsafeUnwrap();
+    const read = vi.mocked(world.flows.getIncomingMoney);
+    const both = `{ company(cui: "${CUI}") { publicMoney { totalRon } day: pnrrCommitmentsAsOf } }`;
+    // Whatever is stored: the sums stay.
+    const stored: readonly unknown[] = [
+      ...['12026-10-15', '2026-02-30', '2026-13-01', '0000-01-01', '2026-10-15T00:00:00Z'],
+      ...['infinity', '', ' ', 20261015, Number.NaN, true, {}, [], new Date(Number.NaN)],
+      ...[undefined, null],
+    ];
+    for (const value of stored) {
+      read.mockResolvedValueOnce(ok({ ...shown, commitmentsAsOf: value as string | null }));
+      expect((await gql(app, both)).body).toEqual({
+        data: { company: { publicMoney: { totalRon: '1500.00' }, day: null } },
+      });
+    }
+    // The money itself fails: one error, the money's.
+    read.mockResolvedValueOnce(err(databaseError('the flows could not be read')));
+    const failed = (await gql(app, both)).body;
+    expect(failed.data).toEqual({ company: { publicMoney: null, day: null } });
+    expect(failed.errors?.map((error) => error.path)).toEqual([['company', 'publicMoney']]);
+    // Asked for alone, it stays without one.
+    read.mockClear();
+    read.mockResolvedValueOnce(err(databaseError('the flows could not be read')));
+    expect((await gql(app, `{ company(cui: "${CUI}") { pnrrCommitmentsAsOf } }`)).body).toEqual({
+      data: { company: { pnrrCommitmentsAsOf: null } },
+    });
+    expect(read.mock.calls.map((call) => call[2])).toEqual([
+      { omitTopPayers: true, commitmentsDay: true },
+    ]);
+  });
+
   it('two Company roots are each refused on their own path', async () => {
     const world = makeWorld();
     world.state.churn = true;
