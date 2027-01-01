@@ -46,8 +46,12 @@ def preflight(panel):
             probes[key] = fixture_gap(row, event)
         schemas = {tool["name"]: tool["inputSchema"] for tool in catalog["tools"]}
         blocked = {name: sorted(schemas[name]["required"]) for name in (NODE, PUBLICATION, LINEAGE)}
-        require(blocked == {NODE: ["documentId", "path"], PUBLICATION: ["actId"], LINEAGE: ["actId"]},
+        # Neither selector can identify the edition. The holdout never returned
+        # a documentId, even for an article whose number the reader knows.
+        require(blocked == {NODE: ["documentId"], PUBLICATION: ["actId"], LINEAGE: ["actId"]},
                 "Check whether a downstream tool can now accept a citation directly.")
+        require({"path", "articleNumber"} <= schemas[NODE]["properties"].keys(),
+                "Recheck the node selectors before scoring the holdout.")
         yield dict(panel=panel, law=case["law"], probes=probes, missingInputs=blocked,
                    stages=dict.fromkeys(("first", "followup", "combined"), "not_scorable"))
 
@@ -59,6 +63,7 @@ class PreflightTests(unittest.TestCase):
                 report = list(preflight(panel))
                 self.assertEqual(len(report), 3)
                 for case in report:
+                    self.assertEqual(case["missingInputs"][NODE], ["documentId"])
                     self.assertEqual(list(case["probes"].values()), ["unmodeled"] * 5)
                     self.assertEqual(list(case["stages"].values()), ["not_scorable"] * 3)
 

@@ -138,6 +138,12 @@ export const composeV2Outline = (
   units: readonly V2OutlineUnit[]
 ): LegalOutlineEntry[] => composeV2OutlineKeyed(documentId, units).map((k) => k.entry);
 
+interface KeyedEntry {
+  readonly key: string;
+  readonly entry: LegalOutlineEntry;
+  readonly addressable: boolean;
+}
+
 /**
  * The outline entries with the provision each one is, so another surface (search) can name a
  * provision by the same path the outline gives it.
@@ -145,11 +151,15 @@ export const composeV2Outline = (
 export const composeV2OutlineKeyed = (
   documentId: string,
   units: readonly V2OutlineUnit[]
-): { readonly key: string; readonly entry: LegalOutlineEntry }[] => {
-  const keyed: { key: string; entry: LegalOutlineEntry }[] = [];
+): KeyedEntry[] => {
+  const keyed: KeyedEntry[] = [];
   for (const { unit, namespace, offset } of placeComponents(units, (u) => u.textLength)) {
     const bySpan = new Map<string, V2BlockRef[]>();
+    // Distinct components have separate DOM namespaces. A repeated id in
+    // this component (even on a title without a provision) is ambiguous.
+    const uniqueIds = new Map<string, boolean>();
     for (const block of unit.blocks) {
+      uniqueIds.set(block.id, !uniqueIds.has(block.id));
       const key = `${String(block.span[0])}:${String(block.span[1])}`;
       const list = bySpan.get(key);
       if (list === undefined) bySpan.set(key, [block]);
@@ -173,6 +183,11 @@ export const composeV2OutlineKeyed = (
       const type = outlineTypeOfKind(p.kind);
       keyed.push({
         key: v2ProvisionKey(unit.componentOrdinal, p.provisionSeq),
+        addressable:
+          block?.kind === p.kind &&
+          block.id !== '' &&
+          !block.id.startsWith('prov:') &&
+          uniqueIds.get(block.id) === true,
         entry: {
           documentId,
           path,
@@ -212,3 +227,53 @@ export const composePresentationBlocks = (units: readonly V2OutlineUnit[]): V2Bl
         span: [b.span[0] + offset, b.span[1] + offset] as const,
       }))
   );
+
+const ARTICLE_MATCH_LIMIT = 5;
+
+/** Look up the parser's number in one readable form, including its annexes.
+ * A label or an older compiler citation is not evidence of a number. */
+export function locateArticleNumber(
+  entries: readonly LegalOutlineEntry[],
+  articleNumber: string,
+  unbound?: ReadonlySet<string>
+) {
+  const articles = entries.filter((entry) => outlineTypeOfKind(entry.nodeKind) === 'ART');
+  const parsed = articles.filter(
+    (entry) => entry.numberStatus === 'parsed' && entry.numberKey !== null
+  );
+  const matches = parsed.filter((entry) => entry.numberKey === articleNumber);
+  return {
+    locatorStatus:
+      matches.length === 0 ? 'no_match' : matches.length === 1 ? 'one_candidate' : 'ambiguous',
+    matchCount: matches.length,
+    truncated: matches.length > ARTICLE_MATCH_LIMIT,
+    unparsedArticles: articles.length - parsed.length,
+    candidates: matches
+      .slice(0, ARTICLE_MATCH_LIMIT)
+      .map(({ path, label, numberKey, orderIndex }) => ({
+        path,
+        label,
+        numberKey,
+        ...(matches.length > 1 && { orderIndex }),
+        // Synthetic provision keys have no corresponding DOM anchor. A path
+        // shared by several provisions cannot identify the intended block.
+        addressable:
+          unbound?.has(path) !== true &&
+          !path.startsWith('prov:') &&
+          path.length > 0 &&
+          entries.filter((e) => e.path === path).length === 1,
+      })),
+  };
+}
+
+/** A single hit is insufficient while any article has an unverified number. */
+export function soleArticlePath(found: ReturnType<typeof locateArticleNumber>): string | null {
+  const only = found.candidates[0];
+  return found.matchCount === 1 &&
+    found.candidates.length === 1 &&
+    !found.truncated &&
+    found.unparsedArticles === 0 &&
+    only?.addressable === true
+    ? only.path
+    : null;
+}

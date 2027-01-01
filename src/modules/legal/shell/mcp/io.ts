@@ -114,12 +114,25 @@ export const getLegalNodeInput = {
     .boolean()
     .nullish()
     .describe(
-      'Read one complete short public article from an exact v2 form (f plus digits). Off by default.'
+      'Read a short article or paragraph from an exact f-form, by path or unambiguous number. Off by default.'
     ),
   documentId: z.string().describe('Identifier of the document containing the node.'),
   path: z
     .string()
-    .describe('Exact node path within this document. Article numbers can repeat in annexes.'),
+    .optional()
+    .describe('Exact node path in this edition, as an alternative to articleNumber.'),
+  articleNumber: z
+    .union([z.string().trim().min(1).max(32), z.number().int().positive()])
+    .optional()
+    .describe(
+      'Exact number such as 39 or "5^1". Up to five locations in one f-form. Numbers may repeat in annexes.'
+    ),
+  paragraphNumber: z
+    .union([z.string().regex(/^[1-9][0-9]{0,2}$/u), z.number().int().min(1).max(999)])
+    .optional()
+    .describe(
+      'Numbered paragraph (alineat) of the article. Its location may be available without verified text.'
+    ),
 };
 
 export const getLegalNodeSchema = z.strictObject(getLegalNodeInput);

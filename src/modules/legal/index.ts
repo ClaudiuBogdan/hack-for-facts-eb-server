@@ -257,6 +257,7 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
   });
   const actsMcpTools = makeLegalMcpTools({
     ...(gate !== undefined && { article: makeV2ArticleReader(deps.db, gate) }),
+    ...(v2Outline !== undefined && { articleLocations: v2Outline.articleLocations }),
     acts,
     graph,
     outline,

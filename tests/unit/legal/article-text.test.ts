@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { makeHiddenNames } from '@/common/privacy/hidden-names.js';
 import { articleText } from '@/modules/legal/core/v2/article.js';
+import { locateArticleNumber } from '@/modules/legal/core/v2/outline.js';
 import { makeLegalMcpTools, type LegalMcpDeps } from '@/modules/legal/shell/mcp/tools.js';
 import {
   ACT_TEXTS,
@@ -291,4 +292,326 @@ describe('one complete public article', () => {
       await rpc.close();
     }
   });
+});
+
+// Number, outline entry and independently displayed text must all agree.
+function divided(sibling = '(1) Se publică harta.', target = '(2) Se comunică decizia în 8 zile.') {
+  const title = 'Articolul 4';
+  const base = fixture([title, sibling, target].join('\n'));
+  const start = base.entry.charStart!;
+  const para = (text: string, key: string, at: number): TldfBlock => ({
+    id: 'a4p' + key,
+    type: 'ALN',
+    kind: 'alineat',
+    number: { key, system: 'arabic' },
+    span: [at, at + text.length],
+    content: [{ text, role: 'bdy', span: [at, at + text.length], sep: '\n' }],
+  });
+  const first = para(sibling, '1', start + title.length + 1);
+  const second = para(target, '2', first.span[1] + 1);
+  const article: TldfBlock = {
+    ...base.node,
+    label: title,
+    number: { key: '4', system: 'arabic' },
+    content: [{ text: title, span: [start, start + title.length], role: 'ttl', sep: '\n' }],
+    children: [first, second],
+  };
+  const body: TldfEnvelope = {
+    ...base.body,
+    accounting: { emitted_chars: second.span[1] - 3, separator_chars: 3, excluded_by_reason: {} },
+    blocks: [base.heading, article],
+  };
+  const child: LegalOutlineEntry = {
+    ...base.entry,
+    path: second.id,
+    nodeKind: 'alineat',
+    numberKey: '2',
+    depth: null,
+    label: null,
+    orderIndex: 2,
+    charStart: second.span[0],
+    charEnd: second.span[1],
+  };
+  const read = (block = article, e = child) =>
+    articleText(base.entry, { ...body, blocks: [base.heading, block] }, open, e);
+  return { ...base, body, first, second, article, child, target, read };
+}
+
+describe('verified paragraph and numbered article locations', () => {
+  it('reads one bounded paragraph from a longer article without increasing the whole article allowance', () => {
+    const long = divided('(1) ' + 'a'.repeat(5400));
+    expect(articleText(long.entry, long.body, open)).toBeNull();
+    expect(long.read()).toBe(long.target);
+    expect(divided('(1) ' + 'a'.repeat(8000)).read()).toBeNull();
+    expect(divided(undefined, '(2) ' + 'a'.repeat(1996)).read()).toHaveLength(2000);
+    expect(divided(undefined, '(2) ' + 'a'.repeat(1997)).read()).toBeNull();
+    expect(divided(undefined, '(3) Alt text.').read()).toBeNull();
+    expect(divided(undefined, '(2) ').read()).toBeNull();
+  });
+  it.each([
+    ['(1) Următorul text se înlocuiește cu „(1) X.', '(2) Y.”'],
+    ['(1) Se publică harta.', '(2) Cererea cuprinde:'],
+    ['Un fragment fără număr.', '(2) Continuare.'],
+    ['(1) Text incomplet: «primul.', '(2) Al doilea.'],
+  ])(
+    'does not present a fragment or cross-paragraph quote from %s as a standalone rule',
+    (other, target) => {
+      const t = divided(other, target);
+      expect(articleText(t.entry, t.body, open)).toContain(target);
+      expect(t.read()).toBeNull();
+    }
+  );
+  it('keeps a balanced quotation within one complete paragraph', () => {
+    const same = divided(undefined, '(2) Termenul „zi” se referă la o zi lucrătoare.');
+    expect(same.read()).toBe(same.target);
+  });
+  it('rejects ambiguous numbering, positional or unsafe context, wrong form, span drift and duplicated IDs', () => {
+    const { article, child, first, second, read, target } = divided();
+    expect(read()).toBe(target);
+    for (const patch of [
+      { documentId: 'f9999' },
+      { charStart: child.charStart! + 1 },
+      { numberKey: '3' },
+      { path: first.id },
+      { numberStatus: 'ambiguous' },
+      { path: 'prov:0:1' },
+      { nodeKind: 'litera' },
+    ])
+      expect(read(article, { ...child, ...patch })).toBeNull();
+    for (const sibling of [
+      { ...first, number: { key: '2', system: 'arabic' } },
+      { ...first, id: second.id },
+      { ...first, annotation_role: 'amendment_note' as const },
+      { ...first, placement: 'positional' as const },
+      { ...first, struck: 'full' as const },
+      { ...first, number: null },
+      { ...first, kind: 'nota' as const },
+    ])
+      expect(read({ ...article, children: [sibling, second] })).toBeNull();
+    expect(
+      read({ ...article, content: article.content.map((r) => ({ ...r, role: 'bdy' })) })
+    ).toBeNull();
+    expect(
+      read({ ...article, children: [first, { ...second, number: { key: '2', system: 'roman' } }] })
+    ).toBeNull();
+    expect(
+      read({
+        ...article,
+        children: [first, { ...second, children: [{ ...second, id: 'nested', content: [] }] }],
+      })
+    ).toBeNull();
+    expect(divided('(1) CNP 1900101223344.').read()).toBeNull();
+  });
+  it('never promotes an uncertain label or uses the first of several equal numbers', () => {
+    const { entry, child } = divided();
+    const all = [
+      entry,
+      { ...entry, path: 'annex', numberKey: '4^1' },
+      child,
+      { ...entry, path: 'unparsed', numberStatus: 'ambiguous', numberKey: null },
+    ];
+    expect(locateArticleNumber(all, '4')).toMatchObject({
+      locatorStatus: 'one_candidate',
+      matchCount: 1,
+      unparsedArticles: 1,
+      candidates: [{ path, addressable: true }],
+    });
+    expect(locateArticleNumber(all, '2').locatorStatus).toBe('no_match');
+    expect(locateArticleNumber([entry, entry], '4').candidates.every((c) => !c.addressable)).toBe(
+      true
+    );
+    const repeated = locateArticleNumber(
+      Array.from({ length: 6 }, (_, i) => ({ ...entry, path: 'p' + String(i) })),
+      '4'
+    );
+    expect(repeated).toMatchObject({ locatorStatus: 'ambiguous', truncated: true, matchCount: 6 });
+    expect(repeated.candidates).toHaveLength(5);
+    expect(
+      locateArticleNumber([{ ...entry, path: 'prov:0:4' }], '4').candidates[0]?.addressable
+    ).toBe(false);
+  });
+
+  it('keeps strict path and paragraph selection, protected under both MCP adapters', async () => {
+    const { entry, child, target } = divided();
+    let reads = 0;
+    const tool = makeLegalMcpTools({
+      v2: true,
+      clientBaseUrl: 'https://fixture.invalid',
+      articleLocations: async (_doc: string, n: string) => {
+        reads++;
+        return ok({ actId: '7', ...locateArticleNumber([entry], n) });
+      },
+      article: async (_doc: string, _path: string, number?: string) => {
+        reads++;
+        return ok({
+          entry,
+          actId: '7',
+          text: target,
+          ...(number === '2' && { paragraph: child }),
+          generationToken: 'gen1:f9711:3:unit-v1',
+          edition: {
+            documentId,
+            versionKind: 'consolidare',
+            versionDate: null,
+            portalLabelDate: null,
+            caveat: 'unofficial_consolidation',
+            sourceUrl: null,
+            portalLabelRaw: null,
+          },
+        });
+      },
+    } as unknown as LegalMcpDeps).find((t) => t.name === 'get_legal_node')!;
+    const select = { documentId, path, paragraphNumber: 2, includeText: true };
+    const locate = { documentId, articleNumber: '4' };
+    const combined = { ...locate, paragraphNumber: '2', includeText: true };
+    const position = { ...locate, paragraphNumber: 2 };
+    const masked = withTextMasked(tool, ACT_TEXTS);
+    const protection = {
+      hiddenNames: () =>
+        makeHiddenNames([{ name: 'comunică decizia', context: null, requestNo: '1' }]),
+    };
+    const internal = withCnpMaskedOutput(masked, protection);
+    const denied = withCnpMaskedOutput(masked, { gate: () => ({ kind: 'deny' }) });
+    for (const args of [locate, select, combined, position])
+      expect((await denied.handler(args)).ok).toBe(false);
+    for (const args of [
+      { documentId },
+      { ...locate, path },
+      { ...combined, path },
+      { documentId, paragraphNumber: 2 },
+      { ...locate, paragraphNumber: -1 },
+      { ...select, paragraphNumber: '(2)' },
+      { ...select, paragraphNumber: '02' },
+      { ...select, paragraphNumber: 0 },
+      { ...select, paragraphNumber: null },
+      { ...locate, asOf: 2025 },
+    ])
+      expect(await internal.handler(args)).toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
+    expect((await internal.handler({ ...locate, documentId: '9711' })).meta).toMatchObject({
+      locatorStatus: 'exact_form_required',
+    });
+    expect(reads).toBe(0);
+    for (const args of [position, select]) {
+      const badForm = await internal.handler({ ...args, documentId: '9711' });
+      expect(badForm.meta).toMatchObject({ paragraphStatus: 'not_resolved' });
+      expect(badForm.summary).toContain('paragraph could not be resolved');
+    }
+    const missing = await internal.handler({ documentId, articleNumber: '7' });
+    expect(missing.meta).toMatchObject({ locatorStatus: 'no_match' });
+    expect(missing.summary).toContain('Absence is unconfirmed');
+    const rpc = createMcpHttpDispatcher(() => createKernelMcpServer([masked], {}, [], protection));
+    try {
+      for (const args of [locate, select, combined, position, { ...select, includeText: false }]) {
+        const reply = await rpc.dispatch({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: tool.name, arguments: args },
+        });
+        const out = await internal.handler(args);
+        expect(out.ok).toBe(true);
+        expect(reply?.result).toMatchObject({ structuredContent: out });
+        expect(JSON.stringify(reply?.result)).not.toContain('comunică decizia');
+        if (!('paragraphNumber' in args)) {
+          expect(out.meta).toMatchObject({ locatorStatus: 'one_candidate' });
+          expect(out.items?.[0]).toMatchObject({
+            path,
+            link: 'https://fixture.invalid/legislation/acts/7?doc=%22f9711%22&nod=%22art4%22',
+          });
+          expect(out.items?.[0]).not.toHaveProperty('text');
+        } else if (!('includeText' in args) || !args.includeText) {
+          expect(out.meta).toMatchObject({
+            textStatus: 'not_requested',
+            locatorStatus: 'paragraph',
+          });
+          expect(out.summary).toContain('parser');
+          expect(out.summary).toContain('quoted amendment');
+          expect(out.link).toContain('&nod=%22a4p2%22');
+          expect(out.items?.[0]).not.toHaveProperty('text');
+          expect(JSON.stringify(out)).not.toContain('8 zile');
+        } else {
+          expect(out.meta).toMatchObject({
+            article: { path, numberKey: '4' },
+            textStatus: 'public_paragraph',
+          });
+          expect(out.link).toBe(
+            'https://fixture.invalid/legislation/acts/7?doc=%22f9711%22&nod=%22a4p2%22'
+          );
+          expect(JSON.stringify(out)).toContain('8 zile');
+          expect(out.summary).toContain('Unofficial consolidation');
+        }
+      }
+      // A stale adapter returning its default article cannot satisfy an exact paragraph call.
+      expect(await internal.handler({ ...select, paragraphNumber: '3' })).toMatchObject({
+        items: [],
+        meta: { textStatus: 'unavailable' },
+      });
+    } finally {
+      await rpc.close();
+    }
+  });
+});
+
+it('only auto-reads an unambiguous numbered article with a unique public anchor', async () => {
+  const { entry, child } = divided();
+  const combined = { documentId, articleNumber: 4, paragraphNumber: '2', includeText: true };
+  const unparsed: LegalOutlineEntry = {
+    ...entry,
+    path: 'unknown',
+    numberStatus: 'ambiguous',
+    numberKey: null,
+  };
+  let rows: readonly LegalOutlineEntry[] = [];
+  let received: readonly unknown[] | undefined;
+  const tool = makeLegalMcpTools({
+    v2: true,
+    clientBaseUrl: 'https://fixture.invalid',
+    articleLocations: async (_doc: string, n: string) =>
+      ok({ actId: '7', ...locateArticleNumber(rows, n) }),
+    article: async (...args: readonly unknown[]) => {
+      received = args;
+      return ok(null);
+    },
+  } as unknown as LegalMcpDeps).find((t) => t.name === 'get_legal_node')!;
+  for (const ambiguous of [
+    [],
+    [entry, unparsed],
+    [entry, { ...child, path: entry.path }],
+    [{ ...entry, path: 'prov:0:1' }],
+    [entry, { ...entry, path: 'annex' }],
+    [entry, { ...entry, path: 'annex', nodeKind: 'ART' }],
+    [entry, { ...unparsed, nodeKind: 'ART' }],
+    Array.from({ length: 6 }, (_, i) => ({ ...entry, path: 'r' + String(i) })),
+  ]) {
+    rows = ambiguous;
+    const reply = await tool.handler(combined);
+    expect(reply).toMatchObject({
+      ok: true,
+      meta: { textStatus: 'no_unique_article', paragraphStatus: 'not_resolved' },
+    });
+    const position = await tool.handler({ documentId, articleNumber: 4, paragraphNumber: 2 });
+    expect(position.meta).toMatchObject({ paragraphStatus: 'not_resolved' });
+    expect(position.meta).not.toHaveProperty('textStatus');
+    expect(position.summary).toContain('paragraph could not be resolved');
+    expect(position.items).toEqual(reply.items);
+    expect(JSON.stringify(position)).not.toContain('a4p2');
+    expect(reply.items).toHaveLength(Math.min(5, rows.filter((e) => e.numberKey === '4').length));
+    expect(received).toBeUndefined();
+    if (rows.length === 6)
+      expect(reply.meta).toMatchObject({
+        locatorStatus: 'ambiguous',
+        matchCount: 6,
+        truncated: true,
+      });
+  }
+  rows = [entry];
+  const unavailable = await tool.handler(combined);
+  expect(received).toEqual([documentId, path, '2', { actId: '7', articleNumber: '4' }, 'text']);
+  expect(unavailable).toMatchObject({
+    ok: true,
+    query: combined,
+    items: [],
+    meta: { textStatus: 'unavailable' },
+  });
+  expect(unavailable.link).toBeUndefined();
 });

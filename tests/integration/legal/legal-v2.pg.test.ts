@@ -344,6 +344,7 @@ run('legal_v2 on real DDL', () => {
     });
     tools = makeLegalMcpTools({
       article: makeV2ArticleReader(db, gate),
+      articleLocations: outlineReader.articleLocations,
       acts,
       graph,
       outline,
@@ -3456,12 +3457,15 @@ run('legal_v2 on real DDL', () => {
   it('only reads a whole article while the form, nested provisions and category are public', async () => {
     // Like the surrounding fixture, this runs in an empty throwaway database.
     // The classification reader needs just this four-table shape.
-    const article = 'Articolul 4\nHarta se publică în 8 zile.';
+    const heading = 'Articolul 4';
+    const paragraph = '(1) Harta se publică în 8 zile.';
+    const article = `${heading}\n${paragraph}`;
     const masthead = 'Lege de probă';
     const start = masthead.length + 1;
+    const childStart = start + heading.length + 1;
     const text = masthead + '\n' + article;
     const hash = createHash('sha256').update(text).digest('hex');
-    const body = JSON.stringify({
+    const render = (parts: readonly string[]) => ({
       format: 'tldf-unit',
       format_version: '1',
       offset_unit: 'utf16_code_unit',
@@ -3481,15 +3485,34 @@ run('legal_v2 on real DDL', () => {
           kind: 'articol',
           type: 'ART',
           span: [start, text.length],
-          label: 'Articolul 4',
-          content: [{ text: article, span: [start, text.length], sep: '\n' }],
+          label: heading,
+          number: { key: '4', system: 'arabic' },
+          content: [
+            { text: heading, span: [start, start + heading.length], role: 'ttl', sep: '\n' },
+          ],
+          children: parts.map((part, i) => {
+            const key = String(i + 1);
+            const at = childStart + parts.slice(0, i).join('\n').length + (i === 0 ? 0 : 1);
+            const span = [at, at + part.length];
+            return {
+              id: 'a4_al' + key,
+              kind: 'alineat',
+              type: 'ALN',
+              span,
+              number: { key, system: 'arabic' },
+              content: [{ text: part, span, role: 'bdy', sep: '\n' }],
+            };
+          }),
         },
       ],
     });
-    const read = async () =>
-      tools
-        .find((t) => t.name === 'get_legal_node')!
-        .handler({ documentId: 'f9711', path: 'a4', includeText: true });
+    const body = JSON.stringify(render([paragraph]));
+    const node = async (args: Record<string, unknown>) =>
+      tools.find((t) => t.name === 'get_legal_node')!.handler({ documentId: 'f9711', ...args });
+    const read = () => node({ path: 'a4', includeText: true });
+    const byNumber = () => node({ articleNumber: 4, paragraphNumber: '1', includeText: true });
+    const readParagraph = (paragraphNumber = '1') =>
+      node({ path: 'a4', paragraphNumber, includeText: true });
     await q(`create schema legal_v2_analytics;
         create table legal_v2_analytics.current_insights_layer as select 1 as layer_id,true as singleton;
         create table legal_v2_analytics.insights_layer as select 1 as layer_id,now() as published_at,
@@ -3517,11 +3540,11 @@ run('legal_v2 on real DDL', () => {
         text.length,
       ]);
       await q(
-        `insert into legal_v2.unit_provisions (unit_id,provision_seq,kind,citation_path,
+        `insert into legal_v2.unit_provisions (unit_id,provision_seq,parent_seq,kind,citation_path,
          address_state,label_raw,char_start,char_end,address,content_key,privacy_class)
-        values (9711,0,'articol',null,'unnumbered','Articolul 4',$1,$2,'art:4','k1:fixture','public'),
-               (9711,1,'alineat',null,'unnumbered',null,$1+12,$2,null,null,'restricted')`,
-        [start, text.length]
+        values (9711,0,null,'articol',null,'unnumbered','Articolul 4',$1,$2,'art:4','k1:fixture','public'),
+               (9711,1,0,'alineat',null,'unnumbered',null,$3,$2,'art:4/alin:1','k1:fixture-p1','restricted')`,
+        [start, text.length, childStart]
       );
       await q(`insert into legal_v2.form_components(form_id,ordinal,slot,unit_id) values(9711,0,'whole',9711);
         insert into legal_v2.form_current values(9711,'cd',1,'public');
@@ -3530,6 +3553,21 @@ run('legal_v2 on real DDL', () => {
           values(9711,'capture',7,9711,'9711','afis',9711,'https://fixture.invalid/law','b',true,'bound','rule','whole')`);
       const withheld = await read();
       expect(withheld).toMatchObject({ ok: true, items: [], meta: { textStatus: 'unavailable' } });
+      const denied = await readParagraph();
+      expect(denied).toMatchObject({ ok: true, items: [], meta: { textStatus: 'unavailable' } });
+      expect(JSON.stringify(denied)).not.toContain(paragraph);
+      const position = () => node({ articleNumber: '4', paragraphNumber: 1 });
+      const noLocation = async () => {
+        const unavailable = await position();
+        expect(unavailable).toMatchObject({ ok: true, items: [] });
+        expect(unavailable.link).toBeUndefined();
+      };
+      await noLocation();
+      expect(await byNumber()).toMatchObject({
+        ok: true,
+        items: [],
+        meta: { textStatus: 'unavailable' },
+      });
       await q(`update legal_v2.unit_provisions set privacy_class='public' where unit_id=9711`);
       const shown = await read();
       expect(shown).toMatchObject({
@@ -3542,15 +3580,164 @@ run('legal_v2 on real DDL', () => {
         },
       });
       expect(JSON.stringify(shown)).not.toContain(hash);
+      expect(await node({ articleNumber: '4' })).toMatchObject({
+        ok: true,
+        items: [{ path: 'a4', link: 'https://t/legislation/acts/7?doc=%22f9711%22&nod=%22a4%22' }],
+        meta: { locatorStatus: 'one_candidate' },
+      });
+      const shownParagraph = await readParagraph();
+      expect(shownParagraph).toMatchObject({
+        ok: true,
+        items: [{ path: 'a4_al1', text: paragraph, charStart: childStart, charEnd: text.length }],
+        link: 'https://t/legislation/acts/7?doc=%22f9711%22&nod=%22a4_al1%22',
+        meta: { textStatus: 'public_paragraph', article: { path: 'a4', numberKey: '4' } },
+      });
+      expect(shownParagraph.items).toHaveLength(1);
+      const justAnchor = await position();
+      expect(justAnchor).toMatchObject({
+        items: [{ nodeKind: 'alineat', numberKey: '1', path: 'a4_al1' }],
+        meta: { textStatus: 'not_requested', locatorStatus: 'paragraph' },
+        link: shownParagraph.link,
+      });
+      expect(JSON.stringify(justAnchor)).not.toContain(paragraph);
+      expect(justAnchor.items?.[0]).not.toHaveProperty('text');
+      expect(JSON.stringify(shownParagraph)).not.toContain(hash);
+      expect(await byNumber()).toEqual({
+        ...shownParagraph,
+        query: { documentId: 'f9711', articleNumber: 4, paragraphNumber: '1', includeText: true },
+      });
+      expect(await node({ articleNumber: '4', includeText: true })).toEqual({
+        ...shown,
+        query: { documentId: 'f9711', articleNumber: '4', includeText: true },
+      });
+      // Simulate a stale or misbound locator. A correct path is insufficient.
+      const guarded = makeV2ArticleReader(db, makeV2BridgeGate(db));
+      for (const stale of [
+        { actId: '8', articleNumber: '4' },
+        { actId: '7', articleNumber: '5' },
+      ]) {
+        expect(await guarded('f9711', 'a4', '1', stale)).toEqual(ok(null));
+      }
+      // A repeated number introduced after lookup must be detected in the
+      // text transaction, independent of any previous cached outline.
+      await q(`insert into legal_v2.unit_provisions (unit_id,provision_seq,parent_seq,kind,citation_path,
+         address_state,label_raw,char_start,char_end,address,content_key,privacy_class)
+        values (9711,2,null,'articol',null,'unnumbered','Articolul 4',0,1,'anexa:1/art:4','k1:fixture-second','public')`);
+      expect(await guarded('f9711', 'a4', '1', { actId: '7', articleNumber: '4' })).toEqual(
+        ok(null)
+      );
+      await q('delete from legal_v2.unit_provisions where unit_id=9711 and provision_seq=2');
+      expect(await byNumber()).toMatchObject({ items: [{ text: paragraph }] });
+      expect(await readParagraph('2')).toMatchObject({
+        ok: true,
+        items: [],
+        meta: { textStatus: 'unavailable' },
+      });
+
+      // A broken binding withholds the paragraph, never the whole article.
+      for (const broken of ['parent_seq=null', "address='art:5/alin:1'"]) {
+        await q(`update legal_v2.unit_provisions set ${broken}
+          where unit_id=9711 and provision_seq=1`);
+        expect(await readParagraph()).toEqual(denied);
+        await noLocation();
+        expect(await read()).toEqual(shown);
+        await q(`update legal_v2.unit_provisions set parent_seq=0,address='art:4/alin:1'
+          where unit_id=9711 and provision_seq=1`);
+      }
+      expect(await readParagraph()).toEqual(shownParagraph);
       await q(`update legal_v2_analytics.insight_act set felul_group='individual'`);
       expect(await read()).toEqual(withheld);
+      expect(await readParagraph()).toEqual(denied);
+      await noLocation();
       await q(`update legal_v2_analytics.insight_act set felul_group='rule-making';
         update legal_v2.unit_render set body=repeat(' ',270000)||body where unit_id=9711`);
       expect(await read()).toEqual(withheld);
+      // A large public form may support the address even when the excerpt
+      // budget bars reading text. The legacy whole-article read stays withheld.
+      const large = await readParagraph();
+      expect(large).toMatchObject({
+        items: justAnchor.items,
+        link: justAnchor.link,
+        meta: { textStatus: 'unavailable', locatorStatus: 'paragraph' },
+      });
+      expect(JSON.stringify(large)).not.toContain(paragraph);
+      expect(await position()).toEqual(justAnchor);
+      // A repeated render id would scroll to the wrong block, even if the
+      // provision table and a second block agree on this paragraph's span.
+      const duplicate = body.replace('"id":"title"', '"id":"a4_al1"');
+      expect(duplicate).not.toEqual(body);
+      await q('update legal_v2.unit_render set body=$1 where unit_id=9711', [duplicate]);
+      await noLocation();
+      expect(await readParagraph()).toEqual(denied);
+      // The article-only locator must not advertise a duplicate anchor either.
+      const duplicateArticle = body.replace('"id":"title"', '"id":"a4"');
+      await q('update legal_v2.unit_render set body=$1 where unit_id=9711', [duplicateArticle]);
+      const ambiguous = await makeV2OutlineReader(db).articleLocations('f9711', '4');
+      expect(ambiguous.isOk() && ambiguous.value).toMatchObject({
+        matchCount: 1,
+        candidates: [{ addressable: false }],
+      });
+      await noLocation();
       await q('update legal_v2.unit_render set body=$1 where unit_id=9711', [body]);
       expect((await read()).items).toHaveLength(1);
+      // The parser can assign a second paragraph inside an amendment quotation.
+      // Keep offsets fixed. With the quotes removed the same node yields verified text.
+      const first = '(1) Citat „aici';
+      const second = '(2) În 8 zile.”';
+      const secondAt = childStart + first.length + 1;
+      await q(
+        'update legal_v2.unit_provisions set char_end=$1 where unit_id=9711 and provision_seq=1',
+        [secondAt - 1]
+      );
+      await q(
+        `insert into legal_v2.unit_provisions (unit_id,provision_seq,parent_seq,kind,citation_path,
+         address_state,label_raw,char_start,char_end,address,content_key,privacy_class)
+        values (9711,2,0,'alineat',null,'unnumbered',null,$1,$2,'art:4/alin:2','k1:fixture-p2','public')`,
+        [secondAt, text.length]
+      );
+      for (const quoted of [true, false]) {
+        const parts = quoted ? [first, second] : ['(1) Un exemplu.', '(2) În 10 zile.'];
+        const full = text.replace(paragraph, parts.join('\n'));
+        expect(full.length).toBe(text.length);
+        await q('update legal_v2.text_units set text_sha256=$1 where unit_id=9711', [
+          createHash('sha256').update(full).digest('hex'),
+        ]);
+        await q('update legal_v2.unit_render set body=$1 where unit_id=9711', [
+          JSON.stringify(render(parts)),
+        ]);
+        const request = { articleNumber: 4, paragraphNumber: 2 };
+        const excerpt = await node({ ...request, includeText: true });
+        if (!quoted) {
+          expect(excerpt).toMatchObject({
+            meta: { textStatus: 'public_paragraph' },
+            items: [{ text: parts[1] }],
+          });
+          continue;
+        }
+        expect(excerpt.meta).toMatchObject({ textStatus: 'unavailable' });
+        for (const result of [excerpt, await node(request)]) {
+          expect(result.meta).toMatchObject({ locatorStatus: 'paragraph' });
+          expect(result.link).toContain('&nod=%22a4_al2%22');
+          expect(result.summary).toContain('parser');
+          expect(result.summary).toContain('quoted amendment');
+          expect(result.items?.[0]).not.toHaveProperty('text');
+        }
+      }
+      expect((await read()).items).toHaveLength(1);
       await q(`update legal_v2.forms set privacy_class='restricted' where form_id=9711`);
+      await noLocation();
       expect(await read()).toEqual(withheld);
+      expect(await readParagraph()).toEqual(denied);
+      expect(await byNumber()).toMatchObject({
+        ok: true,
+        items: [],
+        meta: { locatorStatus: 'unavailable' },
+      });
+      expect(await node({ articleNumber: 4 })).toMatchObject({
+        ok: true,
+        items: [],
+        meta: { locatorStatus: 'unavailable' },
+      });
     } finally {
       try {
         await q(`delete from legal_v2.form_sources where binding_id=9711;
