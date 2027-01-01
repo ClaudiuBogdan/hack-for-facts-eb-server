@@ -52,8 +52,11 @@ export const prepareInsMapSelection = (
       return err(invalid('territories', 'Map territory codes must be canonical and unique'));
     const dataset = await repo.getDataset(input.datasetCode);
     if (dataset.isErr()) return err(dataset.error);
-    if (dataset.value === null || dataset.value.publicationStatus === 'NOT_LOADED')
+    if (dataset.value === null)
       return err(invalid('datasetCode', 'Choose a published INS map dataset'));
+    // Another field than an unknown code: a load can still publish this one.
+    if (dataset.value.publicationStatus === 'NOT_LOADED')
+      return err(invalid('publicationStatus', 'Choose a published INS map dataset'));
     if (dataset.value.publicationStatus !== 'READY' || dataset.value.dataStatus !== 'AVAILABLE')
       return err(unavailable());
     const periodicity =

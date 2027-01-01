@@ -548,7 +548,11 @@ const R = <T>(v: T): Promise<Result<T, ApiError>> => Promise.resolve(ok(v));
 
 /** Every fact query the fake received, for assertions on what the usecases resolved. */
 export const makeFakeRepo = (
-  options: { readonly extraDefaultObservations?: readonly InsObservationView[] } = {}
+  options: {
+    readonly extraDefaultObservations?: readonly InsObservationView[];
+    /** One decimal for every observation of a series read, in place of the text that names it. */
+    readonly seriesValue?: string;
+  } = {}
 ): InsRepo & {
   readonly factQueries: InsFactQuery[];
   readonly seriesReads: string[][];
@@ -842,7 +846,9 @@ export const makeFakeRepo = (
             out.push({
               seriesKey: request.key,
               status: 'SERIES',
-              observations: selected.slice(0, perSeries),
+              observations: selected
+                .slice(0, perSeries)
+                .map((row) => ({ ...row, value: options.seriesValue ?? row.value })),
               witnesses: [],
             });
           }

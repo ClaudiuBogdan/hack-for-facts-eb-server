@@ -8,8 +8,11 @@ import {
   createNotFoundError as createGroupedSeriesNotFoundError,
   createProviderError as createGroupedSeriesProviderError,
 } from '@/modules/advanced-map-analytics/grouped-series/core/errors.js';
+import { makeNativeMapSeriesProvider } from '@/modules/advanced-map-analytics/grouped-series/shell/providers/native-map-series-provider.js';
 import { makeAdvancedMapAnalyticsRoutes } from '@/modules/advanced-map-analytics/shell/rest/routes.js';
 import { createTestAuthProvider, makeAuthMiddleware } from '@/modules/auth/index.js';
+
+import { makeFakeRepo as makeFakeInsRepo } from '../fixtures/ins-native/fake-repo.js';
 
 import type {
   AdvancedMapAnalyticsRepository,
@@ -2012,6 +2015,69 @@ describe('Advanced Map Analytics REST API', () => {
           },
         ],
       });
+    } finally {
+      await setup.app.close();
+    }
+  });
+
+  it('opens a saved map whose INS selection cannot be used, for its owner and for readers', async () => {
+    const setup = await createTestApp({
+      groupedSeriesProvider: makeNativeMapSeriesProvider({
+        territoryLookup: () => async () => ['CJ'],
+        datasetRepo: { getAccessibleDataset: async () => ok(null) },
+        budget: {
+          repo: { yearlyAmounts: async (queries) => ok(queries.map(() => [])) },
+          factors: { yearly: async () => ok(null) },
+          population: { annualUnions: async () => ok([]) },
+        },
+        readCommitments: async () => ok({ unit: 'RON', values: [], years: [], populations: [] }),
+        createInsReadSession: () => ({
+          getRepo: async () => ok(makeFakeInsRepo({ seriesValue: '12.5' })),
+          close: async () => ok(undefined),
+        }),
+      }),
+    });
+    try {
+      const headers = { authorization: `Bearer ${setup.testAuth.tokens.user1}` };
+      const created = await setup.app.inject({
+        method: 'POST',
+        url: '/api/v1/advanced-map-analytics/maps',
+        headers,
+        payload: { title: 'Two INS series', visibility: 'public' },
+      });
+      const mapId = created.json<{ data: { mapId: string } }>().data.mapId;
+      const series = [
+        { id: 'good', type: 'ins-series', datasetCode: 'POPTEST' },
+        { id: 'refused', type: 'ins-series', datasetCode: 'POPTEST', aggregation: 'first' },
+      ];
+      const saved = await setup.app.inject({
+        method: 'POST',
+        url: `/api/v1/advanced-map-analytics/maps/${mapId}/snapshots`,
+        headers,
+        payload: { title: 'Saved', state: { mapViewType: 'County', series } },
+      });
+      expect(saved.statusCode).toBe(201);
+      for (const read of [
+        { url: `/api/v1/advanced-map-analytics/maps/${mapId}`, headers },
+        { url: '/api/v1/advanced-map-analytics/public/public_1' },
+      ]) {
+        const response = await setup.app.inject({ method: 'GET', ...read });
+        expect(response.statusCode).toBe(200);
+        const { groupedSeriesData } = response.json<{
+          data: {
+            groupedSeriesData: {
+              payload: { data: string };
+              warnings: { type: string; seriesId: string; details: { reason?: string } }[];
+            };
+          };
+        }>().data;
+        expect(groupedSeriesData.payload.data).toBe('siruta_code,good,refused\nCJ,12.5,null');
+        expect(groupedSeriesData.warnings.map(({ seriesId, type }) => [seriesId, type])).toEqual([
+          ['good', 'INS_MAP_COVERAGE'],
+          ['refused', 'INS_MAP_SELECTION_REFUSED'],
+        ]);
+        expect(groupedSeriesData.warnings[1]?.details.reason).toMatch(/Reselect this legacy INS/u);
+      }
     } finally {
       await setup.app.close();
     }

@@ -412,6 +412,53 @@ describe('native map failure and source boundaries', () => {
     expect(result.vectors[0]?.valuesBySirutaCode.has('54975')).toBe(false);
     expect(result.warnings[0]?.details).toEqual({ excludedRows: 1, granularity: 'County' });
   });
+  it('keeps the other series exactly as they are beside an INS selection that cannot be used', async () => {
+    const good = { id: 'good', type: 'ins-series' as const, datasetCode: 'POPTEST' };
+    const refused = { id: 'refused', type: 'ins-series' as const };
+    const d: NativeMapSeriesProviderDeps = {
+      ...deps(),
+      createInsReadSession: () => ({
+        getRepo: async () => ok(makeFakeRepo({ seriesValue: '12.5' })),
+        close: async () => ok(undefined),
+      }),
+    };
+    const read = async (series: GroupedSeriesDataRequest['series']) =>
+      (
+        await getGroupedSeriesData(
+          {
+            provider: makeNativeMapSeriesProvider(d),
+            now: () => new Date('2026-03-01T10:00:00.000Z'),
+          },
+          { request: { granularity: 'County', series } }
+        )
+      )._unsafeUnwrap();
+    const alone = await read([...request.series, good]);
+    const beside = await read([refused, ...request.series, good]);
+    const valuesOf = (data: typeof alone, id: string) =>
+      data.rows.map((row) => [row.sirutaCode, row.valuesBySeriesId.get(id)]);
+    expect(valuesOf(alone, 'good')).toContainEqual(['CJ', '12.5']);
+    for (const id of ['budget', 'good']) expect(valuesOf(beside, id)).toEqual(valuesOf(alone, id));
+    expect(valuesOf(beside, 'refused').every(([, value]) => value === undefined)).toBe(true);
+    expect(beside.manifest.series).toEqual([
+      { series_id: 'refused', defined_value_count: 0 },
+      ...alone.manifest.series,
+    ]);
+    expect(beside.warnings.slice(1)).toEqual(alone.warnings);
+    expect(beside.warnings[0]).toMatchObject({
+      type: 'INS_MAP_SELECTION_REFUSED',
+      seriesId: 'refused',
+    });
+  });
+  it('still fails when another series fails beside an INS selection that cannot be used', async () => {
+    const result = await makeNativeMapSeriesProvider(deps()).fetchGroupedSeriesVectors({
+      granularity: 'County',
+      series: [
+        { id: 'refused', type: 'ins-series' },
+        { id: 'upload', type: 'uploaded-map-dataset', datasetId: 'dataset' },
+      ],
+    });
+    expect(result._unsafeUnwrapErr().type).toBe('NotFoundError');
+  });
   it('rejects ambiguous uploaded references before an access lookup', async () => {
     let read = false;
     const d = deps();
