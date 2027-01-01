@@ -30,11 +30,21 @@ export interface Release {
   /** Only a `full` release has values and explorer series. */
   readonly kind: string;
   readonly publishedAt: string;
+  readonly canReadRomanian: boolean;
 }
 
 const RELEASE_ID = /^[0-9a-f]{64}$/u;
 const ISO = sql.lit('YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 const publishedAt = sql`to_char(p.published_at at time zone 'UTC', ${ISO}) as "publishedAt"`;
+
+// A staged rollout can have the original catalogue without the new table or grant.
+const canReadRomanian = sql`coalesce(has_table_privilege(to_regclass('eurostat.dataset_ro'), 'SELECT'), false) as "canReadRomanian"`;
+
+export const translationJoin = (release: Release) =>
+  release.canReadRomanian
+    ? sql`left join eurostat.dataset_ro ro on ro.publication_id=d.publication_id
+           and ro.code=d.code and ro.privacy_class='public'`
+    : sql``;
 
 /** A full release moves both pointers; a catalogue release moves only `current_catalogue`. */
 const POINTERS = {
@@ -45,7 +55,7 @@ export type Pointer = keyof typeof POINTERS;
 
 const currentRelease = async (trx: Trx, pointer: Pointer): Promise<Release | undefined> => {
   const { rows } = await sql<Release>`
-    select p.id, p.kind, ${publishedAt}
+    select p.id, p.kind, ${publishedAt}, ${canReadRomanian}
     from ${POINTERS[pointer]} c
     join eurostat.publication p on p.id = c.publication_id
     where c.singleton and p.published_at is not null`.execute(trx);
@@ -86,7 +96,7 @@ export const resolveRelease = async (
   if (!RELEASE_ID.test(pinned))
     throw new EurostatError(400, 'publication must be a release id from an earlier answer.');
   const { rows } = await sql<Release>`
-    select p.id, p.kind, ${publishedAt}
+    select p.id, p.kind, ${publishedAt}, ${canReadRomanian}
     from eurostat.publication p
     where p.id = ${pinned} and p.published_at is not null`.execute(trx);
   if (rows[0] === undefined)
@@ -95,7 +105,14 @@ export const resolveRelease = async (
 };
 
 /** The served part of `dataset.metadata`; the rest is loader evidence. */
-export const servedMetadata = sql`jsonb_build_object(
+export const servedMetadata = (release: Release, detail = false) => sql`jsonb_build_object(
+  'unofficialRo', ${
+    release.canReadRomanian
+      ? sql`case when ro.code is not null then
+    jsonb_build_object('title', ro.title, 'paths', ro.paths, 'digest', ro.digest,
+      'description', ${detail ? sql`ro.description` : sql`null::text`}) end`
+      : sql`null::jsonb`
+  },
   'paths', d.metadata -> 'paths',
   'hasRomania', d.metadata -> 'hasRomania',
   'hasUnion', d.metadata -> 'hasUnion',
@@ -106,9 +123,23 @@ const textOrNull = (value: unknown): string | null => (typeof value === 'string'
 const booleanOrNull = (value: unknown): boolean | null =>
   typeof value === 'boolean' ? value : null;
 
+const translationOf = (value: unknown): NonNullable<DatasetMetadata['unofficialRo']> | null => {
+  if (typeof value !== 'object' || value === null) return null;
+  const { title, paths, description, digest } = value as Readonly<Record<string, unknown>>;
+  if (
+    typeof title !== 'string' ||
+    typeof digest !== 'string' ||
+    !Array.isArray(paths) ||
+    !paths.every((path): path is string => typeof path === 'string')
+  )
+    return null;
+  return { title, paths, description: textOrNull(description), digest };
+};
+
 export const toMetadata = (raw: Readonly<Record<string, unknown>>): DatasetMetadata => {
   const paths = raw['paths'];
   return {
+    unofficialRo: translationOf(raw['unofficialRo']),
     paths: Array.isArray(paths)
       ? paths.filter((path): path is string => typeof path === 'string')
       : [],
@@ -157,8 +188,8 @@ export const loadDataset = async (trx: Trx, release: Release, input: Input): Pro
     throw new EurostatError(400, 'A dataset code is required.');
   const code = input.code.toUpperCase();
   const datasets = await sql<DatasetRow>`
-    select d.code, d.title, d.family, d.source_url, d.updated, ${servedMetadata} as metadata
-    from eurostat.dataset d
+    select d.code, d.title, d.family, d.source_url, d.updated, ${servedMetadata(release, true)} as metadata
+    from eurostat.dataset d ${translationJoin(release)}
     where d.publication_id = ${release.id} and d.code = ${code} and d.privacy_class = 'public'`.execute(
     trx
   );

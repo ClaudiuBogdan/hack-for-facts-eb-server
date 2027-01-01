@@ -17,7 +17,15 @@ import { HTTP_MAX_BYTES, type EurostatFailure, type EurostatReader } from './rea
 import type { Operation } from '../core/types.js';
 
 export const eurostatTypeDefs = /* GraphQL */ `
+  type EurostatRomanianTranslation {
+    title: String!
+    paths: [String!]!
+    description: String
+    digest: String!
+  }
   type EurostatDatasetMetadata {
+    "Unofficial Romanian translation by Transparenta.eu. Description only on a dataset read."
+    unofficialRo: EurostatRomanianTranslation
     paths: [String!]!
     "Whether the dataset covers Romania. Null means not known, never no."
     hasRomania: Boolean

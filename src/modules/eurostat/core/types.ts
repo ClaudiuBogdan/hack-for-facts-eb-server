@@ -32,6 +32,13 @@ export interface Input {
 }
 
 export interface DatasetMetadata {
+  /** Transparenta.eu's unofficial translation. The source fields stay in English. */
+  readonly unofficialRo?: {
+    readonly title: string;
+    readonly paths: readonly string[];
+    readonly description: string | null;
+    readonly digest: string;
+  } | null;
   readonly paths: readonly string[];
   /** Null means not known, never no. */
   readonly hasRomania: boolean | null;

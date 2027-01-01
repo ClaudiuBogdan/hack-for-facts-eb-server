@@ -10,6 +10,7 @@ import {
   pageOf,
   servedMetadata,
   toMetadata,
+  translationJoin,
   type Release,
   type Trx,
 } from './release.js';
@@ -64,10 +65,20 @@ export const search = async (
   const codeText = typed.toUpperCase();
   const phrase = foldDiacritics(typed).replace(/\s+/gu, ' ');
   const words = wordsOf(phrase);
+  // An overlay is published for all public codes at once. Choose one indexed
+  // projection per release, including while the migration or grant is pending.
+  const bilingual =
+    release.canReadRomanian &&
+    (
+      await sql<{ ready: boolean }>`
+    select exists(select from eurostat.dataset_ro where publication_id=${release.id}
+      and privacy_class='public') as ready`.execute(trx)
+    ).rows[0]?.ready === true;
+  const text = bilingual ? sql`ro.search_text` : sql`d.search_text`;
   const everyWord = sql.join(
     words.map((word) => {
       const literal = word.replace(/[!%_]/gu, '!$&');
-      return sql`d.search_text like ${'%' + literal + '%'} escape '!'`;
+      return sql`${text} like ${'%' + literal + '%'} escape '!'`;
     }),
     sql` and `
   );
@@ -86,16 +97,16 @@ export const search = async (
           ? 'UNE_RT_A'
           : '';
   const { rows } = await sql<HitRow>`
-    select d.code, d.title, d.source_url, d.updated, ${servedMetadata} as metadata,
+    select d.code, d.title, d.source_url, d.updated, ${servedMetadata(release)} as metadata,
            ${release.kind === 'full'}::boolean and exists (
              select 1 from eurostat.product p
              where p.publication_id = d.publication_id and p.code = d.code
                and p.privacy_class = 'public'
            ) as available
-    from eurostat.dataset d
+    from eurostat.dataset d ${translationJoin(release)}
     where d.publication_id = ${release.id} and d.privacy_class = 'public' and ${matches}
     order by d.code = ${codeText} desc, starts_with(d.code, ${codeText}) desc, d.code = ${preferred} desc,
-             strpos(' ' || d.search_text, ${` ${phrase}`}) > 0 desc, available desc,
+             strpos(' ' || ${text}, ${` ${phrase}`}) > 0 desc, available desc,
              d.code collate "C"
     limit ${limit + 1} offset ${after}`.execute(trx);
   return {

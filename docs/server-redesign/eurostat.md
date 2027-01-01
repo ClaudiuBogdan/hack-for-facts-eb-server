@@ -5,6 +5,21 @@ only when `EUROSTAT_ENABLED=true`. Leave it off until the [rollout](#rollout)
 conditions are met. The API makes no upstream requests. There is no write path
 or extraction queue in the server.
 
+## Romanian catalogue text
+
+Search and describe preserve Eurostat's English title and category paths.
+`metadata.unofficialRo` contains the unofficial Transparenta.eu title, paths
+and review digest for that publication. The plain-text description is included
+only on the dataset read when available. REST, GraphQL and MCP use the same
+reader. A missing migration, missing SELECT access to `eurostat.dataset_ro`
+or a release with no translation keeps the English response and search index.
+
+The scraper publishes one complete, immutable translation per catalogue.
+The bilingual index includes English and Romanian in the same row so a
+mixed-language query still uses the trigram index. Load and verify it before
+opening discovery to users. Initial activation can change result order on an
+already open catalogue. Restart pagination at activation.
+
 ## Releases
 
 The catalogue can be published before the datasets with values are ready.
