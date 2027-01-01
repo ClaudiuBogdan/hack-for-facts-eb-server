@@ -60,7 +60,7 @@ export const eurostatTypeDefs = /* GraphQL */ `
   type EurostatAnswer {
     "The release this answer was read from."
     publication: ID!
-    "The same object as the REST route of this read."
+    "The same object as the REST route of this read. When it has a snapshot, send that with publication in later reads of the dataset, and always on a later page."
     payload: JSON!
   }
   "One axis pinned to one member code, e.g. geo and RO."
@@ -77,22 +77,27 @@ export const eurostatTypeDefs = /* GraphQL */ `
       limit: Int = 20
       after: Int = 0
     ): EurostatDatasetPage!
-    "One dataset: axes, periods, counts, source and whether its values are available."
-    eurostatDataset(code: ID!, publication: ID): EurostatAnswer!
-    "The member codes of one axis, or the periods for axis time."
+    "One dataset: axes, periods, counts, source and whether its values are available. With snapshot, exactly that cached version. When available is false the values may still be on their way: retry later."
+    eurostatDataset(code: ID!, publication: ID, snapshot: ID): EurostatAnswer!
+    "The member codes of one axis, or the periods for axis time. With filters, only members of series that match them, or periods where such a series has a value or a flag."
     eurostatDimensionValues(
       code: ID!
       axis: String!
+      filters: [EurostatAxisFilter!]
       publication: ID
+      snapshot: ID
       limit: Int = 20
       after: Int = 0
     ): EurostatAnswer!
-    "The series matching the filters, by ordinal, with their source flags."
+    "The series matching the filters, by ordinal, with their source flags. Give one period, or a range: every period, of any frequency, wholly between the start of fromPeriod and the end of toPeriod. Either end can be omitted. LTAA has no dates: ask for it with period."
     eurostatSeries(
       code: ID!
       filters: [EurostatAxisFilter!]
       period: String
+      fromPeriod: String
+      toPeriod: String
       publication: ID
+      snapshot: ID
       limit: Int = 20
       after: Int = 0
     ): EurostatAnswer!
@@ -103,6 +108,7 @@ export const eurostatTypeDefs = /* GraphQL */ `
       peer: String!
       period: String
       publication: ID
+      snapshot: ID
     ): EurostatAnswer!
     "The prepared series of the explorer page. Without publication, the latest release with values. Error code CATALOGUE_ONLY: only a catalog is published."
     eurostatExplorer(publication: ID): EurostatAnswer!

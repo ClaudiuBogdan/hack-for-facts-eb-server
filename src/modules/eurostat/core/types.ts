@@ -7,7 +7,8 @@
  * - a catalogue but no explorer series: an error (404) with the code `CATALOGUE_ONLY`;
  * - a code outside the catalogue: an error (404);
  * - a catalogued dataset whose values are not in the release: `available: false`, no items;
- * - an axis, member or period the dataset does not have: an error (400);
+ * - an axis, member or period the dataset does not have, or a range without any of its periods: an
+ *   error (400);
  * - valid members with no series together: `available: true`, no items, and a `note`;
  * - a series whose source cell is `:`: an observation with `status: 'missing'` and its flag.
  */
@@ -22,14 +23,25 @@ export interface Input {
   readonly code?: string | undefined;
   /** A published release id. Absent: the latest catalogue; for the explorer, the latest full one. */
   readonly publication?: string | undefined;
+  /**
+   * The `snapshot` of an earlier answer about the same dataset and publication: exactly that
+   * version, never a newer one. Every read of one dataset takes it; search and the explorer do not.
+   */
+  readonly snapshot?: string | undefined;
   readonly axis?: string | undefined;
   readonly peer?: string | undefined;
   readonly filters?: Readonly<Record<string, string>> | undefined;
   readonly limit?: number | undefined;
   /** The previous page's `next`: an ordinal for series, an offset for the other lists. */
   readonly after?: number | undefined;
-  /** One source period, spelled as the source does: `2024`, `2024-Q1`, `2024-01`. */
+  /** One source period, spelled as the source does: `2024`, `2024-Q1`, `2024-01`, `LTAA`. */
   readonly period?: string | undefined;
+  /**
+   * Series only, and not with `period`: the periods that lie wholly between the first day of
+   * `fromPeriod` and the last day of `toPeriod`, of every frequency. Either side can be left open.
+   */
+  readonly fromPeriod?: string | undefined;
+  readonly toPeriod?: string | undefined;
 }
 
 export interface DatasetMetadata {
@@ -78,7 +90,9 @@ export interface SearchResponse {
 }
 
 /** The release has the catalogue entry but not the values. It does not mean Eurostat has none. */
+export type CacheStatus = 'pending' | 'held' | 'failed' | 'fresh' | 'stale' | 'pinned';
 export interface NotLoadedResponse {
+  readonly cacheStatus?: CacheStatus;
   readonly publication: string;
   readonly code: string;
   readonly available: false;
@@ -101,7 +115,14 @@ export interface Provenance {
 }
 
 export interface LoadedDataset {
+  readonly cacheStatus?: CacheStatus;
+  readonly checkedAt?: string | null;
   readonly publication: string;
+  /**
+   * Only when the values come from a version cached apart from the release. The publication does not
+   * fix that version, and a newer one can replace it: send it back to keep reading the same one.
+   */
+  readonly snapshot?: string;
   readonly code: string;
   readonly available: true;
   readonly title: string;
@@ -110,7 +131,10 @@ export interface LoadedDataset {
   readonly provenance: Provenance;
 }
 
-/** SDMX frequency letters, read from how a period is spelled. */
+/**
+ * `frequency` is an SDMX letter, read from how a period is spelled, or `LTAA` for the source's
+ * long-term annual average, which has no dates.
+ */
 export interface PeriodSpan {
   readonly frequency: string;
   readonly count: number;
@@ -148,6 +172,13 @@ export interface MembersLoaded extends LoadedDataset {
   readonly total: number;
   readonly items: readonly { readonly code: string }[];
   readonly next: number | null;
+  /**
+   * Only when filters were sent. `total` and `items` then count only members of series that match
+   * them or, for `time`, periods where such a series has a value or a flag.
+   */
+  readonly filters?: Readonly<Record<string, string>>;
+  /** Only when filters were sent: why the list is empty, or null. */
+  readonly note?: string | null;
 }
 
 export interface Measurement {
@@ -168,8 +199,20 @@ export interface SeriesItem {
   readonly observations: readonly Observation[];
 }
 
+/** What a range of periods covers in this dataset. */
+export interface SeriesRange {
+  readonly fromPeriod: string | null;
+  readonly toPeriod: string | null;
+  /** The dataset's periods inside the range. A frequency that is not here has none. */
+  readonly periods: readonly PeriodSpan[];
+  /** Periods without dates, such as `LTAA`. No range has them: ask for each with `period`. */
+  readonly undated: readonly string[];
+}
+
 export interface SeriesLoaded extends LoadedDataset {
   readonly filters: Readonly<Record<string, string>>;
+  /** Only when `fromPeriod` or `toPeriod` was sent. */
+  readonly range?: SeriesRange;
   readonly items: readonly SeriesItem[];
   /** The `after` of the next page. Set whenever anything was left out. */
   readonly next: number | null;
@@ -192,7 +235,7 @@ export interface CompareLoaded extends LoadedDataset {
   /** The geographies that have no such series; then there are no observations. */
   readonly absent: readonly string[];
   readonly observations: readonly ComparePoint[];
-  /** The latest returned period where both have a value. */
+  /** The latest returned period with dates where both have a value. */
   readonly latestCommon: string | null;
   readonly cautions: readonly string[];
   readonly note: string | null;

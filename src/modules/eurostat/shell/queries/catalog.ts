@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 
 import { foldDiacritics } from '@/modules/shared/index.js';
 
+import { isInstalled } from './cache.js';
 import {
   EurostatError,
   fullPublicationOf,
@@ -14,8 +15,21 @@ import {
   type Release,
   type Trx,
 } from './release.js';
+import {
+  isProduct,
+  memoKey,
+  NO_SERIES,
+  productTable,
+  selectSeries,
+  seriesTable,
+  snapshotOf,
+  targetOf,
+  type Filters,
+  type Target,
+} from './selection.js';
 import { periodSpans } from '../../core/observations.js';
 
+import type { Memo } from './memo.js';
 import type { Input, Responses } from '../../core/types.js';
 
 /** Words that say nothing about a topic. The rest must all be in `search_text`. */
@@ -125,6 +139,17 @@ export const search = async (
              strpos(' ' || ${text}, ${` ${phrase}`}) > 0 desc, available desc,
              d.code collate "C"
     limit ${limit + 1} offset ${after}`.execute(trx);
+  // The cache changes between reads. Never reorder a paged result by cache residency.
+  const cached = new Set<string>();
+  if (rows.length > 0 && (await isInstalled(trx))) {
+    const held = await sql<{ code: string }>`select s.code from eurostat.cache_state s
+       join eurostat.cached_product p using(publication_id,code,snapshot)
+       where s.publication_id=${release.id} and s.code=any(${rows.map((r) => r.code)}::text[])
+        and p.privacy_class='public' and not exists(select from eurostat.product original where original.publication_id=s.publication_id and original.code=s.code)`.execute(
+      trx
+    );
+    for (const entry of held.rows) cached.add(entry.code);
+  }
   return {
     publication: release.id,
     searchVersion: version,
@@ -135,7 +160,7 @@ export const search = async (
       title: row.title,
       sourceUrl: row.source_url,
       updated: row.updated,
-      available: row.available,
+      available: row.available || cached.has(row.code),
       metadata: toMetadata(row.metadata),
     })),
     next: rows.length > limit ? after + limit : null,
@@ -173,6 +198,7 @@ export const describe = async (
   const catalogueCapturedAt = await catalogueCapturedAtOf(trx, release, code);
   if (loaded.answer !== null) return { ...loaded.answer, catalogueCapturedAt };
   const { dataset, family, metadata, product } = loaded;
+  const target = targetOf(release, dataset.code, product, input);
   const { rows: axes } = await sql<{ axis: string; count: number; sample: string[] }>`
     select a.axis, jsonb_array_length(p.members -> a.axis) as count,
            array(
@@ -181,12 +207,13 @@ export const describe = async (
              where m.position <= ${SAMPLE}
              order by m.position
            ) as sample
-    from eurostat.product p
+    from ${productTable(target)}
     cross join lateral unnest(p.axes) with ordinality as a(axis, position)
-    where p.publication_id = ${release.id} and p.code = ${dataset.code}
+    where ${isProduct(target)}
     order by a.position`.execute(trx);
   return {
     ...dataset,
+    ...snapshotOf(target),
     family,
     metadata,
     axes,
@@ -202,28 +229,92 @@ export const describe = async (
   };
 };
 
-/** The members of one axis. That a member exists does not mean it has a series with every other. */
+/** The members of an axis that the selected series really have, in the order of the full list. */
+const membersWithin = async (
+  trx: Trx,
+  target: Target,
+  filters: Filters,
+  axis: string
+): Promise<readonly string[]> => {
+  const selection = await selectSeries(trx, target, filters);
+  const { rows } = await sql<{ code: string }>`
+    with found as materialized (
+      select distinct s.dimensions ->> ${axis}::text as code
+      from ${seriesTable(target)}
+      where ${selection}
+    )
+    select m.code
+    from ${productTable(target)}
+    cross join lateral jsonb_array_elements_text(p.members -> ${axis}::text)
+      with ordinality as m(code, position)
+    join found on found.code = m.code
+    where ${isProduct(target)}
+    order by m.position`.execute(trx);
+  return rows.map((row) => row.code);
+};
+
+/** The periods where a selected series has a value or a flag. A plain `:` says nothing. */
+const periodsWithin = async (
+  trx: Trx,
+  target: Target,
+  filters: Filters
+): Promise<readonly string[]> => {
+  const selection = await selectSeries(trx, target, filters);
+  const { rows } = await sql<{ position: number }>`
+    select distinct c.position::int as position
+    from ${seriesTable(target)}
+    cross join lateral unnest(s.cells) with ordinality as c(cell, position)
+    where ${selection} and c.cell <> ':'`.execute(trx);
+  const positions = new Set(rows.map((row) => row.position));
+  return target.product.periods.filter((_period, index) => positions.has(index + 1));
+};
+
+/**
+ * The members of one axis. Without filters, that a member exists does not mean it has a series
+ * with every other; with filters, each one has a series that matches them.
+ */
 export const members = async (
   trx: Trx,
   release: Release,
-  input: Input
+  input: Input,
+  memo: Memo
 ): Promise<Responses['members']> => {
   const { limit, after } = pageOf(input);
   const loaded = await loadDataset(trx, release, input);
   if (loaded.answer !== null) return loaded.answer;
   const { dataset, product } = loaded;
+  const target = targetOf(release, dataset.code, product, input);
   const axis = input.axis ?? '';
+  if (axis !== TIME && !product.axes.includes(axis))
+    throw new EurostatError(400, `axis must be one of: ${[...product.axes, TIME].join(', ')}.`);
   const pageFrom = (codes: readonly string[], total: number) => ({
     ...dataset,
+    ...snapshotOf(target),
     axis,
     total,
     items: codes.map((code) => ({ code })),
     next: after + limit < total ? after + limit : null,
   });
+  const filters = input.filters ?? {};
+  if (Object.keys(filters).length > 0) {
+    // The whole list is kept, so a later page does not read the series again.
+    const codes = await memo.through(memoKey('members', target, filters, [axis]), () =>
+      axis === TIME
+        ? periodsWithin(trx, target, filters)
+        : membersWithin(trx, target, filters, axis)
+    );
+    const empty =
+      axis === TIME
+        ? 'Every filter is valid, but the source has no value or flag for this combination in any period.'
+        : NO_SERIES;
+    return {
+      ...pageFrom(codes.slice(after, after + limit), codes.length),
+      filters,
+      note: codes.length === 0 ? empty : null,
+    };
+  }
   if (axis === TIME)
     return pageFrom(product.periods.slice(after, after + limit), product.periods.length);
-  if (!product.axes.includes(axis))
-    throw new EurostatError(400, `axis must be one of: ${[...product.axes, TIME].join(', ')}.`);
   const { rows } = await sql<{ total: number; codes: string[] }>`
     select jsonb_array_length(p.members -> ${axis}::text) as total,
            array(
@@ -233,8 +324,8 @@ export const members = async (
              order by m.position
              limit ${limit} offset ${after}
            ) as codes
-    from eurostat.product p
-    where p.publication_id = ${release.id} and p.code = ${dataset.code}`.execute(trx);
+    from ${productTable(target)}
+    where ${isProduct(target)}`.execute(trx);
   const row = rows[0];
   return pageFrom(row?.codes ?? [], row?.total ?? 0);
 };

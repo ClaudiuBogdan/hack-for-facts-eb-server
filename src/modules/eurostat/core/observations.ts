@@ -1,12 +1,16 @@
 /** Reads the source's cells and periods. Values stay the source's own decimal text. */
 import { err, ok, type Result } from 'neverthrow';
 
+import { canHave, frequencyOf } from './periods.js';
+
 import type { Measurement, Observation, PeriodSpan } from './types.js';
 
 /** The loader's grammar: a decimal or `:`, then optional flags. */
 const CELL = /^(:|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?: +([A-Za-z]+(?: +[A-Za-z]+)*))?$/u;
 
 const parseCell = (cell: string): Measurement | null => {
+  if (/^: +[a-zA-Z]*@[CNP]$/u.test(cell))
+    return { value: null, status: 'missing', flag: cell.slice(1).trim() };
   const match = CELL.exec(cell);
   const token = match?.[1];
   if (token === undefined) return null;
@@ -14,21 +18,6 @@ const parseCell = (cell: string): Measurement | null => {
   return token === ':'
     ? { value: null, flag, status: 'missing' }
     : { value: token, flag, status: 'numeric' };
-};
-
-const frequencyOf = (period: string): string => {
-  if (/^\d{4}$/u.test(period)) return 'A';
-  if (/^\d{4}-\d{2}-\d{2}$/u.test(period)) return 'D';
-  if (/^\d{4}-\d{2}$/u.test(period)) return 'M';
-  return period.charAt(5); // 2024-Q1, 2024-S1, 2024-T1, 2024-W01
-};
-
-const SPELLED = new Set(['A', 'S', 'T', 'Q', 'M', 'W', 'D']);
-
-/** False only when a known frequency cannot have the period, e.g. `2024-01` in an annual series. */
-const canHave = (frequency: string | undefined, period: string): boolean => {
-  const spelled = frequency === 'B' ? 'D' : frequency; // business days are spelled as days
-  return spelled === undefined || !SPELLED.has(spelled) || frequencyOf(period) === spelled;
 };
 
 /** One span per frequency: the source orders periods only within one. */

@@ -1,6 +1,8 @@
 /** What every read starts from: one published release, and one dataset in it. */
 import { sql, type Transaction } from 'kysely';
 
+import { readCached, type RefreshHint } from './cache.js';
+
 import type {
   CatalogueOnlyCode,
   DatasetMetadata,
@@ -26,6 +28,7 @@ export class EurostatError extends Error {
 }
 
 export interface Release {
+  readonly requestRefresh?: (hint: RefreshHint) => void;
   readonly id: string;
   /** Only a `full` release has values and explorer series. */
   readonly kind: string;
@@ -33,7 +36,8 @@ export interface Release {
   readonly canReadRomanian: boolean;
 }
 
-const RELEASE_ID = /^[0-9a-f]{64}$/u;
+/** The form of a release id and of a snapshot id. */
+const SHA256 = /^[0-9a-f]{64}$/u;
 const ISO = sql.lit('YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 const publishedAt = sql`to_char(p.published_at at time zone 'UTC', ${ISO}) as "publishedAt"`;
 
@@ -93,7 +97,7 @@ export const resolveRelease = async (
         : 'No Eurostat catalogue is published on this server.'
     );
   }
-  if (!RELEASE_ID.test(pinned))
+  if (!SHA256.test(pinned))
     throw new EurostatError(400, 'publication must be a release id from an earlier answer.');
   const { rows } = await sql<Release>`
     select p.id, p.kind, ${publishedAt}, ${canReadRomanian}
@@ -170,9 +174,25 @@ export interface ProductRow {
   readonly flagged_count: string;
   readonly missing_count: string;
   readonly flagged_missing_count: string;
+  /**
+   * Set only for a cached product: its members and series are then in `cached_product` and
+   * `cached_series` under this snapshot, not in `product` and `series`.
+   */
+  readonly snapshot?: string;
+  readonly source_updated?: string;
+  readonly verified_at?: Date;
 }
 
-export type Loaded =
+const productColumns = sql`p.axes, p.periods, p.source_url as file_url, p.digest,
+           to_char(p.captured_at at time zone 'UTC', ${ISO}) as captured_at,
+           p.series_count, p.numeric_count::text, p.flagged_count::text,
+           p.missing_count::text, p.flagged_missing_count::text`;
+
+/** `snapshot` pins one cached version of the dataset. */
+export type DatasetInput = Input & { readonly snapshot?: string | undefined };
+
+/** `refresh` is for the loader. Send it only after the read transaction ends. */
+export type Loaded = { readonly refresh?: RefreshHint | undefined } & (
   | { readonly answer: NotLoadedResponse }
   | {
       readonly answer: null;
@@ -180,12 +200,23 @@ export type Loaded =
       readonly family: string;
       readonly metadata: DatasetMetadata;
       readonly product: ProductRow;
-    };
+    }
+);
 
-/** The dataset with its product, or the ready answer when its values are not in the release. */
-export const loadDataset = async (trx: Trx, release: Release, input: Input): Promise<Loaded> => {
+/**
+ * The dataset with its curated product, else its cached one, or the ready answer when the server
+ * has neither. A pinned snapshot that is not there is refused, never replaced.
+ */
+export const loadDataset = async (
+  trx: Trx,
+  release: Release,
+  input: DatasetInput
+): Promise<Loaded> => {
   if (input.code === undefined || input.code === '')
     throw new EurostatError(400, 'A dataset code is required.');
+  const { snapshot } = input;
+  if (snapshot !== undefined && !SHA256.test(snapshot))
+    throw new EurostatError(400, 'snapshot must be a snapshot id from an earlier answer.');
   const code = input.code.toUpperCase();
   const datasets = await sql<DatasetRow>`
     select d.code, d.title, d.family, d.source_url, d.updated, ${servedMetadata(release, true)} as metadata
@@ -198,45 +229,67 @@ export const loadDataset = async (trx: Trx, release: Release, input: Input): Pro
     throw new EurostatError(404, 'That code is not in the Eurostat catalogue of this release.');
 
   const products = await sql<ProductRow>`
-    select p.axes, p.periods, p.source_url as file_url, p.digest,
-           to_char(p.captured_at at time zone 'UTC', ${ISO}) as captured_at,
-           p.series_count, p.numeric_count::text, p.flagged_count::text,
-           p.missing_count::text, p.flagged_missing_count::text
+    select ${productColumns}
     from eurostat.product p
     where p.publication_id = ${release.id} and p.code = ${code} and p.privacy_class = 'public'`.execute(
     trx
   );
   // A catalogue release has no values, whatever rows it may carry.
-  const product = release.kind === 'full' ? products.rows[0] : undefined;
+  const curated = release.kind === 'full' ? products.rows[0] : undefined;
+  // A curated product has no snapshots, so a pin on one finds nothing and is refused.
+  const cached =
+    curated === undefined || snapshot !== undefined
+      ? await readCached<ProductRow>(trx, {
+          publication: release.id,
+          code,
+          snapshot,
+          columns: productColumns,
+        })
+      : undefined;
+  if (snapshot !== undefined && cached?.product === undefined)
+    throw new EurostatError(404, 'That snapshot of the dataset is not available on this server.');
+  const product = cached?.product ?? curated;
+  const refresh = cached?.refresh;
+  if (refresh !== undefined) release.requestRefresh?.(refresh);
   const metadata = toMetadata(row.metadata);
   const common = {
     publication: release.id,
     code: row.code,
     title: row.title,
     sourceUrl: row.source_url,
-    updated: row.updated,
+    updated: product?.source_updated ?? row.updated,
+    ...(cached?.status !== undefined ? { cacheStatus: cached.status } : {}),
   };
   if (product === undefined)
     return {
+      refresh,
       answer: {
         ...common,
         available: false,
         reason: 'not_loaded',
         message:
-          'This release lists the dataset but does not hold its values. Read them at sourceUrl.',
+          cached?.status === 'pending'
+            ? 'Data requested. Retry this dataset shortly.'
+            : cached?.status === 'failed'
+              ? 'The last retrieval failed. Try again later.'
+              : 'This release lists the dataset but does not hold its values. Read them at sourceUrl.',
         metadata,
       },
     };
   return {
+    refresh,
     answer: null,
     dataset: {
       ...common,
       available: true,
+      ...(product.snapshot !== undefined
+        ? { snapshot: product.snapshot, checkedAt: cached?.checkedAt ?? null }
+        : {}),
       provenance: {
         fileUrl: product.file_url,
         digest: product.digest,
         capturedAt: product.captured_at,
-        publishedAt: release.publishedAt,
+        publishedAt: product.verified_at?.toISOString() ?? release.publishedAt,
       },
     },
     family: row.family,

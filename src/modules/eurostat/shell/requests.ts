@@ -8,6 +8,8 @@ import { err, ok, type Result } from 'neverthrow';
 
 import { invalidInput, type ApiError } from '@/modules/shared/index.js';
 
+import { rangeOf } from '../core/periods.js';
+
 import type { Input, Operation } from '../core/types.js';
 
 export const DEFAULT_LIMIT = 20;
@@ -22,10 +24,13 @@ const MAX_FILTERS_TEXT = 4096;
 const PLAIN = '^[^\\u0000-\\u001F\\u007F]+$';
 
 const Publication = Type.String({ pattern: '^[0-9a-f]{64}$' });
+const Snapshot = Type.String({ pattern: '^[0-9a-f]{64}$' });
 const Code = Type.String({ pattern: '^[A-Z0-9_$-]{1,64}$' });
 const Axis = Type.String({ pattern: '^[a-z][a-z0-9_]{0,63}$' });
 const Member = Type.String({ minLength: 1, maxLength: 128, pattern: PLAIN });
-const Period = Type.String({ pattern: '^[0-9]{4}[0-9A-Z_-]{0,12}$' });
+const Period = Type.String({ pattern: '^(?:LTAA|[0-9]{4}[0-9A-Z_-]{0,12})$' });
+/** An end of a range. `rangeOf` checks that it has dates. */
+const Bound = Type.String({ pattern: '^[0-9]{4}[0-9A-Z-]{0,6}$' });
 const Text = Type.String({ minLength: 1, maxLength: 200, pattern: PLAIN });
 const filters = (minProperties: number) =>
   Type.Record(Axis, Member, {
@@ -35,6 +40,8 @@ const filters = (minProperties: number) =>
   });
 
 const pin = { publication: Type.Optional(Publication) };
+/** One dataset, and the exact cached version of it when the caller has one. */
+const dataset = { ...pin, snapshot: Type.Optional(Snapshot), code: Code };
 const page = {
   limit: Type.Integer({ minimum: 1, maximum: MAX_LIMIT }),
   after: Type.Integer({ minimum: 0, maximum: MAX_AFTER }),
@@ -51,20 +58,24 @@ const REQUESTS: Readonly<Record<Operation, TObject>> = {
     },
     strict
   ),
-  describe: Type.Object({ ...pin, code: Code }, strict),
-  members: Type.Object({ ...pin, code: Code, axis: Axis, ...page }, strict),
+  describe: Type.Object({ ...dataset }, strict),
+  members: Type.Object(
+    { ...dataset, axis: Axis, filters: Type.Optional(filters(0)), ...page },
+    strict
+  ),
   series: Type.Object(
     {
-      ...pin,
-      code: Code,
+      ...dataset,
       filters: Type.Optional(filters(0)),
       period: Type.Optional(Period),
+      fromPeriod: Type.Optional(Bound),
+      toPeriod: Type.Optional(Bound),
       ...page,
     },
     strict
   ),
   compare: Type.Object(
-    { ...pin, code: Code, filters: filters(1), peer: Member, period: Type.Optional(Period) },
+    { ...dataset, filters: filters(1), peer: Member, period: Type.Optional(Period) },
     strict
   ),
   explorer: Type.Object({ ...pin }, strict),
@@ -114,7 +125,12 @@ export const decodeRequest = (
     return err(
       invalidInput('A later page needs the publication returned with the first one.', 'publication')
     );
-  return ok(input as Input);
+  const request = input as Input;
+  const range = rangeOf(request.fromPeriod, request.toPeriod);
+  if (range.isErr()) return err(invalidInput(range.error.message, range.error.field));
+  if (range.value !== null && request.period !== undefined)
+    return err(invalidInput('Pass either period, or fromPeriod and toPeriod.', 'period'));
+  return ok(request);
 };
 
 const INTEGER = /^(?:0|[1-9][0-9]{0,9})$/u;

@@ -106,7 +106,46 @@ Decimal observations and differences are strings. The explorer alone reads
 a small numeric chart projection. Observations are never summed or converted
 between currencies.
 
+### Ranges of periods
+
+Series accept `fromPeriod` and `toPeriod`, both included, or one `period`, not
+both. Either end can be left out.
+
+- The range runs from the first day of `fromPeriod` to the last day of
+  `toPeriod`. The two can have different frequencies.
+- It returns the periods wholly inside, of every frequency in the dataset.
+  From `2020-03` the year `2020` is left out, because its value also covers
+  January and February. A week counts by its Thursday, as in ISO 8601.
+- The ends need not exist in the dataset. `range.periods` in the answer says
+  what was covered. A range with no period at all is a 400 that names the
+  periods the dataset has.
+- `LTAA`, Eurostat's long-term annual average, has no dates. No range includes
+  it; `range.undated` names it, and `period=LTAA` reads it. Without a period or
+  a range it is returned with the rest.
+
+A shorter range also allows more series on one page. `next` is set whenever a
+series was left out. Keep the same filters and range on every page.
+
+### Members that go together
+
+Members accept the same `filters` as series. The list then has only members of
+series that match, and `total` counts those. Leave the listed axis out of the
+filters; with it pinned, the list has at most that one member. With `axis=time`
+the list has the periods where a matching series has a value or a flag. An
+empty list has a `note`. Without filters the answer is unchanged.
+
 ## Limits and qualification
+
+When the filters leave at most 1,000 possible series, each is looked up by its
+exact key. Broader filters use the general index or a scan and can reach the
+statement timeout, which is an error, never a partial list. Filtered members
+of a very large dataset are the most exposed.
+
+Each process keeps up to 16 MiB (as JSON) of series pages, filtered member
+lists and explorer series. This is safe because a published release cannot be
+edited. The release pointer, the public status of the dataset and its
+translation are still read from the database every time. These paths have not
+been measured or run against a database yet.
 
 Each read uses a read-only repeatable-read transaction. The gate admits four
 active reads and sixteen queued per server process. Statements time out at
@@ -165,3 +204,23 @@ also include `datasetUrl`. It opens the site's dataset page at the publication
 that answered the query, even when only catalogue metadata is available.
 `sourceUrl` still points to Eurostat. Use `metadata.unofficialRo` for Romanian
 labels and retain the original English title for attribution.
+
+## Demand cache on shared dev
+
+Search reads the catalogue without fetching observations. An eligible dataset
+read without a stored version returns `available=false` and `cacheStatus=pending`.
+On a stale hit the same read returns the saved figures immediately. After
+the read transaction, the API can send the public code on the PostgreSQL
+`eurostat_demand` notification channel. The API never writes a serving row.
+A signal is a hint, so the caller may need to retry if the listener was offline.
+
+The scraper checks Eurostat on a hit when 24 hours have elapsed since the
+last successful check. The serving snapshot stays readable while checking and
+on failure. A new snapshot becomes visible only after validation. The six
+curated datasets continue to use their immutable publication.
+
+For cached figures carry both `publication` and `snapshot` on all subsequent
+queries, including page two. The snapshot is the compressed source digest.
+Search order stays stable as the cache fills. Member filters, period ranges
+and the version are part of the key for repeated series reads. A database
+without the cache tables or reader grants still serves the published catalogue.

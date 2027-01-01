@@ -9,24 +9,29 @@ import {
   type Release,
   type Trx,
 } from './release.js';
+import {
+  atPoints,
+  memoKey,
+  NO_SERIES,
+  selectSeries,
+  seriesTable,
+  snapshotOf,
+  targetOf,
+  type Filters,
+  type Selection,
+  type Target,
+} from './selection.js';
 import { cautionsFor, comparePoints, incomparable } from '../../core/comparison.js';
 import { periodSpans, toObservations } from '../../core/observations.js';
+import { isDated, isWithin, rangeOf } from '../../core/periods.js';
 
-import type { Input, Observation, Responses, SeriesItem } from '../../core/types.js';
+import type { Memo } from './memo.js';
+import type { Input, Observation, Responses, SeriesItem, SeriesLoaded } from '../../core/types.js';
 
 /** Bounds what a page reads from the database; `MAX_BYTES` bounds what it returns. */
 const MAX_CELLS = 10_000;
 /** Below the 256 KiB of an MCP answer, with room for the fields around the list. */
 const MAX_BYTES = 240 * 1024;
-const TOO_WIDE = 'One series is too long for an answer. Pass one period.';
-
-type Filters = Readonly<Record<string, string>>;
-
-interface Target {
-  readonly release: Release;
-  readonly code: string;
-  readonly product: ProductRow;
-}
 
 interface SeriesRow {
   readonly ordinal: number;
@@ -45,69 +50,77 @@ const fitting = <T>(items: readonly T[]): readonly T[] => {
   return end === -1 ? items : items.slice(0, end);
 };
 
-/** Refuses an axis or a member the dataset does not have; an empty answer would read as no data. */
-const checkPins = async (trx: Trx, target: Target, pins: Filters): Promise<void> => {
-  const { axes } = target.product;
-  const pinned = Object.keys(pins);
-  if (pinned.length === 0) return;
-  if (pinned.some((axis) => !axes.includes(axis)))
-    throw new EurostatError(400, `filters can only use these axes: ${axes.join(', ')}.`);
-  const { rows } = await sql<{ axis: string }>`
-    select f.axis
-    from eurostat.product p
-    cross join lateral jsonb_each_text(${JSON.stringify(pins)}::jsonb) as f(axis, member)
-    where p.publication_id = ${target.release.id} and p.code = ${target.code}
-      and not coalesce((p.members -> f.axis) @> to_jsonb(f.member), false)
-    order by f.axis`.execute(trx);
-  if (rows.length > 0)
-    throw new EurostatError(
-      400,
-      `The dataset does not have the given member of: ${rows.map((row) => row.axis).join(', ')}. List the members of the axis first.`
-    );
-};
-
+/** The asked periods, and the one run of cells that holds them all. */
 interface Window {
   readonly periods: readonly string[];
-  /** The 1-based position of the one asked period, or null for all of them. */
-  readonly position: number | null;
+  /** 0-based positions in the product's periods, ascending, one for each of `periods`. */
+  readonly positions: readonly number[];
+  readonly first: number;
+  /** Cells read per series. More than `periods` when other frequencies lie between them. */
+  readonly width: number;
 }
 
-const windowOf = (product: ProductRow, period: string | undefined): Window => {
-  if (period === undefined) return { periods: product.periods, position: null };
-  const index = product.periods.indexOf(period);
-  if (index === -1) {
-    const spans = periodSpans(product.periods).map(({ first, last }) => `${first} to ${last}`);
+const windowAt = (product: ProductRow, positions: readonly number[]): Window => {
+  const first = positions[0] ?? 0;
+  return {
+    periods: positions.map((position) => product.periods[position] ?? ''),
+    positions,
+    first,
+    width: (positions.at(-1) ?? first) - first + 1,
+  };
+};
+
+const availablePeriods = (product: ProductRow): string =>
+  periodSpans(product.periods)
+    .map(({ first, last }) => (first === last ? first : `${first} to ${last}`))
+    .join(', ');
+
+const windowOf = (
+  product: ProductRow,
+  asked: Pick<Input, 'period' | 'fromPeriod' | 'toPeriod'>
+): Window => {
+  const { period, fromPeriod, toPeriod } = asked;
+  const range = rangeOf(fromPeriod, toPeriod);
+  if (range.isErr()) throw new EurostatError(400, range.error.message);
+  if (period !== undefined) {
+    if (range.value !== null)
+      throw new EurostatError(400, 'Pass either period, or fromPeriod and toPeriod.');
+    const position = product.periods.indexOf(period);
+    if (position === -1)
+      throw new EurostatError(
+        400,
+        `The dataset does not have that period. It has ${availablePeriods(product)}.`
+      );
+    return windowAt(product, [position]);
+  }
+  const days = range.value;
+  const positions = [...product.periods.keys()].filter(
+    (position) => days === null || isWithin(days, product.periods[position] ?? '')
+  );
+  if (positions.length === 0)
     throw new EurostatError(
       400,
-      `The dataset does not have that period. It has ${spans.join(', ')}.`
+      `The dataset has no period wholly inside that range. It has ${availablePeriods(product)}.`
     );
-  }
-  return { periods: [period], position: index + 1 };
+  return windowAt(product, positions);
 };
 
 const readSeries = async (
   trx: Trx,
   target: Target,
-  pins: Filters,
+  selection: Selection,
   window: Window,
   page: { readonly after: number; readonly rows: number }
 ): Promise<readonly SeriesRow[]> => {
-  const json = JSON.stringify(pins);
-  const pinned = Object.keys(pins).length;
-  // All axes pinned is one series: the unique index finds it.
-  const matches =
-    pinned === 0
-      ? sql`true`
-      : pinned === target.product.axes.length
-        ? sql`s.dimensions = ${json}::jsonb`
-        : sql`s.dimensions @> ${json}::jsonb`;
+  const { first, width } = window;
   const cells =
-    window.position === null ? sql`s.cells` : sql`array[s.cells[${window.position}::int]]`;
+    width === target.product.periods.length
+      ? sql`s.cells`
+      : sql`s.cells[(${first + 1}::int) : (${first + width}::int)]`;
   const { rows } = await sql<SeriesRow>`
     select s.ordinal, s.dimensions, cardinality(s.cells) as width, ${cells} as cells
-    from eurostat.series s
-    where s.publication_id = ${target.release.id} and s.code = ${target.code}
-      and s.ordinal > ${page.after} and ${matches}
+    from ${seriesTable(target)}
+    where ${selection} and s.ordinal > ${page.after}
     order by s.ordinal
     limit ${page.rows}`.execute(trx);
   return rows;
@@ -116,27 +129,25 @@ const readSeries = async (
 const observationsOf = (target: Target, window: Window, row: SeriesRow): readonly Observation[] => {
   if (row.width !== target.product.periods.length)
     throw new EurostatError(500, 'A stored series does not have one cell per period.');
-  const read = toObservations(window.periods, row.cells, row.dimensions['freq']);
+  const cells = window.positions.map((position) => row.cells[position - window.first] ?? null);
+  const read = toObservations(window.periods, cells, row.dimensions['freq']);
   if (read.isErr()) throw new EurostatError(500, read.error);
   return read.value;
 };
 
-export const series = async (
-  trx: Trx,
-  release: Release,
-  input: Input
-): Promise<Responses['series']> => {
-  const { limit, after } = pageOf(input);
-  const loaded = await loadDataset(trx, release, input);
-  if (loaded.answer !== null) return loaded.answer;
-  const { dataset, product } = loaded;
-  const target: Target = { release, code: dataset.code, product };
-  const filters = input.filters ?? {};
-  const window = windowOf(product, input.period);
-  await checkPins(trx, target, filters);
+type SeriesPage = Pick<SeriesLoaded, 'items' | 'next' | 'note'>;
 
-  const size = Math.min(limit, Math.max(1, Math.floor(MAX_CELLS / window.periods.length)));
-  const rows = await readSeries(trx, target, filters, window, { after, rows: size + 1 });
+const seriesPage = async (
+  trx: Trx,
+  target: Target,
+  filters: Filters,
+  window: Window,
+  page: { readonly limit: number; readonly after: number }
+): Promise<SeriesPage> => {
+  const { limit, after } = page;
+  const selection = await selectSeries(trx, target, filters);
+  const size = Math.min(limit, Math.max(1, Math.floor(MAX_CELLS / window.width)));
+  const rows = await readSeries(trx, target, selection, window, { after, rows: size + 1 });
   const items = fitting(
     rows.slice(0, size).map((row): SeriesItem => ({
       ordinal: row.ordinal,
@@ -144,16 +155,54 @@ export const series = async (
       observations: observationsOf(target, window, row),
     }))
   );
-  if (items.length === 0 && rows.length > 0) throw new EurostatError(413, TOO_WIDE);
+  if (items.length === 0 && rows.length > 0)
+    throw new EurostatError(
+      413,
+      'One series is too long for an answer. Pass a shorter range of fromPeriod and toPeriod.'
+    );
   return {
-    ...dataset,
-    filters,
     items,
     next: items.length < rows.length ? (items.at(-1)?.ordinal ?? null) : null,
-    note:
-      rows.length === 0 && after === 0
-        ? 'Every filter is valid, but the source has no series with this combination.'
-        : null,
+    note: rows.length === 0 && after === 0 ? NO_SERIES : null,
+  };
+};
+
+export const series = async (
+  trx: Trx,
+  release: Release,
+  input: Input,
+  memo: Memo
+): Promise<Responses['series']> => {
+  const page = pageOf(input);
+  const loaded = await loadDataset(trx, release, input);
+  if (loaded.answer !== null) return loaded.answer;
+  const { dataset, product } = loaded;
+  const target = targetOf(release, dataset.code, product, input);
+  const filters = input.filters ?? {};
+  const { period, fromPeriod, toPeriod } = input;
+  const window = windowOf(product, input);
+  const key = memoKey('series', target, filters, [
+    period,
+    fromPeriod,
+    toPeriod,
+    page.limit,
+    page.after,
+  ]);
+  const found = await memo.through(key, () => seriesPage(trx, target, filters, window, page));
+  const ranged = fromPeriod !== undefined || toPeriod !== undefined;
+  return {
+    ...dataset,
+    ...snapshotOf(target),
+    filters,
+    ...(ranged && {
+      range: {
+        fromPeriod: fromPeriod ?? null,
+        toPeriod: toPeriod ?? null,
+        periods: periodSpans(window.periods),
+        undated: product.periods.filter((name) => !isDated(name)),
+      },
+    }),
+    ...found,
   };
 };
 
@@ -165,7 +214,7 @@ export const compare = async (
   const loaded = await loadDataset(trx, release, input);
   if (loaded.answer !== null) return loaded.answer;
   const { dataset, product } = loaded;
-  const target: Target = { release, code: dataset.code, product };
+  const target = targetOf(release, dataset.code, product, input);
   const filters = input.filters ?? {};
   const { peer } = input;
 
@@ -179,13 +228,15 @@ export const compare = async (
     throw new EurostatError(400, 'peer must be a geo member other than the one in filters.');
   const refusal = incomparable(filters);
   if (refusal !== null) throw new EurostatError(422, refusal);
-  const window = windowOf(product, input.period);
-  await checkPins(trx, target, filters);
-  await checkPins(trx, target, { geo: peer });
+  const window = windowOf(product, { period: input.period });
+  const peerFilters = { ...filters, geo: peer };
+  await selectSeries(trx, target, filters);
+  await selectSeries(trx, target, peerFilters);
 
-  const one = { after: 0, rows: 1 };
-  const [baseRow] = await readSeries(trx, target, filters, window, one);
-  const [peerRow] = await readSeries(trx, target, { ...filters, geo: peer }, window, one);
+  const both = atPoints(target, [filters, peerFilters]);
+  const rows = await readSeries(trx, target, both, window, { after: 0, rows: 2 });
+  const baseRow = rows.find((row) => row.dimensions['geo'] === base);
+  const peerRow = rows.find((row) => row.dimensions['geo'] === peer);
   const absent = [
     ...(baseRow === undefined ? [base] : []),
     ...(peerRow === undefined ? [peer] : []),
@@ -197,15 +248,21 @@ export const compare = async (
           observationsOf(target, window, baseRow),
           observationsOf(target, window, peerRow)
         );
-  if (fitting(observations).length < observations.length) throw new EurostatError(413, TOO_WIDE);
+  if (fitting(observations).length < observations.length)
+    throw new EurostatError(413, 'One series is too long for an answer. Pass one period.');
+  // `LTAA` sorts after every year but is not later than any of them.
+  const common = observations.filter(
+    ({ difference, period }) => difference !== null && isDated(period)
+  );
   return {
     ...dataset,
+    ...snapshotOf(target),
     filters,
     base,
     peer,
     absent,
     observations,
-    latestCommon: observations.filter((point) => point.difference !== null).at(-1)?.period ?? null,
+    latestCommon: common.at(-1)?.period ?? null,
     cautions: cautionsFor(filters, peer, observations),
     note:
       absent.length > 0
