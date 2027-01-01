@@ -134,6 +134,33 @@ export interface NativeInsSeriesOutput {
   readonly warnings: GroupedSeriesWarning[];
 }
 
+/**
+ * What the INS reader says of the selection itself. Any other field stays a failure of the request: a dataset a
+ * load can still publish, or map boundaries it cannot use.
+ */
+const SELECTION_FIELDS: ReadonlySet<string | undefined> = new Set([
+  'datasetCode',
+  'periodicity',
+  'sourcePins',
+  'preferredClassificationCodes',
+  'unitCode',
+  'period',
+  'territoryCodes',
+]);
+
+/** A selection INS cannot serve: the series stays in the answer without values, and one warning names it. */
+const withoutValues = (series: InsMapSeries, reason: string): NativeInsSeriesOutput => ({
+  vector: { seriesId: series.id, valuesBySirutaCode: new Map() },
+  warnings: [
+    {
+      type: 'INS_MAP_SELECTION_REFUSED',
+      seriesId: series.id,
+      message: 'This INS series has no values because its selection cannot be used.',
+      details: { reason },
+    },
+  ],
+});
+
 export async function extractNativeInsSeries(
   createReadSession: () => InsReadSession,
   series: InsMapSeries,
@@ -141,14 +168,14 @@ export async function extractNativeInsSeries(
   territoryCodes: readonly string[]
 ): Promise<Result<NativeInsSeriesOutput, GroupedSeriesError>> {
   const input = nativeInsMapInput(series, granularity, territoryCodes);
-  if (input.isErr()) return err(input.error);
+  if (input.isErr()) return ok(withoutValues(series, input.error.message));
   const universe = new Set(territoryCodes);
   const filters = [series.territoryCodes, series.sirutaCodes].filter(
     (codes): codes is string[] => codes !== undefined && codes.length > 0
   );
   if (granularity === 'UAT' && filters.some((codes) => codes.some((code) => !universe.has(code))))
-    return err(
-      createInvalidInputError('INS geographic selections must match the selected map boundaries')
+    return ok(
+      withoutValues(series, 'INS geographic selections must match the selected map boundaries')
     );
   let selected = new Set<string>();
   const session = createReadSession();
@@ -182,7 +209,7 @@ export async function extractNativeInsSeries(
           : invalidFilter
             ? err({
                 type: 'InvalidInput',
-                field: 'territories',
+                field: 'territoryCodes',
                 message: 'INS geographic selections must match the selected map boundaries',
               })
             : await readInsMapData(repo.value, input.value);
@@ -194,12 +221,14 @@ export async function extractNativeInsSeries(
   const closed = await session.close();
   if (closed.isErr())
     return err(createProviderError('INS map publication session failed', closed.error));
-  if (result.isErr())
-    return err(
-      result.error.type === 'InvalidInput'
-        ? createInvalidInputError(result.error.message)
-        : createProviderError('INS map publication is unavailable', result.error)
-    );
+  if (result.isErr()) {
+    const { error } = result;
+    if (error.type !== 'InvalidInput')
+      return err(createProviderError('INS map publication is unavailable', error));
+    return SELECTION_FIELDS.has(error.field)
+      ? ok(withoutValues(series, error.message))
+      : err(createInvalidInputError(error.message));
+  }
   const { selection, series: data } = result.value;
   const valuesBySirutaCode = new Map<string, string | undefined>();
   const statuses: Record<string, number> = {};

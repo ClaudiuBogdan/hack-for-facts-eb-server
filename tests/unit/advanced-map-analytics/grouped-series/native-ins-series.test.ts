@@ -1,4 +1,4 @@
-import { err, ok } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import { Frequency } from '@/common/types/temporal.js';
@@ -7,9 +7,10 @@ import {
   extractNativeInsSeries,
 } from '@/modules/advanced-map-analytics/grouped-series/shell/providers/native-ins-series.js';
 
-import { CJ, AB, makeFakeRepo } from '../../../fixtures/ins-native/fake-repo.js';
+import { CJ, AB, POPTEST, makeFakeRepo } from '../../../fixtures/ins-native/fake-repo.js';
 
 import type { InsMapSeries } from '@/modules/advanced-map-analytics/grouped-series/core/types.js';
+import type { ApiError } from '@/modules/shared/index.js';
 
 const series: InsMapSeries = { id: 'ins', type: 'ins-series', datasetCode: 'POPTEST' };
 const universe = ['54975', '1017', '179141'];
@@ -177,7 +178,9 @@ describe('native INS map read lifecycle', () => {
       (await run({ territoryCodes: ['CJ'], sirutaCodes: ['10'] }))._unsafeUnwrap().vector
         .valuesBySirutaCode.size
     ).toBe(0);
-    expect((await run({ sirutaCodes: ['403'] }))._unsafeUnwrapErr().type).toBe('InvalidInputError');
+    const refused = (await run({ sirutaCodes: ['403'] }))._unsafeUnwrap();
+    expect(refused.vector.valuesBySirutaCode.size).toBe(0);
+    expect(refused.warnings.map((warning) => warning.type)).toEqual(['INS_MAP_SELECTION_REFUSED']);
   });
 
   it('reads native data, preserves string values and leaves sectors unavailable', async () => {
@@ -279,7 +282,7 @@ describe('native INS map read lifecycle', () => {
     expect(result._unsafeUnwrapErr().type).toBe('ProviderError');
     expect(closed).toBe(1);
   });
-  it('rejects city and wrong-granularity filters before opening the session', async () => {
+  it('refuses city and wrong-granularity filters before opening the session', async () => {
     let opened = 0;
     const result = await extractNativeInsSeries(
       () => {
@@ -290,7 +293,103 @@ describe('native INS map read lifecycle', () => {
       'UAT',
       universe
     );
-    expect(result._unsafeUnwrapErr().type).toBe('InvalidInputError');
+    expect(result._unsafeUnwrap().warnings[0]?.type).toBe('INS_MAP_SELECTION_REFUSED');
     expect(opened).toBe(0);
+  });
+});
+
+describe('a selection INS cannot serve', () => {
+  const read = (
+    patch: Partial<InsMapSeries>,
+    repo = makeFakeRepo(),
+    close: () => Promise<Result<void, ApiError>> = async () => ok(undefined),
+    territoryCodes: readonly string[] = universe
+  ) =>
+    extractNativeInsSeries(
+      () => ({ getRepo: async () => ok(repo), close }),
+      { ...series, ...patch },
+      'UAT',
+      territoryCodes
+    );
+  const year = { type: Frequency.YEAR, selection: { dates: ['2020'] } } as const;
+
+  it.each([
+    ['no dataset', { datasetCode: undefined }, 'Choose an INS map dataset'],
+    ['an unknown dataset', { datasetCode: 'NOTHERE' }, 'Choose a published INS map dataset'],
+    ['a period without an operation', { period: year }, /explicit INS interval operation/u],
+    ['the old operation', { aggregation: 'first' }, /Reselect this legacy INS series/u],
+    ['an old code', { classificationSelections: { SEXE: ['M'] } }, /Reselect INS classifications/u],
+    ['a member the dataset lacks', { classificationSelections: { D1: ['7'] } }, /Source pins/u],
+    ['a unit the dataset lacks', { unitCodes: ['7'] }, /source unit belonging to this dataset/u],
+    ['a unit that is no code', { unitCodes: ['M'] }, /canonical source unit code/u],
+    ['a frequency the dataset lacks', { periodicity: 'MONTHLY' }, /one published INS frequency/u],
+  ] as [string, Partial<InsMapSeries>, string | RegExp][])(
+    'leaves a series with %s without values and names it',
+    async (_name, patch, reason) => {
+      const result = (await read(patch))._unsafeUnwrap();
+      expect(result.vector).toEqual({ seriesId: 'ins', valuesBySirutaCode: new Map() });
+      expect(result.warnings).toEqual([
+        {
+          type: 'INS_MAP_SELECTION_REFUSED',
+          seriesId: 'ins',
+          message: 'This INS series has no values because its selection cannot be used.',
+          details: {
+            reason: typeof reason === 'string' ? reason : expect.stringMatching(reason),
+          },
+        },
+      ]);
+    }
+  );
+  it('leaves a series without values when its interval mixes currency regimes', async () => {
+    const repo = makeFakeRepo({ seriesValue: '1' });
+    const readSeries = repo.readDefaultSeries.bind(repo);
+    repo.readDefaultSeries = async (requests, limit, filter) =>
+      (await readSeries(requests, limit, filter)).map((rows) =>
+        rows.map((row, index) =>
+          row.status !== 'SERIES'
+            ? row
+            : {
+                ...row,
+                observations: row.observations.map((observation) => ({
+                  ...observation,
+                  currencyCode: index === 0 ? 'RON' : 'ROL',
+                })),
+              }
+        )
+      );
+    const interval: Partial<InsMapSeries> = {
+      intervalOperation: 'sum',
+      period: { type: Frequency.YEAR, selection: { dates: ['2021'] } },
+    };
+    const result = (await read(interval, repo))._unsafeUnwrap();
+    expect(result.vector.valuesBySirutaCode.size).toBe(0);
+    expect(result.warnings).toMatchObject([
+      {
+        type: 'INS_MAP_SELECTION_REFUSED',
+        details: { reason: expect.stringMatching(/different currency regimes/u) },
+      },
+    ]);
+  });
+  it('still fails for a dataset that is known but not loaded', async () => {
+    const error = (await read({ datasetCode: 'EMPTYTEST' }))._unsafeUnwrapErr();
+    expect(error).toEqual({
+      type: 'InvalidInputError',
+      message: 'Choose a published INS map dataset',
+    });
+  });
+  it('still fails when the publication is not ready', async () => {
+    const repo = makeFakeRepo();
+    repo.getDataset = async () => ok({ ...POPTEST, publicationStatus: 'UNCERTIFIED' });
+    expect((await read({}, repo))._unsafeUnwrapErr().type).toBe('ProviderError');
+  });
+  it('still fails when the map boundaries themselves are not usable', async () => {
+    const result = await read({}, makeFakeRepo(), undefined, ['54975', 'x']);
+    expect(result._unsafeUnwrapErr().type).toBe('InvalidInputError');
+  });
+  it('still fails when the session of a refused selection does not close', async () => {
+    const result = await read({ datasetCode: 'NOTHERE' }, makeFakeRepo(), async () =>
+      err({ type: 'ServiceUnavailable', message: 'failed' })
+    );
+    expect(result._unsafeUnwrapErr().type).toBe('ProviderError');
   });
 });

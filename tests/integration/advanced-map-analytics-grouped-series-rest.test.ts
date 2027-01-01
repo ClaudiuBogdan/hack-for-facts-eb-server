@@ -327,6 +327,36 @@ describe('Advanced Map Analytics REST API', () => {
     ).toBe('siruta_code,uploaded_1\n1001,9007199254740993');
   });
 
+  it('answers a request with an INS selection that cannot be used, and names the series', async () => {
+    await app.close();
+    app = await createTestApp(nativeProviderOver({ getAccessibleDataset: async () => ok(null) }));
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/advanced-map-analytics/grouped-series',
+      payload: {
+        granularity: 'UAT',
+        series: [
+          { id: 'ins', type: 'ins-series' },
+          { ...requestBody.series[1], id: 'commitments' },
+        ],
+        payload: requestBody.payload,
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    const { data } = response.json<{
+      data: { payload: { data: string }; warnings: Record<string, unknown>[] };
+    }>();
+    expect(data.payload.data).toBe('siruta_code,ins,commitments\n1001,null,null');
+    expect(data.warnings).toEqual([
+      {
+        type: 'INS_MAP_SELECTION_REFUSED',
+        seriesId: 'ins',
+        message: 'This INS series has no values because its selection cannot be used.',
+        details: { reason: 'Choose an INS map dataset' },
+      },
+    ]);
+  });
+
   it('uses only valueNumber from uploaded datasets and ignores valueJson', async () => {
     if (app !== undefined) {
       await app.close();
