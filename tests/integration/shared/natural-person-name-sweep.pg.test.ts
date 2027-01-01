@@ -41,8 +41,10 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildRedesignApp } from '@/app/build-redesign-app.js';
+import { DATASETS, type Dataset } from '@/modules/agent/core/tool-catalog.js';
 import { makeNaturalPersonFormRepo } from '@/modules/shared/shell/repo/natural-person-form-repo.js';
 
+import { READS_WITH_OWN_KEY, READS_WITHOUT_ANSWER } from '../../fixtures/name-sweep-own-key.js';
 import { seedPersonCodes } from '../../fixtures/person-codes.js';
 import { makeProbeRoleLedger, newRunNonce, probeRoleName } from '../companies/probe-roles.js';
 
@@ -1001,6 +1003,68 @@ const getRoutes = (): string[] => {
   return routes;
 };
 
+/** A route the sweep reads as a list or a search: no value in its path. */
+const isListRoute = (route: string): boolean =>
+  route.startsWith('/api/v1/') && !route.includes(':') && !/graphql|mcp/u.test(route);
+
+// ── the reads with a key of their own ─────────────────────────────────────────
+
+/** A read with its inputs, `name(required, optional?)`: a new input can bring a new answer. */
+const signatureOf = (
+  name: string,
+  inputs: readonly { readonly name: string; readonly required: boolean }[]
+): string =>
+  `${name}(${inputs
+    .map((input) => `${input.name}${input.required ? '' : '?'}`)
+    .sort()
+    .join(', ')})`;
+
+const fieldSignature = (field: SchemaField, type = ''): string =>
+  signatureOf(
+    `${type}${field.name}`,
+    field.args.map(({ name, type: { kind } }) => ({ name, required: kind === 'NON_NULL' }))
+  );
+
+/** Registered only where sign-in is configured; `tests/integration/mcp-oauth.test.ts`. */
+const SIGN_IN_TOOL = 'check_mcp_connection';
+
+/** Every read with a required key or selection of its own. */
+const readsWithOwnKey = async () => {
+  const tools = await listedTools();
+  const built = new Set(tools.map((candidate) => candidate.name));
+  const catalogue = Object.values<Dataset>(DATASETS).flatMap((set) =>
+    Object.values(set.packs).flat()
+  );
+  return {
+    graphqlRoot: (schemaTypes.get(queryRoot)?.fields ?? [])
+      .filter((field) => listCallsOf(schemaTypes, field, 1) === null)
+      .map((field) => fieldSignature(field)),
+    // `selectionOf` asks for the fields that need no argument.
+    graphqlInside: [...schemaTypes.values()]
+      .filter((type) => type.kind === 'OBJECT' && ![queryRoot, 'Mutation'].includes(type.name))
+      .filter((type) => !type.name.startsWith('__'))
+      .flatMap((type) =>
+        (type.fields ?? [])
+          .filter((field) => field.args.some((argument) => argument.type.kind === 'NON_NULL'))
+          .map((field) => fieldSignature(field, `${type.name}.`))
+      ),
+    mcp: tools
+      .filter((candidate) => toolCallsOf(candidate.inputSchema) === null)
+      .map(({ name, inputSchema: { properties, required } }) =>
+        signatureOf(
+          name,
+          Object.keys(properties ?? {}).map((input) => ({
+            name: input,
+            required: (required ?? []).includes(input),
+          }))
+        )
+      ),
+    // In the assistant's catalogue; their service is not part of this application.
+    mcpOtherService: [...new Set([...catalogue, SIGN_IN_TOOL])].filter((name) => !built.has(name)),
+    rest: getRoutes().filter((route) => !isListRoute(route) && !route.includes(':cui')),
+  };
+};
+
 interface SweepCase {
   /** `<transport> <name>: <what is read>`. */
   readonly id: string;
@@ -1569,6 +1633,11 @@ const CASES: readonly SweepCase[] = [
     shows: [SERVED.registry],
   },
   {
+    id: 'mcp get_company_financials: one filing year of a sole trader',
+    call: () => tool('get_company_financials', { cui: PERSON, fiscalYear: 2024 }),
+    shows: ['No public statement returned for this CUI and year.'],
+  },
+  {
     id: 'mcp get_company_snapshot: the sole trader only a sealed edition knows',
     call: () => tool('get_company_snapshot', { cui: PERSON_SEALED }),
     shows: [SERVED.sealedOrganization],
@@ -1691,6 +1760,8 @@ const MCP_TOOLS_ANSWERING_BY_CODE: readonly string[] = [
 interface Outcome {
   readonly call: string;
   readonly succeeded: boolean;
+  /** Neither refused nor null; an empty list is an answer. */
+  readonly answered: boolean;
   /** It carries the refusal of a read that needs the published edition. */
   readonly refusedForTheEdition: boolean;
   readonly start: string;
@@ -1700,9 +1771,15 @@ interface Outcome {
 const EDITION_REFUSAL =
   /ONRC registry edition is \w+: .{1,80}? cannot be evaluated|the registry forms of the served names could not be read/u;
 
-const outcomeOf = (call: string, succeeded: boolean, body: string): Outcome => ({
+const outcomeOf = (
+  call: string,
+  succeeded: boolean,
+  body: string,
+  answered = succeeded
+): Outcome => ({
   call,
   succeeded,
+  answered,
   refusedForTheEdition: EDITION_REFUSAL.test(body),
   start: body.slice(0, 300),
 });
@@ -1712,10 +1789,21 @@ const graphqlAnswered = (response: { statusCode: number; body: string }): boolea
 
 /** The generated calls that answered under the published edition. */
 const answeredWhilePublished = new Set<string>();
+/** By read, `<transport> <name>`: whether any generated call of it was answered. */
+const readsAnswered = new Map<string, boolean>();
+/** Its list is made in the background, so the same call can answer or not. */
+const MADE_LATER = 'rest /api/v1/sitemap';
+
+/** `<transport> <name>` of a generated call, without its arguments. */
+const readOf = (call: string): string =>
+  (/^\w+ (?:\{ )?[^\s(?]+/u.exec(call)?.[0] ?? call).replace('{ ', '').replace(PERSON, ':cui');
 
 const rememberAnswered = (sweep: { outcomes: readonly Outcome[] }): void => {
   for (const outcome of sweep.outcomes) {
     if (outcome.succeeded) answeredWhilePublished.add(outcome.call);
+    const read = readOf(outcome.call);
+    const answered = outcome.answered && read !== MADE_LATER;
+    readsAnswered.set(read, answered || readsAnswered.get(read) === true);
   }
 };
 
@@ -1731,6 +1819,12 @@ const postGraphql = (query: string) =>
     headers: { 'content-type': 'application/json' },
     payload: JSON.stringify({ query }),
   });
+
+/** The value of a root field in an answer; null when there is none. */
+const valueOf = (response: Awaited<ReturnType<typeof postGraphql>>, field: string): unknown =>
+  response.statusCode === 200
+    ? (response.json<{ data?: Record<string, unknown> | null }>().data?.[field] ?? null)
+    : null;
 
 const listedTools = async (): Promise<{ name: string; inputSchema: ToolInput }[]> => {
   const listed = await application().inject({
@@ -1759,7 +1853,10 @@ const sweepGraphqlByCode = async () => {
         `{ ${field.name}(${argument?.name ?? 'cui'}: "${cui}")${inner === '' ? '' : ` { ${inner} }`} }`
       );
       const read = `${field.name} ${cui}`;
-      outcomes.push(outcomeOf(`graphql ${read}`, graphqlAnswered(response), response.body));
+      const value = valueOf(response, field.name);
+      outcomes.push(
+        outcomeOf(`graphql ${read}`, graphqlAnswered(response), response.body, value !== null)
+      );
       problems.push(...inventedWordsIn(response.body).map((found) => `${read}: ${found}`));
       noteNaming(naming, field.name, response.body);
       if (response.statusCode !== 200) {
@@ -1768,13 +1865,7 @@ const sweepGraphqlByCode = async () => {
         );
         continue;
       }
-      const value = response.json<{ data?: Record<string, unknown> | null }>().data?.[field.name];
-      if (
-        cui === PERSON &&
-        value !== null &&
-        value !== undefined &&
-        !(Array.isArray(value) && value.length === 0)
-      ) {
+      if (cui === PERSON && value !== null && !(Array.isArray(value) && value.length === 0)) {
         answered.push(field.name);
       }
     }
@@ -1840,7 +1931,14 @@ const sweepGraphqlLists = async () => {
       for (const call of listCallsOf(schemaTypes, field, depth) ?? []) {
         const response = await postGraphql(call.query);
         called += 1;
-        outcomes.push(outcomeOf(`graphql ${call.query}`, graphqlAnswered(response), response.body));
+        outcomes.push(
+          outcomeOf(
+            `graphql ${call.query}`,
+            graphqlAnswered(response),
+            response.body,
+            valueOf(response, field.name) !== null
+          )
+        );
         refused ||= response.body.includes('exceeds maximum');
         problems.push(
           ...inventedWordsIn(response.body, call.typed).map(
@@ -1886,9 +1984,7 @@ const sweepMcpLists = async () => {
 
 /** Every REST list and search: as it is, and with the family word in each name input. */
 const sweepRestLists = async () => {
-  const routes = getRoutes().filter(
-    (route) => route.startsWith('/api/v1/') && !route.includes(':') && !/graphql|mcp/u.test(route)
-  );
+  const routes = getRoutes().filter(isListRoute);
   const problems: string[] = [];
   const naming: string[] = [];
   const outcomes: Outcome[] = [];
@@ -2080,6 +2176,17 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     );
   });
 
+  it('knows every read with a key of its own', async () => {
+    const found = await readsWithOwnKey();
+    expect({
+      graphqlRoot: found.graphqlRoot.sort(),
+      graphqlInside: found.graphqlInside.sort(),
+      mcp: found.mcp.sort(),
+      mcpOtherService: found.mcpOtherService.sort(),
+      rest: found.rest.sort(),
+    }).toEqual(READS_WITH_OWN_KEY);
+  });
+
   it('serves no stored spelling from any GraphQL list, search or resolve', async () => {
     const sweep = await sweepGraphqlLists();
     rememberAnswered(sweep);
@@ -2104,6 +2211,12 @@ d('the name of a natural-person form, on every surface (real DDL)', () => {
     expect(sweep.routes).toBeGreaterThan(30);
     expect(sweep.naming).toEqual(REST_LISTS_NAMING_A_SOLE_TRADER);
   }, 600_000);
+
+  it('knows every read that gives the generated calls no answer here', () => {
+    // The sweeps above, by code and as lists.
+    const without = [...readsAnswered].filter(([, answered]) => !answered).map(([read]) => read);
+    expect(without.sort()).toEqual(READS_WITHOUT_ANSWER);
+  });
 
   it.each(CASES.map((sweepCase) => [sweepCase.id, sweepCase] as const))(
     '%s',
